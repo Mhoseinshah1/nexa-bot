@@ -80,7 +80,9 @@ jobs:
         if: ${{ !inputs.use-ci-build }}
         env:
           NODE_OPTIONS: --max-old-space-size=4096
-        run: pnpm --filter @nexa/api... build
+        run: |
+          node -e 'console.log({node: process.version, heapLimitMiB: require("node:v8").getHeapStatistics().heap_size_limit / 1024 ** 2, totalMemoryMiB: require("node:os").totalmem() / 1024 ** 2, constrainedMemoryMiB: process.constrainedMemory() / 1024 ** 2})'
+          pnpm --filter @nexa/api... build
 
       - name: Start isolated PostgreSQL and Redis
         run: bash scripts/ci-start-services.sh
