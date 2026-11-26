@@ -92,7 +92,6 @@ describe('current Mirza converter through migration and automatic cleanup', () =
       services,
       servicesDigest,
       orders,
-      ordersNonLegacy,
       payments,
       provisioningOperations,
     } = await rig.migratedState();
@@ -106,9 +105,10 @@ describe('current Mirza converter through migration and automatic cleanup', () =
       services,
       servicesDigest,
       orders,
-      ordersNonLegacy,
       payments,
       provisioningOperations,
+      referrals: await rig.count('referrals'),
+      resellers: await rig.count('resellers'),
     };
   }
 
@@ -198,7 +198,19 @@ describe('current Mirza converter through migration and automatic cleanup', () =
     await rig.freshTenant({ rp1: panelAccounts(panelCodes[0]), rp2: panelAccounts(panelCodes[1]) });
     ctx.container.setInstallationTenant(tenantA.tenantId);
     expect(await activeState()).toMatchObject({ payments: 0, services: 0 });
+    await ctx.container.settingsService.set(tenantA, rig.owner, {
+      key: 'sales.payment_window_minutes',
+      value: 25,
+      expectedVersion: null,
+      idempotencyKey: rig.key(),
+    });
     const originalSettings = await settings();
+    expect(originalSettings).toContainEqual(
+      expect.objectContaining({
+        setting_key: 'sales.payment_window_minutes',
+        value: 25,
+      }),
+    );
 
     const executor = rigExecutor(ctx, { lines: logs });
     const bindings = [
@@ -243,7 +255,13 @@ describe('current Mirza converter through migration and automatic cleanup', () =
 
     const source = (
       JSON.parse(await readFile(join(fixtures, 'expected.json'), 'utf8')) as {
-        source: { users: number; positive: number; positive_sum: number; payments: number };
+        source: {
+          users: number;
+          positive: number;
+          positive_sum: number;
+          payments: number;
+          invoices: number;
+        };
       }
     ).source;
     const before = await activeState();
@@ -251,12 +269,13 @@ describe('current Mirza converter through migration and automatic cleanup', () =
       customers: source.users,
       walletEntries: source.positive,
       ledgerSum: String(source.positive_sum),
-      ordersNonLegacy: 0,
+      orders: source.invoices,
+      services: source.invoices,
       provisioningOperations: 0,
     });
-    expect(before.services).toBeGreaterThan(0);
-    expect(before.orders).toBe(before.services);
     expect(before.payments).toBeGreaterThan(0);
+    expect(before.referrals).toBeGreaterThan(0);
+    expect(before.resellers).toBeGreaterThan(0);
     expect(await rig.count('payments', "source <> 'MIRZA' OR order_id IS NOT NULL")).toBe(0);
     expect(
       await rig.count('payments', "state NOT IN ('CONFIRMED', 'FAILED', 'CANCELLED', 'EXPIRED')"),
@@ -264,14 +283,37 @@ describe('current Mirza converter through migration and automatic cleanup', () =
     const ownersByUsername = new Map(
       svc.map((row) => [row['panel_account_username'], row['owner_telegram_user_id']]),
     );
-    const live = await db().execute<{ username: string; owner_id: string }>(sql`
-      SELECT s.provider_username AS username, c.telegram_user_id AS owner_id
-      FROM services s JOIN customers c ON c.id = s.customer_id AND c.tenant_id = s.tenant_id
+    const invoiceOwners = new Map(
+      (await records('invoices')).map((row) => [
+        `invoice:${String(row['invoice_key'])}`,
+        row['owner_telegram_user_id'],
+      ]),
+    );
+    const services = await db().execute<{
+      username: string;
+      owner_id: string;
+      source_ref: string;
+      service_state: string;
+      order_origin: string;
+    }>(sql`
+      SELECT s.provider_username AS username, c.telegram_user_id AS owner_id, s.source_ref,
+             s.state AS service_state, o.origin AS order_origin
+      FROM services s
+      JOIN customers c ON c.id = s.customer_id AND c.tenant_id = s.tenant_id
+      JOIN orders o ON o.id = s.order_id AND o.tenant_id = s.tenant_id
       WHERE s.tenant_id = ${tenantA.tenantId}
     `);
-    expect(live.rows).toHaveLength(Number(before.services));
-    for (const service of live.rows) {
-      expect(ownersByUsername.get(service.username)).toBe(service.owner_id);
+    const adopted = services.rows.filter((service) => service.order_origin === 'LEGACY_ADOPTION');
+    expect(adopted).toHaveLength(svc.length);
+    for (const service of services.rows) {
+      expect(invoiceOwners.get(service.source_ref)).toBe(service.owner_id);
+      if (service.order_origin === 'LEGACY_ADOPTION') {
+        expect(ownersByUsername.get(service.username)).toBe(service.owner_id);
+        expect(service.service_state).toBe('ACTIVE');
+      } else {
+        expect(service.order_origin).toBe('LEGACY_HISTORY');
+        expect(service.service_state).toBe('TERMINATED');
+      }
     }
     expect(await settings()).toEqual(originalSettings);
     expect(rig.providerWrites()).toEqual([]);
@@ -289,13 +331,19 @@ describe('current Mirza converter through migration and automatic cleanup', () =
     ] as const) {
       const carried = await records(file);
       expect(carried.length, file).toBeGreaterThan(0);
+      expect(
+        carried.some(
+          (record) => typeof (record['fields'] as Record<string, unknown>)[field] === 'string',
+        ),
+        file,
+      ).toBe(true);
       for (const record of carried) {
         const row = historyByKey.get(String(record['idempotency_key']));
         expect(row, file).toMatchObject({
           record_type: type,
           payload: {
             carry: 'supplement',
-            fields: expect.objectContaining({ [field]: expect.any(String) }),
+            fields: record['fields'],
             provenance: record['provenance'],
           },
         });
@@ -355,6 +403,17 @@ describe('current Mirza converter through migration and automatic cleanup', () =
     );
     if (!archive?.customer_id) throw new Error('fixture has no customer-linked supplement');
     const c = ctx.container;
+    const configuration = await c.legacyRecordsRead.list(tenantA, rig.owner, {
+      type: 'configuration_row',
+    });
+    expect(configuration.items).toContainEqual(
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          source_table: 'setting',
+          fields: expect.objectContaining({ zz_future_column: 'future' }),
+        }),
+      }),
+    );
     expect(
       (
         await c.legacyHistoryRead.forCustomer(tenantA, rig.owner, archive.customer_id, {
