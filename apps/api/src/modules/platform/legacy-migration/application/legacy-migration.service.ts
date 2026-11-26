@@ -39,6 +39,7 @@ import {
 import { refuseImpersonatedSecretWrite } from '../../identity/application/impersonation.js';
 import type { PermissionGuard } from '../../access/application/permission-guard.js';
 import {
+  assertSessionStillLive,
   recordMutationDenial,
   runAuthorizedMutation,
 } from '../../access/application/authorized-mutation.js';
@@ -459,9 +460,9 @@ export class LegacyMigrationService {
   ): Promise<LegacyMigrationImportView> {
     const action = LEGACY_NXPKG_AUDIT_ACTIONS.configure;
     this.takePending(scope, actor, upload);
-    const finalPath = this.deps.workspaces.decisionsPath(upload.importId, input.sha256);
     let previous: string | null = null;
     try {
+      const finalPath = this.deps.workspaces.decisionsPath(upload.importId, input.sha256);
       await runAuthorizedMutation(
         this.mutationDeps(),
         scope,
@@ -477,8 +478,8 @@ export class LegacyMigrationService {
             LEGACY_MIGRATION_COMMAND_FROM.uploadDecisions,
             tx,
           );
-          // Content-addressed, so moving it into place before the commit is harmless: a
-          // rolled-back write leaves a file no row names, never a row naming other bytes.
+          // The filename belongs to this upload. A later upload of the same bytes cannot
+          // reuse the path whose removal this commit may already have scheduled.
           await this.deps.workspaces.promote(upload.uploadPath, finalPath);
           previous = row.decisionsFilePath === finalPath ? null : row.decisionsFilePath;
           await this.reconfigure(
@@ -672,6 +673,7 @@ export class LegacyMigrationService {
         id,
         action,
         permission: LEGACY_MIGRATION_APPLY_PERMISSION,
+        additionalPermission: LEGACY_CUTOVER_APPROVE_PERMISSION,
       },
       async (tx) => {
         const row = await this.lockFor(scope, id, LEGACY_MIGRATION_COMMAND_FROM.approve, tx);
@@ -960,25 +962,51 @@ export class LegacyMigrationService {
       readonly id: string;
       readonly action: string;
       readonly permission?: PermissionKey;
+      readonly additionalPermission?: PermissionKey;
     },
     fn: (tx: TransactionScope) => Promise<void>,
   ): Promise<LegacyMigrationImportView> {
     const { idempotencyKey, requestHash, id } = command;
     const permission = command.permission ?? LEGACY_MIGRATION_MANAGE_PERMISSION;
-    await runAuthorizedMutation(
-      this.mutationDeps(),
-      scope,
-      actor,
-      permission,
-      { action: command.action, entityType: ENTITY, entityId: id },
-      async (tx) => {
-        this.assertInstallation(scope, permission);
-        if (
-          (await this.deps.idempotency.find(scope, actor.surface, idempotencyKey, requestHash)) !==
-          null
-        ) {
-          return;
-        }
+    const deps = this.mutationDeps();
+    const denial = { action: command.action, entityType: ENTITY, entityId: id };
+    const find = (tx: TransactionScope) =>
+      this.deps.idempotency.find<{ importId: string }>(
+        scope,
+        actor.surface,
+        idempotencyKey,
+        requestHash,
+        tx,
+      );
+    const checkScope = async (tx: TransactionScope): Promise<void> => {
+      this.assertInstallation(scope, permission);
+      if (command.additionalPermission !== undefined) {
+        await deps.guard.check(scope, actor, command.additionalPermission, tx);
+      }
+    };
+    // A replay is an authorized read, even while the original import holds the write gate.
+    let replay: LegacyMigrationImportView | null;
+    try {
+      replay = await this.deps.uow.runSnapshot(scope, async (tx) => {
+        const found = await find(tx);
+        if (found === null) return null;
+        await assertSessionStillLive(deps, scope, actor, tx);
+        await deps.guard.check(scope, actor, permission, tx);
+        await checkScope(tx);
+        return this.detailUnchecked(scope, found.result.importId, tx);
+      });
+    } catch (error) {
+      await recordMutationDenial(deps, scope, actor, permission, denial, error);
+      if (command.additionalPermission !== undefined) {
+        await recordMutationDenial(deps, scope, actor, command.additionalPermission, denial, error);
+      }
+      throw error;
+    }
+    if (replay !== null) return replay;
+    try {
+      await runAuthorizedMutation(deps, scope, actor, permission, denial, async (tx) => {
+        await checkScope(tx);
+        if ((await find(tx)) !== null) return;
         await this.assertScopeActive(scope, tx);
         await fn(tx);
         await rememberOnce(
@@ -990,8 +1018,13 @@ export class LegacyMigrationService {
           { importId: id },
           tx,
         );
-      },
-    );
+      });
+    } catch (error) {
+      if (command.additionalPermission !== undefined) {
+        await recordMutationDenial(deps, scope, actor, command.additionalPermission, denial, error);
+      }
+      throw error;
+    }
     return this.detailUnchecked(scope, id);
   }
 
@@ -1083,12 +1116,21 @@ export class LegacyMigrationService {
   private async detailUnchecked(
     scope: TenantContext,
     id: string,
+    tx?: TransactionScope,
   ): Promise<LegacyMigrationImportView> {
-    return legacyMigrationView(await this.require(scope, id), this.deps.clock.now());
+    return legacyMigrationView(await this.require(scope, id, tx), this.deps.clock.now());
   }
 
-  private async require(scope: TenantContext, id: string): Promise<LegacyNxpkgImportRow> {
-    const row = await this.deps.repository.byId(scope.tenantId, validId(id));
+  private async require(
+    scope: TenantContext,
+    id: string,
+    tx?: TransactionScope,
+  ): Promise<LegacyNxpkgImportRow> {
+    const row = await this.deps.repository.byId(
+      scope.tenantId,
+      validId(id),
+      tx === undefined ? undefined : { tx },
+    );
     if (row === null) throw notFound();
     return row;
   }

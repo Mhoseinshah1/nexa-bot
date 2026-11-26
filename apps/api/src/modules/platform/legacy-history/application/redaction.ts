@@ -86,19 +86,44 @@ const PUBLIC_PAYMENT_SETTING_KEYS = new Set([
   'helpofflinearze',
 ]);
 
+// Mirza-specific credential labels that do not use the common token/password spelling.
+const PRIVATE_CONFIGURATION_COLUMN =
+  /merchant|marchent|^api(?:nowpayment|ternado|iranpay\d*)$|^linkjoin$|^wallet_?address$|^cart(?:direct|description)$|^namecard$|^perfectmoney_(?:accountid|payer_account)$|^endpoint|^urlpayment/iu;
+const CONFIGURATION_HISTORY_METADATA = [
+  'record_type',
+  'schema',
+  'idempotency_key',
+  'source_table',
+  'source_pk',
+  'class',
+  'carry',
+  'supplements',
+] as const;
+
 export function redactConfigurationHistory(payload: Readonly<Record<string, unknown>>) {
+  const projected: Record<string, unknown> = {};
+  for (const key of CONFIGURATION_HISTORY_METADATA) {
+    const value = payload[key];
+    if (typeof value === 'string') projected[key] = value;
+  }
   const fields = payload['fields'];
   if (fields !== null && typeof fields === 'object' && !Array.isArray(fields)) {
     const cells = fields as Readonly<Record<string, unknown>>;
     const name = cells['NamePay'];
-    if (
-      Object.hasOwn(cells, 'ValuePay') &&
-      (typeof name !== 'string' || !PUBLIC_PAYMENT_SETTING_KEYS.has(name))
-    ) {
-      return redactForLog({ ...payload, fields: { ...cells, ValuePay: REDACTED } });
-    }
+    projected['fields'] = Object.fromEntries(
+      Object.entries(cells).map(([key, value]) => {
+        const sensitive =
+          PRIVATE_CONFIGURATION_COLUMN.test(key) ||
+          (key === 'ValuePay' &&
+            (typeof name !== 'string' || !PUBLIC_PAYMENT_SETTING_KEYS.has(name)));
+        return [
+          key,
+          !sensitive && (value === null || typeof value === 'string') ? value : REDACTED,
+        ];
+      }),
+    );
   }
-  return redactForLog(payload);
+  return redactForLog(projected);
 }
 
 /**

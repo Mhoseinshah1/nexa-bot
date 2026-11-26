@@ -415,10 +415,16 @@ describe('legacy migration (Mirza .nxpkg)', () => {
     );
     const stored = await row(id);
     const sha = createHash('sha256').update(body).digest('hex');
-    expect(String(stored?.['decisions_file_path'])).toBe(
-      join(workRoot, id, `ownership-decisions-${sha}.json`),
-    );
-    expect(await readFile(String(stored?.['decisions_file_path']))).toEqual(body);
+    const path = String(stored?.['decisions_file_path']);
+    expect(path.startsWith(join(workRoot, id, `ownership-decisions-${sha}-`))).toBe(true);
+    expect(await readFile(path)).toEqual(body);
+    expect(
+      (await upload(ownerCookie, body, LEGACY_MIGRATION_ROUTES.decisions(id))).statusCode,
+    ).toBe(201);
+    const replaced = String((await row(id))?.['decisions_file_path']);
+    expect(replaced).not.toBe(path);
+    expect(await readFile(replaced)).toEqual(body);
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   // --- the lease ------------------------------------------------------------------------------

@@ -161,8 +161,8 @@ export async function recordMutationDenial(
  * Read on the transaction's connection, for the same reason the permissions
  * are.
  */
-async function assertSessionStillLive(
-  deps: AuthorizedMutationDeps,
+export async function assertSessionStillLive(
+  deps: Pick<AuthorizedMutationDeps, 'sessions' | 'clock'>,
   scope: ScopeContext,
   actor: ActorContext,
   tx: TransactionScope,

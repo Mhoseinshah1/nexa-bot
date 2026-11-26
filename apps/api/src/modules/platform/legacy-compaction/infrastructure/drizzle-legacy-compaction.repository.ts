@@ -185,6 +185,8 @@ const rawArchiveCopy = sql`record_type = 'archive_row'
   AND payload->>'record_type' = 'legacy_archive_row'
   AND payload->>'schema' = 'mirza.' || (payload->>'source_table') || '.v1'
   AND jsonb_typeof(payload->'fields') = 'object'
+  AND NOT jsonb_path_exists(payload->'fields',
+    'strict $.* ? (@.type() != "string" && @.type() != "null")', '{}'::jsonb, true)
   AND payload->'source_table' = payload->'provenance'->'source_table'
   AND jsonb_typeof(payload->'source_pk') = 'string'
   AND payload->'source_pk' = payload->'provenance'->'source_pk'

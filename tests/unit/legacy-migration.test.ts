@@ -212,6 +212,8 @@ function harness(
     granted?: readonly PermissionKey[];
     productionLike?: boolean;
     recoveryActive?: boolean;
+    denyInTransaction?: () => PermissionKey | undefined;
+    writesQuiesced?: () => boolean;
   } = {},
 ): Harness {
   const repository = new InMemoryLegacyNxpkgImports();
@@ -239,15 +241,23 @@ function harness(
       mask: () => '••',
     },
     guard: {
-      check: async (_scope: unknown, _actor: unknown, permission: PermissionKey) => {
-        if (!granted.has(permission)) {
+      check: async (_scope: unknown, _actor: unknown, permission: PermissionKey, tx?: unknown) => {
+        if (
+          !granted.has(permission) ||
+          (tx !== undefined && options.denyInTransaction?.() === permission)
+        ) {
           throw errors.permissionDenied('platform.permission_denied', 'denied', { permission });
         }
       },
       denialEvent: () => ({}),
     } as never,
     uow: {
-      run: (s: unknown, fn: (tx: unknown) => Promise<unknown>) => fn({ tx: null, scope: s }),
+      run: (s: unknown, fn: (tx: unknown) => Promise<unknown>) => {
+        if (options.writesQuiesced?.()) throw new Error('writes quiesced');
+        return fn({ tx: null, scope: s });
+      },
+      runSnapshot: (s: unknown, fn: (tx: unknown) => Promise<unknown>) =>
+        fn({ tx: null, scope: s }),
     } as never,
     audit: {
       record: async (_s: unknown, _a: unknown, entry: unknown) => {
@@ -388,7 +398,9 @@ describe('LegacyMigrationService', () => {
   });
 
   it('binds the approval to the current dry run digest and the typed phrase', async () => {
-    const h = harness();
+    let denied: PermissionKey | undefined;
+    let quiesced = false;
+    const h = harness({ denyInTransaction: () => denied, writesQuiesced: () => quiesced });
     const id = await uploaded(h);
     const row = h.repository.rows.get(id);
     if (row === undefined) throw new Error('no row');
@@ -411,7 +423,19 @@ describe('LegacyMigrationService', () => {
     );
     expect(h.repository.rows.get(id)?.status).toBe('DRY_RUN_DONE');
 
-    const approved = await approve(reportDigest(dryRunReport));
+    denied = 'legacy.cutover.approve';
+    await expect(approve(reportDigest(dryRunReport))).rejects.toMatchObject({
+      details: { permission: 'legacy.cutover.approve' },
+    });
+    expect(h.repository.rows.get(id)?.status).toBe('DRY_RUN_DONE');
+    expect(h.cutoverApprovals).toEqual([]);
+    denied = undefined;
+    const request = {
+      idempotencyKey: key(),
+      dryRunSha256: reportDigest(dryRunReport),
+      confirmation: LEGACY_MIGRATION_APPROVAL_PHRASE,
+    };
+    const approved = await h.service.approve(scope, actor, id, request);
     expect(approved.status).toBe('APPROVED');
     expect(approved.approvedDryRunSha256).toBe(reportDigest(dryRunReport));
     expect(approved.approvedByAdminId).toBe(ADMIN);
@@ -419,6 +443,11 @@ describe('LegacyMigrationService', () => {
     expect(await codeOf(approve(reportDigest(dryRunReport)))).toBe(
       LEGACY_MIGRATION_HTTP_ERROR_CODES.INVALID_STATE,
     );
+    quiesced = true;
+    await expect(h.service.approve(scope, actor, id, request)).resolves.toMatchObject({
+      status: 'APPROVED',
+    });
+    expect(h.cutoverApprovals).toHaveLength(1);
   });
 
   it('Phase 7: on a production-like target the approval REQUIRES this installation’s acknowledgement, and stores it', async () => {

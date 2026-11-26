@@ -346,7 +346,12 @@ describe('the legacy data compaction (E1)', () => {
     const configuration = await history('configuration_row', {
       schema: 'mirza.setting.v1',
       class: 'CONFIGURATION',
-      fields: { Bot_Status: 'botstatuson', webhook_secret: 'synthetic-sensitive-value' },
+      fields: {
+        Bot_Status: 'botstatuson',
+        webhook_secret: 'synthetic-sensitive-value',
+        apinowpayment: 'synthetic-provider-value',
+        linkjoin: 'synthetic-private-invite',
+      },
     });
     const paymentSettings = await history('configuration_row', {
       schema: 'mirza.PaySetting.v1',
@@ -441,6 +446,8 @@ describe('the legacy data compaction (E1)', () => {
       fields: { ValuePay: '[redacted]' },
     });
     expect(JSON.stringify(historical)).not.toContain('synthetic-sensitive-value');
+    expect(JSON.stringify(historical)).not.toContain('synthetic-provider-value');
+    expect(JSON.stringify(historical)).not.toContain('synthetic-private-invite');
 
     // One audit row per BATCH (batch size 2): 1 dedup, 2 dropped → one batch,
     // 2 stripped → one batch, and the vacuum's proof.
@@ -807,6 +814,8 @@ describe('the legacy data compaction (E1)', () => {
       );
     }
     // The TYPE alone is no twin: `discount_usage` also carries `Giftcodeconsumed` rows.
+    await typed('payment', 'Payment_report', 'array', { fields_raw: { options: ['a', 'b'] } });
+    kept.push(await raw('Payment_report', 'array', { options: ['b', 'a'] }));
     await typed('discount_usage', 'Giftcodeconsumed', '9');
     kept.push(await raw('discount_sell_used', '9'));
     // Exact spelling: `Requestagent` and `requestagent` are two tables. The twin's type is
@@ -861,7 +870,7 @@ describe('the legacy data compaction (E1)', () => {
                'source_pk', g::text,
                'provenance', jsonb_build_object('source_table', 'Payment_report', 'source_pk', g::text),
                CASE WHEN kind = 'archive_row' THEN 'fields' ELSE 'fields_raw' END,
-               jsonb_build_object('id_user', g, 'price', g * 1000, 'note', ${pad(400)})),
+               jsonb_build_object('id_user', g::text, 'price', (g * 1000)::text, 'note', ${pad(400)})),
              now()
         FROM generate_series(1, ${rows}) AS g, (VALUES ('payment'), ('archive_row')) AS k(kind)`);
     await ctx.container.database.db.execute(sql`

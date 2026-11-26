@@ -58,8 +58,10 @@ export class DrizzleIdempotencyStore implements IdempotencyStore {
     namespace: IdempotencyNamespace,
     key: string,
     requestHash: string,
+    tx?: unknown,
   ): Promise<IdempotencyRecord<TResult> | null> {
-    const [row] = await this.db
+    const executor = (tx as TransactionScope | undefined)?.tx ?? this.db;
+    const [row] = await executor
       .select()
       .from(requestIdempotency)
       .where(
