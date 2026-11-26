@@ -2,7 +2,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { openNxpkg, type NxpkgSecret } from '../../apps/api/src/infrastructure/nxpkg';
+import {
+  encodeKeyFile,
+  openNxpkg,
+  type NxpkgSecret,
+} from '../../apps/api/src/infrastructure/nxpkg';
 import {
   planHistoryFiles,
   readHistoryRecord,
@@ -78,11 +82,9 @@ describe('the package from the current Mirza converter', () => {
 
   it('rejects the wrong key and a corrupted encrypted package', async () => {
     const original = join(fixtures, 'synthetic-keyfile.nxpkg');
-    await expect(openNxpkg(original, { rawKey: newRawKey() }, options(work))).rejects.toMatchObject(
-      {
-        code: 'NXPKG_WRONG_KEY',
-      },
-    );
+    await expect(
+      openNxpkg(original, { keyFileText: newRawKey().keyFileText }, options(work)),
+    ).rejects.toMatchObject({ code: 'NXPKG_WRONG_KEY' });
     const damaged = join(work, 'corrupted.nxpkg');
     const bytes = await readFile(original);
     const offset = bytes.length - 1;
