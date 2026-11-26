@@ -504,8 +504,9 @@ and adapters as §4 — with these differences:
   recovery, is not a verdict: the import waits APPROVED. Restoring that backup on the same page
   is how the import is undone. Both backups carry the import id from the start of their run.
   The verified archives stay protected during the import and for 30 days after completion.
-  If an apply fails after operational writes may have begun, its verified rollback point is
-  protected until a proven recovery or a subsequent clean import of that source. See
+  If an apply fails after operational writes may have begun or finishes with discrepancies,
+  its verified rollback point is protected until a successful restore of that exact backup
+  or a subsequent clean import of the same source into the same tenant. See
   [backup retention](../backup.md#restoring-a-mirza-backup-on-the-same-page).
 - **Installation-wide write freeze while APPLYING.** The container's write gate answers
   `legacy-migration:<id>` while any import is APPLYING, so every durable write in every process is

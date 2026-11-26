@@ -89,9 +89,11 @@ After unfreeze, prefer a forward fix; a rollback needs the owner's explicit deci
 settlement.
 
 The restore page's automated import protects its verified rollback archive on the server
-for 30 days after a completed import, and through recovery of a failed apply that may have
-written data. Before relying on a rollback point beyond the window, download and verify the
-encrypted archive. Store its password separately. See
+for 30 days after a completed import, and until verified resolution of an apply that may have
+written data before failing or finished with discrepancies. A completed recovery can use a
+separately saved copy with the same backup id and dump checksum. Before relying on a rollback
+point beyond the window, download and verify the encrypted archive. Store its password
+separately. See
 [migration backup retention](../backup.md#restoring-a-mirza-backup-on-the-same-page).
 
 ## Step R0 — stop traffic

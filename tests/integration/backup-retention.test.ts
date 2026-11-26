@@ -9,7 +9,10 @@ import {
   legacyNxpkgImports,
   recoveryRequests,
 } from '../../apps/api/src/infrastructure/persistence/schema';
-import { DrizzleBackupRunRepository } from '../../apps/api/src/modules/platform/backup/infrastructure/drizzle-backup-run.repository';
+import {
+  DrizzleBackupRunRepository,
+  LEGACY_LOCAL_ONLY_DETAIL,
+} from '../../apps/api/src/modules/platform/backup/infrastructure/drizzle-backup-run.repository';
 
 /**
  * Retention for `backup_runs` — ADR-0027.
@@ -644,12 +647,25 @@ describe('backup run retention', () => {
     it('excludes the verified archive from competing passes even before the executor records its id', async () => {
       const importId = await migration();
       const before = await oldArchive('PRE_RESTORE', importId);
-      const unrelated = await oldArchive('MANUAL');
+      const olderImport = await oldArchive('MANUAL', undefined, new Date(OLD.getTime() - 1));
+      const unbound = await oldArchive('MANUAL');
+      const unrelated = await insert({
+        state: 'SUCCEEDED',
+        startedAt: OLD,
+        finishedAt: OLD,
+        pruned: false,
+      });
+      await context.container.database.db.execute(sql`
+        UPDATE backup_runs SET delivery_reason = NULL, delivery_detail = ${LEGACY_LOCAL_ONLY_DETAIL}
+         WHERE id = ${unbound}`);
       const passes = await Promise.all([
         offered(),
         offered(NOW, new DrizzleBackupRunRepository(context.container.database.db)),
       ]);
-      expect(passes).toEqual([[unrelated], [unrelated]]);
+      expect(passes).toEqual([
+        [olderImport, unrelated],
+        [olderImport, unrelated],
+      ]);
 
       // The next executor runs after a lost lease, with no process-local protection state.
       await context.container.database.db.execute(sql`
@@ -657,8 +673,9 @@ describe('backup run retention', () => {
            SET status = 'APPLYING', pre_import_backup_run_id = ${before}
          WHERE id = ${importId}`);
       const after = await oldArchive('MANUAL', importId);
-      expect(await offered()).toEqual([unrelated]);
+      expect(await offered()).toEqual([olderImport, unrelated]);
       expect((await context.container.backupRuns.byId(before))?.archivePrunedAt).toBeNull();
+      expect((await context.container.backupRuns.byId(unbound))?.archivePrunedAt).toBeNull();
       expect((await context.container.backupRuns.byId(after))?.archivePrunedAt).toBeNull();
     });
 
@@ -699,6 +716,18 @@ describe('backup run retention', () => {
       });
       expect((await offered()).sort()).toEqual([busyHolder, first, unverified].sort());
       expect(await offered()).not.toContain(retry);
+      const expired = new Date(RECENT.getTime() + 30 * 24 * 3_600_000);
+      expect(await offered(expired)).toContain(retry);
+      expect(await offered(expired)).not.toContain(before);
+
+      await migration({
+        status: 'COMPLETED',
+        packageSourceFingerprint: 'different-source',
+        finishedAt: NOW,
+      });
+      expect(await offered(expired)).not.toContain(before);
+      await migration({ status: 'COMPLETED', finishedAt: NOW });
+      expect(await offered(expired)).toContain(before);
     });
 
     it('keeps a failed apply rollback point until recovery succeeds and releases a precheck-only failure', async () => {
@@ -721,14 +750,19 @@ describe('backup run retention', () => {
       expect(await offered()).toEqual([precheck]);
 
       const id = randomUUID();
+      const archiveChecksum = 'd'.repeat(64);
+      await context.container.database.db.execute(sql`
+        UPDATE backup_runs SET checksum = ${archiveChecksum} WHERE id = ${failed}`);
       await context.container.database.db.insert(recoveryRequests).values({
         id,
         tenantId: SEED_IDS.tenantA,
         requestedByAdminId: adminId,
-        source: 'LOCAL_RUN',
+        source: 'UPLOAD',
         state: 'FAILED',
         stage: 'CUTOVER',
         backupId: failed,
+        artifactChecksum: 'e'.repeat(64),
+        verifiedAt: RECENT,
         createdAt: RECENT,
         updatedAt: RECENT,
         finishedAt: RECENT,
@@ -740,6 +774,9 @@ describe('backup run retention', () => {
            SET state = 'SUCCEEDED', failure_code = NULL, cutover_at = ${RECENT},
                displaced_database = 'synthetic_displaced'
          WHERE id = ${id}`);
+      expect(await offered()).toEqual([precheck]);
+      await context.container.database.db.execute(sql`
+        UPDATE recovery_requests SET artifact_checksum = ${archiveChecksum} WHERE id = ${id}`);
       expect((await offered()).sort()).toEqual([failed, precheck].sort());
     });
 

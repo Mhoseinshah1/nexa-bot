@@ -1103,7 +1103,8 @@ its own evidence would be a recovery nobody could audit.
 
 The «عملیات بازیابی» card also takes a Mirza `.nxpkg` from Mirza2Nexa (Phase 7). It is NOT a
 `.nxb` and does not replace the database: it is the Fresh Migration importer
-(`docs/legacy-migration/nxpkg-importer.md` §10), executed by the `migration` role, into a
+(`docs/legacy-migration/nxpkg-importer.md` §10), executed by the deployed `recovery` role
+(the standalone `migration` role runs it during rehearsals), into a
 NEXA that holds no operational data yet (a non-empty installation is refused; nothing is deleted).
 Before it writes anything it takes a verified `PRE_RESTORE` backup through this pipeline
 (`preImportBackupRunId`; restoring it here undoes the import), and while it applies the whole
@@ -1123,15 +1124,19 @@ restarts. After completion, the final verified pre- and post-import archives sta
 least 30 days after the import finishes. When a worker verified a post-import archive but
 stopped before recording its id, the most recent verified post-import attempt can fill that
 role. An unrelated backup that held the pipeline does not count as a post-import archive.
-Archives already linked by import records before this change receive the same protection.
+Archives linked by earlier versions receive the same protection. During an active approval
+or apply, housekeeping also keeps older unlinked local-only migration archives started
+since that approval. The recovery page copies uploaded bytes to its own workspace before
+registering a verified backup id, so that recovery does not depend on the original local file.
 
-An unsuccessful import that may have started writing keeps its verified rollback point
-until a successful restore from that archive or a subsequent clean import of the same
-source into the same tenant. A failure recorded at `APPLY_PRECHECK` occurred before
-operational writes. Once the import no longer needs an archive, the normal age, count and
-local-copy rules apply. Download the encrypted archive and keep its password separately
-when the recovery plan needs another copy or a longer window. Check disk capacity when
-deferring resolution of an import failure.
+A failed apply that may have started writing, or an import completed with discrepancies,
+keeps its verified rollback point until a recovery succeeds with the same manifest backup id
+and verified dump checksum or a subsequent clean import of the same source into the same
+tenant succeeds. The recovery can use a separately saved and uploaded copy of that archive.
+A failure recorded at `APPLY_PRECHECK` occurred before operational writes. The normal age,
+count and local-copy rules apply after protection ends. A manual remediation with neither
+durable result leaves the rollback point protected. Download and verify the encrypted archive
+when the recovery plan needs another copy or a longer window. Store its password separately.
 
 **A `deliver: false` run announces nothing.** Its `backup.run_ok` / `backup.run_failed` (and a
 cleanup condition) are recorded on the operational-event writer WITHOUT the projection to the

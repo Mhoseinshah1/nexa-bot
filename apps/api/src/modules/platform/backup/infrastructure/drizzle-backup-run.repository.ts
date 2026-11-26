@@ -75,8 +75,20 @@ function unprotectedByMigration(run: SQL, now: Date): SQL {
     SELECT 1 FROM ${legacyNxpkgImports} AS migration
      WHERE ${run}.state = 'SUCCEEDED' AND ${run}.verified_at IS NOT NULL
        AND (
-         (migration.status IN ('APPROVED', 'APPLYING') AND
-           (migration.id = ${run}.legacy_import_id OR migration.pre_import_backup_run_id = ${run}.id))
+         (migration.status IN ('APPROVED', 'APPLYING') AND (
+           migration.id = ${run}.legacy_import_id OR migration.pre_import_backup_run_id = ${run}.id
+           OR (
+             -- An older worker could finish the backup before recording either link.
+             -- Hold unbound local-only import backups that could belong to this approval.
+             ${run}.legacy_import_id IS NULL AND ${run}.started_at >= migration.approved_at
+             AND ${run}.trigger IN ('PRE_RESTORE', 'MANUAL')
+             AND ${run}.delivery_state = 'NOT_ATTEMPTED'
+             AND (
+               ${run}.delivery_reason = 'LOCAL_ONLY_IMPORT' OR
+               (${run}.delivery_reason IS NULL AND ${run}.delivery_detail = ${LEGACY_LOCAL_ONLY_DETAIL})
+             )
+           )
+         ))
          OR (
            migration.status IN ('COMPLETED', 'COMPLETED_WITH_DISCREPANCY')
            AND migration.finished_at > ${rollbackCutoff}
@@ -99,13 +111,18 @@ function unprotectedByMigration(run: SQL, now: Date): SQL {
            )
          )
          OR (
-           migration.status = 'FAILED' AND migration.pre_import_backup_run_id = ${run}.id
-           -- APPLY_PRECHECK is before the first operational write. Missing/unknown phases
-           -- on old rows are treated as potentially interrupted after writing.
-           AND (migration.progress->>'phase') IS DISTINCT FROM 'APPLY_PRECHECK'
+           migration.pre_import_backup_run_id = ${run}.id
+           AND (
+             migration.status = 'COMPLETED_WITH_DISCREPANCY' OR
+             -- APPLY_PRECHECK is before the first operational write. Missing/unknown phases
+             -- on old rows are treated as potentially interrupted after writing.
+             (migration.status = 'FAILED' AND
+               (migration.progress->>'phase') IS DISTINCT FROM 'APPLY_PRECHECK')
+           )
            AND NOT EXISTS (
              SELECT 1 FROM ${recoveryRequests} AS restored
               WHERE restored.state = 'SUCCEEDED' AND restored.backup_id = ${run}.id
+                AND restored.verified_at IS NOT NULL AND restored.artifact_checksum = ${run}.checksum
                 AND restored.cutover_at > migration.finished_at
            )
            AND NOT EXISTS (
