@@ -502,7 +502,11 @@ and adapters as §4 — with these differences:
   APPLYING row), so a resumed import never takes a second one. Not taken and verified →
   `FAILED` / `PRE_IMPORT_BACKUP_FAILED`, nothing written. A busy pipeline, or a confirmed
   recovery, is not a verdict: the import waits APPROVED. Restoring that backup on the same page
-  is how the import is undone. The post-import backup is unchanged.
+  is how the import is undone. Both backups carry the import id from the start of their run.
+  The verified archives stay protected during the import and for 30 days after completion.
+  If an apply fails after operational writes may have begun, its verified rollback point is
+  protected until a proven recovery or a subsequent clean import of that source. See
+  [backup retention](../backup.md#restoring-a-mirza-backup-on-the-same-page).
 - **Installation-wide write freeze while APPLYING.** The container's write gate answers
   `legacy-migration:<id>` while any import is APPLYING, so every durable write in every process is
   refused with `recovery.quiesced` and the outbox relay idles (nothing is dispatched to anyone

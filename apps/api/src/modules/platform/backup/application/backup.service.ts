@@ -424,6 +424,8 @@ export class BackupService {
        * never as a failed delivery. Absent: `REQUESTED`.
        */
       readonly localOnly?: 'IMPORT' | 'SERVER_MOVE';
+      /** Associates the local-only run with the import before the archive is created. */
+      readonly legacyImportId?: string;
       /**
        * E1: the headline the delivered parts and summary carry instead of «بکاپ» — the
        * one-time «آرشیو ربات قبلی» the legacy compaction takes before deleting anything.
@@ -446,6 +448,16 @@ export class BackupService {
         message: 'A backup sealed with a one-time password is never delivered.',
       });
     }
+    if (
+      options.legacyImportId !== undefined &&
+      (options.deliver !== false || options.localOnly !== 'IMPORT')
+    ) {
+      throw new NexaError({
+        kind: 'INTERNAL',
+        code: PLATFORM_ERROR_CODES.BACKUP_VERIFICATION_FAILED,
+        message: 'A migration backup must stay on this server.',
+      });
+    }
     const sealPassword = options.sealPassword;
     // Release any lock whose owner died before it could. Done first, and by
     // FAILING the abandoned run rather than adopting it: its files belong to a
@@ -461,6 +473,7 @@ export class BackupService {
       trigger,
       leaseOwner: this.deps.leaseOwner,
       now: startedAt,
+      ...(options.legacyImportId === undefined ? {} : { legacyImportId: options.legacyImportId }),
     });
     if (!claim.claimed) {
       return { kind: 'BUSY', holder: claim.holder };

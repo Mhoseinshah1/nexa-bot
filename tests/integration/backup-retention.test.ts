@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
-import { createTestContext, type TestContext } from './harness';
+import { createAdmin, createTestContext, tenantA, type TestContext } from './harness';
 import { SEED_IDS } from '../../apps/api/src/infrastructure/persistence/seed';
-import { backupRuns } from '../../apps/api/src/infrastructure/persistence/schema';
+import {
+  backupRunParts,
+  backupRuns,
+  legacyNxpkgImports,
+  recoveryRequests,
+} from '../../apps/api/src/infrastructure/persistence/schema';
 import { DrizzleBackupRunRepository } from '../../apps/api/src/modules/platform/backup/infrastructure/drizzle-backup-run.repository';
 
 /**
@@ -484,6 +489,7 @@ describe('backup run retention', () => {
     const candidates = async (input: { keepCount: number; protectedIds?: string[] }) =>
       (
         await runs.archivePruneCandidates({
+          now: NOW,
           finishedBefore: KEEP_BEFORE,
           keepCount: input.keepCount,
           protectedIds: input.protectedIds ?? [],
@@ -547,6 +553,221 @@ describe('backup run retention', () => {
       expect(await runs.markArchivePruned({ id: done, now: NOW })).toBe(false);
       expect(await runs.markArchivePruned({ id: running, now: NOW })).toBe(false);
       expect((await runs.byId(done))?.archivePrunedAt?.toISOString()).toBe(NOW.toISOString());
+    });
+  });
+
+  describe('Mirza migration backup protection', () => {
+    const OLD = ancient(90);
+    const RECENT = new Date(NOW.getTime() - 24 * 3_600_000);
+    let adminId: string;
+
+    beforeEach(async () => {
+      const admin = await createAdmin(context.container, tenantA, {
+        username: 'migration-retention-owner',
+        roleKeys: ['owner'],
+      });
+      adminId = admin.id;
+      // A verified archive outside the import is newer than any protected archive.
+      await insert({ state: 'SUCCEEDED', startedAt: NOW, finishedAt: NOW, pruned: false });
+    });
+
+    async function migration(
+      values: Partial<typeof legacyNxpkgImports.$inferInsert> = {},
+    ): Promise<string> {
+      const id = randomUUID();
+      await context.container.database.db.insert(legacyNxpkgImports).values({
+        id,
+        tenantId: SEED_IDS.tenantA,
+        status: 'APPROVED',
+        fileName: 'synthetic.nxpkg',
+        filePath: '/synthetic/retention.nxpkg',
+        fileSha256: 'a'.repeat(64),
+        fileBytes: 1n,
+        packageSourceFingerprint: 'synthetic-source',
+        approvedAt: OLD,
+        approvedByAdminId: adminId,
+        approvedDryRunSha256: 'b'.repeat(64),
+        requestedByAdminId: adminId,
+        createdAt: OLD,
+        updatedAt: OLD,
+        ...values,
+      });
+      return id;
+    }
+
+    async function oldArchive(
+      trigger: 'PRE_RESTORE' | 'MANUAL',
+      legacyImportId?: string,
+      startedAt = OLD,
+    ): Promise<string> {
+      const id = randomUUID();
+      const repository = context.container.backupRuns;
+      expect(
+        (
+          await repository.start({
+            id,
+            trigger,
+            leaseOwner: 'migration-retention-test',
+            now: startedAt,
+            ...(legacyImportId === undefined ? {} : { legacyImportId }),
+          })
+        ).claimed,
+      ).toBe(true);
+      await repository.finish({
+        id,
+        state: 'SUCCEEDED',
+        stage: 'CLEANUP',
+        leaseOwner: 'migration-retention-test',
+        now: startedAt,
+        verifiedAt: startedAt,
+        deliveryState: 'NOT_ATTEMPTED',
+        deliveryReason: 'LOCAL_ONLY_IMPORT',
+        cleanupOk: true,
+      });
+      return id;
+    }
+
+    async function offered(
+      now = NOW,
+      repository = context.container.backupRuns,
+    ): Promise<string[]> {
+      const rows = await repository.archivePruneCandidates({
+        now,
+        finishedBefore: new Date(now.getTime() - 3 * 24 * 3_600_000),
+        keepCount: 1,
+        protectedIds: [],
+        limit: 100,
+      });
+      return rows.map((row) => row.id);
+    }
+
+    it('excludes the verified archive from competing passes even before the executor records its id', async () => {
+      const importId = await migration();
+      const before = await oldArchive('PRE_RESTORE', importId);
+      const unrelated = await oldArchive('MANUAL');
+      const passes = await Promise.all([
+        offered(),
+        offered(NOW, new DrizzleBackupRunRepository(context.container.database.db)),
+      ]);
+      expect(passes).toEqual([[unrelated], [unrelated]]);
+
+      // The next executor runs after a lost lease, with no process-local protection state.
+      await context.container.database.db.execute(sql`
+        UPDATE legacy_nxpkg_imports
+           SET status = 'APPLYING', pre_import_backup_run_id = ${before}
+         WHERE id = ${importId}`);
+      const after = await oldArchive('MANUAL', importId);
+      expect(await offered()).toEqual([unrelated]);
+      expect((await context.container.backupRuns.byId(before))?.archivePrunedAt).toBeNull();
+      expect((await context.container.backupRuns.byId(after))?.archivePrunedAt).toBeNull();
+    });
+
+    it('honours claimed run ids from before the change and releases them after the rollback window', async () => {
+      const before = await oldArchive('PRE_RESTORE');
+      const after = await oldArchive('MANUAL');
+      await migration({
+        status: 'COMPLETED',
+        finishedAt: RECENT,
+        preImportBackupRunId: before,
+        backupRunId: after,
+        progress: { phase: 'BACKUP', backup: 'TAKEN' },
+      });
+      expect(await offered()).toEqual([]);
+      const expires = new Date(RECENT.getTime() + 30 * 24 * 3_600_000);
+      expect(await offered(new Date(expires.getTime() - 1))).toEqual([]);
+      expect((await offered(expires)).sort()).toEqual([before, after].sort());
+    });
+
+    it('protects only the verified fallback post-import run when the final attempt was busy', async () => {
+      const before = await oldArchive('PRE_RESTORE');
+      const busyHolder = await oldArchive('MANUAL');
+      const importId = await migration({
+        status: 'COMPLETED_WITH_DISCREPANCY',
+        finishedAt: RECENT,
+        preImportBackupRunId: before,
+        backupRunId: busyHolder, // Earlier builds could record the unrelated holder's id.
+        progress: { phase: 'BACKUP', backup: 'BUSY' },
+      });
+      const first = await oldArchive('MANUAL', importId, new Date(OLD.getTime() - 1));
+      const retry = await oldArchive('MANUAL', importId);
+      const unverified = await insert({
+        state: 'SUCCEEDED',
+        startedAt: OLD,
+        finishedAt: OLD,
+        verified: false,
+        pruned: false,
+      });
+      expect((await offered()).sort()).toEqual([busyHolder, first, unverified].sort());
+      expect(await offered()).not.toContain(retry);
+    });
+
+    it('keeps a failed apply rollback point until recovery succeeds and releases a precheck-only failure', async () => {
+      const failed = await oldArchive('PRE_RESTORE');
+      const precheck = await oldArchive('PRE_RESTORE');
+      await migration({
+        status: 'FAILED',
+        finishedAt: OLD,
+        preImportBackupRunId: failed,
+        errorCode: 'IMPORT_FAILED',
+        progress: { phase: 'APPLY_IMPORT' },
+      });
+      await migration({
+        status: 'FAILED',
+        finishedAt: OLD,
+        preImportBackupRunId: precheck,
+        errorCode: 'IMPORT_FAILED',
+        progress: { phase: 'APPLY_PRECHECK' },
+      });
+      expect(await offered()).toEqual([precheck]);
+
+      const id = randomUUID();
+      await context.container.database.db.insert(recoveryRequests).values({
+        id,
+        tenantId: SEED_IDS.tenantA,
+        requestedByAdminId: adminId,
+        source: 'LOCAL_RUN',
+        state: 'FAILED',
+        stage: 'CUTOVER',
+        backupId: failed,
+        createdAt: RECENT,
+        updatedAt: RECENT,
+        finishedAt: RECENT,
+        failureCode: 'recovery.cutover_failed',
+      });
+      expect(await offered()).toEqual([precheck]);
+      await context.container.database.db.execute(sql`
+        UPDATE recovery_requests
+           SET state = 'SUCCEEDED', failure_code = NULL, cutover_at = ${RECENT},
+               displaced_database = 'synthetic_displaced'
+         WHERE id = ${id}`);
+      expect((await offered()).sort()).toEqual([failed, precheck].sort());
+    });
+
+    it('honours migration protection even in the delivered-copy query', async () => {
+      const before = await oldArchive('PRE_RESTORE');
+      // A historical row may have delivery evidence. Make it otherwise eligible.
+      await context.container.database.db.execute(sql`
+        UPDATE backup_runs SET delivery_state = 'SUCCEEDED', part_count = 1 WHERE id = ${before}`);
+      await context.container.database.db.insert(backupRunParts).values({
+        backupId: before,
+        partNumber: 1,
+        filename: 'synthetic.7z',
+        rangeStart: 0n,
+        bytes: 1n,
+        sha256: 'c'.repeat(64),
+        deliveryState: 'SUCCEEDED',
+        telegramMessageId: 1n,
+      });
+      const deliveryCandidates = () =>
+        context.container.backupRuns.deliveredCopyPruneCandidates({
+          now: NOW,
+          keepDelivered: 0,
+          protectedIds: [],
+          limit: 100,
+        });
+      expect(await deliveryCandidates()).toEqual([{ id: before }]);
+      await migration({ status: 'APPLYING', preImportBackupRunId: before });
+      expect(await deliveryCandidates()).toEqual([]);
     });
   });
 });

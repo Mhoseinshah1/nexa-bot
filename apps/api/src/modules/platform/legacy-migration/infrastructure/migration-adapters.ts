@@ -25,7 +25,11 @@ export class PipelineBackupPort implements BackupPort {
     private readonly pipeline: {
       run(
         trigger: BackupTrigger,
-        options?: { readonly deliver?: boolean; readonly localOnly?: 'IMPORT' },
+        options?: {
+          readonly deliver?: boolean;
+          readonly localOnly?: 'IMPORT';
+          readonly legacyImportId?: string;
+        },
       ): Promise<
         | { readonly kind: 'BUSY'; readonly holder: { readonly id: string } }
         | {
@@ -41,8 +45,11 @@ export class PipelineBackupPort implements BackupPort {
     private readonly quiesced: () => Promise<boolean>,
   ) {}
 
-  async runBeforeImport(): ReturnType<BackupPort['runBeforeImport']> {
-    const outcome = await this.pipeline.run('PRE_RESTORE', LOCAL_ONLY);
+  async runBeforeImport(importId: string): ReturnType<BackupPort['runBeforeImport']> {
+    const outcome = await this.pipeline.run('PRE_RESTORE', {
+      ...LOCAL_ONLY,
+      legacyImportId: importId,
+    });
     if (outcome.kind === 'BUSY') return { outcome: 'BUSY', runId: outcome.holder.id };
     return {
       outcome:
@@ -51,12 +58,13 @@ export class PipelineBackupPort implements BackupPort {
     };
   }
 
-  async runAfterImport(): ReturnType<BackupPort['runAfterImport']> {
+  async runAfterImport(importId: string): ReturnType<BackupPort['runAfterImport']> {
     if (await this.quiesced()) return { outcome: 'SKIPPED_QUIESCED', runId: null };
-    const outcome = await this.pipeline.run('MANUAL', LOCAL_ONLY);
-    if (outcome.kind === 'BUSY') return { outcome: 'BUSY', runId: outcome.holder.id };
+    const outcome = await this.pipeline.run('MANUAL', { ...LOCAL_ONLY, legacyImportId: importId });
+    if (outcome.kind === 'BUSY') return { outcome: 'BUSY', runId: null };
     return {
-      outcome: outcome.run.state === 'SUCCEEDED' ? 'TAKEN' : 'FAILED',
+      outcome:
+        outcome.run.state === 'SUCCEEDED' && outcome.run.verifiedAt !== null ? 'TAKEN' : 'FAILED',
       runId: outcome.run.id,
     };
   }

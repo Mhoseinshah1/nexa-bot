@@ -211,7 +211,7 @@ describe('Mirza restore through the restore page, at scale', () => {
         materialize: container.legacyMaterializePort,
         botLink: container.legacyBotLinkPort,
         backup: {
-          runBeforeImport: async () => {
+          runBeforeImport: async (importId) => {
             atBackup.push({
               customers: await count('customers'),
               status: (
@@ -220,9 +220,9 @@ describe('Mirza restore through the restore page, at scale', () => {
                 )
               ).rows[0]?.status,
             });
-            return pipeline.runBeforeImport();
+            return pipeline.runBeforeImport(importId);
           },
-          runAfterImport: () => pipeline.runAfterImport(),
+          runAfterImport: (importId) => pipeline.runAfterImport(importId),
         },
         recoveryActive: async () => (await container.recoveryRequests.installationLock()) !== null,
         latestCutoverAt: () => container.recoveryRequests.latestCutoverAt(),

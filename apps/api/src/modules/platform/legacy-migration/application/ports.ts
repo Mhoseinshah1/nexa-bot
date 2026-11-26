@@ -558,12 +558,12 @@ export interface BackupPort {
    * `TAKEN` only for a run that SUCCEEDED with its archive verified (VERIFY_RESTORE);
    * `BUSY` when another backup holds the pipeline's lock; `FAILED` otherwise.
    */
-  runBeforeImport(): Promise<{
+  runBeforeImport(importId: string): Promise<{
     readonly outcome: 'TAKEN' | 'BUSY' | 'FAILED';
     readonly runId: string | null;
   }>;
   /** The standard backup after a completed import, honouring the recovery quiesce. */
-  runAfterImport(): Promise<{
+  runAfterImport(importId: string): Promise<{
     readonly outcome: LegacyMigrationBackupOutcome;
     readonly runId: string | null;
   }>;

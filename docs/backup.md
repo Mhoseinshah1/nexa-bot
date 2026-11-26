@@ -794,7 +794,8 @@ verified AND older than the days. Whatever the settings say, these are never
 removed: the newest verified archive (its own clause, independent of the count),
 a run still in flight, a run whose delivery outcome is `OUTCOME_UNKNOWN`, and any
 backup an unfinished recovery names (its pre-restore backup, or the archive it is
-restoring). FAILED runs' directories (normally already empty) are handled the
+restoring). Verified migration archives have the additional protection below.
+FAILED runs' directories (normally already empty) are handled the
 same way.
 
 **The two retentions are coherent.** The directory goes first, then the run row
@@ -1102,7 +1103,7 @@ its own evidence would be a recovery nobody could audit.
 
 The «عملیات بازیابی» card also takes a Mirza `.nxpkg` from Mirza2Nexa (Phase 7). It is NOT a
 `.nxb` and does not replace the database: it is the Fresh Migration importer
-(`docs/legacy-migration/nxpkg-importer.md` §10), executed by this same `recovery` role, into a
+(`docs/legacy-migration/nxpkg-importer.md` §10), executed by the `migration` role, into a
 NEXA that holds no operational data yet (a non-empty installation is refused; nothing is deleted).
 Before it writes anything it takes a verified `PRE_RESTORE` backup through this pipeline
 (`preImportBackupRunId`; restoring it here undoes the import), and while it applies the whole
@@ -1114,6 +1115,23 @@ both ever committed the recovery executor claims the restore and fails it at onc
 protective one and the one after — run with `deliver: false`: verified and kept on this server,
 recorded `NOT_ATTEMPTED`, never sent to Telegram (a restore sends nothing to Telegram, and the
 archive holds every imported customer). Download them from the history like any local archive.
+
+**Local retention during migration.** The backup run records its import id before dumping.
+Housekeeping reads that association and the migration state in its candidate query. An
+`APPROVED` or `APPLYING` import keeps its verified archives across retries and process
+restarts. After completion, the final verified pre- and post-import archives stay for at
+least 30 days after the import finishes. When a worker verified a post-import archive but
+stopped before recording its id, the most recent verified post-import attempt can fill that
+role. An unrelated backup that held the pipeline does not count as a post-import archive.
+Archives already linked by import records before this change receive the same protection.
+
+An unsuccessful import that may have started writing keeps its verified rollback point
+until a successful restore from that archive or a subsequent clean import of the same
+source into the same tenant. A failure recorded at `APPLY_PRECHECK` occurred before
+operational writes. Once the import no longer needs an archive, the normal age, count and
+local-copy rules apply. Download the encrypted archive and keep its password separately
+when the recovery plan needs another copy or a longer window. Check disk capacity when
+deferring resolution of an import failure.
 
 **A `deliver: false` run announces nothing.** Its `backup.run_ok` / `backup.run_failed` (and a
 cleanup condition) are recorded on the operational-event writer WITHOUT the projection to the

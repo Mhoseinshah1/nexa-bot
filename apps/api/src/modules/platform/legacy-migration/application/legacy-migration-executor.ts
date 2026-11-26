@@ -1113,7 +1113,7 @@ export class LegacyMigrationExecutor {
     }
     let backup: Awaited<ReturnType<BackupPort['runBeforeImport']>>;
     try {
-      backup = await this.deps.backup.runBeforeImport();
+      backup = await this.deps.backup.runBeforeImport(row.id);
     } catch (error) {
       if (error instanceof LegacyMigrationNotWired) throw error;
       this.deps.logger.error(
@@ -1169,7 +1169,7 @@ export class LegacyMigrationExecutor {
   /** The standard backup. Its failure is recorded on the row, never a failed import. */
   private async backup(row: LegacyNxpkgImportRow) {
     try {
-      return await this.deps.backup.runAfterImport();
+      return await this.deps.backup.runAfterImport(row.id);
     } catch (error) {
       if (error instanceof LegacyMigrationNotWired) throw error;
       this.deps.logger.error(
