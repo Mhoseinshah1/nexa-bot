@@ -215,6 +215,7 @@ describe('the automatic cleanup after an import (v0.9.7)', () => {
 
   beforeEach(async () => {
     await ctx.reset();
+    ctx.container.setInstallationTenant(tenantA.tenantId);
     errors.length = 0;
     nowMs = Date.now();
     owner = await createAdmin(ctx.container, tenantA, {

@@ -92,6 +92,7 @@ describe('the legacy data compaction (E1)', () => {
   beforeEach(async () => {
     errors.length = 0;
     await ctx.reset();
+    ctx.container.setInstallationTenant(tenantA.tenantId);
     const owner = await createAdmin(ctx.container, tenantA, {
       username: 'owner-compaction',
       roleKeys: ['owner'],
