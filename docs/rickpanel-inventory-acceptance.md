@@ -196,6 +196,45 @@ decisive — and no finding but the informational ones. A `NOT_A_PAGE` list is `
 - **`G6_HOLDS`** — record the JSON and the panel version below; the four inferred facts hold on
   this panel at this size.
 
+## Verify connection files
+
+Use a controlled existing service in a staging tenant before enabling files-only
+delivery on RickPanel. Choose an imported service to check its stored provider
+account binding as well.
+
+```bash
+$C exec -T api node dist/rickpanel-probe.cli.js --panel <panel-id> --files <service-id>
+```
+
+Pass the Nexa service UUID from the Web Admin service detail URL. Use
+`--tenant <slug>` when the panel and service belong to a secondary tenant.
+The development equivalent is
+`pnpm rickpanel-probe:dev --panel <panel-id> --files <service-id>`.
+
+The probe checks the service's tenant and panel, then uses the customer
+delivery path to fetch one set of files with the stored credential. It checks
+panel status, the files action, the URL policy and the tenant's outbound budget.
+It contacts RickPanel only for the token exchange and the service's files read.
+It sends no customer message, changes no service, and retains no file bytes.
+Run it on a test account since it spends RickPanel's per-account file-read
+allowance. Inventory options apply only to G6.
+
+The JSON result shows usable and failed file counts or a reason code, plus an
+HTTP status when available. Exit 0 means at least one file was accepted by
+the delivery decoder. Inspect any nonzero failed-format count before enabling
+files-only. Exit 1 means retrieval is unavailable or rate-limited. For a 429,
+wait the reported number of seconds before trying again. `FILES_NOT_FOUND` means
+RickPanel answered 404. Check the account, the panel credential's access, and
+whether the panel version offers the endpoint. An invalid response and a
+response with no usable files have separate reason codes. Exit 2 means invalid
+usage. Exit 3 means the supplied service and panel did not match within the tenant
+or the probe could not complete.
+
+Repeat with each relevant panel and service variant. Confirm the files open in
+their intended clients during separate staging acceptance. The result is a
+point-in-time check for the selected account. A files-only panel continues to
+withhold links and QR codes if retrieval fails.
+
 ## Results
 
 _None yet. MANUAL ACCEPTANCE, NOT RUN — no RickPanel credentials in this environment._

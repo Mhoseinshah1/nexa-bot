@@ -478,9 +478,11 @@ export interface BackupArchiveRetentionStore {
    *   - a run whose delivery outcome is unknown — its archive may be the only
    *     thing an operator can reconcile a chat against;
    *   - a run whose directory was already removed;
-   *   - every id in `protectedIds` (an in-progress recovery's backups).
+   *   - every id in `protectedIds` (an in-progress recovery's backups), and protected
+   *     migration runs, from the durable import and backup rows.
    */
   archivePruneCandidates(input: {
+    readonly now: Date;
     readonly finishedBefore: Date;
     readonly keepCount: number;
     readonly protectedIds: readonly string[];
@@ -493,9 +495,11 @@ export interface BackupArchiveRetentionStore {
    * bot's (`TENANT`) archive, a run whose directory is gone,
    * whose recorded part count does not match its part rows, ANY of whose parts lacks a
    * Telegram message id, or that is among the newest `keepDelivered` such runs, or in
-   * `protectedIds`. A run delivered only in part, or not at all, is never a candidate.
+   * `protectedIds`, or protected by the migration retention policy. A run delivered only
+   * in part, or not at all, is never a candidate.
    */
   deliveredCopyPruneCandidates(input: {
+    readonly now: Date;
     readonly keepDelivered: number;
     readonly protectedIds: readonly string[];
     readonly limit: number;
@@ -535,6 +539,8 @@ export interface BackupRunRepository {
      * single-active index decides, so the two scopes never run at once.
      */
     readonly subjectTenantId?: string;
+    /** A local-only installation archive taken for this migration. */
+    readonly legacyImportId?: string;
   }): Promise<StartOutcome>;
 
   /** Advances the stage and refreshes the lease in one write. */

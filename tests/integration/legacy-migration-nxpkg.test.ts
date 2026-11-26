@@ -932,7 +932,7 @@ describe('legacy migration: the executor over a real package', () => {
       materialize: ctx.container.legacyMaterializePort,
       botLink: ctx.container.legacyBotLinkPort,
       backup: {
-        runBeforeImport: async () => {
+        runBeforeImport: async (importId) => {
           atBackup.push({
             customers: await count('customers'),
             status: (
@@ -941,9 +941,9 @@ describe('legacy migration: the executor over a real package', () => {
               )
             ).rows[0]?.status,
           });
-          return pipeline.runBeforeImport();
+          return pipeline.runBeforeImport(importId);
         },
-        runAfterImport: () => pipeline.runAfterImport(),
+        runAfterImport: (importId) => pipeline.runAfterImport(importId),
       },
       recoveryActive: async () => (await container.recoveryRequests.installationLock()) !== null,
       latestCutoverAt: () => container.recoveryRequests.latestCutoverAt(),
@@ -1066,12 +1066,27 @@ describe('legacy migration: the executor over a real package', () => {
     // the import was still APPROVED and before a single customer existed.
     expect(atBackup).toEqual([{ customers: 0, status: 'APPROVED' }]);
     const backupRow = await db.execute<Record<string, unknown>>(
-      sql`SELECT trigger, state, verified_at IS NOT NULL AS verified FROM backup_runs WHERE id = ${backupRunId}`,
+      sql`SELECT trigger, state, verified_at IS NOT NULL AS verified, legacy_import_id, delivery_reason
+           FROM backup_runs WHERE id = ${backupRunId}`,
     );
     expect(backupRow.rows[0]).toEqual({
       trigger: 'PRE_RESTORE',
       state: 'SUCCEEDED',
       verified: true,
+      legacy_import_id: id,
+      delivery_reason: 'LOCAL_ONLY_IMPORT',
+    });
+    expect(done.backupRunId).not.toBeNull();
+    const postBackup = await db.execute<Record<string, unknown>>(
+      sql`SELECT trigger, state, verified_at IS NOT NULL AS verified, legacy_import_id, delivery_reason
+           FROM backup_runs WHERE id = ${done.backupRunId}`,
+    );
+    expect(postBackup.rows[0]).toEqual({
+      trigger: 'MANUAL',
+      state: 'SUCCEEDED',
+      verified: true,
+      legacy_import_id: id,
+      delivery_reason: 'LOCAL_ONLY_IMPORT',
     });
 
     // The freeze is lifted: writes and the relay work again (the positive control).

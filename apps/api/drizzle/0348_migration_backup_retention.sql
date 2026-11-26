@@ -1,0 +1,2 @@
+ALTER TABLE "backup_runs" ADD COLUMN "legacy_import_id" uuid;--> statement-breakpoint
+ALTER TABLE "backup_runs" ADD CONSTRAINT "backup_runs_legacy_import_scope_check" CHECK (legacy_import_id IS NULL OR (archive_scope = 'INSTALLATION' AND trigger IN ('PRE_RESTORE', 'MANUAL')));

@@ -7481,6 +7481,7 @@ export function createContainer(
    */
   const subscriptionFileService = new SubscriptionFileService({
     services: provisioningService,
+    serviceRecords: serviceRepository,
     panels: panelRepository,
     credentials: panelCredentials,
     adapters: providerServiceAdapter,

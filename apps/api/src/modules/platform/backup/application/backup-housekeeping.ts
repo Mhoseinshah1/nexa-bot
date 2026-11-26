@@ -253,6 +253,7 @@ export class BackupHousekeeping {
     const { keepCount, keepDays } = await this.deps.retention();
     const now = this.deps.clock.now();
     const candidates = await this.deps.runs.archivePruneCandidates({
+      now,
       finishedBefore: new Date(now.getTime() - keepDays * 24 * 3_600_000),
       keepCount,
       protectedIds: await this.deps.protectedByRecovery(),
@@ -322,6 +323,7 @@ export class BackupHousekeeping {
     }
     const now = this.deps.clock.now();
     const candidates = await this.deps.runs.deliveredCopyPruneCandidates({
+      now,
       keepDelivered,
       protectedIds: await this.deps.protectedByRecovery(),
       limit: PRUNE_BATCH,

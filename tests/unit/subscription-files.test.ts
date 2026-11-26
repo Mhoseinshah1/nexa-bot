@@ -189,6 +189,7 @@ describe('the service, before any panel is asked', () => {
     const send = vi.fn();
     const built: SubscriptionFileDeps = {
       services: { getForCustomer: vi.fn(async () => service as never) },
+      serviceRecords: { findById: vi.fn(async () => null) },
       panels: {
         find: vi.fn(async () => ({
           panel: {
@@ -235,6 +236,38 @@ describe('the service, before any panel is asked', () => {
     expect(send).not.toHaveBeenCalled();
     expect(sendFile).not.toHaveBeenCalled();
     expect(await files.offered(scope, service as never)).toBe(false);
+  });
+
+  it('does not read panel credentials when an operator probes a non-RickPanel service', async () => {
+    const { built, send } = deps(new MarzbanAdapter(), {
+      serviceRecords: { findById: vi.fn(async () => ({ ...service, tenantId: 't' }) as never) },
+      panels: {
+        find: vi.fn(async () => ({ panel: { providerType: 'marzban' } }) as never),
+        takeProbeBudget: vi.fn(),
+      },
+    });
+    const result = await new SubscriptionFileService(built).probeRickpanel(scope, actor, {
+      serviceId: '019600ab-cdef-7012-8345-6789abcd0402',
+      panelId: service.panelId,
+    });
+    expect(result).toEqual({ outcome: 'UNAVAILABLE', reason: 'NOT_A_RICKPANEL' });
+    expect(built.credentials.read).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('requires permission before an operator probe looks up the service', async () => {
+    const refused = errors.permissionDenied('test.forbidden', 'No permission.');
+    const { built, send } = deps(new RickpanelAdapter(), {
+      guard: { check: vi.fn().mockRejectedValue(refused) } as never,
+    });
+    await expect(
+      new SubscriptionFileService(built).probeRickpanel(scope, actor, {
+        serviceId: '019600ab-cdef-7012-8345-6789abcd0402',
+        panelId: service.panelId,
+      }),
+    ).rejects.toBe(refused);
+    expect(built.serviceRecords.findById).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   /*

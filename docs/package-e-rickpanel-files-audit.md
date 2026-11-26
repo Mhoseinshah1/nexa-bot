@@ -130,8 +130,9 @@ Inside the response, after decoding:
 - The read takes the tenant's outbound panel budget (`takeProbeBudget`, reserve 0), the
   same bound every other panel read spends. A tap that finds it empty is answered
   "unavailable", and nothing is read.
-- **No capability probe is made at all.** Whether a panel offers files is its descriptor's
-  answer, so `meta_only` is never needed and the content limit is spent only by a tap.
+- Normal capability checks use the adapter declaration and, where required, the panel's
+  latest capability announcement. A connection test verifies reachability. The separate
+  files probe verifies retrieval for one existing RickPanel account.
 
 ## 6. The customer (E2)
 
@@ -191,7 +192,9 @@ subscription URL when the operator selects panel captions. Files-only delivery
 omits provider captions and uses plain
 attachment names, including in reseller downloads. It preserves file bytes,
 media types, and ordinary configuration filenames. Live RickPanel behavior
-and any production exposure remain unverified.
+and any production exposure remain unverified. Before enabling files-only on RickPanel,
+verify the endpoint with a controlled existing service.
+[File probe instructions](rickpanel-inventory-acceptance.md#verify-connection-files).
 
 ## 9. Rollback
 

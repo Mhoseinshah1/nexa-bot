@@ -280,6 +280,7 @@ describe('which file carries the caption', () => {
     const sendMediaGroup = vi.fn(async () => ({ outcome: 'DELIVERED' as const }));
     const deps: SubscriptionFileDeps = {
       services: { getForCustomer: vi.fn(async () => service as never) },
+      serviceRecords: { findById: vi.fn(async () => null) },
       panels: {
         find: vi.fn(async () => ({
           panel: {

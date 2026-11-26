@@ -2536,6 +2536,7 @@ describe('the pure rules of the migration role', () => {
 });
 
 describe('PipelineBackupPort.runBeforeImport (Phase 7)', () => {
+  const legacyImportId = 'import-1';
   const port = (
     outcome:
       | { kind: 'BUSY'; holder: { id: string } }
@@ -2564,31 +2565,33 @@ describe('PipelineBackupPort.runBeforeImport (Phase 7)', () => {
       kind: 'COMPLETED',
       run: { id: 'r1', state: 'SUCCEEDED', verifiedAt: new Date('2026-10-10T10:00:00Z') },
     });
-    expect(await verified.port.runBeforeImport()).toEqual({ outcome: 'TAKEN', runId: 'r1' });
+    expect(await verified.port.runBeforeImport(legacyImportId)).toEqual({
+      outcome: 'TAKEN',
+      runId: 'r1',
+    });
     expect(verified.triggers).toEqual(['PRE_RESTORE']);
     // Kept on this server: a Mirza restore sends nothing to Telegram, its backups included —
     // and says so as BY DESIGN (NEXA-BACKUP-DELIVERY: LOCAL_ONLY_IMPORT), never as a failure.
-    const local = { deliver: false, localOnly: 'IMPORT' };
+    const local = { deliver: false, localOnly: 'IMPORT', legacyImportId };
     expect(verified.options).toEqual([local]);
-    await verified.port.runAfterImport();
+    await verified.port.runAfterImport(legacyImportId);
     expect(verified.triggers).toEqual(['PRE_RESTORE', 'MANUAL']);
     expect(verified.options).toEqual([local, local]);
     expect(
       await port({
         kind: 'COMPLETED',
         run: { id: 'r2', state: 'SUCCEEDED', verifiedAt: null },
-      }).port.runBeforeImport(),
+      }).port.runBeforeImport(legacyImportId),
     ).toEqual({ outcome: 'FAILED', runId: 'r2' });
     expect(
       await port({
         kind: 'COMPLETED',
         run: { id: 'r3', state: 'FAILED', verifiedAt: new Date('2026-10-10T10:00:00Z') },
-      }).port.runBeforeImport(),
+      }).port.runBeforeImport(legacyImportId),
     ).toEqual({ outcome: 'FAILED', runId: 'r3' });
-    expect(await port({ kind: 'BUSY', holder: { id: 'r4' } }).port.runBeforeImport()).toEqual({
-      outcome: 'BUSY',
-      runId: 'r4',
-    });
+    const busy = port({ kind: 'BUSY', holder: { id: 'r4' } }).port;
+    expect(await busy.runBeforeImport(legacyImportId)).toEqual({ outcome: 'BUSY', runId: 'r4' });
+    expect(await busy.runAfterImport(legacyImportId)).toEqual({ outcome: 'BUSY', runId: null });
   });
 });
 
