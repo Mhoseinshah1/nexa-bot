@@ -1065,10 +1065,7 @@ export const IMPERSONATION_DENIED_PERMISSIONS = [
   'admins.edit',
   'admins.permissions.edit',
   'panels.credentials.rotate',
-  'backup.run',
-  'backup.download',
-  'recovery.restore',
-  'hosting.manage',
+  ...INSTALLATION_ONLY_PERMISSIONS,
   'data.export',
 ] as const satisfies readonly PermissionKey[];
 
