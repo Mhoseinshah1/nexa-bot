@@ -32,6 +32,7 @@ import {
   migrateOnce,
   resetDatabase,
   tenantA,
+  tenantB,
   testConfig,
 } from './harness';
 
@@ -195,6 +196,43 @@ describe('legacy migration (Mirza .nxpkg)', () => {
     expect(response.statusCode, response.body).toBe(201);
     return { id: legacyMigrationImportResponseSchema.parse(response.json()).import.id, bytes };
   }
+
+  it('refuses a hosted owner at the upload and approval endpoints even with stored grants', async () => {
+    const hosted = await createAdmin(api.container, tenantB, {
+      username: 'hosted-migration-owner',
+      roleKeys: ['owner'],
+    });
+    for (const permission of ['legacy.migration.manage', 'legacy.migration.apply']) {
+      await api.container.database.db.execute(sql`
+        INSERT INTO admin_permission_overrides (tenant_id, admin_id, permission_key, effect, reason, created_at)
+        VALUES (${tenantB.tenantId}, ${hosted.id}, ${permission}, 'GRANT', 'legacy migration test', now())`);
+    }
+    const session = await api.container.auth.login(
+      tenantB,
+      {
+        type: 'API',
+        id: null,
+        label: null,
+        surface: 'WEB',
+        correlationId: 'hosted' as CorrelationId,
+      },
+      { username: hosted.username, password: hosted.password },
+      { ip: null, userAgent: null },
+    );
+    const cookie = `${SESSION_COOKIE_NAME}=${session.token}`;
+    expect((await upload(cookie, randomBytes(10))).statusCode).toBe(403);
+    const own = await uploaded();
+    const approval = await inject({
+      method: 'POST',
+      url: `${API_PREFIX}${LEGACY_MIGRATION_ROUTES.approve(own.id)}`,
+      headers: { cookie, origin: ORIGIN },
+      payload: {},
+    });
+    expect(approval.statusCode).toBe(403);
+    const scope = await api.container.legacyNxpkgImports.active(tenantB.tenantId);
+    expect(scope).toBeNull();
+    expect(await api.container.legacyNxpkgImports.applyingImportId()).toBeNull();
+  });
 
   async function row(id: string) {
     const result = await api.container.database.db.execute<Record<string, unknown>>(
@@ -482,6 +520,7 @@ describe('legacy migration (Mirza .nxpkg)', () => {
   function executorWith(runner: Partial<MigrationRunner>, calls: string[]) {
     const container = api.container;
     return new LegacyMigrationExecutor({
+      installationTenantId: () => tenantA.tenantId,
       repository: container.legacyNxpkgImports,
       workspaces: container.migrationWorkspaces,
       cipher: container.cipher,

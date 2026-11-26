@@ -157,6 +157,7 @@ describe('P1: no presence and no absence without a gap-free walk (Web Admin .nxp
 
   beforeEach(async () => {
     await ctx.reset();
+    ctx.container.setInstallationTenant(tenantA.tenantId);
     for (const entry of await readdir(migrationRoot)) {
       await rm(join(migrationRoot, entry), { recursive: true, force: true });
     }
@@ -494,6 +495,7 @@ describe('P1: no presence and no absence without a gap-free walk (Web Admin .nxp
     const container = ctx.container;
     const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
     const pageService = new LegacyMigrationService({
+      installationTenantId: () => tenantA.tenantId,
       repository: container.legacyNxpkgImports,
       workspaces: container.migrationWorkspaces,
       cipher: container.cipher,
@@ -533,6 +535,7 @@ describe('P1: no presence and no absence without a gap-free walk (Web Admin .nxp
       logger: { warn: () => undefined, error: () => undefined },
     });
     const executor = new LegacyMigrationExecutor({
+      installationTenantId: () => tenantA.tenantId,
       repository: container.legacyNxpkgImports,
       workspaces: container.migrationWorkspaces,
       cipher: container.cipher,

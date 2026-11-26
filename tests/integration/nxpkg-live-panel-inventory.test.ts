@@ -146,6 +146,7 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
 
   beforeEach(async () => {
     await ctx.reset();
+    ctx.container.setInstallationTenant(tenantA.tenantId);
     for (const entry of await readdir(migrationRoot)) {
       await rm(join(migrationRoot, entry), { recursive: true, force: true });
     }
@@ -475,6 +476,7 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
     const container = ctx.container;
     const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
     const pageService = new LegacyMigrationService({
+      installationTenantId: () => tenantA.tenantId,
       repository: container.legacyNxpkgImports,
       workspaces: container.migrationWorkspaces,
       cipher: container.cipher,
@@ -516,6 +518,7 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
       logger: { warn: () => undefined, error: () => undefined },
     });
     const executor = new LegacyMigrationExecutor({
+      installationTenantId: () => tenantA.tenantId,
       repository: container.legacyNxpkgImports,
       workspaces: container.migrationWorkspaces,
       cipher: container.cipher,

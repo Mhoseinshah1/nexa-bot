@@ -1,4 +1,5 @@
 import type { LegacyHistoryRecordType } from '@nexa/contracts';
+import { REDACTED, redactForLog } from '../../../../infrastructure/redaction.js';
 import { EXTRA_LIVE_STATE_FLAGS, LIVE_STATE_FLAGS } from './record-map.js';
 
 /**
@@ -12,9 +13,93 @@ import { EXTRA_LIVE_STATE_FLAGS, LIVE_STATE_FLAGS } from './record-map.js';
  * any field the converter adds tomorrow — is DROPPED, and its path listed in `redacted`. A new
  * field reaches a non-PII reader only by being added here, deliberately.
  *
- * A reader WITH the key gets the record exactly as packaged; that page is audited by the read
- * service. This module never sees that path.
+ * The audited PII view also applies credential redaction to historical configuration.
  */
+
+// PaySetting stores a setting name and its value in separate columns. A credential
+// value in this shape has no sensitive field name of its own. The converter's
+// config_tables.py allowlist defines which names carry public historical values.
+const PUBLIC_PAYMENT_SETTING_KEYS = new Set([
+  'Cartstatus',
+  'Cartstatuspv',
+  'nowpaymentstatus',
+  'digistatus',
+  'statusSwapWallet',
+  'statusaqayepardakht',
+  'statustarnado',
+  'feestatusternado',
+  'zarinpalstatus',
+  'statusiranpay3',
+  'statusiranpay4',
+  'autoconfirmcart',
+  'statusstar',
+  'statusnowpayment',
+  'checkpaycartfirst',
+  'variza_status',
+  'paymentstatussnotverify',
+  'minbalance',
+  'maxbalance',
+  'feeternado',
+  'dailylimitiranpay4',
+  'chashbackcart',
+  'chashbackstar',
+  'chashbackperfect',
+  'chashbackaqaypardokht',
+  'chashbackiranpay1',
+  'chashbackiranpay2',
+  'chashbackiranpay3',
+  'chashbackiranpay4',
+  'chashbackplisio',
+  'chashbackzarinpal',
+  'cashbacknowpayment',
+  'chashbackvariza',
+  ...['min', 'max'].flatMap((bound) =>
+    [
+      'cart',
+      'star',
+      'plisio',
+      'digitaltron',
+      'iranpay',
+      'iranpay1',
+      'iranpay2',
+      'iranpay4',
+      'aqayepardakht',
+      'paynotverify',
+      'perfect',
+      'zarinpal',
+      'nowpayment',
+      'variza',
+    ].map((gateway) => `${bound}balance${gateway}`),
+  ),
+  'helpcart',
+  'helpaqayepardakht',
+  'helpstar',
+  'helpplisio',
+  'helpiranpay1',
+  'helpiranpay2',
+  'helpiranpay3',
+  'helpiranpay4',
+  'helpvariza',
+  'helpperfectmony',
+  'helpzarinpal',
+  'helpnowpayment',
+  'helpofflinearze',
+]);
+
+export function redactConfigurationHistory(payload: Readonly<Record<string, unknown>>) {
+  const fields = payload['fields'];
+  if (fields !== null && typeof fields === 'object' && !Array.isArray(fields)) {
+    const cells = fields as Readonly<Record<string, unknown>>;
+    const name = cells['NamePay'];
+    if (
+      Object.hasOwn(cells, 'ValuePay') &&
+      (typeof name !== 'string' || !PUBLIC_PAYMENT_SETTING_KEYS.has(name))
+    ) {
+      return redactForLog({ ...payload, fields: { ...cells, ValuePay: REDACTED } });
+    }
+  }
+  return redactForLog(payload);
+}
 
 /**
  * - `code`: a converter or Mirza vocabulary token (`SUCCEEDED`, `syn-a`, `mirza.x.v1`):

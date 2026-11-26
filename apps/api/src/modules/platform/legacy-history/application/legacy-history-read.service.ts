@@ -25,7 +25,7 @@ import type {
   LegacyHistoryRepository,
 } from './ports.js';
 import { summaryOf } from './record-map.js';
-import { redactHistoryPayload } from './redaction.js';
+import { redactConfigurationHistory, redactHistoryPayload } from './redaction.js';
 
 /**
  * Mirza `.nxpkg` importer — a customer's archived Mirza history, read on Customer 360.
@@ -35,7 +35,8 @@ import { redactHistoryPayload } from './redaction.js';
  * tenant, then `legacy.history.view`. Without `legacy.invoices.pii.view` — the legacy
  * archives' personal-data key — a record is reduced to its per-type ALLOWLIST (`redaction.ts`:
  * codes, amounts, counts, flags, instants) and everything else is dropped; with it the record
- * is returned as packaged and the page is audited (record ids and counts, never a value).
+ * includes the source fields, with credential redaction for configuration. The page is
+ * audited (record ids and counts).
  */
 
 export const LEGACY_HISTORY_VIEW_PERMISSION = 'legacy.history.view' satisfies PermissionKey;
@@ -281,7 +282,13 @@ export function itemOf(row: LegacyHistoryRecordRow, pii: boolean): LegacyHistory
   // Without the PII key the summary is read from the allowlisted projection, never the
   // packaged record: a summary field the allowlist does not carry is not shown either.
   const view = pii
-    ? { payload: row.payload, redacted: [] }
+    ? {
+        payload:
+          row.recordType === 'configuration_row'
+            ? redactConfigurationHistory(row.payload)
+            : row.payload,
+        redacted: [],
+      }
     : redactHistoryPayload(row.recordType, row.payload);
   return {
     id: row.id,

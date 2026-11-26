@@ -177,6 +177,21 @@ const textArray = (values: readonly string[]): SQL =>
     sql`, `,
   )}]::text[]`;
 
+/**
+ * The generic converter archive envelope predates column carry and remains valid in 1.5.0.
+ * Carry records, repeated source keys and unrecognized formats have independent history.
+ */
+const rawArchiveCopy = sql`record_type = 'archive_row'
+  AND payload->>'record_type' = 'legacy_archive_row'
+  AND payload->>'schema' = 'mirza.' || (payload->>'source_table') || '.v1'
+  AND jsonb_typeof(payload->'fields') = 'object'
+  AND payload->'source_table' = payload->'provenance'->'source_table'
+  AND jsonb_typeof(payload->'source_pk') = 'string'
+  AND payload->'source_pk' = payload->'provenance'->'source_pk'
+  AND payload->>'idempotency_key' = 'legacy:' || (payload->>'source_table') || ':' || (payload->>'source_pk')
+  AND payload - ARRAY['record_type', 'schema', 'idempotency_key', 'class', 'source_table',
+    'source_pk', 'fields', 'applies_to_live_state', 'provenance'] = '{}'::jsonb`;
+
 @ScopeBound({ installation: true })
 export class DrizzleLegacyCompactionRepository implements LegacyCompactionRepository {
   /**
@@ -461,7 +476,7 @@ export class DrizzleLegacyCompactionRepository implements LegacyCompactionReposi
     const archive =
       input.archiveTables.length === 0
         ? sql`false`
-        : sql`(record_type = 'archive_row'
+        : sql`(${rawArchiveCopy}
                AND payload->'provenance'->>'source_table' = ANY(${textArray(input.archiveTables)}))`;
     return this.batch(
       tx,
@@ -474,11 +489,11 @@ export class DrizzleLegacyCompactionRepository implements LegacyCompactionReposi
   }
 
   /**
-   * `archive_row` records that have a TWIN for the same source key, and only those:
+   * Raw archive copies with a twin for the same source key:
    *
    * - of the invoice table, whose invoice has a row in `legacy_invoice_archive` — the copy
-   *   every invoice reader reads;
-   * - PR-L: of a table of `twins`, whose typed record of the paired type, of the same tenant,
+   *   every invoice reader reads. It must hold every field of the raw copy;
+   * - of a table of `twins`, whose paired typed record, of the same tenant and package,
    *   names in its `provenance` the same source table (exact spelling: `Requestagent` and
    *   `requestagent` are two tables) and the same source primary key. The type alone is not
    *   enough: `discount_usage` also carries `Giftcodeconsumed` rows.
@@ -509,21 +524,23 @@ export class DrizzleLegacyCompactionRepository implements LegacyCompactionReposi
               (pair) => sql`(${archived}->>'source_table' = ${literal(pair.sourceTable)}
                 AND EXISTS (SELECT 1 FROM legacy_history_records twin
                              WHERE twin.tenant_id = legacy_history_records.tenant_id
+                               AND twin.package_import_id = legacy_history_records.package_import_id
                                AND twin.record_type = ${literal(pair.recordType)}
                                AND (twin.payload -> 'provenance' ->> 'source_table') = ${literal(pair.sourceTable)}
-                               AND (twin.payload -> 'provenance' ->> 'source_pk') = ${archived}->>'source_pk'))`,
+                               AND (twin.payload -> 'provenance' ->> 'source_pk') = ${archived}->>'source_pk'
+                               AND (twin.payload->'fields_raw') @> (legacy_history_records.payload->'fields')))`,
             ),
             sql` OR `,
           );
     return this.batch(
       tx,
       sql`DELETE FROM legacy_history_records WHERE id IN (SELECT id FROM picked)`,
-      sql`tenant_id = ${input.tenantId}::uuid AND record_type = 'archive_row'
-          AND ${archived}->>'source_pk' IS NOT NULL
+      sql`tenant_id = ${input.tenantId}::uuid AND ${rawArchiveCopy}
           AND ((lower(${archived}->>'source_table') = 'invoice'
                 AND EXISTS (SELECT 1 FROM legacy_invoice_archive twin
                              WHERE twin.tenant_id = legacy_history_records.tenant_id
-                               AND twin.invoice_key = ${archived}->>'source_pk'))
+                               AND twin.invoice_key = ${archived}->>'source_pk'
+                               AND twin.raw_row @> (legacy_history_records.payload->'fields')))
                OR ${typed})`,
       input.after,
       input.limit,

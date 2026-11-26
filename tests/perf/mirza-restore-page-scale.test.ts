@@ -164,6 +164,7 @@ describe('Mirza restore through the restore page, at scale', () => {
 
       // The API process of a production-like installation: the SAME service the page calls.
       const pageService = new LegacyMigrationService({
+        installationTenantId: () => tenantA.tenantId,
         repository: container.legacyNxpkgImports,
         workspaces: container.migrationWorkspaces,
         cipher: container.cipher,
@@ -201,6 +202,7 @@ describe('Mirza restore through the restore page, at scale', () => {
       const atBackup: { customers: number; status: unknown }[] = [];
       const frozen: { refused: boolean; code: unknown }[] = [];
       const executor = new LegacyMigrationExecutor({
+        installationTenantId: () => tenantA.tenantId,
         repository: container.legacyNxpkgImports,
         workspaces: container.migrationWorkspaces,
         cipher: container.cipher,

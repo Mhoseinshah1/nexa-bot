@@ -509,6 +509,7 @@ export class MigrationRig {
   async freshTenant(accounts: Readonly<Record<PanelCode, readonly string[]>>): Promise<void> {
     await this.closePanels();
     await this.ctx.reset();
+    this.ctx.container.setInstallationTenant(tenantA.tenantId);
     for (const entry of await readdir(this.migrationRoot)) {
       await rm(join(this.migrationRoot, entry), { recursive: true, force: true });
     }
@@ -823,6 +824,7 @@ export function rigExecutor(
   const runner = options.runner === undefined ? adapters : options.runner(adapters);
   const history = options.history === undefined ? adapters : options.history(adapters);
   return new LegacyMigrationExecutor({
+    installationTenantId: () => tenantA.tenantId,
     repository: container.legacyNxpkgImports,
     workspaces: container.migrationWorkspaces,
     cipher: container.cipher,

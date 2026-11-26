@@ -1,5 +1,6 @@
 import {
   errors,
+  isSystemContext,
   LEGACY_MIGRATION_APPROVAL_PHRASE,
   legacyMigrationDryRunInventoryIncomplete,
   LEGACY_MIGRATION_DECISIONS_MAX_BYTES,
@@ -8,6 +9,7 @@ import {
   LEGACY_MIGRATION_HTTP_ERROR_CODES,
   LEGACY_MIGRATION_PAGE_MAX,
   LEGACY_NXPKG_AUDIT_ACTIONS,
+  PLATFORM_ERROR_CODES,
   legacyMigrationAdoptReportSchema,
   legacyMigrationApplyReportSchema,
   legacyMigrationApproveRequestSchema,
@@ -85,6 +87,7 @@ export interface LegacyMigrationServiceDeps {
   readonly sessions: SessionRepository;
   readonly idempotency: IdempotencyStore;
   readonly scopeActivity: ScopeActivityReader;
+  readonly installationTenantId: () => string | null;
   readonly clock: Clock;
   readonly ids: IdGenerator;
   /** `LEGACY_MIGRATION_ENABLED`. Off refuses every method, reads included. */
@@ -148,6 +151,11 @@ export interface PendingDecisionsUpload {
  * by the repository in the same statement that makes the import terminal.
  */
 export class LegacyMigrationService {
+  private readonly pending = new WeakMap<
+    PendingPackageUpload | PendingDecisionsUpload,
+    { readonly tenantId: string; readonly actorId: string | null }
+  >();
+
   constructor(private readonly deps: LegacyMigrationServiceDeps) {}
 
   // --- reads (legacy.migration.view) -------------------------------------------------------
@@ -158,13 +166,14 @@ export class LegacyMigrationService {
   ): Promise<LegacyMigrationCapabilitiesResponse> {
     // Not refused when the flag is off: this is the document that SAYS it is off.
     await this.deps.guard.check(scope, actor, LEGACY_MIGRATION_VIEW_PERMISSION);
+    const installation = this.isInstallation(scope);
     return {
-      enabled: this.deps.enabled,
+      enabled: this.deps.enabled && installation,
       maxUploadBytes: this.deps.maxUploadBytes,
       maxDecisionsBytes: LEGACY_MIGRATION_DECISIONS_MAX_BYTES,
       approvalPhrase: LEGACY_MIGRATION_APPROVAL_PHRASE,
       productionLikeTarget: this.deps.productionLikeTarget,
-      targetAcknowledgement: this.deps.targetAcknowledgement(scope.tenantId),
+      targetAcknowledgement: installation ? this.deps.targetAcknowledgement(scope.tenantId) : null,
     };
   }
 
@@ -223,7 +232,13 @@ export class LegacyMigrationService {
     }
     const importId = this.deps.ids.uuid();
     const files = await this.deps.workspaces.create(importId);
-    return { importId, packagePath: files.packagePath, fileName: sanitiseFilename(input.fileName) };
+    const upload = Object.freeze({
+      importId,
+      packagePath: files.packagePath,
+      fileName: sanitiseFilename(input.fileName),
+    });
+    this.pending.set(upload, { tenantId: scope.tenantId, actorId: actor.id });
+    return upload;
   }
 
   /** Records what arrived: the SERVER's digest and count, never a client's. */
@@ -234,6 +249,7 @@ export class LegacyMigrationService {
     input: { readonly bytes: number; readonly sha256: string },
   ): Promise<LegacyMigrationImportView> {
     const action = LEGACY_NXPKG_AUDIT_ACTIONS.upload;
+    this.takePending(scope, actor, upload);
     try {
       const row = await runAuthorizedMutation(
         this.mutationDeps(),
@@ -242,6 +258,7 @@ export class LegacyMigrationService {
         LEGACY_MIGRATION_MANAGE_PERMISSION,
         { action, entityType: ENTITY, entityId: upload.importId },
         async (tx) => {
+          this.assertInstallation(scope, LEGACY_MIGRATION_MANAGE_PERMISSION);
           await this.assertScopeActive(scope, tx);
           const created = await this.deps.repository.insert(
             {
@@ -278,13 +295,18 @@ export class LegacyMigrationService {
       );
       return legacyMigrationView(row, this.deps.clock.now());
     } catch (error) {
-      await this.failUpload(upload);
+      await this.discardUpload(upload);
       throw error;
     }
   }
 
   /** Removes an upload's directory: a row never written leaves no file behind. */
   async failUpload(upload: PendingPackageUpload): Promise<void> {
+    if (!this.pending.delete(upload)) return;
+    await this.discardUpload(upload);
+  }
+
+  private async discardUpload(upload: PendingPackageUpload): Promise<void> {
     await this.deps.workspaces.discard(upload.importId).catch((error: unknown) => {
       this.deps.logger.error(
         // The type and code only: a filesystem error's message names the upload's path (L3).
@@ -417,7 +439,12 @@ export class LegacyMigrationService {
     if (!acceptsCommand(row, LEGACY_MIGRATION_COMMAND_FROM.uploadDecisions)) {
       throw invalidState(row.status);
     }
-    return { importId: row.id, uploadPath: this.deps.workspaces.decisionsUploadPath(row.id) };
+    const upload = Object.freeze({
+      importId: row.id,
+      uploadPath: this.deps.workspaces.decisionsUploadPath(row.id),
+    });
+    this.pending.set(upload, { tenantId: scope.tenantId, actorId: actor.id });
+    return upload;
   }
 
   /**
@@ -431,6 +458,7 @@ export class LegacyMigrationService {
     input: { readonly bytes: number; readonly sha256: string },
   ): Promise<LegacyMigrationImportView> {
     const action = LEGACY_NXPKG_AUDIT_ACTIONS.configure;
+    this.takePending(scope, actor, upload);
     const finalPath = this.deps.workspaces.decisionsPath(upload.importId, input.sha256);
     let previous: string | null = null;
     try {
@@ -441,6 +469,7 @@ export class LegacyMigrationService {
         LEGACY_MIGRATION_MANAGE_PERMISSION,
         { action, entityType: ENTITY, entityId: upload.importId },
         async (tx) => {
+          this.assertInstallation(scope, LEGACY_MIGRATION_MANAGE_PERMISSION);
           await this.assertScopeActive(scope, tx);
           const row = await this.lockFor(
             scope,
@@ -482,6 +511,7 @@ export class LegacyMigrationService {
 
   /** Abandons a decisions upload's partial file. */
   async failDecisionsUpload(upload: PendingDecisionsUpload): Promise<void> {
+    if (!this.pending.delete(upload)) return;
     await this.deps.workspaces.removeFile(upload.uploadPath).catch(() => undefined);
   }
 
@@ -934,26 +964,22 @@ export class LegacyMigrationService {
     fn: (tx: TransactionScope) => Promise<void>,
   ): Promise<LegacyMigrationImportView> {
     const { idempotencyKey, requestHash, id } = command;
-    const replay = () =>
-      this.deps.idempotency.find<{ importId: string }>(
-        scope,
-        actor.surface,
-        idempotencyKey,
-        requestHash,
-      );
-    const found = await replay();
-    if (found !== null) return this.detailUnchecked(scope, found.result.importId);
+    const permission = command.permission ?? LEGACY_MIGRATION_MANAGE_PERMISSION;
     await runAuthorizedMutation(
       this.mutationDeps(),
       scope,
       actor,
-      command.permission ?? LEGACY_MIGRATION_MANAGE_PERMISSION,
+      permission,
       { action: command.action, entityType: ENTITY, entityId: id },
       async (tx) => {
+        this.assertInstallation(scope, permission);
+        if (
+          (await this.deps.idempotency.find(scope, actor.surface, idempotencyKey, requestHash)) !==
+          null
+        ) {
+          return;
+        }
         await this.assertScopeActive(scope, tx);
-        // Asked again inside: a concurrent request with this key that committed while this
-        // one waited is a replay, not a second command.
-        if ((await replay()) !== null) return;
         await fn(tx);
         await rememberOnce(
           this.deps.idempotency,
@@ -1082,6 +1108,36 @@ export class LegacyMigrationService {
     }
   }
 
+  private isInstallation(scope: TenantContext): boolean {
+    return (
+      !isSystemContext(scope) &&
+      scope.tenantId.toLowerCase() === this.deps.installationTenantId()?.toLowerCase()
+    );
+  }
+
+  private assertInstallation(scope: TenantContext, permission: PermissionKey): void {
+    if (!this.isInstallation(scope)) {
+      throw errors.permissionDenied(
+        PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+        'Legacy migration changes require the installation tenant.',
+        { permission },
+      );
+    }
+  }
+
+  /** Only the caller that started a stream can finish it. Paths never come from a command. */
+  private takePending(
+    scope: TenantContext,
+    actor: ActorContext,
+    upload: PendingPackageUpload | PendingDecisionsUpload,
+  ): void {
+    const pending = this.pending.get(upload);
+    if (pending?.tenantId !== scope.tenantId || pending.actorId !== actor.id) {
+      throw errors.notFound(CODES.NOT_FOUND, 'No matching migration upload is in progress.');
+    }
+    this.pending.delete(upload);
+  }
+
   /** An early check that leaves the same DENIED trace a refusal inside the transaction does. */
   private async requirePermission(
     scope: TenantContext,
@@ -1091,6 +1147,7 @@ export class LegacyMigrationService {
   ): Promise<void> {
     try {
       await this.deps.guard.check(scope, actor, permission);
+      this.assertInstallation(scope, permission);
     } catch (error) {
       await recordMutationDenial(
         this.mutationDeps(),

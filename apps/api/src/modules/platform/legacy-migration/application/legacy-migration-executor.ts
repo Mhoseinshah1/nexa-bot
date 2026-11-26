@@ -99,6 +99,7 @@ export interface LegacyMigrationExecutorDeps {
   readonly tickIntervalMs: number;
   /** `LEGACY_MIGRATION_ENABLED`. Off: the loop ticks (and is healthy) and claims nothing. */
   readonly enabled: boolean;
+  readonly installationTenantId: () => string | null;
   readonly leaseMs?: number;
   readonly heartbeatMs?: number;
   /**
@@ -252,7 +253,7 @@ export class LegacyMigrationExecutor {
     if (this.ticking) return;
     this.ticking = true;
     try {
-      if (!this.deps.enabled) {
+      if (!this.deps.enabled || this.deps.installationTenantId() === null) {
         this.lastTickAt = this.deps.clock.now().getTime();
         return;
       }
@@ -559,6 +560,18 @@ export class LegacyMigrationExecutor {
   }
 
   private async dispatch(row: LegacyNxpkgImportRow, signal: AbortSignal): Promise<void> {
+    if (row.tenantId !== this.deps.installationTenantId()) {
+      // Older installations could enqueue work from a hosted tenant. Close it under the
+      // lease without opening its package, taking a backup or entering the import writer.
+      this.deps.logger.warn(
+        { importId: row.id, status: row.status },
+        'legacy migration refused outside the installation tenant',
+      );
+      const terminal =
+        row.status === 'APPLYING' || row.status === 'ADOPT_RUNNING' ? 'FAILED' : 'CANCELLED';
+      await this.advance(row, [row.status], terminal, { errorCode: 'IMPORT_FAILED' });
+      return;
+    }
     switch (row.status) {
       case 'UPLOADED':
       case 'VERIFYING':
