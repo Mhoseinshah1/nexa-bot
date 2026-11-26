@@ -1,6 +1,8 @@
-import { isNexaError, type TenantContext } from '@nexa/contracts';
+import { isNexaError, systemJobActor, uuidV7Schema, type TenantContext } from '@nexa/contracts';
 import { createContainer } from './container.js';
 import { loadConfig } from './infrastructure/config/load-config.js';
+import { newCorrelationId } from './infrastructure/logging/logger.js';
+import type { RickpanelFilesProbeResult } from './modules/commerce/provisioning/application/subscription-file.service.js';
 import {
   G6_PROBE_DEFAULT_MAX_PAGES,
   G6_PROBE_DEFAULT_MAX_WALL_MS,
@@ -28,7 +30,7 @@ import { INVENTORY_MAX_PAGE_SIZE } from './modules/platform/providers/infrastruc
  * one login, the bounded retry budget and the read-only guard. The probe adds hard caps of its
  * own on list pages and wall time.
  *
- * It sends the token exchange and `GET api/users?offset=&limit=` and NOTHING else; the report
+ * In G6 mode it sends the token exchange and `GET api/users?offset=&limit=`; the report
  * counts what reached the wire by kind and the exit code is 4 if anything else was sent or
  * attempted. Output is ONE line of JSON on stdout — numbers and closed codes only, never a
  * name, a row, a token or an address — and one line for a person on stderr.
@@ -39,6 +41,7 @@ import { INVENTORY_MAX_PAGE_SIZE } from './modules/platform/providers/infrastruc
  *   --walks <2|3>         overlapping walks (default 3)
  *   --max-pages <n>       hard cap on list pages (default 400, at most 5000)
  *   --max-minutes <n>     hard cap on wall time (default 20, at most 90)
+ *   --files <service-id>  check one existing service's file retrieval instead of running G6
  *
  * Exit: 0 G6 holds · 1 G6 fails (see `findings`) · 2 usage · 3 inconclusive (a failure, a
  * cap, no such panel or credential) · 4 something but a read was sent (a defect).
@@ -47,6 +50,7 @@ import { INVENTORY_MAX_PAGE_SIZE } from './modules/platform/providers/infrastruc
 export interface ProbeArgs {
   readonly panelId: string;
   readonly tenantSlug: string | null;
+  readonly filesServiceId?: string;
   readonly pageSize: number | null;
   readonly walks: number;
   readonly maxPages: number;
@@ -56,7 +60,7 @@ export interface ProbeArgs {
 export class ProbeArgsError extends Error {}
 
 const USAGE =
-  'Usage: --panel <id> [--tenant <slug>] [--page-size <n>] [--walks 2|3] [--max-pages <n>] [--max-minutes <n>]';
+  'Usage: --panel <id> [--tenant <slug>] [--files <service-id> | [--page-size <n>] [--walks 2|3] [--max-pages <n>] [--max-minutes <n>]]';
 
 function count(flag: string, raw: string, min: number, max: number): number {
   if (!/^[0-9]{1,6}$/u.test(raw)) throw new ProbeArgsError(`${flag} must be a whole number.`);
@@ -72,6 +76,7 @@ export function parseProbeArgs(argv: readonly string[]): ProbeArgs {
   const known = new Set([
     '--panel',
     '--tenant',
+    '--files',
     '--page-size',
     '--walks',
     '--max-pages',
@@ -102,9 +107,19 @@ export function parseProbeArgs(argv: readonly string[]): ProbeArgs {
   const walks = raw('--walks');
   const maxPages = raw('--max-pages');
   const maxMinutes = raw('--max-minutes');
+  const filesServiceId = raw('--files');
+  if (filesServiceId !== undefined) {
+    if (!uuidV7Schema.safeParse(filesServiceId).success) {
+      throw new ProbeArgsError('--files needs a Nexa service UUID.');
+    }
+    if ([pageSize, walks, maxPages, maxMinutes].some((value) => value !== undefined)) {
+      throw new ProbeArgsError('--files cannot be combined with inventory options.');
+    }
+  }
   return {
     panelId,
     tenantSlug: values.get('--tenant') ?? null,
+    ...(filesServiceId === undefined ? {} : { filesServiceId }),
     // The reader's own bound, so the probe can ask for any page the configured walk may use.
     pageSize:
       pageSize === undefined ? null : count('--page-size', pageSize, 1, INVENTORY_MAX_PAGE_SIZE),
@@ -133,10 +148,28 @@ export function probeSummaryLine(report: G6ProbeReport): string {
   );
 }
 
+export function filesProbeSummaryLine(result: RickpanelFilesProbeResult): string {
+  switch (result.outcome) {
+    case 'FILES':
+      return `FILES ${String(result.usable)} usable, ${String(result.failed)} failed.`;
+    case 'RATE_LIMITED':
+      return `FILES RATE_LIMITED. Wait ${String(result.retryAfterSeconds)} seconds before retrying.`;
+    case 'NOT_FOUND':
+      return 'FILES NOT_FOUND. No matching service on this tenant and panel.';
+    case 'UNAVAILABLE':
+      return (
+        `FILES ${result.reason}` +
+        (result.httpStatus == null ? '' : ` (HTTP ${String(result.httpStatus)})`) +
+        (result.failed === undefined ? '' : ` (${String(result.failed)} failed)`) +
+        '.'
+      );
+  }
+}
+
 async function main(): Promise<number> {
   const args = parseProbeArgs(process.argv.slice(2));
   const config = loadConfig();
-  const container = createContainer(config, 'worker', { connection: 'owner' });
+  const container = createContainer(config, 'worker', { connection: 'owner', logTo: 'stderr' });
   try {
     const tenant =
       args.tenantSlug === null
@@ -146,10 +179,23 @@ async function main(): Promise<number> {
       throw new ProbeArgsError(
         args.tenantSlug === null
           ? 'No primary tenant exists.'
-          : `No tenant with slug "${args.tenantSlug}".`,
+          : args.filesServiceId === undefined
+            ? `No tenant with slug "${args.tenantSlug}".`
+            : 'No tenant matches the supplied slug.',
       );
     }
     const scope: TenantContext = { tenantId: tenant.id, botInstanceId: null };
+    if (args.filesServiceId !== undefined) {
+      const actor = systemJobActor('rickpanel-files-probe', newCorrelationId(container.ids.uuid()));
+      const result = await container.subscriptionFiles.probeRickpanel(scope, actor, {
+        panelId: args.panelId,
+        serviceId: args.filesServiceId,
+      });
+      process.stdout.write(`${JSON.stringify({ probe: 'FILES', ...result })}\n`);
+      console.error(filesProbeSummaryLine(result));
+      if (result.outcome === 'FILES') return 0;
+      return result.outcome === 'NOT_FOUND' ? 3 : 1;
+    }
     const result = await probePanelG6(
       container.rickpanelInventorySource(),
       scope,
@@ -184,6 +230,16 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
       if (error instanceof ProbeArgsError) {
         console.error(error.message);
         process.exitCode = 2;
+        return;
+      }
+      if (process.argv.slice(2).includes('--files')) {
+        // Driver errors may name a URL or contain query inputs. The files probe cannot display
+        // them, even when it failed outside the adapter (for example, reading stored credentials).
+        process.stdout.write(`${JSON.stringify({ probe: 'FILES', failure: 'PROBE_FAILED' })}\n`);
+        console.error(
+          'FILES PROBE_FAILED. Check the installation configuration and service health.',
+        );
+        process.exitCode = 3;
         return;
       }
       if (isNexaError(error)) console.error(`${error.code}: ${error.message}`);

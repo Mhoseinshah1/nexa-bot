@@ -341,6 +341,36 @@ describe('files only, no subscription link (R11 A4): the bot', () => {
     expect(posts('/sendMediaGroup'), 'the files were sent instead').toHaveLength(1);
   });
 
+  it('reports a broken files endpoint to the operator and keeps the customer refusal generic', async () => {
+    await filesOnly(true);
+    const service = await deliveredService('broken-files');
+    panel.forgetFileReads();
+    const diagnostic = 'private-panel-response-content';
+    panel.filesBody = JSON.stringify({ detail: diagnostic });
+    const result = await ctx.container.subscriptionFiles.probeRickpanel(
+      tenantA,
+      systemActor('files-probe'),
+      { panelId, serviceId: service.id },
+    );
+    expect(result).toEqual({
+      outcome: 'UNAVAILABLE',
+      reason: 'MALFORMED_RESPONSE',
+      httpStatus: 200,
+    });
+    expect(JSON.stringify(result)).not.toContain(diagnostic);
+    panel.forgetFileReads();
+    sent = [];
+    await tap(`r:${service.id}`);
+    const customer = JSON.stringify(sent);
+    expect(customer).not.toContain(diagnostic);
+    expect(customer).not.toContain('MALFORMED_RESPONSE');
+    expect(customer).not.toContain(service.subscriptionUrl ?? '-');
+    expect(customerText()).toContain('فایل');
+    expect(posts('/sendMediaGroup')).toHaveLength(0);
+    expect(posts('/sendPhoto')).toHaveLength(0);
+    expect(panel.filesCalls()).toBe(1);
+  });
+
   // =========================================================================
   // «دریافت فایل‌های جدید»
   // =========================================================================

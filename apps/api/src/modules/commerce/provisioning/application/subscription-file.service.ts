@@ -11,6 +11,7 @@ import {
   type Clock,
   type PermissionKey,
   type ProviderAdapter,
+  type ProviderFailureKind,
   type ProviderType,
   type ServiceState,
   type ConnectionFileCaptionMode,
@@ -43,8 +44,9 @@ import type { TemplatePresentation } from '../../../control/templates/applicatio
 import { planMediaBatches } from '../../messaging/application/media-group.js';
 import { decideOperability } from './panel-operability.js';
 import { providerRefFor } from './provision-executor.js';
-import type { ServiceRecord } from './ports.js';
+import type { PanelOperabilityRefusal, ServiceRecord, ServiceRepository } from './ports.js';
 import type { ProvisioningService } from './provisioning.service.js';
+import { serviceIdOrNotFound } from './service-id.js';
 
 /**
  * What a customer-initiated file request acts under: `maintenance.run`, as the other
@@ -61,6 +63,7 @@ export const SUBSCRIPTION_FILE_STATES: readonly ServiceState[] = ['ACTIVE', 'SUS
 
 export interface SubscriptionFileDeps {
   readonly services: Pick<ProvisioningService, 'getForCustomer'>;
+  readonly serviceRecords: Pick<ServiceRepository, 'findById'>;
   readonly panels: Pick<PanelRepository, 'find' | 'takeProbeBudget'>;
   readonly credentials: Pick<PanelCredentialStore, 'read'>;
   readonly adapters: (type: ProviderType) => ProviderAdapter;
@@ -161,6 +164,30 @@ export type SubscriptionFilesFetch =
   | { readonly outcome: 'RATE_LIMITED'; readonly retryAfterSeconds: number }
   | { readonly outcome: 'UNAVAILABLE' }
   | { readonly outcome: 'NOT_FOUND' };
+
+type SubscriptionFileReadRefusal =
+  | Extract<SubscriptionFilesFetch, { readonly outcome: 'RATE_LIMITED' }>
+  | {
+      readonly outcome: 'UNAVAILABLE';
+      readonly reason:
+        | PanelOperabilityRefusal
+        | ProviderFailureKind
+        | 'SERVICE_STATE'
+        | 'NOT_A_RICKPANEL'
+        | 'FILES_UNSUPPORTED'
+        | 'FILES_ACTION_DISABLED'
+        | 'PROBE_BUDGET_EXHAUSTED'
+        | 'FILES_NOT_FOUND'
+        | 'NO_USABLE_FILES';
+      readonly httpStatus?: number | null;
+      readonly failed?: number;
+    };
+
+/** The shell probe has no access to file bytes, names, captions or provider messages. */
+export type RickpanelFilesProbeResult =
+  | { readonly outcome: 'FILES'; readonly usable: number; readonly failed: number }
+  | { readonly outcome: 'NOT_FOUND' }
+  | SubscriptionFileReadRefusal;
 
 /**
  * Whether the panel hands over files NOW: its type declares them and, for a type whose
@@ -318,8 +345,32 @@ export class SubscriptionFileService {
       throw error;
     }
     const fetched = await this.fetchFiles(scope, service);
+    if (fetched.outcome === 'UNAVAILABLE') return { outcome: 'UNAVAILABLE' };
     if (fetched.outcome !== 'FILES') return fetched;
     return { outcome: 'FILES', files: fetched.files, failed: fetched.failed };
+  }
+
+  /** Exercises the actual customer file read on one existing service, without sending anything. */
+  async probeRickpanel(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: { readonly panelId: string; readonly serviceId: string },
+  ): Promise<RickpanelFilesProbeResult> {
+    await this.deps.guard.check(scope, actor, SUBSCRIPTION_FILES_PERMISSION);
+    const service = await this.deps.serviceRecords.findById(
+      scope,
+      serviceIdOrNotFound(input.serviceId),
+    );
+    if (
+      service === null ||
+      service.tenantId !== scope.tenantId ||
+      service.panelId !== input.panelId.toLowerCase()
+    ) {
+      return { outcome: 'NOT_FOUND' };
+    }
+    const fetched = await this.fetchFiles(scope, service, true);
+    if (fetched.outcome !== 'FILES') return fetched;
+    return { outcome: 'FILES', usable: fetched.files.length, failed: fetched.failed };
   }
 
   /** The shared half of `send` and `sendAfterDelivery`: decide, read, send. */
@@ -330,6 +381,7 @@ export class SubscriptionFileService {
     botInstanceId: BotInstanceId,
   ): Promise<SubscriptionFilesResult> {
     const fetched = await this.fetchFiles(scope, service);
+    if (fetched.outcome === 'UNAVAILABLE') return { outcome: 'UNAVAILABLE' };
     if (fetched.outcome !== 'FILES') return fetched;
     const view = fetched.view;
     /*
@@ -401,8 +453,9 @@ export class SubscriptionFileService {
   private async fetchFiles(
     scope: TenantContext,
     service: ServiceRecord,
+    rickpanelOnly = false,
   ): Promise<
-    | Exclude<SubscriptionFilesResult, { readonly outcome: 'SENT' | 'STOPPED' }>
+    | SubscriptionFileReadRefusal
     | {
         readonly outcome: 'FILES';
         readonly files: readonly ProviderSubscriptionFile[];
@@ -410,8 +463,13 @@ export class SubscriptionFileService {
         readonly view: NonNullable<Awaited<ReturnType<SubscriptionFileDeps['panels']['find']>>>;
       }
   > {
-    if (!SUBSCRIPTION_FILE_STATES.includes(service.state)) return { outcome: 'UNAVAILABLE' };
+    if (!SUBSCRIPTION_FILE_STATES.includes(service.state)) {
+      return { outcome: 'UNAVAILABLE', reason: 'SERVICE_STATE' };
+    }
     const view = await this.deps.panels.find(scope, service.panelId);
+    if (rickpanelOnly && view !== null && view.panel.providerType !== 'rickpanel') {
+      return { outcome: 'UNAVAILABLE', reason: 'NOT_A_RICKPANEL' };
+    }
     const operable = decideOperability({
       panel:
         view === null
@@ -429,15 +487,16 @@ export class SubscriptionFileService {
       serviceAdapterExists:
         view !== null && this.deps.implementedProviderTypes.includes(view.panel.providerType),
     });
-    if (!operable.ok) return { outcome: 'UNAVAILABLE' };
+    if (!operable.ok) return { outcome: 'UNAVAILABLE', reason: operable.reason };
     if (!checkUrl(operable.baseUrl, this.deps.urlPolicy).allowed) {
-      return { outcome: 'UNAVAILABLE' };
+      return { outcome: 'UNAVAILABLE', reason: 'BLOCKED_TARGET' };
     }
     const adapter = this.deps.adapters(operable.providerType as ProviderType);
-    if (!canFetchSubscriptionFiles(adapter)) return { outcome: 'UNAVAILABLE' };
     // v0.9.5 PR-3: decided again here, so a bridge whose latest health check did not
     // announce `files` is never sent a files request — by a tap or after a delivery.
-    if (view === null || !announcesFiles(view)) return { outcome: 'UNAVAILABLE' };
+    if (!canFetchSubscriptionFiles(adapter) || view === null || !announcesFiles(view)) {
+      return { outcome: 'UNAVAILABLE', reason: 'FILES_UNSUPPORTED' };
+    }
     // WP-A8: decided again on the tap, before the panel is asked for anything.
     if (
       !customerActionVerdict(
@@ -445,11 +504,11 @@ export class SubscriptionFileService {
         'SUBSCRIPTION_FILES',
       ).allowed
     ) {
-      return { outcome: 'UNAVAILABLE' };
+      return { outcome: 'UNAVAILABLE', reason: 'FILES_ACTION_DISABLED' };
     }
     const stored = await this.deps.credentials.read(scope, service.panelId);
     const credentials = toProviderCredentials(stored, adapter.descriptor.credentialShape);
-    if (credentials === null) return { outcome: 'UNAVAILABLE' };
+    if (credentials === null) return { outcome: 'UNAVAILABLE', reason: 'CREDENTIALS_MISSING' };
 
     // The tenant's outbound panel budget, as every panel read spends it. An empty
     // bucket asks nothing of the panel.
@@ -457,7 +516,7 @@ export class SubscriptionFileService {
     const budget = await this.deps.uow.run(scope, async (tx) =>
       this.deps.panels.takeProbeBudget(scope, this.deps.probeBudget, now, tx, 0),
     );
-    if (!budget.permitted) return { outcome: 'UNAVAILABLE' };
+    if (!budget.permitted) return { outcome: 'UNAVAILABLE', reason: 'PROBE_BUDGET_EXHAUSTED' };
 
     const fetched = await adapter.fetchSubscriptionFiles(
       { baseUrl: operable.baseUrl, credentials, activation: operable.activation },
@@ -472,9 +531,13 @@ export class SubscriptionFileService {
           retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)),
         };
       }
-      return { outcome: 'UNAVAILABLE' };
+      return { outcome: 'UNAVAILABLE', reason: fetched.failure, httpStatus: fetched.status };
     }
-    if (!fetched.found || fetched.files.length === 0) return { outcome: 'UNAVAILABLE' };
+    if (!fetched.found)
+      return { outcome: 'UNAVAILABLE', reason: 'FILES_NOT_FOUND', httpStatus: 404 };
+    if (fetched.files.length === 0) {
+      return { outcome: 'UNAVAILABLE', reason: 'NO_USABLE_FILES', failed: fetched.failed };
+    }
     // Provider captions can contain the link in plain text or in a link entity. Files-only
     // omits the entire provider caption and allows plain attachment names, for both Telegram
     // and the in-memory downloads. Attachment bytes and media types are preserved.
