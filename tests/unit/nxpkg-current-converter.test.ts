@@ -2,11 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  encodeKeyFile,
-  openNxpkg,
-  type NxpkgSecret,
-} from '../../apps/api/src/infrastructure/nxpkg';
+import { openNxpkg, type NxpkgSecret } from '../../apps/api/src/infrastructure/nxpkg';
 import {
   planHistoryFiles,
   readHistoryRecord,
