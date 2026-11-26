@@ -2437,6 +2437,13 @@
       "when": 1794901414784,
       "tag": "0347_hosted_tenant_defaults",
       "breakpoints": true
+    },
+    {
+      "idx": 348,
+      "version": "7",
+      "when": 1795732028357,
+      "tag": "0348_migration_backup_retention",
+      "breakpoints": true
     }
   ]
 }

@@ -17,7 +17,7 @@ import {
   type UserId,
 } from '@nexa/contracts';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
-import { createTestContext, SEED_IDS, tenantA, type TestContext } from './harness';
+import { createTestContext, SEED_IDS, tenantA, tenantB, type TestContext } from './harness';
 import {
   MigrationRig,
   TENANT,
@@ -249,6 +249,49 @@ describe('the one-time Mirza import attaches every on-panel service (owner rule 
     expect(rig.providerWrites()).toEqual([]);
     expect(await rig.count('provisioning_operations')).toBe(0);
     expect(await rig.count('customer_notifications')).toBe(0);
+  });
+
+  it('verifies file retrieval for an imported account without sending or changing its service', async () => {
+    const service = await serviceOf(keyOf('svc_5'));
+    if (service === null) throw new Error('imported service is missing');
+    const before = await ctx.container.serviceAdmin.get(tenantA, rig.owner, service.id);
+    const { fake, id: panelId } = rig.panels.rp2;
+    const requestStart = fake.requests.length;
+    const messageStart = sent.length;
+    const actor = botActor('probe-imported-files');
+    const inputs = { panelId, serviceId: service.id };
+    const requestCount = () =>
+      fake.requests.slice(requestStart).map(({ method, path }) => [method, path]);
+
+    expect(await ctx.container.subscriptionFiles.probeRickpanel(tenantB, actor, inputs)).toEqual({
+      outcome: 'NOT_FOUND',
+    });
+    expect(
+      await ctx.container.subscriptionFiles.probeRickpanel(tenantA, actor, {
+        ...inputs,
+        panelId: rig.panels.rp1.id,
+      }),
+    ).toEqual({ outcome: 'NOT_FOUND' });
+    expect(requestCount()).toEqual([]);
+
+    const result = await ctx.container.subscriptionFiles.probeRickpanel(tenantA, actor, inputs);
+    expect(result).toEqual({ outcome: 'FILES', usable: 2, failed: 0 });
+    expect(requestCount()).toEqual([
+      ['POST', '/api/admin/token'],
+      ['GET', '/api/user/svc_5/files'],
+    ]);
+    expect(sent).toHaveLength(messageStart);
+    expect(await ctx.container.serviceAdmin.get(tenantA, rig.owner, service.id)).toEqual(before);
+    expect(rig.providerWrites()).toEqual([]);
+    expect(await rig.count('provisioning_operations')).toBe(0);
+    // The same read is available to the imported customer through the delivery service.
+    fake.forgetFileReads();
+    expect(
+      await ctx.container.subscriptionFiles.filesInMemory(tenantA, actor, {
+        serviceId: service.id,
+        customerId: service.customer_id as UserId,
+      }),
+    ).toMatchObject({ outcome: 'FILES', failed: 0, files: expect.any(Array) });
   });
 
   it('an account missing from its panel is ENDED; a panel-less one on no panel is never attached', async () => {

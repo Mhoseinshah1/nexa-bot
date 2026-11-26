@@ -14,6 +14,7 @@ import {
 import { InProcessPanelReadGate } from '../../apps/api/src/modules/platform/legacy-importer/infrastructure/panel-read-gate';
 import {
   ProbeArgsError,
+  filesProbeSummaryLine,
   parseProbeArgs,
   probeSummaryLine,
 } from '../../apps/api/src/rickpanel-probe.cli';
@@ -35,6 +36,7 @@ import {
 
 const SCOPE = { tenantId: '11111111-1111-4111-8111-111111111111' } as never;
 const PANEL_ID = '019600ab-cdef-7012-8345-6789abcd0401';
+const SERVICE_ID = '019600ab-cdef-7012-8345-6789abcd0402';
 
 async function probe(
   panel: FakeListPanel,
@@ -418,6 +420,22 @@ describe('rickpanel-probe CLI arguments', () => {
     expect(parseProbeArgs(['--panel', PANEL_ID, '--page-size', '2000']).pageSize).toBe(2000);
   });
 
+  it('accepts a tenant-scoped file probe for an existing service UUID', () => {
+    expect(
+      parseProbeArgs(['--panel', PANEL_ID, '--files', SERVICE_ID, '--tenant', 'main']),
+    ).toMatchObject({ panelId: PANEL_ID, filesServiceId: SERVICE_ID, tenantSlug: 'main' });
+    expect(filesProbeSummaryLine({ outcome: 'FILES', usable: 2, failed: 1 })).toContain(
+      '2 usable, 1 failed',
+    );
+    expect(
+      filesProbeSummaryLine({
+        outcome: 'UNAVAILABLE',
+        reason: 'MALFORMED_RESPONSE',
+        httpStatus: 200,
+      }),
+    ).toContain('MALFORMED_RESPONSE (HTTP 200)');
+  });
+
   it.each([
     [[]],
     [['--panel']],
@@ -429,6 +447,9 @@ describe('rickpanel-probe CLI arguments', () => {
     [['--panel', PANEL_ID, '--write']],
     [['--panel', 'https://x', '--walks', '2']],
     [['--panel', PANEL_ID, '--panel', PANEL_ID]],
+    [['--panel', PANEL_ID, '--files']],
+    [['--panel', PANEL_ID, '--files', 'account-name']],
+    [['--panel', PANEL_ID, '--files', SERVICE_ID, '--walks', '2']],
   ])('refuses %j', (argv) => {
     expect(() => parseProbeArgs(argv)).toThrow(ProbeArgsError);
   });

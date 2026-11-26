@@ -184,6 +184,11 @@ export const backupRuns = pgTable(
      */
     archiveScope: text('archive_scope').notNull().default('INSTALLATION'),
     subjectTenantId: uuid('subject_tenant_id').references(() => tenants.id),
+    /**
+     * Set at start for retention. A logical reference keeps the installation's archive
+     * rows independent of tenant rows, which a hosted tenant replacement may rewrite.
+     */
+    legacyImportId: uuid('legacy_import_id'),
   },
   (table) => [
     check('backup_runs_trigger_check', enumCheck('trigger', BACKUP_TRIGGERS)),
@@ -191,6 +196,10 @@ export const backupRuns = pgTable(
     check(
       'backup_runs_subject_tenant_check',
       sql`(archive_scope = 'TENANT') = (subject_tenant_id IS NOT NULL)`,
+    ),
+    check(
+      'backup_runs_legacy_import_scope_check',
+      sql`legacy_import_id IS NULL OR (archive_scope = 'INSTALLATION' AND trigger IN ('PRE_RESTORE', 'MANUAL'))`,
     ),
     check('backup_runs_archive_format_check', enumCheck('archive_format', BACKUP_ARCHIVE_FORMATS)),
     check(

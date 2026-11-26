@@ -481,6 +481,7 @@ describe('recovery and backup failure drills (E4)', () => {
     const offered = async (protectedIds: readonly string[]) =>
       (
         await container.backupRuns.archivePruneCandidates({
+          now: container.clock.now(),
           finishedBefore: new Date(Date.now() + 60_000),
           keepCount: 1,
           protectedIds,

@@ -330,12 +330,14 @@ describe('backup parts, the 7-Zip archive and local-copy retention (E4)', () => 
   it('a run an unfinished recovery names keeps its local copy', async () => {
     const run = await completedRun(16 * 1024);
     const candidates = await context.container.backupRuns.deliveredCopyPruneCandidates({
+      now: context.container.clock.now(),
       keepDelivered: 0,
       protectedIds: [run.id],
       limit: 10,
     });
     expect(candidates).toEqual([]);
     const unprotected = await context.container.backupRuns.deliveredCopyPruneCandidates({
+      now: context.container.clock.now(),
       keepDelivered: 0,
       protectedIds: [],
       limit: 10,

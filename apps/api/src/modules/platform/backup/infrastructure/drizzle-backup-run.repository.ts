@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import type {
   BackupArchiveFormat,
   BackupDeliveryReason,
@@ -10,7 +10,12 @@ import type {
 } from '@nexa/contracts';
 import { NexaError, PLATFORM_ERROR_CODES } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
-import { backupRunParts, backupRuns } from '../../../../infrastructure/persistence/schema.js';
+import {
+  backupRunParts,
+  backupRuns,
+  legacyNxpkgImports,
+  recoveryRequests,
+} from '../../../../infrastructure/persistence/schema.js';
 import { isUniqueViolation } from '../../../../infrastructure/persistence/sqlstate.js';
 import { redactStoredText } from '../../../../infrastructure/redaction.js';
 import type {
@@ -55,6 +60,81 @@ type Row = typeof backupRuns.$inferSelect;
  * lease and the reclaim stay shared (one heavy archive at a time, of either scope).
  */
 const INSTALLATION_RUN = eq(backupRuns.archiveScope, 'INSTALLATION');
+
+const MIGRATION_ROLLBACK_WINDOW_MS = 30 * 24 * 3_600_000;
+
+/**
+ * Select protection in the same statement as the removal candidates. A new migration
+ * archive names its import at INSERT, before it can finish. There is no interval in
+ * which the deletion query could select a verified archive awaiting its import's
+ * next state transition. Existing archives also match through the import's run ids.
+ */
+function unprotectedByMigration(run: SQL, now: Date): SQL {
+  const rollbackCutoff = new Date(now.getTime() - MIGRATION_ROLLBACK_WINDOW_MS);
+  return sql`AND NOT EXISTS (
+    SELECT 1 FROM ${legacyNxpkgImports} AS migration
+     WHERE ${run}.state = 'SUCCEEDED' AND ${run}.verified_at IS NOT NULL
+       AND (
+         (migration.status IN ('APPROVED', 'APPLYING') AND (
+           migration.id = ${run}.legacy_import_id OR migration.pre_import_backup_run_id = ${run}.id
+           OR (
+             -- An older worker could finish the backup before recording either link.
+             -- Hold unbound local-only import backups that could belong to this approval.
+             ${run}.legacy_import_id IS NULL AND ${run}.started_at >= migration.approved_at
+             AND ${run}.trigger IN ('PRE_RESTORE', 'MANUAL')
+             AND ${run}.delivery_state = 'NOT_ATTEMPTED'
+             AND (
+               ${run}.delivery_reason = 'LOCAL_ONLY_IMPORT' OR
+               (${run}.delivery_reason IS NULL AND ${run}.delivery_detail = ${LEGACY_LOCAL_ONLY_DETAIL})
+             )
+           )
+         ))
+         OR (
+           migration.status IN ('COMPLETED', 'COMPLETED_WITH_DISCREPANCY')
+           AND migration.finished_at > ${rollbackCutoff}
+           AND (
+             migration.pre_import_backup_run_id = ${run}.id OR
+             (migration.backup_run_id = ${run}.id AND migration.progress->>'backup' = 'TAKEN') OR
+             (
+               -- A worker may have stopped after recording the verified post-import run
+               -- but before binding its id. Keep only the latest if the final attempt failed.
+               migration.id = ${run}.legacy_import_id AND ${run}.trigger = 'MANUAL'
+               AND (migration.progress->>'backup') IS DISTINCT FROM 'TAKEN'
+               AND ${run}.id = (
+                 SELECT retry.id FROM ${backupRuns} AS retry
+                  WHERE retry.legacy_import_id = migration.id AND retry.trigger = 'MANUAL'
+                    AND retry.state = 'SUCCEEDED' AND retry.verified_at IS NOT NULL
+                    AND retry.archive_pruned_at IS NULL
+                  ORDER BY retry.started_at DESC, retry.id DESC LIMIT 1
+               )
+             )
+           )
+         )
+         OR (
+           migration.pre_import_backup_run_id = ${run}.id
+           AND (
+             migration.status = 'COMPLETED_WITH_DISCREPANCY' OR
+             -- APPLY_PRECHECK is before the first operational write. Missing/unknown phases
+             -- on old rows are treated as potentially interrupted after writing.
+             (migration.status = 'FAILED' AND
+               (migration.progress->>'phase') IS DISTINCT FROM 'APPLY_PRECHECK')
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM ${recoveryRequests} AS restored
+              WHERE restored.state = 'SUCCEEDED' AND restored.backup_id = ${run}.id
+                AND restored.verified_at IS NOT NULL AND restored.artifact_checksum = ${run}.checksum
+                AND restored.cutover_at > migration.finished_at
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM ${legacyNxpkgImports} AS completed
+              WHERE completed.tenant_id = migration.tenant_id AND completed.status = 'COMPLETED'
+                AND completed.package_source_fingerprint = migration.package_source_fingerprint
+                AND completed.finished_at > migration.finished_at
+           )
+         )
+       )
+  )`;
+}
 
 /**
  * The detail every `deliver: false` run recorded before the reason column existed
@@ -317,6 +397,7 @@ export class DrizzleBackupRunRepository
    * its local copy is the only complete one. The newest `keepDelivered` such runs stay.
    */
   async deliveredCopyPruneCandidates(input: {
+    now: Date;
     keepDelivered: number;
     protectedIds: readonly string[];
     limit: number;
@@ -349,6 +430,7 @@ export class DrizzleBackupRunRepository
                 AND (part.telegram_message_id IS NULL OR part.delivery_state <> 'SUCCEEDED')
            )
            ${unprotected}
+           ${unprotectedByMigration(sql`run`, input.now)}
       )
       SELECT delivered.id FROM delivered
        WHERE delivered.id NOT IN (
@@ -368,6 +450,7 @@ export class DrizzleBackupRunRepository
     leaseOwner: string;
     now: Date;
     subjectTenantId?: string;
+    legacyImportId?: string;
   }): Promise<StartOutcome> {
     try {
       const [row] = await this.db
@@ -378,6 +461,7 @@ export class DrizzleBackupRunRepository
           // Phase 6B: a tenant archive names its tenant; every other run is the installation's.
           archiveScope: input.subjectTenantId === undefined ? 'INSTALLATION' : 'TENANT',
           subjectTenantId: input.subjectTenantId ?? null,
+          legacyImportId: input.legacyImportId ?? null,
           state: 'RUNNING',
           stage: 'DUMP',
           startedAt: input.now,
@@ -744,6 +828,7 @@ export class DrizzleBackupRunRepository
    * every exclusion is HERE, in one statement, so no caller can forget one.
    */
   async archivePruneCandidates(input: {
+    now: Date;
     finishedBefore: Date;
     keepCount: number;
     protectedIds: readonly string[];
@@ -786,6 +871,7 @@ export class DrizzleBackupRunRepository
            '00000000-0000-0000-0000-000000000000'::uuid
          )
          ${unprotected}
+         ${unprotectedByMigration(sql`candidate`, input.now)}
        ORDER BY candidate.finished_at ASC, candidate.id ASC
        LIMIT ${input.limit}
     `);
