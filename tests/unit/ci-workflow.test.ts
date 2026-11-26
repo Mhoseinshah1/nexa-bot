@@ -32,6 +32,8 @@ interface Step {
 }
 interface Job {
   name?: string;
+  uses?: string;
+  with?: Record<string, unknown>;
   needs?: string | string[];
   if?: string;
   outputs?: Record<string, string>;
@@ -55,6 +57,13 @@ interface Workflow {
 const workflow = parse(
   readFileSync(join(__dirname, '../../.github/workflows/ci.yml'), 'utf8'),
 ) as Workflow;
+const mirzaCompatibility = parse(
+  readFileSync(join(__dirname, '../../.github/workflows/mirza-compatibility.yml'), 'utf8'),
+) as Workflow;
+const executionJobs = {
+  ...Object.fromEntries(Object.entries(workflow.jobs).filter(([, job]) => !job.uses)),
+  ...mirzaCompatibility.jobs,
+};
 
 const ROOT = join(__dirname, '../..');
 
@@ -69,6 +78,7 @@ const SCOPED_JOBS: Record<string, string> = {
   integration: 'integration',
   'legacy-mysql': 'legacy',
   'legacy-rehearsal': 'legacy',
+  'mirza-compatibility': 'integration',
   'deploy-logic': 'deploy_logic',
   deploy: 'deploy',
   'deploy-update': 'deploy',
@@ -265,7 +275,7 @@ describe('the CI workflow', () => {
   });
 
   it('bounds every job, so a hang is reported rather than billed for six hours', () => {
-    for (const [name, job] of Object.entries(workflow.jobs)) {
+    for (const [name, job] of Object.entries(executionJobs)) {
       expect(job['timeout-minutes'], `${name} has no timeout`).toBeGreaterThan(0);
       expect(
         job['timeout-minutes'],
@@ -872,7 +882,7 @@ describe('the CI workflow', () => {
   });
 
   it('pins the image of every job that downloads release-specific Ubuntu packages', () => {
-    for (const [name, job] of Object.entries(workflow.jobs)) {
+    for (const [name, job] of Object.entries(executionJobs)) {
       const downloads = job.steps.some((s) =>
         /apt-get download|ci-fetch-debs\.sh/u.test(s.run ?? ''),
       );
@@ -918,7 +928,7 @@ describe('the CI workflow', () => {
     // Splitting jobs must not drop a check. Each command the workflow ran
     // before the split is still somewhere in it.
     const all = Object.values(workflow.jobs)
-      .flatMap((j) => j.steps.map((s) => s.run ?? ''))
+      .flatMap((j) => (j.steps ?? []).map((s) => s.run ?? ''))
       .join('\n');
     for (const command of [
       'pnpm typecheck',
@@ -953,7 +963,7 @@ describe('the CI workflow', () => {
   it('checks the repository out, unconditionally, before any step runs its code', () => {
     // A checkout skipped on some events leaves the next `bash scripts/…` with
     // no file to run: that job fails on exactly those events.
-    for (const [name, job] of Object.entries(workflow.jobs)) {
+    for (const [name, job] of Object.entries(executionJobs)) {
       const first = job.steps.findIndex((s) => /\b(scripts\/|tests\/|pnpm )/u.test(s.run ?? ''));
       if (first === -1) continue;
       const checkout = job.steps.findIndex((s) => s.uses?.startsWith('actions/checkout@'));
@@ -967,12 +977,34 @@ describe('the CI workflow', () => {
   });
 
   it('pins every third-party action to an immutable commit', () => {
-    for (const [name, job] of Object.entries(workflow.jobs)) {
+    for (const [name, job] of Object.entries(executionJobs)) {
       for (const step of job.steps) {
         if (!step.uses) continue;
         expect(step.uses, `${name}: ${step.uses} is not pinned to a SHA`).toMatch(/@[0-9a-f]{40}$/);
       }
     }
+  });
+
+  it('runs the pinned converter without credentials and checks main only outside required CI', () => {
+    const caller = workflow.jobs['mirza-compatibility'];
+    expect(caller?.uses).toBe('./.github/workflows/mirza-compatibility.yml');
+    expect(caller?.with).toEqual({ 'use-ci-build': true });
+    expect([caller?.needs].flat()).toContain('build');
+    expect(mirzaCompatibility.permissions).toEqual({ contents: 'read' });
+    const steps = mirzaCompatibility.jobs.compatibility!.steps;
+    const checkouts = steps.filter((step) => step.uses?.startsWith('actions/checkout@'));
+    expect(checkouts).toHaveLength(2);
+    expect(checkouts.every((step) => step.with?.['persist-credentials'] === false)).toBe(true);
+    const converter = checkouts.find(
+      (step) => step.with?.['repository'] === 'Mhoseinshah1/mirza-to-nexa',
+    );
+    expect(converter?.with?.['ref']).toMatch(
+      /!inputs\.use-ci-build && github\.event_name == 'schedule' && 'main'\) \|\| '[0-9a-f]{40}'/u,
+    );
+    const commands = steps.map((step) => step.run ?? '').join('\n');
+    expect(commands).toContain('tests/fixtures/nxpkg/generate-current.py');
+    expect(commands).toContain('tests/unit/nxpkg-current-converter.test.ts');
+    expect(commands).toContain('tests/integration/nxpkg-converter-compatibility.test.ts');
   });
 
   describe('the Dockerfile survives a flaky apt.postgresql.org (C2)', () => {

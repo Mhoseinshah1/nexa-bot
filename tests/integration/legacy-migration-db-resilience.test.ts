@@ -89,6 +89,7 @@ describe('legacy migration: the import survives a slow disk', () => {
   /** An UPLOADED import with its key: the executor's next tick verifies it. */
   async function uploadedImport(): Promise<string> {
     await ctx.reset();
+    ctx.container.setInstallationTenant(tenantA.tenantId);
     rig.owner = adminActorFor(
       await createAdmin(ctx.container, tenantA, { username: 'owner-resil', roleKeys: ['owner'] }),
     );
@@ -133,6 +134,7 @@ describe('legacy migration: the import survives a slow disk', () => {
       },
     ) as MigrationRunner;
     return new LegacyMigrationExecutor({
+      installationTenantId: () => tenantA.tenantId,
       repository: container.legacyNxpkgImports,
       workspaces: container.migrationWorkspaces,
       cipher: container.cipher,

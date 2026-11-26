@@ -70,11 +70,11 @@ export const LEGACY_COMPACTION_READ_MAP: Readonly<
     'legacy-history/infrastructure/drizzle-legacy-history.repository.ts',
     'legacy-materialize/application/ticket-history.step.ts',
   ],
-  // Read by no type-selecting code. `archive_row` is KEPT anyway; only a row with a TWIN for
-  // the same source key is deduped: an invoice in `legacy_invoice_archive`, or (PR-L) a typed
-  // record of `LEGACY_COMPACTION_ARCHIVE_TWINS` (`compactionArchiveTwins`). The raw copies of
-  // a dropped type's table (`wheel_list`) are dropped with it.
+  // The archive browser and Customer 360 retain carried columns. Only the recognized
+  // raw archive envelope is eligible for twin dedupe or the wheel's archive drop.
   archive_row: [],
+  // Retained for the tenant's legacy configuration browser.
+  configuration_row: [],
   // Read by nothing; dropped (`LEGACY_COMPACTION_DROP_TYPES`).
   manual_config_inventory: [],
   panel_target: [],
@@ -86,7 +86,6 @@ export const LEGACY_COMPACTION_READ_MAP: Readonly<
   ad_campaign: [],
   program_setting: [],
   support_department: [],
-  configuration_row: [],
   // PR-L, owner decision: Nexa has no lucky wheel. The money-history reader, the money
   // reconciliation and the wallet-history materialize step no longer read it; dropped.
   wheel_result: [],

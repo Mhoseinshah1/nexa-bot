@@ -43,8 +43,7 @@ was never proven (see VACUUMING), and it neither deduped the archive twins nor d
 wheel. A tenant whose import has a COMPLETED run of an older revision gets ONE more run, by the
 same scheduler and under every rule above — the archive backup first, nothing deleted unless
 every part reached Telegram — as a NEW row with `reason = SUPPLEMENTARY`, shown on the card as
-«پاک‌سازی تکمیلی». The old row is never edited. Raise the revision only with a rule an
-already-cleaned install must apply too.
+«پاک‌سازی تکمیلی». The old row is never edited. The carry and configuration preservation rules use the same revision.
 
 ## What the worker does, in order
 
@@ -55,18 +54,17 @@ already-cleaned install must apply too.
 2. **MEASURING** — `ANALYZE` of the history (owner session, PR-L; a session that may not
    maintain the tables FAILS the run here, `legacy_compaction.vacuum_failed`, before any
    delete), then total relation size per table, rows per record type ("before").
-3. **DEDUPING** (PR-L: before DROPPING, so a twin of a type DROPPING deletes still counts) —
-   deletes an `archive_row` only when its twin exists for the same source key: an invoice in
-   `legacy_invoice_archive` (the copy every invoice reader reads), or a typed record of
-   `LEGACY_COMPACTION_ARCHIVE_TWINS` (`Payment_report`→`payment`, `wheel_list`→`wheel_result`,
-   `service_other`→`service_operation`, `reagent_report`→`referral`,
-   `wallet_transaction`→`wallet_transaction`, `discount_sell_used`→`discount_usage`,
-   `Requestagent`/`requestagent`→`agent_request`) of the same tenant whose `provenance` names the
-   SAME table (exact spelling) and the SAME `source_pk`. The type alone is not enough
-   (`discount_usage` also carries `Giftcodeconsumed` rows). No twin: the row stays. The probe is
-   an index lookup (`legacy_history_records_source_key_idx`, an online index).
-4. **DROPPING** — deletes the record types the read map (below) found **unread**, and the raw
-   archive rows of `LEGACY_COMPACTION_DROP_ARCHIVE_TABLES` (`wheel_list`: no lucky wheel).
+3. **DEDUPING** — an archive record is eligible only in the recognized generic Mirza raw
+   envelope, with matching top-level and provenance table/key and the original raw record key.
+   A typed twin must come from the same tenant and package, match the exact source table and
+   primary key, and carry every raw field value. The invoice archive can prove the same with
+   its raw row. Supplements, carry-owned records, unfamiliar formats, repeated source keys
+   and records with unique fields stay in the archive. The typed probe uses
+   `legacy_history_records_source_key_idx`.
+4. **DROPPING** — deletes the record types marked **drop** below and eligible generic raw
+   archive rows of `LEGACY_COMPACTION_DROP_ARCHIVE_TABLES` (`wheel_list`). Supplementary
+   wheel fields stay available as history. Wallet opening balances still come from the
+   source wallet snapshot.
 5. **STRIPPING** — removes the top-level live-state flags (`affects_wallet`,
    `applies_to_live_state`, `grants_credit`, `creates_payment`, `redeemable`, …) from the kept
    payloads; every one is `false` on a stored record (a `true` was refused at ingest).
@@ -115,28 +113,34 @@ Web Admin file fails it). The tenant-wide «سوابق و تنظیمات» brows
 card list whatever rows exist — a viewer of the archive, not a reader of a type; the archive
 backup keeps every removed row restorable.
 
-| Record type                                                                   | Read by                                                                           | Decision                                                                                         |
-| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| payment                                                                       | money-history reader (customer money history); payment-history materialize step   | keep                                                                                             |
-| wallet_transaction                                                            | money-history reader; wallet-history step                                         | keep                                                                                             |
-| wallet_history_check                                                          | money-history reader; money reconciliation                                        | **keep** (owner listed it)                                                                       |
-| wallet_difference                                                             | money-history reader (reconciliation view)                                        | **keep** (owner listed it)                                                                       |
-| service_operation                                                             | money-history reader; service history (records repository)                        | keep                                                                                             |
-| service_cancellation_request                                                  | service history                                                                   | keep                                                                                             |
-| service_ownership                                                             | service history (by invoice key)                                                  | **keep** (owner listed it)                                                                       |
-| panel_registry                                                                | records page: inactive panels                                                     | **keep** (owner listed it)                                                                       |
-| category_catalogue                                                            | products materialize step                                                         | **keep** (owner listed it)                                                                       |
-| product_mapping_proposal                                                      | products materialize step                                                         | **keep** (owner listed it)                                                                       |
-| agent_profile, agent_price_level                                              | resellers materialize step                                                        | keep                                                                                             |
-| agent_state                                                                   | resellers materialize step                                                        | **keep** (owner listed it)                                                                       |
-| discount, discount_usage                                                      | discounts step; discount-usage history; money-history reader                      | keep                                                                                             |
-| referral                                                                      | money-history reader; referral step                                               | keep                                                                                             |
-| wheel_result                                                                  | none (PR-L: the money history, reconciliation and wallet step stopped reading it) | **drop** (owner: no lucky wheel)                                                                 |
-| support_message, ticket, ticket_message                                       | ticket history (Customer 360, bot); ticket step                                   | keep                                                                                             |
-| archive_row                                                                   | no type reader                                                                    | keep; **dedup** rows with a twin (invoice, `LEGACY_COMPACTION_ARCHIVE_TWINS`); drop `wheel_list` |
-| panel_target, panel_mapping_template, configuration_row                       | none                                                                              | **drop**                                                                                         |
-| manual_config_inventory, agent_invoice, agent_log, agent_usage, agent_request | none                                                                              | **drop**                                                                                         |
-| ad_campaign, program_setting, support_department                              | none                                                                              | **drop**                                                                                         |
+| Record type                                                                   | Read by                                                                           | Decision                               |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------- |
+| payment                                                                       | money-history reader (customer money history); payment-history materialize step   | keep                                   |
+| wallet_transaction                                                            | money-history reader; wallet-history step                                         | keep                                   |
+| wallet_history_check                                                          | money-history reader; money reconciliation                                        | **keep** (owner listed it)             |
+| wallet_difference                                                             | money-history reader (reconciliation view)                                        | **keep** (owner listed it)             |
+| service_operation                                                             | money-history reader; service history (records repository)                        | keep                                   |
+| service_cancellation_request                                                  | service history                                                                   | keep                                   |
+| service_ownership                                                             | service history (by invoice key)                                                  | **keep** (owner listed it)             |
+| panel_registry                                                                | records page: inactive panels                                                     | **keep** (owner listed it)             |
+| category_catalogue                                                            | products materialize step                                                         | **keep** (owner listed it)             |
+| product_mapping_proposal                                                      | products materialize step                                                         | **keep** (owner listed it)             |
+| agent_profile, agent_price_level                                              | resellers materialize step                                                        | keep                                   |
+| agent_state                                                                   | resellers materialize step                                                        | **keep** (owner listed it)             |
+| discount, discount_usage                                                      | discounts step; discount-usage history; money-history reader                      | keep                                   |
+| referral                                                                      | money-history reader; referral step                                               | keep                                   |
+| wheel_result                                                                  | none (PR-L: the money history, reconciliation and wallet step stopped reading it) | **drop** (owner: no lucky wheel)       |
+| support_message, ticket, ticket_message                                       | ticket history (Customer 360, bot); ticket step                                   | keep                                   |
+| archive_row                                                                   | archive browser and Customer 360                                                  | keep, with the raw archive rules above |
+| configuration_row                                                             | tenant's legacy configuration browser                                             | keep as historical reference           |
+| panel_target, panel_mapping_template                                          | none                                                                              | **drop**                               |
+| manual_config_inventory, agent_invoice, agent_log, agent_usage, agent_request | none                                                                              | **drop**                               |
+| ad_campaign, program_setting, support_department                              | none                                                                              | **drop**                               |
+
+Configuration history stays in the tenant's archive. Nexa does not use it to set live
+settings. Converter secret filtering applies before packaging. The browser requires
+legacy-history access and applies the same credential redaction rules to configuration
+even on the audited PII view.
 
 Re-run safety: the materialize steps that read by type keep their types; the importer's
 idempotency keys (`legacy-import:*`, `legacy:*` in `request_idempotency`) are never pruned (E3).

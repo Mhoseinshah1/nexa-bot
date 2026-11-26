@@ -134,6 +134,7 @@ describe('legacy migration: the executor over a real package', () => {
 
   beforeEach(async () => {
     await ctx.reset();
+    ctx.container.setInstallationTenant(tenantA.tenantId);
     for (const entry of await readdir(migrationRoot)) {
       await rm(join(migrationRoot, entry), { recursive: true, force: true });
     }
@@ -750,6 +751,7 @@ describe('legacy migration: the executor over a real package', () => {
     });
     let backupsBefore = 0;
     const executor = new LegacyMigrationExecutor({
+      installationTenantId: () => tenantA.tenantId,
       repository: container.legacyNxpkgImports,
       workspaces: container.migrationWorkspaces,
       cipher: container.cipher,
@@ -867,6 +869,7 @@ describe('legacy migration: the executor over a real package', () => {
     // What the API process of a production-like installation is: the SAME service, told the
     // truth about its target.
     const pageService = new LegacyMigrationService({
+      installationTenantId: () => tenantA.tenantId,
       repository: container.legacyNxpkgImports,
       workspaces: container.migrationWorkspaces,
       cipher: container.cipher,
@@ -918,6 +921,7 @@ describe('legacy migration: the executor over a real package', () => {
     const pipeline = new PipelineBackupPort(container.backup, container.recoveryQuiesced);
     const atBackup: { customers: number; status: unknown }[] = [];
     const executor = new LegacyMigrationExecutor({
+      installationTenantId: () => tenantA.tenantId,
       repository: container.legacyNxpkgImports,
       workspaces: container.migrationWorkspaces,
       cipher: container.cipher,
@@ -1161,6 +1165,7 @@ describe('legacy migration: the executor over a real package', () => {
     const db = container.database.db;
     const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
     const pageService = new LegacyMigrationService({
+      installationTenantId: () => tenantA.tenantId,
       repository: container.legacyNxpkgImports,
       workspaces: container.migrationWorkspaces,
       cipher: container.cipher,
@@ -1202,6 +1207,7 @@ describe('legacy migration: the executor over a real package', () => {
       logger: { warn: () => undefined, error: () => undefined },
     });
     const executor = new LegacyMigrationExecutor({
+      installationTenantId: () => tenantA.tenantId,
       repository: container.legacyNxpkgImports,
       workspaces: container.migrationWorkspaces,
       cipher: container.cipher,
@@ -1375,6 +1381,7 @@ describe('legacy migration: the executor over a real package', () => {
       logger: { warn: (fields) => void warnings.push(fields), error: () => undefined },
     });
     const executor = new LegacyMigrationExecutor({
+      installationTenantId: () => tenantA.tenantId,
       repository: container.legacyNxpkgImports,
       workspaces: container.migrationWorkspaces,
       cipher: container.cipher,

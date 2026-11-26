@@ -1042,6 +1042,8 @@ export const INSTALLATION_ONLY_PERMISSIONS = [
   'backup.download',
   'recovery.restore',
   'hosting.manage',
+  'legacy.migration.manage',
+  'legacy.migration.apply',
 ] as const satisfies readonly PermissionKey[];
 
 /**
@@ -1063,10 +1065,7 @@ export const IMPERSONATION_DENIED_PERMISSIONS = [
   'admins.edit',
   'admins.permissions.edit',
   'panels.credentials.rotate',
-  'backup.run',
-  'backup.download',
-  'recovery.restore',
-  'hosting.manage',
+  ...INSTALLATION_ONLY_PERMISSIONS,
   'data.export',
 ] as const satisfies readonly PermissionKey[];
 

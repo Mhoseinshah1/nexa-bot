@@ -13,7 +13,7 @@ import { BACKUP_DELIVERY_REASONS, BACKUP_DELIVERY_STATES } from './backup.js';
  *               topic in parts. Nothing is deleted unless EVERY part has a Telegram
  *               message id; otherwise the run FAILS here with nothing changed.
  *   MEASURING   sizes and row counts before.
- *   DEDUPING    deletes `archive_row` records that have a twin for the same source key: an
+ *   DEDUPING    deletes positively identified raw `archive_row` copies with a twin: an
  *               invoice in `legacy_invoice_archive` (which every invoice reader reads), or a
  *               typed record of `LEGACY_COMPACTION_ARCHIVE_TWINS`. It runs BEFORE dropping, so
  *               a twin of a type that is then dropped still proves its archive copy redundant.
@@ -92,7 +92,6 @@ export type LegacyCompactionFailureCode = (typeof LEGACY_COMPACTION_FAILURE_CODE
 export const LEGACY_COMPACTION_DROP_TYPES = [
   'panel_target',
   'panel_mapping_template',
-  'configuration_row',
   'manual_config_inventory',
   'agent_invoice',
   'agent_log',
@@ -107,10 +106,8 @@ export const LEGACY_COMPACTION_DROP_TYPES = [
 
 /**
  * PR-L: the Mirza tables whose raw `archive_row` copies a typed record duplicates, and that
- * typed record's type. An archive row of one of these tables is deleted (DEDUPING) only when a
- * record of the paired type, of the same tenant, names in its `provenance` the SAME source
- * table (exact spelling) and the SAME source primary key — the invoice dedupe's rule. An
- * archive row with no such twin is kept. Counted on the owner's test import one for one.
+ * typed record's type. Only the known raw archive format is eligible. The twin must come
+ * from the same tenant and package and name the exact source table and primary key.
  */
 export const LEGACY_COMPACTION_ARCHIVE_TWINS = [
   { sourceTable: 'Payment_report', recordType: 'payment' },

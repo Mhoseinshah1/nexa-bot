@@ -1,0 +1,94 @@
+name: Mirza converter compatibility
+
+on:
+  workflow_call:
+    inputs:
+      use-ci-build:
+        type: boolean
+        default: false
+      nexa-ref:
+        type: string
+        default: ''
+      converter-ref:
+        type: string
+        default: ''
+  schedule:
+    - cron: '17 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      converter-ref:
+        description: Converter commit or branch to verify
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    name: Encrypted converter package and PostgreSQL import
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: postgres://nexa:nexa@127.0.0.1:5432/nexa_test
+      TEST_DATABASE_URL: postgres://nexa:nexa@127.0.0.1:5432/nexa_test
+      REDIS_URL: redis://127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: ${{ inputs.nexa-ref != '' && 'Mhoseinshah1/nexa-bot' || github.repository }}
+          ref: ${{ inputs.nexa-ref || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: Mhoseinshah1/mirza-to-nexa
+          # CI, including the nightly caller, uses a reviewed immutable converter revision.
+          # This workflow's own weekly schedule checks upstream main for drift.
+          ref: ${{ inputs.converter-ref || (!inputs.use-ci-build && github.event_name == 'schedule' && 'main') || '015ce8ab4a028bac9114770561b41d2cc2e37904' }}
+          path: .mirza-upstream
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Generate synthetic encrypted packages with Mirza2Nexa
+        run: |
+          set -euo pipefail
+          printf 'Nexa revision %s\n' "$(git rev-parse HEAD)"
+          printf 'Converter revision %s\n' "$(git -C .mirza-upstream rev-parse HEAD)"
+          python -m venv "$RUNNER_TEMP/mirza-compat-venv"
+          "$RUNNER_TEMP/mirza-compat-venv/bin/python" -m pip install ./.mirza-upstream
+          fixture="$RUNNER_TEMP/mirza-contract-fixture"
+          "$RUNNER_TEMP/mirza-compat-venv/bin/python" -I tests/fixtures/nxpkg/generate-current.py "$fixture"
+          printf 'MIRZA_COMPAT_FIXTURE_DIR=%s\n' "$fixture" >> "$GITHUB_ENV"
+          rm -rf .mirza-upstream
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: inputs.use-ci-build
+        with:
+          name: dist
+      - name: Build standalone check
+        if: ${{ !inputs.use-ci-build }}
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          node -e 'console.log({node: process.version, heapLimitMiB: require("node:v8").getHeapStatistics().heap_size_limit / 1024 ** 2, totalMemoryMiB: require("node:os").totalmem() / 1024 ** 2, constrainedMemoryMiB: process.constrainedMemory() / 1024 ** 2})'
+          pnpm --filter @nexa/api... build
+
+      - name: Start isolated PostgreSQL and Redis
+        run: bash scripts/ci-start-services.sh
+      - name: Apply compiled database migrations
+        run: pnpm db:migrate
+      - name: Authenticate the converter packages
+        run: pnpm exec vitest run --project unit tests/unit/nxpkg-current-converter.test.ts
+      - name: Import, reconcile and compact with Nexa
+        run: pnpm exec vitest run --project integration tests/integration/nxpkg-converter-compatibility.test.ts

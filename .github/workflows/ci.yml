@@ -681,6 +681,7 @@ jobs:
         integration,
         legacy-mysql,
         legacy-rehearsal,
+        mirza-compatibility,
         deploy-logic,
         deploy,
         deploy-update,
@@ -706,6 +707,8 @@ jobs:
           LEGACY_MYSQL_SCOPE: ${{ needs.changes.outputs.legacy }}
           LEGACY_REHEARSAL_RESULT: ${{ needs.legacy-rehearsal.result }}
           LEGACY_REHEARSAL_SCOPE: ${{ needs.changes.outputs.legacy }}
+          MIRZA_COMPATIBILITY_RESULT: ${{ needs.mirza-compatibility.result }}
+          MIRZA_COMPATIBILITY_SCOPE: ${{ needs.changes.outputs.integration }}
           DEPLOY_LOGIC_RESULT: ${{ needs.deploy-logic.result }}
           DEPLOY_LOGIC_SCOPE: ${{ needs.changes.outputs.deploy_logic }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
@@ -713,6 +716,14 @@ jobs:
           DEPLOY_UPDATE_RESULT: ${{ needs.deploy-update.result }}
           DEPLOY_UPDATE_SCOPE: ${{ needs.changes.outputs.deploy }}
         run: bash scripts/ci-aggregate.sh
+
+  mirza-compatibility:
+    name: Mirza converter compatibility
+    needs: [build, changes]
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.integration == 'true'
+    uses: ./.github/workflows/mirza-compatibility.yml
+    with:
+      use-ci-build: true
 
   # The deployment logic, against fakes. Split from the live smoke below so the
   # two run side by side: together they were a 20-minute serial job, the

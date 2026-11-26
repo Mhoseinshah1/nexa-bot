@@ -98,6 +98,8 @@ describe('legacy migration: the restore page source, executed by the recovery ro
 
   it('the recovery role’s own executor imports a package: verified protective backup first, under its lease', async () => {
     await rig.freshTenant(generated.liveAccounts);
+    // main.recovery resolves the installation tenant before the first tick.
+    recovery.setInstallationTenant(tenantA.tenantId);
     const executor = recovery.migrationExecutor;
     const id = await rig.prepare(pkg, executor);
     expect((await rig.detail(id)).status).toBe('APPROVED');

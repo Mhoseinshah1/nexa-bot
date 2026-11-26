@@ -1,7 +1,7 @@
 # Mirza `.nxpkg` importer — Fresh Migration (design contract)
 
-Status: **in development on branch `claude/mirza-nxpkg-importer` (Draft PR). Not deployed, not
-run against any existing database, never against production or the current staging.**
+The Fresh Migration path is available in Nexa v0.9.21. It accepts converter package
+contracts 1.4.0 and 1.5.0. Validate the target installation and panel before cutover.
 
 The Mirza2Nexa converter (`Mhoseinshah1/mirza-to-nexa`) turns a Mirza MySQL backup into an
 encrypted, versioned package (`.nxpkg`, container format `NXPKG_FORMAT.md`, content contract
@@ -480,6 +480,11 @@ and adapters as §4 — with these differences:
   Safety does not rest on the flag: the fresh-target guard (§6), the owner-only CRITICAL
   `legacy.migration.apply` (and `legacy.cutover.approve`), the typed phrase bound to the dry-run
   digest, the protective backup and the write freeze below.
+- **Installation tenant only.** Upload, key and binding changes, validation and dry-run
+  requests, approval, adoption and cancellation require `legacy.migration.manage` or
+  `legacy.migration.apply` in the primary installation scope. Hosted owners keep their
+  own tenant administration. The executor closes queued hosted work left by older versions
+  before opening a package or taking a backup.
 - **The dry run needs no target acknowledgement** (it writes no customer and no money). A
   synthetic package is still refused on a production-like target.
 - **One confirmation folds in the owner gates.** The approve request carries
@@ -514,7 +519,10 @@ and adapters as §4 — with these differences:
   during the import). The one exemption is the import's own writer: the executor runs the apply
   inside `runAsLegacyMigration(id, …)` (an `AsyncLocalStorage`), and a write passes only when the
   freezing id is exactly that import's. Reads, readiness and the executor's own lease writes (the
-  repository writes on the pool, outside the unit of work) are unaffected.
+  repository writes on the pool, outside the unit of work) are unaffected. Schedule the
+  apply for an installation-wide window. Durable writes in hosted bots can be delayed until
+  it ends. Recheck pending job and payment reconciliation and Telegram update processing
+  after the freeze clears.
 - **Stop-sales** holds when the tenant has an APPLYING import (`frozenByImport`), so no incident
   is needed. A blocker met while APPLYING (a revoked approval, a changed target) FAILS the import
   with the blocker on its progress: the freeze would refuse the very write that could clear it.

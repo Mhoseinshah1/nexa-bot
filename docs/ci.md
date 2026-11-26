@@ -42,6 +42,7 @@ build ──┬── unit ─┼─────────┐
         ├── web ──┼─────────┤
         ├── integration 1..18 (skippable)
         ├── legacy-mysql ×1–2 (skippable)
+        ├── mirza-compatibility (same scope as integration)
         └── legacy-rehearsal┼────────── Unit and integration tests (aggregate)
 deploy-logic ─────┼─────────┤
 deploy ───────────┼─────────┤ (skippable) Deployment smoke + Mirza rehearsal smoke
@@ -66,7 +67,7 @@ audit ────────────────────────�
   secrets before its tests — the same guard the single job had.
 - **Unit and integration tests** is the old job's name, kept as the one check
   that ALWAYS reports. It runs `if: always()` and is green only when `changes`,
-  `unit`, `web`, `deploy-logic`, every shard, both legacy jobs and both
+  `unit`, `web`, `deploy-logic`, every shard, both legacy jobs, Mirza compatibility and both
   deployment smokes succeeded. The only other result it accepts is `skipped`
   for a job `changes` left out: the event is `pull_request`, `changes`
   succeeded, said `full=false` AND said that job's own scope is `false`
@@ -157,6 +158,11 @@ On a pull request the dependency audit runs only when the dependency graph
 changed, and the legacy-mysql matrix holds MySQL 8.0 only (MirzaBot's production
 engine). A push to main, a dispatch and the nightly run the audit and both
 engines (MariaDB 10.11 and MySQL 8.0).
+
+The Mirza compatibility check follows the integration scope, uses the existing
+build artifact, and contributes to the aggregate on the same terms as the
+integration shards. The [compatibility runbook](legacy-migration/compatibility.md)
+covers the converter pin, fixture regeneration and the standalone scheduled run.
 
 `tests/unit/ci-workflow.test.ts` holds a table test (a sample changed-file list
 per rule → the expected outputs, unknown path → full, push/dispatch/schedule →

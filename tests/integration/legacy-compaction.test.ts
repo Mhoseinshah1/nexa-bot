@@ -92,6 +92,7 @@ describe('the legacy data compaction (E1)', () => {
   beforeEach(async () => {
     errors.length = 0;
     await ctx.reset();
+    ctx.container.setInstallationTenant(tenantA.tenantId);
     const owner = await createAdmin(ctx.container, tenantA, {
       username: 'owner-compaction',
       roleKeys: ['owner'],
@@ -343,7 +344,26 @@ describe('the legacy data compaction (E1)', () => {
 
   it('archives first, then drops unread types, dedups invoice twins, strips flags, and reports', async () => {
     const drop1 = await history('panel_target', { x: 1 });
-    const drop2 = await history('configuration_row', { x: 2 });
+    const configuration = await history('configuration_row', {
+      schema: 'mirza.setting.v1',
+      class: 'CONFIGURATION',
+      fields: {
+        Bot_Status: 'botstatuson',
+        webhook_secret: 'synthetic-sensitive-value',
+        apinowpayment: 'synthetic-provider-value',
+        linkjoin: 'synthetic-private-invite',
+      },
+    });
+    const paymentSettings = await history('configuration_row', {
+      schema: 'mirza.PaySetting.v1',
+      source_table: 'PaySetting',
+      fields: { NamePay: 'Cartstatus', ValuePay: 'oncard' },
+    });
+    const oldCredential = await history('configuration_row', {
+      schema: 'mirza.PaySetting.v1',
+      source_table: 'PaySetting',
+      fields: { NamePay: 'merchant_zarinpal', ValuePay: 'synthetic-merchant-value' },
+    });
     const drop3 = await history('support_department', { x: 3 });
     // Read types the owner listed: KEPT.
     const keptOwnership = await history('service_ownership', {
@@ -352,8 +372,10 @@ describe('the legacy data compaction (E1)', () => {
     });
     const keptCheck = await history('wallet_history_check', { verdict: 'OK' });
     // An invoice archive row with a twin in legacy_invoice_archive: deduped.
-    const twin = await history('archive_row', {
-      provenance: { source_table: 'invoice', source_pk: 'inv-1' },
+    const twin = await raw('invoice', 'inv-1', { id_invoice: 'inv-1' });
+    const differentInvoice = await raw('invoice', 'inv-1', {
+      id_invoice: 'inv-1',
+      custom_column: 'unique history',
     });
     // One without a twin, and one of another table: kept.
     const noTwin = await history('archive_row', {
@@ -381,8 +403,16 @@ describe('the legacy data compaction (E1)', () => {
     expect(ended?.state).toBe('COMPLETED');
 
     const left = await ids();
-    for (const gone of [drop1, drop2, drop3, twin]) expect(left.has(gone)).toBe(false);
-    for (const kept of [keptOwnership, keptCheck, noTwin, otherTable, payment]) {
+    for (const gone of [drop1, drop3, twin]) expect(left.has(gone)).toBe(false);
+    for (const kept of [
+      configuration,
+      differentInvoice,
+      keptOwnership,
+      keptCheck,
+      noTwin,
+      otherTable,
+      payment,
+    ]) {
       expect(left.has(kept)).toBe(true);
     }
     const [paid] = await q<{ payload: Rec }>(
@@ -395,21 +425,38 @@ describe('the legacy data compaction (E1)', () => {
       nested: { affects_wallet: false },
     });
 
-    expect(ended?.deleted).toBe(3n);
+    expect(ended?.deleted).toBe(2n);
     expect(ended?.deduplicated).toBe(1n);
     expect(ended?.stripped).toBe(2n);
     expect(ended?.before?.recordTypes['panel_target']).toBe(1);
     expect(ended?.after?.recordTypes['panel_target']).toBeUndefined();
+    expect(ended?.after?.recordTypes['configuration_row']).toBe(3);
     expect(Number(ended?.after?.tables['legacy_history_records'])).toBeGreaterThan(0);
 
-    // One audit row per BATCH (batch size 2): 1 dedup (it runs FIRST, PR-L), 3 dropped →
-    // 2 batches, 2 stripped → 1, and the vacuum's proof.
+    const historical = await ctx.container.legacyRecordsRead.list(tenantA, ownerActor, {
+      type: 'configuration_row',
+    });
+    expect(historical.items).toHaveLength(3);
+    expect(historical.items.find(({ id }) => id === configuration)?.payload).toMatchObject({
+      fields: { Bot_Status: 'botstatuson' },
+    });
+    expect(historical.items.find(({ id }) => id === paymentSettings)?.payload).toMatchObject({
+      fields: { NamePay: 'Cartstatus', ValuePay: 'oncard' },
+    });
+    expect(historical.items.find(({ id }) => id === oldCredential)?.payload).toMatchObject({
+      fields: { ValuePay: '[redacted]' },
+    });
+    expect(JSON.stringify(historical)).not.toContain('synthetic-sensitive-value');
+    expect(JSON.stringify(historical)).not.toContain('synthetic-provider-value');
+    expect(JSON.stringify(historical)).not.toContain('synthetic-private-invite');
+
+    // One audit row per BATCH (batch size 2): 1 dedup, 2 dropped → one batch,
+    // 2 stripped → one batch, and the vacuum's proof.
     const batches = await q<{ after: Rec }>(
       sql`SELECT after FROM audit_logs WHERE action = 'legacy.compaction.batch' ORDER BY occurred_at, id`,
     );
     expect(batches.map((row) => row.after['stage'])).toEqual([
       'DEDUPING',
-      'DROPPING',
       'DROPPING',
       'STRIPPING',
       'VACUUMING',
@@ -716,13 +763,36 @@ describe('the legacy data compaction (E1)', () => {
 
   /** Typed record `type` of Mirza `table` row `pk`, as the converter writes its provenance. */
   const typed = (type: string, table: string, pk: string, extra: Rec = {}) =>
-    history(type, { provenance: { source_table: table, source_pk: pk }, ...extra });
-  /** The raw `archive_row` copy of Mirza `table` row `pk`. */
-  const raw = (table: string, pk: string) =>
-    history('archive_row', {
-      schema: 'mirza.archive_row.v1',
+    history(type, {
       provenance: { source_table: table, source_pk: pk },
       fields_raw: { id: pk },
+      ...extra,
+    });
+  /** The raw `archive_row` copy of Mirza `table` row `pk`. */
+  const raw = (table: string, pk: string, fields: Rec = { id: pk }) =>
+    history('archive_row', {
+      record_type: 'legacy_archive_row',
+      schema: `mirza.${table}.v1`,
+      class: 'ARCHIVE',
+      idempotency_key: `legacy:${table}:${pk}`,
+      source_table: table,
+      source_pk: pk,
+      provenance: { source_table: table, source_pk: pk },
+      fields,
+    });
+
+  const supplement = (table: string, pk: string) =>
+    history('archive_row', {
+      record_type: 'legacy_archive_row',
+      schema: 'm2n.carried_columns.v1',
+      idempotency_key: `legacy:carried:${table}:${pk}`,
+      class: 'OPERATIONAL',
+      source_table: table,
+      source_pk: pk,
+      provenance: { source_table: table, source_pk: pk },
+      fields: { custom_column: 'unique history' },
+      carry: 'supplement',
+      supplements: 'the table’s own records',
     });
 
   it('dedupes an archive row only against a typed twin of the same table and key (L2, L3)', async () => {
@@ -738,9 +808,15 @@ describe('the legacy data compaction (E1)', () => {
     ] as const) {
       await typed(type, table, '1');
       gone.push(await raw(table, '1'));
-      kept.push(await raw(table, '2'));
+      kept.push(
+        await raw(table, '2'),
+        await supplement(table, '1'),
+        await raw(table, '1', { id: '1', custom_column: 'unique raw history' }),
+      );
     }
     // The TYPE alone is no twin: `discount_usage` also carries `Giftcodeconsumed` rows.
+    await typed('payment', 'Payment_report', 'array', { fields_raw: { options: ['a', 'b'] } });
+    kept.push(await raw('Payment_report', 'array', { options: ['b', 'a'] }));
     await typed('discount_usage', 'Giftcodeconsumed', '9');
     kept.push(await raw('discount_sell_used', '9'));
     // Exact spelling: `Requestagent` and `requestagent` are two tables. The twin's type is
@@ -752,6 +828,14 @@ describe('the legacy data compaction (E1)', () => {
     kept.push(await raw('Payment_report', '3'));
     kept.push(await raw('user', '1'));
     // L3: no lucky wheel. Its typed spins and every raw `wheel_list` row go, twin or not.
+    kept.push(await supplement('wheel_list', '1'), await supplement('wheel_list', '404'));
+    kept.push(
+      await history('archive_row', {
+        schema: 'unrecognized.archive.format',
+        provenance: { source_table: 'wheel_list', source_pk: '1' },
+        fields: { custom_column: 'unique history' },
+      }),
+    );
     const spin = await typed('wheel_result', 'wheel_list', '1');
     gone.push(await raw('wheel_list', '1'), await raw('wheel_list', '404'), spin, agentRequest);
 
@@ -780,9 +864,14 @@ describe('the legacy data compaction (E1)', () => {
         (id, tenant_id, nxpkg_import_id, package_import_id, record_type, idempotency_key, payload, created_at)
       SELECT gen_random_uuid(), ${tenantA.tenantId}::uuid, ${importId}::uuid, 'pkg-1', kind,
              'legacy:' || kind || ':' || g, jsonb_build_object(
-               'schema', 'mirza.' || kind || '.v1',
+               'schema', 'mirza.Payment_report.v1',
+               'record_type', 'legacy_archive_row',
+               'idempotency_key', 'legacy:Payment_report:' || g,
+               'source_table', 'Payment_report',
+               'source_pk', g::text,
                'provenance', jsonb_build_object('source_table', 'Payment_report', 'source_pk', g::text),
-               'fields_raw', jsonb_build_object('id_user', g, 'price', g * 1000, 'note', ${pad(400)})),
+               CASE WHEN kind = 'archive_row' THEN 'fields' ELSE 'fields_raw' END,
+               jsonb_build_object('id_user', g::text, 'price', (g * 1000)::text, 'note', ${pad(400)})),
              now()
         FROM generate_series(1, ${rows}) AS g, (VALUES ('payment'), ('archive_row')) AS k(kind)`);
     await ctx.container.database.db.execute(sql`

@@ -11,25 +11,32 @@ interface Step {
 }
 interface Workflow {
   env?: Record<string, string>;
-  jobs: Record<string, { env?: Record<string, string>; steps: Step[] }>;
+  jobs: Record<string, { env?: Record<string, string>; steps?: Step[] }>;
 }
 const root = join(__dirname, '../..');
 const workflow = parse(readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8')) as Workflow;
+const compatibility = parse(
+  readFileSync(join(root, '.github/workflows/mirza-compatibility.yml'), 'utf8'),
+) as Workflow;
 const budget = '--max-old-space-size=4096';
 
 describe('the measured Node compilation budget', () => {
   it('applies a working 4 GiB heap option only to build and typecheck steps', () => {
     expect(workflow.env?.NODE_OPTIONS).toBeUndefined();
+    expect(compatibility.env?.NODE_OPTIONS).toBeUndefined();
     const configured: string[] = [];
-    for (const [jobName, job] of Object.entries(workflow.jobs)) {
+    for (const [jobName, job] of Object.entries({ ...workflow.jobs, ...compatibility.jobs })) {
       expect(job.env?.NODE_OPTIONS, jobName).toBeUndefined();
-      for (const step of job.steps) {
+      for (const step of job.steps ?? []) {
         if (jobName === 'static' && step.name === 'Typecheck') {
           expect(step.env?.NODE_OPTIONS).toBe(budget);
           expect(step.run).toContain('pnpm typecheck');
         } else if (jobName === 'build' && step.name === 'Build all workspaces') {
           expect(step.env?.NODE_OPTIONS).toBe(budget);
           expect(step.run).toContain('pnpm build');
+        } else if (jobName === 'compatibility' && step.name === 'Build standalone check') {
+          expect(step.env?.NODE_OPTIONS).toBe(budget);
+          expect(step.run).toContain('pnpm --filter @nexa/api... build');
         } else {
           expect(step.env?.NODE_OPTIONS, `${jobName}: ${step.name}`).toBeUndefined();
         }
@@ -52,7 +59,11 @@ describe('the measured Node compilation budget', () => {
         }
       }
     }
-    expect(configured.sort()).toEqual(['build:Build all workspaces', 'static:Typecheck']);
+    expect(configured.sort()).toEqual([
+      'build:Build all workspaces',
+      'compatibility:Build standalone check',
+      'static:Typecheck',
+    ]);
   });
 
   it('limits the Docker override to the builder compilation command, never image ENV', () => {

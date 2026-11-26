@@ -20,7 +20,7 @@ interface Step {
 }
 interface Workflow {
   on: { workflow_dispatch?: { inputs?: Record<string, { type?: string; default?: unknown }> } };
-  jobs: Record<string, { steps: Step[] }>;
+  jobs: Record<string, { steps?: Step[] }>;
 }
 
 const root = join(__dirname, '../../');
@@ -32,11 +32,13 @@ const code = (path: string): string =>
     .filter((line) => !line.trimStart().startsWith('#'))
     .join('\n');
 const workflow = parse(read('.github/workflows/ci.yml')) as Workflow;
+const compatibility = parse(read('.github/workflows/mirza-compatibility.yml')) as Workflow;
+const jobs = { ...workflow.jobs, ...compatibility.jobs };
 
 const APT_USE = /\bapt(?:-get)?\s+(?:-\S+\s+)*(?:install|update|download|upgrade|source)\b/u;
 const steps = (): { job: string; step: Step }[] =>
-  Object.entries(workflow.jobs).flatMap(([job, { steps: list }]) =>
-    list.map((step) => ({ job, step })),
+  Object.entries(jobs).flatMap(([job, { steps: list }]) =>
+    (list ?? []).map((step) => ({ job, step })),
   );
 
 describe('CI tool installs do not depend on Canonical', () => {
@@ -73,10 +75,10 @@ describe('CI tool installs do not depend on Canonical', () => {
 
   it('fetches the MySQL packages through the mirror-fallback script, cached by package list', () => {
     const rehearsal = workflow.jobs['legacy-rehearsal']!.steps;
-    const fetch = rehearsal.find((step) => step.name?.startsWith('MySQL 8.0 binaries'));
+    const fetch = rehearsal?.find((step) => step.name?.startsWith('MySQL 8.0 binaries'));
     expect(fetch?.run).toContain('scripts/ci-fetch-debs.sh');
     expect(fetch?.run).toContain('mysql-server-core-8.0');
-    const cache = rehearsal.find((step) => step.name === 'Cache the MySQL 8.0 packages');
+    const cache = rehearsal?.find((step) => step.name === 'Cache the MySQL 8.0 packages');
     expect(cache?.uses).toMatch(/^actions\/cache@[0-9a-f]{40}$/u);
   });
 
@@ -100,7 +102,7 @@ describe('CI tool installs do not depend on Canonical', () => {
       .map(({ job }) => job);
     expect([...new Set(toolJobs)].sort()).toEqual(['integration', 'legacy-rehearsal', 'unit']);
     for (const job of new Set(toolJobs)) {
-      const list = workflow.jobs[job]!.steps;
+      const list = jobs[job]?.steps ?? [];
       const block = list.findIndex((step) => step.run === 'bash scripts/ci-block-ubuntu-hosts.sh');
       const install = list.findIndex((step) =>
         /ci-install-7zip|ci-fetch-debs/u.test(step.run ?? ''),

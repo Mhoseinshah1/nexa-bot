@@ -11,7 +11,7 @@ import type { MigrationImportFiles, MigrationWorkspaces } from '../application/p
  * ```
  * <root>/<import id>/                      0700
  * <root>/<import id>/package.nxpkg         0600, written by the upload (flags 'wx')
- * <root>/<import id>/ownership-decisions-<sha256>.json
+ * <root>/<import id>/ownership-decisions-<sha256>-<random>.json
  * <root>/<import id>/step-<random>/        0700, ONE step's decrypted content, removed after it
  * ```
  *
@@ -63,7 +63,7 @@ export class FilesystemMigrationWorkspaces implements MigrationWorkspaces {
   decisionsPath(importId: string, sha256: string): string {
     if (!/^[0-9a-f]{64}$/u.test(sha256)) throw new Error('A decisions digest must be hex.');
     const { directory } = this.filesOf(importId);
-    return join(directory, `${DECISIONS_PREFIX}${sha256}.json`);
+    return join(directory, `${DECISIONS_PREFIX}${sha256}-${randomBytes(8).toString('hex')}.json`);
   }
 
   async promote(from: string, to: string): Promise<void> {

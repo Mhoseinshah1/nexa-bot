@@ -9351,6 +9351,7 @@ export function createContainer(
    */
   const migrationWorkspaces = new FilesystemMigrationWorkspaces(config.LEGACY_MIGRATION_WORK_DIR);
   const legacyMigration = new LegacyMigrationService({
+    installationTenantId: () => installationTenantId,
     repository: legacyNxpkgImports,
     workspaces: migrationWorkspaces,
     cipher,
@@ -9445,6 +9446,7 @@ export function createContainer(
   const legacyMaterializePort = new LegacyMaterializePort(legacyMaterialize, () => clock.now());
   const legacyBotLinkPort = new LegacyBotLinkPort(customerBotLink);
   const migrationExecutor = new LegacyMigrationExecutor({
+    installationTenantId: () => installationTenantId,
     materialize: legacyMaterializePort,
     botLink: legacyBotLinkPort,
     repository: legacyNxpkgImports,
