@@ -240,8 +240,12 @@ describe('current Mirza converter through migration and automatic cleanup', () =
     await interrupted.tick();
     expect(await rig.detail(id)).toMatchObject({ status: 'APPLYING' });
     expect(await rig.count('wallet_entries')).toBeGreaterThan(0);
+    await expect(ctx.container.uow.run(tenantB, async () => undefined)).rejects.toMatchObject({
+      code: 'recovery.quiesced',
+    });
     await executor.tick();
     const completed = await rig.detail(id);
+    await expect(ctx.container.uow.run(tenantB, async () => undefined)).resolves.toBeUndefined();
     expect(completed, JSON.stringify(logs)).toMatchObject({
       status: 'COMPLETED',
       applyReport: {
