@@ -45,7 +45,7 @@ jobs:
           repository: Mhoseinshah1/mirza-to-nexa
           # CI, including the nightly caller, uses a reviewed immutable converter revision.
           # This workflow's own weekly schedule checks upstream main for drift.
-          ref: ${{ inputs.converter-ref || (!inputs.use-ci-build && github.event_name == 'schedule' && 'main') || '861af24625f8e671c219ea7ca7cc18c7ccd83b75' }}
+          ref: ${{ inputs.converter-ref || (!inputs.use-ci-build && github.event_name == 'schedule' && 'main') || '015ce8ab4a028bac9114770561b41d2cc2e37904' }}
           path: .mirza-upstream
           persist-credentials: false
 
