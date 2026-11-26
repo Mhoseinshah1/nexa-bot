@@ -138,6 +138,7 @@ export interface IdempotencyStore {
     namespace: IdempotencyNamespace,
     key: string,
     requestHash: string,
+    tx?: unknown,
   ): Promise<IdempotencyRecord<TResult> | null>;
   /**
    * Stores the result of a completed command against its key.
