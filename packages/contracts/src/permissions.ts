@@ -1042,6 +1042,8 @@ export const INSTALLATION_ONLY_PERMISSIONS = [
   'backup.download',
   'recovery.restore',
   'hosting.manage',
+  'legacy.migration.manage',
+  'legacy.migration.apply',
 ] as const satisfies readonly PermissionKey[];
 
 /**
