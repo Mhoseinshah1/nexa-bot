@@ -1,0 +1,20 @@
+{
+  "contract": "1.5.0",
+  "converter": "0.8.1",
+  "passphrase": "synthetic-test-passphrase-ŞÉ",
+  "seed": 7,
+  "source": {
+    "invoices": 18,
+    "negative": 0,
+    "negative_sum": 0,
+    "payments": 32,
+    "positive": 8,
+    "positive_sum": 6107615,
+    "products": 12,
+    "users": 30,
+    "wallet_cause_plan": [],
+    "wallet_transactions": 4,
+    "zero": 22
+  },
+  "synthetic": true
+}
