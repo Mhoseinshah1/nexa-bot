@@ -48,7 +48,9 @@ credentials. The converter and Nexa checks can run independently.
 
 4. Run the reader and integration tests using an isolated PostgreSQL database
    and Redis instance. Set `DATABASE_URL` and `TEST_DATABASE_URL` to the same
-   private test database, and export `REDIS_URL` for the isolated Redis.
+   private test database with `test` in its name, such as `nexa_test`. Use
+   `scripts/dev-services.sh` to provision the application database role, and
+   export `REDIS_URL` for the isolated Redis.
 
    ```sh
    pnpm --filter @nexa/api... build

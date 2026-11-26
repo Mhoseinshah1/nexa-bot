@@ -45,15 +45,6 @@ describe('current Mirza converter through migration and automatic cleanup', () =
 
   beforeAll(async () => {
     work = await mkdtemp(join(tmpdir(), 'mirza-compatibility-'));
-    const migrationRoot = join(work, 'imports');
-    await mkdir(migrationRoot);
-    ctx = await createTestContext({
-      PANEL_HTTP_ALLOW_LOOPBACK: 'true',
-      LEGACY_MIGRATION_ENABLED: 'true',
-      LEGACY_MIGRATION_WORK_DIR: migrationRoot,
-      BACKUP_WORK_DIR: join(work, 'backups'),
-    });
-    rig = new MigrationRig(ctx, migrationRoot);
     keyFileText = await readFile(join(fixtures, 'synthetic-keyfile.nxkey'), 'utf8');
     pkg = await openNxpkg(
       path,
@@ -65,6 +56,18 @@ describe('current Mirza converter through migration and automatic cleanup', () =
         maxFileBytes: 32 * 1024 * 1024,
       },
     );
+    expect(await pkg.readJson('source/catalog.json')).toMatchObject({
+      synthetic_marker: expect.stringMatching(/^SYNTHETIC mirza2nexa fixture /u),
+    });
+    const migrationRoot = join(work, 'imports');
+    await mkdir(migrationRoot);
+    ctx = await createTestContext({
+      PANEL_HTTP_ALLOW_LOOPBACK: 'true',
+      LEGACY_MIGRATION_ENABLED: 'true',
+      LEGACY_MIGRATION_WORK_DIR: migrationRoot,
+      BACKUP_WORK_DIR: join(work, 'backups'),
+    });
+    rig = new MigrationRig(ctx, migrationRoot);
   }, 120_000);
 
   afterAll(async () => {
