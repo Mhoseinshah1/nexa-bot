@@ -161,6 +161,7 @@ export const gatewayInvoices = pgTable(
       decision: TetraPayPartialDecision;
       sentAt: string;
       responseCode: string | null;
+      rejectedAt?: string;
       retryAt?: string;
     }>(),
     /**

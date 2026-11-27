@@ -28,6 +28,7 @@ export interface TetraPayPartialRequest {
   readonly decision: TetraPayPartialDecision;
   readonly sentAt: string;
   readonly responseCode: string | null;
+  readonly rejectedAt?: string;
   readonly retryAt?: string;
 }
 

@@ -1230,13 +1230,16 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
           : {
               tetraPayEvidence: result.tetraPay,
             }),
-        // A rejected transfer leaves the same provider link open for another attempt.
-        ...(result.tetraPay?.status === 'created' && pendingDecisionRead !== null
+        // Any valid read sent after a confirmed rejection can describe the next transfer.
+        // A read already in flight might still describe the rejected one.
+        ...(result.tetraPay != null && pendingDecisionRead !== null
           ? {
               tetraPayPartialRequest: sql`CASE
                 WHEN ${gatewayInvoices.tetraPayPartialRequest}->>'decision' = 'reject'
-                  AND (${gatewayInvoices.tetraPayPartialRequest}->>'responseCode' IS NOT NULL
-                    OR NOT coalesce(${pendingDecisionRead}, false)) THEN NULL
+                  AND (((${gatewayInvoices.tetraPayPartialRequest}->>'rejectedAt')::timestamptz
+                      < ${result.tetraPayReadStartedAt}::timestamptz)
+                    OR (${result.tetraPay.status}::text = 'created'
+                      AND NOT coalesce(${pendingDecisionRead}, false))) THEN NULL
                 ELSE ${gatewayInvoices.tetraPayPartialRequest} END`,
             }
           : {}),

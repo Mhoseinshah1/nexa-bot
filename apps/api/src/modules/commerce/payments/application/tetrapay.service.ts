@@ -139,6 +139,13 @@ function productionCanAccept(attempt: TetraPayProductionAttempt, now: Date): boo
   );
 }
 
+function isRejected(answer: TetraPayRead): boolean {
+  return (
+    answer.kind === 'OBSERVED' &&
+    (answer.evidence.status === 'created' || answer.evidence.status === 'expired')
+  );
+}
+
 /**
  * The operator console and Sandbox worker. Sandbox projection is a test result in an
  * isolated table. This service has no payment settlement, ledger, order, or panel port.
@@ -360,17 +367,19 @@ export class TetraPayService {
             tx,
           );
         } else {
+          const refused = outcome.kind === 'REFUSED' || outcome.kind === 'RATE_LIMITED';
           await this.deps.repository.updateSandbox(
             scope,
             attempt.id,
             {
-              state:
-                outcome.kind === 'REFUSED' || outcome.kind === 'RATE_LIMITED'
-                  ? 'REFUSED'
-                  : 'UNKNOWN',
+              state: refused ? 'REFUSED' : 'UNKNOWN',
               errorCode:
                 outcome.kind === 'CREATED' ? 'nexa.tetrapay_identity_mismatch' : outcome.code,
-              nextCheckAt: current.providerToken === null ? current.retainedUntil : now,
+              nextCheckAt: refused
+                ? null
+                : current.providerToken === null
+                  ? current.retainedUntil
+                  : now,
               claimedUntil: null,
             },
             tx,
@@ -447,7 +456,14 @@ export class TetraPayService {
     );
     if (claim !== null) {
       const answer = await this.callSandbox(scope, claim, decision);
-      await this.finishSandboxRead(scope, claim, answer.kind === 'OBSERVED' ? null : answer, true);
+      await this.finishSandboxRead(
+        scope,
+        claim,
+        answer.kind === 'OBSERVED' && !(decision === 'reject' && isRejected(answer))
+          ? null
+          : answer,
+        true,
+      );
     }
     return sandboxView(await this.requireSandbox(scope, id), this.deps.clock.now());
   }
@@ -494,12 +510,12 @@ export class TetraPayService {
         if (await this.deps.idempotency.find(scope, 'WEB', key, hash, tx)) return null;
         const now = this.deps.clock.now();
         const underpaid = row.evidence?.underpaid;
+        const prior = row.partialRequest;
         if (
           underpaid == null ||
           Date.parse(underpaid.decideBy) <= now.getTime() ||
-          (row.partialRequest !== null &&
-            (row.partialRequest.retryAt === undefined ||
-              Date.parse(row.partialRequest.retryAt) > now.getTime()))
+          (prior !== null &&
+            (prior.retryAt === undefined || Date.parse(prior.retryAt) > now.getTime()))
         )
           throw unavailable('TETRAPAY_NOT_UNDERPAID');
         if (decision === 'accept' && !productionCanAccept(row, now))
@@ -535,6 +551,19 @@ export class TetraPayService {
     );
     if (reserved === null) return;
     const answer = await this.deps.production.readV1(apiKey, reserved, decision);
+    const rejected = decision === 'reject' && isRejected(answer);
+    const recorded =
+      rejected ||
+      (decision === 'accept' &&
+        answer.kind === 'OBSERVED' &&
+        answer.evidence.status === 'paid' &&
+        answer.evidence.partial);
+    const responseCode =
+      answer.kind === 'OBSERVED'
+        ? recorded
+          ? 'OK'
+          : 'nexa.tetrapay_unexpected_decision_status'
+        : answer.code;
     await this.deps.uow.run(scope, async (tx) => {
       const row = await this.deps.repository.production(scope, id, tx);
       if (row?.partialRequest?.id !== reserved.request.id) return;
@@ -544,7 +573,8 @@ export class TetraPayService {
         id,
         {
           ...reserved.request,
-          responseCode: answer.kind === 'OBSERVED' ? 'OK' : answer.code,
+          responseCode,
+          ...(rejected ? { rejectedAt: now.toISOString() } : {}),
           ...(answer.kind === 'RATE_LIMITED'
             ? { retryAt: new Date(now.getTime() + (answer.retryAfterMs ?? POLL_MS)).toISOString() }
             : {}),
@@ -559,10 +589,10 @@ export class TetraPayService {
         null,
         {
           decision,
-          responseCode: answer.kind === 'OBSERVED' ? 'OK' : answer.code,
+          responseCode,
         },
         tx,
-        answer.kind !== 'OBSERVED',
+        !recorded,
       );
     });
   }

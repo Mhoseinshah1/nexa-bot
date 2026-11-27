@@ -67,6 +67,7 @@ class Provider {
   disabled = false;
   missing = false;
   rateLimit = false;
+  loseCreateResponse = false;
 
   readonly fetch: typeof globalThis.fetch = async (input, options) => {
     const url = new URL(String(input));
@@ -97,6 +98,7 @@ class Provider {
         underpaid: false,
       };
       this.links.push(link);
+      if (this.loseCreateResponse) throw new Error('Local mock lost the create response');
       return this.json(201, {
         ...this.figures(link),
         token: link.token,
@@ -382,18 +384,54 @@ describe('TetraPay v1, with the real container and isolated database', () => {
   );
 
   it.each([
-    ['pending', 'OPEN'],
-    ['created', 'OPEN'],
-    ['expired', 'EXPIRED'],
+    ['pending', 'pending', 'OPEN'],
+    ['failed', 'created', 'OPEN'],
+    ['cancelled', 'created', 'OPEN'],
+    ['expired', 'expired', 'EXPIRED'],
   ] as const)(
-    'maps the official Sandbox status %s without a production write',
-    async (status, local) => {
+    'maps the official %s Sandbox scenario to provider status %s without a production write',
+    async (_scenario, status, local) => {
+      const before = await effects();
       await settings('SANDBOX');
       const attempt = await create();
       provider.links[0]!.status = status;
       expect(await verify(attempt.id)).toMatchObject({ state: local, evidence: { status } });
+      expect(await effects()).toEqual(before);
     },
   );
+
+  it('recovers a lost Sandbox create response by signed delivery without reissuing it', async () => {
+    await settings('SANDBOX');
+    const before = await effects();
+    const input = {
+      idempotencyKey: key(),
+      purpose: 'WALLET_TOPUP' as const,
+      amountRial: requestedRial.toString(),
+      allowPartial: false,
+      botInstanceId: BOT,
+    };
+    provider.loseCreateResponse = true;
+    const attempt = await ctx.container.tetraPay.createSandbox(tenantA, owner, input);
+    expect(attempt).toMatchObject({ state: 'UNKNOWN', paymentUrl: null });
+    expect(await ctx.container.tetraPay.createSandbox(tenantA, owner, input)).toMatchObject({
+      id: attempt.id,
+      state: 'UNKNOWN',
+    });
+    const [link] = provider.links;
+    provider.pay(link!, 'card');
+    expect(await deliverSandbox(webhook(link!, true, key()))).toBe('OK');
+    await ctx.container.tetraPay.runOnce(tenantA);
+    expect((await consoleView()).attempts[0]).toMatchObject({
+      id: attempt.id,
+      state: 'PAID',
+      testCreditRial: requestedRial.toString(),
+    });
+    expect(provider.requests.map(({ verb, path }) => [verb, path])).toEqual([
+      ['POST', '/payments'],
+      ['POST', `/payments/${link!.token}/verify`],
+    ]);
+    expect(await effects()).toEqual(before);
+  });
 
   it('reports Sandbox disabled and never retries against Production', async () => {
     await settings('SANDBOX');
@@ -625,6 +663,11 @@ describe('TetraPay v1, with the real container and isolated database', () => {
       );
       expect(provider.requests.filter(({ path }) => path.includes('/partial/'))).toHaveLength(1);
       expect((await effects())?.['wallet']).toBe(0);
+      if (decision === 'reject') {
+        expect(link.status).toBe('created');
+        // The next transfer arrives before a worker can observe the reopened link.
+        provider.underpay(link);
+      }
       await productionVerify(paymentId);
       const credits = await db().execute(
         sql`SELECT amount::text, currency FROM wallet_entries WHERE payment_id = ${paymentId}`,
@@ -635,8 +678,10 @@ describe('TetraPay v1, with the real container and isolated database', () => {
       await productionVerify(paymentId);
       expect((await effects())?.['wallet']).toBe(decision === 'accept' ? 1 : 0);
       if (decision === 'reject') {
-        provider.underpay(link);
-        await productionVerify(paymentId);
+        expect((await consoleView()).productionUnderpayments[0]).toMatchObject({
+          paymentId,
+          decision: null,
+        });
         await ctx.container.tetraPay.decideProduction(tenantA, owner, paymentId, 'accept', key());
         await productionVerify(paymentId);
         expect((await effects())?.['wallet']).toBe(1);
