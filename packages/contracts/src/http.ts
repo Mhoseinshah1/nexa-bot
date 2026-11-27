@@ -1,3 +1,4 @@
+import { TETRAPAY_ENVIRONMENTS } from './tetrapay.js';
 import { z } from 'zod';
 import {
   ADMIN_KINDS,
@@ -5735,6 +5736,7 @@ export const REFUND_ROUTES = {
 export const paymentGatewaySchema = z.object({
   provider: paymentGatewayProviderSchema,
   status: paymentGatewayStatusSchema,
+  tetraPayEnvironment: z.enum(TETRAPAY_ENVIRONMENTS).optional(),
   /** `null` means the product's own name for this route, which is what a fresh row holds. */
   displayName: z.string().nullable(),
   instructions: z.string().nullable(),
