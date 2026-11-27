@@ -5865,8 +5865,9 @@ export class PaymentService {
       );
     }
     const descriptor = PAYMENT_GATEWAY_DESCRIPTORS[input.provider];
-    // The bot the attempt is bound to, for a route offered only inside a bot (§5.3).
-    const botInstanceId = descriptor.boundToBot ? scope.botInstanceId : null;
+    // Preserve the initiating bot for bot-bound invoices and Telegram return links.
+    const botInstanceId =
+      descriptor.boundToBot || descriptor.returnToBot ? scope.botInstanceId : null;
     const open = await this.deps.gatewayInvoices.findOpenAttempt(
       scope,
       {

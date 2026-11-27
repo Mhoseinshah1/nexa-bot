@@ -439,12 +439,21 @@ export class DrizzlePublicOriginReader implements PublicOriginReader {
    * `https://t.me/<username>` from the STORED username — no Telegram call on a public GET —
    * and only for a username of Telegram's own shape, so the redirect cannot be steered.
    */
-  async botLinkFor(scope: TenantContext): Promise<string | null> {
+  async botLinkFor(
+    scope: TenantContext,
+    botInstanceId: string | null = null,
+  ): Promise<string | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await this.db
       .select({ username: botInstances.username })
       .from(botInstances)
-      .where(and(eq(botInstances.tenantId, tenantId), eq(botInstances.status, 'ACTIVE')))
+      .where(
+        and(
+          eq(botInstances.tenantId, tenantId),
+          eq(botInstances.status, 'ACTIVE'),
+          botInstanceId === null ? undefined : eq(botInstances.id, botInstanceId),
+        ),
+      )
       .orderBy(asc(botInstances.createdAt), asc(botInstances.id))
       .limit(1);
     const username = row?.username ?? null;

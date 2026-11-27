@@ -414,13 +414,13 @@ export const gatewayInvoices = pgTable(
       sql`provider <> 'CENTRALPAY' OR (provider_unit = 'IRT' AND conversion_policy = 'SAME_UNIT' AND bot_instance_id IS NULL AND provider_user_id IS NOT NULL AND provider_order_id ~ '^[0-9]{10}$')`,
     ),
     /**
-     * A TetraPay attempt is billed in RIAL with no conversion and no bot (the adapter owns the
+     * A TetraPay attempt is billed in RIAL with no conversion (the adapter owns the
      * exact x10 unit change from the Toman payable), and its order id is the provider's
      * documented shape: 1-64 characters of `[A-Za-z0-9_.:-]`.
      */
     check(
       'gateway_invoices_tetrapay_check',
-      sql`provider <> 'TETRAPAY' OR (provider_unit = 'IRR' AND conversion_policy = 'SAME_UNIT' AND bot_instance_id IS NULL AND provider_order_id ~ '^[A-Za-z0-9_.:-]{1,64}$')`,
+      sql`provider <> 'TETRAPAY' OR (provider_unit = 'IRR' AND conversion_policy = 'SAME_UNIT' AND provider_order_id ~ '^[A-Za-z0-9_.:-]{1,64}$')`,
     ),
     /**
      * Round 9 C4: a Rialit attempt is billed in TOMAN with no conversion and no bot, and its
