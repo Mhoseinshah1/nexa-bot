@@ -4744,7 +4744,7 @@ export function createContainer(
     rejectReasonText: rejectReasonFa,
     // CentralPay's browser return goes back to the tenant's bot (stored username, no call);
     // TetraPay's `callback_url` is the same bot's start link.
-    botLinkFor: (scope) => publicOrigins.botLinkFor(scope),
+    botLinkFor: (scope, botInstanceId) => publicOrigins.botLinkFor(scope, botInstanceId),
     // TetraPay's `DAILY_LIMIT_REACHED` hides the route until 00:00 Tehran (the provider's word).
     routeVisibility: paymentGatewayRepository,
     // Round 10 C1: the custom route's callback IP allow-list, matched exact or CIDR bit by bit.

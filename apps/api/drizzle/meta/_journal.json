@@ -2444,6 +2444,13 @@
       "when": 1795732028357,
       "tag": "0348_migration_backup_retention",
       "breakpoints": true
+    },
+    {
+      "idx": 349,
+      "version": "7",
+      "when": 1795771819243,
+      "tag": "0349_tetrapay_callback_bot",
+      "breakpoints": true
     }
   ]
 }
