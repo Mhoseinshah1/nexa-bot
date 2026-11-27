@@ -1,3 +1,4 @@
+import { tetraPayEvidenceSchema } from './tetrapay.js';
 import { z } from 'zod';
 import { CURRENCY_CODES, salesCurrencyCodeSchema } from './money.js';
 import { TELEGRAM_STARS_CURRENCY } from './telegram-stars.js';
@@ -254,6 +255,7 @@ const gatewayInvoiceViewShape = z.object({
   webhookStatusHint: z.string().nullable(),
   lastWebhookAt: z.iso.datetime().nullable(),
   webhookCount: z.number().int(),
+  tetraPay: tetraPayEvidenceSchema.nullable().optional(),
   providerUnit: z.string(),
   sentAmount: z.string(),
   /**
