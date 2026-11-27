@@ -30,6 +30,8 @@ import {
   CENTRALPAY_INTEGER_MIN,
   PAYMENT_GATEWAY_STATUSES,
   TONPAYS_PAYMENT_LINKS,
+  TETRAPAY_ENVIRONMENTS,
+  type TetraPayEnvironment,
   PAYMENT_GATEWAY_TOPUP_CASHBACK_PERCENT_MAX,
   CUSTOMER_FEE_BASIS_POINTS_MAX,
   CUSTOMER_FEE_BASIS_POINTS_MIN,
@@ -277,6 +279,11 @@ export const paymentGateways = pgTable(
      * attempts.
      */
     tonpaysPaymentLink: text('tonpays_payment_link').notNull().default('TELEGRAM_BOT'),
+    tetraPayEnvironment: text('tetrapay_environment')
+      .$type<TetraPayEnvironment>()
+      .notNull()
+      .default('PRODUCTION'),
+    tetraPayWebhookOverride: boolean('tetrapay_webhook_override').notNull().default(false),
     /**
      * A `FIXED_RATE` route's conversion (Package A): sales-currency minor units per ONE
      * provider unit — for Telegram Stars in a Toman installation, the owner's
@@ -307,6 +314,10 @@ export const paymentGateways = pgTable(
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
   },
   (table) => [
+    check(
+      'payment_gateways_tetrapay_environment_check',
+      enumCheck('tetrapay_environment', TETRAPAY_ENVIRONMENTS),
+    ),
     primaryKey({
       name: 'payment_gateways_pk',
       columns: [table.tenantId, table.provider],

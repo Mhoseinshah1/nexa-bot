@@ -2451,6 +2451,13 @@
       "when": 1795771819243,
       "tag": "0349_tetrapay_callback_bot",
       "breakpoints": true
+    },
+    {
+      "idx": 350,
+      "version": "7",
+      "when": 1795796570060,
+      "tag": "0350_tetrapay_v1",
+      "breakpoints": true
     }
   ]
 }

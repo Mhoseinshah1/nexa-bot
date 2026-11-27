@@ -41,3 +41,4 @@ export * from './schema/data-export.js';
 export * from './schema/reseller-web.js';
 export * from './schema/reseller-web-selling.js';
 export * from './schema/registry.js';
+export * from './schema/tetrapay.js';

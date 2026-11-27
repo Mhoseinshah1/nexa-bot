@@ -166,6 +166,9 @@ export const TENANT_TABLES: readonly string[] = [
   'gateway_card_changes',
   'gateway_provider_requests',
   'gateway_invoice_provider_facts',
+  'tetrapay_sandbox_attempts',
+  'tetrapay_webhook_deliveries',
+  'tetrapay_sandbox_call_budgets',
   'gateway_receipt_captures',
   'gateway_receipt_submissions',
   // gateways.ts
