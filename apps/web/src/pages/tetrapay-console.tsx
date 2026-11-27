@@ -33,6 +33,7 @@ import {
   ToggleRow,
   useUnsavedChanges,
 } from '../ui/kit';
+import { CodeText, RecordLink, recordHref } from '../ui/record-ref';
 import { ErrorCodeLabel, ErrorRef } from '../ui/technical-details';
 import { messageFor } from './settings';
 
@@ -472,10 +473,15 @@ export function TetraPayConsolePanel({ mayEdit }: { mayEdit: boolean }) {
               summary={
                 <span>
                   {t(item.walletTopup ? 'web.tetrapay_wallet' : 'web.tetrapay_purchase')} ·{' '}
-                  <Ltr>{item.paymentId.slice(0, 8)}</Ltr>
+                  <CodeText code={item.paymentCode} />
                 </span>
               }
             >
+              <RecordLink
+                href={recordHref.payment(item.paymentId)}
+                id={item.paymentId}
+                code={item.paymentCode}
+              />
               <TetraPaySettlementFacts evidence={item.evidence} />
               {!item.walletTopup && (
                 <Banner tone="warn">{t('web.tetrapay_order_underpaid')}</Banner>

@@ -186,6 +186,7 @@ export class TetraPayService {
           : [
               {
                 paymentId: attempt.paymentId,
+                paymentCode: attempt.paymentCode,
                 walletTopup: attempt.walletTopup,
                 evidence: attempt.evidence,
                 canAccept: productionCanAccept(attempt, now),

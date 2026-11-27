@@ -40,6 +40,7 @@ function sandboxRecord(row: SandboxRow): SandboxAttempt {
 
 const productionColumns = {
   paymentId: gatewayInvoices.paymentId,
+  paymentCode: payments.code,
   token: gatewayInvoices.providerInvoiceId,
   orderId: gatewayInvoices.providerOrderId,
   amountRial: gatewayInvoices.sentAmount,

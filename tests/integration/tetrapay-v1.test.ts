@@ -642,6 +642,7 @@ describe('TetraPay v1, with the real container and isolated database', () => {
       const [pending] = (await consoleView()).productionUnderpayments;
       expect(pending).toMatchObject({
         paymentId,
+        paymentCode: expect.stringMatching(/^[2-9A-HJKMNP-TV-Z]{8}$/u),
         canAccept: true,
         evidence: { underpaid: { shortfallRial: '51000' } },
       });

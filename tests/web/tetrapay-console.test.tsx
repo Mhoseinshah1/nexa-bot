@@ -21,6 +21,49 @@ const sandbox: TetraPayConsole = {
 };
 
 describe('the TetraPay console', () => {
+  it('shows the public payment code and links to the payment detail for an underpayment', async () => {
+    const paymentCode = 'ABC23XYZ';
+    const data: TetraPayConsole = {
+      ...sandbox,
+      environment: 'PRODUCTION',
+      productionUnderpayments: [
+        {
+          paymentId: attemptId,
+          paymentCode,
+          walletTopup: true,
+          canAccept: true,
+          decision: null,
+          responseCode: null,
+          evidence: {
+            status: 'pending',
+            figures: null,
+            method: null,
+            paidAt: null,
+            expiresAt: null,
+            verifiedBefore: null,
+            partial: false,
+            underpaid: {
+              receivedRial: '50000',
+              shortfallRial: '51000',
+              netIfAcceptedRial: '49250',
+              feeIfAcceptedRial: '750',
+              decideBy: '2026-11-27T01:00:00.000Z',
+            },
+          },
+        },
+      ],
+    };
+    stubApi([{ url: TETRAPAY_ADMIN_ROUTES.console, body: data }]);
+    const { container } = renderPage(<TetraPayConsolePanel mayEdit={false} />);
+    const summaryCode = await screen.findByText(paymentCode, { selector: 'summary *' });
+    fireEvent.click(summaryCode.closest('summary')!);
+    expect(screen.getByRole('link', { name: paymentCode })).toHaveAttribute(
+      'href',
+      `/payments/${attemptId}`,
+    );
+    expect(container.textContent).not.toContain(attemptId.slice(0, 8));
+  });
+
   it('gets explicit confirmation before changing the mode and shows a Persian Sandbox warning', async () => {
     const api = stubApi([
       {

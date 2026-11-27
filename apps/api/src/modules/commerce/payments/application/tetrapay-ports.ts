@@ -34,6 +34,7 @@ export interface TetraPayPartialRequest {
 
 export interface TetraPayProductionAttempt {
   readonly paymentId: string;
+  readonly paymentCode: string | null;
   readonly token: string | null;
   readonly orderId: string;
   readonly amountRial: bigint;
