@@ -4227,17 +4227,29 @@ export class GatewayPaymentService {
         providerFinalAmount: invoice.finalAmount,
       });
     const recorded = await this.deps.uow.run(scope, async (tx) => {
+      // A delayed hint can still schedule reconciliation. Only a live attempt can raise
+      // a provisional mismatch alert. Recheck under the payment lock used by cancellation.
+      const currentPayment =
+        creditDiffers && eligible
+          ? await this.deps.paymentRecords.findByIdForUpdate(scope, invoice.paymentId, tx)
+          : null;
+      const currentDeadline =
+        currentPayment === null ? null : gatewaySettlementDeadline(currentPayment);
+      const alertable =
+        currentPayment?.state === 'PENDING' &&
+        currentDeadline !== null &&
+        this.deps.clock.now().getTime() < currentDeadline.getTime();
       /*
        * The stored figure read under the invoice row's lock, BEFORE this delivery writes its
        * own: two deliveries carrying the same new figure at once are serialised here, and the
        * second sees the first's figure — one alert, not two.
        */
       const locked =
-        creditDiffers && this.deps.invoices.creditAmountForUpdate !== undefined
+        alertable && this.deps.invoices.creditAmountForUpdate !== undefined
           ? await this.deps.invoices.creditAmountForUpdate(scope, invoice.paymentId, tx)
           : undefined;
       const storedCredit = locked === undefined ? invoice.creditAmount : locked;
-      const raiseCredit = creditDiffers && storedCredit !== hint.creditAmount;
+      const raiseCredit = alertable && storedCredit !== hint.creditAmount;
       const kept = await this.deps.invoices.recordWebhook(
         scope,
         invoice.paymentId,

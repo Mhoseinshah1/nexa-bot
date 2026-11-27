@@ -1291,6 +1291,42 @@ describe('TonPays Telegram Round 6: remainder, refund, cancel', () => {
     expect(await walletEntries(paymentId)).toEqual([]);
   });
 
+  it('keeps delayed mismatch hints for a replaced invoice without raising mismatch notifications', async () => {
+    const { paymentId } = await cardOnScreen();
+    const replacement = await topupIn(110_000n);
+    await lane.runOnce(tenantA);
+    expect(fake.cancels).toHaveLength(1);
+    expect(fake.creates).toHaveLength(2);
+    expect((await paymentOf(paymentId)).state).toBe('FAILED');
+    expect((await paymentOf(replacement.payment.id)).state).toBe('PENDING');
+
+    const [invoice] = await rows<{ provider_order_id: string }>(
+      sql`SELECT provider_order_id FROM gateway_invoices WHERE payment_id = ${paymentId}`,
+    );
+    const delayedHint = (deliveryId: string) =>
+      lane.receiveWebhook(
+        String(tenantA.tenantId),
+        'TONPAYS_TELEGRAM',
+        {
+          invoice_id: firstInvoice().invoiceId,
+          order_id: invoice!.provider_order_id,
+          status: 'completed',
+          paid: true,
+          credit_amount: 99_000,
+          delivery_id: deliveryId,
+        },
+        deliveryId,
+      );
+
+    expect(await delayedHint('replaced-1')).toBe('SCHEDULED');
+    expect(await delayedHint('replaced-1')).toBe('DUPLICATE');
+    expect(await delayedHint('replaced-2')).toBe('SCHEDULED');
+    await inquireNow();
+    expect(await walletEntries(paymentId)).toEqual([]);
+    expect(await attention(paymentId)).toEqual([]);
+    expect(await opsMessages(paymentId)).toEqual([]);
+  });
+
   it('R9 C1 expiry: Nexa expiring a pending attempt asks the provider to cancel its invoice ONCE, through the lane, and fails nothing', async () => {
     const attempt = await topupIn(100_000n);
     await lane.runOnce(tenantA);
