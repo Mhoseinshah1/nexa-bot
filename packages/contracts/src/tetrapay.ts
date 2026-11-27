@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { publicCodeSchema } from './public-code.js';
 
 /**
  * TetraPay (Tetra98), as its published API documentation describes it
@@ -239,6 +240,7 @@ export const tetraPayConsoleSchema = z.object({
   productionUnderpayments: z.array(
     z.object({
       paymentId: z.uuid(),
+      paymentCode: publicCodeSchema.nullable(),
       walletTopup: z.boolean(),
       evidence: tetraPayEvidenceSchema,
       canAccept: z.boolean(),
