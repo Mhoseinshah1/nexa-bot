@@ -439,6 +439,7 @@ describe('R12 F1 — gateway money for an attempt that can no longer pay its ord
   async function invoiceOf(paymentId: string) {
     const [row] = await rows<{
       provider_invoice_id: string | null;
+      provider_order_id: string;
       outcome: string | null;
       next_inquiry_at: Date | null;
       late_completion_observed_at: Date | null;
@@ -536,9 +537,34 @@ describe('R12 F1 — gateway money for an attempt that can no longer pay its ord
       expect(await orderState(orderId)).toBe('PAID');
       expect(await walletTotal()).toBe(0n);
 
-      // The customer had the TonPays link open and paid it anyway.
+      // The customer had the TonPays link open and paid it anyway. The webhook's
+      // amount is provisional. The server-to-server check still returns the money.
       tonpays.pay(invoiceId);
+      const invoice = await invoiceOf(paymentId);
+      const deliveryId = 'cancelled-order-late';
+      const webhook = () =>
+        lane.receiveWebhook(
+          String(tenantA.tenantId),
+          'TONPAYS',
+          {
+            order_id: invoice.provider_order_id,
+            invoice_id: invoiceId,
+            status: 'completed',
+            paid: true,
+            credit_amount: Number(PRICE) - 1,
+            delivery_id: deliveryId,
+          },
+          deliveryId,
+        );
+      expect(await webhook()).toBe('SCHEDULED');
+      expect(await webhook()).toBe('DUPLICATE');
+      expect(await lateCredits(paymentId)).toHaveLength(0);
       await laterPass();
+      expect(
+        await rows(sql`SELECT id FROM outbox_messages
+           WHERE aggregate_id = ${paymentId} AND event_type = 'GatewayPaymentAttentionRaised'
+             AND payload->>'reason' = 'CREDIT_AMOUNT_MISMATCH'`),
+      ).toEqual([]);
 
       await expectReturnedOnce(paymentId);
       expect(await walletTotal()).toBe(PRICE);
