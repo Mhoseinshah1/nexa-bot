@@ -33,6 +33,7 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
 const COLUMNS = {
   provider: paymentGateways.provider,
   status: paymentGateways.status,
+  tetraPayEnvironment: paymentGateways.tetraPayEnvironment,
   displayName: paymentGateways.displayName,
   instructions: paymentGateways.instructions,
   minAmountMinor: paymentGateways.minAmountMinor,
@@ -60,6 +61,7 @@ const COLUMNS = {
 interface Row {
   readonly provider: string;
   readonly status: string;
+  readonly tetraPayEnvironment: 'PRODUCTION' | 'SANDBOX';
   readonly displayName: string | null;
   readonly instructions: string | null;
   readonly minAmountMinor: bigint;
@@ -93,6 +95,7 @@ function toRecord(row: Row): PaymentGatewayRecord {
      */
     provider: row.provider as PaymentGatewayProvider,
     status: row.status as PaymentGatewayStatus,
+    ...(row.provider === 'TETRAPAY' ? { tetraPayEnvironment: row.tetraPayEnvironment } : {}),
     displayName: row.displayName,
     instructions: row.instructions,
     minAmountMinor: row.minAmountMinor,

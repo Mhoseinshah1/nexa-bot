@@ -174,6 +174,7 @@ class FakeTetraPay {
     orderId: string;
     amount: string;
     status: 'created' | 'paid';
+    partial?: boolean;
   }[] = [];
 
   readonly fetch: FetchLike = async (url, init) => {
@@ -201,16 +202,24 @@ class FakeTetraPay {
       const link = this.links.find((one) => one.token === token);
       if (link === undefined) return json(404, { error: { code: 'NOT_FOUND', message: 'x' } });
       const paid = link.status === 'paid';
+      const amount = BigInt(link.amount);
       return json(200, {
         token: link.token,
         status: link.status,
         order_id: link.orderId,
         amount: link.amount,
         payable_amount: String(BigInt(link.amount) + 1_000n),
-        received_amount: paid ? String(BigInt(link.amount) + 1_000n) : null,
-        net_amount: link.amount,
+        received_amount: paid
+          ? link.partial
+            ? String(amount / 2n)
+            : String(amount + 1_000n)
+          : null,
+        net_amount: link.partial ? String(amount / 2n - 1_000n) : link.amount,
+        ...(link.partial ? { partial: true } : {}),
         fee_total: '1000',
-        method: paid ? 'online' : null,
+        fee_payer: '1000',
+        fee_merchant: '0',
+        method: paid ? (link.partial ? 'card' : 'online') : null,
         paid_at: paid ? '2026-09-29T10:21:44.000Z' : null,
         verified_before: false,
       });
@@ -218,10 +227,11 @@ class FakeTetraPay {
     return json(404, { error: { code: 'NOT_FOUND', message: 'x' } });
   };
 
-  pay(token: string): void {
+  pay(token: string, partial = false): void {
     const link = this.links.find((one) => one.token === token);
     if (link === undefined) throw new Error(`no fake link ${token}`);
     link.status = 'paid';
+    link.partial = partial;
   }
 }
 
@@ -712,6 +722,18 @@ describe('R12 F1 — gateway money for an attempt that can no longer pay its ord
       // And the PENDING payment can never settle the order now.
       expect(await paymentState(first.paymentId)).toBe('CONFIRMED');
     });
+  });
+
+  it('holds a provider-accepted partial Production order without fulfilling it or crediting its full price', async () => {
+    await enable('TETRAPAY', TETRAPAY_KEY);
+    const orderId = await awaitingOrder();
+    const { paymentId, invoiceId } = await attempt(orderId, 'TETRAPAY');
+    tetrapay.pay(invoiceId, true);
+    await laterPass();
+    expect(await paymentState(paymentId)).toBe('UNKNOWN');
+    expect(await orderState(orderId)).toBe('AWAITING_PAYMENT');
+    expect(await walletTotal()).toBe(0n);
+    expect(await lateCredits(paymentId)).toEqual([]);
   });
 
   describe('item 5: TonPays approval and the amount', () => {

@@ -1,3 +1,4 @@
+import type { TetraPayService } from './tetrapay.service.js';
 import { LoopProgress } from '../../../../infrastructure/lifecycle/loop-progress.js';
 import type { GatewayPaymentService } from './gateway-payment.service.js';
 import { guardedTick } from '../../../../infrastructure/lifecycle/loop-guard.js';
@@ -59,6 +60,7 @@ export class GatewayPaymentLoop {
       /** Phase 6A PR-6: every active tenant's pass (`TenantFanOut`), or one fixed scope. */
       readonly scope: LoopTenantScope;
       readonly intervalMs: number;
+      readonly sandbox?: Pick<TetraPayService, 'runOnce'>;
       /**
        * The longest one bounded pass may take: its calls times their timeout. With a
        * `TenantFanOut` pass it is ONE tenant's bound: the fan-out stops starting tenants
@@ -112,6 +114,14 @@ export class GatewayPaymentLoop {
       // Once per tenant (Phase 6A PR-6); no tenant yet is a healthy pass that did nothing.
       await forEachLoopTenant(this.options.scope, async (scope) => {
         const report = await this.lane.runOnce(scope);
+        try {
+          await this.options.sandbox?.runOnce(scope);
+        } catch (error: unknown) {
+          this.options.logger.error(
+            { tenantId: scope.tenantId, error: error instanceof Error ? error.name : 'unknown' },
+            'TetraPay Sandbox reconciliation failed',
+          );
+        }
         if (
           report.created + report.createFailed + report.createUnknown + report.inquired > 0 ||
           report.budgetExhausted ||

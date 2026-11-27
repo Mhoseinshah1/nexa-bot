@@ -1231,10 +1231,16 @@ export class DrizzleReportingRepository implements ReportingRepository {
     }>(sql`
       SELECT ${bucketOf(ts, boundaries)} AS bucket, p.currency, p.method,
              p.gateway_provider AS provider, (p.order_id IS NULL) AS topup, count(*)::int AS n,
-             sum(p.amount)::text AS principal,
-             coalesce(sum(p.customer_fee_amount), 0)::text AS fee,
-             sum(coalesce(p.payable_amount, p.amount))::text AS payable
+             sum(coalesce((gi.tetrapay_applied_wallet->>'principalMinor')::numeric, p.amount))::text AS principal,
+             sum(coalesce((gi.tetrapay_applied_wallet->>'feeMinor')::numeric, p.customer_fee_amount, 0))::text AS fee,
+             sum(coalesce(
+               (gi.tetrapay_applied_wallet->>'principalMinor')::numeric +
+               (gi.tetrapay_applied_wallet->>'feeMinor')::numeric,
+               p.payable_amount, p.amount
+             ))::text AS payable
         FROM payments p
+        LEFT JOIN gateway_invoices gi ON gi.tenant_id = p.tenant_id AND gi.payment_id = p.id
+          AND p.gateway_provider = 'TETRAPAY' AND p.order_id IS NULL
        WHERE p.tenant_id = ${tenant(scope)}
          AND p.state = 'CONFIRMED'
          AND p.method <> 'WALLET'

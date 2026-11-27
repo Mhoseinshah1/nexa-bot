@@ -1,3 +1,4 @@
+import type { TetraPayEnvironment, TetraPayEvidence } from '@nexa/contracts';
 import type {
   FxBaseAsset,
   FxRate,
@@ -92,6 +93,11 @@ export interface GatewayCreateRequest {
    * for a provider that draws its own page.
    */
   readonly presentation: GatewayInvoicePresentation | null;
+  readonly tetraPay?: {
+    readonly allowPartial: boolean;
+    readonly notifyUnderpaid: boolean;
+    readonly webhookUrl: string | null;
+  };
 }
 
 /** The title, description and price label of an invoice this installation sends itself. */
@@ -123,6 +129,8 @@ export type GatewayCreateOutcome =
       readonly status: string | null;
       readonly requestAmount: bigint | null;
       readonly finalAmount: bigint | null;
+      readonly tetraPay?: TetraPayEvidence | null;
+      readonly botPaymentUrl?: string | null;
       /**
        * A card-transfer provider's payee card (`TONPAYS_TELEGRAM`, audit §5.2): what the
        * customer transfers to. Absent or null for every other adapter, and for a card answer
@@ -353,6 +361,7 @@ export type GatewayInquiryOutcome =
       readonly verdict: GatewayApprovalVerdict;
       readonly requestAmount: bigint | null;
       readonly finalAmount: bigint | null;
+      readonly tetraPay?: TetraPayEvidence | null;
       /**
        * The provider's own id for the payment this answer describes, when an invoice can
        * carry several (NOWPayments' `payment_id`). Recorded as the hint the next inquiry
@@ -424,6 +433,7 @@ export interface GatewayInquiryContext {
   readonly providerOrderId: string;
   readonly sentAmount: bigint;
   readonly hintedPaymentId: string | null;
+  readonly tetraPayWallet?: { readonly amount: Money; readonly basisPoints: number };
   /** The customer's integer as sent, for a `numericIdentity` route; null otherwise. */
   readonly providerUserId?: string | null;
   /** Round 10 C1: the attempt's FROZEN bridge base URL, for an `operatorEndpoint` route. */
@@ -580,6 +590,13 @@ export interface GatewayInvoiceRecord {
   readonly providerChargeId: string | null;
   readonly requestAmount: bigint | null;
   readonly finalAmount: bigint | null;
+  readonly tetraPay?: TetraPayEvidence | null;
+  readonly tetraPayEnvironment?: TetraPayEnvironment | null;
+  readonly tetraPayBotPaymentUrl?: string | null;
+  readonly tetraPayAppliedWallet?: {
+    readonly principalMinor: string;
+    readonly feeMinor: string;
+  } | null;
   readonly creditAmount: bigint | null;
   readonly providerStatus: string | null;
   readonly providerPaid: boolean | null;
@@ -653,6 +670,12 @@ export interface ClaimedGatewayInvoice {
 }
 
 export interface GatewayInvoiceRepository {
+  recordTetraPayWalletApplication?(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    actual: NonNullable<GatewayInvoiceRecord['tetraPayAppliedWallet']>,
+    tx: unknown,
+  ): Promise<boolean>;
   /** Inserted in the transaction that creates the payment. */
   open(
     scope: TenantContext,
@@ -823,6 +846,8 @@ export interface GatewayInvoiceRepository {
       readonly status: string | null;
       readonly requestAmount: bigint | null;
       readonly finalAmount: bigint | null;
+      readonly tetraPay?: TetraPayEvidence | null;
+      readonly botPaymentUrl?: string | null;
       readonly buyerChatIdSent: boolean;
       readonly callbackUrlSent: boolean;
       /**
@@ -983,7 +1008,10 @@ export interface GatewayInvoiceRepository {
       readonly paid: boolean | null;
       readonly requestAmount: bigint | null;
       readonly finalAmount: bigint | null;
+      readonly tetraPay?: TetraPayEvidence | null;
       readonly errorCode: string | null;
+      /** A decision reserved during this TetraPay call still needs a later verify. */
+      readonly tetraPayReadStartedAt?: Date;
       readonly adoptInvoiceId: string | null;
       readonly nextInquiryAt: Date | null;
       readonly postDeadline: boolean;
@@ -1238,6 +1266,7 @@ export interface GatewayCallBudget {
     provider: PaymentGatewayProvider,
     limit: number,
     now: Date,
+    tx?: unknown,
   ): Promise<boolean>;
 }
 

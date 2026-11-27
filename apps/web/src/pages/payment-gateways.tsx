@@ -1,3 +1,4 @@
+import { TetraPayConsolePanel } from './tetrapay-console';
 import { useState, type ReactNode } from 'react';
 import { Drawer } from '../ui/overlays';
 import { ProtocolDocBox } from '../ui/protocol-doc-box';
@@ -851,11 +852,22 @@ export function PaymentGatewaysPage({
         return (
           <CellMain
             primary={
-              <Badge tone={row.status === 'ACTIVE' ? 'ok' : 'neutral'} dot>
+              <Badge
+                tone={
+                  row.tetraPayEnvironment === 'SANDBOX'
+                    ? 'warn'
+                    : row.status === 'ACTIVE'
+                      ? 'ok'
+                      : 'neutral'
+                }
+                dot
+              >
                 {t(
-                  row.status === 'ACTIVE'
-                    ? 'web.payment_gateway_active'
-                    : 'web.payment_gateway_disabled',
+                  row.tetraPayEnvironment === 'SANDBOX'
+                    ? 'web.tetrapay_sandbox'
+                    : row.status === 'ACTIVE'
+                      ? 'web.payment_gateway_active'
+                      : 'web.payment_gateway_disabled',
                 )}
               </Badge>
             }
@@ -1705,6 +1717,7 @@ export function PaymentGatewaysPage({
         The generated callback URL, for diagnostics (WP11A §14), on the route's own view.
         Read-only: the server builds it from the installation's registered public origin.
       */}
+        {!denied && only?.provider === 'TETRAPAY' && <TetraPayConsolePanel mayEdit={mayEdit} />}
         {only !== undefined && only.credential.required && (
           <Card
             title={t(
@@ -1728,7 +1741,11 @@ export function PaymentGatewaysPage({
                 [
                   // A fixed label: the operator's own name for the route can run to sixty
                   // characters, and a label cell does not wrap (review of #186).
-                  t('web.payment_gateway_callback_url'),
+                  t(
+                    only.provider === 'TETRAPAY'
+                      ? 'web.tetrapay_production_webhook'
+                      : 'web.payment_gateway_callback_url',
+                  ),
                   only.callbackUrl === null ? (
                     <span key="u" className="muted small">
                       {t('web.payment_gateway_callback_url_none')}
@@ -1850,7 +1867,11 @@ function blockerText(blocker: PaymentRouteUnofferableReason, row: PaymentGateway
     case 'UNPRICEABLE':
       return t('web.payment_gateways_topup_block_unpriceable');
     case 'TEMPORARILY_UNAVAILABLE':
-      return t('web.payment_gateways_topup_block_hidden');
+      return t(
+        row.tetraPayEnvironment === 'SANDBOX'
+          ? 'web.tetrapay_sandbox'
+          : 'web.payment_gateways_topup_block_hidden',
+      );
   }
 }
 

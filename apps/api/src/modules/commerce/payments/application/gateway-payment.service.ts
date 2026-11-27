@@ -1,4 +1,10 @@
 import {
+  tetraPayObject,
+  tetraPayWebhook,
+  type TetraPayWebhookHeaders,
+} from '../domain/tetrapay-provider-data.js';
+import type { TetraPayRepository } from './tetrapay-ports.js';
+import {
   GATEWAY_RETURN_PATH_PREFIX,
   GATEWAY_ROW_FAILING_CODE,
   GATEWAY_ROW_FAILURE_ALERT_AFTER,
@@ -412,6 +418,7 @@ export function gatewayCallbackUrl(
 }
 
 export interface GatewayPaymentServiceDeps {
+  readonly tetraPay?: Pick<TetraPayRepository, 'settings' | 'recordDelivery'>;
   readonly invoices: GatewayInvoiceRepository;
   readonly payments: Pick<
     PaymentService,
@@ -1343,6 +1350,17 @@ export class GatewayPaymentService {
     );
   }
 
+  private async tetraPayCreateOptions(scope: TenantContext) {
+    const secret = await this.deps.credentials.webhookSecretSetAt(scope, 'TETRAPAY');
+    const override = (await this.deps.tetraPay?.settings(scope))?.perPaymentWebhook === true;
+    return {
+      allowPartial: false,
+      notifyUnderpaid: secret !== null,
+      webhookUrl:
+        override && secret !== null ? await this.deps.callbackUrlFor(scope, 'TETRAPAY') : null,
+    };
+  }
+
   private async processCreation(
     scope: TenantContext,
     actor: ActorContext,
@@ -1351,6 +1369,7 @@ export class GatewayPaymentService {
     leaseUntil: Date,
   ): Promise<'created' | 'createFailed' | 'createUnknown' | 'createDeferred' | 'BUDGET' | 'LOST'> {
     const { invoice } = claimed;
+    if (invoice.tetraPayEnvironment === 'SANDBOX') return 'LOST';
     const now = this.deps.clock.now();
 
     /*
@@ -1489,6 +1508,10 @@ export class GatewayPaymentService {
      * write a hold already expired — and the call below would start while another replica
      * could claim the row and call the live create UNKNOWN.
      */
+    const tetraPay =
+      invoice.provider === 'TETRAPAY' && this.deps.tetraPay !== undefined
+        ? await this.tetraPayCreateOptions(scope)
+        : undefined;
     const stampAt = this.deps.clock.now();
     const stamped = await this.deps.uow.run(scope, (tx) =>
       this.deps.invoices.markCreationSent(
@@ -1514,6 +1537,7 @@ export class GatewayPaymentService {
         ? {}
         : { customerFeeCharged: customerFee !== null && customerFee.fee.amountMinor > 0n }),
       presentation,
+      ...(tetraPay === undefined ? {} : { tetraPay }),
       // A `numericIdentity` route's customer number, frozen on the attempt (CentralPay).
       providerUserId: invoice.providerUserId,
       /*
@@ -1591,6 +1615,10 @@ export class GatewayPaymentService {
               status: outcome.status,
               requestAmount: outcome.requestAmount,
               finalAmount: outcome.finalAmount,
+              ...(outcome.tetraPay === undefined ? {} : { tetraPay: outcome.tetraPay }),
+              ...(outcome.botPaymentUrl === undefined
+                ? {}
+                : { botPaymentUrl: outcome.botPaymentUrl }),
               buyerChatIdSent: buyerChatId !== null,
               callbackUrlSent: callbackUrl !== null,
               note: unpayableNote,
@@ -1789,6 +1817,7 @@ export class GatewayPaymentService {
     | 'LOST'
   > {
     const { invoice } = claimed;
+    if (invoice.tetraPayEnvironment === 'SANDBOX') return 'LOST';
     const now = this.deps.clock.now();
     const invoiceId = invoice.providerInvoiceId ?? invoice.hintedInvoiceId;
     /*
@@ -1956,12 +1985,24 @@ export class GatewayPaymentService {
      * Nexa sent (an approval for another figure is a MISMATCH, never a settlement), and the
      * payment a verified webhook last named (NOWPayments).
      */
+    const tetraPayPayment =
+      invoice.provider === 'TETRAPAY'
+        ? await this.deps.paymentRecords.findById(scope, invoice.paymentId)
+        : null;
     const outcome = await adapter.inquire(apiKey, invoiceId ?? invoice.providerOrderId, {
       providerOrderId: invoice.providerOrderId,
       sentAmount: invoice.sentAmount,
       hintedPaymentId: invoice.hintedPaymentId,
       // CentralPay: the customer's number as SENT — a verify naming another never approves.
       providerUserId: invoice.providerUserId,
+      ...(tetraPayPayment !== null && tetraPayPayment.orderId === null
+        ? {
+            tetraPayWallet: {
+              amount: tetraPayPayment.amount,
+              basisPoints: tetraPayPayment.customerFee?.basisPoints ?? 0,
+            },
+          }
+        : {}),
       // Round 10 C1: the bridge THIS attempt was created against, whatever the route says now.
       ...(PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].operatorEndpoint
         ? { endpoint: invoice.endpointBaseUrl ?? null, byOrderId }
@@ -2100,6 +2141,7 @@ export class GatewayPaymentService {
             ...(notBefore === null ? {} : { notBefore }),
             rateLimited: outcome.kind === 'RATE_LIMITED',
             claimedUntil: leaseUntil,
+            ...(invoice.provider === 'TETRAPAY' ? { tetraPayReadStartedAt: sentAt } : {}),
           },
           at,
           tx,
@@ -2162,6 +2204,7 @@ export class GatewayPaymentService {
             nextInquiryAt: null,
             postDeadline,
             claimedUntil: leaseUntil,
+            ...(invoice.provider === 'TETRAPAY' ? { tetraPayReadStartedAt: sentAt } : {}),
           },
           at,
           tx,
@@ -2275,6 +2318,15 @@ export class GatewayPaymentService {
           hintedPaymentId: outcome.providerPaymentId ?? null,
           crypto: outcome.crypto ?? null,
           method: outcome.method ?? null,
+          ...(outcome.tetraPay == null
+            ? {}
+            : {
+                tetraPay: {
+                  ...outcome.tetraPay,
+                  expiresAt: outcome.tetraPay.expiresAt ?? invoice.tetraPay?.expiresAt ?? null,
+                },
+              }),
+          ...(invoice.provider === 'TETRAPAY' ? { tetraPayReadStartedAt: sentAt } : {}),
           // Unfenced: the claim was checked and locked at the top of this transaction.
         },
         at,
@@ -3974,6 +4026,7 @@ export class GatewayPaymentService {
      * `request.ip`, never a client-supplied header), for an allow-listed route. Absent: unknown.
      */
     sourceIp?: string,
+    tetraPayHeaders?: TetraPayWebhookHeaders,
   ): Promise<GatewayWebhookResult | 'MALFORMED' | 'NO_ADAPTER'> {
     const adapter = this.deps.adapters(provider);
     if (adapter === null) return 'NO_ADAPTER';
@@ -4013,6 +4066,34 @@ export class GatewayPaymentService {
      * no record, no inquiry — so the operator's "send a test" sees a 2xx.
      */
     if (adapter.isWebhookProbe?.(body) === true) return 'IGNORED_TEST';
+    if (provider === 'TETRAPAY') {
+      // Direct internal callers can supply the event alongside the body. The HTTP ingress
+      // always supplies the real headers, including absent values, for strict comparison.
+      const parsed = tetraPayObject(body);
+      const event = tetraPayWebhook(
+        body,
+        tetraPayHeaders ?? {
+          event: parsed?.['event'],
+          eventId: deliveryIdHeader ?? parsed?.['event_id'],
+          sandbox: undefined,
+        },
+        'PRODUCTION',
+      );
+      if (event === null) return 'MALFORMED';
+      return this.applyWebhookHint(
+        tenantId,
+        provider,
+        {
+          orderId: event.orderId,
+          invoiceId: event.token,
+          status: event.status,
+          deliveryId: event.eventId,
+          creditAmount: null,
+        },
+        adapter,
+        event.amount,
+      );
+    }
     // Shape only. TonPays' signature and API-key headers are never read (brief §6).
     const hint = adapter.parseWebhook(body, deliveryIdHeader);
     if (hint === null) return 'MALFORMED';
@@ -4137,6 +4218,7 @@ export class GatewayPaymentService {
     provider: PaymentGatewayProvider,
     hint: GatewayWebhookHint,
     adapter: Pick<ExternalGatewayAdapter, 'hintRank'>,
+    tetraPayAmount?: bigint,
   ): Promise<GatewayWebhookResult> {
     const scope: TenantContext = {
       tenantId: tenantId as TenantContext['tenantId'],
@@ -4145,6 +4227,9 @@ export class GatewayPaymentService {
     if (!(await this.deps.scopeActivity.scopeIsActive(scope))) return 'IGNORED_INACTIVE';
     const invoice = await this.deps.invoices.findByProviderOrderId(scope, provider, hint.orderId);
     if (invoice === null) return 'IGNORED_UNKNOWN';
+    if (invoice.tetraPayEnvironment === 'SANDBOX') return 'IGNORED_MISMATCH';
+    if (tetraPayAmount !== undefined && invoice.sentAmount !== tetraPayAmount)
+      return 'IGNORED_MISMATCH';
     if (
       hint.invoiceId !== null &&
       invoice.providerInvoiceId !== null &&
@@ -4227,6 +4312,13 @@ export class GatewayPaymentService {
         providerFinalAmount: invoice.finalAmount,
       });
     const recorded = await this.deps.uow.run(scope, async (tx) => {
+      if (
+        tetraPayAmount !== undefined &&
+        hint.deliveryId !== null &&
+        this.deps.tetraPay !== undefined &&
+        !(await this.deps.tetraPay.recordDelivery(scope, 'PRODUCTION', hint.deliveryId, now, tx))
+      )
+        return false;
       // A delayed hint can still schedule reconciliation. Only a live attempt can raise
       // a provisional mismatch alert. Recheck under the payment lock used by cancellation.
       const currentPayment =

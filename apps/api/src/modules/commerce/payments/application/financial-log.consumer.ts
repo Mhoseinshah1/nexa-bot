@@ -288,6 +288,15 @@ export class FinancialLogConsumer implements EventConsumer {
             tx,
           );
           const values: Record<string, TemplateValue> = { ...common };
+          const actual = invoice?.tetraPayAppliedWallet;
+          if (actual != null) {
+            const currency = payment.amount.currency;
+            const principal = BigInt(actual.principalMinor);
+            const fee = BigInt(actual.feeMinor);
+            values['principal'] = money(principal, currency);
+            values['fee'] = money(fee, currency);
+            values['payable'] = money(principal + fee, currency);
+          }
           if (balance !== null) {
             values['balanceBefore'] = balance.before;
             values['balanceAfter'] = balance.after;

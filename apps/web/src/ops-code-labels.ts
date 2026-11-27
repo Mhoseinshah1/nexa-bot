@@ -115,6 +115,8 @@ export const PROVIDER_CODE_LABELS: Readonly<Record<string, WebKey>> = {
   'tetrapay.NOT_FOUND': 'web.provcode_tetrapay_not_found',
   'tetrapay.ORDER_CONFLICT': 'web.provcode_tetrapay_order_conflict',
   'tetrapay.AMOUNT_OUT_OF_RANGE': 'web.provcode_tetrapay_amount_out_of_range',
+  'tetrapay.SANDBOX_DISABLED': 'web.provcode_tetrapay_sandbox_disabled',
+  'tetrapay.NOT_UNDERPAID': 'web.provcode_tetrapay_not_underpaid',
   'tetrapay.INVALID_CALLBACK': 'web.provcode_tetrapay_invalid_callback',
   'tetrapay.INVALID_WEBHOOK': 'web.provcode_tetrapay_invalid_webhook',
   'tetrapay.WEBHOOK_NOT_CONFIGURED': 'web.provcode_tetrapay_webhook_not_configured',

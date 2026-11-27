@@ -1,3 +1,4 @@
+import { tetraPayPartialWalletCredit } from '../domain/tetrapay-provider-data.js';
 import {
   ADMIN_CAPTURE_REASON_MAX_LENGTH,
   COMMERCE_ERROR_CODES,
@@ -397,6 +398,7 @@ export interface PaymentServiceDeps {
     | 'requestReconcileInquiry'
     | 'requestInquiry'
     | 'markLateCredited'
+    | 'recordTetraPayWalletApplication'
     | 'providerOrderIdTaken'
     | 'customerNumberFor'
   >;
@@ -2785,6 +2787,20 @@ export class PaymentService {
       );
     }
 
+    // The original quote stays frozen. An authenticated partial wallet top-up puts only
+    // its exactly representable principal on the ledger and in the credited events.
+    const providerInvoice =
+      payment.gatewayProvider === 'TETRAPAY'
+        ? await this.deps.gatewayInvoices.findByPayment(scope, payment.id, tx)
+        : null;
+    const creditAmount = this.tetraPayCreditAmount(payment, providerInvoice);
+    if (creditAmount === null) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
+        'TetraPay partial payment requires reconciliation.',
+      );
+    }
+
     const moved =
       from === 'UNKNOWN'
         ? await this.deps.repository.reconcileConfirm(scope, payment.id, confirmation, now, tx)
@@ -2832,6 +2848,24 @@ export class PaymentService {
       throw new Error(`payment ${confirmed.id} is CONFIRMED with no evidence kind.`);
     }
 
+    if (providerInvoice?.tetraPay?.partial === true) {
+      const fee = gatewayCustomerFeeMinor(
+        creditAmount.amountMinor,
+        payment.customerFee?.basisPoints ?? 0,
+      );
+      const recorded = await this.deps.gatewayInvoices.recordTetraPayWalletApplication?.(
+        scope,
+        payment.id,
+        {
+          principalMinor: creditAmount.amountMinor.toString(),
+          feeMinor: fee.toString(),
+        },
+        tx,
+      );
+      if (recorded !== true)
+        throw new Error('The TetraPay partial wallet application could not be recorded.');
+    }
+
     const { entry, inserted } = await this.deps.wallet.append(
       scope,
       {
@@ -2845,9 +2879,7 @@ export class PaymentService {
          * the same derived reference, so one payment is one principal whichever it is.
          */
         reason: confirmed.method === 'GATEWAY' ? 'TOPUP_GATEWAY' : 'TOPUP_RECEIPT',
-        // The payment's OWN frozen amount. Not a figure from the confirmation, which
-        // carries none, and not a re-read of the presets, which may have changed.
-        amount: confirmed.amount,
+        amount: creditAmount,
         reference: `${confirmed.id}:topup`,
         orderId: null,
         paymentId: confirmed.id,
@@ -2898,7 +2930,7 @@ export class PaymentService {
      */
     let gift: { readonly entryId: string; readonly inserted: boolean } | null = null;
     const giftMinor = inserted
-      ? cashbackAmountMinor(confirmed.amount.amountMinor, confirmed.topupCashbackPercent ?? 0)
+      ? cashbackAmountMinor(creditAmount.amountMinor, confirmed.topupCashbackPercent ?? 0)
       : 0n;
     if (giftMinor > 0n) {
       const credited = await this.deps.wallet.append(
@@ -2953,7 +2985,7 @@ export class PaymentService {
            */
           topupCashbackPercent: confirmed.topupCashbackPercent,
           giftEntryId: gift?.entryId ?? null,
-          amountMinor: confirmed.amount.amountMinor.toString(),
+          amountMinor: creditAmount.amountMinor.toString(),
           currency: confirmed.amount.currency,
           /*
            * WHICH ledger entry, and whether this transaction wrote it. `inserted` false
@@ -2980,7 +3012,7 @@ export class PaymentService {
         orderId: confirmed.orderId,
         method: confirmed.method,
         evidenceKind: confirmed.evidenceKind,
-        amountMinor: confirmed.amount.amountMinor.toString(),
+        amountMinor: creditAmount.amountMinor.toString(),
         currency: confirmed.amount.currency,
       },
     });
@@ -4055,6 +4087,16 @@ export class PaymentService {
          * marks a refunded charge under. A charge Telegram refunded before it settled is never
          * settled; the lane records it as a late completion and the refund's alert is open.
          */
+        if (payment.gatewayProvider === 'TETRAPAY') {
+          const invoice = await this.deps.gatewayInvoices.findByPayment(scope, paymentId, tx);
+          if (
+            invoice?.providerPaid !== true ||
+            invoice.provider !== 'TETRAPAY' ||
+            this.tetraPayCreditAmount(payment, invoice) === null
+          ) {
+            return { outcome: 'NOT_ELIGIBLE', reason: 'PROVIDER_REFERENCE_MISMATCH', payment };
+          }
+        }
         if (approval === 'RECORDED_PAYMENT') {
           const recorded = await this.deps.gatewayInvoices.findByPayment(scope, paymentId, tx);
           if (recorded === null || recorded.providerPaid !== true) {
@@ -4373,6 +4415,9 @@ export class PaymentService {
     ) {
       return { kind: 'NOT_ELIGIBLE', reason: 'AMOUNT_MISMATCH' };
     }
+    if (this.tetraPayCreditAmount(payment, invoice) === null) {
+      return { kind: 'NOT_ELIGIBLE', reason: 'AMOUNT_MISMATCH' };
+    }
     if (payment.amount.currency !== (await this.sellingCurrency(scope, tx))) {
       return { kind: 'NOT_ELIGIBLE', reason: 'CURRENCY_UNSUPPORTED' };
     }
@@ -4386,6 +4431,21 @@ export class PaymentService {
    * the two outbox events, the audit row and, unless a delivery will tell the customer by its
    * service instead, the customer's `GATEWAY_LATE_PAYMENT_CREDITED` notice. All in `tx`.
    */
+  private tetraPayCreditAmount(
+    payment: PaymentRecord,
+    invoice: GatewayInvoiceRecord | null,
+  ): Money | null {
+    if (payment.gatewayProvider !== 'TETRAPAY') return payment.amount;
+    if (invoice?.tetraPayEnvironment === 'SANDBOX') return null;
+    if (invoice?.tetraPay?.partial !== true) return payment.amount;
+    if (payment.orderId !== null || !invoice.providerPaid) return null;
+    return tetraPayPartialWalletCredit(
+      invoice.tetraPay,
+      payment.amount,
+      payment.customerFee?.basisPoints ?? 0,
+    );
+  }
+
   private async writeLateCredit(
     scope: TenantContext,
     actor: ActorContext,
@@ -4406,6 +4466,13 @@ export class PaymentService {
       readonly decidedBy: 'POLICY' | 'OPERATOR';
     },
   ): Promise<{ readonly entry: WalletEntryRecord; readonly inserted: boolean }> {
+    const creditAmount = this.tetraPayCreditAmount(payment, verdict.invoice);
+    if (creditAmount === null) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
+        'TetraPay partial payment requires reconciliation.',
+      );
+    }
     const reference = lateCreditReference(payment.id);
     if (!(await this.deps.wallet.lockCustomer(scope, payment.customerId, tx))) {
       throw errors.notFound(COMMERCE_ERROR_CODES.CUSTOMER_NOT_FOUND, 'Unknown customer.');
@@ -4423,8 +4490,7 @@ export class PaymentService {
         customerId: payment.customerId,
         direction: 'CREDIT',
         reason: 'GATEWAY_LATE_CREDIT',
-        // The payment's OWN frozen amount: never a figure the provider reported.
-        amount: payment.amount,
+        amount: creditAmount,
         reference,
         // The wallet, never the order: the order is not reopened. A delivery pays from here.
         orderId: null,
