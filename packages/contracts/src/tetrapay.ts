@@ -222,6 +222,14 @@ export const tetraPaySandboxAttemptViewSchema = z.object({
 });
 export type TetraPaySandboxAttemptView = z.infer<typeof tetraPaySandboxAttemptViewSchema>;
 
+export const tetraPayStatusResponseSchema = z.union([
+  z.object({ kind: z.literal('OBSERVED'), evidence: tetraPayEvidenceSchema }),
+  z.object({
+    kind: z.enum(['NOT_FOUND', 'RATE_LIMITED', 'CONFIGURATION', 'FAILED']),
+    code: z.string(),
+  }),
+]);
+
 export const tetraPayConsoleSchema = z.object({
   environment: z.enum(TETRAPAY_ENVIRONMENTS),
   perPaymentWebhook: z.boolean(),
