@@ -41,6 +41,9 @@ import {
   GATEWAY_INVOICE_CREATION_STATES,
   GATEWAY_INVOICE_OUTCOMES,
   TONPAYS_PAYMENT_LINKS,
+  type TetraPayEnvironment,
+  type TetraPayEvidence,
+  type TetraPayPartialDecision,
 } from '@nexa/contracts';
 import { enumCheck, nullableEnumCheck, timestamptz } from './_shared.js';
 import { botInstances, tenants } from './tenancy.js';
@@ -143,6 +146,24 @@ export const gatewayInvoices = pgTable(
      * `nexa_gateway_invoices_snapshot_guard` freezes both. Null for a same-unit route.
      */
     conversionRateMinor: bigint('conversion_rate_minor', { mode: 'bigint' }),
+    // A null environment is a production invoice written by an older binary.
+    tetraPayEnvironment: text('tetrapay_environment').$type<TetraPayEnvironment>(),
+    tetraPayEvidence: jsonb('tetrapay_evidence').$type<TetraPayEvidence>(),
+    // The exact partial principal and Nexa fee in the payment's frozen currency, attached
+    // in the same transaction that confirms the top-up and credits the ledger.
+    tetraPayAppliedWallet: jsonb('tetrapay_applied_wallet').$type<{
+      principalMinor: string;
+      feeMinor: string;
+    }>(),
+    tetraPayBotPaymentUrl: text('tetrapay_bot_payment_url'),
+    tetraPayPartialRequest: jsonb('tetrapay_partial_request').$type<{
+      id: string;
+      decision: TetraPayPartialDecision;
+      sentAt: string;
+      responseCode: string | null;
+      rejectedAt?: string;
+      retryAt?: string;
+    }>(),
     /**
      * The bot the attempt was opened through, for a route whose invoice is sent with the
      * bot's own token (Stars). Pre-checkout and the recorded payment must arrive on this
@@ -412,6 +433,10 @@ export const gatewayInvoices = pgTable(
     check(
       'gateway_invoices_centralpay_check',
       sql`provider <> 'CENTRALPAY' OR (provider_unit = 'IRT' AND conversion_policy = 'SAME_UNIT' AND bot_instance_id IS NULL AND provider_user_id IS NOT NULL AND provider_order_id ~ '^[0-9]{10}$')`,
+    ),
+    check(
+      'gateway_invoices_tetrapay_environment_check',
+      sql`tetrapay_environment IS NULL OR (provider = 'TETRAPAY' AND tetrapay_environment = 'PRODUCTION')`,
     ),
     /**
      * A TetraPay attempt is billed in RIAL with no conversion (the adapter owns the

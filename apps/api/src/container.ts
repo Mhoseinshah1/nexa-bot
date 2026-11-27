@@ -702,7 +702,12 @@ import { SecretCipherRefundCardSealer } from './modules/commerce/payments/infras
 import { TonPaysTelegramAdapter } from './modules/commerce/payments/infrastructure/tonpays-telegram-adapter.js';
 import { NowPaymentsAdapter } from './modules/commerce/payments/infrastructure/nowpayments-adapter.js';
 import { CentralPayAdapter } from './modules/commerce/payments/infrastructure/centralpay-adapter.js';
-import { TetraPayAdapter } from './modules/commerce/payments/infrastructure/tetrapay-adapter.js';
+import {
+  TETRAPAY_TIMEOUT_MS,
+  TetraPayAdapter,
+} from './modules/commerce/payments/infrastructure/tetrapay-adapter.js';
+import { DrizzleTetraPayRepository } from './modules/commerce/payments/infrastructure/drizzle-tetrapay.repository.js';
+import { TetraPayService } from './modules/commerce/payments/application/tetrapay.service.js';
 import { RialitAdapter } from './modules/commerce/payments/infrastructure/rialit-adapter.js';
 import { CustomGatewayAdapter } from './modules/commerce/payments/infrastructure/custom-gateway-adapter.js';
 import { TelegramStarsAdapter } from './modules/commerce/payments/infrastructure/telegram-stars-adapter.js';
@@ -1665,6 +1670,7 @@ export interface Container {
    * and `PaymentService` still does the settling.
    */
   readonly paymentGateways: PaymentGatewayService;
+  readonly tetraPay: TetraPayService;
   /**
    * Money going back (Phase 5E).
    *
@@ -4028,6 +4034,7 @@ export function createContainer(
    * refused as configuration and nothing is sent. Not accepted against the real provider yet.
    */
   const tetrapayAdapter = new TetraPayAdapter();
+  const tetrapaySandboxAdapter = new TetraPayAdapter({ environment: 'SANDBOX' });
   /*
    * Rialit (`docs/rialit-gateway-audit.md`): create in Toman with the customer's Telegram id,
    * settle ONLY by `GET /status/{token}`; its unsigned webhook is a hint. Not accepted against
@@ -4120,6 +4127,28 @@ export function createContainer(
       ? gatewayReturnUrl(origin, provider, scope.tenantId)
       : gatewayCallbackUrl(origin, provider, scope.tenantId);
   };
+
+  const gatewayCallBudget = new DrizzleGatewayCallBudget(database.db);
+  const tetraPayRepository = new DrizzleTetraPayRepository(database.db);
+  const tetraPay = new TetraPayService({
+    repository: tetraPayRepository,
+    invoices: gatewayInvoiceRepository,
+    production: tetrapayAdapter,
+    sandbox: tetrapaySandboxAdapter,
+    budget: gatewayCallBudget,
+    credentials: gatewayCredentialStore,
+    originFor: (scope) => publicOrigins.originFor(scope),
+    botLinkFor: (scope, id) => publicOrigins.botLinkFor(scope, id),
+    activity: tenants,
+    guard,
+    uow,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    idempotency,
+    clock,
+    ids,
+  });
 
   const paymentGatewayService = new PaymentGatewayService({
     repository: paymentGatewayRepository,
@@ -4718,7 +4747,8 @@ export function createContainer(
     },
     // The Stars invoice's own text, from the tenant's templates — never a literal.
     presentation: starsInvoicePresentation,
-    budget: new DrizzleGatewayCallBudget(database.db),
+    budget: gatewayCallBudget,
+    tetraPay: tetraPayRepository,
     callbackUrlFor: gatewayCallbackUrlFor,
     customers: customerRepository,
     conditions: new DrizzleOperationalConditionReader(database.db),
@@ -4821,6 +4851,7 @@ export function createContainer(
   const gatewayPaymentLoop = new GatewayPaymentLoop(gatewayPayments, {
     scope: tenantFanOut.pass('gateway-payments', { budgetMs: GATEWAY_PAYMENT_INTERVAL_MS }),
     intervalMs: GATEWAY_PAYMENT_INTERVAL_MS,
+    sandbox: tetraPay,
     // Every call a pass may make, one after another, each allowed its whole timeout — and,
     // since R2, the Telegram edit of the invoice message each of them may be followed by.
     passBoundMs:
@@ -4831,7 +4862,8 @@ export function createContainer(
         GATEWAY_RECEIPT_BATCH) *
         (TONPAYS_PACING_MAX_WAIT_MS + TONPAYS_TIMEOUT_MS + config.NOTIFICATION_SEND_TIMEOUT_MS) +
       // TonPays Telegram: each receipt is first fetched from Telegram (getFile, then the file).
-      GATEWAY_RECEIPT_BATCH * 2 * config.NOTIFICATION_SEND_TIMEOUT_MS,
+      GATEWAY_RECEIPT_BATCH * 2 * config.NOTIFICATION_SEND_TIMEOUT_MS +
+      TETRAPAY_TIMEOUT_MS,
     now: () => clock.now().getTime(),
     logger,
   });
@@ -10173,6 +10205,7 @@ export function createContainer(
     botCommandSyncLoop,
     commandMenu,
     paymentGateways: paymentGatewayService,
+    tetraPay,
     refunds: refundService,
     serviceRefundRequests,
     serviceRefundDecisions,

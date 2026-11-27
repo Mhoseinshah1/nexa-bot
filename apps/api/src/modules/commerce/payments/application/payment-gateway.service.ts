@@ -1686,7 +1686,8 @@ export class PaymentGatewayService {
         priceable: !unpriceable.has(gateway.provider),
         // The provider's daily limit (TetraPay): hidden until 00:00 Tehran, then back by itself.
         temporarilyHidden:
-          gateway.hiddenUntil !== null && gateway.hiddenUntil.getTime() > now.getTime(),
+          gateway.tetraPayEnvironment === 'SANDBOX' ||
+          (gateway.hiddenUntil !== null && gateway.hiddenUntil.getTime() > now.getTime()),
       });
   }
 

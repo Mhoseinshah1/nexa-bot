@@ -11,6 +11,13 @@ import {
   setPaymentGatewayWebhookSecretRequestSchema,
   providerUnitRateMinorSchema,
   PAYMENT_GATEWAY_ROUTES,
+  TETRAPAY_ADMIN_ROUTES,
+  paymentIdSchema,
+  uuidV7Schema,
+  tetraPayPartialRequestSchema,
+  tetraPayReadRequestSchema,
+  tetraPaySandboxCreateRequestSchema,
+  tetraPaySettingsRequestSchema,
   paymentGatewayConfigSchema,
   routePattern,
   setPaymentGatewayCredentialRequestSchema,
@@ -291,6 +298,85 @@ export class PaymentGatewaysController {
     return this.respond(scope, gateway);
   }
 
+  @Get(TETRAPAY_ADMIN_ROUTES.console)
+  async tetraPayConsole(@Req() request: FastifyRequest) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.tetraPay.console(scope, actor);
+  }
+
+  @Post(TETRAPAY_ADMIN_ROUTES.settings)
+  async tetraPaySettings(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    await this.container.tetraPay.configure(
+      scope,
+      actor,
+      tetraPaySettingsRequestSchema.parse(body),
+    );
+    return this.container.tetraPay.console(scope, actor);
+  }
+
+  @Post(TETRAPAY_ADMIN_ROUTES.sandbox)
+  async tetraPaySandboxCreate(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.tetraPay.createSandbox(
+      scope,
+      actor,
+      tetraPaySandboxCreateRequestSchema.parse(body),
+    );
+  }
+
+  @Post(routePattern(TETRAPAY_ADMIN_ROUTES.sandboxRead, 'id'))
+  async tetraPaySandboxRead(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { operation } = tetraPayReadRequestSchema.parse(body);
+    return this.container.tetraPay.readSandbox(scope, actor, uuidV7Schema.parse(id), operation);
+  }
+
+  @Post(routePattern(TETRAPAY_ADMIN_ROUTES.sandboxPartial, 'id'))
+  async tetraPaySandboxPartial(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { decision, idempotencyKey } = tetraPayPartialRequestSchema.parse(body);
+    return this.container.tetraPay.decideSandbox(
+      scope,
+      actor,
+      uuidV7Schema.parse(id),
+      decision,
+      idempotencyKey,
+    );
+  }
+
+  @Get(routePattern(TETRAPAY_ADMIN_ROUTES.productionStatus, 'id'))
+  async tetraPayProductionStatus(@Req() request: FastifyRequest, @Param('id') id: string) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.tetraPay.statusProduction(scope, actor, paymentIdSchema.parse(id));
+  }
+
+  @Post(routePattern(TETRAPAY_ADMIN_ROUTES.productionPartial, 'id'))
+  async tetraPayProductionPartial(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { decision, idempotencyKey } = tetraPayPartialRequestSchema.parse(body);
+    await this.container.tetraPay.decideProduction(
+      scope,
+      actor,
+      paymentIdSchema.parse(id),
+      decision,
+      idempotencyKey,
+    );
+    return this.container.tetraPay.console(scope, actor);
+  }
+
   private async respond(
     scope: TenantContext,
     gateway: PaymentGatewayRecord,
@@ -333,6 +419,9 @@ function toView(
   return {
     provider: gateway.provider,
     status: gateway.status,
+    ...(gateway.provider === 'TETRAPAY'
+      ? { tetraPayEnvironment: gateway.tetraPayEnvironment ?? 'PRODUCTION' }
+      : {}),
     displayName: gateway.displayName,
     instructions: gateway.instructions,
     minAmountMinor: gateway.minAmountMinor.toString(),

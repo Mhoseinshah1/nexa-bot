@@ -1,13 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import {
   GATEWAY_PROVIDER_ID_MAX_LENGTH,
-  GATEWAY_PROVIDER_STATUS_MAX_LENGTH,
   GATEWAY_PROVIDER_URL_MAX_LENGTH,
   TETRAPAY_AMOUNT_OUT_OF_RANGE_STORED,
   TETRAPAY_ATTEMPT_LIFETIME_MINUTES,
   TETRAPAY_AUTHORIZATION_SCHEME,
   TETRAPAY_BASE_URL,
-  TETRAPAY_METHODS,
+  TETRAPAY_SANDBOX_BASE_URL,
   TETRAPAY_CALL_BUDGET_PER_MINUTE,
   TETRAPAY_CODE_PREFIX,
   TETRAPAY_CONFIGURATION_ERRORS,
@@ -20,6 +19,9 @@ import {
   type Money,
   type ResolvedConversion,
   type TetraPayProviderError,
+  type TetraPayEnvironment,
+  type TetraPayEvidence,
+  type TetraPayPartialDecision,
 } from '@nexa/contracts';
 import { assertOutsideTransaction } from '../../../../infrastructure/transaction-boundary.js';
 import type {
@@ -39,6 +41,12 @@ import {
   tetrapayOrderId,
   tomanOfRial,
 } from '../domain/tetrapay.js';
+import {
+  isTetraPayToken,
+  tetraPayEvidence,
+  tetraPayObject,
+  tetraPayPartialWalletCredit,
+} from '../domain/tetrapay-provider-data.js';
 import { verifyTetraPayWebhook } from './tetrapay-signature.js';
 import {
   boundedCode,
@@ -72,10 +80,9 @@ import {
  * - every amount is RIAL as a numeric STRING (§5); the unit change from Nexa's Toman is
  *   `domain/tetrapay.ts`, the one helper;
  * - settlement authority is `POST /payments/{token}/verify` and nothing else (§3.3): `inquire`
- *   IS that call, with no body; `GET /payments/{token}` is never made by this installation;
- * - the create sends exactly `amount`, `order_id`, `callback_url` and `allow_partial: false`:
- *   never `customer_phone` / `customer_email` (card saving), and no `webhook_url` - the
- *   operator registers the webhook address in TetraPay's panel;
+ *   IS that call, with no body; the operator can also read status without verifying;
+ * - customer contact details are not sent. Per-payment webhook settings are used only
+ *   when Nexa has the corresponding tenant webhook configuration;
  * - errors are `{ "error": { "code", "message", "min", "max", "retryAfter", ... } }` (§9); the
  *   daily limit is a 429 like the rate limit and is told apart by its CODE, first;
  * - `Retry-After` (header, else `error.retryAfter`) is read from a 429 and handed on, bounded.
@@ -88,9 +95,6 @@ export const TETRAPAY_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 /** The largest `Retry-After` honoured: a provider cannot park the lane for longer. */
 const MAX_RETRY_AFTER_MS = 60 * 60_000;
-
-/** A token safe to put in a URL path: a bounded run of unreserved characters. */
-const TOKEN_TEXT = /^[A-Za-z0-9._~-]{1,128}$/u;
 
 type JsonObject = Readonly<Record<string, unknown>>;
 
@@ -127,7 +131,7 @@ function safeLink(value: unknown): string | null {
   if (value.length > GATEWAY_PROVIDER_URL_MAX_LENGTH) return null;
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' ? url.toString() : null;
+    return url.protocol === 'https:' && !url.username && !url.password ? url.toString() : null;
   } catch {
     return null;
   }
@@ -171,10 +175,6 @@ export function retryAfterMsOf(value: string | null, now: Date): number | null {
   return Math.min(ms, MAX_RETRY_AFTER_MS);
 }
 
-function isMethod(value: unknown): boolean {
-  return typeof value === 'string' && (TETRAPAY_METHODS as readonly string[]).includes(value);
-}
-
 /** `error.retryAfter` (seconds, §9) as ms, bounded, or null. Used when the header is absent. */
 function retryAfterBodyMs(body: unknown): number | null {
   const value = fieldOf(body, 'retryAfter');
@@ -187,6 +187,10 @@ function retryAfterBodyMs(body: unknown): number | null {
 function refusesKey(status: number): boolean {
   return status === 401 || status === 403;
 }
+
+export type TetraPayRead =
+  | { readonly kind: 'OBSERVED'; readonly evidence: TetraPayEvidence }
+  | Exclude<GatewayInquiryOutcome, { kind: 'OBSERVED' }>;
 
 interface TetraPayResponse {
   readonly raw: Raw;
@@ -204,6 +208,7 @@ export class TetraPayAdapter implements ExternalGatewayAdapter {
     private readonly options: {
       readonly fetch?: FetchLike;
       readonly timeoutMs?: number;
+      readonly environment?: TetraPayEnvironment;
       readonly random?: (size: number) => Uint8Array;
       /** Overrides the documented host. For a test's fake server only. */
       readonly baseUrl?: string;
@@ -226,7 +231,9 @@ export class TetraPayAdapter implements ExternalGatewayAdapter {
   }
 
   private baseUrl(): string {
-    return (this.options.baseUrl ?? TETRAPAY_BASE_URL).replace(/\/+$/u, '');
+    const official =
+      this.options.environment === 'SANDBOX' ? TETRAPAY_SANDBOX_BASE_URL : TETRAPAY_BASE_URL;
+    return (this.options.baseUrl ?? official).replace(/\/+$/u, '');
   }
 
   async createInvoice(
@@ -241,16 +248,14 @@ export class TetraPayAdapter implements ExternalGatewayAdapter {
     if (request.amount <= 0n) {
       return { kind: 'REFUSED', code: 'nexa.amount_out_of_range', configuration: false };
     }
-    /*
-     * Exactly the documented fields. NO `customer_phone` / `customer_email` (card saving is
-     * off) and no `webhook_url`; `allow_partial` is sent as false, always: a partial payment is
-     * not a payment of this order. The amount is a numeric STRING in rial.
-     */
+    const settings = request.tetraPay;
     const body = {
       amount: rialWireString(request.amount),
       order_id: request.orderId,
       callback_url: request.callbackUrl,
-      allow_partial: false,
+      allow_partial: this.options.environment === 'SANDBOX' && settings?.allowPartial === true,
+      ...(settings?.notifyUnderpaid === true ? { notify_underpaid: true } : {}),
+      ...(settings?.webhookUrl == null ? {} : { webhook_url: settings.webhookUrl }),
     };
     const response = await this.call('POST', `${base}${TETRAPAY_CREATE_PATH}`, apiKey, body);
     const raw = response.raw;
@@ -263,7 +268,7 @@ export class TetraPayAdapter implements ExternalGatewayAdapter {
         return { kind: 'UNKNOWN', code: `http.${String(raw.status)}.unexpected_body:token` };
       }
       // A token that cannot ride a URL path could never be verified: not a usable invoice.
-      if (!TOKEN_TEXT.test(token)) return { kind: 'UNKNOWN', code: 'nexa.invoice_id_unsafe' };
+      if (!isTetraPayToken(token)) return { kind: 'UNKNOWN', code: 'nexa.invoice_id_unsafe' };
       // The documented create answer carries no order id; one that names another is not ours.
       const echoed = fieldOf(raw.body, 'order_id');
       if (echoed !== undefined && echoed !== request.orderId) {
@@ -271,7 +276,7 @@ export class TetraPayAdapter implements ExternalGatewayAdapter {
       }
       // A link for another amount (a repeated order id answered 200) must never be paid.
       const echoedAmount = parseRialAmount(fieldOf(raw.body, 'amount'));
-      if (echoedAmount !== null && echoedAmount !== request.amount) {
+      if (echoedAmount !== request.amount) {
         return { kind: 'UNKNOWN', code: 'nexa.amount_mismatch' };
       }
       const paymentUrl = fieldOf(raw.body, 'payment_url');
@@ -282,6 +287,8 @@ export class TetraPayAdapter implements ExternalGatewayAdapter {
         orderId: request.orderId,
         invoiceUrl,
         webInvoiceUrl: null,
+        botPaymentUrl: safeLink(fieldOf(raw.body, 'bot_payment_url')),
+        tetraPay: tetraPayEvidence(raw.body, true),
         ...(paymentUrl != null && invoiceUrl === null ? { linkRejected: true } : {}),
         status: metadataStatus(fieldOf(raw.body, 'status')) ?? 'created',
         // Metadata only, never a decision: what the provider echoed, in rial.
@@ -375,13 +382,98 @@ export class TetraPayAdapter implements ExternalGatewayAdapter {
     context?: GatewayInquiryContext,
   ): Promise<GatewayInquiryOutcome> {
     if (context === undefined) return { kind: 'FAILED', code: 'nexa.no_inquiry_context' };
-    const base = this.baseUrl();
-    if (!TOKEN_TEXT.test(invoiceId)) return { kind: 'FAILED', code: 'nexa.invoice_id_unsafe' };
+    if (!isTetraPayToken(invoiceId)) return { kind: 'FAILED', code: 'nexa.invoice_id_unsafe' };
+    const raw = await this.paymentResponse(apiKey, invoiceId, 'verify');
+    if (raw.kind !== 'ANSWER') return raw;
+    const { body, evidence, token, orderId, amount } = raw;
+    const judgement = tetrapayJudgement(
+      {
+        status: evidence.status,
+        orderId,
+        amount: body['amount'],
+        payableAmount: body['payable_amount'],
+        receivedAmount: body['received_amount'],
+      },
+      { orderId: context.providerOrderId, sentAmount: context.sentAmount },
+    );
+    let { verdict, mismatchReason } = judgement;
+    if (
+      evidence.status === 'paid' &&
+      orderId === context.providerOrderId &&
+      amount === context.sentAmount
+    ) {
+      if (evidence.partial) {
+        const wallet = context.tetraPayWallet;
+        const credit =
+          wallet === undefined
+            ? null
+            : tetraPayPartialWalletCredit(evidence, wallet.amount, wallet.basisPoints);
+        verdict = credit === null ? 'MISMATCH' : 'APPROVED';
+        mismatchReason = credit === null ? 'TETRAPAY_PARTIAL_REQUIRES_RECONCILIATION' : null;
+      } else if (
+        ['fee_total', 'fee_payer', 'fee_merchant', 'net_amount'].some((field) => field in body) &&
+        evidence.figures === null
+      ) {
+        verdict = 'MISMATCH';
+        mismatchReason = 'TETRAPAY_SETTLEMENT_MISMATCH';
+      }
+    }
+    return {
+      kind: 'OBSERVED',
+      invoiceId: token,
+      orderId: mismatchReason === 'PROVIDER_ORDER_ID_MISMATCH' ? context.providerOrderId : orderId,
+      status: evidence.status,
+      paid: verdict === 'APPROVED',
+      verdict,
+      requestAmount: amount,
+      finalAmount: parseRialAmount(body['payable_amount']),
+      method: evidence.method,
+      mismatchReason,
+      tetraPay:
+        amount === context.sentAmount && orderId === context.providerOrderId ? evidence : null,
+    };
+  }
+
+  /** Status is read-only. A manual decision is followed by verify, never used as approval. */
+  async readV1(
+    apiKey: string,
+    input: { readonly token: string; readonly orderId: string; readonly amount: bigint },
+    operation: 'status' | 'verify' | TetraPayPartialDecision,
+  ): Promise<TetraPayRead> {
+    if (!isTetraPayToken(input.token)) return { kind: 'FAILED', code: 'nexa.invoice_id_unsafe' };
+    const answer = await this.paymentResponse(apiKey, input.token, operation);
+    if (answer.kind !== 'ANSWER') return answer;
+    if (answer.orderId !== input.orderId || answer.amount !== input.amount)
+      return { kind: 'FAILED', code: 'nexa.tetrapay_identity_mismatch' };
+    return { kind: 'OBSERVED', evidence: answer.evidence };
+  }
+
+  private async paymentResponse(
+    apiKey: string,
+    invoiceId: string,
+    operation: 'status' | 'verify' | TetraPayPartialDecision,
+  ): Promise<
+    | Exclude<TetraPayRead, { kind: 'OBSERVED' }>
+    | {
+        readonly kind: 'ANSWER';
+        readonly body: JsonObject;
+        readonly evidence: TetraPayEvidence;
+        readonly token: string;
+        readonly orderId: string;
+        readonly amount: bigint | null;
+      }
+  > {
+    const path = `${this.baseUrl()}${TETRAPAY_CREATE_PATH}/${encodeURIComponent(invoiceId)}`;
+    const suffix =
+      operation === 'status'
+        ? ''
+        : operation === 'verify'
+          ? TETRAPAY_VERIFY_PATH_SUFFIX
+          : `/partial/${operation}`;
     const response = await this.call(
-      'POST',
-      `${base}${TETRAPAY_CREATE_PATH}/${encodeURIComponent(invoiceId)}${TETRAPAY_VERIFY_PATH_SUFFIX}`,
+      operation === 'status' ? 'GET' : 'POST',
+      path + suffix,
       apiKey,
-      // No body (§3.3): the verify takes none, so it carries no content type either.
       null,
     );
     const raw = response.raw;
@@ -389,45 +481,20 @@ export class TetraPayAdapter implements ExternalGatewayAdapter {
     if (raw.kind === 'UNREADABLE')
       return { kind: 'FAILED', code: boundedCode(unreadableCode(raw)) };
     if (raw.status >= 200 && raw.status < 300) {
-      const status = stringField(raw.body, 'status', GATEWAY_PROVIDER_STATUS_MAX_LENGTH);
-      // The status DECIDES, so it stays strict: a string, or no answer at all.
-      if (status === null) {
+      const body = tetraPayObject(raw.body);
+      const evidence = tetraPayEvidence(body);
+      if (body === null || evidence === null)
         return { kind: 'FAILED', code: `http.${String(raw.status)}.unexpected_body:status` };
-      }
-      const orderId = fieldOf(raw.body, 'order_id');
-      const returnedToken = stringField(raw.body, 'token', GATEWAY_PROVIDER_ID_MAX_LENGTH);
-      const judgement = tetrapayJudgement(
-        {
-          status,
-          orderId,
-          amount: fieldOf(raw.body, 'amount'),
-          payableAmount: fieldOf(raw.body, 'payable_amount'),
-          receivedAmount: fieldOf(raw.body, 'received_amount'),
-        },
-        { orderId: context.providerOrderId, sentAmount: context.sentAmount },
-      );
+      const token = body['token'];
+      const orderId = body['order_id'];
+      if (token !== invoiceId) return { kind: 'FAILED', code: 'nexa.tetrapay_identity_mismatch' };
       return {
-        kind: 'OBSERVED',
-        // The ids the PROVIDER returned; the orchestrator compares them with the attempt's.
-        // An order id the answer omits is bound by the token we asked about.
-        invoiceId: returnedToken ?? invoiceId,
-        // A `paid` answer for ANOTHER order id about the token we asked is a MISMATCH to hold for a
-        // person (the verdict says so): it is reported under OUR order id so the lane's identity
-        // gate does not swallow it, and the foreign id is never evidence of anything. A non-paid
-        // answer for a foreign id is returned as is and stays an identity mismatch.
-        orderId:
-          typeof orderId === 'string' && judgement.mismatchReason !== 'PROVIDER_ORDER_ID_MISMATCH'
-            ? orderId
-            : context.providerOrderId,
-        status,
-        paid: judgement.verdict === 'APPROVED',
-        verdict: judgement.verdict,
-        requestAmount: parseRialAmount(fieldOf(raw.body, 'amount')),
-        finalAmount: parseRialAmount(fieldOf(raw.body, 'payable_amount')),
-        ...(isMethod(fieldOf(raw.body, 'method'))
-          ? { method: fieldOf(raw.body, 'method') as string }
-          : {}),
-        ...(judgement.mismatchReason === null ? {} : { mismatchReason: judgement.mismatchReason }),
+        kind: 'ANSWER',
+        body,
+        evidence,
+        token,
+        orderId: typeof orderId === 'string' ? orderId : '',
+        amount: parseRialAmount(body['amount']),
       };
     }
     const code = errorCodeOf(raw.body);
@@ -439,14 +506,10 @@ export class TetraPayAdapter implements ExternalGatewayAdapter {
         ...(waitMs === null ? {} : { retryAfterMs: waitMs }),
       };
     }
-    if (raw.status === 404 || code === 'NOT_FOUND') {
+    if (raw.status === 404 || code === 'NOT_FOUND')
       return { kind: 'NOT_FOUND', code: `${TETRAPAY_CODE_PREFIX}NOT_FOUND` };
-    }
-    // GATEWAY_SUSPENDED refuses a CREATE only; on a verify it is a failed read, never a
-    // misconfiguration — the inquiry keeps working and is asked again.
-    if (raw.status === 401 || code === 'UNAUTHORIZED') {
-      return { kind: 'CONFIGURATION', code: `${TETRAPAY_CODE_PREFIX}UNAUTHORIZED` };
-    }
+    if (code === 'SANDBOX_DISABLED' || raw.status === 401 || code === 'UNAUTHORIZED')
+      return { kind: 'CONFIGURATION', code: `${TETRAPAY_CODE_PREFIX}${code ?? 'UNAUTHORIZED'}` };
     return {
       kind: 'FAILED',
       code:

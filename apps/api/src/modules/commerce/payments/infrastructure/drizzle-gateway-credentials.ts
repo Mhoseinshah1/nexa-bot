@@ -382,11 +382,12 @@ export class DrizzleGatewayCallBudget implements GatewayCallBudget {
     provider: PaymentGatewayProvider,
     limit: number,
     now: Date,
+    tx?: unknown,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const windowFloor = new Date(now.getTime() - 60_000);
     const stale = sql`${paymentGatewayCallBudgets.windowStartedAt} <= ${windowFloor}::timestamptz`;
-    const rows = await this.db
+    const rows = await ((tx as TransactionScope | undefined)?.tx ?? this.db)
       .insert(paymentGatewayCallBudgets)
       .values({ tenantId, provider, windowStartedAt: now, used: 1 })
       .onConflictDoUpdate({

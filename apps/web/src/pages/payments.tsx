@@ -1,3 +1,4 @@
+import { TetraPayProductionStatus, TetraPaySettlementFacts } from './tetrapay-console';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -620,7 +621,13 @@ function PaymentHeaderCard({
  * decimal string the page renders with its currency and never adds, subtracts or derives a
  * percentage from. Merchant net is named as not recorded, because no record holds it.
  */
-export function AmountsCard({ value }: { value: PaymentDetailResponse['amounts'] }) {
+export function AmountsCard({
+  value,
+  providerFigures = false,
+}: {
+  value: PaymentDetailResponse['amounts'];
+  providerFigures?: boolean;
+}) {
   if (value === null) return null;
   const money = (key: string, amountMinor: string) => (
     <Money key={key} value={{ amountMinor, currency: value.currency }} />
@@ -645,15 +652,26 @@ export function AmountsCard({ value }: { value: PaymentDetailResponse['amounts']
           [t('web.payment_customer_fee_amount'), money('f', value.customerFee)],
           // What the customer was ASKED to pay, in every state; `received` is what arrived.
           [t('web.payment_customer_fee_payable'), money('c', value.payable)],
-          [t('web.payment_amounts_received'), money('r', value.received)],
+          ...(providerFigures
+            ? []
+            : [
+                [t('web.payment_amounts_received'), money('r', value.received)] as [
+                  ReactNode,
+                  ReactNode,
+                ],
+              ]),
           [t('web.payment_amounts_wallet_credit'), money('w', value.walletCredit)],
           [t('web.payment_amounts_wallet_debit'), money('d', value.walletDebit)],
-          [
-            t('web.payment_amounts_merchant_net'),
-            <span key="n" className="muted small">
-              {t('web.payment_amounts_merchant_net_not_recorded')}
-            </span>,
-          ],
+          ...(providerFigures
+            ? []
+            : [
+                [
+                  t('web.payment_amounts_merchant_net'),
+                  <span key="n" className="muted small">
+                    {t('web.payment_amounts_merchant_net_not_recorded')}
+                  </span>,
+                ] as [ReactNode, ReactNode],
+              ]),
         ]}
       />
       {value.customerFeeBasisPoints !== null && (
@@ -2537,7 +2555,15 @@ export function PaymentDetailPage({
                     </Card>
                   ),
                 ],
-                ['amounts', row.amounts !== null && <AmountsCard value={row.amounts} />],
+                [
+                  'amounts',
+                  row.amounts !== null && (
+                    <AmountsCard
+                      value={row.amounts}
+                      providerFigures={row.gatewayInvoice?.tetraPay?.figures != null}
+                    />
+                  ),
+                ],
                 [
                   'rate',
                   (row.gatewayInvoice?.rateProvenance ?? null) !== null && (
@@ -2551,6 +2577,16 @@ export function PaymentDetailPage({
                       title={t('web.payment_gateway_invoice')}
                       hint={t('web.payment_gateway_invoice_hint')}
                     >
+                      {row.gatewayInvoice.tetraPay != null && (
+                        <Disclosure size="sm" summary={t('web.tetrapay_settlement_details')}>
+                          <TetraPaySettlementFacts evidence={row.gatewayInvoice.tetraPay} />
+                        </Disclosure>
+                      )}
+                      {row.gatewayInvoice.provider === 'TETRAPAY' &&
+                        mayReconcile &&
+                        row.gatewayInvoice.providerInvoiceId !== null && (
+                          <TetraPayProductionStatus paymentId={row.id} />
+                        )}
                       <Disclosure size="sm" summary={t('web.payment_tech_details')}>
                         <KV
                           items={[

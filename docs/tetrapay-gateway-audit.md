@@ -72,46 +72,48 @@ generic «درگاه پرداخت اکنون در دسترس نیست». The sam
 
 `docs/open-questions.md`, "TetraPay": OQ-TP-01..05 - only what the documentation does not say.
 
-## Follow-up against the current v1 documentation
+## v1 integration and official Sandbox
 
-The preceding audit records the Round 6 API. The [current provider reference](https://tetra98.com/docs)
-documents both Production and Sandbox, read-only inquiry, partial-payment decisions and
-underpayment events. The current Nexa adapter calls Production, creates with
-`allow_partial: false`, and checks payment through server-to-server verify. It omits customer
-contact details and per-payment `webhook_url`. Nexa does not persist the provider's full fee and
-net settlement breakdown or reconcile it against provider statements.
+The attached v1 OpenAPI contract defines the Production request and response shapes. The
+[public TetraPay reference](https://tetra98.com/docs#api-sandbox) documents the separate
+Sandbox origin, shared credentials, retention window and simulator outcomes. The Round 6
+table above records the earlier integration.
 
-The TetraPay callback resolves the initiating bot stored on the gateway invoice. For attempts
-with no stored bot, including historical rows, the tenant's first active bot remains the
-default. An unavailable stored bot results in a local configuration refusal. The admin page
-labels the tenant default and explains the provider's `INVALID_CALLBACK` refusal. TetraPay
-requires HTTPS and restricts the callback to the website or Telegram bot registered for the
-gateway in both environments. A different test bot requires a matching provider registration
-or a change approved by TetraPay support.
-
-### Acceptance checklist for the future isolated Sandbox workflow
-
-Use a test Nexa installation, synthetic customers and plans, and a test provisioning boundary.
-Use a TetraPay gateway whose callback registration matches the test bot.
-
-- Enable Sandbox in the provider gateway settings. Confirm the disabled gateway returns
-  `403 SANDBOX_DISABLED` and that there is no retry against the Production host.
-- Once Nexa exposes an authorized Sandbox selector, select Sandbox and verify the Persian
-  warning and visibility restrictions. Check that the environment is recorded on each attempt.
-- From Telegram and the Mini App, create attempts for wallet top-up, purchase and renewal.
-  Verify the link opens the official Sandbox, displays the correct amount in rials and returns
-  to the initiating bot. Repeat with a second bot in the same tenant and with a reseller bot.
-- Select online success, card-to-card success, pending, unsuccessful, cancelled and expired
-  outcomes in the provider test page. Check the result by authenticated verification and
-  compare the provider response with the recorded status. Revalidate after changing the
-  gateway's selected environment and after restarting the worker. Check provider cleanup
-  after 12 hours and confirm the resulting 404 is handled without cross-environment retries.
-- Deliver the provider's signed webhook and verify both Sandbox markers. Test duplicate
-  delivery, stale timestamps, conflicting markers, wrong token/order/amount, wrong tenant
-  and simultaneous webhook processing and verify. Check that each legitimate result is
-  processed at most once and that mismatches have no financial effect.
-- For an authorized wallet test, exercise partial acceptance and rejection. Reconcile
-  received amount, fees, shortfall and net in integer rials and verify the test credit.
-  Confirm that an underpaid fixed-price order never reaches fulfilment.
-- Compare before/after Production wallet ledger, revenue, cashback, commission, referrals,
-  orders, subscriptions and panel accounts. All must show zero Sandbox effects.
+- Production creates with `allow_partial: false`. When a TetraPay webhook secret is configured,
+  Nexa requests `payment.underpaid` notifications. The operator can opt into a tenant-specific
+  `webhook_url` per link. Customer contact information remains private.
+- The read-only operator status action calls `GET /payments/{token}`. The normal worker still
+  uses only `POST /payments/{token}/verify` to authorize any Production settlement. Neither a
+  signed event nor a callback settles a payment. Signed webhook headers must match the body
+  event and delivery IDs. The two webhook URLs require consistent environment markers and
+  deduplicate separately by tenant, environment and event ID.
+- A partial decision uses the provider's POST endpoint, under `payments.reconcile` and operator
+  confirmation. The reservation and audit are written before the request. A recovery inquiry
+  is queued even if its response is lost. The worker verifies again before any money movement.
+  Production supports acceptance for open wallet top-ups and rejection for both top-ups and
+  fixed-price orders. A provider-accepted underpaid order is held for reconciliation without
+  granting the service or refunding its full price.
+- The partial top-up uses the amount received less the provider's payer fee and the applicable
+  Nexa fee at the attempt's frozen rate. Amounts must be representable exactly in the wallet
+  currency. Merchant fees remain a merchant expense. The ledger and cashback use the
+  actual principal, and the cash report uses the applied principal and Nexa fee. The invoice
+  keeps the original quote and the provider's fee breakdown in rials. TetraPay's contract caps
+  the reported received amount for overpayments and handles the excess refund itself. Nexa
+  does not infer the refunded amount or bank settlement without a provider record.
+- The callback resolves the initiating bot from #494, with the tenant default for historical
+  attempts without a bot snapshot. For the Sandbox console, the operator selects an active
+  bot of that tenant. TetraPay's registered bot or HTTPS destination restriction applies in
+  both environments.
+- Sandbox uses the same encrypted credentials and its own database-backed call budget.
+  Selecting it pauses new Production issuance for the TetraPay route. Existing attempts keep
+  their original environment. Sandbox gets its own URLs, durable attempts, webhook receipts
+  and reconciliation claim. No Sandbox row is a production payment or can enter the
+  production settlement, ledger, service, commission, cashback or referral paths. The
+  purchase and renewal tests show the payment eligibility result in the operator console.
+  They never invoke production provisioning. The customer Mini App and Telegram checkout
+  continue to use real payment attempts only.
+- The latest 25 Sandbox attempts appear in the gateway console. Expired provider links
+  are no longer offered, and the worker stops checking an outstanding test when the
+  documented 12-hour window ends. Provider status can report `created` after either a failed
+  or cancelled simulation. The authenticated response does not distinguish those choices.
+  Real-provider acceptance is tracked in [the Sandbox checklist](tetrapay-sandbox-acceptance.md).

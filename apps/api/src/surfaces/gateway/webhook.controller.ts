@@ -1,3 +1,4 @@
+import { TETRAPAY_SANDBOX_WEBHOOK_SEGMENT } from '../../modules/commerce/payments/application/tetrapay.service.js';
 import {
   Body,
   Controller,
@@ -19,6 +20,9 @@ import {
   PAYMENT_GATEWAY_PROVIDERS,
   RIALIT_DELIVERY_HEADER,
   TETRAPAY_EVENT_ID_HEADER,
+  TETRAPAY_EVENT_HEADER,
+  TETRAPAY_SANDBOX_HEADER,
+  type TenantContext,
   TETRAPAY_SIGNATURE_HEADER,
   TONPAYS_SIGNATURE_HEADER,
   TONPAYS_DELIVERY_ID_HEADER,
@@ -130,6 +134,8 @@ export class GatewayWebhookController {
     // a route whose descriptor says its provider signs.
     @Headers(TETRAPAY_SIGNATURE_HEADER) tetrapaySignature: string | undefined,
     @Headers(TETRAPAY_EVENT_ID_HEADER) tetrapayEventId: string | undefined,
+    @Headers(TETRAPAY_EVENT_HEADER) tetrapayEvent: string | undefined,
+    @Headers(TETRAPAY_SANDBOX_HEADER) tetrapaySandbox: string | undefined,
     // Rialit's stable event id (the dedupe key). Rialit signs nothing.
     @Headers(RIALIT_DELIVERY_HEADER) rialitDeliveryId: string | undefined,
     // TonPays' signature (same rule: read only for a route whose descriptor says it signs).
@@ -140,12 +146,34 @@ export class GatewayWebhookController {
     @Req() request: unknown,
     @Body() body: unknown,
   ): Promise<{ ok: true }> {
+    const tenant = tenantIdSchema.safeParse(tenantIdParam);
+    if (!tenant.success) return { ok: true };
+    const tetraPayHeaders = {
+      event: tetrapayEvent,
+      eventId: tetrapayEventId,
+      sandbox: tetrapaySandbox,
+    };
+    if (providerParam === TETRAPAY_SANDBOX_WEBHOOK_SEGMENT) {
+      const result = await this.container.tetraPay.receiveSandboxWebhook(
+        { tenantId: tenant.data as TenantContext['tenantId'], botInstanceId: null },
+        body,
+        tetraPayHeaders,
+        tetrapaySignature,
+        rawBodyOf(request),
+      );
+      if (result === 'UNVERIFIED')
+        throw new UnauthorizedException('Webhook signature not verified.');
+      if (result === 'INVALID')
+        throw errors.validation(
+          COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+          'Invalid TetraPay Sandbox notification.',
+        );
+      return { ok: true };
+    }
     const provider = externalProviderOf(providerParam);
     if (provider === null) {
       throw errors.notFound(COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_NOT_FOUND, 'Unknown route.');
     }
-    const tenant = tenantIdSchema.safeParse(tenantIdParam);
-    if (!tenant.success) return { ok: true };
 
     const descriptor = PAYMENT_GATEWAY_DESCRIPTORS[provider];
     const custom = descriptor.webhookSignedByCredential;
@@ -153,15 +181,11 @@ export class GatewayWebhookController {
       tenant.data,
       provider,
       body,
-      // The custom gateway's dedupe key is ITS header alone, never another provider's.
       custom
         ? bridgeDeliveryId
-        : (deliveryId ??
-            (provider === 'TETRAPAY'
-              ? tetrapayEventId
-              : provider === 'RIALIT'
-                ? rialitDeliveryId
-                : undefined)),
+        : provider === 'TETRAPAY'
+          ? tetrapayEventId
+          : (deliveryId ?? (provider === 'RIALIT' ? rialitDeliveryId : undefined)),
       custom
         ? bridgeSignature
         : descriptor.webhookSecret
@@ -174,6 +198,7 @@ export class GatewayWebhookController {
       rawBodyOf(request),
       // Round 10 C1: the sender, as the trusted reverse proxy reported it, for the allow-list.
       descriptor.operatorEndpoint ? sourceIpOf(request) : undefined,
+      provider === 'TETRAPAY' ? tetraPayHeaders : undefined,
     );
     // TonPays and the custom gateway ask for a refusal they can see (and retry any non-2xx); the
     // other signed routes keep answering `{ ok: true }` to an unverified webhook.

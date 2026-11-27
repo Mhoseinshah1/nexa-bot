@@ -1099,7 +1099,6 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       const ownerHandle = createDatabase(urlFor(name), 2);
       await ensureRowLevelSecurity(ownerHandle);
       const cipher = cipherWith('source-key');
-      await seed(ownerHandle.db, cipher);
       const hostedAdmin = `${tenantId.slice(0, -4)}a001`;
       const installationAdmin = `${tenantId.slice(0, -4)}a002`;
       const botId = `${tenantId.slice(0, -4)}b001`;
@@ -1108,9 +1107,12 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
         tenantId,
         entityId: botId,
       });
+      // List only columns that existed on the older schema under test. The current
+      // seed references every column in the current Drizzle model, even for defaults.
       await ownerHandle.db.execute(sql`
         INSERT INTO tenants (id, kind, parent_tenant_id, slug, display_name, status)
-        VALUES (${tenantId}, 'HOSTED', ${SEED_IDS.tenantA}, ${`older-${name}`}, 'Older hosted', 'ACTIVE')`);
+        VALUES (${SEED_IDS.tenantA}, 'PRIMARY', NULL, 'archive-primary', 'Archive primary', 'ACTIVE'),
+               (${tenantId}, 'HOSTED', ${SEED_IDS.tenantA}, ${`older-${name}`}, 'Older hosted', 'ACTIVE')`);
       await ownerHandle.db.execute(sql`
         INSERT INTO admins (id, tenant_id, username, display_name, password_hash, password_updated_at)
         VALUES (${hostedAdmin}, ${tenantId}, ${`h-${name}`}, 'Hosted owner', 'x', now()),
@@ -1123,6 +1125,9 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
         INSERT INTO hosted_bots (tenant_id, hosted_tenant_id, state, owner_admin_id, created_by_admin_id,
                                  created_at, state_changed_at, updated_at)
         VALUES (${SEED_IDS.tenantA}, ${tenantId}, 'ACTIVE', ${hostedAdmin}, ${installationAdmin}, now(), now(), now())`);
+      await ownerHandle.db.execute(sql`
+        INSERT INTO payment_gateways (tenant_id, provider, status)
+        VALUES (${tenantId}, 'TETRAPAY', 'DISABLED')`);
       const appHandle = createDatabase(urlFor(name, 'nexa_app'), 2);
       const sourceEngine = engineFor({
         app: appHandle,
@@ -1174,6 +1179,12 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
         confirmRequestId: dry!.requestId,
       });
       expect(applied?.summary.counts['bot_instances']).toBe(1);
+      const gateway = await target.owner.db.execute(sql`
+        SELECT tetrapay_environment, tetrapay_webhook_override
+        FROM payment_gateways WHERE tenant_id = ${olderTenant} AND provider = 'TETRAPAY'`);
+      expect(gateway.rows).toEqual([
+        { tetrapay_environment: 'PRODUCTION', tetrapay_webhook_override: false },
+      ]);
       const bot = (
         await target.owner.db.execute(
           sql`SELECT id, token_ciphertext, token_key_id FROM bot_instances WHERE tenant_id = ${olderTenant}`,

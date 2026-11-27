@@ -1,3 +1,4 @@
+import type { TetraPayEvidence } from '@nexa/contracts';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { STARS_REFUNDED_STATUS } from '../domain/telegram-stars.js';
 import type {
@@ -157,6 +158,10 @@ function toRecord(row: Row): GatewayInvoiceRecord {
     providerUserId: row.providerUserId,
     endpointBaseUrl: row.endpointBaseUrl,
     providerMethod: row.providerMethod,
+    tetraPay: row.tetraPayEvidence,
+    tetraPayAppliedWallet: row.tetraPayAppliedWallet,
+    tetraPayEnvironment: row.tetraPayEnvironment,
+    tetraPayBotPaymentUrl: row.tetraPayBotPaymentUrl,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -236,6 +241,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
               fxEffectiveRateDenominator: input.fx.effectiveRate.denominator,
             }),
         botInstanceId: input.botInstanceId,
+        tetraPayEnvironment: input.provider === 'TETRAPAY' ? 'PRODUCTION' : null,
         createdAt: input.now,
         updatedAt: input.now,
       })
@@ -256,6 +262,27 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .where(and(eq(gatewayInvoices.tenantId, tenantId), eq(gatewayInvoices.paymentId, paymentId)))
       .limit(1);
     return row === undefined ? null : toRecord(row);
+  }
+
+  async recordTetraPayWalletApplication(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    actual: NonNullable<GatewayInvoiceRecord['tetraPayAppliedWallet']>,
+    tx: unknown,
+  ): Promise<boolean> {
+    const rows = await this.exec(tx)
+      .update(gatewayInvoices)
+      .set({ tetraPayAppliedWallet: actual })
+      .where(
+        and(
+          eq(gatewayInvoices.tenantId, requireTenantId(scope)),
+          eq(gatewayInvoices.paymentId, paymentId),
+          eq(gatewayInvoices.provider, 'TETRAPAY'),
+          isNull(gatewayInvoices.tetraPayAppliedWallet),
+        ),
+      )
+      .returning({ id: gatewayInvoices.paymentId });
+    return rows.length > 0;
   }
 
   async findByProviderOrderId(
@@ -582,6 +609,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly status: string | null;
       readonly requestAmount: bigint | null;
       readonly finalAmount: bigint | null;
+      readonly tetraPay?: TetraPayEvidence | null;
+      readonly botPaymentUrl?: string | null;
       readonly buyerChatIdSent: boolean;
       readonly callbackUrlSent: boolean;
       readonly note?: string | null;
@@ -618,6 +647,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         // The create's status is metadata; only an inquiry's is ever acted on.
         requestAmount: created.requestAmount,
         finalAmount: created.finalAmount,
+        tetraPayEvidence: created.tetraPay,
+        tetraPayBotPaymentUrl: created.botPaymentUrl,
         buyerChatIdSent: created.buyerChatIdSent,
         callbackUrlSent: created.callbackUrlSent,
         creationClaimedUntil: null,
@@ -1129,7 +1160,9 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly paid: boolean | null;
       readonly requestAmount: bigint | null;
       readonly finalAmount: bigint | null;
+      readonly tetraPay?: TetraPayEvidence | null;
       readonly errorCode: string | null;
+      readonly tetraPayReadStartedAt?: Date;
       readonly adoptInvoiceId: string | null;
       readonly nextInquiryAt: Date | null;
       readonly postDeadline: boolean;
@@ -1144,6 +1177,11 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     tx?: unknown,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
+    const pendingDecisionRead =
+      result.tetraPayReadStartedAt === undefined
+        ? null
+        : sql`${gatewayInvoices.reconcileInquiryRequestedAt} > ${result.tetraPayReadStartedAt}::timestamptz`;
+
     const rows = await this.exec(tx)
       .update(gatewayInvoices)
       .set({
@@ -1187,6 +1225,24 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         ...(result.method === undefined || result.method === null
           ? {}
           : { providerMethod: result.method }),
+        ...(result.tetraPay == null
+          ? {}
+          : {
+              tetraPayEvidence: result.tetraPay,
+            }),
+        // Any valid read sent after a confirmed rejection can describe the next transfer.
+        // A read already in flight might still describe the rejected one.
+        ...(result.tetraPay != null && pendingDecisionRead !== null
+          ? {
+              tetraPayPartialRequest: sql`CASE
+                WHEN ${gatewayInvoices.tetraPayPartialRequest}->>'decision' = 'reject'
+                  AND (((${gatewayInvoices.tetraPayPartialRequest}->>'rejectedAt')::timestamptz
+                      < ${result.tetraPayReadStartedAt}::timestamptz)
+                    OR (${result.tetraPay.status}::text = 'created'
+                      AND NOT coalesce(${pendingDecisionRead}, false))) THEN NULL
+                ELSE ${gatewayInvoices.tetraPayPartialRequest} END`,
+            }
+          : {}),
         // The provider's backoff: set by a rate-limited answer, cleared by any other.
         inquiryNotBefore: result.notBefore ?? null,
         lastInquiryAt: now,
@@ -1197,10 +1253,23 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         ...(result.postDeadline && result.rateLimited !== true
           ? { postDeadlineInquiries: sql`${gatewayInvoices.postDeadlineInquiries} + 1` }
           : {}),
-        nextInquiryAt: result.nextInquiryAt,
+        nextInquiryAt:
+          pendingDecisionRead === null
+            ? result.nextInquiryAt
+            : sql`CASE WHEN ${pendingDecisionRead} THEN GREATEST(
+            LEAST(${gatewayInvoices.reconcileInquiryRequestedAt}, ${result.nextInquiryAt}::timestamptz),
+            ${result.notBefore ?? null}::timestamptz
+          ) ELSE ${result.nextInquiryAt}::timestamptz END`,
         inquiryClaimedUntil: null,
         // An operator's request is answered by the inquiry it let through.
-        ...(result.rateLimited === true ? {} : { reconcileInquiryRequestedAt: null }),
+        ...(result.rateLimited === true
+          ? {}
+          : {
+              reconcileInquiryRequestedAt:
+                pendingDecisionRead === null
+                  ? null
+                  : sql`CASE WHEN ${pendingDecisionRead} THEN ${gatewayInvoices.reconcileInquiryRequestedAt} ELSE NULL END`,
+            }),
         updatedAt: now,
       })
       .where(

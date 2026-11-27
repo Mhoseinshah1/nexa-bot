@@ -21,6 +21,7 @@ import type {
  * state every upgraded installation starts in.
  */
 export interface PaymentGatewayRecord {
+  readonly tetraPayEnvironment?: 'PRODUCTION' | 'SANDBOX';
   readonly provider: PaymentGatewayProvider;
   readonly status: PaymentGatewayStatus;
   readonly displayName: string | null;

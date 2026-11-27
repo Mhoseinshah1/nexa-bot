@@ -59,6 +59,8 @@ const VERIFY_PAID = {
   received_amount: '12562500',
   net_amount: '12437500',
   fee_total: '125000',
+  fee_payer: '62500',
+  fee_merchant: '62500',
   method: 'online',
   paid_at: '2026-09-29T10:21:44.000Z',
   verified_before: false,

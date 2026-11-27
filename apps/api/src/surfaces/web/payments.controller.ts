@@ -639,6 +639,7 @@ function toGatewayInvoiceView(
     lastWebhookAt: iso(invoice.lastWebhookAt),
     webhookCount: invoice.webhookCount,
     providerUnit: invoice.providerUnit,
+    ...(invoice.provider === 'TETRAPAY' ? { tetraPay: invoice.tetraPay ?? null } : {}),
     sentAmount: invoice.sentAmount.toString(),
     // Stars (Package A): the rate the Star figure was computed at, and the charge id
     // that paid it — an identifier an operator reconciles by, never a way to pay.
@@ -811,7 +812,7 @@ function toDetail(
     gatewayInvoice:
       invoice === null ? null : toGatewayInvoiceView(invoice, cardFacts, record.amount),
     // Roadmap E4: the ONE breakdown, from the snapshot; the browser computes nothing.
-    amounts: toAmountsView(record, credit),
+    amounts: toAmountsView(record, credit, invoice),
     // Beside the principal, never added to it (WP18).
     customerFee:
       record.customerFee === null
@@ -828,6 +829,7 @@ function toDetail(
 function toAmountsView(
   record: PaymentRecord,
   credit: ReceiptCreditRecord | null,
+  invoice: GatewayInvoiceRecord | null,
 ): NonNullable<PaymentDetailResponse['amounts']> {
   const amounts = paymentAmountsOf({
     state: record.state,
@@ -851,7 +853,8 @@ function toAmountsView(
     customerFeeBasisPoints: amounts.customerFeeBasisPoints,
     payable: amounts.payableMinor.toString(),
     received: amounts.receivedMinor.toString(),
-    walletCredit: amounts.walletCreditMinor.toString(),
+    walletCredit:
+      invoice?.tetraPayAppliedWallet?.principalMinor ?? amounts.walletCreditMinor.toString(),
     walletDebit: amounts.walletDebitMinor.toString(),
     merchantNet: amounts.merchantNetMinor,
     merchantNetReason: amounts.merchantNetReason,

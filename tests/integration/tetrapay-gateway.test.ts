@@ -163,6 +163,8 @@ class FakeTetraPay {
         received_amount: link.receivedAmount,
         net_amount: link.amount,
         fee_total: '1000',
+        fee_payer: '1000',
+        fee_merchant: '0',
         method: link.method,
         paid_at: paid ? '2026-09-29T10:21:44.000Z' : null,
         verified_before: this.verifies.filter((one) => one === token).length > 1 && paid,
@@ -408,10 +410,14 @@ describe('TetraPay, through the one settlement path', () => {
     };
   }
 
-  const webhookBody = (link: { token: string; orderId: string }, amount = '100000') =>
+  const webhookBody = (
+    link: { token: string; orderId: string },
+    amount = '100000',
+    eventId = 'evt-1',
+  ) =>
     JSON.stringify({
       event: 'payment.paid',
-      event_id: 'evt-1',
+      event_id: eventId,
       token: link.token,
       status: 'paid',
       order_id: link.orderId,
@@ -686,7 +692,7 @@ describe('TetraPay, through the one settlement path', () => {
       await ctx.container.database.db.execute(
         sql`UPDATE gateway_invoices SET next_inquiry_at = now() + interval '1 hour' WHERE payment_id = ${link.paymentId}`,
       );
-      await receive(webhookBody(link), undefined, 'evt-backoff');
+      await receive(webhookBody(link, '100000', 'evt-backoff'), undefined, 'evt-backoff');
       expect(await nextOf()).toBeGreaterThanOrEqual(notBefore);
       expect(stored.next_inquiry_at).not.toBeNull();
       // Whatever else wrote the schedule, the worker itself does not claim a row inside it.
@@ -821,7 +827,7 @@ describe('TetraPay, through the one settlement path', () => {
       await enableTetraPay();
       await setSecret();
       const link = await createdAttempt();
-      const raw = webhookBody(link);
+      const raw = webhookBody(link, '100000', 'evt-valid');
       expect(await receive(raw, signed(raw), 'evt-valid')).toBe('SCHEDULED');
       const invoice = await invoiceOf(link.paymentId);
       expect(invoice.webhook_count).toBe(1);
@@ -850,7 +856,7 @@ describe('TetraPay, through the one settlement path', () => {
       await enableTetraPay();
       const link = await createdAttempt();
       fake.pay(link.orderId);
-      const raw = webhookBody(link);
+      const raw = webhookBody(link, '100000', 'evt-nosecret');
       const verifies = fake.verifies.length;
       expect(await receive(raw, undefined, 'evt-nosecret')).toBe('SCHEDULED');
       // No condition: there was nothing to verify the signature against.

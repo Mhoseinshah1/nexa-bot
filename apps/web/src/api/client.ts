@@ -587,6 +587,14 @@ import {
   type PaymentAccountListResponse,
   type PaymentAccountResponse,
   PAYMENT_GATEWAY_ROUTES,
+  TETRAPAY_ADMIN_ROUTES,
+  tetraPayConsoleSchema,
+  tetraPaySandboxAttemptViewSchema,
+  tetraPayStatusResponseSchema,
+  type TetraPayConsole,
+  type TetraPayEnvironment,
+  type TetraPayPartialDecision,
+  type TetraPaySandboxAttemptView,
   paymentGatewayListResponseSchema,
   paymentGatewayResponseSchema,
   FX_ROUTES,
@@ -2492,6 +2500,67 @@ export function fetchGatewayHealth(
   return authedGet(
     suffix ? `${GATEWAY_HEALTH_ROUTES.list}?${suffix}` : GATEWAY_HEALTH_ROUTES.list,
     gatewayHealthResponseSchema,
+  );
+}
+
+export function fetchTetraPayConsole(): Promise<TetraPayConsole> {
+  return authedGet(TETRAPAY_ADMIN_ROUTES.console, tetraPayConsoleSchema);
+}
+
+export function setTetraPaySettings(input: {
+  environment: TetraPayEnvironment;
+  perPaymentWebhook: boolean;
+  idempotencyKey: string;
+}): Promise<TetraPayConsole> {
+  return post(TETRAPAY_ADMIN_ROUTES.settings, input, tetraPayConsoleSchema);
+}
+
+export function createTetraPaySandbox(input: {
+  purpose: TetraPaySandboxAttemptView['purpose'];
+  amountRial: string;
+  botInstanceId: string;
+  allowPartial: boolean;
+  idempotencyKey: string;
+}): Promise<TetraPaySandboxAttemptView> {
+  return post(TETRAPAY_ADMIN_ROUTES.sandbox, input, tetraPaySandboxAttemptViewSchema);
+}
+
+export function readTetraPaySandbox(
+  id: string,
+  operation: 'status' | 'verify',
+): Promise<TetraPaySandboxAttemptView> {
+  return post(
+    TETRAPAY_ADMIN_ROUTES.sandboxRead(id),
+    { operation },
+    tetraPaySandboxAttemptViewSchema,
+  );
+}
+
+export function readTetraPayProduction(id: string) {
+  return authedGet(TETRAPAY_ADMIN_ROUTES.productionStatus(id), tetraPayStatusResponseSchema);
+}
+
+export function decideTetraPaySandbox(
+  id: string,
+  decision: TetraPayPartialDecision,
+  idempotencyKey: string,
+) {
+  return post(
+    TETRAPAY_ADMIN_ROUTES.sandboxPartial(id),
+    { decision, idempotencyKey },
+    tetraPaySandboxAttemptViewSchema,
+  );
+}
+
+export function decideTetraPayProduction(
+  id: string,
+  decision: TetraPayPartialDecision,
+  idempotencyKey: string,
+) {
+  return post(
+    TETRAPAY_ADMIN_ROUTES.productionPartial(id),
+    { decision, idempotencyKey },
+    tetraPayConsoleSchema,
   );
 }
 
