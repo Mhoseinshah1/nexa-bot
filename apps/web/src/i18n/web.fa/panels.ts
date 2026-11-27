@@ -632,7 +632,8 @@ export const WEB_FA_PANELS = {
   'web.provcode_tetrapay_order_conflict':
     'شناسهٔ سفارش در تتراپی تکراری است؛ ممکن است فاکتوری با آن وجود داشته باشد',
   'web.provcode_tetrapay_amount_out_of_range': 'مبلغ خارج از محدودهٔ مجاز تتراپی است',
-  'web.provcode_tetrapay_invalid_callback': 'نشانی بازگشت (لینک ربات) نزد تتراپی نامعتبر است',
+  'web.provcode_tetrapay_invalid_callback':
+    'تتراپی نشانی بازگشت را نپذیرفت. مطابقت ربات این پرداخت با ربات ثبت‌شده در درگاه تتراپی را بررسی کنید.',
   'web.provcode_tetrapay_invalid_webhook': 'نشانی وب‌هوک نزد تتراپی نامعتبر است',
   'web.provcode_tetrapay_webhook_not_configured': 'وب‌هوک در پنل تتراپی تنظیم نشده است',
   'web.provcode_tetrapay_rate_limited':

@@ -512,7 +512,10 @@ export interface GatewayPaymentServiceDeps {
    * the result redirects to, from the stored bot row (no Telegram call on a public GET), or
    * null. Absent, the return answers without a link.
    */
-  readonly botLinkFor?: (scope: TenantContext) => Promise<string | null>;
+  readonly botLinkFor?: (
+    scope: TenantContext,
+    botInstanceId?: string | null,
+  ) => Promise<string | null>;
   /**
    * Round 6 item 6: hides a route until `until` because the PROVIDER said so (TetraPay's
    * `DAILY_LIMIT_REACHED`). Written in the lane's own transaction beside its audit row. Absent,
@@ -1457,7 +1460,7 @@ export class GatewayPaymentService {
         ? null
         : descriptor.returnToBot
           ? tetrapayCallbackUrl(
-              this.deps.botLinkFor === undefined ? null : await this.deps.botLinkFor(scope),
+              (await this.deps.botLinkFor?.(scope, invoice.botInstanceId)) ?? null,
               invoice.paymentId,
             )
           : await this.deps.callbackUrlFor(scope, invoice.provider);

@@ -277,7 +277,7 @@ describe('TetraPay, through the one settlement path', () => {
       clock: { now: () => new Date(Date.now() + offsetMs) },
       ids: ctx.container.ids,
       logger: { info: log, warn: log, error: log },
-      botLinkFor: (scope) => origins.botLinkFor(scope),
+      botLinkFor: (scope, botInstanceId) => origins.botLinkFor(scope, botInstanceId),
       routeVisibility: new DrizzlePaymentGatewayRepository(db),
       lateCredit: {
         policyFor: settingsLateCreditPolicy(ctx.container.settingsResolver),
@@ -332,9 +332,9 @@ describe('TetraPay, through the one settlement path', () => {
     });
   }
 
-  const topup = (amountMinor = TOPUP_TOMAN) => {
+  const topup = (amountMinor = TOPUP_TOMAN, scope: TenantContext = tenantA) => {
     const k = key();
-    return ctx.container.payments.requestGatewayTopup(tenantA, systemActor(k), maryam, {
+    return ctx.container.payments.requestGatewayTopup(scope, systemActor(k), maryam, {
       idempotencyKey: k,
       amount: money(amountMinor, 'IRT'),
       provider: 'TETRAPAY',
@@ -505,6 +505,58 @@ describe('TetraPay, through the one settlement path', () => {
   });
 
   describe('create and verify', () => {
+    it('uses the initiating bot when the worker creates a link for a multi-bot tenant', async () => {
+      await enableTetraPay();
+      const botInstanceId = SEED_IDS.botA2 as BotInstanceId;
+      await ctx.container.database.db.execute(
+        sql`UPDATE bot_instances SET status = 'ACTIVE', username = 'nexa_second_bot'
+            WHERE tenant_id = ${tenantA.tenantId} AND id = ${botInstanceId}`,
+      );
+
+      const attempt = await topup(TOPUP_TOMAN, { ...tenantA, botInstanceId });
+      await pass();
+
+      expect(fake.links).toHaveLength(1);
+      expect(fake.links[0]?.body?.callback_url).toBe(
+        `https://t.me/nexa_second_bot?start=tp-${attempt.payment.id}`,
+      );
+    });
+
+    it('does not send a fallback callback when the initiating bot stops before creation', async () => {
+      await enableTetraPay();
+      const attempt = await topup(TOPUP_TOMAN, { ...tenantA, botInstanceId: BOT_A });
+      await ctx.container.database.db.execute(
+        sql`UPDATE bot_instances SET status = 'ACTIVE' WHERE id = ${SEED_IDS.botA2}`,
+      );
+      await ctx.container.database.db.execute(
+        sql`UPDATE bot_instances SET status = 'STOPPED' WHERE id = ${BOT_A}`,
+      );
+
+      await pass();
+
+      expect(fake.auth.size).toBe(0);
+      expect((await invoiceOf(attempt.payment.id)).creation_state).toBe('CREATE_FAILED');
+    });
+
+    it('records INVALID_CALLBACK without persisting the provider message or creating a payment link', async () => {
+      await enableTetraPay();
+      const providerMessage = 'provider-side callback diagnostic';
+      fake.createError = {
+        status: 422,
+        body: { error: { code: 'INVALID_CALLBACK', message: providerMessage } },
+      };
+      const attempt = await topup();
+      await pass();
+
+      expect(await invoiceOf(attempt.payment.id)).toMatchObject({
+        creation_state: 'CREATE_FAILED',
+        creation_error_code: 'tetrapay.INVALID_CALLBACK',
+      });
+      expect(fake.links).toHaveLength(0);
+      expect(logged.join(' ')).not.toContain(providerMessage);
+      expect(await ledger()).toEqual([]);
+    });
+
     it('asks for 10,000 Toman as "100000" rial with the bot start link, and credits the wallet exactly 10,000 once verify says paid', async () => {
       await enableTetraPay();
       const { paymentId, orderId, token } = await createdAttempt();
