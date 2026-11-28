@@ -574,6 +574,7 @@ function TestCard({
     },
     onError: (error: unknown) => submission.settleOn(error),
   });
+  const missingSlots = test.data?.emojiIdCheck?.missingSlots ?? [];
 
   return (
     <Card title={t('web.appearance_test_title')}>
@@ -604,10 +605,10 @@ function TestCard({
       {test.data?.emojiIdCheck?.status === 'UNAVAILABLE' && (
         <Banner tone="warn">{t('web.appearance_emoji_lookup_unavailable')}</Banner>
       )}
-      {(test.data?.emojiIdCheck?.missingSlots.length ?? 0) > 0 && (
+      {missingSlots.length > 0 && (
         <Banner tone="warn">
           {t('web.appearance_emoji_missing_slots')}{' '}
-          {test.data?.emojiIdCheck?.missingSlots.map((slot) => t(SLOT_LABEL[slot])).join('، ')}
+          {new Intl.ListFormat('fa-IR').format(missingSlots.map((slot) => t(SLOT_LABEL[slot])))}
         </Banner>
       )}
       {mayEdit && (

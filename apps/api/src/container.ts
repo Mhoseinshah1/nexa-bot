@@ -9848,7 +9848,14 @@ export function createContainer(
   const rickpanelUsageLoop = bulkRickpanelUsage
     ? new RickpanelUsageLoop({
         scope: tenantFanOut.pass('rickpanel_usage', { budgetMs: 10_000 }),
-        redis: providerSessionRedis,
+        claimCadence: async (scope, panelId, intervalMs) =>
+          (await providerSessionRedis.set(
+            `nexa:rickpanel-usage:v1:${scope.tenantId}:${panelId}`,
+            'scheduled',
+            'PX',
+            intervalMs,
+            'NX',
+          )) === 'OK',
         clock,
         uow,
         scopeActivity: tenants,

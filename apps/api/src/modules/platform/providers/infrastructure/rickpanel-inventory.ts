@@ -949,7 +949,7 @@ export type RickpanelUsageWalk = {
   readonly pages: number;
   readonly received: number;
   readonly rejected: number;
-  readonly total: number | null;
+  readonly expectedCount: number | null;
   readonly outcome: 'COMPLETE' | 'LOGIN_FAILED' | 'PARTIAL' | 'RATE_LIMITED' | 'PAGE_LIMIT';
   readonly status: number | null;
 };
@@ -972,7 +972,7 @@ export async function walkRickpanelUsage(
       pages: 0,
       received: 0,
       rejected: 0,
-      total: null,
+      expectedCount: null,
       outcome: auth.status === 429 ? 'RATE_LIMITED' : 'LOGIN_FAILED',
       status: auth.status,
     };
@@ -982,14 +982,14 @@ export async function walkRickpanelUsage(
   let pages = 0;
   let received = 0;
   let rejected = 0;
-  let total: number | null = null;
+  let expectedCount: number | null = null;
   let lastBoundary: readonly [number, string] | null = null;
   let previousFirst: string | null = null;
   const finish = (outcome: RickpanelUsageWalk['outcome'], status: number | null = null) => ({
     pages,
     received,
     rejected,
-    total,
+    expectedCount,
     outcome,
     status,
   });
@@ -1011,11 +1011,11 @@ export async function walkRickpanelUsage(
       typeof count !== 'number' ||
       !Number.isSafeInteger(count) ||
       count < received + rows.length ||
-      (total !== null && count !== total) ||
+      (expectedCount !== null && count !== expectedCount) ||
       (rows.length === 0 && count > received)
     )
       return finish('PARTIAL', answer.status);
-    total = count;
+    expectedCount = count;
     received += rows.length;
 
     const page = new Map<string, RickpanelUsageRow | null>();
@@ -1072,7 +1072,7 @@ export async function walkRickpanelUsage(
     previousFirst = first;
     const observations = [...page.values()].filter((row) => row !== null);
     if (observations.length > 0) await record(observations, observedAt);
-    if (received === total) return finish(rejected === 0 ? 'COMPLETE' : 'PARTIAL');
+    if (received === expectedCount) return finish(rejected === 0 ? 'COMPLETE' : 'PARTIAL');
   }
   return finish('PAGE_LIMIT');
 }
