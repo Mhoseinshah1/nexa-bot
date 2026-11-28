@@ -456,9 +456,9 @@ describe('the Marzban adapter — applying an allowance', () => {
       dataLimit: 5_000,
       expire: Math.floor(expiry.getTime() / 1000),
     });
-    expect(panel.requests.find(({ method }) => method === 'PUT')?.body).toEqual({
-      expire: Math.floor(expiry.getTime() / 1000),
-    });
+    expect(panel.requests.find(({ method }) => method === 'PUT')?.body).toBe(
+      JSON.stringify({ expire: Math.floor(expiry.getTime() / 1000) }),
+    );
   });
 
   it('sends an absolute expiry in SECONDS, and reports what the panel then holds', async () => {
