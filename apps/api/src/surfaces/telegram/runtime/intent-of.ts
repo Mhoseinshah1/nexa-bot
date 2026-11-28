@@ -188,6 +188,7 @@ import {
   TICKET_VIEW_CALLBACK_PREFIX,
   TOPUP_CLOSE_CALLBACK_PREFIX,
   TOPUP_MENU_CALLBACK_PREFIX,
+  TOPUP_METHODS_CALLBACK_PREFIX,
   GIFT_CARD_CALLBACK_DATA,
   TOPUP_PICK_CALLBACK_PREFIX,
   TOPUP_ROUTE_CALLBACK_PREFIX,
@@ -621,6 +622,9 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
     }
     if (data.startsWith(TOPUP_CLOSE_CALLBACK_PREFIX)) {
       return callbackCommand('TOPUP_CLOSE', data.slice(TOPUP_CLOSE_CALLBACK_PREFIX.length), id);
+    }
+    if (data.startsWith(TOPUP_METHODS_CALLBACK_PREFIX)) {
+      return callbackCommand('TOPUP_METHODS', data.slice(TOPUP_METHODS_CALLBACK_PREFIX.length), id);
     }
     if (data.startsWith(SERVICES_LIST_PAGE_CALLBACK_PREFIX)) {
       const page = parseCatalogPage(data.slice(SERVICES_LIST_PAGE_CALLBACK_PREFIX.length));

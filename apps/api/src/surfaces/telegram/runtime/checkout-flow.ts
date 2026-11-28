@@ -35,7 +35,12 @@ import { mainMenuButton } from './keyboards.js';
 import { endedOrderScreen, liveOrderInReview, orderEndedRefusal } from './order-end-flow.js';
 import { refusal } from './refusals.js';
 import type { PendingReply } from './replies.js';
-import { gatewayAttemptScreen, payMethodsButton, topupButton } from './payment-screens.js';
+import {
+  gatewayAttemptScreen,
+  paymentAmountRefusal,
+  payMethodsButton,
+  topupButton,
+} from './payment-screens.js';
 import { unreceiptedTransfer } from './card-receipt-flow.js';
 import { repricedSummary } from './purchase-flow.js';
 import type { BotRuntime } from '../bot-runtime.js';
@@ -420,6 +425,10 @@ export async function gatewayPayment(
     // R11 A11: an order that ended is answered ON the tapped screen, not by a new message.
     const ended = await orderEndedRefusal(rt, scope, actor, customer, orderId, error);
     if (ended !== null) return ended;
+    const limit = paymentAmountRefusal(error);
+    if (limit !== null) {
+      return { ...limit, buttons: [payMethodsButton(orderId), topupButton()], orderId };
+    }
     const refused = gatewayRefusal(error);
     return refused.key === 'bot.payment.gateway_unavailable'
       ? { ...refused, buttons: [payMethodsButton(orderId), mainMenuButton()] }
