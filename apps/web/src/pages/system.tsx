@@ -14,6 +14,7 @@ import {
   type AdminSummary,
   type MonitorProfile,
   type PermissionKey,
+  type ProviderDiagnostics,
 } from '@nexa/contracts';
 import {
   ApiError,
@@ -435,10 +436,72 @@ function MonitorSection({ denied }: { denied: boolean }) {
         </Card>
       </div>
 
+      {profile?.providerDiagnostics === null && (
+        <Banner tone="warn">{t('web.monitor_provider_stats_unavailable')}</Banner>
+      )}
+      {profile?.providerDiagnostics && (
+        <ProviderDiagnosticsView stats={profile.providerDiagnostics} />
+      )}
+
       <Card title={t('web.monitor_lightweight')}>
         <p className="muted small">{t('web.monitor_lightweight_body')}</p>
       </Card>
     </>
+  );
+}
+
+function ProviderDiagnosticsView({ stats }: { stats: ProviderDiagnostics }) {
+  return (
+    <Card title={t('web.monitor_provider_stats')} hint={t('web.monitor_provider_stats_hint')}>
+      <KV
+        items={[
+          [t('web.monitor_provider_window'), formatTimestamp(stats.windowStartedAt)],
+          [t('web.monitor_provider_logins'), <Num key="login" value={stats.loginRequests} />],
+          [t('web.monitor_provider_hits'), <Num key="hit" value={stats.sessionHits} />],
+          [t('web.monitor_provider_misses'), <Num key="miss" value={stats.sessionMisses} />],
+          [
+            t('web.monitor_provider_token_refreshes'),
+            <Num key="refresh" value={stats.tokenRefreshes} />,
+          ],
+          [
+            t('web.monitor_provider_cache_unavailable'),
+            <Num key="cache" value={stats.cacheUnavailable} />,
+          ],
+          [t('web.monitor_provider_bulk_reads'), <Num key="bulk" value={stats.bulkRequests} />],
+          [t('web.monitor_provider_lookup'), <Num key="lookup" value={stats.individualLookups} />],
+          [t('web.monitor_provider_synced'), <Num key="write" value={stats.synchronizedUsers} />],
+          [
+            t('web.monitor_provider_incomplete'),
+            <Num key="failure" value={stats.incompleteCycles} />,
+          ],
+          [t('web.monitor_provider_rate_limited'), <Num key="rate" value={stats.rateLimits} />],
+          [
+            t('web.monitor_provider_active_cycles'),
+            <Num key="active" value={stats.activeBulkCycles} />,
+          ],
+          [
+            t('web.monitor_provider_queue'),
+            stats.queuedUsageReads === null ? (
+              '—'
+            ) : (
+              <Num key="queue" value={stats.queuedUsageReads} />
+            ),
+          ],
+          [
+            t('web.monitor_provider_last_duration'),
+            stats.lastCycleDurationMs === null ? (
+              '—'
+            ) : (
+              <Duration key="duration" ms={stats.lastCycleDurationMs} />
+            ),
+          ],
+          [
+            t('web.monitor_provider_latest_usage'),
+            stats.latestUsageAt === null ? '—' : formatTimestamp(stats.latestUsageAt),
+          ],
+        ]}
+      />
+    </Card>
   );
 }
 

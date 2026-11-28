@@ -6,6 +6,7 @@ import {
   ProviderBearerSessions,
   bearerLogin,
 } from '../../apps/api/src/modules/platform/providers/infrastructure/provider-bearer-sessions';
+import { RedisProviderDiagnostics } from '../../apps/api/src/modules/platform/providers/infrastructure/redis-provider-diagnostics';
 
 const clients = [0, 1].map(
   () =>
@@ -20,6 +21,58 @@ const testScope = () => ({
   tenantId: randomUUID(),
   panelId: randomUUID(),
   credentialRevision: '1',
+});
+
+it('shares bounded provider counters across processes without exposing another tenant', async () => {
+  let now = Date.UTC(2026, 4, 4, 9);
+  const first = new RedisProviderDiagnostics(clients[0]!, () => now);
+  const second = new RedisProviderDiagnostics(clients[1]!, () => now);
+  const tenant = randomUUID();
+  const otherTenant = randomUUID();
+  try {
+    first.count(tenant, 'loginRequests');
+    second.count(tenant, 'bulkRequests', 10);
+    second.count(otherTenant, 'loginRequests', 2);
+    const finish = first.startCycle(tenant, 30_000);
+    await Promise.all([first.flush(), second.flush()]);
+
+    expect(await second.read(tenant, 7)).toMatchObject({
+      loginRequests: 1,
+      bulkRequests: 10,
+      activeBulkCycles: 1,
+      queuedUsageReads: 7,
+      latestUsageAt: null,
+    });
+    expect(await second.read(otherTenant, null)).toMatchObject({
+      loginRequests: 2,
+      bulkRequests: 0,
+      activeBulkCycles: 0,
+      queuedUsageReads: null,
+    });
+
+    now += 2_000;
+    await finish({ written: 400, complete: false });
+    await first.flush();
+    expect(await second.read(tenant, 0)).toMatchObject({
+      activeBulkCycles: 0,
+      synchronizedUsers: 400,
+      incompleteCycles: 1,
+      lastCycleDurationMs: 2_000,
+      latestUsageAt: new Date(now).toISOString(),
+    });
+
+    const stoppedReplicaCycle = second.startCycle(tenant, 1_000);
+    now += 3_600_000;
+    expect(await first.read(tenant, 0)).toMatchObject({
+      bulkRequests: 0,
+      synchronizedUsers: 0,
+      activeBulkCycles: 0,
+      lastCycleDurationMs: 2_000,
+    });
+    await stoppedReplicaCycle({ written: 0, complete: false });
+  } finally {
+    await Promise.all([first.close(), second.close()]);
+  }
 });
 const panel = (authenticationScope = testScope()): ProviderTarget => ({
   baseUrl: 'https://synthetic-panel.example.test/',

@@ -62,12 +62,12 @@ export class DrizzleRickpanelUsageRepository {
          WHERE tenant_id = ${tenantId} AND id = ${panelId}
            AND status = 'ACTIVE' AND provider_type = 'rickpanel' AND updated_at = ${revisionAt}
       ), admitted AS MATERIALIZED (
-        SELECT s.id, u.used
+        SELECT s.row_tid, u.used
           FROM current_panel p
          CROSS JOIN jsonb_to_recordset(${observations}::jsonb)
             AS u(username text, used bigint, allowance bigint, expires timestamptz, status text)
          CROSS JOIN LATERAL (
-           SELECT service.id FROM services service
+           SELECT service.ctid AS row_tid FROM services service
             WHERE service.tenant_id = ${tenantId} AND service.panel_id = p.id
               AND service.provider_username = u.username AND service.state <> 'TERMINATED'
               AND service.state = 'ACTIVE' AND service.missing_on_panel_at IS NULL
@@ -75,13 +75,14 @@ export class DrizzleRickpanelUsageRepository {
               AND (service.usage_synced_at IS NULL OR service.usage_synced_at < ${observedAt})
               AND service.traffic_limit_bytes = u.allowance
               AND date_trunc('second', service.expires_at) IS NOT DISTINCT FROM u.expires
-              AND NOT EXISTS (
-                SELECT 1 FROM provisioning_operations o
+              AND NOT COALESCE((
+                SELECT true FROM provisioning_operations o
                  WHERE o.tenant_id = service.tenant_id AND o.service_id = service.id
                    AND o.type <> 'SYNC_USAGE'
                    AND (o.state IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')
                         OR o.completed_at >= ${observedAt})
-              )
+                 LIMIT 1
+              ), false)
             LIMIT 1
              FOR UPDATE OF service SKIP LOCKED
          ) s
@@ -91,7 +92,7 @@ export class DrizzleRickpanelUsageRepository {
            SET traffic_used_bytes = a.used, usage_synced_at = ${recordedAt},
                updated_at = ${recordedAt}
           FROM admitted a
-         WHERE s.tenant_id = ${tenantId} AND s.panel_id = ${panelId} AND s.id = a.id
+         WHERE s.tenant_id = ${tenantId} AND s.panel_id = ${panelId} AND s.ctid = a.row_tid
         RETURNING s.id, s.tenant_id, s.source, s.created_at, s.expires_at,
                   s.traffic_limit_bytes, s.traffic_used_bytes
       ), baseline AS (
