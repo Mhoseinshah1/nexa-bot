@@ -79,7 +79,7 @@ function usableFor(session: Extract<BearerLogin, { ok: true }>, started: number)
 }
 
 export function bearerLogin(token: string, expiresIn: unknown): BearerLogin {
-  if (token.length > 16_384 || !/^[A-Za-z0-9._~+\/-]+=*$/.test(token)) {
+  if (token.length > 16_384 || !/^[A-Za-z0-9._~+/-]+=*$/.test(token)) {
     return { ok: false, failure: 'MALFORMED_RESPONSE', status: 200 };
   }
   return typeof expiresIn === 'number' && Number.isSafeInteger(expiresIn) && expiresIn > 0
