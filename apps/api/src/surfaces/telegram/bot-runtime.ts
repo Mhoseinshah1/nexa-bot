@@ -1877,6 +1877,9 @@ export class BotRuntime {
     if (command.intent === 'TOPUP_CLOSE' && command.targetId !== null) {
       return topupFlow.topupClose(this, scope, actor, customer, command.targetId);
     }
+    if (command.intent === 'TOPUP_METHODS' && command.targetId !== null) {
+      return topupFlow.topupMethods(this, scope, customer, command.targetId);
+    }
     if (command.intent === 'SERVICES_SEARCH') {
       return serviceCardFlow.servicesSearchBegin(
         this,

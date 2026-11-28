@@ -18,6 +18,7 @@ import type {
 import type { PaymentRecord } from '../../payments/application/ports.js';
 import type { WalletBalance } from '../../wallet/application/ports.js';
 import type { TopupRoute } from '../../payments/application/wallet-topup-flow.service.js';
+import { paymentRouteAmountError } from '../../payments/domain/gateway-selection.js';
 
 /**
  * The checkout rules both customer surfaces apply — the Telegram bot and the mini app —
@@ -74,6 +75,12 @@ export interface CheckoutDeps {
       customerId: UserId,
       purpose: PaymentPurpose,
       amount: Money | null,
+    ): Promise<readonly TopupRoute[]>;
+    visibleRoutesFor?(
+      scope: TenantContext,
+      customerId: UserId,
+      purpose: PaymentPurpose,
+      amount: Money,
     ): Promise<readonly TopupRoute[]>;
     /** NEXA v095 PR-4 C: whether this route's verified-phone rule refuses the customer now. */
     phoneVerificationRequired(
@@ -223,7 +230,7 @@ export class CheckoutService {
     customerId: UserId,
     total: Money,
   ): Promise<readonly CheckoutRoute[]> {
-    const routes = await this.deps.routes.routesFor(scope, customerId, 'SERVICE_PURCHASE', total);
+    const routes = await this.visibleOrderRoutes(scope, customerId, total);
     const manualOffered = await this.manualOfferedTo(scope, customerId);
     const offered: CheckoutRoute[] = [];
     let manualDrawn = false;
@@ -264,6 +271,13 @@ export class CheckoutService {
       });
     }
     return offered;
+  }
+
+  private visibleOrderRoutes(scope: TenantContext, customerId: UserId, total: Money) {
+    return (
+      this.deps.routes.visibleRoutesFor?.(scope, customerId, 'SERVICE_PURCHASE', total) ??
+      this.deps.routes.routesFor(scope, customerId, 'SERVICE_PURCHASE', total)
+    );
   }
 
   /**
@@ -344,12 +358,18 @@ export class CheckoutService {
     total: Money,
     provider: PaymentGatewayProvider | null,
   ): Promise<PaymentGatewayProvider | null> {
-    const routes = await this.deps.routes.routesFor(scope, customerId, 'SERVICE_PURCHASE', total);
+    const routes =
+      provider === null
+        ? await this.deps.routes.routesFor(scope, customerId, 'SERVICE_PURCHASE', total)
+        : await this.visibleOrderRoutes(scope, customerId, total);
     const route = routes.find(
       (candidate) =>
         candidate.descriptor.settlesVia === 'GATEWAY' &&
         (provider === null || candidate.provider === provider),
     );
+    if (route?.amountRestriction !== undefined) {
+      throw paymentRouteAmountError(route.amountRestriction, total);
+    }
     return route?.provider ?? null;
   }
 

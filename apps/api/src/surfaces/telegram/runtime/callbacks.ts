@@ -457,6 +457,7 @@ export const TUTORIAL_PLATFORM_CALLBACK_PREFIX = 'to:';
 export const CLIENT_APP_CALLBACK_PREFIX = 'ca:';
 /** `tp:<capture uuid>.<provider>` — a capture the customer owns and a member of a closed enum. */
 export const TOPUP_ROUTE_CALLBACK_PREFIX = 'tp:';
+export const TOPUP_METHODS_CALLBACK_PREFIX = 'tb:';
 export const TOPUP_CLOSE_CALLBACK_PREFIX = 'tx:';
 /** `sl:<page number>` — a position, clamped server-side; never an identifier. */
 export const SERVICES_LIST_PAGE_CALLBACK_PREFIX = 'sl:';

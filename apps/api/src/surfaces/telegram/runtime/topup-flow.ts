@@ -25,6 +25,7 @@ import {
   GIFT_CARD_CALLBACK_DATA,
   TOPUP_CLOSE_CALLBACK_PREFIX,
   TOPUP_MENU_CALLBACK_PREFIX,
+  TOPUP_METHODS_CALLBACK_PREFIX,
   TOPUP_PICK_CALLBACK_PREFIX,
   TOPUP_ROUTE_CALLBACK_PREFIX,
   WALLET_HISTORY_CALLBACK_PREFIX,
@@ -34,6 +35,7 @@ import { mainMenuButton } from './keyboards.js';
 import { refusal } from './refusals.js';
 import type { PendingReply } from './replies.js';
 import { gatewayAttemptReply } from './checkout-flow.js';
+import { paymentAmountRefusal, topupButton } from './payment-screens.js';
 import { transferInstruction } from './card-receipt-flow.js';
 import type { BotRuntime } from '../bot-runtime.js';
 import { encodeKeysetToken, type KeysetToken } from '../keyset-token.js';
@@ -173,8 +175,38 @@ export async function topupRoute(
     }
     return transferInstruction(rt, scope, chosen.instruction, null);
   } catch (error) {
+    const limit = paymentAmountRefusal(error);
+    if (limit !== null) {
+      return {
+        ...limit,
+        buttons: [
+          {
+            ...inlineLabel('payment.methods'),
+            data: `${TOPUP_METHODS_CALLBACK_PREFIX}${captureId}`,
+          },
+          topupButton(),
+        ],
+        orderId: null,
+        wizard: { kind: 'TOPUP', step: 'METHODS', subjectId: captureId },
+      };
+    }
     return refusal(error);
   }
+}
+
+export async function topupMethods(
+  rt: BotRuntime,
+  scope: TenantContext,
+  customer: CustomerRecord,
+  captureId: string,
+): Promise<PendingReply> {
+  const choice = await rt.deps.topup.routesForCapture(scope, {
+    customerId: customer.id,
+    captureId,
+  });
+  return choice === null
+    ? { key: 'bot.wallet.topup_expired', values: {}, buttons: [mainMenuButton()], orderId: null }
+    : topupChooser(rt, scope, captureId, choice.routes);
 }
 
 export async function topupClose(

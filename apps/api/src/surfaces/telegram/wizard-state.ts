@@ -287,6 +287,7 @@ export const WIZARD_GATES: ReadonlyMap<string, WizardGate> = new Map<string, Wiz
   ['TOPUP_MENU', TOPUP('NOTICE')],
   ['TOPUP_PICK', TOPUP('AMOUNT')],
   ['TOPUP_ROUTE', TOPUP('METHODS')],
+  ['TOPUP_METHODS', TOPUP('METHODS')],
   ['TOPUP_CLOSE', TOPUP('AMOUNT', 'METHODS')],
   /*
    * Both kinds' invoice carries the check button, and so does the loading screen. A loading
