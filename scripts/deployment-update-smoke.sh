@@ -128,7 +128,7 @@ served_bundle() {
 
 cleanup() {
   compose down -v --remove-orphans >/dev/null 2>&1 || true
-  docker rm -f nexa-smoke-registry >/dev/null 2>&1 || true
+  docker rm -fv nexa-smoke-registry >/dev/null 2>&1 || true
   rm -rf "$ROOT"
 }
 trap cleanup EXIT
@@ -363,7 +363,7 @@ sed -i 's|^WEB_ADMIN_ORIGINS=.*|WEB_ADMIN_ORIGINS=https://localhost|' "${NEXA_CO
 # An nexa.env that predates the policy: no data-subnet key of any kind.
 sed -i '/^PANEL_HTTP_DENIED_SUBNETS=/d; /^NEXA_DATA_SUBNET=/d' "${NEXA_CONFIG_DIR}/nexa.env"
 
-DIGEST_A="$(docker buildx imagetools inspect "${IMAGE_REPO}:v1.0.0" --format '{{.Manifest.Digest}}')"
+DIGEST_A="$(docker buildx imagetools inspect "${IMAGE_REPO}:v1.0.0" --format '{{printf "%s" .Manifest.Digest}}')"
 {
   printf 'NEXA_IMAGE=%s@%s\n' "$IMAGE_REPO" "$DIGEST_A"
   printf 'NEXA_DOMAIN=localhost\n'
@@ -476,7 +476,7 @@ BOTCTL_INODE_BEFORE="$(stat -c '%i' "${NEXA_BIN_DIR}/botctl")"
 backups="$(find "$NEXA_BACKUP_DIR" -name '*.sql.gz' | wc -l)"
 [ "${backups:-0}" -gt 0 ] || fail "the update did not take a backup"
 
-DIGEST_B="$(docker buildx imagetools inspect "${IMAGE_REPO}:v2.0.0" --format '{{.Manifest.Digest}}')"
+DIGEST_B="$(docker buildx imagetools inspect "${IMAGE_REPO}:v2.0.0" --format '{{printf "%s" .Manifest.Digest}}')"
 grep -qF "NEXA_IMAGE=${IMAGE_REPO}@${DIGEST_B}" "${NEXA_CONFIG_DIR}/deploy.env" ||
   fail "deploy.env does not name v2.0.0's digest; the release would not survive a reboot"
 # The manifest is what makes the three release facts survive the update. The
