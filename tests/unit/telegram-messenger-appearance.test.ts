@@ -384,13 +384,13 @@ describe('fallback', () => {
     expect(events.map((event) => event.code)).not.toContain(APPEARANCE_DECORATION_FAILED_CODE);
   });
 
-  it('draws a button label and a toast with the fallback, since neither can carry an entity', async () => {
+  it('replaces a template button prefix with its premium icon and restores it on refusal', async () => {
     const { appearance } = reader([botA], { payment: ID });
     const { messenger, calls, respondWith } = harness(
       { [PLAIN_KEY]: 'body', [HTML_KEY]: '{icon:payment} pay' },
       appearance,
     );
-    respondWith([OK]);
+    respondWith([BAD, OK]);
     await messenger.send(scope, {
       chatId: '42',
       botInstanceId: botA,
@@ -399,6 +399,11 @@ describe('fallback', () => {
       buttons: [{ label: { kind: 'TEMPLATE', key: HTML_KEY }, data: 'p:1' }],
     });
     expect(calls[0]?.body).toMatchObject({
+      reply_markup: {
+        inline_keyboard: [[{ text: 'pay', callback_data: 'p:1', icon_custom_emoji_id: ID }]],
+      },
+    });
+    expect(calls[1]?.body).toMatchObject({
       reply_markup: { inline_keyboard: [[{ text: '💳 pay', callback_data: 'p:1' }]] },
     });
   });
