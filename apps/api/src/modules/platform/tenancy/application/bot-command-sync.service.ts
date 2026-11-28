@@ -12,6 +12,7 @@ import {
   type IdGenerator,
   type OperationalEventRecorder,
   type ScopeContext,
+  type TelegramChatMenuButton,
   type TenantContext,
   type UnitOfWork,
 } from '@nexa/contracts';
@@ -36,9 +37,10 @@ import type {
 } from './bot-command-sync-ports.js';
 import {
   miniAppUrl,
-  revisionHasMiniAppButton,
+  revisionHasManagedMenuButton,
   sameCommandMenu,
   type CommandMenu,
+  type DesiredCommandMenu,
 } from './command-menu.js';
 import type { BotBootstrapRepository, BotCommandsRegistration } from './ports.js';
 
@@ -104,7 +106,6 @@ export class BotCommandSyncService {
     options: { readonly due: boolean },
     tx: TransactionScope,
   ): Promise<void> {
-    const desired = await this.deps.menu.desiredFor(scope, tx);
     const now = this.deps.clock.now();
     const bots =
       botId === null
@@ -113,6 +114,7 @@ export class BotCommandSyncService {
             .map((record) => record.bot.id)
         : [botId];
     for (const id of bots) {
+      const desired = await this.deps.menu.desiredFor({ ...scope, botInstanceId: id }, tx);
       await this.deps.repository.upsertDesired(
         scope,
         { botId: id, desiredHash: desired.hash, now, due: options.due },
@@ -124,7 +126,7 @@ export class BotCommandSyncService {
   /** One bot, now. Never throws: a failure is the answer, with its code, and the row keeps its back-off. */
   async syncNow(scope: TenantContext, botId: BotInstanceId): Promise<BotCommandSyncResult> {
     try {
-      const desired = await this.deps.menu.desiredFor(scope);
+      const desired = await this.deps.menu.desiredFor({ ...scope, botInstanceId: botId });
       const claimed = await this.deps.repository.claimOne(scope, botId, {
         desiredHash: desired.hash,
         now: this.deps.clock.now(),
@@ -162,7 +164,6 @@ export class BotCommandSyncService {
    * event a consumer did not see. Answers how many were queued.
    */
   async reconcile(pageSize = BOT_COMMAND_SYNC_RECONCILE_PAGE): Promise<number> {
-    const desiredByTenant = new Map<string, string>();
     let queued = 0;
     let after: string | null = null;
     // Page by bot id until a short page: an installation with more bots than one page is
@@ -170,7 +171,7 @@ export class BotCommandSyncService {
     for (;;) {
       const page = await this.deps.repository.activeBotsAcrossTenants(pageSize, after);
       for (const bot of page) {
-        queued += await this.reconcileOne(bot, desiredByTenant);
+        queued += await this.reconcileOne(bot);
       }
       const last = page[page.length - 1];
       if (page.length < pageSize || last === undefined) break;
@@ -180,62 +181,55 @@ export class BotCommandSyncService {
   }
 
   /** One bot of the sweep: queue it when its registered digest differs and nothing is queued. */
-  private async reconcileOne(
-    bot: {
-      readonly tenantId: string;
-      readonly botId: BotInstanceId;
-      readonly syncedHash: string | null;
-      readonly queued: boolean;
-    },
-    desiredByTenant: Map<string, string>,
-  ): Promise<number> {
-    let queued = 0;
-    {
-      if (bot.queued) return 0;
-      const scope: TenantContext = { tenantId: bot.tenantId as never, botInstanceId: null };
-      let hash = desiredByTenant.get(bot.tenantId);
-      if (hash === undefined) {
-        hash = (await this.deps.menu.desiredFor(scope)).hash;
-        desiredByTenant.set(bot.tenantId, hash);
-      }
-      if (bot.syncedHash === hash) return 0;
-      await this.deps.uow.run(scope, async (tx) => {
-        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return;
-        await this.deps.repository.upsertDesired(
-          scope,
-          { botId: bot.botId, desiredHash: hash as string, now: this.deps.clock.now(), due: false },
-          tx,
-        );
-        queued += 1;
-      });
-    }
-    return queued;
+  private async reconcileOne(bot: {
+    readonly tenantId: string;
+    readonly botId: BotInstanceId;
+    readonly syncedHash: string | null;
+    readonly queued: boolean;
+    readonly desiredHash: string | null;
+  }): Promise<number> {
+    const scope: TenantContext = { tenantId: bot.tenantId as never, botInstanceId: bot.botId };
+    const { hash } = await this.deps.menu.desiredFor(scope);
+    if ((bot.queued ? bot.desiredHash : bot.syncedHash) === hash) return 0;
+    return this.deps.uow.run(scope, async (tx) => {
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 0;
+      await this.deps.repository.upsertDesired(
+        scope,
+        { botId: bot.botId, desiredHash: hash, now: this.deps.clock.now(), due: false },
+        tx,
+      );
+      return 1;
+    });
   }
 
   /** Every bot of the tenant with where its menu stands. A read. */
   async statusFor(scope: TenantContext, tx?: unknown): Promise<BotCommandSyncView[]> {
-    const desired = await this.deps.menu.desiredFor(scope, tx);
     const records = await this.deps.repository.listForTenant(scope, tx);
-    return records.map(({ bot, sync }) => ({
-      botInstanceId: bot.id,
-      username: bot.username,
-      botStatus: bot.status,
-      state: commandSyncStateOf({
-        botStatus: bot.status,
-        syncedHash: bot.syncedHash,
-        desiredHash: desired.hash,
-        nextAttemptAt: sync?.nextAttemptAt ?? null,
-        attempts: sync?.attempts ?? 0,
+    return Promise.all(
+      records.map(async ({ bot, sync }) => {
+        const desired = await this.deps.menu.desiredFor({ ...scope, botInstanceId: bot.id }, tx);
+        return {
+          botInstanceId: bot.id,
+          username: bot.username,
+          botStatus: bot.status,
+          state: commandSyncStateOf({
+            botStatus: bot.status,
+            syncedHash: bot.syncedHash,
+            desiredHash: desired.hash,
+            nextAttemptAt: sync?.nextAttemptAt ?? null,
+            attempts: sync?.attempts ?? 0,
+          }),
+          desiredHash: desired.hash,
+          desiredVersion: sync?.desiredVersion ?? 0,
+          syncedHash: bot.syncedHash,
+          lastSyncedAt: sync?.lastSyncedAt?.toISOString() ?? null,
+          lastAttemptedAt: sync?.lastAttemptedAt?.toISOString() ?? null,
+          lastErrorCode: sync?.lastErrorCode ?? null,
+          attempts: sync?.attempts ?? 0,
+          nextAttemptAt: sync?.nextAttemptAt?.toISOString() ?? null,
+        };
       }),
-      desiredHash: desired.hash,
-      desiredVersion: sync?.desiredVersion ?? 0,
-      syncedHash: bot.syncedHash,
-      lastSyncedAt: sync?.lastSyncedAt?.toISOString() ?? null,
-      lastAttemptedAt: sync?.lastAttemptedAt?.toISOString() ?? null,
-      lastErrorCode: sync?.lastErrorCode ?? null,
-      attempts: sync?.attempts ?? 0,
-      nextAttemptAt: sync?.nextAttemptAt?.toISOString() ?? null,
-    }));
+    );
   }
 
   /**
@@ -247,7 +241,7 @@ export class BotCommandSyncService {
     scope: TenantContext,
     botId: BotInstanceId | null,
   ): Promise<{ readonly checks: BotCommandCheck[]; readonly desired: readonly BotCommandEntry[] }> {
-    const desired = await this.deps.menu.desiredFor(scope);
+    const { entries } = await this.deps.menu.desiredFor({ ...scope, botInstanceId: null });
     const bots = (await this.deps.repository.listForTenant(scope))
       .map((record) => record.bot)
       .filter((bot) => botId === null || bot.id === botId);
@@ -260,18 +254,33 @@ export class BotCommandSyncService {
         continue;
       }
       const read = await this.deps.telegram.readCommands(token);
+      const desired = await this.deps.menu.desiredFor({ ...scope, botInstanceId: bot.id });
+      const wanted = expectedMenuButton(desired, bot.id, bot.syncedHash);
+      const actual =
+        wanted === null ? null : ((await this.deps.telegram.readMenuButton?.(token)) ?? null);
+      const menuMatches =
+        wanted === null || actual === null ? null : sameMenuButton(actual, wanted);
       checks.push(
         read.outcome === 'READ'
           ? {
               botInstanceId: bot.id,
               outcome: 'READ',
-              matches: sameCommandMenu(read.commands, desired.entries),
+              matches:
+                wanted !== null && menuMatches === null
+                  ? null
+                  : sameCommandMenu(read.commands, desired.entries) && menuMatches !== false,
               registered: [...read.commands],
+              ...(wanted === null
+                ? {}
+                : {
+                    menuButtonType: actual?.type ?? null,
+                    menuButtonMatches: menuMatches,
+                  }),
             }
           : { botInstanceId: bot.id, outcome: read.outcome, matches: null, registered: null },
       );
     }
-    return { checks, desired: desired.entries };
+    return { checks, desired: entries };
   }
 
   // -------------------------------------------------------------------------
@@ -289,7 +298,10 @@ export class BotCommandSyncService {
       }
       // Rendered NOW, not from the row: a description edited since the row was queued is
       // what should reach Telegram, and the digest stored is of what was sent.
-      const desired = await this.deps.menu.desiredFor(scope);
+      const desired = await this.deps.menu.desiredFor({
+        ...scope,
+        botInstanceId: row.botInstanceId,
+      });
       const commands = await this.deps.telegram.registerCommands({
         token,
         commands: desired.entries,
@@ -396,15 +408,14 @@ export class BotCommandSyncService {
   ): Promise<BotCommandsRegistration | null> {
     const set = this.deps.telegram.setMenuButton?.bind(this.deps.telegram);
     if (set === undefined) return null;
-    const wanted = desired.menuButton ?? null;
-    if (wanted !== null) {
-      return set({ token, button: { text: wanted.text, url: miniAppUrl(wanted.origin, botId) } });
-    }
-    const current = (await this.deps.repository.listForTenant(scope)).find(
-      (record) => record.bot.id === botId,
-    );
-    if (!revisionHasMiniAppButton(current?.bot.syncedHash ?? null)) return null;
-    return set({ token, button: null });
+    const current =
+      desired.menuButton == null && desired.commandsButton !== true
+        ? (await this.deps.repository.listForTenant(scope)).find(
+            (record) => record.bot.id === botId,
+          )
+        : undefined;
+    const button = expectedMenuButton(desired, botId, current?.bot.syncedHash ?? null);
+    return button === null ? null : set({ token, button });
   }
 
   private async recordFailure(
@@ -479,4 +490,25 @@ export class BotCommandSyncService {
   private actor(): ActorContext {
     return systemJobActor('bot-command-sync', this.deps.ids.uuid() as CorrelationId);
   }
+}
+
+function expectedMenuButton(
+  desired: DesiredCommandMenu,
+  botId: BotInstanceId,
+  syncedHash: string | null,
+): TelegramChatMenuButton | null {
+  if (desired.commandsButton === true) return { type: 'commands' };
+  if (desired.menuButton != null) {
+    return {
+      type: 'web_app',
+      text: desired.menuButton.text,
+      url: miniAppUrl(desired.menuButton.origin, botId),
+    };
+  }
+  return revisionHasManagedMenuButton(syncedHash) ? { type: 'default' } : null;
+}
+
+function sameMenuButton(actual: TelegramChatMenuButton, expected: TelegramChatMenuButton): boolean {
+  if (expected.type !== 'web_app') return actual.type === expected.type;
+  return actual.type === 'web_app' && actual.text === expected.text && actual.url === expected.url;
 }

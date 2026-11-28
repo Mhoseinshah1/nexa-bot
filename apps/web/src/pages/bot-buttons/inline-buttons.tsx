@@ -99,6 +99,7 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   main_menu: 'web.ib_button_main_menu',
   'list.close': 'web.ib_button_list_close',
   'custom.link_open': 'web.ib_button_custom_link_open',
+  'miniapp.open': 'web.ib_button_miniapp_open',
   'wallet.open': 'web.ib_button_wallet_open',
   'wallet.topup': 'web.ib_button_wallet_topup',
   'wallet.history': 'web.ib_button_wallet_history',

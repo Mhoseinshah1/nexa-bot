@@ -71,7 +71,7 @@ interface BotState {
    * last set it: Telegram's `default` until then.
    */
   menuButton:
-    | { readonly type: 'default' }
+    | { readonly type: 'default' | 'commands' }
     | { readonly type: 'web_app'; readonly text: string; readonly url: string };
   /**
    * Round T (T2): whether this bot may use custom emoji — an `icon_custom_emoji_id` on a
@@ -591,7 +591,7 @@ export async function startFakeTelegramBotApi(): Promise<FakeTelegramBotApi> {
         };
         if (button === null || typeof button !== 'object') return bad;
         if (button.type === 'default' || button.type === 'commands') {
-          bot.menuButton = { type: 'default' };
+          bot.menuButton = { type: button.type };
           return { status: 200, payload: { ok: true, result: true } };
         }
         const webApp = button.web_app as Record<string, unknown> | undefined;
@@ -607,6 +607,14 @@ export async function startFakeTelegramBotApi(): Promise<FakeTelegramBotApi> {
         }
         bot.menuButton = { type: 'web_app', text: button.text, url: webApp.url };
         return { status: 200, payload: { ok: true, result: true } };
+      }
+      case 'getChatMenuButton': {
+        const button = bot.menuButton;
+        const result =
+          button.type === 'web_app'
+            ? { type: button.type, text: button.text, web_app: { url: button.url } }
+            : { type: button.type };
+        return { status: 200, payload: { ok: true, result } };
       }
       case 'getMyCommands':
         return {

@@ -412,6 +412,32 @@ export class DrizzleGatewayCallBudget implements GatewayCallBudget {
 export class DrizzlePublicOriginReader implements PublicOriginReader {
   constructor(private readonly db: Database) {}
 
+  /** The Mini App must launch on the origin registered by the same bot. */
+  async originForBot(scope: TenantContext, botId: string, tx?: unknown): Promise<string | null> {
+    const db = (tx as TransactionScope | undefined)?.tx ?? this.db;
+    const [row] = await db
+      .select({ url: botInstances.webhookUrl })
+      .from(botInstances)
+      .where(
+        and(
+          eq(botInstances.tenantId, requireTenantId(scope)),
+          eq(botInstances.id, botId),
+          eq(botInstances.status, 'ACTIVE'),
+          isNotNull(botInstances.webhookRegisteredAt),
+        ),
+      )
+      .limit(1);
+    if (row?.url == null) return null;
+    try {
+      const parsed = new URL(row.url);
+      return parsed.protocol === 'https:' && parsed.username === '' && parsed.password === ''
+        ? parsed.origin
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
   async originFor(scope: TenantContext): Promise<string | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await this.db

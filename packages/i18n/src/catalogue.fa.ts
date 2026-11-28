@@ -233,12 +233,13 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   // One list in `BOT_COMMANDS` feeds both, so a command cannot be registered and
   // undocumented, or documented and unregistered.
   'bot.help':
-    'دستورهای این ربات:\n/catalog — دیدن و خرید سرویس‌ها\n/services — سرویس‌های من و مدیریت آن‌ها\n/wallet — موجودی کیف پول\n/apps — دانلود برنامه و آموزش اتصال\n/paysupport — پشتیبانی پرداخت\n/tickets — تیکت‌های پشتیبانی\n/stop — قطع پیام‌های تبلیغاتی\n/help — همین راهنما',
+    'دستورهای این ربات:\n/catalog — دیدن و خرید سرویس‌ها\n/services — سرویس‌های من و مدیریت آن‌ها\n/wallet — موجودی کیف پول\n/apps — دانلود برنامه و آموزش اتصال\n/miniapp — باز کردن مینی‌اپ\n/paysupport — پشتیبانی پرداخت\n/tickets — تیکت‌های پشتیبانی\n/stop — قطع پیام‌های تبلیغاتی\n/help — همین راهنما',
   'bot.command.start': 'شروع',
   'bot.command.catalog': 'خرید سرویس',
   'bot.command.services': 'سرویس‌های من',
   'bot.command.wallet': 'کیف پول',
   'bot.command.help': 'پشتیبانی و سوالات متداول',
+  'bot.command.miniapp': 'باز کردن مینی‌اپ این ربات',
   'bot.command.paysupport': 'پشتیبانی پرداخت',
 
   // The persistent main menu, as the owner specified it after v0.2.0 staging
@@ -1709,6 +1710,8 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '{icon:info} در حال حاضر امکان قطع یا وصل یادآوری‌های انقضا و حجم در این ربات فعال نیست.\nاطلاع‌رسانی‌های مربوط به پرداخت، سرویس و پشتیبانی شما مثل همیشه ارسال می‌شود.',
   'bot.menu.tickets': '🎫 پشتیبانی / تیکت‌ها',
   'bot.menu.miniapp_button': '📱 مینی‌اپ',
+  'bot.menu.miniapp_open': 'برای باز کردن مینی‌اپ، روی دکمهٔ زیر بزنید.',
+  'bot.menu.miniapp_unavailable': 'مینی‌اپ این ربات در دسترس نیست.',
   'bot.support.tickets_button': '🎫 تیکت‌های پشتیبانی',
   'bot.ticket.list':
     '{icon:ticket} تیکت‌های پشتیبانی\n\nتیکت‌های شما در زیر آمده است؛ برای دیدن گفتگو روی هر تیکت بزنید. برای طرح موضوعی تازه «➕ تیکت جدید» را بزنید.',

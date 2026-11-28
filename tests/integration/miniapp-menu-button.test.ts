@@ -13,6 +13,7 @@ import {
   resetDatabase,
   SEED_IDS,
   tenantA,
+  tenantB,
   testConfig,
 } from './harness';
 
@@ -26,6 +27,7 @@ import {
 
 const BOT_A1 = SEED_IDS.botA1 as BotInstanceId;
 const BOT_A2 = SEED_IDS.botA2 as BotInstanceId;
+const BOT_B1 = SEED_IDS.botB1 as BotInstanceId;
 const ORIGIN = 'https://shop.example.test';
 
 describe('the mini app menu button', () => {
@@ -56,11 +58,17 @@ describe('the mini app menu button', () => {
     await telegram?.close();
   });
 
-  async function bind(botId: BotInstanceId, telegramId: number, username: string): Promise<string> {
+  async function bind(
+    botId: BotInstanceId,
+    telegramId: number,
+    username: string,
+    scope: TenantContext = scopeA,
+    origin = ORIGIN,
+  ): Promise<string> {
     const token = telegram.createBot({ id: telegramId, username });
     const secret = api.container.cipher.encrypt(token, {
       purpose: 'bot_instance.token',
-      tenantId: tenantA.tenantId as never,
+      tenantId: scope.tenantId,
       entityId: botId,
     });
     await db().execute(sql`
@@ -68,14 +76,15 @@ describe('the mini app menu button', () => {
          SET telegram_bot_id = ${String(telegramId)}, username = ${username}, status = 'ACTIVE',
              token_ciphertext = ${secret.ciphertext}, token_key_id = ${secret.keyId},
              commands_revision = NULL,
-             webhook_url = ${`${ORIGIN}/telegram/webhook/${botId}`}
-       WHERE id = ${botId}`);
+             webhook_registered_at = now(),
+             webhook_url = ${`${origin}/telegram/webhook/${botId}`}
+       WHERE tenant_id = ${scope.tenantId} AND id = ${botId}`);
     return token;
   }
 
-  async function setFlag(enabled: boolean) {
-    const current = await api.container.featureFlagResolver.resolve(scopeA, 'mini_app');
-    await api.container.featureFlags.set(scopeA, owner, {
+  async function setFlag(enabled: boolean, scope = scopeA, actor = owner) {
+    const current = await api.container.featureFlagResolver.resolve(scope, 'mini_app');
+    await api.container.featureFlags.set(scope, actor, {
       key: 'mini_app',
       enabled,
       expectedVersion: current.version,
@@ -173,6 +182,116 @@ describe('the mini app menu button', () => {
     const first = await lane().syncNow(scopeA, BOT_A1);
     expect(first.outcome).toBe('FAILED');
     expect(await revisionOf(BOT_A1)).toBeNull();
+    const failing = (await lane().statusFor(scopeA)).find((row) => row.botInstanceId === BOT_A1);
+    expect(failing?.lastErrorCode).toMatch(/^telegram\.rejected/u);
+    expect(failing?.nextAttemptAt).not.toBeNull();
+    await lane().tick(new Date(failing!.nextAttemptAt!));
+    expect(telegram.menuButton(7300000003)).toMatchObject({ type: 'web_app' });
+    expect(await revisionOf(BOT_A1)).toMatch(/^m/u);
+  });
+
+  it('saves native choices per bot and tenant, reads them back, and opens the authenticated app from help or the configured main menu', async () => {
+    const secondOrigin = 'https://second.example.test';
+    const hostedOrigin = 'https://hosted.example.test';
+    const first = 7300000010;
+    const second = 7300000011;
+    const hosted = 7300000012;
+    await bind(BOT_A1, first, 'nexa_menu_first_bot');
+    await bind(BOT_A2, second, 'nexa_menu_second_bot', scopeA, secondOrigin);
+    await bind(BOT_B1, hosted, 'nexa_menu_hosted_bot', tenantB, hostedOrigin);
+    await setFlag(true);
+    const hostedOwner = adminActorFor(
+      await createAdmin(api.container, tenantB, { username: 'hosted-owner', roleKeys: ['owner'] }),
+    );
+    await setFlag(true, tenantB, hostedOwner);
+    const settings = api.container.botManagement;
+    const save = (botId: BotInstanceId, mode: 'COMMANDS' | 'MINI_APP' | null, shortcut = false) =>
+      settings.setTelegramMenu(scopeA, owner, {
+        botId,
+        mode,
+        showMiniAppInMainMenu: shortcut,
+        idempotencyKey: key(),
+      });
+    await expect(save(BOT_B1, 'COMMANDS')).rejects.toMatchObject({ code: 'bot.not_found' });
+    await save(BOT_A1, 'MINI_APP');
+    await lane().syncNow(scopeA, BOT_A1);
+    expect(telegram.menuButton(first)).toMatchObject({ type: 'web_app' });
+    expect((await save(BOT_A1, 'COMMANDS', true)).bot.telegramMenu).toEqual({
+      mode: 'COMMANDS',
+      showMiniAppInMainMenu: true,
+    });
+    await save(BOT_A2, 'MINI_APP');
+    const now = new Date(Date.now() + 1000);
+    await lane().tick(now);
+    await lane().syncNow(tenantB, BOT_B1);
+    expect(telegram.menuButton(first)).toEqual({ type: 'commands' });
+    expect(telegram.menuButton(second)).toMatchObject({
+      type: 'web_app',
+      url: `${secondOrigin}/miniapp/${BOT_A2}/`,
+    });
+    expect(telegram.menuButton(hosted)).toMatchObject({
+      type: 'web_app',
+      url: `${hostedOrigin}/miniapp/${BOT_B1}/`,
+    });
+    expect(menuCalls().some((call) => 'chat_id' in call.body)).toBe(false);
+    expect((await lane().check(scopeA, BOT_A1)).checks).toMatchObject([
+      {
+        outcome: 'READ',
+        matches: true,
+        menuButtonType: 'commands',
+        menuButtonMatches: true,
+      },
+    ]);
+
+    const botActor: ActorContext = {
+      type: 'SYSTEM_JOB',
+      id: null,
+      label: 'telegram-update:test',
+      surface: 'TELEGRAM',
+      correlationId: 'miniapp-entry' as CorrelationId,
+    };
+    let updateId = 5000;
+    const send = async (botId: BotInstanceId, text: string) => {
+      updateId += 1;
+      const user = 7300000130;
+      await api.container.botRuntime.handle({ ...scopeA, botInstanceId: botId }, botActor, {
+        idempotencyKey: key(),
+        botInstanceId: botId,
+        telegramUserId: String(user),
+        from: { id: user, first_name: 'مشتری' },
+        update: {
+          update_id: updateId,
+          message: {
+            message_id: updateId,
+            date: 0,
+            text,
+            chat: { id: user, type: 'private' },
+            from: { id: user, is_bot: false, first_name: 'مشتری' },
+          },
+        },
+      });
+      return telegram.calls.filter((call) => call.method === 'sendMessage').at(-1)?.body
+        .reply_markup;
+    };
+    const label = CATALOGUE_FA['bot.menu.miniapp_button'];
+    expect(JSON.stringify(await send(BOT_A1, '/start'))).toContain(label);
+    expect(JSON.stringify(await send(BOT_A2, '/start'))).not.toContain(label);
+    const launch = `"web_app":{"url":"${ORIGIN}/miniapp/${BOT_A1}/"}`;
+    expect(JSON.stringify(await send(BOT_A1, label))).toContain(launch);
+    expect(JSON.stringify(await send(BOT_A1, '/help'))).toContain(launch);
+
+    await save(BOT_A1, 'MINI_APP', true);
+    await lane().syncNow(scopeA, BOT_A1);
+    expect(telegram.menuButton(first)).toMatchObject({
+      type: 'web_app',
+      url: `${ORIGIN}/miniapp/${BOT_A1}/`,
+    });
+    await setFlag(false);
+    await save(BOT_A1, null);
+    await lane().syncNow(scopeA, BOT_A1);
+    expect(telegram.menuButton(first)).toEqual({ type: 'default' });
+    expect(JSON.stringify(await send(BOT_A1, '/help'))).not.toContain('web_app');
+    expect(telegram.menuButton(hosted)).toMatchObject({ type: 'web_app' });
   });
 
   it('the bot answers /start byte for byte the same with the flag on and off', async () => {

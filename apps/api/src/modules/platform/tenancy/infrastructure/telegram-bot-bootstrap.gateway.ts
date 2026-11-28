@@ -1,13 +1,14 @@
 import {
   telegramDeleteWebhook,
   telegramGetMe,
+  telegramGetChatMenuButton,
   telegramGetMyCommands,
   telegramGetWebhookInfo,
   telegramSetWebhook,
   telegramSetMyCommands,
   telegramSetChatMenuButton,
 } from '../../../../infrastructure/telegram/send-message.js';
-import type { BotCommandEntry } from '@nexa/contracts';
+import type { BotCommandEntry, TelegramChatMenuButton } from '@nexa/contracts';
 import type {
   BotBootstrapTelegram,
   BotCommandsRead,
@@ -225,7 +226,7 @@ export class TelegramBotBootstrapGateway
    */
   async setMenuButton(input: {
     readonly token: string;
-    readonly button: { readonly text: string; readonly url: string } | null;
+    readonly button: TelegramChatMenuButton;
   }): Promise<BotCommandsRegistration> {
     const outcome = await telegramSetChatMenuButton({
       token: input.token,
@@ -245,6 +246,14 @@ export class TelegramBotBootstrapGateway
           ...(outcome.retryAfterMs === undefined ? {} : { retryAfterMs: outcome.retryAfterMs }),
         };
     }
+  }
+
+  readMenuButton(token: string): Promise<TelegramChatMenuButton | null> {
+    return telegramGetChatMenuButton({
+      token,
+      apiBaseUrl: this.apiBaseUrl,
+      timeoutMs: this.timeoutMs,
+    });
   }
 
   /** Reads the registered command menu (`getMyCommands`). A read; the same split as `readWebhook`. */

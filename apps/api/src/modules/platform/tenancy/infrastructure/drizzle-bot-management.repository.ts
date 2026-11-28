@@ -4,6 +4,8 @@ import {
   type BotInstanceId,
   type BotInstanceStatus,
   type BotOperatorStatus,
+  type BotTelegramMenu,
+  type TelegramMenuButtonMode,
   type ScopeContext,
   type SecretCipher,
   type TenantKind,
@@ -116,6 +118,38 @@ export class DrizzleBotManagementRepository implements BotManagementRepository {
     return row === undefined
       ? null
       : { status: row.status as BotInstanceStatus, telegramBotId: row.telegramBotId };
+  }
+
+  async telegramMenuFor(
+    scope: ScopeContext,
+    id: BotInstanceId,
+    tx?: unknown,
+  ): Promise<BotTelegramMenu | null> {
+    const [row] = await executorOf(this.db, tx)
+      .select({
+        mode: botInstances.telegramMenuButtonMode,
+        showMiniAppInMainMenu: botInstances.miniAppInMainMenu,
+      })
+      .from(botInstances)
+      .where(and(eq(botInstances.tenantId, requireTenantId(scope)), eq(botInstances.id, id)));
+    return row ?? null;
+  }
+
+  async setTelegramMenu(
+    scope: ScopeContext,
+    id: BotInstanceId,
+    menu: BotTelegramMenu,
+    now: Date,
+    tx: unknown,
+  ): Promise<void> {
+    await executorOf(this.db, tx)
+      .update(botInstances)
+      .set({
+        telegramMenuButtonMode: menu.mode,
+        miniAppInMainMenu: menu.showMiniAppInMainMenu,
+        updatedAt: now,
+      })
+      .where(and(eq(botInstances.tenantId, requireTenantId(scope)), eq(botInstances.id, id)));
   }
 
   async transitionStatus(
@@ -256,6 +290,8 @@ export class DrizzleBotManagementRepository implements BotManagementRepository {
                    = (${perBot}::jsonb ->> ${botInstances.id}::text)) IS TRUE
         END`,
       commandsRevision: botInstances.commandsRevision,
+      telegramMenuButtonMode: botInstances.telegramMenuButtonMode,
+      miniAppInMainMenu: botInstances.miniAppInMainMenu,
       createdAt: botInstances.createdAt,
       updatedAt: botInstances.updatedAt,
       tenantId: tenants.id,
@@ -276,6 +312,8 @@ interface ManagedRow {
   readonly webhookUrl: string | null;
   readonly webhookSecretMatches: boolean | null;
   readonly commandsRevision: string | null;
+  readonly telegramMenuButtonMode: TelegramMenuButtonMode | null;
+  readonly miniAppInMainMenu: boolean;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly tenantId: string;
@@ -295,6 +333,10 @@ function toRecord(row: ManagedRow): BotManagementRecord {
     webhookUrl: row.webhookUrl,
     webhookSecretMatches: row.webhookSecretMatches,
     commandsRevision: row.commandsRevision,
+    telegramMenu: {
+      mode: row.telegramMenuButtonMode,
+      showMiniAppInMainMenu: row.miniAppInMainMenu,
+    },
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     tenant: {

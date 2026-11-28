@@ -6,6 +6,7 @@ import {
   replaceBotTokenRequestSchema,
   routePattern,
   setBotStatusRequestSchema,
+  setBotTelegramMenuRequestSchema,
   type BotDiagnosticResponse,
   type BotListResponse,
   type BotMutationResponse,
@@ -62,6 +63,17 @@ export class BotsController {
       botId: id,
       status: input.status,
     });
+  }
+
+  @Post(routePattern(BOT_ROUTES.telegramMenu, 'id'))
+  async setTelegramMenu(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<BotMutationResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const input = setBotTelegramMenuRequestSchema.parse(body);
+    return this.container.botManagement.setTelegramMenu(scope, actor, { botId: id, ...input });
   }
 
   /**

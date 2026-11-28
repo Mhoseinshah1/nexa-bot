@@ -15,6 +15,7 @@ import {
   type BotInstanceId,
   type BotInstanceView,
   type BotOperatorStatus,
+  type BotTelegramMenu,
   type BotReplacementFailureDetails,
   type BotReplacementStage,
   type BotWebhookCompensation,
@@ -224,9 +225,10 @@ export class BotManagementService {
   ): Promise<{ readonly bots: BotInstanceView[]; readonly installation: BotInstallationView }> {
     await this.deps.guard.check(scope, actor, BOTS_VIEW_PERMISSION);
     const records = await this.deps.repository.listManaged(scope, this.expectedDigests());
-    const desired = await this.desiredHash(scope);
     return {
-      bots: records.map((record) => this.view(record, desired)),
+      bots: await Promise.all(
+        records.map(async (record) => this.view(record, await this.desiredHash(scope, record.id))),
+      ),
       installation: this.installation(),
     };
   }
@@ -239,9 +241,60 @@ export class BotManagementService {
     await this.deps.guard.check(scope, actor, BOTS_VIEW_PERMISSION);
     const record = await this.require(scope, this.botId(candidateId));
     return {
-      bot: this.view(record, await this.desiredHash(scope)),
+      bot: this.view(record, await this.desiredHash(scope, record.id)),
       installation: this.installation(),
     };
+  }
+
+  async setTelegramMenu(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: BotTelegramMenu & { readonly idempotencyKey: string; readonly botId: string },
+  ): Promise<BotMutationOutcome> {
+    const botId = this.botId(input.botId);
+    const denial = {
+      action: 'bot_instance.telegram_menu_change',
+      entityType: 'BotInstance',
+      entityId: botId,
+    };
+    await this.authorize(scope, actor, BOTS_OPERATE_PERMISSION, denial);
+    const menu = { mode: input.mode, showMiniAppInMainMenu: input.showMiniAppInMainMenu };
+    const requestHash = hashRequest({ botId, telegramMenu: menu });
+    const replayed = await this.replay(scope, input.idempotencyKey, requestHash);
+    if (replayed !== null) return replayed;
+    return runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      BOTS_OPERATE_PERMISSION,
+      denial,
+      async (tx) => {
+        await this.assertScopeActive(scope, tx);
+        const locked = await this.deps.repository.lockManaged(scope, botId, tx);
+        const before = await this.deps.repository.telegramMenuFor(scope, botId, tx);
+        if (locked === null || before === null) throw this.notFound();
+        const changed =
+          before.mode !== menu.mode || before.showMiniAppInMainMenu !== menu.showMiniAppInMainMenu;
+        if (changed) {
+          await this.deps.repository.setTelegramMenu(scope, botId, menu, this.deps.clock.now(), tx);
+          if (locked.status === 'ACTIVE' && before.mode !== menu.mode) {
+            await this.deps.commandSync.requestSync(scope, botId, { due: false }, tx);
+          }
+          await this.deps.audit.record(
+            scope,
+            actor,
+            {
+              ...denial,
+              before,
+              after: menu,
+              result: 'SUCCESS',
+            },
+            tx,
+          );
+        }
+        return this.remember(scope, input.idempotencyKey, requestHash, botId, changed, tx);
+      },
+    );
   }
 
   /**
@@ -1130,9 +1183,12 @@ export class BotManagementService {
 
   // -------------------------------------------------------------------------
 
-  /** The desired command menu's digest for this tenant, read once per request. */
-  private async desiredHash(scope: TenantContext, tx?: unknown): Promise<string> {
-    return (await this.deps.commandMenu.desiredFor(scope, tx)).hash;
+  private async desiredHash(
+    scope: TenantContext,
+    botInstanceId: BotInstanceId,
+    tx?: unknown,
+  ): Promise<string> {
+    return (await this.deps.commandMenu.desiredFor({ ...scope, botInstanceId }, tx)).hash;
   }
 
   private view(record: BotManagementRecord, desiredHash: string): BotInstanceView {
@@ -1164,6 +1220,7 @@ export class BotManagementService {
         secret,
       },
       commandMenu: commandMenuState(record.commandsRevision, desiredHash),
+      telegramMenu: record.telegramMenu,
       readiness: { state: readiness.state, causes: [...readiness.causes] },
     };
   }
@@ -1294,7 +1351,7 @@ export class BotManagementService {
     const record = await this.deps.repository.findManaged(scope, botId, this.expectedDigests(), tx);
     if (record === null) throw this.notFound();
     const outcome: BotTokenReplacementOutcome = {
-      bot: this.view(record, await this.desiredHash(scope, tx)),
+      bot: this.view(record, await this.desiredHash(scope, botId, tx)),
       installation: this.installation(),
       changed,
       verification: verificationOf(record),
@@ -1345,7 +1402,7 @@ export class BotManagementService {
     const record = await this.deps.repository.findManaged(scope, botId, this.expectedDigests(), tx);
     if (record === null) throw this.notFound();
     const outcome: BotMutationOutcome = {
-      bot: this.view(record, await this.desiredHash(scope, tx)),
+      bot: this.view(record, await this.desiredHash(scope, botId, tx)),
       installation: this.installation(),
       changed,
     };

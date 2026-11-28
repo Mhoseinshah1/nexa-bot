@@ -48,6 +48,10 @@ export type BotCommandSyncOutcome = (typeof BOT_COMMAND_SYNC_OUTCOMES)[number];
  */
 export const BOT_COMMAND_CHECK_OUTCOMES = ['READ', 'REJECTED', 'UNREACHABLE', 'SKIPPED'] as const;
 export type BotCommandCheckOutcome = (typeof BOT_COMMAND_CHECK_OUTCOMES)[number];
+export const TELEGRAM_CHAT_MENU_BUTTON_TYPES = ['default', 'commands', 'web_app'] as const;
+export type TelegramChatMenuButton =
+  | { readonly type: 'default' | 'commands' }
+  | { readonly type: 'web_app'; readonly text: string; readonly url: string };
 
 /** Why a button may be hidden by something other than the operator's own switch. */
 export const MAIN_MENU_GATES = ['FEATURE', 'TRIAL_OFFER'] as const;
@@ -158,6 +162,8 @@ export const botCommandCheckSchema = z.object({
   /** Whether Telegram's list equals the desired one exactly; null unless READ. */
   matches: z.boolean().nullable(),
   registered: z.array(botCommandEntrySchema).nullable(),
+  menuButtonType: z.enum(TELEGRAM_CHAT_MENU_BUTTON_TYPES).nullable().optional(),
+  menuButtonMatches: z.boolean().nullable().optional(),
 });
 export type BotCommandCheck = z.infer<typeof botCommandCheckSchema>;
 

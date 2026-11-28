@@ -2458,6 +2458,13 @@
       "when": 1795796570060,
       "tag": "0350_tetrapay_v1",
       "breakpoints": true
+    },
+    {
+      "idx": 351,
+      "version": "7",
+      "when": 1795852142232,
+      "tag": "0351_bot_telegram_menu",
+      "breakpoints": true
     }
   ]
 }

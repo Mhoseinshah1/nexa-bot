@@ -38,7 +38,7 @@ import {
   webhookSecretRegistration,
   type WebhookSecretRegistration,
 } from './webhook-secret.js';
-import { commandMenuHash, revisionHasMiniAppButton, type CommandMenu } from './command-menu.js';
+import { commandMenuHash, revisionHasManagedMenuButton, type CommandMenu } from './command-menu.js';
 import { tokenReplacementLeaseMs } from '../domain/token-replacement-lease.js';
 import { liveProblems } from '../domain/bot-readiness.js';
 import {
@@ -1386,31 +1386,24 @@ export class BotBootstrapService {
     // texts — and its digest, from `CommandMenu`, the evaluator the worker's sync lane and
     // the Web Admin's menu state read too. Three readers of one answer, so "current" means
     // the same thing to the installer, the lane and the page.
-    const desired = await this.deps.commandMenu.desiredFor(scope);
-    // Round 9, C5: the installer registers the COMMANDS only. With the mini app's menu
-    // button wanted, it records the commands' own digest, so the sync lane still sees the
-    // bot short of the desired revision and sets the button itself.
-    const revision =
-      (desired.menuButton ?? null) === null ? desired.hash : commandMenuHash(desired.entries);
+    const desired = await this.deps.commandMenu.desiredFor({ ...scope, botInstanceId: id });
+    // The installer registers commands. For a managed native button, record only the
+    // command digest so the worker still sees the pending native menu change.
+    const managesNativeButton = desired.menuButton != null || desired.commandsButton === true;
+    const revision = managesNativeButton ? commandMenuHash(desired.entries) : desired.hash;
     // NULL is "unknown", never "matches" — the same rule the webhook secret
     // fingerprint states, and for the same reason: one unnecessary call is a
     // far cheaper mistake than a silent claim.
-    if (stored === revision) return;
+    if (stored === desired.hash || stored === revision) return;
 
     const registered =
       (await this.deps.telegram.registerCommands({ token, commands: desired.entries })).outcome ===
       'REGISTERED';
-    /*
-     * Round 9, C5 (Codex on #326): a button set earlier and no longer wanted (the mini app
-     * switched off) is reset by the sync lane, and the lane's only sign that this bot HAS a
-     * button is the `m` on its stored revision. Recording the commands' digest here would
-     * erase that sign: the lane would then see the bot current, never reset the button, and
-     * the customers would keep a button to a mini app that is off. So the commands are
-     * registered and the stored revision is left as it is; the lane records its own after
-     * the reset.
-     */
-    const resetPending = (desired.menuButton ?? null) === null && revisionHasMiniAppButton(stored);
-    const record = registered && !resetPending;
+    // The worker needs the existing marker to reset a native button. The installer
+    // only writes commands, so it leaves that revision to the worker.
+    const managedButton = revisionHasManagedMenuButton(stored);
+    const resetPending = managedButton && !managesNativeButton;
+    const record = registered && !managedButton;
 
     /*
      * Recorded as an AUDIT row rather than thrown or logged into the void.

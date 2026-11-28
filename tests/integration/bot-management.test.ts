@@ -148,6 +148,38 @@ describe('WP13 bot management', () => {
     ).rows[0]?.n ?? 0;
 
   describe('over HTTP', () => {
+    it('updates only the selected bot’s Telegram menu with the settings edit permission', async () => {
+      const cookie = await ownerCookie();
+      const payload = {
+        mode: 'COMMANDS',
+        showMiniAppInMainMenu: true,
+        idempotencyKey: 'change-bot-menu-01',
+      };
+      expect(
+        (await post(BOT_ROUTES.telegramMenu(BOT_A1), await operatorCookie(), payload)).statusCode,
+      ).toBe(403);
+      expect((await post(BOT_ROUTES.telegramMenu(BOT_B1), cookie, payload)).statusCode).toBe(404);
+      const saved = await post(BOT_ROUTES.telegramMenu(BOT_A1), cookie, payload);
+      expect(saved.statusCode, saved.body).toBeLessThan(300);
+      expect(botMutationResponseSchema.parse(saved.json())).toMatchObject({
+        changed: true,
+        bot: { id: BOT_A1, telegramMenu: { mode: 'COMMANDS', showMiniAppInMainMenu: true } },
+      });
+      expect((await post(BOT_ROUTES.telegramMenu(BOT_A1), cookie, payload)).json()).toEqual(
+        saved.json(),
+      );
+      const audits = await db().execute<{ result: string }>(sql`
+        SELECT result FROM audit_logs
+         WHERE action = 'bot_instance.telegram_menu_change' AND entity_id = ${BOT_A1}
+         ORDER BY result`);
+      expect(audits.rows.map((row) => row.result)).toEqual(['DENIED', 'SUCCESS']);
+      const listed = botListResponseSchema.parse((await get(BOT_ROUTES.list, cookie)).json());
+      expect(listed.bots.find((bot) => bot.id === BOT_A2)?.telegramMenu).toEqual({
+        mode: null,
+        showMiniAppInMainMenu: false,
+      });
+    });
+
     it("lists this tenant's bots with their binding and recorded state, and no credential", async () => {
       const response = await get(BOT_ROUTES.list, await ownerCookie());
       expect(response.statusCode).toBe(200);
