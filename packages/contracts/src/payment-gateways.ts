@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MAX_MONEY_AMOUNT_MINOR } from './money.js';
+import { currencyCodeSchema, MAX_MONEY_AMOUNT_MINOR } from './money.js';
 import type { PaymentMethod } from './payment.js';
 import type { GatewayConversionSpec } from './fx.js';
 import { NOWPAYMENTS_CENTS_PER_USDT } from './nowpayments.js';
@@ -11,6 +11,18 @@ const SAME_UNIT_CONVERSION: GatewayConversionSpec = {
   modeSetting: null,
   unitRatioSetting: null,
 };
+
+const routeAmountMinorText = z
+  .string()
+  .refine((value) => /^\d{1,19}$/u.test(value) && BigInt(value) <= MAX_MONEY_AMOUNT_MINOR);
+
+/** Public details of an amount that was refused before issuing a payment. */
+export const paymentRouteAmountLimitDetailsSchema = z.object({
+  side: z.enum(['BELOW_MINIMUM', 'ABOVE_MAXIMUM']),
+  amountMinor: routeAmountMinorText,
+  boundMinor: routeAmountMinorText,
+  currency: currencyCodeSchema,
+});
 
 /**
  * The payment ROUTES an operator offers, and the conditions under which a customer
