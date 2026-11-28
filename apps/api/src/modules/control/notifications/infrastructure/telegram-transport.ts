@@ -17,6 +17,16 @@ import {
   textMessageBody,
 } from '../../../../infrastructure/telegram/send-message.js';
 
+import {
+  decorateAppearance,
+  NO_DECORATION,
+  type DecoratedText,
+} from '../../../commerce/messaging/application/appearance-render.js';
+import {
+  markOperationsIcons,
+  type TelegramOutboundAppearance,
+} from '../../../commerce/messaging/infrastructure/telegram-outbound-appearance.js';
+
 /**
  * Where the sending credential comes from.
  *
@@ -54,6 +64,7 @@ export class TelegramNotificationTransport implements NotificationTransport {
     private readonly bots: BotTokenSource,
     private readonly apiBaseUrl: string,
     private readonly timeoutMs: number,
+    private readonly appearance?: TelegramOutboundAppearance,
   ) {}
 
   async send(message: OutboundMessage): Promise<TransportResult> {
@@ -121,30 +132,37 @@ export class TelegramNotificationTransport implements NotificationTransport {
     // renderer's HTML contract is unstated and contradictory, and we do not have one
     // global answer either.
     const buttons = message.buttons;
-    const body = textMessageBody({
-      chatId,
-      text: message.text,
-      html: message.html,
-      ...(buttons === undefined || buttons.length === 0
-        ? {}
-        : {
-            buttons: buttons.map((button) =>
-              button.data !== undefined
-                ? { text: button.text, data: button.data, row: button.row }
-                : { text: button.text, url: button.url, row: button.row },
-            ),
-          }),
-    });
-    if (message.destination.topicId !== null) {
-      body.message_thread_id = message.destination.topicId;
-    }
-
-    let result = await telegramSend({
-      token,
-      apiBaseUrl: this.apiBaseUrl,
-      timeoutMs: this.timeoutMs,
-      body,
-    });
+    const botId = message.botInstanceId as BotInstanceId | undefined;
+    const decoration =
+      this.appearance !== undefined && botId !== undefined
+        ? await this.appearance.decorationFor(scope, botId, 'OPERATIONS')
+        : NO_DECORATION;
+    const marked = markOperationsIcons(message.text, decoration);
+    const format = message.html ? 'TELEGRAM_HTML' : 'PLAIN_TEXT';
+    const request = ({ text, entities }: DecoratedText) => {
+      const body = textMessageBody({
+        chatId,
+        text,
+        entities,
+        html: message.html,
+        ...(buttons === undefined || buttons.length === 0
+          ? {}
+          : {
+              buttons: buttons.map((button) =>
+                button.data !== undefined
+                  ? { text: button.text, data: button.data, row: button.row }
+                  : { text: button.text, url: button.url, row: button.row },
+              ),
+            }),
+      });
+      if (message.destination.topicId !== null)
+        body.message_thread_id = message.destination.topicId;
+      return { token, apiBaseUrl: this.apiBaseUrl, timeoutMs: this.timeoutMs, body };
+    };
+    let result =
+      this.appearance === undefined
+        ? await telegramSend(request(decorateAppearance(marked, format, NO_DECORATION)))
+        : await this.appearance.send('OPERATIONS', botId, marked, format, decoration, request);
     /*
      * A button Telegram cannot open (BUTTON_URL_INVALID) is not a reason to lose the log
      * line: the address was a courtesy. Sent once more, plain. Only that refusal — any other
@@ -160,7 +178,7 @@ export class TelegramNotificationTransport implements NotificationTransport {
       const actions = buttons.filter((button) => button.data !== undefined);
       const plain = textMessageBody({
         chatId,
-        text: message.text,
+        text: decorateAppearance(marked, format, NO_DECORATION).text,
         html: message.html,
         ...(actions.length === 0
           ? {}

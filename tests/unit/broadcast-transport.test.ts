@@ -8,6 +8,8 @@ import {
   TelegramBroadcastTransport,
 } from '../../apps/api/src/modules/commerce/broadcasts/infrastructure/telegram-broadcast.transport';
 
+import { TelegramOutboundAppearance } from '../../apps/api/src/modules/commerce/messaging/infrastructure/telegram-outbound-appearance';
+
 /**
  * The broadcast transport (round N): the operator's RAW body rendered against the explicit
  * placeholder catalogue, wrapped in the tenant's template, and Telegram's answers kept apart
@@ -172,6 +174,53 @@ describe('TelegramBroadcastTransport', () => {
       base,
       2_000,
     );
+
+  it('sends an eligible broadcast marker as UTF-16 text and caption entities', async () => {
+    received.length = 0;
+    const appearance = new TelegramOutboundAppearance(
+      {
+        decorationFor: async () => ({
+          customEmoji: new Map([['success', '1234567890123456789']]),
+          eligible: true,
+        }),
+      },
+      { debug: () => undefined, warn: () => undefined },
+    );
+    const t = new TelegramBroadcastTransport(
+      { render: async () => '' },
+      { tokenForBotInstance: async () => 'TOKEN' },
+      base,
+      2_000,
+      undefined,
+      undefined,
+      undefined,
+      appearance,
+    );
+    for (const kind of ['TEXT', 'VIDEO'] as const) {
+      const outcome = await t.deliver(scope, {
+        chatId: '42',
+        botInstanceId: 'bot',
+        rendered: { contentKind: kind, text: '🎁 سلام {icon:success}', buttons: [], source: null },
+        media: kind === 'TEXT' ? null : { kind: 'FILE_ID', fileId: 'VID' },
+      });
+      expect(outcome.outcome).toBe('SENT');
+    }
+    const entity = {
+      type: 'custom_emoji',
+      offset: '🎁 سلام '.length,
+      length: '✅'.length,
+      custom_emoji_id: '1234567890123456789',
+    };
+    expect(JSON.parse(received[0]?.body ?? '{}')).toMatchObject({
+      text: '🎁 سلام ✅',
+      entities: [entity],
+    });
+    expect(JSON.parse(received[1]?.body ?? '{}')).toMatchObject({
+      caption: '🎁 سلام ✅',
+      caption_entities: [entity],
+    });
+    expect(JSON.parse(received[1]?.body ?? '{}')).not.toHaveProperty('parse_mode');
+  });
 
   it('renders the catalogue placeholders for the recipient, drops what is absent, and wraps it', async () => {
     const result = await transport().render(scope, {

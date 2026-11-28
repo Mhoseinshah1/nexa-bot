@@ -1,3 +1,4 @@
+import type { AppearanceSlot } from '@nexa/contracts';
 import type {
   AppearanceTestErrorCode,
   AppearanceTestOutcome,
@@ -652,12 +653,17 @@ export interface AppearanceProbeResult {
   readonly outcome: AppearanceTestOutcome;
   readonly errorCode: AppearanceTestErrorCode | null;
   readonly decoratedSlots: number;
+  readonly emojiIdCheck?: {
+    readonly status: 'CHECKED' | 'UNAVAILABLE';
+    readonly missingSlots: AppearanceSlot[];
+  };
 }
 
 export interface AppearanceProbeMessage {
   readonly chatId: string;
   readonly botInstanceId: BotInstanceId;
   readonly templateKey: TemplateKey;
+  readonly verifyEmojiIds?: boolean;
 }
 
 /**
