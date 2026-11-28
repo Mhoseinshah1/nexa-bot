@@ -437,7 +437,7 @@ export type AppearanceSlotMutationResponse = z.infer<typeof appearanceSlotMutati
  * whatever the bot's earlier test said, and record what Telegram answered on that bot.
  */
 export const appearanceTestRequestSchema = z
-  .object({ idempotencyKey, botInstanceId: z.string().uuid() })
+  .object({ idempotencyKey, botInstanceId: z.string().uuid(), verifyEmojiIds: z.boolean().optional() })
   .strict();
 export type AppearanceTestRequest = z.infer<typeof appearanceTestRequestSchema>;
 
@@ -445,6 +445,10 @@ export const appearanceTestResponseSchema = z.object({
   bot: appearanceBotViewSchema,
   /** How many slots carried a custom emoji entity in the message that was sent. */
   decoratedSlots: z.number().int().nonnegative(),
+  emojiIdCheck: z.object({
+    status: z.enum(['CHECKED', 'UNAVAILABLE']),
+    missingSlots: z.array(z.enum(APPEARANCE_SLOTS)),
+  }).optional(),
 });
 export type AppearanceTestResponse = z.infer<typeof appearanceTestResponseSchema>;
 
