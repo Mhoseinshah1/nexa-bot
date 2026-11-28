@@ -3580,14 +3580,15 @@ export class ProvisionerService {
         'provisioning.usage_sync_minutes',
         tx,
       );
-      const staleBefore = new Date(now.getTime() - minutes * 60_000);
+      const cadenceMs = minutes * 60_000;
+      const staleBefore = new Date(now.getTime() - cadenceMs);
       /*
        * The window an operation id belongs to, as a whole number of cadences since the
        * epoch. Two ticks inside one window derive the SAME id and therefore plan once;
        * the next window derives a different one, so a sync that failed and was retired
        * is planned again rather than being suppressed for ever by its own history.
        */
-      const window = Math.floor(now.getTime() / (minutes * 60_000));
+      const window = Math.floor(now.getTime() / cadenceMs);
       /*
        * Migration P1: the backlog is TOPPED UP to the bound, never grown by it.
        *
@@ -3609,7 +3610,9 @@ export class ProvisionerService {
         staleBefore,
         room,
         tx,
-        this.deps.bulkRickpanelUsage,
+        // Give the inventory loop a full cadence before individually checking stale
+        // RickPanel rows. Absence from a bulk page can never establish a missing account.
+        this.deps.bulkRickpanelUsage ? new Date(now.getTime() - 2 * cadenceMs) : undefined,
       );
       for (const candidate of stale) {
         await this.deps.operations.plan(
