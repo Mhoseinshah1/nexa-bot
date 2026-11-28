@@ -162,6 +162,7 @@ import {
   SERVICE_REFUND_CONFIRM_CALLBACK_PREFIX,
   SERVICE_RENEW_CALLBACK_PREFIX,
   SERVICE_RENEW_PLAN_CALLBACK_PREFIX,
+  SERVICE_RENEW_BROWSE_CALLBACK_PREFIX,
   SERVICE_RENEW_QUOTE_CALLBACK_PREFIX,
   SERVICE_RESEND_CALLBACK_PREFIX,
   SERVICE_RESUME_CALLBACK_PREFIX,
@@ -649,6 +650,25 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
         data.slice(SERVICE_RENEW_QUOTE_CALLBACK_PREFIX.length),
         id,
       );
+    }
+    if (data.startsWith(SERVICE_RENEW_BROWSE_CALLBACK_PREFIX)) {
+      const [target, rawPage, ...rest] = data
+        .slice(SERVICE_RENEW_BROWSE_CALLBACK_PREFIX.length)
+        .split('.');
+      const page = rawPage === undefined ? null : parseCatalogPage(rawPage);
+      const pair = target === undefined ? null : decodeIdPair(target);
+      const service = uuidV7Schema.safeParse(pair?.first ?? target);
+      const category = uuidV7Schema.nullable().safeParse(pair?.second ?? null);
+      if (rest.length > 0 || page === null || !service.success || !category.success) {
+        return { intent: 'UNSUPPORTED', targetId: null, callbackQueryId: id };
+      }
+      return {
+        intent: 'SERVICE_RENEW_BROWSE',
+        targetId: service.data,
+        secondaryId: category.data,
+        page,
+        callbackQueryId: id,
+      };
     }
     if (data.startsWith(SERVICE_RENEW_PLAN_CALLBACK_PREFIX)) {
       // Two ids, through the same validation the add-on pair takes: a malformed pair is

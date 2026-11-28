@@ -6,6 +6,7 @@ import {
   miniAppOrderSchema,
   miniAppServiceDetailSchema,
   miniAppServiceOfferSchema,
+  RENEWAL_BROWSE_MAX_PAGE,
   miniAppServiceNoteResponseSchema,
   supportAiStartPayload,
   type MiniAppAutoRenew,
@@ -293,10 +294,26 @@ function NoteEditor({
 
 function Offer({ serviceId, kind }: { serviceId: string; kind: MiniAppServiceAction }) {
   const { api, navigate } = useApp();
+  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const selectCategory = (categoryId: string | null) => {
+    setError(null);
+    setCategoryId(categoryId);
+    setPage(0);
+  };
+  const query =
+    kind === 'RENEW'
+      ? new URLSearchParams({
+          browse: '1',
+          page: String(page),
+          ...(categoryId === null ? {} : { categoryId }),
+        }).toString()
+      : undefined;
   const [error, setError] = useState<string | null>(null);
   const { loaded, reload } = useLoad(
-    () => api.get(MINIAPP_ROUTES.serviceOffer, { serviceId, kind }, miniAppServiceOfferSchema),
-    [api, serviceId, kind],
+    () =>
+      api.get(MINIAPP_ROUTES.serviceOffer, { serviceId, kind }, miniAppServiceOfferSchema, query),
+    [api, serviceId, kind, query],
   );
   const quote = async (option: { addonId: string | null; planId: string | null }) => {
     setError(null);
@@ -315,7 +332,19 @@ function Offer({ serviceId, kind }: { serviceId: string; kind: MiniAppServiceAct
     <Loading loaded={loaded} reload={reload}>
       {(offer) => (
         <div className="options">
-          {offer.options.length === 0 && (
+          {(offer.renewalBrowse?.categories ?? []).map((category) => (
+            <button
+              key={category.id}
+              type="button"
+              className="method"
+              onClick={() => selectCategory(category.id)}
+            >
+              <strong>
+                {category.emoji === null ? category.name : `${category.emoji} ${category.name}`}
+              </strong>
+            </button>
+          ))}
+          {offer.options.length === 0 && (offer.renewalBrowse?.categories.length ?? 0) === 0 && (
             <p className="muted">{t('miniapp.service_offer_empty')}</p>
           )}
           {offer.options.map((option) => (
@@ -333,6 +362,22 @@ function Offer({ serviceId, kind }: { serviceId: string; kind: MiniAppServiceAct
               )}
             </button>
           ))}
+          {offer.renewalBrowse !== undefined && (
+            <div className="actions">
+              {offer.renewalBrowse.page > 0 && (
+                <Button onClick={() => setPage(page - 1)}>{t('miniapp.renew_previous')}</Button>
+              )}
+              {offer.renewalBrowse.hasMore &&
+                offer.renewalBrowse.page < RENEWAL_BROWSE_MAX_PAGE && (
+                  <Button onClick={() => setPage(page + 1)}>{t('miniapp.renew_next')}</Button>
+                )}
+              {offer.renewalBrowse.categoryId !== null && (
+                <Button onClick={() => selectCategory(null)}>
+                  {t('miniapp.renew_categories')}
+                </Button>
+              )}
+            </div>
+          )}
           {error !== null && <p className="error">{error}</p>}
         </div>
       )}

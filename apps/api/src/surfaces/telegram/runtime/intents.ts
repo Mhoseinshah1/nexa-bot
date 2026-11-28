@@ -242,6 +242,7 @@ export const BOT_INTENTS = [
    * CHOSE (`rq:`, a service-and-plan pair) — the quote it opens re-decides the plan.
    */
   'SERVICE_RENEW_PLAN',
+  'SERVICE_RENEW_BROWSE',
   'REFERRAL_GIFT',
   'HELP',
   'MINI_APP',
