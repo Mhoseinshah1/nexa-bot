@@ -54,29 +54,38 @@ export class DrizzleRickpanelUsageRepository {
         status: state,
       })),
     );
+    // Limit each observation to its unique live account before joining the page to
+    // the update. A newly imported fleet can be much larger than its table statistics.
     const result = await tx.tx.execute<{ written: number }>(sql`
-      WITH admitted AS MATERIALIZED (
+      WITH current_panel AS MATERIALIZED (
+        SELECT id FROM panels
+         WHERE tenant_id = ${tenantId} AND id = ${panelId}
+           AND status = 'ACTIVE' AND provider_type = 'rickpanel' AND updated_at = ${revisionAt}
+      ), admitted AS MATERIALIZED (
         SELECT s.id, u.used
-          FROM jsonb_to_recordset(${observations}::jsonb)
+          FROM current_panel p
+         CROSS JOIN jsonb_to_recordset(${observations}::jsonb)
             AS u(username text, used bigint, allowance bigint, expires timestamptz, status text)
-          JOIN services s ON s.tenant_id = ${tenantId} AND s.panel_id = ${panelId}
-             AND s.provider_username = u.username
-          JOIN panels p ON p.tenant_id = s.tenant_id AND p.id = s.panel_id
-         WHERE p.status = 'ACTIVE' AND p.provider_type = 'rickpanel'
-           AND p.updated_at = ${revisionAt}
-           AND u.status IN ('active', 'limited', 'expired', 'on_hold', 'disabled')
-           AND s.state = 'ACTIVE' AND s.missing_on_panel_at IS NULL
-           AND s.updated_at < ${observedAt}
-           AND (s.usage_synced_at IS NULL OR s.usage_synced_at < ${observedAt})
-           AND s.traffic_limit_bytes = u.allowance
-           AND date_trunc('second', s.expires_at) IS NOT DISTINCT FROM u.expires
-           AND NOT EXISTS (
-             SELECT 1 FROM provisioning_operations o
-              WHERE o.tenant_id = s.tenant_id AND o.service_id = s.id AND o.type <> 'SYNC_USAGE'
-                AND (o.state IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')
-                     OR o.completed_at >= ${observedAt})
-           )
-        FOR UPDATE OF s SKIP LOCKED
+         CROSS JOIN LATERAL (
+           SELECT service.id FROM services service
+            WHERE service.tenant_id = ${tenantId} AND service.panel_id = p.id
+              AND service.provider_username = u.username AND service.state <> 'TERMINATED'
+              AND service.state = 'ACTIVE' AND service.missing_on_panel_at IS NULL
+              AND service.updated_at < ${observedAt}
+              AND (service.usage_synced_at IS NULL OR service.usage_synced_at < ${observedAt})
+              AND service.traffic_limit_bytes = u.allowance
+              AND date_trunc('second', service.expires_at) IS NOT DISTINCT FROM u.expires
+              AND NOT EXISTS (
+                SELECT 1 FROM provisioning_operations o
+                 WHERE o.tenant_id = service.tenant_id AND o.service_id = service.id
+                   AND o.type <> 'SYNC_USAGE'
+                   AND (o.state IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')
+                        OR o.completed_at >= ${observedAt})
+              )
+            LIMIT 1
+             FOR UPDATE OF service SKIP LOCKED
+         ) s
+         WHERE u.status IN ('active', 'limited', 'expired', 'on_hold', 'disabled')
       ), changed AS (
         UPDATE services s
            SET traffic_used_bytes = a.used, usage_synced_at = ${recordedAt},
