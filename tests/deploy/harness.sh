@@ -1078,10 +1078,21 @@ print(json.dumps({"services": {"api": {"environment": env}}}))
               # whether the package it is reading was still there at that moment.
               if [ "$(read_state rehearse_zombie 0)" = "1" ]; then
                 # A member of the group that dies and is never reaped: its parent leaves for a
-                # session of its own and sleeps without waiting — what a PID 1 that does not reap
-                # makes of an orphan. The file holds the parent's pid, then the zombie's.
-                bash -c '/bin/sleep 0 & printf "%s %s" "$$" "$!" >"$1"; exec setsid sleep 600' \
-                  _ "${FAKE_DIR}/rehearse_zombie" </dev/null >/dev/null 2>&1 &
+                # session of its own. Wait for the child to exit without reaping it, so
+                # the fixture cannot race Bash's background job reaper. The file holds
+                # the parent's pid, then the zombie's.
+                python3 -c '
+import os, sys, time
+
+child = os.fork()
+if child == 0:
+    os._exit(0)
+os.setsid()
+os.waitid(os.P_PID, child, os.WEXITED | os.WNOWAIT)
+with open(sys.argv[1], "w") as marker:
+    marker.write(f"{os.getpid()} {child}\n")
+time.sleep(600)
+' "${FAKE_DIR}/rehearse_zombie" </dev/null >/dev/null 2>&1 &
               fi
               printf '%s %s' "$$" "$(ps -o pgid= -p "$$" | tr -d ' ')" >"${FAKE_DIR}/rehearse_running"
               trap '[ -f "${_mount}/rehearsal.nxpkg" ] && _seen=present || _seen=missing
