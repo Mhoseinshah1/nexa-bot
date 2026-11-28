@@ -182,6 +182,49 @@ export class DrizzleLegacyServiceCandidateRepository implements LegacyServiceCan
     return out;
   }
 
+  async archiveCustomerNotes(
+    scope: TenantContext,
+    sourceFingerprint: string,
+    readSetFingerprint: string,
+    keys: readonly string[],
+  ): Promise<ReadonlyMap<string, { readonly owner: string; readonly note: string }>> {
+    const tenantId = requireTenantId(scope);
+    const a = legacyInvoiceArchive;
+    const r = legacyInvoiceArchiveRuns;
+    const note = sql<string | null>`${a.rawRow}->>'note'`;
+    const out = new Map<string, { owner: string; note: string }>();
+    const unique = [...new Set(keys)];
+    for (let i = 0; i < unique.length; i += KEY_CHUNK) {
+      const rows = await this.db
+        .selectDistinctOn([a.invoiceKey], {
+          key: a.invoiceKey,
+          owner: a.legacyUserId,
+          ownerPresent: a.ownerPresent,
+          note,
+        })
+        .from(a)
+        .innerJoin(r, and(eq(r.tenantId, a.tenantId), eq(r.id, a.runId)))
+        .where(
+          and(
+            eq(a.tenantId, tenantId),
+            eq(a.sourceFingerprint, sourceFingerprint),
+            eq(r.sourceFingerprint, sourceFingerprint),
+            eq(a.readSetFingerprint, readSetFingerprint),
+            eq(r.readSetFingerprint, readSetFingerprint),
+            eq(r.state, 'COMPLETED'),
+            inArray(a.invoiceKey, unique.slice(i, i + KEY_CHUNK)),
+          ),
+        )
+        .orderBy(a.invoiceKey, desc(a.revision));
+      for (const row of rows) {
+        if (row.ownerPresent && row.owner !== null && row.note !== null) {
+          out.set(row.key, { owner: row.owner, note: row.note });
+        }
+      }
+    }
+    return out;
+  }
+
   async insert(
     scope: TenantContext,
     row: CandidateInsert,

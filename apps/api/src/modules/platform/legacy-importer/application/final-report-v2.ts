@@ -440,6 +440,7 @@ export function buildApplyRunSection(runId: string, facts: LegacyCutoverReportFa
     recorded: outcome !== null,
     serviceApprovals: outcome?.serviceApprovals ?? null,
     attention: outcome?.attention ?? null,
+    ...(outcome?.notesOverLimit === undefined ? {} : { notesOverLimit: outcome.notesOverLimit }),
     checks,
     holds: checks.every((c) => c.holds),
   };

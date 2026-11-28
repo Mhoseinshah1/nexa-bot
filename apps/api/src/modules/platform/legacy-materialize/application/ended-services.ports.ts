@@ -27,6 +27,7 @@ export interface ArchivedInvoiceRow extends ShapeCells {
   /** IRT minor units; null when the price cell does not read. */
   readonly priceMinor: bigint | null;
   readonly soldAt: Date | null;
+  readonly rawNote?: string | null;
 }
 
 export interface MapFactRow {
@@ -73,6 +74,7 @@ export interface EndedInvoiceInsert {
   /** The original purchase time, or the import time when the archive could not read one. */
   readonly purchasedAt: Date;
   readonly isTest: boolean;
+  readonly customerNote?: string | null;
   readonly now: Date;
 }
 
@@ -121,6 +123,7 @@ export interface EndedServicesRepository {
     sourceFingerprint: string,
     after: string | null,
     limit: number,
+    noteReadSetFingerprint?: string,
   ): Promise<readonly ArchivedInvoiceRow[]>;
   mapFacts(
     scope: TenantContext,

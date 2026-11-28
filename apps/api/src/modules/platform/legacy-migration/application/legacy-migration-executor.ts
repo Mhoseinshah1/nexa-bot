@@ -841,11 +841,15 @@ export class LegacyMigrationExecutor {
             });
           }
           const hold = imported.dryRunReport?.inventoryHold;
+          const archive = imported.dryRunReport?.cutover;
           const report = await this.deps.runner.adoptApproved(context, {
             importLegacyRunId: imported.applyLegacyRunId,
             inventoryHold: validInventoryHold(hold)
               ? { digest: hold.digest, invoices: hold.invoices }
               : null,
+            ...(archive !== undefined && archive.sourceFingerprint === source
+              ? { invoiceArchiveFingerprint: archive.invoiceArchiveFingerprint }
+              : {}),
           });
           await this.advance(
             row,
@@ -1059,11 +1063,17 @@ export class LegacyMigrationExecutor {
             ),
           ),
         ]);
+        const notesOverLimit = (row.progress.materialize ?? []).reduce(
+          (total, step) =>
+            total + (step.skipped.find((skip) => skip.code === 'NOTE_OVER_LIMIT')?.count ?? 0),
+          core.notesOverLimit ?? 0,
+        );
         const report: LegacyMigrationApplyReport = {
           ...core,
           materialize: row.progress.materialize ?? [],
           botLink: row.progress.botLink ?? null,
           exactMatch,
+          ...(notesOverLimit === 0 ? {} : { notesOverLimit }),
         };
         // The key is erased WITH the BACKUP bookmark — before the backup is requested, so
         // the backup never holds it, and a crash from here on needs no key: the backup is

@@ -193,14 +193,14 @@ export class DrizzleLegacyAdoptionStore implements LegacyAdoptionStore {
         (id, tenant_id, customer_id, order_id, panel_id, product_id, state, provider_username,
          subscription_ref, provider_client_id, subscription_url, expires_at,
          traffic_limit_bytes, traffic_used_bytes, usage_synced_at, delivery_state,
-         delivered_at, provisioned_at, created_at, updated_at, source, source_ref)
+         delivered_at, provisioned_at, created_at, updated_at, source, source_ref, customer_note)
       VALUES
         (${input.serviceId}, ${tenantId}, ${input.customerId}, ${input.orderId},
          ${input.panelId}, ${input.productId}, ${s.state}, ${s.providerUsername},
          ${s.subscriptionRef}, ${s.providerClientId}::uuid, ${s.subscriptionUrl},
          ${s.expiresAt}, ${s.trafficLimitBytes}, ${s.trafficUsedBytes}, ${s.usageSyncedAt},
          'DELIVERED', ${input.now}, ${input.now}, ${input.now}, ${input.now},
-         'MIRZA', ${input.sourceRef})`);
+         'MIRZA', ${input.sourceRef}, ${s.customerNote ?? null})`);
     /*
      * The name's hold in the panel's namespace, funded now: it is never reapable, exactly as
      * a purchased name after settlement. `expires_at` is required and meaningless once

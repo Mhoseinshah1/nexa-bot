@@ -44,24 +44,51 @@ export class DrizzleEndedServicesRepository implements EndedServicesRepository {
     sourceFingerprint: string,
     after: string | null,
     limit: number,
+    noteReadSetFingerprint?: string,
   ): Promise<readonly ArchivedInvoiceRow[]> {
     const tenantId = requireTenantId(scope);
     // The latest VISIBLE revision (its run COMPLETED) of each invoice recorded under this
     // source: a revision of another snapshot is another import's. DISTINCT ON in key order
     // with the LIMIT beside it, so a page costs a page, not the archive.
     const result = await this.exec().execute(sql`
-      SELECT DISTINCT ON (a.invoice_key)
-             a.invoice_key, a.key_shape_evidenced, a.status, a.is_test, a.legacy_user_id,
-             a.username, a.panel_code, a.product_name, a.price_minor, a.price_currency,
-             a.sold_at, a.raw_row
-        FROM legacy_invoice_archive a
-        JOIN legacy_invoice_archive_runs r
-          ON r.tenant_id = a.tenant_id AND r.id = a.run_id AND r.state = 'COMPLETED'
-       WHERE a.tenant_id = ${tenantId}
-         AND a.source_fingerprint = ${sourceFingerprint}
-         AND (${after}::text IS NULL OR a.invoice_key > ${after}::text)
-       ORDER BY a.invoice_key, a.revision DESC
-       LIMIT ${limit}`);
+      WITH page AS (
+        SELECT DISTINCT ON (a.invoice_key)
+               a.invoice_key, a.key_shape_evidenced, a.status, a.is_test, a.legacy_user_id,
+               a.username, a.panel_code, a.product_name, a.price_minor, a.price_currency,
+               a.sold_at, a.raw_row
+          FROM legacy_invoice_archive a
+          JOIN legacy_invoice_archive_runs r
+            ON r.tenant_id = a.tenant_id AND r.id = a.run_id AND r.state = 'COMPLETED'
+         WHERE a.tenant_id = ${tenantId}
+           AND a.source_fingerprint = ${sourceFingerprint}
+           AND (${after}::text IS NULL OR a.invoice_key > ${after}::text)
+         ORDER BY a.invoice_key, a.revision DESC
+         LIMIT ${limit}
+      )
+      SELECT page.*, ${noteReadSetFingerprint === undefined ? sql`NULL` : sql`approved.note`} AS raw_note
+        FROM page
+        ${
+          noteReadSetFingerprint === undefined
+            ? sql``
+            : sql`LEFT JOIN LATERAL (
+              SELECT CASE
+                       WHEN a.owner_present AND a.legacy_user_id = page.legacy_user_id
+                       THEN a.raw_row->>'note'
+                     END AS note
+                FROM legacy_invoice_archive a
+                JOIN legacy_invoice_archive_runs r
+                  ON r.tenant_id = a.tenant_id AND r.id = a.run_id AND r.state = 'COMPLETED'
+               WHERE a.tenant_id = ${tenantId}
+                 AND a.invoice_key = page.invoice_key
+                 AND a.source_fingerprint = ${sourceFingerprint}
+                 AND r.source_fingerprint = ${sourceFingerprint}
+                 AND a.read_set_fingerprint = ${noteReadSetFingerprint}
+                 AND r.read_set_fingerprint = ${noteReadSetFingerprint}
+               ORDER BY a.revision DESC
+               LIMIT 1
+            ) approved ON true`
+        }
+       ORDER BY page.invoice_key`);
     return (
       result.rows as {
         invoice_key: string;
@@ -76,6 +103,7 @@ export class DrizzleEndedServicesRepository implements EndedServicesRepository {
         price_currency: string | null;
         sold_at: Date | string | null;
         raw_row: Record<string, string | null>;
+        raw_note: string | null;
       }[]
     ).map((r) => ({
       invoiceKey: r.invoice_key,
@@ -90,6 +118,7 @@ export class DrizzleEndedServicesRepository implements EndedServicesRepository {
       priceMinor:
         r.price_minor === null || r.price_currency !== 'IRT' ? null : BigInt(r.price_minor),
       soldAt: r.sold_at === null ? null : new Date(r.sold_at),
+      rawNote: r.raw_note,
       codePanel: r.raw_row['code_panel'] ?? null,
       volume: r.raw_row['Volume'] ?? null,
       serviceTime: r.raw_row['Service_time'] ?? null,
@@ -132,10 +161,13 @@ export class DrizzleEndedServicesRepository implements EndedServicesRepository {
     const out = new Map<string, string>();
     if (legacyUserIds.length === 0) return out;
     const result = await this.exec().execute(sql`
-      SELECT legacy_id, entity_id FROM legacy_import_map
-       WHERE tenant_id = ${tenantId} AND legacy_table = 'user' AND status = 'IMPORTED'
-         AND entity_type = 'CUSTOMER' AND entity_id IS NOT NULL
-         AND legacy_id = ANY(${sql.param([...new Set(legacyUserIds)])}::text[])`);
+      SELECT m.legacy_id, m.entity_id
+        FROM legacy_import_map m
+        JOIN customers c
+          ON c.tenant_id = m.tenant_id AND c.id = m.entity_id AND c.telegram_user_id = m.legacy_id
+       WHERE m.tenant_id = ${tenantId} AND m.legacy_table = 'user' AND m.status = 'IMPORTED'
+         AND m.entity_type = 'CUSTOMER'
+         AND m.legacy_id = ANY(${sql.param([...new Set(legacyUserIds)])}::text[])`);
     for (const r of result.rows as { legacy_id: string; entity_id: string }[]) {
       out.set(r.legacy_id, r.entity_id);
     }
@@ -311,7 +343,7 @@ export class DrizzleEndedServicesRepository implements EndedServicesRepository {
         INSERT INTO services
           (id, tenant_id, customer_id, order_id, panel_id, product_id, state, provider_username,
            subscription_ref, expires_at, traffic_limit_bytes, traffic_used_bytes,
-           terminated_at, created_at, updated_at, source, source_ref, is_test)
+           terminated_at, created_at, updated_at, source, source_ref, is_test, customer_note)
         VALUES ${sql.join(
           chunk.map(
             (input) => sql`(${input.serviceId}, ${tenantId}, ${input.customerId}, ${input.orderId},
@@ -319,7 +351,7 @@ export class DrizzleEndedServicesRepository implements EndedServicesRepository {
              ${input.subscriptionRef},
              ${input.product.durationDays > 0 ? sql`${input.purchasedAt}::timestamptz + make_interval(days => ${input.product.durationDays})` : sql`NULL`},
              ${input.product.trafficBytes}, 0, ${input.now}, ${input.purchasedAt}, ${input.now},
-             'MIRZA', ${input.sourceRef}, ${input.isTest})`,
+             'MIRZA', ${input.sourceRef}, ${input.isTest}, ${input.customerNote ?? null})`,
           ),
           sql`, `,
         )}`);

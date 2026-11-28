@@ -319,6 +319,7 @@ export class LegacyAdoptionService {
       lineProductId,
       legacyPurchasedAt: candidate.legacyPurchasedAt ?? null,
       expectedCustomerId: candidate.customerId,
+      customerNote: candidate.customerNote ?? null,
     };
     /*
      * The key carries the request's own hash. A resumed run re-reads the inventory, so its
@@ -796,6 +797,7 @@ export class LegacyAdoptionService {
           trafficLimitBytes: plan.trafficLimitBytes,
           trafficUsedBytes: plan.trafficUsedBytes,
           usageSyncedAt,
+          customerNote: command.customerNote ?? null,
         },
         reservation: { namespaceKey: plan.namespaceKey, username: plan.canonical },
         sourceRef: `invoice:${command.legacyInvoiceKey}`,

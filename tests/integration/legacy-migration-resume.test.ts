@@ -67,8 +67,26 @@ describe('legacy migration: interrupt, resume and rerun over a real package', ()
     });
     rig = new MigrationRig(ctx, migrationRoot);
     generated = generateDataset({ users: USERS, invoices: INVOICES });
+    const { dataset } = generated;
     pkg = await writeMigrationPackage(join(work, 'resume.nxpkg'), {
-      dataset: generated.dataset,
+      dataset: {
+        ...dataset,
+        schema: [
+          ...dataset.schema,
+          {
+            table: 'invoice',
+            column: 'note',
+            dataType: 'text',
+            ordinal: dataset.schema.filter((column) => column.table === 'invoice').length + 1,
+          },
+        ],
+        tables: {
+          ...dataset.tables,
+          invoice: (dataset.tables['invoice'] ?? []).map((row, index) =>
+            index === 0 ? { ...row, note: 'a'.repeat(201) } : row,
+          ),
+        },
+      },
       invoices: generated.invoices,
       history: { 'records/payments.jsonl': paymentRecords(generated.users) },
     });
@@ -93,6 +111,7 @@ describe('legacy migration: interrupt, resume and rerun over a real package', ()
     expect(['COMPLETED', 'COMPLETED_WITH_DISCREPANCY'], JSON.stringify(done)).toContain(
       done.status,
     );
+    expect(done.applyReport?.notesOverLimit).toBe(1);
     reference = await rig.migratedState();
   }, 600_000);
 
@@ -202,6 +221,7 @@ describe('legacy migration: interrupt, resume and rerun over a real package', ()
       view.status,
     );
     expect(view.progress.reconcileVerdict).toBe('RECONCILED');
+    expect(view.applyReport?.notesOverLimit).toBe(1);
     expect(await rig.migratedState()).toEqual(reference);
     // No invoice became two services; no service two invoices.
     expect(

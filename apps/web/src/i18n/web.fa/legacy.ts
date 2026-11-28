@@ -434,6 +434,8 @@ export const WEB_FA_LEGACY = {
   'web.mrz_bot_link_eligible': 'مشتریان واجد شرایط',
   'web.mrz_bot_link_linked_count': 'مشتریان متصل‌شده',
   'web.mrz_materialize_title': 'سوابق منتقل‌شده به جدول‌های NEXA',
+  'web.mrz_notes_over_limit':
+    '{count} یادداشت مشتری از حد مجاز طولانی‌تر بود و وارد نشد. متن اصلی در آرشیو منبع باقی مانده است.',
   'web.mrz_materialize_col_step': 'مرحله',
   'web.mrz_materialize_col_written': 'نوشته‌شده',
   'web.mrz_materialize_col_present': 'از قبل موجود',

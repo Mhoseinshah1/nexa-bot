@@ -491,8 +491,18 @@ function countsOf(value: unknown): LegacyCutoverApplyOutcome | null {
     return out;
   };
   if (value === null || typeof value !== 'object') return null;
-  const { serviceApprovals, attention } = value as Record<string, unknown>;
+  const { serviceApprovals, attention, notesOverLimit } = value as Record<string, unknown>;
   const a = record(serviceApprovals);
   const b = record(attention);
-  return a === null || b === null ? null : { serviceApprovals: a, attention: b };
+  return a === null || b === null
+    ? null
+    : {
+        serviceApprovals: a,
+        attention: b,
+        ...(typeof notesOverLimit === 'number' &&
+        Number.isSafeInteger(notesOverLimit) &&
+        notesOverLimit > 0
+          ? { notesOverLimit }
+          : {}),
+      };
 }
