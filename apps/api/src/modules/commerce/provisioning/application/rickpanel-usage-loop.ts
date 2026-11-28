@@ -89,7 +89,7 @@ export class RickpanelUsageLoop {
         `nexa:rickpanel-usage:v1:${tenantId}:${panelId}`,
         'scheduled',
         'PX',
-        Math.max(interval, CYCLE_LIMIT_MS),
+        interval,
         'NX',
       );
       if (claimed !== 'OK') continue;
@@ -126,7 +126,11 @@ export class RickpanelUsageLoop {
             async () => {
               signal.throwIfAborted();
               const current = await panels.find(scope, panelId);
-              if (current === null || configurationFingerprint(current) !== revision) {
+              if (
+                current === null ||
+                configurationFingerprint(current) !== revision ||
+                !(await scopeActivity.scopeIsActive(scope))
+              ) {
                 throw new Error('Panel configuration changed during usage synchronization');
               }
               return clock.now();
