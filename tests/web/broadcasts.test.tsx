@@ -225,6 +225,17 @@ describe('broadcast in the Web Admin', () => {
     });
     expect(link).toEqual({ label: 'سایت', url: 'https://example.com' });
     expect(broadcastMessageButtonSchema.safeParse(link).success).toBe(true);
+    const decorated = wireButton({
+      kind: 'URL',
+      label: 'سایت',
+      url: 'https://example.com',
+      action: 'CATALOG',
+      appearanceSlot: 'link',
+    });
+    expect(broadcastMessageButtonSchema.parse(decorated)).toEqual({
+      ...link,
+      appearanceSlot: 'link',
+    });
   });
 
   it('launches only after the count is taken and confirmed, binding to what was previewed', async () => {

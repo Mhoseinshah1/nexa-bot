@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { audienceFingerprintSchema } from './audience.js';
+import { APPEARANCE_SLOT_FALLBACKS, APPEARANCE_SLOTS } from './appearance.js';
 import { uuidV7Schema } from './ids.js';
 import type { StateMachineDefinition } from './state-machine.js';
 import { AUDIT_RESULTS } from './ports.js';
@@ -425,6 +426,7 @@ export const broadcastButtonSchema = z
   .object({
     label: z.string().trim().min(1).max(BROADCAST_BUTTON_LABEL_MAX_LENGTH),
     url: httpsUrl,
+    appearanceSlot: z.enum(APPEARANCE_SLOTS).optional(),
   })
   .strict();
 export type BroadcastUrlButton = z.infer<typeof broadcastButtonSchema>;
@@ -481,6 +483,7 @@ export const broadcastActionButtonSchema = z
   .object({
     label: z.string().trim().min(1).max(BROADCAST_BUTTON_LABEL_MAX_LENGTH),
     action: z.enum(BROADCAST_ACTIONS),
+    appearanceSlot: z.enum(APPEARANCE_SLOTS).optional(),
   })
   .strict();
 export type BroadcastActionButton = z.infer<typeof broadcastActionButtonSchema>;
@@ -491,6 +494,16 @@ export const broadcastMessageButtonSchema = z.union([
   broadcastActionButtonSchema,
 ]);
 export type BroadcastButton = z.infer<typeof broadcastMessageButtonSchema>;
+
+export function broadcastButtonFallbackLabel(
+  button: Pick<BroadcastButton, 'label' | 'appearanceSlot'>,
+): string {
+  if (button.appearanceSlot === undefined) return button.label;
+  const glyph = APPEARANCE_SLOT_FALLBACKS[button.appearanceSlot];
+  return button.label === glyph || button.label.startsWith(`${glyph} `)
+    ? button.label
+    : `${glyph} ${button.label}`;
+}
 
 export function isBroadcastActionButton(button: BroadcastButton): button is BroadcastActionButton {
   return 'action' in button;

@@ -1,6 +1,8 @@
 import {
+  APPEARANCE_SLOT_FALLBACKS,
   BROADCAST_BODY_DEFINITION,
   broadcastActionCallbackData,
+  broadcastButtonFallbackLabel,
   isBroadcastActionButton,
   isSourcedBroadcastKind,
   type BroadcastButton,
@@ -26,6 +28,7 @@ import {
   telegramButtonMarkup,
   telegramSend,
   textMessageBody,
+  type TelegramButton,
   type TelegramRequest,
   type TelegramSendOutcome,
 } from '../../../../infrastructure/telegram/send-message.js';
@@ -41,6 +44,7 @@ import {
   appearanceFallbackText,
   decorateAppearance,
   NO_DECORATION,
+  type AppearanceDecoration,
   type DecoratedText,
 } from '../../messaging/application/appearance-render.js';
 import type { TelegramOutboundAppearance } from '../../messaging/infrastructure/telegram-outbound-appearance.js';
@@ -134,16 +138,19 @@ function openable(button: BroadcastButton): boolean {
  */
 export function broadcastTelegramButton(
   button: BroadcastButton,
-):
-  | { readonly text: string; readonly url: string }
-  | { readonly text: string; readonly data: string } {
+  decoration: AppearanceDecoration = NO_DECORATION,
+): TelegramButton {
+  const slot = button.appearanceSlot;
+  const glyph = slot === undefined ? undefined : APPEARANCE_SLOT_FALLBACKS[slot];
+  const id = slot === undefined ? undefined : decoration.customEmoji.get(slot);
+  const label = broadcastButtonFallbackLabel(button);
+  const visual =
+    id === undefined || glyph === undefined || label === glyph
+      ? { text: label }
+      : { text: label.slice(glyph.length + 1), iconCustomEmojiId: id, fallbackText: label };
   return isBroadcastActionButton(button)
-    ? { text: button.label, data: broadcastActionCallbackData(button.action) }
-    : { text: button.label, url: button.url };
-}
-
-function keyboard(buttons: readonly BroadcastButton[]): Record<string, unknown>[][] {
-  return telegramButtonMarkup(buttons.map(broadcastTelegramButton));
+    ? { ...visual, data: broadcastActionCallbackData(button.action) }
+    : { ...visual, url: button.url };
 }
 
 /**
@@ -289,21 +296,42 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
     if (token === null) return { outcome: 'BOT_UNAVAILABLE', errorCode: 'broadcast.no_bot' };
     const { rendered } = request;
     const base = { token, apiBaseUrl: this.apiBaseUrl, timeoutMs: this.timeoutMs };
-    const markup = rendered.buttons.length === 0 ? null : keyboard(rendered.buttons);
-
     const botId = request.botInstanceId as BotInstanceId;
     const appearance = this.outboundAppearance;
+    const configuredButtons = rendered.buttons.some(
+      (button) => button.appearanceSlot !== undefined,
+    );
     const decoration =
-      appearance === undefined || !rendered.text.includes('{icon:')
+      appearance === undefined || (!configuredButtons && !rendered.text.includes('{icon:'))
         ? NO_DECORATION
         : await appearance.decorationFor(scope, botId, 'BROADCAST');
+    const ordinaryButtons = rendered.buttons.map((button) => broadcastTelegramButton(button));
+    const decoratedButtons = configuredButtons
+      ? rendered.buttons.map((button) => broadcastTelegramButton(button, decoration))
+      : ordinaryButtons;
+    const hasButtonIcons = decoratedButtons.some(
+      (button) => button.iconCustomEmojiId !== undefined,
+    );
     const ordinaryText = plainTableText(rendered.text);
-    const sendOrdinary = (request: (text: DecoratedText) => TelegramRequest) =>
+    const sendOrdinary = (
+      build: (text: DecoratedText, buttons: readonly TelegramButton[]) => TelegramRequest,
+    ) =>
       appearance === undefined
-        ? telegramSend(request(decorateAppearance(ordinaryText, 'PLAIN_TEXT', NO_DECORATION)))
-        : appearance.send('BROADCAST', botId, ordinaryText, 'PLAIN_TEXT', decoration, request);
+        ? telegramSend(
+            build(decorateAppearance(ordinaryText, 'PLAIN_TEXT', NO_DECORATION), ordinaryButtons),
+          )
+        : appearance.send(
+            'BROADCAST',
+            botId,
+            ordinaryText,
+            'PLAIN_TEXT',
+            decoration,
+            (text, useIcons) => build(text, useIcons ? decoratedButtons : ordinaryButtons),
+            hasButtonIcons,
+          );
     if (isSourcedBroadcastKind(rendered.contentKind)) {
-      if (rendered.source === null) {
+      const source = rendered.source;
+      if (source === null) {
         return { outcome: 'REFUSED', errorCode: 'broadcast.source_required' };
       }
       /*
@@ -313,19 +341,21 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
        * is a number or an `@username`, passed as the string it was given: Telegram accepts
        * either form for `from_chat_id`.
        */
-      const call: TelegramRequest = {
-        ...base,
-        method: rendered.contentKind === 'FORWARD' ? 'forwardMessage' : 'copyMessage',
-        body: {
-          chat_id: request.chatId,
-          from_chat_id: rendered.source.chatId,
-          message_id: rendered.source.messageId,
-          ...(markup === null || rendered.contentKind === 'FORWARD'
-            ? {}
-            : { reply_markup: { inline_keyboard: markup } }),
-        },
-      };
-      return classify(await telegramSend(call), { sourced: true });
+      return classify(
+        await sendOrdinary((_text, buttons) => ({
+          ...base,
+          method: rendered.contentKind === 'FORWARD' ? 'forwardMessage' : 'copyMessage',
+          body: {
+            chat_id: request.chatId,
+            from_chat_id: source.chatId,
+            message_id: source.messageId,
+            ...(buttons.length === 0 || rendered.contentKind === 'FORWARD'
+              ? {}
+              : { reply_markup: { inline_keyboard: telegramButtonMarkup(buttons) } }),
+          },
+        })),
+        { sourced: true },
+      );
     }
     if (rendered.contentKind === 'TEXT') {
       const mode = await this.bubbleMode(scope);
@@ -343,7 +373,7 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
           })
         : null;
       if (blocks !== null) {
-        const layout = richButtonLayout(rendered.buttons.map(broadcastTelegramButton));
+        const layout = richButtonLayout(decoratedButtons);
         const first = await telegramSend({
           ...base,
           method: 'sendRichMessage',
@@ -359,14 +389,14 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
         await this.recordRefusal(scope, request.botInstanceId, first.errorCode);
       }
       return classify(
-        await sendOrdinary(({ text, entities }) => ({
+        await sendOrdinary(({ text, entities }, buttons) => ({
           ...base,
           body: textMessageBody({
             chatId: request.chatId,
             text,
             entities,
             html: false,
-            buttons: rendered.buttons.map(broadcastTelegramButton),
+            buttons,
           }),
         })),
       );
@@ -375,7 +405,8 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
     const media = request.media;
     if (media === null) return { outcome: 'REFUSED', errorCode: 'broadcast.media_unavailable' };
     return classify(
-      await sendOrdinary(({ text, entities }) => {
+      await sendOrdinary(({ text, entities }, buttons) => {
+        const markup = buttons.length === 0 ? null : telegramButtonMarkup(buttons);
         const replyMarkup = markup === null ? {} : { reply_markup: { inline_keyboard: markup } };
         if (media.kind === 'FILE_ID') {
           return {
