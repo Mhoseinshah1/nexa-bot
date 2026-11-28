@@ -82,6 +82,7 @@ export class TelegramNotificationTransport implements NotificationTransport {
     // HF-A4: a message queued before any operations group existed is addressed by the
     // dispatcher's router, never here. Retryable, so it is kept rather than failed.
     const chatId = message.destination.chatId;
+    const topicId = message.destination.topicId;
     if (chatId === null) {
       return {
         outcome: 'FAILED_RETRYABLE',
@@ -155,8 +156,7 @@ export class TelegramNotificationTransport implements NotificationTransport {
               ),
             }),
       });
-      if (message.destination.topicId !== null)
-        body.message_thread_id = message.destination.topicId;
+      if (topicId !== null) body.message_thread_id = topicId;
       return { token, apiBaseUrl: this.apiBaseUrl, timeoutMs: this.timeoutMs, body };
     };
     let result =
@@ -190,9 +190,7 @@ export class TelegramNotificationTransport implements NotificationTransport {
               })),
             }),
       });
-      if (message.destination.topicId !== null) {
-        plain.message_thread_id = message.destination.topicId;
-      }
+      if (topicId !== null) plain.message_thread_id = topicId;
       result = await telegramSend({
         token,
         apiBaseUrl: this.apiBaseUrl,
