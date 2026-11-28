@@ -1,0 +1,113 @@
+import { sql } from 'drizzle-orm';
+import type { TenantContext } from '@nexa/contracts';
+import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import {
+  requireTenantId,
+  type TransactionScope,
+} from '../../../../infrastructure/persistence/unit-of-work.js';
+import type { RickpanelUsageRow } from '../../../platform/providers/infrastructure/rickpanel-inventory.js';
+import { usageBucketOf } from '../application/usage-snapshots.js';
+
+@ScopeBound()
+export class DrizzleRickpanelUsageRepository {
+  async nextPanels(
+    scope: TenantContext,
+    after: string | null,
+    staleBefore: Date,
+    tx: TransactionScope,
+  ): Promise<string[]> {
+    const tenantId = requireTenantId(scope);
+    const result = await tx.tx.execute<{ id: string }>(sql`
+      SELECT p.id FROM panels p
+       WHERE p.tenant_id = ${tenantId}
+         AND p.provider_type = 'rickpanel' AND p.status = 'ACTIVE'
+         AND (${after}::uuid IS NULL OR p.id > ${after}::uuid)
+         AND EXISTS (
+           SELECT 1 FROM services s
+            WHERE s.tenant_id = p.tenant_id AND s.panel_id = p.id
+              AND s.state = 'ACTIVE' AND s.missing_on_panel_at IS NULL
+              AND COALESCE(s.usage_synced_at, s.created_at) <= ${staleBefore}
+         )
+       ORDER BY p.id
+       LIMIT 8
+    `);
+    return result.rows.map(({ id }) => id);
+  }
+
+  async recordPage(
+    scope: TenantContext,
+    panelId: string,
+    revisionAt: Date,
+    page: readonly RickpanelUsageRow[],
+    observedAt: Date,
+    recordedAt: Date,
+    history: boolean,
+    tx: TransactionScope,
+  ): Promise<number> {
+    const tenantId = requireTenantId(scope);
+    const observations = JSON.stringify(
+      page.map(({ providerUsername, usage, state }) => ({
+        username: providerUsername,
+        used: usage.usedBytes.toString(),
+        allowance: (usage.totalBytes ?? 0n).toString(),
+        expires: usage.expiresAt?.toISOString() ?? null,
+        status: state,
+      })),
+    );
+    const result = await tx.tx.execute<{ written: number }>(sql`
+      WITH admitted AS MATERIALIZED (
+        SELECT s.id, u.used
+          FROM jsonb_to_recordset(${observations}::jsonb)
+            AS u(username text, used bigint, allowance bigint, expires timestamptz, status text)
+          JOIN services s ON s.tenant_id = ${tenantId} AND s.panel_id = ${panelId}
+             AND s.provider_username = u.username
+          JOIN panels p ON p.tenant_id = s.tenant_id AND p.id = s.panel_id
+         WHERE p.status = 'ACTIVE' AND p.provider_type = 'rickpanel'
+           AND p.updated_at = ${revisionAt}
+           AND u.status IN ('active', 'limited', 'expired', 'on_hold', 'disabled')
+           AND s.state = 'ACTIVE' AND s.missing_on_panel_at IS NULL
+           AND s.updated_at < ${observedAt}
+           AND (s.usage_synced_at IS NULL OR s.usage_synced_at < ${observedAt})
+           AND s.traffic_limit_bytes = u.allowance
+           AND date_trunc('second', s.expires_at) IS NOT DISTINCT FROM u.expires
+           AND NOT EXISTS (
+             SELECT 1 FROM provisioning_operations o
+              WHERE o.tenant_id = s.tenant_id AND o.service_id = s.id AND o.type <> 'SYNC_USAGE'
+                AND (o.state IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')
+                     OR o.completed_at >= ${observedAt})
+           )
+        FOR UPDATE OF s SKIP LOCKED
+      ), changed AS (
+        UPDATE services s
+           SET traffic_used_bytes = a.used, usage_synced_at = ${recordedAt},
+               updated_at = ${recordedAt}
+          FROM admitted a
+         WHERE s.tenant_id = ${tenantId} AND s.panel_id = ${panelId} AND s.id = a.id
+        RETURNING s.id, s.tenant_id, s.source, s.created_at, s.expires_at,
+                  s.traffic_limit_bytes, s.traffic_used_bytes
+      ), baseline AS (
+        INSERT INTO service_reminder_baselines (
+          tenant_id, service_id, baseline_at, basis_expires_at,
+          basis_traffic_limit_bytes, used_bytes, created_at
+        )
+        SELECT tenant_id, id, created_at, expires_at, traffic_limit_bytes,
+               traffic_used_bytes, ${recordedAt}
+          FROM changed WHERE source <> 'NEXA'
+        ON CONFLICT (tenant_id, service_id) DO UPDATE SET used_bytes = EXCLUDED.used_bytes
+          WHERE service_reminder_baselines.used_bytes IS NULL
+            AND service_reminder_baselines.basis_expires_at IS NOT DISTINCT FROM EXCLUDED.basis_expires_at
+            AND service_reminder_baselines.basis_traffic_limit_bytes = EXCLUDED.basis_traffic_limit_bytes
+      ), history AS (
+        INSERT INTO service_usage_snapshots (
+          tenant_id, service_id, bucket_at, taken_at, used_bytes, total_bytes, expires_at
+        )
+        SELECT tenant_id, id, ${usageBucketOf(recordedAt)}, ${recordedAt}, traffic_used_bytes,
+               NULLIF(traffic_limit_bytes, 0), expires_at
+          FROM changed WHERE ${history}
+        ON CONFLICT (tenant_id, service_id, bucket_at) DO NOTHING
+      )
+      SELECT count(*)::int AS written FROM changed
+    `);
+    return result.rows[0]?.written ?? 0;
+  }
+}

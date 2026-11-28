@@ -25,7 +25,10 @@ import type {
   PanelRepository,
   ProbeBudget,
 } from '../../../platform/panels/application/ports.js';
-import { toProviderCredentials } from '../../../platform/panels/application/probe-core.js';
+import {
+  panelAuthenticationScope,
+  toProviderCredentials,
+} from '../../../platform/panels/application/probe-core.js';
 import type { PanelPolicyGate } from '../../../platform/panels/application/panel-policy.js';
 import { isConfirmedUnusable } from '../../../platform/panels/application/panel-eligibility.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
@@ -554,7 +557,12 @@ export class ServiceRefreshService {
     if (credentials === null) return { refused: 'PANEL_UNAVAILABLE' };
     return {
       adapter,
-      target: { baseUrl: operable.baseUrl, credentials, activation: operable.activation },
+      target: {
+        baseUrl: operable.baseUrl,
+        credentials,
+        activation: operable.activation,
+        ...panelAuthenticationScope(scope, view),
+      },
       baseUrl: operable.baseUrl,
     };
   }

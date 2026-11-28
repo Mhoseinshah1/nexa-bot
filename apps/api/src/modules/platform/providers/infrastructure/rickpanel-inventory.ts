@@ -938,3 +938,141 @@ export class RickpanelInventoryReader {
     return { ok: true, found: true, account };
   }
 }
+
+export type RickpanelUsageRow = {
+  readonly providerUsername: string;
+  readonly usage: ProviderUsage;
+  readonly state: RickpanelAccountState;
+};
+
+export type RickpanelUsageWalk = {
+  readonly pages: number;
+  readonly received: number;
+  readonly rejected: number;
+  readonly total: number | null;
+  readonly outcome: 'COMPLETE' | 'LOGIN_FAILED' | 'PARTIAL' | 'RATE_LIMITED' | 'PAGE_LIMIT';
+  readonly status: number | null;
+};
+
+/**
+ * Bounded streaming observation for background usage. Unlike migration discovery it never
+ * decides absence or exposes subscription data. RickPanel can repair missing proxy records
+ * while listing users, so the caller must use the paced panel read gate.
+ */
+export async function walkRickpanelUsage(
+  target: ProviderTarget,
+  http: RickpanelReadOnlyHttp,
+  pageSize: number,
+  beforePage: () => Date | Promise<Date>,
+  record: (rows: readonly RickpanelUsageRow[], observedAt: Date) => Promise<void>,
+): Promise<RickpanelUsageWalk> {
+  const auth = await exchangeRickpanelToken(target, (form) => http.exchangeToken(form));
+  if (!auth.ok) {
+    return {
+      pages: 0,
+      received: 0,
+      rejected: 0,
+      total: null,
+      outcome: auth.status === 429 ? 'RATE_LIMITED' : 'LOGIN_FAILED',
+      status: auth.status,
+    };
+  }
+
+  const limit = effectiveInventoryPageSize(pageSize);
+  let pages = 0;
+  let received = 0;
+  let rejected = 0;
+  let total: number | null = null;
+  let lastBoundary: readonly [number, string] | null = null;
+  let previousFirst: string | null = null;
+  const finish = (outcome: RickpanelUsageWalk['outcome'], status: number | null = null) => ({
+    pages,
+    received,
+    rejected,
+    total,
+    outcome,
+    status,
+  });
+  // With the scheduler's minimum page size (200), this covers 200,000+ records.
+  while (pages < 2_000) {
+    const observedAt = await beforePage();
+    const answer = await http.listUsersPage(auth.token, received, limit);
+    pages += 1;
+    if (answer.status === 429) return finish('RATE_LIMITED', 429);
+    if (!answer.ok || answer.status < 200 || answer.status >= 300) {
+      return finish('PARTIAL', answer.status);
+    }
+    const body = parseJson(answer.bodyText);
+    const rows = body?.['users'];
+    const count = body?.['total'];
+    if (
+      !Array.isArray(rows) ||
+      rows.length > limit ||
+      typeof count !== 'number' ||
+      !Number.isSafeInteger(count) ||
+      count < received + rows.length ||
+      (total !== null && count !== total) ||
+      (rows.length === 0 && count > received)
+    )
+      return finish('PARTIAL', answer.status);
+    total = count;
+    received += rows.length;
+
+    const page = new Map<string, RickpanelUsageRow | null>();
+    let first: string | null = null;
+    // Name and creation-time boundary prevents a provider ignoring the offset from
+    // presenting the same page again. Refusing the page cannot mark a user missing.
+    for (const row of rows) {
+      if (row === null || typeof row !== 'object' || Array.isArray(row)) {
+        rejected += 1;
+        continue;
+      }
+      const entry = accountFrom(row as Record<string, unknown>);
+      if (entry === null) {
+        rejected += 1;
+        continue;
+      }
+      if (first === null) {
+        first = entry.providerUsername;
+        if (first === previousFirst) return finish('PARTIAL');
+      }
+      const createdAt = (row as Record<string, unknown>)['created_at'];
+      const stamp = typeof createdAt === 'string' ? Date.parse(createdAt) : Number.NaN;
+      if (Number.isFinite(stamp)) {
+        if (lastBoundary !== null && stamp < lastBoundary[0]) return finish('PARTIAL');
+        if (
+          lastBoundary !== null &&
+          stamp === lastBoundary[0] &&
+          entry.providerUsername === lastBoundary[1]
+        ) {
+          return finish('PARTIAL');
+        }
+        lastBoundary = [stamp, entry.providerUsername];
+      }
+      if (page.has(entry.providerUsername)) {
+        page.set(entry.providerUsername, null);
+        rejected += 1;
+        continue;
+      }
+      if (
+        entry.usage === null ||
+        entry.state === 'UNKNOWN' ||
+        !('data_limit' in row) ||
+        !('expire' in row)
+      ) {
+        rejected += 1;
+        continue;
+      }
+      page.set(entry.providerUsername, {
+        providerUsername: entry.providerUsername,
+        state: entry.state,
+        usage: entry.usage,
+      });
+    }
+    previousFirst = first;
+    const observations = [...page.values()].filter((row) => row !== null);
+    if (observations.length > 0) await record(observations, observedAt);
+    if (received === total) return finish(rejected === 0 ? 'COMPLETE' : 'PARTIAL');
+  }
+  return finish('PAGE_LIMIT');
+}

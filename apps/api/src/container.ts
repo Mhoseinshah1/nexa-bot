@@ -146,6 +146,10 @@ import {
   providerAdapter,
   providerServiceAdapter,
 } from './modules/platform/providers/infrastructure/adapter-registry.js';
+import { RickpanelUsageLoop } from './modules/commerce/provisioning/application/rickpanel-usage-loop.js';
+import { DrizzleRickpanelUsageRepository } from './modules/commerce/provisioning/infrastructure/drizzle-rickpanel-usage.repository.js';
+import { ProviderBearerSessions } from './modules/platform/providers/infrastructure/provider-bearer-sessions.js';
+import { panelAuthenticationScope } from './modules/platform/panels/application/probe-core.js';
 // WP-A8: advanced provider settings.
 import { PanelAdvancedService } from './modules/platform/panels/application/panel-advanced.service.js';
 import { PanelPolicyReader } from './modules/platform/panels/application/panel-policy.js';
@@ -1821,6 +1825,7 @@ export interface Container {
   readonly delivery: DeliveryService;
   /** The timer that drives it, and the readiness signal that timer earns. */
   readonly provisionerLoop: ProvisionerLoop;
+  readonly rickpanelUsageLoop: RickpanelUsageLoop | null;
   /**
    * The longest one provider exchange may legitimately take: the panel HTTP timeout x
    * attempts x the most requests a registered provider makes in one exchange. The
@@ -5003,6 +5008,30 @@ export function createContainer(
 
   const panelCredentials = new DrizzlePanelCredentialStore(database.db, credentialCipher);
 
+  const providerSessionRedis = redis.client.duplicate({
+    lazyConnect: true,
+    enableOfflineQueue: false,
+    maxRetriesPerRequest: 0,
+    commandTimeout: 500,
+  });
+  providerSessionRedis.on('error', () => undefined);
+  void providerSessionRedis.connect().catch(() => undefined);
+  const providerSessionKey = configuredKeyring.keys.get(configuredKeyring.activeKeyId);
+  if (providerSessionKey === undefined) throw new Error('Missing active installation key');
+  const providerCA =
+    config.PANEL_HTTP_CA_FILE === undefined
+      ? null
+      : readFileSync(config.PANEL_HTTP_CA_FILE, 'utf8');
+  const providerPolicy = sha256Hex(JSON.stringify([urlPolicy, providerCA]));
+  const providerSessions = new ProviderBearerSessions(
+    providerSessionRedis,
+    providerSessionKey,
+    Math.max(config.PANEL_HTTP_TIMEOUT_MS, config.RICKPANEL_INVENTORY_PAGE_TIMEOUT_FLOOR_MS) +
+      120_000,
+    () => JSON.stringify([providerPolicy, [...outboundAllowList.current()].sort()]),
+    (provider, event) => logger.debug({ provider, event }, 'provider authentication session'),
+  );
+
   const panelHttp = new SafeHttpClient({
     ...urlPolicy,
     // Read once, at construction. A per-request read would put a filesystem
@@ -5138,7 +5167,7 @@ export function createContainer(
     clock,
     http: panelHttp,
     urlPolicy,
-    adapters: providerAdapter,
+    adapters: (providerType) => providerAdapter(providerType, providerSessions),
     // Floored at the HTTP budget a probe can actually spend. A cooldown shorter
     // than a probe can run would let a second request start while the first is
     // still on the wire, which is the case the window exists to prevent — and
@@ -7494,7 +7523,9 @@ export function createContainer(
     clock,
   });
 
+  const bulkRickpanelUsage = role === 'provisioner' && config.RICKPANEL_BULK_USAGE_SYNC_ENABLED;
   const provisioner = new ProvisionerService({
+    bulkRickpanelUsage,
     operations: operationRepository,
     services: serviceRepository,
     purchases: {
@@ -7519,7 +7550,7 @@ export function createContainer(
     undeliverable: undeliverableOrders,
     panels: panelRepository,
     credentials: panelCredentials,
-    adapters: providerServiceAdapter,
+    adapters: (providerType) => providerServiceAdapter(providerType, providerSessions),
     implementedProviderTypes: SERVICE_PROVIDER_TYPES,
     http: panelHttp,
     urlPolicy,
@@ -7554,7 +7585,7 @@ export function createContainer(
     serviceRecords: serviceRepository,
     panels: panelRepository,
     credentials: panelCredentials,
-    adapters: providerServiceAdapter,
+    adapters: (providerType) => providerServiceAdapter(providerType, providerSessions),
     implementedProviderTypes: SERVICE_PROVIDER_TYPES,
     http: panelHttp,
     urlPolicy,
@@ -9782,7 +9813,11 @@ export function createContainer(
           const view = await panelRepository.find(scope, panelId);
           return view === null
             ? null
-            : { baseUrl: view.panel.baseUrl, providerType: view.panel.providerType };
+            : {
+                baseUrl: view.panel.baseUrl,
+                providerType: view.panel.providerType,
+                ...panelAuthenticationScope(scope, view),
+              };
         },
         credentials: (scope, panelId) => panelCredentials.read(scope, panelId),
         http: (baseUrl) => inventoryHttp.forBase(baseUrl),
@@ -9796,10 +9831,29 @@ export function createContainer(
         requestIntervalMs:
           options.inventoryRequestIntervalMs ?? config.RICKPANEL_INVENTORY_REQUEST_INTERVAL_MS,
         gate: panelReadGate,
+        authentication: providerSessions,
         ...(options.inventoryTargeted === true ? { targeted: true } : {}),
       },
       () => clock.now(),
     );
+
+  const rickpanelUsageLoop = bulkRickpanelUsage
+    ? new RickpanelUsageLoop({
+        scope: tenantFanOut.pass('rickpanel_usage', { budgetMs: 10_000 }),
+        redis: providerSessionRedis,
+        clock,
+        uow,
+        scopeActivity: tenants,
+        panels: panelRepository,
+        usage: new DrizzleRickpanelUsageRepository(),
+        charts: usageSnapshotService,
+        inventory: (signal) => legacyInventory({ inventorySignal: signal }),
+        intervalMinutes: (scope) =>
+          settingsResolver.valueOf(scope, 'provisioning.usage_sync_minutes'),
+        pageSize: Math.max(200, config.RICKPANEL_INVENTORY_PAGE_SIZE),
+        logger,
+      })
+    : null;
 
   /*
    * Round 9, C5: the mini app. Every service it calls is an instance built above for the
@@ -10274,6 +10328,7 @@ export function createContainer(
     serviceGrants: serviceGrantService,
     provisioner,
     provisionerLoop,
+    rickpanelUsageLoop,
     panelExchangeAllowanceMs,
     delivery: deliveryService,
     orders: orderService,
@@ -10451,7 +10506,7 @@ export function createContainer(
         rows: serviceRepository,
         panels: panelRepository,
         credentials: panelCredentials,
-        adapters: providerServiceAdapter,
+        adapters: (providerType) => providerServiceAdapter(providerType, providerSessions),
         implementedProviderTypes: SERVICE_PROVIDER_TYPES,
         http: panelHttp,
         urlPolicy,
@@ -10812,6 +10867,8 @@ export function createContainer(
       await opsGroupMaintainer.stop();
       await interactionCounter.close();
       await miniAppCounter.close();
+      await rickpanelUsageLoop?.stop();
+      providerSessionRedis.disconnect();
       await redis.close();
       await database.close();
       await leaseDatabase?.close();

@@ -8,6 +8,7 @@ import type {
   ProviderConnectionAdapter,
   ProviderCredentials,
   ProviderProbeOutcome,
+  ProviderTarget,
   ProviderType,
   TenantContext,
   UnitOfWork,
@@ -244,7 +245,11 @@ export async function attemptProbe(
   }
 
   const outcome = await provider.probe(
-    { baseUrl: before.panel.baseUrl, credentials: target },
+    {
+      baseUrl: before.panel.baseUrl,
+      credentials: target,
+      ...panelAuthenticationScope(tenant, before),
+    },
     panelClient(deps.http, before.panel),
   );
   const finishedAt = deps.clock.now();
@@ -395,6 +400,22 @@ export function configurationOf(view: PanelView): string {
  */
 export function configurationFingerprint(view: PanelView): string {
   return createHash('sha256').update(configurationOf(view)).digest('hex');
+}
+
+/** The same configuration binding is used by probes, service operations, and background reads. */
+export function panelAuthenticationScope(
+  tenant: TenantContext,
+  view: PanelView | null,
+): Pick<ProviderTarget, 'authenticationScope'> {
+  return view === null
+    ? {}
+    : {
+        authenticationScope: {
+          tenantId: tenant.tenantId,
+          panelId: view.panel.id,
+          credentialRevision: configurationFingerprint(view),
+        },
+      };
 }
 
 /**
