@@ -201,7 +201,11 @@ describe('the service, before any panel is asked', () => {
             archivedAt: null,
             activation: {},
           },
-          credentials: { passwordSetAt: new Date(), usernameSetAt: new Date(), apiTokenSetAt: null },
+          credentials: {
+            passwordSetAt: new Date(),
+            usernameSetAt: new Date(),
+            apiTokenSetAt: null,
+          },
         })) as never,
         takeProbeBudget: vi.fn(async () => ({ permitted: true as const, remaining: 5 })),
       },

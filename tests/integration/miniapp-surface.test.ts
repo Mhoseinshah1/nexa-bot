@@ -792,88 +792,112 @@ describe('the mini-app surface', () => {
       expect(await audited(botCustomer)).toEqual(['TELEGRAM']);
     }, 60_000);
 
-    it('offers both add-ons and sells time without resetting exhausted traffic', async () => {
-      const productId = await product(await marzbanPanel());
-      const token = await sessionFor(700203);
-      const customerId = await customerIdOf(700203);
-      await credit(customerId, 500_000n);
-      const opened = await call(token, 'POST', MINIAPP_ROUTES.orders, {}, { productId });
-      const order = miniAppOrderSchema.parse(JSON.parse(opened.body));
-      expect(
-        (await call(token, 'POST', MINIAPP_ROUTES.orderPayWallet, { orderId: order.id }))
-          .statusCode,
-      ).toBe(201);
-      await ctx.container.provisionerLoop.tick();
-      const repository = new DrizzleServiceRepository(ctx.container.database.db);
-      const current = await repository.findByOrderId(tenantA, order.id as OrderId);
-      if (current === null) throw new Error('no service');
-      const serviceId = current.id;
-      const expired = new Date(Date.now() - 2 * 86_400_000);
-      await ctx.container.database.db.execute(sql`UPDATE services
+    it.each([
+      { providerStatus: 'limited', delivered: true },
+      { providerStatus: 'expired', delivered: false },
+    ] as const)(
+      'offers both add-ons and preserves exhausted traffic ($providerStatus)',
+      async ({ providerStatus, delivered }) => {
+        const productId = await product(await marzbanPanel());
+        const token = await sessionFor(700203);
+        const customerId = await customerIdOf(700203);
+        await credit(customerId, 500_000n);
+        const opened = await call(token, 'POST', MINIAPP_ROUTES.orders, {}, { productId });
+        const order = miniAppOrderSchema.parse(JSON.parse(opened.body));
+        expect(
+          (await call(token, 'POST', MINIAPP_ROUTES.orderPayWallet, { orderId: order.id }))
+            .statusCode,
+        ).toBe(201);
+        await ctx.container.provisionerLoop.tick();
+        const repository = new DrizzleServiceRepository(ctx.container.database.db);
+        const current = await repository.findByOrderId(tenantA, order.id as OrderId);
+        if (current === null) throw new Error('no service');
+        const serviceId = current.id;
+        const expired = new Date(Date.now() - 2 * 86_400_000);
+        await ctx.container.database.db.execute(sql`UPDATE services
         SET state = 'EXPIRED', expires_at = ${expired}, traffic_used_bytes = traffic_limit_bytes,
             usage_synced_at = now(), expiry_cause = 'TRAFFIC' WHERE id = ${serviceId}`);
-      const held = panel?.users.get(current.providerUsername);
-      if (held === undefined) throw new Error('no account');
-      held.expire = Math.floor(expired.getTime() / 1000);
-      held.usedTraffic = Number(current.trafficLimitBytes);
-      held.status = 'expired';
+        const held = panel?.users.get(current.providerUsername);
+        if (held === undefined) throw new Error('no account');
+        held.expire = Math.floor(expired.getTime() / 1000);
+        held.usedTraffic = Number(current.trafficLimitBytes);
+        held.status = providerStatus;
 
-      for (const kind of ['ADD_TIME', 'ADD_TRAFFIC'] as const) {
-        const created = await ctx.container.serviceAddons.create(tenantA, owner, {
-          idempotencyKey: `mini-exhausted-addon-${kind}`,
-          draft: {
-            kind,
-            title: 'Extra',
-            sortOrder: 10,
-            specification: {
+        for (const kind of ['ADD_TIME', 'ADD_TRAFFIC'] as const) {
+          const created = await ctx.container.serviceAddons.create(tenantA, owner, {
+            idempotencyKey: `mini-exhausted-addon-${kind}`,
+            draft: {
               kind,
-              trafficBytes: kind === 'ADD_TRAFFIC' ? 5n * GIB : null,
-              durationDays: kind === 'ADD_TIME' ? 7 : null,
+              title: 'Extra',
+              sortOrder: 10,
+              specification: {
+                kind,
+                trafficBytes: kind === 'ADD_TRAFFIC' ? 5n * GIB : null,
+                durationDays: kind === 'ADD_TIME' ? 7 : null,
+              },
+              price: money(50_000n, 'IRT'),
             },
-            price: money(50_000n, 'IRT'),
-          },
-        });
-        await ctx.container.serviceAddons.activate(tenantA, owner, {
-          addonId: created.id,
-          idempotencyKey: `activate-${kind}`,
-        });
-        const offer = await call(token, 'GET', MINIAPP_ROUTES.serviceOffer, { serviceId, kind });
-        expect(offer.statusCode, offer.body).toBe(200);
-        expect(miniAppServiceOfferSchema.parse(JSON.parse(offer.body)).options[0]?.addonId).toBe(
-          created.id,
-        );
-        if (kind === 'ADD_TIME') {
-          const quoted = await call(
-            token,
-            'POST',
-            MINIAPP_ROUTES.serviceQuote,
-            { serviceId },
-            { kind, addonId: created.id },
+          });
+          await ctx.container.serviceAddons.activate(tenantA, owner, {
+            addonId: created.id,
+            idempotencyKey: `activate-${kind}`,
+          });
+          const offer = await call(token, 'GET', MINIAPP_ROUTES.serviceOffer, { serviceId, kind });
+          expect(offer.statusCode, offer.body).toBe(200);
+          expect(miniAppServiceOfferSchema.parse(JSON.parse(offer.body)).options[0]?.addonId).toBe(
+            created.id,
           );
-          expect(quoted.statusCode, quoted.body).toBe(201);
-          const addonOrder = miniAppOrderSchema.parse(JSON.parse(quoted.body));
-          expect(
-            (await call(token, 'POST', MINIAPP_ROUTES.orderPayWallet, { orderId: addonOrder.id }))
-              .statusCode,
-          ).toBe(201);
-          await ctx.container.provisionerLoop.tick();
+          if (kind === 'ADD_TIME') {
+            const quoted = await call(
+              token,
+              'POST',
+              MINIAPP_ROUTES.serviceQuote,
+              { serviceId },
+              { kind, addonId: created.id },
+            );
+            expect(quoted.statusCode, quoted.body).toBe(201);
+            const addonOrder = miniAppOrderSchema.parse(JSON.parse(quoted.body));
+            expect(
+              (await call(token, 'POST', MINIAPP_ROUTES.orderPayWallet, { orderId: addonOrder.id }))
+                .statusCode,
+            ).toBe(201);
+            await ctx.container.provisionerLoop.tick();
+          }
         }
-      }
-      const result = await repository.findById(tenantA, serviceId);
-      expect(result).toMatchObject({
-        state: 'EXPIRED',
-        trafficUsedBytes: current.trafficLimitBytes,
-        trafficLimitBytes: current.trafficLimitBytes,
-        subscriptionUrl: current.subscriptionUrl,
-      });
-      const { rows: expiry } = await ctx.container.database.db.execute(
-        sql`SELECT expiry_cause FROM services WHERE id = ${serviceId}`,
-      );
-      expect(expiry).toEqual([{ expiry_cause: 'TRAFFIC' }]);
-      expect(result?.expiresAt?.getTime()).toBeGreaterThan(Date.now());
-      expect(held.usedTraffic).toBe(Number(current.trafficLimitBytes));
-      expect((await ledgerOf(customerId)).map((row) => row.amount)).toEqual(['250000', '50000']);
-    });
+        const result = await repository.findById(tenantA, serviceId);
+        expect(result).toMatchObject({
+          state: 'EXPIRED',
+          trafficUsedBytes: current.trafficLimitBytes,
+          trafficLimitBytes: current.trafficLimitBytes,
+          subscriptionUrl: current.subscriptionUrl,
+        });
+        const { rows: expiry } = await ctx.container.database.db.execute(
+          sql`SELECT expiry_cause FROM services WHERE id = ${serviceId}`,
+        );
+        expect(expiry).toEqual([{ expiry_cause: 'TRAFFIC' }]);
+        expect(held.usedTraffic).toBe(Number(current.trafficLimitBytes));
+        const ledger = await ledgerOf(customerId);
+        const charges = [
+          { direction: 'DEBIT', reason: 'PURCHASE', amount: '250000' },
+          { direction: 'DEBIT', reason: 'PURCHASE', amount: '50000' },
+        ];
+        if (delivered) {
+          expect(result?.expiresAt?.getTime()).toBeGreaterThan(Date.now());
+          expect(ledger).toEqual(charges);
+        } else {
+          // Stock Marzban can open network access for this provider status. A definitive
+          // refusal preserves the account and refunds the undelivered add-on exactly once.
+          expect(result?.expiresAt).toEqual(expired);
+          expect(held.expire).toBe(Math.floor(expired.getTime() / 1000));
+          expect(held.status).toBe('expired');
+          expect((await ordersOf(customerId)).at(-1)?.state).toBe('REFUNDED');
+          expect(ledger).toEqual([
+            ...charges,
+            { direction: 'CREDIT', reason: 'REFUND', amount: '50000' },
+          ]);
+        }
+      },
+    );
 
     it('refuses a wallet payment the balance does not cover, before confirming anything', async () => {
       const panelId = await marzbanPanel();
