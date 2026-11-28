@@ -41,6 +41,7 @@ import {
   fileMessageBody,
   fileUploadBody,
   mediaGroupUploadBody,
+  telegramExistingCustomEmoji,
   telegramSend,
   textMessageBody,
   // R2: the caption edit, the keyboard removal and the deletion.
@@ -63,6 +64,7 @@ import {
   NO_DECORATION,
   appearanceFallbackText,
   decorateAppearance,
+  leadingAppearance,
   entitiesWithin,
   maskAppearanceMarkers,
   mayCarryCustomEmoji,
@@ -1480,7 +1482,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
           ? `${rendered} | \u2068${button.serviceNote}\u2069`
           : rendered;
       // Item 2: a category's `after` emoji follows its label; with none the label is unchanged.
-      const text =
+      const ordinaryText =
         category === undefined
           ? label
           : categoryButtonText(label, categoryIconOf(category, categoryIcons).after);
@@ -1517,9 +1519,22 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       ) {
         ownIconCategories.push(category);
       }
+      // Explicit registry and category settings keep their existing precedence. Other
+      // template buttons may use a configured semantic slot in place of its Unicode prefix.
+      const semantic =
+        icon === null && category === undefined && button.label.kind === 'TEMPLATE'
+          ? leadingAppearance(ordinaryText, decoration)
+          : null;
+      const text = semantic?.remaining ?? ordinaryText;
       const styled = {
         ...(style === 'default' ? {} : { style }),
         ...(icon === null ? {} : { iconCustomEmojiId: icon }),
+        ...(semantic === null
+          ? {}
+          : {
+              iconCustomEmojiId: semantic.id,
+              fallbackText: ordinaryText,
+            }),
       };
       /*
        * The union is discriminated by the field that IS the difference, not by a `kind`
@@ -1591,6 +1606,31 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       this.appearance === undefined
         ? NO_DECORATION
         : await this.appearance.configuredDecoration(scope);
+    let emojiIdCheck: AppearanceProbeResult['emojiIdCheck'];
+    if (message.verifyEmojiIds) {
+      const found = await telegramExistingCustomEmoji(
+        {
+          token,
+          apiBaseUrl: this.apiBaseUrl,
+          timeoutMs: this.timeoutMs,
+        },
+        [...decoration.customEmoji.values()],
+      );
+      const missingSlots =
+        found === null
+          ? []
+          : [...decoration.customEmoji].filter(([, id]) => !found.has(id)).map(([slot]) => slot);
+      emojiIdCheck = { status: found === null ? 'UNAVAILABLE' : 'CHECKED', missingSlots };
+      if (missingSlots.length > 0) {
+        return {
+          outcome: 'REJECTED',
+          errorCode: 'appearance.custom_emoji_refused',
+          decoratedSlots: 0,
+          emojiIdCheck,
+        };
+      }
+    }
+    const diagnostics = emojiIdCheck === undefined ? {} : { emojiIdCheck };
     const decorated = decorateAppearance(
       `${rendered}\n\n${APPEARANCE_PROBE_BLOCK}`,
       format,
@@ -1601,6 +1641,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         outcome: 'REJECTED',
         errorCode: 'appearance.telegram_rejected',
         decoratedSlots: decorated.decorated,
+        ...diagnostics,
       };
     }
     const raw = await telegramSend({
@@ -1617,21 +1658,28 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     const decoratedSlots = decorated.decorated;
     if (raw.outcome === 'SUCCEEDED') {
       await this.recordDecorationRecovery(scope, message.botInstanceId);
-      return { outcome: 'SENT', errorCode: null, decoratedSlots };
+      return { outcome: 'SENT', errorCode: null, decoratedSlots, ...diagnostics };
     }
     if (raw.outcome === 'FAILED_RETRYABLE') {
       return raw.errorCode === 'telegram.rate_limited'
-        ? { outcome: 'RATE_LIMITED', errorCode: 'appearance.rate_limited', decoratedSlots }
+        ? {
+            outcome: 'RATE_LIMITED',
+            errorCode: 'appearance.rate_limited',
+            decoratedSlots,
+            ...diagnostics,
+          }
         : {
             outcome: 'UNREACHABLE',
             errorCode: 'appearance.telegram_unreachable',
             decoratedSlots,
+            ...diagnostics,
           };
     }
     return {
       outcome: 'REJECTED',
       errorCode: classifyProbeRefusal(raw.errorMessage),
       decoratedSlots,
+      ...diagnostics,
     };
   }
 

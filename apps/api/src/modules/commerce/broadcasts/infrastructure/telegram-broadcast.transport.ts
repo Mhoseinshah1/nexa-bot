@@ -37,6 +37,13 @@ import type {
   BotInstanceTokenSource,
   CustomerTemplateRenderer,
 } from '../../messaging/infrastructure/telegram-customer-messenger.js';
+import {
+  appearanceFallbackText,
+  decorateAppearance,
+  NO_DECORATION,
+  type DecoratedText,
+} from '../../messaging/application/appearance-render.js';
+import type { TelegramOutboundAppearance } from '../../messaging/infrastructure/telegram-outbound-appearance.js';
 import type {
   BroadcastDeliverRequest,
   BroadcastPinResult,
@@ -178,28 +185,27 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
      * whose broadcasts are silently falling back is visible. Best effort.
      */
     private readonly opsLog?: OperationalEventRecorder,
+    private readonly outboundAppearance?: TelegramOutboundAppearance,
   ) {}
 
   /** The tenant's switch, remembered for a minute: a broadcast asks once per recipient. */
   private readonly bubbleCache = new Map<
     string,
-    { readonly until: number; readonly on: boolean }
+    { readonly until: number; readonly mode: { enabled: boolean; premiumEmoji: boolean } }
   >();
 
-  private async buttonsInBubble(scope: TenantContext): Promise<boolean> {
+  private async bubbleMode(scope: TenantContext) {
     const rich = this.rich;
-    if (rich === undefined) return false;
+    const disabled = { enabled: false, premiumEmoji: false };
+    if (rich === undefined) return disabled;
     const now = rich.now().getTime();
     const key = String(scope.tenantId);
     const cached = this.bubbleCache.get(key);
-    if (cached !== undefined && cached.until > now) return cached.on;
+    if (cached !== undefined && cached.until > now) return cached.mode;
     // Unreadable is off: today's behaviour, never a failed broadcast.
-    const on = await rich.modeFor(scope).then(
-      (mode) => mode.enabled,
-      () => false,
-    );
-    this.bubbleCache.set(key, { until: now + 60_000, on });
-    return on;
+    const mode = await rich.modeFor(scope).catch(() => disabled);
+    this.bubbleCache.set(key, { until: now + 60_000, mode });
+    return mode;
   }
 
   private async recordRefusal(
@@ -257,12 +263,13 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
       request.contentKind !== 'TEXT' && own.trim().length === 0
         ? ''
         : await this.templates.render(scope, 'bot.broadcast.message', { message: own });
+    const plain = appearanceFallbackText(text);
     if (request.contentKind === 'TEXT') {
-      if (text.trim().length === 0) return { ok: false, errorCode: 'broadcast.text_empty' };
-      if (text.length > TELEGRAM_MESSAGE_MAX) {
+      if (plain.trim().length === 0) return { ok: false, errorCode: 'broadcast.text_empty' };
+      if (plain.length > TELEGRAM_MESSAGE_MAX) {
         return { ok: false, errorCode: 'broadcast.text_over_bound' };
       }
-    } else if (text.length > TELEGRAM_CAPTION_MAX) {
+    } else if (plain.length > TELEGRAM_CAPTION_MAX) {
       return { ok: false, errorCode: 'broadcast.caption_over_bound' };
     }
     if (!request.buttons.every(openable)) {
@@ -284,7 +291,17 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
     const base = { token, apiBaseUrl: this.apiBaseUrl, timeoutMs: this.timeoutMs };
     const markup = rendered.buttons.length === 0 ? null : keyboard(rendered.buttons);
 
-    let call: TelegramRequest;
+    const botId = request.botInstanceId as BotInstanceId;
+    const appearance = this.outboundAppearance;
+    const decoration =
+      appearance === undefined || !rendered.text.includes('{icon:')
+        ? NO_DECORATION
+        : await appearance.decorationFor(scope, botId, 'BROADCAST');
+    const ordinaryText = plainTableText(rendered.text);
+    const sendOrdinary = (request: (text: DecoratedText) => TelegramRequest) =>
+      appearance === undefined
+        ? telegramSend(request(decorateAppearance(ordinaryText, 'PLAIN_TEXT', NO_DECORATION)))
+        : appearance.send('BROADCAST', botId, ordinaryText, 'PLAIN_TEXT', decoration, request);
     if (isSourcedBroadcastKind(rendered.contentKind)) {
       if (rendered.source === null) {
         return { outcome: 'REFUSED', errorCode: 'broadcast.source_required' };
@@ -296,7 +313,7 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
        * is a number or an `@username`, passed as the string it was given: Telegram accepts
        * either form for `from_chat_id`.
        */
-      call = {
+      const call: TelegramRequest = {
         ...base,
         method: rendered.contentKind === 'FORWARD' ? 'forwardMessage' : 'copyMessage',
         body: {
@@ -308,22 +325,24 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
             : { reply_markup: { inline_keyboard: markup } }),
         },
       };
-    } else if (rendered.contentKind === 'TEXT') {
-      const ordinary: TelegramRequest = {
-        ...base,
-        body: textMessageBody({
-          chatId: request.chatId,
-          text: plainTableText(rendered.text),
-          html: false,
-          buttons: rendered.buttons.map(broadcastTelegramButton),
-        }),
-      };
-      const blocks = (await this.buttonsInBubble(scope))
-        ? richBlocksFromText({ text: rendered.text, html: false, customEmoji: false })
+      return classify(await telegramSend(call), { sourced: true });
+    }
+    if (rendered.contentKind === 'TEXT') {
+      const mode = await this.bubbleMode(scope);
+      const richText = decorateAppearance(
+        rendered.text,
+        'PLAIN_TEXT',
+        mode.premiumEmoji ? decoration : NO_DECORATION,
+      );
+      const blocks = mode.enabled
+        ? richBlocksFromText({
+            text: richText.text,
+            html: false,
+            entities: richText.entities,
+            customEmoji: mode.premiumEmoji,
+          })
         : null;
-      if (blocks === null) {
-        call = ordinary;
-      } else {
+      if (blocks !== null) {
         const layout = richButtonLayout(rendered.buttons.map(broadcastTelegramButton));
         const first = await telegramSend({
           ...base,
@@ -334,57 +353,62 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
             inlineRows: layout.inline,
           }),
         });
-        /*
-         * One resend the ordinary way, and only for Telegram saying the REQUEST was bad
-         * (400): a blocked user (403), a dead bot (401/404), a rate limit or an ambiguous
-         * outcome are answers about the recipient or the bot, and a second request would only
-         * repeat them — or duplicate a message that may have arrived.
-         */
-        if (first.outcome === 'FAILED_PERMANENT' && first.errorCode === 'telegram.rejected.400') {
-          await this.recordRefusal(scope, request.botInstanceId, first.errorCode);
-          call = ordinary;
-        } else {
+        if (first.outcome !== 'FAILED_PERMANENT' || first.errorCode !== 'telegram.rejected.400') {
           return classify(first);
         }
+        await this.recordRefusal(scope, request.botInstanceId, first.errorCode);
       }
-    } else {
-      const kind = rendered.contentKind;
-      if (request.media === null) {
-        return { outcome: 'REFUSED', errorCode: 'broadcast.media_unavailable' };
-      }
-      if (request.media.kind === 'FILE_ID') {
-        call = {
+      return classify(
+        await sendOrdinary(({ text, entities }) => ({
           ...base,
-          method: METHOD[kind],
-          body: {
-            chat_id: request.chatId,
-            [FIELD[kind]]: request.media.fileId,
-            ...(rendered.text.length > 0 ? { caption: plainTableText(rendered.text) } : {}),
-            ...(markup === null ? {} : { reply_markup: { inline_keyboard: markup } }),
-          },
-        };
-      } else {
+          body: textMessageBody({
+            chatId: request.chatId,
+            text,
+            entities,
+            html: false,
+            buttons: rendered.buttons.map(broadcastTelegramButton),
+          }),
+        })),
+      );
+    }
+    const kind = rendered.contentKind;
+    const media = request.media;
+    if (media === null) return { outcome: 'REFUSED', errorCode: 'broadcast.media_unavailable' };
+    return classify(
+      await sendOrdinary(({ text, entities }) => {
+        const replyMarkup = markup === null ? {} : { reply_markup: { inline_keyboard: markup } };
+        if (media.kind === 'FILE_ID') {
+          return {
+            ...base,
+            method: METHOD[kind],
+            body: {
+              chat_id: request.chatId,
+              [FIELD[kind]]: media.fileId,
+              ...(text.length > 0 ? { caption: text } : {}),
+              ...(entities.length > 0 ? { caption_entities: entities } : {}),
+              ...replyMarkup,
+            },
+          };
+        }
         const fields: Record<string, string> = { chat_id: request.chatId };
-        if (rendered.text.length > 0) fields.caption = plainTableText(rendered.text);
-        if (markup !== null) fields.reply_markup = JSON.stringify({ inline_keyboard: markup });
-        call = {
+        if (text.length > 0) fields.caption = text;
+        if (entities.length > 0) fields.caption_entities = JSON.stringify(entities);
+        if (markup !== null) fields.reply_markup = JSON.stringify(replyMarkup.reply_markup);
+        return {
           ...base,
           method: METHOD[kind],
           multipart: {
             fields,
             file: {
               field: FIELD[kind],
-              fileName: request.media.fileName,
-              mimeType: request.media.mimeType,
-              bytes: request.media.bytes,
+              fileName: media.fileName,
+              mimeType: media.mimeType,
+              bytes: media.bytes,
             },
           },
         };
-      }
-    }
-    return classify(await telegramSend(call), {
-      sourced: isSourcedBroadcastKind(rendered.contentKind),
-    });
+      }),
+    );
   }
 
   /**

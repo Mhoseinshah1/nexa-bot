@@ -558,6 +558,7 @@ function TestCard({
     mutationFn: (botInstanceId: string) =>
       testAppearance({
         botInstanceId,
+        verifyEmojiIds: true,
         idempotencyKey: submission.current({ command: 'appearance.test', botInstanceId }),
       }),
     onSuccess: async (result) => {
@@ -600,6 +601,15 @@ function TestCard({
           </li>
         ))}
       </ul>
+      {test.data?.emojiIdCheck?.status === 'UNAVAILABLE' && (
+        <Banner tone="warn">{t('web.appearance_emoji_lookup_unavailable')}</Banner>
+      )}
+      {(test.data?.emojiIdCheck?.missingSlots.length ?? 0) > 0 && (
+        <Banner tone="warn">
+          {t('web.appearance_emoji_missing_slots')}{' '}
+          {test.data?.emojiIdCheck?.missingSlots.map((slot) => t(SLOT_LABEL[slot])).join('، ')}
+        </Banner>
+      )}
       {mayEdit && (
         <>
           {!operatorTelegramBound && (

@@ -4512,6 +4512,7 @@ export function resetAppearanceSlot(input: {
 export function testAppearance(input: {
   idempotencyKey: string;
   botInstanceId: string;
+  verifyEmojiIds?: boolean;
 }): Promise<AppearanceTestResponse> {
   return post(APPEARANCE_ROUTES.test, input, appearanceTestResponseSchema);
 }

@@ -316,7 +316,11 @@ export class AppearanceService {
     await this.authorize(scope, actor, APPEARANCE_EDIT_PERMISSION, denial);
     const command = appearanceTestRequestSchema.parse(input);
     const botInstanceId = asId<'BotInstanceId'>(command.botInstanceId) as BotInstanceId;
-    const requestHash = hashRequest({ command: 'appearance.test', botInstanceId });
+    const requestHash = hashRequest({
+      command: 'appearance.test',
+      botInstanceId,
+      ...(command.verifyEmojiIds === true ? { verifyEmojiIds: true } : {}),
+    });
     const resultKey = `${command.idempotencyKey}#result`;
     const claimed = await this.findReplay<AppearanceTestResponse | { claimed: true }>(
       scope,
@@ -387,6 +391,7 @@ export class AppearanceService {
       chatId,
       botInstanceId,
       templateKey: APPEARANCE_TEST_TEMPLATE,
+      ...(command.verifyEmojiIds === true ? { verifyEmojiIds: true } : {}),
     });
     const testedAt = this.deps.clock.now();
     // A message that carried no custom emoji proves nothing — refused above, and guarded
@@ -440,6 +445,7 @@ export class AppearanceService {
         const response: AppearanceTestResponse = {
           bot: botView({ ...locked, test: { testedAt, ...outcome } }),
           decoratedSlots: probed.decoratedSlots,
+          ...(probed.emojiIdCheck === undefined ? {} : { emojiIdCheck: probed.emojiIdCheck }),
         };
         await rememberOnce(
           this.deps.idempotency,

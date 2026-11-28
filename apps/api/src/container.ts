@@ -148,6 +148,7 @@ import {
 } from './modules/platform/providers/infrastructure/adapter-registry.js';
 import { RickpanelUsageLoop } from './modules/commerce/provisioning/application/rickpanel-usage-loop.js';
 import { DrizzleRickpanelUsageRepository } from './modules/commerce/provisioning/infrastructure/drizzle-rickpanel-usage.repository.js';
+import { TelegramOutboundAppearance } from './modules/commerce/messaging/infrastructure/telegram-outbound-appearance.js';
 import { ProviderBearerSessions } from './modules/platform/providers/infrastructure/provider-bearer-sessions.js';
 import { panelAuthenticationScope } from './modules/platform/panels/application/probe-core.js';
 // WP-A8: advanced provider settings.
@@ -7133,6 +7134,7 @@ export function createContainer(
    * transport (`telegramSend`), the tenant's template renderer and the bot-token source.
    */
   const broadcastRepository = new DrizzleBroadcastRepository(database.db);
+  const telegramOutboundAppearance = new TelegramOutboundAppearance(appearanceReader, logger);
   const broadcastTransport = new TelegramBroadcastTransport(
     templateResolver,
     botInstances,
@@ -7145,6 +7147,7 @@ export function createContainer(
     richMessageSupport,
     // A refused rich broadcast is recorded like a refused screen: same code, same dedupe.
     opsLog,
+    telegramOutboundAppearance,
   );
   const broadcastFacts = new DrizzleRecipientFactsReader(
     database.db,
@@ -8469,6 +8472,7 @@ export function createContainer(
           botInstances,
           config.TELEGRAM_API_BASE_URL,
           config.NOTIFICATION_SEND_TIMEOUT_MS,
+          telegramOutboundAppearance,
         );
 
   const notificationDispatcher = new NotificationDispatcher(
