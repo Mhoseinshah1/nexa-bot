@@ -99,6 +99,8 @@ export const SERVICE_EVENTS = [
   'RESUME',
   'EXPIRE',
   'RENEW',
+  'ADDON_REACTIVATE',
+  'ADDON_PRESERVE_SUSPENSION',
   'TERMINATE',
 ] as const;
 export type ServiceEvent = (typeof SERVICE_EVENTS)[number];
@@ -113,7 +115,8 @@ export type ServiceEvent = (typeof SERVICE_EVENTS)[number];
  * is exactly the duplicate this state exists to prevent, so the graph does not have
  * one.
  *
- * `EXPIRED` is not terminal: renewal is the product. `TERMINATED` is, and it is the
+ * `EXPIRED` can recover through renewal or an add-on that resolves the last exhausted
+ * entitlement. `TERMINATED` is the terminal state and the
  * only state with no way out — a terminated service that could come back would make
  * "terminate" a word an operator could not rely on.
  */
@@ -140,12 +143,15 @@ export const SERVICE_MACHINE: StateMachineDefinition<ServiceState, ServiceEvent>
     },
     { from: 'UNRECONCILED', to: 'TERMINATED', on: 'TERMINATE' },
     { from: 'ACTIVE', to: 'SUSPENDED', on: 'SUSPEND' },
+    { from: 'ACTIVE', to: 'SUSPENDED', on: 'ADDON_PRESERVE_SUSPENSION' },
     { from: 'ACTIVE', to: 'EXPIRED', on: 'EXPIRE' },
     { from: 'ACTIVE', to: 'TERMINATED', on: 'TERMINATE' },
     { from: 'SUSPENDED', to: 'ACTIVE', on: 'RESUME' },
     { from: 'SUSPENDED', to: 'EXPIRED', on: 'EXPIRE' },
     { from: 'SUSPENDED', to: 'TERMINATED', on: 'TERMINATE' },
     { from: 'EXPIRED', to: 'ACTIVE', on: 'RENEW' },
+    { from: 'EXPIRED', to: 'ACTIVE', on: 'ADDON_REACTIVATE', guard: 'addonEntitlementUsable' },
+    { from: 'EXPIRED', to: 'SUSPENDED', on: 'ADDON_PRESERVE_SUSPENSION' },
     { from: 'EXPIRED', to: 'TERMINATED', on: 'TERMINATE' },
   ],
 };
