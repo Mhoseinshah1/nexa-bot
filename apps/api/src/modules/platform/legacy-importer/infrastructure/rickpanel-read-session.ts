@@ -105,22 +105,26 @@ export interface ReadClock {
 }
 
 /** A wait that ends early, rejecting, when `signal` aborts. */
-export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted === true) {
-      reject(signal.reason as Error);
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason as Error);
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
+export async function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  // Node timers may wake slightly early. Enforce the minimum wait here using
+  // monotonic time, independently of the caller's clock or wall-clock changes.
+  const deadline = performance.now() + ms;
+  let remaining = ms;
+  do {
+    signal?.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason as Error);
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, Math.ceil(remaining));
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    remaining = deadline - performance.now();
+  } while (remaining > 0);
 }
 
 export const realReadClock: ReadClock = Object.freeze({
@@ -205,12 +209,7 @@ export function protectedReadSession(
     if (lastEnd !== null && lastLatency >= SLOW_RESPONSE_MS) {
       earliest = Math.max(earliest, lastEnd + Math.min(lastLatency, MAX_SLOW_GAP_MS));
     }
-    // Node timers can wake before the wall-clock deadline at short intervals.
-    let remaining = earliest - clock.now();
-    while (remaining > 0) {
-      await wait(remaining, 'pace');
-      remaining = earliest - clock.now();
-    }
+    await wait(earliest - now, 'pace');
     stopIfCancelled();
     const start = clock.now();
     lastStart = start;
