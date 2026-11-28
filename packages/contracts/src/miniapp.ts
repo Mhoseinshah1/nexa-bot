@@ -822,8 +822,30 @@ export const miniAppServiceDetailSchema = miniAppServiceSummarySchema.extend({
 });
 export type MiniAppServiceDetail = z.infer<typeof miniAppServiceDetailSchema>;
 
+/** Shared by the Mini App and reseller service drawers. Pages are zero-based. */
+export const RENEWAL_BROWSE_MAX_PAGE = 999;
+export const renewalBrowseQuerySchema = z.object({
+  browse: z.literal('1').optional(),
+  categoryId: idSchema.optional(),
+  page: z.coerce.number().int().min(0).max(RENEWAL_BROWSE_MAX_PAGE).default(0),
+});
+export interface RenewalBrowseSelection {
+  readonly categoryId: string | null;
+  readonly page: number;
+}
+
 export const miniAppServiceOfferSchema = z.object({
   kind: z.enum(MINIAPP_SERVICE_ACTIONS),
+  renewalBrowse: z
+    .object({
+      categoryId: idSchema.nullable(),
+      page: z.number().int().min(0),
+      hasMore: z.boolean(),
+      categories: z.array(
+        z.object({ id: idSchema, name: z.string(), emoji: z.string().nullable() }),
+      ),
+    })
+    .optional(),
   options: z.array(
     z.object({
       /** What a quote names: a package id, a panel plan id, or null for the service's own renewal. */
