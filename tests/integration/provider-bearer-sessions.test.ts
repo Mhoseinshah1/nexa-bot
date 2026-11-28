@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { Redis } from 'ioredis';
-import type { ProviderHttpResult, ProviderTarget } from '@nexa/contracts';
+import type { ProviderHttpRequest, ProviderHttpResult, ProviderTarget } from '@nexa/contracts';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   ProviderBearerSessions,
   bearerLogin,
 } from '../../apps/api/src/modules/platform/providers/infrastructure/provider-bearer-sessions';
 import { RedisProviderDiagnostics } from '../../apps/api/src/modules/platform/providers/infrastructure/redis-provider-diagnostics';
+import { MarzbanAdapter } from '../../apps/api/src/modules/platform/providers/infrastructure/marzban.adapter';
+import { RickpanelAdapter } from '../../apps/api/src/modules/platform/providers/infrastructure/rickpanel.adapter';
 
 const clients = [0, 1].map(
   () =>
@@ -79,12 +81,12 @@ const panel = (authenticationScope = testScope()): ProviderTarget => ({
   credentials: { shape: 'USERNAME_PASSWORD', username: 'operator', password: 'synthetic-secret' },
   authenticationScope,
 });
-const reply = (status: number): ProviderHttpResult => ({
+const reply = (status: number, bodyText = ''): ProviderHttpResult => ({
   ok: true,
   status,
   headers: {},
   setCookie: [],
-  bodyText: '',
+  bodyText,
 });
 const pair = (securityRevision = () => 'default') =>
   [
@@ -101,6 +103,38 @@ afterAll(() => {
 });
 
 describe('distributed provider bearer sessions', () => {
+  it.each(['rickpanel', 'marzban'] as const)(
+    'bounds a %s health probe with a rejected bearer',
+    async (provider) => {
+      const [sessions] = pair();
+      const adapter =
+        provider === 'rickpanel'
+          ? new RickpanelAdapter({}, sessions)
+          : new MarzbanAdapter(sessions);
+      let grants = 0;
+      const send = vi.fn(async (request: ProviderHttpRequest): Promise<ProviderHttpResult> => {
+        if (request.method === 'POST') {
+          grants += 1;
+          return reply(
+            200,
+            JSON.stringify({ access_token: `synthetic-probe-${grants}`, expires_in: 120 }),
+          );
+        }
+        return request.headers?.['authorization'] === 'Bearer synthetic-probe-1'
+          ? reply(401)
+          : reply(200, '{"version":"0.8.4"}');
+      });
+      expect(await adapter.probe(panel(), { send })).toMatchObject({ ok: true, degraded: false });
+      expect(send.mock.calls.map(([request]) => request.method)).toEqual([
+        'POST',
+        'GET',
+        'POST',
+        'GET',
+      ]);
+      expect(send).toHaveBeenCalledTimes(adapter.descriptor.maxRequestsPerProbe);
+    },
+  );
+
   it('makes one grant across replicas and stores ciphertext rather than the token or credentials', async () => {
     const [a, b] = pair();
     const target = panel();

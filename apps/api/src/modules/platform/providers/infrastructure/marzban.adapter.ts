@@ -95,7 +95,7 @@ const DESCRIPTOR: ProviderDescriptor = providerDescriptor('marzban') ?? {
   canonicalName: 'Marzban',
   credentialShape: 'USERNAME_PASSWORD',
   capabilities: ['HEALTH_CHECK'],
-  maxRequestsPerProbe: 2,
+  maxRequestsPerProbe: 4,
   requiredActivationFields: [],
 };
 
