@@ -233,6 +233,13 @@ export type CatalogueAudience =
       readonly tierPrices?: { readonly tierId: string; readonly unpricedListFallback: boolean };
     };
 
+export interface RenewalPlanFilters {
+  readonly panelId: string;
+  readonly currency: string;
+  readonly timeLimited: boolean;
+  readonly audience: CatalogueAudience;
+}
+
 export interface ProductRepository {
   create(
     scope: TenantContext,
@@ -295,16 +302,22 @@ export interface ProductRepository {
    */
   listRenewalPlans(
     scope: TenantContext,
-    query: {
-      readonly panelId: string;
-      readonly currency: string;
-      readonly timeLimited: boolean;
-      readonly audience: CatalogueAudience;
+    query: RenewalPlanFilters & {
       readonly productId?: string;
+      readonly categoryId?: string;
+      readonly offset?: number;
       readonly limit: number;
     },
     tx?: unknown,
   ): Promise<readonly ProductRecord[]>;
+
+  listRenewalCategories(
+    scope: TenantContext,
+    query: RenewalPlanFilters,
+    limit: number,
+    offset: number,
+    tx?: unknown,
+  ): Promise<CustomerPage<ProductCategoryRecord>>;
 
   /** One PAGE of the products inside one category, every predicate applied in SQL. */
   listCustomerProductsInCategory(

@@ -1,3 +1,4 @@
+import { RENEWAL_BROWSE_MAX_PAGE } from '@nexa/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MiniAppServiceAction, MoneyWire, ResellerServiceDetail } from '@nexa/contracts';
@@ -361,9 +362,11 @@ function shortfallOf(error: unknown, currency: MoneyWire['currency']): MoneyWire
 function OfferPicker({ serviceId, kind }: { serviceId: string; kind: MiniAppServiceAction }) {
   const toast = useToast();
   const refresh = useRefreshPanelData();
+  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
   const offer = useQuery({
-    queryKey: ['reseller', 'offer', serviceId, kind],
-    queryFn: () => fetchOffer(serviceId, kind),
+    queryKey: ['reseller', 'offer', serviceId, kind, categoryId, page],
+    queryFn: () => fetchOffer(serviceId, kind, kind === 'RENEW' ? { categoryId, page } : undefined),
   });
   const [picked, setPicked] = useState<number | null>(null);
   // Keys belong to ONE attempt at ONE option: pressing pay again after a failure retries it
@@ -377,7 +380,16 @@ function OfferPicker({ serviceId, kind }: { serviceId: string; kind: MiniAppServ
   }, [picked]);
 
   const options = offer.data?.options ?? [];
-  const offerState = queryState(offer, options.length === 0);
+  const browse = offer.data?.renewalBrowse;
+  const offerState = queryState(
+    offer,
+    options.length === 0 && (browse?.categories.length ?? 0) === 0,
+  );
+  const changePage = (categoryId: string | null, page: number) => {
+    setPicked(null);
+    setCategoryId(categoryId);
+    setPage(page);
+  };
   const chosen = picked === null ? undefined : options[picked];
   const pay = useMutation({
     mutationFn: async () => {
@@ -414,6 +426,54 @@ function OfferPicker({ serviceId, kind }: { serviceId: string; kind: MiniAppServ
       {offerState === 'loading' && <Skeleton rows={2} cols={2} />}
       {offerState === 'error' && <Banner tone="danger">{errorText(offer.error)}</Banner>}
       {offerState === 'empty' && <p className="muted small">{t('web.rp_offer_none')}</p>}
+      {(browse?.categories.length ?? 0) > 0 && (
+        <div className="rp-options">
+          {browse?.categories.map((category) => (
+            <button
+              type="button"
+              className="rp-option"
+              key={category.id}
+              onClick={() => changePage(category.id, 0)}
+            >
+              {category.emoji === null ? category.name : `${category.emoji} ${category.name}`}
+            </button>
+          ))}
+        </div>
+      )}
+      {browse !== undefined && (
+        <div className="rp-actions">
+          {browse.page > 0 && (
+            <button
+              type="button"
+              className="btn"
+              disabled={pay.isPending}
+              onClick={() => changePage(categoryId, page - 1)}
+            >
+              {t('web.rp_renew_previous')}
+            </button>
+          )}
+          {browse.hasMore && browse.page < RENEWAL_BROWSE_MAX_PAGE && (
+            <button
+              type="button"
+              className="btn"
+              disabled={pay.isPending}
+              onClick={() => changePage(categoryId, page + 1)}
+            >
+              {t('web.rp_renew_next')}
+            </button>
+          )}
+          {browse.categoryId !== null && (
+            <button
+              type="button"
+              className="btn"
+              disabled={pay.isPending}
+              onClick={() => changePage(null, 0)}
+            >
+              {t('web.rp_renew_categories')}
+            </button>
+          )}
+        </div>
+      )}
       {options.length > 0 && (
         <div className="rp-options" role="radiogroup" aria-label={heading ?? t('web.rp_tab_renew')}>
           {options.map((option, index) => (
