@@ -20,6 +20,7 @@ import {
   type ProviderUsageOutcome,
   type ProviderUserOutcome,
   type ProviderUserRef,
+  type ProviderWriteContext,
 } from '@nexa/contracts';
 import {
   authenticatedHttp,
@@ -546,6 +547,7 @@ export class MarzbanAdapter implements ProviderAdapter {
     http: ProviderHttpClient,
     ref: ProviderUserRef,
     plan: ProviderAllowancePlan,
+    context?: ProviderWriteContext,
   ): Promise<ProviderStateChangeOutcome> {
     if (plan.expiresAt === null && plan.trafficLimitBytes === null) {
       /*
@@ -561,6 +563,57 @@ export class MarzbanAdapter implements ProviderAdapter {
 
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
+
+    if (context?.independentAddon !== undefined) {
+      // In stock Marzban an allowance write can mark an exhausted account active
+      // until its status job catches up. The HTTP handler repopulates Xray in that
+      // interval. Verify the authoritative status before making this independent write.
+      const current = await auth.http.send({
+        method: 'GET',
+        path: `${USER_PATH}/${encodeURIComponent(ref.username)}`,
+        headers: { authorization: `Bearer ${auth.token}` },
+      });
+      if (!current.ok) {
+        // A lookup failure proves the mutation has not been sent.
+        return current.failure === 'TIMEOUT'
+          ? { ok: false, failure: 'UNREACHABLE', status: null }
+          : outcomeFromTransport(current);
+      }
+      if (current.status === 404) return { ok: true, found: false };
+      if (current.status < 200 || current.status >= 300) return outcomeFromStatus(current.status);
+      const record = parseJson(current.bodyText);
+      const usage = record === null ? null : usageFromUser(record);
+      const status = record?.['status'];
+      if (
+        record === null ||
+        usage === null ||
+        record['username'] !== ref.username ||
+        !('data_limit' in record) ||
+        !('expire' in record) ||
+        (status !== 'active' &&
+          status !== 'disabled' &&
+          status !== 'limited' &&
+          status !== 'expired' &&
+          status !== 'on_hold')
+      )
+        return { ok: false, failure: 'PROVIDER_REFUSED', status: null };
+
+      const wouldEnableWithoutTraffic =
+        context.independentAddon === 'ADD_TIME' &&
+        (status === 'expired' || status === 'active') &&
+        usage.totalBytes !== null &&
+        usage.usedBytes >= usage.totalBytes;
+      const wouldEnableWithoutTime =
+        context.independentAddon === 'ADD_TRAFFIC' &&
+        (status === 'limited' || status === 'active') &&
+        usage.expiresAt !== null &&
+        usage.expiresAt.getTime() <= Date.now() &&
+        (plan.trafficLimitBytes === 0n ||
+          (plan.trafficLimitBytes !== null && plan.trafficLimitBytes > usage.usedBytes));
+      if (wouldEnableWithoutTraffic || wouldEnableWithoutTime) {
+        return { ok: false, failure: 'PROVIDER_REFUSED', status: null };
+      }
+    }
 
     const body: Record<string, unknown> = {};
     if (plan.expiresAt !== null) {
