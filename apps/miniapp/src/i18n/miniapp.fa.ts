@@ -188,6 +188,8 @@ export const MINIAPP_FA = {
     'ارسال تصویر به تلگرام انجام نشد. اگر ربات را تا حالا استارت نکرده‌اید، یک بار ربات را باز کنید و دوباره تلاش کنید.',
 
   'miniapp.pay_title': 'وضعیت پرداخت',
+  'miniapp.pay_renewal_pending': 'تمدید سرویس در حال اعمال است.',
+  'miniapp.pay_renewal_traffic': 'حجم خریداری‌شده در تمدید: {traffic}',
   'miniapp.pay_waiting': 'در انتظار پرداخت',
   'miniapp.pay_preparing': 'درگاه پرداخت در حال آماده شدن است…',
   'miniapp.pay_open_gateway': 'رفتن به صفحهٔ پرداخت',

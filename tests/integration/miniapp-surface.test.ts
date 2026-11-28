@@ -15,6 +15,8 @@ import {
   miniAppOrderSchema,
   miniAppPath,
   miniAppPaymentRoutesResponseSchema,
+  miniAppPaymentStatusSchema,
+  miniAppWalletPayResponseSchema,
   miniAppServiceDetailSchema,
   miniAppServiceOfferSchema,
   miniAppServicesResponseSchema,
@@ -729,7 +731,18 @@ describe('the mini-app surface', () => {
         orderId: renewal.id,
       });
       expect(renewed.statusCode, renewed.body).toBe(201);
+      const { paymentId } = miniAppWalletPayResponseSchema.parse(JSON.parse(renewed.body));
+      const paymentStatus = async () =>
+        miniAppPaymentStatusSchema.parse(
+          JSON.parse((await call(token, 'GET', MINIAPP_ROUTES.payment, { paymentId })).body),
+        );
+      expect((await paymentStatus()).renewal).toEqual({ state: 'PENDING' });
       await ctx.container.provisionerLoop.tick();
+      const receipt = (await paymentStatus()).renewal;
+      expect(receipt).toEqual({
+        state: 'SUCCEEDED',
+        purchasedTrafficBytes: String(50n * GIB),
+      });
       const miniLog = await opsLogSince(miniMarker);
       const miniCodes = await opsCodesSince(miniMarker);
 
@@ -748,6 +761,7 @@ describe('the mini-app surface', () => {
       expect(miniLog.length, 'the purchase and the renewal are logged').toBeGreaterThan(0);
       const miniService = await services.findById(tenantA, serviceId);
       expect(miniService?.state).toBe('ACTIVE');
+      expect(miniService?.trafficLimitBytes).toBe(100n * GIB);
       expect(miniService?.expiresAt?.getTime()).toBeGreaterThan(Date.now() + 55 * 86_400_000);
 
       // --- and the mini app is recorded as the source of every one of its rows ------------

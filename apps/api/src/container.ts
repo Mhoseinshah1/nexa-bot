@@ -1179,6 +1179,7 @@ export interface MiniAppSurfaceDeps {
   readonly sessions: MiniAppSessionService;
   readonly rateLimit: MiniAppRateLimiter;
   readonly receipts: MiniAppReceiptService;
+  readonly renewals: Pick<DrizzleRenewalFactsReader, 'receiptForOrder'>;
   /** Round 11, B1: the customer's notification centre (feature `notification_centre`). */
   readonly notificationCentre: NotificationCentreService;
   readonly checkout: CheckoutService;
@@ -3749,6 +3750,7 @@ export function createContainer(
    * decrypting anything.
    */
   const serviceRepository = new DrizzleServiceRepository(database.db);
+  const renewalFacts = new DrizzleRenewalFactsReader(database.db);
   const purchaseTitle = async (scope: TenantContext, orderId: string) =>
     (await serviceRepository.purchaseTitles(scope, [orderId])).get(orderId) ?? null;
   const operationRepository = new DrizzleOperationRepository(database.db);
@@ -6983,7 +6985,7 @@ export function createContainer(
       // WP-A9: the wallet alert's and the two pending reminders' send-time values.
       reminderFacts: new DrizzleCustomerReminderFactsReader(database.db),
       // R2 (item 11): the renewal result's facts, and the payment screens closed before it.
-      renewals: new DrizzleRenewalFactsReader(database.db),
+      renewals: renewalFacts,
       /*
        * FIX-08: and the order's outcome edited onto its payment message, once nothing else
        * can still be editing it — the messenger's own request timeout plus a margin.
@@ -9961,6 +9963,7 @@ export function createContainer(
     }),
   };
   const miniApp: MiniAppSurfaceDeps = {
+    renewals: renewalFacts,
     sessions: miniAppSessions,
     rateLimit: new MiniAppRateLimiter({ counter: miniAppCounter, clock, ids }),
     receipts: new MiniAppReceiptService({

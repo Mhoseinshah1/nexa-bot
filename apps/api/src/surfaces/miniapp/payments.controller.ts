@@ -33,7 +33,7 @@ export class MiniAppPaymentsController {
   /**
    * What the customer may know about their payment, from reads the bot already makes: the
    * payment's own state, the gateway attempt, whether a receipt was filed, and the order.
-   * There is no timeline: an outcome reaches the customer through the bot's notifications.
+   * For a paid renewal, the same fulfilment and purchase facts used by the bot's receipt.
    */
   @Get(MINIAPP_ROUTES.payment)
   async status(
@@ -65,12 +65,17 @@ export class MiniAppPaymentsController {
             customerId: customer.id,
             orderId: payment.orderId,
           });
+    const renewal =
+      payment.state === 'CONFIRMED' && order?.purpose === 'RENEW'
+        ? await this.container.miniApp.renewals.receiptForOrder(scope, customer.id, order.id)
+        : null;
     return {
       paymentId: payment.id,
       method: payment.method,
       state: payment.state,
       transferPending: payment.method === 'MANUAL_TRANSFER' && payment.state === 'PENDING',
       receiptFiled,
+      ...(renewal === null ? {} : { renewal }),
       gateway:
         attempt === null
           ? null

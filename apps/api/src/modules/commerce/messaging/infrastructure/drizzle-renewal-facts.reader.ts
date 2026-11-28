@@ -3,13 +3,28 @@ import {
   money,
   paymentTrackingCode,
   type CurrencyCode,
+  type OperationState,
   type TemplateValues,
   type TenantContext,
+  type UserId,
 } from '@nexa/contracts';
+import { operationHasEnded } from '../../provisioning/application/provisioning.service.js';
 import { balanceInCommitOrder } from '../../wallet/infrastructure/balance-in-commit-order.js';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+
+const purchasedTraffic = sql`
+  CASE WHEN o.purpose = 'RENEW'
+       THEN COALESCE(action.purchased_traffic_bytes, o.line_traffic_bytes)::text
+  END
+`;
+
+const renewalPurchaseJoin = sql`
+  LEFT JOIN service_commercial_actions action
+    ON action.tenant_id = op.tenant_id AND action.order_id = o.id
+   AND action.service_id = op.service_id AND action.kind = 'RENEW'
+`;
 
 /**
  * R2 (v0.3.5 real-test item 11): what the renewal result (`SERVICE_RENEWED`) renders, read at
@@ -20,6 +35,7 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
  *
  *   - the account name: the service's `provider_username`, as the service card shows it;
  *   - the duration: the order's frozen `line_duration_days`, what the customer bought;
+ *   - the traffic: the paid renewal action or its renewal order's frozen line;
  *   - the new expiry: the operation's own `target_expires_at`, the absolute value the renewal
  *     was written to make true (a later renewal cannot rewrite it), else the service's expiry;
  *   - the tracking code: the reference of the CONFIRMED payment that paid for the order.
@@ -69,10 +85,12 @@ export class DrizzleRenewalFactsReader {
              COALESCE(op.target_expires_at, s.expires_at) AS expires_at,
              op.order_id,
              o.line_duration_days,
+             ${purchasedTraffic} AS purchased_traffic,
              pay.payment_reference, pay.payment_code
       FROM provisioning_operations op
       JOIN services s ON s.tenant_id = op.tenant_id AND s.id = op.service_id
       LEFT JOIN orders o ON o.tenant_id = op.tenant_id AND o.id = op.order_id
+      ${renewalPurchaseJoin}
       LEFT JOIN LATERAL (
         SELECT p.reference AS payment_reference, p.code AS payment_code FROM payments p
          WHERE p.tenant_id = op.tenant_id
@@ -92,6 +110,7 @@ export class DrizzleRenewalFactsReader {
           expires_at: string | Date | null;
           order_id: string | null;
           line_duration_days: number | string | null;
+          purchased_traffic: string | null;
           payment_reference: string | null;
           payment_code: string | null;
         }
@@ -105,6 +124,9 @@ export class DrizzleRenewalFactsReader {
         ...(row.line_duration_days === null
           ? {}
           : { durationDays: Number(row.line_duration_days) }),
+        ...(row.purchased_traffic === null
+          ? {}
+          : { renewedTraffic: BigInt(row.purchased_traffic) }),
         ...(row.expires_at === null ? {} : { expiresAt: new Date(row.expires_at) }),
         // The PUBLIC tracking code (PR-C), never the stored reference.
         ...(row.payment_reference === null
@@ -117,6 +139,40 @@ export class DrizzleRenewalFactsReader {
             }),
       },
     };
+  }
+
+  /** Fulfilment of the customer's paid renewal, as shown on their Mini App payment screen. */
+  async receiptForOrder(
+    scope: TenantContext,
+    customerId: UserId,
+    orderId: string,
+  ): Promise<
+    | { readonly state: 'PENDING' }
+    | { readonly state: 'SUCCEEDED'; readonly purchasedTrafficBytes: string }
+    | null
+  > {
+    const tenantId = requireTenantId(scope);
+    const result = await this.db.execute<{
+      state: OperationState;
+      next_attempt_at: Date | null;
+      purchased_traffic: string | null;
+    }>(sql`
+      SELECT op.state, op.next_attempt_at, ${purchasedTraffic} AS purchased_traffic
+        FROM provisioning_operations op
+        JOIN orders o ON o.tenant_id = op.tenant_id AND o.id = op.order_id
+        ${renewalPurchaseJoin}
+       WHERE op.tenant_id = ${tenantId} AND op.order_id = ${orderId}
+         AND o.customer_id = ${customerId} AND o.purpose = 'RENEW' AND o.state = 'PAID'
+         AND op.type = 'RENEW'
+       ORDER BY op.created_at DESC, op.id DESC LIMIT 1`);
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    if (row.state === 'SUCCEEDED' && row.purchased_traffic !== null) {
+      return { state: 'SUCCEEDED', purchasedTrafficBytes: row.purchased_traffic };
+    }
+    return operationHasEnded({ state: row.state, nextAttemptAt: row.next_attempt_at })
+      ? null
+      : { state: 'PENDING' };
   }
 
   /**

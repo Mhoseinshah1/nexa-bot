@@ -620,6 +620,12 @@ export const miniAppPaymentStatusSchema = z.object({
   transferPending: z.boolean(),
   receiptFiled: z.boolean(),
   gateway: miniAppGatewayAttemptSchema.nullable(),
+  renewal: z
+    .discriminatedUnion('state', [
+      z.object({ state: z.literal('PENDING') }),
+      z.object({ state: z.literal('SUCCEEDED'), purchasedTrafficBytes: bytesSchema }),
+    ])
+    .optional(),
   order: z
     .object({ id: idSchema, code: z.string(), state: z.enum(ORDER_STATES), title: z.string() })
     .nullable(),

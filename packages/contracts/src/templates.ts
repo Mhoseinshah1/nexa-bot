@@ -8110,6 +8110,13 @@ export const TEMPLATES = [
         repeatable: false,
       },
       {
+        token: 'renewedTraffic',
+        type: 'TRAFFIC_LIMIT',
+        description: 'Traffic purchased by this renewal. Zero represents an unlimited purchase.',
+        required: false,
+        repeatable: false,
+      },
+      {
         token: 'expiresAt',
         type: 'DATETIME',
         description: 'The new expiry the renewal left the service at. Absent when it has none.',

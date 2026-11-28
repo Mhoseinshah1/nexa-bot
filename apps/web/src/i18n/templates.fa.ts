@@ -537,6 +537,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   total: 'مبلغ کل',
   traffic: 'حجم',
   totalTraffic: 'کل حجم',
+  renewedTraffic: 'حجم خریداری‌شده در تمدید',
   totalTrafficBytes: 'کل حجم',
   trafficBytes: 'حجم',
   trafficLimit: 'سقف حجم',
