@@ -2465,6 +2465,13 @@
       "when": 1795852142232,
       "tag": "0351_bot_telegram_menu",
       "breakpoints": true
+    },
+    {
+      "idx": 352,
+      "version": "7",
+      "when": 1795862134195,
+      "tag": "0352_addon_execution_expiry",
+      "breakpoints": true
     }
   ]
 }

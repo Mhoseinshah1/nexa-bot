@@ -169,7 +169,7 @@ function safeVersion(value: unknown): string | null {
  * `readRecordUsage`, shared with Marzban (WP15 G5).
  */
 function usageFromUser(record: Record<string, unknown>): ProviderUsage | null {
-  const read = readRecordUsage(record, RICKPANEL_USAGE);
+  const read = readRecordUsage(record, { ...RICKPANEL_USAGE, includeDisabled: true });
   return read.ok ? read.usage : null;
 }
 

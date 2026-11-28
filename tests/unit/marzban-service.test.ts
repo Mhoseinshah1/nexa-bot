@@ -457,10 +457,11 @@ describe('the Marzban adapter — applying an allowance', () => {
 
   it('does not re-enable an account somebody switched off', async () => {
     panel.seed({ username: 'alw-5', status: 'disabled', dataLimit: 1_000 });
-    await adapter.applyAllowance(target(), http(), ref('alw-5'), {
+    const result = await adapter.applyAllowance(target(), http(), ref('alw-5'), {
       expiresAt: future(30),
       trafficLimitBytes: 9_000n,
     });
+    expect(result).toMatchObject({ ok: true, found: true, usage: { disabled: true } });
     /*
      * Measured on the real panel and mirrored by the fake: neither field re-enables a
      * `disabled` account. A commercial action on a SUSPENDED service tops up an

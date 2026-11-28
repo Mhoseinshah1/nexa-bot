@@ -173,7 +173,7 @@ type MarzbanAuth = { readonly ok: true; readonly token: string } | ProviderFailu
 function usageFromUser(record: Record<string, unknown>): ProviderUsage | null {
   // Numbers or canonical numeric strings, `used_traffic` required, `expire` in SECONDS:
   // one reading shared with RickPanel (WP15 G5).
-  const read = readRecordUsage(record, MARZBAN_USAGE);
+  const read = readRecordUsage(record, { ...MARZBAN_USAGE, includeDisabled: true });
   return read.ok ? read.usage : null;
 }
 

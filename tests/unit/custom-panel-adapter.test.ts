@@ -519,6 +519,39 @@ describe('applyAllowance — POST …/allowance', () => {
     expect(bridge.accounts.get(REF.username)?.expiresAt).toBe('2026-12-25T08:13:20Z');
   });
 
+  it('tops up a disabled expired account without changing its counter, identity or expiry', async () => {
+    const expired = '2026-11-10T08:13:20Z';
+    bridge.seed({
+      username: REF.username,
+      nexaRef: REF.clientId,
+      disabled: true,
+      expiresAt: expired,
+      limitBytes: 5_000n,
+      usedBytes: 4_000n,
+      linkSeq: 3,
+    });
+    const result = await adapter.applyAllowance(
+      target(),
+      http(),
+      REF,
+      { expiresAt: null, trafficLimitBytes: 7_000n },
+      { operationId: op() },
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      found: true,
+      usage: { disabled: true, usedBytes: 4_000n, totalBytes: 7_000n },
+    });
+    expect(bridge.accounts.get(REF.username)).toMatchObject({
+      disabled: true,
+      usedBytes: 4_000n,
+      limitBytes: 7_000n,
+      expiresAt: expired,
+      nexaRef: REF.clientId,
+      linkSeq: 3,
+    });
+  });
+
   it('a lost answer, retried under the SAME operation id, is applied once', async () => {
     await created();
     const operationId = op();
