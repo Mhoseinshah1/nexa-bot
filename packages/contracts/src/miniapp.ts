@@ -10,6 +10,7 @@ import { LEDGER_DIRECTIONS, LEDGER_REASONS } from './ledger.js';
 import { GIFT_CARD_CODE_INPUT_MAX_LENGTH } from './gift-cards.js';
 import { QR_PAYLOAD_KINDS } from './panel-qr.js';
 import { START_CAPTCHA_QUESTION_KINDS } from './anti-abuse.js';
+import { SERVICE_SEARCH_MAX_LENGTH } from './customer-ux.js';
 
 /**
  * The customer's Telegram Mini App (Round 9, C5): its paths, its wire shapes and its bounds.
@@ -127,7 +128,9 @@ export const MINIAPP_ROUTES = {
   paymentStarsInvoice: '/payments/:paymentId/stars-invoice',
   payments: '/payments',
   services: '/services',
+  servicesSearch: '/services/search',
   service: '/services/:serviceId',
+  serviceNote: '/services/:serviceId/note',
   serviceQr: '/services/:serviceId/qr',
   // R11 A4: one named QR of a service (`SUB_LINK` or `SINGBOX`) on a panel that offers both.
   serviceQrKind: '/services/:serviceId/qr/:kind',
@@ -654,12 +657,42 @@ export const miniAppCursorQuerySchema = z.object({
 export const MINIAPP_SERVICE_ACTIONS = ['RENEW', 'ADD_TRAFFIC', 'ADD_TIME'] as const;
 export type MiniAppServiceAction = (typeof MINIAPP_SERVICE_ACTIONS)[number];
 
+export const miniAppServiceSearchRequestSchema = miniAppPageQuerySchema
+  .extend({
+    page: z.coerce.number().int().min(0).max(1_000_000).default(0),
+    query: z
+      .string()
+      .trim()
+      .min(1)
+      .max(SERVICE_SEARCH_MAX_LENGTH * 2)
+      .refine((value) => [...value].length <= SERVICE_SEARCH_MAX_LENGTH),
+  })
+  .strict();
+
+export const miniAppServiceNoteRequestSchema = z
+  .object({
+    // Allow a full Telegram-size text input. The shared writer applies the stored-note bound.
+    note: z
+      .string()
+      .max(4096 * 2)
+      .nullable(),
+  })
+  .strict();
+
+export const miniAppServiceNoteResponseSchema = z.object({
+  note: z.string().nullable(),
+  changed: z.boolean(),
+});
+export type MiniAppServiceNoteResponse = z.infer<typeof miniAppServiceNoteResponseSchema>;
+
 export const miniAppServiceSummarySchema = z.object({
   id: idSchema,
   code: z.string().nullable(),
   title: z.string(),
   state: z.enum(SERVICE_STATES),
   username: z.string(),
+  /** Private to the authenticated service owner. Absent on API versions before editing. */
+  customerNote: z.string().nullable().optional(),
   trafficUsedBytes: bytesSchema,
   trafficLimitBytes: bytesSchema,
   expiresAt: isoSchema.nullable(),

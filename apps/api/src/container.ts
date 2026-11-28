@@ -3825,6 +3825,7 @@ export function createContainer(
     audit,
     clock,
     ids,
+    idempotency,
     operationId: (key) => operationIdFor('provider', key),
     // The same tenant kill switch every other write path reads.
     scopeActivity: tenants,

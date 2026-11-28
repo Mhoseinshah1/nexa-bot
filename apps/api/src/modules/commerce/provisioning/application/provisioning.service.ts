@@ -23,6 +23,7 @@ import {
   type AuditWriter,
   type Clock,
   type IdGenerator,
+  type IdempotencyStore,
   type OperationId,
   type OperationTarget,
   type OrderId,
@@ -35,6 +36,9 @@ import {
 } from '@nexa/contracts';
 import { OPERATION_LEGAL_FROM } from './provision-executor.js';
 import { serviceIdOrNotFound } from './service-id.js';
+import { cleanCustomerNote, normaliseCustomerNote } from '../domain/customer-note.js';
+import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { PanelSalesGate } from '../../../platform/panels/application/panel-sales-gate.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
@@ -82,6 +86,7 @@ export interface ProvisioningServiceDeps {
   readonly uow: UnitOfWork<TransactionScope>;
   readonly clock: Clock;
   readonly ids: IdGenerator;
+  readonly idempotency: IdempotencyStore;
   /** Derives an operation id from a retry-stable key. Bound in the container. */
   readonly operationId: (idempotencyKey: string) => OperationId;
   /** The tenant kill switch, read inside every write transaction. */
@@ -738,10 +743,7 @@ export class ProvisioningService {
   /**
    * One of a customer's own services, refusing anybody else's.
    *
-   * The ownership check is a comparison against the row, not a filter on the query,
-   * so a customer asking for an id they do not own gets `SERVICE_NOT_FOUND` — the same
-   * answer as an id that does not exist. Telling them apart would let somebody
-   * enumerate another tenant's service ids by watching which refusal comes back.
+   * A missing service and a service outside the customer's ownership have the same response.
    */
   async getForCustomer(
     scope: TenantContext,
@@ -796,6 +798,7 @@ export class ProvisioningService {
     scope: TenantContext,
     customerId: UserId,
     pageNumber: number,
+    query?: string,
   ): Promise<{
     readonly items: readonly ServiceRecord[];
     readonly page: number;
@@ -803,18 +806,24 @@ export class ProvisioningService {
     readonly count: number;
   }> {
     const size = SERVICES_LIST_PAGE_SIZE;
+    const term = query === undefined ? '' : cleanCustomerNote(query);
+    if (query !== undefined && term === '') return { items: [], page: 1, pages: 1, count: 0 };
+    const filter = term === '' ? {} : { query: term };
+    const number = Math.max(1, Math.trunc(pageNumber) || 1);
     const first = await this.deps.services.pageForCustomer(scope, customerId, {
-      number: Math.max(1, Math.trunc(pageNumber) || 1),
+      number,
       size,
+      ...filter,
     });
     const pages = Math.max(1, Math.ceil(first.count / size));
-    const wanted = Math.min(Math.max(1, Math.trunc(pageNumber) || 1), pages);
-    if (wanted === Math.max(1, Math.trunc(pageNumber) || 1)) {
+    const wanted = Math.min(number, pages);
+    if (wanted === number) {
       return { items: first.items, page: wanted, pages, count: first.count };
     }
     const clamped = await this.deps.services.pageForCustomer(scope, customerId, {
       number: wanted,
       size,
+      ...filter,
     });
     return { items: clamped.items, page: wanted, pages, count: clamped.count };
   }
@@ -864,24 +873,21 @@ export class ProvisioningService {
   }
 
   /**
-   * The customer's OWN services whose username starts with the typed text. The text is
-   * canonicalised the way usernames are stored (lowercase); the repository puts the
-   * tenant and the customer in the WHERE.
+   * The customer's listed username prefixes and private notes use the same search as pages.
    */
   async searchForCustomer(
     scope: TenantContext,
     customerId: UserId,
     query: string,
   ): Promise<readonly ServiceRecord[]> {
-    const prefix = query.trim().toLowerCase();
-    if (prefix.length === 0) return [];
-    return this.deps.services.searchForCustomer(scope, customerId, prefix, SERVICES_LIST_PAGE_SIZE);
+    const term = cleanCustomerNote(query);
+    if (term.length === 0) return [];
+    return this.deps.services.searchForCustomer(scope, customerId, term, SERVICES_LIST_PAGE_SIZE);
   }
 
   /**
    * The customer's own note on their own service (customer UX completion §H4). Bounded,
-   * control characters stripped, and written with the ownership in the UPDATE's WHERE.
-   * Not provider identity and not provisioning input: nothing reads it but the card.
+   * normalized, and audited with the previous value from the locked row.
    */
   async setCustomerNote(
     scope: TenantContext,
@@ -889,9 +895,10 @@ export class ProvisioningService {
     customerId: UserId,
     serviceId: string,
     note: string | null,
+    idempotencyKey?: string,
   ): Promise<{ readonly changed: boolean; readonly note: string | null }> {
     await this.deps.guard.check(scope, actor, CUSTOMER_ROTATION_PERMISSION);
-    const service = await this.getForCustomer(scope, customerId, serviceId);
+    const id = serviceIdOrNotFound(serviceId);
     const cleaned = note === null ? null : normaliseCustomerNote(note);
     if (cleaned !== null && cleaned.length === 0) {
       throw errors.validation(
@@ -907,32 +914,63 @@ export class ProvisioningService {
           'That tenant has stopped accepting work.',
         );
       }
-      const now = this.deps.clock.now();
-      const changed = await this.deps.services.setCustomerNote(
-        scope,
-        customerId,
-        service.id,
-        cleaned,
-        now,
-        tx,
-      );
-      if (!changed) {
+      const service = await this.deps.services.findForCustomer(scope, customerId, id, tx, {
+        forUpdate: true,
+      });
+      if (service === null) {
         throw errors.notFound(COMMERCE_ERROR_CODES.SERVICE_NOT_FOUND, 'Unknown service.');
       }
-      await this.deps.audit.record(
-        scope,
-        actor,
-        {
-          action: 'service.customer_note',
-          entityType: 'Service',
-          entityId: service.id,
-          before: { note: service.customerNote },
-          after: { note: cleaned },
-          result: 'SUCCESS',
-        },
-        tx,
-      );
-      return { changed: service.customerNote !== cleaned, note: cleaned };
+      const requestHash =
+        idempotencyKey === undefined ? null : hashRequest({ id, customerId, cleaned });
+      if (idempotencyKey !== undefined && requestHash !== null) {
+        const prior = await this.deps.idempotency.find<{ changed: boolean }>(
+          scope,
+          actor.surface,
+          idempotencyKey,
+          requestHash,
+          tx,
+        );
+        if (prior !== null) return { changed: prior.result.changed, note: service.customerNote };
+      }
+      const changed = service.customerNote !== cleaned;
+      if (changed) {
+        const updated = await this.deps.services.setCustomerNote(
+          scope,
+          customerId,
+          id,
+          cleaned,
+          this.deps.clock.now(),
+          tx,
+        );
+        if (!updated) {
+          throw errors.notFound(COMMERCE_ERROR_CODES.SERVICE_NOT_FOUND, 'Unknown service.');
+        }
+        await this.deps.audit.record(
+          scope,
+          actor,
+          {
+            action: 'service.customer_note',
+            entityType: 'Service',
+            entityId: id,
+            before: { note: service.customerNote },
+            after: { note: cleaned },
+            result: 'SUCCESS',
+          },
+          tx,
+        );
+      }
+      if (idempotencyKey !== undefined && requestHash !== null) {
+        await rememberOnce(
+          this.deps.idempotency,
+          scope,
+          actor.surface,
+          idempotencyKey,
+          requestHash,
+          { changed },
+          tx,
+        );
+      }
+      return { changed, note: cleaned };
     });
   }
 
@@ -2536,18 +2574,6 @@ function recordableDeviceLimit(limit: number | null): number | null {
 
 /** Kept honest: the sentinel the schema stores for an unlimited allowance is zero. */
 export const UNLIMITED_TRAFFIC_SENTINEL = UNLIMITED_TRAFFIC_BYTES;
-
-/**
- * A note as stored: trimmed, control characters and line breaks collapsed to spaces,
- * cut at the bound in CODE POINTS (never inside a surrogate pair).
- */
-export function normaliseCustomerNote(raw: string): string {
-  const flat = raw
-    .replace(/[\p{Cc}\p{Cf}]+/gu, ' ')
-    .replace(/\s+/gu, ' ')
-    .trim();
-  return Array.from(flat).slice(0, SERVICE_NOTE_MAX_LENGTH).join('');
-}
 
 /**
  * Round N (Codex review of #116): an operation that has ended — SUCCEEDED, ABANDONED, or

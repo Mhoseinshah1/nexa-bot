@@ -33,3 +33,14 @@ export function normaliseCustomerNote(raw: string): string {
   }
   return cleanCustomerNote(cleaned.slice(0, end));
 }
+
+/** A compact label preview, bounded without splitting a joined Persian or emoji character. */
+export function customerNotePreview(raw: string): string {
+  const cleaned = cleanCustomerNote(raw);
+  let count = 0;
+  for (const { index } of graphemes.segment(cleaned)) {
+    if (count === 24) return `${cleanCustomerNote(cleaned.slice(0, index))}…`;
+    count += 1;
+  }
+  return cleaned;
+}

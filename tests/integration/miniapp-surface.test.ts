@@ -1228,13 +1228,14 @@ describe('the mini-app surface', () => {
       const serviceId = miniAppServicesResponseSchema.parse(
         JSON.parse((await call(alice, 'GET', MINIAPP_ROUTES.services)).body),
       ).items[0]?.id as string;
-      const serviceRoutes: ['GET' | 'POST', string, Record<string, string>, unknown?][] = [
+      const serviceRoutes: ['GET' | 'POST' | 'PUT', string, Record<string, string>, unknown?][] = [
         ['GET', MINIAPP_ROUTES.service, { serviceId }],
         ['GET', MINIAPP_ROUTES.serviceQr, { serviceId }],
         ['GET', MINIAPP_ROUTES.serviceOffer, { serviceId, kind: 'RENEW' }],
         ['POST', MINIAPP_ROUTES.serviceQuote, { serviceId }, { kind: 'RENEW' }],
         ['GET', MINIAPP_ROUTES.serviceLocations, { serviceId }],
         ['POST', MINIAPP_ROUTES.serviceLocation, { serviceId }, { locationId: serviceId }],
+        ['PUT', MINIAPP_ROUTES.serviceNote, { serviceId }, { note: 'foreign' }],
       ];
       for (const [method, route, params, body] of serviceRoutes) {
         const refused = await call(bob, method, route, params, body);
@@ -1245,6 +1246,73 @@ describe('the mini-app surface', () => {
           JSON.parse((await call(bob, 'GET', MINIAPP_ROUTES.services)).body),
         ).total,
       ).toBe(0);
+
+      const note = 'دفتر می‌روم 👩🏾‍💻 %_';
+      const write = (value: string | null, idempotencyKey: string) =>
+        inject({
+          method: 'PUT',
+          url: `${MINIAPP_API_PREFIX}${miniAppPath(MINIAPP_ROUTES.serviceNote, { serviceId })}`,
+          headers: { authorization: `Bearer ${alice}`, 'idempotency-key': idempotencyKey },
+          payload: { note: value },
+        });
+      const writeKey = key();
+      const saved = await write(note, writeKey);
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(JSON.parse(saved.body)).toEqual({ changed: true, note });
+      expect(
+        JSON.parse((await call(alice, 'GET', MINIAPP_ROUTES.service, { serviceId })).body),
+      ).toMatchObject({ customerNote: note });
+      const find = (token: string, query: string) =>
+        call(token, 'POST', MINIAPP_ROUTES.servicesSearch, {}, { query });
+      const matches = await find(alice, 'می‌روم');
+      expect(matches.statusCode, matches.body).toBe(200);
+      expect(miniAppServicesResponseSchema.parse(JSON.parse(matches.body)).items).toMatchObject([
+        { id: serviceId, customerNote: note },
+      ]);
+      expect(JSON.parse((await find(bob, 'می‌روم')).body).items).toEqual([]);
+      expect(JSON.parse((await find(alice, 'not found %_')).body).items).toEqual([]);
+
+      const changedNote = 'ویرایش از ربات';
+      await ctx.container.provisioning.setCustomerNote(
+        tenantA,
+        systemActor('telegram-note'),
+        await customerIdOf(700401),
+        serviceId,
+        changedNote,
+      );
+      // A delayed retry of the original PUT keeps the newer Telegram edit.
+      expect(JSON.parse((await write(note, writeKey)).body)).toMatchObject({ note: changedNote });
+      expect(
+        JSON.parse((await call(alice, 'GET', MINIAPP_ROUTES.services)).body).items[0],
+      ).toMatchObject({ customerNote: changedNote });
+      const removed = await write(null, key());
+      expect(removed.statusCode, removed.body).toBe(200);
+      expect(JSON.parse(removed.body)).toEqual({ changed: true, note: null });
+      expect(JSON.parse((await find(alice, changedNote)).body).items).toEqual([]);
+
+      const audit = await ctx.container.database.db.execute(sql`
+        SELECT before->>'note' AS previous, after->>'note' AS next, source_surface
+          FROM audit_logs WHERE action = 'service.customer_note' AND entity_id = ${serviceId}
+         ORDER BY occurred_at, id`);
+      expect(audit.rows).toEqual([
+        { previous: null, next: note, source_surface: 'MINI_APP' },
+        { previous: note, next: changedNote, source_surface: 'TELEGRAM' },
+        { previous: changedNote, next: null, source_surface: 'MINI_APP' },
+      ]);
+
+      const concurrent = await Promise.all([write('اول', key()), write('دوم', key())]);
+      for (const response of concurrent) expect(response.statusCode, response.body).toBe(200);
+      const ordered = await ctx.container.database.db.execute<{
+        previous: string | null;
+        next: string;
+      }>(sql`
+        SELECT before->>'note' AS previous, after->>'note' AS next
+          FROM audit_logs WHERE action = 'service.customer_note' AND entity_id = ${serviceId}
+          AND after->>'note' IN ('اول', 'دوم')
+         ORDER BY occurred_at, id`);
+      expect(new Set(ordered.rows.map((row) => row.next))).toEqual(new Set(['اول', 'دوم']));
+      expect(ordered.rows[0]?.previous).toBeNull();
+      expect(ordered.rows[1]?.previous).toBe(ordered.rows[0]?.next);
 
       const categories = JSON.parse(
         (await call(alice, 'GET', MINIAPP_ROUTES.ticketCategories)).body,

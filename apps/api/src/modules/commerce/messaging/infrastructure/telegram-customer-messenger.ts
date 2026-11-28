@@ -1468,13 +1468,17 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       const category = categoryOf(button);
       // R11 A9 + hotfix: a personally discounted line shows ONE price, isolated, and the percent.
       const discount = 'data' in button ? button.personalDiscount : undefined;
-      const label =
+      const rendered =
         discount === undefined
           ? await this.labelText(scope, button.label)
           : `${await this.labelText(scope, button.label, true)} ${await this.personalDiscountButtonSuffix(
               scope,
               discount.percent,
             )}`;
+      const label =
+        'data' in button && button.serviceNote !== undefined
+          ? `${rendered} | \u2068${button.serviceNote}\u2069`
+          : rendered;
       // Item 2: a category's `after` emoji follows its label; with none the label is unchanged.
       const text =
         category === undefined

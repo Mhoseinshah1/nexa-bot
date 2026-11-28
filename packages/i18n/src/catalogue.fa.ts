@@ -1585,15 +1585,15 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '{icon:service} سرویس‌های شما\n\nبرای دیدن جزئیات و مدیریت هر سرویس، روی نام کاربری آن بزنید.\nبرای پیدا کردن سریع یک سرویس، از دکمهٔ جستجو در پایین فهرست استفاده کنید.\n\n📄 صفحه {page} از {pages} | کل: {total} سرویس',
   // Batch 01 item 3: the marker is the service's DERIVED status (green serving, red over).
   'bot.service.list_item_button': '{marker} {username}',
-  'bot.service.search_label_button': 'جستجوی نام کاربری',
+  'bot.service.search_label_button': 'جستجوی نام کاربری یا یادداشت',
   'bot.service.search_button': '🔎 جستجو',
   'bot.service.page_button': '{page}/{pages}',
   'bot.service.prev_page_button': '◀️',
   'bot.service.next_page_button': '▶️',
   'bot.service.back_to_menu_button': '🔙 بازگشت به منوی اصلی',
-  'bot.service.search_prompt': '🔎 نام کاربری سرویس (یا ابتدای آن) را بفرستید:',
+  'bot.service.search_prompt': '🔎 ابتدای نام کاربری یا بخشی از یادداشت سرویس را بفرستید:',
   'bot.service.search_results': '🔎 نتایج جستجو برای «{query}»:',
-  'bot.service.search_none': 'سرویسی با این نام کاربری در میان سرویس‌های شما پیدا نشد.',
+  'bot.service.search_none': 'سرویسی با این نام کاربری یا یادداشت پیدا نشد.',
   'bot.service.search_invalid': 'عبارت جستجو معتبر نیست.',
   'bot.service.card':
     'وضعیت سرویس: {status}\n{icon:user} نام کاربری: {serviceUsername}\n\n{icon:location} موقعیت سرویس: {serviceLocation}\n📦 نام محصول: {productName}\n\n🗂 حجم کل: {trafficBytes}\n📥 حجم مصرفی: {usedTraffic}\n💢 حجم باقی‌مانده: {remainingTraffic}\n\n{icon:date} تاریخ اتمام: {expiresAt} ({remainingDays} روز)\n{noExpiry}\n\n📶 آخرین زمان اتصال شما: {lastSeen}\n\n📝 یادداشت: {note}\n\n{locationRemaining}\n\n{rotateHint}',

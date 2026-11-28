@@ -484,7 +484,7 @@ describe('a customer looks after the services they bought', () => {
   // =========================================================================
   // §G — search
   // =========================================================================
-  describe('searching by username', () => {
+  describe('searching by username or customer note', () => {
     beforeEach(async () => {
       await setSearchFlags(true, true);
     });
@@ -505,6 +505,37 @@ describe('a customer looks after the services they bought', () => {
       const foreign = await handle(text(theirs.username));
       expect(foreign.replyKey).toBe('bot.service.search_none');
       expect(lastMarkup()).not.toContain(theirs.id);
+    });
+
+    it('shows a private note alongside the existing button label and searches for its literal text', async () => {
+      const mine = await activeService('search-note', maryam);
+      const theirs = await activeService('search-note-other', reza);
+      await handle(tap(`nt:${mine.id}`));
+      await handle(text('دفتر اصلی Work_10% 👩🏾‍💻'));
+      await ctx.container.provisioning.setCustomerNote(
+        tenantA,
+        systemActor('other-note'),
+        reza,
+        theirs.id,
+        'Work_10% – foreign',
+      );
+      await handle(text('/services'));
+      expect(lastMarkup()).toContain(mine.username);
+      expect(lastMarkup()).toContain('دفتر اصلی Work_10% 👩🏾‍💻');
+      expect(lastMarkup()).toContain(`sv:${mine.id}`);
+      const style = JSON.parse(lastMarkup())
+        .inline_keyboard.flat()
+        .find(
+          (button: { callback_data: string }) => button.callback_data === `sv:${mine.id}`,
+        )?.style;
+      expect(style).toBe('success');
+      await handle(tap('ss:'));
+      await handle(text('work_10%'));
+      expect(lastMarkup()).toContain(`sv:${mine.id}`);
+      expect(lastMarkup()).toContain('دفتر اصلی Work_10% 👩🏾‍💻');
+      expect(lastMarkup()).not.toContain(theirs.id);
+      await handle(tap('ss:'));
+      expect((await handle(text('WorkA10%'))).replyKey).toBe('bot.service.search_none');
     });
 
     it('refuses an over-long term, and a typed message with no window open is not a search', async () => {
