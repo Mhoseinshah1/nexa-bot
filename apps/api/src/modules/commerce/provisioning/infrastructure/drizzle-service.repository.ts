@@ -1132,7 +1132,6 @@ export class DrizzleServiceRepository implements ServiceRepository {
     customerId: UserId,
     page: { readonly number: number; readonly size: number; readonly query?: string },
     tx?: unknown,
-    excludeRickpanel = false,
   ): Promise<{ readonly items: readonly ServiceRecord[]; readonly count: number }> {
     const tenantId = requireTenantId(scope);
     const owned = and(
