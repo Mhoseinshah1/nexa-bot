@@ -588,7 +588,7 @@ export interface ServiceRepository {
     staleBefore: Date,
     limit: number,
     tx?: unknown,
-    excludeRickpanel?: boolean,
+    rickpanelStaleBefore?: Date,
   ): Promise<readonly ServiceRecord[]>;
 
   /**

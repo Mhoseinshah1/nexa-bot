@@ -1036,9 +1036,10 @@ export class DrizzleServiceRepository implements ServiceRepository {
     staleBefore: Date,
     limit: number,
     tx?: unknown,
-    excludeRickpanel = false,
+    rickpanelStaleBefore?: Date,
   ): Promise<readonly ServiceRecord[]> {
     const tenantId = requireTenantId(scope);
+    const usageTimestamp = sql`COALESCE(${services.usageSyncedAt}, ${services.createdAt})`;
     const rows = await this.exec(tx)
       .select()
       .from(services)
@@ -1056,14 +1057,16 @@ export class DrizzleServiceRepository implements ServiceRepository {
            * service can leave ACTIVE between this query and that check.
            */
           eq(services.state, 'ACTIVE'),
-          excludeRickpanel
-            ? sql`(${services.missingOnPanelAt} IS NOT NULL OR NOT EXISTS (
+          rickpanelStaleBefore === undefined
+            ? undefined
+            : sql`(${services.missingOnPanelAt} IS NOT NULL
+              OR ${usageTimestamp} <= ${rickpanelStaleBefore}
+              OR NOT EXISTS (
                 SELECT 1 FROM panels usage_panel
                  WHERE usage_panel.tenant_id = ${services.tenantId}
                    AND usage_panel.id = ${services.panelId}
                    AND usage_panel.provider_type = 'rickpanel'
-              ))`
-            : undefined,
+              ))`,
           /*
            * NOT `provider_user_id IS NOT NULL` — Migration P1 (H5) removed that predicate.
            *
@@ -1123,7 +1126,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
            * expect from a cadence — the first refresh is one cadence after the service
            * exists — and leaves no row uncovered, because `created_at` is NOT NULL.
            */
-          lte(sql`COALESCE(${services.usageSyncedAt}, ${services.createdAt})`, staleBefore),
+          lte(usageTimestamp, staleBefore),
         ),
       )
       /*
@@ -1134,10 +1137,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
        * waits for ever. `id` breaks the tie so the order is total and two replicas
        * reading concurrently see the same page.
        */
-      .orderBy(
-        sql`COALESCE(${services.usageSyncedAt}, ${services.createdAt}) ASC`,
-        asc(services.id),
-      )
+      .orderBy(asc(usageTimestamp), asc(services.id))
       .limit(limit);
     return rows.map(toRecord);
   }
