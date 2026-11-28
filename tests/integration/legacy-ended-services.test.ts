@@ -3,10 +3,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { isNexaError, systemJobActor, type CorrelationId } from '@nexa/contracts';
+import {
+  isNexaError,
+  systemJobActor,
+  type CorrelationId,
+  type OrderId,
+  type UserId,
+} from '@nexa/contracts';
 import { serviceSecrets } from '../../apps/api/src/infrastructure/crypto/service-secrets';
 import { TerminatedServicesStep } from '../../apps/api/src/modules/platform/legacy-materialize/application/terminated-services.step';
 import { DrizzleEndedServicesRepository } from '../../apps/api/src/modules/platform/legacy-materialize/infrastructure/drizzle-ended-services.repository';
+import { DrizzleSupportContextReader } from '../../apps/api/src/modules/commerce/support-context/infrastructure/drizzle-support-context.reader';
 import { exactMatchHolds } from '../../apps/api/src/modules/platform/legacy-materialize/application/ports';
 import type { MaterializeContext } from '../../apps/api/src/modules/platform/legacy-materialize/application/ports';
 import {
@@ -21,6 +28,7 @@ import {
   createAdmin,
   createTestContext,
   tenantA,
+  tenantB,
   type TestContext,
 } from './harness';
 
@@ -644,4 +652,44 @@ describe('ended services: every Mirza invoice is a live, ended or counted servic
       ),
     ).toBe(1);
   }, 300_000);
+
+  it('resolves the current hidden shape title for a live adoption and paid ended service', async () => {
+    const purchased = () =>
+      db().execute<{
+        order_id: OrderId;
+        product_id: string;
+        customer_id: UserId;
+        title: string;
+        total: string;
+      }>(sql`
+      SELECT s.order_id, s.product_id, s.customer_id, o.line_title AS title, o.total_amount::text AS total
+        FROM services s JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
+       WHERE s.tenant_id = ${TENANT} AND s.source_ref IN (
+         ${`invoice:${names['onpanel']}`}, ${`invoice:${names['warned']}`})
+       ORDER BY s.order_id`);
+    const { rows: original } = await purchased();
+    expect(original).toHaveLength(2);
+    const title = 'عنوان فعلی محصول قدیمی';
+    const products = [...new Set(original.map((row) => row.product_id))];
+    await db().execute(sql`
+      UPDATE products SET title = ${title}
+       WHERE tenant_id = ${TENANT} AND id = ANY(${sql.param(products)}::uuid[])`);
+    const orderIds = original.map((row) => row.order_id);
+    const reader = new DrizzleSupportContextReader(db());
+    expect(await ctx.container.miniApp.purchaseTitles(tenantA, orderIds)).toEqual(
+      new Map(orderIds.map((id) => [id, title])),
+    );
+    expect((await ctx.container.miniApp.purchaseTitles(tenantB, orderIds)).size).toBe(0);
+    for (const row of original) {
+      expect(
+        await reader.serviceCardFacts(tenantA, row.customer_id, [
+          {
+            orderId: row.order_id,
+            productId: row.product_id,
+          },
+        ]),
+      ).toMatchObject([{ title }]);
+    }
+    expect((await purchased()).rows).toEqual(original);
+  });
 });

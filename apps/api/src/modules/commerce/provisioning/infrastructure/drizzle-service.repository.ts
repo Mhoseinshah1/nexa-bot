@@ -37,6 +37,7 @@ import type {
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import { boundedLastSeen } from '../domain/last-seen.js';
+import { serviceTitleSql } from './service-title-sql.js';
 import {
   requireTenantId,
   type TransactionScope,
@@ -252,6 +253,22 @@ export class DrizzleServiceRepository implements ServiceRepository {
 
   private exec(tx?: unknown): Executor {
     return (tx as TransactionScope | undefined)?.tx ?? this.db;
+  }
+
+  async purchaseTitles(
+    scope: TenantContext,
+    orderIds: readonly string[],
+  ): Promise<ReadonlyMap<string, string>> {
+    const tenantId = requireTenantId(scope);
+    if (orderIds.length === 0) return new Map();
+    const result = await this.db.execute<{ id: string; title: string }>(sql`
+      SELECT o.id, ${serviceTitleSql} AS title
+        FROM orders o
+        LEFT JOIN services s
+          ON s.tenant_id = o.tenant_id AND s.order_id = o.id AND s.customer_id = o.customer_id
+        LEFT JOIN products p ON p.tenant_id = s.tenant_id AND p.id = s.product_id
+       WHERE o.tenant_id = ${tenantId} AND o.id = ANY(${sql.param([...orderIds])}::uuid[])`);
+    return new Map(result.rows.map(({ id, title }) => [id, title]));
   }
 
   /**

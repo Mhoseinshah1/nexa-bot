@@ -560,6 +560,16 @@ describe('a customer looks after the services they bought', () => {
   // §H — the card
   // =========================================================================
   describe('the service card', () => {
+    it('keeps the sold title of a standard service after its product is renamed', async () => {
+      const productId = await product('frozen');
+      const service = await activeService('frozen-title', maryam, productId);
+      await ctx.container.database.db.execute(sql`
+        UPDATE products SET title = 'نام تازه'
+         WHERE tenant_id = ${tenantA.tenantId} AND id = ${productId}`);
+      await handle(tap(`s:${service.id}`));
+      expect(lastText()).toContain('📦 نام محصول: پلن frozen');
+    });
+
     it('renders the approved card from the rows, with the capability-gated buttons', async () => {
       const productId = await product(
         'card',

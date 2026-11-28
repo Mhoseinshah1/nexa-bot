@@ -13,6 +13,7 @@ import {
   systemJobActor,
   type ActorContext,
   type CorrelationId,
+  type OrderId,
   type PanelId,
   type ProductCategoryId,
   type ProductId,
@@ -623,6 +624,18 @@ describe('Migration P6: legacy service adoption', () => {
        WHERE s.id = ${attached.serviceId}`);
     expect(row?.product_id).toBe(unresolved);
     expect(row?.total).toBe('0');
+    await ctx.container.database.db.execute(sql`
+      UPDATE products SET title = 'عنوان سرویس سفارشی'
+       WHERE tenant_id = ${tenantA.tenantId} AND id = ${unresolved}`);
+    expect(await ctx.container.miniApp.purchaseTitle(tenantA, attached.orderId as OrderId)).toBe(
+      'عنوان سرویس سفارشی',
+    );
+    expect(
+      (
+        await rows<{ line_title: string }>(sql`
+      SELECT line_title FROM orders WHERE id = ${attached.orderId}`)
+      )[0]?.line_title,
+    ).toBe(row?.title);
     const hidden = await hiddenShape(true);
     const outcome = await adopted(command({ telegramUserId, productId: hidden }));
     const [svc] = await rows<{ product_id: string }>(
@@ -726,6 +739,13 @@ describe('Migration P6: legacy service adoption', () => {
       traffic: String(50n * GB),
       title: shapeProduct?.title,
     });
+    if (named.kind !== 'ADOPTED') throw new Error('named product was not adopted');
+    await ctx.container.database.db.execute(sql`
+      UPDATE products SET title = 'عنوان جدید محصول نام‌دار'
+       WHERE tenant_id = ${tenantA.tenantId} AND id = ${unlimited}`);
+    expect(await ctx.container.miniApp.purchaseTitle(tenantA, named.orderId as OrderId)).toBe(
+      line?.title,
+    );
     // The importer's customer must be the one the adoption finds for the Telegram id.
     const other = await fx.customer({ telegramUserId: tg() });
     expect(await viaCandidate(candidate(invoiceKey(), { customerId: other }))).toMatchObject({

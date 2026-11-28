@@ -91,11 +91,13 @@ export class MiniAppServicesController {
       page + 1,
       query,
     );
-    const items = [];
-    for (const service of result.items) {
-      const title = await this.container.miniApp.purchaseTitle(call.context.scope, service.orderId);
-      items.push(serviceSummaryWire(service, title ?? service.providerUsername));
-    }
+    const titles = await this.container.miniApp.purchaseTitles(
+      call.context.scope,
+      result.items.map((service) => service.orderId),
+    );
+    const items = result.items.map((service) =>
+      serviceSummaryWire(service, titles.get(service.orderId) ?? service.providerUsername),
+    );
     return { items, page: result.page - 1, pages: result.pages, total: result.count };
   }
 

@@ -1192,6 +1192,10 @@ export interface MiniAppSurfaceDeps {
     ): Promise<(ProductDisplay & { readonly description: string | null }) | null>;
   };
   readonly purchaseTitle: (scope: TenantContext, orderId: OrderId) => Promise<string | null>;
+  readonly purchaseTitles: (
+    scope: TenantContext,
+    orderIds: readonly OrderId[],
+  ) => Promise<ReadonlyMap<string, string>>;
   /**
    * A platform's own connection guide (`bot.tutorial.<platform>`), the tenant's template, for
    * a platform with no app configured — what the bot shows then. Rendered here, the composition
@@ -3745,6 +3749,8 @@ export function createContainer(
    * decrypting anything.
    */
   const serviceRepository = new DrizzleServiceRepository(database.db);
+  const purchaseTitle = async (scope: TenantContext, orderId: string) =>
+    (await serviceRepository.purchaseTitles(scope, [orderId])).get(orderId) ?? null;
   const operationRepository = new DrizzleOperationRepository(database.db);
   // R3 item 10: the service card a customer's disable or enable was asked from.
   const operationCardRepository = new DrizzleOperationCardRepository(database.db);
@@ -9859,8 +9865,7 @@ export function createContainer(
     delivery: deliveryService,
     files: subscriptionFileService,
     commercial: commercialActionService,
-    titleOf: async (scope, orderId) =>
-      (await orderRepository.findById(scope, orderId as never))?.line.title ?? null,
+    titlesOf: (scope, orderIds) => serviceRepository.purchaseTitles(scope, orderIds),
     repository: resellerWebRepository,
     audit,
     uow,
@@ -10010,10 +10015,8 @@ export function createContainer(
     }),
     topup: walletTopupFlow,
     productDisplay: miniAppProductDisplay,
-    purchaseTitle: async (scope, orderId) => {
-      const order = await orderRepository.findById(scope, orderId);
-      return order?.line.title ?? null;
-    },
+    purchaseTitle,
+    purchaseTitles: (scope, orderIds) => serviceRepository.purchaseTitles(scope, orderIds),
     tutorialText: (scope, key) => templateResolver.render(scope, key, {}),
   };
 
@@ -10537,10 +10540,7 @@ export function createContainer(
        * by holding the port.
        */
       reminderConfig,
-      purchaseTitle: async (scope, orderId) => {
-        const order = await orderRepository.findById(scope, orderId);
-        return order?.line.title ?? null;
-      },
+      purchaseTitle,
     }),
     panels: panelService,
     /*
