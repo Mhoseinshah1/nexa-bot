@@ -1181,6 +1181,7 @@ export interface LegacyInventoryOptions {
    * selling): the Web Admin's `.nxpkg` importer only. Absent: the read is exactly as before.
    */
   readonly inventoryTargeted?: boolean;
+  readonly inventoryBackground?: boolean;
 }
 
 /** What the mini-app surface is handed beyond the shared services (Round 9, C5). */
@@ -9832,6 +9833,9 @@ export function createContainer(
           options.inventoryRequestIntervalMs ?? config.RICKPANEL_INVENTORY_REQUEST_INTERVAL_MS,
         gate: panelReadGate,
         authentication: providerSessions,
+        // The list route can repair missing proxy rows. After a transport ambiguity the
+        // background lane waits for its next cycle instead of replaying that request.
+        ...(options.inventoryBackground === true ? { policy: { maxRetries: 0 } } : {}),
         ...(options.inventoryTargeted === true ? { targeted: true } : {}),
       },
       () => clock.now(),
@@ -9847,7 +9851,8 @@ export function createContainer(
         panels: panelRepository,
         usage: new DrizzleRickpanelUsageRepository(),
         charts: usageSnapshotService,
-        inventory: (signal) => legacyInventory({ inventorySignal: signal }),
+        inventory: (signal) =>
+          legacyInventory({ inventorySignal: signal, inventoryBackground: true }),
         intervalMinutes: (scope) =>
           settingsResolver.valueOf(scope, 'provisioning.usage_sync_minutes'),
         pageSize: Math.max(200, config.RICKPANEL_INVENTORY_PAGE_SIZE),

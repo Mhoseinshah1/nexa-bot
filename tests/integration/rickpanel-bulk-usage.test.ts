@@ -15,6 +15,7 @@ describe('RickPanel bulk usage application', () => {
 
   beforeAll(async () => {
     ctx = await createTestContext({ PANEL_HTTP_ALLOW_LOOPBACK: 'true' });
+    await ctx.reset();
   }, 120_000);
   afterAll(async () => {
     await ctx?.close();
