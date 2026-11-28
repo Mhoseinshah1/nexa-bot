@@ -30,6 +30,7 @@ import type {
   ProviderLastSeen,
   RecordSource,
   ServiceDeliveryState,
+  ServiceExpiryCause,
   ServiceLastSeenState,
   ServiceState,
   TenantContext,
@@ -205,24 +206,8 @@ function toRecord(row: Row): ServiceRecord {
  * seen. On this table that row is a subscription URL, which is a bearer capability.
  */
 /**
- * A service with a PAID commercial action still waiting is not expired yet.
- *
- * `runOnce` expires before it claims, in the same tick, and `OPERATION_LEGAL_FROM`
- * allows `ADD_TRAFFIC` and `ADD_TIME` only from `ACTIVE`. So a window that closes
- * between the settlement and the next claim made the provisioner refuse an operation
- * the customer had already been charged for — permanently, because
- * `CAPABILITY_UNSUPPORTED` and a state refusal are both terminal. `ADD_TIME` is the
- * worst of the three: the purchase exists precisely BECAUSE the window was ending, and
- * its stored target is a date past the one that just elapsed.
- *
- * Deferring costs one tick. The operation applies against the `ACTIVE` service it was
- * planned from — an `ADD_TIME` moves the window forward and the service legitimately
- * stops being due, an `ADD_TRAFFIC` raises the allowance and the NEXT tick expires it
- * honestly, having applied what was paid for.
- *
- * Correlated on the service and scoped to the tenant, the same shape `claimDue`'s
- * sibling predicate uses. The three types and two states are
- * `provisioning_operations_open_commercial_key`'s, which is what this index also serves.
+ * Let a commercial operation already underway record its outcome before the expiry
+ * sweep moves the service.
  */
 const NO_PAID_ACTION_WAITING = sql`NOT EXISTS (
   SELECT 1 FROM provisioning_operations waiting
@@ -1415,6 +1400,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
     tenantId: string,
     id: string,
     usage: { readonly usedBytes: bigint; readonly syncedAt: Date },
+    fresh: SQL,
     tx: TransactionScope,
   ): Promise<void> {
     await this.exec(tx).execute(sql`
@@ -1423,7 +1409,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
                usage_synced_at
         FROM services
         WHERE tenant_id = ${tenantId} AND id = ${id}
-          AND state = 'ACTIVE' AND source <> 'NEXA'
+          AND state = 'ACTIVE' AND source <> 'NEXA' AND ${fresh}
         FOR UPDATE
       )
       INSERT INTO service_reminder_baselines (tenant_id, service_id, baseline_at,
@@ -1451,11 +1437,16 @@ export class DrizzleServiceRepository implements ServiceRepository {
       readonly usedBytes: bigint;
       readonly syncedAt: Date;
       readonly lastSeen?: ProviderLastSeen;
+      readonly readStartedAt?: Date;
     },
     tx: TransactionScope,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
-    await this.baselineImportedUsage(tenantId, id, usage, tx);
+    const fresh =
+      usage.readStartedAt === undefined
+        ? sql`true`
+        : sql`(${services.usageSyncedAt} IS NULL OR ${services.usageSyncedAt} <= ${usage.readStartedAt})`;
+    await this.baselineImportedUsage(tenantId, id, usage, fresh, tx);
     const rows = await this.exec(tx)
       .update(services)
       .set({
@@ -1480,6 +1471,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
            * guarantee from every caller at once.
            */
           eq(services.state, 'ACTIVE'),
+          fresh,
         ),
       )
       .returning({ id: services.id });
@@ -1551,6 +1543,10 @@ export class DrizzleServiceRepository implements ServiceRepository {
       readonly expiresAt: Date | null;
       readonly trafficLimitBytes: bigint | null;
       readonly deviceLimit?: number | null;
+      readonly addon?: {
+        readonly expiryCause: ServiceExpiryCause | null;
+        readonly usedBytes: bigint;
+      };
     },
     now: Date,
     tx: TransactionScope,
@@ -1566,6 +1562,18 @@ export class DrizzleServiceRepository implements ServiceRepository {
     // WP-A5: the entitlement an `ADD_DEVICES` applied, from its absolute target.
     if (allowance.deviceLimit !== undefined && allowance.deviceLimit !== null) {
       patch['deviceLimit'] = allowance.deviceLimit;
+    }
+    if (allowance.addon !== undefined) {
+      const { expiryCause, usedBytes } = allowance.addon;
+      patch['trafficUsedBytes'] = sql`GREATEST(${services.trafficUsedBytes}, ${usedBytes})`;
+      patch['missingOnPanelAt'] = null;
+      patch['expiryCause'] = expiryCause;
+      if (from === 'EXPIRED' && to === from) {
+        // Start a new deletion cycle only when the actual reason changes.
+        const previousCause = sql`COALESCE(${services.expiryCause}, ${SERVICE_EXPIRY_CAUSE_SQL})`;
+        patch['stateSince'] = sql`CASE WHEN ${previousCause} IS DISTINCT FROM ${expiryCause}::text
+                                     THEN ${now} ELSE ${services.stateSince} END`;
+      }
     }
     const rows = await this.exec(tx)
       .update(services)

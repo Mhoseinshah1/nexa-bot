@@ -381,11 +381,16 @@ describe('mass operations', () => {
     const disabled = await fixtures.panel('off', 'DISABLED');
     const [a, b, c] = await customers(3);
     const serviceA = await fixtures.service({ customerId: a as string, panelId: panel });
-    const serviceB = await fixtures.service({ customerId: b as string, panelId: panel });
-    // Not eligible: unlimited traffic, a panel that is off, an expired service.
+    const serviceB = await fixtures.service({
+      customerId: b as string,
+      panelId: panel,
+      state: 'EXPIRED',
+      expiresAt: new Date(Date.now() - 86_400_000),
+    });
+    // These fixtures exercise the remaining exclusions.
     await fixtures.service({ customerId: c as string, panelId: panel, trafficLimitBytes: 0n });
     await fixtures.service({ customerId: c as string, panelId: disabled });
-    await fixtures.service({ customerId: c as string, panelId: panel, state: 'EXPIRED' });
+    await fixtures.service({ customerId: c as string, panelId: panel, state: 'TERMINATED' });
 
     const grant: BulkGrant = { kind: 'SERVICE_TRAFFIC', trafficGb: '10' };
     const preview = await ctx.container.bulkOperations.preview(tenantA, owner, {

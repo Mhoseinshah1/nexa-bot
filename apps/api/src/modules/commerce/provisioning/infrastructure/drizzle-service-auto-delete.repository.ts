@@ -55,7 +55,8 @@ function daysOf(cause: SQL, days: AutoDeleteDays): SQL {
 const NOT_BLOCKED = sql.raw(`NOT EXISTS (
     SELECT 1 FROM provisioning_operations op
      WHERE op.tenant_id = s.tenant_id AND op.service_id = s.id
-       AND op.state IN ('PLANNED', 'IN_FLIGHT')
+       AND (op.state IN ('PLANNED', 'IN_FLIGHT')
+            OR (op.state = 'UNKNOWN' AND op.type IN ('ADD_TRAFFIC', 'ADD_TIME')))
        AND op.type NOT IN ('SYNC_USAGE', 'RECONCILE'))
   AND NOT EXISTS (
     SELECT 1 FROM service_commercial_actions a

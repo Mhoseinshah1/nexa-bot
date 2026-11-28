@@ -132,62 +132,85 @@ describe('a mass traffic grant through the provisioner', () => {
     return { id: service.id, username: service.providerUsername, limit: service.trafficLimitBytes };
   }
 
-  it('is applied on the panel by the provisioner before the item or the customer says so', async () => {
-    const service = await activeService();
-    const grant = { kind: 'SERVICE_TRAFFIC' as const, trafficGb: '10' };
-    const definition = { version: 1 as const, service: {} };
-    const preview = await ctx.container.bulkOperations.preview(tenantA, owner, {
-      grant,
-      definition,
-    });
-    expect(preview.count).toBe(1);
-    const operation = await ctx.container.bulkOperations.create(tenantA, owner, {
-      idempotencyKey: 'grant-op',
-      grant,
-      definition,
-      notify: true,
-      note: 'gift',
-      expectedDefinitionHash: preview.definitionHash,
-      expectedCount: preview.count,
-      expectedFingerprint: preview.fingerprint,
-      expectedTotalMinor: null,
-      typedCount: preview.count,
-      notBefore: null,
-    });
+  it.each(['ACTIVE', 'EXPIRED', 'SUSPENDED'] as const)(
+    'applies a grant on a %s service before the item or customer says so',
+    async (state) => {
+      const service = await activeService();
+      const held = panel.users.get(service.username);
+      if (held === undefined) throw new Error('no panel account');
+      const expiresAt =
+        state === 'EXPIRED'
+          ? new Date(Date.now() - 86_400_000)
+          : new Date((held.expire ?? 0) * 1000);
+      held.expire = Math.floor(expiresAt.getTime() / 1000);
+      held.usedTraffic = 1_073_741_824;
+      if (state === 'SUSPENDED') held.status = 'disabled';
+      await ctx.container.database.db.execute(sql`UPDATE services
+      SET state = ${state}, expires_at = ${expiresAt}, traffic_used_bytes = ${held.usedTraffic}
+      WHERE id = ${service.id}`);
+      const grant = { kind: 'SERVICE_TRAFFIC' as const, trafficGb: '10' };
+      const definition = { version: 1 as const, service: {} };
+      const preview = await ctx.container.bulkOperations.preview(tenantA, owner, {
+        grant,
+        definition,
+      });
+      expect(preview.count).toBe(1);
+      const operation = await ctx.container.bulkOperations.create(tenantA, owner, {
+        idempotencyKey: 'grant-op',
+        grant,
+        definition,
+        notify: true,
+        note: 'gift',
+        expectedDefinitionHash: preview.definitionHash,
+        expectedCount: preview.count,
+        expectedFingerprint: preview.fingerprint,
+        expectedTotalMinor: null,
+        typedCount: preview.count,
+        notBefore: null,
+      });
 
-    await ctx.container.bulkOperationProcessor.pass(tenantA);
-    // Planned, not yet applied: nothing is reported and nobody is told.
-    let progress = await ctx.container.bulkOperations.progress(tenantA, owner, [operation.id]);
-    expect(progress.counts.get(operation.id)).toMatchObject({
-      planned: 1,
-      succeeded: 0,
-      notified: 0,
-      notificationQueued: 0,
-    });
+      await ctx.container.bulkOperationProcessor.pass(tenantA);
+      // Planned, not yet applied: nothing is reported and nobody is told.
+      let progress = await ctx.container.bulkOperations.progress(tenantA, owner, [operation.id]);
+      expect(progress.counts.get(operation.id)).toMatchObject({
+        planned: 1,
+        succeeded: 0,
+        notified: 0,
+        notificationQueued: 0,
+      });
 
-    await ctx.container.provisionerLoop.tick();
-    const expected = service.limit + 10n * 1_073_741_824n;
-    expect(BigInt(panel.users.get(service.username)?.dataLimit ?? 0)).toBe(expected);
+      await ctx.container.provisionerLoop.tick();
+      const expected = service.limit + 10n * 1_073_741_824n;
+      expect(BigInt(panel.users.get(service.username)?.dataLimit ?? 0)).toBe(expected);
+      expect(held.expire).toBe(Math.floor(expiresAt.getTime() / 1000));
+      expect(held.usedTraffic).toBe(1_073_741_824);
+      if (state === 'SUSPENDED') expect(held.status).toBe('disabled');
 
-    await ctx.container.bulkOperationProcessor.pass(tenantA);
-    progress = await ctx.container.bulkOperations.progress(tenantA, owner, [operation.id]);
-    expect(progress.counts.get(operation.id)).toMatchObject({
-      succeeded: 1,
-      notified: 0,
-      notificationQueued: 1,
-    });
-    expect((await ctx.container.bulkOperations.get(tenantA, owner, operation.id)).state).toBe(
-      'COMPLETED',
-    );
-    const stored = await ctx.container.database.db.execute<{ limit: string }>(
-      sql`SELECT traffic_limit_bytes::text AS limit FROM services WHERE id = ${service.id}::uuid`,
-    );
-    expect(BigInt(stored.rows[0]?.limit ?? '0')).toBe(expected);
-    // A replayed pass plans nothing more.
-    await ctx.container.bulkOperationProcessor.pass(tenantA);
-    const count = await ctx.container.database.db.execute<{ n: number }>(
-      sql`SELECT count(*)::int AS n FROM provisioning_operations WHERE type = 'ADD_TRAFFIC'`,
-    );
-    expect(count.rows[0]?.n).toBe(1);
-  });
+      await ctx.container.bulkOperationProcessor.pass(tenantA);
+      progress = await ctx.container.bulkOperations.progress(tenantA, owner, [operation.id]);
+      expect(progress.counts.get(operation.id)).toMatchObject({
+        succeeded: 1,
+        notified: 0,
+        notificationQueued: 1,
+      });
+      expect((await ctx.container.bulkOperations.get(tenantA, owner, operation.id)).state).toBe(
+        'COMPLETED',
+      );
+      const stored = await ctx.container.database.db.execute<{
+        state: string;
+        traffic: string;
+        used: string;
+      }>(
+        sql`SELECT state, traffic_limit_bytes::text AS traffic, traffic_used_bytes::text AS used
+        FROM services WHERE id = ${service.id}::uuid`,
+      );
+      expect(stored.rows).toEqual([{ state, traffic: String(expected), used: '1073741824' }]);
+      // A replayed pass plans nothing more.
+      await ctx.container.bulkOperationProcessor.pass(tenantA);
+      const count = await ctx.container.database.db.execute<{ n: number }>(
+        sql`SELECT count(*)::int AS n FROM provisioning_operations WHERE type = 'ADD_TRAFFIC'`,
+      );
+      expect(count.rows[0]?.n).toBe(1);
+    },
+  );
 });

@@ -71,6 +71,8 @@ export function readProviderNumber(value: unknown, max: bigint = SAFE_MAX): Prov
  */
 export interface RecordUsageOptions {
   readonly lastSeen: 'ONLINE_AT' | 'NOT_READ';
+  /** An account write or its verification needs evidence of an explicit disable. */
+  readonly includeDisabled?: true;
 }
 
 /** Marzban v0.8.4: `online_at` is read (source-evidenced naive UTC; A9 NOT RUN). */
@@ -104,6 +106,9 @@ export function readRecordUsage(
     ok: true,
     usage: {
       usedBytes: used.value,
+      ...(options.includeDisabled === true && record['status'] === 'disabled'
+        ? { disabled: true as const }
+        : {}),
       totalBytes: limit.kind === 'VALUE' && limit.value > 0n ? limit.value : null,
       expiresAt:
         expire.kind === 'VALUE' && expire.value > 0n ? new Date(Number(expire.value) * 1000) : null,
