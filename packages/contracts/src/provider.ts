@@ -528,6 +528,8 @@ export interface ProviderUsage {
   readonly usedBytes: bigint;
   readonly totalBytes: bigint | null;
   readonly expiresAt: Date | null;
+  /** Positive evidence of a manual disable, distinct from time or traffic exhaustion. */
+  readonly disabled?: true;
   /**
    * Last connection as the panel can answer it — a time, a proven never, or
    * UNSUPPORTED. Every adapter in this release answers UNSUPPORTED: no panel's
