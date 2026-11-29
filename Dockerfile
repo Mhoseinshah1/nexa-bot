@@ -76,7 +76,10 @@ RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm build
 # `--prod` drops tsx, drizzle-kit, typescript and the test runner. `--legacy`
 # because pnpm 10 otherwise refuses to deploy a workspace that has not opted
 # into injected dependencies, which this one has not.
-RUN pnpm --filter @nexa/api deploy --prod --legacy /deploy
+# The migrator reads the SQL and journal. Generated Drizzle snapshots belong
+# to schema development and account for most of the migration directory.
+RUN pnpm --filter @nexa/api deploy --prod --legacy /deploy \
+    && find /deploy/drizzle/meta -maxdepth 1 -type f -name '*_snapshot.json' -delete
 
 
 # ---------------------------------------------------------------------------
