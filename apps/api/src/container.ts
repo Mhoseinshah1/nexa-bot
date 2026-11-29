@@ -361,7 +361,10 @@ import { TelegramBackupDelivery } from './modules/platform/backup/infrastructure
 import { S3OffsiteUploader } from './modules/platform/backup/infrastructure/s3-offsite-uploader.js';
 import { OwnerSecurityAlerts } from './modules/platform/owner-alerts/application/owner-security-alerts.js';
 import { DrizzleOwnerAlertStore } from './modules/platform/owner-alerts/infrastructure/drizzle-owner-alert.store.js';
-import { RoutedBackupDelivery } from './modules/platform/backup/application/routed-backup-delivery.js';
+import {
+  RoutedBackupDelivery,
+  type RoutedBackupDeliveryDeps,
+} from './modules/platform/backup/application/routed-backup-delivery.js';
 import { BackupSchedulePolicy } from './modules/platform/backup/application/backup-schedule.js';
 import { OpsGroupBackupTopicAdapter } from './modules/control/ops-group/application/backup-topic.js';
 import {
@@ -657,6 +660,7 @@ import {
 import { DrizzleNightlyReportReader } from './modules/commerce/ops-log/infrastructure/drizzle-nightly-report.reader.js';
 import { IntlTimePeriodResolver } from './infrastructure/time/report-calendar.js';
 import { backupCaptionRenderer } from './modules/commerce/ops-log/application/backup-caption.js';
+import { decorateLeadingIcons } from './modules/commerce/messaging/application/appearance-render.js';
 import { OperationLog } from './modules/commerce/ops-log/application/operation-log.js';
 import { ServiceAlertLog } from './modules/commerce/ops-log/application/service-alert-log.js';
 import type { OpsLogLane } from './modules/commerce/ops-log/application/ports.js';
@@ -7176,6 +7180,29 @@ export function createContainer(
    */
   const broadcastRepository = new DrizzleBroadcastRepository(database.db);
   const telegramOutboundAppearance = new TelegramOutboundAppearance(appearanceReader, logger);
+  const groupBackupChannel: RoutedBackupDeliveryDeps['channelFor'] = (target, scope) => {
+    const botId = target.botInstanceId;
+    return new TelegramBackupDelivery({
+      apiBaseUrl: config.TELEGRAM_API_BASE_URL,
+      token: target.token,
+      chatId: target.chatId,
+      messageThreadId: target.threadId,
+      timeoutMs: config.BACKUP_DELIVERY_TIMEOUT_MS,
+      ...(botId === undefined || isSystemContext(scope)
+        ? {}
+        : {
+            captionEmoji: async (text) =>
+              decorateLeadingIcons(
+                text,
+                await telegramOutboundAppearance.decorationFor(
+                  scope,
+                  asId<'BotInstanceId'>(botId),
+                  'BACKUP',
+                ),
+              ).entities,
+          }),
+    });
+  };
   const broadcastTransport = new TelegramBroadcastTransport(
     templateResolver,
     botInstances,
@@ -8997,14 +9024,7 @@ export function createContainer(
         installationTenantId === null
           ? null
           : { tenantId: installationTenantId, botInstanceId: null },
-      channelFor: (target) =>
-        new TelegramBackupDelivery({
-          apiBaseUrl: config.TELEGRAM_API_BASE_URL,
-          token: target.token,
-          chatId: target.chatId,
-          messageThreadId: target.threadId,
-          timeoutMs: config.BACKUP_DELIVERY_TIMEOUT_MS,
-        }),
+      channelFor: groupBackupChannel,
       dedicated: new TelegramBackupDelivery({
         apiBaseUrl: config.TELEGRAM_API_BASE_URL,
         token: config.BACKUP_TELEGRAM_BOT_TOKEN,
@@ -9345,14 +9365,7 @@ export function createContainer(
     opsGroup: new OpsGroupBackupTopicAdapter(opsGroups, opsGroupBots, () =>
       systemJobActor('hosted-backup-delivery', newCorrelationId(ids.uuid())),
     ),
-    channelFor: (target) =>
-      new TelegramBackupDelivery({
-        apiBaseUrl: config.TELEGRAM_API_BASE_URL,
-        token: target.token,
-        chatId: target.chatId,
-        messageThreadId: target.threadId,
-        timeoutMs: config.BACKUP_DELIVERY_TIMEOUT_MS,
-      }),
+    channelFor: groupBackupChannel,
     settings: settingsResolver,
     render: (scope, key, values) => templateResolver.render(scope, key, values, 'fa'),
     // Declared further down; read per tick, never at construction.

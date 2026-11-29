@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer as createNetServer } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TelegramBackupDelivery } from '../../apps/api/src/modules/platform/backup/infrastructure/telegram-backup-delivery';
+import {
+  TelegramBackupDelivery,
+  type TelegramBackupDeliveryOptions,
+} from '../../apps/api/src/modules/platform/backup/infrastructure/telegram-backup-delivery';
 
 /**
  * Backup delivery, against a real socket.
@@ -65,7 +68,13 @@ describe('backup delivery to Telegram', () => {
   });
 
   function delivery(
-    overrides: { chatId?: string; token?: string; timeoutMs?: number; threadId?: number } = {},
+    overrides: {
+      chatId?: string;
+      token?: string;
+      timeoutMs?: number;
+      threadId?: number;
+      captionEmoji?: TelegramBackupDeliveryOptions['captionEmoji'];
+    } = {},
   ) {
     return new TelegramBackupDelivery({
       apiBaseUrl: baseUrl,
@@ -73,6 +82,7 @@ describe('backup delivery to Telegram', () => {
       chatId: overrides.chatId ?? '-1001234567890',
       ...(overrides.threadId === undefined ? {} : { messageThreadId: overrides.threadId }),
       timeoutMs: overrides.timeoutMs ?? 5_000,
+      ...(overrides.captionEmoji === undefined ? {} : { captionEmoji: overrides.captionEmoji }),
     });
   }
 
@@ -98,6 +108,53 @@ describe('backup delivery to Telegram', () => {
     await expect(send()).resolves.toEqual({ state: 'SUCCEEDED', detail: null, messageId: 1 });
     expect(requests[0]?.url).toContain('/sendDocument');
   });
+
+  it.each([400, 502])(
+    'keeps the encrypted part and retries the caption only after a definitive rejection (%d)',
+    async (status) => {
+      const bodies: string[] = [];
+      handler = (request, response) => {
+        const chunks: Buffer[] = [];
+        request.on('data', (chunk: Buffer) => chunks.push(chunk));
+        request.on('end', () => {
+          bodies.push(Buffer.concat(chunks).toString('utf8'));
+          const first = bodies.length === 1;
+          response.writeHead(first ? status : 200, { 'content-type': 'application/json' });
+          response.end(
+            JSON.stringify(
+              first
+                ? { ok: false, error_code: status, description: 'CUSTOM_EMOJI_INVALID' }
+                : { ok: true, result: { message_id: 2 } },
+            ),
+          );
+        });
+      };
+      const entity = {
+        type: 'custom_emoji' as const,
+        offset: 5,
+        length: 1,
+        custom_emoji_id: '5368324170671202286',
+      };
+      const result = await delivery({
+        threadId: 123,
+        captionEmoji: async () => [entity],
+      }).sendDocument({ archivePath, filename: 'b.nxb', caption: 'تیتر\n✅ بکاپ' });
+      expect(bodies[0]).toContain(`name="caption_entities"\r\n\r\n${JSON.stringify([entity])}`);
+      for (const body of bodies) {
+        expect(body).toContain('name="message_thread_id"\r\n\r\n123');
+        expect(body).toContain('تیتر\n✅ بکاپ');
+        expect(body).toContain('NEXABAK1 pretend ciphertext');
+      }
+      if (status === 400) {
+        expect(bodies).toHaveLength(2);
+        expect(bodies[1]).not.toContain('caption_entities');
+        expect(result).toMatchObject({ state: 'SUCCEEDED', messageId: 2 });
+      } else {
+        expect(bodies).toHaveLength(1);
+        expect(result.state).toBe('OUTCOME_UNKNOWN');
+      }
+    },
+  );
 
   // E4: the message id is what proves a part is in the group; the local copy waits for it.
   it('records the message id Telegram answered, and none when the answer carries none', async () => {

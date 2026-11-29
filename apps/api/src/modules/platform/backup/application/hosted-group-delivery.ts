@@ -10,17 +10,16 @@ import {
   type TenantContext,
 } from '@nexa/contracts';
 import type { BackupDeliveryChannel } from './ports.js';
-import type { OpsGroupBackupTopic } from './routed-backup-delivery.js';
+import type { OpsGroupBackupRoute, OpsGroupBackupTopic } from './routed-backup-delivery.js';
 import type { HostedArchiveDelivery } from './tenant-archive.service.js';
 
 export interface HostedGroupDeliveryDeps {
   /** The operations group's backups topic, asked in the HOSTED tenant's own scope. */
   readonly opsGroup: Pick<OpsGroupBackupTopic, 'route' | 'delivered'>;
-  readonly channelFor: (target: {
-    readonly token: string;
-    readonly chatId: string;
-    readonly threadId: number;
-  }) => Pick<BackupDeliveryChannel, 'sendDocument'>;
+  readonly channelFor: (
+    target: Extract<OpsGroupBackupRoute, { kind: 'ROUTED' }>,
+    scope: TenantContext,
+  ) => Pick<BackupDeliveryChannel, 'sendDocument'>;
   readonly settings: { valueOf<T>(scope: TenantContext, key: SettingKey): Promise<T> };
   readonly render: (
     scope: TenantContext,
@@ -92,7 +91,7 @@ export class HostedGroupArchiveDelivery implements HostedArchiveDelivery {
     });
     const attemptedAt = this.deps.clock.now();
     const attempt = await this.deps
-      .channelFor({ token: route.token, chatId: route.chatId, threadId: route.threadId })
+      .channelFor(route, scope)
       .sendDocument({ archivePath: input.archivePath, filename: fileName, caption });
     if (attempt.state === 'SUCCEEDED') {
       await this.deps.opsGroup.delivered(scope, route.chatId, attemptedAt).catch(() => undefined);

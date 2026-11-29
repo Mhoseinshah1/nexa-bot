@@ -71,7 +71,13 @@ export class OpsGroupBackupTopicAdapter implements OpsGroupBackupTopic {
         errorMessage: 'The bot bound to the operations group is not active.',
       };
     }
-    return { kind: 'ROUTED', chatId: route.chatId, threadId: route.topicId, token };
+    return {
+      kind: 'ROUTED',
+      botInstanceId: route.botInstanceId,
+      chatId: route.chatId,
+      threadId: route.topicId,
+      token,
+    };
   }
 
   delivered(scope: ScopeContext, chatId: string, at: Date): Promise<void> {

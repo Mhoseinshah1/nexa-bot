@@ -7,6 +7,7 @@ import type { BackupDeliveryReason } from '@nexa/contracts';
 import type { BackupDeliveryChannel, DeliveryAttempt } from '../application/ports.js';
 import { assertOutsideTransaction } from '../../../../infrastructure/transaction-boundary.js';
 import { isMissingForumTopicError } from '../../../../infrastructure/telegram/send-message.js';
+import type { CustomEmojiEntity } from '../../../commerce/messaging/application/appearance-render.js';
 
 /**
  * Sends a backup to Telegram, and is honest about what it learns.
@@ -19,6 +20,7 @@ import { isMissingForumTopicError } from '../../../../infrastructure/telegram/se
  * three outcomes are FACTS, and the mapping below is where the difference lives;
  * whether to send a part again is the pipeline's decision (`backup-part-delivery.ts`),
  * never this class's.
+ * A definitive custom-emoji refusal may be retried with the ordinary caption.
  *
  * WHY NOT `fetch` (NEXA-BACKUP-DELIVERY). A 197 MB archive's first 45 MB part failed on the
  * owner's server with «The request did not complete: fetch failed», and the record could say
@@ -60,7 +62,10 @@ export interface TelegramBackupDeliveryOptions {
    * timer on the request (`BACKUP_DELIVERY_TIMEOUT_MS`).
    */
   readonly timeoutMs: number;
+  readonly captionEmoji?: (text: string) => Promise<readonly CustomEmojiEntity[]>;
 }
+
+type TelegramBackupAttempt = DeliveryAttempt & { readonly captionEmojiRefused?: true };
 
 /** What a multipart field is: text, or a byte range of a file on disk. */
 type Field =
@@ -115,11 +120,19 @@ export class TelegramBackupDelivery implements BackupDeliveryChannel {
         detail: `The archive could not be read for delivery: ${causeChain(error)}`,
       };
     }
-    return this.post('sendDocument', [
+    const fields: Field[] = [
       ...this.target(),
       { name: 'caption', value: input.caption },
       { name: 'document', filename: input.filename, path: input.archivePath, start, end },
+    ];
+    const entities = await this.options.captionEmoji?.(input.caption).catch(() => []);
+    if (entities === undefined || entities.length === 0) return this.post('sendDocument', fields);
+
+    const decorated = await this.post('sendDocument', [
+      ...fields,
+      { name: 'caption_entities', value: JSON.stringify(entities) },
     ]);
+    return decorated.captionEmojiRefused === true ? this.post('sendDocument', fields) : decorated;
   }
 
   async sendMessage(text: string): Promise<DeliveryAttempt> {
@@ -161,7 +174,7 @@ export class TelegramBackupDelivery implements BackupDeliveryChannel {
    * under "sent twice is acceptable, lost is not"), and it does so KNOWING the first copy may
    * be in the group — which is what the state says.
    */
-  private async post(method: string, fields: readonly Field[]): Promise<DeliveryAttempt> {
+  private async post(method: string, fields: readonly Field[]): Promise<TelegramBackupAttempt> {
     let url: URL;
     try {
       url = new URL(`${this.options.apiBaseUrl}/bot${this.options.token}/${method}`);
@@ -346,7 +359,7 @@ export class TelegramBackupDelivery implements BackupDeliveryChannel {
     request.end();
   }
 
-  private classify(response: IncomingMessage, body: Buffer): DeliveryAttempt {
+  private classify(response: IncomingMessage, body: Buffer): TelegramBackupAttempt {
     const status = response.statusCode ?? 0;
     const ok2xx = status >= 200 && status < 300;
     let payload: {
@@ -435,9 +448,18 @@ export class TelegramBackupDelivery implements BackupDeliveryChannel {
       this.options.messageThreadId !== undefined &&
       this.options.messageThreadId !== null &&
       isMissingForumTopicError(payload.description ?? '');
-    return topicMissing
-      ? { state: 'FAILED_DEFINITIVE', reason: 'TELEGRAM_REFUSED', detail, topicMissing: true }
-      : { state: 'FAILED_DEFINITIVE', reason: 'TELEGRAM_REFUSED', detail };
+    const captionEmojiRefused =
+      !topicMissing &&
+      status === 400 &&
+      payload.ok === false &&
+      /custom.?emoji/iu.test(payload.description ?? '');
+    return {
+      state: 'FAILED_DEFINITIVE',
+      reason: 'TELEGRAM_REFUSED',
+      detail,
+      ...(topicMissing ? { topicMissing: true as const } : {}),
+      ...(captionEmojiRefused ? { captionEmojiRefused: true as const } : {}),
+    };
   }
 }
 
