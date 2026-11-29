@@ -61,4 +61,12 @@ describe('adoptionRequestHash', () => {
       }),
     ).not.toBe(adoptionRequestHash(base));
   });
+
+  it('includes present notes but keeps the legacy hash for an absent note', () => {
+    const withNote = adoptionRequestHash({ ...base, customerNote: 'new value' });
+    expect(withNote).not.toBe(adoptionRequestHash(base));
+    expect(withNote).not.toBe(adoptionRequestHash({ ...base, customerNote: 'other value' }));
+    expect(withNote).not.toBe(adoptionRequestHash({ ...base, lineProductId: 'new value' }));
+    expect(adoptionRequestHash({ ...base, customerNote: null })).toBe(adoptionRequestHash(base));
+  });
 });
