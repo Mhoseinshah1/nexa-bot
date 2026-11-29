@@ -807,6 +807,26 @@ describe('the wizard is one message, edited in place', () => {
     expect(methods()).toEqual(['answerCallbackQuery']);
   });
 
+  it('restarts a top-up on the same message after the gateway refuses its amount', async () => {
+    await ctx.container.database.db.execute(sql`
+      UPDATE payment_gateways SET status = 'ACTIVE', min_amount_minor = 600000
+       WHERE tenant_id = ${tenantA.tenantId} AND provider = 'TONPAYS'`);
+    const walletScreen = 721;
+    expect((await tapOn(walletScreen, 'o:')).replyKey).toBe('bot.wallet.topup_amount_prompt');
+    expect((await type('500000', 4344)).replyKey).toBe('bot.wallet.topup_method_prompt');
+    const oldRoute = buttonsOf(edited(walletScreen)[0]).find(
+      (button) => button.startsWith('tp:') && button.endsWith('.TONPAYS'),
+    );
+    if (oldRoute === undefined) throw new Error('the limited route must be offered');
+
+    expect((await tapOn(walletScreen, oldRoute)).replyKey).toBe('bot.payment.amount_below_minimum');
+    expect(buttonsOf(edited(walletScreen)[0])).toContain('o:');
+    expect((await tapOn(walletScreen, 'o:')).replyKey).toBe('bot.wallet.topup_amount_prompt');
+    expect(edited(walletScreen)).toHaveLength(1);
+    expect((await tapOn(walletScreen, oldRoute)).replyKey).toBeNull();
+    expect(await rows(sql`SELECT 1 FROM payments WHERE customer_id = ${maryam}`)).toHaveLength(0);
+  });
+
   // -------------------------------------------------------------------------------------
   // Item 11: the renewal result
   // -------------------------------------------------------------------------------------
