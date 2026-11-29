@@ -1,4 +1,4 @@
-import type { Clock, Logger, TenantContext, UnitOfWork } from '@nexa/contracts';
+import type { Clock, Logger, TenantContext, TenantId, UnitOfWork } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { guardedTick } from '../../../../infrastructure/lifecycle/loop-guard.js';
 import {
@@ -16,6 +16,8 @@ import type { UsageSnapshotService } from './usage-snapshots.js';
 
 const TICK_MS = 10_000;
 const CYCLE_LIMIT_MS = 30 * 60_000;
+// A provider page is larger than a write transaction to limit row locks on busy panels.
+export const RICKPANEL_USAGE_WRITE_BATCH_SIZE = 250;
 
 interface RickpanelUsageDeps {
   readonly scope: LoopTenantScope;
@@ -25,6 +27,10 @@ interface RickpanelUsageDeps {
     panelId: string,
     intervalMs: number,
   ) => Promise<boolean>;
+  readonly startCycle: (
+    tenantId: TenantId,
+    maxDurationMs: number,
+  ) => (result: { readonly written: number; readonly complete: boolean }) => Promise<void>;
   readonly uow: UnitOfWork<TransactionScope>;
   readonly scopeActivity: ScopeActivityReader;
   readonly panels: Pick<PanelRepository, 'find'>;
@@ -96,6 +102,7 @@ export class RickpanelUsageLoop {
 
   private async sync(scope: TenantContext, panelId: string, discovered: number): Promise<void> {
     const { clock, panels, scopeActivity, uow, usage } = this.deps;
+    if (scope.tenantId === null) return;
     const signal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(CYCLE_LIMIT_MS)]);
     const view = await panels.find(scope, panelId);
     if (
@@ -109,7 +116,9 @@ export class RickpanelUsageLoop {
     const chart = await this.deps.charts.chartEnabled(scope);
     const startedAt = clock.now().getTime();
     const revision = configurationFingerprint(view);
+    const finishCycle = this.deps.startCycle(scope.tenantId, CYCLE_LIMIT_MS);
     let written = 0;
+    let complete = false;
     try {
       const result = await this.deps
         .inventory(signal)
@@ -132,24 +141,31 @@ export class RickpanelUsageLoop {
               return clock.now();
             },
             async (page, observedAt) => {
-              signal.throwIfAborted();
-              written += await uow.run(scope, async (tx) => {
-                if (!(await scopeActivity.scopeIsActive(scope, tx))) return 0;
-                const now = clock.now();
-                return usage.recordPage(
-                  scope,
-                  panelId,
-                  view.panel.updatedAt,
-                  page,
-                  observedAt,
-                  now,
-                  chart,
-                  tx,
-                );
-              });
+              for (
+                let offset = 0;
+                offset < page.length;
+                offset += RICKPANEL_USAGE_WRITE_BATCH_SIZE
+              ) {
+                signal.throwIfAborted();
+                const batch = page.slice(offset, offset + RICKPANEL_USAGE_WRITE_BATCH_SIZE);
+                written += await uow.run(scope, async (tx) => {
+                  if (!(await scopeActivity.scopeIsActive(scope, tx))) return 0;
+                  return usage.recordPage(
+                    scope,
+                    panelId,
+                    view.panel.updatedAt,
+                    batch,
+                    observedAt,
+                    clock.now(),
+                    chart,
+                    tx,
+                  );
+                });
+              }
             },
           );
         });
+      complete = result.ok && result.value?.outcome === 'COMPLETE';
       this.deps.logger.info(
         {
           panelId,
@@ -175,6 +191,8 @@ export class RickpanelUsageLoop {
         },
         'RickPanel background usage synchronization interrupted',
       );
+    } finally {
+      await finishCycle({ written, complete });
     }
   }
 }

@@ -30,7 +30,17 @@ type Session = {
 };
 type Login = () => Promise<BearerLogin>;
 type SessionResult = Session | ProviderFailureResult;
-type Observation = 'hit' | 'miss' | 'login' | 'refresh' | 'rate-limited' | 'unavailable';
+export type ProviderSessionObservation =
+  | 'hit'
+  | 'miss'
+  | 'login'
+  | 'refresh'
+  | 'rate-limited'
+  | 'unavailable'
+  | 'bulk-read'
+  | 'account-read';
+type Observe = (event: ProviderSessionObservation) => void;
+type ReadObservation = Extract<ProviderSessionObservation, 'bulk-read' | 'account-read'>;
 
 const MAX_LIFETIME_MS = 24 * 60 * 60_000;
 const WAIT_MS = 5_000;
@@ -102,8 +112,11 @@ export class ProviderBearerSessions {
     installationKey: Buffer,
     private readonly leaseMs: number,
     private readonly securityRevision: () => string = () => '',
-    private readonly observe: (provider: BearerProvider, event: Observation) => void = () =>
-      undefined,
+    private readonly observe: (
+      provider: BearerProvider,
+      event: ProviderSessionObservation,
+      tenantId: string,
+    ) => void = () => undefined,
   ) {
     const derive = (purpose: string) =>
       Buffer.from(
@@ -140,16 +153,28 @@ export class ProviderBearerSessions {
       )
       .digest('hex');
     const key = `nexa:provider-session:v1:{${partition}}`;
-    let active = await this.acquire(provider, key, login);
+    const observe: Observe = (event) => this.observe(provider, event, scope.tenantId);
+    let active = await this.acquire(key, login, observe);
     if (!active.ok) return active;
     let refreshUsed = false;
     return {
       ok: true,
       token: active.token,
       send: async (request, send, allowRefresh = true) => {
+        const dispatch = async (token: string) => {
+          if (request.readObservation !== undefined) {
+            observe(request.readObservation);
+          } else if (request.method === 'GET' && request.path !== undefined) {
+            if (/^\/?api\/users(?:\?|$)/.test(request.path)) observe('bulk-read');
+            if (/^\/?api\/user\/[^/?#]+(?:\?|$)/.test(request.path)) observe('account-read');
+          }
+          const result = await send(token);
+          if (result.status === 429) observe('rate-limited');
+          return result;
+        };
         const asked = active;
         if (!asked.ok) return asked;
-        const result = await send(asked.token);
+        const result = await dispatch(asked.token);
         if (result.status !== 401) return result;
         if (asked.version !== undefined) await this.invalidate(key, asked.version, refreshUsed);
         if (
@@ -161,11 +186,11 @@ export class ProviderBearerSessions {
           return result;
         }
         refreshUsed = true;
-        this.observe(provider, 'refresh');
-        active = await this.acquire(provider, key, login);
+        observe('refresh');
+        active = await this.acquire(key, login, observe);
         if (!active.ok) return active;
         const refreshed = active;
-        const retry = await send(refreshed.token);
+        const retry = await dispatch(refreshed.token);
         if (retry.status === 401 && refreshed.version !== undefined) {
           await this.invalidate(key, refreshed.version, true);
         }
@@ -174,19 +199,15 @@ export class ProviderBearerSessions {
     };
   }
 
-  private acquire(provider: BearerProvider, key: string, login: Login): Promise<SessionResult> {
+  private acquire(key: string, login: Login, observe: Observe): Promise<SessionResult> {
     const existing = this.pending.get(key);
     if (existing !== undefined) return existing;
-    const work = this.acquireShared(provider, key, login).finally(() => this.pending.delete(key));
+    const work = this.acquireShared(key, login, observe).finally(() => this.pending.delete(key));
     this.pending.set(key, work);
     return work;
   }
 
-  private async acquireShared(
-    provider: BearerProvider,
-    key: string,
-    login: Login,
-  ): Promise<SessionResult> {
+  private async acquireShared(key: string, login: Login, observe: Observe): Promise<SessionResult> {
     const lease = `${key}:lease`;
     const owner = randomUUID();
     const waitUntil = Date.now() + WAIT_MS;
@@ -195,17 +216,17 @@ export class ProviderBearerSessions {
       do {
         const stored = await this.get(key);
         if (stored !== null) {
-          this.observe(provider, 'hit');
+          observe('hit');
           return stored;
         }
-        if (!observedMiss) this.observe(provider, 'miss');
+        if (!observedMiss) observe('miss');
         observedMiss = true;
         if ((await this.redis.set(lease, owner, 'PX', this.leaseMs, 'NX')) === 'OK') {
           try {
             // The previous owner may have published between our GET and SET.
             const current = await this.get(key);
             if (current !== null) return current;
-            this.observe(provider, 'login');
+            observe('login');
             const started = Date.now();
             const result = await login();
             if (result.ok) {
@@ -234,7 +255,7 @@ export class ProviderBearerSessions {
                 : result.failure === 'AUTHENTICATION_FAILED'
                   ? 60_000
                   : 4_000;
-            if (result.status === 429) this.observe(provider, 'rate-limited');
+            if (result.status === 429) observe('rate-limited');
             await this.redis.eval(
               PUBLISH,
               2,
@@ -254,7 +275,7 @@ export class ProviderBearerSessions {
     } catch {
       // Cache/read errors carry Redis commands and must never be logged.
     }
-    this.observe(provider, 'unavailable');
+    observe('unavailable');
     return FALLBACK_FAILURE;
   }
 
@@ -306,7 +327,10 @@ export interface OpenBearerSession {
   readonly ok: true;
   readonly token: string;
   send(
-    request: Pick<ProviderHttpRequest, 'method' | 'effect'>,
+    request: Pick<ProviderHttpRequest, 'method' | 'effect'> & {
+      readonly path?: string;
+      readonly readObservation?: ReadObservation;
+    },
     send: (token: string) => Promise<ProviderHttpResult>,
     allowRefresh?: boolean,
   ): Promise<ProviderHttpResult>;

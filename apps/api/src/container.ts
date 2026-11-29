@@ -148,7 +148,14 @@ import {
 } from './modules/platform/providers/infrastructure/adapter-registry.js';
 import { RickpanelUsageLoop } from './modules/commerce/provisioning/application/rickpanel-usage-loop.js';
 import { DrizzleRickpanelUsageRepository } from './modules/commerce/provisioning/infrastructure/drizzle-rickpanel-usage.repository.js';
-import { ProviderBearerSessions } from './modules/platform/providers/infrastructure/provider-bearer-sessions.js';
+import {
+  ProviderBearerSessions,
+  type ProviderSessionObservation,
+} from './modules/platform/providers/infrastructure/provider-bearer-sessions.js';
+import {
+  RedisProviderDiagnostics,
+  type ProviderDiagnosticCounter,
+} from './modules/platform/providers/infrastructure/redis-provider-diagnostics.js';
 import { panelAuthenticationScope } from './modules/platform/panels/application/probe-core.js';
 // WP-A8: advanced provider settings.
 import { PanelAdvancedService } from './modules/platform/panels/application/panel-advanced.service.js';
@@ -5017,6 +5024,18 @@ export function createContainer(
   });
   providerSessionRedis.on('error', () => undefined);
   void providerSessionRedis.connect().catch(() => undefined);
+  const providerDiagnostics = new RedisProviderDiagnostics(providerSessionRedis);
+  const providerCounters: Readonly<Record<ProviderSessionObservation, ProviderDiagnosticCounter>> =
+    {
+      hit: 'sessionHits',
+      miss: 'sessionMisses',
+      login: 'loginRequests',
+      refresh: 'tokenRefreshes',
+      'rate-limited': 'rateLimits',
+      unavailable: 'cacheUnavailable',
+      'bulk-read': 'bulkRequests',
+      'account-read': 'individualLookups',
+    };
   const providerSessionKey = configuredKeyring.keys.get(configuredKeyring.activeKeyId);
   if (providerSessionKey === undefined) throw new Error('Missing active installation key');
   const providerCA =
@@ -5030,7 +5049,10 @@ export function createContainer(
     Math.max(config.PANEL_HTTP_TIMEOUT_MS, config.RICKPANEL_INVENTORY_PAGE_TIMEOUT_FLOOR_MS) +
       120_000,
     () => JSON.stringify([providerPolicy, [...outboundAllowList.current()].sort()]),
-    (provider, event) => logger.debug({ provider, event }, 'provider authentication session'),
+    (provider, event, tenantId) => {
+      providerDiagnostics.count(tenantId, providerCounters[event]);
+      logger.debug({ provider, event }, 'provider request or session observation');
+    },
   );
 
   const panelHttp = new SafeHttpClient({
@@ -8552,6 +8574,13 @@ export function createContainer(
       budgetReservePercent: config.PANEL_MONITOR_BUDGET_RESERVE_PERCENT,
     },
     new DrizzleOperationalConditionReader(database.db),
+    async (scope) => {
+      if ('kind' in scope || scope.tenantId === null) return null;
+      const queuedReads = await uow
+        .run(scope, (tx) => operationRepository.countUntriedBackground(scope, tx))
+        .catch(() => null);
+      return providerDiagnostics.read(scope.tenantId, queuedReads);
+    },
   );
 
   /**
@@ -9852,6 +9881,7 @@ export function createContainer(
             intervalMs,
             'NX',
           )) === 'OK',
+        startCycle: (tenantId, limitMs) => providerDiagnostics.startCycle(tenantId, limitMs),
         clock,
         uow,
         scopeActivity: tenants,
@@ -10880,6 +10910,7 @@ export function createContainer(
       await interactionCounter.close();
       await miniAppCounter.close();
       await rickpanelUsageLoop?.stop();
+      await providerDiagnostics.close();
       providerSessionRedis.disconnect();
       await redis.close();
       await database.close();

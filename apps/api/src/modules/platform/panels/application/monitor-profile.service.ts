@@ -1,5 +1,11 @@
 import { PANEL_HEALTH_FRESH_FOR_MS } from '@nexa/contracts';
-import type { ActorContext, MonitorProfile, PermissionKey, ScopeContext } from '@nexa/contracts';
+import type {
+  ActorContext,
+  MonitorProfile,
+  PermissionKey,
+  ProviderDiagnostics,
+  ScopeContext,
+} from '@nexa/contracts';
 import type { PermissionGuard } from '../../access/application/permission-guard.js';
 import type { OperationalConditionReader } from '../../opslog/application/ports.js';
 import {
@@ -66,6 +72,9 @@ export class MonitorProfileService {
     private readonly guard: PermissionGuard,
     private readonly config: MonitorProfileConfig,
     private readonly conditions: OperationalConditionReader,
+    private readonly readProviderDiagnostics?: (
+      scope: ScopeContext,
+    ) => Promise<ProviderDiagnostics | null>,
   ) {}
 
   async read(scope: ScopeContext, actor: ActorContext): Promise<MonitorProfile> {
@@ -90,13 +99,15 @@ export class MonitorProfileService {
     // it returns is a fact about the whole deployment — so it is the surface
     // that CAN answer, and answering here needs no change to the tenant
     // isolation the log reader deliberately enforces.
-    const schedulerCapacityExceeded = await this.conditions.systemConditionIsOpen(
-      SCHEDULER_CAPACITY_CONDITION,
-    );
+    const [schedulerCapacityExceeded, providerDiagnostics] = await Promise.all([
+      this.conditions.systemConditionIsOpen(SCHEDULER_CAPACITY_CONDITION),
+      this.readProviderDiagnostics?.(scope),
+    ]);
 
     return {
       ...config,
       schedulerCapacityExceeded,
+      ...(providerDiagnostics === undefined ? {} : { providerDiagnostics }),
       freshForMs: PANEL_HEALTH_FRESH_FOR_MS,
       tenantFreshPanelCeiling: tenantBudgetFreshPanelUpperBound(
         config.probeTenantLimit,

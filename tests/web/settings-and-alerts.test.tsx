@@ -1206,6 +1206,23 @@ describe('system and operations', () => {
             installationFreshPanelCeiling: 900,
             tenantTurnCeiling: 60,
             schedulerCapacityExceeded: false,
+            providerDiagnostics: {
+              windowStartedAt: '2026-11-28T09:00:00.000Z',
+              loginRequests: 1,
+              sessionHits: 2,
+              sessionMisses: 1,
+              tokenRefreshes: 0,
+              cacheUnavailable: 0,
+              bulkRequests: 10,
+              individualLookups: 5,
+              synchronizedUsers: 20_000,
+              incompleteCycles: 0,
+              rateLimits: 0,
+              activeBulkCycles: 1,
+              queuedUsageReads: 3,
+              lastCycleDurationMs: 5_000,
+              latestUsageAt: '2026-11-28T09:15:00.000Z',
+            },
           },
         },
       },
@@ -1213,6 +1230,9 @@ describe('system and operations', () => {
     const monitorRoute = { path: '/system', query: new URLSearchParams('section=monitor') };
     renderPage(<SystemPage route={monitorRoute} permissions={['panels.view', 'admins.view']} />);
     await screen.findByText(t('web.monitor_within_capacity'));
+    expect(screen.getByText(t('web.monitor_provider_stats'))).toBeVisible();
+    expect(screen.getByText(t('web.monitor_provider_bulk_reads'))).toBeVisible();
+    expect(screen.getByText(t('web.monitor_provider_latest_usage'))).toBeVisible();
 
     const countOf = () => api.calls.filter((call) => call.url.includes('/system/monitor')).length;
     const before = countOf();

@@ -267,7 +267,7 @@ export function protectedReadSession(
         shared === null
           ? await send(() => request(token))
           : await shared.send(
-              { method: 'GET' },
+              { method: 'GET', readObservation: isPage ? 'bulk-read' : 'account-read' },
               (current) => {
                 if (calls++ > 0) counters.tokenRefreshes += 1;
                 return send(() => request(current));

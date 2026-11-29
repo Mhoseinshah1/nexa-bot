@@ -325,6 +325,25 @@ export const WEB_FA_PANELS = {
   'web.monitor_lightweight': 'بررسی سلامت',
   'web.monitor_lightweight_body':
     'یک درخواست سبک به هر پنل فعال، با فاصلهٔ بالا. یک پیاده‌سازی بررسی وجود دارد و تست دستی اپراتور و پایش خودکار هر دو از همان استفاده می‌کنند.',
+  'web.monitor_provider_stats': 'ورود به پنل‌ها و همگام‌سازی مصرف',
+  'web.monitor_provider_stats_hint':
+    'شمارنده‌های ورود و خوانش از ابتدای این ساعت‌اند. آخرین زمان ثبت مصرف و وضعیت صف جداگانه نمایش داده می‌شود.',
+  'web.monitor_provider_stats_unavailable': 'آمار ورود به پنل‌ها و همگام‌سازی در دسترس نیست.',
+  'web.monitor_provider_window': 'شروع بازهٔ شمارنده‌ها',
+  'web.monitor_provider_logins': 'درخواست‌های ورود',
+  'web.monitor_provider_hits': 'پاسخ از حافظهٔ نشست',
+  'web.monitor_provider_misses': 'جست‌وجوی بدون نتیجه در حافظهٔ نشست',
+  'web.monitor_provider_token_refreshes': 'تلاش‌های تازه‌سازی توکن',
+  'web.monitor_provider_cache_unavailable': 'عدم دسترسی به حافظهٔ نشست',
+  'web.monitor_provider_bulk_reads': 'درخواست‌های فهرست گروهی',
+  'web.monitor_provider_lookup': 'درخواست‌های تک‌حساب',
+  'web.monitor_provider_synced': 'ردیف‌های مصرف ثبت‌شده',
+  'web.monitor_provider_incomplete': 'دوره‌های همگام‌سازی ناتمام',
+  'web.monitor_provider_rate_limited': 'پاسخ‌های محدودیت نرخ',
+  'web.monitor_provider_active_cycles': 'دوره‌های همگام‌سازی در جریان',
+  'web.monitor_provider_queue': 'خوانش‌های زمان‌بندی‌شده در انتظار نخستین تلاش',
+  'web.monitor_provider_last_duration': 'مدت آخرین دورهٔ همگام‌سازی',
+  'web.monitor_provider_latest_usage': 'آخرین ثبت مصرف گروهی',
 
   // --- Settings, new keys --------------------------------------------------
   'web.currency': 'واحد پول',
