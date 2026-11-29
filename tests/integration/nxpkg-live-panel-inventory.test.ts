@@ -1259,7 +1259,14 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
   it('G: 401, 403, 429, 5xx and a timeout on a page of the FIRST or a LATER walk — bounded, fail-closed: not approvable, nothing written, nothing adopted', async () => {
     const page = productionLikePage();
     const id = await page.toVerified(await writePackage());
+    // Isolate the two fault placements from the enforced cooldown after a repeated 401.
+    const refreshFixtureCredentials = () =>
+      ctx.container.panels.setCredentials(tenantA, owner, panelAId, {
+        credentials: { password: panelA.password },
+        idempotencyKey: key(),
+      });
     for (const failure of FAILURES) {
+      await refreshFixtureCredentials();
       // ── on a walk page (every request for the second page of a walk) ──
       failOn(panelA, isListPage(2), failure.answer);
       let before = panelA.requests.length;
@@ -1283,6 +1290,7 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
       });
 
       // ── on a page of the SECOND walk, after a first walk the panel moved under ──
+      if (failure.name === '401') await refreshFixtureCredentials();
       manualAccountMidWalk(`manual_${failure.name}`);
       let walkStarts = 0;
       panelA.intercept = (r) => {

@@ -48,6 +48,12 @@ describe('the notification rules', () => {
     }
   });
 
+  it('routes deferred provisioning authentication to the panel inbox', () => {
+    const code = 'provisioning.authentication_deferred';
+    expect(isNotification({ code, severity: 'WARN', recoversCode: null })).toBe(true);
+    expect(notificationRuleFor(code)).toMatchObject({ category: 'PANELS', link: 'PANEL' });
+  });
+
   it('never makes a recovery a notification, whatever its code', () => {
     for (const code of MANAGEMENT_CONDITION_RECOVERY_CODES) {
       expect(isNotification({ code, severity: 'CRITICAL', recoversCode: null })).toBe(false);

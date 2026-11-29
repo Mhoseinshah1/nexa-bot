@@ -48,6 +48,7 @@ export type ExecutionRefusal =
   | 'BUDGET_EXHAUSTED'
   /** An operator stopped this tenant. Unattended work must not outlive that decision. */
   | 'TENANT_STOPPED'
+  | 'AUTHENTICATION_DEFERRED'
   /** The operation names a service that does not exist. Abandoned, not retried. */
   | 'SERVICE_ABSENT'
   /**

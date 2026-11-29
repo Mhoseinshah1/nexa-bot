@@ -873,6 +873,7 @@ export class DrizzleOperationRepository implements OperationRepository {
     at: Date,
     tx: TransactionScope,
     addonExpiresAt?: Date,
+    expectedClaim?: OperationClaim,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
@@ -893,6 +894,7 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.id, id),
           eq(provisioningOperations.state, 'IN_FLIGHT'),
           eq(provisioningOperations.claimedBy, worker),
+          matchingClaim(expectedClaim),
           sql`${provisioningOperations.leaseUntil} > ${at}`,
           isNull(provisioningOperations.callStartedAt),
           addonExpiresAt === undefined
@@ -911,6 +913,7 @@ export class DrizzleOperationRepository implements OperationRepository {
     to: OperationState,
     result: {
       readonly expectedClaim?: OperationClaim;
+      readonly onlyBeforeCall?: true;
       readonly providerReference?: string | null;
       readonly failureKind?: ProviderFailureKind | null;
       readonly failureMessage?: string | null;
@@ -928,6 +931,9 @@ export class DrizzleOperationRepository implements OperationRepository {
       .update(provisioningOperations)
       .set({
         state: to,
+        ...(result.onlyBeforeCall === true
+          ? { attempts: sql`GREATEST(${provisioningOperations.attempts} - 1, 0)` }
+          : {}),
         ...(result.providerReference === undefined
           ? {}
           : { providerReference: result.providerReference }),
@@ -982,6 +988,12 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.id, id),
           eq(provisioningOperations.state, from),
           matchingClaim(result.expectedClaim),
+          result.onlyBeforeCall === true
+            ? and(
+                isNull(provisioningOperations.callStartedAt),
+                sql`${provisioningOperations.leaseUntil} > ${now}`,
+              )
+            : undefined,
         ),
       )
       .returning({ id: provisioningOperations.id });
@@ -1008,6 +1020,7 @@ export class DrizzleOperationRepository implements OperationRepository {
     now: Date,
     tx: TransactionScope,
     expectedClaim?: OperationClaim,
+    onlyBeforeCall = false,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
@@ -1028,6 +1041,7 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.id, id),
           eq(provisioningOperations.state, 'IN_FLIGHT'),
           matchingClaim(expectedClaim),
+          onlyBeforeCall ? isNull(provisioningOperations.callStartedAt) : undefined,
         ),
       )
       .returning({ id: provisioningOperations.id });

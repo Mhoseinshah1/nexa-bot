@@ -114,6 +114,8 @@ export interface ProbeOptions {
    * spend a tenant's last capacity and lock an operator out of their own panel.
    */
   readonly budgetReserve: number;
+  /** An explicit connection test must check the configured credentials with the provider. */
+  readonly freshAuthentication?: boolean;
 }
 
 /**
@@ -248,7 +250,7 @@ export async function attemptProbe(
     {
       baseUrl: before.panel.baseUrl,
       credentials: target,
-      ...panelAuthenticationScope(tenant, before),
+      ...(options.freshAuthentication === true ? {} : panelAuthenticationScope(tenant, before)),
     },
     panelClient(deps.http, before.panel),
   );

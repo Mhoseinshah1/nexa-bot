@@ -147,14 +147,16 @@ describe('R11 B2: usage snapshots', () => {
     const readsOff = userReads();
     const requestsOff = panel.requests.length;
     expect(readsOff, 'one read per service').toBe(names.length);
+    expect(requestsOff, 'three account reads and the initial token grant').toBe(readsOff + 1);
     expect(await snapshots(), 'flag off: nothing written').toEqual([]);
 
-    // Round 2, flag ON, a cadence later: the SAME number of panel requests, plus snapshots.
+    // Round 2, flag ON: same account reads and snapshots. Advancing the scheduling clock
+    // leaves the Redis bearer warm because its expiration follows wall-clock time.
     await setChart(true);
     h.clock.advanceMs(5 * 3_600_000);
     await h.loop.tick();
     expect(userReads() - readsOff, 'the panel is asked as often with the chart on').toBe(readsOff);
-    expect(panel.requests.length - requestsOff, 'and no other kind of request').toBe(requestsOff);
+    expect(panel.requests.length - requestsOff, 'only reads with the reused bearer').toBe(readsOff);
     const rows = await snapshots();
     expect(rows).toHaveLength(names.length);
     expect(rows.map((row) => row.used_bytes).sort()).toEqual(['1000', '2000', '3000']);

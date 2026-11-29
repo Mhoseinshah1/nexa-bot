@@ -412,6 +412,11 @@ describe('Item 11 — an operator deletes a service and refunds it to the wallet
     const sessionKeys = () => redis.keys('nexa:provider-session:v1:{*}');
     const existingKeys = new Set(await sessionKeys());
     await deleteWithRefund(service.id, amount);
+    // Supersede the bearer minted during service creation so the panel answers a live grant.
+    await ctx.container.panels.setCredentials(tenantA, owner, panelId, {
+      credentials: { password: panel.password },
+      idempotencyKey: 'failed-delete-replace-credential',
+    });
     panel.behaviour = 'bad-credentials';
     await ctx.container.provisionerLoop.tick();
     await ctx.container.serviceRefundRequests.settleDue(tenantA);
@@ -431,7 +436,11 @@ describe('Item 11 — an operator deletes a service and refunds it to the wallet
     await ctx.container.provisionerLoop.tick();
     await ctx.container.serviceRefundRequests.settleDue(tenantA);
     const deferred = (await terminateOf(service.id)).find((item) => item.state === 'PLANNED');
-    expect(deferred?.failureKind).toBe('UNREACHABLE');
+    expect(deferred).toMatchObject({
+      attempts: 0,
+      callStartedAt: null,
+      failureMessage: 'Provider authentication is temporarily unavailable before mutation dispatch',
+    });
     expect((await requestsFor(service.id)).find((item) => item.id === retry.id)?.state).toBe(
       'EXECUTING',
     );

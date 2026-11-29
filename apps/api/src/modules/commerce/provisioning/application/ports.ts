@@ -1198,6 +1198,7 @@ export interface OperationRepository {
     at: Date,
     tx: TransactionScope,
     addonExpiresAt?: Date,
+    expectedClaim?: OperationClaim,
   ): Promise<boolean>;
 
   /**
@@ -1214,6 +1215,8 @@ export interface OperationRepository {
     to: OperationState,
     result: {
       readonly expectedClaim?: OperationClaim;
+      /** A terminal result based on an unexpired claim that never sent a mutation. */
+      readonly onlyBeforeCall?: true;
       readonly providerReference?: string | null;
       readonly failureKind?: ProviderFailureKind | null;
       readonly failureMessage?: string | null;
@@ -1312,6 +1315,7 @@ export interface OperationRepository {
     now: Date,
     tx: TransactionScope,
     expectedClaim?: OperationClaim,
+    onlyBeforeCall?: boolean,
   ): Promise<boolean>;
 
   /**

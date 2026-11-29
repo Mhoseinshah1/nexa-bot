@@ -262,6 +262,12 @@ export const NOTIFICATION_RULES: readonly NotificationRule[] = [
   },
   // --- provisioning that did not happen --------------------------------------------------
   { code: 'provisioning.stalled', category: 'PROVISIONING', link: 'SERVICE', minSeverity: 'WARN' },
+  {
+    code: 'provisioning.authentication_deferred',
+    category: 'PANELS',
+    link: 'PANEL',
+    minSeverity: 'WARN',
+  },
   /*
    * Track 3 §1: the panel answered twice that a service's account does not exist. The
    * customer's tap changed nothing; an operator decides from the service's page.

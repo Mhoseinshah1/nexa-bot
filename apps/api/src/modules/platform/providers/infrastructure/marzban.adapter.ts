@@ -190,6 +190,7 @@ function absoluteSubscription(baseUrl: string, value: unknown): string | null {
 
 export class MarzbanAdapter implements ProviderAdapter {
   readonly descriptor = DESCRIPTOR;
+  readonly startsMutationsAtSend = true;
 
   constructor(private readonly sessions?: ProviderBearerSessions) {}
 

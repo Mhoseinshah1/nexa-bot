@@ -1,9 +1,11 @@
 import { createServer, type Server } from 'node:http';
 import { sql } from 'drizzle-orm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Redis } from 'ioredis';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
   money,
+  OPERATION_MAX_ATTEMPTS,
   UNLIMITED_TRAFFIC_BYTES,
   type ActorContext,
   type BotInstanceId,
@@ -16,6 +18,7 @@ import {
 } from '@nexa/contracts';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
+import { ProviderBearerSessions } from '../../apps/api/src/modules/platform/providers/infrastructure/provider-bearer-sessions';
 import { startFakeRickpanel, type FakeRickpanel } from '../support/fake-rickpanel';
 import {
   adminActorFor,
@@ -212,6 +215,275 @@ describe('a RickPanel NEW_SERVICE', () => {
     panel.requests
       .filter((one) => one.method === 'POST' && one.path === '/api/user')
       .map((one) => JSON.parse(one.body) as Record<string, unknown>);
+
+  async function provisionAttempt(orderId: OrderId) {
+    const result = await ctx.container.database.db.execute(sql`
+      SELECT state, attempts, call_started_at, next_attempt_at, failure_kind
+        FROM provisioning_operations WHERE order_id = ${orderId} AND type = 'PROVISION'`);
+    return result.rows[0];
+  }
+
+  it.each(['redis', 429, 503] as const)(
+    'retains payment and execution attempts during a temporary authentication failure (%s)',
+    async (cause) => {
+      const orderId = await paidOrder('rick-auth-deferred', 53_687_091_200n);
+      const sendCommand = Redis.prototype.sendCommand;
+      const redisFault =
+        cause === 'redis'
+          ? vi.spyOn(Redis.prototype, 'sendCommand').mockImplementation(function (
+              this: Redis,
+              command,
+              stream,
+            ) {
+              if (
+                command.name === 'get' &&
+                String(command.args[0]).startsWith('nexa:provider-session:v1:')
+              ) {
+                return Promise.reject(new Error('synthetic session store outage'));
+              }
+              return sendCommand.call(this, command, stream);
+            })
+          : undefined;
+      if (cause !== 'redis') {
+        panel.intercept = (request) =>
+          request.path === '/api/admin/token' ? { status: cause } : null;
+      }
+      try {
+        for (let round = 0; round <= OPERATION_MAX_ATTEMPTS; round += 1) {
+          if (cause === 'redis' && round === 1) {
+            await ctx.container.database.db.execute(sql`
+              UPDATE provisioning_operations SET created_at = now() - interval '10 minutes'
+                WHERE order_id = ${orderId}`);
+          }
+          await makeOperationDue();
+          expect(await ctx.container.provisioner.runOnce(tenantA)).toMatchObject({
+            kind: 'REFUSED',
+            reason: 'AUTHENTICATION_DEFERRED',
+            terminal: false,
+            attempt: 0,
+          });
+          const operation = await provisionAttempt(orderId);
+          expect(operation).toMatchObject({
+            state: 'PLANNED',
+            attempts: 0,
+            call_started_at: null,
+          });
+          const retryAt = operation?.['next_attempt_at'];
+          const delay = new Date(String(retryAt)).getTime() - Date.now();
+          expect(delay).toBeGreaterThan(cause === 'redis' && round >= 1 ? 475_000 : 0);
+          expect(delay).toBeLessThanOrEqual(480_000);
+        }
+        expect((await services.findByOrderId(tenantA, orderId))?.state).toBe('PENDING_PROVISION');
+        expect(createBodies()).toHaveLength(0);
+        expect(await purchases()).toHaveLength(1);
+        expect(await refunds()).toHaveLength(0);
+        expect(await orderState(orderId)).toBe('PAID');
+        const alert = await ctx.container.database.db.execute(sql`
+          SELECT code FROM operational_events WHERE code = 'provisioning.authentication_deferred'`);
+        expect(alert.rows.length).toBeGreaterThan(0);
+      } finally {
+        redisFault?.mockRestore();
+        panel.intercept = null;
+      }
+      if (cause === 'redis') {
+        await makeOperationDue();
+        await ctx.container.provisioner.runOnce(tenantA);
+        expect((await services.findByOrderId(tenantA, orderId))?.state).toBe('ACTIVE');
+        expect(createBodies()).toHaveLength(1);
+        expect(await refunds()).toHaveLength(0);
+      }
+    },
+  );
+
+  it.each([401, 403])('preserves a live token-grant refusal (%d)', async (status) => {
+    const orderId = await paidOrder('rick-auth-refused', 53_687_091_200n);
+    panel.intercept = (request) => (request.path === '/api/admin/token' ? { status } : null);
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect(await provisionAttempt(orderId)).toMatchObject({
+      state: 'FAILED',
+      attempts: 0,
+      failure_kind: 'AUTHENTICATION_FAILED',
+      call_started_at: null,
+    });
+    expect(createBodies()).toHaveLength(0);
+    expect(await refunds()).toHaveLength(1);
+    await makeOperationDue();
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect(await refunds()).toHaveLength(1);
+  });
+
+  it('keeps a paid order eligible for recovery when its authentication result is a cached failure', async () => {
+    const refused = await paidOrder('rick-auth-cache-prime', 53_687_091_200n);
+    panel.intercept = (request) => (request.path === '/api/admin/token' ? { status: 401 } : null);
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect(await provisionAttempt(refused)).toMatchObject({
+      state: 'FAILED',
+      failure_kind: 'AUTHENTICATION_FAILED',
+    });
+    expect(await refunds()).toHaveLength(1);
+    const waiting = await paidOrder('rick-auth-cache-waiting', 53_687_091_200n);
+    panel.intercept = null;
+    expect(await ctx.container.provisioner.runOnce(tenantA)).toMatchObject({
+      reason: 'AUTHENTICATION_DEFERRED',
+    });
+    expect(await provisionAttempt(waiting)).toMatchObject({
+      state: 'PLANNED',
+      attempts: 0,
+      call_started_at: null,
+    });
+    expect(await orderState(waiting)).toBe('PAID');
+    expect(await refunds()).toHaveLength(1);
+    expect(createBodies()).toHaveLength(0);
+  });
+
+  it('never writes after the commercial claim expires during authentication', async () => {
+    const orderId = await paidOrder('rick-auth-expired-lease', 53_687_091_200n);
+    const open = ProviderBearerSessions.prototype.open;
+    let resume!: () => void;
+    let signalPrepared!: () => void;
+    const prepared = new Promise<void>((resolve) => {
+      signalPrepared = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const pause = vi
+      .spyOn(ProviderBearerSessions.prototype, 'open')
+      .mockImplementationOnce(async function (this: ProviderBearerSessions, ...args) {
+        const session = await open.call(this, ...args);
+        signalPrepared();
+        await gate;
+        return session;
+      });
+    const call = ctx.container.provisioner.runOnce(tenantA);
+    try {
+      await prepared;
+      expect(await provisionAttempt(orderId)).toMatchObject({
+        state: 'IN_FLIGHT',
+        call_started_at: null,
+      });
+      await ctx.container.database.db.execute(sql`
+        UPDATE provisioning_operations SET lease_until = now() - interval '1 second' WHERE order_id = ${orderId}`);
+    } finally {
+      resume();
+      pause.mockRestore();
+    }
+    expect(await call).toMatchObject({ reason: 'LEASE_LOST' });
+    expect(createBodies()).toHaveLength(0);
+    expect(await refunds()).toHaveLength(0);
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect(createBodies()).toHaveLength(1);
+    expect(await provisionAttempt(orderId)).toMatchObject({ state: 'SUCCEEDED', attempts: 1 });
+  });
+
+  it.each([false, true])(
+    'rechecks credential revision before acting on a prepared token or refusal (refused: %s)',
+    async (refused) => {
+      const orderId = await paidOrder('rick-auth-rotated', 53_687_091_200n);
+      if (refused) {
+        panel.intercept = (request) =>
+          request.path === '/api/admin/token' ? { status: 401 } : null;
+      }
+      const open = ProviderBearerSessions.prototype.open;
+      let resume!: () => void;
+      let signalPrepared!: () => void;
+      const prepared = new Promise<void>((resolve) => (signalPrepared = resolve));
+      const gate = new Promise<void>((resolve) => (resume = resolve));
+      const pause = vi
+        .spyOn(ProviderBearerSessions.prototype, 'open')
+        .mockImplementationOnce(async function (this: ProviderBearerSessions, ...args) {
+          const session = await open.call(this, ...args);
+          signalPrepared();
+          await gate;
+          return session;
+        });
+      const call = ctx.container.provisioner.runOnce(tenantA);
+      try {
+        await prepared;
+        await ctx.container.panels.setCredentials(tenantA, owner, panelId, {
+          credentials: { password: panel.password },
+          idempotencyKey: 'replace-credentials-during-preparation',
+        });
+        panel.intercept = null;
+      } finally {
+        resume();
+        pause.mockRestore();
+      }
+      expect(await call).toMatchObject({ reason: 'AUTHENTICATION_DEFERRED', attempt: 0 });
+      expect(await provisionAttempt(orderId)).toMatchObject({
+        state: 'PLANNED',
+        attempts: 0,
+        call_started_at: null,
+      });
+      expect(createBodies()).toHaveLength(0);
+      expect(await refunds()).toHaveLength(0);
+      await makeOperationDue();
+      await ctx.container.provisioner.runOnce(tenantA);
+      expect(createBodies()).toHaveLength(1);
+      expect(await provisionAttempt(orderId)).toMatchObject({ state: 'SUCCEEDED', attempts: 1 });
+    },
+  );
+
+  it('lets an operator cancel an unstarted paid create during an authentication incident', async () => {
+    const orderId = await paidOrder('rick-auth-cancelled', 53_687_091_200n);
+    panel.intercept = (request) => (request.path === '/api/admin/token' ? { status: 503 } : null);
+    await ctx.container.provisioner.runOnce(tenantA);
+    const service = await services.findByOrderId(tenantA, orderId);
+    expect(service?.state).toBe('PENDING_PROVISION');
+    expect(await refunds()).toHaveLength(0);
+    await ctx.container.provisioning.requestFromOperator(tenantA, owner, service!.id, 'TERMINATE', {
+      idempotencyKey: 'cancel-waiting-authentication',
+    });
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect((await services.findByOrderId(tenantA, orderId))?.state).toBe('TERMINATED');
+    expect(await orderState(orderId)).toBe('REFUNDED');
+    expect(await refunds()).toHaveLength(1);
+    panel.intercept = null;
+    await makeOperationDue();
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect(createBodies()).toHaveLength(0);
+    expect(panel.requests.some((request) => request.method === 'DELETE')).toBe(false);
+    expect(await refunds()).toHaveLength(1);
+  });
+
+  it.each([401, 503])(
+    'keeps a sent mutation ambiguous if read-back authentication fails (%d)',
+    async (status) => {
+      const orderId = await paidOrder('rick-auth-after-write', 53_687_091_200n);
+      let sent = false;
+      panel.intercept = (request) => {
+        if (request.method === 'POST' && request.path === '/api/user') sent = true;
+        if (sent && request.method === 'GET' && request.path.startsWith('/api/user/'))
+          return { status: 401 };
+        return sent && request.path === '/api/admin/token' ? { status } : null;
+      };
+      await ctx.container.provisioner.runOnce(tenantA);
+      expect(await provisionAttempt(orderId)).toMatchObject({
+        state: 'UNKNOWN',
+        attempts: 1,
+      });
+      expect((await provisionAttempt(orderId))?.['call_started_at']).toBeTruthy();
+      expect((await services.findByOrderId(tenantA, orderId))?.state).toBe('UNRECONCILED');
+      expect(panel.users.size).toBe(1);
+      expect(createBodies()).toHaveLength(1);
+      expect(await refunds()).toHaveLength(0);
+    },
+  );
+
+  it('tests configured credentials live even with a reusable bearer session already present', async () => {
+    const orderId = await paidOrder('rick-auth-manual', 53_687_091_200n);
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect((await services.findByOrderId(tenantA, orderId))?.state).toBe('ACTIVE');
+    expect(panel.requests.filter((request) => request.path === '/api/admin/token')).toHaveLength(1);
+
+    panel.intercept = (request) => (request.path === '/api/admin/token' ? { status: 401 } : null);
+    const result = await ctx.container.panels.testConnection(tenantA, owner, panelId, {
+      idempotencyKey: 'fresh-rick-validation',
+    });
+    expect(result.probed).toBe(true);
+    expect(result.view.health?.failure).toBe('AUTHENTICATION_FAILED');
+    expect(panel.requests.filter((request) => request.path === '/api/admin/token')).toHaveLength(2);
+  });
 
   it('creates, reads back and delivers the link: one debit, one account, no refund', async () => {
     const orderId = await paidOrder('rick-ok', 53_687_091_200n);

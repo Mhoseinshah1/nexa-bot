@@ -243,21 +243,50 @@ describe('distributed provider bearer sessions', () => {
     },
   );
 
-  it('uses known JWT expiry, avoids guessing opaque lifetimes, and cools down rejected grants', async () => {
+  it.each(['opaque', 'header.e30.signature'])(
+    'bounds reuse of a token without expiry metadata (%s)',
+    async (token) => {
+      const [a, b] = pair();
+      const target = panel();
+      const keysBefore = new Set(await clients[0]!.keys('nexa:provider-session:v1:*'));
+      const login = vi.fn(async () => bearerLogin(token, undefined));
+      const shared = await Promise.all([
+        a.open('rickpanel', target, login),
+        b.open('rickpanel', target, login),
+      ]);
+      expect(shared).toMatchObject([
+        { ok: true, token },
+        { ok: true, token },
+      ]);
+      expect(login).toHaveBeenCalledTimes(1);
+      const [key] = (await clients[0]!.keys('nexa:provider-session:v1:*')).filter(
+        (key) => !keysBefore.has(key) && !key.endsWith(':lease'),
+      );
+      expect(key).toBeDefined();
+      const remaining = await clients[0]!.pttl(key!);
+      expect(remaining).toBeGreaterThan(285_000);
+      expect(remaining).toBeLessThanOrEqual(300_000);
+    },
+  );
+
+  it('uses earlier JWT expiry and cools down rejected grants', async () => {
     const [a, b] = pair();
-    const unknown = panel();
-    const opaque = vi.fn(async () => bearerLogin('opaque', undefined));
-    await a.open('rickpanel', unknown, opaque);
-    await b.open('rickpanel', unknown, opaque);
-    expect(opaque).toHaveBeenCalledTimes(2);
     const jwtTarget = panel();
     const claims = Buffer.from(
-      JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 120 }),
+      JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 30 }),
     ).toString('base64url');
-    const jwt = vi.fn(async () => bearerLogin(`header.${claims}.signature`, undefined));
+    const keysBefore = new Set(await clients[0]!.keys('nexa:provider-session:v1:*'));
+    const jwt = vi.fn(async () => bearerLogin(`header.${claims}.signature`, 120));
     await a.open('rickpanel', jwtTarget, jwt);
     await b.open('rickpanel', jwtTarget, jwt);
     expect(jwt).toHaveBeenCalledTimes(1);
+    const [key] = (await clients[0]!.keys('nexa:provider-session:v1:*')).filter(
+      (key) => !keysBefore.has(key) && !key.endsWith(':lease'),
+    );
+    expect(key).toBeDefined();
+    const remaining = await clients[0]!.pttl(key!);
+    expect(remaining).toBeGreaterThan(0);
+    expect(remaining).toBeLessThan(30_000);
     const login = vi.fn(
       async () => ({ ok: false, failure: 'AUTHENTICATION_FAILED', status: 403 }) as const,
     );
@@ -273,6 +302,15 @@ describe('distributed provider bearer sessions', () => {
       status: null,
     });
     expect(login).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reuse a bearer that the grant says expires immediately', async () => {
+    const [a, b] = pair();
+    const target = panel();
+    const login = vi.fn(async () => bearerLogin('immediately-expired', 0));
+    await a.open('rickpanel', target, login);
+    await b.open('rickpanel', target, login);
+    expect(login).toHaveBeenCalledTimes(2);
   });
 
   it('returns a bounded failure during loss of Redis without launching independent grants', async () => {
@@ -291,7 +329,7 @@ describe('distributed provider bearer sessions', () => {
     expect(login).not.toHaveBeenCalled();
   });
 
-  it('defers a local waiter when background authentication is still waiting for admission', async () => {
+  it('bounds a local waiter while the lease owner is already sending a grant', async () => {
     const manager = new ProviderBearerSessions(clients[0]!, installationKey, 15_000);
     const target = panel();
     let entered!: () => void;
@@ -324,5 +362,67 @@ describe('distributed provider bearer sessions', () => {
     });
     expect(backgroundLogin).toHaveBeenCalledTimes(1);
     expect(foregroundLogin).not.toHaveBeenCalled();
+  });
+
+  it('lets foreground replicas acquire while background authentication waits for admission', async () => {
+    const [local, remote] = pair();
+    const target = panel();
+    let entered!: () => void;
+    let admit!: () => void;
+    const admitted = new Promise<void>((resolve) => (entered = resolve));
+    const available = new Promise<void>((resolve) => (admit = resolve));
+    const backgroundLogin = vi.fn(async () => bearerLogin('background-token', undefined));
+    const foregroundLogin = vi.fn(async () => bearerLogin('foreground-token', undefined));
+    const background = local.open('rickpanel', target, backgroundLogin, async () => {
+      entered();
+      await available;
+    });
+    try {
+      await admitted;
+      const exact = await Promise.all(
+        Array.from({ length: 30 }, (_, index) =>
+          (index % 2 === 0 ? local : remote).open('rickpanel', target, foregroundLogin),
+        ),
+      );
+      expect(exact.every((value) => value.ok && value.token === 'foreground-token')).toBe(true);
+      expect(foregroundLogin).toHaveBeenCalledTimes(1);
+      expect(backgroundLogin).not.toHaveBeenCalled();
+    } finally {
+      admit();
+    }
+    expect(await background).toMatchObject({ ok: true, token: 'foreground-token' });
+    expect(backgroundLogin).not.toHaveBeenCalled();
+  });
+
+  it('reclaims an abandoned lease and fences the late grant from using stale credentials', async () => {
+    const expired = new ProviderBearerSessions(clients[0]!, installationKey, 250, () => 'default');
+    const [, current] = pair();
+    const target = panel();
+    let started!: () => void;
+    let resume!: () => void;
+    const caught = new Promise<void>((resolve) => (started = resolve));
+    const pause = new Promise<void>((resolve) => (resume = resolve));
+    const former = expired.open('rickpanel', target, async () => {
+      started();
+      await pause;
+      return { ok: false, failure: 'AUTHENTICATION_FAILED', status: 401 };
+    });
+    const login = vi.fn(async () => bearerLogin('new-owner-token', undefined));
+    try {
+      await caught;
+      expect(await current.open('rickpanel', target, login)).toMatchObject({
+        ok: true,
+        token: 'new-owner-token',
+      });
+      expect(login).toHaveBeenCalledTimes(1);
+    } finally {
+      resume();
+    }
+    expect(await former).toMatchObject({ ok: true, token: 'new-owner-token' });
+    expect(await expired.open('rickpanel', target, login)).toMatchObject({
+      ok: true,
+      token: 'new-owner-token',
+    });
+    expect(login).toHaveBeenCalledTimes(1);
   });
 });

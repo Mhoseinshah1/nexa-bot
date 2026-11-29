@@ -104,6 +104,7 @@ const TITLES: Readonly<Record<string, WebKey>> = {
   'payments.gateway_webhook_unverified': 'web.nc_t_webhook_unverified',
   'payments.gateway_inquiry_failing': 'web.nc_t_gateway_inquiry_failing',
   'panel.monitor.tenant_budget_exceeded': 'web.nc_t_panel_budget',
+  'provisioning.authentication_deferred': 'web.nc_t_provisioning_authentication_deferred',
   'provisioning.stalled': 'web.nc_t_provisioning_stalled',
   'service.panel_account_missing': 'web.nc_t_service_panel_account_missing',
   'order.refunded_undeliverable': 'web.nc_t_refunded_undeliverable',
