@@ -407,7 +407,11 @@ describe('Item 11 — an operator deletes a service and refunds it to the wallet
   it('releases the reservation and credits nothing when the deletion definitively fails', async () => {
     const service = await activeService('failed');
     const before = await balance();
-    await deleteWithRefund(service.id, 100_000n);
+    const amount = 150_000n;
+    const redis = ctx.container.redis.client;
+    const sessionKeys = () => redis.keys('nexa:provider-session:v1:{*}');
+    const existingKeys = new Set(await sessionKeys());
+    await deleteWithRefund(service.id, amount);
     panel.behaviour = 'bad-credentials';
     await ctx.container.provisionerLoop.tick();
     await ctx.container.serviceRefundRequests.settleDue(tenantA);
@@ -417,13 +421,37 @@ describe('Item 11 — an operator deletes a service and refunds it to the wallet
     expect(await refundCredits()).toBe(0);
     expect(await balance()).toBe(before);
     expect((await services.findById(tenantA, service.id))?.state).toBe('ACTIVE');
-    // And may be asked again once the panel works: a new command, a new single credit.
+    // The new request needs the released reservation and waits out the refused login's cooldown.
+    const cooldowns = (await sessionKeys()).filter((key) => !existingKeys.has(key));
+    expect(cooldowns).toHaveLength(1);
+    const [cooldown] = cooldowns;
+    if (cooldown === undefined) throw new Error('the failed login must set a cooldown');
     panel.behaviour = 'healthy';
-    await deleteWithRefund(service.id, 100_000n);
+    const retry = await deleteWithRefund(service.id, amount);
     await ctx.container.provisionerLoop.tick();
     await ctx.container.serviceRefundRequests.settleDue(tenantA);
+    const deferred = (await terminateOf(service.id)).find((item) => item.state === 'PLANNED');
+    expect(deferred?.failureKind).toBe('UNREACHABLE');
+    expect((await requestsFor(service.id)).find((item) => item.id === retry.id)?.state).toBe(
+      'EXECUTING',
+    );
+    expect(panel.requests.filter((item) => item.method === 'DELETE')).toHaveLength(0);
+    expect(await refundCredits()).toBe(0);
+    expect(await balance()).toBe(before);
+
+    await redis.pexpireat(cooldown, 0);
+    await ctx.container.database.db.execute(sql`
+      UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+       WHERE tenant_id = ${tenantA.tenantId} AND service_id = ${service.id}
+         AND type = 'TERMINATE' AND state = 'PLANNED'`);
+    await ctx.container.provisionerLoop.tick();
+    await ctx.container.serviceRefundRequests.settleDue(tenantA);
+    expect((await requestsFor(service.id)).find((item) => item.id === retry.id)?.state).toBe(
+      'COMPLETED',
+    );
+    expect(panel.requests.filter((item) => item.method === 'DELETE')).toHaveLength(1);
     expect(await refundCredits()).toBe(1);
-    expect(await balance()).toBe(before + 100_000n);
+    expect(await balance()).toBe(before + amount);
   });
 
   it('validates the amount: positive, and never above what the customer paid and has left', async () => {
