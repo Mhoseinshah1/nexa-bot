@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Redis } from 'ioredis';
 import {
   PROVIDER_FAILURE_RETRYABLE,
@@ -288,5 +289,40 @@ describe('distributed provider bearer sessions', () => {
       status: null,
     });
     expect(login).not.toHaveBeenCalled();
+  });
+
+  it('defers a local waiter when background authentication is still waiting for admission', async () => {
+    const manager = new ProviderBearerSessions(clients[0]!, installationKey, 15_000);
+    const target = panel();
+    let entered!: () => void;
+    let admit!: () => void;
+    const loginStarted = new Promise<void>((resolve) => (entered = resolve));
+    const available = new Promise<void>((resolve) => (admit = resolve));
+    const backgroundLogin = vi.fn(async () => {
+      entered();
+      await available;
+      return bearerLogin('background-token', 60);
+    });
+    const foregroundLogin = vi.fn(async () => bearerLogin('foreground-token', 60));
+    const background = manager.open('rickpanel', target, backgroundLogin);
+    try {
+      await loginStarted;
+      const foreground = await Promise.race([
+        manager.open('rickpanel', target, foregroundLogin),
+        sleep(6_500, 'wait exceeded bound', { ref: false }),
+      ]);
+      expect(foreground).toEqual({ ok: false, failure: 'UNREACHABLE', status: null });
+      expect(foregroundLogin).not.toHaveBeenCalled();
+    } finally {
+      admit();
+      await background;
+    }
+    expect(await background).toMatchObject({ ok: true, token: 'background-token' });
+    expect(await manager.open('rickpanel', target, foregroundLogin)).toMatchObject({
+      ok: true,
+      token: 'background-token',
+    });
+    expect(backgroundLogin).toHaveBeenCalledTimes(1);
+    expect(foregroundLogin).not.toHaveBeenCalled();
   });
 });

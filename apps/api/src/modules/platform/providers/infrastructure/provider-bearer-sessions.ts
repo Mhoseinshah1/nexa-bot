@@ -204,9 +204,24 @@ export class ProviderBearerSessions {
     };
   }
 
-  private acquire(key: string, login: Login, observe: Observe): Promise<SessionResult> {
+  private async acquire(key: string, login: Login, observe: Observe): Promise<SessionResult> {
     const existing = this.pending.get(key);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      // A bulk login may be waiting for capacity in the background request budget.
+      // Let callers defer within the same bound used for a grant in another process.
+      const timer = new AbortController();
+      try {
+        const result = await Promise.race([
+          existing,
+          sleep(WAIT_MS, null, { signal: timer.signal, ref: false }),
+        ]);
+        if (result !== null) return result;
+        observe('unavailable');
+        return FALLBACK_FAILURE;
+      } finally {
+        timer.abort();
+      }
+    }
     const work = this.acquireShared(key, login, observe).finally(() => this.pending.delete(key));
     this.pending.set(key, work);
     return work;
