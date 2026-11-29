@@ -44,11 +44,19 @@ inside='
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt_options=(
-  -o APT::Update::Error-Mode=any
+  -o Acquire::Retries=0
   -o Acquire::http::Timeout=10
   -o Acquire::https::Timeout=15
 )
-if ! apt-get "${apt_options[@]}" update -qq >/dev/null; then
+# A per-connection timeout can span many addresses and repositories. Bound the
+# whole network phase and finish installation from the authenticated cache.
+fetch_prerequisites() {
+  timeout --kill-after=5s 90s apt-get "${apt_options[@]}" update -qq >/dev/null &&
+    timeout --kill-after=5s 120s apt-get "${apt_options[@]}" install \
+      --download-only -y -qq --no-install-recommends curl ca-certificates >/dev/null
+}
+printf "==> preparing the Ubuntu installer prerequisites\n"
+if ! fetch_prerequisites; then
   printf "==> retrying Ubuntu package setup through the MIT mirror\n"
   # Keep Ubuntu suites, components and Signed-By. The host CA bundle bootstraps
   # HTTPS before ca-certificates is installed in the clean test image.
@@ -57,9 +65,10 @@ if ! apt-get "${apt_options[@]}" update -qq >/dev/null; then
   if [ -r /ci-ca-certificates.crt ]; then
     apt_options+=(-o Acquire::https::CaInfo=/ci-ca-certificates.crt)
   fi
-  apt-get "${apt_options[@]}" update -qq >/dev/null
+  fetch_prerequisites
 fi
-apt-get "${apt_options[@]}" install -y -qq --no-install-recommends curl ca-certificates >/dev/null
+apt-get "${apt_options[@]}" install --no-download -y -qq --no-install-recommends \
+  curl ca-certificates >/dev/null
 printf "\n--- %s, as root, with only curl and ca-certificates added ---\n" "$(. /etc/os-release && printf %s "$PRETTY_NAME")"
 
 mkdir /download && cd /download
