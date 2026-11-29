@@ -44,6 +44,7 @@ type Observe = (event: ProviderSessionObservation) => void;
 type ReadObservation = Extract<ProviderSessionObservation, 'bulk-read' | 'account-read'>;
 
 const MAX_LIFETIME_MS = 24 * 60 * 60_000;
+const UNKNOWN_LIFETIME_MS = 5 * 60_000;
 const WAIT_MS = 5_000;
 const FALLBACK_FAILURE = { ok: false, failure: 'UNREACHABLE', status: null } as const;
 const REJECTED_CACHED_BEARER = { ok: false, failure: 'UNREACHABLE', status: 401 } as const;
@@ -85,7 +86,10 @@ function usableFor(session: Extract<BearerLogin, { ok: true }>, started: number)
     expiration === null ? Infinity : expiration - started,
     declared === undefined ? Infinity : declared * 1000,
   );
-  if (!Number.isFinite(lifetime) || lifetime <= 0) return 0;
+  if (!Number.isFinite(lifetime)) {
+    return Math.max(0, started + UNKNOWN_LIFETIME_MS - Date.now());
+  }
+  if (lifetime <= 0) return 0;
   const skew = Math.min(30_000, Math.max(1000, lifetime * 0.1));
   return Math.max(0, Math.floor(Math.min(MAX_LIFETIME_MS, started + lifetime - skew - Date.now())));
 }

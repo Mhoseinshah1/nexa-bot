@@ -243,21 +243,50 @@ describe('distributed provider bearer sessions', () => {
     },
   );
 
-  it('uses known JWT expiry, avoids guessing opaque lifetimes, and cools down rejected grants', async () => {
+  it.each(['opaque', 'header.e30.signature'])(
+    'bounds reuse of a token without expiry metadata (%s)',
+    async (token) => {
+      const [a, b] = pair();
+      const target = panel();
+      const keysBefore = new Set(await clients[0]!.keys('nexa:provider-session:v1:*'));
+      const login = vi.fn(async () => bearerLogin(token, undefined));
+      const shared = await Promise.all([
+        a.open('rickpanel', target, login),
+        b.open('rickpanel', target, login),
+      ]);
+      expect(shared).toMatchObject([
+        { ok: true, token },
+        { ok: true, token },
+      ]);
+      expect(login).toHaveBeenCalledTimes(1);
+      const [key] = (await clients[0]!.keys('nexa:provider-session:v1:*')).filter(
+        (key) => !keysBefore.has(key) && !key.endsWith(':lease'),
+      );
+      expect(key).toBeDefined();
+      const remaining = await clients[0]!.pttl(key!);
+      expect(remaining).toBeGreaterThan(285_000);
+      expect(remaining).toBeLessThanOrEqual(300_000);
+    },
+  );
+
+  it('uses earlier JWT expiry and cools down rejected grants', async () => {
     const [a, b] = pair();
-    const unknown = panel();
-    const opaque = vi.fn(async () => bearerLogin('opaque', undefined));
-    await a.open('rickpanel', unknown, opaque);
-    await b.open('rickpanel', unknown, opaque);
-    expect(opaque).toHaveBeenCalledTimes(2);
     const jwtTarget = panel();
     const claims = Buffer.from(
-      JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 120 }),
+      JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 30 }),
     ).toString('base64url');
-    const jwt = vi.fn(async () => bearerLogin(`header.${claims}.signature`, undefined));
+    const keysBefore = new Set(await clients[0]!.keys('nexa:provider-session:v1:*'));
+    const jwt = vi.fn(async () => bearerLogin(`header.${claims}.signature`, 120));
     await a.open('rickpanel', jwtTarget, jwt);
     await b.open('rickpanel', jwtTarget, jwt);
     expect(jwt).toHaveBeenCalledTimes(1);
+    const [key] = (await clients[0]!.keys('nexa:provider-session:v1:*')).filter(
+      (key) => !keysBefore.has(key) && !key.endsWith(':lease'),
+    );
+    expect(key).toBeDefined();
+    const remaining = await clients[0]!.pttl(key!);
+    expect(remaining).toBeGreaterThan(0);
+    expect(remaining).toBeLessThan(30_000);
     const login = vi.fn(
       async () => ({ ok: false, failure: 'AUTHENTICATION_FAILED', status: 403 }) as const,
     );
