@@ -144,7 +144,7 @@ const DESCRIPTOR: ProviderDescriptor = providerDescriptor('rickpanel') ?? {
   canonicalName: 'RickPanel',
   credentialShape: 'USERNAME_PASSWORD',
   capabilities: ['HEALTH_CHECK'],
-  maxRequestsPerProbe: 2,
+  maxRequestsPerProbe: 4,
   requiredActivationFields: [],
 };
 

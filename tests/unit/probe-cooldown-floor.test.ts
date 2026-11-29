@@ -68,17 +68,20 @@ describe('the probe cooldown floor', () => {
    * now agree and neither needs a footnote.
    */
   const EXPECTED: Readonly<
-    Record<string, { longestPath: number; probePath: readonly string[]; file: string }>
+    Record<
+      string,
+      { longestPath: number; probePath: readonly string[]; file: string; refreshRequests?: number }
+    >
   > = {
     marzban: {
-      longestPath: 2,
-      // A token exchange, then a status read.
-      probePath: ['probe', 'authenticate'],
+      longestPath: 4,
+      refreshRequests: 2,
+      // A token exchange and status read. A rejected bearer repeats the pair once.
+      probePath: ['probe', 'authenticate', 'exchangeToken'],
       file: 'apps/api/src/modules/platform/providers/infrastructure/marzban.adapter.ts',
     },
     /*
-     * Two, exactly as Marzban's, and for the same reason: RickPanel's probe is
-     * a token exchange and a status read.
+     * The same login and health read as Marzban, with one coordinated refresh.
      *
      * The create path's read-back does NOT belong here and must not be counted
      * into it. This guard bounds the PROBE — what the monitor spends on a panel
@@ -88,7 +91,8 @@ describe('the probe cooldown floor', () => {
      * watches on account of a request the monitor never makes.
      */
     rickpanel: {
-      longestPath: 2,
+      longestPath: 4,
+      refreshRequests: 2,
       probePath: ['probe', 'authenticate'],
       file: 'apps/api/src/modules/platform/providers/infrastructure/rickpanel.adapter.ts',
     },
@@ -149,12 +153,11 @@ describe('the probe cooldown floor', () => {
     expect(Object.keys(EXPECTED).sort()).toEqual(PROVIDER_DESCRIPTORS.map((d) => d.key).sort());
   });
 
-  it('never declares more requests than the PROBE PATH has call sites', () => {
+  it('bounds the probe-path call sites and one shared bearer refresh', () => {
     // Read from the SOURCE, because the declared number is arithmetic only the
     // adapter's flow justifies, and an adapter that grows a request without
     // raising its count reopens the race with nothing to object. A count above
-    // the call-site total cannot be right either — it would be a longer
-    // cooldown bought with a number nothing supports.
+    // the call-site total must come from a retry that the shared session can make.
     for (const descriptor of PROVIDER_DESCRIPTORS) {
       const expected = EXPECTED[descriptor.key];
       if (expected === undefined) continue;
@@ -163,10 +166,11 @@ describe('the probe cooldown floor', () => {
         (total, method) => total + [...methodBody(source, method).matchAll(/http\.send\(/g)].length,
         0,
       );
+      const refresh = expected.refreshRequests ?? 0;
       expect(sends, `${descriptor.key}'s probe-path call-site count changed`).toBe(
-        expected.longestPath,
+        expected.longestPath - refresh,
       );
-      expect(descriptor.maxRequestsPerProbe).toBeLessThanOrEqual(sends);
+      expect(descriptor.maxRequestsPerProbe).toBe(sends + refresh);
     }
   });
 
