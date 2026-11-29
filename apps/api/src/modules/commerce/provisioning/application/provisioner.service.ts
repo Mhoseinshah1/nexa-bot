@@ -2713,19 +2713,22 @@ export class ProvisionerService {
       ) {
         return;
       }
-      // A verification read can overlap a completed resume. It can still prove the
-      // paid allowance, while the locked row carries the newer suspension decision.
-      const currentSuspension =
-        fromOperationState === 'IN_FLIGHT' ||
-        (service.state === serviceAtCall.state &&
-          service.stateSince?.getTime() === serviceAtCall.stateSince?.getTime());
+      // A newer activation can supersede the verification snapshot. An expiry sweep
+      // records entitlement loss and leaves the provider's manual suspension in place.
+      const newerActivation =
+        fromOperationState === 'UNKNOWN' &&
+        service.state === 'ACTIVE' &&
+        (serviceAtCall.state !== 'ACTIVE' ||
+          service.stateSince?.getTime() !== serviceAtCall.stateSince?.getTime());
       const addon = isAddon
         ? completedAddon(
             service,
             target,
             {
               usedBytes: usage?.usedBytes,
-              disabled: currentSuspension && usage?.disabled === true,
+              disabled:
+                !newerActivation &&
+                (serviceAtCall.state === 'SUSPENDED' || usage?.disabled === true),
             },
             now,
           )
