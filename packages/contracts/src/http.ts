@@ -6577,6 +6577,7 @@ export const serviceActionAvailabilitySchema = z.object({
 export type ServiceActionAvailability = z.infer<typeof serviceActionAvailabilitySchema>;
 
 export const serviceDetailSchema = serviceSummarySchema.extend({
+  blockManagement: z.literal(true).optional(),
   deliveryAttempts: z.number().int(),
   deliveryNextAttemptAt: z.iso.datetime().nullable(),
   /**

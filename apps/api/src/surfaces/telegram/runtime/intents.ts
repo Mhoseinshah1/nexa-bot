@@ -236,6 +236,7 @@ export const BOT_INTENTS = [
   'SERVICE_REFRESH',
   /* R3: the service card again, drawn IN PLACE of the message tapped (the link-change ask's back). */
   'SERVICE_CARD',
+  'SERVICE_BLOCKS',
   'SERVICE_NOTE',
   'SERVICE_RENEW_QUOTE',
   /*

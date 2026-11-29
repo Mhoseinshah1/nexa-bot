@@ -1921,6 +1921,19 @@ export class BotRuntime {
      * Round N (F4): every screen a service card's button opens is edited INTO the card's
      * message (`inCard`), and its way back (`sv:`) draws the same card in place again.
      */
+    if (command.intent === 'SERVICE_BLOCKS' && command.targetId !== null) {
+      return inCard(
+        command.targetId.split('.')[0] ?? '',
+        await serviceCardFlow.serviceBlocks(
+          this,
+          scope,
+          actor,
+          customer,
+          command.targetId,
+          input.idempotencyKey,
+        ),
+      );
+    }
     if (command.intent === 'SERVICE_NOTE' && command.targetId !== null) {
       return inCard(
         command.targetId,

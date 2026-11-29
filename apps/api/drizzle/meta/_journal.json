@@ -2479,6 +2479,13 @@
       "when": 1795949023786,
       "tag": "0353_bot_keyboard_emoji_eligibility",
       "breakpoints": true
+    },
+    {
+      "idx": 354,
+      "version": "7",
+      "when": 1795986175583,
+      "tag": "0354_rickpanel_customer_blocks",
+      "breakpoints": true
     }
   ]
 }

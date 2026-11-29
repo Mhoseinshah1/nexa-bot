@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // The service-card kernel: the customer's service list, one service's card and the actions
 // drawn on it that answer in place (refresh, files, link resend, suspend/resume/terminate,
 // note), and the helpers every card screen shares (`ownedService`, `showWorking`,
@@ -18,6 +19,7 @@ import {
   SERVICE_RESEND_CALLBACK_PREFIX,
   SERVICE_ROTATE_ASK_CALLBACK_PREFIX,
   SERVICE_NOTE_CALLBACK_PREFIX,
+  SERVICE_BLOCKS_CALLBACK_PREFIX,
   SERVICE_ADD_TRAFFIC_CALLBACK_PREFIX,
   SERVICE_ADD_TIME_CALLBACK_PREFIX,
   SERVICE_RENEW_CALLBACK_PREFIX,
@@ -463,6 +465,12 @@ export async function serviceDetail(
     data: `${SERVICE_NOTE_CALLBACK_PREFIX}${service.id}`,
     row: 2,
   });
+  if (await rt.deps.serviceBlocks?.offered(scope, service)) {
+    buttons.push({
+      ...inlineLabel('service.blocks'),
+      data: `${SERVICE_BLOCKS_CALLBACK_PREFIX}${service.id}`,
+    });
+  }
   const commercial = await rt.deps.commercial.availableFor(scope, actor, service);
   if (commercial.includes('ADD_TRAFFIC')) {
     buttons.push({
@@ -1213,4 +1221,94 @@ export async function ownedService(
     // alike. Caught rather than propagated because a surface answers a customer.
     return null;
   }
+}
+
+/** Use a fixed-length reference so provider-defined keys never overflow Telegram callbacks. */
+function blockCategoryRef(key: string): string {
+  return createHash('sha256').update(key).digest('base64url').slice(0, 16);
+}
+
+export async function serviceBlocks(
+  rt: BotRuntime,
+  scope: TenantContext,
+  actor: ActorContext,
+  customer: CustomerRecord,
+  target: string,
+  idempotencyKey: string,
+): Promise<PendingReply> {
+  const [id = '', index = '0', desired, ref] = target.split('.');
+  const service = await ownedService(rt, scope, customer, id);
+  if (service === null) return plainReply('bot.service.not_found');
+  const route = rt.deps.serviceBlocks;
+  const prefix = `${SERVICE_BLOCKS_CALLBACK_PREFIX}${service.id}`;
+  const back = backToServiceButton(service.id);
+  const unavailable = {
+    key: 'bot.service.blocks_unavailable',
+    values: {},
+    buttons: [{ ...inlineLabel('service.blocks_refresh'), data: prefix }, back],
+    orderId: null,
+  } as const;
+  if (route === undefined) return unavailable;
+  const initial = await route.access(scope, actor, customer.id, service.id);
+  if (!('state' in initial)) return unavailable;
+  let result = initial;
+  if (ref !== undefined && (desired === '0' || desired === '1')) {
+    const matched = initial.categories.filter(({ key }) => blockCategoryRef(key) === ref);
+    const category = matched.length === 1 ? matched[0] : undefined;
+    if (category === undefined) return unavailable;
+    const updated = await route.access(scope, actor, customer.id, service.id, {
+      category: category.key,
+      blocked: desired === '1',
+      idempotencyKey: `${idempotencyKey}:blocks`,
+    });
+    if (!('state' in updated)) return unavailable;
+    result = updated;
+  }
+  const size = 6;
+  const last = Math.min(9999, Math.max(0, Math.ceil(result.categories.length / size) - 1));
+  const page = /^\d{1,4}$/u.test(index) ? Math.min(last, Number(index)) : 0;
+  const buttons: CustomerButton[] = result.categories
+    .slice(page * size, (page + 1) * size)
+    .map(({ key, name }) => {
+      const state = result.state;
+      const inherited = state.inherited.includes(key);
+      const cooldown = Object.hasOwn(state.cooldown ?? {}, key) ? (state.cooldown?.[key] ?? 0) : 0;
+      const blocked = state.categories.includes(key);
+      const buttonKey = inherited
+        ? 'service.blocks_inherited'
+        : cooldown > 0
+          ? 'service.blocks_cooldown'
+          : state.effective.includes(key)
+            ? 'service.blocks_blocked'
+            : 'service.blocks_allowed';
+      return {
+        ...inlineLabel(buttonKey, {
+          name,
+          ...(buttonKey === 'service.blocks_cooldown'
+            ? { seconds: new Intl.NumberFormat('fa-IR').format(cooldown) }
+            : {}),
+        }),
+        data:
+          inherited || cooldown > 0
+            ? `${prefix}.${page}`
+            : `${prefix}.${page}.${blocked ? '0' : '1'}.${blockCategoryRef(key)}`,
+      };
+    });
+  if (page > 0)
+    buttons.push({
+      ...inlineLabel('service.blocks_previous'),
+      data: `${prefix}.${page - 1}`,
+    });
+  if (page < last)
+    buttons.push({
+      ...inlineLabel('service.blocks_next'),
+      data: `${prefix}.${page + 1}`,
+    });
+  buttons.push({ ...inlineLabel('service.blocks_refresh'), data: `${prefix}.${page}` }, back);
+  return {
+    key: result.outcome === 'CHANGED' ? 'bot.service.blocks_changed' : 'bot.service.blocks_screen',
+    values: {},
+    buttons,
+    orderId: null,
+  };
 }

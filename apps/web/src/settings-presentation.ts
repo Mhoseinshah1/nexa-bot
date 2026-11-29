@@ -870,6 +870,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
    * this page (`SETTINGS_MANAGED_ELSEWHERE`); the tenant API does not list them at all. Their
    * entries exist because this map is total over the registry.
    */
+  'panel.rickpanel.customer_blocks': {
+    title: 'web.rickpanel_customer_blocks',
+    description: 'web.rickpanel_customer_blocks_desc',
+    group: 'services',
+    control: { kind: 'boolean', on: 'web.cn_pause_on', off: 'web.cn_pause_off' },
+  },
   'panel.connection_files.caption_mode': {
     title: 'web.connection_files_mode',
     description: 'web.setting_connection_files_mode_desc',

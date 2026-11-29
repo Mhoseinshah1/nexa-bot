@@ -466,6 +466,7 @@ export const SERVICE_REFRESH_CALLBACK_PREFIX = 'rs:';
 /** `sf:<service id>` — the panel's connection files for that service (Package E). */
 export const SERVICE_FILES_CALLBACK_PREFIX = 'sf:';
 
+export const SERVICE_BLOCKS_CALLBACK_PREFIX = 'sb:';
 export const SERVICE_NOTE_CALLBACK_PREFIX = 'nt:';
 export const SERVICE_RENEW_QUOTE_CALLBACK_PREFIX = 'nr:';
 /**

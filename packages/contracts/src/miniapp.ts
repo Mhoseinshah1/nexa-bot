@@ -132,6 +132,7 @@ export const MINIAPP_ROUTES = {
   servicesSearch: '/services/search',
   service: '/services/:serviceId',
   serviceNote: '/services/:serviceId/note',
+  serviceBlocks: '/services/:serviceId/blocks',
   serviceQr: '/services/:serviceId/qr',
   // R11 A4: one named QR of a service (`SUB_LINK` or `SINGBOX`) on a panel that offers both.
   serviceQrKind: '/services/:serviceId/qr/:kind',
@@ -801,6 +802,7 @@ export const miniAppServiceDetailSchema = miniAppServiceSummarySchema.extend({
   /** The subscription link when deliverable and allowed by the panel. A secret: never logged. */
   subscriptionUrl: z.string().nullable(),
   /** Files-only delivery: the existing Telegram action is offered, or files are unavailable. */
+  blockManagement: z.literal(true).optional(),
   connectionFiles: z.enum(['TELEGRAM', 'UNAVAILABLE']).optional(),
   /** Whether a change is still being applied; the actions wait until it has its answer. */
   working: z.boolean(),

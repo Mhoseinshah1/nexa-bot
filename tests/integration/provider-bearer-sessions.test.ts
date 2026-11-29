@@ -110,6 +110,33 @@ afterAll(() => {
 });
 
 describe('distributed provider bearer sessions', () => {
+  it('shares the RickPanel block-list grant between replica reads and writes', async () => {
+    const [first, second] = pair();
+    const a = new RickpanelAdapter({}, first);
+    const b = new RickpanelAdapter({}, second);
+    const target = panel();
+    const send = vi.fn(async (request: ProviderHttpRequest): Promise<ProviderHttpResult> => {
+      if (request.method === 'POST') {
+        return reply(200, JSON.stringify({ access_token: 'synthetic-blocks', expires_in: 120 }));
+      }
+      if (request.path === 'api/subscription/categories') {
+        return reply(
+          200,
+          JSON.stringify([{ key: 'test', name: 'Test', assets: [], sort_order: 0 }]),
+        );
+      }
+      return reply(
+        200,
+        JSON.stringify({ categories: ['test'], inherited: [], effective: ['test'] }),
+      );
+    });
+    expect(await a.blockCategories(target, { send })).toMatchObject({ ok: true });
+    expect(await b.userBlocks(target, { send }, 'subscriber', ['test'])).toMatchObject({
+      ok: true,
+    });
+    expect(send.mock.calls.map(([request]) => request.method)).toEqual(['POST', 'GET', 'PUT']);
+  });
+
   it.each(['rickpanel', 'marzban'] as const)(
     'bounds a %s health probe with a rejected bearer',
     async (provider) => {

@@ -1196,6 +1196,18 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.service.back_to_card_button',
       'bot.service.back_to_list_button',
       'bot.service.back_to_menu_button',
+      // RickPanel restrictions: status labels, explicit category changes and refresh-only navigation.
+      'bot.service.blocks_allowed',
+      'bot.service.blocks_blocked',
+      'bot.service.blocks_button',
+      'bot.service.blocks_changed',
+      'bot.service.blocks_cooldown',
+      'bot.service.blocks_inherited',
+      'bot.service.blocks_next',
+      'bot.service.blocks_previous',
+      'bot.service.blocks_refresh',
+      'bot.service.blocks_screen',
+      'bot.service.blocks_unavailable',
       'bot.service.capability_unsupported',
       /*
        * WP-A6: the location change. Its copy was reviewed against this case's rule: the

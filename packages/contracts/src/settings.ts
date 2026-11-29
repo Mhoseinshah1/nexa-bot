@@ -2934,6 +2934,19 @@ export const SETTINGS = [
     classification: 'PUBLIC',
     consumer: 'ACTIVE',
   },
+  {
+    key: 'panel.rickpanel.customer_blocks',
+    description:
+      'Allow customers with a service on this RickPanel to edit their own application restrictions.',
+    schema: z.boolean(),
+    defaultValue: false,
+    configures: null,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    consumer: 'ACTIVE',
+    scope: 'PANEL',
+  },
   /*
    * Track 3 §2: a panel's connection-file caption («فایل‌های اتصال» on the panel's page).
    * PANEL-scoped: one value per panel, edited on that panel's page, never on Settings.

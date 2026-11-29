@@ -23,6 +23,7 @@ import {
   miniAppPageQuerySchema,
   miniAppServiceLocationRequestSchema,
   miniAppServiceNoteRequestSchema,
+  serviceBlockCommandSchema,
   miniAppServiceSearchRequestSchema,
   miniAppServiceQuoteRequestSchema,
   renewalBrowseQuerySchema,
@@ -102,6 +103,39 @@ export class MiniAppServicesController {
     return { items, page: result.page - 1, pages: result.pages, total: result.count };
   }
 
+  @Get(MINIAPP_ROUTES.serviceBlocks)
+  async blocks(@Req() request: FastifyRequest, @Param('serviceId') serviceId: string) {
+    const call = await miniAppCall(this.container, request, { gated: true });
+    return owned(() =>
+      this.container.serviceBlocks.access(
+        call.context.scope,
+        call.actor,
+        call.context.customer.id,
+        serviceId,
+      ),
+    );
+  }
+
+  @Put(MINIAPP_ROUTES.serviceBlocks)
+  async setBlock(
+    @Req() request: FastifyRequest,
+    @Param('serviceId') serviceId: string,
+    @Body() body: unknown,
+  ) {
+    const call = await miniAppCall(this.container, request, { gated: true });
+    const change = parseWith(serviceBlockCommandSchema, body);
+    const idempotencyKey = miniAppKey(request, call, 'service-blocks');
+    return owned(() =>
+      this.container.serviceBlocks.access(
+        call.context.scope,
+        call.actor,
+        call.context.customer.id,
+        serviceId,
+        { ...change, idempotencyKey },
+      ),
+    );
+  }
+
   @Put(MINIAPP_ROUTES.serviceNote)
   async setNote(
     @Req() request: FastifyRequest,
@@ -158,6 +192,9 @@ export class MiniAppServicesController {
       ...serviceSummaryWire(service, title),
       subscriptionUrl: showLink ? service.subscriptionUrl : null,
       connectionFiles: filesOnly ? (filesOffered ? 'TELEGRAM' : 'UNAVAILABLE') : undefined,
+      ...((await this.container.serviceBlocks.offered(call.context.scope, service))
+        ? { blockManagement: true as const }
+        : {}),
       working,
       actions: MINIAPP_SERVICE_ACTIONS.filter((kind) => offered.includes(kind)),
       qr: qrKinds.length > 0,

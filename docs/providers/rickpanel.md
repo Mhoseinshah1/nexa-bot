@@ -195,3 +195,40 @@ rather than guessed at here:
 Until then, the capabilities RickPanel advertises rest on a document and a fake.
 A Marzban acceptance result says nothing about any of this and must never be
 reported as though it did.
+
+## Application access restrictions
+
+In Web Admin, open a RickPanel's overview and choose «مدیریت مسدودسازی برنامه‌ها».
+Customer editing is opt-in per panel. The Telegram service card and Mini App
+service details use the same permission, ownership and provider checks. Web
+Admin also shows individual restrictions on the service details screen.
+
+Account-wide writes require explicit confirmation, the critical panel credential
+permission, and an upstream account reporting that the settings are editable.
+Nexa permits these writes only when this installation contains one tenant and
+hosted tenant creation is disabled. The provider contract does not expose a
+stable account identifier across URL aliases, so Nexa cannot establish account
+exclusivity in a multi-tenant installation. Account-wide restrictions already
+configured on the provider remain visible and inherited in every tenant.
+
+An existing non-terminated service with the same username on another RickPanel
+or Marzban panel makes ownership ambiguous. Nexa refuses application management
+for that username until the duplicate is resolved.
+
+Nexa serializes writes for the same upstream base URL and user or administrator
+with a PostgreSQL session lock. It reads immediately before a replacement and
+keeps every unrelated personal key, including keys absent from discovery.
+After writing it reads the authoritative state. A 429 is followed by a read of
+the numeric category cooldown. There is no automatic retry of a replacement.
+
+RickPanel implements last-write-wins without a version check. Independently
+written lists, including changes from RickPanel's own interface or another Nexa
+installation, can still overwrite concurrent changes. Within one Nexa installation, a second lock on the account name also covers
+configured URL aliases. It can serialize unrelated accounts with the same name
+on different panels. Customers apply the change by refreshing their
+subscription in their connection app.
+
+Migration `0354_rickpanel_customer_blocks` allows the new panel setting in the
+existing settings table. Upgrades leave the switch off until an administrator
+enables it. If rolling back the application, leave the additive database
+migration and panel setting in place. The prior app ignores the new setting.

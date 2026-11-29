@@ -26,6 +26,7 @@ import {
 } from '../api/client';
 import { formatDate, formatNumber, formatTimestampNumeric, formatTrafficGbText } from '../format';
 import { messageFor } from './settings';
+import { ServiceBlocksCard } from './rickpanel-blocks';
 import { useSubmissionKey } from '../submission-key';
 import { mayRequest, queryState } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -1138,6 +1139,9 @@ export function ServiceDetailPage({
         {row === undefined ? null : (
           <>
             <TechnicalIds id={row.id} />
+            {row.blockManagement === true && (
+              <ServiceBlocksCard serviceId={row.id} mayEdit={mayEdit} />
+            )}
             <PageHead
               // The demo's title keeps its copy control, drawn only on hover or focus at
               // desktop and always on a phone (`.ca-title-id`, commerce-a.css).

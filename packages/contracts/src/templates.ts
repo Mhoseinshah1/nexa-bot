@@ -12979,6 +12979,87 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.service.blocks_button',
+    description: 'Application access restrictions for a service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.blocks_screen',
+    description: 'Application access restrictions for a service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.blocks_unavailable',
+    description: 'Application access restrictions for a service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.blocks_changed',
+    description: 'Application access restrictions for a service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.blocks_inherited',
+    description: 'Application access restrictions for a service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      { token: 'name', type: 'STRING', description: 'name', required: true, repeatable: false },
+    ],
+  },
+  {
+    key: 'bot.service.blocks_blocked',
+    description: 'Application access restrictions for a service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      { token: 'name', type: 'STRING', description: 'name', required: true, repeatable: false },
+    ],
+  },
+  {
+    key: 'bot.service.blocks_allowed',
+    description: 'Application access restrictions for a service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      { token: 'name', type: 'STRING', description: 'name', required: true, repeatable: false },
+    ],
+  },
+  {
+    key: 'bot.service.blocks_cooldown',
+    description: 'Application access restrictions for a service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      { token: 'name', type: 'STRING', description: 'name', required: true, repeatable: false },
+      {
+        token: 'seconds',
+        type: 'STRING',
+        description: 'seconds',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.service.blocks_refresh',
+    description: 'Application access restrictions for a service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.blocks_previous',
+    description: 'Application access restrictions for a service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.blocks_next',
+    description: 'Application access restrictions for a service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.service.note_button',
     description: 'Opens the note capture.',
     format: 'PLAIN_TEXT',

@@ -87,10 +87,11 @@ describe('panel-scoped settings', () => {
       idempotencyKey: `ps-${idem}`,
     });
 
-  it('lists the three keys at their registry defaults', async () => {
+  it('lists panel settings at their registry defaults', async () => {
     const listed = await ctx.container.panelSettings.list(tenantA, owner, panelId);
     expect(listed.map((setting) => setting.key)).toEqual([...PANEL_SETTING_KEYS]);
     expect(Object.fromEntries(listed.map((setting) => [setting.key, setting.value]))).toEqual({
+      'panel.rickpanel.customer_blocks': false,
       'panel.connection_files.caption_mode': 'CUSTOM',
       'panel.connection_files.caption_template': null,
       'panel.connection_files.caption_placement': 'LAST_FILE',

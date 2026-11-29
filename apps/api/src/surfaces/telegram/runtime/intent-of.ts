@@ -157,6 +157,7 @@ import {
   SERVICE_LOCATION_CONFIRM_CALLBACK_PREFIX,
   SERVICE_LOCATION_TARGET_CALLBACK_PREFIX,
   SERVICE_NOTE_CALLBACK_PREFIX,
+  SERVICE_BLOCKS_CALLBACK_PREFIX,
   SERVICE_REFRESH_CALLBACK_PREFIX,
   SERVICE_REFUND_ASK_CALLBACK_PREFIX,
   SERVICE_REFUND_CONFIRM_CALLBACK_PREFIX,
@@ -641,6 +642,23 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
         data.slice(SERVICE_REFRESH_CALLBACK_PREFIX.length),
         id,
       );
+    }
+    if (data.startsWith(SERVICE_BLOCKS_CALLBACK_PREFIX)) {
+      const target = data.slice(SERVICE_BLOCKS_CALLBACK_PREFIX.length);
+      const parts = target.split('.');
+      const service = uuidV7Schema.safeParse(parts[0]);
+      const page = parts[1] !== undefined && /^\d{1,4}$/u.test(parts[1]);
+      const change =
+        (parts[2] === '0' || parts[2] === '1') &&
+        parts[3] !== undefined &&
+        /^[a-zA-Z0-9_-]{16}$/u.test(parts[3]);
+      if (
+        service.success &&
+        (parts.length === 1 || (page && (parts.length === 2 || (parts.length === 4 && change))))
+      ) {
+        return { intent: 'SERVICE_BLOCKS', targetId: target, callbackQueryId: id };
+      }
+      return { intent: 'UNSUPPORTED', targetId: null, callbackQueryId: id };
     }
     if (data.startsWith(SERVICE_NOTE_CALLBACK_PREFIX)) {
       return callbackCommand('SERVICE_NOTE', data.slice(SERVICE_NOTE_CALLBACK_PREFIX.length), id);

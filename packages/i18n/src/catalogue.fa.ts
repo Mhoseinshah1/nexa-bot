@@ -1629,6 +1629,18 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '💡 با گزینهٔ «تغییر لینک» یک لینک اشتراک جدید برای این سرویس ساخته می‌شود.',
   'bot.service.refresh_button': '♻️ بروزرسانی اطلاعات',
   'bot.service.link_button': '🔗 لینک اشتراک',
+  'bot.service.blocks_button': 'مدیریت دسترسی برنامه‌ها',
+  'bot.service.blocks_screen': 'مدیریت دسترسی برنامه‌ها',
+  'bot.service.blocks_unavailable': 'دریافت وضعیت محدودیت‌ها ممکن نیست. دوباره تلاش کنید.',
+  'bot.service.blocks_changed':
+    'تغییرات ثبت شد. برای اعمال تنظیمات جدید، اشتراک خود را در برنامه اتصال به‌روزرسانی کنید.',
+  'bot.service.blocks_inherited': '🔒 {name}',
+  'bot.service.blocks_blocked': '🚫 {name}',
+  'bot.service.blocks_allowed': '{icon:success} {name}',
+  'bot.service.blocks_cooldown': '{icon:time} {name} · {seconds} ثانیه',
+  'bot.service.blocks_refresh': 'خواندن دوبارهٔ محدودیت‌ها',
+  'bot.service.blocks_previous': 'صفحهٔ قبل',
+  'bot.service.blocks_next': 'صفحهٔ بعد',
   'bot.service.note_button': '📝 تغییر یادداشت',
   'bot.service.back_to_list_button': '🏠 بازگشت به لیست سرویس ها',
   'bot.service.refresh_requested':

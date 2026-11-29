@@ -728,6 +728,26 @@ export const WEB_FA_SETTINGS = {
   'web.setting_bot_inline_buttons': 'سبک دکمه‌های شیشه‌ای ربات',
   'web.setting_bot_inline_buttons_desc':
     'رنگ (سبک) هر دکمهٔ شیشه‌ای مشتری؛ در صفحهٔ «دکمه‌های ربات»، بخش «دکمه‌های شیشه‌ای ربات» ویرایش می‌شود.',
+  'web.rickpanel_blocks_confirm': 'تأیید تغییر سراسری',
+  'web.rickpanel_blocks_global': 'محدودیت برنامه‌ها برای همهٔ کاربران حساب',
+  'web.rickpanel_blocks_global_confirm':
+    'این تغییر روی همهٔ کاربران فعلی و آیندهٔ این حساب ریک‌پنل، از جمله حساب‌های خارج از نکسا، اعمال می‌شود. تغییر را تأیید می‌کنید؟',
+  'web.rickpanel_blocks_global_refused': 'تغییر سراسری برای این حساب یا در این نصب مجاز نیست.',
+  'web.rickpanel_blocks_provider_refused': 'ریک‌پنل به این حساب اجازهٔ انجام درخواست را نداد.',
+  'web.rickpanel_blocks_refresh': 'خواندن محدودیت‌ها',
+  'web.rickpanel_blocks_inherited': 'قفل از طرف مدیر',
+  'web.rickpanel_blocks_denied': 'مسدود',
+  'web.rickpanel_blocks_allowed': 'مجاز',
+  'web.rickpanel_blocks_wait': 'زمان باقی‌مانده: {seconds} ثانیه',
+  'web.rickpanel_blocks_cooldown_button': 'برنامه با محدودیت زمانی تغییر',
+  'web.rickpanel_blocks_previous_button': 'صفحهٔ قبل برنامه‌ها',
+  'web.rickpanel_blocks_next_button': 'صفحهٔ بعد برنامه‌ها',
+  'web.rickpanel_blocks_unavailable': 'وضعیت محدودیت‌ها از ریک‌پنل قابل دریافت نیست.',
+  'web.rickpanel_blocks_unconfirmed':
+    'ریک‌پنل نتیجهٔ تغییر را تأیید نکرد. وضعیت را دوباره بخوانید.',
+  'web.rickpanel_customer_blocks': 'مدیریت مسدودسازی برنامه‌ها',
+  'web.rickpanel_customer_blocks_desc':
+    'به مشتری اجازه دهید محدودیت برنامه‌ها را برای سرویس خودش روی این ریک‌پنل تغییر دهد.',
   'web.setting_bot_inline_button_icons': 'آیکون پریمیوم دکمه‌های شیشه‌ای ربات',
   'web.setting_bot_inline_button_icons_desc':
     'شناسهٔ شکلک سفارشی (پریمیوم) تلگرام برای هر دکمهٔ شیشه‌ای، اختیاری؛ در صفحهٔ «دکمه‌های ربات» تنظیم می‌شود.',

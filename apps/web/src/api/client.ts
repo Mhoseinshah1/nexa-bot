@@ -6532,3 +6532,45 @@ export function forceLogoutResellerWebPanel(
     resellerWebForceLogoutResponseSchema,
   );
 }
+
+import {
+  ADMIN_SERVICE_BLOCKS_ROUTE,
+  serviceBlocksResponseSchema,
+  type ServiceBlockAdminCommand,
+} from '@nexa/contracts';
+
+export function fetchServiceBlocks(serviceId: string) {
+  return authedGet(
+    ADMIN_SERVICE_BLOCKS_ROUTE.replace(':id', encodeURIComponent(serviceId)),
+    serviceBlocksResponseSchema,
+  );
+}
+
+export function saveServiceBlock(serviceId: string, command: ServiceBlockAdminCommand) {
+  return post(
+    ADMIN_SERVICE_BLOCKS_ROUTE.replace(':id', encodeURIComponent(serviceId)),
+    command,
+    serviceBlocksResponseSchema,
+  );
+}
+
+import {
+  ADMIN_PANEL_BLOCKS_ROUTE,
+  panelBlocksResponseSchema,
+  type PanelBlockAdminCommand,
+} from '@nexa/contracts';
+
+export function fetchPanelBlocks(panelId: string) {
+  return authedGet(
+    ADMIN_PANEL_BLOCKS_ROUTE.replace(':id', encodeURIComponent(panelId)),
+    panelBlocksResponseSchema,
+  );
+}
+
+export function savePanelBlock(panelId: string, command: PanelBlockAdminCommand) {
+  return post(
+    ADMIN_PANEL_BLOCKS_ROUTE.replace(':id', encodeURIComponent(panelId)),
+    command,
+    panelBlocksResponseSchema,
+  );
+}

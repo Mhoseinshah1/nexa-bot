@@ -63,6 +63,7 @@ import {
 import { messageFor } from './settings';
 import { PanelTrialTab } from './panel-trial';
 import { DeliveryTutorialTab } from './delivery-tutorial';
+import { PanelBlocksCard } from './rickpanel-blocks';
 import { PanelConnectionFilesTab } from './panel-connection-files';
 import { PanelDeliveryOptionsCard } from './panel-delivery-options';
 import { HEALTH_TONES } from './dashboard';
@@ -914,6 +915,13 @@ export function PanelDetailPage({
               */}
               <div hidden={tab !== 'overview'}>
                 <OverviewTab panel={data} mayEdit={mayEdit} lifecycleSlot={lifecycleSlot} />
+                {tab === 'overview' && data.providerType === 'rickpanel' && (
+                  <PanelBlocksCard
+                    panelId={data.id}
+                    mayEdit={mayEdit && data.status !== 'ARCHIVED'}
+                    mayWriteGlobal={mayRotate && data.status === 'ACTIVE'}
+                  />
+                )}
               </div>
               {tab === 'workload' && <WorkloadTab panel={data} />}
               {tab === 'health' && <HealthTab panel={data} />}
