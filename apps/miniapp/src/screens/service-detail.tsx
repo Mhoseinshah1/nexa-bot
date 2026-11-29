@@ -330,57 +330,67 @@ function Offer({ serviceId, kind }: { serviceId: string; kind: MiniAppServiceAct
   };
   return (
     <Loading loaded={loaded} reload={reload}>
-      {(offer) => (
-        <div className="options">
-          {(offer.renewalBrowse?.categories ?? []).map((category) => (
-            <button
-              key={category.id}
-              type="button"
-              className="method"
-              onClick={() => selectCategory(category.id)}
-            >
-              <strong>
-                {category.emoji === null ? category.name : `${category.emoji} ${category.name}`}
-              </strong>
-            </button>
-          ))}
-          {offer.options.length === 0 && (offer.renewalBrowse?.categories.length ?? 0) === 0 && (
-            <p className="muted">{t('miniapp.service_offer_empty')}</p>
-          )}
-          {offer.options.map((option) => (
-            <button
-              key={`${option.addonId ?? ''}:${option.planId ?? ''}`}
-              type="button"
-              className="method"
-              onClick={() => void quote(option)}
-            >
-              <strong>{option.title}</strong>
-              {option.personalDiscount === null ? (
-                <span>{money(option.price)}</span>
-              ) : (
-                <PersonalPrice price={option.price} discount={option.personalDiscount} />
-              )}
-            </button>
-          ))}
-          {offer.renewalBrowse !== undefined && (
-            <div className="actions">
-              {offer.renewalBrowse.page > 0 && (
-                <Button onClick={() => setPage(page - 1)}>{t('miniapp.renew_previous')}</Button>
-              )}
-              {offer.renewalBrowse.hasMore &&
-                offer.renewalBrowse.page < RENEWAL_BROWSE_MAX_PAGE && (
-                  <Button onClick={() => setPage(page + 1)}>{t('miniapp.renew_next')}</Button>
+      {(offer) => {
+        const browse = offer.renewalBrowse;
+        const pagePending =
+          browse !== undefined && (page !== browse.page || categoryId !== browse.categoryId);
+        return (
+          <div className="options">
+            {(offer.renewalBrowse?.categories ?? []).map((category) => (
+              <button
+                key={category.id}
+                type="button"
+                className="method"
+                disabled={pagePending}
+                onClick={() => selectCategory(category.id)}
+              >
+                <strong>
+                  {category.emoji === null ? category.name : `${category.emoji} ${category.name}`}
+                </strong>
+              </button>
+            ))}
+            {offer.options.length === 0 && (offer.renewalBrowse?.categories.length ?? 0) === 0 && (
+              <p className="muted">{t('miniapp.service_offer_empty')}</p>
+            )}
+            {offer.options.map((option) => (
+              <button
+                key={`${option.addonId ?? ''}:${option.planId ?? ''}`}
+                type="button"
+                className="method"
+                disabled={pagePending}
+                onClick={() => void quote(option)}
+              >
+                <strong>{option.title}</strong>
+                {option.personalDiscount === null ? (
+                  <span>{money(option.price)}</span>
+                ) : (
+                  <PersonalPrice price={option.price} discount={option.personalDiscount} />
                 )}
-              {offer.renewalBrowse.categoryId !== null && (
-                <Button onClick={() => selectCategory(null)}>
-                  {t('miniapp.renew_categories')}
-                </Button>
-              )}
-            </div>
-          )}
-          {error !== null && <p className="error">{error}</p>}
-        </div>
-      )}
+              </button>
+            ))}
+            {browse !== undefined && (
+              <div className="actions">
+                {browse.page > 0 && (
+                  <Button disabled={pagePending} onClick={() => setPage(browse.page - 1)}>
+                    {t('miniapp.renew_previous')}
+                  </Button>
+                )}
+                {browse.hasMore && browse.page < RENEWAL_BROWSE_MAX_PAGE && (
+                  <Button disabled={pagePending} onClick={() => setPage(browse.page + 1)}>
+                    {t('miniapp.renew_next')}
+                  </Button>
+                )}
+                {browse.categoryId !== null && (
+                  <Button disabled={pagePending} onClick={() => selectCategory(null)}>
+                    {t('miniapp.renew_categories')}
+                  </Button>
+                )}
+              </div>
+            )}
+            {error !== null && <p className="error">{error}</p>}
+          </div>
+        );
+      }}
     </Loading>
   );
 }
