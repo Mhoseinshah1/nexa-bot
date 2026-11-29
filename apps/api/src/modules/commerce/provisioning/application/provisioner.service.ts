@@ -2713,7 +2713,23 @@ export class ProvisionerService {
       ) {
         return;
       }
-      const addon = isAddon ? completedAddon(service, target, usage, now) : undefined;
+      // A verification read can overlap a completed resume. It can still prove the
+      // paid allowance, while the locked row carries the newer suspension decision.
+      const currentSuspension =
+        fromOperationState === 'IN_FLIGHT' ||
+        (service.state === serviceAtCall.state &&
+          service.stateSince?.getTime() === serviceAtCall.stateSince?.getTime());
+      const addon = isAddon
+        ? completedAddon(
+            service,
+            target,
+            {
+              usedBytes: usage?.usedBytes,
+              disabled: currentSuspension && usage?.disabled === true,
+            },
+            now,
+          )
+        : undefined;
       const from = service.state;
       const to =
         addon?.state ??

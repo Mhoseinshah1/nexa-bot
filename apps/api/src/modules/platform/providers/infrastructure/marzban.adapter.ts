@@ -417,7 +417,7 @@ export class MarzbanAdapter implements ProviderAdapter {
     }
     // The record is THERE and its usage cannot be read: a different fact from "not
     // found", and the detail is what lets an operator tell the two apart (G5).
-    const usage = readRecordUsage(record, MARZBAN_USAGE);
+    const usage = readRecordUsage(record, { ...MARZBAN_USAGE, includeDisabled: true });
     if (!usage.ok) {
       return {
         ok: false,

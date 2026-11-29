@@ -554,7 +554,7 @@ export class RickpanelAdapter implements ProviderAdapter {
 
     // The record is THERE and its usage cannot be read: a different fact from "not
     // found", and the detail is what lets an operator tell the two apart (G5).
-    const usage = readRecordUsage(read.record, RICKPANEL_USAGE);
+    const usage = readRecordUsage(read.record, { ...RICKPANEL_USAGE, includeDisabled: true });
     if (!usage.ok) {
       return { ok: false, failure: 'MALFORMED_RESPONSE', status: null, detail: usage.detail };
     }

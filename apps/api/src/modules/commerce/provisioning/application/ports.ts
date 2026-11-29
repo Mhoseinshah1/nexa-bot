@@ -60,6 +60,8 @@ export interface ServiceRecord {
    */
   readonly isTrial: boolean;
   readonly state: ServiceState;
+  /** When the current lifecycle state began. Older and imported rows can lack the stamp. */
+  readonly stateSince: Date | null;
   readonly providerUsername: string;
   /** The panel's `subId` for this service. A bearer capability; never derived. */
   readonly subscriptionRef: string;

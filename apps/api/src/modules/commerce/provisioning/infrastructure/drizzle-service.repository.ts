@@ -168,6 +168,7 @@ function toRecord(row: Row): ServiceRecord {
     productId: row.productId as ProductId | null,
     isTrial: row.isTrial,
     state: row.state as ServiceState,
+    stateSince: row.stateSince,
     providerUsername: row.providerUsername,
     subscriptionRef: row.subscriptionRef,
     providerClientId: row.providerClientId,

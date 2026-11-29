@@ -4,7 +4,6 @@ import {
   UNLIMITED_TRAFFIC_BYTES,
   nextState,
   type OperationTarget,
-  type ProviderUsage,
   type ServiceExpiryCause,
   type ServiceState,
 } from '@nexa/contracts';
@@ -33,7 +32,7 @@ export function addonDeliveryProblem(
 export function completedAddon(
   service: ServiceRecord,
   target: OperationTarget,
-  usage: ProviderUsage | null,
+  observed: { readonly usedBytes: bigint | undefined; readonly disabled: boolean },
   now: Date,
 ): {
   readonly state: ServiceState;
@@ -41,14 +40,14 @@ export function completedAddon(
   readonly usedBytes: bigint;
 } {
   const usedBytes =
-    usage !== null && usage.usedBytes > service.trafficUsedBytes
-      ? usage.usedBytes
+    observed.usedBytes !== undefined && observed.usedBytes > service.trafficUsedBytes
+      ? observed.usedBytes
       : service.trafficUsedBytes;
   const expiresAt = target.expiresAt ?? service.expiresAt;
   const limit = target.trafficLimitBytes ?? service.trafficLimitBytes;
   const expiredByTime = expiresAt !== null && expiresAt <= now;
   const exhausted = limit !== UNLIMITED_TRAFFIC_BYTES && usedBytes >= limit;
-  if (service.state === 'SUSPENDED' || usage?.disabled === true) {
+  if (service.state === 'SUSPENDED' || observed.disabled) {
     return {
       state:
         nextState(SERVICE_MACHINE, service.state, 'ADDON_PRESERVE_SUSPENSION') ?? service.state,
