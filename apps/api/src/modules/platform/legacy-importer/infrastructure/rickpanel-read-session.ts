@@ -205,7 +205,12 @@ export function protectedReadSession(
     if (lastEnd !== null && lastLatency >= SLOW_RESPONSE_MS) {
       earliest = Math.max(earliest, lastEnd + Math.min(lastLatency, MAX_SLOW_GAP_MS));
     }
-    await wait(earliest - now, 'pace');
+    // Node timers can wake before the wall-clock deadline at short intervals.
+    let remaining = earliest - clock.now();
+    while (remaining > 0) {
+      await wait(remaining, 'pace');
+      remaining = earliest - clock.now();
+    }
     stopIfCancelled();
     const start = clock.now();
     lastStart = start;
