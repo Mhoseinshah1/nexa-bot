@@ -47,7 +47,11 @@ import { PaymentsPage, PaymentDetailPage } from './pages/payments';
 import { CompensationsPage } from './pages/compensations';
 import { PaymentMethodPage } from './pages/payment-method';
 import { RedirectPage } from './pages/redirect';
-import { CARD_TO_CARD_PATH, providerOfSlug } from './payment-method-routes';
+import {
+  CARD_TO_CARD_PATH,
+  WALLET_PAYMENT_METHOD_SLUG,
+  providerOfSlug,
+} from './payment-method-routes';
 import { BotsPage } from './pages/bots';
 import { PaymentGatewaysTabbedPage, PROVIDER_LABELS } from './pages/gateway-health';
 import { SupportPage } from './pages/support';
@@ -830,6 +834,7 @@ export function resolve(
           route={route}
           denied={!may('payments.gateways.view')}
           mayEdit={may('payments.gateways.edit')}
+          maySettingsView={may('settings.view')}
           maySettingsEdit={may('settings.view') && may('settings.edit')}
           mayViewCards={
             may('payments.accounts.view') ||
@@ -854,7 +859,11 @@ export function resolve(
     const slug = paymentMethod['provider'] ?? '';
     const provider = providerOfSlug(slug);
     const label =
-      provider === null ? t('web.payment_method_unknown') : t(PROVIDER_LABELS[provider]);
+      slug === WALLET_PAYMENT_METHOD_SLUG
+        ? t('web.payment_method_wallet')
+        : provider === null
+          ? t('web.payment_method_unknown')
+          : t(PROVIDER_LABELS[provider]);
     return {
       element: (
         // Keyed by the slug, so moving between two providers never carries one's open form

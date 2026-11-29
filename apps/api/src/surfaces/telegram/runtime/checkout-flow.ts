@@ -12,6 +12,7 @@ import {
   type TemplateKey,
   type TenantContext,
   type UserId,
+  type PaymentMethodIdentity,
 } from '@nexa/contracts';
 import type { CustomerButton } from '../../../modules/commerce/messaging/application/ports.js';
 import type { CustomerRecord } from '../../../modules/commerce/customers/application/ports.js';
@@ -256,6 +257,7 @@ export async function orderRouteButtons(
   return routes.map((route) =>
     routeButton(
       route.name,
+      route.provider,
       route.kind === 'GATEWAY'
         ? `${GATEWAY_ROUTE_PAY_CALLBACK_PREFIX}${orderId}.${route.provider}`
         : `${MANUAL_PAY_CALLBACK_PREFIX}${orderId}`,
@@ -556,9 +558,14 @@ export function followUpForSettlement(purpose: OrderPurpose): {
  * lives on the awaiting-payment message.
  */
 /** One route in a payment-method selector: the route's customer-facing name, and its tap. */
-function routeButton(name: string, data: string): CustomerButton {
+function routeButton(
+  name: string,
+  paymentMethod: PaymentMethodIdentity,
+  data: string,
+): CustomerButton {
   return {
     ...inlineLabel('payment.route', { name }),
+    paymentMethod,
     data,
   };
 }
@@ -574,6 +581,7 @@ function paymentButtons(orderId: string, routesOffered: boolean): readonly Custo
   return [
     {
       ...inlineLabel('payment.wallet'),
+      paymentMethod: 'WALLET',
       data: `${WALLET_PAY_CALLBACK_PREFIX}${orderId}`,
     },
     /*

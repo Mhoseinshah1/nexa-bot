@@ -1155,6 +1155,7 @@ function preinvoiceButtons(order: OrderRecord, routesOffered: boolean): readonly
   return [
     {
       ...inlineLabel('payment.wallet'),
+      paymentMethod: 'WALLET',
       data: `${WALLET_PAY_CALLBACK_PREFIX}${order.id}`,
     },
     ...(routesOffered ? [payMethodsButton(order.id)] : []),

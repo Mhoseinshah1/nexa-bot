@@ -42,7 +42,6 @@ import {
   showWorking,
   cardAfterEnded,
   serviceDetail,
-  renewMenuShowsTime,
 } from './service-card-flow.js';
 import type { CustomerButton } from '../../../modules/commerce/messaging/application/ports.js';
 import { operationHasEnded } from '../../../modules/commerce/provisioning/application/provisioning.service.js';
@@ -603,8 +602,7 @@ export async function serviceRotate(
 }
 
 /**
- * «💊 تمدید سرویس»: the renewal (the product re-priced at its current terms) and the
- * add-time packages, on one screen. Each option is re-decided by the quote it opens.
+ * Renewal categories and plans. Each option is re-decided by the quote it opens.
  */
 export async function renewMenu(
   rt: BotRuntime,
@@ -623,7 +621,7 @@ export async function renewMenu(
   // Owner rule 2026-10-18: an imported service renews from its panel's current plans.
   let panelPlans: number | null = null;
   if (offered.includes('RENEW')) {
-    const renewal = await offerOrNull(rt, scope, actor, customer, service.id, 'RENEW', browse);
+    const renewal = await renewalOfferOrNull(rt, scope, actor, customer, service.id, browse);
     const catalog = renewal?.renewalBrowse;
     const browseTap = (categoryId: string | null, page: number) => {
       const ref = categoryId === null ? service.id : encodeIdPair(service.id, categoryId);
@@ -684,26 +682,6 @@ export async function renewMenu(
         });
     }
   }
-  // R5C-1 item 4: the owner may keep the time packages out of this menu (`addon_time_in_renew_menu`).
-  if (
-    browse.categoryId === null &&
-    browse.page === 0 &&
-    offered.includes('ADD_TIME') &&
-    (await renewMenuShowsTime(rt, scope))
-  ) {
-    const packages = await offerOrNull(rt, scope, actor, customer, service.id, 'ADD_TIME');
-    for (const addon of packages?.addons ?? []) {
-      if (addon.price === null) continue;
-      buttons.push({
-        ...inlineLabel('service.addon_option', {
-          title: addon.title,
-          price: listedPrice({ ...addon, price: addon.price }),
-        }),
-        data: `${SERVICE_BUY_TIME_CALLBACK_PREFIX}${encodeIdPair(service.id, addon.id)}`,
-        ...personalDiscountOf(addon),
-      });
-    }
-  }
   if (buttons.length === 0) {
     return {
       // An imported service whose panel sells no plan right now is told exactly that, in
@@ -727,17 +705,16 @@ export async function renewMenu(
 }
 
 /** `commercial.offer`, with "nothing offered" as null rather than a throw: the menu decides. */
-export async function offerOrNull(
+async function renewalOfferOrNull(
   rt: BotRuntime,
   scope: TenantContext,
   actor: ActorContext,
   customer: CustomerRecord,
   serviceId: string,
-  kind: 'RENEW' | 'ADD_TIME',
   browse?: RenewalBrowseSelection,
 ): Promise<Awaited<ReturnType<CommercialActionService['offer']>> | null> {
   try {
-    return await rt.deps.commercial.offer(scope, actor, customer.id, serviceId, kind, browse);
+    return await rt.deps.commercial.offer(scope, actor, customer.id, serviceId, 'RENEW', browse);
   } catch (error) {
     if (isNexaError(error) && error.code in REFUSAL_REPLIES) return null;
     throw error;

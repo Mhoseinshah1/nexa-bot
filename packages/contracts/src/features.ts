@@ -525,18 +525,6 @@ export const FEATURE_FLAGS = [
     configuredBy: [],
   },
   {
-    key: 'addon_time_in_renew_menu',
-    description:
-      'R5C-1 item 4 «نمایش زمان اضافه داخل تمدید هم»: keep the extra-time packages in the ' +
-      'renewal menu too. On by default \u2014 the menu is as it has always been, and the ' +
-      'service card also has its own «خرید زمان اضافه» button. Off hides the time packages ' +
-      'from the renewal menu only; they stay purchasable from their own button. It is a ' +
-      'flag and not a setting because it has no parameter: a boolean is a flag.',
-    defaultEnabled: true,
-    blastRadius: 'LOCAL',
-    configuredBy: [],
-  },
-  {
     key: 'services_search_label_button',
     description:
       'NEXA-OWNER-BATCH-1 PR-1: draw the label button of the search row on the customer\u2019s ' +

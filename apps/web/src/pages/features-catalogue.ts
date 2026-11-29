@@ -499,18 +499,6 @@ export const FEATURE_PRESENTATION: Readonly<Record<FeatureFlagKey, FeaturePresen
     disableEffect: 'web.feature_wallet_admin_notice_off_effect',
     confirmEnable: null,
   },
-  // R5C-1 item 4: off hides time packages from the renewal menu only; they stay purchasable.
-  addon_time_in_renew_menu: {
-    title: 'web.feature_addon_time_in_renew_menu_title',
-    summary: 'web.feature_addon_time_in_renew_menu_summary',
-    category: 'sales',
-    where: ['bot'],
-    offEffect: 'web.feature_addon_time_in_renew_menu_off',
-    related: null,
-    // A display choice: nothing is lost by switching it off, so it does not ask first.
-    disableEffect: null,
-    confirmEnable: null,
-  },
   // NEXA-OWNER-BATCH-1 PR-1: the services list's search row, one switch per button, both off by
   // default. A display choice (nothing is lost, the search itself is unchanged), so no confirmation.
   services_search_label_button: {

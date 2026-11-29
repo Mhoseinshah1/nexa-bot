@@ -380,6 +380,7 @@ export function PaymentGatewaysPage({
   panel,
   provider,
   extraActions,
+  listActions,
 }: {
   denied: boolean;
   mayEdit: boolean;
@@ -397,6 +398,7 @@ export function PaymentGatewaysPage({
   provider?: PaymentGatewayProvider;
   /** Extra controls drawn beside the route's own actions (card-to-card: add a card). */
   extraActions?: ReactNode;
+  listActions?: ReactNode;
   /** The Configuration / Health tab strip (program §11), drawn under the page head. */
   tabs?: ReactNode;
   /**
@@ -1132,7 +1134,11 @@ export function PaymentGatewaysPage({
           }
         >
           {provider === undefined ? (
-            <Card title={t('web.payment_gateways_title')} hint={t('web.payment_gateways_hint')}>
+            <Card
+              title={t('web.payment_gateways_title')}
+              hint={t('web.payment_gateways_hint')}
+              actions={listActions}
+            >
               <p className="muted small">{t('web.payment_gateways_subtitle')}</p>
               <DataTable
                 stack

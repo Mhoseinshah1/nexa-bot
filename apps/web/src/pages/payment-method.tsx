@@ -1,6 +1,13 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { fetchPaymentGateways } from '../api/client';
+import { PaymentAppearanceCard } from './payment-appearance-card';
 import { t } from '../i18n/web.fa';
-import { PAYMENT_METHODS_PATH, providerOfSlug } from '../payment-method-routes';
+import {
+  PAYMENT_METHODS_PATH,
+  WALLET_PAYMENT_METHOD_SLUG,
+  providerOfSlug,
+} from '../payment-method-routes';
 import { useLinkHandler, type Route } from '../router';
 import { Empty, PageHead } from '../ui/kit';
 import { Icon } from '../ui/icons';
@@ -55,6 +62,11 @@ export function PaymentMethodPage({
   const [addCardRequest, setAddCardRequest] = useState(0);
   const [cardsBusy, setCardsBusy] = useState(false);
   const provider = providerOfSlug(slug);
+  const gateways = useQuery({
+    queryKey: ['payment-gateways'],
+    queryFn: () => fetchPaymentGateways(),
+    enabled: mayViewGateways && maySettingsView && provider !== null,
+  });
 
   const back = (
     <a className="btn" href={PAYMENT_METHODS_PATH} onClick={onLink}>
@@ -62,6 +74,20 @@ export function PaymentMethodPage({
       {t('web.payment_method_back')}
     </a>
   );
+
+  if (slug === WALLET_PAYMENT_METHOD_SLUG) {
+    const name = t('web.payment_method_wallet');
+    return (
+      <>
+        <PageHead title={name} actions={back} />
+        {maySettingsView ? (
+          <PaymentAppearanceCard method="WALLET" name={name} mayEdit={maySettingsEdit} />
+        ) : (
+          <Empty title={t('web.payment_method_missing')} />
+        )}
+      </>
+    );
+  }
 
   if (provider === null) {
     return (
@@ -83,7 +109,7 @@ export function PaymentMethodPage({
    * not on the cards' keys — a settings-only administrator reaches them here too.
    */
   const limits = provider === 'MANUAL_TRANSFER' && maySettingsView;
-  const routeSection = mayViewGateways || !(cards || limits);
+  const routeSection = mayViewGateways || !(cards || limits || maySettingsView);
 
   return (
     <>
@@ -108,6 +134,16 @@ export function PaymentMethodPage({
                 ),
               }
             : {})}
+        />
+      )}
+      {maySettingsView && (
+        <PaymentAppearanceCard
+          method={provider}
+          name={
+            gateways.data?.gateways.find((gateway) => gateway.provider === provider)?.displayName ??
+            t(PROVIDER_LABELS[provider])
+          }
+          mayEdit={maySettingsEdit}
         />
       )}
       {mayViewGateways && (

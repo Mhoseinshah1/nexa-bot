@@ -8,6 +8,7 @@ import {
   miniAppWalletPayResponseSchema,
   type MiniAppOrder,
   type MiniAppPaymentRoutesResponse,
+  type InlineButtonStyle,
 } from '@nexa/contracts';
 import { CATALOGUE_FA, formatDurationDays } from '@nexa/i18n';
 import { useApp } from '../app.js';
@@ -306,6 +307,7 @@ function Invoice({
               disabled={!routes.wallet.sufficient}
               onSelect={() => setMethod({ kind: 'WALLET' })}
               title={t('miniapp.checkout_wallet')}
+              buttonStyle={routes.wallet.buttonStyle}
               detail={
                 routes.wallet.shortfall === null
                   ? t('miniapp.checkout_wallet_balance', { amount: money(routes.wallet.balance) })
@@ -317,6 +319,7 @@ function Invoice({
                 key={route.provider}
                 selected={method?.kind === 'ROUTE' && method.route.provider === route.provider}
                 onSelect={() => setMethod({ kind: 'ROUTE', route })}
+                buttonStyle={route.buttonStyle}
                 title={route.kind === 'CARD_TO_CARD' ? t('miniapp.checkout_card') : route.name}
                 detail={
                   route.paysInApp
@@ -364,12 +367,14 @@ function MethodTile({
   title,
   detail,
   selected,
+  buttonStyle,
   disabled,
   onSelect,
 }: {
   title: string;
   detail: string | null;
   selected: boolean;
+  buttonStyle: InlineButtonStyle | undefined;
   disabled?: boolean;
   onSelect: () => void;
 }) {
@@ -378,7 +383,7 @@ function MethodTile({
       type="button"
       role="radio"
       aria-checked={selected}
-      className={selected ? 'method method-on' : 'method'}
+      className={`method${selected ? ' method-on' : ''} method-${buttonStyle ?? 'default'}`}
       disabled={disabled}
       onClick={onSelect}
     >

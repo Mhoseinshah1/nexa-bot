@@ -11,6 +11,7 @@ import { App, resolve } from '../../apps/web/src/app';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import {
   CARD_TO_CARD_PATH,
+  WALLET_PAYMENT_METHOD_PATH,
   PAYMENT_METHOD_SLUGS,
   paymentMethodPath,
   providerOfSlug,
@@ -229,6 +230,61 @@ describe('the list → a provider → back', () => {
     expect(view.container.querySelector('#pg-name')).toBeNull();
     // …nor another route's callback URL.
     expect(view.container.textContent).not.toContain('https://bot.example.com/');
+  });
+
+  it('previews and resets the wallet override without changing another payment method', async () => {
+    const key = 'bot.payment_method_appearance';
+    const routes = { TONPAYS: { style: 'primary', customEmojiId: '44' } };
+    const calls = stubApi([
+      session(ALL),
+      { url: '/payment-gateways', body: { gateways: PROVIDERS.map((p) => gateway(p)) } },
+      {
+        url: '/settings',
+        body: {
+          settings: [
+            setting({
+              key,
+              value: { ...routes, WALLET: { style: 'danger', customEmojiId: null } },
+              version: 4,
+            }),
+            setting({ key: 'bot.inline_buttons', value: { 'payment.wallet': 'success' } }),
+            setting({ key: 'bot.inline_button_icons', value: { 'payment.wallet': '33' } }),
+          ],
+        },
+      },
+      {
+        url: `/settings/${key}`,
+        method: 'POST',
+        body: { setting: setting({ key, value: routes, version: 5 }), changed: true },
+      },
+    ]);
+    go('/payment-gateways');
+    const view = renderPage(<App />);
+    const wallet = await screen.findByRole('link', { name: /کیف پول.*ظاهر دکمهٔ پرداخت/u });
+    expect(wallet).toHaveAttribute('href', WALLET_PAYMENT_METHOD_PATH);
+    fireEvent.click(wallet);
+    const iconMode = await screen.findByLabelText(t('web.ib_icon'));
+    expect(iconMode).toHaveValue('none');
+    expect(view.container.querySelector('.ib-preview')).toHaveClass('bb-style-danger');
+    expect(view.container.querySelector('.ib-preview .bb-icon-mark')).toBeNull();
+
+    fireEvent.change(iconMode, { target: { value: 'custom' } });
+    const input = screen.getByLabelText(t('web.payment_appearance_custom_icon'));
+    fireEvent.change(input, { target: { value: 'x' } });
+    expect(screen.getByRole('button', { name: t('web.save') })).toBeDisabled();
+    fireEvent.change(input, { target: { value: '۵۵' } });
+    expect(input).toHaveValue('55');
+    expect(view.container.querySelector('.ib-preview .bb-icon-mark')).toHaveTextContent('✦');
+
+    fireEvent.click(screen.getByRole('button', { name: t('web.payment_appearance_reset') }));
+    expect(view.container.querySelector('.ib-preview')).toHaveClass('bb-style-success');
+    expect(iconMode).toHaveValue('inherit');
+    fireEvent.click(screen.getByRole('button', { name: t('web.save') }));
+    await waitFor(() => {
+      expect(calls.calls.find((call) => call.method === 'POST')).toMatchObject({
+        body: { value: routes, expectedVersion: 4 },
+      });
+    });
   });
 
   it('opens a provider’s view on click, keeps it on reload, and goes back to the list', async () => {

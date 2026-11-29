@@ -11,7 +11,11 @@ import type {
 import { fetchGatewayHealth } from '../api/client';
 import { formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
-import { CARD_TO_CARD_PATH, paymentMethodPath } from '../payment-method-routes';
+import {
+  CARD_TO_CARD_PATH,
+  WALLET_PAYMENT_METHOD_PATH,
+  paymentMethodPath,
+} from '../payment-method-routes';
 import { setQueries, setQuery, useLinkHandler, type Route } from '../router';
 import { ChipGroup } from './commerce-parts';
 import { PaymentGatewaysPage } from './payment-gateways';
@@ -385,6 +389,7 @@ export function PaymentGatewaysTabbedPage({
   denied,
   mayEdit,
   maySettingsEdit = false,
+  maySettingsView = false,
   mayViewCards = false,
 }: {
   route: Route;
@@ -392,6 +397,7 @@ export function PaymentGatewaysTabbedPage({
   mayEdit: boolean;
   /** Round 6: the FX section's per-source switches are registry settings. */
   maySettingsEdit?: boolean;
+  maySettingsView?: boolean;
   /**
    * Item 7: the card-to-card cards live on that method's own view, and an operator who may
    * read or manage the cards but not the routes (`payments.accounts.*` without
@@ -401,6 +407,11 @@ export function PaymentGatewaysTabbedPage({
   mayViewCards?: boolean;
 }) {
   const onLink = useLinkHandler();
+  const walletLink = maySettingsView ? (
+    <a className="btn" href={WALLET_PAYMENT_METHOD_PATH} onClick={onLink}>
+      {t('web.payment_method_wallet')} · {t('web.payment_appearance_title')}
+    </a>
+  ) : null;
   if (denied && mayViewCards) {
     return (
       <>
@@ -412,6 +423,7 @@ export function PaymentGatewaysTabbedPage({
             <a className="btn primary" href={CARD_TO_CARD_PATH} onClick={onLink}>
               {t('web.payment_method_open')}
             </a>
+            {walletLink}
           </div>
         </Card>
       </>
@@ -441,6 +453,7 @@ export function PaymentGatewaysTabbedPage({
         mayEdit={mayEdit}
         maySettingsEdit={maySettingsEdit}
         tabs={tabs}
+        listActions={walletLink}
         panel={{ id: 'gateways-panel', labelledBy: 'gateways-panel-tab-config' }}
       />
     );

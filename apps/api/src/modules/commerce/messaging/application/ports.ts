@@ -8,6 +8,7 @@ import type {
   InlineButtonKey,
   InlineButtonStyle,
   Money,
+  PaymentMethodIdentity,
   TemplateKey,
   TemplateValues,
   TenantContext,
@@ -81,6 +82,8 @@ export interface CustomerCallbackButton {
   readonly row?: CustomerButtonRow;
   /** A service note preview displayed after the rendered list-label template. */
   readonly serviceNote?: string;
+  /** Appearance identity taken from the offered method. The callback owns the route. */
+  readonly paymentMethod?: PaymentMethodIdentity;
   /**
    * Batch 01 item 3: a style DERIVED from domain facts — a «سرویس‌های من» button's colour
    * from its service's shown status (`serviceDisplayStatus`). When present it is drawn

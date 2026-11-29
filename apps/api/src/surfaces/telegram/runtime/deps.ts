@@ -480,13 +480,6 @@ export interface BotRuntimeDeps {
   };
   readonly mainMenu: MainMenuRoutes;
   /**
-   * R5C-1 item 4: whether the renewal menu also lists the extra-time packages (the feature flag
-   * `addon_time_in_renew_menu`, default ON). A DISPLAY choice only: the time packages stay
-   * purchasable from their own «⏳ خرید زمان اضافه» button either way, and every purchase
-   * re-decides its own eligibility. Absent means on, which is how the menu always was.
-   */
-  readonly renewMenuShowsTime?: (scope: TenantContext) => Promise<boolean>;
-  /**
    * NEXA-OWNER-BATCH-1 PR-1: which buttons of the services list's search row are drawn - the
    * feature flags `services_search_label_button` and `services_search_button`, both default OFF.
    * With both off the row is gone and a tap on a stale search button is answered as no longer

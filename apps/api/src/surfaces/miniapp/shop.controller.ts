@@ -254,8 +254,10 @@ export class MiniAppShopController {
       call.context.customer.id,
       order.totals.total,
     );
+    const appearance = await this.container.miniApp.paymentMethodAppearancesFor(call.context.scope);
     return {
       wallet: {
+        buttonStyle: appearance.WALLET?.style,
         balance: toWire(coverage.balance),
         sufficient: coverage.sufficient,
         shortfall: coverage.shortfall === null ? null : toWire(coverage.shortfall),
@@ -263,6 +265,7 @@ export class MiniAppShopController {
       routes: await Promise.all(
         routes.map(async (route) => ({
           provider: route.provider,
+          buttonStyle: appearance[route.provider]?.style,
           kind: route.kind,
           name: route.name,
           paysInChat: route.paysInChat,

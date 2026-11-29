@@ -744,6 +744,7 @@ import type {
   FxSource,
   InlineButtonIcons,
   InlineButtonStyles,
+  PaymentMethodAppearances,
   QrTemplate,
 } from '@nexa/contracts';
 import {
@@ -1211,6 +1212,7 @@ export interface MiniAppSurfaceDeps {
   /** Round 11, B1: the customer's notification centre (feature `notification_centre`). */
   readonly notificationCentre: NotificationCentreService;
   readonly checkout: CheckoutService;
+  readonly paymentMethodAppearancesFor: (scope: TenantContext) => Promise<PaymentMethodAppearances>;
   /** R11 B5: Telegram Stars paid inside the mini app (`openInvoice`). */
   readonly starsInvoice: MiniAppStarsInvoiceService;
   readonly topup: WalletTopupFlowService;
@@ -6800,6 +6802,8 @@ export function createContainer(
     {
       stylesFor: (scope) =>
         settingsResolver.valueOf<InlineButtonStyles>(scope, 'bot.inline_buttons'),
+      paymentMethodAppearancesFor: (scope) =>
+        settingsResolver.valueOf<PaymentMethodAppearances>(scope, 'bot.payment_method_appearance'),
       // UX Batch 01, item 2: each category's own colour, the tenant's `bot.category_colors`.
       categoryColorsFor: (scope) =>
         settingsResolver.valueOf<CategoryColors>(scope, 'bot.category_colors'),
@@ -6823,11 +6827,15 @@ export function createContainer(
     // by the same renderer, sent by the same transport, and read by the same classification.
     probe: customerMessenger,
     buttonEmojiIds: async (scope) => {
-      const [inline, categories] = await Promise.all([
+      const [inline, categories, paymentMethods] = await Promise.all([
         settingsResolver.valueOf<InlineButtonIcons>(scope, 'bot.inline_button_icons'),
         settingsResolver.valueOf<CategoryIcons>(scope, 'bot.category_icons'),
+        settingsResolver.valueOf<PaymentMethodAppearances>(scope, 'bot.payment_method_appearance'),
       ]);
       return [
+        ...Object.values(paymentMethods).flatMap(({ customEmojiId }) =>
+          typeof customEmojiId === 'string' ? [customEmojiId] : [],
+        ),
         ...Object.values(inline).filter((id) => id !== undefined),
         ...Object.values(categories).flatMap(({ before }) =>
           before === undefined ? [] : [before],
@@ -10162,6 +10170,17 @@ export function createContainer(
     }),
   };
   const miniApp: MiniAppSurfaceDeps = {
+    async paymentMethodAppearancesFor(scope) {
+      try {
+        return await settingsResolver.valueOf<PaymentMethodAppearances>(
+          scope,
+          'bot.payment_method_appearance',
+        );
+      } catch {
+        logger.warn({ tenantId: scope.tenantId }, 'Could not read payment button appearance');
+        return {};
+      }
+    },
     renewals: new MiniAppRenewalReceiptService(renewalFacts),
     sessions: miniAppSessions,
     rateLimit: new MiniAppRateLimiter({ counter: miniAppCounter, clock, ids }),
@@ -10458,9 +10477,6 @@ export function createContainer(
     botRuntime: new BotRuntime({
       // PR-4: «ورود به پنل وب».
       resellerWeb: resellerWebAccess,
-      // R5C-1 item 4: «نمایش زمان اضافه داخل تمدید هم» (flag `addon_time_in_renew_menu`).
-      renewMenuShowsTime: (scope) =>
-        featureFlagResolver.isEnabled(scope, 'addon_time_in_renew_menu'),
       // NEXA-OWNER-BATCH-1 PR-1: the services list's search row (two flags, default off).
       servicesSearchRow: async (scope) => ({
         label: await featureFlagResolver.isEnabled(scope, 'services_search_label_button'),

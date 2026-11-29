@@ -1640,7 +1640,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.service.note_saved': '📝 یادداشت ذخیره شد.',
   'bot.service.note_cleared': '📝 یادداشت حذف شد.',
   'bot.service.note_invalid': 'یادداشت معتبر نیست. متنی بین ۱ تا {max} نویسه بفرستید.',
-  'bot.service.renew_choose': '💊 یکی از گزینه‌های تمدید یا افزایش زمان را انتخاب کنید:',
+  'bot.service.renew_choose': 'یکی از گزینه‌های تمدید را انتخاب کنید:',
   'bot.service.renew_option_button': '🔄 تمدید {title} — {price}',
   'bot.service.renew_unavailable':
     '{icon:warning} در حال حاضر گزینه‌ای برای تمدید این سرویس در دسترس نیست.',

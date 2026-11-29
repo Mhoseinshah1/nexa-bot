@@ -483,16 +483,7 @@ export async function serviceDetail(
       row: 2,
     });
   }
-  /*
-   * The renewal menu is for renewing. With the time packages no longer a reason to open it
-   * on their own (they have their button), a service whose only commercial action is time
-   * is renewed from nowhere: «💊 تمدید سرویس» is drawn when a renewal is available, or when
-   * the owner keeps time packages in that menu (`addon_time_in_renew_menu`, default ON).
-   */
-  if (
-    commercial.includes('RENEW') ||
-    (commercial.includes('ADD_TIME') && (await renewMenuShowsTime(rt, scope)))
-  ) {
+  if (commercial.includes('RENEW')) {
     buttons.push({
       ...inlineLabel('service.renew'),
       data: `${SERVICE_RENEW_CALLBACK_PREFIX}${service.id}`,
@@ -650,11 +641,6 @@ export async function serviceCardScreen(
     rotateOffered,
     ...extra,
   });
-}
-
-/** The flag read once per screen; absent (a fixture without it) is on, as the menu always was. */
-export async function renewMenuShowsTime(rt: BotRuntime, scope: TenantContext): Promise<boolean> {
-  return (await rt.deps.renewMenuShowsTime?.(scope)) ?? true;
 }
 
 export async function serviceResend(

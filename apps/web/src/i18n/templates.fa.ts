@@ -2812,12 +2812,12 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   ],
   'bot.service.renew_choose': [
     'انتخاب گزینهٔ تمدید',
-    'صفحهٔ تمدید: تمدید خود محصول و بسته‌های افزایش زمان.',
+    'پیام انتخاب دسته یا پلن در منوی تمدید سرویس.',
   ],
   'bot.service.renew_option_button': ['دکمهٔ گزینهٔ تمدید', 'دکمهٔ تمدید همان محصول با قیمت فعلی.'],
   'bot.service.renew_unavailable': [
     'گزینهٔ تمدید در دسترس نیست',
-    'محصول برداشته شده یا قیمت ندارد و بستهٔ افزایش زمانی هم نیست.',
+    'محصول برداشته شده یا قیمت تمدید ندارد.',
   ],
   'bot.service.renew_no_plan': [
     'پلنی برای تمدید نیست',

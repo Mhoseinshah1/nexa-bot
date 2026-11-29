@@ -158,11 +158,13 @@ export class MiniAppAccountController {
       call.context.scope,
       quoted.routes,
     );
+    const appearance = await this.container.miniApp.paymentMethodAppearancesFor(call.context.scope);
     return {
       outcome: 'ROUTES',
       amount: wire(quoted.amount),
       routes: routes.map((route) => ({
         provider: route.provider,
+        buttonStyle: appearance[route.provider]?.style,
         kind: route.kind,
         name: route.name,
         paysInChat: route.paysInChat,
