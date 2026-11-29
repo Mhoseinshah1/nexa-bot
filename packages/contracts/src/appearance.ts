@@ -394,6 +394,8 @@ export const appearanceResponseSchema = z.object({
    * that fails.
    */
   operatorTelegramBound: z.boolean(),
+  /** A configured raw keyboard icon can be checked even when every message slot is empty. */
+  hasKeyboardEmojiIds: z.literal(true).optional(),
 });
 export type AppearanceResponse = z.infer<typeof appearanceResponseSchema>;
 
@@ -454,6 +456,8 @@ export const appearanceTestResponseSchema = z.object({
       status: z.enum(['CHECKED', 'UNAVAILABLE']),
       missingSlots: z.array(z.enum(APPEARANCE_SLOTS)),
       missingButtonIds: z.array(customEmojiIdSchema).optional(),
+      /** Sticker lookup only. This response records no bot eligibility result. */
+      keyboardIdsOnly: z.literal(true).optional(),
     })
     .optional(),
 });
