@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
 import {
   asId,
   isAppearanceSlot,
@@ -264,13 +264,20 @@ export class DrizzleAppearanceRepository implements AppearanceRepository {
     botInstanceId: BotInstanceId,
     eligible: boolean,
     tx?: unknown,
-  ): Promise<void> {
-    await executorOf(this.db, tx)
+  ): Promise<boolean> {
+    const updated = await executorOf(this.db, tx)
       .update(botInstances)
       .set({ keyboardEmojiEligible: eligible })
       .where(
-        and(eq(botInstances.tenantId, requireTenantId(scope)), eq(botInstances.id, botInstanceId)),
-      );
+        and(
+          eq(botInstances.tenantId, requireTenantId(scope)),
+          eq(botInstances.id, botInstanceId),
+          // A refusal of legacy shared eligibility continues through the text verdict.
+          eligible ? undefined : isNotNull(botInstances.keyboardEmojiEligible),
+        ),
+      )
+      .returning({ id: botInstances.id });
+    return updated.length > 0;
   }
 }
 
@@ -342,10 +349,10 @@ export class CachedAppearanceReader implements AppearanceReader {
     botInstanceId: BotInstanceId,
     surface: 'TEXT' | 'KEYBOARD' | 'BOTH' = 'TEXT',
   ): Promise<void> {
-    if (surface !== 'TEXT') {
-      await this.repository.recordKeyboardEligibility(scope, botInstanceId, false);
-    }
-    if (surface !== 'KEYBOARD') {
+    const independentKeyboard =
+      surface !== 'TEXT' &&
+      (await this.repository.recordKeyboardEligibility(scope, botInstanceId, false));
+    if (surface !== 'KEYBOARD' || !independentKeyboard) {
       await this.repository.recordTest(scope, botInstanceId, {
         testedAt: this.clock.now(),
         outcome: 'REJECTED',

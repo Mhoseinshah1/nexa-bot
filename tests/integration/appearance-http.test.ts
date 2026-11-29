@@ -529,6 +529,16 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
     expect(appearanceTestResponseSchema.parse(tested.json()).bot.customEmojiTest?.outcome).toBe(
       'SENT',
     );
+    answerSend = () => ({
+      status: 200,
+      body: { ok: true, result: { message_id: 3, reply_markup: calls.at(-1)?.body.reply_markup } },
+    });
+    const keyboard = await post(APPEARANCE_ROUTES.test, owner, {
+      botInstanceId: BOT_A1,
+      keyboardProbe: true,
+      idempotencyKey: 'keyboard-test-accepted',
+    });
+    expect(appearanceTestResponseSchema.parse(keyboard.json()).keyboardProbe).toBe('VERIFIED');
     await save(owner, 'success', { customEmojiId: null, enabled: true, expectedVersion: 1 });
     await save(owner, 'wallet', { customEmojiId: ID, enabled: true, expectedVersion: null });
     calls = [];

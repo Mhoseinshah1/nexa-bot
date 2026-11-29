@@ -98,7 +98,7 @@ function harness(options: {
       lockBot: async (_scope, id) =>
         options.locked === undefined ? (bots.find((one) => one.id === id) ?? null) : options.locked,
       recordTest: async () => true,
-      recordKeyboardEligibility: async () => undefined,
+      recordKeyboardEligibility: async () => true,
     },
     probe: {
       sendKeyboardProbe: async () => 'VERIFIED',

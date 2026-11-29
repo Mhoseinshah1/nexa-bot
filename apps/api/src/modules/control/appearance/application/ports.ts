@@ -123,7 +123,7 @@ export interface AppearanceRepository {
     botInstanceId: BotInstanceId,
     eligible: boolean,
     tx?: unknown,
-  ): Promise<void>;
+  ): Promise<boolean>;
 }
 
 /** The one send the service makes: the messenger's probe, behind a port it cannot widen. */
