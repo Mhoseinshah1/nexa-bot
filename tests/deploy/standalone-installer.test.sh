@@ -252,7 +252,10 @@ test_case 'alone: plain http is not a protocol it will use, even when overridden
 run_alone "${DL}/install.sh" "http://127.0.0.1:9" --help
 assert_equals 'exit status' 1 "$STATUS"
 assert_contains 'refused the download' "$OUT" 'could not download'
-assert_contains 'curl refused the protocol itself' "$OUT" 'Protocol "http" not supported or disabled'
+case "$OUT" in
+  *'curl: (1) Protocol "http" not supported or disabled'* | *'curl: (1) Protocol "http" disabled'*) ;;
+  *) fail_test 'curl did not explicitly reject the HTTP protocol' ;;
+esac
 
 test_case 'alone: a tampered bundle is refused before it is unpacked or run'
 # A WORKING archive whose installer leaves a mark: if the hash were not

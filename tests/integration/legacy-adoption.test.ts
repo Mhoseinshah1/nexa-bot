@@ -428,6 +428,23 @@ describe('Migration P6: legacy service adoption', () => {
     );
   });
 
+  it('binds the private note to the same adoption key in single and batch calls', async () => {
+    const telegramUserId = tg();
+    await fx.customer({ telegramUserId });
+    const commandWithNote = { ...command({ telegramUserId }), customerNote: 'اولیه' };
+    const first = await adopted(commandWithNote);
+    expect(
+      await ctx.container.legacyAdoption.adoptMany(tenantA, actor(), [commandWithNote]),
+    ).toEqual([first]);
+
+    const changed = { ...commandWithNote, customerNote: 'تغییر' };
+    const isConflict = (error: unknown) => isNexaError(error) && error.kind === 'CONFLICT';
+    await expect(adopt(changed)).rejects.toSatisfy(isConflict);
+    await expect(
+      ctx.container.legacyAdoption.adoptMany(tenantA, actor(), [changed]),
+    ).rejects.toSatisfy(isConflict);
+  });
+
   it('N concurrent adoptions of one invoice produce one order and one service', async () => {
     const telegramUserId = tg();
     await fx.customer({ telegramUserId });

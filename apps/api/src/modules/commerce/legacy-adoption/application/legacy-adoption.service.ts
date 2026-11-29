@@ -202,6 +202,9 @@ export function adoptionRequestHash(command: LegacyAdoptionCommand): string {
     command.lineProductId === command.productId
       ? []
       : [command.lineProductId]),
+    // Older commands had no note. Keep their hashes and distinguish a present note
+    // from an optional line product even when they occupy the same array position.
+    ...(command.customerNote == null ? [] : [['customerNote', command.customerNote]]),
   ]);
   return createHash('sha256').update(canonical).digest('hex');
 }

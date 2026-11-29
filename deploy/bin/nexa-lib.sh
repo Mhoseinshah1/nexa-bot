@@ -365,10 +365,11 @@ nexa_resolve_digest() {
   reference="${NEXA_IMAGE_REPO}:${version}"
 
   # `imagetools inspect` reads the registry without downloading layers. The
-  # `--format` template is fixed text, not built from input.
-  digest="$(docker buildx imagetools inspect "$reference" --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+  # A template beginning with .Manifest asks Buildx for its report. Use printf
+  # to select the scalar digest explicitly.
+  digest="$(docker buildx imagetools inspect "$reference" --format '{{printf "%s" .Manifest.Digest}}' 2>/dev/null || true)"
 
-  if [ -z "$digest" ]; then
+  if ! nexa_valid_digest "$digest"; then
     # Older Docker without buildx. `docker manifest inspect -v` reports the
     # descriptor digest for the same reference.
     #

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { TenantContext } from '@nexa/contracts';
+import { readApprovedLegacyInvoiceNotes } from '../../../../infrastructure/persistence/approved-legacy-invoice-notes.js';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
   requireTenantId,
@@ -50,81 +51,65 @@ export class DrizzleEndedServicesRepository implements EndedServicesRepository {
     // The latest VISIBLE revision (its run COMPLETED) of each invoice recorded under this
     // source: a revision of another snapshot is another import's. DISTINCT ON in key order
     // with the LIMIT beside it, so a page costs a page, not the archive.
-    const result = await this.exec().execute(sql`
-      WITH page AS (
-        SELECT DISTINCT ON (a.invoice_key)
-               a.invoice_key, a.key_shape_evidenced, a.status, a.is_test, a.legacy_user_id,
-               a.username, a.panel_code, a.product_name, a.price_minor, a.price_currency,
-               a.sold_at, a.raw_row
-          FROM legacy_invoice_archive a
-          JOIN legacy_invoice_archive_runs r
-            ON r.tenant_id = a.tenant_id AND r.id = a.run_id AND r.state = 'COMPLETED'
-         WHERE a.tenant_id = ${tenantId}
-           AND a.source_fingerprint = ${sourceFingerprint}
-           AND (${after}::text IS NULL OR a.invoice_key > ${after}::text)
-         ORDER BY a.invoice_key, a.revision DESC
-         LIMIT ${limit}
-      )
-      SELECT page.*, ${noteReadSetFingerprint === undefined ? sql`NULL` : sql`approved.note`} AS raw_note
-        FROM page
-        ${
-          noteReadSetFingerprint === undefined
-            ? sql``
-            : sql`LEFT JOIN LATERAL (
-              SELECT CASE
-                       WHEN a.owner_present AND a.legacy_user_id = page.legacy_user_id
-                       THEN a.raw_row->>'note'
-                     END AS note
-                FROM legacy_invoice_archive a
-                JOIN legacy_invoice_archive_runs r
-                  ON r.tenant_id = a.tenant_id AND r.id = a.run_id AND r.state = 'COMPLETED'
-               WHERE a.tenant_id = ${tenantId}
-                 AND a.invoice_key = page.invoice_key
-                 AND a.source_fingerprint = ${sourceFingerprint}
-                 AND r.source_fingerprint = ${sourceFingerprint}
-                 AND a.read_set_fingerprint = ${noteReadSetFingerprint}
-                 AND r.read_set_fingerprint = ${noteReadSetFingerprint}
-               ORDER BY a.revision DESC
-               LIMIT 1
-            ) approved ON true`
-        }
-       ORDER BY page.invoice_key`);
-    return (
-      result.rows as {
-        invoice_key: string;
-        key_shape_evidenced: boolean;
-        status: string | null;
-        is_test: boolean | null;
-        legacy_user_id: string | null;
-        username: string | null;
-        panel_code: string | null;
-        product_name: string | null;
-        price_minor: string | bigint | null;
-        price_currency: string | null;
-        sold_at: Date | string | null;
-        raw_row: Record<string, string | null>;
-        raw_note: string | null;
-      }[]
-    ).map((r) => ({
-      invoiceKey: r.invoice_key,
-      keyShapeEvidenced: r.key_shape_evidenced,
-      status: r.status,
-      isTest: r.is_test,
-      legacyUserId: r.legacy_user_id,
-      username: r.username,
-      panelCode: r.panel_code,
-      productName: r.product_name,
-      // Only IRT is a Toman price (owner decision 7); anything else is "does not read".
-      priceMinor:
-        r.price_minor === null || r.price_currency !== 'IRT' ? null : BigInt(r.price_minor),
-      soldAt: r.sold_at === null ? null : new Date(r.sold_at),
-      rawNote: r.raw_note,
-      codePanel: r.raw_row['code_panel'] ?? null,
-      volume: r.raw_row['Volume'] ?? null,
-      serviceTime: r.raw_row['Service_time'] ?? null,
-      timeUnit: r.raw_row['time_unit'] ?? null,
-      isCustom: r.raw_row['is_custom'] ?? null,
-    }));
+    const result = await this.exec().execute<{
+      invoice_key: string;
+      key_shape_evidenced: boolean;
+      status: string | null;
+      is_test: boolean | null;
+      legacy_user_id: string | null;
+      username: string | null;
+      panel_code: string | null;
+      product_name: string | null;
+      price_minor: string | bigint | null;
+      price_currency: string | null;
+      sold_at: Date | string | null;
+      raw_row: Record<string, string | null>;
+    }>(sql`
+      SELECT DISTINCT ON (a.invoice_key)
+             a.invoice_key, a.key_shape_evidenced, a.status, a.is_test, a.legacy_user_id,
+             a.username, a.panel_code, a.product_name, a.price_minor, a.price_currency,
+             a.sold_at, a.raw_row
+        FROM legacy_invoice_archive a
+        JOIN legacy_invoice_archive_runs r
+          ON r.tenant_id = a.tenant_id AND r.id = a.run_id AND r.state = 'COMPLETED'
+       WHERE a.tenant_id = ${tenantId}
+         AND a.source_fingerprint = ${sourceFingerprint}
+         AND (${after}::text IS NULL OR a.invoice_key > ${after}::text)
+       ORDER BY a.invoice_key, a.revision DESC
+       LIMIT ${limit}`);
+    const notes =
+      noteReadSetFingerprint === undefined
+        ? undefined
+        : await readApprovedLegacyInvoiceNotes(
+            this.exec(),
+            tenantId,
+            sourceFingerprint,
+            noteReadSetFingerprint,
+            result.rows.map((row) => row.invoice_key),
+          );
+    return result.rows.map((r) => {
+      const approved = notes?.get(r.invoice_key);
+      return {
+        invoiceKey: r.invoice_key,
+        keyShapeEvidenced: r.key_shape_evidenced,
+        status: r.status,
+        isTest: r.is_test,
+        legacyUserId: r.legacy_user_id,
+        username: r.username,
+        panelCode: r.panel_code,
+        productName: r.product_name,
+        // Only IRT is a Toman price (owner decision 7); anything else is "does not read".
+        priceMinor:
+          r.price_minor === null || r.price_currency !== 'IRT' ? null : BigInt(r.price_minor),
+        soldAt: r.sold_at === null ? null : new Date(r.sold_at),
+        rawNote: approved?.owner === r.legacy_user_id ? approved.note : null,
+        codePanel: r.raw_row['code_panel'] ?? null,
+        volume: r.raw_row['Volume'] ?? null,
+        serviceTime: r.raw_row['Service_time'] ?? null,
+        timeUnit: r.raw_row['time_unit'] ?? null,
+        isCustom: r.raw_row['is_custom'] ?? null,
+      };
+    });
   }
 
   async mapFacts(

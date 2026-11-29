@@ -20,6 +20,8 @@ import type {
 } from '../../apps/api/src/modules/platform/legacy-importer/application/source-port';
 import { readImportV1Identity } from '../../apps/api/src/modules/platform/legacy-importer/application/source-snapshot';
 import { FixtureLegacySourceConnector } from '../../apps/api/src/modules/platform/legacy-importer/infrastructure/fixture-legacy-source';
+import { DrizzleEndedServicesRepository } from '../../apps/api/src/modules/platform/legacy-materialize/infrastructure/drizzle-ended-services.repository';
+import { DrizzleLegacyServiceCandidateRepository } from '../../apps/api/src/modules/platform/legacy-service-review/infrastructure/drizzle-legacy-service-candidate.repository';
 import {
   SYNTHETIC_ARCHIVE_SECRETS,
   buildSyntheticLegacyDataset,
@@ -254,6 +256,46 @@ describe('Mirza PR3: the legacy invoice archive', () => {
     expect(report.columnsRead).toEqual([...(outcome.invoiceColumnsRead ?? [])]);
     const withFork = await readSnapshot('A');
     expect(withFork.invoiceColumnsRead).toEqual(expect.arrayContaining(['note', 'notifctions']));
+  });
+
+  it('resolves unchanged private notes at the approved archive revision for both service paths', async () => {
+    const original = datasetOf('A');
+    await read(original, fp.A);
+    const approved = withOneChange(original, 'ab000001', 'note', 'approved note');
+    const approval = await fingerprintsOf(approved);
+    expect(approval.v1).toBe(fp.A.v1);
+    expect(approval.archive).not.toBe(fp.A.archive);
+    const result = await read(approved, approval);
+    expect(result.written?.run.insertedRevision).toBe(1n);
+
+    const later = withOneChange(approved, 'ab000002', 'note', 'later note');
+    await read(later, await fingerprintsOf(later));
+    const keys = ['ab000001', 'ab000002', 'ab000003'];
+    const candidates = new DrizzleLegacyServiceCandidateRepository(db());
+    const notes = await candidates.archiveCustomerNotes(
+      tenantA,
+      approval.v1,
+      approval.archive,
+      keys,
+    );
+    expect(Object.fromEntries(notes)).toEqual({
+      ab000001: { owner: '100000001', note: 'approved note' },
+      ab000002: { owner: '100000001', note: 'my config' },
+    });
+    expect(
+      await candidates.archiveCustomerNotes(tenantB, approval.v1, approval.archive, keys),
+    ).toEqual(new Map());
+    expect(await candidates.archiveCustomerNotes(tenantA, fp.B.v1, approval.archive, keys)).toEqual(
+      new Map(),
+    );
+
+    const ended = new DrizzleEndedServicesRepository(db());
+    const page = await ended.archivePage(tenantA, approval.v1, null, 100, approval.archive);
+    expect(page.filter((row) => keys.includes(row.invoiceKey))).toEqual([
+      expect.objectContaining({ invoiceKey: 'ab000001', rawNote: 'approved note' }),
+      expect.objectContaining({ invoiceKey: 'ab000002', rawNote: 'my config' }),
+      expect.objectContaining({ invoiceKey: 'ab000003', rawNote: null }),
+    ]);
   });
 
   it('never stores, logs or reports the columns it must not read', async () => {
