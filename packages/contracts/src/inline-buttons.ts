@@ -306,6 +306,7 @@ export const INLINE_BUTTONS = [
   // Support and tickets
   button('support.tickets', 'SUPPORT', 'bot.support.tickets_button'),
   button('support.contact', 'SUPPORT', 'bot.support.contact_button', 'URL'),
+  button('miniapp.open', 'NAVIGATION', 'bot.menu.miniapp_button', 'URL'),
   // R4 A5: on the blocked reply. A URL, never a callback: a blocked customer's taps are
   // refused, and a link to the support account still opens.
   button('blocked.support', 'SUPPORT', 'bot.blocked.support_button', 'URL'),
