@@ -620,6 +620,8 @@ export interface CreateProviderUserInput extends ProviderUserRef {
  */
 export interface ProviderWriteContext {
   readonly operationId: string;
+  /** Lets a provider verify an independent add-on without changing native renewal behavior. */
+  readonly independentAddon?: 'ADD_TIME' | 'ADD_TRAFFIC';
 }
 
 /**
