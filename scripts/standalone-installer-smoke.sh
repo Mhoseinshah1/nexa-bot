@@ -23,6 +23,10 @@ cd "$(dirname "$0")/.." || exit 1
 IMAGE="ubuntu:24.04"
 TAG="v0.0.0-standalone-smoke"
 REPO_NAME="${GITHUB_REPOSITORY:-Mhoseinshah1/nexa-bot}"
+ca_bundle_mount=()
+if [ -r /etc/ssl/certs/ca-certificates.crt ]; then
+  ca_bundle_mount=(-v /etc/ssl/certs/ca-certificates.crt:/ci-ca-certificates.crt:ro)
+fi
 
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
@@ -39,8 +43,32 @@ printf 'tampered\n' | cat "${work}/release/nexa-deploy-${TAG}.tar.gz" - >"${work
 inside='
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null
-apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null
+apt_options=(
+  -o Acquire::Retries=0
+  -o Acquire::http::Timeout=10
+  -o Acquire::https::Timeout=15
+)
+# A per-connection timeout can span many addresses and repositories. Bound the
+# whole network phase and finish installation from the authenticated cache.
+fetch_prerequisites() {
+  timeout --kill-after=5s 90s apt-get "${apt_options[@]}" update -qq >/dev/null &&
+    timeout --kill-after=5s 120s apt-get "${apt_options[@]}" install \
+      --download-only -y -qq --no-install-recommends curl ca-certificates >/dev/null
+}
+printf "==> preparing the Ubuntu installer prerequisites\n"
+if ! fetch_prerequisites; then
+  printf "==> retrying Ubuntu package setup through the MIT mirror\n"
+  # Keep Ubuntu suites, components and Signed-By. The host CA bundle bootstraps
+  # HTTPS before ca-certificates is installed in the clean test image.
+  sed -i -E "s@https?://(archive|security)\.ubuntu\.com/ubuntu/?@https://mirrors.mit.edu/ubuntu/@g" \
+    /etc/apt/sources.list.d/ubuntu.sources
+  if [ -r /ci-ca-certificates.crt ]; then
+    apt_options+=(-o Acquire::https::CaInfo=/ci-ca-certificates.crt)
+  fi
+  fetch_prerequisites
+fi
+apt-get "${apt_options[@]}" install --no-download -y -qq --no-install-recommends \
+  curl ca-certificates >/dev/null
 printf "\n--- %s, as root, with only curl and ca-certificates added ---\n" "$(. /etc/os-release && printf %s "$PRETTY_NAME")"
 
 mkdir /download && cd /download
@@ -69,6 +97,7 @@ fi
 
 printf '==> running install.sh alone in a clean %s container\n' "$IMAGE"
 docker run --rm \
+  "${ca_bundle_mount[@]}" \
   -v "${work}/release:/release:ro" \
   -v "${work}/tampered:/tampered:ro" \
   "$IMAGE" bash -c "$inside"
