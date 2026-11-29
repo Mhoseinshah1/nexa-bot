@@ -24,6 +24,12 @@ import {
 } from '@nexa/contracts';
 import { authenticatedHttp, type ProviderBearerSessions } from './provider-bearer-sessions.js';
 import { RICKPANEL_USAGE, planApplied, readRecordUsage } from './provider-numbers.js';
+import {
+  requestRickpanelBlocks,
+  rickpanelAdminBlocksSchema,
+  rickpanelBlockCategoriesSchema,
+  rickpanelUserBlocksSchema,
+} from './rickpanel-blocks.js';
 import { parseSubscriptionFiles, retryAfterMs } from './subscription-files.js';
 import {
   TOKEN_PATH,
@@ -230,6 +236,56 @@ export class RickpanelAdapter implements ProviderAdapter {
           body: { kind: 'form', value: form },
         }),
       ),
+    );
+  }
+
+  async blockCategories(target: ProviderTarget, http: ProviderHttpClient) {
+    const auth = await this.authenticate(target, http);
+    if (!auth.ok) return auth;
+    return requestRickpanelBlocks(
+      auth,
+      'api/subscription/categories',
+      rickpanelBlockCategoriesSchema,
+    );
+  }
+
+  async userBlocks(
+    target: ProviderTarget,
+    http: ProviderHttpClient,
+    username: string,
+    categories?: readonly string[],
+  ) {
+    assertSendableProviderUsername(username);
+    const auth = await this.authenticate(target, http);
+    if (!auth.ok) return auth;
+    return requestRickpanelBlocks(
+      auth,
+      `${USER_PATH}/${encodeURIComponent(username)}/blocks`,
+      rickpanelUserBlocksSchema,
+      categories,
+    );
+  }
+
+  async adminBlocks(
+    target: ProviderTarget,
+    http: ProviderHttpClient,
+    categories?: readonly string[],
+  ) {
+    if (
+      target.credentials.shape !== 'USERNAME_PASSWORD' ||
+      target.credentials.username === '.' ||
+      target.credentials.username === '..' ||
+      target.credentials.username.includes('/')
+    ) {
+      return { ok: false, failure: 'UNSUPPORTED_CAPABILITY', status: null } as const;
+    }
+    const auth = await this.authenticate(target, http);
+    if (!auth.ok) return auth;
+    return requestRickpanelBlocks(
+      auth,
+      `api/admin/${encodeURIComponent(target.credentials.username)}/blocks`,
+      rickpanelAdminBlocksSchema,
+      categories,
     );
   }
 

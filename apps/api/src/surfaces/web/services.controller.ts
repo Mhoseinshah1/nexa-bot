@@ -7,6 +7,8 @@ import {
   currencyCodeSchema,
   errors,
   SERVICE_ROUTES,
+  ADMIN_SERVICE_BLOCKS_ROUTE,
+  serviceBlockAdminCommandSchema,
   SERVICE_TERMINATE_CONFIRMATION,
   classifyListSearch,
   serviceActionRequestSchema,
@@ -198,7 +200,28 @@ export class ServicesController {
   async detail(@Req() request: FastifyRequest, @Param('id') id: string): Promise<ServiceResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const found = await this.container.serviceAdmin.detail(scope, actor, id);
-    return { service: await this.detailOf(scope, actor, found) };
+    const detail = await this.detailOf(scope, actor, found);
+    return {
+      service: {
+        ...detail,
+        ...((await this.container.serviceBlocks.offered(scope, found.service, false))
+          ? { blockManagement: true as const }
+          : {}),
+      },
+    };
+  }
+
+  @Get(ADMIN_SERVICE_BLOCKS_ROUTE)
+  async blocks(@Req() request: FastifyRequest, @Param('id') id: string) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.serviceBlocks.access(scope, actor, null, id);
+  }
+
+  @Post(ADMIN_SERVICE_BLOCKS_ROUTE)
+  async setBlock(@Req() request: FastifyRequest, @Param('id') id: string, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const command = serviceBlockAdminCommandSchema.parse(body);
+    return this.container.serviceBlocks.access(scope, actor, null, id, command);
   }
 
   /**

@@ -227,3 +227,4 @@ export * from './data-export.js';
 export * from './hosting.js';
 export * from './hosting-activation.js';
 export * from './hosting-backup.js';
+export * from './service-blocks.js';

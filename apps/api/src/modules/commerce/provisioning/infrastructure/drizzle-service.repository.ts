@@ -17,6 +17,7 @@ import {
 } from 'drizzle-orm';
 import {
   providerUsernameLookupSchema,
+  isSystemContext,
   SERVICE_REFUND_REQUEST_ACTIVE_STATES,
   SERVICE_TERMINAL_STATES,
   UNLIMITED_TRAFFIC_BYTES,
@@ -34,6 +35,7 @@ import type {
   ServiceLastSeenState,
   ServiceState,
   TenantContext,
+  SystemContext,
   UserId,
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
@@ -45,6 +47,7 @@ import {
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
   customers,
+  panels,
   provisioningOperations,
   serviceRefundRequests,
   services,
@@ -239,6 +242,29 @@ export class DrizzleServiceRepository implements ServiceRepository {
 
   private exec(tx?: unknown): Executor {
     return (tx as TransactionScope | undefined)?.tx ?? this.db;
+  }
+
+  /** Only a boolean crosses the scope boundary. Host aliases can share an account. */
+  async ambiguousRickpanelUsername(
+    scope: SystemContext,
+    serviceId: string,
+    username: string,
+  ): Promise<boolean> {
+    if (!isSystemContext(scope)) throw new Error('A RickPanel ownership check needs system scope.');
+    const [conflict] = await this.db
+      .select({ id: services.id })
+      .from(panels)
+      .innerJoin(services, eq(services.panelId, panels.id))
+      .where(
+        and(
+          inArray(panels.providerType, ['rickpanel', 'marzban']),
+          eq(services.providerUsername, username),
+          ne(services.id, serviceId),
+          ne(services.state, 'TERMINATED'),
+        ),
+      )
+      .limit(1);
+    return conflict !== undefined;
   }
 
   async purchaseTitles(

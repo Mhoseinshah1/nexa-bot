@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +18,7 @@ import {
   miniAppPaymentStatusSchema,
   miniAppWalletPayResponseSchema,
   miniAppServiceDetailSchema,
+  serviceBlocksResponseSchema,
   miniAppServiceOfferSchema,
   miniAppServicesResponseSchema,
   miniAppWalletEntriesSchema,
@@ -36,6 +37,7 @@ import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { MINIAPP_DOCUMENT_CSP } from '../../apps/api/src/surfaces/miniapp/static.controller';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
+import { startFakeRickpanel } from '../support/fake-rickpanel';
 import { startFakeMarzban, type FakeMarzban } from '../support/fake-marzban';
 import {
   createApiApp,
@@ -615,6 +617,125 @@ describe('the mini-app surface', () => {
         };
       };
     };
+
+    it('shares RickPanel application restrictions between Telegram and Mini App', async () => {
+      const upstream = await startFakeRickpanel({ host: '127.0.0.2' });
+      try {
+        let categories = ['retired-upstream-key'];
+        const inherited = ['managed-by-admin'];
+        const writeBodies: unknown[] = [];
+        upstream.intercept = ({ method, path, body }) => {
+          if (path === '/api/subscription/categories') {
+            return {
+              status: 200,
+              body: ['streaming', 'social', ...inherited].map((key, index) => ({
+                key,
+                name: key,
+                assets: [],
+                sort_order: index,
+              })),
+            };
+          }
+          const match = /^\/api\/user\/([^/]+)\/blocks$/u.exec(path);
+          if (match === null) return null;
+          if (!upstream.users.has(match[1] ?? '')) return { status: 404 };
+          if (method === 'PUT') {
+            const payload = JSON.parse(body) as { categories: string[] };
+            writeBodies.push(payload);
+            categories = payload.categories;
+          }
+          return {
+            status: 200,
+            body: {
+              categories,
+              inherited,
+              effective: [...categories, ...inherited],
+              cooldown: {},
+            },
+          };
+        };
+        const created = await ctx.container.panels.create(tenantA, owner, {
+          name: 'RickPanel applications',
+          providerType: 'rickpanel',
+          baseUrl: upstream.baseUrl,
+          credentials: { username: upstream.username, password: upstream.password },
+          activation: {},
+          idempotencyKey: key(),
+        });
+        const panelId = created.view.panel.id;
+        await validatePanelConnection(ctx.container, tenantA, panelId);
+        await ctx.container.panelSettings.set(
+          tenantA,
+          owner,
+          panelId,
+          'panel.rickpanel.customer_blocks',
+          {
+            value: true,
+            expectedVersion: null,
+            idempotencyKey: key(),
+          },
+        );
+        const productId = await product(panelId);
+        const telegramUser = 700207;
+        const token = await sessionFor(telegramUser);
+        await credit(await customerIdOf(telegramUser), 500_000n);
+        const createdOrder = await call(token, 'POST', MINIAPP_ROUTES.orders, {}, { productId });
+        const order = miniAppOrderSchema.parse(JSON.parse(createdOrder.body));
+        expect(
+          (await call(token, 'POST', MINIAPP_ROUTES.orderPayWallet, { orderId: order.id }))
+            .statusCode,
+        ).toBe(201);
+        await ctx.container.provisionerLoop.tick();
+        const repo = new DrizzleServiceRepository(ctx.container.database.db);
+        const service = await repo.findByOrderId(tenantA, order.id as OrderId);
+        if (service === null) throw new Error('RickPanel service not delivered');
+        const serviceId = service.id;
+        const route = MINIAPP_ROUTES.serviceBlocks;
+        const before = await call(token, 'GET', route, { serviceId });
+        expect(serviceBlocksResponseSchema.parse(JSON.parse(before.body))).toMatchObject({
+          outcome: 'READY',
+          state: { categories, inherited },
+        });
+        const changed = await call(
+          token,
+          'PUT',
+          route,
+          { serviceId },
+          { category: 'streaming', blocked: true },
+        );
+        expect(serviceBlocksResponseSchema.parse(JSON.parse(changed.body))).toMatchObject({
+          outcome: 'CHANGED',
+        });
+        const ref = createHash('sha256').update('social').digest('base64url').slice(0, 16);
+        await ctx.container.botRuntime.handle(
+          tenantA,
+          systemActor('bot'),
+          tapFor(telegramUser)(`sb:${serviceId}.0.1.${ref}`),
+        );
+        expect(writeBodies).toEqual([
+          { categories: ['retired-upstream-key', 'streaming'] },
+          { categories: ['retired-upstream-key', 'streaming', 'social'] },
+        ]);
+        const secondCustomer = await sessionFor(700208);
+        expect(
+          (
+            await call(
+              secondCustomer,
+              'PUT',
+              route,
+              { serviceId },
+              {
+                category: 'streaming',
+                blocked: false,
+              },
+            )
+          ).statusCode,
+        ).toBe(404);
+        expect(writeBodies).toHaveLength(2);
+      } finally {
+        await upstream.close();
+      }
+    }, 45_000);
 
     it('buys and renews through the mini app exactly as through the bot', async () => {
       const panelId = await marzbanPanel();

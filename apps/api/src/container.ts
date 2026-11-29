@@ -911,6 +911,10 @@ import {
   SERVICE_LIVE_CHECK_TIMEOUT_MS,
 } from './modules/commerce/provisioning/application/service-refresh.service.js';
 import { DrizzlePanelSettingRepository } from './modules/control/settings/infrastructure/drizzle-panel-settings.repository.js';
+import { systemContext } from '@nexa/contracts';
+import { ServiceBlocksService } from './modules/commerce/provisioning/application/service-blocks.service.js';
+import { RickpanelAdapter } from './modules/platform/providers/infrastructure/rickpanel.adapter.js';
+import { PgBlockedCategoryLock } from './modules/platform/providers/infrastructure/pg-blocked-category-lock.js';
 import { PanelSettingsResolver } from './modules/control/settings/application/panel-settings-resolver.js';
 import { PanelSettingsService } from './modules/control/settings/application/panel-settings.service.js';
 import {
@@ -1564,6 +1568,7 @@ export interface Container {
   readonly customerCaptures: CustomerCaptureService;
   /** Package E: a panel's connection files, fetched and sent to their owner. */
   readonly subscriptionFiles: SubscriptionFileService;
+  readonly serviceBlocks: ServiceBlocksService;
   /** Package F: a customer hands one of their services to another customer. */
   readonly serviceTransfers: ServiceTransferService;
   /** Round 10, D1: «تمدید خودکار» — the customer's switch and the worker's sweep. */
@@ -7662,6 +7667,35 @@ export function createContainer(
    * sent straight to them. The same panel client, URL policy and tenant probe budget as
    * every other panel read, and the same messenger as every other customer send.
    */
+  const serviceBlocks = new ServiceBlocksService({
+    services: provisioningService,
+    serviceRecords: serviceRepository,
+    panels: panelRepository,
+    credentials: panelCredentials,
+    settings: panelSettingsResolver,
+    adapter: new RickpanelAdapter({}, providerSessions),
+    lock: new PgBlockedCategoryLock(applicationDatabaseUrl),
+    http: panelHttp,
+    budget: probeCore.probeBudget,
+    guard,
+    activity: tenants,
+    ambiguousUsername: (serviceId, username) =>
+      serviceRepository.ambiguousRickpanelUsername(
+        systemContext('Check for an ambiguous RickPanel service username'),
+        serviceId,
+        username,
+      ),
+    sessions,
+    mayWriteGlobal: async (scope) => {
+      if (config.HOSTED_BOTS_CREATE_ENABLED) return false;
+      const ids = await tenants.allTenantIds();
+      return ids.length === 1 && ids[0] === scope.tenantId;
+    },
+    audit,
+    idempotency,
+    uow,
+    clock,
+  });
   const subscriptionFileService = new SubscriptionFileService({
     services: provisioningService,
     serviceRecords: serviceRepository,
@@ -10365,6 +10399,7 @@ export function createContainer(
     customServiceFlow: customServiceFlowService,
     customerCaptures: customerCaptureService,
     subscriptionFiles: subscriptionFileService,
+    serviceBlocks,
     serviceTransfers: serviceTransferService,
     serviceAutoRenew: serviceAutoRenewService,
     serviceAutoDelete: serviceAutoDeleteService,
@@ -10629,6 +10664,7 @@ export function createContainer(
       trials: trialService,
       customService: customServiceFlowService,
       subscriptionFiles: subscriptionFileService,
+      serviceBlocks,
       /*
        * R3 item 7: «♻️ بروزرسانی اطلاعات» as one bounded read on the tap, under the same
        * bounds as the files above — the panel budget, SafeHttpClient and the URL policy.

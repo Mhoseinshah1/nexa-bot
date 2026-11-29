@@ -43,6 +43,7 @@ describe('the PANEL scope in the settings registry', () => {
       'panel.connection_files.caption_mode',
       'panel.connection_files.caption_placement',
       'panel.connection_files.caption_template',
+      'panel.rickpanel.customer_blocks',
     ]);
     expect(settingDefinition('panel.connection_files.caption_mode').defaultValue).toBe('CUSTOM');
     expect(settingDefinition('panel.connection_files.caption_template').defaultValue).toBeNull();
@@ -51,7 +52,7 @@ describe('the PANEL scope in the settings registry', () => {
     );
   });
 
-  it('keeps every other key TENANT, and the two lists partition the registry', () => {
+  it('partitions the registry into disjoint tenant and panel settings', () => {
     expect(settingScope('sales.currency')).toBe('TENANT');
     expect(TENANT_SETTING_KEYS.some((key) => PANEL_SETTING_KEYS.includes(key))).toBe(false);
     expect(TENANT_SETTING_KEYS.length + PANEL_SETTING_KEYS.length).toBe(SETTING_KEYS.length);

@@ -1,9 +1,12 @@
 import { Body, Controller, Get, Query, Inject, Param, Post, Req } from '@nestjs/common';
+import { z } from 'zod';
 import type { FastifyRequest } from 'fastify';
 import {
   panelListQuerySchema,
   API_PREFIX,
   PANEL_ROUTES,
+  ADMIN_PANEL_BLOCKS_ROUTE,
+  panelBlockAdminCommandSchema,
   providerDescriptor,
   deriveCapabilityRegistry,
   type PanelAdvancedResponse,
@@ -55,6 +58,27 @@ import { readHealth } from '../../modules/platform/panels/application/panel-heal
 @Controller(`${API_PREFIX}`)
 export class PanelsController {
   constructor(@Inject(CONTAINER) private readonly container: Container) {}
+
+  @Get(ADMIN_PANEL_BLOCKS_ROUTE)
+  async blockSettings(@Req() request: FastifyRequest, @Param('id') id: string) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.serviceBlocks.adminAccess(scope, actor, z.uuid().parse(id));
+  }
+
+  @Post(ADMIN_PANEL_BLOCKS_ROUTE)
+  async setBlockSettings(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.serviceBlocks.adminAccess(
+      scope,
+      actor,
+      z.uuid().parse(id),
+      panelBlockAdminCommandSchema.parse(body),
+    );
+  }
 
   @Get(PANEL_ROUTES.providers)
   async providers(@Req() request: FastifyRequest): Promise<ProviderListResponse> {

@@ -27,6 +27,7 @@ import {
   useLoad,
   useReloadWhenVisible,
 } from '../ui.js';
+import { ServiceBlocks } from './service-blocks.js';
 import { ServiceCard } from './service-card.js';
 import { QrSheet } from './qr-sheet.js';
 import { LocationSheet } from './location-sheet.js';
@@ -89,6 +90,7 @@ function Detail({
   return (
     <>
       <ServiceCard service={service} now={new Date()} />
+      {service.blockManagement === true && <ServiceBlocks serviceId={service.id} />}
       {service.customerNote !== undefined && (
         <NoteEditor serviceId={service.id} note={service.customerNote} onChanged={onChanged} />
       )}
