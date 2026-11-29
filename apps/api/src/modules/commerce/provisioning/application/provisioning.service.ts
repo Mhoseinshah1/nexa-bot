@@ -923,14 +923,21 @@ export class ProvisioningService {
       const requestHash =
         idempotencyKey === undefined ? null : hashRequest({ id, customerId, cleaned });
       if (idempotencyKey !== undefined && requestHash !== null) {
-        const prior = await this.deps.idempotency.find<{ changed: boolean }>(
+        const prior = await this.deps.idempotency.find<{ changed: boolean; note?: string | null }>(
           scope,
           actor.surface,
           idempotencyKey,
           requestHash,
           tx,
         );
-        if (prior !== null) return { changed: prior.result.changed, note: service.customerNote };
+        if (prior !== null) {
+          const originalNote = prior.result.note;
+          // The matching request hash recovers the original value for older saved results.
+          return {
+            changed: prior.result.changed,
+            note: originalNote === undefined ? cleaned : originalNote,
+          };
+        }
       }
       const changed = service.customerNote !== cleaned;
       if (changed) {
@@ -959,6 +966,7 @@ export class ProvisioningService {
           tx,
         );
       }
+      const result = { changed, note: cleaned };
       if (idempotencyKey !== undefined && requestHash !== null) {
         await rememberOnce(
           this.deps.idempotency,
@@ -966,11 +974,11 @@ export class ProvisioningService {
           actor.surface,
           idempotencyKey,
           requestHash,
-          { changed },
+          result,
           tx,
         );
       }
-      return { changed, note: cleaned };
+      return result;
     });
   }
 
