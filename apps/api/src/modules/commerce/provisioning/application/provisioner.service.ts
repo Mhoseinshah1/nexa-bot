@@ -15,6 +15,7 @@ import {
   isMutatingOperation,
   nextState,
   OPERATION_MAX_ATTEMPTS,
+  opsAggregationKey,
   SAFE_TO_REPLAY_FAILURE_KINDS,
   SERVICE_MACHINE,
   PROVIDER_FAILURE_RETRYABLE,
@@ -1460,7 +1461,10 @@ export class ProvisionerService {
             serviceId: operation.serviceId,
             ...(failure === null ? {} : { failure: failure.failure, status: failure.status }),
           },
-          dedupeKey: `provisioning.authentication_deferred:${operation.panelId}`,
+          dedupeKey: opsAggregationKey(
+            `provisioning.authentication_deferred:${operation.panelId}`,
+            now,
+          ),
         },
         tx,
       );

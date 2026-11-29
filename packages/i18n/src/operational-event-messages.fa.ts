@@ -93,6 +93,8 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
     'سرویس روی پنل ساخته شد یا پس از نتیجهٔ نامعلوم روی پنل پیدا و پذیرفته شد.',
   'provisioning.stalled':
     'ساخت یا تغییر سرویس پرداخت‌شده روی پنل انجام نشد یا نتیجهٔ آن معلوم نیست.',
+  'provisioning.authentication_deferred':
+    'اجرای عملیات پیش از تغییر حساب به تعویق افتاد. دسترسی Redis، اتصال و اعتبارنامهٔ پنل و وضعیت مستأجر را بررسی کنید.',
   'payments.receipt_push_failed': 'رسید به مدیر در تلگرام فرستاده نشد؛ هنوز در صف بررسی است.',
   'payments.receipt_push_ok': 'رسیدها دوباره به این مدیر در تلگرام می‌رسد.',
   'panel.health.recovered': 'پنل دوباره به بررسی سلامت پاسخ می‌دهد.',

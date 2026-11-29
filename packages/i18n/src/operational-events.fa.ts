@@ -139,6 +139,7 @@ export const OPERATIONAL_EVENT_LABELS_FA: Readonly<Record<string, string>> = {
   'customer_notices.resumed': 'ارسال خودکار پیام به مشتریان دوباره فعال شد',
   'provisioning.delivered': 'سرویس تحویل شد',
   'provisioning.stalled': 'ساخت سرویس متوقف مانده است',
+  'provisioning.authentication_deferred': 'تأخیر در احراز هویت پنل',
   'recovery.run_failed': 'بازیابی شکست خورد',
   'recovery.run_ok': 'بازیابی دوباره موفق شد',
   'request.invalid': 'درخواست نامعتبر رد شد',
