@@ -146,7 +146,6 @@ import {
   providerAdapter,
   providerServiceAdapter,
 } from './modules/platform/providers/infrastructure/adapter-registry.js';
-import { TelegramOutboundAppearance } from './modules/commerce/messaging/infrastructure/telegram-outbound-appearance.js';
 // WP-A8: advanced provider settings.
 import { PanelAdvancedService } from './modules/platform/panels/application/panel-advanced.service.js';
 import { PanelPolicyReader } from './modules/platform/panels/application/panel-policy.js';
@@ -436,6 +435,7 @@ import { DrizzleCustomerRepository } from './modules/commerce/customers/infrastr
 import { DrizzlePersonalDiscountRepository } from './modules/commerce/customers/infrastructure/drizzle-personal-discount.repository.js';
 import { DrizzleCustomerLocationOverrideRepository } from './modules/commerce/locations/infrastructure/drizzle-customer-location-override.repository.js';
 import { TelegramCustomerMessenger } from './modules/commerce/messaging/infrastructure/telegram-customer-messenger.js';
+import { TelegramOutboundAppearance } from './modules/commerce/messaging/infrastructure/telegram-outbound-appearance.js';
 import type { RichMessageSupport } from './modules/commerce/messaging/application/rich-messages.js';
 import { ProductService } from './modules/commerce/catalog/application/product.service.js';
 import { ProductDescriptionCaptureService } from './modules/commerce/catalog/application/product-description-capture.service.js';
