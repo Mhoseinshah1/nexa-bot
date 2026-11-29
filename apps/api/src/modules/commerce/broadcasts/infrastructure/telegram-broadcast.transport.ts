@@ -373,7 +373,7 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
           })
         : null;
       if (blocks !== null) {
-        const layout = richButtonLayout(decoratedButtons);
+        const layout = richButtonLayout(mode.premiumEmoji ? decoratedButtons : ordinaryButtons);
         const first = await telegramSend({
           ...base,
           method: 'sendRichMessage',

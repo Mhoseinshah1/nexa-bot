@@ -369,7 +369,10 @@ describe('TelegramBroadcastTransport', () => {
       },
       media: null,
     };
-    const withRich = (mode: () => Promise<{ enabled: boolean; premiumEmoji: boolean }>) =>
+    const withRich = (
+      mode: () => Promise<{ enabled: boolean; premiumEmoji: boolean }>,
+      appearance?: TelegramOutboundAppearance,
+    ) =>
       new TelegramBroadcastTransport(
         { render: async (_scope, _key, values) => `📣\n${String(values.message)}` },
         { tokenForBotInstance: async () => 'TOKEN' },
@@ -377,6 +380,8 @@ describe('TelegramBroadcastTransport', () => {
         2_000,
         undefined,
         { modeFor: mode, now: () => new Date('2026-10-21T12:00:00Z') },
+        undefined,
+        appearance,
       );
 
     it('on: one sendRichMessage with the table block and the buttons inside it', async () => {
@@ -401,6 +406,42 @@ describe('TelegramBroadcastTransport', () => {
       expect(body.rich_message.blocks[2]?.buttons).toEqual([
         { text: 'Go', url: 'https://example.test' },
       ]);
+    });
+
+    it('keeps configured buttons in the rich bubble while rich custom emoji is disabled', async () => {
+      received.length = 0;
+      const appearance = new TelegramOutboundAppearance(
+        {
+          decorationFor: async () => ({
+            customEmoji: new Map([['success', '1234567890123456789']]),
+            eligible: true,
+          }),
+        },
+        { debug: () => undefined, warn: () => undefined },
+      );
+      const t = withRich(async () => ({ enabled: true, premiumEmoji: false }), appearance);
+      const result = await t.deliver(scope, {
+        ...textRequest,
+        rendered: {
+          ...textRequest.rendered,
+          buttons: [
+            {
+              label: '✅ Go',
+              url: 'https://example.test',
+              appearanceSlot: 'success',
+            },
+          ],
+        },
+      });
+      expect(result.outcome).toBe('SENT');
+      expect(received).toHaveLength(1);
+      expect(received[0]?.path).toBe('/botTOKEN/sendRichMessage');
+      const body = JSON.parse(received[0]?.body ?? '{}');
+      expect(body.rich_message.blocks.at(-1)).toMatchObject({
+        type: 'buttons',
+        buttons: [{ text: '✅ Go', url: 'https://example.test' }],
+      });
+      expect(body).not.toHaveProperty('reply_markup');
     });
 
     it('off, or unreadable: the ordinary message, the table as plain lines', async () => {
