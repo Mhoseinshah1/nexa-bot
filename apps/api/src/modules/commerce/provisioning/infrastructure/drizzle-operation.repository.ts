@@ -1,4 +1,17 @@
-import { and, asc, desc, eq, inArray, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  notInArray,
+  or,
+  sql,
+} from 'drizzle-orm';
 import {
   isIdempotentMutation,
   isMutatingOperation,
@@ -28,7 +41,12 @@ import {
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { provisioningOperations, services } from '../../../../infrastructure/persistence/schema.js';
 import { redactStoredText } from '../../../../infrastructure/redaction.js';
-import type { OperationDraft, OperationRecord, OperationRepository } from '../application/ports.js';
+import type {
+  OperationClaim,
+  OperationDraft,
+  OperationRecord,
+  OperationRepository,
+} from '../application/ports.js';
 import { BACKOFF_BASE_MS, RECONCILE_ROUNDS } from '../application/provision-executor.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
@@ -69,6 +87,23 @@ const REPLAYABLE_MUTATION_TYPES: readonly OperationType[] = OPERATION_TYPES.filt
     !(TARGETED_OPERATION_TYPES as readonly OperationType[]).includes(type),
 );
 
+function matchingClaim(expected: OperationClaim | undefined) {
+  if (expected === undefined) return undefined;
+  const op = provisioningOperations;
+  if (expected.claimedBy !== null) {
+    return and(
+      eq(op.attempts, expected.attempts),
+      eq(op.claimedBy, expected.claimedBy),
+      sql`${op.leaseUntil} IS NOT DISTINCT FROM ${expected.leaseUntil}::timestamptz`,
+    );
+  }
+  // Verification leases use next_attempt_at in place of a worker and execution lease.
+  return and(
+    eq(op.verificationAttempts, expected.verificationAttempts),
+    sql`${op.nextAttemptAt} IS NOT DISTINCT FROM ${expected.nextAttemptAt}::timestamptz`,
+  );
+}
+
 type Row = typeof provisioningOperations.$inferSelect;
 
 /** The states `provisioning_operations_open_commercial_key` treats as open. */
@@ -90,6 +125,7 @@ function toRecord(row: Row): OperationRecord {
     claimedBy: row.claimedBy,
     leaseUntil: row.leaseUntil,
     callStartedAt: row.callStartedAt,
+    pendingDurationDays: row.pendingDurationDays,
     /*
      * The two columns read back as ONE value, or as null when neither is set.
      *
@@ -170,16 +206,9 @@ export class DrizzleOperationRepository implements OperationRepository {
         panelId: draft.panelId,
         type: draft.type,
         state: 'PLANNED',
-        /*
-         * Written HERE and never again.
-         *
-         * `plan` is called from inside the transaction that settles the order, so the
-         * numbers are computed once against the service as it stood when the money
-         * moved. Nothing updates these columns afterwards — not the claim, not a retry,
-         * not the reaper — which is what makes a replayed provider call send the same
-         * request as the first one.
-         */
+        // The only later change is an ADD_TIME's date at its first provider call.
         targetExpiresAt: draft.target?.expiresAt ?? null,
+        pendingDurationDays: draft.pendingDurationDays ?? null,
         targetTrafficLimitBytes: draft.target?.trafficLimitBytes ?? null,
         targetDeviceLimit: draft.target?.deviceLimit ?? null,
         targetLocationKey: draft.target?.locationKey ?? null,
@@ -843,11 +872,21 @@ export class DrizzleOperationRepository implements OperationRepository {
     worker: string,
     at: Date,
     tx: TransactionScope,
+    addonExpiresAt?: Date,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
       .update(provisioningOperations)
-      .set({ callStartedAt: at, updatedAt: at })
+      .set({
+        callStartedAt: at,
+        updatedAt: at,
+        ...(addonExpiresAt === undefined
+          ? {}
+          : {
+              targetExpiresAt: addonExpiresAt,
+              pendingDurationDays: null,
+            }),
+      })
       .where(
         and(
           eq(provisioningOperations.tenantId, tenantId),
@@ -856,6 +895,9 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.claimedBy, worker),
           sql`${provisioningOperations.leaseUntil} > ${at}`,
           isNull(provisioningOperations.callStartedAt),
+          addonExpiresAt === undefined
+            ? isNull(provisioningOperations.pendingDurationDays)
+            : isNotNull(provisioningOperations.pendingDurationDays),
         ),
       )
       .returning({ id: provisioningOperations.id });
@@ -868,6 +910,7 @@ export class DrizzleOperationRepository implements OperationRepository {
     from: OperationState,
     to: OperationState,
     result: {
+      readonly expectedClaim?: OperationClaim;
       readonly providerReference?: string | null;
       readonly failureKind?: ProviderFailureKind | null;
       readonly failureMessage?: string | null;
@@ -938,6 +981,7 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.tenantId, tenantId),
           eq(provisioningOperations.id, id),
           eq(provisioningOperations.state, from),
+          matchingClaim(result.expectedClaim),
         ),
       )
       .returning({ id: provisioningOperations.id });
@@ -963,6 +1007,7 @@ export class DrizzleOperationRepository implements OperationRepository {
     note: string,
     now: Date,
     tx: TransactionScope,
+    expectedClaim?: OperationClaim,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
@@ -982,6 +1027,7 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.tenantId, tenantId),
           eq(provisioningOperations.id, id),
           eq(provisioningOperations.state, 'IN_FLIGHT'),
+          matchingClaim(expectedClaim),
         ),
       )
       .returning({ id: provisioningOperations.id });
@@ -1475,6 +1521,7 @@ export class DrizzleOperationRepository implements OperationRepository {
     now: Date,
     tx: TransactionScope,
     releaseRead = false,
+    expectedClaim?: OperationClaim,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
@@ -1494,6 +1541,7 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.tenantId, tenantId),
           eq(provisioningOperations.id, id),
           eq(provisioningOperations.state, 'UNKNOWN'),
+          matchingClaim(expectedClaim),
         ),
       )
       .returning({ id: provisioningOperations.id });

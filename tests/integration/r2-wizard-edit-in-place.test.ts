@@ -1359,6 +1359,18 @@ describe('the wizard is one message, edited in place', () => {
     expect(label).toContain('⏳ خرید زمان اضافه');
   });
 
+  it('offers both independent add-ons on a time-expired, traffic-exhausted service card', async () => {
+    const service = await activeService('expired-addon-card');
+    await ctx.container.database.db.execute(sql`UPDATE services SET state = 'EXPIRED',
+      expires_at = now() - interval '1 day', traffic_used_bytes = traffic_limit_bytes,
+      usage_synced_at = now(), expiry_cause = 'TRAFFIC' WHERE id = ${service.id}`);
+    await addon('ADD_TRAFFIC', 'expired-addon-traffic');
+    await addon('ADD_TIME', 'expired-addon-time');
+    const buttons = await cardButtons(service.id, 803);
+    expect(buttons).toContain(`v:${service.id}`);
+    expect(buttons).toContain(`h:${service.id}`);
+  });
+
   it('keeps the time packages in the renewal menu only while the owner’s switch is on (R5C-1)', async () => {
     const service = await activeService('renew-switch');
     const timeId = await addon('ADD_TIME', 'renew-switch-h');

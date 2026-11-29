@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import { sql } from 'drizzle-orm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
   money,
@@ -46,6 +46,10 @@ import {
  * What these cannot prove is that the real panel behaves like the fake.
  * `tests/acceptance/real-panel-rickpanel.test.ts` is that, and it has not been run.
  */
+
+const DAY_MS = 86_400_000;
+const PACKAGE_TRAFFIC = 21_474_836_480n;
+const PACKAGE_DAYS = 15;
 
 const BOT_A = SEED_IDS.botA1 as BotInstanceId;
 
@@ -112,6 +116,7 @@ describe('RickPanel service management through the application layer', () => {
     if (address === null || typeof address === 'string') throw new Error('no address');
     ctx = await createTestContext({
       PANEL_HTTP_ALLOW_LOOPBACK: 'true',
+      PANEL_HTTP_TIMEOUT_MS: '1000',
       TELEGRAM_API_BASE_URL: `http://127.0.0.1:${String(address.port)}`,
     });
   }, 120_000);
@@ -400,6 +405,458 @@ describe('RickPanel service management through the application layer', () => {
       sql`UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 hour'
            WHERE state = 'UNKNOWN' AND next_attempt_at IS NOT NULL`,
     );
+
+  async function useEntitlements(
+    service: ServiceRecord,
+    options: { timeExpired: boolean; exhausted: boolean; suspended?: boolean },
+  ) {
+    const held = onPanel(service);
+    if (held === undefined) throw new Error('no provider account');
+    const expiresAt = options.timeExpired
+      ? new Date(ctx.container.clock.now().getTime() - DAY_MS)
+      : service.expiresAt;
+    const usedBytes = options.exhausted ? service.trafficLimitBytes : 48_318_382_080n;
+    const state = options.suspended
+      ? 'SUSPENDED'
+      : options.timeExpired || options.exhausted
+        ? 'EXPIRED'
+        : 'ACTIVE';
+    const expiryCause = state === 'EXPIRED' ? (options.exhausted ? 'TRAFFIC' : 'TIME') : null;
+    await ctx.container.database.db.execute(
+      sql`UPDATE services SET state = ${state}, expires_at = ${expiresAt}, expiry_cause = ${expiryCause},
+           traffic_used_bytes = ${usedBytes}, usage_synced_at = now() WHERE id = ${service.id}`,
+    );
+    held.expire = Math.floor((expiresAt?.getTime() ?? 0) / 1000);
+    held.usedTraffic = Number(usedBytes);
+    held.status = options.suspended
+      ? 'disabled'
+      : options.timeExpired
+        ? 'expired'
+        : options.exhausted
+          ? 'limited'
+          : 'active';
+    return reload(service.id);
+  }
+
+  const buyableTraffic = () =>
+    offeredAddon('ADD_TRAFFIC', { trafficBytes: PACKAGE_TRAFFIC }, 'traffic');
+  const buyableTime = () => offeredAddon('ADD_TIME', { durationDays: PACKAGE_DAYS }, 'time');
+  const putBodies = () =>
+    panel.requests
+      .filter((one) => one.method === 'PUT' && one.path.startsWith('/api/user/'))
+      .map((one) => JSON.parse(one.body) as Record<string, unknown>);
+
+  it.each([
+    { timeExpired: false, exhausted: false, first: 'ADD_TIME', intermediate: 'ACTIVE' },
+    { timeExpired: true, exhausted: false, first: 'ADD_TRAFFIC', intermediate: 'EXPIRED' },
+    { timeExpired: false, exhausted: true, first: 'ADD_TIME', intermediate: 'EXPIRED' },
+    { timeExpired: true, exhausted: true, first: 'ADD_TRAFFIC', intermediate: 'EXPIRED' },
+    { timeExpired: true, exhausted: true, first: 'ADD_TIME', intermediate: 'EXPIRED' },
+    {
+      timeExpired: true,
+      exhausted: true,
+      first: 'ADD_TIME',
+      intermediate: 'SUSPENDED',
+      suspended: true,
+    },
+  ] as const)(
+    'buys both independently from $timeExpired/$exhausted, $first, $intermediate',
+    async (scenario) => {
+      const created = await deliveredService('matrix');
+      const service = await useEntitlements(created, scenario);
+      const expiryClock =
+        scenario.timeExpired && !scenario.exhausted
+          ? new Date(ctx.container.clock.now().getTime() - 2 * DAY_MS)
+          : null;
+      if (expiryClock !== null) {
+        // Older rows did not store the reason for the existing expiry cycle.
+        await ctx.container.database.db.execute(sql`UPDATE services
+          SET expiry_cause = NULL, state_since = ${expiryClock} WHERE id = ${service.id}`);
+      }
+      const token = onPanel(service)?.subToken;
+      const idByKind = { ADD_TRAFFIC: await buyableTraffic(), ADD_TIME: await buyableTime() };
+      const second = scenario.first === 'ADD_TRAFFIC' ? 'ADD_TIME' : 'ADD_TRAFFIC';
+      expect(
+        await ctx.container.commercialActions.availableFor(tenantA, systemActor('offers'), service),
+      ).toEqual(expect.arrayContaining(['ADD_TRAFFIC', 'ADD_TIME']));
+      let previous = service;
+      for (const [index, kind] of (
+        [scenario.first, second, 'ADD_TRAFFIC', 'ADD_TIME'] as const
+      ).entries()) {
+        await buy(service.id, kind, idByKind[kind], `purchase-${String(index)}`);
+        const beforeExecution = ctx.container.clock.now().getTime();
+        await ctx.container.provisioner.runOnce(tenantA);
+        const after = await reload(service.id);
+        if (kind === 'ADD_TRAFFIC') {
+          expect(after.expiresAt).toEqual(previous.expiresAt);
+          expect(after.trafficLimitBytes).toBe(previous.trafficLimitBytes + PACKAGE_TRAFFIC);
+          expect(putBodies().at(-1)).toEqual({ data_limit: Number(after.trafficLimitBytes) });
+        } else {
+          expect(after.trafficLimitBytes).toBe(previous.trafficLimitBytes);
+          const earliest =
+            Math.max(previous.expiresAt?.getTime() ?? 0, beforeExecution) + PACKAGE_DAYS * DAY_MS;
+          expect(after.expiresAt?.getTime()).toBeGreaterThanOrEqual(earliest);
+          expect(after.expiresAt?.getTime()).toBeLessThanOrEqual(
+            Math.max(previous.expiresAt?.getTime() ?? 0, ctx.container.clock.now().getTime()) +
+              PACKAGE_DAYS * DAY_MS,
+          );
+          expect(putBodies().at(-1)).toEqual({
+            expire: Math.floor((after.expiresAt?.getTime() ?? 0) / 1000),
+          });
+        }
+        expect(after.trafficUsedBytes).toBe(service.trafficUsedBytes);
+        expect(onPanel(after)?.usedTraffic).toBe(Number(service.trafficUsedBytes));
+        expect(after.subscriptionUrl).toBe(service.subscriptionUrl);
+        expect(after.providerUsername).toBe(service.providerUsername);
+        expect(onPanel(after)?.subToken).toBe(token);
+        expect(after.state).toBe(
+          index === 0 ? scenario.intermediate : 'suspended' in scenario ? 'SUSPENDED' : 'ACTIVE',
+        );
+        if ('suspended' in scenario) expect(onPanel(after)?.status).toBe('disabled');
+        if (index === 0 && expiryClock !== null) {
+          const { rows } = await ctx.container.database.db.execute(
+            sql`SELECT state_since = ${expiryClock} AS clock_preserved, expiry_cause
+                FROM services WHERE id = ${service.id}`,
+          );
+          expect(rows).toEqual([{ clock_preserved: true, expiry_cause: 'TIME' }]);
+        }
+        expectAgreement(after);
+        previous = after;
+      }
+      expect(panel.createCalls()).toBe(1);
+      expect(panel.revokeCalls()).toBe(0);
+      expect(putBodies()).toHaveLength(4);
+      expect((await debits()).map((row) => row.amount)).toEqual([
+        '250000',
+        '50000',
+        '50000',
+        '50000',
+        '50000',
+      ]);
+      expect(await refunds()).toEqual([]);
+    },
+  );
+
+  it.each(['TERMINATED', 'UNRECONCILED', 'PENDING_PROVISION', 'MISSING'] as const)(
+    'refuses both add-ons when the service is %s',
+    async (condition) => {
+      const service =
+        condition === 'UNRECONCILED' || condition === 'PENDING_PROVISION'
+          ? await services.findByOrderId(tenantA, await paidOrder('ineligible'))
+          : await deliveredService('ineligible');
+      if (service === null) throw new Error('no service');
+      if (condition === 'TERMINATED') {
+        await ctx.container.database.db.execute(sql`UPDATE services SET state = 'TERMINATED',
+          terminated_at = now() WHERE id = ${service.id}`);
+      } else if (condition === 'UNRECONCILED') {
+        await ctx.container.database.db.execute(sql`UPDATE services SET state = 'UNRECONCILED'
+          WHERE id = ${service.id}`);
+      } else if (condition === 'MISSING') {
+        await ctx.container.database.db.execute(sql`UPDATE services SET missing_on_panel_at = now()
+          WHERE id = ${service.id}`);
+      }
+      const current = await reload(service.id);
+      const available = await ctx.container.commercialActions.availableFor(
+        tenantA,
+        systemActor('offers'),
+        current,
+      );
+      const traffic = await buyableTraffic();
+      const time = await buyableTime();
+      expect(available).not.toContain('ADD_TIME');
+      expect(available).not.toContain('ADD_TRAFFIC');
+      const code =
+        condition === 'MISSING'
+          ? 'commerce.service_action_unavailable'
+          : 'commerce.service_action_not_allowed';
+      await expect(
+        buy(service.id, 'ADD_TRAFFIC', traffic, 'refused-traffic'),
+      ).rejects.toMatchObject({ code });
+      await expect(buy(service.id, 'ADD_TIME', time, 'refused-time')).rejects.toMatchObject({
+        code,
+      });
+      expect(await debits()).toHaveLength(1);
+      expect(putBodies()).toEqual([]);
+    },
+  );
+
+  it('anchors late time at the first provider attempt, then retries with that exact target', async () => {
+    const service = await useEntitlements(await deliveredService('retry-time'), {
+      timeExpired: true,
+      exhausted: false,
+    });
+    const orderId = await buy(service.id, 'ADD_TIME', await buyableTime(), 'retry-time');
+    const planned = await operationOf(service.id, 'ADD_TIME');
+    expect(planned?.pendingDurationDays).toBe(PACKAGE_DAYS);
+    const epoch = ctx.container.clock.now().getTime();
+    const clock = vi.spyOn(ctx.container.clock, 'now');
+    const firstCall = new Date(epoch + 2 * DAY_MS);
+    clock.mockReturnValue(firstCall);
+    panel.intercept = ({ method }) => (method === 'PUT' ? { status: 429 } : null);
+    await ctx.container.provisioner.runOnce(tenantA);
+    const stamped = await operationOf(service.id, 'ADD_TIME');
+    expect(stamped?.state).toBe('PLANNED');
+    expect(stamped?.pendingDurationDays).toBeNull();
+    expect(stamped?.target?.expiresAt?.getTime()).toBe(firstCall.getTime() + PACKAGE_DAYS * DAY_MS);
+    expect(stamped?.target?.expiresAt?.getTime()).not.toBe(planned?.target?.expiresAt?.getTime());
+    expect(onPanel(service)?.expire).toBe(Math.floor((service.expiresAt?.getTime() ?? 0) / 1000));
+
+    clock.mockReturnValue(new Date(epoch + 3 * DAY_MS));
+    panel.intercept = null;
+    await ctx.container.provisioner.runOnce(tenantA);
+    const completed = await operationOf(service.id, 'ADD_TIME');
+    expect(completed?.target).toEqual(stamped?.target);
+    expect(completed?.state).toBe('SUCCEEDED');
+    expect(putBodies()).toEqual([
+      { expire: Math.floor((stamped?.target?.expiresAt?.getTime() ?? 0) / 1000) },
+      { expire: Math.floor((stamped?.target?.expiresAt?.getTime() ?? 0) / 1000) },
+    ]);
+    await ctx.container.payments.settleFromWallet(tenantA, systemActor('retry-time'), customerId, {
+      idempotencyKey: 'act-retry-time-pay',
+      orderId,
+    });
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect(putBodies()).toHaveLength(2);
+    expect(await debits()).toHaveLength(2);
+    expect(await refunds()).toEqual([]);
+    expectAgreement(await reload(service.id));
+  });
+
+  it('keeps a legacy absolute target and recovers manual suspension reported by the panel', async () => {
+    const service = await useEntitlements(await deliveredService('upgraded-time'), {
+      timeExpired: true,
+      exhausted: false,
+      suspended: true,
+    });
+    const key = 'upgraded-time';
+    await buy(service.id, 'ADD_TIME', await buyableTime(), key);
+    const previous = await operationOf(service.id, 'ADD_TIME');
+    // This is how a v1.0.1 operation and a swept suspended service appear after upgrade.
+    await ctx.container.database.db.execute(sql`UPDATE provisioning_operations
+      SET pending_duration_days = NULL WHERE id = ${previous?.id ?? ''}`);
+    await ctx.container.database.db.execute(sql`UPDATE services SET state = 'EXPIRED',
+      expiry_cause = 'TIME' WHERE id = ${service.id}`);
+    const now = ctx.container.clock.now().getTime();
+    vi.spyOn(ctx.container.clock, 'now').mockReturnValue(new Date(now + 2 * DAY_MS));
+    await ctx.container.provisionerLoop.tick();
+    expect((await operationOf(service.id, 'ADD_TIME'))?.target).toEqual(previous?.target);
+    expect(await reload(service.id)).toMatchObject({
+      state: 'SUSPENDED',
+      expiresAt: previous?.target?.expiresAt,
+      trafficUsedBytes: service.trafficUsedBytes,
+      subscriptionUrl: service.subscriptionUrl,
+    });
+    expect(onPanel(service)?.status).toBe('disabled');
+  });
+
+  it('does not let an older usage read undo the add-on’s newer observation', async () => {
+    const service = await useEntitlements(await deliveredService('stale-usage'), {
+      timeExpired: false,
+      exhausted: false,
+    });
+    const oldReadStart = new Date(ctx.container.clock.now().getTime() - 1000);
+    await buy(service.id, 'ADD_TRAFFIC', await buyableTraffic(), 'stale-usage');
+    await ctx.container.provisionerLoop.tick();
+    const after = await reload(service.id);
+    expect(after.usageSyncedAt?.getTime()).toBeGreaterThan(oldReadStart.getTime());
+    await ctx.container.uow.run(tenantA, async (tx) => {
+      expect(
+        await services.recordUsage(
+          tenantA,
+          service.id,
+          {
+            usedBytes: 1n,
+            syncedAt: ctx.container.clock.now(),
+            readStartedAt: oldReadStart,
+          },
+          tx,
+        ),
+      ).toBe(false);
+    });
+    expect((await reload(service.id)).trafficUsedBytes).toBe(service.trafficUsedBytes);
+  });
+
+  it('rejects a stale verdict and hold-off after an add-on changes worker claims', async () => {
+    const service = await deliveredService('stale-claim');
+    await buy(service.id, 'ADD_TIME', await buyableTime(), 'stale-claim');
+    const planned = await operationOf(service.id, 'ADD_TIME');
+    if (planned === undefined) throw new Error('no planned add-on');
+    const oldLease = new Date(ctx.container.clock.now().getTime() - 60_000);
+    await ctx.container.database.db.execute(sql`UPDATE provisioning_operations
+      SET state = 'IN_FLIGHT', attempts = 1, claimed_by = 'stale-worker', lease_until = ${oldLease}
+      WHERE id = ${planned.id}`);
+    const old = await operationOf(service.id, 'ADD_TIME');
+    if (old === undefined) throw new Error('no old claim');
+    const nextLease = new Date(ctx.container.clock.now().getTime() + 60_000);
+    await ctx.container.database.db.execute(sql`UPDATE provisioning_operations
+      SET attempts = 2, claimed_by = 'other-worker', lease_until = ${nextLease}
+      WHERE id = ${planned.id}`);
+    const now = ctx.container.clock.now();
+    await ctx.container.uow.run(tenantA, async (tx) => {
+      expect(
+        await operations.transition(
+          tenantA,
+          planned.id,
+          'IN_FLIGHT',
+          'FAILED',
+          { expectedClaim: old },
+          now,
+          tx,
+        ),
+      ).toBe(false);
+      expect(
+        await operations.holdOff(tenantA, planned.id, now, 'stale hold-off', now, tx, old),
+      ).toBe(false);
+    });
+    expect(await operationOf(service.id, 'ADD_TIME')).toMatchObject({
+      state: 'IN_FLIGHT',
+      claimedBy: 'other-worker',
+      attempts: 2,
+    });
+    expect(await refunds()).toEqual([]);
+
+    // The replacement worker also stopped before its call. The normal sweep can now
+    // recover the operation, send the single absolute target, and keep the payment.
+    await ctx.container.database.db.execute(sql`UPDATE provisioning_operations
+      SET lease_until = ${oldLease} WHERE id = ${planned.id}`);
+    await ctx.container.provisionerLoop.tick();
+    expect((await operationOf(service.id, 'ADD_TIME'))?.state).toBe('SUCCEEDED');
+    expect(putBodies()).toHaveLength(1);
+    expect(await debits()).toHaveLength(2);
+    expect(await refunds()).toEqual([]);
+  });
+
+  it('serializes two concurrent paid add-ons and verifies a lost answer without replaying its write', async () => {
+    const service = await useEntitlements(await deliveredService('concurrent'), {
+      timeExpired: true,
+      exhausted: true,
+    });
+    const traffic = await buyableTraffic();
+    const time = await buyableTime();
+    const attempts = await Promise.allSettled([
+      buy(service.id, 'ADD_TRAFFIC', traffic, 'concurrent-traffic'),
+      buy(service.id, 'ADD_TIME', time, 'concurrent-time'),
+    ]);
+    expect(attempts.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(attempts.find((result) => result.status === 'rejected')).toMatchObject({
+      reason: { code: 'commerce.service_action_in_progress' },
+    });
+    expect(await debits()).toHaveLength(2);
+    const winner = attempts[0]?.status === 'fulfilled' ? 'ADD_TRAFFIC' : 'ADD_TIME';
+    panel.lostPutAnswers = 1;
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect((await operationOf(service.id, winner))?.state).toBe('UNKNOWN');
+    await makeVerificationDue();
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect((await operationOf(service.id, winner))?.state).toBe('SUCCEEDED');
+    expect(putBodies()).toHaveLength(1);
+    expect(await refunds()).toEqual([]);
+    expectAgreement(await reload(service.id));
+  });
+
+  it('keeps a newer verification lease when an earlier add-on reader returns late', async () => {
+    const service = await deliveredService('stale-read-claim');
+    await buy(service.id, 'ADD_TRAFFIC', await buyableTraffic(), 'stale-read-claim');
+    panel.lostPutAnswers = 1;
+    await ctx.container.provisioner.runOnce(tenantA);
+    await makeVerificationDue();
+    const now = ctx.container.clock.now();
+    const firstLease = new Date(now.getTime() + 30_000);
+    const nextLease = new Date(firstLease.getTime() + 30_000);
+    const old = await ctx.container.uow.run(tenantA, (tx) =>
+      operations.claimDueVerification(tenantA, now, firstLease, 3, tx),
+    );
+    expect(old?.state).toBe('UNKNOWN');
+    if (old === null) throw new Error('no verification claim');
+    const replacement = await ctx.container.uow.run(tenantA, (tx) =>
+      operations.claimDueVerification(tenantA, firstLease, nextLease, 3, tx),
+    );
+    expect(replacement).toMatchObject({ id: old.id, verificationAttempts: 2 });
+    const rescheduled = await ctx.container.uow.run(tenantA, (tx) =>
+      operations.rescheduleVerification(
+        tenantA,
+        old.id,
+        null,
+        'stale result',
+        firstLease,
+        tx,
+        true,
+        old,
+      ),
+    );
+    expect(rescheduled).toBe(false);
+    expect(await operationOf(service.id, 'ADD_TRAFFIC')).toMatchObject({
+      nextAttemptAt: nextLease,
+      verificationAttempts: 2,
+    });
+
+    await makeVerificationDue();
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect((await operationOf(service.id, 'ADD_TRAFFIC'))?.state).toBe('SUCCEEDED');
+    expect(putBodies()).toHaveLength(1);
+    expect(await refunds()).toEqual([]);
+  });
+
+  it('waits for a finite read-back and keeps a higher observed allowance during reconciliation', async () => {
+    const service = await useEntitlements(await deliveredService('finite-allowance'), {
+      timeExpired: true,
+      exhausted: true,
+    });
+    await buy(service.id, 'ADD_TRAFFIC', await buyableTraffic(), 'finite-allowance');
+    panel.lostPutAnswers = 1;
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect((await operationOf(service.id, 'ADD_TRAFFIC'))?.state).toBe('UNKNOWN');
+    panel.userReadExtras['data_limit'] = null;
+    await makeVerificationDue();
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect((await operationOf(service.id, 'ADD_TRAFFIC'))?.state).toBe('UNKNOWN');
+    expect(await refunds()).toEqual([]);
+
+    const held = onPanel(service);
+    if (held === undefined) throw new Error('no provider account');
+    delete panel.userReadExtras['data_limit'];
+    held.dataLimit += Number(PACKAGE_TRAFFIC);
+    await makeVerificationDue();
+    await ctx.container.provisioner.runOnce(tenantA);
+    const operation = await operationOf(service.id, 'ADD_TRAFFIC');
+    expect(operation?.state).toBe('SUCCEEDED');
+    expect(operation?.target?.trafficLimitBytes).toBe(service.trafficLimitBytes + PACKAGE_TRAFFIC);
+    expect((await reload(service.id)).trafficLimitBytes).toBe(
+      service.trafficLimitBytes + 2n * PACKAGE_TRAFFIC,
+    );
+    expect(putBodies()).toHaveLength(1);
+    expect(await refunds()).toEqual([]);
+  });
+
+  it.each(['TIMEOUT', 'DELETED'] as const)(
+    'refunds an undelivered paid add-on exactly once after %s',
+    async (mode) => {
+      const service = await useEntitlements(await deliveredService('refund-addon'), {
+        timeExpired: true,
+        exhausted: false,
+      });
+      const traffic = await buyableTraffic();
+      await buy(service.id, 'ADD_TRAFFIC', traffic, 'refund-addon');
+      if (mode === 'TIMEOUT') panel.intercept = ({ method }) => (method === 'PUT' ? 'hang' : null);
+      else panel.removeUser(service.providerUsername ?? '');
+      await ctx.container.provisioner.runOnce(tenantA);
+      if (mode === 'TIMEOUT') {
+        expect((await operationOf(service.id, 'ADD_TRAFFIC'))?.state).toBe('UNKNOWN');
+        expect(await refunds()).toEqual([]);
+        await makeVerificationDue();
+        await ctx.container.provisioner.runOnce(tenantA);
+      }
+      expect((await operationOf(service.id, 'ADD_TRAFFIC'))?.state).toBe('FAILED');
+      await ctx.container.provisioner.runOnce(tenantA);
+      expect(await refunds()).toEqual([{ direction: 'CREDIT', reason: 'REFUND', amount: '50000' }]);
+      expect(await debits()).toHaveLength(2);
+      expect(putBodies()).toHaveLength(1);
+      const current = await reload(service.id);
+      expect(current.trafficLimitBytes).toBe(service.trafficLimitBytes);
+      expect(current.trafficUsedBytes).toBe(service.trafficUsedBytes);
+      expect(current.missingOnPanelAt !== null).toBe(mode === 'DELETED');
+    },
+  );
 
   async function fundedRenewal(key: string): Promise<{ service: ServiceRecord; orderId: OrderId }> {
     const service = await deliveredService(key);

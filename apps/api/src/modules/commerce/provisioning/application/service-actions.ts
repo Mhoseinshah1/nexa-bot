@@ -101,7 +101,11 @@ export interface ServiceActionFacts {
    * allowance is the unlimited sentinel) and `noExpiry` (it never expires). Absent is
    * treated as "nothing to add to", fail closed, as an absent operability verdict is.
    */
-  readonly grantLimits?: { readonly trafficUnlimited: boolean; readonly noExpiry: boolean };
+  readonly grantLimits?: {
+    readonly trafficUnlimited: boolean;
+    readonly noExpiry: boolean;
+    readonly accountMissing?: boolean;
+  };
   /** Program §13: whether any other location is offered for this service. Absent: none. */
   readonly hasLocationTarget?: boolean;
   /**
@@ -176,6 +180,12 @@ function evaluate(
    * the panel (both are facts about THIS service, not about its configuration) and before
    * IN_PROGRESS, which is the only transient answer.
    */
+  if (
+    (action === 'ADD_TRAFFIC' || action === 'ADD_TIME') &&
+    facts.grantLimits?.accountMissing === true
+  ) {
+    return { action, available: false, blocker: 'STATE' };
+  }
   if (action === 'ADD_TRAFFIC' && facts.grantLimits?.trafficUnlimited !== false) {
     return { action, available: false, blocker: 'UNLIMITED' };
   }

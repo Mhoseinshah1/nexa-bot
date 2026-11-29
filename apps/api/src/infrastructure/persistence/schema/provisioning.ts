@@ -19,6 +19,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import {
+  MAX_DURATION_DAYS,
   PROVIDER_FAILURE_KINDS,
   OPERATION_STATES,
   OPERATION_TYPES,
@@ -118,6 +119,8 @@ export const provisioningOperations = pgTable(
      * `services.traffic_limit_bytes` and `products.traffic_bytes` already use.
      */
     targetExpiresAt: timestamptz('target_expires_at'),
+    /** ADD_TIME waiting to freeze its absolute expiry at the first provider call. */
+    pendingDurationDays: integer('pending_duration_days'),
     targetTrafficLimitBytes: bigint('target_traffic_limit_bytes', { mode: 'bigint' }),
     /**
      * WP-A5: the absolute device / connection limit an `ADD_DEVICES` should leave the
@@ -389,6 +392,10 @@ export const provisioningOperations = pgTable(
     check(
       'provisioning_operations_target_traffic_check',
       sql`target_traffic_limit_bytes IS NULL OR target_traffic_limit_bytes >= 0`,
+    ),
+    check(
+      'provisioning_operations_pending_duration_check',
+      sql`pending_duration_days IS NULL OR (type = 'ADD_TIME' AND pending_duration_days BETWEEN 1 AND ${sql.raw(String(MAX_DURATION_DAYS))})`,
     ),
     check('provisioning_operations_attempts_check', sql`attempts >= 0 AND attempts <= 100`),
     check(

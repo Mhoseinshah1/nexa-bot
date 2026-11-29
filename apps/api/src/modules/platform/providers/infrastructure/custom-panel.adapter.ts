@@ -143,6 +143,7 @@ function transportFailure(
 function usageOf(account: CustomAccount): ProviderUsage {
   return {
     usedBytes: account.trafficUsedBytes,
+    ...(account.status === 'DISABLED' ? { disabled: true as const } : {}),
     // `"0"` is the protocol's unlimited and `null` is Nexa's: one translation, here.
     totalBytes: account.trafficLimitBytes === 0n ? null : account.trafficLimitBytes,
     expiresAt: account.expiresAt,

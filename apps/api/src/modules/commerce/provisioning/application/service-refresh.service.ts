@@ -637,7 +637,12 @@ export class ServiceRefreshService {
       const recorded = await this.deps.rows.recordUsage(
         scope,
         service.id,
-        { usedBytes: usage.usedBytes, syncedAt: now, lastSeen: usage.lastSeen },
+        {
+          usedBytes: usage.usedBytes,
+          syncedAt: now,
+          lastSeen: usage.lastSeen,
+          readStartedAt: startedAt,
+        },
         tx,
       );
       // R11 B2: kept for the chart, from the figure this read already returned.

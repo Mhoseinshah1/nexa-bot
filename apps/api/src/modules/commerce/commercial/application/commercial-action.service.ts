@@ -2,6 +2,7 @@ import {
   type ProductId,
   COMMERCE_ERROR_CODES,
   MAX_ORDER_QUANTITY,
+  MAX_TRAFFIC_BYTES,
   ORDER_MACHINE,
   errors,
   COMMERCIAL_ORDER_PURPOSES,
@@ -94,8 +95,16 @@ import type {
   ListedPersonalDiscount,
   PricingService,
 } from '../../pricing/application/pricing.service.js';
-import type { ServiceRecord, ServiceRepository } from '../../provisioning/application/ports.js';
+import type {
+  OperationRepository,
+  ServiceRecord,
+  ServiceRepository,
+} from '../../provisioning/application/ports.js';
 import { OPERATION_LEGAL_FROM } from '../../provisioning/application/provision-executor.js';
+import {
+  addonDeliveryProblem,
+  isIndependentAddon,
+} from '../../provisioning/domain/service-addons.js';
 import type { CommercialActionRecord, CommercialActionRepository } from './ports.js';
 import {
   assertWalletNotNegative,
@@ -295,6 +304,7 @@ export interface CommercialActionServiceDeps {
   /** The derived balance, for the negative-wallet gate at confirmation. */
   readonly wallet: WalletBalanceReader;
   readonly services: ServiceRepository;
+  readonly operations: Pick<OperationRepository, 'terminationUndecided'>;
   readonly products: ProductRepository;
   readonly addons: ServiceAddonRepository;
   readonly orders: OrderRepository;
@@ -492,6 +502,7 @@ export class CommercialActionService {
     const policy = await this.deps.panelPolicy.forPanel(scope, service.panelId);
     for (const kind of COMMERCIAL_ORDER_PURPOSES as readonly CommercialKind[]) {
       if (!OPERATION_LEGAL_FROM[kind].includes(service.state)) continue;
+      if (isIndependentAddon(kind) && addonDeliveryProblem(service, kind) !== null) continue;
       const operable = await this.deps.panels.operability(scope, service.panelId, kind);
       if (!operable.ok) continue;
       if (!commercialPolicyAllows(policy, kind)) continue;
@@ -696,9 +707,24 @@ export class CommercialActionService {
          * rather than be sold. The surface's own check is a courtesy; this is the one
          * that counts.
          */
+        if (isIndependentAddon(input.kind)) {
+          // A draft and the auto-delete planner use the same lifecycle lock. Once the
+          // draft exists, the planner sees it in its final blocker check.
+          await this.deps.services.lockLifecycle(scope, serviceId, tx);
+        }
         const service = await this.ownedService(scope, customerId, serviceId, tx);
         assertExtendable(service);
         this.assertLifecycleAllows(input.kind, service);
+        if (
+          isIndependentAddon(input.kind) &&
+          (await this.deps.operations.terminationUndecided(scope, service.id, tx))
+        ) {
+          throw errors.conflict(
+            COMMERCE_ERROR_CODES.SERVICE_ACTION_NOT_ALLOWED,
+            'This service is being deleted.',
+            { reason: 'TERMINATION_PENDING' },
+          );
+        }
         await this.assertPanelCanPerform(scope, service, input.kind, tx);
 
         const priced =
@@ -975,6 +1001,9 @@ export class CommercialActionService {
          */
         const service = await this.ownedService(scope, customerId, action.serviceId, tx);
         this.assertLifecycleAllows(action.kind, service);
+        if (isIndependentAddon(action.kind)) {
+          this.assertAddonDelivery(service, action.kind, action.purchasedTrafficBytes);
+        }
         await this.assertPanelCanPerform(scope, service, action.kind, tx);
         await this.assertStillOffered(scope, action, tx);
         if (action.kind === 'RENEW' && renewsFromPanelPlans(service)) {
@@ -1318,6 +1347,7 @@ export class CommercialActionService {
         'That package is no longer offered.',
       );
     }
+    this.assertAddonDelivery(service, kind, addon.specification.trafficBytes ?? 0n);
     // WP-A8: a package past this panel's per-purchase cap is not offered on it.
     if (
       !withinPanelCap(
@@ -1743,6 +1773,29 @@ export class CommercialActionService {
         { state: service.state },
       );
     }
+    if (isIndependentAddon(kind)) this.assertAddonDelivery(service, kind);
+  }
+
+  private assertAddonDelivery(
+    service: ServiceRecord,
+    kind: 'ADD_TRAFFIC' | 'ADD_TIME',
+    trafficBytes = 0n,
+  ): void {
+    const problem = addonDeliveryProblem(service, kind, trafficBytes);
+    if (problem === 'LIMIT_EXCEEDED') {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.SERVICE_ACTION_NOT_ALLOWED,
+        'That purchase would take this service past the largest allowance this system can hold.',
+        { state: service.state },
+      );
+    }
+    if (problem !== null) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
+        'This service cannot receive that add-on.',
+        { reason: problem },
+      );
+    }
   }
 
   /**
@@ -2108,12 +2161,16 @@ export class CommercialActionService {
     limit: number,
   ): Promise<readonly ServiceAddonRecord[]> {
     const policy = await this.deps.panelPolicy.forPanel(scope, service.panelId);
+    const panelCap = policyMaxTrafficBytes(policy);
+    const headroom = MAX_TRAFFIC_BYTES - service.trafficLimitBytes;
+    const maxTrafficBytes =
+      kind === 'ADD_TRAFFIC' && (panelCap === null || panelCap > headroom) ? headroom : panelCap;
     const page = await this.deps.addons.listOfferable(
       scope,
       kind,
       await this.salesCurrency(scope),
       limit,
-      { maxTrafficBytes: policyMaxTrafficBytes(policy), maxDurationDays: policyMaxDays(policy) },
+      { maxTrafficBytes, maxDurationDays: policyMaxDays(policy) },
     );
     return page.items;
   }

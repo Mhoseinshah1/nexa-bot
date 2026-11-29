@@ -1,7 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import type { ResellerPurchaseBatch, ResellerPurchaseQuote, UserId } from '@nexa/contracts';
+import {
+  miniAppOrderSchema,
+  miniAppServiceOfferSchema,
+  money,
+  type ResellerPurchaseBatch,
+  type ResellerPurchaseQuote,
+  type UserId,
+} from '@nexa/contracts';
 import { tenantA } from './harness';
 import { codeOf, systemActor, useSellingHarness } from './reseller-selling-harness';
 
@@ -110,6 +117,73 @@ describe('the reseller web panel — buying (PR-5)', () => {
       offered: boolean;
     };
     expect(custom.offered).toBe(false);
+  });
+
+  it('buys extra traffic for its own expired service at the existing reseller quote', async () => {
+    const service = await h().delivered(h().reseller, await h().product());
+    const expired = new Date(Date.now() - 86_400_000);
+    const account = h().bridge.accounts.get(service.providerUsername);
+    if (account === undefined) throw new Error('no provider account');
+    h().bridge.accounts.set(service.providerUsername, {
+      ...account,
+      expiresAt: expired.toISOString().replace(/\.\d{3}Z$/u, 'Z'),
+      usedBytes: service.trafficLimitBytes,
+    });
+    await h().db().execute(sql`UPDATE services SET state = 'EXPIRED', expires_at = ${expired},
+      traffic_used_bytes = traffic_limit_bytes, usage_synced_at = now(), expiry_cause = 'TRAFFIC'
+      WHERE id = ${service.id}`);
+    const c = h().api.container;
+    const traffic = await c.serviceAddons.create(tenantA, h().owner, {
+      idempotencyKey: randomUUID(),
+      draft: {
+        kind: 'ADD_TRAFFIC',
+        title: 'Traffic',
+        sortOrder: 10,
+        specification: { kind: 'ADD_TRAFFIC', trafficBytes: 5_368_709_120n, durationDays: null },
+        price: money(50_000n, 'IRT'),
+      },
+    });
+    await c.serviceAddons.activate(tenantA, h().owner, {
+      addonId: traffic.id,
+      idempotencyKey: randomUUID(),
+    });
+    await h().credit(h().reseller, 50_000n);
+    const balance = await h().balance(h().reseller);
+    const path = `/services/${service.id}`;
+    const cookie = await h().signedIn();
+    const other = await h().signedIn(h().other);
+    expect((await h().call(other, 'GET', `${path}/offer/ADD_TRAFFIC`)).statusCode).toBe(404);
+    const response = await h().call(cookie, 'GET', `${path}/offer/ADD_TRAFFIC`);
+    expect(response.statusCode, response.body).toBe(200);
+    const offer = miniAppServiceOfferSchema.parse(response.json());
+    expect(offer.options[0]).toMatchObject({
+      addonId: traffic.id,
+      price: { amountMinor: '50000', currency: 'IRT' },
+    });
+    const body = { kind: 'ADD_TRAFFIC', addonId: traffic.id };
+    expect((await h().call(other, 'POST', `${path}/quote`, body, randomUUID())).statusCode).toBe(
+      404,
+    );
+    const quoted = await h().call(cookie, 'POST', `${path}/quote`, body, randomUUID());
+    expect(quoted.statusCode, quoted.body).toBe(200);
+    const order = miniAppOrderSchema.parse(quoted.json());
+    expect(order.total).toEqual({ amountMinor: '40000', currency: 'IRT' });
+    const paid = await h().call(cookie, 'POST', `/orders/${order.id}/pay-wallet`, {}, randomUUID());
+    expect(paid.statusCode, paid.body).toBe(200);
+    await c.provisionerLoop.tick();
+    expect(await h().balance(h().reseller)).toBe(balance - 40_000n);
+    const current = await h().services.findById(tenantA, service.id);
+    expect(current).toMatchObject({
+      state: 'EXPIRED',
+      expiresAt: expired,
+      trafficUsedBytes: service.trafficLimitBytes,
+      trafficLimitBytes: service.trafficLimitBytes + 5_368_709_120n,
+      subscriptionUrl: service.subscriptionUrl,
+    });
+    const { rows: expiry } = await h()
+      .db()
+      .execute(sql`SELECT expiry_cause FROM services WHERE id = ${service.id}`);
+    expect(expiry).toEqual([{ expiry_cause: 'TIME' }]);
   });
 
   it('buys three services as three ordinary orders, each under its own key, paid from the wallet', async () => {

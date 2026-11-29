@@ -20,6 +20,7 @@ import {
   type ProviderUsageOutcome,
   type ProviderUserOutcome,
   type ProviderUserRef,
+  type ProviderWriteContext,
 } from '@nexa/contracts';
 import {
   authenticatedHttp,
@@ -168,7 +169,7 @@ function safeVersion(value: unknown): string | null {
 function usageFromUser(record: Record<string, unknown>): ProviderUsage | null {
   // Numbers or canonical numeric strings, `used_traffic` required, `expire` in SECONDS:
   // one reading shared with RickPanel (WP15 G5).
-  const read = readRecordUsage(record, MARZBAN_USAGE);
+  const read = readRecordUsage(record, { ...MARZBAN_USAGE, includeDisabled: true });
   return read.ok ? read.usage : null;
 }
 
@@ -416,7 +417,7 @@ export class MarzbanAdapter implements ProviderAdapter {
     }
     // The record is THERE and its usage cannot be read: a different fact from "not
     // found", and the detail is what lets an operator tell the two apart (G5).
-    const usage = readRecordUsage(record, MARZBAN_USAGE);
+    const usage = readRecordUsage(record, { ...MARZBAN_USAGE, includeDisabled: true });
     if (!usage.ok) {
       return {
         ok: false,
@@ -546,6 +547,7 @@ export class MarzbanAdapter implements ProviderAdapter {
     http: ProviderHttpClient,
     ref: ProviderUserRef,
     plan: ProviderAllowancePlan,
+    context?: ProviderWriteContext,
   ): Promise<ProviderStateChangeOutcome> {
     if (plan.expiresAt === null && plan.trafficLimitBytes === null) {
       /*
@@ -561,6 +563,73 @@ export class MarzbanAdapter implements ProviderAdapter {
 
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
+
+    if (context?.independentAddon !== undefined) {
+      // In stock Marzban an allowance write can mark an exhausted account active
+      // until its status job catches up. The HTTP handler repopulates Xray in that
+      // interval. Verify the authoritative status before making this independent write.
+      const current = await auth.http.send({
+        method: 'GET',
+        path: `${USER_PATH}/${encodeURIComponent(ref.username)}`,
+        headers: { authorization: `Bearer ${auth.token}` },
+      });
+      if (!current.ok) {
+        // A lookup failure proves the mutation has not been sent.
+        return current.failure === 'TIMEOUT'
+          ? { ok: false, failure: 'UNREACHABLE', status: null }
+          : outcomeFromTransport(current);
+      }
+      if (current.status === 404) return { ok: true, found: false };
+      if (current.status < 200 || current.status >= 300) return outcomeFromStatus(current.status);
+      const record = parseJson(current.bodyText);
+      const usage = record === null ? null : usageFromUser(record);
+      const status = record?.['status'];
+      if (
+        record === null ||
+        usage === null ||
+        record['username'] !== ref.username ||
+        !('data_limit' in record) ||
+        !('expire' in record) ||
+        (status !== 'active' &&
+          status !== 'disabled' &&
+          status !== 'limited' &&
+          status !== 'expired' &&
+          status !== 'on_hold')
+      )
+        return { ok: false, failure: 'PROVIDER_REFUSED', status: null };
+
+      // First-use activation can replace the absolute expiration with a deferred duration.
+      if (status === 'on_hold') return { ok: false, failure: 'PROVIDER_REFUSED', status: null };
+
+      const exhausted = usage.totalBytes !== null && usage.usedBytes >= usage.totalBytes;
+      const wouldEnableWithoutTraffic =
+        context.independentAddon === 'ADD_TIME' &&
+        (status === 'expired' || status === 'active') &&
+        exhausted;
+      const wouldEnableWithoutTime =
+        context.independentAddon === 'ADD_TRAFFIC' &&
+        (status === 'limited' || status === 'active') &&
+        usage.expiresAt !== null &&
+        usage.expiresAt.getTime() <= Date.now() &&
+        (plan.trafficLimitBytes === 0n ||
+          (plan.trafficLimitBytes !== null && plan.trafficLimitBytes > usage.usedBytes));
+      if (wouldEnableWithoutTraffic || wouldEnableWithoutTime) {
+        // Stock Marzban reviews active accounts before marking them limited or expired.
+        // Await that ordinary transition through the existing bounded retry path. When
+        // both limits are reached it marks the account limited first, which only makes
+        // the time write safe. A queued next plan is a separate entitlement change.
+        const willReview =
+          status === 'active' &&
+          record['next_plan'] === null &&
+          (wouldEnableWithoutTraffic || !exhausted);
+        return {
+          ok: false,
+          failure: 'PROVIDER_REFUSED',
+          status: null,
+          ...(willReview ? { detail: 'ACCOUNT_STATE_PENDING' as const } : {}),
+        };
+      }
+    }
 
     const body: Record<string, unknown> = {};
     if (plan.expiresAt !== null) {

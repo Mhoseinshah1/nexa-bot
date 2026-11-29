@@ -388,18 +388,11 @@ export const OPERATION_LEGAL_FROM: Readonly<Record<OperationType, readonly Servi
    */
   RENEW: ['ACTIVE', 'EXPIRED'],
   /*
-   * The two quantity purchases, from `ACTIVE` alone.
-   *
-   * Not from `EXPIRED`, and the two reasons are different. Extra traffic on a service
-   * whose window has closed buys an allowance nothing can spend — the legacy system
-   * says the same thing about its own extra-volume flow, that the purchase is bounded
-   * by the existing expiry and does not extend it (`TBR-009`). And extra TIME on an
-   * expired service would be a renewal in all but name, needing the machine's
-   * `EXPIRED -> ACTIVE` edge under a different event; the honest way to bring an expired
-   * service back is `RENEW`, which is the edge that exists.
+   * The two independent add-ons require a delivered, existing account. Each can be
+   * bought while the other entitlement is exhausted or the account is suspended.
    */
-  ADD_TRAFFIC: ['ACTIVE'],
-  ADD_TIME: ['ACTIVE'],
+  ADD_TRAFFIC: ['ACTIVE', 'EXPIRED', 'SUSPENDED'],
+  ADD_TIME: ['ACTIVE', 'EXPIRED', 'SUSPENDED'],
   /*
    * A new link for an account that exists and is certain: ACTIVE, and SUSPENDED
    * deliberately — the ordinary response to a leaked link is to suspend first and
@@ -409,8 +402,7 @@ export const OPERATION_LEGAL_FROM: Readonly<Record<OperationType, readonly Servi
    */
   ROTATE_SUBSCRIPTION: ['ACTIVE', 'SUSPENDED'],
   /*
-   * WP-A5: extra users on a live service only, for the reason extra traffic is `ACTIVE`
-   * alone — devices added to an expired or suspended account buy nothing the customer
+   * WP-A5: extra users on a live service only. Devices added to an expired or suspended account buy nothing the customer
    * can use, and bringing one back is `RENEW` or `RESUME`, the edges that exist.
    */
   ADD_DEVICES: ['ACTIVE'],

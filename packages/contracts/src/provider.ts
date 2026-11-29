@@ -528,6 +528,8 @@ export interface ProviderUsage {
   readonly usedBytes: bigint;
   readonly totalBytes: bigint | null;
   readonly expiresAt: Date | null;
+  /** Positive evidence of a manual disable, distinct from time or traffic exhaustion. */
+  readonly disabled?: true;
   /**
    * Last connection as the panel can answer it — a time, a proven never, or
    * UNSUPPORTED. Every adapter in this release answers UNSUPPORTED: no panel's
@@ -618,6 +620,8 @@ export interface CreateProviderUserInput extends ProviderUserRef {
  */
 export interface ProviderWriteContext {
   readonly operationId: string;
+  /** Lets a provider verify an independent add-on without changing native renewal behavior. */
+  readonly independentAddon?: 'ADD_TIME' | 'ADD_TRAFFIC';
 }
 
 /**
@@ -923,6 +927,8 @@ export const PROVIDER_FAILURE_DETAILS = [
   'CONNECTION_LOST_AFTER_SEND',
   'USAGE_FIELD_MISSING',
   'VALUE_MALFORMED',
+  /** An independent allowance write was held before transmission, pending a provider transition. */
+  'ACCOUNT_STATE_PENDING',
 ] as const;
 export type ProviderFailureDetail = (typeof PROVIDER_FAILURE_DETAILS)[number];
 

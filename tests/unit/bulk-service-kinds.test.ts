@@ -11,18 +11,18 @@ import {
   companionPermissionFor,
   permissionFor,
 } from '../../apps/api/src/modules/commerce/bulk-operations/application/bulk-operation.service.js';
-import { BULK_KIND_LEGAL_STATE } from '../../apps/api/src/modules/commerce/bulk-operations/infrastructure/drizzle-bulk-operation.repository.js';
+import { BULK_KIND_LEGAL_STATES } from '../../apps/api/src/modules/commerce/bulk-operations/infrastructure/drizzle-bulk-operation.repository.js';
 import { OPERATION_LEGAL_FROM } from '../../apps/api/src/modules/commerce/provisioning/application/provision-executor.js';
 
 /**
  * Program §13 — the mass service kinds, as data. The SQL eligibility predicate is built from
- * `BULK_KIND_LEGAL_STATE`; this pins it to the executor's own legal states, so the preview,
+ * `BULK_KIND_LEGAL_STATES`; this pins it to the executor's own legal states, so the preview,
  * the frozen set and the planner cannot disagree about which services a kind may touch.
  */
 describe('mass service kinds', () => {
-  it('select exactly the state the planned operation is legal from', () => {
+  it('select exactly the states the planned operation is legal from', () => {
     for (const kind of BULK_SERVICE_KINDS) {
-      expect([BULK_KIND_LEGAL_STATE[kind]], kind).toEqual([
+      expect(BULK_KIND_LEGAL_STATES[kind], kind).toEqual([
         ...OPERATION_LEGAL_FROM[BULK_KIND_OPERATION[kind]],
       ]);
     }
