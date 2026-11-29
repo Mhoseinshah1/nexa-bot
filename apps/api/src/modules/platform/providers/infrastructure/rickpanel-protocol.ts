@@ -1,3 +1,4 @@
+import { bearerLogin, type BearerLogin } from './provider-bearer-sessions.js';
 import type { ProviderFailureResult, ProviderHttpResult, ProviderTarget } from '@nexa/contracts';
 
 /**
@@ -60,8 +61,6 @@ export function parseJson(bodyText: string): Record<string, unknown> | null {
   }
 }
 
-export type RickpanelAuth = { readonly ok: true; readonly token: string } | ProviderFailureResult;
-
 /** The form a token exchange carries. */
 export type RickpanelTokenForm = Readonly<Record<'username' | 'password' | 'grant_type', string>>;
 
@@ -82,7 +81,7 @@ export type RickpanelTokenForm = Readonly<Record<'username' | 'password' | 'gran
 export async function exchangeRickpanelToken(
   target: ProviderTarget,
   exchange: (form: RickpanelTokenForm) => Promise<ProviderHttpResult>,
-): Promise<RickpanelAuth> {
+): Promise<BearerLogin> {
   if (target.credentials.shape !== 'USERNAME_PASSWORD') {
     // Reported as unsupported rather than attempted: sending an empty password
     // to find out would be one more failed login on the operator's own panel.
@@ -104,7 +103,7 @@ export async function exchangeRickpanelToken(
     // would report a healthy panel that nothing can actually call.
     return { ok: false, failure: 'MALFORMED_RESPONSE', status: login.status };
   }
-  return { ok: true, token };
+  return bearerLogin(token, body?.['expires_in']);
 }
 
 /**

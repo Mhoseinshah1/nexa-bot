@@ -1077,6 +1077,12 @@ export type ProviderCredentials =
 export interface ProviderTarget {
   readonly baseUrl: string;
   readonly credentials: ProviderCredentials;
+  /** Present only for persisted panel credentials. Partitions reusable sessions. */
+  readonly authenticationScope?: {
+    readonly tenantId: string;
+    readonly panelId: string;
+    readonly credentialRevision: string;
+  };
 }
 
 /**
@@ -1856,8 +1862,8 @@ const MARZBAN: ProviderDescriptor = {
     'ADD_VOLUME',
     'ADD_TIME',
   ],
-  // A token exchange, then a status read.
-  maxRequestsPerProbe: 2,
+  // A token exchange and health read, with one refresh and safe retry after 401.
+  maxRequestsPerProbe: 4,
   /*
    * Which proxy protocols a created user gets, and which inbounds each one uses.
    *
@@ -1957,9 +1963,9 @@ const RICKPANEL: ProviderDescriptor = {
     // `GET /api/user/{username}/files` (Package E, `docs/package-e-rickpanel-files-audit.md`).
     'SUBSCRIPTION_FILES',
   ],
-  // A token exchange, then a status read. The create path's read-back is not a
-  // probe and is budgeted by the operation, not by this number.
-  maxRequestsPerProbe: 2,
+  // A token exchange and health read, with one refresh and safe retry after 401.
+  // The create path's read-back is budgeted by the operation.
+  maxRequestsPerProbe: 4,
   /*
    * EMPTY, and this is the field the hotfix turns on.
    *

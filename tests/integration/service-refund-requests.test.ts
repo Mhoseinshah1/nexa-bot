@@ -1383,6 +1383,9 @@ describe('WP19 — a customer asks for their money back', () => {
       requestId: filed.request.id,
       amountMinor: 100_000n,
     });
+    const redis = ctx.container.redis.client;
+    const sessionKeys = () => redis.keys('nexa:provider-session:v1:{*}');
+    const previous = new Set(await sessionKeys());
     panel.behaviour = 'bad-credentials';
     const sweep = vi
       .spyOn(ctx.container.serviceRefundRequests, 'settleDue')
@@ -1395,16 +1398,37 @@ describe('WP19 — a customer asks for their money back', () => {
     panel.behaviour = 'healthy';
     expect((await terminateOf(service.id))[0]?.state).toBe('FAILED');
     expect((await requestRow(filed.request.id))?.request.state).toBe('EXECUTING');
-    return { service, filed };
+    const created = (await sessionKeys()).filter((key) => !previous.has(key));
+    expect(created).toHaveLength(1);
+    const [cooldown] = created;
+    if (cooldown === undefined) throw new Error('the failed login must create a cooldown');
+    const makeRetryDue = async () => {
+      await redis.pexpireat(cooldown, 0);
+      await ctx.container.database.db.execute(sql`
+        UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+         WHERE tenant_id = ${tenantA.tenantId} AND service_id = ${service.id}
+           AND type = 'TERMINATE' AND state = 'PLANNED'`);
+    };
+    return { service, filed, makeRetryDue };
   }
 
   it('completes, never releases, a request whose service another deletion removed (Codex review of #83, round 6)', async () => {
-    const { service, filed } = await failedUnswept('removed-elsewhere');
+    const { service, filed, makeRetryDue } = await failedUnswept('removed-elsewhere');
     const before = await balance();
-    // An operator retries the deletion; the next tick executes it and then sweeps.
     await ctx.container.provisioning.requestFromOperator(tenantA, owner, service.id, 'TERMINATE', {
       idempotencyKey: 'removed-elsewhere-operator',
     });
+    await ctx.container.provisionerLoop.tick();
+    const deferred = (await terminateOf(service.id)).find((record) => record.state === 'PLANNED');
+    expect(deferred?.failureKind).toBe('UNREACHABLE');
+    const reserved = await requestRow(filed.request.id);
+    expect(reserved?.request.state).toBe('EXECUTING');
+    expect(reserved?.remaining.amountMinor).toBe(PRICE - 100_000n);
+    expect(await balance()).toBe(before);
+    const deletions = () => panel.requests.filter(({ method }) => method === 'DELETE');
+    expect(deletions()).toHaveLength(0);
+
+    await makeRetryDue();
     await ctx.container.provisionerLoop.tick();
 
     expect((await services.findById(tenantA, service.id))?.state).toBe('TERMINATED');
@@ -1415,10 +1439,11 @@ describe('WP19 — a customer asks for their money back', () => {
       PRICE - 100_000n,
     );
     expect(await notices('SERVICE_REFUND_REQUEST_APPROVED')).toBe(1);
+    expect(deletions()).toHaveLength(1);
   });
 
   it('releases, never credits, a reservation already released elsewhere when another deletion removed the service (Codex review of #83, round 6)', async () => {
-    const { service, filed } = await failedUnswept('released-elsewhere');
+    const { service, filed, makeRetryDue } = await failedUnswept('released-elsewhere');
     const before = await balance();
     // The release before WP19 fails the reserved refund by hand, as its operator `fail` would.
     const refundId = (await requestRow(filed.request.id))?.request.refundId ?? '';
@@ -1428,6 +1453,7 @@ describe('WP19 — a customer asks for their money back', () => {
     await ctx.container.provisioning.requestFromOperator(tenantA, owner, service.id, 'TERMINATE', {
       idempotencyKey: 'released-elsewhere-operator',
     });
+    await makeRetryDue();
     await ctx.container.provisionerLoop.tick();
 
     expect((await services.findById(tenantA, service.id))?.state).toBe('TERMINATED');
@@ -1437,7 +1463,7 @@ describe('WP19 — a customer asks for their money back', () => {
   });
 
   it('waits, releasing nothing, while another deletion of the service is in flight (Codex review of #83, round 6)', async () => {
-    const { service, filed } = await failedUnswept('removal-in-flight');
+    const { service, filed, makeRetryDue } = await failedUnswept('removal-in-flight');
     const before = await balance();
     await ctx.container.provisioning.requestFromOperator(tenantA, owner, service.id, 'TERMINATE', {
       idempotencyKey: 'removal-in-flight-operator',
@@ -1448,6 +1474,7 @@ describe('WP19 — a customer asks for their money back', () => {
     expect(row?.request.state).toBe('EXECUTING');
     expect(row?.remaining.amountMinor, 'still reserved').toBe(PRICE - 100_000n);
 
+    await makeRetryDue();
     await ctx.container.provisionerLoop.tick();
     row = await requestRow(filed.request.id);
     expect(row?.request.state).toBe('COMPLETED');

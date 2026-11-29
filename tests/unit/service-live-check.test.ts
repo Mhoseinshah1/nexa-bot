@@ -148,9 +148,11 @@ function harness(
     panels: {
       find: vi.fn(async () => ({
         panel: {
+          id: 'p-1',
           status: 'ACTIVE',
           providerType: 'rickpanel',
           baseUrl: 'https://panel.example.test',
+          updatedAt: T0,
           archivedAt: null,
           activation: {},
         },
