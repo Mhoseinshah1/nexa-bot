@@ -251,6 +251,7 @@ export class ServiceAdminService {
         grantLimits: {
           trafficUnlimited: service.trafficLimitBytes === UNLIMITED_TRAFFIC_BYTES,
           noExpiry: service.expiresAt === null,
+          accountMissing: service.missingOnPanelAt !== null,
         },
         hasLocationTarget,
         openCommercial: openCommercial !== null,

@@ -98,10 +98,13 @@ function harness(options: {
       lockBot: async (_scope, id) =>
         options.locked === undefined ? (bots.find((one) => one.id === id) ?? null) : options.locked,
       recordTest: async () => true,
+      recordKeyboardEligibility: async () => true,
     },
     probe: {
+      sendKeyboardProbe: async () => 'VERIFIED',
       sendAppearanceProbe: async () =>
         options.probe ?? { outcome: 'SENT', errorCode: null, decoratedSlots: 1 },
+      checkButtonEmojiIds: async () => ({ status: 'CHECKED', missingSlots: [] }),
     },
     admins: { telegramUserIdOf: async () => '42' },
     guard: { check: async () => undefined } as never,

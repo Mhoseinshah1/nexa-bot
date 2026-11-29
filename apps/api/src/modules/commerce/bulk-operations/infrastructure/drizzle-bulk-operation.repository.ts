@@ -33,6 +33,7 @@ import type {
   GrantEligibility,
   LockedItem,
 } from '../application/ports.js';
+import { OPERATION_LEGAL_FROM } from '../../provisioning/application/provision-executor.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 type Instant = Date | string;
@@ -129,26 +130,25 @@ function eligibility(rule: GrantEligibility, service: SQL = sql`s`): SQL {
              AND ${service}.panel_id = ANY(${sql.param([...rule.operablePanelIds])}::uuid[])`;
 }
 
-/**
- * The one state each service kind's operation is legal from — `OPERATION_LEGAL_FROM`'s
- * `ADD_TRAFFIC`/`ADD_TIME`/`SUSPEND` (ACTIVE) and `RESUME` (SUSPENDED), transcribed and
- * pinned against it by `tests/unit/bulk-service-kinds.test.ts`.
- */
-export const BULK_KIND_LEGAL_STATE: Readonly<Record<BulkServiceKind, ServiceState>> = {
-  SERVICE_TRAFFIC: 'ACTIVE',
-  SERVICE_TIME: 'ACTIVE',
-  SERVICE_SUSPEND: 'ACTIVE',
-  SERVICE_RESUME: 'SUSPENDED',
+export const BULK_KIND_LEGAL_STATES: Readonly<Record<BulkServiceKind, readonly ServiceState[]>> = {
+  SERVICE_TRAFFIC: OPERATION_LEGAL_FROM.ADD_TRAFFIC,
+  SERVICE_TIME: OPERATION_LEGAL_FROM.ADD_TIME,
+  SERVICE_SUSPEND: OPERATION_LEGAL_FROM.SUSPEND,
+  SERVICE_RESUME: OPERATION_LEGAL_FROM.RESUME,
 };
 
 function legalState(kind: BulkServiceKind, service: SQL = sql`s`): SQL {
-  return sql`${service}.state = ${BULK_KIND_LEGAL_STATE[kind]}`;
+  return sql`${service}.state = ANY(${sql.param([...BULK_KIND_LEGAL_STATES[kind]])}::text[])`;
 }
 
-/** A grant needs a limit to add to; a status change needs nothing more. */
+/** A grant needs a finite entitlement and an account present on the panel. */
 function finite(kind: BulkServiceKind, service: SQL = sql`s`): SQL {
-  if (kind === 'SERVICE_TRAFFIC') return sql`${service}.traffic_limit_bytes > 0`;
-  if (kind === 'SERVICE_TIME') return sql`${service}.expires_at IS NOT NULL`;
+  if (kind === 'SERVICE_TRAFFIC') {
+    return sql`${service}.traffic_limit_bytes > 0 AND ${service}.missing_on_panel_at IS NULL`;
+  }
+  if (kind === 'SERVICE_TIME') {
+    return sql`${service}.expires_at IS NOT NULL AND ${service}.missing_on_panel_at IS NULL`;
+  }
   return sql`true`;
 }
 

@@ -1,7 +1,9 @@
 import {
   BUSINESS_UPDATE_FAILED_CODE,
+  asId,
   businessConnectionStatus,
   businessTextSchema,
+  isSystemContext,
   type ActorContext,
   type BusinessConnectionStatus,
   type BusinessOutboundButtons,
@@ -123,13 +125,23 @@ export class BusinessTransport {
       };
     }
 
-    const sent = await this.deps.telegram.sendText(token, {
-      businessConnectionId: connection.connectionId,
-      chatId: input.chatId,
-      text: text.data,
-      ...(input.replyToMessageId === undefined ? {} : { replyToMessageId: input.replyToMessageId }),
-      ...(input.buttons === undefined || input.buttons === null ? {} : { buttons: input.buttons }),
-    });
+    const sent = await this.deps.telegram.sendText(
+      token,
+      {
+        businessConnectionId: connection.connectionId,
+        chatId: input.chatId,
+        text: text.data,
+        ...(input.replyToMessageId === undefined
+          ? {}
+          : { replyToMessageId: input.replyToMessageId }),
+        ...(input.buttons === undefined || input.buttons === null
+          ? {}
+          : { buttons: input.buttons }),
+      },
+      isSystemContext(scope)
+        ? undefined
+        : { scope, botInstanceId: asId<'BotInstanceId'>(connection.botInstanceId) },
+    );
     if (sent.outcome === 'SUCCEEDED') {
       return { outcome: 'DELIVERED', messageId: sent.messageId, sentAt: sent.sentAt };
     }

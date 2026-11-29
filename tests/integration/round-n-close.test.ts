@@ -440,7 +440,7 @@ describe('round N close', () => {
       expect(bc.frozenAudienceId).toBe(frozenId);
     });
 
-    it('a service gift freezes its services; a service eligible only later gets nothing, one no longer active is SKIPPED', async () => {
+    it('freezes the service gift audience and skips a service terminated before dispatch', async () => {
       const panel = await fixtures.panel('grant');
       await makePanelSellable(ctx.container, tenantA, panel);
       const [a, b, c] = await customers(3);
@@ -459,10 +459,11 @@ describe('round N close', () => {
       );
       expect(frozen).toEqual([{ kind: 'SERVICES', member_count: 2 }]);
 
-      // Since the confirmation: c got a service (eligible now), and b's expired.
+      // Since confirmation, c gained a service and b's service was terminated.
       await fixtures.service({ customerId: c as string, panelId: panel });
       await ctx.container.database.db.execute(
-        sql`UPDATE services SET state = 'EXPIRED' WHERE id = ${serviceB}::uuid`,
+        sql`UPDATE services SET state = 'TERMINATED', terminated_at = now()
+             WHERE id = ${serviceB}::uuid`,
       );
       const detail = await service.launchPending(tenantA, owner, id);
       const gift = detail.actions.find((x) => x.kind === 'TRAFFIC_GIFT');
@@ -476,7 +477,7 @@ describe('round N close', () => {
         ).map((r) => r.service_id),
       ).toEqual([serviceA, serviceB].sort());
 
-      // The write re-decides live safety: the expired service is SKIPPED, never planned.
+      // The frozen audience still requires a live eligibility check before planning.
       await processor().pass(tenantA);
       const items = await rows<{ service_id: string; state: string; skip_reason: string | null }>(
         sql`SELECT service_id, state, skip_reason FROM bulk_operation_items ORDER BY service_id`,

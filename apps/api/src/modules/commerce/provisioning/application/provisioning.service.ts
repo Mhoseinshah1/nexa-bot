@@ -37,6 +37,7 @@ import {
 import { OPERATION_LEGAL_FROM } from './provision-executor.js';
 import { serviceIdOrNotFound } from './service-id.js';
 import { cleanCustomerNote, normaliseCustomerNote } from '../domain/customer-note.js';
+import { addonDeliveryProblem, isIndependentAddon } from '../domain/service-addons.js';
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { PanelSalesGate } from '../../../platform/panels/application/panel-sales-gate.js';
@@ -1592,6 +1593,13 @@ export class ProvisioningService {
        * customer had just paid for. Nothing waits on another lock while holding this one.
        */
       await this.deps.services.lockLifecycle(scope, locked.id, tx);
+      const commercial = await this.deps.operations.findOpenCommercial(scope, locked.id, tx);
+      if (commercial !== null && isIndependentAddon(commercial.type)) {
+        throw errors.conflict(
+          COMMERCE_ERROR_CODES.SERVICE_ACTION_IN_PROGRESS,
+          'An add-on is still being applied to this service.',
+        );
+      }
       /*
        * A customer's refund request for this service is OPEN (Codex review of #83, round 11).
        * Its approval deletes the service and credits the wallet; a deletion planned beside it
@@ -1828,6 +1836,7 @@ export class ProvisioningService {
       readonly kind: 'RENEW' | 'ADD_TRAFFIC' | 'ADD_TIME' | 'ADD_DEVICES' | 'CHANGE_LOCATION';
       /** The ORDER's customer: the payer, who must still own the service. */
       readonly customerId: UserId;
+      readonly purchasedTrafficBytes?: bigint;
       /** WP-A5: extra users / devices bought; zero for every other kind. */
       readonly purchasedDeviceCount?: number;
       /**
@@ -1893,6 +1902,19 @@ export class ProvisioningService {
         'That service is not in a state this action can be taken from.',
         `SERVICE_${service.state}`,
       );
+    }
+
+    if (isIndependentAddon(action.kind)) {
+      const problem = addonDeliveryProblem(service, action.kind, action.purchasedTrafficBytes);
+      if (problem !== null) {
+        return refuse(
+          problem === 'LIMIT_EXCEEDED'
+            ? COMMERCE_ERROR_CODES.SERVICE_ACTION_NOT_ALLOWED
+            : COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
+          'This service cannot receive that add-on.',
+          problem,
+        );
+      }
     }
 
     const operable = await this.deps.panels.operability(scope, service.panelId, action.kind, tx);
@@ -2078,6 +2100,7 @@ export class ProvisioningService {
         serviceId: action.serviceId,
         kind: action.kind,
         customerId: order.customerId,
+        purchasedTrafficBytes: action.purchasedTrafficBytes,
         purchasedDeviceCount: action.purchasedDeviceCount,
         orderId: order.id,
       },
@@ -2237,6 +2260,9 @@ export class ProvisioningService {
           panelId: service.panelId,
           type: action.kind,
           target,
+          ...(action.kind === 'ADD_TIME'
+            ? { pendingDurationDays: action.purchasedDurationDays }
+            : {}),
         },
         now,
         tx,
@@ -2498,7 +2524,12 @@ export class ProvisioningService {
   > {
     const usable = await this.prepareCommercialAction(
       scope,
-      { serviceId: input.serviceId, kind: input.kind, customerId: input.customerId },
+      {
+        serviceId: input.serviceId,
+        kind: input.kind,
+        customerId: input.customerId,
+        purchasedTrafficBytes: input.trafficBytes,
+      },
       tx,
       // A verdict, not a refund: nothing was paid. 'REFUND' is the disposition that answers
       // instead of throwing.
@@ -2534,6 +2565,7 @@ export class ProvisioningService {
           panelId: service.panelId,
           type: input.kind,
           target,
+          ...(input.kind === 'ADD_TIME' ? { pendingDurationDays: input.durationDays } : {}),
         },
         now,
         tx,

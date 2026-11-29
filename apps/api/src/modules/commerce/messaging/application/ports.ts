@@ -1,3 +1,4 @@
+import type { AppearanceSlot } from '@nexa/contracts';
 import type {
   AppearanceTestErrorCode,
   AppearanceTestOutcome,
@@ -198,7 +199,7 @@ export interface CustomerMessage {
    * Required, and never "the tenant's active bot". A customer wrote to a specific bot
    * and a reply from a different one arrives from an account they have never heard of —
    * which, for a tenant running a public bot and a reseller bot, leaks the relationship
-   * between them. The notification transport's `activeTokenForTenant` is correct for
+   * between them. The notification transport's `activeTelegramBotForTenant` is correct for
    * operations messages and wrong for this.
    */
   readonly botInstanceId: BotInstanceId;
@@ -637,7 +638,11 @@ export interface AppearanceReader {
    * so decoration stops for it at once rather than costing every later message a refused
    * request and a retry — until an operator re-tests.
    */
-  recordRuntimeRefusal(scope: TenantContext, botInstanceId: BotInstanceId): Promise<void>;
+  recordRuntimeRefusal(
+    scope: TenantContext,
+    botInstanceId: BotInstanceId,
+    surface?: 'TEXT' | 'KEYBOARD' | 'BOTH',
+  ): Promise<void>;
 }
 
 /**
@@ -652,12 +657,19 @@ export interface AppearanceProbeResult {
   readonly outcome: AppearanceTestOutcome;
   readonly errorCode: AppearanceTestErrorCode | null;
   readonly decoratedSlots: number;
+  readonly emojiIdCheck?: {
+    readonly status: 'CHECKED' | 'UNAVAILABLE';
+    readonly missingSlots: AppearanceSlot[];
+    readonly missingButtonIds?: string[];
+  };
 }
 
 export interface AppearanceProbeMessage {
   readonly chatId: string;
   readonly botInstanceId: BotInstanceId;
   readonly templateKey: TemplateKey;
+  readonly verifyEmojiIds?: boolean;
+  readonly buttonEmojiIds?: readonly string[];
 }
 
 /**

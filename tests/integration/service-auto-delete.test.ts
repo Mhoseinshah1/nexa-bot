@@ -477,6 +477,74 @@ describe('PR-3 — automatic deletion of finished services', () => {
     expect(await terminates(serviceId)).toHaveLength(1);
   });
 
+  it('holds a warned service through a pending checkout and an uncertain paid add-on', async () => {
+    await setSetting(a, 'after_time_days', 2);
+    const serviceId = await activeService(a, '960043');
+    await expire(serviceId, { trafficUsedUp: false });
+    await age(serviceId, 3);
+    await ctx.container.serviceAutoDelete.runOnce(tenantA);
+    await leadElapsed();
+    const service = await services.findById(tenantA, serviceId);
+    if (service === null) throw new Error('no service');
+    const addon = await ctx.container.serviceAddons.create(tenantA, a.owner, {
+      idempotencyKey: key('traffic'),
+      draft: {
+        kind: 'ADD_TRAFFIC',
+        title: 'Traffic',
+        sortOrder: 10,
+        specification: { kind: 'ADD_TRAFFIC', trafficBytes: 5_368_709_120n, durationDays: null },
+        price: money(50_000n, 'IRT'),
+      },
+    });
+    await ctx.container.serviceAddons.activate(tenantA, a.owner, {
+      addonId: addon.id,
+      idempotencyKey: key('traffic-activate'),
+    });
+    const { order } = await ctx.container.commercialActions.draft(
+      tenantA,
+      botActor('addon'),
+      service.customerId,
+      { serviceId, kind: 'ADD_TRAFFIC', addonId: addon.id, idempotencyKey: key('addon-draft') },
+    );
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+    await ctx.container.commercialActions.confirm(tenantA, botActor('addon'), service.customerId, {
+      orderId: order.id,
+      idempotencyKey: key('addon-confirm'),
+    });
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+    await ctx.container.wallet.adjust(tenantA, a.owner, service.customerId, {
+      idempotencyKey: key('addon-fund'),
+      direction: 'CREDIT',
+      amountMinor: 50_000n,
+      currency: 'IRT',
+      note: 'fixture',
+    });
+    await ctx.container.payments.settleFromWallet(tenantA, botActor('addon'), service.customerId, {
+      idempotencyKey: key('addon-pay'),
+      orderId: order.id,
+    });
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+    // The provider may have accepted the write. The expiry policy must wait even if
+    // automatic read-back is exhausted and an operator needs to decide the outcome.
+    await run(sql`UPDATE provisioning_operations SET state = 'UNKNOWN', attempts = 1,
+                      call_started_at = now(), next_attempt_at = NULL WHERE order_id = ${order.id}`);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+    expect(await terminates(serviceId)).toEqual([]);
+
+    await run(sql`UPDATE provisioning_operations SET state = 'SUCCEEDED', completed_at = now()
+                   WHERE order_id = ${order.id}`);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(1);
+    expect(await terminates(serviceId)).toHaveLength(1);
+    await expect(
+      ctx.container.commercialActions.draft(tenantA, botActor('addon-two'), service.customerId, {
+        serviceId,
+        kind: 'ADD_TRAFFIC',
+        addonId: addon.id,
+        idempotencyKey: key('addon-two'),
+      }),
+    ).rejects.toMatchObject({ code: 'commerce.service_action_not_allowed' });
+  });
+
   it('deletes through the terminate path exactly once; a failed TERMINATE is never planned again', async () => {
     await setSetting(a, 'after_time_days', 2);
     await setSetting(a, 'warn_hours', 0);

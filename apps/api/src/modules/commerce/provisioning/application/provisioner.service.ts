@@ -10,6 +10,7 @@ import {
   canRenewUser,
   canEnableUser,
   canRotateSubscription,
+  extendedExpiry,
   isIdempotentMutation,
   isMutatingOperation,
   nextState,
@@ -100,6 +101,7 @@ import {
   type ExecutionResult,
 } from './provision-executor.js';
 import { closePanelAccountMissing, type ServiceConditionReader } from './panel-account-recovery.js';
+import { completedAddon, isIndependentAddon } from '../domain/service-addons.js';
 import type {
   OperationRecord,
   OperationRepository,
@@ -662,6 +664,18 @@ export class ProvisionerService {
      */
     const legalFrom = OPERATION_LEGAL_FROM[operation.type];
     if (!legalFrom.includes(service.state)) {
+      if (isIndependentAddon(operation.type)) {
+        await this.recordManagementFailure(
+          scope,
+          operation,
+          service,
+          'FAILED',
+          null,
+          `the service is ${service.state}, not ${legalFrom.join(' or ')}`,
+          now,
+        );
+        return this.refusal(operation, 'SERVICE_ABSENT', true);
+      }
       await this.deps.uow.run(scope, async (tx) => {
         await this.deps.operations.transition(
           scope,
@@ -676,6 +690,18 @@ export class ProvisionerService {
         );
       });
       return this.refusedAbandoned(operation, 'SERVICE_ABSENT');
+    }
+    if (isIndependentAddon(operation.type) && service.missingOnPanelAt != null) {
+      await this.recordManagementFailure(
+        scope,
+        operation,
+        service,
+        'FAILED',
+        null,
+        'the panel account is known to be missing',
+        now,
+      );
+      return this.refusal(operation, 'SERVICE_ABSENT', true);
     }
 
     /*
@@ -825,7 +851,7 @@ export class ProvisionerService {
      * the crash rolled it back, which is precisely the case it records — so it gets one
      * of its own, which is also what puts it inside ADR-0028's quiesce gate.
      */
-    const stamped = await this.deps.uow.run(scope, async (tx) => {
+    const stamp = await this.deps.uow.run(scope, async (tx) => {
       /*
        * WP15 G1: a CREATE is stamped under the service's row lock, and only while the
        * service is still waiting for it.
@@ -848,21 +874,33 @@ export class ProvisionerService {
             this.deps.clock.now(),
             tx,
           );
-          return 'STALE' as const;
+          return { kind: 'STALE' } as const;
         }
       }
-      return (await this.deps.operations.markCallStarted(
+      const stampAt = this.deps.clock.now();
+      // A new time add-on anchors at this first execution. The stamp persists the
+      // absolute date and clears the pending days together, before the outbound write.
+      const addonExpiresAt =
+        operation.type === 'ADD_TIME' && operation.pendingDurationDays != null
+          ? extendedExpiry(service.expiresAt, stampAt, operation.pendingDurationDays)
+          : undefined;
+      if (addonExpiresAt === null) return { kind: 'UNEXTENDABLE' } as const;
+      const marked = await this.deps.operations.markCallStarted(
         scope,
         operation.id,
         this.deps.workerId,
-        this.deps.clock.now(),
+        stampAt,
         tx,
-      ))
-        ? ('STAMPED' as const)
-        : ('LOST' as const);
+        addonExpiresAt,
+      );
+      return marked ? ({ kind: 'STAMPED', addonExpiresAt } as const) : ({ kind: 'LOST' } as const);
     });
-    if (stamped === 'STALE') return this.refusedAbandoned(operation, 'SERVICE_ABSENT');
-    if (stamped === 'LOST') {
+    if (stamp.kind === 'STALE') return this.refusedAbandoned(operation, 'SERVICE_ABSENT');
+    if (stamp.kind === 'UNEXTENDABLE') {
+      await this.refuse(scope, operation, service, 'CAPABILITY_UNSUPPORTED', now);
+      return this.refused(operation, 'CAPABILITY_UNSUPPORTED');
+    }
+    if (stamp.kind === 'LOST') {
       /*
        * The claim is no longer this worker's, so no provider is contacted.
        *
@@ -1012,6 +1050,7 @@ export class ProvisionerService {
           operation.target,
           await allowanceCall(adapter, target, http, ref, operation.target, {
             operationId: operation.id,
+            independentAddon: 'ADD_TRAFFIC',
           }),
         );
       }
@@ -1020,13 +1059,18 @@ export class ProvisionerService {
           await this.refuse(scope, operation, service, 'CAPABILITY_UNSUPPORTED', now);
           return this.refused(operation, 'CAPABILITY_UNSUPPORTED');
         }
+        const allowance =
+          stamp.addonExpiresAt === undefined
+            ? operation.target
+            : { ...operation.target, expiresAt: stamp.addonExpiresAt };
         return this.finishAllowance(
           scope,
           operation,
           service,
-          operation.target,
-          await allowanceCall(adapter, target, http, ref, operation.target, {
+          allowance,
+          await allowanceCall(adapter, target, http, ref, allowance, {
             operationId: operation.id,
+            independentAddon: 'ADD_TIME',
           }),
         );
       }
@@ -1223,7 +1267,15 @@ export class ProvisionerService {
   ): Promise<void> {
     const now = this.deps.clock.now();
     await this.deps.uow.run(scope, async (tx) => {
-      await this.deps.operations.holdOff(scope, operation.id, retryAt, note, now, tx);
+      await this.deps.operations.holdOff(
+        scope,
+        operation.id,
+        retryAt,
+        note,
+        now,
+        tx,
+        isIndependentAddon(operation.type) ? operation : undefined,
+      );
     });
   }
 
@@ -1917,6 +1969,7 @@ export class ProvisionerService {
     http: Parameters<ProviderAdapter['readUsage']>[1],
     ref: Parameters<ProviderAdapter['readUsage']>[2],
   ): Promise<ExecutionResult> {
+    const readStartedAt = this.deps.clock.now();
     const read = await usageSyncCall(adapter, target, http, ref);
     const now = this.deps.clock.now();
     const serviceId = service.id;
@@ -1952,7 +2005,12 @@ export class ProvisionerService {
       const recorded = await this.deps.services.recordUsage(
         scope,
         serviceId,
-        { usedBytes: read.usage.usedBytes, syncedAt: now, lastSeen: read.usage.lastSeen },
+        {
+          usedBytes: read.usage.usedBytes,
+          syncedAt: now,
+          lastSeen: read.usage.lastSeen,
+          readStartedAt,
+        },
         tx,
       );
       // R11 B2: the same figure, kept for the chart -- no further panel call.
@@ -2242,16 +2300,8 @@ export class ProvisionerService {
    *
    * ## The service state
    *
-   * `EXPIRED -> ACTIVE` is the only move any of them makes, and only a `RENEW` from an
-   * `EXPIRED` service makes it — `SERVICE_MACHINE`'s own frozen edge, given a caller at
-   * last. Everything else keeps the state it had: renewing an `ACTIVE` service buys it
-   * more time and leaves it active, and `SERVICE_MACHINE` has no `ACTIVE -> ACTIVE`
-   * edge to take.
-   *
-   * `SUSPENDED` never appears here at all. `OPERATION_LEGAL_FROM` excludes it for all
-   * three, because the pinned Marzban leaves a `disabled` account disabled through both
-   * an expiry and a data limit — so a renewal there would take a customer's money and
-   * change nothing they could see.
+   * Renewal keeps its existing transition. An add-on derives expiry from both
+   * entitlements and preserves manual suspension when the changed dimension improves.
    *
    * ## Why a failure leaves the service exactly where it was
    *
@@ -2311,6 +2361,10 @@ export class ProvisionerService {
         changed.failure,
         failureNote(changed.failure, changed.status, changed.detail),
         now,
+        {
+          retryPreflight:
+            changed.failure === 'PROVIDER_REFUSED' && changed.detail === 'ACCOUNT_STATE_PENDING',
+        },
       );
       return this.attempted(operation, serviceId, outcome, changed.failure);
     }
@@ -2331,6 +2385,7 @@ export class ProvisionerService {
         null,
         'the panel does not have this service’s account',
         now,
+        { accountMissing: isIndependentAddon(operation.type) },
       );
       return this.attempted(operation, serviceId, 'FAILED', null);
     }
@@ -2624,26 +2679,14 @@ export class ProvisionerService {
   private async recordAllowanceApplied(
     scope: TenantContext,
     operation: OperationRecord,
-    service: ServiceRecord,
+    serviceAtCall: ServiceRecord,
     target: OperationTarget,
     usage: ProviderUsage | null,
     fromOperationState: 'IN_FLIGHT' | 'UNKNOWN',
     now: Date,
   ): Promise<void> {
-    const serviceId = service.id;
-    const from = service.state;
-    /*
-     * `EXPIRED -> ACTIVE` for a renewal that revived one; otherwise stay put.
-     *
-     * Read off the machine rather than written as a literal, so an edge removed from
-     * `SERVICE_MACHINE` fails here instead of silently activating a service the machine
-     * no longer says may be activated.
-     */
-    const to =
-      operation.type === 'RENEW' && from === 'EXPIRED'
-        ? (nextState(SERVICE_MACHINE, 'EXPIRED', 'RENEW') ?? from)
-        : from;
-
+    const serviceId = serviceAtCall.id;
+    const isAddon = isIndependentAddon(operation.type);
     const actor = this.actor();
     await this.deps.uow.run(scope, async (tx) => {
       const moved = await this.deps.operations.transition(
@@ -2651,57 +2694,75 @@ export class ProvisionerService {
         operation.id,
         fromOperationState,
         'SUCCEEDED',
-        // The verification's lease date must not outlive the verdict.
-        fromOperationState === 'UNKNOWN' ? { nextAttemptAt: null } : {},
+        {
+          ...(fromOperationState === 'UNKNOWN' ? { nextAttemptAt: null } : {}),
+          ...(isAddon ? { expectedClaim: operation } : {}),
+        },
         now,
         tx,
       );
-      // A verification that lost its row to another reader records nothing twice. The
-      // answered write keeps its old behaviour: the panel applied it either way.
-      if (!moved && fromOperationState === 'UNKNOWN') return;
-      /*
-       * Conditional on the state the operation was planned from.
-       *
-       * A service terminated or expired while this call was on the wire keeps what that
-       * transition wrote, and this returns false. The OPERATION still succeeded — the
-       * panel really did apply the change — and saying otherwise would be a lie about
-       * an external effect.
-       */
+      if (!moved && (isAddon || fromOperationState === 'UNKNOWN')) return;
+      // Expiry or suspension can change while the provider call is on the wire.
+      // Use the latest service state to record an independent add-on.
+      const service = isAddon
+        ? await this.deps.services.lockForUpdate(scope, serviceId, tx)
+        : serviceAtCall;
+      if (
+        service === null ||
+        (isAddon && !OPERATION_LEGAL_FROM[operation.type].includes(service.state))
+      ) {
+        return;
+      }
+      // A newer activation can supersede the verification snapshot. An expiry sweep
+      // records entitlement loss and leaves the provider's manual suspension in place.
+      const newerActivation =
+        fromOperationState === 'UNKNOWN' &&
+        service.state === 'ACTIVE' &&
+        (serviceAtCall.state !== 'ACTIVE' ||
+          service.stateSince?.getTime() !== serviceAtCall.stateSince?.getTime());
+      const addon = isAddon
+        ? completedAddon(
+            service,
+            target,
+            {
+              usedBytes: usage?.usedBytes,
+              disabled:
+                !newerActivation &&
+                (serviceAtCall.state === 'SUSPENDED' || usage?.disabled === true),
+            },
+            now,
+          )
+        : undefined;
+      const from = service.state;
+      const to =
+        addon?.state ??
+        (operation.type === 'RENEW' && from === 'EXPIRED'
+          ? (nextState(SERVICE_MACHINE, 'EXPIRED', 'RENEW') ?? from)
+          : from);
       const applied = await this.deps.services.recordAllowance(
         scope,
         serviceId,
         from,
         to,
-        target,
+        { ...target, ...(addon === undefined ? {} : { addon }) },
         now,
         tx,
       );
       if (!applied) return;
 
-      /*
-       * The usage the panel reported while it was answering, when it reported any.
-       *
-       * Marzban returns the whole user record from a modify, so a renewal refreshes the
-       * consumption figure for free. Written only when the service is ACTIVE, which is
-       * what `recordUsage` requires — and after `recordAllowance`, so a service the
-       * renewal has just revived is already ACTIVE by the time this runs.
-       */
       if (usage !== null && to === 'ACTIVE') {
+        const usedBytes = addon?.usedBytes ?? usage.usedBytes;
         const recorded = await this.deps.services.recordUsage(
           scope,
           serviceId,
-          { usedBytes: usage.usedBytes, syncedAt: now, lastSeen: usage.lastSeen },
+          { usedBytes, syncedAt: now, lastSeen: usage.lastSeen },
           tx,
         );
-        // R11 B2: the figure the renewal's answer carried, kept for the chart.
         if (recorded) {
-          await this.deps.usageSnapshots.record(
-            scope,
-            serviceId,
-            { usedBytes: usage.usedBytes, at: now },
-            tx,
-          );
+          await this.deps.usageSnapshots.record(scope, serviceId, { usedBytes, at: now }, tx);
         }
+      }
+      if (isAddon || (usage !== null && to === 'ACTIVE')) {
         // Track 3 §1: the panel just answered about this account, so it is there.
         await closePanelAccountMissing(
           { conditions: this.deps.conditions, opsEvents: this.deps.opsLog },
@@ -2785,6 +2846,7 @@ export class ProvisionerService {
         'IN_FLIGHT',
         'UNKNOWN',
         {
+          ...(isIndependentAddon(operation.type) ? { expectedClaim: operation } : {}),
           failureKind: failure,
           failureMessage: message,
           nextAttemptAt: new Date(now.getTime() + BACKOFF_BASE_MS),
@@ -2998,6 +3060,20 @@ export class ProvisionerService {
       if (looked.found && looked.usage === null) {
         return again('the account answered without usage');
       }
+      // These add-ons buy finite targets. A missing or unlimited read-back cannot
+      // settle a lost write on an account that previously had a finite entitlement.
+      if (
+        looked.found &&
+        looked.usage !== null &&
+        ((operation.type === 'ADD_TIME' &&
+          target.expiresAt !== null &&
+          looked.usage.expiresAt === null) ||
+          (operation.type === 'ADD_TRAFFIC' &&
+            (target.trafficLimitBytes ?? 0n) > 0n &&
+            looked.usage.totalBytes === null))
+      ) {
+        return again('the account answered without the finite add-on target');
+      }
       found = {
         found: looked.found,
         reached: looked.found && allowanceReached(target, looked.usage),
@@ -3006,11 +3082,23 @@ export class ProvisionerService {
     }
     const readAt = this.deps.clock.now();
     if (found.reached) {
+      // The read may show a higher entitlement, for example after an operator
+      // also increased it. Keep that value to avoid lowering it on the next purchase.
+      const observed = found.usage;
+      const allowance =
+        operation.type === 'ADD_TIME' &&
+        observed?.expiresAt != null &&
+        target.expiresAt !== null &&
+        observed.expiresAt > target.expiresAt
+          ? { ...target, expiresAt: observed.expiresAt }
+          : operation.type === 'ADD_TRAFFIC' && observed?.totalBytes != null
+            ? { ...target, trafficLimitBytes: observed.totalBytes }
+            : target;
       await this.recordAllowanceApplied(
         scope,
         operation,
         service,
-        target,
+        allowance,
         found.usage,
         'UNKNOWN',
         readAt,
@@ -3038,6 +3126,7 @@ export class ProvisionerService {
         'UNKNOWN',
         'FAILED',
         {
+          ...(isIndependentAddon(operation.type) ? { expectedClaim: operation } : {}),
           failureMessage: accountFound
             ? 'verified: the panel does not hold what this operation asked for'
             : 'verified: the panel does not have this service’s account',
@@ -3061,6 +3150,9 @@ export class ProvisionerService {
         },
         tx,
       );
+      if (!accountFound && isIndependentAddon(operation.type)) {
+        await this.deps.services.markMissingOnPanel(scope, service.id, readAt, tx);
+      }
     });
   }
 
@@ -3074,7 +3166,7 @@ export class ProvisionerService {
     release = false,
   ): Promise<void> {
     await this.deps.uow.run(scope, async (tx) => {
-      await this.deps.operations.rescheduleVerification(
+      const rescheduled = await this.deps.operations.rescheduleVerification(
         scope,
         operation.id,
         stop ? null : new Date(now.getTime() + backoffMs(operation.verificationAttempts + 1)),
@@ -3082,8 +3174,9 @@ export class ProvisionerService {
         now,
         tx,
         release,
+        isIndependentAddon(operation.type) ? operation : undefined,
       );
-      if (!stop) return;
+      if (!rescheduled || !stop) return;
       await this.deps.opsLog.record(
         scope,
         {
@@ -3366,19 +3459,22 @@ export class ProvisionerService {
     failure: ProviderFailureKind | null,
     message: string,
     now: Date,
+    options: { readonly accountMissing?: boolean; readonly retryPreflight?: boolean } = {},
   ): Promise<void> {
     const retryable =
       outcome === 'FAILED' &&
       failure !== null &&
-      PROVIDER_FAILURE_RETRYABLE[failure] &&
+      (PROVIDER_FAILURE_RETRYABLE[failure] ||
+        (options.retryPreflight === true && isIndependentAddon(operation.type))) &&
       !exhausted(operation.attempts);
     await this.deps.uow.run(scope, async (tx) => {
-      await this.deps.operations.transition(
+      const moved = await this.deps.operations.transition(
         scope,
         operation.id,
         'IN_FLIGHT',
         retryable ? 'PLANNED' : outcome,
         {
+          ...(isIndependentAddon(operation.type) ? { expectedClaim: operation } : {}),
           ...(failure === null ? {} : { failureKind: failure }),
           failureMessage: message,
           nextAttemptAt: retryable ? new Date(now.getTime() + backoffMs(operation.attempts)) : null,
@@ -3386,6 +3482,7 @@ export class ProvisionerService {
         now,
         tx,
       );
+      if (!moved && isIndependentAddon(operation.type)) return;
       /*
        * Three of the five types that reach here are nobody's purchase — a `SUSPEND`,
        * a `RESUME` and a `TERMINATE` are operator or customer decisions about a
@@ -3409,6 +3506,9 @@ export class ProvisionerService {
           },
           tx,
         );
+        if (options.accountMissing === true) {
+          await this.deps.services.markMissingOnPanel(scope, service.id, now, tx);
+        }
       }
     });
   }
@@ -3865,18 +3965,20 @@ export class ProvisionerService {
     const permanent = refusalIsPermanent(reason) || exhausted(operation.attempts);
     const actor = this.actor();
     await this.deps.uow.run(scope, async (tx) => {
-      await this.deps.operations.transition(
+      const moved = await this.deps.operations.transition(
         scope,
         operation.id,
         'IN_FLIGHT',
         permanent ? 'FAILED' : 'PLANNED',
         {
+          ...(isIndependentAddon(operation.type) ? { expectedClaim: operation } : {}),
           failureMessage: reason,
           nextAttemptAt: permanent ? null : new Date(now.getTime() + backoffMs(operation.attempts)),
         },
         now,
         tx,
       );
+      if (!moved && isIndependentAddon(operation.type)) return;
       if (permanent) {
         const refundFollows =
           (await this.refundTarget(

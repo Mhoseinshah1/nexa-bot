@@ -17,6 +17,16 @@ import {
   textMessageBody,
 } from '../../../../infrastructure/telegram/send-message.js';
 
+import {
+  decorateAppearance,
+  NO_DECORATION,
+  type DecoratedText,
+} from '../../../commerce/messaging/application/appearance-render.js';
+import {
+  markOperationsIcons,
+  type TelegramOutboundAppearance,
+} from '../../../commerce/messaging/infrastructure/telegram-outbound-appearance.js';
+
 /**
  * Where the sending credential comes from.
  *
@@ -24,7 +34,9 @@ import {
  * ability to read anything else about a bot instance.
  */
 export interface BotTokenSource {
-  activeTokenForTenant(scope: ScopeContext): Promise<string | null>;
+  activeTelegramBotForTenant(
+    scope: ScopeContext,
+  ): Promise<{ readonly id: BotInstanceId; readonly token: string } | null>;
   /**
    * WP-A4: one named bot's token — the bot that was added to the operations log group.
    * Null when it is not an ACTIVE bot of this tenant.
@@ -54,6 +66,7 @@ export class TelegramNotificationTransport implements NotificationTransport {
     private readonly bots: BotTokenSource,
     private readonly apiBaseUrl: string,
     private readonly timeoutMs: number,
+    private readonly appearance?: TelegramOutboundAppearance,
   ) {}
 
   async send(message: OutboundMessage): Promise<TransportResult> {
@@ -71,6 +84,7 @@ export class TelegramNotificationTransport implements NotificationTransport {
     // HF-A4: a message queued before any operations group existed is addressed by the
     // dispatcher's router, never here. Retryable, so it is kept rather than failed.
     const chatId = message.destination.chatId;
+    const topicId = message.destination.topicId;
     if (chatId === null) {
       return {
         outcome: 'FAILED_RETRYABLE',
@@ -85,17 +99,19 @@ export class TelegramNotificationTransport implements NotificationTransport {
     };
 
     let token: string;
+    let botId: BotInstanceId;
     try {
       // The group's own bot when the message names one (WP-A4): only the bot that was
       // added to the operations group can post there.
+      const named =
+        message.botInstanceId === undefined
+          ? undefined
+          : asId<'BotInstanceId'>(message.botInstanceId);
       const bot =
-        message.botInstanceId !== undefined
-          ? await this.bots.tokenForBotInstance(
-              scope,
-              asId<'BotInstanceId'>(message.botInstanceId) as BotInstanceId,
-            )
-          : await this.bots.activeTokenForTenant(scope);
-      if (bot === null) {
+        named === undefined
+          ? await this.bots.activeTelegramBotForTenant(scope)
+          : { id: named, token: await this.bots.tokenForBotInstance(scope, named) };
+      if (bot === null || bot.token === null) {
         // No bot is configured for this tenant. Permanent: retrying cannot
         // conjure one, and the operator needs to be told rather than have the
         // queue quietly grow.
@@ -106,7 +122,8 @@ export class TelegramNotificationTransport implements NotificationTransport {
           ...(message.botInstanceId !== undefined ? { chatProblem: 'BOT_INACTIVE' as const } : {}),
         };
       }
-      token = bot;
+      token = bot.token;
+      botId = bot.id;
     } catch (error) {
       return {
         outcome: 'FAILED_RETRYABLE',
@@ -121,30 +138,35 @@ export class TelegramNotificationTransport implements NotificationTransport {
     // renderer's HTML contract is unstated and contradictory, and we do not have one
     // global answer either.
     const buttons = message.buttons;
-    const body = textMessageBody({
-      chatId,
-      text: message.text,
-      html: message.html,
-      ...(buttons === undefined || buttons.length === 0
-        ? {}
-        : {
-            buttons: buttons.map((button) =>
-              button.data !== undefined
-                ? { text: button.text, data: button.data, row: button.row }
-                : { text: button.text, url: button.url, row: button.row },
-            ),
-          }),
-    });
-    if (message.destination.topicId !== null) {
-      body.message_thread_id = message.destination.topicId;
-    }
-
-    let result = await telegramSend({
-      token,
-      apiBaseUrl: this.apiBaseUrl,
-      timeoutMs: this.timeoutMs,
-      body,
-    });
+    const decoration =
+      this.appearance !== undefined
+        ? await this.appearance.decorationFor(scope, botId, 'OPERATIONS')
+        : NO_DECORATION;
+    const marked = markOperationsIcons(message.text, decoration);
+    const format = message.html ? 'TELEGRAM_HTML' : 'PLAIN_TEXT';
+    const request = ({ text, entities }: DecoratedText) => {
+      const body = textMessageBody({
+        chatId,
+        text,
+        entities,
+        html: message.html,
+        ...(buttons === undefined || buttons.length === 0
+          ? {}
+          : {
+              buttons: buttons.map((button) =>
+                button.data !== undefined
+                  ? { text: button.text, data: button.data, row: button.row }
+                  : { text: button.text, url: button.url, row: button.row },
+              ),
+            }),
+      });
+      if (topicId !== null) body.message_thread_id = topicId;
+      return { token, apiBaseUrl: this.apiBaseUrl, timeoutMs: this.timeoutMs, body };
+    };
+    let result =
+      this.appearance === undefined
+        ? await telegramSend(request(decorateAppearance(marked, format, NO_DECORATION)))
+        : await this.appearance.send('OPERATIONS', botId, marked, format, decoration, request);
     /*
      * A button Telegram cannot open (BUTTON_URL_INVALID) is not a reason to lose the log
      * line: the address was a courtesy. Sent once more, plain. Only that refusal — any other
@@ -160,7 +182,7 @@ export class TelegramNotificationTransport implements NotificationTransport {
       const actions = buttons.filter((button) => button.data !== undefined);
       const plain = textMessageBody({
         chatId,
-        text: message.text,
+        text: decorateAppearance(marked, format, NO_DECORATION).text,
         html: message.html,
         ...(actions.length === 0
           ? {}
@@ -172,9 +194,7 @@ export class TelegramNotificationTransport implements NotificationTransport {
               })),
             }),
       });
-      if (message.destination.topicId !== null) {
-        plain.message_thread_id = message.destination.topicId;
-      }
+      if (topicId !== null) plain.message_thread_id = topicId;
       result = await telegramSend({
         token,
         apiBaseUrl: this.apiBaseUrl,

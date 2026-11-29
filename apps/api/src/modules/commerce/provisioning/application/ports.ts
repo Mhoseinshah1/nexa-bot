@@ -13,6 +13,7 @@ import type {
   ProductSpecification,
   ProviderFailureKind,
   ServiceDeliveryState,
+  ServiceExpiryCause,
   ServiceState,
   TenantContext,
   UserId,
@@ -59,6 +60,8 @@ export interface ServiceRecord {
    */
   readonly isTrial: boolean;
   readonly state: ServiceState;
+  /** When the current lifecycle state began. Older and imported rows can lack the stamp. */
+  readonly stateSince: Date | null;
   readonly providerUsername: string;
   /** The panel's `subId` for this service. A bearer capability; never derived. */
   readonly subscriptionRef: string;
@@ -610,6 +613,8 @@ export interface ServiceRepository {
     usage: {
       readonly usedBytes: bigint;
       readonly syncedAt: Date;
+      /** Ignore a read that started before a more recent observation was persisted. */
+      readonly readStartedAt?: Date;
       /** Written only when AT or NEVER; UNSUPPORTED leaves the stored value alone. */
       readonly lastSeen?: ProviderLastSeen;
     },
@@ -747,6 +752,11 @@ export interface ServiceRepository {
       readonly trafficLimitBytes: bigint | null;
       /** WP-A5: the device limit an `ADD_DEVICES` applied. Null (or absent): untouched. */
       readonly deviceLimit?: number | null;
+      /** A confirmed add-on can change the remaining expiry cause or record higher usage. */
+      readonly addon?: {
+        readonly expiryCause: ServiceExpiryCause | null;
+        readonly usedBytes: bigint;
+      };
     },
     now: Date,
     tx: TransactionScope,
@@ -856,6 +866,7 @@ export interface OperationRecord {
   readonly claimedBy: string | null;
   readonly leaseUntil: Date | null;
   readonly callStartedAt: Date | null;
+  readonly pendingDurationDays?: number | null;
   /**
    * What a commercial operation is trying to make true, absolute, or null on every
    * other type.
@@ -894,6 +905,12 @@ export interface OperationRecord {
   readonly updatedAt: Date;
 }
 
+/** Identifies the claim that observed a provider outcome. */
+export type OperationClaim = Pick<
+  OperationRecord,
+  'attempts' | 'claimedBy' | 'leaseUntil' | 'nextAttemptAt' | 'verificationAttempts'
+>;
+
 export interface OperationDraft {
   readonly id: string;
   readonly operationId: OperationId;
@@ -928,6 +945,8 @@ export interface OperationDraft {
    * which is the property `IDEMPOTENT_MUTATIONS` now depends on for these three types.
    */
   readonly target?: OperationTarget | null;
+  /** A new ADD_TIME freezes these days at the first call, then reuses the stored date. */
+  readonly pendingDurationDays?: number;
   /**
    * The earliest moment the row may be claimed. Absent means now.
    *
@@ -1178,6 +1197,7 @@ export interface OperationRepository {
     worker: string,
     at: Date,
     tx: TransactionScope,
+    addonExpiresAt?: Date,
   ): Promise<boolean>;
 
   /**
@@ -1193,6 +1213,7 @@ export interface OperationRepository {
     from: OperationState,
     to: OperationState,
     result: {
+      readonly expectedClaim?: OperationClaim;
       readonly providerReference?: string | null;
       readonly failureKind?: ProviderFailureKind | null;
       readonly failureMessage?: string | null;
@@ -1256,7 +1277,7 @@ export interface OperationRepository {
 
   /**
    * WP15 G2: the next verification of an `UNKNOWN` commercial write, or null for none —
-   * the reads are spent and an operator decides. Conditional on the row still `UNKNOWN`.
+   * the reads are spent and an operator decides. When supplied, the claim must still own it.
    */
   rescheduleVerification(
     scope: TenantContext,
@@ -1267,6 +1288,7 @@ export interface OperationRepository {
     tx: TransactionScope,
     /** Give the read back: the claim counted one and nothing was read (a busy budget). */
     releaseRead?: boolean,
+    expectedClaim?: OperationClaim,
   ): Promise<boolean>;
 
   /**
@@ -1289,6 +1311,7 @@ export interface OperationRepository {
     note: string,
     now: Date,
     tx: TransactionScope,
+    expectedClaim?: OperationClaim,
   ): Promise<boolean>;
 
   /**

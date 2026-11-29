@@ -1,4 +1,5 @@
 import type {
+  BotInstanceId,
   BusinessBotRight,
   BusinessConversationState,
   BusinessEscalationTicketOutcome,
@@ -12,6 +13,7 @@ import type {
   BusinessOutboundState,
   BusinessTakeoverReason,
   ScopeContext,
+  TenantContext,
 } from '@nexa/contracts';
 import type {
   BusinessConnectionReport,
@@ -154,6 +156,7 @@ export interface BusinessTelegramGateway {
       /** Phase 4 PR-3: the inline keyboard (deep links and the support AI's buttons). */
       readonly buttons?: BusinessOutboundButtons | null;
     },
+    sender?: { readonly scope: TenantContext; readonly botInstanceId: BotInstanceId },
   ): Promise<
     | {
         readonly outcome: 'SUCCEEDED';

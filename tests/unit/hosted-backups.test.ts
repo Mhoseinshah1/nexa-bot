@@ -213,7 +213,7 @@ describe('the hosted schedule (runDue)', () => {
 describe('hosted archive delivery: the hosted bot’s own group, never the owner’s', () => {
   function delivery(route: unknown) {
     const asked: TenantContext[] = [];
-    const sent: { token: string; chatId: string }[] = [];
+    const sent: { token: string; chatId: string; botInstanceId?: string; tenantId: string }[] = [];
     const captions: TemplateKey[] = [];
     const d = new HostedGroupArchiveDelivery({
       opsGroup: {
@@ -223,9 +223,9 @@ describe('hosted archive delivery: the hosted bot’s own group, never the owner
         },
         delivered: async () => undefined,
       },
-      channelFor: (target) => ({
+      channelFor: (target, scope) => ({
         sendDocument: async () => {
-          sent.push(target);
+          sent.push({ ...target, tenantId: scope.tenantId });
           return { state: 'SUCCEEDED', detail: null };
         },
       }),
@@ -249,10 +249,17 @@ describe('hosted archive delivery: the hosted bot’s own group, never the owner
   }
 
   it('asks the topic in the HOSTED tenant’s scope only, and posts with its own caption', async () => {
-    const t = delivery({ kind: 'ROUTED', chatId: '-100hosted', threadId: 7, token: 'hosted-bot' });
+    const target = {
+      kind: 'ROUTED',
+      chatId: '-100hosted',
+      threadId: 7,
+      token: 'hosted-bot',
+      botInstanceId: BOT_A,
+    };
+    const t = delivery(target);
     expect((await t.go()).state).toBe('SUCCEEDED');
     expect(t.asked.map((scope) => scope.tenantId)).toEqual([BOT_A]);
-    expect(t.sent).toEqual([{ token: 'hosted-bot', chatId: '-100hosted', threadId: 7 }]);
+    expect(t.sent).toEqual([{ ...target, tenantId: BOT_A }]);
     expect(t.captions).toEqual(['ops.log.hosted_backup_caption']);
   });
 

@@ -8,6 +8,8 @@ import {
   TelegramBroadcastTransport,
 } from '../../apps/api/src/modules/commerce/broadcasts/infrastructure/telegram-broadcast.transport';
 
+import { TelegramOutboundAppearance } from '../../apps/api/src/modules/commerce/messaging/infrastructure/telegram-outbound-appearance';
+
 /**
  * The broadcast transport (round N): the operator's RAW body rendered against the explicit
  * placeholder catalogue, wrapped in the tenant's template, and Telegram's answers kept apart
@@ -127,6 +129,7 @@ describe('TelegramBroadcastTransport', () => {
   /** When set, the fake Bot API answers 400 with this description. */
   let refuseWith: string | null = null;
   let refuseRichOnly = false;
+  let refuseButtonIconOnly = false;
   const received: { path: string; contentType: string; body: string }[] = [];
 
   beforeAll(async () => {
@@ -134,15 +137,17 @@ describe('TelegramBroadcastTransport', () => {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
         received.push({
           path: request.url ?? '',
           contentType: String(request.headers['content-type'] ?? ''),
-          body: Buffer.concat(chunks).toString('utf8'),
+          body,
         });
         response.setHeader('content-type', 'application/json');
         if (
           refuseWith !== null &&
-          (!refuseRichOnly || (request.url ?? '').endsWith('/sendRichMessage'))
+          (!refuseRichOnly || (request.url ?? '').endsWith('/sendRichMessage')) &&
+          (!refuseButtonIconOnly || body.includes('icon_custom_emoji_id'))
         ) {
           response.statusCode = 400;
           response.end(JSON.stringify({ ok: false, error_code: 400, description: refuseWith }));
@@ -172,6 +177,102 @@ describe('TelegramBroadcastTransport', () => {
       base,
       2_000,
     );
+
+  it('sends an eligible broadcast marker as UTF-16 text and caption entities', async () => {
+    received.length = 0;
+    const appearance = new TelegramOutboundAppearance(
+      {
+        decorationFor: async () => ({
+          customEmoji: new Map([['success', '1234567890123456789']]),
+          eligible: true,
+        }),
+      },
+      { debug: () => undefined, warn: () => undefined },
+    );
+    const t = new TelegramBroadcastTransport(
+      { render: async () => '' },
+      { tokenForBotInstance: async () => 'TOKEN' },
+      base,
+      2_000,
+      undefined,
+      undefined,
+      undefined,
+      appearance,
+    );
+    for (const kind of ['TEXT', 'VIDEO'] as const) {
+      const outcome = await t.deliver(scope, {
+        chatId: '42',
+        botInstanceId: 'bot',
+        rendered: {
+          contentKind: kind,
+          text: '🎁 سلام {icon:success}',
+          buttons: [{ label: '✅ ادامه', action: 'CATALOG', appearanceSlot: 'success' }],
+          source: null,
+        },
+        media: kind === 'TEXT' ? null : { kind: 'FILE_ID', fileId: 'VID' },
+      });
+      expect(outcome.outcome).toBe('SENT');
+    }
+    const entity = {
+      type: 'custom_emoji',
+      offset: '🎁 سلام '.length,
+      length: '✅'.length,
+      custom_emoji_id: '1234567890123456789',
+    };
+    const replyMarkup = {
+      inline_keyboard: [
+        [
+          {
+            text: 'ادامه',
+            callback_data: 'bc:CATALOG',
+            icon_custom_emoji_id: '1234567890123456789',
+          },
+        ],
+      ],
+    };
+    expect(JSON.parse(received[0]?.body ?? '{}')).toMatchObject({
+      text: '🎁 سلام ✅',
+      entities: [entity],
+      reply_markup: replyMarkup,
+    });
+    expect(JSON.parse(received[1]?.body ?? '{}')).toMatchObject({
+      caption: '🎁 سلام ✅',
+      caption_entities: [entity],
+      reply_markup: replyMarkup,
+    });
+    expect(JSON.parse(received[1]?.body ?? '{}')).not.toHaveProperty('parse_mode');
+
+    received.length = 0;
+    refuseWith = 'Bad Request: CUSTOM_EMOJI_ID_INVALID';
+    refuseButtonIconOnly = true;
+    try {
+      const copied = await t.deliver(scope, {
+        chatId: '42',
+        botInstanceId: 'bot',
+        rendered: {
+          contentKind: 'COPY',
+          text: '',
+          buttons: [{ label: 'سایت', url: 'https://example.test', appearanceSlot: 'success' }],
+          source: { chatId: '@source', messageId: 7 },
+        },
+        media: null,
+      });
+      expect(copied.outcome).toBe('SENT');
+      expect(received.map((call) => call.path)).toEqual([
+        '/botTOKEN/copyMessage',
+        '/botTOKEN/copyMessage',
+      ]);
+      expect(JSON.parse(received[1]?.body ?? '{}')).toMatchObject({
+        from_chat_id: '@source',
+        message_id: 7,
+        reply_markup: { inline_keyboard: [[{ text: '✅ سایت', url: 'https://example.test' }]] },
+      });
+      expect(received[1]?.body).not.toContain('icon_custom_emoji_id');
+    } finally {
+      refuseWith = null;
+      refuseButtonIconOnly = false;
+    }
+  });
 
   it('renders the catalogue placeholders for the recipient, drops what is absent, and wraps it', async () => {
     const result = await transport().render(scope, {
@@ -268,7 +369,10 @@ describe('TelegramBroadcastTransport', () => {
       },
       media: null,
     };
-    const withRich = (mode: () => Promise<{ enabled: boolean; premiumEmoji: boolean }>) =>
+    const withRich = (
+      mode: () => Promise<{ enabled: boolean; premiumEmoji: boolean }>,
+      appearance?: TelegramOutboundAppearance,
+    ) =>
       new TelegramBroadcastTransport(
         { render: async (_scope, _key, values) => `📣\n${String(values.message)}` },
         { tokenForBotInstance: async () => 'TOKEN' },
@@ -276,6 +380,8 @@ describe('TelegramBroadcastTransport', () => {
         2_000,
         undefined,
         { modeFor: mode, now: () => new Date('2026-10-21T12:00:00Z') },
+        undefined,
+        appearance,
       );
 
     it('on: one sendRichMessage with the table block and the buttons inside it', async () => {
@@ -300,6 +406,42 @@ describe('TelegramBroadcastTransport', () => {
       expect(body.rich_message.blocks[2]?.buttons).toEqual([
         { text: 'Go', url: 'https://example.test' },
       ]);
+    });
+
+    it('keeps configured buttons in the rich bubble while rich custom emoji is disabled', async () => {
+      received.length = 0;
+      const appearance = new TelegramOutboundAppearance(
+        {
+          decorationFor: async () => ({
+            customEmoji: new Map([['success', '1234567890123456789']]),
+            eligible: true,
+          }),
+        },
+        { debug: () => undefined, warn: () => undefined },
+      );
+      const t = withRich(async () => ({ enabled: true, premiumEmoji: false }), appearance);
+      const result = await t.deliver(scope, {
+        ...textRequest,
+        rendered: {
+          ...textRequest.rendered,
+          buttons: [
+            {
+              label: '✅ Go',
+              url: 'https://example.test',
+              appearanceSlot: 'success',
+            },
+          ],
+        },
+      });
+      expect(result.outcome).toBe('SENT');
+      expect(received).toHaveLength(1);
+      expect(received[0]?.path).toBe('/botTOKEN/sendRichMessage');
+      const body = JSON.parse(received[0]?.body ?? '{}');
+      expect(body.rich_message.blocks.at(-1)).toMatchObject({
+        type: 'buttons',
+        buttons: [{ text: '✅ Go', url: 'https://example.test' }],
+      });
+      expect(body).not.toHaveProperty('reply_markup');
     });
 
     it('off, or unreadable: the ordinary message, the table as plain lines', async () => {

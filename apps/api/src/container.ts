@@ -53,6 +53,7 @@ import {
   NOTIFICATION_RULES,
   DIRECT_MESSAGE_FILE_RETENTION_DAYS,
   INCIDENT_SCHEDULER_INTERVAL_MS,
+  asId,
   canAdjustDeviceLimit,
   canChangeLocation,
   // Round N: the mass credit's notification renders the amount the ledger holds.
@@ -361,7 +362,10 @@ import { TelegramBackupDelivery } from './modules/platform/backup/infrastructure
 import { S3OffsiteUploader } from './modules/platform/backup/infrastructure/s3-offsite-uploader.js';
 import { OwnerSecurityAlerts } from './modules/platform/owner-alerts/application/owner-security-alerts.js';
 import { DrizzleOwnerAlertStore } from './modules/platform/owner-alerts/infrastructure/drizzle-owner-alert.store.js';
-import { RoutedBackupDelivery } from './modules/platform/backup/application/routed-backup-delivery.js';
+import {
+  RoutedBackupDelivery,
+  type RoutedBackupDeliveryDeps,
+} from './modules/platform/backup/application/routed-backup-delivery.js';
 import { BackupSchedulePolicy } from './modules/platform/backup/application/backup-schedule.js';
 import { OpsGroupBackupTopicAdapter } from './modules/control/ops-group/application/backup-topic.js';
 import {
@@ -450,6 +454,7 @@ import { DrizzleCustomerRepository } from './modules/commerce/customers/infrastr
 import { DrizzlePersonalDiscountRepository } from './modules/commerce/customers/infrastructure/drizzle-personal-discount.repository.js';
 import { DrizzleCustomerLocationOverrideRepository } from './modules/commerce/locations/infrastructure/drizzle-customer-location-override.repository.js';
 import { TelegramCustomerMessenger } from './modules/commerce/messaging/infrastructure/telegram-customer-messenger.js';
+import { TelegramOutboundAppearance } from './modules/commerce/messaging/infrastructure/telegram-outbound-appearance.js';
 import type { RichMessageSupport } from './modules/commerce/messaging/application/rich-messages.js';
 import { ProductService } from './modules/commerce/catalog/application/product.service.js';
 import { ProductDescriptionCaptureService } from './modules/commerce/catalog/application/product-description-capture.service.js';
@@ -656,6 +661,7 @@ import {
 import { DrizzleNightlyReportReader } from './modules/commerce/ops-log/infrastructure/drizzle-nightly-report.reader.js';
 import { IntlTimePeriodResolver } from './infrastructure/time/report-calendar.js';
 import { backupCaptionRenderer } from './modules/commerce/ops-log/application/backup-caption.js';
+import { decorateLeadingIcons } from './modules/commerce/messaging/application/appearance-render.js';
 import { OperationLog } from './modules/commerce/ops-log/application/operation-log.js';
 import { ServiceAlertLog } from './modules/commerce/ops-log/application/service-alert-log.js';
 import type { OpsLogLane } from './modules/commerce/ops-log/application/ports.js';
@@ -3905,6 +3911,7 @@ export function createContainer(
     resellers: resellerService,
     pricing: pricingService,
     services: serviceRepository,
+    operations: operationRepository,
     products: productRepository,
     addons: serviceAddonRepository,
     orders: orderRepository,
@@ -6813,6 +6820,18 @@ export function createContainer(
     // The SAME messenger every customer message goes through: the test message is decorated
     // by the same renderer, sent by the same transport, and read by the same classification.
     probe: customerMessenger,
+    buttonEmojiIds: async (scope) => {
+      const [inline, categories] = await Promise.all([
+        settingsResolver.valueOf<InlineButtonIcons>(scope, 'bot.inline_button_icons'),
+        settingsResolver.valueOf<CategoryIcons>(scope, 'bot.category_icons'),
+      ]);
+      return [
+        ...Object.values(inline).filter((id) => id !== undefined),
+        ...Object.values(categories).flatMap(({ before }) =>
+          before === undefined ? [] : [before],
+        ),
+      ];
+    },
     admins: {
       telegramUserIdOf: async (scope, adminId) =>
         (await admins.findById(scope, adminId as AdminId))?.telegramUserId ?? null,
@@ -7161,6 +7180,30 @@ export function createContainer(
    * transport (`telegramSend`), the tenant's template renderer and the bot-token source.
    */
   const broadcastRepository = new DrizzleBroadcastRepository(database.db);
+  const telegramOutboundAppearance = new TelegramOutboundAppearance(appearanceReader, logger);
+  const groupBackupChannel: RoutedBackupDeliveryDeps['channelFor'] = (target, scope) => {
+    const botId = target.botInstanceId;
+    return new TelegramBackupDelivery({
+      apiBaseUrl: config.TELEGRAM_API_BASE_URL,
+      token: target.token,
+      chatId: target.chatId,
+      messageThreadId: target.threadId,
+      timeoutMs: config.BACKUP_DELIVERY_TIMEOUT_MS,
+      ...(botId === undefined || isSystemContext(scope)
+        ? {}
+        : {
+            captionEmoji: async (text) =>
+              decorateLeadingIcons(
+                text,
+                await telegramOutboundAppearance.decorationFor(
+                  scope,
+                  asId<'BotInstanceId'>(botId),
+                  'BACKUP',
+                ),
+              ).entities,
+          }),
+    });
+  };
   const broadcastTransport = new TelegramBroadcastTransport(
     templateResolver,
     botInstances,
@@ -7173,6 +7216,7 @@ export function createContainer(
     richMessageSupport,
     // A refused rich broadcast is recorded like a refused screen: same code, same dedupe.
     opsLog,
+    telegramOutboundAppearance,
   );
   const broadcastFacts = new DrizzleRecipientFactsReader(
     database.db,
@@ -7959,10 +8003,10 @@ export function createContainer(
    * notifying recorder, so a connection that stops being able to send reaches an operator.
    */
   const businessConnectionRepository = new DrizzleBusinessConnectionRepository(database.db);
-  const businessTelegram = new TelegramBusinessGateway({
-    apiBaseUrl: config.TELEGRAM_API_BASE_URL,
-    timeoutMs: config.NOTIFICATION_SEND_TIMEOUT_MS,
-  });
+  const businessTelegram = new TelegramBusinessGateway(
+    { apiBaseUrl: config.TELEGRAM_API_BASE_URL, timeoutMs: config.NOTIFICATION_SEND_TIMEOUT_MS },
+    telegramOutboundAppearance,
+  );
   const businessConnections = new BusinessConnectionService({
     repository: businessConnectionRepository,
     telegram: businessTelegram,
@@ -8497,6 +8541,7 @@ export function createContainer(
           botInstances,
           config.TELEGRAM_API_BASE_URL,
           config.NOTIFICATION_SEND_TIMEOUT_MS,
+          telegramOutboundAppearance,
         );
 
   const notificationDispatcher = new NotificationDispatcher(
@@ -8980,14 +9025,7 @@ export function createContainer(
         installationTenantId === null
           ? null
           : { tenantId: installationTenantId, botInstanceId: null },
-      channelFor: (target) =>
-        new TelegramBackupDelivery({
-          apiBaseUrl: config.TELEGRAM_API_BASE_URL,
-          token: target.token,
-          chatId: target.chatId,
-          messageThreadId: target.threadId,
-          timeoutMs: config.BACKUP_DELIVERY_TIMEOUT_MS,
-        }),
+      channelFor: groupBackupChannel,
       dedicated: new TelegramBackupDelivery({
         apiBaseUrl: config.TELEGRAM_API_BASE_URL,
         token: config.BACKUP_TELEGRAM_BOT_TOKEN,
@@ -9328,14 +9366,7 @@ export function createContainer(
     opsGroup: new OpsGroupBackupTopicAdapter(opsGroups, opsGroupBots, () =>
       systemJobActor('hosted-backup-delivery', newCorrelationId(ids.uuid())),
     ),
-    channelFor: (target) =>
-      new TelegramBackupDelivery({
-        apiBaseUrl: config.TELEGRAM_API_BASE_URL,
-        token: target.token,
-        chatId: target.chatId,
-        messageThreadId: target.threadId,
-        timeoutMs: config.BACKUP_DELIVERY_TIMEOUT_MS,
-      }),
+    channelFor: groupBackupChannel,
     settings: settingsResolver,
     render: (scope, key, values) => templateResolver.render(scope, key, values, 'fa'),
     // Declared further down; read per tick, never at construction.

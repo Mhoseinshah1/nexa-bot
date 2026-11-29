@@ -91,6 +91,11 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
       response.end(JSON.stringify(answered.body));
       return;
     }
+    if (method === 'getCustomEmojiStickers') {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ ok: true, result: [{ custom_emoji_id: ID }] }));
+      return;
+    }
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ ok: true, result: true }));
   }
@@ -183,7 +188,7 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
     });
 
   /** The real messenger over the real appearance rows, as the container builds it. */
-  function messenger(scope: TenantContext) {
+  function messenger(scope: TenantContext, iconSlot: 'success' | 'wallet' = 'success') {
     const db = api.container.database.db;
     const reader = new CachedAppearanceReader(
       new DrizzleAppearanceRepository(db),
@@ -196,16 +201,17 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
       new DrizzleOperationalConditionReader(db),
       api.container.config.TELEGRAM_API_BASE_URL,
       api.container.config.NOTIFICATION_SEND_TIMEOUT_MS,
-      undefined,
+      { keyboardFor: async () => [[{ text: 'کیف پول', iconSlot, style: 'success' }]] },
       reader,
     );
     return {
-      send: (botInstanceId: BotInstanceId) =>
+      send: (botInstanceId: BotInstanceId, showMenu = false) =>
         built.send(scope, {
           chatId: '9',
           botInstanceId,
           templateKey: 'bot.order.settled',
           values: {},
+          ...(showMenu ? { keyboard: 'MAIN_MENU' as const } : {}),
         }),
     };
   }
@@ -404,6 +410,162 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
       APPEARANCE_ERROR_CODES.BOT_NOT_ACTIVE,
     );
     expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(0);
+  });
+
+  it('checks only this tenant’s keyboard emoji IDs without messaging or recording eligibility', async () => {
+    const unbound = await cookieFor('unbound', 'the-unbound-password');
+    const missing = '5368324170671202290';
+    const saved = await post(CONTROL_ROUTES.setting('bot.inline_button_icons'), unbound, {
+      idempotencyKey: 'raw-keyboard-config',
+      value: { main_menu: ID, 'wallet.open': missing },
+      expectedVersion: null,
+    });
+    expect(saved.statusCode).toBe(201);
+    expect(await view(unbound)).toMatchObject({
+      operatorTelegramBound: false,
+      hasKeyboardEmojiIds: true,
+    });
+    expect(await api.container.appearance.view(tenantB, adminActorFor(ownerB))).not.toHaveProperty(
+      'hasKeyboardEmojiIds',
+    );
+
+    const payload = {
+      idempotencyKey: 'raw-keyboard-test',
+      botInstanceId: BOT_A1,
+      verifyEmojiIds: true,
+    };
+    const result = await post(APPEARANCE_ROUTES.test, unbound, payload);
+    expect(result.statusCode).toBe(201);
+    expect(appearanceTestResponseSchema.parse(result.json())).toMatchObject({
+      bot: { id: BOT_A1, customEmojiTest: null },
+      decoratedSlots: 0,
+      emojiIdCheck: {
+        status: 'CHECKED',
+        keyboardIdsOnly: true,
+        missingSlots: [],
+        missingButtonIds: [missing],
+      },
+    });
+    expect((await post(APPEARANCE_ROUTES.test, unbound, payload)).json()).toEqual(result.json());
+    expect((await view(unbound)).bots.find((bot) => bot.id === BOT_A1)?.customEmojiTest).toBeNull();
+    expect(calls).toEqual([
+      { method: 'getCustomEmojiStickers', body: { custom_emoji_ids: [ID, missing] } },
+    ]);
+  });
+
+  it('requires an echoed keyboard icon, preserves the text verdict and scopes the proof to one bot', async () => {
+    const owner = await cookieFor('owner', 'the-owners-real-password');
+    const unbound = await cookieFor('unbound', 'the-unbound-password');
+    await save(owner, 'success', { customEmojiId: ID, enabled: true, expectedVersion: null });
+    const probe = { botInstanceId: BOT_A1, keyboardProbe: true };
+
+    const blocked = await post(APPEARANCE_ROUTES.test, unbound, {
+      ...probe,
+      idempotencyKey: 'keyboard-unbound',
+    });
+    expect(blocked.statusCode).toBe(412);
+    expect(calls).toEqual([]);
+
+    const stripped = await post(APPEARANCE_ROUTES.test, owner, {
+      ...probe,
+      idempotencyKey: 'keyboard-stripped',
+    });
+    expect(appearanceTestResponseSchema.parse(stripped.json())).toMatchObject({
+      keyboardProbe: 'UNCONFIRMED',
+    });
+    expect((await view(owner)).bots[0]).not.toHaveProperty('keyboardEmojiEligible');
+
+    answerSend = () => ({
+      status: 200,
+      body: { ok: true, result: { message_id: 3, reply_markup: calls.at(-1)?.body.reply_markup } },
+    });
+    const payload = { ...probe, idempotencyKey: 'keyboard-confirmed' };
+    const verified = await post(APPEARANCE_ROUTES.test, owner, payload);
+    expect(appearanceTestResponseSchema.parse(verified.json())).toMatchObject({
+      bot: { id: BOT_A1, customEmojiTest: null, keyboardEmojiEligible: true },
+      keyboardProbe: 'VERIFIED',
+      decoratedSlots: 0,
+    });
+    expect((await post(APPEARANCE_ROUTES.test, owner, payload)).json()).toEqual(verified.json());
+    expect(calls).toHaveLength(2);
+    expect(calls.at(-1)?.body).toMatchObject({
+      chat_id: OPERATOR_TELEGRAM_ID,
+      reply_markup: {
+        inline_keyboard: [[{ icon_custom_emoji_id: ID, copy_text: { text: expect.any(String) } }]],
+      },
+    });
+    expect(calls.at(-1)?.body).not.toHaveProperty('entities');
+
+    const fresh = messenger(tenantA);
+    await fresh.send(BOT_A1, true);
+    const accepted = calls.at(-1)?.body;
+    expect(accepted).toMatchObject({
+      reply_markup: {
+        keyboard: [[{ text: 'کیف پول', style: 'success', icon_custom_emoji_id: ID }]],
+      },
+    });
+    expect(accepted).not.toHaveProperty('entities');
+    await api.container.database.db.execute(
+      sql`UPDATE bot_instances SET status = 'ACTIVE' WHERE id = ${BOT_A2}`,
+    );
+    expect(await fresh.send(BOT_A2, true)).toMatchObject({ outcome: 'DELIVERED' });
+    expect(calls.at(-1)?.body).toMatchObject({
+      reply_markup: { keyboard: [[{ text: 'کیف پول', style: 'success' }]] },
+    });
+    expect(JSON.stringify(calls.at(-1)?.body)).not.toContain('icon_custom_emoji_id');
+    expect(
+      (await api.container.appearance.view(tenantB, adminActorFor(ownerB))).bots[0],
+    ).not.toHaveProperty('keyboardEmojiEligible');
+  });
+
+  it('turns off a definitively denied keyboard icon after a successful plain retry without disabling text emoji', async () => {
+    const owner = await cookieFor('owner', 'the-owners-real-password');
+    // Use distinct slots so this send carries a custom button icon with an ordinary text body.
+    await save(owner, 'success', { customEmojiId: ID, enabled: true, expectedVersion: null });
+    const tested = await post(APPEARANCE_ROUTES.test, owner, {
+      botInstanceId: BOT_A1,
+      idempotencyKey: 'text-test-accepted',
+    });
+    expect(appearanceTestResponseSchema.parse(tested.json()).bot.customEmojiTest?.outcome).toBe(
+      'SENT',
+    );
+    answerSend = () => ({
+      status: 200,
+      body: { ok: true, result: { message_id: 3, reply_markup: calls.at(-1)?.body.reply_markup } },
+    });
+    const keyboard = await post(APPEARANCE_ROUTES.test, owner, {
+      botInstanceId: BOT_A1,
+      keyboardProbe: true,
+      idempotencyKey: 'keyboard-test-accepted',
+    });
+    expect(appearanceTestResponseSchema.parse(keyboard.json()).keyboardProbe).toBe('VERIFIED');
+    await save(owner, 'success', { customEmojiId: null, enabled: true, expectedVersion: 1 });
+    await save(owner, 'wallet', { customEmojiId: ID, enabled: true, expectedVersion: null });
+    calls = [];
+    answerSend = () =>
+      JSON.stringify(calls.at(-1)?.body).includes('icon_custom_emoji_id')
+        ? {
+            status: 400,
+            body: { ok: false, error_code: 400, description: 'Bad Request: CUSTOM_EMOJI_INVALID' },
+          }
+        : { status: 200, body: { ok: true, result: { message_id: 4 } } };
+    const fresh = messenger(tenantA, 'wallet');
+    expect(await fresh.send(BOT_A1, true)).toMatchObject({ outcome: 'DELIVERED' });
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.body).toMatchObject({
+      reply_markup: { keyboard: [[{ icon_custom_emoji_id: ID }]] },
+    });
+    expect(calls[1]?.body).toMatchObject({
+      reply_markup: { keyboard: [[{ text: 'کیف پول', style: 'success' }]] },
+    });
+    expect(JSON.stringify(calls[1]?.body)).not.toContain('icon_custom_emoji_id');
+    await fresh.send(BOT_A1, true);
+    expect(calls).toHaveLength(3);
+    const first = (await view(owner)).bots[0];
+    expect(first).toMatchObject({
+      customEmojiTest: { outcome: 'SENT' },
+      keyboardEmojiEligible: false,
+    });
   });
 
   it('sends a real decorated test to the operator’s own chat, records Telegram’s answer on THAT bot, and only then decorates', async () => {

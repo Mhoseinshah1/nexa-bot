@@ -216,6 +216,8 @@ export const botInstances = pgTable(
     customEmojiTestedAt: timestamptz('custom_emoji_tested_at'),
     customEmojiTestOutcome: text('custom_emoji_test_outcome'),
     customEmojiTestErrorCode: text('custom_emoji_test_error_code'),
+    // NULL preserves the original text-test gate until a keyboard verdict exists.
+    keyboardEmojiEligible: boolean('keyboard_emoji_eligible'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
   },

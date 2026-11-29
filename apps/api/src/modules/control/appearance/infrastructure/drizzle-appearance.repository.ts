@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
 import {
   asId,
   isAppearanceSlot,
@@ -22,7 +22,7 @@ import {
   type AppearanceDecoration,
 } from '../../../commerce/messaging/application/appearance-render.js';
 import type { AppearanceReader } from '../../../commerce/messaging/application/ports.js';
-import { isCustomEmojiEligible } from '../application/eligibility.js';
+import { isCustomEmojiEligible, isKeyboardEmojiEligible } from '../application/eligibility.js';
 import type {
   AppearanceBotRecord,
   AppearanceRepository,
@@ -57,6 +57,7 @@ const BOT_COLUMNS = {
   testedAt: botInstances.customEmojiTestedAt,
   outcome: botInstances.customEmojiTestOutcome,
   errorCode: botInstances.customEmojiTestErrorCode,
+  keyboardEmojiEligible: botInstances.keyboardEmojiEligible,
 };
 
 type BotRow = {
@@ -66,6 +67,7 @@ type BotRow = {
   testedAt: Date | null;
   outcome: string | null;
   errorCode: string | null;
+  keyboardEmojiEligible: boolean | null;
 };
 
 function toBot(row: BotRow): AppearanceBotRecord {
@@ -73,6 +75,9 @@ function toBot(row: BotRow): AppearanceBotRecord {
     id: asId<'BotInstanceId'>(row.id) as BotInstanceId,
     username: row.username,
     status: row.status as BotInstanceStatus,
+    ...(row.keyboardEmojiEligible === null
+      ? {}
+      : { keyboardEmojiEligible: row.keyboardEmojiEligible }),
     test:
       row.testedAt === null || row.outcome === null
         ? null
@@ -253,6 +258,27 @@ export class DrizzleAppearanceRepository implements AppearanceRepository {
       .returning({ id: botInstances.id });
     return updated.length > 0;
   }
+
+  async recordKeyboardEligibility(
+    scope: ScopeContext,
+    botInstanceId: BotInstanceId,
+    eligible: boolean,
+    tx?: unknown,
+  ): Promise<boolean> {
+    const updated = await executorOf(this.db, tx)
+      .update(botInstances)
+      .set({ keyboardEmojiEligible: eligible })
+      .where(
+        and(
+          eq(botInstances.tenantId, requireTenantId(scope)),
+          eq(botInstances.id, botInstanceId),
+          // A refusal of legacy shared eligibility continues through the text verdict.
+          eligible ? undefined : isNotNull(botInstances.keyboardEmojiEligible),
+        ),
+      )
+      .returning({ id: botInstances.id });
+    return updated.length > 0;
+  }
 }
 
 /** How long one bot's decoration is reused before the rows are read again. */
@@ -278,7 +304,7 @@ export class CachedAppearanceReader implements AppearanceReader {
   constructor(
     private readonly repository: Pick<
       AppearanceRepository,
-      'listSlots' | 'listBots' | 'recordTest'
+      'listSlots' | 'listBots' | 'recordTest' | 'recordKeyboardEligibility'
     >,
     private readonly clock: Clock,
   ) {}
@@ -294,12 +320,15 @@ export class CachedAppearanceReader implements AppearanceReader {
 
     const bots = await this.repository.listBots(scope);
     const bot = bots.find((one) => one.id === botInstanceId);
-    // Untested is not eligible. Never assumed: the Bot API grants custom emoji per bot and
-    // answers nothing in advance, so only a recorded `SENT` decorates. The builder's
-    // Inspector asks the same predicate.
-    const decoration = isCustomEmojiEligible(bot)
-      ? await this.configuredDecoration(scope)
-      : NO_DECORATION;
+    const textEligible = isCustomEmojiEligible(bot);
+    const keyboardEligible = isKeyboardEmojiEligible(bot);
+    const configured =
+      textEligible || keyboardEligible ? await this.configuredDecoration(scope) : NO_DECORATION;
+    const textDecoration = textEligible ? configured : NO_DECORATION;
+    const decoration =
+      textEligible === keyboardEligible
+        ? textDecoration
+        : { ...textDecoration, keyboard: keyboardEligible ? configured : NO_DECORATION };
     this.cache.set(key, { decoration, staleAt: now + APPEARANCE_CACHE_TTL_MS });
     return decoration;
   }
@@ -315,12 +344,21 @@ export class CachedAppearanceReader implements AppearanceReader {
     return { customEmoji, eligible: true };
   }
 
-  async recordRuntimeRefusal(scope: TenantContext, botInstanceId: BotInstanceId): Promise<void> {
-    await this.repository.recordTest(scope, botInstanceId, {
-      testedAt: this.clock.now(),
-      outcome: 'REJECTED',
-      errorCode: 'appearance.custom_emoji_refused',
-    });
+  async recordRuntimeRefusal(
+    scope: TenantContext,
+    botInstanceId: BotInstanceId,
+    surface: 'TEXT' | 'KEYBOARD' | 'BOTH' = 'TEXT',
+  ): Promise<void> {
+    const independentKeyboard =
+      surface !== 'TEXT' &&
+      (await this.repository.recordKeyboardEligibility(scope, botInstanceId, false));
+    if (surface !== 'KEYBOARD' || !independentKeyboard) {
+      await this.repository.recordTest(scope, botInstanceId, {
+        testedAt: this.clock.now(),
+        outcome: 'REJECTED',
+        errorCode: 'appearance.custom_emoji_refused',
+      });
+    }
     this.cache.delete(`${scope.tenantId}:${botInstanceId}`);
   }
 

@@ -1,6 +1,7 @@
 import {
   APPEARANCE_MARKER_EXPRESSION_SOURCE,
   APPEARANCE_SLOT_FALLBACKS,
+  APPEARANCE_SLOTS,
   isAppearanceSlot,
   parseCustomEmojiMarkerBody,
   type AppearanceSlot,
@@ -58,6 +59,8 @@ export interface CustomEmojiEntity {
  */
 export interface AppearanceDecoration {
   readonly customEmoji: ReadonlyMap<AppearanceSlot, string>;
+  /** When the sending bot's keyboard capability differs from its text capability. */
+  readonly keyboard?: Pick<AppearanceDecoration, 'customEmoji' | 'eligible'>;
   /**
    * Phase 2 Item 3: whether the bot this decoration is for may carry custom emoji at all —
    * its appearance test answered `SENT` — even when no slot is configured. What a button
@@ -68,6 +71,10 @@ export interface AppearanceDecoration {
 }
 
 export const NO_DECORATION: AppearanceDecoration = { customEmoji: new Map(), eligible: false };
+
+export function keyboardAppearance(decoration: AppearanceDecoration): AppearanceDecoration {
+  return decoration.keyboard ?? decoration;
+}
 
 /**
  * Whether a decoration's bot may carry custom emoji — a raw-id button icon included. Only
@@ -234,3 +241,39 @@ export function maskAppearanceMarkers(rendered: string): {
 /** Plane 15 private use: U+F0000 … U+FFFFD, each a surrogate pair in UTF-16. */
 const MASK_BASE = 0xf0000;
 const MASK = /[\uDB80-\uDBBF][\uDC00-\uDFFF]/g;
+
+const leadingSlots = new Map(
+  APPEARANCE_SLOTS.map((slot) => [APPEARANCE_SLOT_FALLBACKS[slot], slot] as const).reverse(),
+);
+
+/** A configured glyph may replace an identical leading fallback without adding a second icon. */
+export function leadingAppearance(text: string, decoration: AppearanceDecoration) {
+  const end = text.indexOf(' ');
+  if (end <= 0 || end === text.length - 1) return null;
+  const slot = leadingSlots.get(text.slice(0, end));
+  if (slot === undefined) return null;
+  const id = decoration.customEmoji.get(slot);
+  return id === undefined ? null : { id, slot, remaining: text.slice(end + 1) };
+}
+
+/** Decorate literal text without interpreting markers or changing the original characters. */
+export function decorateLeadingIcons(
+  text: string,
+  decoration: AppearanceDecoration,
+): DecoratedText {
+  const entities: CustomEmojiEntity[] = [];
+  let offset = 0;
+  for (const line of text.split('\n')) {
+    const icon = leadingAppearance(line, decoration);
+    if (icon !== null) {
+      entities.push({
+        type: 'custom_emoji',
+        custom_emoji_id: icon.id,
+        offset,
+        length: line.length - icon.remaining.length - 1,
+      });
+    }
+    offset += line.length + 1;
+  }
+  return { text, entities, decorated: entities.length };
+}

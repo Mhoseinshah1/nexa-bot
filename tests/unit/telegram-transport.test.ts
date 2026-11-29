@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { asId } from '@nexa/contracts';
+import { TelegramOutboundAppearance } from '../../apps/api/src/modules/commerce/messaging/infrastructure/telegram-outbound-appearance';
 import { TelegramNotificationTransport } from '../../apps/api/src/modules/control/notifications/infrastructure/telegram-transport';
 import { TelegramOpsGroup } from '../../apps/api/src/modules/control/ops-group/infrastructure/telegram-ops-group';
 import type { OutboundMessage } from '../../apps/api/src/modules/control/notifications/application/ports';
@@ -18,7 +20,10 @@ import type { OutboundMessage } from '../../apps/api/src/modules/control/notific
 describe('the Telegram notification transport', () => {
   const tokensAskedFor: string[] = [];
   const bots = {
-    activeTokenForTenant: async () => 'test-token',
+    activeTelegramBotForTenant: async () => ({
+      id: asId<'BotInstanceId'>('synthetic-bot'),
+      token: 'test-token',
+    }),
     tokenForBotInstance: async (_scope: unknown, id: string) => {
       tokensAskedFor.push(id);
       return 'group-bot-token';
@@ -47,6 +52,43 @@ describe('the Telegram notification transport', () => {
   it('reports a success', async () => {
     respond(200, { ok: true });
     expect(await transport.send(message)).toEqual({ outcome: 'SUCCEEDED' });
+  });
+
+  it('decorates legacy messages with the same bot row that supplied their token', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response(JSON.stringify({ ok: true, result: { message_id: 1 } })));
+    vi.stubGlobal('fetch', fetch);
+    const decorationFor = vi.fn(async () => ({
+      customEmoji: new Map([['success', '1234567890123456789']] as const),
+      eligible: true,
+    }));
+    const appearance = new TelegramOutboundAppearance(
+      { decorationFor },
+      {
+        debug: vi.fn(),
+        warn: vi.fn(),
+      },
+    );
+    const decorated = new TelegramNotificationTransport(
+      bots,
+      'https://telegram.invalid',
+      1000,
+      appearance,
+    );
+    expect(await decorated.send({ ...message, text: '✅ finished' })).toEqual({
+      outcome: 'SUCCEEDED',
+    });
+    expect(decorationFor).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: message.tenantId }),
+      'synthetic-bot',
+    );
+    expect(String(fetch.mock.calls[0]?.[0])).toMatch(/\/bottest-token\/sendMessage$/u);
+    expect(JSON.parse(fetch.mock.calls[0]?.[1]?.body as string)).toMatchObject({
+      chat_id: '-100999',
+      text: '✅ finished',
+      entities: [{ offset: 0, custom_emoji_id: '1234567890123456789' }],
+    });
   });
 
   it('honours the retry_after Telegram asks for', async () => {
@@ -150,7 +192,7 @@ describe('the Telegram notification transport', () => {
 
   it('fails permanently when the tenant has no bot to send from', async () => {
     const withoutBot = new TelegramNotificationTransport(
-      { activeTokenForTenant: async () => null, tokenForBotInstance: async () => null },
+      { activeTelegramBotForTenant: async () => null, tokenForBotInstance: async () => null },
       'https://telegram.invalid',
       1000,
     );

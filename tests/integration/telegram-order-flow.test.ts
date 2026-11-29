@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { ProductCategoryId } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
   TELEGRAM_SECRET_TOKEN_HEADER,
@@ -464,6 +464,15 @@ describe('the customer purchase flow over Telegram', () => {
     const ICON = '5368324170671202286';
     const GENERIC_ICON = '5368324170671202287';
     type Cell = { text: string; callback_data: string; icon_custom_emoji_id?: string };
+    let resetWalletSlot: (() => Promise<void>) | undefined;
+
+    afterEach(async () => {
+      // Database fixture resets leave the shared container's appearance cache alive.
+      const reset = resetWalletSlot;
+      resetWalletSlot = undefined;
+      await reset?.();
+    });
+
     const setup = async (eligible: boolean) => {
       const owner = adminActorFor(
         await createAdmin(api.container, tenantA, {
@@ -480,12 +489,18 @@ describe('the customer purchase flow over Telegram', () => {
                custom_emoji_test_outcome = ${eligible ? 'SENT' : null}
          WHERE id = ${BOT_A}`);
       // Saving a slot drops the appearance reader's 30-second cache for the tenant.
-      await api.container.appearance.saveSlot(tenantA, owner, 'wallet', {
+      const saved = await api.container.appearance.saveSlot(tenantA, owner, 'wallet', {
         idempotencyKey: `tg-icons-slot-${String(eligible)}`,
         customEmojiId: '5368324170671202299',
         enabled: true,
         expectedVersion: null,
       });
+      resetWalletSlot = async () => {
+        await api.container.appearance.resetSlot(tenantA, owner, 'wallet', {
+          idempotencyKey: `tg-icons-slot-reset-${String(eligible)}`,
+          expectedVersion: saved.slot.version,
+        });
+      };
       const set = (key: 'bot.category_icons' | 'bot.inline_button_icons', value: unknown) =>
         api.container.settingsService.set(tenantA, owner, {
           key,

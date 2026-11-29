@@ -21,6 +21,7 @@ export type OpsGroupBackupRoute =
       readonly kind: 'ROUTED';
       readonly chatId: string;
       readonly threadId: number;
+      readonly botInstanceId?: string;
       /** The group's own bot. Never leaves the process; never in a detail or a log. */
       readonly token: string;
     };
@@ -59,11 +60,10 @@ export interface RoutedBackupDeliveryDeps {
   /** The installation's tenant; null before provisioning, when no group can exist. */
   readonly scope: () => ScopeContext | null;
   /** A channel into one chat and thread, from one bot. */
-  readonly channelFor: (target: {
-    readonly token: string;
-    readonly chatId: string;
-    readonly threadId: number;
-  }) => Pick<BackupDeliveryChannel, 'sendDocument' | 'sendMessage'>;
+  readonly channelFor: (
+    target: Extract<OpsGroupBackupRoute, { kind: 'ROUTED' }>,
+    scope: ScopeContext,
+  ) => Pick<BackupDeliveryChannel, 'sendDocument' | 'sendMessage'>;
   /** `BACKUP_TELEGRAM_CHAT_ID` + `BACKUP_TELEGRAM_BOT_TOKEN`: the explicit fallback. */
   readonly dedicated: BackupDeliveryChannel;
   readonly clock: Clock;
@@ -189,12 +189,12 @@ export class RoutedBackupDelivery implements BackupDeliveryRouter {
       ) => Promise<DeliveryAttempt>,
     ): Promise<DeliveryAttempt> => {
       let target = first;
-      let attempt = await call(this.deps.channelFor(target));
+      let attempt = await call(this.deps.channelFor(target, scope));
       if (attempt.state === 'FAILED_DEFINITIVE' && attempt.topicMissing === true) {
         const again = await this.reroute(scope, target.threadId);
         if (again !== null) {
           target = again;
-          attempt = await call(this.deps.channelFor(target));
+          attempt = await call(this.deps.channelFor(target, scope));
         }
       }
       if (attempt.state === 'SUCCEEDED') {

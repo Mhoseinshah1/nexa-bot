@@ -59,7 +59,7 @@ export interface ExpectedWebhookSecretDigests {
 }
 
 export interface BotManagementRepository {
-  /** The tenant's bots, oldest first — the order `activeTokenForTenant` resolves in. */
+  /** The tenant's bots, oldest first — the order `activeTelegramBotForTenant` resolves in. */
   listManaged(
     scope: ScopeContext,
     expected: ExpectedWebhookSecretDigests | null,

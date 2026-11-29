@@ -14,9 +14,12 @@ import { migrationsFolder } from '../../../../infrastructure/persistence/migrati
 import type { KdfProfile } from '../../../../infrastructure/crypto/kek.js';
 import type { PermissionGuard } from '../../access/application/permission-guard.js';
 import type { OwnerExportAlerts } from '../../owner-alerts/application/ports.js';
-import type { BackupDeliveryChannel, BackupRunRepository } from '../../backup/application/ports.js';
+import type { BackupRunRepository } from '../../backup/application/ports.js';
 import type { OpsGroupBackupTopic } from '../../backup/application/routed-backup-delivery.js';
-import { HostedGroupArchiveDelivery } from '../../backup/application/hosted-group-delivery.js';
+import {
+  HostedGroupArchiveDelivery,
+  type HostedGroupDeliveryDeps,
+} from '../../backup/application/hosted-group-delivery.js';
 import {
   TenantArchiveService,
   TenantRestoreService,
@@ -76,11 +79,7 @@ export function buildHostedBackups(deps: {
   readonly ownerAlerts?: OwnerExportAlerts;
   /** The ops group's backups topic, asked in the HOSTED tenant's scope (its own group). */
   readonly opsGroup: Pick<OpsGroupBackupTopic, 'route' | 'delivered'>;
-  readonly channelFor: (target: {
-    readonly token: string;
-    readonly chatId: string;
-    readonly threadId: number;
-  }) => Pick<BackupDeliveryChannel, 'sendDocument'>;
+  readonly channelFor: HostedGroupDeliveryDeps['channelFor'];
   readonly settings: { valueOf<T>(scope: TenantContext, key: SettingKey): Promise<T> };
   readonly render: (
     scope: TenantContext,

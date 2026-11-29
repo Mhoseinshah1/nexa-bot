@@ -1947,6 +1947,115 @@ describe('a customer manages the service they bought', () => {
     expect(afterTwo?.trafficLimitBytes).toBe((before?.trafficLimitBytes ?? 0n) + 20_000_000_000n);
   });
 
+  it('keeps a completed resume when an add-on verification returns an older disabled snapshot', async () => {
+    const service = await activeService('allowance-resume');
+    await runtime().handle(tenantA, systemActor('bot'), tapUpdate(`uq:${service.id}`));
+    await ctx.container.provisionerLoop.tick();
+    const account = panel.users.get(service.username);
+    expect(account?.status).toBe('disabled');
+
+    const addon = await offeredAddon('ADD_TRAFFIC', { trafficBytes: 10_000_000_000n }, 'resume');
+    await fund('allowance-resume');
+    await buy(service.id, 'ADD_TRAFFIC', addon, 'allowance-resume');
+    const paidBalance = await ctx.container.wallet.balance(tenantA, owner, customerA);
+    panel.behaviour = 'modify-html';
+    await ctx.container.provisioner.runOnce(tenantA);
+    panel.behaviour = 'healthy';
+    const pending = await operationOf(service.id, 'ADD_TRAFFIC');
+    expect(pending?.state).toBe('UNKNOWN');
+    if (account === undefined || pending?.target?.trafficLimitBytes == null) {
+      throw new Error('expected an unknown allowance write to the suspended account');
+    }
+    // The write took effect, but its response was unusable to the provisioner.
+    account.dataLimit = Number(pending.target.trafficLimitBytes);
+    await ctx.container.database.db.execute(sql`
+      UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+       WHERE id = ${pending.id} AND state = 'UNKNOWN'`);
+
+    const userPath = `/api/user/${encodeURIComponent(service.username)}`;
+    const lookups = () =>
+      panel.requests.filter(({ method, path }) => method === 'GET' && path === userPath).length;
+    const beforeLookup = lookups();
+    const release = panel.holdUserReads();
+    const verification = ctx.container.provisioner.runOnce(tenantA);
+    try {
+      await expect.poll(lookups).toBe(beforeLookup + 1);
+      await runtime().handle(tenantA, systemActor('bot'), tapUpdate(`eq:${service.id}`));
+      await ctx.container.provisioner.runOnce(tenantA);
+      expect((await operationOf(service.id, 'RESUME'))?.state).toBe('SUCCEEDED');
+      expect(account.status).toBe('active');
+      expect((await services.findById(tenantA, service.id))?.state).toBe('ACTIVE');
+    } finally {
+      release();
+      await verification;
+    }
+
+    expect(await services.findById(tenantA, service.id)).toMatchObject({
+      state: 'ACTIVE',
+      trafficLimitBytes: pending.target.trafficLimitBytes,
+    });
+    expect((await operationOf(service.id, 'ADD_TRAFFIC'))?.state).toBe('SUCCEEDED');
+    expect(await ctx.container.wallet.balance(tenantA, owner, customerA)).toEqual(paidBalance);
+  });
+
+  it('preserves manual suspension when expiry overlaps verification of a paid time add-on', async () => {
+    const service = await activeService('allowance-expiry-suspension');
+    await runtime().handle(tenantA, systemActor('bot'), tapUpdate(`uq:${service.id}`));
+    await ctx.container.provisionerLoop.tick();
+    const account = panel.users.get(service.username);
+    const before = await services.findById(tenantA, service.id);
+    if (account === undefined || before === null) throw new Error('expected a suspended account');
+    expect(account.status).toBe('disabled');
+    expect(before.state).toBe('SUSPENDED');
+
+    const oldExpiry = new Date(Math.floor(Date.now() / 1000) * 1000 + 60_000);
+    account.expire = Math.floor(oldExpiry.getTime() / 1000);
+    await ctx.container.database.db.execute(
+      sql`UPDATE services SET expires_at = ${oldExpiry.toISOString()}::timestamptz WHERE id = ${service.id}`,
+    );
+    const addon = await offeredAddon('ADD_TIME', { durationDays: 15 }, 'expiry-suspension');
+    await fund('expiry-suspension');
+    await buy(service.id, 'ADD_TIME', addon, 'expiry-suspension');
+    const paidBalance = await ctx.container.wallet.balance(tenantA, owner, customerA);
+    panel.behaviour = 'modify-html';
+    await ctx.container.provisioner.runOnce(tenantA);
+    panel.behaviour = 'healthy';
+    const pending = await operationOf(service.id, 'ADD_TIME');
+    if (pending?.target?.expiresAt == null) throw new Error('expected a frozen add-on expiry');
+    expect(pending.state).toBe('UNKNOWN');
+    account.expire = Math.floor(pending.target.expiresAt.getTime() / 1000);
+    await ctx.container.database.db.execute(sql`
+      UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+       WHERE id = ${pending.id} AND state = 'UNKNOWN'`);
+
+    const userPath = `/api/user/${encodeURIComponent(service.username)}`;
+    const lookups = () =>
+      panel.requests.filter(({ method, path }) => method === 'GET' && path === userPath).length;
+    const beforeLookup = lookups();
+    const release = panel.holdUserReads();
+    const verification = ctx.container.provisioner.runOnce(tenantA);
+    try {
+      await expect.poll(lookups).toBe(beforeLookup + 1);
+      await ctx.container.uow.run(tenantA, (tx) =>
+        services.expireDue(tenantA, new Date(oldExpiry.getTime() + 1_000), 10, tx),
+      );
+      expect((await services.findById(tenantA, service.id))?.state).toBe('EXPIRED');
+    } finally {
+      release();
+      await verification;
+    }
+
+    expect(await services.findById(tenantA, service.id)).toMatchObject({
+      state: 'SUSPENDED',
+      expiresAt: pending.target.expiresAt,
+      trafficLimitBytes: before.trafficLimitBytes,
+      trafficUsedBytes: before.trafficUsedBytes,
+    });
+    expect(account.status).toBe('disabled');
+    expect((await operationOf(service.id, 'ADD_TIME'))?.state).toBe('SUCCEEDED');
+    expect(await ctx.container.wallet.balance(tenantA, owner, customerA)).toEqual(paidBalance);
+  });
+
   it('refuses at settlement when the panel stopped being able to do it', async () => {
     /*
      * The window between confirming a quote and paying for it is real for the PANEL too,

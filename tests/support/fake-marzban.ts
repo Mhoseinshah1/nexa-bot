@@ -74,6 +74,8 @@ export interface FakeMarzbanUser {
   expire: number | null;
   dataLimit: number | null;
   usedTraffic: number;
+  /** Expose stock Marzban's explicit absence of a queued plan when needed by a test. */
+  nextPlan?: null;
   /**
    * `online_at` exactly as v0.8.4 serialises it: a NAIVE UTC ISO time with no offset
    * (`datetime.utcnow()` in `app/jobs/record_usages.py`, through pydantic), or `null` for an
@@ -388,6 +390,7 @@ export async function startFakeMarzban(options: FakeMarzbanOptions = {}): Promis
       expire: user.expire,
       data_limit: user.dataLimit,
       used_traffic: user.usedTraffic,
+      ...(user.nextPlan === undefined ? {} : { next_plan: user.nextPlan }),
       lifetime_used_traffic: user.usedTraffic,
       online_at: user.onlineAt,
       links,
