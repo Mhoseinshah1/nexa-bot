@@ -1077,6 +1077,12 @@ export type ProviderCredentials =
 export interface ProviderTarget {
   readonly baseUrl: string;
   readonly credentials: ProviderCredentials;
+  /** Present only for persisted panel credentials. Partitions reusable sessions. */
+  readonly authenticationScope?: {
+    readonly tenantId: string;
+    readonly panelId: string;
+    readonly credentialRevision: string;
+  };
 }
 
 /**
