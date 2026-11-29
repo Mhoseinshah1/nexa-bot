@@ -1519,10 +1519,10 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       ) {
         ownIconCategories.push(category);
       }
-      // Explicit registry and category settings keep their existing precedence. Other
-      // template buttons may use a configured semantic slot in place of its Unicode prefix.
+      // Registered buttons use their own icon settings, including the plain default.
+      // A template button outside the registry may use a slot for its Unicode prefix.
       const semantic =
-        icon === null && category === undefined && button.label.kind === 'TEMPLATE'
+        button.inline === undefined && button.label.kind === 'TEMPLATE'
           ? leadingAppearance(ordinaryText, decoration)
           : null;
       const text = semantic?.remaining ?? ordinaryText;
