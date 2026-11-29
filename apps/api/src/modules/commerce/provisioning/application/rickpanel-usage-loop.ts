@@ -1,5 +1,4 @@
 import type { Clock, Logger, TenantContext, UnitOfWork } from '@nexa/contracts';
-import type { Redis } from 'ioredis';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { guardedTick } from '../../../../infrastructure/lifecycle/loop-guard.js';
 import {
@@ -21,7 +20,11 @@ const CYCLE_LIMIT_MS = 30 * 60_000;
 interface RickpanelUsageDeps {
   readonly scope: LoopTenantScope;
   readonly clock: Clock;
-  readonly redis: Pick<Redis, 'set'>;
+  readonly claimCadence: (
+    scope: TenantContext,
+    panelId: string,
+    intervalMs: number,
+  ) => Promise<boolean>;
   readonly uow: UnitOfWork<TransactionScope>;
   readonly scopeActivity: ScopeActivityReader;
   readonly panels: Pick<PanelRepository, 'find'>;
@@ -85,14 +88,7 @@ export class RickpanelUsageLoop {
       this.panelCursor.set(tenantId, panelId);
       // The distributed cadence claim prevents duplicate cycles. The existing PostgreSQL
       // read gate also serializes bulk with migration inventory on the same panel origin.
-      const claimed = await this.deps.redis.set(
-        `nexa:rickpanel-usage:v1:${tenantId}:${panelId}`,
-        'scheduled',
-        'PX',
-        interval,
-        'NX',
-      );
-      if (claimed !== 'OK') continue;
+      if (!(await this.deps.claimCadence(scope, panelId, interval))) continue;
       await this.sync(scope, panelId, panels.length);
       return;
     }
