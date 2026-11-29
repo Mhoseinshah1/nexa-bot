@@ -25,6 +25,7 @@ import {
   miniAppServiceNoteRequestSchema,
   miniAppServiceSearchRequestSchema,
   miniAppServiceQuoteRequestSchema,
+  renewalBrowseQuerySchema,
   miniAppUsageQuerySchema,
   type MiniAppAutoRenew,
   type MiniAppOrder,
@@ -305,12 +306,17 @@ export class MiniAppServicesController {
     if (!(MINIAPP_SERVICE_ACTIONS as readonly string[]).includes(kind)) throw notFound();
     const action = kind as MiniAppServiceAction;
     const service = await this.ownService(call, serviceId);
+    const browse =
+      action === 'RENEW' ? parseWith(renewalBrowseQuerySchema, request.query ?? {}) : undefined;
     const offer = await this.container.commercialActions.offer(
       call.context.scope,
       call.actor,
       call.context.customer.id,
       service.id,
       action,
+      browse?.browse === '1'
+        ? { categoryId: browse.categoryId ?? null, page: browse.page }
+        : undefined,
     );
     const options: MiniAppServiceOffer['options'][number][] = [];
     if (action === 'RENEW') {
@@ -347,7 +353,22 @@ export class MiniAppServicesController {
         });
       }
     }
-    return { kind: action, options };
+    return {
+      kind: action,
+      options,
+      ...(offer.renewalBrowse === undefined
+        ? {}
+        : {
+            renewalBrowse: {
+              ...offer.renewalBrowse,
+              categories: offer.renewalBrowse.categories.map(({ id, name, emoji }) => ({
+                id,
+                name,
+                emoji,
+              })),
+            },
+          }),
+    };
   }
 
   /** The quote: a DRAFT order for the action, priced once by `PricingService` and honoured. */

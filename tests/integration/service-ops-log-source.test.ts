@@ -688,6 +688,7 @@ describe('hotfix v0.8.2-e: one service log per purchase and per service action, 
           } else {
             if (action === 'RENEW') {
               await botTap(tg, `n:${serviceId}`);
+              await botTap(tg, botButton('rj:'));
               await botTap(tg, botButton('🔄', true));
             }
             if (action === 'ADD_TRAFFIC') {
