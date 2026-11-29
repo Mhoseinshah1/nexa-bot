@@ -101,6 +101,8 @@ export interface FakeMarzban {
   readonly password: string;
   behaviour: MarzbanBehaviour;
   readonly requests: readonly FakeMarzbanRequest[];
+  /** Invalidate previously issued bearer tokens without changing the password-grant response. */
+  revokeTokens(): void;
   /** Everything this panel holds, keyed by username — the observer's view. */
   readonly users: ReadonlyMap<string, FakeMarzbanUser>;
   /** Put a user there without going through the adapter. */
@@ -424,6 +426,9 @@ export async function startFakeMarzban(options: FakeMarzbanOptions = {}): Promis
     },
     get requests() {
       return requests;
+    },
+    revokeTokens() {
+      tokens.clear();
     },
     get users() {
       return users;

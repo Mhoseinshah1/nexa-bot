@@ -62,6 +62,7 @@ import type {
   ProbeBudget,
 } from '../../../platform/panels/application/ports.js';
 import {
+  configurationFingerprint,
   panelAuthenticationScope,
   toProviderCredentials,
 } from '../../../platform/panels/application/probe-core.js';
@@ -114,14 +115,14 @@ import type {
 } from './ports.js';
 
 class ProviderCallNotStarted extends Error {
-  constructor(readonly refusal: 'SERVICE_ABSENT' | 'LEASE_LOST') {
+  constructor(readonly refusal: 'SERVICE_ABSENT' | 'LEASE_LOST' | 'PANEL_CONFIGURATION_CHANGED') {
     super('The provisioning claim no longer permits a mutation');
   }
 }
 
-class ProviderAuthenticationDeferred extends Error {
+class ProviderAuthenticationBeforeDispatch extends Error {
   constructor(readonly failure: ProviderFailureResult) {
-    super('Provider authentication was temporarily unavailable before dispatch');
+    super('Provider authentication failed before mutation dispatch');
   }
 }
 
@@ -248,6 +249,7 @@ const DETERMINISTIC_REFUSALS: ReadonlySet<ExecutionRefusal> = new Set([
 export const RETRYABLE_REFUSALS: readonly ExecutionRefusal[] = [
   'PANEL_NOT_REACHABLE',
   'BUDGET_EXHAUSTED',
+  'AUTHENTICATION_DEFERRED',
   'TENANT_STOPPED',
   'SERVICE_ABSENT',
   'LEASE_LOST',
@@ -853,6 +855,9 @@ export class ProvisionerService {
       ...panelAuthenticationScope(scope, view),
     };
     const transport = panelClient(this.deps.http, operable);
+    const preparedRevision = target.authenticationScope?.credentialRevision;
+    const stampAtWrite =
+      adapter.startsMutationsAtSend === true && isMutatingOperation(operation.type);
 
     const addonExpiresAt =
       operation.type === 'ADD_TIME' && operation.pendingDurationDays != null
@@ -878,6 +883,9 @@ export class ProvisionerService {
       const refusal = await this.deps.uow.run(
         scope,
         async (tx): Promise<'SERVICE_ABSENT' | 'LEASE_LOST' | null> => {
+          if (stampAtWrite) {
+            await this.checkProviderPreparation(scope, operation, preparedRevision, tx);
+          }
           /*
            * WP15 G1: a CREATE is stamped under the service's row lock, and only while the
            * service is still waiting for it.
@@ -922,8 +930,6 @@ export class ProvisionerService {
       if (refusal !== null) throw new ProviderCallNotStarted(refusal);
     };
 
-    const stampAtWrite =
-      adapter.startsMutationsAtSend === true && isMutatingOperation(operation.type);
     let boundary: Promise<void> | undefined;
     const http: ProviderHttpClient = stampAtWrite
       ? {
@@ -936,9 +942,7 @@ export class ProvisionerService {
             return transport.send(request);
           },
           reportAuthenticationFailure: (failure) => {
-            if (boundary === undefined && PROVIDER_FAILURE_RETRYABLE[failure.failure]) {
-              throw new ProviderAuthenticationDeferred(failure);
-            }
+            if (boundary === undefined) throw new ProviderAuthenticationBeforeDispatch(failure);
           },
         }
       : transport;
@@ -956,14 +960,85 @@ export class ProvisionerService {
         addonExpiresAt,
       );
     } catch (error) {
-      if (error instanceof ProviderAuthenticationDeferred) {
-        return this.deferProviderAuthentication(scope, operation, error.failure);
+      if (error instanceof ProviderAuthenticationBeforeDispatch) {
+        const failure = error.failure;
+        if (
+          failure.failure !== 'AUTHENTICATION_FAILED' &&
+          failure.failure !== 'AUTHENTICATION_REQUIRES_INTERACTION'
+        ) {
+          return this.deferProviderAuthentication(scope, operation, failure);
+        }
+        try {
+          const at = this.deps.clock.now();
+          const preparation = { revision: preparedRevision };
+          if (operation.type === 'PROVISION') {
+            await this.persistFailure(
+              scope,
+              operation,
+              service,
+              'FAILED',
+              failure.failure,
+              failure.status,
+              at,
+              { preparation },
+            );
+          } else {
+            await this.recordManagementFailure(
+              scope,
+              operation,
+              service,
+              'FAILED',
+              failure.failure,
+              failureNote(failure.failure, failure.status),
+              at,
+              { preparation },
+            );
+          }
+          return this.attempted(
+            { ...operation, attempts: Math.max(0, operation.attempts - 1) },
+            service.id,
+            'FAILED',
+            failure.failure,
+          );
+        } catch (refusal) {
+          return this.handleUnsentProviderCall(scope, operation, refusal);
+        }
       }
-      if (!(error instanceof ProviderCallNotStarted)) throw error;
-      return error.refusal === 'SERVICE_ABSENT'
-        ? this.refusedAbandoned(operation, error.refusal)
-        : this.refused(operation, error.refusal);
+      return this.handleUnsentProviderCall(scope, operation, error);
     }
+  }
+
+  private async checkProviderPreparation(
+    scope: TenantContext,
+    operation: OperationRecord,
+    revision: string | undefined,
+    tx: TransactionScope,
+  ): Promise<void> {
+    // Configuration changes and refusals based on the previous credentials
+    // must serialize on the same panel lock.
+    await this.deps.panels.lockPanel(scope, operation.panelId, tx);
+    const current = await this.deps.panels.find(scope, operation.panelId, tx);
+    if (
+      current === null ||
+      configurationFingerprint(current) !== revision ||
+      !(await this.deps.scopeActivity.scopeIsActive(scope, tx))
+    ) {
+      throw new ProviderCallNotStarted('PANEL_CONFIGURATION_CHANGED');
+    }
+  }
+
+  private async handleUnsentProviderCall(
+    scope: TenantContext,
+    operation: OperationRecord,
+    error: unknown,
+  ): Promise<ExecutionResult> {
+    if (!(error instanceof ProviderCallNotStarted)) throw error;
+    if (error.refusal === 'PANEL_CONFIGURATION_CHANGED') {
+      return this.deferProviderAuthentication(scope, operation, null);
+    }
+    return error.refusal === 'SERVICE_ABSENT'
+      ? this.refusedAbandoned(operation, error.refusal)
+      : this.refused(operation, error.refusal);
   }
 
   private async executeClaimed(
@@ -1343,7 +1418,7 @@ export class ProvisionerService {
   private async deferProviderAuthentication(
     scope: TenantContext,
     operation: OperationRecord,
-    failure: ProviderFailureResult,
+    failure: ProviderFailureResult | null,
   ): Promise<ExecutionResult> {
     const now = this.deps.clock.now();
     const waitMinutes = Math.max(
@@ -1353,7 +1428,10 @@ export class ProvisionerService {
     // The pending operation ages across process restarts. Keep the backoff independent of
     // the commercial attempt counter, and cap it so restored access is tried again promptly.
     const delay = backoffMs(1 + Math.min(4, waitMinutes));
-    const note = 'Provider authentication is temporarily unavailable before mutation dispatch';
+    const note =
+      failure === null
+        ? 'Panel configuration or tenant activity changed before mutation dispatch'
+        : 'Provider authentication is temporarily unavailable before mutation dispatch';
     const held = await this.deps.uow.run(scope, async (tx) => {
       if (
         !(await this.deps.operations.holdOff(
@@ -1374,12 +1452,13 @@ export class ProvisionerService {
           code: 'provisioning.authentication_deferred',
           severity: 'WARN',
           message:
-            'Provider authentication delayed paid fulfillment. Check Redis and panel availability, then review pending operations if the outage persists.',
+            failure === null
+              ? 'Panel configuration changed during preparation. Check panel credentials and tenant status.'
+              : 'Provider authentication delayed fulfillment. Check Redis and panel availability, then review pending operations if the outage persists.',
           context: {
             panelId: operation.panelId,
             serviceId: operation.serviceId,
-            failure: failure.failure,
-            status: failure.status,
+            ...(failure === null ? {} : { failure: failure.failure, status: failure.status }),
           },
           dedupeKey: `provisioning.authentication_deferred:${operation.panelId}`,
         },
@@ -3574,7 +3653,11 @@ export class ProvisionerService {
     failure: ProviderFailureKind | null,
     message: string,
     now: Date,
-    options: { readonly accountMissing?: boolean; readonly retryPreflight?: boolean } = {},
+    options: {
+      readonly accountMissing?: boolean;
+      readonly retryPreflight?: boolean;
+      readonly preparation?: { readonly revision: string | undefined };
+    } = {},
   ): Promise<void> {
     const retryable =
       outcome === 'FAILED' &&
@@ -3583,13 +3666,20 @@ export class ProvisionerService {
         (options.retryPreflight === true && isIndependentAddon(operation.type))) &&
       !exhausted(operation.attempts);
     await this.deps.uow.run(scope, async (tx) => {
+      if (options.preparation !== undefined) {
+        await this.checkProviderPreparation(scope, operation, options.preparation.revision, tx);
+      }
       const moved = await this.deps.operations.transition(
         scope,
         operation.id,
         'IN_FLIGHT',
         retryable ? 'PLANNED' : outcome,
         {
-          ...(isIndependentAddon(operation.type) ? { expectedClaim: operation } : {}),
+          ...(options.preparation === undefined
+            ? isIndependentAddon(operation.type)
+              ? { expectedClaim: operation }
+              : {}
+            : { expectedClaim: operation, onlyBeforeCall: true }),
           ...(failure === null ? {} : { failureKind: failure }),
           failureMessage: message,
           nextAttemptAt: retryable ? new Date(now.getTime() + backoffMs(operation.attempts)) : null,
@@ -3597,6 +3687,8 @@ export class ProvisionerService {
         now,
         tx,
       );
+      if (!moved && options.preparation !== undefined)
+        throw new ProviderCallNotStarted('LEASE_LOST');
       if (!moved && isIndependentAddon(operation.type)) return;
       /*
        * Three of the five types that reach here are nobody's purchase — a `SUSPEND`,
@@ -4163,6 +4255,7 @@ export class ProvisionerService {
       readonly reconcileExhausted?: boolean;
       /** What to record instead of the failure kind, where the kind is not the story. */
       readonly note?: string;
+      readonly preparation?: { readonly revision: string | undefined };
     } = {},
   ): Promise<boolean> {
     /*
@@ -4209,12 +4302,18 @@ export class ProvisionerService {
     const serviceId = service.id;
     const actor = this.actor();
     await this.deps.uow.run(scope, async (tx) => {
-      await this.deps.operations.transition(
+      if (extras.preparation !== undefined) {
+        await this.checkProviderPreparation(scope, operation, extras.preparation.revision, tx);
+      }
+      const moved = await this.deps.operations.transition(
         scope,
         operation.id,
         'IN_FLIGHT',
         retryable ? 'PLANNED' : outcome,
         {
+          ...(extras.preparation === undefined
+            ? {}
+            : { expectedClaim: operation, onlyBeforeCall: true }),
           failureKind: failure,
           failureMessage: extras.note ?? failureNote(failure, status, extras.detail),
           nextAttemptAt: retryable ? new Date(now.getTime() + backoffMs(operation.attempts)) : null,
@@ -4225,6 +4324,8 @@ export class ProvisionerService {
         now,
         tx,
       );
+      if (!moved && extras.preparation !== undefined)
+        throw new ProviderCallNotStarted('LEASE_LOST');
 
       if (serviceEventFor(outcome) === 'PROVISION_LOST_TRACK') {
         await this.deps.services.transition(

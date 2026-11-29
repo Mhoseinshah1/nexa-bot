@@ -913,6 +913,7 @@ export class DrizzleOperationRepository implements OperationRepository {
     to: OperationState,
     result: {
       readonly expectedClaim?: OperationClaim;
+      readonly onlyBeforeCall?: true;
       readonly providerReference?: string | null;
       readonly failureKind?: ProviderFailureKind | null;
       readonly failureMessage?: string | null;
@@ -930,6 +931,9 @@ export class DrizzleOperationRepository implements OperationRepository {
       .update(provisioningOperations)
       .set({
         state: to,
+        ...(result.onlyBeforeCall === true
+          ? { attempts: sql`GREATEST(${provisioningOperations.attempts} - 1, 0)` }
+          : {}),
         ...(result.providerReference === undefined
           ? {}
           : { providerReference: result.providerReference }),
@@ -984,6 +988,12 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.id, id),
           eq(provisioningOperations.state, from),
           matchingClaim(result.expectedClaim),
+          result.onlyBeforeCall === true
+            ? and(
+                isNull(provisioningOperations.callStartedAt),
+                sql`${provisioningOperations.leaseUntil} > ${now}`,
+              )
+            : undefined,
         ),
       )
       .returning({ id: provisioningOperations.id });

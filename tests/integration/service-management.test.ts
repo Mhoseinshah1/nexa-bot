@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { ProductCategoryId } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   COMMERCE_ERROR_CODES,
   EMPTY_PRODUCT_DISPLAY,
@@ -18,6 +18,7 @@ import { encodeIdPair } from '../../apps/api/src/surfaces/telegram/bot-runtime';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
 import { DrizzleOperationRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-operation.repository';
+import { ProviderBearerSessions } from '../../apps/api/src/modules/platform/providers/infrastructure/provider-bearer-sessions';
 import { startFakeMarzban, type FakeMarzban } from '../support/fake-marzban';
 import {
   adminActorFor,
@@ -1447,8 +1448,8 @@ describe('a customer manages the service they bought', () => {
      * `AUTHENTICATION_FAILED` is terminal on the first attempt, so nothing here is
      * testing an attempt ceiling, and — the part that matters for the money — a
      * refund on an `UNKNOWN` outcome would be a refund for a renewal the panel may
-     * have applied. The adapter mints a token per call sequence and stores none, so
-     * flipping the behaviour after the create genuinely closes the door.
+     * have applied. Revoke the bearer from the create, then confirm that a
+     * definitively rejected password grant accounts for no additional write.
      */
     const service = await activeService('renew-refused');
     const before = await services.findById(tenantA, service.id);
@@ -1464,13 +1465,23 @@ describe('a customer manages the service they bought', () => {
     expect((await operationOf(service.id, 'RENEW'))?.state).toBe('PLANNED');
     const walletBefore = await ctx.container.wallet.balance(tenantA, owner, customerA);
 
+    panel.revokeTokens();
     panel.behaviour = 'bad-credentials';
+    await ctx.container.provisionerLoop.tick();
+    expect(await operationOf(service.id, 'RENEW')).toMatchObject({
+      state: 'PLANNED',
+      attempts: 1,
+    });
+    expect(await ctx.container.wallet.balance(tenantA, owner, customerA)).toEqual(walletBefore);
+    await ctx.container.database.db.execute(sql`
+      UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+      WHERE order_id = ${orderId}`);
     await ctx.container.provisionerLoop.tick();
 
     const failed = await operationOf(service.id, 'RENEW');
     expect(failed?.state, 'definitive, so terminal — never UNKNOWN').toBe('FAILED');
     expect(failed?.failureKind).toBe('AUTHENTICATION_FAILED');
-    expect(failed?.attempts, 'and not four more logins against the operator s panel').toBe(1);
+    expect(failed?.attempts, 'the rejected grant sent no additional renewal request').toBe(1);
 
     // THE ASSERTION THIS CASE EXISTS FOR.
     const after = await services.findById(tenantA, service.id);
@@ -1558,6 +1569,53 @@ describe('a customer manages the service they bought', () => {
      * above, which asserts the window on the panel for the same reason.
      */
     expect(panel.users.get(service.username)?.dataLimit).toBe(Number(before?.trafficLimitBytes));
+  });
+
+  it('preserves the paid time target during a temporary Marzban authentication outage', async () => {
+    const service = await activeService('marzban-add-time-auth');
+    const before = await services.findById(tenantA, service.id);
+    const addon = await offeredAddon('ADD_TIME', { durationDays: 15 }, 'time-auth');
+    await fund('time-auth');
+    await buy(service.id, 'ADD_TIME', addon, 'time-auth');
+    const paidBalance = await ctx.container.wallet.balance(tenantA, owner, customerA);
+    const writes = () =>
+      panel.requests.filter(
+        ({ method, path }) =>
+          method === 'PUT' && path === `/api/user/${encodeURIComponent(service.username)}`,
+      ).length;
+    const initialWrites = writes();
+    const unavailable = vi.spyOn(ProviderBearerSessions.prototype, 'open').mockResolvedValueOnce({
+      ok: false,
+      failure: 'UNREACHABLE',
+      status: null,
+    });
+    try {
+      expect(await ctx.container.provisioner.runOnce(tenantA)).toMatchObject({
+        reason: 'AUTHENTICATION_DEFERRED',
+        terminal: false,
+      });
+    } finally {
+      unavailable.mockRestore();
+    }
+    const held = await operationOf(service.id, 'ADD_TIME');
+    expect(held).toMatchObject({
+      state: 'PLANNED',
+      attempts: 0,
+      callStartedAt: null,
+      pendingDurationDays: 15,
+    });
+    expect(writes()).toBe(initialWrites);
+    expect((await services.findById(tenantA, service.id))?.expiresAt).toEqual(before?.expiresAt);
+    await ctx.container.database.db.execute(sql`
+      UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+       WHERE id = ${held?.id}`);
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect(writes()).toBe(initialWrites + 1);
+    expect(await operationOf(service.id, 'ADD_TIME')).toMatchObject({
+      state: 'SUCCEEDED',
+      attempts: 1,
+    });
+    expect(await ctx.container.wallet.balance(tenantA, owner, customerA)).toEqual(paidBalance);
   });
 
   /**
@@ -2667,6 +2725,10 @@ describe('a customer manages the service they bought', () => {
     });
     expect(await cashbackOf(orderId)).toEqual({ state: 'PENDING', amount: '25000' });
 
+    await ctx.container.panels.setCredentials(tenantA, owner, panelId, {
+      credentials: { password: 'synthetic-invalid-renewal-password' },
+      idempotencyKey: 'renew-cashback-change-password',
+    });
     panel.behaviour = 'bad-credentials';
     await ctx.container.provisionerLoop.tick();
     expect((await operationOf(service.id, 'RENEW'))?.state).toBe('FAILED');

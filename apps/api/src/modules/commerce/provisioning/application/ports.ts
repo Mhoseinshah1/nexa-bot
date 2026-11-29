@@ -1215,6 +1215,8 @@ export interface OperationRepository {
     to: OperationState,
     result: {
       readonly expectedClaim?: OperationClaim;
+      /** A terminal result based on an unexpired claim that never sent a mutation. */
+      readonly onlyBeforeCall?: true;
       readonly providerReference?: string | null;
       readonly failureKind?: ProviderFailureKind | null;
       readonly failureMessage?: string | null;
