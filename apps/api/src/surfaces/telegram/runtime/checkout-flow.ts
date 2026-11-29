@@ -29,6 +29,7 @@ import {
   MANUAL_PAY_CALLBACK_PREFIX,
   INPUT_BACK_CALLBACK_PREFIX,
   PAY_METHODS_CLOSE_CALLBACK_PREFIX,
+  WALLET_OPEN_CALLBACK_DATA,
   WALLET_PAY_CALLBACK_PREFIX,
 } from './callbacks.js';
 import { mainMenuButton } from './keyboards.js';
@@ -427,7 +428,14 @@ export async function gatewayPayment(
     if (ended !== null) return ended;
     const limit = paymentAmountRefusal(error);
     if (limit !== null) {
-      return { ...limit, buttons: [payMethodsButton(orderId), topupButton()], orderId };
+      return {
+        ...limit,
+        buttons: [
+          payMethodsButton(orderId),
+          { ...inlineLabel('wallet.open'), data: WALLET_OPEN_CALLBACK_DATA },
+        ],
+        orderId,
+      };
     }
     const refused = gatewayRefusal(error);
     return refused.key === 'bot.payment.gateway_unavailable'

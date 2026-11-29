@@ -1287,7 +1287,7 @@ function expectedViews(): Record<string, View> {
       intent: 'PAY_GATEWAY',
       key: 'bot.payment.amount_below_minimum',
       text: 'مبلغ قابل پرداخت 250,000 تومان است. حداقل مبلغ این روش پرداخت 300,000 تومان است.',
-      buttons: [[['🧾 ثبت پرداخت', 'pm:<id>']], [['💰 افزایش موجودی', 'o:']]],
+      buttons: [[['🧾 ثبت پرداخت', 'pm:<id>']], [['💰 کیف پول', 'wo:']]],
     },
     'gateway.refused.NOWPAYMENTS': {
       intent: 'PAY_GATEWAY',
@@ -1299,7 +1299,7 @@ function expectedViews(): Record<string, View> {
       intent: 'PAY_GATEWAY',
       key: 'bot.payment.amount_above_maximum',
       text: 'مبلغ قابل پرداخت 1,000,000 تومان است. حداکثر مبلغ این روش پرداخت 500,000 تومان است.',
-      buttons: [[['🧾 ثبت پرداخت', 'pm:<id>']], [['💰 افزایش موجودی', 'o:']]],
+      buttons: [[['🧾 ثبت پرداخت', 'pm:<id>']], [['💰 کیف پول', 'wo:']]],
     },
     'gateway.opened.TONPAYS': {
       intent: 'PAY_GATEWAY',
