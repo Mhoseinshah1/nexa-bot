@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { sql } from 'drizzle-orm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
+  errors,
   MINIAPP_API_PREFIX,
   MINIAPP_ROUTES,
   MINIAPP_RECEIPT_MAX_BYTES,
@@ -732,6 +733,37 @@ describe('the mini-app surface', () => {
           ).statusCode,
         ).toBe(404);
         expect(writeBodies).toHaveLength(2);
+
+        const permission = ctx.container.guard.check.bind(ctx.container.guard);
+        const check = vi
+          .spyOn(ctx.container.guard, 'check')
+          .mockImplementation(async (scope, actor, required, tx) => {
+            if (required === 'maintenance.run' && tx !== undefined) {
+              throw errors.permissionDenied('platform.permission_denied', 'Access denied.', {
+                permission: required,
+              });
+            }
+            return permission(scope, actor, required, tx);
+          });
+        try {
+          const denied = await call(
+            token,
+            'PUT',
+            route,
+            { serviceId },
+            { category: 'streaming', blocked: false },
+          );
+          expect(denied.statusCode).toBe(403);
+          const audit = await ctx.container.database.db.execute<{ result: string }>(sql`
+            SELECT result FROM audit_logs
+            WHERE action = 'service.rickpanel_blocks' AND entity_id = ${serviceId}
+              AND after ->> 'deniedPermission' = 'maintenance.run'
+          `);
+          expect(audit.rows).toEqual([{ result: 'DENIED' }]);
+          expect(writeBodies).toHaveLength(2);
+        } finally {
+          check.mockRestore();
+        }
       } finally {
         await upstream.close();
       }

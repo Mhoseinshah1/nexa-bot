@@ -7,6 +7,7 @@ import {
   type AuditWriter,
   type Clock,
   type IdempotencyStore,
+  type OperationalEventRecorder,
   type PermissionKey,
   type ProviderTarget,
   type TenantContext,
@@ -16,7 +17,11 @@ import {
 import type { SafeHttpClient } from '../../../../infrastructure/net/safe-http.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { PanelSettingsResolver } from '../../../control/settings/application/panel-settings-resolver.js';
-import { assertSessionStillLive } from '../../../platform/access/application/authorized-mutation.js';
+import {
+  recordMutationDenial,
+  runAuthorizedMutation,
+  type MutationDenial,
+} from '../../../platform/access/application/authorized-mutation.js';
 import type { SessionRepository } from '../../../platform/identity/application/ports.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
@@ -50,11 +55,12 @@ interface ServiceBlocksDeps {
   readonly lock: Pick<PgBlockedCategoryLock, 'run'>;
   readonly http: Pick<SafeHttpClient, 'forBase'>;
   readonly budget: ProbeBudget;
-  readonly guard: Pick<PermissionGuard, 'check'>;
+  readonly guard: PermissionGuard;
   readonly activity: ScopeActivityReader;
   readonly ambiguousUsername: (serviceId: string, username: string) => Promise<boolean>;
   readonly mayWriteGlobal: (scope: TenantContext) => Promise<boolean>;
   readonly audit: AuditWriter;
+  readonly opsLog: OperationalEventRecorder;
   readonly idempotency: IdempotencyStore;
   readonly uow: UnitOfWork<TransactionScope>;
   readonly clock: Clock;
@@ -100,7 +106,17 @@ export class ServiceBlocksService {
         : command === undefined
           ? 'services.view'
           : 'services.edit';
-    await this.deps.guard.check(scope, actor, permission);
+    const denial = {
+      action: 'service.rickpanel_blocks',
+      entityType: 'Service',
+      entityId: serviceId,
+    };
+    await this.checkPermission(
+      scope,
+      actor,
+      permission,
+      command === undefined ? undefined : denial,
+    );
     const service =
       customerId === null
         ? await this.deps.serviceRecords.findById(scope, serviceIdOrNotFound(serviceId))
@@ -161,6 +177,7 @@ export class ServiceBlocksService {
           permission,
           key,
           hash,
+          denial,
           {
             action: 'service.rickpanel_blocks.requested',
             entityType: 'Service',
@@ -259,10 +276,28 @@ export class ServiceBlocksService {
     panelId: string,
     command?: Command & { readonly confirmGlobal: true },
   ): Promise<Outcome<AdminState>> {
-    await this.deps.guard.check(scope, actor, 'panels.view');
+    const denial = {
+      action: 'panel.rickpanel_global_blocks',
+      entityType: 'Panel',
+      entityId: panelId,
+    };
+    await this.checkPermission(
+      scope,
+      actor,
+      'panels.view',
+      command === undefined ? undefined : denial,
+    );
     if (command !== undefined) {
-      await this.deps.guard.check(scope, actor, 'panels.credentials.rotate');
-      if (!(await this.deps.mayWriteGlobal(scope))) return { outcome: 'REFUSED', status: 403 };
+      await this.checkPermission(scope, actor, 'panels.credentials.rotate', denial);
+      if (!(await this.deps.mayWriteGlobal(scope))) {
+        await this.deps.audit.record(scope, actor, {
+          ...denial,
+          before: null,
+          after: { reason: 'UPSTREAM_ACCOUNT_EXCLUSIVITY_REQUIRED' },
+          result: 'DENIED',
+        });
+        return { outcome: 'REFUSED', status: 403 };
+      }
     }
     const connection = await this.connect(scope, panelId);
     if (connection === null) return { outcome: 'UNAVAILABLE' };
@@ -307,6 +342,7 @@ export class ServiceBlocksService {
           'panels.credentials.rotate',
           key,
           hash,
+          denial,
           {
             action: 'panel.rickpanel_global_blocks.requested',
             entityType: 'Panel',
@@ -462,15 +498,14 @@ export class ServiceBlocksService {
     permission: PermissionKey,
     key: string,
     hash: string,
+    denial: MutationDenial,
     intent: AuditEntry,
     enabled: (tx: TransactionScope) => Promise<boolean>,
   ): Promise<T | { readonly outcome: 'UNAVAILABLE' | 'UNCONFIRMED' | 'BUSY' } | null> {
-    return this.deps.uow.run(scope, async (tx) => {
+    return runAuthorizedMutation(this.deps, scope, actor, permission, denial, async (tx) => {
       if (!(await this.deps.activity.scopeIsActive(scope, tx)) || !(await enabled(tx))) {
         return { outcome: 'UNAVAILABLE' };
       }
-      await this.deps.guard.check(scope, actor, permission, tx);
-      await assertSessionStillLive(this.deps, scope, actor, tx);
       const previous = await this.deps.idempotency.find(scope, actor.surface, key, hash, tx);
       if (previous !== null) {
         const published = await this.deps.idempotency.find<T>(
@@ -494,6 +529,22 @@ export class ServiceBlocksService {
       await this.deps.audit.record(scope, actor, intent, tx);
       return null;
     });
+  }
+
+  private async checkPermission(
+    scope: TenantContext,
+    actor: ActorContext,
+    permission: PermissionKey,
+    denial?: MutationDenial,
+  ): Promise<void> {
+    try {
+      await this.deps.guard.check(scope, actor, permission);
+    } catch (error) {
+      if (denial !== undefined) {
+        await recordMutationDenial(this.deps, scope, actor, permission, denial, error);
+      }
+      throw error;
+    }
   }
 
   private async enabled(scope: TenantContext, panelId: string, tx?: TransactionScope) {

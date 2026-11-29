@@ -1,4 +1,4 @@
-import type { ActorContext, TenantContext, UserId } from '@nexa/contracts';
+import { errors, type ActorContext, type TenantContext, type UserId } from '@nexa/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { ServiceBlocksService } from '../../apps/api/src/modules/commerce/provisioning/application/service-blocks.service';
 import { intentOf } from '../../apps/api/src/surfaces/telegram/runtime/intent-of';
@@ -13,11 +13,13 @@ describe('RickPanel application access boundaries', () => {
     const mayWriteGlobal = vi.fn().mockResolvedValue(false);
     const find = vi.fn();
     const put = vi.fn();
+    const record = vi.fn();
     const service = new ServiceBlocksService({
       guard: { check },
       mayWriteGlobal,
       panels: { find },
       adapter: { adminBlocks: put },
+      audit: { record },
     } as never);
     expect(
       await service.adminAccess(scope, actor, id, {
@@ -30,6 +32,44 @@ describe('RickPanel application access boundaries', () => {
     expect(check).toHaveBeenCalledWith(scope, actor, 'panels.credentials.rotate');
     expect(find).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledWith(
+      scope,
+      actor,
+      expect.objectContaining({ result: 'DENIED', entityId: id }),
+    );
+  });
+
+  it('audits a missing mutation permission before contacting the panel', async () => {
+    const failure = errors.permissionDenied('platform.permission_denied', 'Access denied.', {
+      permission: 'panels.credentials.rotate',
+    });
+    const check = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(failure);
+    const record = vi.fn();
+    const find = vi.fn();
+    const service = new ServiceBlocksService({
+      guard: { check, denialEvent: vi.fn() },
+      audit: { record },
+      opsLog: { record: vi.fn() },
+      panels: { find },
+    } as never);
+    await expect(
+      service.adminAccess(scope, actor, id, {
+        category: 'one',
+        blocked: true,
+        confirmGlobal: true,
+        idempotencyKey: 'denied',
+      }),
+    ).rejects.toBe(failure);
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      scope,
+      actor,
+      expect.objectContaining({
+        action: 'panel.rickpanel_global_blocks',
+        result: 'DENIED',
+        after: { deniedPermission: 'panels.credentials.rotate', reason: failure.code },
+      }),
+    );
+    expect(find).not.toHaveBeenCalled();
   });
 
   it('stops before panel access when the service belongs to another customer', async () => {

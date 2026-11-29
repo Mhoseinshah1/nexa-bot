@@ -1245,10 +1245,7 @@ export async function serviceBlocks(
   const unavailable = {
     key: 'bot.service.blocks_unavailable',
     values: {},
-    buttons: [
-      { label: { kind: 'TEMPLATE', key: 'bot.service.blocks_refresh' }, data: prefix },
-      back,
-    ],
+    buttons: [{ ...inlineLabel('service.blocks_refresh'), data: prefix }, back],
     orderId: null,
   } as const;
   if (route === undefined) return unavailable;
@@ -1277,24 +1274,20 @@ export async function serviceBlocks(
       const inherited = state.inherited.includes(key);
       const cooldown = Object.hasOwn(state.cooldown ?? {}, key) ? (state.cooldown?.[key] ?? 0) : 0;
       const blocked = state.categories.includes(key);
-      const labelKey = inherited
-        ? 'bot.service.blocks_inherited'
+      const buttonKey = inherited
+        ? 'service.blocks_inherited'
         : cooldown > 0
-          ? 'bot.service.blocks_cooldown'
+          ? 'service.blocks_cooldown'
           : state.effective.includes(key)
-            ? 'bot.service.blocks_blocked'
-            : 'bot.service.blocks_allowed';
+            ? 'service.blocks_blocked'
+            : 'service.blocks_allowed';
       return {
-        label: {
-          kind: 'TEMPLATE',
-          key: labelKey,
-          values: {
-            name,
-            ...(labelKey === 'bot.service.blocks_cooldown'
-              ? { seconds: new Intl.NumberFormat('fa-IR').format(cooldown) }
-              : {}),
-          },
-        },
+        ...inlineLabel(buttonKey, {
+          name,
+          ...(buttonKey === 'service.blocks_cooldown'
+            ? { seconds: new Intl.NumberFormat('fa-IR').format(cooldown) }
+            : {}),
+        }),
         data:
           inherited || cooldown > 0
             ? `${prefix}.${page}`
@@ -1303,18 +1296,15 @@ export async function serviceBlocks(
     });
   if (page > 0)
     buttons.push({
-      label: { kind: 'TEMPLATE', key: 'bot.service.blocks_previous' },
+      ...inlineLabel('service.blocks_previous'),
       data: `${prefix}.${page - 1}`,
     });
   if (page < last)
     buttons.push({
-      label: { kind: 'TEMPLATE', key: 'bot.service.blocks_next' },
+      ...inlineLabel('service.blocks_next'),
       data: `${prefix}.${page + 1}`,
     });
-  buttons.push(
-    { label: { kind: 'TEMPLATE', key: 'bot.service.blocks_refresh' }, data: `${prefix}.${page}` },
-    back,
-  );
+  buttons.push({ ...inlineLabel('service.blocks_refresh'), data: `${prefix}.${page}` }, back);
   return {
     key: result.outcome === 'CHANGED' ? 'bot.service.blocks_changed' : 'bot.service.blocks_screen',
     values: {},

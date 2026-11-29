@@ -7662,11 +7662,6 @@ export function createContainer(
     locationChanges: locationChangeRepository,
   });
 
-  /*
-   * Package E: a panel's ready-made connection files, fetched on a customer's tap and
-   * sent straight to them. The same panel client, URL policy and tenant probe budget as
-   * every other panel read, and the same messenger as every other customer send.
-   */
   const serviceBlocks = new ServiceBlocksService({
     services: provisioningService,
     serviceRecords: serviceRepository,
@@ -7692,10 +7687,16 @@ export function createContainer(
       return ids.length === 1 && ids[0] === scope.tenantId;
     },
     audit,
+    opsLog,
     idempotency,
     uow,
     clock,
   });
+  /*
+   * Package E: a panel's ready-made connection files, fetched on a customer's tap and
+   * sent straight to them. The same panel client, URL policy and tenant probe budget as
+   * every other panel read, and the same messenger as every other customer send.
+   */
   const subscriptionFileService = new SubscriptionFileService({
     services: provisioningService,
     serviceRecords: serviceRepository,

@@ -73,6 +73,18 @@ describe('RickPanel Blocked Services wire contract', () => {
       path: 'api/admin/operator/blocks',
     });
   });
+
+  it.each([401, 404])(
+    'keeps HTTP %s available for capability and access checks',
+    async (status) => {
+      expect(
+        await adapter.blockCategories(
+          target,
+          client(token, response(status, { detail: 'ignored' })),
+        ),
+      ).toMatchObject({ ok: false, status });
+    },
+  );
 });
 
 describe('one blocked category replacement', () => {
@@ -107,6 +119,26 @@ describe('one blocked category replacement', () => {
         holdsLock: async () => true,
       }),
     ).toEqual({ outcome: 'RATE_LIMITED', state: after });
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears only the selected admin category and respects an uneditable account', async () => {
+    const before = { categories: ['selected', 'legacy'], editable: true };
+    const after = { ...before, categories: ['legacy'] };
+    const replace = vi.fn().mockResolvedValue(ok(after));
+    const input = { category: 'selected', blocked: false, replace, holdsLock: async () => true };
+    const read = vi.fn().mockResolvedValueOnce(ok(before)).mockResolvedValueOnce(ok(after));
+    expect(await updateBlockedCategory({ ...input, read })).toEqual({
+      outcome: 'CHANGED',
+      state: after,
+    });
+    expect(replace).toHaveBeenCalledExactlyOnceWith(['legacy']);
+    expect(
+      await updateBlockedCategory({
+        ...input,
+        read: async () => ok({ ...before, editable: false }),
+      }),
+    ).toMatchObject({ outcome: 'LOCKED' });
     expect(replace).toHaveBeenCalledTimes(1);
   });
 
