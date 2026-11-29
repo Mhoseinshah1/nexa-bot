@@ -734,9 +734,9 @@ describe('the mini-app surface', () => {
         ).toBe(404);
         expect(writeBodies).toHaveLength(2);
 
-        const permission = ctx.container.guard.check.bind(ctx.container.guard);
+        const permission = api.container.guard.check.bind(api.container.guard);
         const check = vi
-          .spyOn(ctx.container.guard, 'check')
+          .spyOn(api.container.guard, 'check')
           .mockImplementation(async (scope, actor, required, tx) => {
             if (required === 'maintenance.run' && tx !== undefined) {
               throw errors.permissionDenied('platform.permission_denied', 'Access denied.', {
