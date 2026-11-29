@@ -1346,11 +1346,15 @@ describe('WP19 — a customer asks for their money back', () => {
       requestId: filed.request.id,
       amountMinor: 100_000n,
     });
-    panel.behaviour = 'bad-credentials';
+    await refuseNextPanelGrant('definitive');
     await ctx.container.provisionerLoop.tick();
     await ctx.container.serviceRefundRequests.settleDue(tenantA);
 
-    expect((await terminateOf(service.id))[0]?.state).toBe('FAILED');
+    expect((await terminateOf(service.id))[0]).toMatchObject({
+      state: 'FAILED',
+      attempts: 0,
+      callStartedAt: null,
+    });
     const row = await requestRow(filed.request.id);
     expect(row?.request.state).toBe('FAILED');
     expect(row?.request.failureKind).toBe('AUTHENTICATION_FAILED');
@@ -1375,6 +1379,15 @@ describe('WP19 — a customer asks for their money back', () => {
     ).toBe(1);
   });
 
+  async function refuseNextPanelGrant(label: string): Promise<void> {
+    // A live credential refusal requires a new grant even when the prior bearer still works.
+    await ctx.container.panels.setCredentials(tenantA, owner, panelId, {
+      credentials: { password: panel.password },
+      idempotencyKey: `${label}-replace-credential`,
+    });
+    panel.behaviour = 'bad-credentials';
+  }
+
   /** The request's own deletion failed, and its sweep has not yet run: a crash, a stopped scope. */
   async function failedUnswept(label: string) {
     const service = await activeService(label);
@@ -1386,7 +1399,7 @@ describe('WP19 — a customer asks for their money back', () => {
     const redis = ctx.container.redis.client;
     const sessionKeys = () => redis.keys('nexa:provider-session:v1:{*}');
     const previous = new Set(await sessionKeys());
-    panel.behaviour = 'bad-credentials';
+    await refuseNextPanelGrant(label);
     const sweep = vi
       .spyOn(ctx.container.serviceRefundRequests, 'settleDue')
       .mockResolvedValueOnce(0);
@@ -1420,7 +1433,11 @@ describe('WP19 — a customer asks for their money back', () => {
     });
     await ctx.container.provisionerLoop.tick();
     const deferred = (await terminateOf(service.id)).find((record) => record.state === 'PLANNED');
-    expect(deferred?.failureKind).toBe('UNREACHABLE');
+    expect(deferred).toMatchObject({
+      attempts: 0,
+      callStartedAt: null,
+      failureMessage: 'Provider authentication is temporarily unavailable before mutation dispatch',
+    });
     const reserved = await requestRow(filed.request.id);
     expect(reserved?.request.state).toBe('EXECUTING');
     expect(reserved?.remaining.amountMinor).toBe(PRICE - 100_000n);

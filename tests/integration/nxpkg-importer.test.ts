@@ -561,7 +561,7 @@ describe('Mirza .nxpkg: the existing importer over a package', () => {
     expectOnlyReads();
   });
 
-  it('load protection: a PACED read (one login per panel, every request ≥ the interval apart) plans exactly what an unpaced one does', async () => {
+  it('paces inventory requests, reuses each panel’s bearer, and preserves the unpaced plan', async () => {
     const { connector: c, binding, holdFor } = await setup();
     const session = await c.open();
     let snapshot: LegacySnapshot;
@@ -589,10 +589,13 @@ describe('Mirza .nxpkg: the existing importer over a package', () => {
     // the read decides (two walks, identical exact sets) nor what the plan adopts.
     expect(planTalliesDigest(paced.plan)).toBe(planTalliesDigest(unpaced.plan));
     expect(paced.plan.inventories.every((p) => p.complete)).toBe(true);
-    // Each panel: ONE login for both walks; each request a full interval after the last
-    // (the first a full interval after the read began), so the reads took at least that long.
-    for (const inventory of paced.plan.inventories) {
+    // The unpaced read minted one bearer for both walks per panel. The paced read reuses it
+    // across the inventory runs and still waits the full interval for each request.
+    for (const inventory of unpaced.plan.inventories) {
       expect(inventory.diagnostics?.load).toMatchObject({ logins: 1, tokenReuses: 1, retries: 0 });
+    }
+    for (const inventory of paced.plan.inventories) {
+      expect(inventory.diagnostics?.load).toMatchObject({ logins: 0, tokenReuses: 1, retries: 0 });
     }
     expect(sent).toBe(
       paced.plan.inventories.reduce((n, p) => n + (p.diagnostics?.load.requests ?? 0), 0),

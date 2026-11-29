@@ -276,10 +276,8 @@ describe('the one-time Mirza import attaches every on-panel service (owner rule 
 
     const result = await ctx.container.subscriptionFiles.probeRickpanel(tenantA, actor, inputs);
     expect(result).toEqual({ outcome: 'FILES', usable: 2, failed: 0 });
-    expect(requestCount()).toEqual([
-      ['POST', '/api/admin/token'],
-      ['GET', '/api/user/svc_5/files'],
-    ]);
+    // The import already authenticated to this panel. File probing reuses that bearer.
+    expect(requestCount()).toEqual([['GET', '/api/user/svc_5/files']]);
     expect(sent).toHaveLength(messageStart);
     expect(await ctx.container.serviceAdmin.get(tenantA, rig.owner, service.id)).toEqual(before);
     expect(rig.providerWrites()).toEqual([]);
