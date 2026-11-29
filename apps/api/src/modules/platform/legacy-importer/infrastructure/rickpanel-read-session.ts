@@ -204,7 +204,7 @@ export function protectedReadSession(
     await clock.sleep(ms, signal, kind);
   };
 
-  const send = async (request: () => Promise<ProviderHttpResult>) => {
+  const prepareRequest = async () => {
     stopIfCancelled();
     const now = clock.now();
     let earliest = Math.max(now, lastStart + policy.requestIntervalMs);
@@ -219,6 +219,10 @@ export function protectedReadSession(
       counters.waitedMs += Math.max(0, clock.now() - admissionStarted);
       stopIfCancelled();
     }
+  };
+
+  const performRequest = async (request: () => Promise<ProviderHttpResult>) => {
+    stopIfCancelled();
     const start = clock.now();
     lastStart = start;
     counters.requests += 1;
@@ -228,6 +232,11 @@ export function protectedReadSession(
       lastEnd = clock.now();
       lastLatency = lastEnd - start;
     }
+  };
+
+  const send = async (request: () => Promise<ProviderHttpResult>) => {
+    await prepareRequest();
+    return performRequest(request);
   };
 
   /** One more retry, if the read's budget allows; waits first. */
@@ -241,19 +250,22 @@ export function protectedReadSession(
   const backoff = () =>
     INVENTORY_BACKOFF_MS[Math.min(retries, INVENTORY_BACKOFF_MS.length - 1)] ?? 30_000;
 
+  const exchangeAttempt = async (given: RickpanelTokenForm, dispatch: typeof send) => {
+    const answer = await dispatch(() => http.exchangeToken(given));
+    counters.logins += 1;
+    const fresh = tokenOf(answer);
+    if (fresh !== null) {
+      form = given;
+      login = answer;
+      token = fresh;
+    }
+    return answer;
+  };
+
   const exchange = async (given: RickpanelTokenForm): Promise<ProviderHttpResult> => {
     for (;;) {
-      const answer = await send(() => http.exchangeToken(given));
-      counters.logins += 1;
-      // Only the transport is asked again: any ANSWER the token exchange gave (a 401, a
-      // 403, a 429, a 4xx) is one more failed login if asked again.
+      const answer = await exchangeAttempt(given, send);
       if (isTransport(answer) && (await retry(backoff(), 'backoff'))) continue;
-      const fresh = tokenOf(answer);
-      if (fresh !== null) {
-        form = given;
-        login = answer;
-        token = fresh;
-      }
       return answer;
     }
   };
@@ -326,13 +338,25 @@ export function protectedReadSession(
       }
       const authentication = options.sharedAuthentication;
       if (authentication === undefined) return exchange(given);
-      const opened = await authentication.manager.open('rickpanel', authentication.target, () =>
-        exchangeRickpanelToken(authentication.target, exchange),
-      );
+      const open = () =>
+        authentication.manager.open(
+          'rickpanel',
+          authentication.target,
+          () =>
+            exchangeRickpanelToken(authentication.target, (form) =>
+              exchangeAttempt(form, performRequest),
+            ),
+          prepareRequest,
+        );
+      let opened = await open();
+      // Manual reads retain their retry budget. Every wait precedes the next lease.
+      while (!opened.ok && isTransport(opened) && (await retry(backoff(), 'backoff'))) {
+        opened = await open();
+      }
       if (!opened.ok) return opened;
       shared = opened;
       form = given;
-      if (login !== null) return login;
+      if (login !== null && token === opened.token) return login;
       login = {
         ok: true,
         status: 200,

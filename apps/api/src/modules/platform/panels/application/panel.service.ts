@@ -2114,6 +2114,7 @@ export class PanelService {
       // nothing. The reserve exists to keep the monitor from doing that TO
       // them.
       budgetReserve: 0,
+      freshAuthentication: true,
     });
 
     if (!attempt.probed) {

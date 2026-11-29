@@ -304,6 +304,15 @@ describe('distributed provider bearer sessions', () => {
     expect(login).toHaveBeenCalledTimes(1);
   });
 
+  it('does not reuse a bearer that the grant says expires immediately', async () => {
+    const [a, b] = pair();
+    const target = panel();
+    const login = vi.fn(async () => bearerLogin('immediately-expired', 0));
+    await a.open('rickpanel', target, login);
+    await b.open('rickpanel', target, login);
+    expect(login).toHaveBeenCalledTimes(2);
+  });
+
   it('returns a bounded failure during loss of Redis without launching independent grants', async () => {
     const store = {
       get: vi.fn().mockRejectedValue(new Error('unavailable')),
@@ -320,7 +329,7 @@ describe('distributed provider bearer sessions', () => {
     expect(login).not.toHaveBeenCalled();
   });
 
-  it('defers a local waiter when background authentication is still waiting for admission', async () => {
+  it('bounds a local waiter while the lease owner is already sending a grant', async () => {
     const manager = new ProviderBearerSessions(clients[0]!, installationKey, 15_000);
     const target = panel();
     let entered!: () => void;
@@ -353,5 +362,67 @@ describe('distributed provider bearer sessions', () => {
     });
     expect(backgroundLogin).toHaveBeenCalledTimes(1);
     expect(foregroundLogin).not.toHaveBeenCalled();
+  });
+
+  it('lets foreground replicas acquire while background authentication waits for admission', async () => {
+    const [local, remote] = pair();
+    const target = panel();
+    let entered!: () => void;
+    let admit!: () => void;
+    const admitted = new Promise<void>((resolve) => (entered = resolve));
+    const available = new Promise<void>((resolve) => (admit = resolve));
+    const backgroundLogin = vi.fn(async () => bearerLogin('background-token', undefined));
+    const foregroundLogin = vi.fn(async () => bearerLogin('foreground-token', undefined));
+    const background = local.open('rickpanel', target, backgroundLogin, async () => {
+      entered();
+      await available;
+    });
+    try {
+      await admitted;
+      const exact = await Promise.all(
+        Array.from({ length: 30 }, (_, index) =>
+          (index % 2 === 0 ? local : remote).open('rickpanel', target, foregroundLogin),
+        ),
+      );
+      expect(exact.every((value) => value.ok && value.token === 'foreground-token')).toBe(true);
+      expect(foregroundLogin).toHaveBeenCalledTimes(1);
+      expect(backgroundLogin).not.toHaveBeenCalled();
+    } finally {
+      admit();
+    }
+    expect(await background).toMatchObject({ ok: true, token: 'foreground-token' });
+    expect(backgroundLogin).not.toHaveBeenCalled();
+  });
+
+  it('reclaims an abandoned lease and fences the late grant from using stale credentials', async () => {
+    const expired = new ProviderBearerSessions(clients[0]!, installationKey, 250, () => 'default');
+    const [, current] = pair();
+    const target = panel();
+    let started!: () => void;
+    let resume!: () => void;
+    const caught = new Promise<void>((resolve) => (started = resolve));
+    const pause = new Promise<void>((resolve) => (resume = resolve));
+    const former = expired.open('rickpanel', target, async () => {
+      started();
+      await pause;
+      return { ok: false, failure: 'AUTHENTICATION_FAILED', status: 401 };
+    });
+    const login = vi.fn(async () => bearerLogin('new-owner-token', undefined));
+    try {
+      await caught;
+      expect(await current.open('rickpanel', target, login)).toMatchObject({
+        ok: true,
+        token: 'new-owner-token',
+      });
+      expect(login).toHaveBeenCalledTimes(1);
+    } finally {
+      resume();
+    }
+    expect(await former).toMatchObject({ ok: true, token: 'new-owner-token' });
+    expect(await expired.open('rickpanel', target, login)).toMatchObject({
+      ok: true,
+      token: 'new-owner-token',
+    });
+    expect(login).toHaveBeenCalledTimes(1);
   });
 });

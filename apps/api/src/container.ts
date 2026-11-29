@@ -5058,8 +5058,10 @@ export function createContainer(
   const providerSessions = new ProviderBearerSessions(
     providerSessionRedis,
     providerSessionKey,
+    // One hard-deadline grant plus Redis headroom. Pacing and capacity waits
+    // take place before claiming the lease.
     Math.max(config.PANEL_HTTP_TIMEOUT_MS, config.RICKPANEL_INVENTORY_PAGE_TIMEOUT_FLOOR_MS) +
-      120_000,
+      5_000,
     () => JSON.stringify([providerPolicy, [...outboundAllowList.current()].sort()]),
     (provider, event, tenantId) => {
       providerDiagnostics.count(tenantId, providerCounters[event]);
