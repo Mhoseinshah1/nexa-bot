@@ -145,6 +145,7 @@ describe('a mass traffic grant through the provisioner', () => {
       held.expire = Math.floor(expiresAt.getTime() / 1000);
       held.usedTraffic = 1_073_741_824;
       if (state === 'SUSPENDED') held.status = 'disabled';
+      if (state === 'EXPIRED') held.nextPlan = null;
       await ctx.container.database.db.execute(sql`UPDATE services
       SET state = ${state}, expires_at = ${expiresAt}, traffic_used_bytes = ${held.usedTraffic}
       WHERE id = ${service.id}`);
@@ -180,11 +181,40 @@ describe('a mass traffic grant through the provisioner', () => {
       });
 
       await ctx.container.provisionerLoop.tick();
+      if (state === 'EXPIRED') {
+        // The panel still reports active while its expiry review is due. No allowance
+        // write or success notification is safe until the panel has marked it expired.
+        expect(held.status).toBe('active');
+        expect(BigInt(held.dataLimit ?? 0)).toBe(service.limit);
+        expect(panel.requests.filter(({ method }) => method === 'PUT')).toHaveLength(0);
+        const pending = await ctx.container.database.db.execute<{
+          state: string;
+          failure: string;
+        }>(sql`
+          SELECT state, failure_message AS failure FROM provisioning_operations
+           WHERE service_id = ${service.id} AND type = 'ADD_TRAFFIC'`);
+        expect(pending.rows).toEqual([
+          { state: 'PLANNED', failure: 'PROVIDER_REFUSED: ACCOUNT_STATE_PENDING' },
+        ]);
+        await ctx.container.bulkOperationProcessor.pass(tenantA);
+        expect(
+          (await ctx.container.bulkOperations.progress(tenantA, owner, [operation.id])).counts.get(
+            operation.id,
+          ),
+        ).toMatchObject({ planned: 1, succeeded: 0, notified: 0, notificationQueued: 0 });
+
+        held.status = 'expired';
+        await ctx.container.database.db.execute(sql`
+          UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+           WHERE service_id = ${service.id} AND type = 'ADD_TRAFFIC' AND state = 'PLANNED'`);
+        await ctx.container.provisionerLoop.tick();
+      }
       const expected = service.limit + 10n * 1_073_741_824n;
       expect(BigInt(panel.users.get(service.username)?.dataLimit ?? 0)).toBe(expected);
       expect(held.expire).toBe(Math.floor(expiresAt.getTime() / 1000));
       expect(held.usedTraffic).toBe(1_073_741_824);
       if (state === 'SUSPENDED') expect(held.status).toBe('disabled');
+      if (state === 'EXPIRED') expect(held.status).toBe('expired');
 
       await ctx.container.bulkOperationProcessor.pass(tenantA);
       progress = await ctx.container.bulkOperations.progress(tenantA, owner, [operation.id]);
