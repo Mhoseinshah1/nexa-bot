@@ -199,7 +199,7 @@ export interface CustomerMessage {
    * Required, and never "the tenant's active bot". A customer wrote to a specific bot
    * and a reply from a different one arrives from an account they have never heard of —
    * which, for a tenant running a public bot and a reseller bot, leaks the relationship
-   * between them. The notification transport's `activeTokenForTenant` is correct for
+   * between them. The notification transport's `activeTelegramBotForTenant` is correct for
    * operations messages and wrong for this.
    */
   readonly botInstanceId: BotInstanceId;

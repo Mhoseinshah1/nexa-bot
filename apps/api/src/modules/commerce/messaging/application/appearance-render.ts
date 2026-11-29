@@ -249,3 +249,25 @@ export function leadingAppearance(text: string, decoration: AppearanceDecoration
   const id = decoration.customEmoji.get(slot);
   return id === undefined ? null : { id, slot, remaining: text.slice(end + 1) };
 }
+
+/** Decorate literal text without interpreting markers or changing the original characters. */
+export function decorateLeadingIcons(
+  text: string,
+  decoration: AppearanceDecoration,
+): DecoratedText {
+  const entities: CustomEmojiEntity[] = [];
+  let offset = 0;
+  for (const line of text.split('\n')) {
+    const icon = leadingAppearance(line, decoration);
+    if (icon !== null) {
+      entities.push({
+        type: 'custom_emoji',
+        custom_emoji_id: icon.id,
+        offset,
+        length: line.length - icon.remaining.length - 1,
+      });
+    }
+    offset += line.length + 1;
+  }
+  return { text, entities, decorated: entities.length };
+}

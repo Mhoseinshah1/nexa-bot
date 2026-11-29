@@ -7903,10 +7903,10 @@ export function createContainer(
    * notifying recorder, so a connection that stops being able to send reaches an operator.
    */
   const businessConnectionRepository = new DrizzleBusinessConnectionRepository(database.db);
-  const businessTelegram = new TelegramBusinessGateway({
-    apiBaseUrl: config.TELEGRAM_API_BASE_URL,
-    timeoutMs: config.NOTIFICATION_SEND_TIMEOUT_MS,
-  });
+  const businessTelegram = new TelegramBusinessGateway(
+    { apiBaseUrl: config.TELEGRAM_API_BASE_URL, timeoutMs: config.NOTIFICATION_SEND_TIMEOUT_MS },
+    telegramOutboundAppearance,
+  );
   const businessConnections = new BusinessConnectionService({
     repository: businessConnectionRepository,
     telegram: businessTelegram,

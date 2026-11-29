@@ -11,6 +11,7 @@ import type {
 import { telegramSend } from '../../../../infrastructure/telegram/send-message.js';
 import {
   decorateAppearance,
+  decorateLeadingIcons,
   leadingAppearance,
   NO_DECORATION,
   type AppearanceDecoration,
@@ -18,7 +19,7 @@ import {
 } from '../application/appearance-render.js';
 import type { AppearanceReader } from '../application/ports.js';
 
-type Surface = 'OPERATIONS' | 'BROADCAST' | 'BACKUP';
+type Surface = 'OPERATIONS' | 'BROADCAST' | 'BACKUP' | 'BUSINESS';
 
 /** Shares the exact per-bot eligibility check used by the customer messenger. */
 export class TelegramOutboundAppearance {
@@ -53,6 +54,41 @@ export class TelegramOutboundAppearance {
     hasButtonIcons = false,
   ): Promise<TelegramSendOutcome> {
     const decorated = decorateAppearance(text, format, decoration);
+    return this.deliver(
+      surface,
+      botId,
+      decorated,
+      request,
+      () => decorateAppearance(text, format, NO_DECORATION),
+      hasButtonIcons,
+    );
+  }
+
+  async sendBusinessText(
+    scope: TenantContext,
+    botId: BotInstanceId,
+    text: string,
+    request: (text: DecoratedText) => TelegramRequest,
+  ): Promise<TelegramSendOutcome> {
+    const decoration = await this.decorationFor(scope, botId, 'BUSINESS');
+    return this.deliver(
+      'BUSINESS',
+      botId,
+      decorateLeadingIcons(text, decoration),
+      request,
+      () => ({ text, entities: [], decorated: 0 }),
+      false,
+    );
+  }
+
+  private async deliver(
+    surface: Surface,
+    botId: BotInstanceId | undefined,
+    decorated: DecoratedText,
+    request: (text: DecoratedText, useCustomEmoji: boolean) => TelegramRequest,
+    plain: () => DecoratedText,
+    hasButtonIcons: boolean,
+  ): Promise<TelegramSendOutcome> {
     const first = await telegramSend(request(decorated, true));
     if (
       (decorated.decorated === 0 && !hasButtonIcons) ||
@@ -63,9 +99,7 @@ export class TelegramOutboundAppearance {
     )
       return first;
 
-    const result = await telegramSend(
-      request(decorateAppearance(text, format, NO_DECORATION), false),
-    );
+    const result = await telegramSend(request(plain(), false));
     // A refusal can concern one custom ID. Preserve the bot's other working configuration.
     this.logger.warn(
       {

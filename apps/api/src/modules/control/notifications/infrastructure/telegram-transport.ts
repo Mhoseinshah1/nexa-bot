@@ -34,7 +34,9 @@ import {
  * ability to read anything else about a bot instance.
  */
 export interface BotTokenSource {
-  activeTokenForTenant(scope: ScopeContext): Promise<string | null>;
+  activeTelegramBotForTenant(
+    scope: ScopeContext,
+  ): Promise<{ readonly id: BotInstanceId; readonly token: string } | null>;
   /**
    * WP-A4: one named bot's token — the bot that was added to the operations log group.
    * Null when it is not an ACTIVE bot of this tenant.
@@ -97,17 +99,19 @@ export class TelegramNotificationTransport implements NotificationTransport {
     };
 
     let token: string;
+    let botId: BotInstanceId;
     try {
       // The group's own bot when the message names one (WP-A4): only the bot that was
       // added to the operations group can post there.
+      const named =
+        message.botInstanceId === undefined
+          ? undefined
+          : asId<'BotInstanceId'>(message.botInstanceId);
       const bot =
-        message.botInstanceId !== undefined
-          ? await this.bots.tokenForBotInstance(
-              scope,
-              asId<'BotInstanceId'>(message.botInstanceId) as BotInstanceId,
-            )
-          : await this.bots.activeTokenForTenant(scope);
-      if (bot === null) {
+        named === undefined
+          ? await this.bots.activeTelegramBotForTenant(scope)
+          : { id: named, token: await this.bots.tokenForBotInstance(scope, named) };
+      if (bot === null || bot.token === null) {
         // No bot is configured for this tenant. Permanent: retrying cannot
         // conjure one, and the operator needs to be told rather than have the
         // queue quietly grow.
@@ -118,7 +122,8 @@ export class TelegramNotificationTransport implements NotificationTransport {
           ...(message.botInstanceId !== undefined ? { chatProblem: 'BOT_INACTIVE' as const } : {}),
         };
       }
-      token = bot;
+      token = bot.token;
+      botId = bot.id;
     } catch (error) {
       return {
         outcome: 'FAILED_RETRYABLE',
@@ -133,9 +138,8 @@ export class TelegramNotificationTransport implements NotificationTransport {
     // renderer's HTML contract is unstated and contradictory, and we do not have one
     // global answer either.
     const buttons = message.buttons;
-    const botId = message.botInstanceId as BotInstanceId | undefined;
     const decoration =
-      this.appearance !== undefined && botId !== undefined
+      this.appearance !== undefined
         ? await this.appearance.decorationFor(scope, botId, 'OPERATIONS')
         : NO_DECORATION;
     const marked = markOperationsIcons(message.text, decoration);

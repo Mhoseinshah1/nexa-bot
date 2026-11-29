@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asId, type TenantContext } from '@nexa/contracts';
+import { TelegramBusinessGateway } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/telegram-business.gateway';
 import {
   markOperationsIcons,
   TelegramOutboundAppearance,
@@ -24,6 +25,71 @@ const decoration = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Telegram outbound appearance', () => {
+  it.each([400, 502])(
+    'keeps Business text and its destination on a Telegram %s',
+    async (status) => {
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              ok: false,
+              error_code: status,
+              description: 'CUSTOM_EMOJI_INVALID',
+            }),
+            { status },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ok: true, result: { message_id: 1 } })),
+        );
+      vi.stubGlobal('fetch', fetch);
+      const appearance = new TelegramOutboundAppearance(
+        { decorationFor: async () => decoration },
+        { debug: vi.fn(), warn: vi.fn() },
+      );
+      const gateway = new TelegramBusinessGateway(
+        { apiBaseUrl: 'https://telegram.example.test', timeoutMs: 1000 },
+        appearance,
+      );
+      const text = '👋 {icon:success}\n✅ پاسخ شما';
+      const result = await gateway.sendText(
+        'synthetic-token',
+        {
+          businessConnectionId: 'synthetic-connection',
+          chatId: '42',
+          text,
+          replyToMessageId: 9,
+        },
+        { scope, botInstanceId: botId },
+      );
+      expect(result.outcome).toBe(status === 400 ? 'SUCCEEDED' : 'FAILED_RETRYABLE');
+      const bodies = fetch.mock.calls.map(([, request]) => JSON.parse(request.body as string));
+      expect(bodies[0]).toMatchObject({
+        text,
+        chat_id: '42',
+        business_connection_id: 'synthetic-connection',
+        reply_parameters: { message_id: 9 },
+        entities: [
+          {
+            type: 'custom_emoji',
+            offset: '👋 {icon:success}\n'.length,
+            length: 1,
+            custom_emoji_id: '1234567890123456789',
+          },
+        ],
+      });
+      expect(bodies[0]).not.toHaveProperty('parse_mode');
+      if (status === 400) {
+        expect(bodies).toHaveLength(2);
+        const { entities: _entities, ...plain } = bodies[0];
+        expect(bodies[1]).toEqual(plain);
+      } else {
+        expect(bodies).toHaveLength(1);
+      }
+    },
+  );
+
   it('replaces an existing leading glyph and falls back after a definitive emoji refusal', async () => {
     const fetch = vi
       .fn()
