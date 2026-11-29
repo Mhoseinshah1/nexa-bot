@@ -1,4 +1,22 @@
-import type { BotInstanceId, TenantContext, TenantId, UserId } from '@nexa/contracts';
+import type {
+  BotInstanceId,
+  OperationState,
+  TenantContext,
+  TenantId,
+  UserId,
+} from '@nexa/contracts';
+
+export interface RenewalReceiptFactsReader {
+  renewalReceiptFacts(
+    scope: TenantContext,
+    customerId: UserId,
+    orderId: string,
+  ): Promise<{
+    readonly state: OperationState;
+    readonly nextAttemptAt: Date | null;
+    readonly purchasedTrafficBytes: string | null;
+  } | null>;
+}
 
 /** One mini-app session row (`miniapp_sessions`). The bearer secret is never here, only its hash. */
 export interface MiniAppSessionRecord {
