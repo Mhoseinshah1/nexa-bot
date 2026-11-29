@@ -927,6 +927,8 @@ export const PROVIDER_FAILURE_DETAILS = [
   'CONNECTION_LOST_AFTER_SEND',
   'USAGE_FIELD_MISSING',
   'VALUE_MALFORMED',
+  /** An independent allowance write was held before transmission, pending a provider transition. */
+  'ACCOUNT_STATE_PENDING',
 ] as const;
 export type ProviderFailureDetail = (typeof PROVIDER_FAILURE_DETAILS)[number];
 
