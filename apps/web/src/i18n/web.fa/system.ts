@@ -641,6 +641,7 @@ export const WEB_FA_SYSTEM = {
   'web.nc_t_panel': 'وضعیت پنل نیاز به بررسی دارد',
   'web.nc_t_panel_capacity': 'ظرفیت پنل رو به پایان است',
   'web.nc_t_panel_budget': 'سهمیهٔ پایش پنل‌ها تمام شده است',
+  'web.nc_t_provisioning_authentication_deferred': 'تأخیر در احراز هویت پنل',
   'web.nc_t_provisioning_stalled': 'ساخت سرویس متوقف مانده است',
   'web.nc_t_service_panel_account_missing': 'حساب سرویس در پنل پیدا نشد',
   'web.nc_t_refunded_undeliverable': 'سفارشی تحویل‌نشدنی بود و وجه آن بازگشت',
