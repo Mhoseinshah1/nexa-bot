@@ -947,9 +947,12 @@ export type RickpanelUsageRow = {
 
 export type RickpanelUsageWalk = {
   readonly pages: number;
+  /** Distinct rows reached in the final walk, excluding the boundary overlap. */
   readonly received: number;
   readonly rejected: number;
   readonly expectedCount: number | null;
+  readonly restarts: number;
+  readonly totalChanges: number;
   readonly outcome: 'COMPLETE' | 'LOGIN_FAILED' | 'PARTIAL' | 'RATE_LIMITED' | 'PAGE_LIMIT';
   readonly status: number | null;
 };
@@ -973,106 +976,142 @@ export async function walkRickpanelUsage(
       received: 0,
       rejected: 0,
       expectedCount: null,
+      restarts: 0,
+      totalChanges: 0,
       outcome: auth.status === 429 ? 'RATE_LIMITED' : 'LOGIN_FAILED',
       status: auth.status,
     };
   }
 
-  const limit = effectiveInventoryPageSize(pageSize);
+  const maxPages = 2_000;
+  const boundaryRows = 10;
+  let limit = effectiveInventoryPageSize(pageSize);
   let pages = 0;
   let received = 0;
   let rejected = 0;
   let expectedCount: number | null = null;
-  let lastBoundary: readonly [number, string] | null = null;
-  let previousFirst: string | null = null;
-  const finish = (outcome: RickpanelUsageWalk['outcome'], status: number | null = null) => ({
+  let status: number | null = null;
+  let restarts = 0;
+  let totalChanges = 0;
+
+  const walk = async (): Promise<RickpanelUsageWalk['outcome'] | 'DISCONTINUITY'> => {
+    const names = new Set<string>();
+    let end = 0;
+    let lastCreatedAt = -Infinity;
+    let overlap: readonly (string | null)[] = [];
+    let complete = true;
+    received = 0;
+    expectedCount = null;
+    // With a requested page size of 200 or more, this covers 200,000+ stable records.
+    while (pages < maxPages) {
+      const observedAt = await beforePage();
+      const offset = end - overlap.length;
+      const answer = await http.listUsersPage(auth.token, offset, limit);
+      pages += 1;
+      if (answer.status === 429 || !answer.ok || answer.status < 200 || answer.status >= 300) {
+        status = answer.status;
+        return status === 429 ? 'RATE_LIMITED' : 'PARTIAL';
+      }
+      const body = parseJson(answer.bodyText);
+      const rows = body?.['users'];
+      const count = body?.['total'];
+      if (
+        !Array.isArray(rows) ||
+        rows.length > limit ||
+        typeof count !== 'number' ||
+        !Number.isSafeInteger(count) ||
+        count < 0
+      ) {
+        status = answer.status;
+        return 'PARTIAL';
+      }
+      if (expectedCount !== null && expectedCount !== count) totalChanges += 1;
+      expectedCount = count;
+      const pageEnd = offset + rows.length;
+      if (pageEnd > count || (pageEnd <= end && pageEnd < count)) return 'DISCONTINUITY';
+
+      const records = rows.map((row: unknown) =>
+        row !== null && typeof row === 'object' && !Array.isArray(row)
+          ? (row as Record<string, unknown>)
+          : null,
+      );
+      const identities = records.map((row) => {
+        const name = row?.['username'];
+        const createdAt = row?.['created_at'];
+        return typeof name === 'string' && typeof createdAt === 'string'
+          ? `${name}\u0000${createdAt}`
+          : null;
+      });
+      // Demand the same users on both sides of the offset. A changing total is fine
+      // if the cursor is still chained. A shifted cursor requires a fresh walk.
+      if (overlap.some((identity, index) => identity !== identities[index])) {
+        return 'DISCONTINUITY';
+      }
+
+      const observations: RickpanelUsageRow[] = [];
+      for (const row of records.slice(overlap.length)) {
+        const entry = row === null ? null : accountFrom(row);
+        if (entry === null) {
+          rejected += 1;
+          complete = false;
+          continue;
+        }
+        if (names.has(entry.providerUsername)) return 'DISCONTINUITY';
+        names.add(entry.providerUsername);
+        const createdAt = row?.['created_at'];
+        const stamp = typeof createdAt === 'string' ? Date.parse(createdAt) : Number.NaN;
+        if (!Number.isFinite(stamp)) complete = false;
+        else {
+          if (stamp < lastCreatedAt) return 'DISCONTINUITY';
+          lastCreatedAt = stamp;
+        }
+        if (
+          entry.usage === null ||
+          entry.state === 'UNKNOWN' ||
+          row === null ||
+          !('data_limit' in row) ||
+          !('expire' in row)
+        ) {
+          rejected += 1;
+          complete = false;
+          continue;
+        }
+        observations.push({
+          providerUsername: entry.providerUsername,
+          state: entry.state,
+          usage: entry.usage,
+        });
+      }
+      received = names.size;
+      if (observations.length > 0) await record(observations, observedAt);
+      end = pageEnd;
+      if (end === count) return complete && received === count ? 'COMPLETE' : 'PARTIAL';
+
+      // A server can cap the page size below the requested limit. Advance by the
+      // actual rows and keep enough room for at least one new row on the next page.
+      limit = Math.min(limit, rows.length);
+      const size = Math.min(boundaryRows, limit - 1);
+      overlap = size > 0 ? identities.slice(-size) : [];
+      if (overlap.length === 0 || overlap.includes(null)) complete = false;
+    }
+    return 'PAGE_LIMIT';
+  };
+
+  let outcome = await walk();
+  if (outcome === 'DISCONTINUITY' && pages < maxPages) {
+    // Start from zero once. Trustworthy observations already recorded stay fresh;
+    // a repeatedly shifting panel waits for its next scheduled cycle.
+    restarts += 1;
+    outcome = await walk();
+  }
+  return {
     pages,
     received,
     rejected,
     expectedCount,
-    outcome,
+    restarts,
+    totalChanges,
     status,
-  });
-  // With the scheduler's minimum page size (200), this covers 200,000+ records.
-  while (pages < 2_000) {
-    const observedAt = await beforePage();
-    const answer = await http.listUsersPage(auth.token, received, limit);
-    pages += 1;
-    if (answer.status === 429) return finish('RATE_LIMITED', 429);
-    if (!answer.ok || answer.status < 200 || answer.status >= 300) {
-      return finish('PARTIAL', answer.status);
-    }
-    const body = parseJson(answer.bodyText);
-    const rows = body?.['users'];
-    const count = body?.['total'];
-    if (
-      !Array.isArray(rows) ||
-      rows.length > limit ||
-      typeof count !== 'number' ||
-      !Number.isSafeInteger(count) ||
-      count < received + rows.length ||
-      (expectedCount !== null && count !== expectedCount) ||
-      (rows.length === 0 && count > received)
-    )
-      return finish('PARTIAL', answer.status);
-    expectedCount = count;
-    received += rows.length;
-
-    const page = new Map<string, RickpanelUsageRow | null>();
-    let first: string | null = null;
-    // Name and creation-time boundary prevents a provider ignoring the offset from
-    // presenting the same page again. Refusing the page cannot mark a user missing.
-    for (const row of rows) {
-      if (row === null || typeof row !== 'object' || Array.isArray(row)) {
-        rejected += 1;
-        continue;
-      }
-      const entry = accountFrom(row as Record<string, unknown>);
-      if (entry === null) {
-        rejected += 1;
-        continue;
-      }
-      if (first === null) {
-        first = entry.providerUsername;
-        if (first === previousFirst) return finish('PARTIAL');
-      }
-      const createdAt = (row as Record<string, unknown>)['created_at'];
-      const stamp = typeof createdAt === 'string' ? Date.parse(createdAt) : Number.NaN;
-      if (Number.isFinite(stamp)) {
-        if (lastBoundary !== null && stamp < lastBoundary[0]) return finish('PARTIAL');
-        if (
-          lastBoundary !== null &&
-          stamp === lastBoundary[0] &&
-          entry.providerUsername === lastBoundary[1]
-        ) {
-          return finish('PARTIAL');
-        }
-        lastBoundary = [stamp, entry.providerUsername];
-      }
-      if (page.has(entry.providerUsername)) {
-        page.set(entry.providerUsername, null);
-        rejected += 1;
-        continue;
-      }
-      if (
-        entry.usage === null ||
-        entry.state === 'UNKNOWN' ||
-        !('data_limit' in row) ||
-        !('expire' in row)
-      ) {
-        rejected += 1;
-        continue;
-      }
-      page.set(entry.providerUsername, {
-        providerUsername: entry.providerUsername,
-        state: entry.state,
-        usage: entry.usage,
-      });
-    }
-    previousFirst = first;
-    const observations = [...page.values()].filter((row) => row !== null);
-    if (observations.length > 0) await record(observations, observedAt);
-    if (received === expectedCount) return finish(rejected === 0 ? 'COMPLETE' : 'PARTIAL');
-  }
-  return finish('PAGE_LIMIT');
+    outcome: outcome === 'DISCONTINUITY' ? 'PARTIAL' : outcome,
+  };
 }

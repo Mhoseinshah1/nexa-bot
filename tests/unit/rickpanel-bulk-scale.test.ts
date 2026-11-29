@@ -32,6 +32,7 @@ describe('RickPanel background inventory pagination', () => {
     let pageRequests = 0;
     let loginRequests = 0;
     let received = 0;
+    const expectedPages = 1 + Math.ceil((users - 2000) / 1990);
     const result = await walkRickpanelUsage(
       target,
       {
@@ -40,7 +41,7 @@ describe('RickPanel background inventory pagination', () => {
           return respond({ access_token: 'fixture' });
         },
         listUsersPage: async (_bearer, offset, limit) => {
-          expect(offset).toBe(pageRequests * 2000);
+          expect(offset).toBe(pageRequests === 0 ? 0 : received - 10);
           expect(limit).toBe(2000);
           pageRequests += 1;
           return respond({
@@ -67,10 +68,11 @@ describe('RickPanel background inventory pagination', () => {
       outcome: 'COMPLETE',
       received: users,
       rejected: 0,
-      pages: users / 2000,
+      pages: expectedPages,
+      restarts: 0,
     });
     expect(loginRequests).toBe(1);
-    expect(pageRequests).toBe(users / 2000);
+    expect(pageRequests).toBe(expectedPages);
     const reportPath = process.env.NEXA_BULK_USAGE_REPORT;
     if (reportPath !== undefined && reportPath !== '') {
       const elapsed = performance.now() - start;
@@ -89,16 +91,19 @@ describe('RickPanel background inventory pagination', () => {
     }
   });
 
-  it('preserves trustworthy pages when a moving total or malformed usage makes inventory partial', async () => {
+  it('preserves trustworthy pages and reports partial coverage when usage is malformed', async () => {
     const observed: bigint[] = [];
+    const malformed = { ...row(1), used_traffic: undefined };
+    const users = [row(0), malformed, row(2), row(3)];
+    let requests = 0;
     const result = await walkRickpanelUsage(
       target,
       {
         exchangeToken: async () => respond({ access_token: 'fixture' }),
-        listUsersPage: async (_bearer, offset) =>
-          offset === 0
-            ? respond({ total: 3, users: [row(0), { ...row(1), used_traffic: undefined }] })
-            : respond({ total: 4, users: [row(2), row(3)] }),
+        listUsersPage: async (_bearer, offset, limit) => {
+          const total = requests++ === 0 ? 3 : 4;
+          return respond({ total, users: users.slice(offset, offset + limit) });
+        },
         readUser: async () => {
           throw new Error('unexpected lookup');
         },
@@ -109,7 +114,99 @@ describe('RickPanel background inventory pagination', () => {
         observed.push(...batch.map((item) => item.usage.usedBytes));
       },
     );
-    expect(result).toMatchObject({ outcome: 'PARTIAL', pages: 2, rejected: 1 });
-    expect(observed).toEqual([0n]);
+    expect(result).toMatchObject({
+      outcome: 'PARTIAL',
+      pages: 3,
+      rejected: 1,
+      totalChanges: 1,
+      restarts: 0,
+    });
+    expect(observed).toEqual([0n, 2n, 3n]);
   });
+
+  it('learns a smaller server page cap and continues while the tail grows', async () => {
+    const counts = [115, 124, 130];
+    const requested: number[] = [];
+    const observed: bigint[] = [];
+    const result = await walkRickpanelUsage(
+      target,
+      {
+        exchangeToken: async () => respond({ access_token: 'fixture' }),
+        listUsersPage: async (_bearer, offset, limit) => {
+          requested.push(limit);
+          const total = counts.shift() ?? 130;
+          return respond({
+            total,
+            users: Array.from({ length: Math.min(total - offset, limit, 37) }, (_, j) =>
+              row(offset + j),
+            ),
+          });
+        },
+        readUser: async () => {
+          throw new Error('unexpected lookup');
+        },
+      },
+      200,
+      () => new Date(),
+      async (batch) => {
+        observed.push(...batch.map((item) => item.usage.usedBytes));
+      },
+    );
+    expect(result).toMatchObject({
+      outcome: 'COMPLETE',
+      pages: 5,
+      expectedCount: 130,
+      received: 130,
+      totalChanges: 2,
+      restarts: 0,
+    });
+    expect(observed).toEqual(Array.from({ length: 130 }, (_, index) => BigInt(index)));
+    expect(requested).toEqual([200, 37, 37, 37, 37]);
+  });
+
+  it.each([false, true])(
+    'restarts from zero once when users shift before the cursor (keeps changing: %s)',
+    async (ongoing) => {
+      const observed: bigint[] = [];
+      const offsets: number[] = [];
+      let first = 0;
+      const result = await walkRickpanelUsage(
+        target,
+        {
+          exchangeToken: async () => respond({ access_token: 'fixture' }),
+          listUsersPage: async (_bearer, offset, limit) => {
+            offsets.push(offset);
+            // Delete a user before the cursor and append one after it. The count is identical.
+            if (offset !== 0 && (first === 0 || ongoing)) first += 1;
+            return respond({
+              total: 44,
+              users: Array.from({ length: Math.min(44 - offset, limit) }, (_, j) =>
+                row(first + offset + j),
+              ),
+            });
+          },
+          readUser: async () => {
+            throw new Error('unexpected lookup');
+          },
+        },
+        20,
+        () => new Date(),
+        async (batch) => {
+          observed.push(...batch.map((item) => item.usage.usedBytes));
+        },
+      );
+      expect(result).toMatchObject({
+        outcome: ongoing ? 'PARTIAL' : 'COMPLETE',
+        pages: ongoing ? 4 : 6,
+        received: ongoing ? 20 : 44,
+        expectedCount: 44,
+        totalChanges: 0,
+        restarts: 1,
+      });
+      expect(offsets).toEqual(ongoing ? [0, 10, 0, 10] : [0, 10, 0, 10, 20, 30]);
+      expect(observed.slice(20)).toEqual(
+        Array.from({ length: ongoing ? 20 : 44 }, (_, index) => BigInt(index + 1)),
+      );
+    },
+  );
 });
