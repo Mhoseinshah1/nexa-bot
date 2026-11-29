@@ -18,8 +18,7 @@ import {
 describe('fetching a receipt file', () => {
   let telegram: Server;
   let base = '';
-  /** How many bytes the server actually managed to write, per request. */
-  let written: number[] = [];
+  let oversizedResponseClosed: Promise<boolean> | null = null;
 
   beforeAll(async () => {
     telegram = createServer((request, response) => {
@@ -53,26 +52,27 @@ describe('fetching a receipt file', () => {
       if (url.includes('oversize-chunked')) {
         /*
          * No `content-length` at all, which is the case the header check cannot see:
-         * chunked, and larger than the cap. Written in megabyte chunks and stopped as
-         * soon as the socket goes away, so the test measures the fetch aborting rather
-         * than the server finishing.
+         * chunked, and larger than the cap. Keep the response open after the overflow.
+         * This tests early termination independently of how far the socket buffered
+         * the sender's writes before the receiver could process them.
          */
         response.writeHead(200, { 'content-type': 'application/octet-stream' });
         let sent = 0;
         const chunk = Buffer.alloc(1_024 * 1_024);
+        const overflow = PAYMENT_RECEIPT_MAX_BYTES + 1;
+        oversizedResponseClosed = new Promise((resolve) => {
+          response.once('close', () => resolve(!response.writableEnded));
+        });
         const pump = (): void => {
-          while (sent < PAYMENT_RECEIPT_MAX_BYTES + 4 * 1_024 * 1_024) {
-            if (response.writableEnded || response.destroyed) break;
-            sent += chunk.byteLength;
-            if (!response.write(chunk)) {
+          while (sent < overflow && !response.destroyed) {
+            const bytes = chunk.subarray(0, Math.min(chunk.byteLength, overflow - sent));
+            sent += bytes.byteLength;
+            if (!response.write(bytes)) {
               response.once('drain', pump);
               return;
             }
           }
-          written.push(sent);
-          if (!response.writableEnded) response.end();
         };
-        response.on('close', () => written.push(sent));
         pump();
         return;
       }
@@ -144,20 +144,11 @@ describe('fetching a receipt file', () => {
   });
 
   it('refuses a chunked body past the cap, and stops reading it', async () => {
-    written = [];
+    oversizedResponseClosed = null;
     const result = await fetchFile('oversize-chunked');
 
-    expect(result.outcome).toBe('UNAVAILABLE');
-    /*
-     * The ABORT is the property under test, not just the refusal: the server must have
-     * stopped short of everything it was willing to send. Without a running bound the
-     * fetch buffers the whole body, the server writes all of it, and this is the cap
-     * plus four megabytes.
-     */
-    const most = Math.max(0, ...written);
-    expect(most, 'the transfer should have been abandoned early').toBeLessThan(
-      PAYMENT_RECEIPT_MAX_BYTES + 4 * 1_024 * 1_024,
-    );
+    expect(result).toMatchObject({ outcome: 'UNAVAILABLE', tooLarge: true });
+    expect(await oversizedResponseClosed, 'the client aborted an unfinished response').toBe(true);
   });
 
   it('TPTG-09: a caller-supplied bound (a TonPays Telegram receipt, 10 MB) refuses while streaming, and the default is unchanged', async () => {

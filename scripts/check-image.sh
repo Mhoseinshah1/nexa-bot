@@ -82,6 +82,9 @@ run node --input-type=module -e "
   if (!existsSync(folder)) problems.push('migrations folder missing at ' + folder);
   else if (!readdirSync(folder).some((f) => f.endsWith('.sql')))
     problems.push('no .sql migrations under ' + folder);
+  if (!existsSync(folder + '/meta/_journal.json')) problems.push('migration journal missing');
+  else if (readdirSync(folder + '/meta').some((f) => f.endsWith('_snapshot.json')))
+    problems.push('schema development snapshots shipped in the runtime image');
 
   if (problems.length) { console.error('problems: ' + problems.join(', ')); process.exit(1); }
 " >/dev/null || fail "an entrypoint does not load inside the image"
