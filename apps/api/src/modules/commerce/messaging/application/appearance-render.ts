@@ -59,6 +59,8 @@ export interface CustomEmojiEntity {
  */
 export interface AppearanceDecoration {
   readonly customEmoji: ReadonlyMap<AppearanceSlot, string>;
+  /** When the sending bot's keyboard capability differs from its text capability. */
+  readonly keyboard?: Pick<AppearanceDecoration, 'customEmoji' | 'eligible'>;
   /**
    * Phase 2 Item 3: whether the bot this decoration is for may carry custom emoji at all —
    * its appearance test answered `SENT` — even when no slot is configured. What a button
@@ -69,6 +71,10 @@ export interface AppearanceDecoration {
 }
 
 export const NO_DECORATION: AppearanceDecoration = { customEmoji: new Map(), eligible: false };
+
+export function keyboardAppearance(decoration: AppearanceDecoration): AppearanceDecoration {
+  return decoration.keyboard ?? decoration;
+}
 
 /**
  * Whether a decoration's bot may carry custom emoji — a raw-id button icon included. Only

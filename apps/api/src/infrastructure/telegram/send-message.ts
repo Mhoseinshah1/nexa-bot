@@ -153,6 +153,26 @@ export async function telegramSend(request: TelegramRequest): Promise<TelegramSe
   };
 }
 
+/** An accepted send can still have its icon stripped by Telegram. Require an exact echo. */
+export async function telegramVerifyInlineKeyboardEmoji(
+  request: Omit<TelegramSendRequest, 'method'>,
+  emojiId: string,
+): Promise<'VERIFIED' | 'UNCONFIRMED' | 'REJECTED' | 'UNAVAILABLE'> {
+  assertOutsideTransaction('A Telegram keyboard emoji probe');
+  const call = await telegramCall(request);
+  if (call.outcome === 'FAILED_RETRYABLE') return 'UNAVAILABLE';
+  if (call.outcome === 'FAILED_PERMANENT') return 'REJECTED';
+  const sent = call.result as {
+    message_id?: unknown;
+    reply_markup?: { inline_keyboard?: { icon_custom_emoji_id?: unknown }[][] };
+  } | null;
+  return typeof sent?.message_id === 'number' &&
+    sent.message_id > 0 &&
+    sent.reply_markup?.inline_keyboard?.[0]?.[0]?.icon_custom_emoji_id === emojiId
+    ? 'VERIFIED'
+    : 'UNCONFIRMED';
+}
+
 /**
  * The delivered file's handle from a media send's `Message`: `document`, or the LAST entry of
  * `photo` (Telegram lists a photo's sizes smallest first). `null` unless both ids are

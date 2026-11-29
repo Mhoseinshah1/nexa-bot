@@ -2472,6 +2472,13 @@
       "when": 1795862134195,
       "tag": "0352_addon_execution_expiry",
       "breakpoints": true
+    },
+    {
+      "idx": 353,
+      "version": "7",
+      "when": 1795949023786,
+      "tag": "0353_bot_keyboard_emoji_eligibility",
+      "breakpoints": true
     }
   ]
 }

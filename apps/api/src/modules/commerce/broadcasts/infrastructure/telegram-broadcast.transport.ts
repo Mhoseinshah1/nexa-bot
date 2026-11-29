@@ -43,6 +43,7 @@ import type {
 import {
   appearanceFallbackText,
   decorateAppearance,
+  keyboardAppearance,
   NO_DECORATION,
   type AppearanceDecoration,
   type DecoratedText,
@@ -142,7 +143,7 @@ export function broadcastTelegramButton(
 ): TelegramButton {
   const slot = button.appearanceSlot;
   const glyph = slot === undefined ? undefined : APPEARANCE_SLOT_FALLBACKS[slot];
-  const id = slot === undefined ? undefined : decoration.customEmoji.get(slot);
+  const id = slot === undefined ? undefined : keyboardAppearance(decoration).customEmoji.get(slot);
   const label = broadcastButtonFallbackLabel(button);
   const visual =
     id === undefined || glyph === undefined || label === glyph

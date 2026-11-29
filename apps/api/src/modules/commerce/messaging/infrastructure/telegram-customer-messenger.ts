@@ -43,6 +43,7 @@ import {
   mediaGroupUploadBody,
   telegramExistingCustomEmoji,
   telegramSend,
+  telegramVerifyInlineKeyboardEmoji,
   textMessageBody,
   // R2: the caption edit, the keyboard removal and the deletion.
   clearKeyboardBody,
@@ -66,6 +67,7 @@ import {
   decorateAppearance,
   leadingAppearance,
   entitiesWithin,
+  keyboardAppearance,
   maskAppearanceMarkers,
   mayCarryCustomEmoji,
   undoHtmlDecoration,
@@ -249,10 +251,10 @@ export function replyKeyboardFor(
   rows: readonly (readonly MainMenuKeyboardButton[])[],
   decoration: AppearanceDecoration,
 ): TelegramReplyKeyboardButton[][] {
+  const icons = keyboardAppearance(decoration).customEmoji;
   return rows.map((row) =>
     row.map((button) => {
-      const icon =
-        button.iconSlot === null ? undefined : decoration.customEmoji.get(button.iconSlot);
+      const icon = button.iconSlot === null ? undefined : icons.get(button.iconSlot);
       return {
         text: button.text,
         ...(button.style === 'default' ? {} : { style: button.style }),
@@ -755,7 +757,6 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
             : inlineHasIcon
               ? rawIconSource(message.buttons ?? [], buttons, this.categoryIconsDrawn.get(buttons))
               : false;
-      const isDecorated = decorated.decorated > 0 || iconed !== false;
       const partKeyboard = (plain: boolean) =>
         plain || decorationRefused ? plainKeyboard : keyboard;
       const request = (plain: boolean): TelegramRequest => {
@@ -781,7 +782,13 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
           }),
         };
       };
-      const attempt = await this.deliverDecorated(scope, message, isDecorated, request, iconed);
+      const attempt = await this.deliverDecorated(
+        scope,
+        message,
+        decorated.decorated > 0,
+        request,
+        iconed,
+      );
       if (attempt.decorationRefused) decorationRefused = true;
       const raw = attempt.raw;
       if (last && raw.outcome === 'SUCCEEDED') lastMessageId = raw.messageId;
@@ -977,7 +984,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         botInstanceId: message.botInstanceId,
         ...(message.caption === undefined ? {} : { templateKey: message.caption.templateKey }),
       },
-      rendered?.decorated === true || iconed !== false,
+      rendered?.decorated === true,
       request,
       iconed,
     );
@@ -1144,7 +1151,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     const { raw: outcome } = await this.deliverDecorated(
       scope,
       message,
-      decorated.decorated > 0 || iconed !== false,
+      decorated.decorated > 0,
       (plain) => ({
         token,
         apiBaseUrl: this.apiBaseUrl,
@@ -1334,7 +1341,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     const { raw: outcome } = await this.deliverDecorated(
       scope,
       message,
-      decorated.decorated > 0 || iconed !== false,
+      decorated.decorated > 0,
       (plain) => ({
         token,
         apiBaseUrl: this.apiBaseUrl,
@@ -1423,6 +1430,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     decoration: AppearanceDecoration,
   ): Promise<TelegramButton[]> {
     const labelled: TelegramButton[] = [];
+    const buttonDecoration = keyboardAppearance(decoration);
     const namesRegistryButton = buttons.some((button) => button.inline !== undefined);
     // Read once per keyboard, and only for a keyboard that names a registry button.
     const styles: InlineButtonStyles =
@@ -1436,7 +1444,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     const icons: InlineButtonIcons =
       this.inlineStyles?.iconsFor !== undefined &&
       namesRegistryButton &&
-      mayCarryCustomEmoji(decoration)
+      mayCarryCustomEmoji(buttonDecoration)
         ? await this.bestEffort('read the inline button icons', {}, () =>
             // D4: an icon read that fails draws the labels alone; it never fails the keyboard.
             (this.inlineStyles as Required<InlineButtonStyleReader>).iconsFor(scope),
@@ -1464,7 +1472,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
             (this.inlineStyles as Required<InlineButtonStyleReader>).categoryIconsFor(scope),
           )
         : {};
-    const iconsAllowed = mayCarryCustomEmoji(decoration);
+    const iconsAllowed = mayCarryCustomEmoji(buttonDecoration);
     const ownIconCategories: string[] = [];
     for (const button of buttons) {
       const category = categoryOf(button);
@@ -1523,7 +1531,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       // A template button outside the registry may use a slot for its Unicode prefix.
       const semantic =
         button.inline === undefined && button.label.kind === 'TEMPLATE'
-          ? leadingAppearance(ordinaryText, decoration)
+          ? leadingAppearance(ordinaryText, buttonDecoration)
           : null;
       const text = semantic?.remaining ?? ordinaryText;
       const styled = {
@@ -1679,6 +1687,30 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     const token = await this.bots.tokenForBotInstance(scope, botInstanceId);
     if (token === null) return { status: 'UNAVAILABLE', missingSlots: [] };
     return this.checkEmojiIds(token, NO_DECORATION, buttonEmojiIds);
+  }
+
+  async sendKeyboardProbe(
+    scope: TenantContext,
+    message: Pick<AppearanceProbeMessage, 'botInstanceId' | 'chatId'>,
+    emojiId: string,
+  ): ReturnType<typeof telegramVerifyInlineKeyboardEmoji> {
+    const token = await this.bots.tokenForBotInstance(scope, message.botInstanceId);
+    if (token === null) return 'UNAVAILABLE';
+    const text = 'آزمون ایموجی دکمهٔ ربات';
+    return telegramVerifyInlineKeyboardEmoji(
+      {
+        token,
+        apiBaseUrl: this.apiBaseUrl,
+        timeoutMs: this.timeoutMs,
+        body: textMessageBody({
+          chatId: message.chatId,
+          text,
+          html: false,
+          buttons: [{ text, copyText: text, iconCustomEmojiId: emojiId }],
+        }),
+      },
+      emojiId,
+    );
   }
 
   private async checkEmojiIds(
@@ -1992,12 +2024,16 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
   private async deliverDecorated(
     scope: TenantContext,
     message: { readonly botInstanceId: BotInstanceId; readonly templateKey?: TemplateKey },
-    decorated: boolean,
+    textDecorated: boolean,
     request: (plain: boolean) => TelegramRequest,
     iconed: IconSource = false,
   ): Promise<{ readonly raw: TelegramSendOutcome; readonly decorationRefused: boolean }> {
     const first = await telegramSend(request(false));
-    if (!decorated || first.outcome !== 'FAILED_PERMANENT' || isMessageNotModified(first)) {
+    if (
+      (!textDecorated && iconed === false) ||
+      first.outcome !== 'FAILED_PERMANENT' ||
+      isMessageNotModified(first)
+    ) {
       return { raw: first, decorationRefused: false };
     }
     const second = await telegramSend(request(true));
@@ -2018,7 +2054,12 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       await this.bestEffort(
         'record the custom-emoji refusal',
         undefined,
-        () => appearance.recordRuntimeRefusal(scope, message.botInstanceId),
+        () =>
+          appearance.recordRuntimeRefusal(
+            scope,
+            message.botInstanceId,
+            iconed === false ? 'TEXT' : textDecorated ? 'BOTH' : 'KEYBOARD',
+          ),
         { botInstanceId: message.botInstanceId },
       );
     }
@@ -2031,7 +2072,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
           severity: 'WARN',
           message: denied
             ? 'Telegram refused a message decorated with custom emoji and accepted it undecorated; ' +
-              'this bot\u2019s custom emoji are off until it is tested again.'
+              'the affected custom emoji surface is off until this bot passes an eligibility test.'
             : iconed !== false && iconed.kind === 'RAW'
               ? 'Telegram refused a message whose inline buttons carried premium icons and accepted ' +
                 'it without them; check the custom emoji ids of those buttons. This bot\u2019s ' +

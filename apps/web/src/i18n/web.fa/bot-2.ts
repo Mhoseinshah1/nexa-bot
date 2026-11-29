@@ -336,9 +336,16 @@ export const WEB_FA_BOT_2 = {
   'web.appearance_emoji_keyboard_hint':
     'تلگرام وجود شناسه‌های ایموجی دکمه‌ها را بررسی می‌کند. تأیید مجوز ارسال ایموجی سفارشی به پیام آزمایشی نیاز دارد.',
   'web.appearance_emoji_keyboard_checked': 'بررسی شناسه‌های ایموجی دکمه‌ها انجام شد.',
+  'web.appearance_keyboard_probe': 'آزمایش مجوز ایموجی دکمه',
+  'web.appearance_keyboard_verified': 'مجوز ایموجی دکمه تأیید شد.',
+  'web.appearance_keyboard_disabled': 'ایموجی سفارشی دکمه غیرفعال است.',
+  'web.appearance_keyboard_unconfirmed':
+    'تلگرام پیام را پذیرفت ولی شناسهٔ ایموجی را در دکمهٔ پیام برنگرداند.',
+  'web.appearance_keyboard_rejected': 'تلگرام پیام آزمایشی دکمه را نپذیرفت.',
+  'web.appearance_keyboard_unavailable': 'پاسخ تلگرام برای آزمون ایموجی دکمه در دسترس نبود.',
   'web.appearance_test_title': 'ارسال پیام آزمایشی',
   'web.appearance_test_hint':
-    'یک پیام واقعی با همهٔ ایموجی‌های سفارشی تنظیم‌شده به چت تلگرام خودتان فرستاده می‌شود و پاسخ واقعی تلگرام برای همان ربات ثبت می‌شود. تا وقتی این آزمایش برای رباتی موفق نشده، آن ربات فقط ایموجی پیش‌فرض می‌فرستد. تلگرام ایموجی سفارشی را فقط برای ربات‌هایی می‌پذیرد که نام کاربری اضافه در Fragment خریده‌اند.',
+    'آزمون متن، ایموجی‌های سفارشی تنظیم‌شده را به چت تلگرام خودتان می‌فرستد و پاسخ تلگرام را برای همان ربات ثبت می‌کند. تلگرام برای متن به نام کاربری اضافهٔ Fragment نیاز دارد. آزمون جداگانهٔ دکمه می‌تواند مجوز مالک تلگرام پرمیوم را هم بررسی کند.',
   'web.appearance_test_bot': 'ربات',
   'web.appearance_test_send': 'ارسال پیام آزمایشی',
   'web.appearance_test_sending': 'در حال ارسال…',
@@ -348,7 +355,7 @@ export const WEB_FA_BOT_2 = {
     'هنوز هیچ جایگاهی شناسهٔ ایموجی سفارشی ندارد؛ ابتدا دست‌کم یکی را تنظیم و ذخیره کنید.',
   'web.appearance_test_no_bot': 'هیچ ربات فعالی برای ارسال وجود ندارد.',
   'web.appearance_test_last': 'آخرین بررسی',
-  'web.appearance_test_never': 'هنوز بررسی نشده؛ ایموجی سفارشی برای این ربات فرستاده نمی‌شود.',
+  'web.appearance_test_never': 'ایموجی سفارشی متن هنوز آزمایش نشده است.',
   'web.appearance_test_outcome_sent': 'تلگرام پذیرفت — ایموجی سفارشی برای این ربات فعال است',
   'web.appearance_test_outcome_rejected': 'تلگرام رد کرد — این ربات فقط ایموجی پیش‌فرض می‌فرستد',
   'web.appearance_test_outcome_unreachable':

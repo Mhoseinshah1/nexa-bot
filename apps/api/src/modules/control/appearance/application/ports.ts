@@ -34,6 +34,7 @@ export interface AppearanceBotRecord {
   readonly id: BotInstanceId;
   readonly username: string;
   readonly status: BotInstanceStatus;
+  readonly keyboardEmojiEligible?: boolean;
   readonly test: {
     readonly testedAt: Date;
     readonly outcome: AppearanceTestOutcome;
@@ -117,10 +118,21 @@ export interface AppearanceRepository {
     },
     tx?: unknown,
   ): Promise<boolean>;
+  recordKeyboardEligibility(
+    scope: ScopeContext,
+    botInstanceId: BotInstanceId,
+    eligible: boolean,
+    tx?: unknown,
+  ): Promise<void>;
 }
 
 /** The one send the service makes: the messenger's probe, behind a port it cannot widen. */
 export interface AppearanceProbeSender {
+  sendKeyboardProbe(
+    scope: TenantContext,
+    message: Pick<AppearanceProbeMessage, 'botInstanceId' | 'chatId'>,
+    emojiId: string,
+  ): Promise<AppearanceKeyboardProbeResult>;
   sendAppearanceProbe(
     scope: TenantContext,
     message: AppearanceProbeMessage,
@@ -131,6 +143,8 @@ export interface AppearanceProbeSender {
     buttonEmojiIds: readonly string[],
   ): Promise<NonNullable<AppearanceProbeResult['emojiIdCheck']>>;
 }
+
+export type AppearanceKeyboardProbeResult = 'VERIFIED' | 'UNCONFIRMED' | 'REJECTED' | 'UNAVAILABLE';
 
 /** The signed-in administrator's Telegram binding (HB-3), and nothing else about them. */
 export interface AppearanceAdminReader {

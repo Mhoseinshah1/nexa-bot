@@ -1,0 +1,1 @@
+ALTER TABLE "bot_instances" ADD COLUMN "keyboard_emoji_eligible" boolean;

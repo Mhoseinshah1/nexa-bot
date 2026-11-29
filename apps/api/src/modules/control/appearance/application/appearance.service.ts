@@ -323,6 +323,7 @@ export class AppearanceService {
       command: 'appearance.test',
       botInstanceId,
       ...(command.verifyEmojiIds === true ? { verifyEmojiIds: true } : {}),
+      ...(command.keyboardProbe === true ? { keyboardProbe: true } : {}),
     });
     const resultKey = `${command.idempotencyKey}#result`;
     const claimed = await this.findReplay<AppearanceTestResponse | { claimed: true }>(
@@ -342,12 +343,17 @@ export class AppearanceService {
       throw this.testInFlight(command.idempotencyKey);
     }
 
-    const configured = (await this.deps.repository.listSlots(scope)).some(
+    const configuredSlot = (await this.deps.repository.listSlots(scope)).find(
       (slot) => slot.enabled && slot.customEmojiId !== null,
     );
+    const configured = configuredSlot !== undefined;
     const buttonEmojiIds =
-      command.verifyEmojiIds === true ? ((await this.deps.buttonEmojiIds?.(scope)) ?? []) : [];
-    const keyboardIdsOnly = !configured && buttonEmojiIds.length > 0;
+      command.verifyEmojiIds === true || command.keyboardProbe === true
+        ? ((await this.deps.buttonEmojiIds?.(scope)) ?? [])
+        : [];
+    const keyboardEmojiId = configuredSlot?.customEmojiId ?? buttonEmojiIds[0];
+    const keyboardIdsOnly =
+      command.keyboardProbe !== true && !configured && buttonEmojiIds.length > 0;
     const chatId = keyboardIdsOnly ? null : await this.operatorTelegramId(scope, actor);
     if (!keyboardIdsOnly && chatId === null) {
       throw errors.preconditionFailed(
@@ -365,10 +371,14 @@ export class AppearanceService {
         { botInstanceId },
       );
     }
-    if (!configured && !keyboardIdsOnly) {
+    if (
+      command.keyboardProbe === true
+        ? keyboardEmojiId === undefined
+        : !configured && !keyboardIdsOnly
+    ) {
       throw errors.preconditionFailed(
         APPEARANCE_ERROR_CODES.NOTHING_TO_TEST,
-        'No slot carries a custom emoji yet, so a test would prove nothing. Set one first.',
+        'Configure a custom emoji before sending a test.',
       );
     }
     // The claim, committed BEFORE the Telegram call.
@@ -392,8 +402,12 @@ export class AppearanceService {
       },
     );
 
+    const keyboardProbe =
+      command.keyboardProbe === true && chatId !== null && keyboardEmojiId !== undefined
+        ? await this.deps.probe.sendKeyboardProbe(scope, { chatId, botInstanceId }, keyboardEmojiId)
+        : undefined;
     const probed =
-      chatId === null
+      chatId === null || keyboardProbe !== undefined
         ? null
         : await this.deps.probe.sendAppearanceProbe(scope, {
             chatId,
@@ -401,13 +415,12 @@ export class AppearanceService {
             templateKey: APPEARANCE_TEST_TEMPLATE,
             ...(command.verifyEmojiIds === true ? { verifyEmojiIds: true, buttonEmojiIds } : {}),
           });
-    const emojiIdCheck =
-      probed === null
-        ? {
-            ...(await this.deps.probe.checkButtonEmojiIds(scope, botInstanceId, buttonEmojiIds)),
-            keyboardIdsOnly: true as const,
-          }
-        : probed.emojiIdCheck;
+    const emojiIdCheck = keyboardIdsOnly
+      ? {
+          ...(await this.deps.probe.checkButtonEmojiIds(scope, botInstanceId, buttonEmojiIds)),
+          keyboardIdsOnly: true as const,
+        }
+      : probed?.emojiIdCheck;
     const testedAt = this.deps.clock.now();
     // A message carrying no custom emoji cannot prove eligibility, even if the slots
     // changed after the test began. A sticker lookup leaves that verdict untouched.
@@ -435,7 +448,7 @@ export class AppearanceService {
          * may have moved on since (Codex, PR #121, finding 7).
          */
         const locked = await this.deps.repository.lockBot(scope, botInstanceId, tx);
-        if (locked === null) {
+        if (locked === null || locked.status !== 'ACTIVE') {
           throw errors.preconditionFailed(
             APPEARANCE_ERROR_CODES.BOT_NOT_ACTIVE,
             'The bot is no longer this tenant\u2019s.',
@@ -443,6 +456,10 @@ export class AppearanceService {
           );
         }
         if (test !== null) await this.deps.repository.recordTest(scope, botInstanceId, test, tx);
+        const keyboardVerified = keyboardProbe === 'VERIFIED';
+        if (keyboardVerified) {
+          await this.deps.repository.recordKeyboardEligibility(scope, botInstanceId, true, tx);
+        }
         await this.deps.audit.record(
           scope,
           actor,
@@ -451,31 +468,42 @@ export class AppearanceService {
             entityType: denial.entityType,
             entityId: botInstanceId,
             before:
-              test === null || locked.test === null
-                ? null
-                : {
-                    outcome: locked.test.outcome,
-                    errorCode: locked.test.errorCode,
-                    testedAt: locked.test.testedAt.toISOString(),
-                  },
+              keyboardProbe !== undefined
+                ? { keyboardEmojiEligible: locked.keyboardEmojiEligible ?? null }
+                : test === null || locked.test === null
+                  ? null
+                  : {
+                      outcome: locked.test.outcome,
+                      errorCode: locked.test.errorCode,
+                      testedAt: locked.test.testedAt.toISOString(),
+                    },
             after:
-              test === null
-                ? {
-                    keyboardIdsOnly: true,
-                    status: emojiIdCheck?.status,
-                    checkedAt: testedAt.toISOString(),
-                  }
-                : { ...test, testedAt: testedAt.toISOString() },
+              keyboardProbe !== undefined
+                ? { keyboardProbe, checkedAt: testedAt.toISOString() }
+                : test === null
+                  ? {
+                      keyboardIdsOnly: true,
+                      status: emojiIdCheck?.status,
+                      checkedAt: testedAt.toISOString(),
+                    }
+                  : { ...test, testedAt: testedAt.toISOString() },
             result:
-              test?.outcome === 'SENT' || (test === null && emojiIdCheck?.status === 'CHECKED')
+              keyboardVerified ||
+              test?.outcome === 'SENT' ||
+              (test === null && emojiIdCheck?.status === 'CHECKED')
                 ? 'SUCCESS'
                 : 'FAILED',
           },
           tx,
         );
         const response: AppearanceTestResponse = {
-          bot: botView({ ...locked, test: test ?? locked.test }),
+          bot: botView({
+            ...locked,
+            test: test ?? locked.test,
+            ...(keyboardVerified ? { keyboardEmojiEligible: true } : {}),
+          }),
           decoratedSlots: probed?.decoratedSlots ?? 0,
+          ...(keyboardProbe === undefined ? {} : { keyboardProbe }),
           ...(emojiIdCheck === undefined ? {} : { emojiIdCheck }),
         };
         await rememberOnce(
@@ -490,7 +518,7 @@ export class AppearanceService {
         return response;
       },
     );
-    if (test !== null) this.deps.invalidate?.(scope);
+    if (test !== null || keyboardProbe === 'VERIFIED') this.deps.invalidate?.(scope);
     return answer;
   }
 
@@ -628,6 +656,9 @@ function botView(bot: AppearanceBotRecord): AppearanceBotView {
     id: bot.id,
     username: bot.username,
     status: bot.status,
+    ...(bot.keyboardEmojiEligible === undefined
+      ? {}
+      : { keyboardEmojiEligible: bot.keyboardEmojiEligible }),
     customEmojiTest:
       bot.test === null
         ? null

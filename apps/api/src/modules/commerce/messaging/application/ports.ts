@@ -638,7 +638,11 @@ export interface AppearanceReader {
    * so decoration stops for it at once rather than costing every later message a refused
    * request and a retry — until an operator re-tests.
    */
-  recordRuntimeRefusal(scope: TenantContext, botInstanceId: BotInstanceId): Promise<void>;
+  recordRuntimeRefusal(
+    scope: TenantContext,
+    botInstanceId: BotInstanceId,
+    surface?: 'TEXT' | 'KEYBOARD' | 'BOTH',
+  ): Promise<void>;
 }
 
 /**

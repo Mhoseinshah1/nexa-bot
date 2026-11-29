@@ -9,6 +9,7 @@ import {
   type AppearanceSlotView,
   type AppearanceTestErrorCode,
   type AppearanceTestOutcome,
+  type AppearanceTestResponse,
 } from '@nexa/contracts';
 import {
   ApiError,
@@ -70,6 +71,13 @@ const OUTCOME_TONE: Readonly<Record<AppearanceTestOutcome, Tone>> = {
   REJECTED: 'danger',
   UNREACHABLE: 'warn',
   RATE_LIMITED: 'warn',
+};
+const KEYBOARD_PROBE_LABEL: Readonly<
+  Record<Exclude<AppearanceTestResponse['keyboardProbe'], 'VERIFIED' | undefined>, WebKey>
+> = {
+  UNCONFIRMED: 'web.appearance_keyboard_unconfirmed',
+  REJECTED: 'web.appearance_keyboard_rejected',
+  UNAVAILABLE: 'web.appearance_keyboard_unavailable',
 };
 const TOAST_LABEL: Readonly<Record<AppearanceTestOutcome, WebKey>> = {
   SENT: 'web.appearance_test_toast_sent',
@@ -559,15 +567,32 @@ function TestCard({
   const keyboardIdsOnly = !configured && hasKeyboardEmojiIds;
 
   const test = useMutation({
-    mutationFn: (botInstanceId: string) =>
+    mutationFn: ({
+      botInstanceId,
+      keyboardProbe,
+    }: {
+      botInstanceId: string;
+      keyboardProbe?: true;
+    }) =>
       testAppearance({
         botInstanceId,
-        verifyEmojiIds: true,
-        idempotencyKey: submission.current({ command: 'appearance.test', botInstanceId }),
+        ...(keyboardProbe === true ? { keyboardProbe } : { verifyEmojiIds: true }),
+        idempotencyKey: submission.current({
+          command: 'appearance.test',
+          botInstanceId,
+          keyboardProbe,
+        }),
       }),
     onSuccess: async (result) => {
       submission.settle();
       if (result.emojiIdCheck?.keyboardIdsOnly === true) return;
+      if (result.keyboardProbe !== undefined) {
+        if (result.keyboardProbe === 'VERIFIED') {
+          notify({ tone: 'ok', message: t('web.appearance_keyboard_verified') });
+          await client.invalidateQueries({ queryKey: ['appearance'] });
+        }
+        return;
+      }
       // The toast says what Telegram ANSWERED, not that a request was made: a refused,
       // unreachable or rate-limited test is not "sent" (Codex, PR #121, finding 9).
       const outcome = result.bot.customEmojiTest?.outcome ?? 'UNREACHABLE';
@@ -607,9 +632,21 @@ function TestCard({
                 )}
               </>
             )}
+            {bot.keyboardEmojiEligible !== undefined && (
+              <Badge tone={bot.keyboardEmojiEligible ? 'ok' : 'warn'}>
+                {t(
+                  bot.keyboardEmojiEligible
+                    ? 'web.appearance_keyboard_verified'
+                    : 'web.appearance_keyboard_disabled',
+                )}
+              </Badge>
+            )}
           </li>
         ))}
       </ul>
+      {test.data?.keyboardProbe !== undefined && test.data.keyboardProbe !== 'VERIFIED' && (
+        <Banner tone="warn">{t(KEYBOARD_PROBE_LABEL[test.data.keyboardProbe])}</Banner>
+      )}
       {test.data?.emojiIdCheck?.status === 'UNAVAILABLE' && (
         <Banner tone="warn">{t('web.appearance_emoji_lookup_unavailable')}</Banner>
       )}
@@ -635,7 +672,7 @@ function TestCard({
       )}
       {mayEdit && (
         <>
-          {!operatorTelegramBound && !keyboardIdsOnly && (
+          {!operatorTelegramBound && (
             <Banner tone="warn">{t('web.appearance_test_not_bound')}</Banner>
           )}
           {!configured && !keyboardIdsOnly && (
@@ -669,7 +706,7 @@ function TestCard({
                     chosenBot === '' ||
                     (!keyboardIdsOnly && (!operatorTelegramBound || !configured))
                   }
-                  onClick={() => test.mutate(chosenBot)}
+                  onClick={() => test.mutate({ botInstanceId: chosenBot })}
                 >
                   {test.isPending
                     ? t('web.appearance_test_sending')
@@ -679,6 +716,16 @@ function TestCard({
                           : 'web.appearance_test_send',
                       )}
                 </button>
+                {(configured || hasKeyboardEmojiIds) && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={test.isPending || chosenBot === '' || !operatorTelegramBound}
+                    onClick={() => test.mutate({ botInstanceId: chosenBot, keyboardProbe: true })}
+                  >
+                    {t('web.appearance_keyboard_probe')}
+                  </button>
+                )}
               </div>
             </>
           )}
