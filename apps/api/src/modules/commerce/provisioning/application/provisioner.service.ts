@@ -2361,6 +2361,10 @@ export class ProvisionerService {
         changed.failure,
         failureNote(changed.failure, changed.status, changed.detail),
         now,
+        {
+          retryPreflight:
+            changed.failure === 'PROVIDER_REFUSED' && changed.detail === 'ACCOUNT_STATE_PENDING',
+        },
       );
       return this.attempted(operation, serviceId, outcome, changed.failure);
     }
@@ -2381,7 +2385,7 @@ export class ProvisionerService {
         null,
         'the panel does not have this service’s account',
         now,
-        isIndependentAddon(operation.type),
+        { accountMissing: isIndependentAddon(operation.type) },
       );
       return this.attempted(operation, serviceId, 'FAILED', null);
     }
@@ -3436,12 +3440,13 @@ export class ProvisionerService {
     failure: ProviderFailureKind | null,
     message: string,
     now: Date,
-    accountMissing = false,
+    options: { readonly accountMissing?: boolean; readonly retryPreflight?: boolean } = {},
   ): Promise<void> {
     const retryable =
       outcome === 'FAILED' &&
       failure !== null &&
-      PROVIDER_FAILURE_RETRYABLE[failure] &&
+      (PROVIDER_FAILURE_RETRYABLE[failure] ||
+        (options.retryPreflight === true && isIndependentAddon(operation.type))) &&
       !exhausted(operation.attempts);
     await this.deps.uow.run(scope, async (tx) => {
       const moved = await this.deps.operations.transition(
@@ -3482,7 +3487,7 @@ export class ProvisionerService {
           },
           tx,
         );
-        if (accountMissing) {
+        if (options.accountMissing === true) {
           await this.deps.services.markMissingOnPanel(scope, service.id, now, tx);
         }
       }

@@ -598,11 +598,14 @@ export class MarzbanAdapter implements ProviderAdapter {
       )
         return { ok: false, failure: 'PROVIDER_REFUSED', status: null };
 
+      // First-use activation can replace the absolute expiration with a deferred duration.
+      if (status === 'on_hold') return { ok: false, failure: 'PROVIDER_REFUSED', status: null };
+
+      const exhausted = usage.totalBytes !== null && usage.usedBytes >= usage.totalBytes;
       const wouldEnableWithoutTraffic =
         context.independentAddon === 'ADD_TIME' &&
         (status === 'expired' || status === 'active') &&
-        usage.totalBytes !== null &&
-        usage.usedBytes >= usage.totalBytes;
+        exhausted;
       const wouldEnableWithoutTime =
         context.independentAddon === 'ADD_TRAFFIC' &&
         (status === 'limited' || status === 'active') &&
@@ -611,7 +614,20 @@ export class MarzbanAdapter implements ProviderAdapter {
         (plan.trafficLimitBytes === 0n ||
           (plan.trafficLimitBytes !== null && plan.trafficLimitBytes > usage.usedBytes));
       if (wouldEnableWithoutTraffic || wouldEnableWithoutTime) {
-        return { ok: false, failure: 'PROVIDER_REFUSED', status: null };
+        // Stock Marzban reviews active accounts before marking them limited or expired.
+        // Await that ordinary transition through the existing bounded retry path. When
+        // both limits are reached it marks the account limited first, which only makes
+        // the time write safe. A queued next plan is a separate entitlement change.
+        const willReview =
+          status === 'active' &&
+          record['next_plan'] === null &&
+          (wouldEnableWithoutTraffic || !exhausted);
+        return {
+          ok: false,
+          failure: 'PROVIDER_REFUSED',
+          status: null,
+          ...(willReview ? { detail: 'ACCOUNT_STATE_PENDING' as const } : {}),
+        };
       }
     }
 

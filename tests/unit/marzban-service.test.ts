@@ -424,6 +424,76 @@ describe('the Marzban adapter — applying an allowance', () => {
     },
   );
 
+  it('defers an independent lengthening until Marzban reports the exhausted account as limited', async () => {
+    const username = 'addon-await-status';
+    await adapter.createUser(
+      target(),
+      http(),
+      createInput(username, { volumeBytes: 5_000n, expiresAt: new Date(Date.now() - DAY) }),
+    );
+    const account = panel.users.get(username);
+    if (account === undefined) throw new Error('missing fixture account');
+    Object.assign(account, { status: 'active', usedTraffic: 5_000 });
+    const client = http();
+    const stock: typeof client = {
+      async send(request) {
+        const response = await client.send(request);
+        if (request.method === 'GET' && response.ok && response.status === 200) {
+          return {
+            ...response,
+            bodyText: JSON.stringify({ ...JSON.parse(response.bodyText), next_plan: null }),
+          };
+        }
+        return response;
+      },
+    };
+    const expiry = future(5);
+    const apply = () =>
+      adapter.applyAllowance(
+        target(),
+        stock,
+        ref(username),
+        { expiresAt: expiry, trafficLimitBytes: null },
+        { operationId: 'fixture-addon', independentAddon: 'ADD_TIME' },
+      );
+    expect(await apply()).toEqual({
+      ok: false,
+      failure: 'PROVIDER_REFUSED',
+      status: null,
+      detail: 'ACCOUNT_STATE_PENDING',
+    });
+    expect(panel.requests.filter(({ method }) => method === 'PUT')).toHaveLength(0);
+
+    Object.assign(account, { status: 'limited' });
+    expect(await apply()).toMatchObject({ ok: true, found: true, usage: { usedBytes: 5_000n } });
+    expect(panel.requests.filter(({ method }) => method === 'PUT').map(({ body }) => body)).toEqual(
+      [JSON.stringify({ expire: Math.floor(expiry.getTime() / 1000) })],
+    );
+    expect(panel.users.get(username)).toMatchObject({
+      status: 'limited',
+      usedTraffic: 5_000,
+      dataLimit: 5_000,
+    });
+  });
+
+  it('refuses independent time while Marzban is holding the account for first use', async () => {
+    const username = 'addon-first-use';
+    await adapter.createUser(target(), http(), createInput(username));
+    const account = panel.users.get(username);
+    if (account === undefined) throw new Error('missing fixture account');
+    Object.assign(account, { status: 'on_hold' });
+    expect(
+      await adapter.applyAllowance(
+        target(),
+        http(),
+        ref(username),
+        { expiresAt: future(3), trafficLimitBytes: null },
+        { operationId: 'fixture-addon', independentAddon: 'ADD_TIME' },
+      ),
+    ).toEqual({ ok: false, failure: 'PROVIDER_REFUSED', status: null });
+    expect(panel.requests.filter(({ method }) => method === 'PUT')).toHaveLength(0);
+  });
+
   it('extends a disabled exhausted account while maintaining the provider suspension', async () => {
     const username = 'addon-disabled';
     await adapter.createUser(
