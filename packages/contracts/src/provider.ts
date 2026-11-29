@@ -1057,6 +1057,8 @@ export type ProviderHttpResult =
  */
 export interface ProviderHttpClient {
   send(request: ProviderHttpRequest): Promise<ProviderHttpResult>;
+  /** Report a failed token acquisition, including a failed refresh of a read. */
+  reportAuthenticationFailure?(failure: ProviderFailureResult): void;
 }
 
 /**
@@ -1233,6 +1235,8 @@ export type ProviderRemovalOutcome =
  * reconciled.
  */
 export interface ProviderAdapter extends ProviderConnectionAdapter {
+  /** Authentication and preflight reads use READ. The operation is fenced at its first WRITE. */
+  readonly startsMutationsAtSend?: true;
   createUser(
     target: ProviderServiceTarget,
     http: ProviderHttpClient,
