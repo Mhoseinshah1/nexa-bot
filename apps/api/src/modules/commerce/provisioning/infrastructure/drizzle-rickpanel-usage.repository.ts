@@ -5,11 +5,14 @@ import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
-import type { RickpanelUsageRow } from '../../../platform/providers/infrastructure/rickpanel-inventory.js';
+import type {
+  RickpanelUsageObservation,
+  RickpanelUsageRepository,
+} from '../application/rickpanel-usage-loop.js';
 import { usageBucketOf } from '../application/usage-snapshots.js';
 
 @ScopeBound()
-export class DrizzleRickpanelUsageRepository {
+export class DrizzleRickpanelUsageRepository implements RickpanelUsageRepository {
   async nextPanels(
     scope: TenantContext,
     after: string | null,
@@ -38,7 +41,7 @@ export class DrizzleRickpanelUsageRepository {
     scope: TenantContext,
     panelId: string,
     revisionAt: Date,
-    page: readonly RickpanelUsageRow[],
+    page: readonly RickpanelUsageObservation[],
     observedAt: Date,
     recordedAt: Date,
     history: boolean,

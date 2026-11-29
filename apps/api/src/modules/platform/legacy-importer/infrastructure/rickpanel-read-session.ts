@@ -168,6 +168,8 @@ export interface ProtectedReadOptions {
   readonly signal?: AbortSignal;
   /** True once the panel's read lease is lost: no further request is sent. */
   readonly leaseLost?: () => boolean;
+  /** Admission runs immediately before an actual request, including password grants. */
+  readonly beforeRequest?: (assertReady: () => void) => Promise<void>;
 }
 
 /**
@@ -211,6 +213,12 @@ export function protectedReadSession(
     }
     await wait(earliest - now, 'pace');
     stopIfCancelled();
+    if (options.beforeRequest !== undefined) {
+      const admissionStarted = clock.now();
+      await options.beforeRequest(stopIfCancelled);
+      counters.waitedMs += Math.max(0, clock.now() - admissionStarted);
+      stopIfCancelled();
+    }
     const start = clock.now();
     lastStart = start;
     counters.requests += 1;
