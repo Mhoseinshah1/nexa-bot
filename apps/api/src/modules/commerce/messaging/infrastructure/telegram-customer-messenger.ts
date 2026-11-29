@@ -1608,26 +1608,8 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         : await this.appearance.configuredDecoration(scope);
     let emojiIdCheck: AppearanceProbeResult['emojiIdCheck'];
     if (message.verifyEmojiIds) {
-      const buttonIds = [...new Set(message.buttonEmojiIds ?? [])];
-      const found = await telegramExistingCustomEmoji(
-        {
-          token,
-          apiBaseUrl: this.apiBaseUrl,
-          timeoutMs: this.timeoutMs,
-        },
-        [...decoration.customEmoji.values(), ...buttonIds],
-      );
-      const missingSlots =
-        found === null
-          ? []
-          : [...decoration.customEmoji].filter(([, id]) => !found.has(id)).map(([slot]) => slot);
-      const missingButtonIds = found === null ? [] : buttonIds.filter((id) => !found.has(id));
-      emojiIdCheck = {
-        status: found === null ? 'UNAVAILABLE' : 'CHECKED',
-        missingSlots,
-        ...(missingButtonIds.length === 0 ? {} : { missingButtonIds }),
-      };
-      if (missingSlots.length > 0) {
+      emojiIdCheck = await this.checkEmojiIds(token, decoration, message.buttonEmojiIds ?? []);
+      if (emojiIdCheck.missingSlots.length > 0) {
         return {
           outcome: 'REJECTED',
           errorCode: 'appearance.custom_emoji_refused',
@@ -1686,6 +1668,38 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       errorCode: classifyProbeRefusal(raw.errorMessage),
       decoratedSlots,
       ...diagnostics,
+    };
+  }
+
+  async checkButtonEmojiIds(
+    scope: TenantContext,
+    botInstanceId: BotInstanceId,
+    buttonEmojiIds: readonly string[],
+  ): Promise<NonNullable<AppearanceProbeResult['emojiIdCheck']>> {
+    const token = await this.bots.tokenForBotInstance(scope, botInstanceId);
+    if (token === null) return { status: 'UNAVAILABLE', missingSlots: [] };
+    return this.checkEmojiIds(token, NO_DECORATION, buttonEmojiIds);
+  }
+
+  private async checkEmojiIds(
+    token: string,
+    decoration: AppearanceDecoration,
+    buttonEmojiIds: readonly string[],
+  ): Promise<NonNullable<AppearanceProbeResult['emojiIdCheck']>> {
+    const buttonIds = [...new Set(buttonEmojiIds)];
+    const found = await telegramExistingCustomEmoji(
+      { token, apiBaseUrl: this.apiBaseUrl, timeoutMs: this.timeoutMs },
+      [...decoration.customEmoji.values(), ...buttonIds],
+    );
+    if (found === null) return { status: 'UNAVAILABLE', missingSlots: [] };
+    const missingSlots = [...decoration.customEmoji]
+      .filter(([, id]) => !found.has(id))
+      .map(([slot]) => slot);
+    const missingButtonIds = buttonIds.filter((id) => !found.has(id));
+    return {
+      status: 'CHECKED',
+      missingSlots,
+      ...(missingButtonIds.length === 0 ? {} : { missingButtonIds }),
     };
   }
 

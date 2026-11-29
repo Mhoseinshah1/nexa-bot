@@ -98,15 +98,17 @@ export class AppearanceService {
 
   async view(scope: TenantContext, actor: ActorContext): Promise<AppearanceResponse> {
     await this.deps.guard.check(scope, actor, APPEARANCE_VIEW_PERMISSION);
-    const [stored, bots, telegramUserId] = await Promise.all([
+    const [stored, bots, telegramUserId, buttonEmojiIds] = await Promise.all([
       this.deps.repository.listSlots(scope),
       this.deps.repository.listBots(scope),
       this.operatorTelegramId(scope, actor),
+      this.deps.buttonEmojiIds?.(scope),
     ]);
     return {
       slots: this.slotViews(stored),
       bots: bots.map(botView),
       operatorTelegramBound: telegramUserId !== null,
+      ...(buttonEmojiIds?.length ? { hasKeyboardEmojiIds: true } : {}),
     };
   }
 
@@ -340,8 +342,14 @@ export class AppearanceService {
       throw this.testInFlight(command.idempotencyKey);
     }
 
-    const chatId = await this.operatorTelegramId(scope, actor);
-    if (chatId === null) {
+    const configured = (await this.deps.repository.listSlots(scope)).some(
+      (slot) => slot.enabled && slot.customEmojiId !== null,
+    );
+    const buttonEmojiIds =
+      command.verifyEmojiIds === true ? ((await this.deps.buttonEmojiIds?.(scope)) ?? []) : [];
+    const keyboardIdsOnly = !configured && buttonEmojiIds.length > 0;
+    const chatId = keyboardIdsOnly ? null : await this.operatorTelegramId(scope, actor);
+    if (!keyboardIdsOnly && chatId === null) {
       throw errors.preconditionFailed(
         APPEARANCE_ERROR_CODES.ADMIN_NOT_BOUND,
         'Your administrator account has no Telegram account bound, so there is no chat to send the test to.',
@@ -357,18 +365,12 @@ export class AppearanceService {
         { botInstanceId },
       );
     }
-    const configured = (await this.deps.repository.listSlots(scope)).filter(
-      (slot) => slot.enabled && slot.customEmojiId !== null,
-    );
-    if (configured.length === 0) {
+    if (!configured && !keyboardIdsOnly) {
       throw errors.preconditionFailed(
         APPEARANCE_ERROR_CODES.NOTHING_TO_TEST,
         'No slot carries a custom emoji yet, so a test would prove nothing. Set one first.',
       );
     }
-    const buttonEmojiIds =
-      command.verifyEmojiIds === true ? await this.deps.buttonEmojiIds?.(scope) : undefined;
-
     // The claim, committed BEFORE the Telegram call.
     await runAuthorizedMutation(
       this.mutationDeps(),
@@ -390,20 +392,35 @@ export class AppearanceService {
       },
     );
 
-    const probed = await this.deps.probe.sendAppearanceProbe(scope, {
-      chatId,
-      botInstanceId,
-      templateKey: APPEARANCE_TEST_TEMPLATE,
-      ...(command.verifyEmojiIds === true ? { verifyEmojiIds: true } : {}),
-      ...(buttonEmojiIds === undefined ? {} : { buttonEmojiIds }),
-    });
+    const probed =
+      chatId === null
+        ? null
+        : await this.deps.probe.sendAppearanceProbe(scope, {
+            chatId,
+            botInstanceId,
+            templateKey: APPEARANCE_TEST_TEMPLATE,
+            ...(command.verifyEmojiIds === true ? { verifyEmojiIds: true, buttonEmojiIds } : {}),
+          });
+    const emojiIdCheck =
+      probed === null
+        ? {
+            ...(await this.deps.probe.checkButtonEmojiIds(scope, botInstanceId, buttonEmojiIds)),
+            keyboardIdsOnly: true as const,
+          }
+        : probed.emojiIdCheck;
     const testedAt = this.deps.clock.now();
-    // A message that carried no custom emoji proves nothing — refused above, and guarded
-    // here again in case the slots changed between the check and the send.
-    const outcome =
-      probed.outcome === 'SENT' && probed.decoratedSlots === 0
-        ? { outcome: 'REJECTED' as const, errorCode: 'appearance.telegram_rejected' as const }
-        : { outcome: probed.outcome, errorCode: probed.errorCode };
+    // A message carrying no custom emoji cannot prove eligibility, even if the slots
+    // changed after the test began. A sticker lookup leaves that verdict untouched.
+    const test =
+      probed === null
+        ? null
+        : probed.outcome === 'SENT' && probed.decoratedSlots === 0
+          ? {
+              testedAt,
+              outcome: 'REJECTED' as const,
+              errorCode: 'appearance.telegram_rejected' as const,
+            }
+          : { testedAt, outcome: probed.outcome, errorCode: probed.errorCode };
 
     const answer = await runAuthorizedMutation(
       this.mutationDeps(),
@@ -425,7 +442,7 @@ export class AppearanceService {
             { botInstanceId },
           );
         }
-        await this.deps.repository.recordTest(scope, botInstanceId, { testedAt, ...outcome }, tx);
+        if (test !== null) await this.deps.repository.recordTest(scope, botInstanceId, test, tx);
         await this.deps.audit.record(
           scope,
           actor,
@@ -434,22 +451,32 @@ export class AppearanceService {
             entityType: denial.entityType,
             entityId: botInstanceId,
             before:
-              locked.test === null
+              test === null || locked.test === null
                 ? null
                 : {
                     outcome: locked.test.outcome,
                     errorCode: locked.test.errorCode,
                     testedAt: locked.test.testedAt.toISOString(),
                   },
-            after: { ...outcome, testedAt: testedAt.toISOString() },
-            result: outcome.outcome === 'SENT' ? 'SUCCESS' : 'FAILED',
+            after:
+              test === null
+                ? {
+                    keyboardIdsOnly: true,
+                    status: emojiIdCheck?.status,
+                    checkedAt: testedAt.toISOString(),
+                  }
+                : { ...test, testedAt: testedAt.toISOString() },
+            result:
+              test?.outcome === 'SENT' || (test === null && emojiIdCheck?.status === 'CHECKED')
+                ? 'SUCCESS'
+                : 'FAILED',
           },
           tx,
         );
         const response: AppearanceTestResponse = {
-          bot: botView({ ...locked, test: { testedAt, ...outcome } }),
-          decoratedSlots: probed.decoratedSlots,
-          ...(probed.emojiIdCheck === undefined ? {} : { emojiIdCheck: probed.emojiIdCheck }),
+          bot: botView({ ...locked, test: test ?? locked.test }),
+          decoratedSlots: probed?.decoratedSlots ?? 0,
+          ...(emojiIdCheck === undefined ? {} : { emojiIdCheck }),
         };
         await rememberOnce(
           this.deps.idempotency,
@@ -463,7 +490,7 @@ export class AppearanceService {
         return response;
       },
     );
-    this.deps.invalidate?.(scope);
+    if (test !== null) this.deps.invalidate?.(scope);
     return answer;
   }
 

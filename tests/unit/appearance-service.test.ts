@@ -102,6 +102,7 @@ function harness(options: {
     probe: {
       sendAppearanceProbe: async () =>
         options.probe ?? { outcome: 'SENT', errorCode: null, decoratedSlots: 1 },
+      checkButtonEmojiIds: async () => ({ status: 'CHECKED', missingSlots: [] }),
     },
     admins: { telegramUserIdOf: async () => '42' },
     guard: { check: async () => undefined } as never,

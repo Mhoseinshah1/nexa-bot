@@ -259,6 +259,7 @@ export function AppearancePage({
                   configured={view.slots.some(
                     (slot) => slot.enabled && slot.customEmojiId !== null,
                   )}
+                  hasKeyboardEmojiIds={view.hasKeyboardEmojiIds === true}
                   mayEdit={mayEdit}
                 />
               </div>
@@ -539,12 +540,14 @@ function TestCard({
   bots,
   operatorTelegramBound,
   configured,
+  hasKeyboardEmojiIds,
   mayEdit,
 }: {
   bots: readonly AppearanceBotView[];
   operatorTelegramBound: boolean;
   /** Whether at least one slot is switched on with a custom emoji id. */
   configured: boolean;
+  hasKeyboardEmojiIds: boolean;
   mayEdit: boolean;
 }) {
   const client = useQueryClient();
@@ -553,6 +556,7 @@ function TestCard({
   const active = bots.filter((bot) => bot.status === 'ACTIVE');
   const [botId, setBotId] = useState('');
   const chosenBot = botId !== '' ? botId : (active[0]?.id ?? '');
+  const keyboardIdsOnly = !configured && hasKeyboardEmojiIds;
 
   const test = useMutation({
     mutationFn: (botInstanceId: string) =>
@@ -563,6 +567,7 @@ function TestCard({
       }),
     onSuccess: async (result) => {
       submission.settle();
+      if (result.emojiIdCheck?.keyboardIdsOnly === true) return;
       // The toast says what Telegram ANSWERED, not that a request was made: a refused,
       // unreachable or rate-limited test is not "sent" (Codex, PR #121, finding 9).
       const outcome = result.bot.customEmojiTest?.outcome ?? 'UNREACHABLE';
@@ -579,7 +584,9 @@ function TestCard({
 
   return (
     <Card title={t('web.appearance_test_title')}>
-      <p className="muted small">{t('web.appearance_test_hint')}</p>
+      <p className="muted small">
+        {t(keyboardIdsOnly ? 'web.appearance_emoji_keyboard_hint' : 'web.appearance_test_hint')}
+      </p>
       <ul className="appearance-bots small" data-testid="appearance-bots">
         {bots.map((bot) => (
           <li key={bot.id}>
@@ -606,6 +613,10 @@ function TestCard({
       {test.data?.emojiIdCheck?.status === 'UNAVAILABLE' && (
         <Banner tone="warn">{t('web.appearance_emoji_lookup_unavailable')}</Banner>
       )}
+      {test.data?.emojiIdCheck?.keyboardIdsOnly === true &&
+        test.data.emojiIdCheck.status === 'CHECKED' && (
+          <Banner tone="info">{t('web.appearance_emoji_keyboard_checked')}</Banner>
+        )}
       {missingSlots.length > 0 && (
         <Banner tone="warn">
           {t('web.appearance_emoji_missing_slots')}{' '}
@@ -624,10 +635,12 @@ function TestCard({
       )}
       {mayEdit && (
         <>
-          {!operatorTelegramBound && (
+          {!operatorTelegramBound && !keyboardIdsOnly && (
             <Banner tone="warn">{t('web.appearance_test_not_bound')}</Banner>
           )}
-          {!configured && <Banner tone="info">{t('web.appearance_test_nothing')}</Banner>}
+          {!configured && !keyboardIdsOnly && (
+            <Banner tone="info">{t('web.appearance_test_nothing')}</Banner>
+          )}
           {active.length === 0 ? (
             <Banner tone="warn">{t('web.appearance_test_no_bot')}</Banner>
           ) : (
@@ -652,13 +665,19 @@ function TestCard({
                   type="button"
                   className="btn primary sm"
                   disabled={
-                    test.isPending || chosenBot === '' || !operatorTelegramBound || !configured
+                    test.isPending ||
+                    chosenBot === '' ||
+                    (!keyboardIdsOnly && (!operatorTelegramBound || !configured))
                   }
                   onClick={() => test.mutate(chosenBot)}
                 >
                   {test.isPending
                     ? t('web.appearance_test_sending')
-                    : t('web.appearance_test_send')}
+                    : t(
+                        keyboardIdsOnly
+                          ? 'web.appearance_emoji_keyboard_check'
+                          : 'web.appearance_test_send',
+                      )}
                 </button>
               </div>
             </>
