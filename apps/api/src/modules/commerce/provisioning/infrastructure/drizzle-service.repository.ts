@@ -1036,6 +1036,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
     staleBefore: Date,
     limit: number,
     tx?: unknown,
+    excludeRickpanel = false,
   ): Promise<readonly ServiceRecord[]> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
@@ -1055,6 +1056,14 @@ export class DrizzleServiceRepository implements ServiceRepository {
            * service can leave ACTIVE between this query and that check.
            */
           eq(services.state, 'ACTIVE'),
+          excludeRickpanel
+            ? sql`(${services.missingOnPanelAt} IS NOT NULL OR NOT EXISTS (
+                SELECT 1 FROM panels usage_panel
+                 WHERE usage_panel.tenant_id = ${services.tenantId}
+                   AND usage_panel.id = ${services.panelId}
+                   AND usage_panel.provider_type = 'rickpanel'
+              ))`
+            : undefined,
           /*
            * NOT `provider_user_id IS NOT NULL` — Migration P1 (H5) removed that predicate.
            *
@@ -1138,6 +1147,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
     customerId: UserId,
     page: { readonly number: number; readonly size: number; readonly query?: string },
     tx?: unknown,
+    excludeRickpanel = false,
   ): Promise<{ readonly items: readonly ServiceRecord[]; readonly count: number }> {
     const tenantId = requireTenantId(scope);
     const owned = and(

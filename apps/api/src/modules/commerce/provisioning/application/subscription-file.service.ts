@@ -28,7 +28,10 @@ import type {
   PanelRepository,
   ProbeBudget,
 } from '../../../platform/panels/application/ports.js';
-import { toProviderCredentials } from '../../../platform/panels/application/probe-core.js';
+import {
+  panelAuthenticationScope,
+  toProviderCredentials,
+} from '../../../platform/panels/application/probe-core.js';
 import type { PanelPolicyGate } from '../../../platform/panels/application/panel-policy.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { SafeHttpClient } from '../../../../infrastructure/net/safe-http.js';
@@ -519,7 +522,12 @@ export class SubscriptionFileService {
     if (!budget.permitted) return { outcome: 'UNAVAILABLE', reason: 'PROBE_BUDGET_EXHAUSTED' };
 
     const fetched = await adapter.fetchSubscriptionFiles(
-      { baseUrl: operable.baseUrl, credentials, activation: operable.activation },
+      {
+        baseUrl: operable.baseUrl,
+        credentials,
+        activation: operable.activation,
+        ...panelAuthenticationScope(scope, view),
+      },
       panelClient(this.deps.http, operable),
       providerRefFor(service),
     );

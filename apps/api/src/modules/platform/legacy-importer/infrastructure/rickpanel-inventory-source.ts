@@ -21,6 +21,7 @@ import {
   type RickpanelInventoryWalk,
   type RickpanelReadOnlyHttp,
 } from '../../providers/infrastructure/rickpanel-inventory.js';
+import type { ProviderBearerSessions } from '../../providers/infrastructure/provider-bearer-sessions.js';
 import { TOKEN_PATH } from '../../providers/infrastructure/rickpanel-protocol.js';
 import type {
   AccountRuntime,
@@ -238,7 +239,13 @@ export interface PanelReadAccess {
   panel(
     scope: TenantContext,
     panelId: string,
-  ): Promise<{ readonly baseUrl: string; readonly providerType: string } | null>;
+  ): Promise<
+    | ({ readonly baseUrl: string; readonly providerType: string } & Pick<
+        ProviderTarget,
+        'authenticationScope'
+      >)
+    | null
+  >;
   /** The decrypted credentials. Used for the token exchange and never kept or printed. */
   credentials(
     scope: TenantContext,
@@ -305,6 +312,7 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
        * the rehearsal walk): the read is exactly as before.
        */
       readonly targeted?: boolean;
+      readonly authentication?: ProviderBearerSessions;
     } = {},
     private readonly now: () => Date = () => {
       throw new Error('RickpanelInventorySource needs the Clock to stamp a read');
@@ -346,6 +354,7 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
       'USERNAME_PASSWORD',
     );
     if (credentials === null) return { ok: false, failure: 'CREDENTIALS_MISSING' };
+    const target = { ...panel, credentials };
     const signal = this.options.signal;
     const gate = this.options.gate ?? PROCESS_PANEL_READ_GATE;
     // One read of this panel at a time, installation-wide: wait our turn (abortably).
@@ -354,7 +363,12 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
     const startedAt = this.clock.now();
     try {
       const counters = emptyPanelReadCounters();
-      const http = this.session(this.access.http(panel.baseUrl), counters, () => lease.isLost());
+      const http = this.session(
+        this.access.http(panel.baseUrl),
+        counters,
+        () => lease.isLost(),
+        target,
+      );
       const load = (): LegacyInventoryLoad => ({
         ...counters,
         pageSize: this.pageSize(),
@@ -363,13 +377,7 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
       });
       const needed = readOptions.needed;
       if (this.options.targeted === true && needed !== undefined) {
-        return await this.readTargeted(
-          panelId,
-          { baseUrl: panel.baseUrl, credentials },
-          http,
-          needed,
-          load,
-        );
+        return await this.readTargeted(panelId, target, http, needed, load);
       }
       const attempts = Math.max(1, Math.trunc(this.options.attempts ?? 1));
       let outcome: RickpanelInventoryOutcome | undefined;
@@ -383,7 +391,7 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
         // A lost lease ends the read before another attempt, never after it.
         signal?.throwIfAborted();
         attempt += 1;
-        outcome = await this.reader.listAll({ baseUrl: panel.baseUrl, credentials }, http, {
+        outcome = await this.reader.listAll(target, http, {
           ...(this.options.pageSize === undefined ? {} : { pageSize: this.options.pageSize }),
           subscriptionLinks: true,
         });
@@ -405,6 +413,7 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
     client: ProviderHttpClient,
     counters: ReturnType<typeof emptyPanelReadCounters>,
     leaseLost: () => boolean,
+    target: ProviderTarget,
   ): RickpanelReadOnlyHttp {
     const signal = this.options.signal;
     return protectedReadSession(readOnlyRickpanelHttp(readOnlyGuard(client, this.counts)), {
@@ -420,6 +429,9 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
       counters,
       ...(signal === undefined ? {} : { signal }),
       leaseLost,
+      ...(this.options.authentication === undefined || target.authenticationScope === undefined
+        ? {}
+        : { sharedAuthentication: { manager: this.options.authentication, target } }),
     });
   }
 
@@ -458,6 +470,7 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
       'USERNAME_PASSWORD',
     );
     if (credentials === null) return { ok: false, failure: 'CREDENTIALS_MISSING' };
+    const target = { ...panel, credentials };
     const refusedBefore = this.counts.refusedWrites;
     const gate = this.options.gate ?? PROCESS_PANEL_READ_GATE;
     const queuedAt = this.clock.now();
@@ -465,11 +478,14 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
     const startedAt = this.clock.now();
     try {
       const counters = emptyPanelReadCounters();
-      const http = this.session(wire(this.access.http(panel.baseUrl)), counters, () =>
-        lease.isLost(),
+      const http = this.session(
+        wire(this.access.http(panel.baseUrl)),
+        counters,
+        () => lease.isLost(),
+        target,
       );
       const value = await fn({
-        target: { baseUrl: panel.baseUrl, credentials },
+        target,
         http,
         now: () => this.clock.now(),
       });

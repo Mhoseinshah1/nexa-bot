@@ -22,6 +22,7 @@ import {
   type ProviderUserOutcome,
   type ProviderUserRef,
 } from '@nexa/contracts';
+import { authenticatedHttp, type ProviderBearerSessions } from './provider-bearer-sessions.js';
 import { RICKPANEL_USAGE, planApplied, readRecordUsage } from './provider-numbers.js';
 import { parseSubscriptionFiles, retryAfterMs } from './subscription-files.js';
 import {
@@ -32,7 +33,6 @@ import {
   outcomeFromTransport,
   parseJson,
   subscriptionFrom,
-  type RickpanelAuth,
 } from './rickpanel-protocol.js';
 
 /**
@@ -201,7 +201,10 @@ export class RickpanelAdapter implements ProviderAdapter {
   private readonly readBackDelayMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
 
-  constructor(options: RickpanelAdapterOptions = {}) {
+  constructor(
+    options: RickpanelAdapterOptions = {},
+    private readonly sessions?: ProviderBearerSessions,
+  ) {
     this.readBackAttempts = options.readBackAttempts ?? READ_BACK_ATTEMPTS;
     this.readBackDelayMs = options.readBackDelayMs ?? READ_BACK_DELAY_MS;
     this.sleep =
@@ -216,31 +219,16 @@ export class RickpanelAdapter implements ProviderAdapter {
     return this.descriptor.capabilities.includes(capability);
   }
 
-  /**
-   * Exchange the operator's credentials for a bearer JWT.
-   *
-   * Form-encoded, because the document's prose says so however its schema is
-   * typed. A 401 is a wrong username or password; a 403 is a DISABLED account
-   * with the right password — the document distinguishes them and this adapter
-   * does not, deliberately: both are "an operator has to go and look at their own
-   * admin account", both must never be retried, and `AUTHENTICATION_FAILED` is
-   * the kind that says so.
-   *
-   * The token lives for the call sequence that asked for it and is discarded.
-   * There is no third credential to rotate and nothing extra in a database dump.
-   */
-  private async authenticate(
-    target: ProviderTarget,
-    http: ProviderHttpClient,
-  ): Promise<RickpanelAuth> {
-    return exchangeRickpanelToken(target, (form) =>
-      http.send({
-        method: 'POST',
-        // A token exchange creates a session and changes no account: a READ (G6).
-        effect: 'READ',
-        path: TOKEN_PATH,
-        body: { kind: 'form', value: form },
-      }),
+  private authenticate(target: ProviderTarget, http: ProviderHttpClient) {
+    return authenticatedHttp(this.sessions, 'rickpanel', target, http, () =>
+      exchangeRickpanelToken(target, (form) =>
+        http.send({
+          method: 'POST',
+          effect: 'READ',
+          path: TOKEN_PATH,
+          body: { kind: 'form', value: form },
+        }),
+      ),
     );
   }
 
@@ -248,7 +236,7 @@ export class RickpanelAdapter implements ProviderAdapter {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
 
-    const system = await http.send({
+    const system = await auth.http.send({
       method: 'GET',
       path: SYSTEM_PATH,
       headers: { authorization: `Bearer ${auth.token}` },
@@ -332,7 +320,7 @@ export class RickpanelAdapter implements ProviderAdapter {
       proxies: RICKPANEL_CREATE_PROXY_SEED,
     };
 
-    const created = await http.send({
+    const created = await auth.http.send({
       method: 'POST',
       path: USER_PATH,
       headers: { authorization: `Bearer ${auth.token}` },
@@ -414,7 +402,7 @@ export class RickpanelAdapter implements ProviderAdapter {
      */
     const readBack = await this.readBack(
       target,
-      http,
+      auth.http,
       auth.token,
       input.username,
       this.readBackAttempts,
@@ -560,7 +548,7 @@ export class RickpanelAdapter implements ProviderAdapter {
     if (!auth.ok) return auth;
 
     // One attempt, not the create path's poll: a lookup asks what is true now.
-    const read = await this.readBack(target, http, auth.token, ref.username, 1);
+    const read = await this.readBack(target, auth.http, auth.token, ref.username, 1);
     if (!read.ok) return read;
     if (!read.found) return { ok: true, found: false };
 
@@ -612,7 +600,7 @@ export class RickpanelAdapter implements ProviderAdapter {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
 
-    const changed = await http.send({
+    const changed = await auth.http.send({
       method: 'PUT',
       path: `${USER_PATH}/${encodeURIComponent(ref.username)}`,
       headers: { authorization: `Bearer ${auth.token}` },
@@ -698,7 +686,7 @@ export class RickpanelAdapter implements ProviderAdapter {
       body['data_limit'] = Number(plan.trafficLimitBytes);
     }
 
-    const changed = await http.send({
+    const changed = await auth.http.send({
       method: 'PUT',
       path: `${USER_PATH}/${encodeURIComponent(ref.username)}`,
       headers: { authorization: `Bearer ${auth.token}` },
@@ -780,7 +768,7 @@ export class RickpanelAdapter implements ProviderAdapter {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
 
-    const removed = await http.send({
+    const removed = await auth.http.send({
       method: 'DELETE',
       path: `${USER_PATH}/${encodeURIComponent(ref.username)}`,
       headers: { authorization: `Bearer ${auth.token}` },
@@ -834,7 +822,7 @@ export class RickpanelAdapter implements ProviderAdapter {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
 
-    const rotated = await http.send({
+    const rotated = await auth.http.send({
       method: 'POST',
       path: `${USER_PATH}/${encodeURIComponent(ref.username)}/${REVOKE_SUBSCRIPTION_SUFFIX}`,
       headers: { authorization: `Bearer ${auth.token}` },
@@ -873,7 +861,7 @@ export class RickpanelAdapter implements ProviderAdapter {
      */
     for (let attempt = 0; attempt < this.readBackAttempts; attempt += 1) {
       if (attempt > 0) await this.sleep(this.readBackDelayMs);
-      const read = await this.readBack(target, http, auth.token, ref.username, 1);
+      const read = await this.readBack(target, auth.http, auth.token, ref.username, 1);
       if (!read.ok) return unresolved ?? read;
       if (!read.found) return { ok: true, found: false };
       const current = subscriptionFrom(target.baseUrl, read.record);
@@ -923,7 +911,7 @@ export class RickpanelAdapter implements ProviderAdapter {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
 
-    const read = await http.send({
+    const read = await auth.http.send({
       method: 'GET',
       path: `${USER_PATH}/${encodeURIComponent(ref.username)}/${SUBSCRIPTION_FILES_SUFFIX}`,
       headers: { authorization: `Bearer ${auth.token}` },

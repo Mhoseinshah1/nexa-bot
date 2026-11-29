@@ -1,3 +1,9 @@
+import type { ProviderTarget } from '@nexa/contracts';
+import type {
+  OpenBearerSession,
+  ProviderBearerSessions,
+} from '../../providers/infrastructure/provider-bearer-sessions.js';
+import { exchangeRickpanelToken } from '../../providers/infrastructure/rickpanel-protocol.js';
 import type { ProviderHttpResult } from '@nexa/contracts';
 import type { RickpanelReadOnlyHttp } from '../../providers/infrastructure/rickpanel-inventory.js';
 import {
@@ -148,6 +154,10 @@ function tokenOf(result: ProviderHttpResult): string | null {
 }
 
 export interface ProtectedReadOptions {
+  readonly sharedAuthentication?: {
+    readonly manager: ProviderBearerSessions;
+    readonly target: ProviderTarget;
+  };
   readonly policy: PanelReadPolicy;
   readonly clock: ReadClock;
   readonly counters: PanelReadCounters;
@@ -175,6 +185,7 @@ export function protectedReadSession(
   let form: RickpanelTokenForm | null = null;
   let login: ProviderHttpResult | null = null;
   let token: string | null = null;
+  let shared: OpenBearerSession | null = null;
 
   const stopIfCancelled = () => {
     signal?.throwIfAborted();
@@ -246,7 +257,18 @@ export function protectedReadSession(
     isPage: boolean,
   ): Promise<ProviderHttpResult> => {
     for (;;) {
-      const answer = await send(() => request(token));
+      let calls = 0;
+      const answer =
+        shared === null
+          ? await send(() => request(token))
+          : await shared.send(
+              { method: 'GET' },
+              (current) => {
+                if (calls++ > 0) counters.tokenRefreshes += 1;
+                return send(() => request(current));
+              },
+              policy.maxTokenRefreshes > 0,
+            );
       if (!answer.ok) {
         if (isTransport(answer) && (await retry(backoff(), 'backoff'))) continue;
         return answer;
@@ -257,7 +279,12 @@ export function protectedReadSession(
           Buffer.byteLength(answer.bodyText, 'utf8'),
         );
       }
-      if (answer.status === 401 && form !== null && refreshes < policy.maxTokenRefreshes) {
+      if (
+        answer.status === 401 &&
+        shared === null &&
+        form !== null &&
+        refreshes < policy.maxTokenRefreshes
+      ) {
         // The reused token expired mid-read: one fresh login, then this request again.
         refreshes += 1;
         counters.tokenRefreshes += 1;
@@ -285,7 +312,23 @@ export function protectedReadSession(
         counters.tokenReuses += 1;
         return login;
       }
-      return exchange(given);
+      const authentication = options.sharedAuthentication;
+      if (authentication === undefined) return exchange(given);
+      const opened = await authentication.manager.open('rickpanel', authentication.target, () =>
+        exchangeRickpanelToken(authentication.target, exchange),
+      );
+      if (!opened.ok) return opened;
+      shared = opened;
+      form = given;
+      if (login !== null) return login;
+      login = {
+        ok: true,
+        status: 200,
+        headers: {},
+        setCookie: [],
+        bodyText: JSON.stringify({ access_token: opened.token }),
+      };
+      return login;
     },
     listUsersPage: (bearer: string, offset: number, limit: number) =>
       ask((current) => http.listUsersPage(current ?? bearer, offset, limit), true),

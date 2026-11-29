@@ -57,7 +57,10 @@ import type {
   PanelRepository,
   ProbeBudget,
 } from '../../../platform/panels/application/ports.js';
-import { toProviderCredentials } from '../../../platform/panels/application/probe-core.js';
+import {
+  panelAuthenticationScope,
+  toProviderCredentials,
+} from '../../../platform/panels/application/probe-core.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import { decideOperability } from './panel-operability.js';
 import type { OrderRecord, OrderRepository } from '../../orders/application/ports.js';
@@ -354,6 +357,7 @@ export interface ProvisionerDeps {
   readonly usageSnapshots: Pick<UsageSnapshotService, 'record' | 'prune'>;
   readonly workerId: string;
   readonly leaseMs: number;
+  readonly bulkRickpanelUsage?: boolean;
   /**
    * Where `provisioning.usage_sync_minutes` is read from.
    *
@@ -801,7 +805,12 @@ export class ProvisionerService {
       return this.refusedAndHeld(operation, 'BUDGET_EXHAUSTED');
     }
 
-    const target = { baseUrl: operable.baseUrl, credentials, activation: operable.activation };
+    const target = {
+      baseUrl: operable.baseUrl,
+      credentials,
+      activation: operable.activation,
+      ...panelAuthenticationScope(scope, view),
+    };
     const ref = providerRefFor(service);
     const http = panelClient(this.deps.http, operable);
 
@@ -2911,6 +2920,7 @@ export class ProvisionerService {
       baseUrl: operable.baseUrl,
       credentials,
       activation: operable.activation,
+      ...panelAuthenticationScope(scope, view),
     };
     const http = panelClient(this.deps.http, operable);
     /*
@@ -3518,7 +3528,13 @@ export class ProvisionerService {
       const room =
         USAGE_SYNC_PLAN_LIMIT - (await this.deps.operations.countUntriedBackground(scope, tx));
       if (room <= 0) return;
-      const stale = await this.deps.services.listUsageSyncDue(scope, staleBefore, room, tx);
+      const stale = await this.deps.services.listUsageSyncDue(
+        scope,
+        staleBefore,
+        room,
+        tx,
+        this.deps.bulkRickpanelUsage,
+      );
       for (const candidate of stale) {
         await this.deps.operations.plan(
           scope,
