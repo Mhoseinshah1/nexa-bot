@@ -4,6 +4,7 @@
  * One part of `../schema.ts`, which re-exports every part; import from there.
  */
 import {
+  boolean,
   check,
   index,
   integer,
@@ -25,8 +26,10 @@ import {
   TENANT_MEDIA_MAX_BYTES,
   APPEARANCE_TEST_ERROR_CODES,
   APPEARANCE_TEST_OUTCOMES,
+  TELEGRAM_MENU_BUTTON_MODES,
+  type TelegramMenuButtonMode,
 } from '@nexa/contracts';
-import { bytea, enumCheck, timestamptz } from './_shared.js';
+import { bytea, enumCheck, nullableEnumCheck, timestamptz } from './_shared.js';
 
 // ---------------------------------------------------------------------------
 // Tenancy
@@ -176,6 +179,9 @@ export const botInstances = pgTable(
      * same argument the fingerprint above makes, and the same answer.
      */
     commandsRevision: text('commands_revision'),
+    /** Null keeps the installation's existing feature-based menu behavior. */
+    telegramMenuButtonMode: text('telegram_menu_button_mode').$type<TelegramMenuButtonMode>(),
+    miniAppInMainMenu: boolean('mini_app_in_main_menu').notNull().default(false),
     status: text('status').notNull().default('ACTIVE'),
     /** Envelope-encrypted. Never returned by any API, never logged. */
     tokenCiphertext: text('token_ciphertext').notNull(),
@@ -240,6 +246,10 @@ export const botInstances = pgTable(
     uniqueIndex('bot_instances_telegram_bot_id_key')
       .on(table.telegramBotId)
       .where(sql`telegram_bot_id IS NOT NULL`),
+    check(
+      'bot_instances_telegram_menu_mode_check',
+      nullableEnumCheck('telegram_menu_button_mode', TELEGRAM_MENU_BUTTON_MODES),
+    ),
     index('bot_instances_tenant_idx').on(table.tenantId),
     check('bot_instances_status_check', enumCheck('status', BOT_INSTANCE_STATUSES)),
     check(

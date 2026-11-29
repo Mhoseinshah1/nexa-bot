@@ -3,6 +3,7 @@ import type {
   BotInstanceId,
   BotInstanceStatus,
   ScopeContext,
+  TelegramChatMenuButton,
 } from '@nexa/contracts';
 import type { BotCommandsRead, BotCommandsRegistration } from './ports.js';
 
@@ -128,6 +129,7 @@ export interface BotCommandSyncRepository {
       readonly botId: BotInstanceId;
       readonly syncedHash: string | null;
       readonly queued: boolean;
+      readonly desiredHash: string | null;
     }>
   >;
 }
@@ -145,6 +147,7 @@ export interface BotCommandSyncTelegram {
    */
   setMenuButton?(input: {
     readonly token: string;
-    readonly button: { readonly text: string; readonly url: string } | null;
+    readonly button: TelegramChatMenuButton;
   }): Promise<BotCommandsRegistration>;
+  readMenuButton?(token: string): Promise<TelegramChatMenuButton | null>;
 }

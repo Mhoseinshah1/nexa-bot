@@ -244,6 +244,7 @@ export const BOT_INTENTS = [
   'SERVICE_RENEW_PLAN',
   'REFERRAL_GIFT',
   'HELP',
+  'MINI_APP',
   /*
    * Round N close (§D): the promotional opt-out. `/stop` and the support screen's button opt
    * the customer out of MARKETING broadcasts; the button on that reply, and on the support

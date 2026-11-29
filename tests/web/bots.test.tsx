@@ -110,6 +110,35 @@ const expectTokenCleared = async () => {
 };
 
 describe('the Bots page', () => {
+  it('lets an operator save the native menu mode and main-menu shortcut independently', async () => {
+    const api = stubApi([
+      listRoute([bot({ telegramMenu: { mode: null, showMiniAppInMainMenu: false } })]),
+      {
+        url: `/bots/${BOT_ID}/telegram-menu`,
+        body: {
+          bot: bot({ telegramMenu: { mode: 'COMMANDS', showMiniAppInMainMenu: true } }),
+          installation,
+          changed: true,
+        },
+      },
+    ]);
+    renderPage(page({ mayOperate: true }));
+    fireEvent.click(await screen.findByText(t('web.bot_native_menu'), { selector: 'summary' }));
+    fireEvent.change(screen.getByRole('combobox', { name: t('web.bot_native_menu') }), {
+      target: { value: 'COMMANDS' },
+    });
+    fireEvent.click(screen.getByRole('checkbox', { name: t('web.bot_native_menu_shortcut') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.save') }));
+    await waitFor(() => {
+      const saved = api.calls.find((call) => call.url.endsWith(`/bots/${BOT_ID}/telegram-menu`));
+      expect(saved?.body).toMatchObject({
+        mode: 'COMMANDS',
+        showMiniAppInMainMenu: true,
+        idempotencyKey: expect.any(String),
+      });
+    });
+  });
+
   it('demo parity: the h1 is the page name alone, with no count chip beside it', async () => {
     stubApi([
       listRoute([bot(), bot({ id: '0192a0ab-cdef-7012-8345-6789abcdef02', username: 'b2_bot' })]),

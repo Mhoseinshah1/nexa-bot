@@ -2,6 +2,7 @@ import type {
   BotInstanceId,
   BotInstanceStatus,
   BotOperatorStatus,
+  BotTelegramMenu,
   ScopeContext,
   TenantKind,
   TenantStatus,
@@ -34,6 +35,7 @@ export interface BotManagementRecord {
    */
   readonly webhookSecretMatches: boolean | null;
   readonly commandsRevision: string | null;
+  readonly telegramMenu: BotTelegramMenu;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly tenant: {
@@ -68,6 +70,18 @@ export interface BotManagementRepository {
     expected: ExpectedWebhookSecretDigests | null,
     tx?: unknown,
   ): Promise<BotManagementRecord | null>;
+  telegramMenuFor(
+    scope: ScopeContext,
+    id: BotInstanceId,
+    tx?: unknown,
+  ): Promise<BotTelegramMenu | null>;
+  setTelegramMenu(
+    scope: ScopeContext,
+    id: BotInstanceId,
+    menu: BotTelegramMenu,
+    now: Date,
+    tx: unknown,
+  ): Promise<void>;
   /** Takes the bot row `FOR UPDATE` and answers its status and identity under the lock. */
   lockManaged(
     scope: ScopeContext,

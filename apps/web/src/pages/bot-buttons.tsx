@@ -593,9 +593,23 @@ function CheckView({ check }: { check: BotCommandCheck }) {
         {t(
           check.matches === true
             ? 'web.bot_buttons_check_read_match'
-            : 'web.bot_buttons_check_read_mismatch',
+            : check.matches === null
+              ? 'web.bot_native_menu_read_missing'
+              : 'web.bot_buttons_check_read_mismatch',
         )}
       </Banner>
+      {check.menuButtonType != null && (
+        <p className="muted small">
+          {t('web.bot_native_menu')} —{' '}
+          {t(
+            check.menuButtonType === 'web_app'
+              ? 'web.bot_native_menu_miniapp'
+              : check.menuButtonType === 'commands'
+                ? 'web.bot_native_menu_commands'
+                : 'web.bot_native_menu_auto',
+          )}
+        </p>
+      )}
       {check.registered !== null && (
         <>
           <p className="muted small">{t('web.bot_buttons_check_registered')}</p>

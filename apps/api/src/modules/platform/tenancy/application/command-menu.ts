@@ -5,6 +5,7 @@ import {
   type ScopeContext,
   type TemplateKey,
   type TemplateValues,
+  type TelegramMenuButtonMode,
 } from '@nexa/contracts';
 
 /**
@@ -22,6 +23,7 @@ export interface MiniAppButtonSource {
 export interface CommandMenuDeps {
   /** Round 9, C5. Absent: no menu button is ever wanted (the lane as it always was). */
   readonly miniApp?: MiniAppButtonSource;
+  readonly modeFor?: (scope: ScopeContext, tx?: unknown) => Promise<TelegramMenuButtonMode | null>;
   /**
    * The tenant's own rendering — the resolver every customer message goes through, in the
    * default locale, through the caller's transaction when it has one.
@@ -49,11 +51,17 @@ export interface DesiredCommandMenu {
   readonly hash: string;
   /** The mini app's button, or null for none (and Telegram's default). */
   readonly menuButton: { readonly text: string; readonly origin: string } | null;
+  /** Telegram's explicit commands button, including fallback for an unavailable Mini App. */
+  readonly commandsButton?: true;
 }
 
 /** Whether a stored `commands_revision` was registered WITH the mini app's menu button. */
 export function revisionHasMiniAppButton(revision: string | null): boolean {
   return revision !== null && revision.startsWith('m');
+}
+
+export function revisionHasManagedMenuButton(revision: string | null): boolean {
+  return revisionHasMiniAppButton(revision) || revision?.startsWith('k') === true;
 }
 
 /** The mini app's address for one bot, under the tenant's public origin. */
@@ -93,7 +101,13 @@ export class CommandMenu {
       })),
     );
     const base = commandMenuHash(entries);
-    const menuButton = (await this.deps.miniApp?.buttonFor(scope, tx)) ?? null;
+    const mode = (await this.deps.modeFor?.(scope, tx)) ?? null;
+    const menuButton =
+      mode === 'COMMANDS' ? null : ((await this.deps.miniApp?.buttonFor(scope, tx)) ?? null);
+    if (menuButton === null && mode !== null) {
+      // Prefix outside the hexadecimal command digest so a reset knows this bot was managed.
+      return { entries, hash: `k${base.slice(1)}`, menuButton: null, commandsButton: true };
+    }
     if (menuButton === null) return { entries, hash: base, menuButton: null };
     const hash = `m${createHash('sha256')
       .update(`${base}|miniapp|${menuButton.origin}|${menuButton.text}`)

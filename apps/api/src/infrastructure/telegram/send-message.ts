@@ -1,4 +1,5 @@
 import { TELEGRAM_CAPTION_MAX } from '../../modules/commerce/messaging/application/message-split.js';
+import type { TelegramChatMenuButton } from '@nexa/contracts';
 import { assertOutsideTransaction } from '../transaction-boundary.js';
 import { encodeMultipart, encodeMultipartFiles, type MultipartFilePart } from './multipart.js';
 
@@ -375,9 +376,30 @@ export type TelegramButton = {
    */
   readonly iconCustomEmojiId?: string;
 } & (
-  | { readonly data: string; readonly copyText?: undefined; readonly url?: undefined }
-  | { readonly copyText: string; readonly data?: undefined; readonly url?: undefined }
-  | { readonly url: string; readonly data?: undefined; readonly copyText?: undefined }
+  | {
+      readonly data: string;
+      readonly copyText?: undefined;
+      readonly url?: undefined;
+      readonly webAppUrl?: undefined;
+    }
+  | {
+      readonly copyText: string;
+      readonly data?: undefined;
+      readonly url?: undefined;
+      readonly webAppUrl?: undefined;
+    }
+  | {
+      readonly url: string;
+      readonly data?: undefined;
+      readonly copyText?: undefined;
+      readonly webAppUrl?: undefined;
+    }
+  | {
+      readonly webAppUrl: string;
+      readonly data?: undefined;
+      readonly copyText?: undefined;
+      readonly url?: undefined;
+    }
 );
 
 /** Telegram caps a `CopyTextButton`'s payload at 256 characters. */
@@ -406,11 +428,13 @@ export function telegramButtonMarkup(
     }
     const key = button.row === undefined ? `self:${index}` : `row:${button.row}`;
     const cell: Record<string, unknown> =
-      button.url !== undefined
-        ? { text: button.text, url: button.url }
-        : button.copyText !== undefined
-          ? { text: button.text, copy_text: { text: button.copyText } }
-          : { text: button.text, callback_data: button.data };
+      button.webAppUrl !== undefined
+        ? { text: button.text, web_app: { url: button.webAppUrl } }
+        : button.url !== undefined
+          ? { text: button.text, url: button.url }
+          : button.copyText !== undefined
+            ? { text: button.text, copy_text: { text: button.copyText } }
+            : { text: button.text, callback_data: button.data };
     if (
       button.style !== undefined &&
       (TELEGRAM_KEYBOARD_BUTTON_STYLES as readonly string[]).includes(button.style)
@@ -1061,12 +1085,11 @@ export async function telegramSetMyCommands(
 
 /**
  * Round 9, C5: the bot's chat menu button (`setChatMenuButton`, no `chat_id`: the bot's
- * default for every private chat). A `web_app` button opening the mini app, or — `null` —
- * Telegram's own default (the command list), which is what a bot that never had one shows.
+ * default for every private chat). Individual chat overrides are left alone.
  */
 export async function telegramSetChatMenuButton(
   request: Omit<TelegramSendRequest, 'body' | 'method'> & {
-    readonly button: { readonly text: string; readonly url: string } | null;
+    readonly button: TelegramChatMenuButton;
   },
 ): Promise<TelegramSendOutcome> {
   assertOutsideTransaction('A Telegram setChatMenuButton');
@@ -1076,13 +1099,43 @@ export async function telegramSetChatMenuButton(
     method: 'setChatMenuButton',
     body: {
       menu_button:
-        button === null
-          ? { type: 'default' }
-          : { type: 'web_app', text: button.text, web_app: { url: button.url } },
+        button.type === 'web_app'
+          ? { type: 'web_app', text: button.text, web_app: { url: button.url } }
+          : { type: button.type },
     },
   });
   if (call.outcome !== 'SUCCEEDED') return call;
+  if (call.result !== true) {
+    return {
+      outcome: 'FAILED_PERMANENT',
+      errorCode: 'telegram.rejected.menu_button_shape',
+      errorMessage: 'Telegram did not confirm the requested menu button.',
+    };
+  }
   return { outcome: 'SUCCEEDED', messageId: null };
+}
+
+/** Read the same bot-wide menu button the setter addresses. */
+export async function telegramGetChatMenuButton(
+  request: Omit<TelegramSendRequest, 'body' | 'method'>,
+): Promise<TelegramChatMenuButton | null> {
+  assertOutsideTransaction('A Telegram getChatMenuButton');
+  const call = await telegramCall({ ...request, method: 'getChatMenuButton', body: {} });
+  if (call.outcome !== 'SUCCEEDED' || call.result === null || typeof call.result !== 'object') {
+    return null;
+  }
+  const { type, text, web_app: webApp } = call.result as Record<string, unknown>;
+  if (type === 'default' || type === 'commands') return { type };
+  if (
+    type === 'web_app' &&
+    typeof text === 'string' &&
+    webApp !== null &&
+    typeof webApp === 'object'
+  ) {
+    const { url } = webApp as Record<string, unknown>;
+    if (typeof url === 'string') return { type, text, url };
+  }
+  return null;
 }
 
 /** One command as Telegram reports it (`BotCommand`): the two documented fields. */

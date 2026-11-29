@@ -255,7 +255,15 @@ export class DrizzleBotCommandSyncRepository implements BotCommandSyncRepository
     tx: unknown,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
-    const updated = await executorOf(this.db, tx)
+    const db = executorOf(this.db, tx);
+    // The same bot-then-sync row lock order as a settings change or a forced sync.
+    const [bot] = await db
+      .select({ id: botInstances.id })
+      .from(botInstances)
+      .where(and(eq(botInstances.tenantId, tenantId), eq(botInstances.id, botId)))
+      .for('update');
+    if (bot === undefined) return false;
+    const updated = await db
       .update(botCommandSyncs)
       .set({
         lastSyncedAt: input.now,
@@ -341,6 +349,7 @@ export class DrizzleBotCommandSyncRepository implements BotCommandSyncRepository
       readonly botId: BotInstanceId;
       readonly syncedHash: string | null;
       readonly queued: boolean;
+      readonly desiredHash: string | null;
     }>
   > {
     const rows = await this.db
@@ -348,6 +357,7 @@ export class DrizzleBotCommandSyncRepository implements BotCommandSyncRepository
         tenantId: botInstances.tenantId,
         botId: botInstances.id,
         syncedHash: botInstances.commandsRevision,
+        desiredHash: botCommandSyncs.desiredHash,
         nextAttemptAt: botCommandSyncs.nextAttemptAt,
       })
       .from(botInstances)
@@ -369,6 +379,7 @@ export class DrizzleBotCommandSyncRepository implements BotCommandSyncRepository
       botId: row.botId as BotInstanceId,
       syncedHash: row.syncedHash,
       queued: row.nextAttemptAt !== null,
+      desiredHash: row.desiredHash,
     }));
   }
 }

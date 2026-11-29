@@ -168,7 +168,16 @@ export interface CustomerUrlButton {
   readonly inline?: InlineButtonKey;
 }
 
-export type CustomerButton = CustomerCallbackButton | CustomerCopyButton | CustomerUrlButton;
+/** Opens an authenticated Telegram Mini App from the bot's private chat. */
+export interface CustomerWebAppButton {
+  readonly label: CustomerButtonLabel;
+  readonly webAppUrl: string;
+  readonly row?: CustomerButtonRow;
+  readonly inline?: InlineButtonKey;
+}
+
+export type CustomerButton =
+  CustomerCallbackButton | CustomerCopyButton | CustomerUrlButton | CustomerWebAppButton;
 
 /**
  * One message to one customer.

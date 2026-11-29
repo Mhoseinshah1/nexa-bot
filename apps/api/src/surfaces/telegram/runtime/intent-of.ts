@@ -1424,6 +1424,7 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
    * `setMyCommands` render, so the menu and the help cannot disagree.
    */
   if (command === '/help') return { intent: 'HELP', targetId: null, callbackQueryId: null };
+  if (command === '/miniapp') return { intent: 'MINI_APP', targetId: null, callbackQueryId: null };
   // R11 B7: the phone prompt's «🔙 انصراف و بازگشت به منو», through the shared label map.
   if (command === `/${PHONE_VERIFY_CANCEL_COMMAND}`) {
     return { intent: 'PHONE_VERIFY_CANCEL', targetId: null, callbackQueryId: null };

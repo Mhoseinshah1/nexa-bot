@@ -578,6 +578,10 @@ export interface BotRuntimeDeps {
   /** The payment routes per purpose; the external chooser is drawn only from a real route. */
   readonly routes: PaymentRouteSource;
   readonly support: SupportScreenSource;
+  readonly miniAppLaunchUrl?: (
+    scope: TenantContext,
+    botInstanceId: BotInstanceId,
+  ) => Promise<string | null>;
   readonly productDisplay: ProductDisplaySource;
   /**
    * Pre-support A6: the operator's label for a panel's INITIAL location — where the card
