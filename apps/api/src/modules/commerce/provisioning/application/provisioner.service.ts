@@ -1050,6 +1050,7 @@ export class ProvisionerService {
           operation.target,
           await allowanceCall(adapter, target, http, ref, operation.target, {
             operationId: operation.id,
+            independentAddon: 'ADD_TRAFFIC',
           }),
         );
       }
@@ -1069,6 +1070,7 @@ export class ProvisionerService {
           allowance,
           await allowanceCall(adapter, target, http, ref, allowance, {
             operationId: operation.id,
+            independentAddon: 'ADD_TIME',
           }),
         );
       }

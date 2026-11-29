@@ -388,6 +388,79 @@ describe('the Marzban adapter — applying an allowance', () => {
   const DAY = 86_400_000;
   const future = (days: number): Date => new Date(Date.now() + days * DAY);
 
+  it.each([
+    ['expired', 'ADD_TIME'],
+    ['limited', 'ADD_TRAFFIC'],
+  ] as const)(
+    'refuses %s accounts when an independent %s would re-enable traffic',
+    async (state, kind) => {
+      const username = 'addon-gated';
+      const originalExpiry = new Date(Date.now() - DAY);
+      await adapter.createUser(
+        target(),
+        http(),
+        createInput(username, {
+          volumeBytes: 5_000n,
+          expiresAt: originalExpiry,
+        }),
+      );
+      const observed = panel.users.get(username);
+      if (observed === undefined) throw new Error('missing fixture account');
+      Object.assign(observed, { status: state, usedTraffic: 5_000 });
+      const before = { ...observed };
+      const result = await adapter.applyAllowance(
+        target(),
+        http(),
+        ref(username),
+        {
+          expiresAt: kind === 'ADD_TIME' ? future(5) : null,
+          trafficLimitBytes: kind === 'ADD_TRAFFIC' ? 10_000n : null,
+        },
+        { operationId: 'fixture-addon', independentAddon: kind },
+      );
+      expect(result).toEqual({ ok: false, failure: 'PROVIDER_REFUSED', status: null });
+      expect(panel.requests.some(({ method }) => method === 'PUT')).toBe(false);
+      expect(panel.users.get(username)).toEqual(before);
+    },
+  );
+
+  it('extends a disabled exhausted account while maintaining the provider suspension', async () => {
+    const username = 'addon-disabled';
+    await adapter.createUser(
+      target(),
+      http(),
+      createInput(username, {
+        volumeBytes: 5_000n,
+        expiresAt: new Date(Date.now() - DAY),
+      }),
+    );
+    const observed = panel.users.get(username);
+    if (observed === undefined) throw new Error('missing fixture account');
+    Object.assign(observed, { status: 'disabled', usedTraffic: 5_000 });
+    const expiry = future(5);
+    const result = await adapter.applyAllowance(
+      target(),
+      http(),
+      ref(username),
+      { expiresAt: expiry, trafficLimitBytes: null },
+      { operationId: 'fixture-addon', independentAddon: 'ADD_TIME' },
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      found: true,
+      usage: { usedBytes: 5_000n, disabled: true },
+    });
+    expect(panel.users.get(username)).toMatchObject({
+      status: 'disabled',
+      usedTraffic: 5_000,
+      dataLimit: 5_000,
+      expire: Math.floor(expiry.getTime() / 1000),
+    });
+    expect(panel.requests.find(({ method }) => method === 'PUT')?.body).toEqual({
+      expire: Math.floor(expiry.getTime() / 1000),
+    });
+  });
+
   it('sends an absolute expiry in SECONDS, and reports what the panel then holds', async () => {
     await adapter.createUser(target(), http(), createInput('alw-1'));
     const expiresAt = future(30);
