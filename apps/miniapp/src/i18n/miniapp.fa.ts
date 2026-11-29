@@ -93,6 +93,9 @@ export const MINIAPP_FA = {
     'نمودار حجم مصرف‌شده در {days} روز گذشته؛ آخرین مقدار {last} در {at}',
   'miniapp.usage_max': 'بیشترین مصرف ثبت‌شده در این بازه: {max}',
   'miniapp.usage_last': 'آخرین مقدار: {last} ({at})',
+  'miniapp.renew_previous': 'قبلی',
+  'miniapp.renew_next': 'بعدی',
+  'miniapp.renew_categories': 'بازگشت به دسته‌ها',
   'miniapp.service_offer_empty': 'فعلاً گزینه‌ای برای این کار نیست.',
   // Round 10, D1: «تمدید خودکار».
   'miniapp.auto_renew_title': 'تمدید خودکار',

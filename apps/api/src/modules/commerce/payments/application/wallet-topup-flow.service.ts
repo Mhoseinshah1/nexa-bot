@@ -17,6 +17,10 @@ import type { SettingsResolver } from '../../../control/settings/application/set
 import type { CustomerCaptureService } from '../../customers/application/customer-capture.service.js';
 import type { CustomerCaptureRecord } from '../../customers/application/customer-capture-ports.js';
 import type { GatewayAttempt, ManualTransferInstruction } from './payment.service.js';
+import {
+  paymentRouteAmountError,
+  type RouteAmountRestriction,
+} from '../domain/gateway-selection.js';
 
 /** One route the customer may pay a top-up through, as the chooser draws it. */
 export interface TopupRoute {
@@ -24,6 +28,7 @@ export interface TopupRoute {
   readonly displayName: string | null;
   readonly topupCashbackPercent: number;
   readonly descriptor: PaymentGatewayDescriptor;
+  readonly amountRestriction?: RouteAmountRestriction;
 }
 
 export interface TopupRouteSource {
@@ -33,6 +38,12 @@ export interface TopupRouteSource {
     purpose: 'WALLET_TOPUP',
     amount: Money | null,
     tx?: unknown,
+  ): Promise<readonly TopupRoute[]>;
+  visibleRoutesFor?(
+    scope: TenantContext,
+    customerId: UserId,
+    purpose: 'WALLET_TOPUP',
+    amount: Money,
   ): Promise<readonly TopupRoute[]>;
   /**
    * R11 B7: whether this route's verified-phone rule refuses the customer now. Optional so a
@@ -228,7 +239,7 @@ export class WalletTopupFlowService {
     capture: CustomerCaptureRecord,
     amount: Money,
   ): Promise<TopupAmountResult> {
-    const routes = await this.deps.routes.routesFor(scope, customerId, 'WALLET_TOPUP', amount);
+    const routes = await this.visibleRoutes(scope, customerId, amount);
     return {
       outcome: 'RECORDED',
       capture: { ...capture, state: 'AMOUNT_RECORDED', amount },
@@ -247,13 +258,10 @@ export class WalletTopupFlowService {
       input.customerId,
       input.captureId,
     );
-    if (capture === null || capture.amount === null) return null;
-    const routes = await this.deps.routes.routesFor(
-      scope,
-      input.customerId,
-      'WALLET_TOPUP',
-      capture.amount,
-    );
+    if (capture === null || capture.purpose !== 'TOPUP_AMOUNT' || capture.amount === null) {
+      return null;
+    }
+    const routes = await this.visibleRoutes(scope, input.customerId, capture.amount);
     return { amount: capture.amount, routes };
   }
 
@@ -275,12 +283,7 @@ export class WalletTopupFlowService {
       return { outcome: 'GONE' };
     }
     const amount = capture.amount;
-    const routes = await this.deps.routes.routesFor(
-      scope,
-      input.customerId,
-      'WALLET_TOPUP',
-      amount,
-    );
+    const routes = await this.visibleRoutes(scope, input.customerId, amount);
     const chosen = routes.find((route) => route.provider === input.provider);
     if (chosen === undefined) return { outcome: 'NOT_OFFERED', amount, routes };
     /*
@@ -299,6 +302,9 @@ export class WalletTopupFlowService {
         COMMERCE_ERROR_CODES.PHONE_VERIFICATION_REQUIRED,
         'This payment route requires a verified phone number.',
       );
+    }
+    if (chosen.amountRestriction !== undefined) {
+      throw paymentRouteAmountError(chosen.amountRestriction, amount);
     }
     // The request first, keyed by the capture: a double tap replays the same payment.
     // The capture closes afterwards; a close that raced is harmless because the key,
@@ -369,8 +375,15 @@ export class WalletTopupFlowService {
     if (maximum !== null && amount.amountMinor > maximum.amountMinor) {
       return { outcome: 'ABOVE_MAXIMUM', maximum };
     }
-    const routes = await this.deps.routes.routesFor(scope, customerId, 'WALLET_TOPUP', amount);
+    const routes = await this.visibleRoutes(scope, customerId, amount);
     return { outcome: 'ROUTES', amount, routes };
+  }
+
+  private visibleRoutes(scope: TenantContext, customerId: UserId, amount: Money) {
+    return (
+      this.deps.routes.visibleRoutesFor?.(scope, customerId, 'WALLET_TOPUP', amount) ??
+      this.deps.routes.routesFor(scope, customerId, 'WALLET_TOPUP', amount)
+    );
   }
 
   /**
@@ -399,6 +412,21 @@ export class WalletTopupFlowService {
     if (quoted.outcome !== 'ROUTES') return quoted;
     const chosen = quoted.routes.find((route) => route.provider === input.provider);
     if (chosen === undefined) return { outcome: 'NOT_OFFERED', routes: quoted.routes };
+    if (chosen.amountRestriction !== undefined) {
+      if (
+        (await this.deps.routes.phoneVerificationRequired?.(
+          scope,
+          input.customerId,
+          input.provider,
+        )) === true
+      ) {
+        throw errors.conflict(
+          COMMERCE_ERROR_CODES.PHONE_VERIFICATION_REQUIRED,
+          'This payment route requires a verified phone number.',
+        );
+      }
+      throw paymentRouteAmountError(chosen.amountRestriction, input.amount);
+    }
     const request = {
       amount: input.amount,
       provider: input.provider,

@@ -42,6 +42,7 @@ import type {
   ProductRecord,
   ProductRepository,
   ProductSearch,
+  RenewalPlanFilters,
 } from '../application/ports.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
@@ -542,15 +543,48 @@ export class DrizzleProductRepository implements ProductRepository {
     return { items: rows.slice(0, limit).map(toRecord), hasMore: rows.length > limit };
   }
 
+  private renewalPlanWhere(tenantId: string, query: RenewalPlanFilters) {
+    return and(
+      this.customerVisibleProduct(tenantId, [query.panelId], query.audience),
+      eq(products.priceCurrency, query.currency),
+      query.timeLimited ? sql`${products.durationDays} > 0` : eq(products.durationDays, 0),
+    );
+  }
+
+  async listRenewalCategories(
+    scope: TenantContext,
+    query: RenewalPlanFilters,
+    limit: number,
+    offset: number,
+    tx?: unknown,
+  ): Promise<CustomerPage<ProductCategoryRecord>> {
+    const tenantId = requireTenantId(scope);
+    const rows = await this.exec(tx)
+      .select(getTableColumns(productCategories))
+      .from(productCategories)
+      .where(
+        and(
+          eq(productCategories.tenantId, tenantId),
+          sql`EXISTS (
+          SELECT 1 FROM ${products}
+           WHERE ${products.categoryId} = ${productCategories.id}
+             AND ${this.renewalPlanWhere(tenantId, query)}
+        )`,
+        ),
+      )
+      .orderBy(asc(productCategories.sortOrder), asc(productCategories.id))
+      .limit(limit + 1)
+      .offset(offset);
+    return { items: rows.slice(0, limit).map(toCategoryRecord), hasMore: rows.length > limit };
+  }
+
   /** See the port: the catalogue's predicate, the currency and the shape, then the limit. */
   async listRenewalPlans(
     scope: TenantContext,
-    query: {
-      readonly panelId: string;
-      readonly currency: string;
-      readonly timeLimited: boolean;
-      readonly audience: CatalogueAudience;
+    query: RenewalPlanFilters & {
       readonly productId?: string;
+      readonly categoryId?: string;
+      readonly offset?: number;
       readonly limit: number;
     },
     tx?: unknown,
@@ -568,10 +602,9 @@ export class DrizzleProductRepository implements ProductRepository {
       )
       .where(
         and(
-          this.customerVisibleProduct(tenantId, [query.panelId], query.audience),
-          eq(products.priceCurrency, query.currency),
-          query.timeLimited ? sql`${products.durationDays} > 0` : eq(products.durationDays, 0),
+          this.renewalPlanWhere(tenantId, query),
           query.productId === undefined ? undefined : eq(products.id, query.productId),
+          query.categoryId === undefined ? undefined : eq(products.categoryId, query.categoryId),
         ),
       )
       .orderBy(
@@ -580,7 +613,8 @@ export class DrizzleProductRepository implements ProductRepository {
         asc(products.sortOrder),
         asc(products.id),
       )
-      .limit(Math.max(query.limit, 1));
+      .limit(Math.max(query.limit, 1))
+      .offset(query.offset ?? 0);
     return rows.map(toRecord);
   }
 

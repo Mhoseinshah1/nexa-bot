@@ -4,6 +4,8 @@
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
 import {
   SERVICE_LOCATIONS_PER_PANEL_MAX,
+  RENEWAL_BROWSE_MAX_PAGE,
+  type RenewalBrowseSelection,
   type TenantContext,
   type ActorContext,
   type Money,
@@ -26,8 +28,12 @@ import {
   SERVICE_ROTATE_CALLBACK_PREFIX,
   SERVICE_RENEW_QUOTE_CALLBACK_PREFIX,
   SERVICE_RENEW_PLAN_CALLBACK_PREFIX,
+  SERVICE_RENEW_BROWSE_CALLBACK_PREFIX,
 } from './callbacks.js';
-import { inlineLabel } from '../../../modules/commerce/messaging/application/inline-buttons.js';
+import {
+  inlineDataLabel,
+  inlineLabel,
+} from '../../../modules/commerce/messaging/application/inline-buttons.js';
 import {
   backToServiceButton,
   cardMessageOf,
@@ -606,6 +612,7 @@ export async function renewMenu(
   actor: ActorContext,
   customer: CustomerRecord,
   serviceId: string,
+  browse: RenewalBrowseSelection = { categoryId: null, page: 0 },
 ): Promise<PendingReply> {
   const service = await ownedService(rt, scope, customer, serviceId);
   if (service === null) {
@@ -616,7 +623,22 @@ export async function renewMenu(
   // Owner rule 2026-10-18: an imported service renews from its panel's current plans.
   let panelPlans: number | null = null;
   if (offered.includes('RENEW')) {
-    const renewal = await offerOrNull(rt, scope, actor, customer, service.id, 'RENEW');
+    const renewal = await offerOrNull(rt, scope, actor, customer, service.id, 'RENEW', browse);
+    const catalog = renewal?.renewalBrowse;
+    const browseTap = (categoryId: string | null, page: number) => {
+      const ref = categoryId === null ? service.id : encodeIdPair(service.id, categoryId);
+      return `${SERVICE_RENEW_BROWSE_CALLBACK_PREFIX}${ref}.${String(page)}`;
+    };
+    for (const category of catalog?.categories ?? []) {
+      buttons.push({
+        ...inlineDataLabel('catalog.category', {
+          kind: 'TEXT',
+          text: category.emoji === null ? category.name : `${category.emoji} ${category.name}`,
+        }),
+        category: category.id,
+        data: browseTap(category.id, 0),
+      });
+    }
     const product = renewal?.product ?? null;
     // R11 A9: each line at the price its quote charges when the personal discount wins it.
     if (product !== null && product.price !== null) {
@@ -630,7 +652,7 @@ export async function renewMenu(
       });
     }
     if (renewal?.plans !== undefined) {
-      panelPlans = 0;
+      panelPlans = catalog?.categories.length ?? 0;
       for (const plan of renewal.plans) {
         if (plan.price === null) continue;
         panelPlans += 1;
@@ -644,9 +666,31 @@ export async function renewMenu(
         });
       }
     }
+    if (catalog !== undefined) {
+      if (browse.page > 0)
+        buttons.push({
+          ...inlineLabel('catalog.previous_page'),
+          data: browseTap(browse.categoryId, browse.page - 1),
+        });
+      if (catalog.hasMore && browse.page < RENEWAL_BROWSE_MAX_PAGE)
+        buttons.push({
+          ...inlineLabel('catalog.next_page'),
+          data: browseTap(browse.categoryId, browse.page + 1),
+        });
+      if (browse.categoryId !== null)
+        buttons.push({
+          ...inlineLabel('catalog.back_to_categories'),
+          data: browseTap(null, 0),
+        });
+    }
   }
   // R5C-1 item 4: the owner may keep the time packages out of this menu (`addon_time_in_renew_menu`).
-  if (offered.includes('ADD_TIME') && (await renewMenuShowsTime(rt, scope))) {
+  if (
+    browse.categoryId === null &&
+    browse.page === 0 &&
+    offered.includes('ADD_TIME') &&
+    (await renewMenuShowsTime(rt, scope))
+  ) {
     const packages = await offerOrNull(rt, scope, actor, customer, service.id, 'ADD_TIME');
     for (const addon of packages?.addons ?? []) {
       if (addon.price === null) continue;
@@ -672,7 +716,10 @@ export async function renewMenu(
   }
   buttons.push(backToServiceButton(service.id));
   return {
-    key: 'bot.service.renew_choose',
+    key:
+      panelPlans === 0 && (browse.categoryId !== null || browse.page > 0)
+        ? 'bot.service.renew_no_plan'
+        : 'bot.service.renew_choose',
     values: {},
     buttons,
     orderId: null,
@@ -687,9 +734,10 @@ export async function offerOrNull(
   customer: CustomerRecord,
   serviceId: string,
   kind: 'RENEW' | 'ADD_TIME',
+  browse?: RenewalBrowseSelection,
 ): Promise<Awaited<ReturnType<CommercialActionService['offer']>> | null> {
   try {
-    return await rt.deps.commercial.offer(scope, actor, customer.id, serviceId, kind);
+    return await rt.deps.commercial.offer(scope, actor, customer.id, serviceId, kind, browse);
   } catch (error) {
     if (isNexaError(error) && error.code in REFUSAL_REPLIES) return null;
     throw error;

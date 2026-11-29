@@ -22,6 +22,7 @@ import {
   RESELLER_WEB_ERROR_CODES,
   errors,
   miniAppServiceQuoteRequestSchema,
+  renewalBrowseQuerySchema,
   resellerServiceNoteRequestSchema,
   resellerServicesQuerySchema,
   type MiniAppOrder,
@@ -234,12 +235,17 @@ export class ResellerServicesController {
     if (!(PANEL_ACTION_KINDS as readonly string[]).includes(kind)) throw notFound();
     const action = kind as MiniAppServiceAction;
     const service = await this.container.resellerWeb.services.own(context, serviceId);
+    const browse =
+      action === 'RENEW' ? parseWith(renewalBrowseQuerySchema, request.query ?? {}) : undefined;
     const offer = await this.container.commercialActions.offer(
       context.scope,
       context.actor,
       context.customer.id,
       service.id,
       action,
+      browse?.browse === '1'
+        ? { categoryId: browse.categoryId ?? null, page: browse.page }
+        : undefined,
     );
     const options: MiniAppServiceOffer['options'][number][] = [];
     if (action === 'RENEW') {
@@ -274,7 +280,22 @@ export class ResellerServicesController {
         });
       }
     }
-    return { kind: action, options };
+    return {
+      kind: action,
+      options,
+      ...(offer.renewalBrowse === undefined
+        ? {}
+        : {
+            renewalBrowse: {
+              ...offer.renewalBrowse,
+              categories: offer.renewalBrowse.categories.map(({ id, name, emoji }) => ({
+                id,
+                name,
+                emoji,
+              })),
+            },
+          }),
+    };
   }
 
   /** The quote: a DRAFT priced once by `PricingService`, honoured when paid. */

@@ -230,6 +230,7 @@ export const BOT_INTENTS = [
   'SERVICE_CONNECTED',
   'SUPPORT',
   'TOPUP_ROUTE',
+  'TOPUP_METHODS',
   'TOPUP_CLOSE',
   'SERVICES_SEARCH',
   'SERVICE_REFRESH',
@@ -242,6 +243,7 @@ export const BOT_INTENTS = [
    * CHOSE (`rq:`, a service-and-plan pair) — the quote it opens re-decides the plan.
    */
   'SERVICE_RENEW_PLAN',
+  'SERVICE_RENEW_BROWSE',
   'REFERRAL_GIFT',
   'HELP',
   'MINI_APP',

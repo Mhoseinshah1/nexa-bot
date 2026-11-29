@@ -261,6 +261,40 @@ describe('payment routes per purpose', () => {
       expect(await providers('WALLET_TOPUP', 500_001n)).toEqual([]);
     });
 
+    it('shows an amount-limited top-up method and refuses it before creating a payment', async () => {
+      await configure({ minAmountMinor: 100_000n, maxAmountMinor: 500_000n }, 'visible-limit');
+      const scope = { ...tenantA, botInstanceId: BOT_A };
+      for (const [amount, side, bound] of [
+        [99_999n, 'BELOW_MINIMUM', 100_000n],
+        [500_001n, 'ABOVE_MAXIMUM', 500_000n],
+      ] as const) {
+        const quoted = await ctx.container.miniApp.topup.quoteAmount(scope, customerA, IRT(amount));
+        expect(quoted).toMatchObject({
+          outcome: 'ROUTES',
+          routes: [
+            { provider: 'MANUAL_TRANSFER', amountRestriction: { reason: side, bound: IRT(bound) } },
+          ],
+        });
+        await expect(
+          ctx.container.miniApp.topup.requestDirect(scope, systemActor(side), {
+            customerId: customerA,
+            amount: IRT(amount),
+            provider: 'MANUAL_TRANSFER',
+            idempotencyKey: side,
+          }),
+        ).rejects.toMatchObject({
+          code: COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_AMOUNT_REJECTED,
+          details: {
+            side,
+            amountMinor: String(amount),
+            boundMinor: String(bound),
+            currency: 'IRT',
+          },
+        });
+      }
+      expect(await paymentCount()).toBe(0);
+    });
+
     it('drops a route whose bounds were written in another currency', async () => {
       await configure({ minAmountMinor: 100_000n }, 'cur');
       // The installation switches to IRR; the bounds still MEAN IRT and admit nothing.

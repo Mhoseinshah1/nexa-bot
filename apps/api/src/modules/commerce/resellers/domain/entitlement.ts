@@ -132,8 +132,9 @@ function subjects(
 export function catalogueScope(
   all: readonly EntitlementGrant[],
   botInstanceId: string | null,
+  purpose: 'NEW_SERVICE' | 'RENEW' = 'NEW_SERVICE',
 ): CatalogueScope {
-  const operation = grants(all, 'OPERATION', 'NEW_SERVICE');
+  const operation = grants(all, 'OPERATION', purpose);
   const bot =
     botInstanceId === null
       ? all.some((g) => g.kind === 'BOT' && g.subject === null)
