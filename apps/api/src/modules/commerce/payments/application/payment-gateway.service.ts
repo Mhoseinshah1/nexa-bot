@@ -63,7 +63,9 @@ import {
   allowsPurpose,
   boundsOf,
   decideAmount,
+  paymentRouteAmountError,
   routeOfferabilityBlockers,
+  type RouteAmountRestriction,
 } from '../domain/gateway-selection.js';
 import type {
   GatewayAudienceReader,
@@ -256,6 +258,8 @@ export interface OfferedRoute {
   readonly topupCashbackPercent: number;
   readonly descriptor: PaymentGatewayDescriptor;
   readonly gateway: PaymentGatewayRecord;
+  /** Present only on a method displayed with a payable amount outside its configured window. */
+  readonly amountRestriction?: RouteAmountRestriction;
 }
 
 /** Whether any route can fund a wallet top-up, and each route's blockers (empty: it can). */
@@ -1355,6 +1359,25 @@ export class PaymentGatewayService {
     return routes;
   }
 
+  async visibleRoutesFor(
+    scope: TenantContext,
+    customerId: UserId,
+    purpose: PaymentPurpose,
+    amount: Money,
+    tx?: unknown,
+  ): Promise<readonly OfferedRoute[]> {
+    const { routes } = await this.evaluateRoutes(
+      scope,
+      customerId,
+      purpose,
+      amount,
+      tx,
+      undefined,
+      true,
+    );
+    return routes;
+  }
+
   /**
    * THE money gate of a route's verified-phone rule (NEXA v095 PR-4 C): whether THIS route
    * refuses this customer a payment now — the route requires a verified number, theirs is not
@@ -1497,17 +1520,7 @@ export class PaymentGatewayService {
         { reason: 'BOUND_CURRENCY_MISMATCH' },
       );
     }
-    throw errors.conflict(
-      COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_AMOUNT_REJECTED,
-      verdict.reason === 'BELOW_MINIMUM'
-        ? 'That amount is below what this payment route accepts.'
-        : 'That amount is above what this payment route accepts.',
-      {
-        side: verdict.reason,
-        boundMinor: verdict.bound.amountMinor.toString(),
-        currency: verdict.bound.currency,
-      },
-    );
+    throw paymentRouteAmountError(verdict, amount);
   }
 
   /**
@@ -1603,6 +1616,7 @@ export class PaymentGatewayService {
      * number were verified. Everything else is decided exactly as for the customer.
      */
     as?: (audience: GatewayAudience) => GatewayAudience,
+    showAmountRestrictions = false,
   ): Promise<{
     readonly gateways: readonly PaymentGatewayRecord[];
     readonly audience: GatewayAudience;
@@ -1612,32 +1626,32 @@ export class PaymentGatewayService {
     const actual = await this.audienceFor(scope, customerId, tx);
     const audience = as === undefined ? actual : as(actual);
     const blockersOf = await this.offerability(scope, gateways, purpose, tx);
-    const routes = gateways
-      .filter(
-        (gateway) =>
-          blockersOf(gateway).length === 0 &&
-          evaluateGatewayEligibility(gateway.status, gateway, audience).eligible &&
-          /*
-           * The amount, against the row's OWN denomination — `boundsOf` says why the
-           * fallback is the amount's currency and why that is the only case it stands
-           * in for. A window in another currency admits nothing, so such a route drops
-           * out of the list rather than being shown and refused a tap later.
-           */
-          (amount === null || decideAmount(boundsOf(gateway, amount.currency), amount).admitted) &&
-          /*
-           * An external route whose provider has no exact value for this amount (TonPays
-           * takes whole Toman) cannot invoice it, so it is not offered for it — rather
-           * than drawn and then refused at the tap.
-           */
-          (amount === null || this.adapterAdmits(gateway, amount)),
+    const routes: OfferedRoute[] = [];
+    for (const gateway of gateways) {
+      if (
+        blockersOf(gateway).length !== 0 ||
+        !evaluateGatewayEligibility(gateway.status, gateway, audience).eligible
       )
-      .map((gateway) => ({
+        continue;
+      const verdict =
+        amount === null ? null : decideAmount(boundsOf(gateway, amount.currency), amount);
+      if (
+        verdict?.admitted === false &&
+        (!showAmountRestrictions || verdict.reason === 'BOUND_CURRENCY_MISMATCH')
+      )
+        continue;
+      if (amount !== null && !this.adapterAdmits(gateway, amount)) continue;
+      routes.push({
         provider: gateway.provider,
         displayName: gateway.displayName,
         topupCashbackPercent: gateway.topupCashbackPercent,
         descriptor: PAYMENT_GATEWAY_DESCRIPTORS[gateway.provider],
         gateway,
-      }));
+        ...(verdict?.admitted === false && 'bound' in verdict
+          ? { amountRestriction: verdict }
+          : {}),
+      });
+    }
     return { gateways, audience, routes };
   }
 

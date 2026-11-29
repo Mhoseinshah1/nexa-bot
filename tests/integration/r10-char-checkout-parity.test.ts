@@ -551,23 +551,16 @@ describe('one checkout: the bot and the mini app, for the same cart', () => {
       pin(`${label}.methods`, methods);
       const listed = await miniRoutes(mini.token, miniOrder.id);
       expectSameRoutes(methods, listed.routes, label);
-      expect.soft(listed.routes.map((one) => [one.provider, one.paysInChat])).toEqual(
-        label === 'small'
-          ? [
-              ['TONPAYS', false],
-              ['MANUAL_TRANSFER', false],
-              ['TETRAPAY', false],
-            ]
-          : [
-              ['TONPAYS', false],
-              ['MANUAL_TRANSFER', false],
-              ['RIALIT', false],
-            ],
-      );
+      expect.soft(listed.routes.map((one) => [one.provider, one.paysInChat])).toEqual([
+        ['TONPAYS', false],
+        ['MANUAL_TRANSFER', false],
+        ['TETRAPAY', false],
+        ['RIALIT', false],
+      ]);
     }
   }, 60_000);
 
-  it('draws card to card last while it is offered but its own bounds leave it out, and not at all once it is off for purchases', async () => {
+  it('keeps enabled methods in configured order and removes card to card when disabled for purchases', async () => {
     const small = await product(SMALL);
     const botId = await botCustomer();
     const mini = await miniSession();
@@ -581,14 +574,14 @@ describe('one checkout: the bot and the mini app, for the same cart', () => {
     expectSameRoutes(last, lastListed, 'manual last');
     expect
       .soft(lastListed.map((one) => one.provider))
-      .toEqual(['TONPAYS', 'TETRAPAY', 'MANUAL_TRANSFER']);
+      .toEqual(['TONPAYS', 'MANUAL_TRANSFER', 'TETRAPAY', 'RIALIT']);
 
     await route('MANUAL_TRANSFER', { sortOrder: 2, allowServicePurchase: false });
     const none = await tap(`pm:${botDraft}`);
     pin('manual-off.methods', none);
     const noneListed = (await miniRoutes(mini.token, miniOrder.id)).routes;
     expectSameRoutes(none, noneListed, 'manual off');
-    expect.soft(noneListed.map((one) => one.provider)).toEqual(['TONPAYS', 'TETRAPAY']);
+    expect.soft(noneListed.map((one) => one.provider)).toEqual(['TONPAYS', 'TETRAPAY', 'RIALIT']);
   }, 60_000);
 
   it('refuses a wallet payment the balance does not cover before confirming anything, and settles one it covers', async () => {
@@ -668,7 +661,18 @@ describe('one checkout: the bot and the mini app, for the same cart', () => {
       );
       expect.soft(refused.statusCode, refused.body).toBe(409);
       expect.soft(JSON.parse(refused.body)).toMatchObject({
-        error: { code: 'miniapp.route_unavailable' },
+        error:
+          provider === 'RIALIT'
+            ? {
+                code: 'commerce.payment_gateway_amount_rejected',
+                details: {
+                  side: 'BELOW_MINIMUM',
+                  amountMinor: '250000',
+                  boundMinor: '300000',
+                  currency: 'IRT',
+                },
+              }
+            : { code: 'miniapp.route_unavailable' },
       });
     }
     expect.soft((await ordersOf(botId)).map((row) => row.state)).toEqual(['DRAFT']);
@@ -689,6 +693,23 @@ describe('one checkout: the bot and the mini app, for the same cart', () => {
       { provider: 'TETRAPAY' },
     );
     expect.soft(ceiling.statusCode).toBe(409);
+    expect.soft(JSON.parse(ceiling.body)).toMatchObject({
+      error: {
+        code: 'commerce.payment_gateway_amount_rejected',
+        details: {
+          side: 'ABOVE_MAXIMUM',
+          amountMinor: '1000000',
+          boundMinor: '500000',
+          currency: 'IRT',
+        },
+      },
+    });
+    expect.soft((await ordersOf(botId)).map((row) => row.state)).toEqual(['DRAFT', 'DRAFT']);
+    expect
+      .soft((await ordersOf(mini.customerId)).map((row) => row.state))
+      .toEqual(['DRAFT', 'DRAFT']);
+    expect.soft(await paymentsOf(botId)).toEqual([]);
+    expect.soft(await paymentsOf(mini.customerId)).toEqual([]);
 
     // The offered route, with its 5 % fee, on the small cart.
     pin('gateway.opened.TONPAYS', await tap(`gp:${botSmall}.TONPAYS`));
@@ -1163,6 +1184,7 @@ describe('one checkout: the bot and the mini app, for the same cart', () => {
     expect.soft(parsed.routes.map((one) => [one.provider, one.kind, one.giftPercent])).toEqual([
       ['TONPAYS', 'GATEWAY', 10],
       ['MANUAL_TRANSFER', 'CARD_TO_CARD', 0],
+      ['RIALIT', 'GATEWAY', 0],
     ]);
     parsed.routes.forEach((one, index) => {
       const label = drawn[index]?.[0] ?? '<missing>';
@@ -1194,6 +1216,7 @@ function expectedViews(): Record<string, View> {
         [['پرداخت با درگاه پرداخت تون پی وبسایت', 'gp:<id>.TONPAYS']],
         [['پرداخت با کارت به کارت', 'm:<id>']],
         [['پرداخت با درگاه تترا', 'gp:<id>.TETRAPAY']],
+        [['پرداخت با ریالیت', 'gp:<id>.RIALIT']],
         [['❌ بستن لیست', 'px:<id>']],
       ],
     },
@@ -1215,6 +1238,7 @@ function expectedViews(): Record<string, View> {
       buttons: [
         [['پرداخت با درگاه پرداخت تون پی وبسایت', 'gp:<id>.TONPAYS']],
         [['پرداخت با کارت به کارت', 'm:<id>']],
+        [['پرداخت با درگاه تترا', 'gp:<id>.TETRAPAY']],
         [['پرداخت با ریالیت', 'gp:<id>.RIALIT']],
         [['❌ بستن لیست', 'px:<id>']],
       ],
@@ -1225,8 +1249,9 @@ function expectedViews(): Record<string, View> {
       text: '💰 روش پرداخت را انتخاب کنید.',
       buttons: [
         [['پرداخت با درگاه پرداخت تون پی وبسایت', 'gp:<id>.TONPAYS']],
-        [['پرداخت با درگاه تترا', 'gp:<id>.TETRAPAY']],
         [['پرداخت با کارت به کارت', 'm:<id>']],
+        [['پرداخت با درگاه تترا', 'gp:<id>.TETRAPAY']],
+        [['پرداخت با ریالیت', 'gp:<id>.RIALIT']],
         [['❌ بستن لیست', 'px:<id>']],
       ],
     },
@@ -1237,6 +1262,7 @@ function expectedViews(): Record<string, View> {
       buttons: [
         [['پرداخت با درگاه پرداخت تون پی وبسایت', 'gp:<id>.TONPAYS']],
         [['پرداخت با درگاه تترا', 'gp:<id>.TETRAPAY']],
+        [['پرداخت با ریالیت', 'gp:<id>.RIALIT']],
         [['❌ بستن لیست', 'px:<id>']],
       ],
     },
@@ -1259,9 +1285,9 @@ function expectedViews(): Record<string, View> {
     },
     'gateway.refused.RIALIT': {
       intent: 'PAY_GATEWAY',
-      key: 'bot.payment.gateway_unavailable',
-      text: 'این روش پرداخت در حال حاضر در دسترس نیست. لطفاً روش دیگری را انتخاب کنید یا کمی بعد دوباره تلاش کنید.',
-      buttons: [[['🧾 ثبت پرداخت', 'pm:<id>']], [['🏠 بازگشت به منوی اصلی', 'mm:']]],
+      key: 'bot.payment.amount_below_minimum',
+      text: 'مبلغ قابل پرداخت 250,000 تومان است. حداقل مبلغ این روش پرداخت 300,000 تومان است.',
+      buttons: [[['🧾 ثبت پرداخت', 'pm:<id>']], [['💰 کیف پول', 'wo:']]],
     },
     'gateway.refused.NOWPAYMENTS': {
       intent: 'PAY_GATEWAY',
@@ -1271,9 +1297,9 @@ function expectedViews(): Record<string, View> {
     },
     'gateway.refused.TETRAPAY': {
       intent: 'PAY_GATEWAY',
-      key: 'bot.payment.gateway_unavailable',
-      text: 'این روش پرداخت در حال حاضر در دسترس نیست. لطفاً روش دیگری را انتخاب کنید یا کمی بعد دوباره تلاش کنید.',
-      buttons: [[['🧾 ثبت پرداخت', 'pm:<id>']], [['🏠 بازگشت به منوی اصلی', 'mm:']]],
+      key: 'bot.payment.amount_above_maximum',
+      text: 'مبلغ قابل پرداخت 1,000,000 تومان است. حداکثر مبلغ این روش پرداخت 500,000 تومان است.',
+      buttons: [[['🧾 ثبت پرداخت', 'pm:<id>']], [['💰 کیف پول', 'wo:']]],
     },
     'gateway.opened.TONPAYS': {
       intent: 'PAY_GATEWAY',
@@ -1360,6 +1386,7 @@ function expectedViews(): Record<string, View> {
       buttons: [
         [['درگاه پرداخت تون پی وبسایت (+10٪ هدیه)', 'tp:<id>.TONPAYS']],
         [['پرداخت با کارت به کارت', 'tp:<id>.MANUAL_TRANSFER']],
+        [['پرداخت با ریالیت', 'tp:<id>.RIALIT']],
         [['❌ بستن لیست', 'tx:<id>']],
       ],
     },

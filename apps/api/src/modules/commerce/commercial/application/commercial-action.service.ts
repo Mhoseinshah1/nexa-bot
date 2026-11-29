@@ -38,6 +38,7 @@ import {
   policyMaxTrafficBytes,
   type PanelCustomerAction,
   type ResolvedPanelPolicy,
+  type RenewalBrowseSelection,
 } from '@nexa/contracts';
 import {
   assertCustomerPolicyAllows,
@@ -59,8 +60,10 @@ import type { OutboxWriter } from '../../../platform/eventing/infrastructure/out
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type {
   CatalogueAudience,
+  ProductCategoryRecord,
   ProductRecord,
   ProductRepository,
+  RenewalPlanFilters,
 } from '../../catalog/application/ports.js';
 import { catalogueScope } from '../../resellers/domain/entitlement.js';
 import type {
@@ -258,6 +261,10 @@ export interface CommercialOffer {
    * for every other offer.
    */
   readonly plans?: readonly Listed<ProductRecord>[];
+  readonly renewalBrowse?: RenewalBrowseSelection & {
+    readonly categories: readonly Pick<ProductCategoryRecord, 'id' | 'name' | 'emoji'>[];
+    readonly hasMore: boolean;
+  };
   /** The quantities on offer, when this is a quantity purchase. */
   readonly addons: readonly Listed<ServiceAddonRecord>[];
   /** WP-A5: the extra-users offer, when this is one; null for every other kind. */
@@ -381,6 +388,7 @@ export class CommercialActionService {
     customerId: UserId,
     serviceId: string,
     kind: CommercialKind,
+    browse?: RenewalBrowseSelection,
   ): Promise<CommercialOffer> {
     await this.deps.guard.check(scope, actor, COMMERCIAL_ACTION_PERMISSION);
     const service = await this.ownedService(scope, customerId, serviceId);
@@ -390,6 +398,7 @@ export class CommercialActionService {
 
     if (kind === 'RENEW') {
       if (renewsFromPanelPlans(service)) {
+        if (browse !== undefined) return this.browsePanelRenewal(scope, service, browse);
         // An empty list is an answer, not a refusal: the surface says no plan is available.
         const plans = await this.listedRenewals(
           scope,
@@ -1939,57 +1948,91 @@ export class CommercialActionService {
    * reseller — what their tier grants for a renewal (`entitles`, the evaluator
    * `assertEntitled` uses). Never the product the adoption order names.
    */
+  private async renewalPlanFilters(
+    scope: TenantContext,
+    service: ServiceRecord,
+    tx?: unknown,
+  ): Promise<RenewalPlanFilters | null> {
+    const standing = await this.deps.resellers.standing(scope, service.customerId, tx);
+    let audience: CatalogueAudience = { kind: 'CUSTOMER' };
+    if (standing !== null) {
+      const view = catalogueScope(standing.grants, scope.botInstanceId, 'RENEW');
+      if (!view.shows || (view.panelIds !== 'ALL' && !view.panelIds.includes(service.panelId))) {
+        return null;
+      }
+      const tierPrices = tierPriceGateOf(standing);
+      audience = {
+        kind: 'RESELLER',
+        productIds: view.productIds,
+        categoryIds: view.categoryIds,
+        ...(tierPrices === null ? {} : { tierPrices }),
+      };
+    }
+    return {
+      panelId: service.panelId,
+      currency: await this.salesCurrency(scope, tx),
+      timeLimited: service.expiresAt !== null,
+      audience,
+    };
+  }
+
   private async panelRenewalPlans(
     scope: TenantContext,
     service: ServiceRecord,
     tx?: unknown,
-    /** One plan only: the draft's and the confirmation's re-decision of the chosen plan. */
     productId?: string,
   ): Promise<readonly ProductRecord[]> {
-    const currency = await this.salesCurrency(scope, tx);
-    const standing = await this.deps.resellers.standing(scope, service.customerId, tx);
-    const audience: CatalogueAudience =
-      standing === null
-        ? { kind: 'CUSTOMER' }
-        : (() => {
-            const view = catalogueScope(standing.grants, scope.botInstanceId);
-            // Round 4 PR-G: a price-table tier's unpriced plans are out of the query too.
-            const tierPrices = tierPriceGateOf(standing);
-            return {
-              kind: 'RESELLER',
-              productIds: view.productIds,
-              categoryIds: view.categoryIds,
-              ...(tierPrices === null ? {} : { tierPrices }),
-            };
-          })();
-    // Every product-dependent predicate is in the query, before its limit (Codex on #292).
-    const plans = await this.deps.products.listRenewalPlans(
+    const filters = await this.renewalPlanFilters(scope, service, tx);
+    if (filters === null) return [];
+    return this.deps.products.listRenewalPlans(
       scope,
       {
-        panelId: service.panelId,
-        currency,
-        timeLimited: service.expiresAt !== null,
-        audience,
+        ...filters,
         ...(productId === undefined ? {} : { productId }),
-        limit: RENEWAL_PLAN_LIMIT,
+        limit: productId === undefined ? RENEWAL_PLAN_LIMIT : 1,
       },
       tx,
     );
-    if (standing === null) return plans;
-    /*
-     * A reseller's tier must grant a RENEWAL here (`entitles`, the evaluator `assertEntitled`
-     * uses). Its product and category dimensions are the audience the query already applied;
-     * what remains (operation, panel, bot) is the same for every plan, so this keeps them all
-     * or none — it never thins a limited page.
-     */
-    return plans.filter((product) =>
-      this.deps.resellers.entitles(scope, standing, {
-        operation: 'RENEW',
-        productId: product.id,
-        categoryId: product.categoryId,
-        panelId: service.panelId,
-      }),
-    );
+  }
+
+  private async browsePanelRenewal(
+    scope: TenantContext,
+    service: ServiceRecord,
+    browse: RenewalBrowseSelection,
+  ): Promise<CommercialOffer> {
+    const filters = await this.renewalPlanFilters(scope, service);
+    const offer = { kind: 'RENEW', product: null, addons: [], devices: null } as const;
+    const renewalBrowse = { ...browse, categories: [], hasMore: false };
+    if (filters === null) return { ...offer, plans: [], renewalBrowse };
+    const offset = browse.page * RENEWAL_PLAN_LIMIT;
+    if (browse.categoryId === null) {
+      const categories = await this.deps.products.listRenewalCategories(
+        scope,
+        filters,
+        RENEWAL_PLAN_LIMIT,
+        offset,
+      );
+      return {
+        ...offer,
+        plans: [],
+        renewalBrowse: {
+          ...renewalBrowse,
+          categories: categories.items,
+          hasMore: categories.hasMore,
+        },
+      };
+    }
+    const plans = await this.deps.products.listRenewalPlans(scope, {
+      ...filters,
+      categoryId: browse.categoryId,
+      offset,
+      limit: RENEWAL_PLAN_LIMIT + 1,
+    });
+    return {
+      ...offer,
+      plans: await this.listedRenewals(scope, service, plans.slice(0, RENEWAL_PLAN_LIMIT)),
+      renewalBrowse: { ...renewalBrowse, hasMore: plans.length > RENEWAL_PLAN_LIMIT },
+    };
   }
 
   /**

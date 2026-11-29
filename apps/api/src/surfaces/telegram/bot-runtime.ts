@@ -1877,6 +1877,9 @@ export class BotRuntime {
     if (command.intent === 'TOPUP_CLOSE' && command.targetId !== null) {
       return topupFlow.topupClose(this, scope, actor, customer, command.targetId);
     }
+    if (command.intent === 'TOPUP_METHODS' && command.targetId !== null) {
+      return topupFlow.topupMethods(this, scope, customer, command.targetId);
+    }
     if (command.intent === 'SERVICES_SEARCH') {
       return serviceCardFlow.servicesSearchBegin(
         this,
@@ -2247,10 +2250,16 @@ export class BotRuntime {
         cardMessageOf(input.update, input.botInstanceId),
       );
     }
-    if (command.intent === 'SERVICE_RENEW' && command.targetId !== null) {
+    if (
+      (command.intent === 'SERVICE_RENEW' || command.intent === 'SERVICE_RENEW_BROWSE') &&
+      command.targetId !== null
+    ) {
       return inCard(
         command.targetId,
-        await serviceActionsFlow.renewMenu(this, scope, actor, customer, command.targetId),
+        await serviceActionsFlow.renewMenu(this, scope, actor, customer, command.targetId, {
+          categoryId: command.secondaryId ?? null,
+          page: command.page ?? 0,
+        }),
       );
     }
     if (command.intent === 'SERVICE_ADD_TRAFFIC' && command.targetId !== null) {

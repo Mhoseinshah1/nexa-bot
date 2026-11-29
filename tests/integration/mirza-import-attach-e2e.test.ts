@@ -362,7 +362,7 @@ describe('the one-time Mirza import attaches every on-panel service (owner rule 
     expect(plans.map((p) => p.title)).toEqual(['پلن ۳۰']);
     expect(plans.map((p) => p.id)).not.toContain(service.product_id);
 
-    // The bot draws it as a renewal option…
+    // The bot uses the configured catalogue category before listing its plans.
     sent = [];
     const menu = await ctx.container.botRuntime.handle(
       tenantA,
@@ -370,6 +370,14 @@ describe('the one-time Mirza import attaches every on-panel service (owner rule 
       tap(`n:${service.id}`, service.telegram_user_id),
     );
     expect(menu.replyKey).toBe('bot.service.renew_choose');
+    expect(lastKeyboard().filter(([, data]) => data.startsWith('rq:'))).toHaveLength(0);
+    const categories = lastKeyboard().filter(([, data]) => data.startsWith('rj:'));
+    expect(categories).toHaveLength(1);
+    await ctx.container.botRuntime.handle(
+      tenantA,
+      actor,
+      tap(categories[0]?.[1] ?? '', service.telegram_user_id),
+    );
     const options = lastKeyboard().filter(([, data]) => data.startsWith('rq:'));
     expect(options).toHaveLength(1);
     expect(options[0]?.[0]).toContain('پلن ۳۰');
@@ -456,6 +464,55 @@ describe('the one-time Mirza import attaches every on-panel service (owner rule 
     );
   });
 
+  it('paginates eligible renewal plans past ten and excludes reseller-only offers', async () => {
+    const service = await serviceOf(keyOf('svc_0'));
+    if (service === null) throw new Error('svc_0 not attached');
+    const products = new DrizzleProductRepository(db());
+    const now = ctx.container.clock.now();
+    const ids: ProductId[] = [];
+    try {
+      for (let i = 0; i < 13; i += 1) {
+        const product = await products.create(tenantA, {
+          id: ctx.container.ids.uuid() as ProductId,
+          draft: {
+            title: `حجم‌بندی ${String(i)}`,
+            description: null,
+            audience: i === 12 ? 'RESELLERS_ONLY' : 'EVERYONE',
+            sortOrder: i + 5,
+            panelId: rig.panels.rp1.id as PanelId,
+            categoryId: SEED_IDS.categoryA as ProductCategoryId,
+            specification: { durationDays: 30, trafficBytes: 10n * 1024n ** 3n, deviceLimit: null },
+            price: money(90_000n, 'IRT'),
+            display: EMPTY_PRODUCT_DISPLAY,
+          },
+          now,
+        });
+        await products.setStatus(tenantA, product.id, 'INACTIVE', 'ACTIVE', now);
+        ids.push(product.id);
+      }
+      const offer = (categoryId: string | null, page: number) =>
+        ctx.container.commercialActions.offer(
+          tenantA,
+          botActor('renew-browse'),
+          service.customer_id as UserId,
+          service.id,
+          'RENEW',
+          { categoryId, page },
+        );
+      const menu = await offer(null, 0);
+      expect(menu.renewalBrowse?.categories.map(({ id }) => id)).toEqual([SEED_IDS.categoryA]);
+      const first = await offer(SEED_IDS.categoryA, 0);
+      const next = await offer(SEED_IDS.categoryA, 1);
+      expect(first.plans).toHaveLength(10);
+      expect(first.renewalBrowse?.hasMore).toBe(true);
+      expect(next.plans?.map(({ id }) => id)).toEqual(ids.slice(9, 12));
+      expect(next.renewalBrowse?.hasMore).toBe(false);
+      expect(first.plans?.some(({ id }) => next.plans?.some((plan) => plan.id === id))).toBe(false);
+    } finally {
+      for (const id of ids) await products.setStatus(tenantA, id, 'ACTIVE', 'INACTIVE', now);
+    }
+  });
+
   it('Codex #292: confirmation re-decides the SAME predicate the offer listed with — a plan no longer the service’s shape is refused', async () => {
     const service = await serviceOf(keyOf('svc_0'));
     if (service === null) throw new Error('svc_0 not attached');
@@ -531,6 +588,13 @@ describe('the one-time Mirza import attaches every on-panel service (owner rule 
       tap(`n:${service.id}`, service.telegram_user_id),
     );
     expect(again.replyKey).toBe('bot.service.renew_choose');
+    const category = lastKeyboard().find(([, data]) => data.startsWith('rj:'));
+    expect(category).toBeDefined();
+    await ctx.container.botRuntime.handle(
+      tenantA,
+      botActor('renew-new-plan-category'),
+      tap(category?.[1] ?? '', service.telegram_user_id),
+    );
     const options = lastKeyboard().filter(([, data]) => data.startsWith('rq:'));
     expect(options.map(([text]) => text.includes('پلن ۶۰'))).toEqual([true]);
   });

@@ -457,6 +457,7 @@ export const TUTORIAL_PLATFORM_CALLBACK_PREFIX = 'to:';
 export const CLIENT_APP_CALLBACK_PREFIX = 'ca:';
 /** `tp:<capture uuid>.<provider>` — a capture the customer owns and a member of a closed enum. */
 export const TOPUP_ROUTE_CALLBACK_PREFIX = 'tp:';
+export const TOPUP_METHODS_CALLBACK_PREFIX = 'tb:';
 export const TOPUP_CLOSE_CALLBACK_PREFIX = 'tx:';
 /** `sl:<page number>` — a position, clamped server-side; never an identifier. */
 export const SERVICES_LIST_PAGE_CALLBACK_PREFIX = 'sl:';
@@ -472,6 +473,7 @@ export const SERVICE_RENEW_QUOTE_CALLBACK_PREFIX = 'nr:';
  * service renewed from one of its panel's current plans, the one the customer tapped.
  */
 export const SERVICE_RENEW_PLAN_CALLBACK_PREFIX = 'rq:';
+export const SERVICE_RENEW_BROWSE_CALLBACK_PREFIX = 'rj:';
 export const REFERRAL_GIFT_CALLBACK_DATA = 'rg:';
 /**
  * Owner spec §2.2: open the wallet screen, or the catalogue, as a NEW message — the two

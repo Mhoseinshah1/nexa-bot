@@ -7,6 +7,7 @@ import {
   miniAppPaymentStatusSchema,
   miniAppReceiptResponseSchema,
   miniAppServiceOfferSchema,
+  type RenewalBrowseSelection,
   miniAppTicketCategoriesResponseSchema,
   miniAppTicketDetailSchema,
   miniAppTicketsResponseSchema,
@@ -186,8 +187,26 @@ export const fetchConnectionFiles = (id: string) =>
 export const sendConnectionFiles = (id: string) =>
   call('POST', path(R.serviceFilesSend, { serviceId: id }), resellerSendResultSchema);
 
-export const fetchOffer = (id: string, kind: MiniAppServiceAction) =>
-  call('GET', path(R.serviceOffer, { serviceId: id, kind }), miniAppServiceOfferSchema);
+export const fetchOffer = (
+  id: string,
+  kind: MiniAppServiceAction,
+  browse?: RenewalBrowseSelection,
+) => {
+  const endpoint = path(R.serviceOffer, { serviceId: id, kind });
+  const query =
+    browse === undefined
+      ? null
+      : new URLSearchParams({
+          browse: '1',
+          page: String(browse.page),
+          ...(browse.categoryId === null ? {} : { categoryId: browse.categoryId }),
+        });
+  return call(
+    'GET',
+    query === null ? endpoint : `${endpoint}?${query.toString()}`,
+    miniAppServiceOfferSchema,
+  );
+};
 export const quoteService = (
   id: string,
   body: { kind: MiniAppServiceAction; addonId: string | null; planId: string | null },

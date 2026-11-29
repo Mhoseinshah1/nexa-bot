@@ -10835,6 +10835,48 @@ export const TEMPLATES = [
       },
     ],
   },
+  {
+    key: 'bot.payment.amount_below_minimum',
+    description: 'A selected payment method requires a larger amount.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'amount',
+        type: 'MONEY',
+        description: 'Amount due.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'limit',
+        type: 'MONEY',
+        description: 'Route minimum.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.amount_above_maximum',
+    description: 'A selected payment method requires a smaller amount.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'amount',
+        type: 'MONEY',
+        description: 'Amount due.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'limit',
+        type: 'MONEY',
+        description: 'Route maximum.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
   /*
    * Round 11 A8: the gateway said in so many words that it is rate limited (a readable
    * rate-limit code), Nexa asked again with the SAME order id and was refused each time, so the

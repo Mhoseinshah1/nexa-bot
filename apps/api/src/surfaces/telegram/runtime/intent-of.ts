@@ -162,6 +162,7 @@ import {
   SERVICE_REFUND_CONFIRM_CALLBACK_PREFIX,
   SERVICE_RENEW_CALLBACK_PREFIX,
   SERVICE_RENEW_PLAN_CALLBACK_PREFIX,
+  SERVICE_RENEW_BROWSE_CALLBACK_PREFIX,
   SERVICE_RENEW_QUOTE_CALLBACK_PREFIX,
   SERVICE_RESEND_CALLBACK_PREFIX,
   SERVICE_RESUME_CALLBACK_PREFIX,
@@ -188,6 +189,7 @@ import {
   TICKET_VIEW_CALLBACK_PREFIX,
   TOPUP_CLOSE_CALLBACK_PREFIX,
   TOPUP_MENU_CALLBACK_PREFIX,
+  TOPUP_METHODS_CALLBACK_PREFIX,
   GIFT_CARD_CALLBACK_DATA,
   TOPUP_PICK_CALLBACK_PREFIX,
   TOPUP_ROUTE_CALLBACK_PREFIX,
@@ -622,6 +624,9 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
     if (data.startsWith(TOPUP_CLOSE_CALLBACK_PREFIX)) {
       return callbackCommand('TOPUP_CLOSE', data.slice(TOPUP_CLOSE_CALLBACK_PREFIX.length), id);
     }
+    if (data.startsWith(TOPUP_METHODS_CALLBACK_PREFIX)) {
+      return callbackCommand('TOPUP_METHODS', data.slice(TOPUP_METHODS_CALLBACK_PREFIX.length), id);
+    }
     if (data.startsWith(SERVICES_LIST_PAGE_CALLBACK_PREFIX)) {
       const page = parseCatalogPage(data.slice(SERVICES_LIST_PAGE_CALLBACK_PREFIX.length));
       if (page === null) return { intent: 'UNSUPPORTED', targetId: null, callbackQueryId: id };
@@ -649,6 +654,25 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
         data.slice(SERVICE_RENEW_QUOTE_CALLBACK_PREFIX.length),
         id,
       );
+    }
+    if (data.startsWith(SERVICE_RENEW_BROWSE_CALLBACK_PREFIX)) {
+      const [target, rawPage, ...rest] = data
+        .slice(SERVICE_RENEW_BROWSE_CALLBACK_PREFIX.length)
+        .split('.');
+      const page = rawPage === undefined ? null : parseCatalogPage(rawPage);
+      const pair = target === undefined ? null : decodeIdPair(target);
+      const service = uuidV7Schema.safeParse(pair?.first ?? target);
+      const category = uuidV7Schema.nullable().safeParse(pair?.second ?? null);
+      if (rest.length > 0 || page === null || !service.success || !category.success) {
+        return { intent: 'UNSUPPORTED', targetId: null, callbackQueryId: id };
+      }
+      return {
+        intent: 'SERVICE_RENEW_BROWSE',
+        targetId: service.data,
+        secondaryId: category.data,
+        page,
+        callbackQueryId: id,
+      };
     }
     if (data.startsWith(SERVICE_RENEW_PLAN_CALLBACK_PREFIX)) {
       // Two ids, through the same validation the add-on pair takes: a malformed pair is
