@@ -29,7 +29,7 @@ const styleNames = {
 } as const;
 
 type Draft = {
-  style: InlineButtonStyle | '';
+  buttonStyle: InlineButtonStyle | '';
   iconMode: 'inherit' | 'none' | 'custom';
   icon: string;
   version: number | null;
@@ -54,7 +54,7 @@ export function PaymentAppearanceCard({
   const methodValue = stored[method];
   const configuredIcon = methodValue?.customEmojiId;
   const baseline: Draft = {
-    style: methodValue?.style ?? '',
+    buttonStyle: methodValue?.buttonStyle ?? '',
     iconMode:
       configuredIcon === undefined ? 'inherit' : configuredIcon === null ? 'none' : 'custom',
     icon: configuredIcon ?? '',
@@ -67,7 +67,7 @@ export function PaymentAppearanceCard({
     draft !== null &&
     (stale ||
       row?.storedValueInvalid === true ||
-      draft.style !== baseline.style ||
+      draft.buttonStyle !== baseline.buttonStyle ||
       draft.iconMode !== baseline.iconMode ||
       draft.icon !== baseline.icon);
   const iconValid = current.iconMode !== 'custom' || CUSTOM_EMOJI_ID_PATTERN.test(current.icon);
@@ -107,7 +107,8 @@ export function PaymentAppearanceCard({
     rows.find(({ key }) => key === 'bot.inline_button_icons')?.value,
   );
   const previewStyle =
-    current.style || inlineButtonStyleOf(sharedKey, sharedStyles.success ? sharedStyles.data : {});
+    current.buttonStyle ||
+    inlineButtonStyleOf(sharedKey, sharedStyles.success ? sharedStyles.data : {});
   const previewIcon =
     current.iconMode === 'inherit'
       ? inlineButtonIconOf(sharedKey, sharedIcons.success ? sharedIcons.data : {}) !== null
@@ -124,7 +125,7 @@ export function PaymentAppearanceCard({
             if (!editable || !dirty || stale || !iconValid) return;
             const value = { ...stored };
             const override = {
-              ...(current.style === '' ? {} : { style: current.style }),
+              ...(current.buttonStyle === '' ? {} : { buttonStyle: current.buttonStyle }),
               ...(current.iconMode === 'inherit'
                 ? {}
                 : { customEmojiId: current.iconMode === 'none' ? null : current.icon }),
@@ -151,11 +152,11 @@ export function PaymentAppearanceCard({
           <Field label={t('web.ib_style')} htmlFor="payment-appearance-style">
             <Select
               id="payment-appearance-style"
-              value={current.style}
+              value={current.buttonStyle}
               disabled={!editable}
               onChange={(event) => {
                 const value = INLINE_BUTTON_STYLES.find((style) => style === event.target.value);
-                edit({ style: value ?? '' });
+                edit({ buttonStyle: value ?? '' });
               }}
             >
               <option value="">{t('web.payment_appearance_inherit')}</option>
@@ -235,7 +236,7 @@ export function PaymentAppearanceCard({
                 type="button"
                 className="btn"
                 disabled={!editable || stale}
-                onClick={() => edit({ style: '', iconMode: 'inherit', icon: '' })}
+                onClick={() => edit({ buttonStyle: '', iconMode: 'inherit', icon: '' })}
               >
                 {t('web.payment_appearance_reset')}
               </button>

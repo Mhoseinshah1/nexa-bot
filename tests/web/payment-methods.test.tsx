@@ -234,7 +234,7 @@ describe('the list → a provider → back', () => {
 
   it('previews and resets the wallet override without changing another payment method', async () => {
     const key = 'bot.payment_method_appearance';
-    const routes = { TONPAYS: { style: 'primary', customEmojiId: '44' } };
+    const routes = { TONPAYS: { buttonStyle: 'primary', customEmojiId: '44' } };
     const calls = stubApi([
       session(ALL),
       { url: '/payment-gateways', body: { gateways: PROVIDERS.map((p) => gateway(p)) } },
@@ -244,7 +244,7 @@ describe('the list → a provider → back', () => {
           settings: [
             setting({
               key,
-              value: { ...routes, WALLET: { style: 'danger', customEmojiId: null } },
+              value: { ...routes, WALLET: { buttonStyle: 'danger', customEmojiId: null } },
               version: 4,
             }),
             setting({ key: 'bot.inline_buttons', value: { 'payment.wallet': 'success' } }),
@@ -285,6 +285,24 @@ describe('the list → a provider → back', () => {
         body: { value: routes, expectedVersion: 4 },
       });
     });
+  });
+
+  it('links authorized settings-only administrators to the wallet and gateway appearances', async () => {
+    const key = 'bot.payment_method_appearance';
+    const calls = stubApi([
+      session(['settings.view', 'settings.edit']),
+      { url: '/settings', body: { settings: [setting({ key, value: {} })] } },
+    ]);
+    go('/payment-gateways');
+    renderPage(<App />);
+    const wallet = await screen.findByRole('link', { name: /کیف پول.*ظاهر دکمهٔ پرداخت/u });
+    expect(wallet).toHaveAttribute('href', WALLET_PAYMENT_METHOD_PATH);
+    const gateway = screen.getByRole('link', { name: t('web.payment_gateway_provider_tonpays') });
+    expect(gateway).toHaveAttribute('href', paymentMethodPath('TONPAYS'));
+    fireEvent.click(gateway);
+    expect(await screen.findByLabelText(t('web.ib_style'))).toBeEnabled();
+    expect(calls.calls.some(({ url }) => url.includes('/payment-gateways'))).toBe(false);
+    expect(calls.calls.some(({ url }) => url.includes('/payment-accounts'))).toBe(false);
   });
 
   it('opens a provider’s view on click, keeps it on reload, and goes back to the list', async () => {

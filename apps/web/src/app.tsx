@@ -836,12 +836,7 @@ export function resolve(
           mayEdit={may('payments.gateways.edit')}
           maySettingsView={may('settings.view')}
           maySettingsEdit={may('settings.view') && may('settings.edit')}
-          mayViewCards={
-            may('payments.accounts.view') ||
-            may('payments.accounts.edit') ||
-            // R5C-1: the card-switch limits on that view are settings, charged on these.
-            may('settings.view')
-          }
+          mayViewCards={may('payments.accounts.view') || may('payments.accounts.edit')}
         />
       ),
       crumbs: [{ label: t('web.payment_gateways_title') }],

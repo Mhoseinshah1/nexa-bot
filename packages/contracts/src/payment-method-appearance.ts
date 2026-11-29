@@ -7,7 +7,7 @@ export const paymentMethodIdentitySchema = z.enum([...PAYMENT_GATEWAY_PROVIDERS,
 export type PaymentMethodIdentity = z.infer<typeof paymentMethodIdentitySchema>;
 
 const paymentMethodAppearanceSchema = z.strictObject({
-  style: z.enum(INLINE_BUTTON_STYLES).optional(),
+  buttonStyle: z.enum(INLINE_BUTTON_STYLES).optional(),
   // Omitted inherits the shared icon. Null explicitly hides it.
   customEmojiId: customEmojiIdSchema.nullable().optional(),
 });

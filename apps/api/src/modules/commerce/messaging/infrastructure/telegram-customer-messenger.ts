@@ -1520,7 +1520,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
             (category !== undefined
               ? categoryButtonStyleOf(category, colors, styles)
               : inlineButtonStyleOf(button.inline, styles)));
-      const style = method?.style ?? inheritedStyle;
+      const style = method?.buttonStyle ?? inheritedStyle;
       /*
        * Item 2: a category button's icon is its own `before` first, then the generic category
        * button's (Item 3) — and, like every icon, only from a bot that may carry custom emoji.

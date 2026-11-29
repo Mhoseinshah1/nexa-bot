@@ -195,8 +195,8 @@ describe('the reseller web panel on a hosted tenant (PR-4)', () => {
   it('resolves independent payment buttons for the installation and the hosted bot', async () => {
     const key = 'bot.payment_method_appearance';
     const resolveAppearance = api.container.miniApp.paymentMethodAppearancesFor;
-    const primary = { TONPAYS: { style: 'primary', customEmojiId: '11' } };
-    const reseller = { TONPAYS: { style: 'danger', customEmojiId: '22' } };
+    const primary = { TONPAYS: { buttonStyle: 'primary', customEmojiId: '11' } };
+    const reseller = { TONPAYS: { buttonStyle: 'danger', customEmojiId: '22' } };
     expect(await resolveAppearance(hosted)).toEqual({});
     await api.container.settingsService.set(tenantA, ownerActor, {
       key,

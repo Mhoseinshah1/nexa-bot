@@ -1110,7 +1110,12 @@ export function PaymentGatewaysPage({
         // card) and no count chip — the roster is the software's fixed list, not a server total.
         <PageHead
           title={t('web.payment_gateways_title')}
-          actions={<ListFreshness query={gateways} hidden={denied} />}
+          actions={
+            <>
+              {listActions}
+              <ListFreshness query={gateways} hidden={denied} />
+            </>
+          }
         />
       )}
       {tabs}
@@ -1134,11 +1139,7 @@ export function PaymentGatewaysPage({
           }
         >
           {provider === undefined ? (
-            <Card
-              title={t('web.payment_gateways_title')}
-              hint={t('web.payment_gateways_hint')}
-              actions={listActions}
-            >
+            <Card title={t('web.payment_gateways_title')} hint={t('web.payment_gateways_hint')}>
               <p className="muted small">{t('web.payment_gateways_subtitle')}</p>
               <DataTable
                 stack

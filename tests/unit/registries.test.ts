@@ -85,11 +85,13 @@ describe('the settings registry', () => {
     const overrides = Object.fromEntries(
       [...PAYMENT_GATEWAY_PROVIDERS, 'WALLET'].map((method, index) => [
         method,
-        { style: 'success', customEmojiId: String(index + 100) },
+        { buttonStyle: 'success', customEmojiId: String(index + 100) },
       ]),
     );
     expect(parseSettingValue(key, overrides)).toMatchObject({ ok: true, value: overrides });
-    expect(parseSettingValue(key, { unknown: { style: 'danger' } })).toMatchObject({ ok: false });
+    expect(parseSettingValue(key, { unknown: { buttonStyle: 'danger' } })).toMatchObject({
+      ok: false,
+    });
     expect(parseSettingValue(key, { WALLET: { customEmojiId: '<b>123</b>' } })).toMatchObject({
       ok: false,
     });

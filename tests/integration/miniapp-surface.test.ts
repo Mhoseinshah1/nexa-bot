@@ -688,7 +688,7 @@ describe('the mini-app surface', () => {
 
       await ctx.container.settingsService.set(tenantA, owner, {
         key: 'bot.payment_method_appearance',
-        value: { WALLET: { style: 'success', customEmojiId: '44' } },
+        value: { WALLET: { buttonStyle: 'success', customEmojiId: '44' } },
         expectedVersion: null,
         idempotencyKey: 'miniapp-wallet-appearance',
       });

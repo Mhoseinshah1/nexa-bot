@@ -859,9 +859,9 @@ describe('the wizard is one message, edited in place', () => {
       key: 'bot.payment_method_appearance',
       expectedVersion: null,
       value: {
-        TONPAYS: { style: 'success', customEmojiId: '44' },
-        MANUAL_TRANSFER: { style: 'danger', customEmojiId: null },
-        WALLET: { style: 'primary', customEmojiId: '55' },
+        TONPAYS: { buttonStyle: 'success', customEmojiId: '44' },
+        MANUAL_TRANSFER: { buttonStyle: 'danger', customEmojiId: null },
+        WALLET: { buttonStyle: 'primary', customEmojiId: '55' },
       },
     });
     const probe = await ctx.container.appearance.sendTest(tenantA, owner, {
@@ -933,7 +933,7 @@ describe('the wizard is one message, edited in place', () => {
       idempotencyKey: 'payment-appearance-reset',
       key: 'bot.payment_method_appearance',
       expectedVersion: configured.setting.version,
-      value: { WALLET: { style: 'primary', customEmojiId: '55' } },
+      value: { WALLET: { buttonStyle: 'primary', customEmojiId: '55' } },
     });
     expect(await open(726)).toMatchObject({ style: 'danger', icon_custom_emoji_id: '22' });
   });

@@ -140,7 +140,7 @@ export class ResellerAccountController {
       amount: wire(quoted.amount),
       routes: routes.map((route) => ({
         provider: route.provider,
-        buttonStyle: appearance[route.provider]?.style,
+        buttonStyle: appearance[route.provider]?.buttonStyle,
         kind: route.kind,
         name: route.name,
         paysInChat: route.paysInChat,

@@ -472,8 +472,8 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
           idempotencyKey: key,
           expectedVersion: null,
           value: {
-            TETRAPAY: { customEmojiId: ID, style: 'success' },
-            TELEGRAM_STARS: { customEmojiId: null, style: 'default' },
+            TETRAPAY: { customEmojiId: ID, buttonStyle: 'success' },
+            TELEGRAM_STARS: { customEmojiId: null, buttonStyle: 'default' },
           },
         })
       ).statusCode,
