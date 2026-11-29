@@ -219,6 +219,17 @@ export function useLoad<T>(load: () => Promise<T>, deps: readonly unknown[]) {
   return { loaded, reload };
 }
 
+/** Refresh data a customer can also change in Telegram when they return to the Mini App. */
+export function useReloadWhenVisible(reload: () => void): void {
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') reload();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [reload]);
+}
+
 /** A read's three states, drawn the same way everywhere. */
 export function Loading<T>({
   loaded,

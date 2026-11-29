@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import {
   MINIAPP_ROUTES,
+  SERVICE_NOTE_MAX_LENGTH,
   miniAppAutoRenewSchema,
   miniAppOrderSchema,
   miniAppServiceDetailSchema,
   miniAppServiceOfferSchema,
+  miniAppServiceNoteResponseSchema,
   supportAiStartPayload,
   type MiniAppAutoRenew,
   type MiniAppServiceAction,
@@ -14,7 +16,16 @@ import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
 import { dateTime, money, traffic } from '../format.js';
 import { openTelegram } from '../telegram.js';
-import { Button, Card, Loading, Ltr, PersonalPrice, errorText, useLoad } from '../ui.js';
+import {
+  Button,
+  Card,
+  Loading,
+  Ltr,
+  PersonalPrice,
+  errorText,
+  useLoad,
+  useReloadWhenVisible,
+} from '../ui.js';
 import { ServiceCard } from './service-card.js';
 import { QrSheet } from './qr-sheet.js';
 import { LocationSheet } from './location-sheet.js';
@@ -30,7 +41,7 @@ import { UsageChart } from './usage-chart.js';
  * days from stored snapshots. Not drawn: a connected-device count (only the stored usage and
  * the device LIMIT exist), «افزودن خودکار به برنامه» (client apps carry no import
  * link), and «حذف سرویس» (a customer can suspend or resume, never delete). Suspend, rotate,
- * transfer, note and refund request arrive with their screens. On a files-only panel, the
+ * transfer and refund request arrive with their screens. On a files-only panel, the
  * connection files are received in the bot. The QR and location change are sheets over this
  * page, and the connection guide and support are links.
  */
@@ -40,6 +51,7 @@ export function ServiceDetail({ serviceId }: { serviceId: string }) {
     () => api.get(MINIAPP_ROUTES.service, { serviceId }, miniAppServiceDetailSchema),
     [api, serviceId],
   );
+  useReloadWhenVisible(reload);
   return (
     <main className="page">
       <Loading loaded={loaded} reload={reload}>
@@ -76,6 +88,9 @@ function Detail({
   return (
     <>
       <ServiceCard service={service} now={new Date()} />
+      {service.customerNote !== undefined && (
+        <NoteEditor serviceId={service.id} note={service.customerNote} onChanged={onChanged} />
+      )}
       <Card>
         {left !== null && left >= 0n && <p>{t('miniapp.service_left', { left: traffic(left) })}</p>}
         <p className="muted">
@@ -175,6 +190,104 @@ function Detail({
         />
       )}
     </>
+  );
+}
+
+function NoteEditor({
+  serviceId,
+  note,
+  onChanged,
+}: {
+  serviceId: string;
+  note: string | null;
+  onChanged: () => void;
+}) {
+  const { api } = useApp();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const length = [...draft].length;
+
+  const save = async (value: string | null) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.put(MINIAPP_ROUTES.serviceNote, { serviceId }, miniAppServiceNoteResponseSchema, {
+        note: value,
+      });
+      setEditing(false);
+      onChanged();
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      {editing ? (
+        <form
+          className="service-note-editor"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (draft.trim() !== '' && length <= SERVICE_NOTE_MAX_LENGTH) void save(draft);
+          }}
+        >
+          <label className="field">
+            {t('miniapp.service_note')}
+            <textarea
+              dir="auto"
+              value={draft}
+              maxLength={SERVICE_NOTE_MAX_LENGTH * 2}
+              onChange={(event) => setDraft(event.target.value)}
+              disabled={busy}
+            />
+          </label>
+          {length > SERVICE_NOTE_MAX_LENGTH && (
+            <p className="error">
+              {t('miniapp.service_note_limit', { max: SERVICE_NOTE_MAX_LENGTH })}
+            </p>
+          )}
+          {error !== null && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="actions">
+            <Button
+              type="submit"
+              primary
+              small
+              disabled={busy || draft.trim() === '' || length > SERVICE_NOTE_MAX_LENGTH}
+            >
+              {t('miniapp.service_note_save')}
+            </Button>
+            {note !== null && (
+              <Button small disabled={busy} onClick={() => void save(null)}>
+                {t('miniapp.service_note_delete')}
+              </Button>
+            )}
+            <Button small disabled={busy} onClick={() => setEditing(false)}>
+              {t('miniapp.service_note_cancel')}
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <Button
+          small
+          onClick={() => {
+            setDraft(note ?? '');
+            setError(null);
+            setEditing(true);
+          }}
+        >
+          {t(note === null ? 'miniapp.service_note_add' : 'miniapp.service_note_edit')}
+        </Button>
+      )}
+    </Card>
   );
 }
 

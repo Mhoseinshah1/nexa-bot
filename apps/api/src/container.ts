@@ -245,7 +245,11 @@ import { MainMenuSettingGuard } from './modules/control/bot-menu-builder/applica
 import { PublishedMainMenuSource } from './modules/control/bot-menu-builder/application/main-menu-source.js';
 import { DrizzleCustomMenuButtonRepository } from './modules/control/bot-menu-builder/infrastructure/drizzle-custom-menu-button.repository.js';
 import { DrizzleMainMenuBuilderRepository } from './modules/control/bot-menu-builder/infrastructure/drizzle-main-menu-builder.repository.js';
-import { CommandMenu } from './modules/platform/tenancy/application/command-menu.js';
+import {
+  CommandMenu,
+  miniAppUrl,
+  type MiniAppButtonSource,
+} from './modules/platform/tenancy/application/command-menu.js';
 import { DrizzleBotCommandSyncRepository } from './modules/platform/tenancy/infrastructure/drizzle-bot-command-sync.repository.js';
 import { RetentionSweeper } from './modules/platform/identity/application/retention-sweeper.js';
 import { AccountSecurityService } from './modules/platform/identity/application/account-security.service.js';
@@ -1044,6 +1048,7 @@ import { RecordingTransport } from './modules/control/notifications/infrastructu
 import type { NotificationTransport } from './modules/control/notifications/application/ports.js';
 import { MiniAppSessionService } from './modules/commerce/miniapp/application/miniapp-session.service.js';
 import { MiniAppReceiptService } from './modules/commerce/miniapp/application/miniapp-receipt.service.js';
+import { MiniAppRenewalReceiptService } from './modules/commerce/miniapp/application/miniapp-renewal-receipt.service.js';
 import { MiniAppStarsInvoiceService } from './modules/commerce/miniapp/application/miniapp-stars-invoice.service.js';
 import { TelegramStarsInvoiceLinkCreator } from './modules/commerce/miniapp/infrastructure/telegram-stars-invoice-link.js';
 import { MiniAppRateLimiter } from './modules/commerce/miniapp/application/miniapp-rate-limiter.js';
@@ -1179,6 +1184,7 @@ export interface MiniAppSurfaceDeps {
   readonly sessions: MiniAppSessionService;
   readonly rateLimit: MiniAppRateLimiter;
   readonly receipts: MiniAppReceiptService;
+  readonly renewals: MiniAppRenewalReceiptService;
   /** Round 11, B1: the customer's notification centre (feature `notification_centre`). */
   readonly notificationCentre: NotificationCentreService;
   readonly checkout: CheckoutService;
@@ -1192,6 +1198,10 @@ export interface MiniAppSurfaceDeps {
     ): Promise<(ProductDisplay & { readonly description: string | null }) | null>;
   };
   readonly purchaseTitle: (scope: TenantContext, orderId: OrderId) => Promise<string | null>;
+  readonly purchaseTitles: (
+    scope: TenantContext,
+    orderIds: readonly OrderId[],
+  ) => Promise<ReadonlyMap<string, string>>;
   /**
    * A platform's own connection guide (`bot.tutorial.<platform>`), the tenant's template, for
    * a platform with no app configured — what the bot shows then. Rendered here, the composition
@@ -2462,29 +2472,44 @@ export function createContainer(
    * the container is complete.
    */
   const templateResolverRef: { current: TemplateResolver | null } = { current: null };
+  const botManagementRepository = new DrizzleBotManagementRepository(
+    database.db,
+    cipher,
+    botInstances,
+  );
+  const miniAppButtonSource: MiniAppButtonSource = {
+    buttonFor: async (scope, tx) => {
+      if (isSystemContext(scope) || scope.botInstanceId === null) return null;
+      const tenantScope: TenantContext = { tenantId: scope.tenantId, botInstanceId: null };
+      if (!(await featureFlagResolver.isEnabled(tenantScope, 'mini_app', tx))) return null;
+      const origin = await publicOrigins.originForBot(tenantScope, scope.botInstanceId, tx);
+      if (origin === null) return null;
+      const resolver = templateResolverRef.current;
+      if (resolver === null) {
+        throw new Error('CommandMenu was read before the container finished composing.');
+      }
+      const text = (
+        await resolver.render(scope, 'bot.menu.miniapp_button', {}, DEFAULT_TEMPLATE_LOCALE, tx)
+      ).trim();
+      return text === '' ? null : { text, origin };
+    },
+  };
+  const miniAppLaunchUrl = async (scope: TenantContext, botInstanceId: BotInstanceId) => {
+    const button = await miniAppButtonSource.buttonFor({ ...scope, botInstanceId });
+    return button === null ? null : miniAppUrl(button.origin, botInstanceId);
+  };
   const commandMenu = new CommandMenu({
     /*
      * Round 9, C5: the mini app's chat menu button — wanted while `mini_app` is on and the
      * tenant has a public origin (its registered webhook's). Late-bound like the templates:
      * the flag resolver and the origin reader are built further down.
      */
-    miniApp: {
-      buttonFor: async (scope, tx) => {
-        if (isSystemContext(scope)) return null;
-        const tenantScope: TenantContext = { tenantId: scope.tenantId, botInstanceId: null };
-        if (!(await featureFlagResolver.isEnabled(tenantScope, 'mini_app', tx))) return null;
-        const origin = await publicOrigins.originFor(tenantScope);
-        if (origin === null) return null;
-        const resolver = templateResolverRef.current;
-        if (resolver === null) {
-          throw new Error('CommandMenu was read before the container finished composing.');
-        }
-        const text = (
-          await resolver.render(scope, 'bot.menu.miniapp_button', {}, DEFAULT_TEMPLATE_LOCALE, tx)
-        ).trim();
-        return text === '' ? null : { text, origin };
-      },
-    },
+    miniApp: miniAppButtonSource,
+    modeFor: async (scope, tx) =>
+      isSystemContext(scope) || scope.botInstanceId === null
+        ? null
+        : ((await botManagementRepository.telegramMenuFor(scope, scope.botInstanceId, tx))?.mode ??
+          null),
     templates: {
       render: (scope, key, values, tx) => {
         if (templateResolverRef.current === null) {
@@ -2536,7 +2561,7 @@ export function createContainer(
    * same `CommandMenu`, so the menu state on the bots page is the lane's answer.
    */
   const botManagement = new BotManagementService({
-    repository: new DrizzleBotManagementRepository(database.db, cipher, botInstances),
+    repository: botManagementRepository,
     telegram: telegramBotGateway,
     commandMenu,
     commandSync: botCommandSync,
@@ -3745,6 +3770,9 @@ export function createContainer(
    * decrypting anything.
    */
   const serviceRepository = new DrizzleServiceRepository(database.db);
+  const renewalFacts = new DrizzleRenewalFactsReader(database.db);
+  const purchaseTitle = async (scope: TenantContext, orderId: string) =>
+    (await serviceRepository.purchaseTitles(scope, [orderId])).get(orderId) ?? null;
   const operationRepository = new DrizzleOperationRepository(database.db);
   // R3 item 10: the service card a customer's disable or enable was asked from.
   const operationCardRepository = new DrizzleOperationCardRepository(database.db);
@@ -3825,6 +3853,7 @@ export function createContainer(
     audit,
     clock,
     ids,
+    idempotency,
     operationId: (key) => operationIdFor('provider', key),
     // The same tenant kill switch every other write path reads.
     scopeActivity: tenants,
@@ -6547,6 +6576,14 @@ export function createContainer(
     settings: settingsResolver,
     features: featureFlagResolver,
     templates: templateResolver,
+    miniAppShortcutFor: async (scope, id) => {
+      if (isSystemContext(scope)) return null;
+      const botId = id as BotInstanceId;
+      const menu = await botManagementRepository.telegramMenuFor(scope, botId);
+      return menu?.showMiniAppInMainMenu === true && (await miniAppLaunchUrl(scope, botId)) !== null
+        ? CATALOGUE_FA['bot.menu.miniapp_button']
+        : null;
+    },
     /*
      * F5: the trial button is drawn while `trialOffersFor` — the evaluator the claim and
      * the operator's overview use — names at least one panel. The keyboard is a tenant's,
@@ -6650,6 +6687,7 @@ export function createContainer(
       return [
         ...rendered,
         ...keys.map((key) => CATALOGUE_FA[key]),
+        CATALOGUE_FA['bot.menu.miniapp_button'],
         ...REPLACED_MAIN_MENU_LABELS.map((replaced) => replaced.label),
       ].map((label) => label.trim());
     },
@@ -6976,7 +7014,7 @@ export function createContainer(
       // WP-A9: the wallet alert's and the two pending reminders' send-time values.
       reminderFacts: new DrizzleCustomerReminderFactsReader(database.db),
       // R2 (item 11): the renewal result's facts, and the payment screens closed before it.
-      renewals: new DrizzleRenewalFactsReader(database.db),
+      renewals: renewalFacts,
       /*
        * FIX-08: and the order's outcome edited onto its payment message, once nothing else
        * can still be editing it — the messenger's own request timeout plus a margin.
@@ -9858,8 +9896,7 @@ export function createContainer(
     delivery: deliveryService,
     files: subscriptionFileService,
     commercial: commercialActionService,
-    titleOf: async (scope, orderId) =>
-      (await orderRepository.findById(scope, orderId as never))?.line.title ?? null,
+    titlesOf: (scope, orderIds) => serviceRepository.purchaseTitles(scope, orderIds),
     repository: resellerWebRepository,
     audit,
     uow,
@@ -9955,6 +9992,7 @@ export function createContainer(
     }),
   };
   const miniApp: MiniAppSurfaceDeps = {
+    renewals: new MiniAppRenewalReceiptService(renewalFacts),
     sessions: miniAppSessions,
     rateLimit: new MiniAppRateLimiter({ counter: miniAppCounter, clock, ids }),
     receipts: new MiniAppReceiptService({
@@ -10009,10 +10047,8 @@ export function createContainer(
     }),
     topup: walletTopupFlow,
     productDisplay: miniAppProductDisplay,
-    purchaseTitle: async (scope, orderId) => {
-      const order = await orderRepository.findById(scope, orderId);
-      return order?.line.title ?? null;
-    },
+    purchaseTitle,
+    purchaseTitles: (scope, orderIds) => serviceRepository.purchaseTitles(scope, orderIds),
     tutorialText: (scope, key) => templateResolver.render(scope, key, {}),
   };
 
@@ -10298,6 +10334,7 @@ export function createContainer(
         ...MAIN_MENU_BUTTONS.map(
           (button) => [CATALOGUE_FA[button.label], `/${button.command}`] as const,
         ),
+        [CATALOGUE_FA['bot.menu.miniapp_button'], '/miniapp'] as const,
         /*
          * The management panel's label, and it has to be HERE or the button does not
          * work at all.
@@ -10347,6 +10384,7 @@ export function createContainer(
       counters: customerCounters,
       routes: paymentGatewayService,
       support: { partsFor: supportScreenParts },
+      miniAppLaunchUrl,
       panelLocations: { initialLabelFor: panelInitialLocationLabel },
       productDisplay: {
         displayFor: async (scope, productId) => {
@@ -10536,10 +10574,7 @@ export function createContainer(
        * by holding the port.
        */
       reminderConfig,
-      purchaseTitle: async (scope, orderId) => {
-        const order = await orderRepository.findById(scope, orderId);
-        return order?.line.title ?? null;
-      },
+      purchaseTitle,
     }),
     panels: panelService,
     /*

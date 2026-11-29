@@ -237,6 +237,43 @@ const service = (n: number) => ({
 });
 
 describe('R12 F3 item 5: «بیشتر» adds the next page, and an empty list leads to the store', () => {
+  it('searches all service pages by note, keeps the term in the request body, and clears the filter', async () => {
+    routes['GET /services'] = () => ({
+      body: { items: [service(1)], page: 0, pages: 1, total: 1 },
+    });
+    const term = 'می‌روم %_';
+    routes['POST /services/search'] = ({ body }) => {
+      const request = body as { page: number; query: string };
+      expect(request.query).toBe(term);
+      return {
+        body: {
+          items: [{ ...service(request.page + 2), customerNote: `${term} ${request.page}` }],
+          page: request.page,
+          pages: 2,
+          total: 2,
+        },
+      };
+    };
+    render(<Services />);
+    await screen.findByText('سرویس 1');
+    fireEvent.change(screen.getByRole('searchbox', { name: fa('miniapp.services_search_label') }), {
+      target: { value: term },
+    });
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.services_search') }));
+    await screen.findByText(`${term} 0`);
+    expect(screen.queryByText('سرویس 1')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.store_more') }));
+    await screen.findByText(`${term} 1`);
+    expect(screen.getByText(`${term} 0`)).toBeInTheDocument();
+    expect(calls.filter((call) => call.startsWith('POST'))).toEqual([
+      'POST /services/search',
+      'POST /services/search',
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.services_search_clear') }));
+    await screen.findByText('سرویس 1');
+    expect(screen.queryByText(`${term} 0`)).toBeNull();
+  });
+
   it('the services list keeps page one on screen and appends page two under it', async () => {
     routes['GET /services'] = () => ({
       body: { items: [service(1), service(2)], page: 0, pages: 2, total: 3 },

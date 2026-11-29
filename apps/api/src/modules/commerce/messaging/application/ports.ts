@@ -78,6 +78,8 @@ export interface CustomerCallbackButton {
   readonly label: CustomerButtonLabel;
   readonly data: string;
   readonly row?: CustomerButtonRow;
+  /** A service note preview displayed after the rendered list-label template. */
+  readonly serviceNote?: string;
   /**
    * Batch 01 item 3: a style DERIVED from domain facts — a «سرویس‌های من» button's colour
    * from its service's shown status (`serviceDisplayStatus`). When present it is drawn
@@ -166,7 +168,16 @@ export interface CustomerUrlButton {
   readonly inline?: InlineButtonKey;
 }
 
-export type CustomerButton = CustomerCallbackButton | CustomerCopyButton | CustomerUrlButton;
+/** Opens an authenticated Telegram Mini App from the bot's private chat. */
+export interface CustomerWebAppButton {
+  readonly label: CustomerButtonLabel;
+  readonly webAppUrl: string;
+  readonly row?: CustomerButtonRow;
+  readonly inline?: InlineButtonKey;
+}
+
+export type CustomerButton =
+  CustomerCallbackButton | CustomerCopyButton | CustomerUrlButton | CustomerWebAppButton;
 
 /**
  * One message to one customer.

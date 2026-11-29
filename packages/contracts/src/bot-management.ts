@@ -176,6 +176,14 @@ export const BOT_WEBHOOK_ERROR_MESSAGE_MAX = 512;
 
 const isoInstant = z.string();
 
+export const TELEGRAM_MENU_BUTTON_MODES = ['MINI_APP', 'COMMANDS'] as const;
+export type TelegramMenuButtonMode = (typeof TELEGRAM_MENU_BUTTON_MODES)[number];
+export const botTelegramMenuSchema = z.object({
+  mode: z.enum(TELEGRAM_MENU_BUTTON_MODES).nullable(),
+  showMiniAppInMainMenu: z.boolean(),
+});
+export type BotTelegramMenu = z.infer<typeof botTelegramMenuSchema>;
+
 export const botInstanceViewSchema = z.object({
   id: z.string(),
   username: z.string(),
@@ -197,6 +205,7 @@ export const botInstanceViewSchema = z.object({
     secret: z.enum(BOT_WEBHOOK_SECRET_STATES),
   }),
   commandMenu: z.enum(BOT_COMMAND_MENU_STATES),
+  telegramMenu: botTelegramMenuSchema.optional(),
   readiness: z.object({
     state: z.enum(BOT_READINESS_STATES),
     causes: z.array(z.enum(BOT_READINESS_CAUSES)),
@@ -238,6 +247,13 @@ export const setBotStatusRequestSchema = z.object({
   status: z.enum(BOT_OPERATOR_STATUSES),
 });
 export type SetBotStatusRequest = z.infer<typeof setBotStatusRequestSchema>;
+
+export const setBotTelegramMenuRequestSchema = botTelegramMenuSchema
+  .extend({
+    idempotencyKey: z.string().min(8).max(255),
+  })
+  .strict();
+export type SetBotTelegramMenuRequest = z.infer<typeof setBotTelegramMenuRequestSchema>;
 
 /**
  * A replacement token for the SAME bot.
@@ -353,6 +369,7 @@ export const BOT_ROUTES = {
   list: '/bots',
   detail: (id: string) => `/bots/${encodeURIComponent(id)}`,
   status: (id: string) => `/bots/${encodeURIComponent(id)}/status`,
+  telegramMenu: (id: string) => `/bots/${encodeURIComponent(id)}/telegram-menu`,
   token: (id: string) => `/bots/${encodeURIComponent(id)}/token`,
   diagnostics: (id: string) => `/bots/${encodeURIComponent(id)}/diagnostics`,
 } as const;

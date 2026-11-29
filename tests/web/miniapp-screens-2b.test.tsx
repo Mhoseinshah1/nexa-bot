@@ -407,6 +407,35 @@ const service = (overrides: Record<string, unknown> = {}) => ({
 
 const money = (amount: string) => ({ amountMinor: amount, currency: 'IRT' });
 
+it('adds, edits and removes a private service note on its detail screen', async () => {
+  let note: string | null = null;
+  routes['GET /services/s1'] = () => ({ body: service({ customerNote: note }) });
+  routes['PUT /services/s1/note'] = ({ body }) => {
+    note = (body as { note: string | null }).note;
+    return { body: { changed: true, note } };
+  };
+  render(<ServiceDetail serviceId="s1" />);
+  const add = fa('miniapp.service_note_add');
+  const edit = fa('miniapp.service_note_edit');
+  const write = async (button: string, value: string) => {
+    fireEvent.click(await screen.findByRole('button', { name: button }));
+    fireEvent.change(screen.getByRole('textbox', { name: fa('miniapp.service_note') }), {
+      target: { value },
+    });
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.service_note_save') }));
+    expect(await screen.findByText(value, { selector: 'bdi' })).toBeInTheDocument();
+  };
+  await write(add, 'می‌روم 👩🏾‍💻');
+  await write(edit, 'یادداشت تازه');
+  fireEvent.click(await screen.findByRole('button', { name: edit }));
+  fireEvent.click(screen.getByRole('button', { name: fa('miniapp.service_note_delete') }));
+  await screen.findByRole('button', { name: add });
+  expect(screen.queryByText('یادداشت تازه')).toBeNull();
+  expect(
+    calls.filter((call) => call.key === 'PUT /services/s1/note').map((call) => call.body),
+  ).toEqual([{ note: 'می‌روم 👩🏾‍💻' }, { note: 'یادداشت تازه' }, { note: null }]);
+});
+
 describe('the QR and link sheet', () => {
   let write: ReturnType<typeof vi.fn>;
   beforeEach(() => {

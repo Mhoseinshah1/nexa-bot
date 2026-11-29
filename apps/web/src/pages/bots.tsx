@@ -11,11 +11,19 @@ import {
   type BotReadinessCause,
   type BotReadinessState,
   type BotReplacementFailureDetails,
+  type BotTelegramMenu,
   type BotWebhookCheckOutcome,
   type BotWebhookCompensation,
   type BotWebhookSecretState,
 } from '@nexa/contracts';
-import { ApiError, checkBot, fetchBots, replaceBotToken, setBotStatus } from '../api/client';
+import {
+  ApiError,
+  checkBot,
+  fetchBots,
+  replaceBotToken,
+  setBotStatus,
+  setBotTelegramMenu,
+} from '../api/client';
 import { formatRelative, formatTimestamp } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { queryState } from '../view-state';
@@ -112,6 +120,12 @@ const MENU_LABEL: Readonly<Record<BotCommandMenuState, WebKey>> = {
   STALE: 'web.bot_menu_stale',
   UNKNOWN: 'web.bot_menu_unknown',
 };
+
+const NATIVE_MENU_LABEL = {
+  AUTO: 'web.bot_native_menu_auto',
+  MINI_APP: 'web.bot_native_menu_miniapp',
+  COMMANDS: 'web.bot_native_menu_commands',
+} as const;
 
 const IDENTITY_LABEL: Readonly<Record<BotIdentityCheckOutcome, WebKey>> = {
   IDENTIFIED: 'web.bot_identity_identified',
@@ -471,6 +485,16 @@ function BotSection({
           </div>
         </dl>
 
+        {bot.telegramMenu !== undefined && (
+          <TelegramMenuSettings
+            key={bot.updatedAt}
+            botId={bot.id}
+            menu={bot.telegramMenu}
+            mayOperate={mayOperate}
+            onSaved={refresh}
+          />
+        )}
+
         {bot.readiness.causes.length > 0 && (
           <Banner tone={bot.readiness.state === 'HELD' ? 'danger' : 'warn'} role="status">
             <ul className="bot-causes" data-testid={`bot-causes-${bot.id}`}>
@@ -629,6 +653,98 @@ function ReplacementFailureView({ details }: { details: BotReplacementFailureDet
         </li>
       )}
     </ul>
+  );
+}
+
+function TelegramMenuSettings({
+  botId,
+  menu,
+  mayOperate,
+  onSaved,
+}: {
+  botId: string;
+  menu: BotTelegramMenu;
+  mayOperate: boolean;
+  onSaved: () => void;
+}) {
+  const id = `telegram-menu-${botId}`;
+  const submission = useSubmissionKey();
+  const notify = useToast();
+  const [mode, setMode] = useState(menu.mode);
+  const [showMiniAppInMainMenu, setShortcut] = useState(menu.showMiniAppInMainMenu);
+  const save = useMutation({
+    mutationFn: () => {
+      const input = { id: botId, mode, showMiniAppInMainMenu };
+      return setBotTelegramMenu({ ...input, idempotencyKey: submission.current(input) });
+    },
+    onSuccess: () => {
+      submission.settle();
+      notify({ tone: 'ok', message: t('web.bot_native_menu_saved') });
+      onSaved();
+    },
+  });
+  return (
+    <Disclosure summary={t('web.bot_native_menu')} size="sm">
+      {mayOperate ? (
+        <form
+          className="form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            save.mutate();
+          }}
+        >
+          <Field label={t('web.bot_native_menu')} htmlFor={id} hint={t('web.bot_native_menu_hint')}>
+            <select
+              id={id}
+              value={mode ?? 'AUTO'}
+              disabled={save.isPending}
+              onChange={(event) =>
+                setMode(
+                  event.target.value === 'MINI_APP'
+                    ? 'MINI_APP'
+                    : event.target.value === 'COMMANDS'
+                      ? 'COMMANDS'
+                      : null,
+                )
+              }
+            >
+              <option value="AUTO">{t(NATIVE_MENU_LABEL.AUTO)}</option>
+              <option value="MINI_APP">{t(NATIVE_MENU_LABEL.MINI_APP)}</option>
+              <option value="COMMANDS">{t(NATIVE_MENU_LABEL.COMMANDS)}</option>
+            </select>
+          </Field>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={showMiniAppInMainMenu}
+              disabled={save.isPending}
+              onChange={(event) => setShortcut(event.target.checked)}
+            />
+            {t('web.bot_native_menu_shortcut')}
+          </label>
+          {save.isError && (
+            <Banner tone="danger">
+              <p>{botMessageFor(save.error)}</p>
+              <ErrorRef error={save.error} />
+            </Banner>
+          )}
+          <div className="actions">
+            <button
+              type="submit"
+              className="btn sm primary"
+              disabled={
+                save.isPending ||
+                (mode === menu.mode && showMiniAppInMainMenu === menu.showMiniAppInMainMenu)
+              }
+            >
+              {t('web.save')}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <p className="muted">{t(NATIVE_MENU_LABEL[menu.mode ?? 'AUTO'])}</p>
+      )}
+    </Disclosure>
   );
 }
 

@@ -537,6 +537,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   total: 'مبلغ کل',
   traffic: 'حجم',
   totalTraffic: 'کل حجم',
+  renewedTraffic: 'حجم خریداری‌شده در تمدید',
   totalTrafficBytes: 'کل حجم',
   trafficBytes: 'حجم',
   trafficLimit: 'سقف حجم',
@@ -941,6 +942,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'توضیح دستور /help در فهرست دستورها',
     'متن کوتاه کنار دستور /help (پشتیبانی و راهنما) در فهرست دستورهای تلگرام.',
   ],
+  'bot.command.miniapp': [
+    'توضیح دستور /miniapp در فهرست دستورها',
+    'متن کوتاه کنار دستور ورود به مینی‌اپ در فهرست دستورهای تلگرام.',
+  ],
   'bot.command.paysupport': [
     'توضیح دستور /paysupport در فهرست دستورها',
     'متن کوتاه کنار دستور /paysupport برای پشتیبانی پرداخت؛ تلگرام آن را از ربات‌هایی که با استارز می‌فروشند می‌خواهد.',
@@ -1249,7 +1254,15 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   ],
   'bot.menu.miniapp_button': [
     'دکمهٔ منوی مینی‌اپ',
-    'متن دکمهٔ منوی کنار کادر پیام که مینی‌اپ را باز می‌کند؛ فقط وقتی «مینی‌اپ» روشن است روی ربات‌ها گذاشته می‌شود.',
+    'متن دکمه‌ای که مینی‌اپ را از منوی تلگرام یا پیام ربات باز می‌کند.',
+  ],
+  'bot.menu.miniapp_open': [
+    'ورود به مینی‌اپ از منوی اصلی',
+    'همراه دکمهٔ ورود به مینی‌اپ در گفت‌وگوی خصوصی مشتری نمایش داده می‌شود.',
+  ],
+  'bot.menu.miniapp_unavailable': [
+    'مینی‌اپ در دسترس نیست',
+    'اگر مینی‌اپ برای این ربات در دسترس نباشد، پس از زدن راه ورود در منوی اصلی نمایش داده می‌شود.',
   ],
   'bot.menu.catalog': [
     'دکمهٔ خرید در منوی اصلی',

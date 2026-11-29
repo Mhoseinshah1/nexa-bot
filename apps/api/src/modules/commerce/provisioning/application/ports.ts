@@ -645,7 +645,7 @@ export interface ServiceRepository {
   pageForCustomer(
     scope: TenantContext,
     customerId: UserId,
-    page: { readonly number: number; readonly size: number },
+    page: { readonly number: number; readonly size: number; readonly query?: string },
     tx?: unknown,
   ): Promise<{ readonly items: readonly ServiceRecord[]; readonly count: number }>;
 
@@ -662,14 +662,12 @@ export interface ServiceRepository {
   ): Promise<readonly ServiceRecord[]>;
 
   /**
-   * The customer's OWN services whose username starts with `prefix`, in SQL — the
-   * tenant and the customer are in the WHERE, so a crafted term can only ever match
-   * rows the caller could list anyway.
+   * The customer's listed services matching the username prefix or containing the note text.
    */
   searchForCustomer(
     scope: TenantContext,
     customerId: UserId,
-    prefix: string,
+    query: string,
     limit: number,
     tx?: unknown,
   ): Promise<readonly ServiceRecord[]>;
@@ -701,6 +699,7 @@ export interface ServiceRepository {
     customerId: UserId,
     id: string,
     tx?: unknown,
+    options?: { readonly forUpdate?: boolean },
   ): Promise<ServiceRecord | null>;
 
   /** Sets or clears the customer's note on THEIR service; false when the row is not theirs. */

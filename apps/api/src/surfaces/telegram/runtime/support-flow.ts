@@ -579,9 +579,13 @@ export async function supportScreen(
   rt: BotRuntime,
   scope: TenantContext,
   customer: CustomerRecord,
+  botInstanceId?: BotInstanceId,
 ): Promise<PendingReply> {
   const screen = await rt.deps.support.partsFor(scope);
+  const miniApp =
+    botInstanceId === undefined ? null : await miniAppButtonFor(rt, scope, botInstanceId);
   const buttons: CustomerButton[] = [
+    ...(miniApp === null ? [] : [miniApp]),
     // WP-A7: the ticket desk, from the support screen and from /paysupport alike.
     ...(rt.deps.tickets === undefined ? [] : [ticketDeskButton()]),
     ...(screen.supportUrl === null
@@ -629,4 +633,13 @@ export async function supportScreen(
           })),
         }),
   };
+}
+
+export async function miniAppButtonFor(
+  rt: BotRuntime,
+  scope: TenantContext,
+  botInstanceId: BotInstanceId,
+): Promise<CustomerButton | null> {
+  const url = await rt.deps.miniAppLaunchUrl?.(scope, botInstanceId);
+  return url == null ? null : { ...inlineLabel('miniapp.open'), webAppUrl: url };
 }

@@ -4,6 +4,7 @@ import {
   ADMIN_ONLY_COMMANDS,
   BOT_COMMANDS,
   type DomainEvent,
+  type TelegramMenuButtonMode,
   type TenantContext,
 } from '@nexa/contracts';
 import { CATALOGUE_FA } from '@nexa/i18n';
@@ -42,6 +43,31 @@ describe('the desired command menu (CommandMenu)', () => {
           overrides[key] ?? (CATALOGUE_FA as Record<string, string>)[key] ?? '',
       },
     });
+
+  it('switches the native button in both directions without changing the registered commands', async () => {
+    let mode: TelegramMenuButtonMode | null = 'MINI_APP';
+    let appReady = true;
+    const mini = { text: 'مینی‌اپ', origin: 'https://menu.example.test' };
+    const menu = new CommandMenu({
+      templates: { render: async (_scope, key) => CATALOGUE_FA[key] },
+      miniApp: { buttonFor: async () => (appReady ? mini : null) },
+      modeFor: async () => mode,
+    });
+    const before = await menu.desiredFor(scope);
+    expect(before.menuButton).toEqual(mini);
+    mode = 'COMMANDS';
+    const commands = await menu.desiredFor(scope);
+    expect(commands).toMatchObject({
+      entries: before.entries,
+      menuButton: null,
+      commandsButton: true,
+    });
+    expect(commands.hash).not.toBe(before.hash);
+    mode = 'MINI_APP';
+    expect(await menu.desiredFor(scope)).toEqual(before);
+    appReady = false;
+    expect(await menu.desiredFor(scope)).toEqual(commands);
+  });
 
   it('sends exactly the customer scope — BOT_COMMANDS, in order — and never an admin command', async () => {
     const desired = await menuWith().desiredFor(scope);
@@ -138,9 +164,9 @@ describe('the sync rules', () => {
     expect(commandSyncBackoffMs(1, 1_000)).toBe(BOT_COMMAND_SYNC_BACKOFF_BASE_MS);
   });
 
-  it('leases one call plus a minute, never under two minutes', () => {
+  it('leases both Telegram calls plus a minute, with a minimum of two minutes', () => {
     expect(commandSyncLeaseMs(10_000)).toBe(120_000);
-    expect(commandSyncLeaseMs(5 * 60_000)).toBe(6 * 60_000);
+    expect(commandSyncLeaseMs(5 * 60_000)).toBe(11 * 60_000);
   });
 
   it('answers where a bot stands, in the order the questions are asked', () => {

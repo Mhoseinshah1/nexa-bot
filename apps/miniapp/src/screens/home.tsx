@@ -3,7 +3,7 @@ import { MINIAPP_ROUTES, miniAppServicesResponseSchema } from '@nexa/contracts';
 import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
 import { money } from '../format.js';
-import { Button, Card, Loading, useLoad } from '../ui.js';
+import { Button, Card, Loading, useLoad, useReloadWhenVisible } from '../ui.js';
 import { ServiceCard } from './service-card.js';
 import { useTrialOffers } from './entry-points.js';
 
@@ -30,6 +30,7 @@ export function Home() {
     () => api.get(MINIAPP_ROUTES.services, {}, miniAppServicesResponseSchema, 'page=0'),
     [api],
   );
+  useReloadWhenVisible(reload);
   const trial = useTrialOffers();
   const name = me.customer.firstName;
   const now = new Date();

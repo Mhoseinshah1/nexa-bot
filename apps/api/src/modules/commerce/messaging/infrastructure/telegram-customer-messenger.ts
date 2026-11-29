@@ -1468,13 +1468,17 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       const category = categoryOf(button);
       // R11 A9 + hotfix: a personally discounted line shows ONE price, isolated, and the percent.
       const discount = 'data' in button ? button.personalDiscount : undefined;
-      const label =
+      const rendered =
         discount === undefined
           ? await this.labelText(scope, button.label)
           : `${await this.labelText(scope, button.label, true)} ${await this.personalDiscountButtonSuffix(
               scope,
               discount.percent,
             )}`;
+      const label =
+        'data' in button && button.serviceNote !== undefined
+          ? `${rendered} | \u2068${button.serviceNote}\u2069`
+          : rendered;
       // Item 2: a category's `after` emoji follows its label; with none the label is unchanged.
       const text =
         category === undefined
@@ -1524,7 +1528,13 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
        * exactly one of the three, and a tag would be a fourth thing to keep in step
        * with the three that decide it.
        */
-      if ('url' in button) {
+      if ('webAppUrl' in button) {
+        const url = new URL(validatedButtonUrl(button.webAppUrl));
+        if (url.protocol !== 'https:' || url.username !== '' || url.password !== '') {
+          throw new Error('A Telegram Mini App button requires a public HTTPS URL.');
+        }
+        labelled.push({ text, webAppUrl: url.href, ...rowOf(button), ...styled });
+      } else if ('url' in button) {
         labelled.push({ text, url: validatedButtonUrl(button.url), ...rowOf(button), ...styled });
       } else if ('copyText' in button) {
         labelled.push({ text, copyText: button.copyText, ...rowOf(button), ...styled });

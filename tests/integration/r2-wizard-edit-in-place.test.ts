@@ -199,7 +199,7 @@ describe('the wizard is one message, edited in place', () => {
   // Fixtures
   // -------------------------------------------------------------------------------------
 
-  async function product(key: string): Promise<ProductId> {
+  async function product(key: string, trafficBytes = 53_687_091_200n): Promise<ProductId> {
     const row = await products.create(tenantA, {
       id: ctx.container.ids.uuid() as ProductId,
       draft: {
@@ -209,7 +209,7 @@ describe('the wizard is one message, edited in place', () => {
         sortOrder: 10,
         panelId: panelId as PanelId,
         categoryId: SEED_IDS.categoryA as ProductCategoryId,
-        specification: { durationDays: 30, trafficBytes: 53_687_091_200n, deviceLimit: null },
+        specification: { durationDays: 30, trafficBytes, deviceLimit: null },
         price: money(250_000n, 'IRT'),
         display: EMPTY_PRODUCT_DISPLAY,
       },
@@ -811,8 +811,11 @@ describe('the wizard is one message, edited in place', () => {
   // Item 11: the renewal result
   // -------------------------------------------------------------------------------------
 
-  async function activeService(key: string): Promise<{ id: string; username: string }> {
-    const productId = await product(key);
+  async function activeService(
+    key: string,
+    trafficBytes?: bigint,
+  ): Promise<{ id: string; username: string }> {
+    const productId = await product(key, trafficBytes);
     const draft = await ctx.container.orders.createDraft(tenantA, systemActor(key), {
       idempotencyKey: `${key}-draft`,
       customerId: maryam,
@@ -907,6 +910,7 @@ describe('the wizard is one message, edited in place', () => {
     expect(text).toContain(renewedText);
     expect(text).toContain(service.username);
     expect(text).toContain('30 روز');
+    expect(text).toContain('حجم خریداری‌شده در تمدید: 50 گیگابایت');
     const [paid] = await rows<{ reference: string; code: string | null }>(
       sql`SELECT p.reference, p.code FROM payments p JOIN orders o ON o.id = p.order_id
           WHERE o.purpose = 'RENEW' AND p.state = 'CONFIRMED' AND p.tenant_id = ${tenantA.tenantId}`,
@@ -915,6 +919,7 @@ describe('the wizard is one message, edited in place', () => {
     expect(text).toContain(`کد پیگیری پرداخت: ${paymentTrackingCode(paid!)}`);
     expect(text).not.toContain(':wallet');
     const after = await services.findById(tenantA, service.id);
+    expect(after?.trafficLimitBytes).toBe(107_374_182_400n);
     expect(after?.expiresAt?.getTime()).toBeGreaterThan(before?.expiresAt?.getTime() ?? 0);
     // The buttons are the result's: one, opening the renewed service directly.
     expect(buttonsOf(result)).toEqual([`s:${service.id}`]);
@@ -929,6 +934,17 @@ describe('the wizard is one message, edited in place', () => {
     calls = [];
     await ctx.container.customerNotificationLoop.tick();
     expect(methods()).toEqual([]);
+  });
+
+  it('renders the unlimited purchased renewal traffic in the successful receipt', async () => {
+    const service = await activeService('renew-unlimited', 0n);
+    const { quoteId, pay } = await renewalQuote(service.id, 735);
+    await tapOn(quoteId, pay);
+    await ctx.container.provisionerLoop.tick();
+    await settleScreens();
+    calls = [];
+    await ctx.container.customerNotificationLoop.tick();
+    expect(String(edited(quoteId)[0]?.body['text'])).toContain('حجم خریداری‌شده در تمدید: نامحدود');
   });
 
   it('a double tap on the wallet button pays once and is answered once (FIX-08)', async () => {

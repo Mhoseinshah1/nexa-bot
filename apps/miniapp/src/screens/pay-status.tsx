@@ -8,6 +8,7 @@ import {
 } from '@nexa/contracts';
 import { ApiError } from '../api.js';
 import { useApp } from '../app.js';
+import { trafficLimit } from '../format.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
 import { openExternal, openStarsInvoice, openTelegram } from '../telegram.js';
 import { Button, Card, Loading, Ltr, errorText, useLoad } from '../ui.js';
@@ -42,7 +43,9 @@ export function PayStatus({
    */
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const open = loaded.state === 'ready' && loaded.data.state === 'PENDING';
+  const open =
+    loaded.state === 'ready' &&
+    (loaded.data.state === 'PENDING' || loaded.data.renewal?.state === 'PENDING');
   useEffect(() => {
     if (!open) return;
     const timer = window.setInterval(reload, POLL_MS);
@@ -147,9 +150,21 @@ export function PayStatus({
                   <Button onClick={() => void check()}>{t('miniapp.pay_check')}</Button>
                 </>
               )}
-              {status.state === 'CONFIRMED' && status.order !== null && (
-                <p className="muted">{t('miniapp.pay_delivery')}</p>
+              {status.renewal?.state === 'PENDING' && (
+                <p className="muted">{t('miniapp.pay_renewal_pending')}</p>
               )}
+              {status.renewal?.state === 'SUCCEEDED' && (
+                <p>
+                  {t('miniapp.pay_renewal_traffic', {
+                    traffic: trafficLimit(status.renewal.purchasedTrafficBytes),
+                  })}
+                </p>
+              )}
+              {status.state === 'CONFIRMED' &&
+                status.order !== null &&
+                status.renewal === undefined && (
+                  <p className="muted">{t('miniapp.pay_delivery')}</p>
+                )}
               {error !== null && <p className="error">{error}</p>}
             </Card>
             <Button onClick={() => replace({ name: 'home' })}>{t('miniapp.pay_home')}</Button>

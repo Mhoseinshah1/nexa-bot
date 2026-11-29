@@ -22,6 +22,7 @@ import {
   services,
 } from '../../../../infrastructure/persistence/schema.js';
 import { paymentOpsQueueCondition } from '../../payments/infrastructure/payment-ops-queue-sql.js';
+import { serviceTitleSql } from '../../provisioning/infrastructure/service-title-sql.js';
 import type {
   SupportContextReader,
   SupportIncidentFact,
@@ -326,12 +327,14 @@ export class DrizzleSupportContextReader implements SupportContextReader {
     if (refs.length === 0) return [];
     const tenantId = requireTenantId(scope);
     const result = await this.db.execute(sql`
-      SELECT u.ord, o.line_title, p.service_location_label
+      SELECT u.ord, ${serviceTitleSql} AS line_title, p.service_location_label
         FROM unnest(${sql.param(refs.map((ref) => ref.orderId))}::uuid[],
                     ${sql.param(refs.map((ref) => ref.productId))}::uuid[])
              WITH ORDINALITY AS u(order_id, product_id, ord)
         LEFT JOIN orders o
           ON o.tenant_id = ${tenantId} AND o.customer_id = ${customerId} AND o.id = u.order_id
+        LEFT JOIN services s
+          ON s.tenant_id = o.tenant_id AND s.order_id = o.id AND s.customer_id = o.customer_id
         LEFT JOIN products p
           ON p.tenant_id = ${tenantId} AND p.id = u.product_id
        ORDER BY u.ord`);

@@ -1776,8 +1776,24 @@ export class BotRuntime {
       command.intent === 'HELP' ||
       command.intent === 'SUPPORT'
     ) {
-      if (command.intent !== 'MAIN_MENU') return supportFlow.supportScreen(this, scope, customer);
+      if (command.intent !== 'MAIN_MENU') {
+        return supportFlow.supportScreen(
+          this,
+          scope,
+          customer,
+          command.intent === 'HELP' ? input.botInstanceId : undefined,
+        );
+      }
       return this.mainMenuReply(scope, actor, customer, input);
+    }
+    if (command.intent === 'MINI_APP') {
+      const button = await supportFlow.miniAppButtonFor(this, scope, input.botInstanceId);
+      return {
+        key: button === null ? 'bot.menu.miniapp_unavailable' : 'bot.menu.miniapp_open',
+        values: {},
+        buttons: button === null ? [] : [button],
+        orderId: null,
+      };
     }
     // PR-2: «👨‍💻 درخواست نمایندگی» — the application's screens and the applicant's «پاسخ».
     if (command.intent === 'RESELLER_REQUEST') {

@@ -554,6 +554,7 @@ import {
   type BotMutationResponse,
   type BotTokenReplacementResponse,
   type BotOperatorStatus,
+  type SetBotTelegramMenuRequest,
   // Round P: the bot's menu and its command-menu sync.
   BOT_MENU_ROUTES,
   BOT_MENU_BUILDER_ROUTES,
@@ -4282,6 +4283,13 @@ export function setBotStatus(input: {
 }): Promise<BotMutationResponse> {
   const { id, ...body } = input;
   return post(BOT_ROUTES.status(id), body, botMutationResponseSchema);
+}
+
+export function setBotTelegramMenu(
+  input: SetBotTelegramMenuRequest & { id: string },
+): Promise<BotMutationResponse> {
+  const { id, ...body } = input;
+  return post(BOT_ROUTES.telegramMenu(id), body, botMutationResponseSchema);
 }
 
 /**

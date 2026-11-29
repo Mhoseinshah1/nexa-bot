@@ -45,6 +45,12 @@ export function ServiceCard({
           {ending ? t('miniapp.service_ending') : t(`miniapp.service_state_${service.state}`)}
         </span>
       </div>
+      {service.customerNote && (
+        <p className="service-note">
+          <span className="muted">{t('miniapp.service_note')} </span>
+          <bdi dir="auto">{service.customerNote}</bdi>
+        </p>
+      )}
       <UsageBar share={share} />
       <div className="service-figures">
         <span>

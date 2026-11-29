@@ -33,6 +33,10 @@ import {
   SERVICE_RESUME_CONFIRM_CALLBACK_PREFIX,
 } from './callbacks.js';
 import type { ServiceRecord } from '../../../modules/commerce/provisioning/application/ports.js';
+import {
+  cleanCustomerNote,
+  customerNotePreview,
+} from '../../../modules/commerce/provisioning/domain/customer-note.js';
 import type { CustomerButton } from '../../../modules/commerce/messaging/application/ports.js';
 import {
   SERVICE_STATUS_PRESENTATION,
@@ -110,16 +114,19 @@ export function serviceListButton(
     | 'trafficLimitBytes'
     | 'trafficUsedBytes'
     | 'usageSyncedAt'
-  >,
+  > &
+    Partial<Pick<ServiceRecord, 'customerNote'>>,
   now: Date,
 ): CustomerButton {
   const shown = SERVICE_STATUS_PRESENTATION[serviceDisplayStatus({ ...service, now })];
+  const note = customerNotePreview(service.customerNote ?? '');
   return {
     ...inlineLabel('services.item', {
       username: service.providerUsername,
       marker: appearanceMarker(shown.slot),
     }),
     data: `${SERVICE_CARD_CALLBACK_PREFIX}${service.id}`,
+    ...(note === '' ? {} : { serviceNote: note }),
     ...(shown.buttonStyle === null ? {} : { derivedStyle: shown.buttonStyle }),
   };
 }
@@ -639,7 +646,7 @@ export async function serviceCardScreen(
     expiresAt: service.expiresAt,
     now: rt.deps.clock.now(),
     lastSeen: lastSeenOf(service),
-    note: service.customerNote,
+    note: service.customerNote === null ? null : cleanCustomerNote(service.customerNote),
     rotateOffered,
     ...extra,
   });

@@ -539,6 +539,25 @@ h2 {
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
+.service-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.service-search,
+.service-note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.service-note-editor textarea {
+  min-block-size: 5rem;
+  padding: 8px 12px;
+  resize: vertical;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--glass-2);
+}
 .service-figures {
   display: flex;
   flex-wrap: wrap;

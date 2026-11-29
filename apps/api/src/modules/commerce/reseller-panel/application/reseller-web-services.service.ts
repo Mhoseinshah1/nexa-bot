@@ -58,8 +58,10 @@ export interface ResellerWebServicesDeps {
   readonly delivery: Pick<DeliveryService, 'isFilesOnly' | 'qrPayloadsFor' | 'redeliver'>;
   readonly files: Pick<SubscriptionFileService, 'offered' | 'filesInMemory' | 'send'>;
   readonly commercial: Pick<CommercialActionService, 'availableFor'>;
-  /** The sold plan's title, from the order the service was bought by. */
-  readonly titleOf: (scope: TenantContext, orderId: string) => Promise<string | null>;
+  readonly titlesOf: (
+    scope: TenantContext,
+    orderIds: readonly string[],
+  ) => Promise<ReadonlyMap<string, string>>;
   readonly repository: Pick<
     ResellerWebRepository,
     'lockReseller' | 'countFileFetchesSince' | 'insertFileFetch'
@@ -194,10 +196,12 @@ export class ResellerWebServicesService {
     const size = RESELLER_WEB_SERVICES_PAGE_SIZE;
     const pages = Math.max(1, Math.ceil(chosen.length / size));
     const page = Math.min(query.page, pages - 1);
-    const rows: ResellerServiceRow[] = [];
-    for (const service of chosen.slice(page * size, page * size + size)) {
-      rows.push(await this.row(context.scope, service, now, labels));
-    }
+    const rows = await this.rows(
+      context.scope,
+      chosen.slice(page * size, page * size + size),
+      now,
+      labels,
+    );
     return { items: rows, counts, page, pages, total: chosen.length };
   }
 
@@ -208,9 +212,7 @@ export class ResellerWebServicesService {
   ): Promise<ResellerServiceRow[]> {
     const now = this.deps.clock.now();
     const labels = await this.labels(context);
-    const rows: ResellerServiceRow[] = [];
-    for (const service of services) rows.push(await this.row(context.scope, service, now, labels));
-    return rows;
+    return this.rows(context.scope, services, now, labels);
   }
 
   /** PR-5: every service of the reseller's own list (the same read as «سرویس‌های من»). */
@@ -251,9 +253,7 @@ export class ResellerWebServicesService {
           (b.expiresAt?.getTime() ?? Number.MAX_SAFE_INTEGER),
       );
     const labels = await this.labels(context);
-    const rows: ResellerServiceRow[] = [];
-    for (const service of expiring.slice(0, limit))
-      rows.push(await this.row(context.scope, service, now, labels));
+    const rows = await this.rows(context.scope, expiring.slice(0, limit), now, labels);
     return {
       count: expiring.length,
       active: items.filter((service) => service.state === 'ACTIVE').length,
@@ -272,8 +272,12 @@ export class ResellerWebServicesService {
     const filesOnly = await this.deps.delivery.isFilesOnly(context.scope, service);
     const qr = deliverable ? await this.deps.delivery.qrPayloadsFor(context.scope, service) : [];
     const rotation = await this.deps.provisioning.customerRotationFor(context.scope, service);
+    const [labels, titles] = await Promise.all([
+      this.labels(context),
+      this.deps.titlesOf(context.scope, [service.orderId]),
+    ]);
     return {
-      ...(await this.row(context.scope, service, now, await this.labels(context))),
+      ...this.row(service, now, labels, titles.get(service.orderId) ?? null),
       // R11 A4, as the bot and the mini app: on a files-only panel the link is not sent at all.
       subscriptionUrl: deliverable && !filesOnly ? service.subscriptionUrl : null,
       qrKinds: qr.map((payload) => payload.kind),
@@ -504,12 +508,27 @@ export class ResellerWebServicesService {
     }
   }
 
-  private async row(
+  private async rows(
     scope: TenantContext,
+    services: readonly ServiceRecord[],
+    now: Date,
+    labels: ReadonlyMap<string, ClientLabel>,
+  ): Promise<ResellerServiceRow[]> {
+    const titles = await this.deps.titlesOf(
+      scope,
+      services.map((service) => service.orderId),
+    );
+    return services.map((service) =>
+      this.row(service, now, labels, titles.get(service.orderId) ?? null),
+    );
+  }
+
+  private row(
     service: ServiceRecord,
     now: Date,
     labels: ReadonlyMap<string, ClientLabel>,
-  ): Promise<ResellerServiceRow> {
+    title: string | null,
+  ): ResellerServiceRow {
     const label = labels.get(service.id) ?? null;
     return {
       id: service.id,
@@ -518,7 +537,7 @@ export class ResellerWebServicesService {
       client: label?.name ?? null,
       clientId: label?.id ?? null,
       note: service.customerNote,
-      product: await this.deps.titleOf(scope, service.orderId),
+      product: title,
       location: service.locationLabel,
       state: service.state,
       trafficUsedBytes: service.trafficUsedBytes.toString(),

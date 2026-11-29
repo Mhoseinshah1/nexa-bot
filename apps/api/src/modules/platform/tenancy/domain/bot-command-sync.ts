@@ -28,12 +28,11 @@ export function commandSyncDedupeKey(botInstanceId: string): string {
 }
 
 /**
- * The lease one attempt holds: one Telegram call plus a minute, never under two minutes.
- * The same shape as the token replacement's (`tokenReplacementLeaseMs`), so a stuck call
- * blocks a retry for minutes and never for ever.
+ * One attempt can send the commands and the native menu button. Cover both calls and
+ * the completion write, with a minimum lease of two minutes.
  */
 export function commandSyncLeaseMs(telegramCallTimeoutMs: number): number {
-  return Math.max(2 * 60_000, telegramCallTimeoutMs + 60_000);
+  return Math.max(2 * 60_000, 2 * telegramCallTimeoutMs + 60_000);
 }
 
 /**

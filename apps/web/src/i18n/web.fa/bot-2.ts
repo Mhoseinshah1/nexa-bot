@@ -136,6 +136,7 @@ export const WEB_FA_BOT_2 = {
   'web.ib_button_service_transfer_confirm': 'تأیید انتقال سرویس',
   'web.ib_button_support_tickets': 'تیکت‌های پشتیبانی',
   'web.ib_button_support_contact': 'ارتباط با پشتیبانی (لینک)',
+  'web.ib_button_miniapp_open': 'باز کردن مینی‌اپ',
   'web.ib_button_tickets_item': 'تیکت‌ها در فهرست',
   'web.ib_button_tickets_new': 'تیکت جدید',
   'web.ib_button_tickets_category': 'دسته‌بندی تیکت',

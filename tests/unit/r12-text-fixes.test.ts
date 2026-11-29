@@ -48,6 +48,6 @@ describe('R12 F3 item 6: texts that name wrong buttons or are wrong', () => {
   });
 
   it('the search label carries its ezafe', () => {
-    expect(text('bot.service.search_label_button')).toBe('جستجوی نام کاربری');
+    expect(text('bot.service.search_label_button')).toBe('جستجوی نام کاربری یا یادداشت');
   });
 });

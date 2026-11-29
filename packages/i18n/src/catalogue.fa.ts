@@ -233,12 +233,13 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   // One list in `BOT_COMMANDS` feeds both, so a command cannot be registered and
   // undocumented, or documented and unregistered.
   'bot.help':
-    'دستورهای این ربات:\n/catalog — دیدن و خرید سرویس‌ها\n/services — سرویس‌های من و مدیریت آن‌ها\n/wallet — موجودی کیف پول\n/apps — دانلود برنامه و آموزش اتصال\n/paysupport — پشتیبانی پرداخت\n/tickets — تیکت‌های پشتیبانی\n/stop — قطع پیام‌های تبلیغاتی\n/help — همین راهنما',
+    'دستورهای این ربات:\n/catalog — دیدن و خرید سرویس‌ها\n/services — سرویس‌های من و مدیریت آن‌ها\n/wallet — موجودی کیف پول\n/apps — دانلود برنامه و آموزش اتصال\n/miniapp — باز کردن مینی‌اپ\n/paysupport — پشتیبانی پرداخت\n/tickets — تیکت‌های پشتیبانی\n/stop — قطع پیام‌های تبلیغاتی\n/help — همین راهنما',
   'bot.command.start': 'شروع',
   'bot.command.catalog': 'خرید سرویس',
   'bot.command.services': 'سرویس‌های من',
   'bot.command.wallet': 'کیف پول',
   'bot.command.help': 'پشتیبانی و سوالات متداول',
+  'bot.command.miniapp': 'باز کردن مینی‌اپ این ربات',
   'bot.command.paysupport': 'پشتیبانی پرداخت',
 
   // The persistent main menu, as the owner specified it after v0.2.0 staging
@@ -1144,7 +1145,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '{icon:error} درخواست شما اعمال نشد. لطفاً دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.',
   // R2 (item 11): the dedicated renewal result, and what the paid renewal's message becomes.
   'bot.service.renewed':
-    '{icon:success} سرویس شما با موفقیت تمدید شد\n\n{icon:user} نام کاربری: {username}\n{icon:time} مدت تمدید: {durationDays}\n{icon:date} تاریخ انقضای جدید: {expiresAt}\n{icon:invoice} کد پیگیری پرداخت: {reference}',
+    '{icon:success} سرویس شما با موفقیت تمدید شد\n\n{icon:user} نام کاربری: {username}\n{icon:time} مدت تمدید: {durationDays}\n{icon:traffic} حجم خریداری‌شده در تمدید: {renewedTraffic}\n{icon:date} تاریخ انقضای جدید: {expiresAt}\n{icon:invoice} کد پیگیری پرداخت: {reference}',
   'bot.service.renewed_details_button': '📊 مشخصات سرویس',
   // R5C-1 item 4: the receipt of a paid extra-traffic / extra-time package (the notification
   // lane edits the order's payment message into it) and the sentence it carries until then.
@@ -1585,15 +1586,15 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '{icon:service} سرویس‌های شما\n\nبرای دیدن جزئیات و مدیریت هر سرویس، روی نام کاربری آن بزنید.\nبرای پیدا کردن سریع یک سرویس، از دکمهٔ جستجو در پایین فهرست استفاده کنید.\n\n📄 صفحه {page} از {pages} | کل: {total} سرویس',
   // Batch 01 item 3: the marker is the service's DERIVED status (green serving, red over).
   'bot.service.list_item_button': '{marker} {username}',
-  'bot.service.search_label_button': 'جستجوی نام کاربری',
+  'bot.service.search_label_button': 'جستجوی نام کاربری یا یادداشت',
   'bot.service.search_button': '🔎 جستجو',
   'bot.service.page_button': '{page}/{pages}',
   'bot.service.prev_page_button': '◀️',
   'bot.service.next_page_button': '▶️',
   'bot.service.back_to_menu_button': '🔙 بازگشت به منوی اصلی',
-  'bot.service.search_prompt': '🔎 نام کاربری سرویس (یا ابتدای آن) را بفرستید:',
+  'bot.service.search_prompt': '🔎 ابتدای نام کاربری یا بخشی از یادداشت سرویس را بفرستید:',
   'bot.service.search_results': '🔎 نتایج جستجو برای «{query}»:',
-  'bot.service.search_none': 'سرویسی با این نام کاربری در میان سرویس‌های شما پیدا نشد.',
+  'bot.service.search_none': 'سرویسی با این نام کاربری یا یادداشت پیدا نشد.',
   'bot.service.search_invalid': 'عبارت جستجو معتبر نیست.',
   'bot.service.card':
     'وضعیت سرویس: {status}\n{icon:user} نام کاربری: {serviceUsername}\n\n{icon:location} موقعیت سرویس: {serviceLocation}\n📦 نام محصول: {productName}\n\n🗂 حجم کل: {trafficBytes}\n📥 حجم مصرفی: {usedTraffic}\n💢 حجم باقی‌مانده: {remainingTraffic}\n\n{icon:date} تاریخ اتمام: {expiresAt} ({remainingDays} روز)\n{noExpiry}\n\n📶 آخرین زمان اتصال شما: {lastSeen}\n\n📝 یادداشت: {note}\n\n{locationRemaining}\n\n{rotateHint}',
@@ -1709,6 +1710,8 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '{icon:info} در حال حاضر امکان قطع یا وصل یادآوری‌های انقضا و حجم در این ربات فعال نیست.\nاطلاع‌رسانی‌های مربوط به پرداخت، سرویس و پشتیبانی شما مثل همیشه ارسال می‌شود.',
   'bot.menu.tickets': '🎫 پشتیبانی / تیکت‌ها',
   'bot.menu.miniapp_button': '📱 مینی‌اپ',
+  'bot.menu.miniapp_open': 'برای باز کردن مینی‌اپ، روی دکمهٔ زیر بزنید.',
+  'bot.menu.miniapp_unavailable': 'مینی‌اپ این ربات در دسترس نیست.',
   'bot.support.tickets_button': '🎫 تیکت‌های پشتیبانی',
   'bot.ticket.list':
     '{icon:ticket} تیکت‌های پشتیبانی\n\nتیکت‌های شما در زیر آمده است؛ برای دیدن گفتگو روی هر تیکت بزنید. برای طرح موضوعی تازه «➕ تیکت جدید» را بزنید.',

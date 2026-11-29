@@ -17,6 +17,7 @@ import type { OrderRecord } from '../../modules/commerce/orders/application/port
 import type { ListedProduct } from '../../modules/commerce/catalog/application/product.service.js';
 import type { ListedPersonalDiscount } from '../../modules/commerce/pricing/application/pricing.service.js';
 import type { ServiceRecord } from '../../modules/commerce/provisioning/application/ports.js';
+import { cleanCustomerNote } from '../../modules/commerce/provisioning/domain/customer-note.js';
 import type {
   GatewayAttempt,
   ManualTransferInstruction,
@@ -180,6 +181,7 @@ export function serviceSummaryWire(service: ServiceRecord, title: string): MiniA
     title,
     state: service.state,
     username: service.providerUsername,
+    customerNote: service.customerNote === null ? null : cleanCustomerNote(service.customerNote),
     trafficUsedBytes: service.trafficUsedBytes.toString(),
     trafficLimitBytes: service.trafficLimitBytes.toString(),
     expiresAt: service.expiresAt?.toISOString() ?? null,

@@ -37,6 +37,7 @@ import type {
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import { boundedLastSeen } from '../domain/last-seen.js';
+import { serviceTitleSql } from './service-title-sql.js';
 import {
   requireTenantId,
   type TransactionScope,
@@ -89,6 +90,14 @@ function notRefundedAway(): SQL {
     WHERE ${serviceRefundRequests.tenantId} = ${services.tenantId}
       AND ${serviceRefundRequests.serviceId} = ${services.id}
       AND ${serviceRefundRequests.state} = 'COMPLETED'
+  )`;
+}
+
+function customerServiceMatches(query: string): SQL {
+  const escaped = query.replace(/[\\%_]/gu, (character) => `\\${character}`);
+  return sql`(
+    ${services.providerUsername} LIKE ${`${escaped.toLowerCase()}%`} ESCAPE '\\'
+    OR ${services.customerNote} ILIKE ${`%${escaped}%`} ESCAPE '\\'
   )`;
 }
 
@@ -244,6 +253,22 @@ export class DrizzleServiceRepository implements ServiceRepository {
 
   private exec(tx?: unknown): Executor {
     return (tx as TransactionScope | undefined)?.tx ?? this.db;
+  }
+
+  async purchaseTitles(
+    scope: TenantContext,
+    orderIds: readonly string[],
+  ): Promise<ReadonlyMap<string, string>> {
+    const tenantId = requireTenantId(scope);
+    if (orderIds.length === 0) return new Map();
+    const result = await this.db.execute<{ id: string; title: string }>(sql`
+      SELECT o.id, ${serviceTitleSql} AS title
+        FROM orders o
+        LEFT JOIN services s
+          ON s.tenant_id = o.tenant_id AND s.order_id = o.id AND s.customer_id = o.customer_id
+        LEFT JOIN products p ON p.tenant_id = s.tenant_id AND p.id = s.product_id
+       WHERE o.tenant_id = ${tenantId} AND o.id = ANY(${sql.param([...orderIds])}::uuid[])`);
+    return new Map(result.rows.map(({ id, title }) => [id, title]));
   }
 
   /**
@@ -1111,7 +1136,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
   async pageForCustomer(
     scope: TenantContext,
     customerId: UserId,
-    page: { readonly number: number; readonly size: number },
+    page: { readonly number: number; readonly size: number; readonly query?: string },
     tx?: unknown,
   ): Promise<{ readonly items: readonly ServiceRecord[]; readonly count: number }> {
     const tenantId = requireTenantId(scope);
@@ -1119,6 +1144,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
       eq(services.tenantId, tenantId),
       eq(services.customerId, customerId),
       listedForCustomer(),
+      page.query === undefined ? undefined : customerServiceMatches(page.query),
     );
     const [counted] = await this.exec(tx)
       .select({ total: sql<number>`count(*)::int` })
@@ -1214,15 +1240,11 @@ export class DrizzleServiceRepository implements ServiceRepository {
   async searchForCustomer(
     scope: TenantContext,
     customerId: UserId,
-    prefix: string,
+    query: string,
     limit: number,
     tx?: unknown,
   ): Promise<readonly ServiceRecord[]> {
     const tenantId = requireTenantId(scope);
-    // A prefix, never a LIKE pattern the customer typed: `%` and `_` are escaped, so
-    // the term matches usernames and nothing about the table's contents leaks through
-    // wildcard probing. The tenant and the customer are in the WHERE, not applied after.
-    const escaped = prefix.replace(/[\\%_]/g, (ch) => `\\${ch}`);
     const rows = await this.exec(tx)
       .select()
       .from(services)
@@ -1231,7 +1253,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
           eq(services.tenantId, tenantId),
           eq(services.customerId, customerId),
           listedForCustomer(),
-          sql`${services.providerUsername} LIKE ${`${escaped}%`} ESCAPE '\\'`,
+          customerServiceMatches(query),
         ),
       )
       .orderBy(desc(services.createdAt), desc(services.id))
@@ -1259,9 +1281,10 @@ export class DrizzleServiceRepository implements ServiceRepository {
     customerId: UserId,
     id: string,
     tx?: unknown,
+    options: { readonly forUpdate?: boolean } = {},
   ): Promise<ServiceRecord | null> {
     const tenantId = requireTenantId(scope);
-    const rows = await this.exec(tx)
+    const query = this.exec(tx)
       .select()
       .from(services)
       .where(
@@ -1273,6 +1296,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
         ),
       )
       .limit(1);
+    const rows = options.forUpdate === true ? await query.for('no key update') : await query;
     const row = rows[0];
     return row === undefined ? null : toRecord(row);
   }

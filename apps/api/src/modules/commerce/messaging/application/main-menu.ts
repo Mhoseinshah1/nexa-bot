@@ -103,6 +103,10 @@ export interface MainMenuDeps {
    * stand-in without the builder draws; the container always wires it.
    */
   readonly source?: MainMenuSource;
+  readonly miniAppShortcutFor?: (
+    scope: ScopeContext,
+    botInstanceId: string,
+  ) => Promise<string | null>;
   readonly settings: {
     valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown): Promise<T>;
   };
@@ -288,6 +292,19 @@ export class MainMenuLayout {
   async keyboardFor(
     scope: ScopeContext,
     options: MainMenuReadOptions = {},
+  ): Promise<MainMenuKeyboardButton[][]> {
+    const rows = await this.layoutKeyboard(scope, options);
+    if (options.botInstanceId === undefined) return rows;
+    const shortcut = await this.deps.miniAppShortcutFor?.(scope, options.botInstanceId);
+    return shortcut == null ||
+      rows.some((row) => row.some((button) => button.text.trim() === shortcut))
+      ? rows
+      : [...rows, [{ text: shortcut, style: 'default', iconSlot: null }]];
+  }
+
+  private async layoutKeyboard(
+    scope: ScopeContext,
+    options: MainMenuReadOptions,
   ): Promise<MainMenuKeyboardButton[][]> {
     const { source, described } = await this.decide(scope, options);
     const label = (button: BotMenuButton) => this.deps.templates.render(scope, button.label, {});

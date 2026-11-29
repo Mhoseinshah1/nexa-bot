@@ -506,6 +506,12 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.command.miniapp',
+    description: 'The one-line description Telegram shows beside /miniapp in its command menu.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.command.paysupport',
     description:
       'The one-line description Telegram shows beside /paysupport: help with a payment (Telegram requires it of bots that sell for Stars).',
@@ -8110,6 +8116,13 @@ export const TEMPLATES = [
         repeatable: false,
       },
       {
+        token: 'renewedTraffic',
+        type: 'TRAFFIC_LIMIT',
+        description: 'Traffic purchased by this renewal. Zero represents an unlimited purchase.',
+        required: false,
+        repeatable: false,
+      },
+      {
         token: 'expiresAt',
         type: 'DATETIME',
         description: 'The new expiry the renewal left the service at. Absent when it has none.',
@@ -14239,9 +14252,19 @@ export const TEMPLATES = [
   {
     key: 'bot.menu.miniapp_button',
     description:
-      'Round 9, C5: the text of the chat menu button that opens the Telegram Mini App, set on ' +
-      'every ACTIVE bot by the command-menu sync while the mini_app flag is on. Plain text: ' +
-      'Telegram draws it beside the message field.',
+      'The label of this bot’s native Mini App menu button and the authenticated inline launch.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.menu.miniapp_open',
+    description: 'Shown with the authenticated Mini App launch from the main menu.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.menu.miniapp_unavailable',
+    description: 'Shown if the Mini App launch is currently unavailable for this bot.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },

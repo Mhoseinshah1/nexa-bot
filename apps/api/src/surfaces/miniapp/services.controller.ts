@@ -1,4 +1,16 @@
-import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Put,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   MINIAPP_API_PREFIX,
@@ -10,6 +22,8 @@ import {
   miniAppAutoRenewRequestSchema,
   miniAppPageQuerySchema,
   miniAppServiceLocationRequestSchema,
+  miniAppServiceNoteRequestSchema,
+  miniAppServiceSearchRequestSchema,
   miniAppServiceQuoteRequestSchema,
   miniAppUsageQuerySchema,
   type MiniAppAutoRenew,
@@ -18,6 +32,7 @@ import {
   type MiniAppServiceDetail,
   type MiniAppServiceLocationResult,
   type MiniAppServiceLocations,
+  type MiniAppServiceNoteResponse,
   type MiniAppServiceOffer,
   type MiniAppServicesResponse,
   type MiniAppUsageHistory,
@@ -53,18 +68,58 @@ export class MiniAppServicesController {
   ): Promise<MiniAppServicesResponse> {
     const call = await miniAppCall(this.container, request, { gated: true });
     const { page } = parseWith(miniAppPageQuerySchema, query);
+    return this.servicePage(call, page);
+  }
+
+  /** The search text stays out of URLs and access logs. */
+  @Post(MINIAPP_ROUTES.servicesSearch)
+  @HttpCode(200)
+  async search(
+    @Req() request: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<MiniAppServicesResponse> {
+    const call = await miniAppCall(this.container, request, { gated: true });
+    const { page, query } = parseWith(miniAppServiceSearchRequestSchema, body);
+    return this.servicePage(call, page, query);
+  }
+
+  private async servicePage(call: MiniAppCall, page: number, query?: string) {
     // The bot's pages are numbered from one.
     const result = await this.container.provisioning.pageForCustomer(
       call.context.scope,
       call.context.customer.id,
       page + 1,
+      query,
     );
-    const items = [];
-    for (const service of result.items) {
-      const title = await this.container.miniApp.purchaseTitle(call.context.scope, service.orderId);
-      items.push(serviceSummaryWire(service, title ?? service.providerUsername));
-    }
+    const titles = await this.container.miniApp.purchaseTitles(
+      call.context.scope,
+      result.items.map((service) => service.orderId),
+    );
+    const items = result.items.map((service) =>
+      serviceSummaryWire(service, titles.get(service.orderId) ?? service.providerUsername),
+    );
     return { items, page: result.page - 1, pages: result.pages, total: result.count };
+  }
+
+  @Put(MINIAPP_ROUTES.serviceNote)
+  async setNote(
+    @Req() request: FastifyRequest,
+    @Param('serviceId') serviceId: string,
+    @Body() body: unknown,
+  ): Promise<MiniAppServiceNoteResponse> {
+    const call = await miniAppCall(this.container, request, { gated: true });
+    const { note } = parseWith(miniAppServiceNoteRequestSchema, body);
+    const key = miniAppKey(request, call, 'service-note');
+    return owned(() =>
+      this.container.provisioning.setCustomerNote(
+        call.context.scope,
+        call.actor,
+        call.context.customer.id,
+        serviceId,
+        note,
+        key,
+      ),
+    );
   }
 
   @Get(MINIAPP_ROUTES.service)

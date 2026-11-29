@@ -881,6 +881,10 @@ describe('profile metadata, normalised before it is ever stored', () => {
        */
       'bot.marketing.unavailable',
       'bot.menu.main_button',
+      // The shortcut promises an action only when its authenticated launch button exists.
+      'bot.menu.miniapp_button',
+      'bot.menu.miniapp_open',
+      'bot.menu.miniapp_unavailable',
       // WP-A10: an app's detail points a customer with several services at their list.
       'bot.menu.services',
       'bot.order.awaiting_payment',
