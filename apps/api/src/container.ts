@@ -218,7 +218,11 @@ import { OutboxWriter } from './modules/platform/eventing/infrastructure/outbox-
 import { OutboxRelay } from './modules/platform/eventing/infrastructure/outbox-relay.js';
 import { ReadinessService } from './modules/platform/system/application/readiness.service.js';
 import { DrizzleReadinessProbes } from './modules/platform/system/infrastructure/readiness-probes.js';
-import { INVENTORY_MAX_PAGE_SIZE } from './modules/platform/providers/infrastructure/rickpanel-inventory.js';
+import {
+  INVENTORY_MAX_PAGE_SIZE,
+  walkRickpanelUsage,
+} from './modules/platform/providers/infrastructure/rickpanel-inventory.js';
+import { abortableSleep } from './modules/platform/legacy-importer/infrastructure/rickpanel-read-session.js';
 import { DrizzleAuditWriter } from './modules/platform/audit/infrastructure/drizzle-audit-writer.js';
 import { DrizzleBootstrapRecordReader } from './modules/platform/identity/infrastructure/drizzle-bootstrap-record.reader.js';
 import { DrizzleOperationalEventRecorder } from './modules/platform/opslog/infrastructure/drizzle-operational-events.js';
@@ -1189,6 +1193,7 @@ export interface LegacyInventoryOptions {
    */
   readonly inventoryTargeted?: boolean;
   readonly inventoryBackground?: boolean;
+  readonly inventoryBeforeRequest?: (assertReady: () => void) => Promise<void>;
 }
 
 /** What the mini-app surface is handed beyond the shared services (Round 9, C5). */
@@ -9862,6 +9867,9 @@ export function createContainer(
           options.inventoryRequestIntervalMs ?? config.RICKPANEL_INVENTORY_REQUEST_INTERVAL_MS,
         gate: panelReadGate,
         authentication: providerSessions,
+        ...(options.inventoryBeforeRequest === undefined
+          ? {}
+          : { beforeRequest: options.inventoryBeforeRequest }),
         // The list route can repair missing proxy rows. After a transport ambiguity the
         // background lane waits for its next cycle instead of replaying that request.
         ...(options.inventoryBackground === true ? { policy: { maxRetries: 0 } } : {}),
@@ -9888,11 +9896,44 @@ export function createContainer(
         panels: panelRepository,
         usage: new DrizzleRickpanelUsageRepository(),
         charts: usageSnapshotService,
-        inventory: (signal) =>
-          legacyInventory({ inventorySignal: signal, inventoryBackground: true }),
+        inventory: {
+          scan: (scope, panelId, scan) =>
+            legacyInventory({
+              inventorySignal: scan.signal,
+              inventoryBackground: true,
+              inventoryBeforeRequest: async (assertReady) => {
+                for (;;) {
+                  assertReady();
+                  const budget = await uow.run(scope, (tx) =>
+                    panelRepository.takeProbeBudget(
+                      scope,
+                      probeCore.probeBudget,
+                      clock.now(),
+                      tx,
+                      usageSyncBackgroundReserve,
+                    ),
+                  );
+                  if (budget.permitted) break;
+                  await abortableSleep(Math.max(1, budget.retryAfterMs), scan.signal);
+                }
+                // A waited request must use the current tenant and credential revision.
+                await scan.beforePage();
+              },
+            }).withReadSession(scope, panelId, async ({ target, http }) => {
+              if (target.authenticationScope?.credentialRevision !== scan.credentialRevision) {
+                return null;
+              }
+              return walkRickpanelUsage(
+                target,
+                http,
+                Math.max(200, config.RICKPANEL_INVENTORY_PAGE_SIZE),
+                scan.beforePage,
+                scan.record,
+              );
+            }),
+        },
         intervalMinutes: (scope) =>
           settingsResolver.valueOf(scope, 'provisioning.usage_sync_minutes'),
-        pageSize: Math.max(200, config.RICKPANEL_INVENTORY_PAGE_SIZE),
         logger,
       })
     : null;

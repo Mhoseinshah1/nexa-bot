@@ -1,4 +1,11 @@
-import type { Clock, Logger, TenantContext, TenantId, UnitOfWork } from '@nexa/contracts';
+import type {
+  Clock,
+  Logger,
+  ProviderUsage,
+  TenantContext,
+  TenantId,
+  UnitOfWork,
+} from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { guardedTick } from '../../../../infrastructure/lifecycle/loop-guard.js';
 import {
@@ -6,18 +13,71 @@ import {
   type LoopTenantScope,
   type TenantPassReport,
 } from '../../../../infrastructure/lifecycle/tenant-pass.js';
-import type { RickpanelInventorySource } from '../../../platform/legacy-importer/infrastructure/rickpanel-inventory-source.js';
+import type { LegacyInventoryLoad } from '../../../platform/legacy-importer/application/ports.js';
 import { configurationFingerprint } from '../../../platform/panels/application/probe-core.js';
 import type { PanelRepository } from '../../../platform/panels/application/ports.js';
-import { walkRickpanelUsage } from '../../../platform/providers/infrastructure/rickpanel-inventory.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
-import type { DrizzleRickpanelUsageRepository } from '../infrastructure/drizzle-rickpanel-usage.repository.js';
 import type { UsageSnapshotService } from './usage-snapshots.js';
 
 const TICK_MS = 10_000;
 const CYCLE_LIMIT_MS = 30 * 60_000;
 // A provider page is larger than a write transaction to limit row locks on busy panels.
 export const RICKPANEL_USAGE_WRITE_BATCH_SIZE = 250;
+
+export interface RickpanelUsageObservation {
+  readonly providerUsername: string;
+  readonly usage: ProviderUsage;
+  readonly state: string;
+}
+
+export interface RickpanelUsageRepository {
+  nextPanels(
+    scope: TenantContext,
+    after: string | null,
+    staleBefore: Date,
+    tx: TransactionScope,
+  ): Promise<string[]>;
+  recordPage(
+    scope: TenantContext,
+    panelId: string,
+    revisionAt: Date,
+    page: readonly RickpanelUsageObservation[],
+    observedAt: Date,
+    recordedAt: Date,
+    history: boolean,
+    tx: TransactionScope,
+  ): Promise<number>;
+}
+
+export interface RickpanelUsageInventory {
+  scan(
+    scope: TenantContext,
+    panelId: string,
+    options: {
+      readonly signal: AbortSignal;
+      readonly credentialRevision: string;
+      readonly beforePage: () => Promise<Date>;
+      readonly record: (
+        page: readonly RickpanelUsageObservation[],
+        observedAt: Date,
+      ) => Promise<void>;
+    },
+  ): Promise<
+    | { readonly ok: false; readonly failure: 'NOT_A_RICKPANEL' | 'CREDENTIALS_MISSING' }
+    | {
+        readonly ok: true;
+        readonly load: LegacyInventoryLoad;
+        readonly value: {
+          readonly outcome: 'COMPLETE' | 'LOGIN_FAILED' | 'PARTIAL' | 'RATE_LIMITED' | 'PAGE_LIMIT';
+          readonly pages: number;
+          readonly received: number;
+          readonly rejected: number;
+          readonly expectedCount: number | null;
+          readonly status: number | null;
+        } | null;
+      }
+  >;
+}
 
 interface RickpanelUsageDeps {
   readonly scope: LoopTenantScope;
@@ -34,11 +94,10 @@ interface RickpanelUsageDeps {
   readonly uow: UnitOfWork<TransactionScope>;
   readonly scopeActivity: ScopeActivityReader;
   readonly panels: Pick<PanelRepository, 'find'>;
-  readonly usage: Pick<DrizzleRickpanelUsageRepository, 'nextPanels' | 'recordPage'>;
+  readonly usage: RickpanelUsageRepository;
   readonly charts: Pick<UsageSnapshotService, 'chartEnabled'>;
-  readonly inventory: (signal: AbortSignal) => Pick<RickpanelInventorySource, 'withReadSession'>;
+  readonly inventory: RickpanelUsageInventory;
   readonly intervalMinutes: (scope: TenantContext) => Promise<number>;
-  readonly pageSize: number;
   readonly logger: Pick<Logger, 'info' | 'error'>;
 }
 
@@ -120,51 +179,41 @@ export class RickpanelUsageLoop {
     let written = 0;
     let complete = false;
     try {
-      const result = await this.deps
-        .inventory(signal)
-        .withReadSession(scope, panelId, async ({ target, http }) => {
-          if (target.authenticationScope?.credentialRevision !== revision) return null;
-          return walkRickpanelUsage(
-            target,
-            http,
-            this.deps.pageSize,
-            async () => {
-              signal.throwIfAborted();
-              const current = await panels.find(scope, panelId);
-              if (
-                current === null ||
-                configurationFingerprint(current) !== revision ||
-                !(await scopeActivity.scopeIsActive(scope))
-              ) {
-                throw new Error('Panel configuration changed during usage synchronization');
-              }
-              return clock.now();
-            },
-            async (page, observedAt) => {
-              for (
-                let offset = 0;
-                offset < page.length;
-                offset += RICKPANEL_USAGE_WRITE_BATCH_SIZE
-              ) {
-                signal.throwIfAborted();
-                const batch = page.slice(offset, offset + RICKPANEL_USAGE_WRITE_BATCH_SIZE);
-                written += await uow.run(scope, async (tx) => {
-                  if (!(await scopeActivity.scopeIsActive(scope, tx))) return 0;
-                  return usage.recordPage(
-                    scope,
-                    panelId,
-                    view.panel.updatedAt,
-                    batch,
-                    observedAt,
-                    clock.now(),
-                    chart,
-                    tx,
-                  );
-                });
-              }
-            },
-          );
-        });
+      const result = await this.deps.inventory.scan(scope, panelId, {
+        signal,
+        credentialRevision: revision,
+        beforePage: async () => {
+          signal.throwIfAborted();
+          const current = await panels.find(scope, panelId);
+          if (
+            current === null ||
+            configurationFingerprint(current) !== revision ||
+            !(await scopeActivity.scopeIsActive(scope))
+          ) {
+            throw new Error('Panel configuration changed during usage synchronization');
+          }
+          return clock.now();
+        },
+        record: async (page, observedAt) => {
+          for (let offset = 0; offset < page.length; offset += RICKPANEL_USAGE_WRITE_BATCH_SIZE) {
+            signal.throwIfAborted();
+            const batch = page.slice(offset, offset + RICKPANEL_USAGE_WRITE_BATCH_SIZE);
+            written += await uow.run(scope, async (tx) => {
+              if (!(await scopeActivity.scopeIsActive(scope, tx))) return 0;
+              return usage.recordPage(
+                scope,
+                panelId,
+                view.panel.updatedAt,
+                batch,
+                observedAt,
+                clock.now(),
+                chart,
+                tx,
+              );
+            });
+          }
+        },
+      });
       complete = result.ok && result.value?.outcome === 'COMPLETE';
       this.deps.logger.info(
         {

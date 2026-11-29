@@ -313,6 +313,7 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
        */
       readonly targeted?: boolean;
       readonly authentication?: ProviderBearerSessions;
+      readonly beforeRequest?: (assertReady: () => void) => Promise<void>;
     } = {},
     private readonly now: () => Date = () => {
       throw new Error('RickpanelInventorySource needs the Clock to stamp a read');
@@ -429,6 +430,9 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
       counters,
       ...(signal === undefined ? {} : { signal }),
       leaseLost,
+      ...(this.options.beforeRequest === undefined
+        ? {}
+        : { beforeRequest: this.options.beforeRequest }),
       ...(this.options.authentication === undefined || target.authenticationScope === undefined
         ? {}
         : { sharedAuthentication: { manager: this.options.authentication, target } }),
