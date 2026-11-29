@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { PAYMENT_GATEWAY_PROVIDERS } from '@nexa/contracts';
 import type {
   GatewayConfigurationGap,
   GatewayHealthState,
@@ -11,7 +12,11 @@ import type {
 import { fetchGatewayHealth } from '../api/client';
 import { formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
-import { CARD_TO_CARD_PATH, paymentMethodPath } from '../payment-method-routes';
+import {
+  CARD_TO_CARD_PATH,
+  WALLET_PAYMENT_METHOD_PATH,
+  paymentMethodPath,
+} from '../payment-method-routes';
 import { setQueries, setQuery, useLinkHandler, type Route } from '../router';
 import { ChipGroup } from './commerce-parts';
 import { PaymentGatewaysPage } from './payment-gateways';
@@ -385,6 +390,7 @@ export function PaymentGatewaysTabbedPage({
   denied,
   mayEdit,
   maySettingsEdit = false,
+  maySettingsView = false,
   mayViewCards = false,
 }: {
   route: Route;
@@ -392,6 +398,7 @@ export function PaymentGatewaysTabbedPage({
   mayEdit: boolean;
   /** Round 6: the FX section's per-source switches are registry settings. */
   maySettingsEdit?: boolean;
+  maySettingsView?: boolean;
   /**
    * Item 7: the card-to-card cards live on that method's own view, and an operator who may
    * read or manage the cards but not the routes (`payments.accounts.*` without
@@ -401,10 +408,15 @@ export function PaymentGatewaysTabbedPage({
   mayViewCards?: boolean;
 }) {
   const onLink = useLinkHandler();
-  if (denied && mayViewCards) {
+  const walletLink = maySettingsView ? (
+    <a className="btn" href={WALLET_PAYMENT_METHOD_PATH} onClick={onLink}>
+      {t('web.payment_method_wallet')} · {t('web.payment_appearance_title')}
+    </a>
+  ) : null;
+  if (denied && (mayViewCards || maySettingsView)) {
     return (
       <>
-        <PageHead title={t('web.payment_gateways_title')} />
+        <PageHead title={t('web.payment_gateways_title')} actions={walletLink} />
         <Card title={t('web.payment_gateway_provider_manual_transfer')}>
           <p className="muted small">{t('web.payment_gateways_subtitle')}</p>
           <p className="muted small">{t('web.payment_method_cards_only_hint')}</p>
@@ -414,6 +426,24 @@ export function PaymentGatewaysTabbedPage({
             </a>
           </div>
         </Card>
+        {maySettingsView && (
+          <Card title={t('web.payment_appearance_title')}>
+            <div className="form-actions">
+              {PAYMENT_GATEWAY_PROVIDERS.filter((provider) => provider !== 'MANUAL_TRANSFER').map(
+                (provider) => (
+                  <a
+                    key={provider}
+                    className="btn sm"
+                    href={paymentMethodPath(provider)}
+                    onClick={onLink}
+                  >
+                    {t(PROVIDER_LABELS[provider])}
+                  </a>
+                ),
+              )}
+            </div>
+          </Card>
+        )}
       </>
     );
   }
@@ -441,6 +471,7 @@ export function PaymentGatewaysTabbedPage({
         mayEdit={mayEdit}
         maySettingsEdit={maySettingsEdit}
         tabs={tabs}
+        listActions={walletLink}
         panel={{ id: 'gateways-panel', labelledBy: 'gateways-panel-tab-config' }}
       />
     );
@@ -448,7 +479,7 @@ export function PaymentGatewaysTabbedPage({
   // The same head as the configuration tab, so the tab strip does not move between them.
   return (
     <>
-      <PageHead title={t('web.payment_gateways_title')} />
+      <PageHead title={t('web.payment_gateways_title')} actions={walletLink} />
       {tabs}
       <TabPanel id="gateways-panel" labelledBy="gateways-panel-tab-health">
         <p className="muted small">{t('web.payment_gateways_subtitle')}</p>

@@ -16,6 +16,8 @@ export { PAYMENT_METHOD_SLUGS };
 
 /** The list of payment methods. */
 export const PAYMENT_METHODS_PATH = '/payment-gateways';
+export const WALLET_PAYMENT_METHOD_SLUG = 'wallet';
+export const WALLET_PAYMENT_METHOD_PATH = `${PAYMENT_METHODS_PATH}/${WALLET_PAYMENT_METHOD_SLUG}`;
 
 /** One payment method's own view. */
 export function paymentMethodPath(provider: PaymentGatewayProvider): string {

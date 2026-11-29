@@ -13044,7 +13044,7 @@ export const TEMPLATES = [
   },
   {
     key: 'bot.service.renew_choose',
-    description: 'The renew screen: the product’s renewal and the add-time packages.',
+    description: 'The renewal screen for eligible renewal categories and plans.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
@@ -13071,16 +13071,14 @@ export const TEMPLATES = [
   },
   {
     key: 'bot.service.renew_unavailable',
-    description:
-      'Nothing to renew with and no add-time package: the product was withdrawn or unpriced.',
+    description: 'Nothing to renew with: the product was withdrawn or unpriced.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
   {
     key: 'bot.service.renew_no_plan',
     description:
-      'An imported service’s renewal: its panel sells no plan it can renew from right now, and ' +
-      'no add-time package is offered either. A sentence, never an error (owner rule 2026-10-18).',
+      'An imported service’s renewal: its panel sells no plan it can renew from right now.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },

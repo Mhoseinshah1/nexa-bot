@@ -59,6 +59,8 @@ describe('the reseller web panel on a hosted tenant (PR-4)', () => {
   let hosted: TenantContext;
   let botId: BotInstanceId;
   let reseller: string;
+  let hostedAdmin: ActorContext;
+  let ownerActor: ActorContext;
 
   const db = () => api.container.database.db;
   const inject = (options: Record<string, unknown>) =>
@@ -103,7 +105,7 @@ describe('the reseller web panel on a hosted tenant (PR-4)', () => {
       { username: owner.username, password: owner.password },
       { ip: null, userAgent: null },
     );
-    const ownerActor: ActorContext = { ...adminActorFor(owner), sessionId: login.session.id };
+    ownerActor = { ...adminActorFor(owner), sessionId: login.session.id };
     const enrolment = await api.container.hostingSection.enrol(
       tenantA,
       ownerActor,
@@ -155,7 +157,7 @@ describe('the reseller web panel on a hosted tenant (PR-4)', () => {
         tokenCiphertext: sealed.ciphertext,
         tokenKeyId: sealed.keyId,
       } as never);
-    const hostedAdmin = adminActorFor(
+    hostedAdmin = adminActorFor(
       await createAdmin(api.container, hosted, { username: 'hosted-op', roleKeys: ['owner'] }),
     );
     const resolved = await api.container.customers.resolveFromUpdate(hosted, systemActor('h'), {
@@ -188,6 +190,29 @@ describe('the reseller web panel on a hosted tenant (PR-4)', () => {
       idempotencyKey: randomUUID(),
       reason: 'hosted reseller panel test',
     });
+  });
+
+  it('resolves independent payment buttons for the installation and the hosted bot', async () => {
+    const key = 'bot.payment_method_appearance';
+    const resolveAppearance = api.container.miniApp.paymentMethodAppearancesFor;
+    const primary = { TONPAYS: { buttonStyle: 'primary', customEmojiId: '11' } };
+    const reseller = { TONPAYS: { buttonStyle: 'danger', customEmojiId: '22' } };
+    expect(await resolveAppearance(hosted)).toEqual({});
+    await api.container.settingsService.set(tenantA, ownerActor, {
+      key,
+      value: primary,
+      expectedVersion: null,
+      idempotencyKey: 'primary-appearance',
+    });
+    expect(await resolveAppearance(hosted)).toEqual({});
+    await api.container.settingsService.set(hosted, hostedAdmin, {
+      key,
+      value: reseller,
+      expectedVersion: null,
+      idempotencyKey: 'hosted-appearance',
+    });
+    expect(await resolveAppearance(tenantA)).toEqual(primary);
+    expect(await resolveAppearance({ ...hosted, botInstanceId: botId })).toEqual(reseller);
   });
 
   it('issues the link for the hosted domain, opens a session only there, and RLS hides it from the installation', async () => {

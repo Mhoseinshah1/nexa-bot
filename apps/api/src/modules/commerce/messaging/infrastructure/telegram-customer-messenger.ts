@@ -29,6 +29,7 @@ import {
   type CategoryIcons,
   type InlineButtonIcons,
   type InlineButtonStyles,
+  type PaymentMethodAppearances,
 } from '@nexa/contracts';
 import { CATALOGUE_FA, formatMoney, formatMoneyIsolated } from '@nexa/i18n';
 import {
@@ -1472,10 +1473,23 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
             (this.inlineStyles as Required<InlineButtonStyleReader>).categoryIconsFor(scope),
           )
         : {};
+    const paymentMethods: PaymentMethodAppearances =
+      this.inlineStyles?.paymentMethodAppearancesFor !== undefined &&
+      buttons.some((button) => 'paymentMethod' in button && button.paymentMethod !== undefined)
+        ? await this.bestEffort('read payment button appearance', {}, () =>
+            (this.inlineStyles as Required<InlineButtonStyleReader>).paymentMethodAppearancesFor(
+              scope,
+            ),
+          )
+        : {};
     const iconsAllowed = mayCarryCustomEmoji(buttonDecoration);
     const ownIconCategories: string[] = [];
     for (const button of buttons) {
       const category = categoryOf(button);
+      const method =
+        'paymentMethod' in button && button.paymentMethod !== undefined
+          ? paymentMethods[button.paymentMethod]
+          : undefined;
       // R11 A9 + hotfix: a personally discounted line shows ONE price, isolated, and the percent.
       const discount = 'data' in button ? button.personalDiscount : undefined;
       const rendered =
@@ -1499,27 +1513,26 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
        * the caller's and the style never touches it. A category button takes its own
        * category's colour first (item 2), through the one fallback rule.
        */
-      const style =
+      const inheritedStyle =
         button.inline === undefined
           ? 'default'
-          : // Batch 01 item 3: a colour derived from domain facts is never the tenant's to set;
-            // item 2: otherwise a category button takes its own category's colour.
-            (('derivedStyle' in button ? button.derivedStyle : undefined) ??
+          : (('derivedStyle' in button ? button.derivedStyle : undefined) ??
             (category !== undefined
               ? categoryButtonStyleOf(category, colors, styles)
               : inlineButtonStyleOf(button.inline, styles)));
+      const style = method?.buttonStyle ?? inheritedStyle;
       /*
        * Item 2: a category button's icon is its own `before` first, then the generic category
        * button's (Item 3) — and, like every icon, only from a bot that may carry custom emoji.
        */
       const icon =
-        button.inline === undefined
+        !iconsAllowed || button.inline === undefined
           ? null
-          : category !== undefined
-            ? iconsAllowed
+          : method?.customEmojiId !== undefined
+            ? method.customEmojiId
+            : category !== undefined
               ? categoryButtonIconOf(category, categoryIcons, icons)
-              : null
-            : inlineButtonIconOf(button.inline, icons);
+              : inlineButtonIconOf(button.inline, icons);
       if (
         icon !== null &&
         category !== undefined &&
@@ -1537,6 +1550,9 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       const styled = {
         ...(style === 'default' ? {} : { style }),
         ...(icon === null ? {} : { iconCustomEmojiId: icon }),
+        ...(icon !== null && typeof method?.customEmojiId === 'string'
+          ? { keepIconInRichMessage: true as const }
+          : {}),
         ...(semantic === null
           ? {}
           : {
@@ -1756,8 +1772,8 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
    *
    * The text is rendered with its date values marked (F6) and decorated with the SENDING
    * bot's custom emoji only when «ایموجی پریمیوم» is on (F3); otherwise every marker is its
-   * plain emoji and no button carries an icon, so a bot that never proved premium emoji, or
-   * a tenant that did not ask for them, sends none.
+   * plain emoji. Explicit payment icons stay in native keyboard rows and use the bot's
+   * independent keyboard eligibility.
    */
   private async richScreen(
     scope: TenantContext,
@@ -1817,7 +1833,9 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     // R5C-2 B2: a table only when «نمایش پلن‌ها به‌صورت جدول» is on; off is the plain list.
     const table =
       mode.planTable === true ? await this.planTable(scope, message.buttons ?? []) : null;
-    const layout = richButtonLayout(premium ? labelled : withoutButtonIcons(labelled));
+    const layout = richButtonLayout(
+      premium ? labelled : withoutButtonIcons(labelled, { keepExplicitPaymentIcons: true }),
+    );
     return {
       blocks: [...text, ...(table === null ? [] : [table]), ...layout.blocks],
       inlineRows: layout.inline,

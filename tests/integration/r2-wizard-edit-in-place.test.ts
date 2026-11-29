@@ -76,6 +76,7 @@ describe('the wizard is one message, edited in place', () => {
   const editAnswers = new Map<number, 'RATE_LIMITED' | 'SERVER_ERROR'>();
   /** Codex review of #257: messages whose keyboard Telegram refuses to clear (a 400). */
   const unclearable = new Set<number>();
+  const rejectIcons = new Set<number>();
 
   beforeAll(async () => {
     calls = [];
@@ -92,6 +93,21 @@ describe('the wizard is one message, edited in place', () => {
           body = {};
         }
         const method = (request.url ?? '').split('/').pop() ?? '';
+        if (
+          rejectIcons.has(Number(body['message_id'])) &&
+          JSON.stringify(body['reply_markup'] ?? {}).includes('icon_custom_emoji_id')
+        ) {
+          calls.push({ method, body, sentId: null });
+          response.writeHead(400, { 'content-type': 'application/json' });
+          response.end(
+            JSON.stringify({
+              ok: false,
+              error_code: 400,
+              description: 'Bad Request: invalid custom emoji',
+            }),
+          );
+          return;
+        }
         const forced = editAnswers.get(Number(body['message_id']));
         if (method === 'editMessageText' && forced !== undefined) {
           // FIX-08: a 429 (declined, nothing applied) or a 500 (Telegram may have applied it).
@@ -139,7 +155,11 @@ describe('the wizard is one message, edited in place', () => {
         calls.push({ method, body, sentId });
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(
-          JSON.stringify({ ok: true, result: sentId === null ? true : { message_id: sentId } }),
+          JSON.stringify({
+            ok: true,
+            result:
+              sentId === null ? true : { message_id: sentId, reply_markup: body['reply_markup'] },
+          }),
         );
       });
     });
@@ -170,9 +190,14 @@ describe('the wizard is one message, edited in place', () => {
     uneditable.clear();
     editAnswers.clear();
     unclearable.clear();
+    rejectIcons.clear();
     panel = await startFakeMarzban({ host: '127.0.0.2' });
     owner = adminActorFor(
-      await createAdmin(ctx.container, tenantA, { username: 'owner-r2', roleKeys: ['owner'] }),
+      await createAdmin(ctx.container, tenantA, {
+        username: 'owner-r2',
+        roleKeys: ['owner'],
+        telegramUserId: '950950',
+      }),
     );
     const created = await ctx.container.panels.create(tenantA, owner, {
       name: 'Marzban A',
@@ -284,12 +309,13 @@ describe('the wizard is one message, edited in place', () => {
     calls.filter(
       (call) => call.method === 'editMessageText' && call.body['message_id'] === messageId,
     );
-  const buttonsOf = (call: Call | undefined): string[] =>
+  const markupOf = (call: Call | undefined) =>
     (
       (call?.body['reply_markup'] as { inline_keyboard?: { callback_data?: string }[][] })
         ?.inline_keyboard ?? []
-    )
-      .flat()
+    ).flat();
+  const buttonsOf = (call: Call | undefined): string[] =>
+    markupOf(call)
       .map((button) => button.callback_data ?? '')
       .filter((data) => data !== '');
 
@@ -807,6 +833,131 @@ describe('the wizard is one message, edited in place', () => {
     expect(methods()).toEqual(['answerCallbackQuery']);
   });
 
+  async function appearanceFixture() {
+    await ctx.container.database.db.execute(sql`
+      UPDATE payment_gateways SET status = 'ACTIVE',
+        topup_cashback_percent = CASE WHEN provider = 'TONPAYS' THEN 10 ELSE 0 END
+      WHERE tenant_id = ${tenantA.tenantId} AND provider IN ('TONPAYS', 'MANUAL_TRANSFER')`);
+    await ctx.container.settingsService.set(tenantA, owner, {
+      idempotencyKey: 'payment-style-shared',
+      key: 'bot.inline_buttons',
+      expectedVersion: null,
+      value: {
+        'payment.route': 'primary',
+        'payment.route_gift': 'danger',
+        'payment.wallet': 'success',
+      },
+    });
+    await ctx.container.settingsService.set(tenantA, owner, {
+      idempotencyKey: 'payment-icon-shared',
+      key: 'bot.inline_button_icons',
+      expectedVersion: null,
+      value: { 'payment.route': '11', 'payment.route_gift': '22', 'payment.wallet': '33' },
+    });
+    const configured = await ctx.container.settingsService.set(tenantA, owner, {
+      idempotencyKey: 'payment-appearance',
+      key: 'bot.payment_method_appearance',
+      expectedVersion: null,
+      value: {
+        TONPAYS: { buttonStyle: 'success', customEmojiId: '44' },
+        MANUAL_TRANSFER: { buttonStyle: 'danger', customEmojiId: null },
+        WALLET: { buttonStyle: 'primary', customEmojiId: '55' },
+      },
+    });
+    const probe = await ctx.container.appearance.sendTest(tenantA, owner, {
+      idempotencyKey: 'payment-keyboard-probe',
+      botInstanceId: BOT_A,
+      keyboardProbe: true,
+    });
+    expect(probe.keyboardProbe).toBe('VERIFIED');
+    return configured;
+  }
+
+  it('uses independent wallet, card and gateway appearances on checkout, keeping the iconless retry payable', async () => {
+    await appearanceFixture();
+    const [before] = await rows(sql`SELECT count(*) FROM payments WHERE customer_id = ${maryam}`);
+    const wizard = 724;
+    const productId = await product('checkout-appearance');
+    await tapOn(wizard, `ck:${SEED_IDS.categoryA}.0`);
+    await tapOn(wizard, `p:${productId}`);
+    const [order] = await draftOrders();
+    if (order === undefined) throw new Error('an order is required');
+    await tapOn(wizard, `Z:${order.id}`);
+    expect(markupOf(edited(wizard)[0])).toContainEqual(
+      expect.objectContaining({
+        callback_data: `w:${order.id}`,
+        style: 'primary',
+        icon_custom_emoji_id: '55',
+      }),
+    );
+
+    rejectIcons.add(wizard);
+    await tapOn(wizard, `pm:${order.id}`);
+    const [first, retry] = edited(wizard);
+    const gateway = `gp:${order.id}.TONPAYS`;
+    expect(edited(wizard)).toHaveLength(2);
+    expect(markupOf(first)).toContainEqual(
+      expect.objectContaining({
+        callback_data: gateway,
+        style: 'success',
+        icon_custom_emoji_id: '44',
+      }),
+    );
+    const card = markupOf(first).find((button) => button.callback_data === `m:${order.id}`);
+    expect(card).toMatchObject({ style: 'danger' });
+    expect(card).not.toHaveProperty('icon_custom_emoji_id');
+    expect(markupOf(retry)).toContainEqual(
+      expect.objectContaining({ callback_data: gateway, style: 'success' }),
+    );
+    expect(JSON.stringify(markupOf(retry))).not.toContain('icon_custom_emoji_id');
+    expect(await rows(sql`SELECT count(*) FROM payments WHERE customer_id = ${maryam}`)).toEqual([
+      before,
+    ]);
+  });
+
+  it('uses the same per-method appearance for bonus top-ups and restores the shared bonus look on reset', async () => {
+    const configured = await appearanceFixture();
+    const open = async (screen: number) => {
+      await tapOn(screen, 'o:');
+      expect((await type('500000', 4346)).replyKey).toBe('bot.wallet.topup_method_prompt');
+      return markupOf(edited(screen)[0]).find((button) =>
+        button.callback_data?.endsWith('.TONPAYS'),
+      );
+    };
+    expect(await open(725)).toMatchObject({
+      style: 'success',
+      icon_custom_emoji_id: '44',
+      text: expect.stringContaining('هدیه'),
+    });
+    await ctx.container.settingsService.set(tenantA, owner, {
+      idempotencyKey: 'payment-appearance-reset',
+      key: 'bot.payment_method_appearance',
+      expectedVersion: configured.setting.version,
+      value: { WALLET: { buttonStyle: 'primary', customEmojiId: '55' } },
+    });
+    expect(await open(726)).toMatchObject({ style: 'danger', icon_custom_emoji_id: '22' });
+  });
+
+  it('keeps an eligible payment icon in a rich screen when rich body emoji are off', async () => {
+    await appearanceFixture();
+    await ctx.container.database.db.execute(sql`
+      INSERT INTO feature_flag_states (id, tenant_id, flag_key, enabled) VALUES
+        (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, 'rich_messages', true),
+        (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, 'rich_premium_emoji', false)
+    `);
+    await tapOn(727, 'o:');
+    expect((await type('500000', 4347)).replyKey).toBe('bot.wallet.topup_method_prompt');
+    const edit = edited(727)[0];
+    expect(edit?.body).toHaveProperty('rich_message');
+    expect(markupOf(edit)).toContainEqual(
+      expect.objectContaining({
+        callback_data: expect.stringMatching(/\.TONPAYS$/),
+        style: 'success',
+        icon_custom_emoji_id: '44',
+      }),
+    );
+  });
+
   it('restarts a top-up on the same message after the gateway refuses its amount', async () => {
     await ctx.container.database.db.execute(sql`
       UPDATE payment_gateways SET status = 'ACTIVE', min_amount_minor = 600000
@@ -924,7 +1075,11 @@ describe('the wizard is one message, edited in place', () => {
   it('a wallet renewal is answered ON its payment message: one message, edited, never a second one (FIX-08)', async () => {
     const service = await activeService('renew');
     const before = await services.findById(tenantA, service.id);
+    await appearanceFixture();
     const { quoteId, pay } = await renewalQuote(service.id, 730);
+    expect(markupOf(calls.find((call) => call.sentId === quoteId))).toContainEqual(
+      expect.objectContaining({ callback_data: pay, style: 'primary', icon_custom_emoji_id: '55' }),
+    );
 
     await tapOn(quoteId, pay);
     // Closed in place, with no buttons and no «order paid» sentence.
@@ -1325,19 +1480,6 @@ describe('the wizard is one message, edited in place', () => {
     return buttonsOf(drawn);
   }
 
-  async function setRenewMenuFlag(enabled: boolean): Promise<void> {
-    const flags = await ctx.container.featureFlags.list(tenantA, owner);
-    const current = flags.find((flag) => flag.key === 'addon_time_in_renew_menu');
-    await ctx.container.featureFlags.set(tenantA, owner, {
-      key: 'addon_time_in_renew_menu',
-      enabled,
-      expectedVersion: current?.version ?? null,
-      idempotencyKey: `renew-menu-flag-${String(updateSeq)}-${String(enabled)}`,
-      confirmKey: 'addon_time_in_renew_menu',
-      reason: 'R5C-1 integration.',
-    });
-  }
-
   it('draws «خرید زمان اضافه» only while a time package is on offer (R5C-1)', async () => {
     const service = await activeService('time-button');
     // No package at all: neither add-on button is drawn.
@@ -1371,28 +1513,52 @@ describe('the wizard is one message, edited in place', () => {
     expect(buttons).toContain(`h:${service.id}`);
   });
 
-  it('keeps the time packages in the renewal menu only while the owner’s switch is on (R5C-1)', async () => {
-    const service = await activeService('renew-switch');
-    const timeId = await addon('ADD_TIME', 'renew-switch-h');
-    const inRenewMenu = async (messageId: number) => {
-      await tapOn(messageId, `n:${service.id}`);
-      const drawn = calls.find(
+  it('keeps add-on packages in their own menus even with the legacy renewal flag enabled', async () => {
+    const service = await activeService('renew-separated');
+    const timeId = await addon('ADD_TIME', 'renew-separated-time');
+    const trafficId = await addon('ADD_TRAFFIC', 'renew-separated-traffic');
+    await ctx.container.database.db.execute(sql`
+      INSERT INTO feature_flag_states (id, tenant_id, flag_key, enabled)
+      VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, 'addon_time_in_renew_menu', true)
+    `);
+    const time = `b:${encodeIdPair(service.id, timeId)}`;
+    const traffic = `a:${encodeIdPair(service.id, trafficId)}`;
+    const open = async (messageId: number, prefix: string) => {
+      await tapOn(messageId, `${prefix}:${service.id}`);
+      const message = calls.find(
         (call) => call.method === 'editMessageText' || call.method === 'sendMessage',
       );
-      return buttonsOf(drawn).includes(`b:${encodeIdPair(service.id, timeId)}`);
+      return { buttons: buttonsOf(message), text: message?.body['text'] };
     };
-    expect(await inRenewMenu(810), 'on by default, as the menu always was').toBe(true);
-    await setRenewMenuFlag(false);
-    expect(await inRenewMenu(811)).toBe(false);
-    // They are still bought from their own button.
-    expect(await cardButtons(service.id, 812)).toContain(`h:${service.id}`);
-    await setRenewMenuFlag(true);
-    expect(await inRenewMenu(813)).toBe(true);
+
+    const renewal = await open(810, 'n');
+    expect(renewal.text).toBe('یکی از گزینه‌های تمدید را انتخاب کنید:');
+    expect(renewal.buttons.some((data) => data.startsWith('nr:'))).toBe(true);
+    expect(renewal.buttons).not.toEqual(expect.arrayContaining([time]));
+    expect(renewal.buttons).not.toEqual(expect.arrayContaining([traffic]));
+    expect((await open(811, 'h')).buttons).toContain(time);
+    expect((await open(812, 'v')).buttons).toContain(traffic);
+    await ctx.container.templatesService.set(tenantA, owner, {
+      key: 'bot.service.renew_choose',
+      body: 'پلن تمدید سرویس را انتخاب کنید.',
+      expectedVersion: null,
+      expectedRevision: null,
+      idempotencyKey: 'custom-renew-prompt',
+    });
+    expect((await open(813, 'n')).text).toBe('پلن تمدید سرویس را انتخاب کنید.');
+    expect(
+      await rows(sql`SELECT enabled FROM feature_flag_states
+      WHERE tenant_id = ${tenantA.tenantId} AND flag_key = 'addon_time_in_renew_menu'`),
+    ).toEqual([{ enabled: true }]);
+    expect(
+      (await ctx.container.featureFlags.list(tenantA, owner)).map((flag) => flag.key),
+    ).not.toContain('addon_time_in_renew_menu');
   });
 
   it('buys a package on ONE message, and the receipt carries every figure (R5C-1)', async () => {
     const service = await activeService('addon-one');
     const before = await services.findById(tenantA, service.id);
+    await appearanceFixture();
     const addonId = await addon('ADD_TRAFFIC', 'addon-one');
     const walletBefore = await ctx.container.wallet.balance(tenantA, owner, maryam);
 
@@ -1410,6 +1576,9 @@ describe('the wizard is one message, edited in place', () => {
     ]);
     const pay = buttonsOf(edited(820)[0]).find((data) => data.startsWith('w:'));
     if (pay === undefined) throw new Error('no wallet button on the quote');
+    expect(markupOf(edited(820)[0])).toContainEqual(
+      expect.objectContaining({ callback_data: pay, style: 'primary', icon_custom_emoji_id: '55' }),
+    );
 
     // 3. The wallet button: the same message says the package is being applied.
     await tapOn(820, pay);

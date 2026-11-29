@@ -301,7 +301,7 @@ function TopUp({ wallet }: { wallet: MiniAppWalletResponse }) {
             <button
               key={route.provider}
               type="button"
-              className="method"
+              className={`method method-${route.buttonStyle ?? 'default'}`}
               disabled={busy}
               onClick={() => void request(route)}
             >

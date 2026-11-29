@@ -89,6 +89,12 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_state_unknown': 'نامشخص',
   'web.payment_method': 'روش',
   'web.payment_method_wallet': 'کیف پول',
+  'web.payment_appearance_title': 'ظاهر دکمهٔ پرداخت',
+  'web.payment_appearance_description':
+    'رنگ دکمه و شکلک پریمیوم این روش پرداخت را تنظیم کنید. شکلک در تلگرام و پس از تأیید امکان استفاده برای ربات نمایش داده می‌شود.',
+  'web.payment_appearance_inherit': 'استفاده از تنظیم مشترک',
+  'web.payment_appearance_reset': 'بازگشت به تنظیم مشترک',
+  'web.payment_appearance_custom_icon': 'شناسهٔ شکلک سفارشی',
   'web.payment_method_manual': 'کارت به کارت',
   'web.payment_method_gateway': 'درگاه',
   'web.payment_amount': 'مبلغ',

@@ -197,10 +197,11 @@ describe('the service-actions flow of the Telegram bot, as it answers today', ()
     return found;
   };
 
-  it('answers the renew menu: a renewal of the same plan and, when offered, time packages', async () => {
+  it('keeps the renewal plan separate from configured add-ons', async () => {
     pin('renew.menu_plan_only', await turn(rig.tap(`n:${service.id}`, CUSTOMER)));
     await offer('time', 'ADD_TIME');
-    pin('renew.menu_with_time_package', await turn(rig.tap(`n:${service.id}`, CUSTOMER)));
+    await offer('traffic', 'ADD_TRAFFIC');
+    pin('renew.menu_with_addons_configured', await turn(rig.tap(`n:${service.id}`, CUSTOMER)));
   });
 
   it('walks an extra-traffic purchase: choice, quote, confirm', async () => {
@@ -250,19 +251,18 @@ function expectedViews(): Record<string, View> {
     'renew.menu_plan_only': {
       intent: 'SERVICE_RENEW',
       key: 'bot.service.renew_choose',
-      text: '💊 یکی از گزینه\u200cهای تمدید یا افزایش زمان را انتخاب کنید:',
+      text: 'یکی از گزینه\u200cهای تمدید را انتخاب کنید:',
       buttons: [
         [['🔄 تمدید پلن ماهانه — 250,000 تومان', 'nr:<id>']],
         [['🔙 بازگشت به مشخصات سرویس', 'sv:<id>']],
       ],
     },
-    'renew.menu_with_time_package': {
+    'renew.menu_with_addons_configured': {
       intent: 'SERVICE_RENEW',
       key: 'bot.service.renew_choose',
-      text: '💊 یکی از گزینه\u200cهای تمدید یا افزایش زمان را انتخاب کنید:',
+      text: 'یکی از گزینه\u200cهای تمدید را انتخاب کنید:',
       buttons: [
         [['🔄 تمدید پلن ماهانه — 250,000 تومان', 'nr:<id>']],
-        [['۳۰ روز — 80,000 تومان', 'b:<pair>']],
         [['🔙 بازگشت به مشخصات سرویس', 'sv:<id>']],
       ],
     },

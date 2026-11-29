@@ -125,6 +125,21 @@ attempt's invoice id, reference and exact amount, approves); one per-route secre
 direction with its own prefix; the base URL is https-only through the installation's URL policy,
 frozen on each attempt, and changed only while the route is DISABLED. The route ships DISABLED.
 
+**Payment button appearance (v1.1.1 candidate).** Web Admin → Payment methods →
+a gateway or Wallet → Button appearance. Reading requires `settings.view` and saving
+requires `settings.edit` in that tenant. Style and icon inherit independently from the
+shared Telegram button settings. Inheritance follows the button's role, including
+bonus top-ups. “No icon” hides the shared icon for that method. Mini App checkout
+and reseller web top-ups display explicit method colors. Telegram's verified
+keyboard capability controls the display of native emoji icons.
+
+The additive `bot.payment_method_appearance` registry entry uses existing tenant
+settings storage and needs no migration. Upgrading keeps the shared settings.
+Rolling back to v1.1.0 leaves the new values stored and uses its shared appearance.
+The retired `addon_time_in_renew_menu` key no longer controls the renewal menu.
+Existing rows and renewal template overrides remain in the database. Rolling back
+to v1.1.0 restores its interpretation of the saved flag.
+
 ## Phone verification (R11 B7, NEXA v095 PR-4)
 
 A customer verifies their OWN phone number by sharing their Telegram contact («📞 Share

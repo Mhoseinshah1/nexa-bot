@@ -7,6 +7,7 @@ import {
   type InlineButtonIcons,
   type InlineButtonStyles,
   type TemplateValues,
+  type PaymentMethodAppearances,
 } from '@nexa/contracts';
 import type { CustomerButtonLabel } from './ports.js';
 
@@ -62,6 +63,7 @@ export function inlineDataLabel(
  */
 export interface InlineButtonStyleReader {
   stylesFor(scope: ScopeContext): Promise<InlineButtonStyles>;
+  paymentMethodAppearancesFor?(scope: ScopeContext): Promise<PaymentMethodAppearances>;
   /**
    * UX Batch 01, item 2: each product category's own colour (`bot.category_colors`), read
    * only for a keyboard that carries a category button. Absent in a stand-in, which draws

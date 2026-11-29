@@ -299,6 +299,17 @@ h2 {
 .method-on {
   outline: 2px solid var(--accent);
 }
+.method-primary {
+  border-color: #3390ec;
+}
+.method-success {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+.method-danger {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
 .method:disabled {
   opacity: 0.55;
   cursor: default;

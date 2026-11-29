@@ -212,7 +212,7 @@ function Methods({
             role="radio"
             aria-checked={provider === route.provider}
             disabled={route.paysInChat}
-            className={`rp-option${provider === route.provider ? ' on' : ''}`}
+            className={`rp-option${provider === route.provider ? ' on' : ''} rp-option-${route.buttonStyle ?? 'default'}`}
             onClick={() => onPick(route.provider)}
           >
             <span>

@@ -380,6 +380,7 @@ export function PaymentGatewaysPage({
   panel,
   provider,
   extraActions,
+  listActions,
 }: {
   denied: boolean;
   mayEdit: boolean;
@@ -397,6 +398,7 @@ export function PaymentGatewaysPage({
   provider?: PaymentGatewayProvider;
   /** Extra controls drawn beside the route's own actions (card-to-card: add a card). */
   extraActions?: ReactNode;
+  listActions?: ReactNode;
   /** The Configuration / Health tab strip (program §11), drawn under the page head. */
   tabs?: ReactNode;
   /**
@@ -1108,7 +1110,12 @@ export function PaymentGatewaysPage({
         // card) and no count chip — the roster is the software's fixed list, not a server total.
         <PageHead
           title={t('web.payment_gateways_title')}
-          actions={<ListFreshness query={gateways} hidden={denied} />}
+          actions={
+            <>
+              {listActions}
+              <ListFreshness query={gateways} hidden={denied} />
+            </>
+          }
         />
       )}
       {tabs}

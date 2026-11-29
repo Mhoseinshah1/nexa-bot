@@ -137,6 +137,7 @@ export async function topupChooser(
       ...(route.giftPercent > 0
         ? inlineLabel('payment.route_gift', { name: route.name, percent: route.giftPercent })
         : inlineLabel('payment.route', { name: route.name })),
+      paymentMethod: route.provider,
       data: `${TOPUP_ROUTE_CALLBACK_PREFIX}${captureId}.${route.provider}`,
     });
   }

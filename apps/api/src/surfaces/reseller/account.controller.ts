@@ -134,11 +134,13 @@ export class ResellerAccountController {
       return { outcome: 'ABOVE_MAXIMUM', maximum: wire(quoted.maximum) };
     }
     const routes = await this.container.miniApp.checkout.topupRoutes(context.scope, quoted.routes);
+    const appearance = await this.container.miniApp.paymentMethodAppearancesFor(context.scope);
     return {
       outcome: 'ROUTES',
       amount: wire(quoted.amount),
       routes: routes.map((route) => ({
         provider: route.provider,
+        buttonStyle: appearance[route.provider]?.buttonStyle,
         kind: route.kind,
         name: route.name,
         paysInChat: route.paysInChat,

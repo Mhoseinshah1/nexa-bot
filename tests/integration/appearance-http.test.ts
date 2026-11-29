@@ -453,6 +453,44 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
     ]);
   });
 
+  it('validates payment icon ids and makes them available to the keyboard probe', async () => {
+    const owner = await cookieFor('unbound', 'the-unbound-password');
+    const path = CONTROL_ROUTES.setting('bot.payment_method_appearance');
+    const key = 'payment-appearance';
+    expect(
+      (
+        await post(path, owner, {
+          idempotencyKey: key,
+          expectedVersion: null,
+          value: { TETRAPAY: { customEmojiId: 32 } },
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await post(path, owner, {
+          idempotencyKey: key,
+          expectedVersion: null,
+          value: {
+            TETRAPAY: { customEmojiId: ID, buttonStyle: 'success' },
+            TELEGRAM_STARS: { customEmojiId: null, buttonStyle: 'default' },
+          },
+        })
+      ).statusCode,
+    ).toBe(201);
+
+    const verification = await post(APPEARANCE_ROUTES.test, owner, {
+      idempotencyKey: 'payment-keyboard-ids',
+      botInstanceId: BOT_A1,
+      verifyEmojiIds: true,
+    });
+    expect(verification.statusCode).toBe(201);
+    expect(calls).toEqual([{ method: 'getCustomEmojiStickers', body: { custom_emoji_ids: [ID] } }]);
+    expect(await api.container.appearance.view(tenantB, adminActorFor(ownerB))).not.toHaveProperty(
+      'hasKeyboardEmojiIds',
+    );
+  });
+
   it('requires an echoed keyboard icon, preserves the text verdict and scopes the proof to one bot', async () => {
     const owner = await cookieFor('owner', 'the-owners-real-password');
     const unbound = await cookieFor('unbound', 'the-unbound-password');

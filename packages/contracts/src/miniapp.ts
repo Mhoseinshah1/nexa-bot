@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { INLINE_BUTTON_STYLES } from './inline-buttons.js';
 import { moneySchema } from './money.js';
 import { ORDER_PURPOSES, ORDER_STATES } from './commerce.js';
 import { SERVICE_STATES, USAGE_CHART_RANGES_DAYS } from './provisioning.js';
@@ -483,6 +484,7 @@ export const miniAppPaymentRoutesResponseSchema = z.object({
     sufficient: z.boolean(),
     /** What a top-up would have to add; null when sufficient. */
     shortfall: moneySchema.nullable(),
+    buttonStyle: z.enum(INLINE_BUTTON_STYLES).optional(),
   }),
   /** Exactly the routes the bot would draw for this order, in the same order. */
   routes: z.array(
@@ -490,6 +492,7 @@ export const miniAppPaymentRoutesResponseSchema = z.object({
       provider: z.enum(PAYMENT_GATEWAY_PROVIDERS),
       kind: z.enum(MINIAPP_ROUTE_KINDS),
       name: z.string(),
+      buttonStyle: z.enum(INLINE_BUTTON_STYLES).optional(),
       /**
        * True for a route whose invoice is a message in the bot's chat (Stars, a Telegram-bound
        * gateway): the customer pays there, and the mini app says so.
@@ -935,6 +938,7 @@ export const miniAppTopupQuoteResponseSchema = z.discriminatedUnion('outcome', [
         provider: z.enum(PAYMENT_GATEWAY_PROVIDERS),
         kind: z.enum(MINIAPP_ROUTE_KINDS),
         name: z.string(),
+        buttonStyle: z.enum(INLINE_BUTTON_STYLES).optional(),
         paysInChat: z.boolean(),
         /** The route's top-up gift, as a whole percent; 0 for none. */
         giftPercent: z.number().int(),

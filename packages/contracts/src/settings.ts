@@ -168,6 +168,7 @@ import {
   inlineButtonIconsSchema,
   inlineButtonStylesSchema,
 } from './inline-buttons.js';
+import { paymentMethodAppearancesSchema } from './payment-method-appearance.js';
 import {
   FX_FRESH_TTL_SECONDS_DEFAULT,
   FX_FRESH_TTL_SECONDS_MAX,
@@ -2147,6 +2148,20 @@ export const SETTINGS = [
     defaultValue: {},
     configures: null,
     // Empty is not "no buttons": every button is then drawn without an icon.
+    zeroMeaning: 'LITERAL',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'bot.payment_method_appearance',
+    description:
+      'Per-method Telegram payment button style and premium icon, keyed by payment method. ' +
+      'Omitted fields inherit the shared button configuration. A null icon hides it. ' +
+      'This setting is independent of payment routing and gateway credentials.',
+    schema: paymentMethodAppearancesSchema,
+    defaultValue: {},
+    configures: null,
     zeroMeaning: 'LITERAL',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',

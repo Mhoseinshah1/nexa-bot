@@ -686,12 +686,23 @@ describe('the mini-app surface', () => {
       expect(draft).toMatchObject({ state: 'DRAFT', purpose: 'NEW_SERVICE' });
       expect(draft.total).toEqual({ amountMinor: '250000', currency: 'IRT' });
 
+      await ctx.container.settingsService.set(tenantA, owner, {
+        key: 'bot.payment_method_appearance',
+        value: { WALLET: { buttonStyle: 'success', customEmojiId: '44' } },
+        expectedVersion: null,
+        idempotencyKey: 'miniapp-wallet-appearance',
+      });
       const routes = miniAppPaymentRoutesResponseSchema.parse(
         JSON.parse(
           (await call(token, 'GET', MINIAPP_ROUTES.orderRoutes, { orderId: draft.id })).body,
         ),
       );
-      expect(routes.wallet).toMatchObject({ sufficient: true, shortfall: null });
+      expect(routes.wallet).toMatchObject({
+        sufficient: true,
+        shortfall: null,
+        buttonStyle: 'success',
+      });
+      expect(routes.wallet).not.toHaveProperty('customEmojiId');
 
       const paid = await call(token, 'POST', MINIAPP_ROUTES.orderPayWallet, { orderId: draft.id });
       expect(paid.statusCode, paid.body).toBe(201);
