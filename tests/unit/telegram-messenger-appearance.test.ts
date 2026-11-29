@@ -410,6 +410,28 @@ describe('fallback', () => {
 });
 
 describe('the eligibility probe', () => {
+  it('reports missing keyboard stickers separately from the message eligibility result', async () => {
+    const button = '900000000002';
+    const { appearance } = reader([], { payment: ID });
+    const { messenger, calls, respondWith } = harness({ [PLAIN_KEY]: BODY }, appearance);
+    respondWith([{ status: 200, body: { ok: true, result: [{ custom_emoji_id: ID }] } }, OK]);
+    expect(
+      await messenger.sendAppearanceProbe(scope, {
+        chatId: '42',
+        botInstanceId: botB,
+        templateKey: PLAIN_KEY,
+        verifyEmojiIds: true,
+        buttonEmojiIds: [button],
+      }),
+    ).toMatchObject({
+      outcome: 'SENT',
+      decoratedSlots: 1,
+      emojiIdCheck: { status: 'CHECKED', missingSlots: [], missingButtonIds: [button] },
+    });
+    expect(calls[0]?.body).toEqual({ custom_emoji_ids: [ID, button] });
+    expect(calls[1]?.body['entities']).toHaveLength(1);
+  });
+
   it('decorates every configured slot whatever the bot proved, and reads Telegram’s answer into the closed vocabulary', async () => {
     const { appearance } = reader([], { payment: ID, success: '2' });
     const { messenger, calls, events, respondWith } = harness({ [PLAIN_KEY]: BODY }, appearance, {

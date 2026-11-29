@@ -575,6 +575,7 @@ function TestCard({
     onError: (error: unknown) => submission.settleOn(error),
   });
   const missingSlots = test.data?.emojiIdCheck?.missingSlots ?? [];
+  const missingButtonIds = test.data?.emojiIdCheck?.missingButtonIds ?? [];
 
   return (
     <Card title={t('web.appearance_test_title')}>
@@ -609,6 +610,16 @@ function TestCard({
         <Banner tone="warn">
           {t('web.appearance_emoji_missing_slots')}{' '}
           {new Intl.ListFormat('fa-IR').format(missingSlots.map((slot) => t(SLOT_LABEL[slot])))}
+        </Banner>
+      )}
+      {missingButtonIds.length > 0 && (
+        <Banner tone="warn">
+          {t('web.appearance_emoji_missing_buttons')}{' '}
+          {missingButtonIds.map((id) => (
+            <span key={id}>
+              <Ltr>{id}</Ltr>{' '}
+            </span>
+          ))}
         </Banner>
       )}
       {mayEdit && (

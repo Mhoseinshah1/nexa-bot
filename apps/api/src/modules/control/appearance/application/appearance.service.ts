@@ -59,6 +59,7 @@ export const APPEARANCE_TEST_TEMPLATE = 'bot.appearance.test_message' as const;
 export interface AppearanceServiceDeps {
   readonly repository: AppearanceRepository;
   readonly probe: AppearanceProbeSender;
+  readonly buttonEmojiIds?: (scope: TenantContext) => Promise<readonly string[]>;
   readonly admins: AppearanceAdminReader;
   readonly guard: PermissionGuard;
   readonly uow: UnitOfWork<TransactionScope>;
@@ -365,6 +366,8 @@ export class AppearanceService {
         'No slot carries a custom emoji yet, so a test would prove nothing. Set one first.',
       );
     }
+    const buttonEmojiIds =
+      command.verifyEmojiIds === true ? await this.deps.buttonEmojiIds?.(scope) : undefined;
 
     // The claim, committed BEFORE the Telegram call.
     await runAuthorizedMutation(
@@ -392,6 +395,7 @@ export class AppearanceService {
       botInstanceId,
       templateKey: APPEARANCE_TEST_TEMPLATE,
       ...(command.verifyEmojiIds === true ? { verifyEmojiIds: true } : {}),
+      ...(buttonEmojiIds === undefined ? {} : { buttonEmojiIds }),
     });
     const testedAt = this.deps.clock.now();
     // A message that carried no custom emoji proves nothing — refused above, and guarded

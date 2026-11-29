@@ -6757,6 +6757,18 @@ export function createContainer(
     // The SAME messenger every customer message goes through: the test message is decorated
     // by the same renderer, sent by the same transport, and read by the same classification.
     probe: customerMessenger,
+    buttonEmojiIds: async (scope) => {
+      const [inline, categories] = await Promise.all([
+        settingsResolver.valueOf<InlineButtonIcons>(scope, 'bot.inline_button_icons'),
+        settingsResolver.valueOf<CategoryIcons>(scope, 'bot.category_icons'),
+      ]);
+      return [
+        ...Object.values(inline).filter((id) => id !== undefined),
+        ...Object.values(categories).flatMap(({ before }) =>
+          before === undefined ? [] : [before],
+        ),
+      ];
+    },
     admins: {
       telegramUserIdOf: async (scope, adminId) =>
         (await admins.findById(scope, adminId as AdminId))?.telegramUserId ?? null,

@@ -656,6 +656,7 @@ export interface AppearanceProbeResult {
   readonly emojiIdCheck?: {
     readonly status: 'CHECKED' | 'UNAVAILABLE';
     readonly missingSlots: AppearanceSlot[];
+    readonly missingButtonIds?: string[];
   };
 }
 
@@ -664,6 +665,7 @@ export interface AppearanceProbeMessage {
   readonly botInstanceId: BotInstanceId;
   readonly templateKey: TemplateKey;
   readonly verifyEmojiIds?: boolean;
+  readonly buttonEmojiIds?: readonly string[];
 }
 
 /**

@@ -960,19 +960,23 @@ export async function telegramExistingCustomEmoji(
   request: Omit<TelegramSendRequest, 'body' | 'method'>,
   ids: readonly string[],
 ): Promise<ReadonlySet<string> | null> {
-  if (ids.length === 0) return new Set();
-  const call = await telegramCall({
-    ...request,
-    method: 'getCustomEmojiStickers',
-    body: { custom_emoji_ids: [...new Set(ids)] },
-  });
-  if (call.outcome !== 'SUCCEEDED' || !Array.isArray(call.result)) return null;
+  const unique = [...new Set(ids)];
   const seen = new Set<string>();
-  for (const entry of call.result as unknown[]) {
-    if (typeof entry !== 'object' || entry === null) return null;
-    const id = (entry as Record<string, unknown>)['custom_emoji_id'];
-    if (typeof id !== 'string' || !ids.includes(id)) return null;
-    seen.add(id);
+  // Telegram accepts at most 200 IDs per lookup.
+  for (let offset = 0; offset < unique.length; offset += 200) {
+    const batch = unique.slice(offset, offset + 200);
+    const call = await telegramCall({
+      ...request,
+      method: 'getCustomEmojiStickers',
+      body: { custom_emoji_ids: batch },
+    });
+    if (call.outcome !== 'SUCCEEDED' || !Array.isArray(call.result)) return null;
+    for (const entry of call.result as unknown[]) {
+      if (typeof entry !== 'object' || entry === null) return null;
+      const id = (entry as Record<string, unknown>)['custom_emoji_id'];
+      if (typeof id !== 'string' || !batch.includes(id)) return null;
+      seen.add(id);
+    }
   }
   return seen;
 }

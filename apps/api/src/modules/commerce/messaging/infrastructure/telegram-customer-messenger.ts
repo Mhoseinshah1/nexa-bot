@@ -1608,19 +1608,25 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         : await this.appearance.configuredDecoration(scope);
     let emojiIdCheck: AppearanceProbeResult['emojiIdCheck'];
     if (message.verifyEmojiIds) {
+      const buttonIds = [...new Set(message.buttonEmojiIds ?? [])];
       const found = await telegramExistingCustomEmoji(
         {
           token,
           apiBaseUrl: this.apiBaseUrl,
           timeoutMs: this.timeoutMs,
         },
-        [...decoration.customEmoji.values()],
+        [...decoration.customEmoji.values(), ...buttonIds],
       );
       const missingSlots =
         found === null
           ? []
           : [...decoration.customEmoji].filter(([, id]) => !found.has(id)).map(([slot]) => slot);
-      emojiIdCheck = { status: found === null ? 'UNAVAILABLE' : 'CHECKED', missingSlots };
+      const missingButtonIds = found === null ? [] : buttonIds.filter((id) => !found.has(id));
+      emojiIdCheck = {
+        status: found === null ? 'UNAVAILABLE' : 'CHECKED',
+        missingSlots,
+        ...(missingButtonIds.length === 0 ? {} : { missingButtonIds }),
+      };
       if (missingSlots.length > 0) {
         return {
           outcome: 'REJECTED',
