@@ -101,6 +101,7 @@ import { laneNeededNamesByPanel, neededNamesByPanel } from './inventory-resoluti
 import { canonicalLegacyUsername } from '../../legacy-import/application/legacy-service-matching.js';
 import { NxpkgImportRefused } from './nxpkg-panel-binding.js';
 import { ownershipHoldDigest } from './nxpkg-ownership.js';
+import { mirzaCustomerNote } from '../domain/mirza-customer-note.js';
 import type {
   LegacyAdoptionCandidate,
   LegacyAdoptionOutcome,
@@ -328,6 +329,8 @@ export interface LegacyImportInput {
    * `DRY_RUN_MISMATCH` exactly as before (the CLI, and an approval from before the hold).
    */
   readonly inventoryHold?: { readonly digest: string; readonly invoices: number };
+  /** The invoice-archive read set bound to the approved source, including private cells. */
+  readonly invoiceArchiveFingerprint?: string;
 }
 
 /**
@@ -488,6 +491,7 @@ export interface ApplyTallies {
        * for a person to look at (`adoptionReviewFlag`). Informational: not an attention item.
        */
       flaggedForReview: number;
+      notesOverLimit?: number;
     };
     /** Mirza PR5: the ONE outcome each live invoice got this run (Σ = live invoices). */
     outcomes: Record<LegacyServiceOutcome, number>;
@@ -571,6 +575,9 @@ export function applyOutcomeRecord(
       released: a.released,
     },
     attention,
+    ...(tallies.services.adoption.notesOverLimit
+      ? { notesOverLimit: tallies.services.adoption.notesOverLimit }
+      : {}),
   };
 }
 
@@ -590,6 +597,23 @@ function holdDigestOf(input: LegacyImportInput): string | null {
   return input.ownershipHold === undefined
     ? null
     : ownershipHoldDigest(input.ownershipHold, input.ownershipDecisionsDigest ?? null);
+}
+
+function importedCustomerNote(
+  archive: { readonly owner: string; readonly note: string } | undefined,
+  invoice: { readonly idUser: string | null },
+  customer: { readonly telegramUserId: string },
+) {
+  const ownsInvoice =
+    archive?.owner === invoice.idUser && archive.owner === customer.telegramUserId;
+  return mirzaCustomerNote(ownsInvoice ? archive.note : null);
+}
+
+/** A resumed run still reports notes it skipped before the interruption. */
+function matchesAdoption(outcome: LegacyAdoptionOutcome): boolean {
+  return (
+    outcome.kind === 'ADOPTED' || (outcome.kind === 'ALREADY_ADOPTED' && !outcome.sourceChanged)
+  );
 }
 
 /** The `.nxpkg` ownership hold, as `prepare` takes it; absent for every other source. */
@@ -1460,6 +1484,7 @@ export class LegacyImporterService {
           PENDING: 0,
           KEPT_AS_HISTORY: 0,
           flaggedForReview: 0,
+          notesOverLimit: 0,
         },
         outcomes: Object.fromEntries(LEGACY_SERVICE_OUTCOMES.map((o) => [o, 0])) as Record<
           LegacyServiceOutcome,
@@ -1544,6 +1569,7 @@ export class LegacyImporterService {
             imported,
             shapeIds,
             tallies,
+            gate?.expectation.invoiceArchiveFingerprint ?? input.invoiceArchiveFingerprint ?? null,
           ),
         () => prepared.plan.services.length,
       );
@@ -1729,6 +1755,7 @@ export class LegacyImporterService {
       unconfirmed: 0,
       released: 0,
     };
+    let notesOverLimit = 0;
     // A lane run of this source left RUNNING (a crash after its approvals settled) is resumed
     // and finished even when nothing waits any more: never left RUNNING, never reported as
     // NOTHING_TO_ADOPT over adoptions it made (adopt-lane review P2-4).
@@ -1876,12 +1903,19 @@ export class LegacyImporterService {
           decision.category === 'ADOPTION_ELIGIBLE' ? [invoice.idInvoice] : [],
         ),
       );
+      const archiveNotes = await this.archiveNotes(
+        scope,
+        snapshot.fingerprint,
+        input.invoiceArchiveFingerprint ?? null,
+        keys,
+      );
       for (const { invoice, decision } of mine) {
         if (decision.category !== 'ADOPTION_ELIGIBLE') continue;
         const before = prior.get(invoice.idInvoice);
         if (before !== undefined && isReviewClosedToRerun(before)) continue;
         const who = invoice.idUser === null ? undefined : lane.imported.get(invoice.idUser);
         if (who === undefined) continue;
+        const note = importedCustomerNote(archiveNotes.get(invoice.idInvoice), invoice, who);
         const outcome = await this.adoptEligible(
           scope,
           actor,
@@ -1892,7 +1926,9 @@ export class LegacyImporterService {
           lane.shapes,
           inventories,
           laneSoldAt.get(invoice.idInvoice) ?? null,
+          note.note,
         );
+        if (note.overLimit && matchesAdoption(outcome)) notesOverLimit += 1;
         eligibleResults.set(invoice.idInvoice, { kind: 'ADOPTION', outcome });
       }
       // 5. Each claimed approval settled: ADOPTED with the service the map names, or OPEN
@@ -1916,6 +1952,7 @@ export class LegacyImporterService {
       met: lane.review.approvals.length,
       claimed: claimedCount.n,
       stillUnresolved,
+      notesOverLimit,
       ...approvals,
     };
     const finished = await this.finish(
@@ -2670,6 +2707,7 @@ export class LegacyImporterService {
     imported: ReadonlyMap<string, { telegramUserId: string; customerId: string }>,
     shapes: ReadonlyMap<string, { id: string; resolved: boolean }>,
     tallies: ApplyTallies,
+    invoiceArchiveFingerprint: string | null,
   ): Promise<void> {
     const importedUsers = new Map(
       [...imported.entries()].map(([legacyId, w]) => [legacyId, w.telegramUserId]),
@@ -2798,12 +2836,10 @@ export class LegacyImporterService {
     const eligibleResults = new Map<string, EligibleResult>();
     // The ORIGINAL purchase dates, from the invoice archive the apply recorded before writing
     // anything: an attached service's order is settled when the customer bought it.
-    const soldAt = await this.deps.serviceCandidates.latestArchiveSoldAt(
-      scope,
-      decided.services.flatMap(({ invoice, decision }) =>
-        decision.category === 'ADOPTION_ELIGIBLE' ? [invoice.idInvoice] : [],
-      ),
+    const eligibleKeys = decided.services.flatMap(({ invoice, decision }) =>
+      decision.category === 'ADOPTION_ELIGIBLE' ? [invoice.idInvoice] : [],
     );
+    const soldAt = await this.deps.serviceCandidates.latestArchiveSoldAt(scope, eligibleKeys);
     /*
      * NEXA v096 PR-2: the order of the decisions is fixed first (closed, kept, pending, no
      * customer — nothing written), then the adoptions run a few at a time per panel
@@ -2821,10 +2857,17 @@ export class LegacyImporterService {
             { category: 'ADOPTION_ELIGIBLE' }
           >;
           readonly who: { readonly telegramUserId: string; readonly customerId: string };
+          readonly note: ReturnType<typeof mirzaCustomerNote>;
           job: number;
         };
     const steps: EligibleStep[] = [];
     const jobs: Extract<EligibleStep, { kind: 'ADOPT' }>[] = [];
+    const archiveNotes = await this.archiveNotes(
+      scope,
+      snapshot.fingerprint,
+      invoiceArchiveFingerprint,
+      eligibleKeys,
+    );
     for (const { invoice, decision } of decided.services) {
       if (decision.category !== 'ADOPTION_ELIGIBLE') continue;
       const before = prior.get(invoice.idInvoice);
@@ -2846,7 +2889,8 @@ export class LegacyImporterService {
       }
       const who = invoice.idUser === null ? undefined : imported.get(invoice.idUser);
       if (who === undefined) continue;
-      const step = { kind: 'ADOPT' as const, invoice, decision, who, job: jobs.length };
+      const note = importedCustomerNote(archiveNotes.get(invoice.idInvoice), invoice, who);
+      const step = { kind: 'ADOPT' as const, invoice, decision, who, note, job: jobs.length };
       jobs.push(step);
       steps.push(step);
     }
@@ -2911,6 +2955,7 @@ export class LegacyImporterService {
               shapes,
               prepared.inventories,
               soldAt.get(job.invoice.idInvoice) ?? null,
+              job.note.note,
             ),
           );
           let outcomes: LegacyAdoptionOutcome[];
@@ -2950,6 +2995,10 @@ export class LegacyImporterService {
       adoptions += 1;
       // P6 wrote the invoice's map row for every one of these; P7 records nothing here.
       tallies.services.adoption[outcome.kind] += 1;
+      if (step.note.overLimit && matchesAdoption(outcome)) {
+        tallies.services.adoption.notesOverLimit =
+          (tallies.services.adoption.notesOverLimit ?? 0) + 1;
+      }
       if (outcome.kind === 'ADOPTED' && (outcome.reviewFlag ?? null) !== null) {
         tallies.services.adoption.flaggedForReview += 1;
       }
@@ -3210,6 +3259,7 @@ export class LegacyImporterService {
     inventories: ReadonlyMap<string, LegacyInventoryRead>,
     /** The invoice's original purchase time (the archive's `time_sell`), or null when unread. */
     legacyPurchasedAt: Date | null,
+    customerNote: string | null,
   ): LegacyAdoptionCandidate {
     // Navigation only (owner rule 2026-10-18): a mapped product, its shape's hidden product
     // when that product is gone, or the shape's hidden product — never a condition.
@@ -3237,6 +3287,7 @@ export class LegacyImporterService {
       providerUsername: decision.providerUsername,
       product,
       legacyPurchasedAt,
+      customerNote,
       runtime:
         facts === undefined || read === undefined || !read.ok || !read.complete
           ? null
@@ -3247,6 +3298,21 @@ export class LegacyImporterService {
               subscriptionUrl: facts.subscriptionUrl,
             },
     };
+  }
+
+  private async archiveNotes(
+    scope: TenantContext,
+    sourceFingerprint: string,
+    readSetFingerprint: string | null,
+    keys: readonly string[],
+  ) {
+    if (readSetFingerprint === null) return new Map<string, { owner: string; note: string }>();
+    return this.deps.serviceCandidates.archiveCustomerNotes(
+      scope,
+      sourceFingerprint,
+      readSetFingerprint,
+      keys,
+    );
   }
 
   /** Mirza PR5 — the candidate rows: insert, or re-decide under the row lock. */

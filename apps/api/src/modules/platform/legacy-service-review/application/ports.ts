@@ -133,6 +133,13 @@ export interface LegacyServiceCandidateStore {
     keys: readonly string[],
     tx?: TransactionScope,
   ): Promise<ReadonlyMap<string, Date>>;
+  /** Private facts of the approved invoice archive snapshot, for service creation only. */
+  archiveCustomerNotes(
+    scope: TenantContext,
+    sourceFingerprint: string,
+    readSetFingerprint: string,
+    keys: readonly string[],
+  ): Promise<ReadonlyMap<string, { readonly owner: string; readonly note: string }>>;
   insert(
     scope: TenantContext,
     row: LegacyServiceOutcomeWrite & {

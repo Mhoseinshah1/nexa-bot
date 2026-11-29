@@ -617,12 +617,16 @@ export class NxpkgMigrationAdapters
     input: {
       readonly importLegacyRunId: string;
       readonly inventoryHold: { readonly digest: string; readonly invoices: number } | null;
+      readonly invoiceArchiveFingerprint?: string;
     },
   ): Promise<LegacyMigrationAdoptReport> {
     return this.withPackage(context, async (opened) => {
       const run = await this.run('adopt-approved', context, opened, {
         inventoryHold: input.inventoryHold,
         expectedApplyRunId: input.importLegacyRunId,
+        ...(input.invoiceArchiveFingerprint === undefined
+          ? {}
+          : { invoiceArchiveFingerprint: input.invoiceArchiveFingerprint }),
       });
       const report = run.report;
       const approvals = (report.sections['approvals'] ?? {}) as {
@@ -635,6 +639,7 @@ export class NxpkgMigrationAdapters
         readonly withdrawnDuringRun?: unknown;
         readonly unconfirmed?: unknown;
         readonly released?: unknown;
+        readonly notesOverLimit?: unknown;
       };
       const provider = (report.sections['provider'] ?? {}) as {
         readonly panelsRead?: unknown;
@@ -647,6 +652,9 @@ export class NxpkgMigrationAdapters
         importLegacyRunId: input.importLegacyRunId,
         approvals: countOf(approvals.met),
         adopted: countOf(approvals.executed),
+        ...(countOf(approvals.notesOverLimit) === 0
+          ? {}
+          : { notesOverLimit: countOf(approvals.notesOverLimit) }),
         stillUnresolved: countOf(approvals.stillUnresolved),
         refused: codeCountsOf(approvals.refused),
         left: codeCountsOf(approvals.left),
@@ -687,10 +695,14 @@ export class NxpkgMigrationAdapters
       const v2 = (run.report as { finalV2?: unknown }).finalV2 as
         | {
             verdict?: { holds?: unknown; failedSections?: unknown; failedInvariants?: unknown };
+            sections?: {
+              usersWallets?: UsersWalletsSection;
+              applyRun?: { notesOverLimit?: number };
+            };
           }
         | undefined;
-      const usersWallets = (v2 as { sections?: { usersWallets?: UsersWalletsSection } } | undefined)
-        ?.sections?.usersWallets;
+      const usersWallets = v2?.sections?.usersWallets;
+      const notesOverLimit = countOf(v2?.sections?.applyRun?.notesOverLimit);
       const strings = (value: unknown): string[] =>
         Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
       // NEXA v096 PR-1: the demotions the apply run accepted, for the operator's import result.
@@ -721,6 +733,7 @@ export class NxpkgMigrationAdapters
           quarantined: 0,
         })),
         history: [...input.history],
+        ...(notesOverLimit === 0 ? {} : { notesOverLimit }),
         ...(demotions?.success === true ? { demotions: demotions.data } : {}),
         // The exact-match report's core rows (every Mirza user, every unit of Balance), from
         // the importer's own users-and-wallets section; the executor adds the history steps'.
@@ -821,6 +834,7 @@ export class NxpkgMigrationAdapters
     lane?: {
       readonly inventoryHold: { readonly digest: string; readonly invoices: number } | null;
       readonly expectedApplyRunId: string;
+      readonly invoiceArchiveFingerprint?: string;
     },
   ): Promise<{
     report: LegacyImportReport;
@@ -863,6 +877,13 @@ export class NxpkgMigrationAdapters
         : []),
       ...(mode === 'report' ? ['--report-schema', '2'] : []),
     ]);
+    const archive = context.dryRunReport?.cutover;
+    const invoiceArchiveFingerprint =
+      lane !== undefined
+        ? lane.invoiceArchiveFingerprint
+        : archive?.sourceFingerprint === fingerprint
+          ? archive.invoiceArchiveFingerprint
+          : undefined;
     const report = await cli.runMode(
       this.deps.importer(context.signal),
       args,
@@ -874,6 +895,7 @@ export class NxpkgMigrationAdapters
         productionLikeTarget: this.productionLikeTarget,
         // M7: the hold is bound into the run with the decisions file it came from.
         ownershipDecisionsDigest: decisions?.entriesDigest ?? null,
+        ...(invoiceArchiveFingerprint === undefined ? {} : { invoiceArchiveFingerprint }),
         // DRY_RUN_MISMATCH: an import starts only on the plan the owner approved — the
         // APPROVED dry run's tallies digest (the executor checked the approval binds this
         // very report). A resume continues its own run and is not asked.

@@ -889,6 +889,8 @@ export async function runMode(
     readonly inventoryHold?: { readonly digest: string; readonly invoices: number };
     /** adopt-approved: the COMPLETED import run the lane is bound to (the restore page's). */
     readonly expectedApplyRunId?: string;
+    /** The migration worker's approved invoice archive for this immutable package. */
+    readonly invoiceArchiveFingerprint?: string;
   },
 ): Promise<LegacyImportReport | null> {
   const scope: TenantContext = { tenantId: context.tenantId as never, botInstanceId: null };
@@ -984,6 +986,9 @@ export async function runMode(
     ...(context.inventoryHold === undefined || args.mode === 'dry-run' || args.mode === 'audit'
       ? {}
       : { inventoryHold: context.inventoryHold }),
+    ...(context.invoiceArchiveFingerprint === undefined
+      ? {}
+      : { invoiceArchiveFingerprint: context.invoiceArchiveFingerprint }),
   };
   const dryRunTalliesDigest = context.dryRunTalliesDigest ?? args.expectedPlanTalliesDigest ?? null;
   const readContext = { scope, actor, productionLikeTarget: context.productionLikeTarget };

@@ -6,6 +6,7 @@ import {
   type TenantContext,
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
+import { readApprovedLegacyInvoiceNotes } from '../../../../infrastructure/persistence/approved-legacy-invoice-notes.js';
 import {
   requireTenantId,
   type TransactionScope,
@@ -178,6 +179,28 @@ export class DrizzleLegacyServiceCandidateRepository implements LegacyServiceCan
         )
         .orderBy(a.invoiceKey, desc(a.revision));
       for (const row of rows) if (row.soldAt !== null) out.set(row.invoiceKey, row.soldAt);
+    }
+    return out;
+  }
+
+  async archiveCustomerNotes(
+    scope: TenantContext,
+    sourceFingerprint: string,
+    readSetFingerprint: string,
+    keys: readonly string[],
+  ): Promise<ReadonlyMap<string, { readonly owner: string; readonly note: string }>> {
+    const tenantId = requireTenantId(scope);
+    const out = new Map<string, { owner: string; note: string }>();
+    const unique = [...new Set(keys)];
+    for (let i = 0; i < unique.length; i += KEY_CHUNK) {
+      const notes = await readApprovedLegacyInvoiceNotes(
+        this.db,
+        tenantId,
+        sourceFingerprint,
+        readSetFingerprint,
+        unique.slice(i, i + KEY_CHUNK),
+      );
+      for (const [key, note] of notes) out.set(key, note);
     }
     return out;
   }

@@ -13,6 +13,7 @@ import type { TransactionScope } from '../../../../infrastructure/persistence/un
 import type { PermissionGuard } from '../../access/application/permission-guard.js';
 import type { ScopeActivityReader } from '../../system/application/record-ping.service.js';
 import type { ServiceSecretSource } from '../../../commerce/provisioning/application/ports.js';
+import { mirzaCustomerNote } from '../../legacy-importer/domain/mirza-customer-note.js';
 import {
   NEVER_PAID_AMOUNT_BUCKET,
   endedServiceUsername,
@@ -150,7 +151,7 @@ export class TerminatedServicesStep implements MaterializeStep {
       skipped[reason] = (skipped[reason] ?? 0) + 1;
     };
 
-    for await (const page of this.decidedPages(ctx)) {
+    for await (const page of this.decidedPages(ctx, ctx.invoiceArchiveFingerprint)) {
       const writable: Writable[] = [];
       for (const decided of page) {
         if (decided.kind === 'WRITE' || decided.kind === 'NEVER_PAID_WRITE') writable.push(decided);
@@ -164,6 +165,9 @@ export class TerminatedServicesStep implements MaterializeStep {
         written += outcome.written;
         alreadyPresent += outcome.alreadyPresent;
         diverged += outcome.diverged;
+        if (outcome.notesOverLimit > 0) {
+          skipped['NOTE_OVER_LIMIT'] = (skipped['NOTE_OVER_LIMIT'] ?? 0) + outcome.notesOverLimit;
+        }
       }
     }
 
@@ -266,7 +270,10 @@ export class TerminatedServicesStep implements MaterializeStep {
 
   // --- the decision, shared by apply and match ------------------------------------------
 
-  private async *decidedPages(ctx: MaterializeContext): AsyncGenerator<readonly Decided[]> {
+  private async *decidedPages(
+    ctx: MaterializeContext,
+    noteReadSetFingerprint?: string,
+  ): AsyncGenerator<readonly Decided[]> {
     const repo = this.deps.repository;
     const bindings = await repo.panelBindings(ctx.scope, ctx.packageImportId);
     let after: string | null = null;
@@ -276,6 +283,7 @@ export class TerminatedServicesStep implements MaterializeStep {
         ctx.sourceFingerprint,
         after,
         this.deps.pageSize ?? PAGE_SIZE,
+        noteReadSetFingerprint,
       );
       if (page.length === 0) return;
       const last = page[page.length - 1];
@@ -344,7 +352,12 @@ export class TerminatedServicesStep implements MaterializeStep {
   private async writeBatch(
     ctx: MaterializeContext,
     batch: readonly Writable[],
-  ): Promise<{ written: number; alreadyPresent: number; diverged: number }> {
+  ): Promise<{
+    written: number;
+    alreadyPresent: number;
+    diverged: number;
+    notesOverLimit: number;
+  }> {
     const repo = this.deps.repository;
     const refOf = (item: Writable): string =>
       item.kind === 'WRITE'
@@ -357,19 +370,24 @@ export class TerminatedServicesStep implements MaterializeStep {
       let written = 0;
       let alreadyPresent = 0;
       let diverged = 0;
+      let notesOverLimit = 0;
       const ended: EndedInvoiceInsert[] = [];
       for (const item of batch) {
         const sourceRef = refOf(item);
         const existing = carried.get(sourceRef);
         if (item.kind === 'WRITE') {
           const insert = this.insertFor(ctx, item, sourceRef);
-          if (existing === undefined) {
-            ended.push(insert);
-            written += 1;
-          } else if (sameAsCarried(existing, insert)) {
-            alreadyPresent += 1;
-          } else {
+          if (existing !== undefined && !sameAsCarried(existing, insert)) {
             diverged += 1;
+            continue;
+          }
+          const note = mirzaCustomerNote(item.row.rawNote ?? null);
+          if (note.overLimit) notesOverLimit += 1;
+          if (existing === undefined) {
+            ended.push({ ...insert, customerNote: note.note });
+            written += 1;
+          } else {
+            alreadyPresent += 1;
           }
         } else {
           const insert = this.neverPaidInsertFor(ctx, item, sourceRef);
@@ -384,7 +402,7 @@ export class TerminatedServicesStep implements MaterializeStep {
         }
       }
       await repo.insertEndedMany(ctx.scope, ended, tx);
-      return { written, alreadyPresent, diverged };
+      return { written, alreadyPresent, diverged, notesOverLimit };
     });
   }
 

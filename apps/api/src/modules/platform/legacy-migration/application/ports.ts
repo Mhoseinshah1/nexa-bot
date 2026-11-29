@@ -515,6 +515,7 @@ export interface MigrationRunner {
     input: {
       readonly importLegacyRunId: string;
       readonly inventoryHold: { readonly digest: string; readonly invoices: number } | null;
+      readonly invoiceArchiveFingerprint?: string;
     },
   ): Promise<LegacyMigrationAdoptReport>;
   /** The v2 final report, summarised for the import row. */

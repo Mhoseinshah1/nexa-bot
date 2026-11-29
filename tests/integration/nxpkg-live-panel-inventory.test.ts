@@ -257,13 +257,23 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
         ).kind !== 'INVALID_IDENTITY',
     );
     const invoices = (built.tables['invoice'] ?? []) as Row[];
+    const invoiceRows = options.invoices === undefined ? invoices : options.invoices([...invoices]);
+    const schema = built.schema.filter((c) => !c.table.startsWith('nexa_synthetic'));
+    if (invoiceRows.some((row) => Object.hasOwn(row, 'note'))) {
+      schema.push({
+        table: 'invoice',
+        column: 'note',
+        dataType: 'text',
+        ordinal: schema.filter((column) => column.table === 'invoice').length + 1,
+      });
+    }
     const dataset = {
       ...built,
-      schema: built.schema.filter((c) => !c.table.startsWith('nexa_synthetic')),
+      schema,
       tables: {
         ...built.tables,
         user: users,
-        invoice: options.invoices === undefined ? invoices : options.invoices([...invoices]),
+        invoice: invoiceRows,
       },
     } as Dataset;
     const parts = snapshotOfDataset(dataset as never);
@@ -1579,8 +1589,14 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
   it('§4b: a held invoice approved after the import is adopted by the lane once the targeted read resolves exactly one spelling — only it, only GETs of its one panel, no customer or money touched; the fresh-target guard still refuses another import', async () => {
     // b0000005: another held invoice (user 100000010, its own account), NOT approved. A still
     // panel read resolves it as well — and the lane must still leave it alone.
+    const originalNote = 'نسخهٔ تأییدشده 👨‍👩‍👧‍👦';
     const { page, pkg, applyRunId } = await importHoldingSvcA3(
-      (rows) => [...rows, extraInvoice(rows, 'b0000005', '100000010', 'svc_held_2')],
+      (rows) => [
+        ...rows.map((row) =>
+          row['id_invoice'] === 'b0000003' ? { ...row, note: originalNote } : row,
+        ),
+        extraInvoice(rows, 'b0000005', '100000010', 'svc_held_2'),
+      ],
       ['svc_held_2'],
     );
     expect((await candidates())['b0000005']?.outcome).toBe('INVENTORY_INCOMPLETE');
@@ -1590,7 +1606,17 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
     const requestsB = panelB.requests.length;
     const listsA = panelA.listCalls();
 
-    const laneId = await runLane(page, pkg);
+    const uploadedAgain = await writePackage({
+      invoices: (rows) => [
+        ...rows,
+        {
+          ...extraInvoice(rows, 'b0000003', '100000009', 'svc_a3'),
+          note: 'different private text',
+        },
+        extraInvoice(rows, 'b0000005', '100000010', 'svc_held_2'),
+      ],
+    });
+    const laneId = await runLane(page, uploadedAgain);
     const lane = await detail(laneId);
     expect(lane.status, JSON.stringify([lane.errorCode, lane.progress])).toBe('ADOPT_DONE');
     expect(lane.adoptReport).toMatchObject({
@@ -1618,6 +1644,11 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
       approved_checksum: null,
     });
     expect(after['b0000003']?.['service_id']).not.toBeNull();
+    const adoptedNote = await ctx.container.database.db.execute<{ customer_note: string | null }>(
+      sql`SELECT customer_note FROM services
+           WHERE tenant_id = ${TENANT} AND id = ${String(after['b0000003']?.['service_id'])}`,
+    );
+    expect(adoptedNote.rows).toEqual([{ customer_note: originalNote }]);
     // Every other candidate exactly as the import left it.
     for (const [invoiceKey, row] of Object.entries(before)) {
       if (invoiceKey === 'b0000003') continue;

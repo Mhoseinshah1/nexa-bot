@@ -36,6 +36,9 @@ export class LegacyMaterializePort implements MaterializePort {
       actor: step.actor,
       packageImportId: step.importId,
       sourceFingerprint: step.sourceFingerprint,
+      ...(step.dryRunReport?.cutover.sourceFingerprint === step.sourceFingerprint
+        ? { invoiceArchiveFingerprint: step.dryRunReport.cutover.invoiceArchiveFingerprint }
+        : {}),
       now: this.now(),
     };
   }

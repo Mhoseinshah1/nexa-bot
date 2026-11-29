@@ -947,7 +947,7 @@ describe('the run and its result', () => {
         status: 'COMPLETED',
         preImportBackupRunId: PROTECTIVE,
         backupRunId: AFTER_BACKUP,
-        applyReport,
+        applyReport: { ...applyReport, notesOverLimit: 2 },
         progress: { ...progress, phase: 'BACKUP', backup: 'TAKEN', reconcileVerdict: 'RECONCILED' },
         finishedAt: '2026-10-10T09:30:00.000Z',
       }),
@@ -959,6 +959,9 @@ describe('the run and its result', () => {
     expect(screen.getByText(PROTECTIVE)).toBeInTheDocument();
     expect(screen.getByText(t('web.mrz_undo_hint'))).toBeInTheDocument();
     expect(screen.getByText(t('web.lmg_reconciled'))).toBeInTheDocument();
+    expect(
+      screen.getByText(t('web.mrz_notes_over_limit').replace('{count}', formatNumber(2))),
+    ).toBeInTheDocument();
     expect(screen.getByText(AFTER_BACKUP)).toBeInTheDocument();
     expect(screen.getAllByText('history:payment').length).toBeGreaterThan(0);
     const steps = Array.from(document.querySelectorAll('.lmg-steps li'));
@@ -1237,7 +1240,7 @@ describe('the "adopt approved" lane (service-review.md §4b)', () => {
       reupload({
         status: 'ADOPT_DONE',
         panelBindings: [{ codePanel: 'P1', panelId: RICK }],
-        adoptReport,
+        adoptReport: { ...adoptReport, notesOverLimit: 1 },
         adoptLegacyRunId: adoptReport.legacyRunId,
         keyPresent: false,
         progress: { ...progress, phase: 'ADOPT', adoptAttempts: 1 },
@@ -1248,6 +1251,9 @@ describe('the "adopt approved" lane (service-review.md §4b)', () => {
     await send();
     expect(await screen.findByText(t('web.mrz_adopt_result_title'))).toBeInTheDocument();
     expect(screen.getByText(t('web.mrz_adopt_partial'))).toBeInTheDocument();
+    expect(
+      screen.getByText(t('web.mrz_notes_over_limit').replace('{count}', formatNumber(1))),
+    ).toBeInTheDocument();
     // Round 4 PR-H: the lane created services, so the restart step is shown here too.
     expect(screen.getByText(RESTART_AFTER_IMPORT_COMMAND)).toBeInTheDocument();
     const value = (label: string) =>

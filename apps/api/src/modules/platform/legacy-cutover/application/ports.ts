@@ -205,4 +205,5 @@ export interface LegacyCutoverRepository {
 export interface LegacyCutoverApplyOutcome {
   readonly serviceApprovals: Readonly<Record<string, number>>;
   readonly attention: Readonly<Record<string, number>>;
+  readonly notesOverLimit?: number;
 }

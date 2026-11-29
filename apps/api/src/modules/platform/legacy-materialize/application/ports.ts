@@ -29,6 +29,8 @@ export interface MaterializeContext {
   readonly packageImportId: string;
   /** The source fingerprint the archive was recorded under. */
   readonly sourceFingerprint: string;
+  /** The approved invoice read set, which includes private cells excluded by v1. */
+  readonly invoiceArchiveFingerprint?: string;
   readonly now: Date;
 }
 

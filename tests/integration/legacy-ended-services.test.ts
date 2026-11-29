@@ -63,6 +63,7 @@ describe('ended services: every Mirza invoice is a live, ended or counted servic
   let generated: GeneratedDataset;
   let importId: string;
   let sourceFingerprint: string;
+  let invoiceArchiveFingerprint: string;
   /** invoice index → what the test did to it. */
   const special = new Map<number, string>();
 
@@ -73,6 +74,7 @@ describe('ended services: every Mirza invoice is a live, ended or counted servic
     actor: systemJobActor('legacy-materialize:test', 'corr-ended-1' as CorrelationId),
     packageImportId: importId,
     sourceFingerprint,
+    invoiceArchiveFingerprint,
     now: new Date('2026-10-17T00:00:00.000Z'),
   });
   const scalar = async (query: string): Promise<string> => {
@@ -126,6 +128,8 @@ describe('ended services: every Mirza invoice is a live, ended or counted servic
       generated.dataset.tables as unknown as Record<string, Record<string, string | null>[]>
     )['invoice'] as Record<string, string | null>[];
     const nonLive = generated.invoices.map((i, index) => ({ i, index })).filter((x) => !x.i.live);
+    const liveIndex = generated.invoices.findIndex((invoice) => invoice.live);
+    Object.assign(rows[liveIndex] as Record<string, string | null>, { note: 'y'.repeat(201) });
     const pick = (n: number) => {
       const found = nonLive[n];
       if (found === undefined) throw new Error('not enough non-live invoices');
@@ -141,7 +145,7 @@ describe('ended services: every Mirza invoice is a live, ended or counted servic
     // never paid: an abandoned order
     mark(0, 'unpaid', { Status: 'unpaid' });
     // a Mirza test invoice, removed long ago
-    mark(1, 'test', { is_test: '1', price_product: '0' });
+    mark(1, 'test', { is_test: '1', price_product: '0', note: ' 0 ' });
     // a panel code nobody mapped (the unselected `zzz` target)
     mark(2, 'unmapped', { code_panel: 'zzz' });
     // no panel named at all
@@ -149,11 +153,11 @@ describe('ended services: every Mirza invoice is a live, ended or counted servic
     // a shape the import cannot name (zero volume)
     mark(4, 'shape', { Volume: '0' });
     // removed in Mirza, but the account is STILL on the panel (expired there): adopted
-    mark(5, 'onpanel', { Status: 'removebyuser' });
+    mark(5, 'onpanel', { Status: 'removebyuser', note: 'کار می‌کند 👩🏾‍💻' });
     // a price that does not read
-    mark(6, 'noprice', { price_product: 'free' });
+    mark(6, 'noprice', { price_product: 'free', note: 'x'.repeat(201) });
     // a status that is neither live nor a never-paid one, account gone
-    mark(7, 'warned', { Status: 'end_of_time' });
+    mark(7, 'warned', { Status: 'end_of_time', note: ' مشتری\nاول ' });
     // sold as a NAMED Mirza product with a shape of its own (77 GB), account gone: it still points
     // at its shape's hidden product — which exists only because EVERY candidate gets a shape
     mark(8, 'named', { code_product: 'p1', Volume: '77' });
@@ -175,7 +179,19 @@ describe('ended services: every Mirza invoice is a live, ended or counted servic
     accounts[onPanel.codePanel].push(onPanel.username);
     await rig.freshTenant(accounts);
     const pkg = await writeMigrationPackage(join(work, 'ended.nxpkg'), {
-      dataset: generated.dataset,
+      dataset: {
+        ...generated.dataset,
+        schema: [
+          ...generated.dataset.schema,
+          {
+            table: 'invoice',
+            column: 'note',
+            dataType: 'text',
+            ordinal:
+              generated.dataset.schema.filter((column) => column.table === 'invoice').length + 1,
+          },
+        ],
+      },
       invoices: generated.invoices,
     });
     const executor = ctx.container.migrationExecutor;
@@ -185,11 +201,15 @@ describe('ended services: every Mirza invoice is a live, ended or counted servic
     await rig.bind(importId);
     await rig.requestDryRun(importId);
     await executor.tick();
+    const dryRun = await rig.detail(importId);
+    expect(dryRun.status, dryRun.errorCode ?? '').toBe('DRY_RUN_DONE');
     await rig.approve(importId);
     await executor.tick();
 
     const view = await rig.detail(importId);
     expect(view.status).toBe('COMPLETED');
+    expect(view.applyReport?.notesOverLimit).toBe(2);
+    invoiceArchiveFingerprint = view.dryRunReport?.cutover.invoiceArchiveFingerprint ?? '';
     sourceFingerprint = String((await rig.row(importId))?.['package_source_fingerprint']);
     expect(sourceFingerprint).toMatch(/^[0-9a-f]{64}$/);
 
@@ -207,6 +227,20 @@ describe('ended services: every Mirza invoice is a live, ended or counted servic
       ),
     ).toBe(1);
     expect(await rig.count('services', `source_ref = 'invoice:${names['onpanel']}'`)).toBe(1);
+    const notes = await db().execute<{ source_ref: string; customer_note: string | null }>(sql`
+      SELECT source_ref, customer_note FROM services
+       WHERE tenant_id = ${TENANT} AND source_ref IN (
+         ${`invoice:${names['onpanel']}`}, ${`invoice:${names['warned']}`},
+         ${`invoice:${names['test']}`}, ${`invoice:${names['noprice']}`}
+       )`);
+    expect(
+      Object.fromEntries(notes.rows.map((row) => [row.source_ref, row.customer_note])),
+    ).toEqual({
+      [`invoice:${names['onpanel']}`]: 'کار می‌کند 👩🏾‍💻',
+      [`invoice:${names['warned']}`]: 'مشتری اول',
+      [`invoice:${names['test']}`]: null,
+      [`invoice:${names['noprice']}`]: null,
+    });
 
     // The executor's MATERIALIZE phase has ALREADY run the ended step: 40 invoices - 16 live
     // - 1 on-panel - GAPS (5) = 18 ended services, each behind its own LEGACY_HISTORY order,
@@ -308,6 +342,7 @@ describe('ended services: every Mirza invoice is a live, ended or counted servic
       PANEL_NOT_MAPPED: 1,
       NO_PANEL: 2,
       SHAPE_UNMAPPABLE: 1,
+      NOTE_OVER_LIMIT: 1,
     });
 
     // The ended rows — identical to the ones the executor wrote before the test removed them.
@@ -468,6 +503,12 @@ describe('ended services: every Mirza invoice is a live, ended or counted servic
   }, 300_000);
 
   it('a rerun writes nothing: every count and sum is what it was', async () => {
+    await db().execute(sql`
+      UPDATE services SET customer_note = NULL
+       WHERE tenant_id = ${TENANT} AND source_ref = ${`invoice:${names['warned']}`}`);
+    await db().execute(sql`
+      UPDATE services SET customer_note = 'customer edit'
+       WHERE tenant_id = ${TENANT} AND source_ref = ${`invoice:${names['noprice']}`}`);
     const before = {
       ...(await untouched()),
       services: await rig.count('services'),
@@ -477,6 +518,17 @@ describe('ended services: every Mirza invoice is a live, ended or counted servic
     const outcome = await step().apply(context());
     expect(outcome.written).toBe(0);
     expect(outcome.diverged).toBe(0);
+    expect(outcome.skipped).toMatchObject({ NOTE_OVER_LIMIT: 1 });
+    const notes = await db().execute<{ source_ref: string; customer_note: string | null }>(sql`
+      SELECT source_ref, customer_note FROM services
+       WHERE tenant_id = ${TENANT} AND source_ref IN (
+         ${`invoice:${names['warned']}`}, ${`invoice:${names['noprice']}`})`);
+    expect(
+      Object.fromEntries(notes.rows.map((row) => [row.source_ref, row.customer_note])),
+    ).toEqual({
+      [`invoice:${names['warned']}`]: null,
+      [`invoice:${names['noprice']}`]: 'customer edit',
+    });
     expect(outcome.alreadyPresent).toBe(
       INVOICES - generated.invoices.filter((i) => i.live).length - 1 - GAPS + NEVER_PAID_ORDERS,
     );

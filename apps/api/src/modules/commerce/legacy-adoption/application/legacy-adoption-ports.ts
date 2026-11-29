@@ -109,6 +109,8 @@ export interface LegacyAdoptionCommand {
    * transaction; a different answer is `CONFLICTING_EXISTING_ENTITY`, never a silent pick.
    */
   readonly expectedCustomerId?: string;
+  /** A private note from the approved archive. Only used on the initial service insert. */
+  readonly customerNote?: string | null;
 }
 
 /**
@@ -147,6 +149,7 @@ export interface LegacyAdoptionCandidate {
   /** Null when the importer has no record for the account: a FAILED read, retried later. */
   readonly runtime: AdoptionRuntimeFacts | null;
   readonly legacyPurchasedAt?: Date | null;
+  readonly customerNote?: string | null;
 }
 
 /**
@@ -271,6 +274,7 @@ export interface AdoptionInsert {
     readonly trafficLimitBytes: bigint;
     readonly trafficUsedBytes: bigint;
     readonly usageSyncedAt: Date;
+    readonly customerNote?: string | null;
   };
   readonly reservation: { readonly namespaceKey: string; readonly username: string };
   /** `invoice:<id_invoice>`: the Mirza id both the order and the service are marked with. */

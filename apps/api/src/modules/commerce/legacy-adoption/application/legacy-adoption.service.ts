@@ -202,6 +202,9 @@ export function adoptionRequestHash(command: LegacyAdoptionCommand): string {
     command.lineProductId === command.productId
       ? []
       : [command.lineProductId]),
+    // Older commands had no note. Keep their hashes and distinguish a present note
+    // from an optional line product even when they occupy the same array position.
+    ...(command.customerNote == null ? [] : [['customerNote', command.customerNote]]),
   ]);
   return createHash('sha256').update(canonical).digest('hex');
 }
@@ -319,6 +322,7 @@ export class LegacyAdoptionService {
       lineProductId,
       legacyPurchasedAt: candidate.legacyPurchasedAt ?? null,
       expectedCustomerId: candidate.customerId,
+      customerNote: candidate.customerNote ?? null,
     };
     /*
      * The key carries the request's own hash. A resumed run re-reads the inventory, so its
@@ -796,6 +800,7 @@ export class LegacyAdoptionService {
           trafficLimitBytes: plan.trafficLimitBytes,
           trafficUsedBytes: plan.trafficUsedBytes,
           usageSyncedAt,
+          customerNote: command.customerNote ?? null,
         },
         reservation: { namespaceKey: plan.namespaceKey, username: plan.canonical },
         sourceRef: `invoice:${command.legacyInvoiceKey}`,

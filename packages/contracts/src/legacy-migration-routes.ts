@@ -631,6 +631,7 @@ export const legacyMigrationApplyReportSchema = z.object({
   failedSections: z.array(z.string()),
   sections: z.array(legacyMigrationSectionCountsSchema),
   history: z.array(legacyMigrationCodeCountSchema),
+  notesOverLimit: count.optional(),
   /**
    * The one-time import's history steps, the bot link and the exact-match report. Optional:
    * a report recorded before they existed has none, and is never COMPLETE by this rule.
@@ -787,6 +788,7 @@ export const legacyMigrationAdoptReportSchema = z.object({
   importLegacyRunId: z.string(),
   approvals: count,
   adopted: count,
+  notesOverLimit: count.optional(),
   stillUnresolved: count,
   refused: z.array(legacyMigrationCodeCountSchema),
   left: z.array(legacyMigrationCodeCountSchema),

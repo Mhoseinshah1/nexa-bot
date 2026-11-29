@@ -881,6 +881,7 @@ function AdoptLaneStep({ row }: { row: LegacyMigrationImportView }) {
       {row.status === 'ADOPT_DONE' && report !== null && report.adopted > 0 && (
         <RestartAfterImport />
       )}
+      <ImportedNoteLimitWarning count={report?.notesOverLimit} />
       {report !== null && (
         <>
           <KV
@@ -1549,6 +1550,7 @@ function ResultStep({ row }: { row: LegacyMigrationImportView }) {
       {completed && !clean && <Banner tone="warn">{t('web.lmg_report_discrepancy')}</Banner>}
       {completed && <RestartAfterImport />}
       {row.status === 'FAILED' && <Banner tone="danger">{t('web.mrz_result_failed')}</Banner>}
+      <ImportedNoteLimitWarning count={report?.notesOverLimit} />
       <KV
         items={[
           [
@@ -1621,6 +1623,15 @@ function ResultStep({ row }: { row: LegacyMigrationImportView }) {
         </a>
       </p>
     </Step>
+  );
+}
+
+function ImportedNoteLimitWarning({ count = 0 }: { count: number | undefined }) {
+  if (count === 0) return null;
+  return (
+    <Banner tone="warn">
+      {t('web.mrz_notes_over_limit').replace('{count}', formatNumber(count))}
+    </Banner>
   );
 }
 
