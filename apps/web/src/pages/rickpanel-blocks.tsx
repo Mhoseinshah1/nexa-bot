@@ -12,7 +12,7 @@ import { errorText } from '../error-text';
 import { formatNumber } from '../format';
 import { t } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
-import { Banner, Button, Card, Checkbox, StateSwitch } from '../ui/kit';
+import { Banner, Button, Card, Checkbox, ErrorRef, StateSwitch } from '../ui/kit';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { panelSettingsKey } from './panel-connection-files';
 
@@ -61,7 +61,12 @@ export function PanelBlocksCard({
           disabled={!mayEdit || row === undefined || save.isPending}
           onChange={(value) => save.mutate(value)}
         />
-        {save.isError && <Banner tone="danger">{errorText(save.error)}</Banner>}
+        {save.isError && (
+          <Banner tone="danger">
+            {errorText(save.error)}
+            <ErrorRef error={save.error} />
+          </Banner>
+        )}
       </StateSwitch>
       <PanelGlobalBlocks panelId={panelId} mayEdit={mayWriteGlobal} />
     </Card>
@@ -113,7 +118,12 @@ export function ServiceBlocksCard({ serviceId, mayEdit }: { serviceId: string; m
       </Button>
       {open && (
         <StateSwitch query={query}>
-          {save.isError && <Banner tone="danger">{errorText(save.error)}</Banner>}
+          {save.isError && (
+            <Banner tone="danger">
+              {errorText(save.error)}
+              <ErrorRef error={save.error} />
+            </Banner>
+          )}
           {warning !== undefined && <Banner tone="warn">{warning}</Banner>}
           {data !== undefined && 'state' in data ? (
             <div className="stack">
@@ -221,7 +231,12 @@ function PanelGlobalBlocks({ panelId, mayEdit }: { panelId: string; mayEdit: boo
       </Button>
       {open && (
         <StateSwitch query={query}>
-          {change.isError && <Banner tone="danger">{errorText(change.error)}</Banner>}
+          {change.isError && (
+            <Banner tone="danger">
+              {errorText(change.error)}
+              <ErrorRef error={change.error} />
+            </Banner>
+          )}
           {warning !== undefined && <Banner tone="warn">{warning}</Banner>}
           {data !== undefined && 'state' in data ? (
             <div className="stack">
