@@ -166,7 +166,7 @@ export class ProviderBearerSessions {
     return {
       ok: true,
       token: active.token,
-      send: async (request, send, allowRefresh = true) => {
+      send: async (request, send, allowRefresh = true, reportAuthenticationFailure) => {
         const dispatch = async (token: string) => {
           if (request.readObservation !== undefined) {
             observe(request.readObservation);
@@ -183,24 +183,25 @@ export class ProviderBearerSessions {
         const result = await dispatch(asked.token);
         if (result.status !== 401) return result;
         if (asked.version !== undefined) await this.invalidate(key, asked.version, refreshUsed);
-        if (
-          !allowRefresh ||
-          request.method !== 'GET' ||
-          request.effect === 'WRITE' ||
-          refreshUsed
-        ) {
+        const read = request.method === 'GET' && request.effect !== 'WRITE';
+        if (!allowRefresh || !read || refreshUsed) {
           // A rejected cached bearer says nothing about the password grant. Leave the
           // rejected request to the existing retry policy and never replay a write here.
+          if (read) reportAuthenticationFailure?.(REJECTED_CACHED_BEARER);
           return asked.cached === true ? REJECTED_CACHED_BEARER : result;
         }
         refreshUsed = true;
         observe('refresh');
         active = await this.acquire(key, login, observe);
-        if (!active.ok) return active;
+        if (!active.ok) {
+          reportAuthenticationFailure?.(active);
+          return active;
+        }
         const refreshed = active;
         const retry = await dispatch(refreshed.token);
         if (retry.status === 401) {
           if (refreshed.version !== undefined) await this.invalidate(key, refreshed.version, true);
+          reportAuthenticationFailure?.(REJECTED_CACHED_BEARER);
           if (refreshed.cached === true) return REJECTED_CACHED_BEARER;
         }
         return retry;
@@ -359,6 +360,7 @@ export interface OpenBearerSession {
     },
     send: (token: string) => Promise<ProviderHttpResult>,
     allowRefresh?: boolean,
+    reportAuthenticationFailure?: (failure: ProviderFailureResult) => void,
   ): Promise<ProviderHttpResult>;
 }
 
@@ -385,7 +387,10 @@ export async function authenticatedHttp(
   | { readonly ok: true; readonly token: string; readonly http: ProviderHttpClient }
 > {
   const session = await openBearerSession(sessions, provider, target, login);
-  if (!session.ok) return session;
+  if (!session.ok) {
+    http.reportAuthenticationFailure?.(session);
+    return session;
+  }
   const authorization = `Bearer ${session.token}`;
   return {
     ok: true,
@@ -393,11 +398,15 @@ export async function authenticatedHttp(
     http: {
       send: (request) =>
         request.headers?.['authorization'] === authorization
-          ? session.send(request, (token) =>
-              http.send({
-                ...request,
-                headers: { ...request.headers, authorization: `Bearer ${token}` },
-              }),
+          ? session.send(
+              request,
+              (token) =>
+                http.send({
+                  ...request,
+                  headers: { ...request.headers, authorization: `Bearer ${token}` },
+                }),
+              true,
+              (failure) => http.reportAuthenticationFailure?.(failure),
             )
           : http.send(request),
     },

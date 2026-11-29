@@ -196,6 +196,7 @@ export interface RickpanelAdapterOptions {
 
 export class RickpanelAdapter implements ProviderAdapter {
   readonly descriptor = DESCRIPTOR;
+  readonly startsMutationsAtSend = true;
 
   private readonly readBackAttempts: number;
   private readonly readBackDelayMs: number;

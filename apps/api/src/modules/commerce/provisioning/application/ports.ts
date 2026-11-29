@@ -1198,6 +1198,7 @@ export interface OperationRepository {
     at: Date,
     tx: TransactionScope,
     addonExpiresAt?: Date,
+    expectedClaim?: OperationClaim,
   ): Promise<boolean>;
 
   /**
@@ -1312,6 +1313,7 @@ export interface OperationRepository {
     now: Date,
     tx: TransactionScope,
     expectedClaim?: OperationClaim,
+    onlyBeforeCall?: boolean,
   ): Promise<boolean>;
 
   /**

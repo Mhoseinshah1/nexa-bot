@@ -34,12 +34,15 @@ import {
   type OrderPurpose,
   type ProviderAdapter,
   type ProviderDeviceLimitOutcome,
+  type ProviderFailureResult,
+  type ProviderHttpClient,
   type ProviderLocationOutcome,
   type ProviderFailureDetail,
   type ProviderFailureKind,
   type ProviderRemovalOutcome,
   type ProviderRotationOutcome,
   type ProviderStateChangeOutcome,
+  type ProviderServiceTarget,
   type ProviderType,
   type ProviderUsage,
   type TenantContext,
@@ -109,6 +112,18 @@ import type {
   ServiceRecord,
   ServiceRepository,
 } from './ports.js';
+
+class ProviderCallNotStarted extends Error {
+  constructor(readonly refusal: 'SERVICE_ABSENT' | 'LEASE_LOST') {
+    super('The provisioning claim no longer permits a mutation');
+  }
+}
+
+class ProviderAuthenticationDeferred extends Error {
+  constructor(readonly failure: ProviderFailureResult) {
+    super('Provider authentication was temporarily unavailable before dispatch');
+  }
+}
 
 /**
  * ONE operator-facing question per service: is this customer's service being delivered?
@@ -837,8 +852,16 @@ export class ProvisionerService {
       activation: operable.activation,
       ...panelAuthenticationScope(scope, view),
     };
-    const ref = providerRefFor(service);
-    const http = panelClient(this.deps.http, operable);
+    const transport = panelClient(this.deps.http, operable);
+
+    const addonExpiresAt =
+      operation.type === 'ADD_TIME' && operation.pendingDurationDays != null
+        ? extendedExpiry(service.expiresAt, this.deps.clock.now(), operation.pendingDurationDays)
+        : undefined;
+    if (addonExpiresAt === null) {
+      await this.refuse(scope, operation, service, 'CAPABILITY_UNSUPPORTED', now);
+      return this.refused(operation, 'CAPABILITY_UNSUPPORTED');
+    }
 
     /*
      * The stamp that makes a crash recoverable, in a transaction of its OWN before
@@ -851,71 +874,109 @@ export class ProvisionerService {
      * the crash rolled it back, which is precisely the case it records — so it gets one
      * of its own, which is also what puts it inside ADR-0028's quiesce gate.
      */
-    const stamp = await this.deps.uow.run(scope, async (tx) => {
-      /*
-       * WP15 G1: a CREATE is stamped under the service's row lock, and only while the
-       * service is still waiting for it.
-       *
-       * A TERMINATE decides under the same lock whether any create ever reached the
-       * panel. Without this, a terminate could find no stamp, end the service Nexa-side
-       * with no DELETE, commit — and the create claimed a moment earlier would then
-       * stamp and make the account for a service that no longer exists. With it, one of
-       * them waits for the other and each sees what the other wrote.
-       */
-      if (operation.type === 'PROVISION') {
-        const locked = await this.deps.services.lockForUpdate(scope, service.id, tx);
-        if (locked === null || locked.state !== 'PENDING_PROVISION') {
-          await this.deps.operations.transition(
+    const stamp = async (): Promise<void> => {
+      const refusal = await this.deps.uow.run(
+        scope,
+        async (tx): Promise<'SERVICE_ABSENT' | 'LEASE_LOST' | null> => {
+          /*
+           * WP15 G1: a CREATE is stamped under the service's row lock, and only while the
+           * service is still waiting for it.
+           *
+           * A TERMINATE decides under the same lock whether any create ever reached the
+           * panel. Without this, a terminate could find no stamp, end the service Nexa-side
+           * with no DELETE, commit — and the create claimed a moment earlier would then
+           * stamp and make the account for a service that no longer exists. With it, one of
+           * them waits for the other and each sees what the other wrote.
+           */
+          if (operation.type === 'PROVISION') {
+            const locked = await this.deps.services.lockForUpdate(scope, service.id, tx);
+            if (locked === null || locked.state !== 'PENDING_PROVISION') {
+              const moved = await this.deps.operations.transition(
+                scope,
+                operation.id,
+                'IN_FLIGHT',
+                'ABANDONED',
+                {
+                  expectedClaim: operation,
+                  failureMessage: `the service is ${locked?.state ?? 'gone'}, not PENDING_PROVISION`,
+                },
+                this.deps.clock.now(),
+                tx,
+              );
+              return moved ? 'SERVICE_ABSENT' : 'LEASE_LOST';
+            }
+          }
+          const stampAt = this.deps.clock.now();
+          const marked = await this.deps.operations.markCallStarted(
             scope,
             operation.id,
-            'IN_FLIGHT',
-            'ABANDONED',
-            { failureMessage: `the service is ${locked?.state ?? 'gone'}, not PENDING_PROVISION` },
-            this.deps.clock.now(),
+            this.deps.workerId,
+            stampAt,
             tx,
+            addonExpiresAt,
+            operation,
           );
-          return { kind: 'STALE' } as const;
+          return marked ? null : 'LEASE_LOST';
+        },
+      );
+      if (refusal !== null) throw new ProviderCallNotStarted(refusal);
+    };
+
+    const stampAtWrite =
+      adapter.startsMutationsAtSend === true && isMutatingOperation(operation.type);
+    let boundary: Promise<void> | undefined;
+    const http: ProviderHttpClient = stampAtWrite
+      ? {
+          send: async (request) => {
+            // The token grant and provider preflight reads have no account effect.
+            if ((request.effect ?? (request.method === 'GET' ? 'READ' : 'WRITE')) === 'WRITE') {
+              boundary ??= stamp();
+              await boundary;
+            }
+            return transport.send(request);
+          },
+          reportAuthenticationFailure: (failure) => {
+            if (boundary === undefined && PROVIDER_FAILURE_RETRYABLE[failure.failure]) {
+              throw new ProviderAuthenticationDeferred(failure);
+            }
+          },
         }
-      }
-      const stampAt = this.deps.clock.now();
-      // A new time add-on anchors at this first execution. The stamp persists the
-      // absolute date and clears the pending days together, before the outbound write.
-      const addonExpiresAt =
-        operation.type === 'ADD_TIME' && operation.pendingDurationDays != null
-          ? extendedExpiry(service.expiresAt, stampAt, operation.pendingDurationDays)
-          : undefined;
-      if (addonExpiresAt === null) return { kind: 'UNEXTENDABLE' } as const;
-      const marked = await this.deps.operations.markCallStarted(
+      : transport;
+
+    try {
+      if (!stampAtWrite) await stamp();
+      return await this.executeClaimed(
         scope,
-        operation.id,
-        this.deps.workerId,
-        stampAt,
-        tx,
+        operation,
+        service,
+        adapter,
+        target,
+        http,
+        now,
         addonExpiresAt,
       );
-      return marked ? ({ kind: 'STAMPED', addonExpiresAt } as const) : ({ kind: 'LOST' } as const);
-    });
-    if (stamp.kind === 'STALE') return this.refusedAbandoned(operation, 'SERVICE_ABSENT');
-    if (stamp.kind === 'UNEXTENDABLE') {
-      await this.refuse(scope, operation, service, 'CAPABILITY_UNSUPPORTED', now);
-      return this.refused(operation, 'CAPABILITY_UNSUPPORTED');
+    } catch (error) {
+      if (error instanceof ProviderAuthenticationDeferred) {
+        return this.deferProviderAuthentication(scope, operation, error.failure);
+      }
+      if (!(error instanceof ProviderCallNotStarted)) throw error;
+      return error.refusal === 'SERVICE_ABSENT'
+        ? this.refusedAbandoned(operation, error.refusal)
+        : this.refused(operation, error.refusal);
     }
-    if (stamp.kind === 'LOST') {
-      /*
-       * The claim is no longer this worker's, so no provider is contacted.
-       *
-       * The stamp asserts the whole claim — still `IN_FLIGHT`, still ours, lease still
-       * in the future — and a `false` means this process stalled past its own lease.
-       * Another replica may have released and reclaimed the operation in that window,
-       * and calling anyway would be the second create for one paid order that this
-       * phase exists to prevent.
-       *
-       * Nothing is written. The row belongs to whoever holds it now, or to the next
-       * lease sweep; either way this worker has no standing to record an outcome for
-       * it, and the attempt the claim counted is the honest cost of having stalled.
-       */
-      return this.refused(operation, 'LEASE_LOST');
-    }
+  }
+
+  private async executeClaimed(
+    scope: TenantContext,
+    operation: OperationRecord,
+    service: ServiceRecord,
+    adapter: ProviderAdapter,
+    target: ProviderServiceTarget,
+    http: ProviderHttpClient,
+    now: Date,
+    addonExpiresAt: Date | undefined,
+  ): Promise<ExecutionResult> {
+    const ref = providerRefFor(service);
 
     /*
      * The dispatch. Exhaustive over what this release performs, and nothing else.
@@ -1060,9 +1121,9 @@ export class ProvisionerService {
           return this.refused(operation, 'CAPABILITY_UNSUPPORTED');
         }
         const allowance =
-          stamp.addonExpiresAt === undefined
+          addonExpiresAt === undefined
             ? operation.target
-            : { ...operation.target, expiresAt: stamp.addonExpiresAt };
+            : { ...operation.target, expiresAt: addonExpiresAt };
         return this.finishAllowance(
           scope,
           operation,
@@ -1277,6 +1338,60 @@ export class ProvisionerService {
         isIndependentAddon(operation.type) ? operation : undefined,
       );
     });
+  }
+
+  private async deferProviderAuthentication(
+    scope: TenantContext,
+    operation: OperationRecord,
+    failure: ProviderFailureResult,
+  ): Promise<ExecutionResult> {
+    const now = this.deps.clock.now();
+    const waitMinutes = Math.max(
+      0,
+      Math.floor((now.getTime() - operation.createdAt.getTime()) / 60_000),
+    );
+    // The pending operation ages across process restarts. Keep the backoff independent of
+    // the commercial attempt counter, and cap it so restored access is tried again promptly.
+    const delay = backoffMs(1 + Math.min(4, waitMinutes));
+    const note = 'Provider authentication is temporarily unavailable before mutation dispatch';
+    const held = await this.deps.uow.run(scope, async (tx) => {
+      if (
+        !(await this.deps.operations.holdOff(
+          scope,
+          operation.id,
+          new Date(now.getTime() + delay),
+          note,
+          now,
+          tx,
+          operation,
+          true,
+        ))
+      )
+        return false;
+      await this.deps.opsLog.record(
+        scope,
+        {
+          code: 'provisioning.authentication_deferred',
+          severity: 'WARN',
+          message:
+            'Provider authentication delayed paid fulfillment. Check Redis and panel availability, then review pending operations if the outage persists.',
+          context: {
+            panelId: operation.panelId,
+            serviceId: operation.serviceId,
+            failure: failure.failure,
+            status: failure.status,
+          },
+          dedupeKey: `provisioning.authentication_deferred:${operation.panelId}`,
+        },
+        tx,
+      );
+      return true;
+    });
+    if (!held) return this.refused(operation, 'LEASE_LOST');
+    return this.refusedAndHeld(
+      { ...operation, attempts: Math.max(0, operation.attempts - 1) },
+      'AUTHENTICATION_DEFERRED',
+    );
   }
 
   /**
