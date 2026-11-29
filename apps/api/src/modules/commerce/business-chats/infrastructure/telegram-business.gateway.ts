@@ -2,7 +2,10 @@ import {
   businessTextMessageBody,
   telegramGetBusinessConnection,
   telegramSend,
+  type TelegramRequest,
 } from '../../../../infrastructure/telegram/send-message.js';
+import type { DecoratedText } from '../../messaging/application/appearance-render.js';
+import type { TelegramOutboundAppearance } from '../../messaging/infrastructure/telegram-outbound-appearance.js';
 import type { BusinessTelegramGateway } from '../application/ports.js';
 import { parseBusinessConnection } from '../domain/telegram-business.js';
 
@@ -14,6 +17,7 @@ import { parseBusinessConnection } from '../domain/telegram-business.js';
 export class TelegramBusinessGateway implements BusinessTelegramGateway {
   constructor(
     private readonly config: { readonly apiBaseUrl: string; readonly timeoutMs: number },
+    private readonly appearance?: Pick<TelegramOutboundAppearance, 'sendBusinessText'>,
   ) {}
 
   async getConnection(
@@ -55,14 +59,22 @@ export class TelegramBusinessGateway implements BusinessTelegramGateway {
   async sendText(
     token: string,
     input: Parameters<BusinessTelegramGateway['sendText']>[1],
+    sender?: Parameters<BusinessTelegramGateway['sendText']>[2],
   ): ReturnType<BusinessTelegramGateway['sendText']> {
-    const sent = await telegramSend({
-      token,
-      apiBaseUrl: this.config.apiBaseUrl,
-      timeoutMs: this.config.timeoutMs,
-      method: 'sendMessage',
-      body: businessTextMessageBody(input),
-    });
+    const request = ({ text, entities }: DecoratedText): TelegramRequest => {
+      const body = businessTextMessageBody({ ...input, text });
+      if (entities.length > 0) body['entities'] = entities;
+      return { token, ...this.config, method: 'sendMessage', body };
+    };
+    const sent =
+      sender === undefined || this.appearance === undefined
+        ? await telegramSend(request({ text: input.text, entities: [], decorated: 0 }))
+        : await this.appearance.sendBusinessText(
+            sender.scope,
+            sender.botInstanceId,
+            input.text,
+            request,
+          );
     if (sent.outcome === 'SUCCEEDED') {
       return { outcome: 'SUCCEEDED', messageId: sent.messageId, sentAt: sent.sentAt ?? null };
     }

@@ -230,7 +230,10 @@ describe('every lane keeps the three apart', () => {
 
   it('ops notifications: a 429 is flagged as rate, a timeout is not', async () => {
     const transport = new TelegramNotificationTransport(
-      { activeTokenForTenant: async () => 't', tokenForBotInstance: async () => 't' },
+      {
+        activeTelegramBotForTenant: async () => ({ id: 'synthetic-bot' as never, token: 't' }),
+        tokenForBotInstance: async () => 't',
+      },
       'https://telegram.invalid',
       50,
     );

@@ -91,6 +91,11 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
       response.end(JSON.stringify(answered.body));
       return;
     }
+    if (method === 'getCustomEmojiStickers') {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ ok: true, result: [{ custom_emoji_id: ID }] }));
+      return;
+    }
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ ok: true, result: true }));
   }
@@ -404,6 +409,47 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
       APPEARANCE_ERROR_CODES.BOT_NOT_ACTIVE,
     );
     expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(0);
+  });
+
+  it('checks only this tenant’s keyboard emoji IDs without messaging or recording eligibility', async () => {
+    const unbound = await cookieFor('unbound', 'the-unbound-password');
+    const missing = '5368324170671202290';
+    const saved = await post(CONTROL_ROUTES.setting('bot.inline_button_icons'), unbound, {
+      idempotencyKey: 'raw-keyboard-config',
+      value: { main_menu: ID, 'wallet.open': missing },
+      expectedVersion: null,
+    });
+    expect(saved.statusCode).toBe(201);
+    expect(await view(unbound)).toMatchObject({
+      operatorTelegramBound: false,
+      hasKeyboardEmojiIds: true,
+    });
+    expect(await api.container.appearance.view(tenantB, adminActorFor(ownerB))).not.toHaveProperty(
+      'hasKeyboardEmojiIds',
+    );
+
+    const payload = {
+      idempotencyKey: 'raw-keyboard-test',
+      botInstanceId: BOT_A1,
+      verifyEmojiIds: true,
+    };
+    const result = await post(APPEARANCE_ROUTES.test, unbound, payload);
+    expect(result.statusCode).toBe(201);
+    expect(appearanceTestResponseSchema.parse(result.json())).toMatchObject({
+      bot: { id: BOT_A1, customEmojiTest: null },
+      decoratedSlots: 0,
+      emojiIdCheck: {
+        status: 'CHECKED',
+        keyboardIdsOnly: true,
+        missingSlots: [],
+        missingButtonIds: [missing],
+      },
+    });
+    expect((await post(APPEARANCE_ROUTES.test, unbound, payload)).json()).toEqual(result.json());
+    expect((await view(unbound)).bots.find((bot) => bot.id === BOT_A1)?.customEmojiTest).toBeNull();
+    expect(calls).toEqual([
+      { method: 'getCustomEmojiStickers', body: { custom_emoji_ids: [ID, missing] } },
+    ]);
   });
 
   it('sends a real decorated test to the operator’s own chat, records Telegram’s answer on THAT bot, and only then decorates', async () => {

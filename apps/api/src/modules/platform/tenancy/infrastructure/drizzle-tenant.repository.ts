@@ -255,7 +255,9 @@ export class DrizzleBotInstanceRepository
    * Ordered by creation so a tenant with several bots resolves the same one on
    * every call instead of whichever the planner happened to return.
    */
-  async activeTokenForTenant(scope: ScopeContext): Promise<string | null> {
+  async activeTelegramBotForTenant(
+    scope: ScopeContext,
+  ): Promise<{ readonly id: BotInstanceId; readonly token: string } | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await this.db
       .select()
@@ -267,16 +269,19 @@ export class DrizzleBotInstanceRepository
     // The context names the row that was actually selected, not the tenant's
     // "current" bot in the abstract. If these two ever disagree the decryption
     // fails rather than returning another row's credential.
-    return this.cipher.decrypt(
-      { keyId: row.tokenKeyId, ciphertext: row.tokenCiphertext },
-      { purpose: 'bot_instance.token', tenantId, entityId: row.id },
-    );
+    return {
+      id: asId<'BotInstanceId'>(row.id),
+      token: this.cipher.decrypt(
+        { keyId: row.tokenKeyId, ciphertext: row.tokenCiphertext },
+        { purpose: 'bot_instance.token', tenantId, entityId: row.id },
+      ),
+    };
   }
 
   /**
    * The token of ONE named bot instance.
    *
-   * Distinct from `activeTokenForTenant` on purpose, and the distinction is the point.
+   * Distinct from `activeTelegramBotForTenant` on purpose, and the distinction is the point.
    * Operational notifications go to the people running the installation and any of the
    * tenant's bots will do; a CUSTOMER reply must come from the bot they wrote to. A
    * tenant running a public bot and a reseller bot would otherwise answer from the wrong
@@ -333,7 +338,7 @@ export class DrizzleBotInstanceRepository
     const tenantId = requireTenantId(scope);
     // Ordered by creation so a tenant that somehow acquired two bots resolves
     // the same one on every call, the way `findPrimary` and
-    // `activeTokenForTenant` already do. Status is deliberately not filtered.
+    // `activeTelegramBotForTenant` already do. Status is deliberately not filtered.
     const [row] = await executorOf(this.db, tx)
       .select()
       .from(botInstances)

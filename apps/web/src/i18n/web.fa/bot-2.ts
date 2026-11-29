@@ -329,6 +329,13 @@ export const WEB_FA_BOT_2 = {
   'web.appearance_slot_credit': 'واریز به کیف پول',
   'web.appearance_slot_group': 'گروه کاربری',
   'web.appearance_slot_clock': 'ساعت',
+  'web.appearance_emoji_lookup_unavailable': 'تلگرام به بررسی شناسه‌ها پاسخ قابل استفاده نداد.',
+  'web.appearance_emoji_missing_slots': 'تلگرام ایموجی این جایگاه‌ها را پیدا نکرد:',
+  'web.appearance_emoji_missing_buttons': 'تلگرام این شناسه‌های ایموجی دکمه را پیدا نکرد.',
+  'web.appearance_emoji_keyboard_check': 'بررسی شناسه‌های ایموجی دکمه‌ها',
+  'web.appearance_emoji_keyboard_hint':
+    'تلگرام وجود شناسه‌های ایموجی دکمه‌ها را بررسی می‌کند. تأیید مجوز ارسال ایموجی سفارشی به پیام آزمایشی نیاز دارد.',
+  'web.appearance_emoji_keyboard_checked': 'بررسی شناسه‌های ایموجی دکمه‌ها انجام شد.',
   'web.appearance_test_title': 'ارسال پیام آزمایشی',
   'web.appearance_test_hint':
     'یک پیام واقعی با همهٔ ایموجی‌های سفارشی تنظیم‌شده به چت تلگرام خودتان فرستاده می‌شود و پاسخ واقعی تلگرام برای همان ربات ثبت می‌شود. تا وقتی این آزمایش برای رباتی موفق نشده، آن ربات فقط ایموجی پیش‌فرض می‌فرستد. تلگرام ایموجی سفارشی را فقط برای ربات‌هایی می‌پذیرد که نام کاربری اضافه در Fragment خریده‌اند.',

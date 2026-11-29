@@ -539,6 +539,8 @@ export const WEB_FA_MARKETING = {
   'web.bc_action_tutorial': 'آموزش',
   'web.bc_buttons': 'دکمه‌های لینک (اختیاری)',
   'web.bc_button_label': 'متن دکمه',
+  'web.bc_button_emoji': 'نشانهٔ دکمه از تنظیمات ظاهر',
+  'web.bc_button_emoji_default': 'فقط متن دکمه',
   'web.bc_button_url': 'لینک (https یا tg)',
   'web.bc_button_add': 'افزودن دکمه',
   'web.bc_button_remove': 'حذف آخرین دکمه',

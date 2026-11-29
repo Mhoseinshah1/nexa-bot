@@ -394,6 +394,8 @@ export const appearanceResponseSchema = z.object({
    * that fails.
    */
   operatorTelegramBound: z.boolean(),
+  /** A configured raw keyboard icon can be checked even when every message slot is empty. */
+  hasKeyboardEmojiIds: z.literal(true).optional(),
 });
 export type AppearanceResponse = z.infer<typeof appearanceResponseSchema>;
 
@@ -437,7 +439,11 @@ export type AppearanceSlotMutationResponse = z.infer<typeof appearanceSlotMutati
  * whatever the bot's earlier test said, and record what Telegram answered on that bot.
  */
 export const appearanceTestRequestSchema = z
-  .object({ idempotencyKey, botInstanceId: z.string().uuid() })
+  .object({
+    idempotencyKey,
+    botInstanceId: z.string().uuid(),
+    verifyEmojiIds: z.boolean().optional(),
+  })
   .strict();
 export type AppearanceTestRequest = z.infer<typeof appearanceTestRequestSchema>;
 
@@ -445,6 +451,15 @@ export const appearanceTestResponseSchema = z.object({
   bot: appearanceBotViewSchema,
   /** How many slots carried a custom emoji entity in the message that was sent. */
   decoratedSlots: z.number().int().nonnegative(),
+  emojiIdCheck: z
+    .object({
+      status: z.enum(['CHECKED', 'UNAVAILABLE']),
+      missingSlots: z.array(z.enum(APPEARANCE_SLOTS)),
+      missingButtonIds: z.array(customEmojiIdSchema).optional(),
+      /** Sticker lookup only. This response records no bot eligibility result. */
+      keyboardIdsOnly: z.literal(true).optional(),
+    })
+    .optional(),
 });
 export type AppearanceTestResponse = z.infer<typeof appearanceTestResponseSchema>;
 

@@ -359,6 +359,8 @@ async function telegramCall(request: TelegramRequest): Promise<TelegramCallOutco
  */
 export type TelegramButton = {
   readonly text: string;
+  /** When a prefix was replaced by an icon, restore the Unicode label on fallback. */
+  readonly fallbackText?: string;
   readonly row?: number;
   /**
    * Owner spec §6: `InlineKeyboardButton.style` — the same closed set as the reply keyboard
@@ -465,8 +467,8 @@ export function buttonsHaveIcons(buttons: readonly TelegramButton[]): boolean {
 export function withoutButtonIcons(buttons: readonly TelegramButton[]): TelegramButton[] {
   return buttons.map((button) => {
     if (button.iconCustomEmojiId === undefined) return button;
-    const { iconCustomEmojiId: _dropped, ...rest } = button;
-    return rest as TelegramButton;
+    const { iconCustomEmojiId: _dropped, fallbackText, ...rest } = button;
+    return { ...rest, text: fallbackText ?? button.text } as TelegramButton;
   });
 }
 
@@ -952,6 +954,32 @@ export interface TelegramBotIdentity {
 export type TelegramIdentityOutcome =
   | { readonly outcome: 'SUCCEEDED'; readonly identity: TelegramBotIdentity }
   | Exclude<TelegramSendOutcome, { outcome: 'SUCCEEDED' }>;
+
+/** Telegram's sticker catalogue check. It establishes existence separately from send eligibility. */
+export async function telegramExistingCustomEmoji(
+  request: Omit<TelegramSendRequest, 'body' | 'method'>,
+  ids: readonly string[],
+): Promise<ReadonlySet<string> | null> {
+  const unique = [...new Set(ids)];
+  const seen = new Set<string>();
+  // Telegram accepts at most 200 IDs per lookup.
+  for (let offset = 0; offset < unique.length; offset += 200) {
+    const batch = unique.slice(offset, offset + 200);
+    const call = await telegramCall({
+      ...request,
+      method: 'getCustomEmojiStickers',
+      body: { custom_emoji_ids: batch },
+    });
+    if (call.outcome !== 'SUCCEEDED' || !Array.isArray(call.result)) return null;
+    for (const entry of call.result as unknown[]) {
+      if (typeof entry !== 'object' || entry === null) return null;
+      const id = (entry as Record<string, unknown>)['custom_emoji_id'];
+      if (typeof id !== 'string' || !batch.includes(id)) return null;
+      seen.add(id);
+    }
+  }
+  return seen;
+}
 
 /**
  * Ask Telegram who this token belongs to.

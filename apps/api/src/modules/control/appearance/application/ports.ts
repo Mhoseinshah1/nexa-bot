@@ -125,6 +125,11 @@ export interface AppearanceProbeSender {
     scope: TenantContext,
     message: AppearanceProbeMessage,
   ): Promise<AppearanceProbeResult>;
+  checkButtonEmojiIds(
+    scope: TenantContext,
+    botInstanceId: BotInstanceId,
+    buttonEmojiIds: readonly string[],
+  ): Promise<NonNullable<AppearanceProbeResult['emojiIdCheck']>>;
 }
 
 /** The signed-in administrator's Telegram binding (HB-3), and nothing else about them. */

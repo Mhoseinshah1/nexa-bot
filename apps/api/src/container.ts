@@ -450,6 +450,7 @@ import { DrizzleCustomerRepository } from './modules/commerce/customers/infrastr
 import { DrizzlePersonalDiscountRepository } from './modules/commerce/customers/infrastructure/drizzle-personal-discount.repository.js';
 import { DrizzleCustomerLocationOverrideRepository } from './modules/commerce/locations/infrastructure/drizzle-customer-location-override.repository.js';
 import { TelegramCustomerMessenger } from './modules/commerce/messaging/infrastructure/telegram-customer-messenger.js';
+import { TelegramOutboundAppearance } from './modules/commerce/messaging/infrastructure/telegram-outbound-appearance.js';
 import type { RichMessageSupport } from './modules/commerce/messaging/application/rich-messages.js';
 import { ProductService } from './modules/commerce/catalog/application/product.service.js';
 import { ProductDescriptionCaptureService } from './modules/commerce/catalog/application/product-description-capture.service.js';
@@ -6814,6 +6815,18 @@ export function createContainer(
     // The SAME messenger every customer message goes through: the test message is decorated
     // by the same renderer, sent by the same transport, and read by the same classification.
     probe: customerMessenger,
+    buttonEmojiIds: async (scope) => {
+      const [inline, categories] = await Promise.all([
+        settingsResolver.valueOf<InlineButtonIcons>(scope, 'bot.inline_button_icons'),
+        settingsResolver.valueOf<CategoryIcons>(scope, 'bot.category_icons'),
+      ]);
+      return [
+        ...Object.values(inline).filter((id) => id !== undefined),
+        ...Object.values(categories).flatMap(({ before }) =>
+          before === undefined ? [] : [before],
+        ),
+      ];
+    },
     admins: {
       telegramUserIdOf: async (scope, adminId) =>
         (await admins.findById(scope, adminId as AdminId))?.telegramUserId ?? null,
@@ -7162,6 +7175,7 @@ export function createContainer(
    * transport (`telegramSend`), the tenant's template renderer and the bot-token source.
    */
   const broadcastRepository = new DrizzleBroadcastRepository(database.db);
+  const telegramOutboundAppearance = new TelegramOutboundAppearance(appearanceReader, logger);
   const broadcastTransport = new TelegramBroadcastTransport(
     templateResolver,
     botInstances,
@@ -7174,6 +7188,7 @@ export function createContainer(
     richMessageSupport,
     // A refused rich broadcast is recorded like a refused screen: same code, same dedupe.
     opsLog,
+    telegramOutboundAppearance,
   );
   const broadcastFacts = new DrizzleRecipientFactsReader(
     database.db,
@@ -7960,10 +7975,10 @@ export function createContainer(
    * notifying recorder, so a connection that stops being able to send reaches an operator.
    */
   const businessConnectionRepository = new DrizzleBusinessConnectionRepository(database.db);
-  const businessTelegram = new TelegramBusinessGateway({
-    apiBaseUrl: config.TELEGRAM_API_BASE_URL,
-    timeoutMs: config.NOTIFICATION_SEND_TIMEOUT_MS,
-  });
+  const businessTelegram = new TelegramBusinessGateway(
+    { apiBaseUrl: config.TELEGRAM_API_BASE_URL, timeoutMs: config.NOTIFICATION_SEND_TIMEOUT_MS },
+    telegramOutboundAppearance,
+  );
   const businessConnections = new BusinessConnectionService({
     repository: businessConnectionRepository,
     telegram: businessTelegram,
@@ -8498,6 +8513,7 @@ export function createContainer(
           botInstances,
           config.TELEGRAM_API_BASE_URL,
           config.NOTIFICATION_SEND_TIMEOUT_MS,
+          telegramOutboundAppearance,
         );
 
   const notificationDispatcher = new NotificationDispatcher(

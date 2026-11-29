@@ -69,11 +69,11 @@ describe('sending as a connected Business account', () => {
       messageId: 55,
       sentAt: new Date('2026-10-04T10:00:07Z'),
     });
-    expect(telegram.sendText).toHaveBeenCalledWith('token', {
-      businessConnectionId: 'conn-1',
-      chatId: '7000001',
-      text: 'سلام',
-    });
+    expect(telegram.sendText).toHaveBeenCalledWith(
+      'token',
+      { businessConnectionId: 'conn-1', chatId: '7000001', text: 'سلام' },
+      { scope, botInstanceId: 'bot-1' },
+    );
   });
 
   it.each([

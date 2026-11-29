@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
 import {
+  APPEARANCE_SLOTS,
   BROADCAST_BODY_DEFINITION,
   BROADCAST_BUTTONS_MAX,
   BROADCAST_BUTTON_LABEL_MAX_LENGTH,
@@ -15,11 +16,14 @@ import {
   BROADCAST_TITLE_MAX_LENGTH,
   BROADCAST_ACTIONS,
   BROADCAST_PLACEHOLDER_TOKENS,
+  broadcastButtonFallbackLabel,
   broadcastMediaType,
   broadcastOutcome,
+  isAppearanceSlot,
   isBroadcastActionButton,
   isSourcedBroadcastKind,
   type AudiencePreview,
+  type AppearanceSlot,
   type BroadcastAction,
   type BroadcastButton,
   type BroadcastPlaceholderToken,
@@ -62,6 +66,7 @@ import { jalaliDatesIn } from './editor-layout';
 import { FilePicker } from '../ui/file-picker';
 import { DateField } from '../ui/date-field';
 import { t, type WebKey } from '../i18n/web.fa';
+import { APPEARANCE_SLOT_LABEL } from '../appearance-labels';
 import { RecordLink, recordHref } from '../ui/record-ref';
 import { navigate, setQuery, useLinkHandler, type Route } from '../router';
 import { useSubmissionKey } from '../submission-key';
@@ -405,19 +410,25 @@ export interface ComposerButton {
   label: string;
   url: string;
   action: BroadcastAction;
+  appearanceSlot?: AppearanceSlot | undefined;
 }
 
 /** A composer button as the API takes it. */
 export function wireButton(button: ComposerButton): BroadcastButton {
+  const visual = {
+    label: button.label.trim(),
+    ...(button.appearanceSlot === undefined ? {} : { appearanceSlot: button.appearanceSlot }),
+  };
   return button.kind === 'ACTION'
-    ? { label: button.label.trim(), action: button.action }
-    : { label: button.label.trim(), url: button.url.trim() };
+    ? { ...visual, action: button.action }
+    : { ...visual, url: button.url.trim() };
 }
 
 function composerButton(button: BroadcastButton): ComposerButton {
+  const visual = { label: button.label, appearanceSlot: button.appearanceSlot };
   return isBroadcastActionButton(button)
-    ? { kind: 'ACTION', label: button.label, url: 'https://', action: button.action }
-    : { kind: 'URL', label: button.label, url: button.url, action: 'CATALOG' };
+    ? { ...visual, kind: 'ACTION', url: 'https://', action: button.action }
+    : { ...visual, kind: 'URL', url: button.url, action: 'CATALOG' };
 }
 
 /** R4 A6: the Persian name of each in-bot action — also the label a new action button gets. */
@@ -642,7 +653,7 @@ function Composer({
     .filter((button) => button.label.trim() !== '')
     .map((button, index) => (
       <div className="bc-inline-button" key={index} data-in-bubble={inBubble ? 'true' : 'false'}>
-        {button.label}
+        {broadcastButtonFallbackLabel(wireButton(button))}
       </div>
     ));
   // R4 A6: the preview's sample recipient, and the chips' insertion at the caret.
@@ -1043,6 +1054,28 @@ function Composer({
                     </select>
                   </Field>
                 )}
+                <Field label={t('web.bc_button_emoji')} htmlFor={`bc-btn-emoji-${String(index)}`}>
+                  <select
+                    id={`bc-btn-emoji-${String(index)}`}
+                    value={button.appearanceSlot ?? ''}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      const appearanceSlot = isAppearanceSlot(value) ? value : undefined;
+                      set({
+                        buttons: state.buttons.map((item, at) =>
+                          at === index ? { ...item, appearanceSlot } : item,
+                        ),
+                      });
+                    }}
+                  >
+                    <option value="">{t('web.bc_button_emoji_default')}</option>
+                    {APPEARANCE_SLOTS.map((slot) => (
+                      <option key={slot} value={slot}>
+                        {t(APPEARANCE_SLOT_LABEL[slot])}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
               </div>
             ))}
             <div className="form-actions">
