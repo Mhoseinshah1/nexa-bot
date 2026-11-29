@@ -453,6 +453,7 @@ export const appearanceTestResponseSchema = z.object({
     .object({
       status: z.enum(['CHECKED', 'UNAVAILABLE']),
       missingSlots: z.array(z.enum(APPEARANCE_SLOTS)),
+      missingButtonIds: z.array(customEmojiIdSchema).optional(),
     })
     .optional(),
 });
