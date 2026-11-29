@@ -7,10 +7,12 @@
 // mini app words itself (`miniapp.*` keys in `ui.tsx`) win over this table.
 import {
   COMMERCE_ERROR_CODES,
+  paymentRouteAmountLimitDetailsSchema,
   PAYMENT_RECEIPT_MAX_PER_PAYMENT,
   type TemplateKey,
 } from '@nexa/contracts';
 import { CATALOGUE_FA } from '@nexa/i18n';
+import { money } from './format.js';
 
 export const COMMERCE_ERROR_BOT_KEY: Readonly<Record<string, TemplateKey>> = {
   [COMMERCE_ERROR_CODES.SERVICE_USERNAME_INVALID]: 'bot.username.invalid',
@@ -168,6 +170,19 @@ export function commerceErrorText(
   code: string,
   details: Readonly<Record<string, unknown>> = {},
 ): string | null {
+  if (code === COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_AMOUNT_REJECTED) {
+    const parsed = paymentRouteAmountLimitDetailsSchema.safeParse(details);
+    if (parsed.success) {
+      const { side, amountMinor, boundMinor, currency } = parsed.data;
+      const key =
+        side === 'BELOW_MINIMUM'
+          ? 'bot.payment.amount_below_minimum'
+          : 'bot.payment.amount_above_maximum';
+      return CATALOGUE_FA[key]
+        .replaceAll('{amount}', money({ amountMinor, currency }))
+        .replaceAll('{limit}', money({ amountMinor: boundMinor, currency }));
+    }
+  }
   const key =
     /*
      * OQ-R11-A11-04: an order past its deadline only because a payment of it is still live

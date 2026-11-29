@@ -916,6 +916,8 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.order.terms_changed',
       'bot.order.transfer_under_review',
       'bot.order.unavailable',
+      'bot.payment.amount_above_maximum',
+      'bot.payment.amount_below_minimum',
       'bot.payment.cancel_button',
       'bot.payment.cancel_confirm',
       'bot.payment.cancel_confirm_button',

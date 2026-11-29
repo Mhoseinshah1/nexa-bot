@@ -1,4 +1,6 @@
 import {
+  COMMERCE_ERROR_CODES,
+  errors,
   money,
   type CurrencyCode,
   type Money,
@@ -142,6 +144,21 @@ export type AmountVerdict =
   | { readonly admitted: false; readonly reason: 'BOUND_CURRENCY_MISMATCH' }
   | { readonly admitted: false; readonly reason: 'BELOW_MINIMUM'; readonly bound: Money }
   | { readonly admitted: false; readonly reason: 'ABOVE_MAXIMUM'; readonly bound: Money };
+
+export type RouteAmountRestriction = Extract<AmountVerdict, { readonly bound: Money }>;
+
+export function paymentRouteAmountError(restriction: RouteAmountRestriction, amount: Money) {
+  return errors.conflict(
+    COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_AMOUNT_REJECTED,
+    'This payment method does not accept the payable amount.',
+    {
+      side: restriction.reason,
+      amountMinor: amount.amountMinor.toString(),
+      boundMinor: restriction.bound.amountMinor.toString(),
+      currency: amount.currency,
+    },
+  );
+}
 
 /**
  * Whether a route's window admits this amount.

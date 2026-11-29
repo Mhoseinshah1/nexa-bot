@@ -807,6 +807,51 @@ describe('the wizard is one message, edited in place', () => {
     expect(methods()).toEqual(['answerCallbackQuery']);
   });
 
+  it('restarts a top-up on the same message after the gateway refuses its amount', async () => {
+    await ctx.container.database.db.execute(sql`
+      UPDATE payment_gateways SET status = 'ACTIVE', min_amount_minor = 600000
+       WHERE tenant_id = ${tenantA.tenantId} AND provider = 'TONPAYS'`);
+    const walletScreen = 721;
+    expect((await tapOn(walletScreen, 'o:')).replyKey).toBe('bot.wallet.topup_amount_prompt');
+    expect((await type('500000', 4344)).replyKey).toBe('bot.wallet.topup_method_prompt');
+    const oldRoute = buttonsOf(edited(walletScreen)[0]).find(
+      (button) => button.startsWith('tp:') && button.endsWith('.TONPAYS'),
+    );
+    if (oldRoute === undefined) throw new Error('the limited route must be offered');
+
+    expect((await tapOn(walletScreen, oldRoute)).replyKey).toBe('bot.payment.amount_below_minimum');
+    expect(buttonsOf(edited(walletScreen)[0])).toContain('o:');
+    expect((await tapOn(walletScreen, 'o:')).replyKey).toBe('bot.wallet.topup_amount_prompt');
+    expect(edited(walletScreen)).toHaveLength(1);
+    expect((await tapOn(walletScreen, oldRoute)).replyKey).toBeNull();
+    expect(await rows(sql`SELECT 1 FROM payments WHERE customer_id = ${maryam}`)).toHaveLength(0);
+  });
+
+  it('opens a usable wallet path from an amount refusal on the order wizard', async () => {
+    await ctx.container.database.db.execute(sql`
+      UPDATE payment_gateways SET status = 'ACTIVE', min_amount_minor = 2000000
+       WHERE tenant_id = ${tenantA.tenantId} AND provider = 'TONPAYS'`);
+    const wizard = 722;
+    const productId = await product('checkout-amount-refusal');
+    await tapOn(wizard, `ck:${SEED_IDS.categoryA}.0`);
+    await tapOn(wizard, `p:${productId}`);
+    const [order] = await draftOrders();
+    if (order === undefined) throw new Error('an order is required');
+    await tapOn(wizard, `Z:${order.id}`);
+    await tapOn(wizard, `pm:${order.id}`);
+    expect((await tapOn(wizard, `gp:${order.id}.TONPAYS`)).replyKey).toBe(
+      'bot.payment.amount_below_minimum',
+    );
+    expect(buttonsOf(edited(wizard)[0])).toContain('wo:');
+
+    expect((await tapOn(wizard, 'wo:')).replyKey).toBe('bot.wallet.summary');
+    const wallet = calls.find((call) => buttonsOf(call).includes('o:'));
+    if (wallet?.sentId == null) throw new Error('the wallet should open a fresh message');
+    expect((await tapOn(wallet.sentId, 'o:')).replyKey).toBe('bot.wallet.topup_amount_prompt');
+    expect((await draftOrders()).map((row) => row.state)).toEqual(['DRAFT']);
+    expect(await rows(sql`SELECT 1 FROM payments WHERE customer_id = ${maryam}`)).toHaveLength(0);
+  });
+
   // -------------------------------------------------------------------------------------
   // Item 11: the renewal result
   // -------------------------------------------------------------------------------------

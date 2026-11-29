@@ -1,11 +1,14 @@
 // The payment screens: a gateway attempt, a card transfer, a provider's need, a refusal.
 // Pure renderers, moved verbatim out of bot-runtime.ts, which still re-exports their names.
 import {
+  COMMERCE_ERROR_CODES,
   type InlineButtonKey,
+  isNexaError,
   money,
   type Money,
   PAYMENT_GATEWAY_DESCRIPTORS,
   type PaymentGatewayProvider,
+  paymentRouteAmountLimitDetailsSchema,
   paymentTrackingCode,
   plainAmount,
   RIALIT_AMOUNT_OUT_OF_RANGE_STORED,
@@ -1124,5 +1127,24 @@ export function topupButton(): CustomerButton {
   return {
     ...inlineLabel('wallet.topup'),
     data: TOPUP_MENU_CALLBACK_PREFIX,
+  };
+}
+
+export function paymentAmountRefusal(error: unknown): Pick<PendingReply, 'key' | 'values'> | null {
+  if (!isNexaError(error) || error.code !== COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_AMOUNT_REJECTED) {
+    return null;
+  }
+  const parsed = paymentRouteAmountLimitDetailsSchema.safeParse(error.details);
+  if (!parsed.success) return null;
+  const { side, amountMinor, boundMinor, currency } = parsed.data;
+  return {
+    key:
+      side === 'BELOW_MINIMUM'
+        ? 'bot.payment.amount_below_minimum'
+        : 'bot.payment.amount_above_maximum',
+    values: {
+      amount: money(BigInt(amountMinor), currency),
+      limit: money(BigInt(boundMinor), currency),
+    },
   };
 }

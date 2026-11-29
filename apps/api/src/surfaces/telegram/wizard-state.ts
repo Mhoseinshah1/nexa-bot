@@ -284,9 +284,11 @@ export const WIZARD_GATES: ReadonlyMap<string, WizardGate> = new Map<string, Wiz
   // PR-2: the reseller request — intro → questions → summary, one message edited in place.
   ['RESELLER_REQUEST_STEP', RESELLER_REQUEST('RR_INTRO', 'RR_QUESTION', 'RR_SUMMARY')],
   // Wallet top-up: amount → method → invoice. Its entry is the wallet screen's button.
-  ['TOPUP_MENU', TOPUP('NOTICE')],
+  // An amount-limit refusal offers a fresh amount from the existing methods screen.
+  ['TOPUP_MENU', TOPUP('NOTICE', 'METHODS')],
   ['TOPUP_PICK', TOPUP('AMOUNT')],
   ['TOPUP_ROUTE', TOPUP('METHODS')],
+  ['TOPUP_METHODS', TOPUP('METHODS')],
   ['TOPUP_CLOSE', TOPUP('AMOUNT', 'METHODS')],
   /*
    * Both kinds' invoice carries the check button, and so does the loading screen. A loading
