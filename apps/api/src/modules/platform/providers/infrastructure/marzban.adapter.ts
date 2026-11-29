@@ -21,6 +21,12 @@ import {
   type ProviderUserOutcome,
   type ProviderUserRef,
 } from '@nexa/contracts';
+import {
+  authenticatedHttp,
+  bearerLogin,
+  type BearerLogin,
+  type ProviderBearerSessions,
+} from './provider-bearer-sessions.js';
 import { MARZBAN_USAGE, planApplied, readRecordUsage } from './provider-numbers.js';
 
 /**
@@ -88,7 +94,7 @@ const DESCRIPTOR: ProviderDescriptor = providerDescriptor('marzban') ?? {
   canonicalName: 'Marzban',
   credentialShape: 'USERNAME_PASSWORD',
   capabilities: ['HEALTH_CHECK'],
-  maxRequestsPerProbe: 2,
+  maxRequestsPerProbe: 4,
   requiredActivationFields: [],
 };
 
@@ -153,17 +159,6 @@ function safeVersion(value: unknown): string | null {
 }
 
 /**
- * A bearer token for one call sequence, or why one could not be had.
- *
- * The same extraction the 3X-UI adapter needed and for the same reason: the token
- * exchange is a real request with its own failure taxonomy, and a second copy of it
- * would be a second place for "401 means replace the password" to be decided.
- *
- * The token is never stored and never returned past the call that uses it.
- */
-type MarzbanAuth = { readonly ok: true; readonly token: string } | ProviderFailureResult;
-
-/**
  * Marzban's user record, reduced to what Nexa keeps.
  *
  * Everything else the panel returns is deliberately not read. Coupling to a large
@@ -195,24 +190,22 @@ function absoluteSubscription(baseUrl: string, value: unknown): string | null {
 export class MarzbanAdapter implements ProviderAdapter {
   readonly descriptor = DESCRIPTOR;
 
+  constructor(private readonly sessions?: ProviderBearerSessions) {}
+
   supports(capability: ProviderCapability): boolean {
     return this.descriptor.capabilities.includes(capability);
   }
 
-  /**
-   * Exchange the operator's credentials for a bearer token.
-   *
-   * ONE implementation, used by the probe and by every service call. Rejected here
-   * means the credentials are wrong, which is the one failure an operator can fix
-   * directly and the one that must never be retried as though it were transient.
-   *
-   * The token lives for the call sequence that asked for it and is discarded, so there
-   * is no third credential to rotate and nothing extra in a database dump.
-   */
-  private async authenticate(
+  private authenticate(target: ProviderTarget, http: ProviderHttpClient) {
+    return authenticatedHttp(this.sessions, 'marzban', target, http, () =>
+      this.exchangeToken(target, http),
+    );
+  }
+
+  private async exchangeToken(
     target: ProviderTarget,
     http: ProviderHttpClient,
-  ): Promise<MarzbanAuth> {
+  ): Promise<BearerLogin> {
     if (target.credentials.shape !== 'USERNAME_PASSWORD') {
       // The panel is configured with a credential shape Marzban cannot use.
       // Reported as unsupported rather than attempted: sending an empty
@@ -245,7 +238,7 @@ export class MarzbanAdapter implements ProviderAdapter {
       // one would report a healthy panel that nothing can actually call.
       return { ok: false, failure: 'MALFORMED_RESPONSE', status: login.status };
     }
-    return { ok: true, token };
+    return bearerLogin(token, body?.['expires_in']);
   }
 
   async probe(target: ProviderTarget, http: ProviderHttpClient): Promise<ProviderProbeOutcome> {
@@ -253,7 +246,7 @@ export class MarzbanAdapter implements ProviderAdapter {
     if (!auth.ok) return auth;
     const token = auth.token;
 
-    const system = await http.send({
+    const system = await auth.http.send({
       method: 'GET',
       path: SYSTEM_PATH,
       headers: { authorization: `Bearer ${token}` },
@@ -333,7 +326,7 @@ export class MarzbanAdapter implements ProviderAdapter {
     };
     payload['inbounds'] = activation.inboundTags;
 
-    const created = await http.send({
+    const created = await auth.http.send({
       method: 'POST',
       path: USER_PATH,
       headers: { authorization: `Bearer ${auth.token}` },
@@ -406,7 +399,7 @@ export class MarzbanAdapter implements ProviderAdapter {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
 
-    const read = await http.send({
+    const read = await auth.http.send({
       method: 'GET',
       path: `${USER_PATH}/${encodeURIComponent(ref.username)}`,
       headers: { authorization: `Bearer ${auth.token}` },
@@ -473,7 +466,7 @@ export class MarzbanAdapter implements ProviderAdapter {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
 
-    const changed = await http.send({
+    const changed = await auth.http.send({
       method: 'PUT',
       path: `${USER_PATH}/${encodeURIComponent(ref.username)}`,
       headers: { authorization: `Bearer ${auth.token}` },
@@ -583,7 +576,7 @@ export class MarzbanAdapter implements ProviderAdapter {
       body['data_limit'] = Number(plan.trafficLimitBytes);
     }
 
-    const changed = await http.send({
+    const changed = await auth.http.send({
       method: 'PUT',
       path: `${USER_PATH}/${encodeURIComponent(ref.username)}`,
       headers: { authorization: `Bearer ${auth.token}` },
@@ -660,7 +653,7 @@ export class MarzbanAdapter implements ProviderAdapter {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
 
-    const removed = await http.send({
+    const removed = await auth.http.send({
       method: 'DELETE',
       path: `${USER_PATH}/${encodeURIComponent(ref.username)}`,
       headers: { authorization: `Bearer ${auth.token}` },

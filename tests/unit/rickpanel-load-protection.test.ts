@@ -311,6 +311,23 @@ describe('429, timeouts and the retry budget', () => {
 });
 
 describe('cancellation', () => {
+  it('runs outbound admission before a grant and every subsequent page', async () => {
+    const panel = fakePanel(2);
+    const attempts: number[] = [];
+    const { source } = fakeClockSource(panel, {
+      beforeRequest: async (assertReady: () => void) => {
+        assertReady();
+        attempts.push(panel.log.length);
+        if (attempts.length === 3) throw new Error('budget admission stopped the read');
+      },
+    });
+    await expect(source.read(SCOPE, 'panel-a')).rejects.toThrow(
+      'budget admission stopped the read',
+    );
+    expect(attempts).toEqual([0, 1, 2]);
+    expect(panel.log.map(({ request }) => request.method)).toEqual(['POST', 'GET']);
+  });
+
   it('a lost lease ends the PACING wait at once: no request after it', async () => {
     const panel = fakePanel(500);
     const lease = new AbortController();

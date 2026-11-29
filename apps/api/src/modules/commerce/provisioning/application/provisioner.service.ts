@@ -57,7 +57,10 @@ import type {
   PanelRepository,
   ProbeBudget,
 } from '../../../platform/panels/application/ports.js';
-import { toProviderCredentials } from '../../../platform/panels/application/probe-core.js';
+import {
+  panelAuthenticationScope,
+  toProviderCredentials,
+} from '../../../platform/panels/application/probe-core.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import { decideOperability } from './panel-operability.js';
 import type { OrderRecord, OrderRepository } from '../../orders/application/ports.js';
@@ -354,6 +357,7 @@ export interface ProvisionerDeps {
   readonly usageSnapshots: Pick<UsageSnapshotService, 'record' | 'prune'>;
   readonly workerId: string;
   readonly leaseMs: number;
+  readonly bulkRickpanelUsage?: boolean;
   /**
    * Where `provisioning.usage_sync_minutes` is read from.
    *
@@ -801,7 +805,12 @@ export class ProvisionerService {
       return this.refusedAndHeld(operation, 'BUDGET_EXHAUSTED');
     }
 
-    const target = { baseUrl: operable.baseUrl, credentials, activation: operable.activation };
+    const target = {
+      baseUrl: operable.baseUrl,
+      credentials,
+      activation: operable.activation,
+      ...panelAuthenticationScope(scope, view),
+    };
     const ref = providerRefFor(service);
     const http = panelClient(this.deps.http, operable);
 
@@ -2911,6 +2920,7 @@ export class ProvisionerService {
       baseUrl: operable.baseUrl,
       credentials,
       activation: operable.activation,
+      ...panelAuthenticationScope(scope, view),
     };
     const http = panelClient(this.deps.http, operable);
     /*
@@ -3494,14 +3504,15 @@ export class ProvisionerService {
         'provisioning.usage_sync_minutes',
         tx,
       );
-      const staleBefore = new Date(now.getTime() - minutes * 60_000);
+      const cadenceMs = minutes * 60_000;
+      const staleBefore = new Date(now.getTime() - cadenceMs);
       /*
        * The window an operation id belongs to, as a whole number of cadences since the
        * epoch. Two ticks inside one window derive the SAME id and therefore plan once;
        * the next window derives a different one, so a sync that failed and was retired
        * is planned again rather than being suppressed for ever by its own history.
        */
-      const window = Math.floor(now.getTime() / (minutes * 60_000));
+      const window = Math.floor(now.getTime() / cadenceMs);
       /*
        * Migration P1: the backlog is TOPPED UP to the bound, never grown by it.
        *
@@ -3518,7 +3529,15 @@ export class ProvisionerService {
       const room =
         USAGE_SYNC_PLAN_LIMIT - (await this.deps.operations.countUntriedBackground(scope, tx));
       if (room <= 0) return;
-      const stale = await this.deps.services.listUsageSyncDue(scope, staleBefore, room, tx);
+      const stale = await this.deps.services.listUsageSyncDue(
+        scope,
+        staleBefore,
+        room,
+        tx,
+        // Give the inventory loop a full cadence before individually checking stale
+        // RickPanel rows. Absence from a bulk page can never establish a missing account.
+        this.deps.bulkRickpanelUsage ? new Date(now.getTime() - 2 * cadenceMs) : undefined,
+      );
       for (const candidate of stale) {
         await this.deps.operations.plan(
           scope,

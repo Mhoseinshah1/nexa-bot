@@ -9,6 +9,7 @@ import {
   type ProviderType,
 } from '@nexa/contracts';
 import { CustomPanelAdapter } from './custom-panel.adapter.js';
+import type { ProviderBearerSessions } from './provider-bearer-sessions.js';
 import { MarzbanAdapter } from './marzban.adapter.js';
 import { RickpanelAdapter } from './rickpanel.adapter.js';
 import { SanaeiAdapter } from './sanaei.adapter.js';
@@ -35,8 +36,10 @@ import { SanaeiAdapter } from './sanaei.adapter.js';
  * What must not happen is a panel of one type being silently operated by a
  * DIFFERENT adapter, and that is what this file makes impossible.
  */
-const ADAPTERS: Partial<Record<ProviderType, () => ProviderConnectionAdapter>> = {
-  marzban: () => new MarzbanAdapter(),
+const ADAPTERS: Partial<
+  Record<ProviderType, (sessions?: ProviderBearerSessions) => ProviderConnectionAdapter>
+> = {
+  marzban: (sessions) => new MarzbanAdapter(sessions),
   /*
    * A SEPARATE entry, never an alias of `marzban`, and that is the whole point
    * of the type. The two panels answer the same routes and mean different things
@@ -44,7 +47,7 @@ const ADAPTERS: Partial<Record<ProviderType, () => ProviderConnectionAdapter>> =
    * other's adapter is exactly the "panel of one type silently operated by a
    * DIFFERENT adapter" this file exists to make impossible.
    */
-  rickpanel: () => new RickpanelAdapter(),
+  rickpanel: (sessions) => new RickpanelAdapter({}, sessions),
   sanaei: () => new SanaeiAdapter(),
   /*
    * R10 C2: Nexa's own bridge protocol (`docs/protocols/custom-panel.md`). Registered like
@@ -97,7 +100,10 @@ export const SERVICE_PROVIDER_TYPES: readonly ProviderType[] = IMPLEMENTED_PROVI
  * installation cannot act on it, which is an operator's problem to solve rather
  * than a caller's mistake.
  */
-export function providerAdapter(providerType: string): ProviderConnectionAdapter {
+export function providerAdapter(
+  providerType: string,
+  sessions?: ProviderBearerSessions,
+): ProviderConnectionAdapter {
   const factory = isProviderType(providerType) ? ADAPTERS[providerType] : undefined;
   if (factory === undefined) {
     throw new NexaError({
@@ -111,7 +117,7 @@ export function providerAdapter(providerType: string): ProviderConnectionAdapter
       details: { providerType },
     });
   }
-  return factory();
+  return factory(sessions);
 }
 
 /**
@@ -130,8 +136,11 @@ export function providerAdapter(providerType: string): ProviderConnectionAdapter
  * rather than a second registry, so a provider cannot be listed here as operable and
  * turn out at the call site to be missing a method.
  */
-export function providerServiceAdapter(providerType: string): ProviderAdapter {
-  const adapter = providerAdapter(providerType);
+export function providerServiceAdapter(
+  providerType: string,
+  sessions?: ProviderBearerSessions,
+): ProviderAdapter {
+  const adapter = providerAdapter(providerType, sessions);
   if (!isServiceAdapter(adapter)) {
     throw new NexaError({
       kind: 'CONFIGURATION',

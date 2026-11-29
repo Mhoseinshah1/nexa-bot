@@ -146,6 +146,17 @@ import {
   providerAdapter,
   providerServiceAdapter,
 } from './modules/platform/providers/infrastructure/adapter-registry.js';
+import { RickpanelUsageLoop } from './modules/commerce/provisioning/application/rickpanel-usage-loop.js';
+import { DrizzleRickpanelUsageRepository } from './modules/commerce/provisioning/infrastructure/drizzle-rickpanel-usage.repository.js';
+import {
+  ProviderBearerSessions,
+  type ProviderSessionObservation,
+} from './modules/platform/providers/infrastructure/provider-bearer-sessions.js';
+import {
+  RedisProviderDiagnostics,
+  type ProviderDiagnosticCounter,
+} from './modules/platform/providers/infrastructure/redis-provider-diagnostics.js';
+import { panelAuthenticationScope } from './modules/platform/panels/application/probe-core.js';
 // WP-A8: advanced provider settings.
 import { PanelAdvancedService } from './modules/platform/panels/application/panel-advanced.service.js';
 import { PanelPolicyReader } from './modules/platform/panels/application/panel-policy.js';
@@ -207,7 +218,11 @@ import { OutboxWriter } from './modules/platform/eventing/infrastructure/outbox-
 import { OutboxRelay } from './modules/platform/eventing/infrastructure/outbox-relay.js';
 import { ReadinessService } from './modules/platform/system/application/readiness.service.js';
 import { DrizzleReadinessProbes } from './modules/platform/system/infrastructure/readiness-probes.js';
-import { INVENTORY_MAX_PAGE_SIZE } from './modules/platform/providers/infrastructure/rickpanel-inventory.js';
+import {
+  INVENTORY_MAX_PAGE_SIZE,
+  walkRickpanelUsage,
+} from './modules/platform/providers/infrastructure/rickpanel-inventory.js';
+import { abortableSleep } from './modules/platform/legacy-importer/infrastructure/rickpanel-read-session.js';
 import { DrizzleAuditWriter } from './modules/platform/audit/infrastructure/drizzle-audit-writer.js';
 import { DrizzleBootstrapRecordReader } from './modules/platform/identity/infrastructure/drizzle-bootstrap-record.reader.js';
 import { DrizzleOperationalEventRecorder } from './modules/platform/opslog/infrastructure/drizzle-operational-events.js';
@@ -1177,6 +1192,8 @@ export interface LegacyInventoryOptions {
    * selling): the Web Admin's `.nxpkg` importer only. Absent: the read is exactly as before.
    */
   readonly inventoryTargeted?: boolean;
+  readonly inventoryBackground?: boolean;
+  readonly inventoryBeforeRequest?: (assertReady: () => void) => Promise<void>;
 }
 
 /** What the mini-app surface is handed beyond the shared services (Round 9, C5). */
@@ -1822,6 +1839,7 @@ export interface Container {
   readonly delivery: DeliveryService;
   /** The timer that drives it, and the readiness signal that timer earns. */
   readonly provisionerLoop: ProvisionerLoop;
+  readonly rickpanelUsageLoop: RickpanelUsageLoop | null;
   /**
    * The longest one provider exchange may legitimately take: the panel HTTP timeout x
    * attempts x the most requests a registered provider makes in one exchange. The
@@ -5003,6 +5021,45 @@ export function createContainer(
 
   const panelCredentials = new DrizzlePanelCredentialStore(database.db, credentialCipher);
 
+  const providerSessionRedis = redis.client.duplicate({
+    lazyConnect: true,
+    enableOfflineQueue: false,
+    maxRetriesPerRequest: 0,
+    commandTimeout: 500,
+  });
+  providerSessionRedis.on('error', () => undefined);
+  void providerSessionRedis.connect().catch(() => undefined);
+  const providerDiagnostics = new RedisProviderDiagnostics(providerSessionRedis);
+  const providerCounters: Readonly<Record<ProviderSessionObservation, ProviderDiagnosticCounter>> =
+    {
+      hit: 'sessionHits',
+      miss: 'sessionMisses',
+      login: 'loginRequests',
+      refresh: 'tokenRefreshes',
+      'rate-limited': 'rateLimits',
+      unavailable: 'cacheUnavailable',
+      'bulk-read': 'bulkRequests',
+      'account-read': 'individualLookups',
+    };
+  const providerSessionKey = configuredKeyring.keys.get(configuredKeyring.activeKeyId);
+  if (providerSessionKey === undefined) throw new Error('Missing active installation key');
+  const providerCA =
+    config.PANEL_HTTP_CA_FILE === undefined
+      ? null
+      : readFileSync(config.PANEL_HTTP_CA_FILE, 'utf8');
+  const providerPolicy = sha256Hex(JSON.stringify([urlPolicy, providerCA]));
+  const providerSessions = new ProviderBearerSessions(
+    providerSessionRedis,
+    providerSessionKey,
+    Math.max(config.PANEL_HTTP_TIMEOUT_MS, config.RICKPANEL_INVENTORY_PAGE_TIMEOUT_FLOOR_MS) +
+      120_000,
+    () => JSON.stringify([providerPolicy, [...outboundAllowList.current()].sort()]),
+    (provider, event, tenantId) => {
+      providerDiagnostics.count(tenantId, providerCounters[event]);
+      logger.debug({ provider, event }, 'provider request or session observation');
+    },
+  );
+
   const panelHttp = new SafeHttpClient({
     ...urlPolicy,
     // Read once, at construction. A per-request read would put a filesystem
@@ -5138,7 +5195,7 @@ export function createContainer(
     clock,
     http: panelHttp,
     urlPolicy,
-    adapters: providerAdapter,
+    adapters: (providerType) => providerAdapter(providerType, providerSessions),
     // Floored at the HTTP budget a probe can actually spend. A cooldown shorter
     // than a probe can run would let a second request start while the first is
     // still on the wire, which is the case the window exists to prevent — and
@@ -7494,7 +7551,9 @@ export function createContainer(
     clock,
   });
 
+  const bulkRickpanelUsage = role === 'provisioner' && config.RICKPANEL_BULK_USAGE_SYNC_ENABLED;
   const provisioner = new ProvisionerService({
+    bulkRickpanelUsage,
     operations: operationRepository,
     services: serviceRepository,
     purchases: {
@@ -7519,7 +7578,7 @@ export function createContainer(
     undeliverable: undeliverableOrders,
     panels: panelRepository,
     credentials: panelCredentials,
-    adapters: providerServiceAdapter,
+    adapters: (providerType) => providerServiceAdapter(providerType, providerSessions),
     implementedProviderTypes: SERVICE_PROVIDER_TYPES,
     http: panelHttp,
     urlPolicy,
@@ -7554,7 +7613,7 @@ export function createContainer(
     serviceRecords: serviceRepository,
     panels: panelRepository,
     credentials: panelCredentials,
-    adapters: providerServiceAdapter,
+    adapters: (providerType) => providerServiceAdapter(providerType, providerSessions),
     implementedProviderTypes: SERVICE_PROVIDER_TYPES,
     http: panelHttp,
     urlPolicy,
@@ -8520,6 +8579,13 @@ export function createContainer(
       budgetReservePercent: config.PANEL_MONITOR_BUDGET_RESERVE_PERCENT,
     },
     new DrizzleOperationalConditionReader(database.db),
+    async (scope) => {
+      if ('kind' in scope || scope.tenantId === null) return null;
+      const queuedReads = await uow
+        .run(scope, (tx) => operationRepository.countUntriedBackground(scope, tx))
+        .catch(() => null);
+      return providerDiagnostics.read(scope.tenantId, queuedReads);
+    },
   );
 
   /**
@@ -9782,7 +9848,11 @@ export function createContainer(
           const view = await panelRepository.find(scope, panelId);
           return view === null
             ? null
-            : { baseUrl: view.panel.baseUrl, providerType: view.panel.providerType };
+            : {
+                baseUrl: view.panel.baseUrl,
+                providerType: view.panel.providerType,
+                ...panelAuthenticationScope(scope, view),
+              };
         },
         credentials: (scope, panelId) => panelCredentials.read(scope, panelId),
         http: (baseUrl) => inventoryHttp.forBase(baseUrl),
@@ -9796,10 +9866,77 @@ export function createContainer(
         requestIntervalMs:
           options.inventoryRequestIntervalMs ?? config.RICKPANEL_INVENTORY_REQUEST_INTERVAL_MS,
         gate: panelReadGate,
+        authentication: providerSessions,
+        ...(options.inventoryBeforeRequest === undefined
+          ? {}
+          : { beforeRequest: options.inventoryBeforeRequest }),
+        // The list route can repair missing proxy rows. After a transport ambiguity the
+        // background lane waits for its next cycle instead of replaying that request.
+        ...(options.inventoryBackground === true ? { policy: { maxRetries: 0 } } : {}),
         ...(options.inventoryTargeted === true ? { targeted: true } : {}),
       },
       () => clock.now(),
     );
+
+  const rickpanelUsageLoop = bulkRickpanelUsage
+    ? new RickpanelUsageLoop({
+        scope: tenantFanOut.pass('rickpanel_usage', { budgetMs: 10_000 }),
+        claimCadence: async (scope, panelId, intervalMs) =>
+          (await providerSessionRedis.set(
+            `nexa:rickpanel-usage:v1:${scope.tenantId}:${panelId}`,
+            'scheduled',
+            'PX',
+            intervalMs,
+            'NX',
+          )) === 'OK',
+        startCycle: (tenantId, limitMs) => providerDiagnostics.startCycle(tenantId, limitMs),
+        clock,
+        uow,
+        scopeActivity: tenants,
+        panels: panelRepository,
+        usage: new DrizzleRickpanelUsageRepository(),
+        charts: usageSnapshotService,
+        inventory: {
+          scan: (scope, panelId, scan) =>
+            legacyInventory({
+              inventorySignal: scan.signal,
+              inventoryBackground: true,
+              inventoryBeforeRequest: async (assertReady) => {
+                for (;;) {
+                  assertReady();
+                  const budget = await uow.run(scope, (tx) =>
+                    panelRepository.takeProbeBudget(
+                      scope,
+                      probeCore.probeBudget,
+                      clock.now(),
+                      tx,
+                      usageSyncBackgroundReserve,
+                    ),
+                  );
+                  if (budget.permitted) break;
+                  await abortableSleep(Math.max(1, budget.retryAfterMs), scan.signal);
+                }
+                // A waited request must use the current tenant and credential revision.
+                await scan.beforePage();
+              },
+            }).withReadSession(scope, panelId, async ({ target, http }) => {
+              if (target.authenticationScope?.credentialRevision !== scan.credentialRevision) {
+                return null;
+              }
+              return walkRickpanelUsage(
+                target,
+                http,
+                Math.max(200, config.RICKPANEL_INVENTORY_PAGE_SIZE),
+                scan.beforePage,
+                scan.record,
+              );
+            }),
+        },
+        intervalMinutes: (scope) =>
+          settingsResolver.valueOf(scope, 'provisioning.usage_sync_minutes'),
+        logger,
+      })
+    : null;
 
   /*
    * Round 9, C5: the mini app. Every service it calls is an instance built above for the
@@ -10274,6 +10411,7 @@ export function createContainer(
     serviceGrants: serviceGrantService,
     provisioner,
     provisionerLoop,
+    rickpanelUsageLoop,
     panelExchangeAllowanceMs,
     delivery: deliveryService,
     orders: orderService,
@@ -10451,7 +10589,7 @@ export function createContainer(
         rows: serviceRepository,
         panels: panelRepository,
         credentials: panelCredentials,
-        adapters: providerServiceAdapter,
+        adapters: (providerType) => providerServiceAdapter(providerType, providerSessions),
         implementedProviderTypes: SERVICE_PROVIDER_TYPES,
         http: panelHttp,
         urlPolicy,
@@ -10812,6 +10950,9 @@ export function createContainer(
       await opsGroupMaintainer.stop();
       await interactionCounter.close();
       await miniAppCounter.close();
+      await rickpanelUsageLoop?.stop();
+      await providerDiagnostics.close();
+      providerSessionRedis.disconnect();
       await redis.close();
       await database.close();
       await leaseDatabase?.close();

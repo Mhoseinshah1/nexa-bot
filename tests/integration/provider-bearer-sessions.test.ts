@@ -1,0 +1,270 @@
+import { randomUUID } from 'node:crypto';
+import { Redis } from 'ioredis';
+import type { ProviderHttpRequest, ProviderHttpResult, ProviderTarget } from '@nexa/contracts';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  ProviderBearerSessions,
+  bearerLogin,
+} from '../../apps/api/src/modules/platform/providers/infrastructure/provider-bearer-sessions';
+import { RedisProviderDiagnostics } from '../../apps/api/src/modules/platform/providers/infrastructure/redis-provider-diagnostics';
+import { MarzbanAdapter } from '../../apps/api/src/modules/platform/providers/infrastructure/marzban.adapter';
+import { RickpanelAdapter } from '../../apps/api/src/modules/platform/providers/infrastructure/rickpanel.adapter';
+
+const clients = [0, 1].map(
+  () =>
+    new Redis(process.env.REDIS_URL ?? 'redis://127.0.0.1:6379', {
+      lazyConnect: true,
+      maxRetriesPerRequest: 0,
+      commandTimeout: 1_000,
+    }),
+);
+const installationKey = Buffer.from('f7'.repeat(32), 'hex');
+const testScope = () => ({
+  tenantId: randomUUID(),
+  panelId: randomUUID(),
+  credentialRevision: '1',
+});
+
+it('shares bounded provider counters across processes without exposing another tenant', async () => {
+  let now = Date.UTC(2026, 4, 4, 9);
+  const first = new RedisProviderDiagnostics(clients[0]!, () => now);
+  const second = new RedisProviderDiagnostics(clients[1]!, () => now);
+  const tenant = randomUUID();
+  const otherTenant = randomUUID();
+  try {
+    first.count(tenant, 'loginRequests');
+    second.count(tenant, 'bulkRequests', 10);
+    second.count(otherTenant, 'loginRequests', 2);
+    const finish = first.startCycle(tenant, 30_000);
+    await Promise.all([first.flush(), second.flush()]);
+
+    expect(await second.read(tenant, 7)).toMatchObject({
+      loginRequests: 1,
+      bulkRequests: 10,
+      activeBulkCycles: 1,
+      queuedUsageReads: 7,
+      latestUsageAt: null,
+    });
+    expect(await second.read(otherTenant, null)).toMatchObject({
+      loginRequests: 2,
+      bulkRequests: 0,
+      activeBulkCycles: 0,
+      queuedUsageReads: null,
+    });
+
+    now += 2_000;
+    await finish({ written: 400, complete: false });
+    await first.flush();
+    expect(await second.read(tenant, 0)).toMatchObject({
+      activeBulkCycles: 0,
+      synchronizedUsers: 400,
+      incompleteCycles: 1,
+      lastCycleDurationMs: 2_000,
+      latestUsageAt: new Date(now).toISOString(),
+    });
+
+    const stoppedReplicaCycle = second.startCycle(tenant, 1_000);
+    now += 3_600_000;
+    expect(await first.read(tenant, 0)).toMatchObject({
+      bulkRequests: 0,
+      synchronizedUsers: 0,
+      activeBulkCycles: 0,
+      lastCycleDurationMs: 2_000,
+    });
+    await stoppedReplicaCycle({ written: 0, complete: false });
+  } finally {
+    await Promise.all([first.close(), second.close()]);
+  }
+});
+const panel = (authenticationScope = testScope()): ProviderTarget => ({
+  baseUrl: 'https://synthetic-panel.example.test/',
+  credentials: { shape: 'USERNAME_PASSWORD', username: 'operator', password: 'synthetic-secret' },
+  authenticationScope,
+});
+const reply = (status: number, bodyText = ''): ProviderHttpResult => ({
+  ok: true,
+  status,
+  headers: {},
+  setCookie: [],
+  bodyText,
+});
+const pair = (securityRevision = () => 'default') =>
+  [
+    new ProviderBearerSessions(clients[0]!, installationKey, 2_000, securityRevision),
+    new ProviderBearerSessions(clients[1]!, installationKey, 2_000, securityRevision),
+  ] as const;
+const read = { method: 'GET' } as const;
+
+beforeAll(async () => {
+  await Promise.all(clients.map((client) => client.connect()));
+});
+afterAll(() => {
+  clients.forEach((client) => client.disconnect());
+});
+
+describe('distributed provider bearer sessions', () => {
+  it.each(['rickpanel', 'marzban'] as const)(
+    'bounds a %s health probe with a rejected bearer',
+    async (provider) => {
+      const [sessions] = pair();
+      const adapter =
+        provider === 'rickpanel'
+          ? new RickpanelAdapter({}, sessions)
+          : new MarzbanAdapter(sessions);
+      let grants = 0;
+      const send = vi.fn(async (request: ProviderHttpRequest): Promise<ProviderHttpResult> => {
+        if (request.method === 'POST') {
+          grants += 1;
+          return reply(
+            200,
+            JSON.stringify({ access_token: `synthetic-probe-${grants}`, expires_in: 120 }),
+          );
+        }
+        return request.headers?.['authorization'] === 'Bearer synthetic-probe-1'
+          ? reply(401)
+          : reply(200, '{"version":"0.8.4"}');
+      });
+      expect(await adapter.probe(panel(), { send })).toMatchObject({ ok: true, degraded: false });
+      expect(send.mock.calls.map(([request]) => request.method)).toEqual([
+        'POST',
+        'GET',
+        'POST',
+        'GET',
+      ]);
+      expect(send).toHaveBeenCalledTimes(adapter.descriptor.maxRequestsPerProbe);
+    },
+  );
+
+  it('makes one grant across replicas and stores ciphertext rather than the token or credentials', async () => {
+    const [a, b] = pair();
+    const target = panel();
+    const token = 'synthetic-token-never-persisted-in-plaintext';
+    const login = vi.fn(async () => bearerLogin(token, 60));
+    const results = await Promise.all(
+      Array.from({ length: 40 }, (_, index) =>
+        (index % 2 === 0 ? a : b).open('rickpanel', target, login),
+      ),
+    );
+    expect(login).toHaveBeenCalledTimes(1);
+    expect(results.every((item) => item.ok && item.token === token)).toBe(true);
+    const keys = await clients[0]!.keys('nexa:provider-session:v1:*');
+    expect(keys.length).toBeGreaterThan(0);
+    const stored = (await clients[0]!.mget(...keys)).join(' ');
+    for (const forbidden of [token, 'synthetic-secret', 'synthetic-panel', 'operator']) {
+      expect(stored).not.toContain(forbidden);
+      expect(keys.join(' ')).not.toContain(forbidden);
+    }
+  });
+
+  it('isolates tenant, panel, provider, endpoint, credential changes and egress policy changes', async () => {
+    let policy = 'a';
+    const [manager] = pair(() => policy);
+    const scope = testScope();
+    const target = panel(scope);
+    const login = vi.fn(async () => bearerLogin('scoped-token', 120));
+    for (const other of [
+      target,
+      panel({ ...scope, tenantId: randomUUID() }),
+      panel({ ...scope, panelId: randomUUID() }),
+      panel({ ...scope, credentialRevision: '2' }),
+      { ...target, baseUrl: 'https://second-panel.example.test' },
+      {
+        ...target,
+        credentials: { shape: 'USERNAME_PASSWORD', username: 'operator', password: 'rotated' },
+      } as const,
+    ]) {
+      await manager.open('rickpanel', other, login);
+    }
+    await manager.open('marzban', target, login);
+    policy = 'b';
+    await manager.open('rickpanel', target, login);
+    expect(login).toHaveBeenCalledTimes(8);
+  });
+
+  it('refreshes one safe read and prevents a stale 401 from evicting the replacement', async () => {
+    const [a, b] = pair();
+    const target = panel();
+    let token = 'first';
+    const login = vi.fn(async () => bearerLogin(token, 120));
+    const first = await a.open('rickpanel', target, login);
+    const stale = await b.open('rickpanel', target, login);
+    if (!first.ok || !stale.ok) throw new Error('fixture authentication failed');
+    token = 'replacement';
+    const request = vi.fn(async (sentToken: string) => reply(sentToken === token ? 200 : 401));
+    expect((await first.send(read, request)).status).toBe(200);
+    expect((await stale.send(read, request)).status).toBe(200);
+    expect(request.mock.calls.map(([sent]) => sent)).toEqual([
+      'first',
+      'replacement',
+      'first',
+      'replacement',
+    ]);
+    expect(login).toHaveBeenCalledTimes(2);
+  });
+
+  it('never replays a rejected mutation and leaves a permissions refusal alone', async () => {
+    const [a] = pair();
+    const target = panel();
+    const login = vi.fn(async () => bearerLogin('one', 60));
+    const auth = await a.open('rickpanel', target, login);
+    if (!auth.ok) throw new Error('fixture authentication failed');
+    const forbidden = vi.fn(async () => reply(403));
+    expect((await auth.send(read, forbidden)).status).toBe(403);
+    await a.open('rickpanel', target, login);
+    expect(login).toHaveBeenCalledTimes(1);
+    const mutate = vi.fn(async () => reply(401));
+    expect((await auth.send({ method: 'PUT' }, mutate)).status).toBe(401);
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(login).toHaveBeenCalledTimes(1);
+    await a.open('rickpanel', target, login);
+    expect(login).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses known JWT expiry, avoids guessing opaque lifetimes, and cools down rejected grants', async () => {
+    const [a, b] = pair();
+    const unknown = panel();
+    const opaque = vi.fn(async () => bearerLogin('opaque', undefined));
+    await a.open('rickpanel', unknown, opaque);
+    await b.open('rickpanel', unknown, opaque);
+    expect(opaque).toHaveBeenCalledTimes(2);
+    const jwtTarget = panel();
+    const claims = Buffer.from(
+      JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 120 }),
+    ).toString('base64url');
+    const jwt = vi.fn(async () => bearerLogin(`header.${claims}.signature`, undefined));
+    await a.open('rickpanel', jwtTarget, jwt);
+    await b.open('rickpanel', jwtTarget, jwt);
+    expect(jwt).toHaveBeenCalledTimes(1);
+    const login = vi.fn(
+      async () => ({ ok: false, failure: 'AUTHENTICATION_FAILED', status: 403 }) as const,
+    );
+    const blocked = panel();
+    expect(await a.open('rickpanel', blocked, login)).toEqual({
+      ok: false,
+      failure: 'AUTHENTICATION_FAILED',
+      status: 403,
+    });
+    expect(await b.open('rickpanel', blocked, login)).toEqual({
+      ok: false,
+      failure: 'UNREACHABLE',
+      status: null,
+    });
+    expect(login).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns a bounded failure during loss of Redis without launching independent grants', async () => {
+    const store = {
+      get: vi.fn().mockRejectedValue(new Error('unavailable')),
+      set: vi.fn(),
+      eval: vi.fn(),
+    };
+    const manager = new ProviderBearerSessions(store, installationKey, 2_000);
+    const login = vi.fn(async () => bearerLogin('opaque', 60));
+    expect(await manager.open('rickpanel', panel(), login)).toEqual({
+      ok: false,
+      failure: 'UNREACHABLE',
+      status: null,
+    });
+    expect(login).not.toHaveBeenCalled();
+  });
+});

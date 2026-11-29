@@ -1071,6 +1071,8 @@ export const configSchema = z
      * nothing — the walk advances by the rows it received; the overlap and gap-free checks do
      * not depend on the size.
      */
+    /** Enable panel-level background usage for the provisioner. Individual explicit reads remain available. */
+    RICKPANEL_BULK_USAGE_SYNC_ENABLED: booleanish.default(true),
     RICKPANEL_INVENTORY_PAGE_SIZE: z.coerce.number().int().min(1).max(2000).default(2000),
     /** Response bytes kept from a panel. Reading stops the moment it is passed. */
     PANEL_HTTP_MAX_RESPONSE_BYTES: z.coerce

@@ -136,6 +136,7 @@ async function main(): Promise<void> {
 
   if (config.PROVISIONER_ENABLED) {
     container.provisionerLoop.start();
+    container.rickpanelUsageLoop?.start();
     container.logger.info({ tickMs: config.PROVISIONER_TICK_MS }, 'provisioner started');
   } else {
     container.logger.warn(

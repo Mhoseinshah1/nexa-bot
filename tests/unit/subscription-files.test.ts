@@ -193,13 +193,19 @@ describe('the service, before any panel is asked', () => {
       panels: {
         find: vi.fn(async () => ({
           panel: {
+            id: service.panelId,
             status: 'ACTIVE',
             providerType: 'rickpanel',
             baseUrl: 'https://panel.example.test',
+            updatedAt: new Date('2026-09-28T00:00:00Z'),
             archivedAt: null,
             activation: {},
           },
-          credentials: { passwordSetAt: new Date(), usernameSetAt: new Date(), tokenSetAt: null },
+          credentials: {
+            passwordSetAt: new Date(),
+            usernameSetAt: new Date(),
+            apiTokenSetAt: null,
+          },
         })) as never,
         takeProbeBudget: vi.fn(async () => ({ permitted: true as const, remaining: 5 })),
       },

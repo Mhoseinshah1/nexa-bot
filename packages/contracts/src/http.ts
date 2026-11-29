@@ -377,6 +377,26 @@ export const systemReadinessResponseSchema = z.object({
 });
 export type SystemReadinessResponse = z.infer<typeof systemReadinessResponseSchema>;
 
+const providerCounter = z.number().int().nonnegative();
+export const providerDiagnosticsSchema = z.object({
+  windowStartedAt: z.iso.datetime(),
+  loginRequests: providerCounter,
+  sessionHits: providerCounter,
+  sessionMisses: providerCounter,
+  tokenRefreshes: providerCounter,
+  cacheUnavailable: providerCounter,
+  bulkRequests: providerCounter,
+  individualLookups: providerCounter,
+  synchronizedUsers: providerCounter,
+  incompleteCycles: providerCounter,
+  rateLimits: providerCounter,
+  activeBulkCycles: providerCounter,
+  queuedUsageReads: providerCounter.nullable(),
+  lastCycleDurationMs: providerCounter.nullable(),
+  latestUsageAt: z.iso.datetime().nullable(),
+});
+export type ProviderDiagnostics = z.infer<typeof providerDiagnosticsSchema>;
+
 /**
  * What the background panel monitor is actually configured to do.
  *
@@ -431,6 +451,8 @@ export const monitorProfileSchema = z.object({
    * weakening that reader's isolation.
    */
   schedulerCapacityExceeded: z.boolean(),
+  /** Best-effort, tenant-scoped counters for the shared bearer adapters and RickPanel reads. */
+  providerDiagnostics: providerDiagnosticsSchema.nullable().optional(),
 });
 export type MonitorProfile = z.infer<typeof monitorProfileSchema>;
 
