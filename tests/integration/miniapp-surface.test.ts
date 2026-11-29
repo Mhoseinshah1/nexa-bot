@@ -1294,8 +1294,8 @@ describe('the mini-app surface', () => {
         serviceId,
         changedNote,
       );
-      // A delayed retry of the original PUT keeps the newer Telegram edit.
-      expect(JSON.parse((await write(note, writeKey)).body)).toMatchObject({ note: changedNote });
+      // A delayed retry replays its original response and preserves the newer Telegram edit.
+      expect(JSON.parse((await write(note, writeKey)).body)).toEqual({ changed: true, note });
       expect(
         JSON.parse((await call(alice, 'GET', MINIAPP_ROUTES.services)).body).items[0],
       ).toMatchObject({ customerNote: changedNote });
@@ -1303,6 +1303,17 @@ describe('the mini-app surface', () => {
       expect(removed.statusCode, removed.body).toBe(200);
       expect(JSON.parse(removed.body)).toEqual({ changed: true, note: null });
       expect(JSON.parse((await find(alice, changedNote)).body).items).toEqual([]);
+
+      const priorFormat = await ctx.container.database.db.execute(sql`
+        UPDATE request_idempotency SET result = result - 'note'
+         WHERE tenant_id = ${tenantA.tenantId} AND key LIKE ${`%:${writeKey}:service-note`}
+           AND result ? 'note'
+        RETURNING id`);
+      expect(priorFormat.rows).toHaveLength(1);
+      expect(JSON.parse((await write(note, writeKey)).body)).toEqual({ changed: true, note });
+      expect(
+        JSON.parse((await call(alice, 'GET', MINIAPP_ROUTES.service, { serviceId })).body),
+      ).toMatchObject({ customerNote: null });
 
       const audit = await ctx.container.database.db.execute(sql`
         SELECT before->>'note' AS previous, after->>'note' AS next, source_surface
