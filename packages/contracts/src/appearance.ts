@@ -382,6 +382,7 @@ export const appearanceBotViewSchema = z.object({
   username: z.string(),
   status: z.enum(BOT_INSTANCE_STATUSES),
   customEmojiTest: appearanceTestResultSchema.nullable(),
+  keyboardEmojiEligible: z.boolean().optional(),
 });
 export type AppearanceBotView = z.infer<typeof appearanceBotViewSchema>;
 
@@ -443,6 +444,7 @@ export const appearanceTestRequestSchema = z
     idempotencyKey,
     botInstanceId: z.string().uuid(),
     verifyEmojiIds: z.boolean().optional(),
+    keyboardProbe: z.literal(true).optional(),
   })
   .strict();
 export type AppearanceTestRequest = z.infer<typeof appearanceTestRequestSchema>;
@@ -451,6 +453,8 @@ export const appearanceTestResponseSchema = z.object({
   bot: appearanceBotViewSchema,
   /** How many slots carried a custom emoji entity in the message that was sent. */
   decoratedSlots: z.number().int().nonnegative(),
+  /** Acceptance of an inline icon is independent of text custom emoji and sticker lookup. */
+  keyboardProbe: z.enum(['VERIFIED', 'UNCONFIRMED', 'REJECTED', 'UNAVAILABLE']).optional(),
   emojiIdCheck: z
     .object({
       status: z.enum(['CHECKED', 'UNAVAILABLE']),
