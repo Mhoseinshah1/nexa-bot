@@ -1237,11 +1237,15 @@ export class BroadcastService {
       contentKind: input.contentKind,
       body: input.body,
       // R4 A6: a link, or an in-bot action — the action is a closed code, never a payload.
-      buttons: input.buttons.map((button) =>
-        isBroadcastActionButton(button)
-          ? { label: button.label.trim(), action: button.action }
-          : { label: button.label.trim(), url: button.url.trim() },
-      ),
+      buttons: input.buttons.map((button) => {
+        const visual = {
+          label: button.label.trim(),
+          ...(button.appearanceSlot === undefined ? {} : { appearanceSlot: button.appearanceSlot }),
+        };
+        return isBroadcastActionButton(button)
+          ? { ...visual, action: button.action }
+          : { ...visual, url: button.url.trim() };
+      }),
       audience: freezeAudience(input.audience),
       purpose: input.purpose ?? 'MARKETING',
       source,

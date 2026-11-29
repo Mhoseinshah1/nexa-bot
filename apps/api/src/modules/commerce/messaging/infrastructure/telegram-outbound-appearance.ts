@@ -49,19 +49,23 @@ export class TelegramOutboundAppearance {
     text: string,
     format: TemplateFormat,
     decoration: AppearanceDecoration,
-    request: (text: DecoratedText) => TelegramRequest,
+    request: (text: DecoratedText, useCustomEmoji: boolean) => TelegramRequest,
+    hasButtonIcons = false,
   ): Promise<TelegramSendOutcome> {
     const decorated = decorateAppearance(text, format, decoration);
-    const first = await telegramSend(request(decorated));
+    const first = await telegramSend(request(decorated, true));
     if (
-      decorated.decorated === 0 ||
+      (decorated.decorated === 0 && !hasButtonIcons) ||
       first.outcome !== 'FAILED_PERMANENT' ||
       first.errorCode !== 'telegram.rejected.400' ||
-      !/custom.?emoji|CUSTOM_EMOJI|entit(?:y|ies)/iu.test(first.errorMessage)
+      (!/custom.?emoji|CUSTOM_EMOJI|entit(?:y|ies)/iu.test(first.errorMessage) &&
+        !(hasButtonIcons && /BUTTON_TYPE_INVALID/iu.test(first.errorMessage)))
     )
       return first;
 
-    const result = await telegramSend(request(decorateAppearance(text, format, NO_DECORATION)));
+    const result = await telegramSend(
+      request(decorateAppearance(text, format, NO_DECORATION), false),
+    );
     // A refusal can concern one custom ID. Preserve the bot's other working configuration.
     this.logger.warn(
       {
