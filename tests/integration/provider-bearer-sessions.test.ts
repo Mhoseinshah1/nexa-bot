@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { Redis } from 'ioredis';
-import type { ProviderHttpRequest, ProviderHttpResult, ProviderTarget } from '@nexa/contracts';
+import {
+  PROVIDER_FAILURE_RETRYABLE,
+  operationFailureOutcome,
+  type ProviderHttpRequest,
+  type ProviderHttpResult,
+  type ProviderTarget,
+} from '@nexa/contracts';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   ProviderBearerSessions,
@@ -202,23 +208,39 @@ describe('distributed provider bearer sessions', () => {
     expect(login).toHaveBeenCalledTimes(2);
   });
 
-  it('never replays a rejected mutation and leaves a permissions refusal alone', async () => {
-    const [a] = pair();
-    const target = panel();
-    const login = vi.fn(async () => bearerLogin('one', 60));
-    const auth = await a.open('rickpanel', target, login);
-    if (!auth.ok) throw new Error('fixture authentication failed');
-    const forbidden = vi.fn(async () => reply(403));
-    expect((await auth.send(read, forbidden)).status).toBe(403);
-    await a.open('rickpanel', target, login);
-    expect(login).toHaveBeenCalledTimes(1);
-    const mutate = vi.fn(async () => reply(401));
-    expect((await auth.send({ method: 'PUT' }, mutate)).status).toBe(401);
-    expect(mutate).toHaveBeenCalledTimes(1);
-    expect(login).toHaveBeenCalledTimes(1);
-    await a.open('rickpanel', target, login);
-    expect(login).toHaveBeenCalledTimes(2);
-  });
+  it.each(['rickpanel', 'marzban'] as const)(
+    'defers a %s mutation rejected by a cached bearer without replaying it immediately',
+    async (provider) => {
+      const [a, b] = pair();
+      const target = panel();
+      let token = 'one';
+      const login = vi.fn(async () => bearerLogin(token, 60));
+      await a.open(provider, target, login);
+      const cached = await b.open(provider, target, login);
+      if (!cached.ok) throw new Error('fixture authentication failed');
+      const forbidden = vi.fn(async () => reply(403));
+      expect((await cached.send(read, forbidden)).status).toBe(403);
+      await a.open(provider, target, login);
+      expect(login).toHaveBeenCalledTimes(1);
+
+      token = 'replacement';
+      const mutate = vi.fn(async (sent: string) => reply(sent === token ? 200 : 401));
+      const write = { method: 'POST', effect: 'WRITE' } as const;
+      const refused = await cached.send(write, mutate);
+      expect(refused).toEqual({ ok: false, failure: 'UNREACHABLE', status: 401 });
+      if (refused.ok) throw new Error('the stale bearer must be refused');
+      expect(PROVIDER_FAILURE_RETRYABLE[refused.failure]).toBe(true);
+      expect(operationFailureOutcome(refused.failure, 'PROVISION')).toBe('FAILED');
+      expect(mutate).toHaveBeenCalledTimes(1);
+      expect(login).toHaveBeenCalledTimes(1);
+
+      const nextAttempt = await a.open(provider, target, login);
+      if (!nextAttempt.ok) throw new Error('the next attempt must obtain fresh authentication');
+      expect((await nextAttempt.send(write, mutate)).status).toBe(200);
+      expect(mutate.mock.calls.map(([sent]) => sent)).toEqual(['one', 'replacement']);
+      expect(login).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it('uses known JWT expiry, avoids guessing opaque lifetimes, and cools down rejected grants', async () => {
     const [a, b] = pair();

@@ -27,6 +27,7 @@ type Session = {
   readonly token: string;
   readonly version?: string;
   readonly expiresAt?: number;
+  readonly cached?: true;
 };
 type Login = () => Promise<BearerLogin>;
 type SessionResult = Session | ProviderFailureResult;
@@ -45,6 +46,7 @@ type ReadObservation = Extract<ProviderSessionObservation, 'bulk-read' | 'accoun
 const MAX_LIFETIME_MS = 24 * 60 * 60_000;
 const WAIT_MS = 5_000;
 const FALLBACK_FAILURE = { ok: false, failure: 'UNREACHABLE', status: null } as const;
+const REJECTED_CACHED_BEARER = { ok: false, failure: 'UNREACHABLE', status: 401 } as const;
 
 // Cluster-compatible keys share the same hash tag. Only the lease owner can publish or release.
 const PUBLISH = `
@@ -183,7 +185,9 @@ export class ProviderBearerSessions {
           request.effect === 'WRITE' ||
           refreshUsed
         ) {
-          return result;
+          // A rejected cached bearer says nothing about the password grant. Leave the
+          // rejected request to the existing retry policy and never replay a write here.
+          return asked.cached === true ? REJECTED_CACHED_BEARER : result;
         }
         refreshUsed = true;
         observe('refresh');
@@ -191,8 +195,9 @@ export class ProviderBearerSessions {
         if (!active.ok) return active;
         const refreshed = active;
         const retry = await dispatch(refreshed.token);
-        if (retry.status === 401 && refreshed.version !== undefined) {
-          await this.invalidate(key, refreshed.version, true);
+        if (retry.status === 401) {
+          if (refreshed.version !== undefined) await this.invalidate(key, refreshed.version, true);
+          if (refreshed.cached === true) return REJECTED_CACHED_BEARER;
         }
         return retry;
       },
@@ -316,7 +321,7 @@ export class ProviderBearerSessions {
         return result.failure === 'AUTHENTICATION_FAILED' ? FALLBACK_FAILURE : result;
       }
       return result.expiresAt !== undefined && result.expiresAt > Date.now()
-        ? { ...result, version }
+        ? { ...result, version, cached: true }
         : null;
     } catch {
       // A corrupt or copied record can never authorize a request.
