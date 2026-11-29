@@ -311,11 +311,13 @@ export class ProviderBearerSessions {
       cipher.setAuthTag(bytes.subarray(12, 28));
       const decoded = Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]);
       const result = JSON.parse(decoded.toString('utf8')) as SessionResult;
-      return result.ok
-        ? result.expiresAt !== undefined && result.expiresAt > Date.now()
-          ? { ...result, version }
-          : null
-        : result;
+      if (!result.ok) {
+        // The cooldown defers a grant. Definitive authentication failure requires a live reply.
+        return result.failure === 'AUTHENTICATION_FAILED' ? FALLBACK_FAILURE : result;
+      }
+      return result.expiresAt !== undefined && result.expiresAt > Date.now()
+        ? { ...result, version }
+        : null;
     } catch {
       // A corrupt or copied record can never authorize a request.
       return null;

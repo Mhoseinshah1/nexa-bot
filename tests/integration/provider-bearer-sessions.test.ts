@@ -246,8 +246,8 @@ describe('distributed provider bearer sessions', () => {
     });
     expect(await b.open('rickpanel', blocked, login)).toEqual({
       ok: false,
-      failure: 'AUTHENTICATION_FAILED',
-      status: 403,
+      failure: 'UNREACHABLE',
+      status: null,
     });
     expect(login).toHaveBeenCalledTimes(1);
   });
