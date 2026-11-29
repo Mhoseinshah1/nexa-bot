@@ -1048,6 +1048,7 @@ import { RecordingTransport } from './modules/control/notifications/infrastructu
 import type { NotificationTransport } from './modules/control/notifications/application/ports.js';
 import { MiniAppSessionService } from './modules/commerce/miniapp/application/miniapp-session.service.js';
 import { MiniAppReceiptService } from './modules/commerce/miniapp/application/miniapp-receipt.service.js';
+import { MiniAppRenewalReceiptService } from './modules/commerce/miniapp/application/miniapp-renewal-receipt.service.js';
 import { MiniAppStarsInvoiceService } from './modules/commerce/miniapp/application/miniapp-stars-invoice.service.js';
 import { TelegramStarsInvoiceLinkCreator } from './modules/commerce/miniapp/infrastructure/telegram-stars-invoice-link.js';
 import { MiniAppRateLimiter } from './modules/commerce/miniapp/application/miniapp-rate-limiter.js';
@@ -1183,7 +1184,7 @@ export interface MiniAppSurfaceDeps {
   readonly sessions: MiniAppSessionService;
   readonly rateLimit: MiniAppRateLimiter;
   readonly receipts: MiniAppReceiptService;
-  readonly renewals: Pick<DrizzleRenewalFactsReader, 'receiptForOrder'>;
+  readonly renewals: MiniAppRenewalReceiptService;
   /** Round 11, B1: the customer's notification centre (feature `notification_centre`). */
   readonly notificationCentre: NotificationCentreService;
   readonly checkout: CheckoutService;
@@ -9991,7 +9992,7 @@ export function createContainer(
     }),
   };
   const miniApp: MiniAppSurfaceDeps = {
-    renewals: renewalFacts,
+    renewals: new MiniAppRenewalReceiptService(renewalFacts),
     sessions: miniAppSessions,
     rateLimit: new MiniAppRateLimiter({ counter: miniAppCounter, clock, ids }),
     receipts: new MiniAppReceiptService({

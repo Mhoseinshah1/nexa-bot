@@ -8,7 +8,7 @@ import {
   type TenantContext,
   type UserId,
 } from '@nexa/contracts';
-import { operationHasEnded } from '../../provisioning/application/provisioning.service.js';
+import type { RenewalReceiptFactsReader } from '../../miniapp/application/ports.js';
 import { balanceInCommitOrder } from '../../wallet/infrastructure/balance-in-commit-order.js';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-work.js';
@@ -46,7 +46,7 @@ const renewalPurchaseJoin = sql`
  * dropped by the renderer.
  */
 @ScopeBound()
-export class DrizzleRenewalFactsReader {
+export class DrizzleRenewalFactsReader implements RenewalReceiptFactsReader {
   constructor(private readonly db: Database) {}
 
   /**
@@ -142,15 +142,11 @@ export class DrizzleRenewalFactsReader {
   }
 
   /** Fulfilment of the customer's paid renewal, as shown on their Mini App payment screen. */
-  async receiptForOrder(
+  async renewalReceiptFacts(
     scope: TenantContext,
     customerId: UserId,
     orderId: string,
-  ): Promise<
-    | { readonly state: 'PENDING' }
-    | { readonly state: 'SUCCEEDED'; readonly purchasedTrafficBytes: string }
-    | null
-  > {
+  ): ReturnType<RenewalReceiptFactsReader['renewalReceiptFacts']> {
     const tenantId = requireTenantId(scope);
     const result = await this.db.execute<{
       state: OperationState;
@@ -166,13 +162,13 @@ export class DrizzleRenewalFactsReader {
          AND op.type = 'RENEW'
        ORDER BY op.created_at DESC, op.id DESC LIMIT 1`);
     const row = result.rows[0];
-    if (row === undefined) return null;
-    if (row.state === 'SUCCEEDED' && row.purchased_traffic !== null) {
-      return { state: 'SUCCEEDED', purchasedTrafficBytes: row.purchased_traffic };
-    }
-    return operationHasEnded({ state: row.state, nextAttemptAt: row.next_attempt_at })
+    return row === undefined
       ? null
-      : { state: 'PENDING' };
+      : {
+          state: row.state,
+          nextAttemptAt: row.next_attempt_at,
+          purchasedTrafficBytes: row.purchased_traffic,
+        };
   }
 
   /**
