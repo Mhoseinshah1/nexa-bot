@@ -543,6 +543,7 @@ export const OPS_ERROR_EVENTS: readonly OpsErrorEventDefinition[] = [
   // --- Delivery: provisioning, panels -----------------------------------------------------
   failure('provisioning.stalled', 'DELIVERY', 'CONDITION'),
   recovery('provisioning.delivered', 'DELIVERY', 'provisioning.stalled'),
+  failure('provisioning.authentication_deferred', 'DELIVERY', 'WINDOW'),
   failure(SERVICE_PANEL_ACCOUNT_MISSING_CODE, 'DELIVERY', 'CONDITION'),
   recovery(SERVICE_PANEL_ACCOUNT_FOUND_CODE, 'DELIVERY', SERVICE_PANEL_ACCOUNT_MISSING_CODE),
   failure('panel.health.', 'PANELS', 'CONDITION', { prefix: true }),
