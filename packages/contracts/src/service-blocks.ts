@@ -5,6 +5,23 @@ export const serviceBlockCommandSchema = z.object({
   blocked: z.boolean(),
 });
 
+export const serviceBlockBatchSchema = z.object({
+  changes: z
+    .array(serviceBlockCommandSchema)
+    .min(1)
+    .max(1000)
+    .refine(
+      (changes) => new Set(changes.map(({ category }) => category)).size === changes.length,
+      'Each category may appear only once.',
+    ),
+});
+
+export const serviceBlockWriteSchema = z.union([
+  serviceBlockBatchSchema.strict(),
+  serviceBlockCommandSchema.strict(),
+]);
+export type ServiceBlockChange = z.infer<typeof serviceBlockCommandSchema>;
+
 export const serviceBlocksResponseSchema = z.union([
   z.object({
     outcome: z.enum(['READY', 'CHANGED', 'UNCHANGED', 'LOCKED', 'RATE_LIMITED']),
@@ -23,14 +40,18 @@ export const serviceBlocksResponseSchema = z.union([
 ]);
 
 export const ADMIN_SERVICE_BLOCKS_ROUTE = '/services/:id/blocks';
-export const serviceBlockAdminCommandSchema = serviceBlockCommandSchema.extend({
-  idempotencyKey: z.string().min(1).max(120),
-});
+const blockWriteIdentity = { idempotencyKey: z.string().min(1).max(120) };
+export const serviceBlockAdminCommandSchema = z.union([
+  serviceBlockBatchSchema.extend(blockWriteIdentity).strict(),
+  serviceBlockCommandSchema.extend(blockWriteIdentity).strict(),
+]);
 
 export const ADMIN_PANEL_BLOCKS_ROUTE = '/panels/:id/blocks';
-export const panelBlockAdminCommandSchema = serviceBlockAdminCommandSchema.extend({
-  confirmGlobal: z.literal(true),
-});
+const globalWriteIdentity = { ...blockWriteIdentity, confirmGlobal: z.literal(true) };
+export const panelBlockAdminCommandSchema = z.union([
+  serviceBlockBatchSchema.extend(globalWriteIdentity).strict(),
+  serviceBlockCommandSchema.extend(globalWriteIdentity).strict(),
+]);
 export const panelBlocksResponseSchema = z.union([
   z.object({
     outcome: z.enum(['READY', 'CHANGED', 'UNCHANGED', 'LOCKED', 'RATE_LIMITED']),

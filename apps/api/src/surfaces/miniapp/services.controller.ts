@@ -23,7 +23,7 @@ import {
   miniAppPageQuerySchema,
   miniAppServiceLocationRequestSchema,
   miniAppServiceNoteRequestSchema,
-  serviceBlockCommandSchema,
+  serviceBlockWriteSchema,
   miniAppServiceSearchRequestSchema,
   miniAppServiceQuoteRequestSchema,
   renewalBrowseQuerySchema,
@@ -123,7 +123,7 @@ export class MiniAppServicesController {
     @Body() body: unknown,
   ) {
     const call = await miniAppCall(this.container, request, { gated: true });
-    const change = parseWith(serviceBlockCommandSchema, body);
+    const change = parseWith(serviceBlockWriteSchema, body);
     const idempotencyKey = miniAppKey(request, call, 'service-blocks');
     return owned(() =>
       this.container.serviceBlocks.access(

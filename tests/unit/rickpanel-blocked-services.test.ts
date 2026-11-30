@@ -1,6 +1,15 @@
-import type { ProviderHttpClient, ProviderHttpRequest, ProviderHttpResult } from '@nexa/contracts';
+import {
+  panelBlockAdminCommandSchema,
+  serviceBlockWriteSchema,
+  type ProviderHttpClient,
+  type ProviderHttpRequest,
+  type ProviderHttpResult,
+} from '@nexa/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { updateBlockedCategory } from '../../apps/api/src/modules/platform/providers/application/blocked-category-update';
+import {
+  updateBlockedCategories,
+  updateBlockedCategory,
+} from '../../apps/api/src/modules/platform/providers/application/blocked-category-update';
 import { RickpanelAdapter } from '../../apps/api/src/modules/platform/providers/infrastructure/rickpanel.adapter';
 
 const target = {
@@ -83,6 +92,85 @@ describe('RickPanel Blocked Services wire contract', () => {
           client(token, response(status, { detail: 'ignored' })),
         ),
       ).toMatchObject({ ok: false, status });
+    },
+  );
+});
+
+it('rejects empty, repeated or mixed changes and requires explicit global confirmation', () => {
+  const single = { category: 'known', blocked: true };
+  for (const value of [
+    { changes: [] },
+    { changes: [single, single] },
+    { ...single, changes: [] },
+  ]) {
+    expect(serviceBlockWriteSchema.safeParse(value).success).toBe(false);
+  }
+  expect(serviceBlockWriteSchema.safeParse(single).success).toBe(true);
+  const global = { changes: [single], idempotencyKey: 'test-key' };
+  expect(panelBlockAdminCommandSchema.safeParse(global).success).toBe(false);
+  expect(panelBlockAdminCommandSchema.safeParse({ ...global, confirmGlobal: true }).success).toBe(
+    true,
+  );
+});
+
+describe('batch category replacement', () => {
+  const changes = [
+    { category: 'chosen-off', blocked: false },
+    { category: 'chosen-on', blocked: true },
+  ];
+  const before = {
+    ...state,
+    categories: [...state.categories, 'chosen-off', 'concurrent-unrelated'],
+  };
+  const expected = ['unknown-upstream-key', 'concurrent-unrelated', 'chosen-on'];
+
+  it('uses a single write after the fresh read and verifies the complete personal list', async () => {
+    const after = { ...before, categories: expected };
+    const read = vi.fn().mockResolvedValueOnce(ok(before)).mockResolvedValueOnce(ok(after));
+    const replace = vi.fn().mockResolvedValue(ok(after));
+    const result = await updateBlockedCategories({
+      changes,
+      read,
+      replace,
+      holdsLock: async () => true,
+    });
+    expect(result).toEqual({ outcome: 'CHANGED', state: after });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(replace.mock.calls).toEqual([[expected]]);
+    expect(read.mock.invocationCallOrder[0]).toBeLessThan(replace.mock.invocationCallOrder[0]!);
+    expect(replace.mock.invocationCallOrder[0]).toBeLessThan(read.mock.invocationCallOrder[1]!);
+  });
+
+  it('avoids a false success when a requested unblock became inherited during the write', async () => {
+    const after = {
+      ...before,
+      categories: expected,
+      inherited: [...before.inherited, 'chosen-off'],
+    };
+    const read = vi.fn().mockResolvedValueOnce(ok(before)).mockResolvedValueOnce(ok(after));
+    const replace = vi.fn().mockResolvedValue(ok(after));
+    expect(
+      await updateBlockedCategories({ changes, read, replace, holdsLock: async () => true }),
+    ).toEqual({ outcome: 'UNCONFIRMED' });
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ ...before, inherited: [...before.inherited, 'chosen-on'] }, 'LOCKED'],
+    [{ ...before, cooldown: { 'chosen-on': 61 } }, 'RATE_LIMITED'],
+  ] as const)(
+    'keeps the whole batch unapplied when a fresh read finds a new lock',
+    async (current, outcome) => {
+      const replace = vi.fn();
+      expect(
+        await updateBlockedCategories({
+          changes,
+          read: async () => ok(current),
+          replace,
+          holdsLock: async () => true,
+        }),
+      ).toEqual({ outcome, state: current });
+      expect(replace).not.toHaveBeenCalled();
     },
   );
 });
