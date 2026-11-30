@@ -59,6 +59,7 @@ import {
   editSent,
   replyFor,
   staleCallbackReply,
+  toastReply,
   withBlockedSupportButton,
   inPlace,
 } from './runtime/replies.js';
@@ -76,6 +77,7 @@ import {
   termsAcceptedReply,
   termsStaleReply,
 } from './runtime/start-menu-flow.js';
+import { serviceBlocks } from './runtime/service-blocks-flow.js';
 import * as serviceCardFlow from './runtime/service-card-flow.js';
 import {
   serviceListButton,
@@ -938,32 +940,34 @@ export class BotRuntime {
     let sent =
       editTarget !== null
         ? await this.editOrSend(scope, editTarget, reply, asText)
-        : reply.mediaBytes !== undefined
-          ? /*
-             * R10 D2: an owner-defined button's file, uploaded from the bytes the installation
-             * holds. A definite refusal (a broken image, a caption over the bound) falls back
-             * to the same reply as text, so the tap is always answered; UNKNOWN and rate
-             * limits are not retried as text (the file may have arrived).
-             */
-            await this.sendMediaBytes(
-              scope,
-              chatId,
-              input.botInstanceId,
-              reply,
-              reply.mediaBytes,
-              asText,
-            )
-          : reply.media === undefined
-            ? await asText()
-            : await this.deps.messenger.sendFile(scope, {
+        : reply.editOnly === true
+          ? { outcome: 'REFUSED' as const, reason: 'NOT_EDITABLE' as const }
+          : reply.mediaBytes !== undefined
+            ? /*
+               * R10 D2: an owner-defined button's file, uploaded from the bytes the installation
+               * holds. A definite refusal (a broken image, a caption over the bound) falls back
+               * to the same reply as text, so the tap is always answered; UNKNOWN and rate
+               * limits are not retried as text (the file may have arrived).
+               */
+              await this.sendMediaBytes(
+                scope,
                 chatId,
-                botInstanceId: reply.media.botInstanceId,
-                kind: reply.media.kind,
-                source: { kind: 'FILE_ID', fileId: reply.media.fileId },
-                caption: { templateKey: reply.key, values: reply.values },
-                ...(reply.media.captionWhole === true ? { captionWhole: true as const } : {}),
-                ...(reply.buttons.length === 0 ? {} : { buttons: reply.buttons }),
-              });
+                input.botInstanceId,
+                reply,
+                reply.mediaBytes,
+                asText,
+              )
+            : reply.media === undefined
+              ? await asText()
+              : await this.deps.messenger.sendFile(scope, {
+                  chatId,
+                  botInstanceId: reply.media.botInstanceId,
+                  kind: reply.media.kind,
+                  source: { kind: 'FILE_ID', fileId: reply.media.fileId },
+                  caption: { templateKey: reply.key, values: reply.values },
+                  ...(reply.media.captionWhole === true ? { captionWhole: true as const } : {}),
+                  ...(reply.buttons.length === 0 ? {} : { buttons: reply.buttons }),
+                });
     /*
      * A4: a whole-or-nothing caption over the bound — a long tutorial guide. The file goes
      * bare, decorative again, so its own outcome is ignored; the reply then goes as text below.
@@ -1922,17 +1926,15 @@ export class BotRuntime {
      * message (`inCard`), and its way back (`sv:`) draws the same card in place again.
      */
     if (command.intent === 'SERVICE_BLOCKS' && command.targetId !== null) {
-      return inCard(
-        command.targetId.split('.')[0] ?? '',
-        await serviceCardFlow.serviceBlocks(
-          this,
-          scope,
-          actor,
-          customer,
-          command.targetId,
-          input.idempotencyKey,
-        ),
-      );
+      const origin = callbackOriginOf(input.update);
+      if (origin === null || origin.chatId !== input.telegramUserId) {
+        return toastReply('bot.callback.stale');
+      }
+      const reply = await serviceBlocks(this, scope, actor, customer, command.targetId, {
+        botInstanceId: input.botInstanceId,
+        messageId: origin.messageId,
+      });
+      return { ...reply, edit: true, editOnly: true };
     }
     if (command.intent === 'SERVICE_NOTE' && command.targetId !== null) {
       return inCard(
@@ -3075,7 +3077,15 @@ export class BotRuntime {
     await this.deps.messenger.acknowledge(scope, {
       callbackQueryId: command.callbackQueryId,
       botInstanceId,
-      ...(toast === undefined ? {} : { toast: { templateKey: toast.key, values: toast.values } }),
+      ...(toast === undefined
+        ? {}
+        : {
+            toast: {
+              templateKey: toast.key,
+              values: toast.values,
+              ...(toast.showAlert === true ? { showAlert: true } : {}),
+            },
+          }),
     });
   }
 
@@ -3147,7 +3157,9 @@ export class BotRuntime {
     asText: () => Promise<CustomerSendResult>,
   ): Promise<CustomerSendResult> {
     const edit = this.deps.messenger.edit;
-    if (edit === undefined || reply.key === null) return asText();
+    if (edit === undefined || reply.key === null) {
+      return reply.editOnly === true ? { outcome: 'REFUSED', reason: 'NOT_EDITABLE' } : asText();
+    }
     const edited = await edit.call(this.deps.messenger, scope, {
       chatId: target.chatId,
       messageId: target.messageId,
@@ -3156,7 +3168,7 @@ export class BotRuntime {
       values: reply.values,
       buttons: reply.buttons,
     });
-    return edited.outcome === 'REFUSED' ? asText() : edited;
+    return edited.outcome === 'REFUSED' && reply.editOnly !== true ? asText() : edited;
   }
 }
 

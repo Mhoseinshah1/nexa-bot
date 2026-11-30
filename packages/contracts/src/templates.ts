@@ -12988,7 +12988,15 @@ export const TEMPLATES = [
     key: 'bot.service.blocks_screen',
     description: 'Application access restrictions for a service.',
     format: 'PLAIN_TEXT',
-    placeholders: [],
+    placeholders: [
+      {
+        token: 'details',
+        type: 'STRING',
+        description: 'Inherited restrictions, cooldowns and save notices',
+        required: false,
+        repeatable: false,
+      },
+    ],
   },
   {
     key: 'bot.service.blocks_unavailable',
@@ -13005,6 +13013,20 @@ export const TEMPLATES = [
   {
     key: 'bot.service.blocks_changed',
     description: 'Application access restrictions for a service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'details',
+        type: 'STRING',
+        description: 'Inherited restrictions, cooldowns and save notices',
+        required: false,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.service.blocks_discard_locked',
+    description: 'Remove only locked changes from the pending restriction selection.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
@@ -13046,6 +13068,58 @@ export const TEMPLATES = [
         repeatable: false,
       },
     ],
+  },
+  {
+    key: 'bot.service.blocks_save',
+    description: 'Save the pending application restriction selection.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'count',
+        type: 'STRING',
+        description: 'Pending change count',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.service.blocks_cancel',
+    description: 'Discard the pending application restriction selection.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.blocks_back',
+    description: 'Return to the service card from application restrictions.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.blocks_back_alert',
+    description: 'Prompt a customer to save or cancel before leaving application restrictions.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.blocks_cooldown_alert',
+    description: 'Show the remaining time before a category can be changed.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'duration',
+        type: 'STRING',
+        description: 'Remaining cooldown in hours and minutes',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.service.blocks_inherited_alert',
+    description: 'Explain why an administrator-enforced restriction cannot be changed.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
   },
   {
     key: 'bot.service.blocks_refresh',

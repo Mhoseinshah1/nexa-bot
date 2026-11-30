@@ -94,6 +94,9 @@ import {
   formatDateTime,
   LEDGER_REASON_LABELS_FA,
   rejectReasonFa,
+  restrictionCategoryFa,
+  restrictionCooldownFa,
+  restrictionCopyFa,
   SUPPORT_HANDOFF_REASON_LABELS_FA,
 } from '@nexa/i18n';
 import type {
@@ -202,6 +205,7 @@ import {
   leaseDatabaseProfile,
 } from './infrastructure/persistence/database-profile.js';
 import { createRedis, type RedisHandle } from './infrastructure/redis/redis.js';
+import { TelegramRestrictionDrafts } from './infrastructure/redis/telegram-restriction-drafts.js';
 import { RedisInteractionCounter } from './infrastructure/redis/redis-interaction-counter.js';
 import { AntiSpamService } from './modules/commerce/customers/application/anti-spam.service.js';
 import { ChannelMembershipService } from './modules/commerce/customers/application/channel-membership.service.js';
@@ -10721,6 +10725,12 @@ export function createContainer(
        */
       // R2 (items 3–5): edit-in-place state for wizards and receipt reviews.
       messageState: telegramMessageState,
+      restrictionDrafts: new TelegramRestrictionDrafts(providerSessionRedis),
+      restrictionLocale: {
+        categoryName: restrictionCategoryFa,
+        duration: restrictionCooldownFa,
+        copy: restrictionCopyFa,
+      },
       invoiceScreens: wizardScreens,
       // R11 A11 (Codex, #354): a cancellation edits the order's message under the lane's rule.
       orderScreenSettleMs: orderScreenSettleMs(config.NOTIFICATION_SEND_TIMEOUT_MS),

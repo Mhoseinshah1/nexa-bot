@@ -95,6 +95,13 @@ const STYLE_NAME: Readonly<Record<InlineButtonStyle, WebKey>> = {
 };
 
 /** The Persian name of each registry button: where the customer meets it. */
+const RESTRICTION_APPEARANCE = new Set<InlineButtonKey>([
+  'service.blocks',
+  'service.blocks_save',
+  'service.blocks_cancel',
+  'service.blocks_back',
+]);
+
 export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   main_menu: 'web.ib_button_main_menu',
   'list.close': 'web.ib_button_list_close',
@@ -176,11 +183,15 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'service.rotate_confirm': 'web.ib_button_service_rotate_confirm',
   'service.files_new': 'web.ib_button_service_files_new',
   'service.files_new_confirm': 'web.ib_button_service_files_new_confirm',
-  'service.blocks': 'web.rickpanel_customer_blocks',
+  'service.blocks': 'web.rickpanel_blocks_entry',
   'service.blocks_inherited': 'web.rickpanel_blocks_inherited',
   'service.blocks_cooldown': 'web.rickpanel_blocks_cooldown_button',
   'service.blocks_blocked': 'web.rickpanel_blocks_denied',
   'service.blocks_allowed': 'web.rickpanel_blocks_allowed',
+  'service.blocks_save': 'web.rickpanel_blocks_save',
+  'service.blocks_back': 'web.rickpanel_blocks_back',
+  'service.blocks_discard_locked': 'web.rickpanel_blocks_discard_locked',
+  'service.blocks_cancel': 'web.rickpanel_blocks_cancel',
   'service.blocks_refresh': 'web.rickpanel_blocks_refresh',
   'service.blocks_previous': 'web.rickpanel_blocks_previous_button',
   'service.blocks_next': 'web.rickpanel_blocks_next_button',
@@ -399,6 +410,13 @@ export function InlineButtonsSection({
       iconsBasisVersion: before === null ? iconsBasisVersion : before.iconsBasisVersion,
     }));
   const edit = (styles: InlineButtonStyles) => editBoth(styles, currentIcons);
+  const resetButtonAppearance = (key: InlineButtonKey) => {
+    const styles = { ...current };
+    const icons = { ...currentIcons };
+    delete styles[key];
+    delete icons[key];
+    editBoth(styles, icons);
+  };
   const editIcon = (key: InlineButtonKey, icon: string) => {
     const next: Partial<Record<InlineButtonKey, string>> = { ...currentIcons };
     const typed = asciiDigits(icon);
@@ -731,6 +749,10 @@ export function InlineButtonsSection({
             busy={save.isPending}
             onLook={(look) => edit({ ...current, [openEntry.key]: look })}
             onIcon={(icon) => editIcon(openEntry.key, icon)}
+            {...(RESTRICTION_APPEARANCE.has(openEntry.key) &&
+            (current[openEntry.key] !== undefined || currentIcons[openEntry.key] !== undefined)
+              ? { onResetAppearance: () => resetButtonAppearance(openEntry.key) }
+              : {})}
             onLabelChanged={onLabelChanged}
             foot={mayEdit ? saveControls : undefined}
             onClose={() => setOpen(null)}
@@ -760,6 +782,7 @@ function InlineButtonSheet({
   busy,
   onLook,
   onIcon,
+  onResetAppearance,
   onLabelChanged,
   foot,
   onClose,
@@ -777,6 +800,7 @@ function InlineButtonSheet({
   busy: boolean;
   onLook: (look: InlineButtonStyle) => void;
   onIcon: (icon: string) => void;
+  onResetAppearance?: () => void;
   onLabelChanged: () => Promise<unknown> | void;
   foot: ReactNode;
   onClose: () => void;
@@ -866,6 +890,14 @@ function InlineButtonSheet({
             </span>
           )}
         </div>
+
+        {mayEdit && onResetAppearance !== undefined && (
+          <div>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={onResetAppearance}>
+              {t('web.rickpanel_button_reset_appearance')}
+            </Button>
+          </div>
+        )}
 
         <h3 className="bx-h3">{t('web.ib_edit_label')}</h3>
         {entry.label === null ? (

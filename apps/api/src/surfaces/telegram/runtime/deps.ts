@@ -65,6 +65,7 @@ import type {
 import type { CustomerScreenComposer } from '../../../modules/commerce/messaging/application/customer-screens.js';
 import type { ResellerService } from '../../../modules/commerce/resellers/application/reseller.service.js';
 import type { ServiceAdminService } from '../../../modules/commerce/provisioning/application/service-admin.service.js';
+import type { TelegramRestrictionDrafts } from '../../../infrastructure/redis/telegram-restriction-drafts.js';
 import type { InvoiceScreensPort, MessageStatePort } from '../wizard-state.js';
 import type { PanelService } from '../../../modules/platform/panels/application/panel.service.js';
 import type { ReferralProgram } from '../../../modules/commerce/referrals/application/referral-program.js';
@@ -150,6 +151,17 @@ export interface CustomServiceSurface {
   } | null>;
 }
 
+export interface RestrictionLocale {
+  categoryName(key: string, providerName: string): string;
+  duration(seconds: number): string;
+  readonly copy: Readonly<
+    Record<
+      'inherited' | 'cooldownHeading' | 'unconfirmed' | 'unchanged' | 'busy' | 'refused' | 'locked',
+      string
+    >
+  >;
+}
+
 export interface BotRuntimeDeps {
   /**
    * Where a BEST-EFFORT step that failed is reported without costing the customer what it
@@ -199,6 +211,8 @@ export interface BotRuntimeDeps {
    * as an unknown service.
    */
   readonly subscriptionFiles?: Pick<SubscriptionFileService, 'offered' | 'send'>;
+  readonly restrictionLocale?: RestrictionLocale;
+  readonly restrictionDrafts?: Pick<TelegramRestrictionDrafts, 'read' | 'swap'>;
   readonly serviceBlocks?: Pick<ServiceBlocksService, 'offered' | 'access'>;
   /**
    * R3 item 7 — «♻️ بروزرسانی اطلاعات» as one bounded panel read that redraws the SAME

@@ -1,4 +1,4 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -594,7 +594,7 @@ describe('the mini-app surface', () => {
 
     const tapFor = (telegramUserId: number) => {
       let seq = telegramUserId * 100;
-      return (data: string) => {
+      return (data: string, messageId?: number) => {
         seq += 1;
         return {
           idempotencyKey: `bot-update-${String(seq)}`,
@@ -606,7 +606,7 @@ describe('the mini-app surface', () => {
               from: { id: telegramUserId, is_bot: false, first_name: 'ربات' },
               data,
               message: {
-                message_id: seq,
+                message_id: messageId ?? seq,
                 date: 0,
                 chat: { id: telegramUserId, type: 'private' },
                 from: { id: 999999, is_bot: true, first_name: 'Nexa' },
@@ -624,17 +624,20 @@ describe('the mini-app surface', () => {
       try {
         let categories = ['retired-upstream-key'];
         const inherited = ['managed-by-admin'];
+        const cooldown: Record<string, number> = { instagram: 120 };
         const writeBodies: unknown[] = [];
         upstream.intercept = ({ method, path, body }) => {
           if (path === '/api/subscription/categories') {
             return {
               status: 200,
-              body: ['streaming', 'social', ...inherited].map((key, index) => ({
-                key,
-                name: key,
-                assets: [],
-                sort_order: index,
-              })),
+              body: ['streaming', 'social', 'reddit', 'youtube', 'instagram', ...inherited].map(
+                (key, index) => ({
+                  key,
+                  name: key,
+                  assets: [],
+                  sort_order: index,
+                }),
+              ),
             };
           }
           const match = /^\/api\/user\/([^/]+)\/blocks$/u.exec(path);
@@ -651,7 +654,7 @@ describe('the mini-app surface', () => {
               categories,
               inherited,
               effective: [...categories, ...inherited],
-              cooldown: {},
+              cooldown,
             },
           };
         };
@@ -708,26 +711,108 @@ describe('the mini-app surface', () => {
           'PUT',
           route,
           { serviceId },
-          { category: 'streaming', blocked: true },
+          {
+            changes: [
+              { category: 'streaming', blocked: true },
+              { category: 'reddit', blocked: true },
+            ],
+          },
         );
         expect(serviceBlocksResponseSchema.parse(JSON.parse(changed.body))).toMatchObject({
           outcome: 'CHANGED',
         });
         expect(restrictionMethods()).toEqual(['GET', 'GET', 'PUT', 'GET']);
-        const ref = createHash('sha256').update('social').digest('base64url').slice(0, 16);
-        await ctx.container.botRuntime.handle(
-          tenantA,
-          systemActor('bot'),
-          tapFor(telegramUser)(`sb:${serviceId}.0.1.${ref}`),
-        );
-        expect(restrictionMethods()).toEqual(['GET', 'GET', 'PUT', 'GET', 'GET', 'PUT', 'GET']);
+        const tap = tapFor(telegramUser);
+        const press = (data: string) =>
+          ctx.container.botRuntime.handle(tenantA, systemActor('bot'), tap(data, 57));
+        const lastEdit = () =>
+          sent.filter(({ url }) => url.endsWith('/editMessageText')).at(-1)?.body;
+        const keyboard = () =>
+          (
+            lastEdit()?.reply_markup as {
+              inline_keyboard: { text: string; callback_data: string; style?: string }[][];
+            }
+          ).inline_keyboard;
+        const button = (label: string) => {
+          const item = keyboard()
+            .flat()
+            .find(({ text }) => text.includes(label));
+          if (item === undefined) throw new Error(`Missing button: ${label}`);
+          return item;
+        };
+        const open = await press(`sb:${serviceId}`);
+        expect(open).toBeDefined();
+        expect(lastEdit()).toMatchObject({ message_id: 57 });
+        expect(
+          keyboard()
+            .slice(0, 3)
+            .map((row) => row.length),
+        ).toEqual([2, 2, 2]);
+        expect(lastEdit()?.text).toContain('زمان باقی‌مانده تا امکان تغییر مجدد');
+        expect(button('اینستاگرام')).toMatchObject({ text: '🟢🔒 اینستاگرام' });
+        expect(button('managed-by-admin')).toMatchObject({ text: '🔴🔐 managed-by-admin' });
+        const lastAnswer = () =>
+          sent.filter(({ url }) => url.endsWith('/answerCallbackQuery')).at(-1)?.body;
+        await press(button('اینستاگرام').callback_data);
+        expect(lastAnswer()).toMatchObject({
+          show_alert: true,
+          text: expect.stringContaining('امکان تغییر این دسته'),
+        });
+        await press(button('managed-by-admin').callback_data);
+        expect(lastAnswer()).toMatchObject({
+          show_alert: true,
+          text: expect.stringContaining('توسط مدیریت'),
+        });
+        await press(button('شبکه‌های اجتماعی').callback_data);
+        await press(button('بازگشت به مشخصات سرویس').callback_data);
+        expect(lastAnswer()).toMatchObject({
+          show_alert: true,
+          text: expect.stringContaining('ثبت یا لغو'),
+        });
+        await press(button('لغو تغییرات').callback_data);
+        await press(button('ثبت تغییرات').callback_data);
+        expect(button('ثبت تغییرات').text).toContain('۰');
+        await press(button('شبکه‌های اجتماعی').callback_data);
+        await press(button('یوتیوب').callback_data);
+        expect(button('ثبت تغییرات').text).toContain('۲');
+        expect(restrictionMethods()).toEqual(['GET', 'GET', 'PUT', 'GET', 'GET']);
+        const saveButton = button('ثبت تغییرات');
+        expect(saveButton.style).toBe('success');
+        await press(saveButton.callback_data);
+        expect(lastEdit()?.text).toContain('تغییرات با موفقیت ثبت شد');
+        await press(saveButton.callback_data);
+        expect(lastEdit()?.text).toContain('تغییرات با موفقیت ثبت شد');
+        expect(restrictionMethods()).toEqual([
+          'GET',
+          'GET',
+          'PUT',
+          'GET',
+          'GET',
+          'GET',
+          'PUT',
+          'GET',
+        ]);
         expect(
           upstream.requests.filter(({ path }) => path === '/api/subscription/categories'),
         ).toHaveLength(2);
         expect(writeBodies).toEqual([
-          { categories: ['retired-upstream-key', 'streaming'] },
-          { categories: ['retired-upstream-key', 'streaming', 'social'] },
+          { categories: ['retired-upstream-key', 'reddit', 'streaming'] },
+          { categories: ['retired-upstream-key', 'reddit', 'streaming', 'social', 'youtube'] },
         ]);
+        await press(button('شبکه‌های اجتماعی').callback_data);
+        await press(button('یوتیوب').callback_data);
+        cooldown.social = 120;
+        await press(button('ثبت تغییرات').callback_data);
+        expect(restrictionMethods().slice(8)).toEqual(['GET']);
+        expect(button('ثبت تغییرات').text).toContain('۲');
+        await press(button('شبکه‌های اجتماعی').callback_data);
+        expect(lastAnswer()).toMatchObject({ show_alert: true });
+        await press(button('لغو انتخاب‌های قفل‌شده').callback_data);
+        expect(button('ثبت تغییرات')).toMatchObject({
+          text: expect.stringContaining('۱'),
+          style: 'success',
+        });
+        expect(restrictionMethods().slice(8)).toEqual(['GET']);
         const secondCustomer = await sessionFor(700208);
         expect(
           (

@@ -652,9 +652,16 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
         (parts[2] === '0' || parts[2] === '1') &&
         parts[3] !== undefined &&
         /^[a-zA-Z0-9_-]{16}$/u.test(parts[3]);
+      const draft =
+        parts.length === 4 &&
+        parts[1] === 'd' &&
+        /^[a-zA-Z0-9_-]{11}$/u.test(parts[2] ?? '') &&
+        /^(?:[scbnx]|\d{1,4})$/u.test(parts[3] ?? '');
       if (
         service.success &&
-        (parts.length === 1 || (page && (parts.length === 2 || (parts.length === 4 && change))))
+        (parts.length === 1 ||
+          draft ||
+          (page && (parts.length === 2 || (parts.length === 4 && change))))
       ) {
         return { intent: 'SERVICE_BLOCKS', targetId: target, callbackQueryId: id };
       }

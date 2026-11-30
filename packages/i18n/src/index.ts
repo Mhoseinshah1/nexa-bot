@@ -715,3 +715,9 @@ export { AUDIT_EXPORT_HEADERS_FA, type AuditExportHeaderKey } from './audit-log.
 export { PAYMENT_METHOD_NAMES_FA } from './payment-methods.fa.js';
 export { OPS_LOG_BODIES_FA, OPS_LOG_BUTTON_LABELS_FA, OPS_LOG_WORDS_FA } from './ops-log.fa.js';
 export { applyRtlMarks, RLM } from './rtl.js';
+
+export {
+  restrictionCategoryFa,
+  restrictionCooldownFa,
+  restrictionCopyFa,
+} from './application-restrictions.fa.js';

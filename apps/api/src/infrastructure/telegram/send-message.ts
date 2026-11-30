@@ -901,6 +901,7 @@ export const TELEGRAM_CALLBACK_TEXT_MAX = 200;
 export function callbackAnswerBody(input: {
   readonly callbackQueryId: string;
   readonly text?: string;
+  readonly showAlert?: boolean;
 }): Record<string, unknown> {
   if (input.text === undefined || input.text.length === 0) {
     return { callback_query_id: input.callbackQueryId };
@@ -909,7 +910,11 @@ export function callbackAnswerBody(input: {
     input.text.length <= TELEGRAM_CALLBACK_TEXT_MAX
       ? input.text
       : `${input.text.slice(0, TELEGRAM_CALLBACK_TEXT_MAX - 1)}\u2026`;
-  return { callback_query_id: input.callbackQueryId, text };
+  return {
+    callback_query_id: input.callbackQueryId,
+    text,
+    ...(input.showAlert === true ? { show_alert: true } : {}),
+  };
 }
 
 /**
