@@ -296,7 +296,7 @@ function BlocksEditor({
                     key={key}
                     type="button"
                     className="restriction-choice"
-                    data-state={fixed ? 'locked' : blocked ? 'blocked' : 'allowed'}
+                    data-restriction-status={fixed ? 'locked' : blocked ? 'blocked' : 'allowed'}
                     aria-pressed={blocked}
                     disabled={
                       !canChange || fixed || save.isPending || query.isFetching || needsRefresh

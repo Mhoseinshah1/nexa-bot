@@ -922,13 +922,13 @@
   cursor: pointer;
 }
 
-.restriction-choice[data-state='allowed'],
+.restriction-choice[data-restriction-status='allowed'],
 .restriction-actions .restriction-save {
   color: var(--ok);
   background: var(--ok-soft);
 }
 
-.restriction-choice[data-state='blocked'],
+.restriction-choice[data-restriction-status='blocked'],
 .restriction-actions .restriction-cancel {
   color: var(--danger);
   background: var(--danger-soft);
