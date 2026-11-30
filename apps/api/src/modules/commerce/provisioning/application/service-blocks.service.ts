@@ -473,7 +473,7 @@ export class ServiceBlocksService {
       if (updated.outcome !== 'LOCK_LOST') throw error;
       // The claim already carries UNCONFIRMED if the database cannot store a final result.
       this.deps.logger.warn(
-        { ...entity },
+        { ...entity, err: error },
         'RickPanel restriction lock lost and result could not be stored',
       );
     }
