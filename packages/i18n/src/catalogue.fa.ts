@@ -1636,6 +1636,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.service.blocks_busy': 'مدیریت دسترسی برنامه‌ها فعلاً شلوغ است. کمی بعد دوباره تلاش کنید.',
   'bot.service.blocks_changed':
     '{icon:success} تغییرات با موفقیت ثبت شد.\n\nتنظیمات دسترسی برنامه‌های سرویس شما به‌روزرسانی شد.\n\n{icon:warning} برای اعمال تغییرات، لطفاً اشتراک خود را در برنامه اتصال به‌روزرسانی کنید.{details}',
+  'bot.service.blocks_discard_locked': 'لغو انتخاب‌های قفل‌شده',
   'bot.service.blocks_inherited': '{name}',
   'bot.service.blocks_blocked': '🔴 {name}',
   'bot.service.blocks_allowed': '🟢 {name}',

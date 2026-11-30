@@ -737,6 +737,7 @@ export const WEB_FA_SETTINGS = {
   'web.rickpanel_blocks_entry': 'مدیریت دسترسی برنامه‌ها',
   'web.rickpanel_blocks_save': 'ثبت تغییرات',
   'web.rickpanel_blocks_back': 'بازگشت به مشخصات سرویس',
+  'web.rickpanel_blocks_discard_locked': 'لغو انتخاب‌های قفل‌شده',
   'web.rickpanel_blocks_cancel': 'لغو تغییرات',
   'web.rickpanel_button_reset_appearance': 'بازگردانی رنگ و ایموجی همین دکمه',
   'web.rickpanel_blocks_refresh': 'خواندن محدودیت‌ها',

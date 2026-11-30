@@ -13025,6 +13025,12 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.service.blocks_discard_locked',
+    description: 'Remove only locked changes from the pending restriction selection.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.service.blocks_inherited',
     description: 'Application access restrictions for a service.',
     format: 'PLAIN_TEXT',

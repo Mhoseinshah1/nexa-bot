@@ -288,6 +288,7 @@ export const INLINE_BUTTONS = [
     'CALLBACK',
     'danger',
   ),
+  button('service.blocks_discard_locked', 'SERVICE_ACTIONS', 'bot.service.blocks_discard_locked'),
   button('service.blocks_back', 'SERVICE_ACTIONS', 'bot.service.blocks_back'),
   button('service.blocks_refresh', 'SERVICE_ACTIONS', 'bot.service.blocks_refresh'),
   button('service.blocks_previous', 'SERVICE_ACTIONS', 'bot.service.blocks_previous'),

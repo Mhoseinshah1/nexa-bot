@@ -190,6 +190,7 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'service.blocks_allowed': 'web.rickpanel_blocks_allowed',
   'service.blocks_save': 'web.rickpanel_blocks_save',
   'service.blocks_back': 'web.rickpanel_blocks_back',
+  'service.blocks_discard_locked': 'web.rickpanel_blocks_discard_locked',
   'service.blocks_cancel': 'web.rickpanel_blocks_cancel',
   'service.blocks_refresh': 'web.rickpanel_blocks_refresh',
   'service.blocks_previous': 'web.rickpanel_blocks_previous_button',
