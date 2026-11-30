@@ -68,6 +68,7 @@ const EXPECTED: Readonly<Record<string, OpsLogTopicCategory>> = {
   'panel.monitor.tenant_budget_ok': 'PANELS',
   'panel.monitor.scheduler_capacity_exceeded': 'PANELS',
   'panel.monitor.scheduler_capacity_ok': 'PANELS',
+  'panel.rickpanel_restriction_lock_lost': 'PANELS',
   'panel.probe.limited': 'PANELS',
   'panel.probe.ok': 'PANELS',
   'telegram.customer_send_failed': 'BOT',

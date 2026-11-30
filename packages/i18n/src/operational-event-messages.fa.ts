@@ -86,6 +86,8 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
   'process.restart_storm_ended': 'سرویس دوباره پایدار شد و دیگر ری‌استارت نمی‌شود.',
   'order.refunded_undeliverable': 'سفارش قابل تحویل نبود و مبلغ آن به کیف پول برگشت.',
   'outbox.message_exhausted': 'یک پیام صف خروجی بارها ناموفق ماند و دیگر خودکار تکرار نمی‌شود.',
+  'panel.rickpanel_restriction_lock_lost':
+    'قفل پایگاه داده از دست رفت و نتیجهٔ تغییر محدودیت ریک‌پنل تأیید نشد.',
   'panel.probe.limited':
     'آزمایش اتصال پنل‌ها رد می‌شود: ظرفیت بررسی خروجی این مستأجر تمام شده است.',
   'panel.probe.ok': 'آزمایش اتصال پنل‌ها دوباره پذیرفته می‌شود.',
