@@ -1,6 +1,10 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ActorContext, TenantContext } from '@nexa/contracts';
+import {
+  RICKPANEL_RESTRICTION_LOCK_LOST_CODE,
+  type ActorContext,
+  type TenantContext,
+} from '@nexa/contracts';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
 import { blockedCategoryRef } from '../../apps/api/src/modules/platform/providers/application/blocked-category-update';
 import { RICKPANEL_LOCK_APPLICATION_NAME } from '../../apps/api/src/modules/platform/providers/infrastructure/pg-blocked-category-lock';
@@ -326,9 +330,9 @@ describe('RickPanel restriction admission across tenant-scoped application repli
       expect(audit.rows).toEqual([{ observed: ['unknown', category] }]);
       const events = await ctx.container.database.db.execute<{ code: string }>(sql`
         SELECT code FROM operational_events
-        WHERE tenant_id = ${tenantA.tenantId} AND code = 'rickpanel.restriction_lock_lost'
+        WHERE tenant_id = ${tenantA.tenantId} AND code = ${RICKPANEL_RESTRICTION_LOCK_LOST_CODE}
       `);
-      expect(events.rows).toEqual([{ code: 'rickpanel.restriction_lock_lost' }]);
+      expect(events.rows).toEqual([{ code: RICKPANEL_RESTRICTION_LOCK_LOST_CODE }]);
     } finally {
       await upstream.close();
     }

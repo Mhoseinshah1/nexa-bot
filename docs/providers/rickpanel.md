@@ -246,7 +246,7 @@ A normal change reads fresh personal restrictions, sends the complete personal
 list with only the selected key changed, and reads back the authoritative state.
 A 429 is followed by a read of the numeric category cooldown. If the lock session
 is lost around the write or readback, Nexa reports UNCONFIRMED and records an
-operational event. It reads back where possible and never retries or reverts a
+`panel.rickpanel_restriction_lock_lost` operational event. It reads back where possible and never retries or reverts a
 replacement automatically. This requires direct PostgreSQL connections or a
 proxy that preserves the session. RickPanel has no conditional writes, so
 independent writers and replacement requests already on the wire when a lock

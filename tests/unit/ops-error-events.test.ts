@@ -10,6 +10,7 @@ import {
   OPS_ERROR_CLASSES,
   OPS_ERROR_CLASS_POLICY,
   OPS_ERROR_EVENTS,
+  RICKPANEL_RESTRICTION_LOCK_LOST_CODE,
   OPS_ERROR_PRESENTATION_TEMPLATES,
   PAYMENT_LINK_CAUSE_TOKENS,
   PAYMENT_LINK_CREATE_FAILED_CODE,
@@ -133,6 +134,12 @@ describe('the taxonomy (FIX-05)', () => {
     expect(opsLogTopicForCode(ANTI_SPAM_CUSTOMER_BLOCKED_CODE)).toBe('SECURITY');
     expect(opsErrorEventFor(JOB_LOOP_RECOVERED_CODE)?.recovers).toBe(JOB_LOOP_STALLED_CODE);
     expect(opsLogTopicForCode(INTERNAL_UNHANDLED_CODE)).toBe('ERRORS');
+    expect(opsLogTopicForCode(RICKPANEL_RESTRICTION_LOCK_LOST_CODE)).toBe('PANELS');
+    expect(opsErrorEventFor(RICKPANEL_RESTRICTION_LOCK_LOST_CODE)).toMatchObject({
+      area: 'PANELS',
+      kind: 'FAILURE',
+      dedupe: 'PER_SUBJECT',
+    });
   });
 
   it('presents a security code as SECURITY and everything else by its severity', () => {

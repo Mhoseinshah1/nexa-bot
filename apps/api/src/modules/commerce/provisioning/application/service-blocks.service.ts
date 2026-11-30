@@ -1,5 +1,6 @@
 import {
   COMMERCE_ERROR_CODES,
+  RICKPANEL_RESTRICTION_LOCK_LOST_CODE,
   errors,
   isSendableProviderUsername,
   type ActorContext,
@@ -450,12 +451,12 @@ export class ServiceBlocksService {
           await this.deps.opsLog.record(
             scope,
             {
-              code: 'rickpanel.restriction_lock_lost',
+              code: RICKPANEL_RESTRICTION_LOCK_LOST_CODE,
               severity: 'WARN',
               message:
                 'RickPanel restriction change could not be confirmed after losing its database lock.',
               context: { entityType: entity.entityType, entityId: entity.entityId },
-              dedupeKey: `rickpanel.restriction_lock_lost:${entity.entityType}:${entity.entityId}`,
+              dedupeKey: `${RICKPANEL_RESTRICTION_LOCK_LOST_CODE}:${entity.entityType}:${entity.entityId}`,
             },
             tx,
           );
