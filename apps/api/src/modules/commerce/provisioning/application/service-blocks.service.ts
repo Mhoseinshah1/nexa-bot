@@ -35,7 +35,11 @@ import {
   panelAuthenticationScope,
   toProviderCredentials,
 } from '../../../platform/panels/application/probe-core.js';
-import { updateBlockedCategory } from '../../../platform/providers/application/blocked-category-update.js';
+import {
+  blockedCategoryRef,
+  updateBlockedCategory,
+  type CategoryUpdateResult,
+} from '../../../platform/providers/application/blocked-category-update.js';
 import type { PgBlockedCategoryLock } from '../../../platform/providers/infrastructure/pg-blocked-category-lock.js';
 import type { RickpanelAdapter } from '../../../platform/providers/infrastructure/rickpanel.adapter.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
@@ -55,23 +59,25 @@ interface ServiceBlocksDeps {
   readonly lock: Pick<PgBlockedCategoryLock, 'run'>;
   readonly http: Pick<SafeHttpClient, 'forBase'>;
   readonly budget: ProbeBudget;
+  readonly budgetReserve: number;
   readonly guard: PermissionGuard;
   readonly activity: ScopeActivityReader;
   readonly ambiguousUsername: (serviceId: string, username: string) => Promise<boolean>;
   readonly mayWriteGlobal: (scope: TenantContext) => Promise<boolean>;
   readonly audit: AuditWriter;
   readonly opsLog: OperationalEventRecorder;
+  readonly logger: { warn(fields: Record<string, unknown>, message: string): void };
   readonly idempotency: IdempotencyStore;
   readonly uow: UnitOfWork<TransactionScope>;
   readonly clock: Clock;
   readonly sessions: SessionRepository;
 }
 
-type Command = {
-  readonly category: string;
-  readonly blocked: boolean;
-  readonly idempotencyKey: string;
-};
+type CategorySelector = { readonly category: string } | { readonly categoryRef: string };
+type Change = { readonly blocked: boolean; readonly idempotencyKey: string };
+type Command = CategorySelector & Change;
+type MutationRequest = { readonly key: string; readonly hash: string };
+type Selection = MutationRequest & { readonly category: string };
 type State = Extract<Awaited<ReturnType<RickpanelAdapter['userBlocks']>>, { ok: true }>['value'];
 type Category = { readonly key: string; readonly name: string };
 type AdminState = Extract<
@@ -91,6 +97,7 @@ type Outcome<T = State> =
 
 export class ServiceBlocksService {
   private readonly discovered = new Map<string, { value: Catalog; expiry: number }>();
+  private readonly discovering = new Map<string, Promise<Catalog | null>>();
   constructor(private readonly deps: ServiceBlocksDeps) {}
 
   async access(
@@ -123,88 +130,104 @@ export class ServiceBlocksService {
         : await this.deps.services.getForCustomer(scope, customerId, serviceId);
     if (service === null)
       throw errors.notFound(COMMERCE_ERROR_CODES.SERVICE_NOT_FOUND, 'Unknown service.');
-    if (
-      !['ACTIVE', 'EXPIRED', 'SUSPENDED'].includes(service.state) ||
-      !isSendableProviderUsername(service.providerUsername)
-    )
-      return { outcome: 'UNAVAILABLE' };
-
-    if (customerId !== null && !(await this.enabled(scope, service.panelId))) {
-      return { outcome: 'UNAVAILABLE' };
-    }
-    const connection = await this.connect(scope, service.panelId);
-    if (
-      connection === null ||
-      (await this.deps.ambiguousUsername(service.id, service.providerUsername))
-    ) {
-      return { outcome: 'UNAVAILABLE' };
-    }
+    const connection = await this.eligibleConnection(scope, service, customerId !== null);
+    if (connection === null) return { outcome: 'UNAVAILABLE' };
     const { target, http } = connection;
-    if (!(await this.admit(scope))) return { outcome: 'BUSY' };
-
     const read = () => this.deps.adapter.userBlocks(target, http, service.providerUsername);
-    const catalog = await this.discover(connection, command !== undefined);
-    if (!catalog.ok) {
-      return catalog.status === 404
-        ? { outcome: 'UNAVAILABLE' }
-        : { outcome: 'REFUSED', status: catalog.status };
-    }
-    const categories = [...catalog.value]
-      .sort((a, b) => a.sort_order - b.sort_order)
-      .map(({ key, name }) => ({ key, name }));
     if (command === undefined) {
+      const catalog = await this.actionCategories(scope, connection);
+      if (!('categories' in catalog)) return catalog;
       const answer = await read();
       return answer.ok
-        ? { outcome: 'READY', state: answer.value, categories }
+        ? { outcome: 'READY', state: answer.value, categories: catalog.categories }
         : { outcome: 'REFUSED', status: answer.status };
     }
-    if (!categories.some(({ key }) => key === command.category)) return { outcome: 'UNAVAILABLE' };
+    const key = 'service-blocks:' + hashRequest({ key: command.idempotencyKey });
+    const identity = { serviceId, customerId, actorId: actor.id, blocked: command.blocked };
+    const hashFor = (category: string) => hashRequest({ ...identity, category });
+    const reference =
+      'categoryRef' in command
+        ? {
+            key: `${key}:selector`,
+            hash: hashRequest({ ...identity, categoryRef: command.categoryRef }),
+          }
+        : undefined;
+    const previousCategory =
+      'category' in command
+        ? command.category
+        : reference === undefined
+          ? undefined
+          : (
+              await this.deps.idempotency.find<{ category: string }>(
+                scope,
+                actor.surface,
+                reference.key,
+                reference.hash,
+              )
+            )?.result.category;
+    const enabled = async (tx: TransactionScope) => {
+      const current =
+        customerId === null
+          ? await this.deps.serviceRecords.findById(scope, service.id, tx)
+          : await this.deps.serviceRecords.findForCustomer(scope, customerId, service.id, tx);
+      return (
+        current !== null &&
+        current.panelId === service.panelId &&
+        current.providerUsername === service.providerUsername &&
+        ['ACTIVE', 'EXPIRED', 'SUSPENDED'].includes(current.state) &&
+        (customerId === null || (await this.enabled(scope, service.panelId, tx))) &&
+        (await this.samePanel(scope, service.panelId, target, tx))
+      );
+    };
+    if (previousCategory !== undefined) {
+      const replay = await this.replayBeforeDiscovery<Outcome>(
+        scope,
+        actor,
+        permission,
+        denial,
+        { key, hash: hashFor(previousCategory) },
+        enabled,
+      );
+      if (replay !== null) return replay;
+    }
     const result = await this.deps.lock.run(
       target.baseUrl,
       { kind: 'user', username: service.providerUsername },
       async (holdsLock): Promise<Outcome> => {
-        const hash = hashRequest({
-          serviceId,
-          customerId,
-          actorId: actor.id,
-          category: command.category,
-          blocked: command.blocked,
-        });
-        const key = 'service-blocks:' + hashRequest({ key: command.idempotencyKey });
+        const catalog = await this.actionCategories(scope, connection, true);
+        if (!('categories' in catalog)) return catalog;
+        const { categories } = catalog;
+        const matching = categories.filter(({ key }) =>
+          'category' in command
+            ? key === command.category
+            : blockedCategoryRef(key) === command.categoryRef,
+        );
+        const selected = matching.length === 1 ? matching[0] : undefined;
+        if (selected === undefined) return { outcome: 'UNAVAILABLE' };
+        const category = selected.key;
+        const hash = hashFor(category);
         const replay = await this.claim<Outcome>(
           scope,
           actor,
           permission,
-          key,
-          hash,
+          { key, hash },
+          catalog.admitOnClaim,
           denial,
           {
             action: 'service.rickpanel_blocks.requested',
             entityType: 'Service',
             entityId: service.id,
             before: null,
-            after: { category: command.category, blocked: command.blocked },
+            after: { category, blocked: command.blocked },
             result: 'SUCCESS',
           },
-          async (tx) => {
-            const current =
-              customerId === null
-                ? await this.deps.serviceRecords.findById(scope, service.id, tx)
-                : await this.deps.serviceRecords.findForCustomer(scope, customerId, service.id, tx);
-            return (
-              current !== null &&
-              current.panelId === service.panelId &&
-              current.providerUsername === service.providerUsername &&
-              ['ACTIVE', 'EXPIRED', 'SUSPENDED'].includes(current.state) &&
-              (customerId === null || (await this.enabled(scope, service.panelId, tx))) &&
-              (await this.samePanel(scope, service.panelId, target, tx))
-            );
-          },
+          enabled,
+          reference === undefined ? undefined : { ...reference, category },
         );
         if (replay !== null) return replay;
         let prior: State | undefined;
         const updated = await updateBlockedCategory({
-          category: command.category,
+          category,
           blocked: command.blocked,
           read: async () => {
             const result = await read();
@@ -213,68 +236,35 @@ export class ServiceBlocksService {
           },
           replace: (replacement) =>
             this.deps.adapter.userBlocks(target, http, service.providerUsername, replacement),
-          holdsLock: async () =>
-            !(await this.deps.ambiguousUsername(service.id, service.providerUsername)) &&
-            (await holdsLock()),
+          holdsLock,
+          mayReplace: async () =>
+            !(await this.deps.ambiguousUsername(service.id, service.providerUsername)),
         });
-        const outcome: Outcome = 'state' in updated ? { ...updated, categories } : updated;
-        await this.deps.uow.run(scope, async (tx) => {
-          await this.deps.audit.record(
-            scope,
-            actor,
-            {
-              action: 'service.rickpanel_blocks',
-              entityType: 'Service',
-              entityId: service.id,
-              before: prior === undefined ? null : { categories: prior.categories },
-              after: {
-                operation: outcome.outcome,
-                category: command.category,
-                blocked: command.blocked,
-                ...('state' in outcome ? { categories: outcome.state.categories } : {}),
-              },
-              result:
-                outcome.outcome === 'CHANGED' || outcome.outcome === 'UNCHANGED'
-                  ? 'SUCCESS'
-                  : 'FAILED',
-            },
-            tx,
-          );
-          await this.deps.idempotency.remember(
-            scope,
-            actor.surface,
-            `${key}:result`,
-            hash,
-            outcome,
-            tx,
-          );
-        });
-        return outcome;
+        return this.completeMutation(
+          scope,
+          actor,
+          denial,
+          { key, hash, blocked: command.blocked, category },
+          prior,
+          updated,
+          categories,
+        );
       },
     );
     return result ?? { outcome: 'BUSY' };
   }
 
   async offered(scope: TenantContext, service: ServiceRecord, customer = true): Promise<boolean> {
-    if (
-      !['ACTIVE', 'EXPIRED', 'SUSPENDED'].includes(service.state) ||
-      !isSendableProviderUsername(service.providerUsername) ||
-      (customer && !(await this.enabled(scope, service.panelId)))
-    )
-      return false;
-    const connection = await this.connect(scope, service.panelId);
+    const connection = await this.eligibleConnection(scope, service, customer);
     if (connection === null) return false;
-    const cached = this.cached(connection);
-    if (cached !== undefined) return cached.ok;
-    if (!(await this.admit(scope))) return false;
-    return (await this.discover(connection, false)).ok;
+    return (await this.discover(connection, () => this.admit(scope)))?.ok === true;
   }
 
   async adminAccess(
     scope: TenantContext,
     actor: ActorContext,
     panelId: string,
-    command?: Command & { readonly confirmGlobal: true },
+    command?: Change & { readonly category: string; readonly confirmGlobal: true },
   ): Promise<Outcome<AdminState>> {
     const denial = {
       action: 'panel.rickpanel_global_blocks',
@@ -299,49 +289,58 @@ export class ServiceBlocksService {
         return { outcome: 'REFUSED', status: 403 };
       }
     }
+    if (!this.hasBudgetHeadroom()) return { outcome: 'UNAVAILABLE' };
     const connection = await this.connect(scope, panelId);
     if (connection === null) return { outcome: 'UNAVAILABLE' };
-    if (!(await this.admit(scope))) return { outcome: 'BUSY' };
     const { target, http } = connection;
-    const catalog = await this.discover(connection, true);
-    if (!catalog.ok) return { outcome: 'REFUSED', status: catalog.status };
-    const categories = [...catalog.value]
-      .sort((a, b) => a.sort_order - b.sort_order)
-      .map(({ key, name }) => ({ key, name }));
     const read = () => this.deps.adapter.adminBlocks(target, http);
     if (command === undefined) {
+      const catalog = await this.actionCategories(scope, connection);
+      if (!('categories' in catalog)) return catalog;
       const current = await read();
       return current.ok
         ? {
             outcome: 'READY',
             state: current.value,
-            categories,
+            categories: catalog.categories,
             globalWriteAllowed: await this.deps.mayWriteGlobal(scope),
           }
         : { outcome: 'REFUSED', status: current.status };
     }
-    if (
-      !categories.some(({ key }) => key === command.category) ||
-      target.credentials.shape !== 'USERNAME_PASSWORD'
-    )
-      return { outcome: 'UNAVAILABLE' };
+    if (target.credentials.shape !== 'USERNAME_PASSWORD') return { outcome: 'UNAVAILABLE' };
+    const key = 'admin-blocks:' + hashRequest({ key: command.idempotencyKey });
+    const hash = hashRequest({
+      panelId,
+      category: command.category,
+      blocked: command.blocked,
+      actorId: actor.id,
+    });
+    const enabled = (tx: TransactionScope) => this.samePanel(scope, panelId, target, tx);
+    const prior = await this.replayBeforeDiscovery<Outcome<AdminState>>(
+      scope,
+      actor,
+      'panels.credentials.rotate',
+      denial,
+      { key, hash },
+      enabled,
+    );
+    if (prior !== null) return prior;
     const result = await this.deps.lock.run(
       target.baseUrl,
       { kind: 'admin', username: target.credentials.username },
       async (holdsLock): Promise<Outcome<AdminState>> => {
-        const hash = hashRequest({
-          panelId,
-          category: command.category,
-          blocked: command.blocked,
-          actorId: actor.id,
-        });
-        const key = 'admin-blocks:' + hashRequest({ key: command.idempotencyKey });
+        const catalog = await this.actionCategories(scope, connection, true);
+        if (!('categories' in catalog)) return catalog;
+        const { categories } = catalog;
+        if (!categories.some(({ key }) => key === command.category)) {
+          return { outcome: 'UNAVAILABLE' };
+        }
         const replay = await this.claim<Outcome<AdminState>>(
           scope,
           actor,
           'panels.credentials.rotate',
-          key,
-          hash,
+          { key, hash },
+          catalog.admitOnClaim,
           denial,
           {
             action: 'panel.rickpanel_global_blocks.requested',
@@ -352,7 +351,7 @@ export class ServiceBlocksService {
             reason: 'Confirmed upstream-wide effect',
             result: 'SUCCESS',
           },
-          (tx) => this.samePanel(scope, panelId, target, tx),
+          enabled,
         );
         if (replay !== null) return replay;
         let before: AdminState | undefined;
@@ -365,46 +364,120 @@ export class ServiceBlocksService {
             return current;
           },
           replace: (next) => this.deps.adapter.adminBlocks(target, http, next),
-          holdsLock: async () => (await this.deps.mayWriteGlobal(scope)) && (await holdsLock()),
+          holdsLock,
+          mayReplace: () => this.deps.mayWriteGlobal(scope),
         });
-        const outcome: Outcome<AdminState> =
-          'state' in updated ? { ...updated, categories } : updated;
-        await this.deps.uow.run(scope, async (tx) => {
-          await this.deps.audit.record(
-            scope,
-            actor,
-            {
-              action: 'panel.rickpanel_global_blocks',
-              entityType: 'Panel',
-              entityId: panelId,
-              before: before === undefined ? null : { categories: before.categories },
-              after: {
-                category: command.category,
-                blocked: command.blocked,
-                operation: outcome.outcome,
-                ...('state' in outcome ? { categories: outcome.state.categories } : {}),
-              },
-              reason: 'Confirmed upstream-wide effect',
-              result:
-                outcome.outcome === 'CHANGED' || outcome.outcome === 'UNCHANGED'
-                  ? 'SUCCESS'
-                  : 'FAILED',
-            },
-            tx,
-          );
-          await this.deps.idempotency.remember(
-            scope,
-            actor.surface,
-            `${key}:result`,
-            hash,
-            outcome,
-            tx,
-          );
-        });
-        return outcome;
+        return this.completeMutation(
+          scope,
+          actor,
+          denial,
+          { key, hash, blocked: command.blocked, category: command.category },
+          before,
+          updated,
+          categories,
+          true,
+        );
       },
     );
     return result ?? { outcome: 'BUSY' };
+  }
+
+  private async eligibleConnection(
+    scope: TenantContext,
+    service: ServiceRecord,
+    customer: boolean,
+  ) {
+    if (
+      !this.hasBudgetHeadroom() ||
+      !['ACTIVE', 'EXPIRED', 'SUSPENDED'].includes(service.state) ||
+      !isSendableProviderUsername(service.providerUsername) ||
+      (customer && !(await this.enabled(scope, service.panelId)))
+    ) {
+      return null;
+    }
+    const connection = await this.connect(scope, service.panelId);
+    if (
+      connection === null ||
+      (await this.deps.ambiguousUsername(service.id, service.providerUsername))
+    ) {
+      return null;
+    }
+    return connection;
+  }
+
+  private async completeMutation<T extends { readonly categories: readonly string[] }>(
+    scope: TenantContext,
+    actor: ActorContext,
+    entity: MutationDenial,
+    request: { key: string; hash: string; blocked: boolean; category: string },
+    prior: T | undefined,
+    updated: CategoryUpdateResult<T>,
+    categories: readonly Category[],
+    globalWriteAllowed?: true,
+  ): Promise<Outcome<T>> {
+    const outcome: Outcome<T> =
+      updated.outcome === 'LOCK_LOST'
+        ? { outcome: 'UNCONFIRMED' }
+        : 'state' in updated
+          ? { ...updated, categories, ...(globalWriteAllowed ? { globalWriteAllowed } : {}) }
+          : updated;
+    try {
+      await this.deps.uow.run(scope, async (tx) => {
+        await this.deps.audit.record(
+          scope,
+          actor,
+          {
+            ...entity,
+            before: prior === undefined ? null : { categories: prior.categories },
+            after: {
+              operation: outcome.outcome,
+              category: request.category,
+              blocked: request.blocked,
+              ...('state' in outcome ? { categories: outcome.state.categories } : {}),
+              ...(updated.outcome === 'LOCK_LOST' && updated.observed !== undefined
+                ? { observedCategories: updated.observed.categories }
+                : {}),
+            },
+            ...(globalWriteAllowed ? { reason: 'Confirmed upstream-wide effect' } : {}),
+            result:
+              outcome.outcome === 'CHANGED' || outcome.outcome === 'UNCHANGED'
+                ? 'SUCCESS'
+                : 'FAILED',
+          },
+          tx,
+        );
+        if (updated.outcome === 'LOCK_LOST') {
+          await this.deps.opsLog.record(
+            scope,
+            {
+              code: 'rickpanel.restriction_lock_lost',
+              severity: 'WARN',
+              message:
+                'RickPanel restriction change could not be confirmed after losing its database lock.',
+              context: { entityType: entity.entityType, entityId: entity.entityId },
+              dedupeKey: `rickpanel.restriction_lock_lost:${entity.entityType}:${entity.entityId}`,
+            },
+            tx,
+          );
+        }
+        await this.deps.idempotency.remember(
+          scope,
+          actor.surface,
+          `${request.key}:result`,
+          request.hash,
+          outcome,
+          tx,
+        );
+      });
+    } catch (error) {
+      if (updated.outcome !== 'LOCK_LOST') throw error;
+      // The claim already carries UNCONFIRMED if the database cannot store a final result.
+      this.deps.logger.warn(
+        { ...entity },
+        'RickPanel restriction lock lost and result could not be stored',
+      );
+    }
+    return outcome;
   }
 
   private async connect(scope: TenantContext, panelId: string) {
@@ -446,12 +519,57 @@ export class ServiceBlocksService {
       : undefined;
   }
 
+  private async actionCategories(
+    scope: TenantContext,
+    connection: NonNullable<Awaited<ReturnType<ServiceBlocksService['connect']>>>,
+    mutation = false,
+  ): Promise<
+    | { categories: readonly Category[]; admitOnClaim: boolean }
+    | { outcome: 'BUSY' | 'UNAVAILABLE' }
+    | { outcome: 'REFUSED'; status: number | null }
+  > {
+    // Warm mutations can check their durable replay before charging the bucket.
+    // A cache miss needs admission before discovery makes a provider request.
+    const cached = mutation ? this.cached(connection) : undefined;
+    if (cached === undefined && !(await this.admit(scope))) return { outcome: 'BUSY' };
+    const catalog = cached ?? (await this.discover(connection));
+    if (catalog === null) return { outcome: 'BUSY' };
+    if (!catalog.ok) {
+      return catalog.status === 404
+        ? { outcome: 'UNAVAILABLE' }
+        : { outcome: 'REFUSED', status: catalog.status };
+    }
+    return {
+      admitOnClaim: cached !== undefined,
+      categories: [...catalog.value]
+        .sort((a, b) => a.sort_order - b.sort_order)
+        .map(({ key, name }) => ({ key, name })),
+    };
+  }
+
   private async discover(
     connection: NonNullable<Awaited<ReturnType<ServiceBlocksService['connect']>>>,
-    fresh: boolean,
-  ) {
-    const cached = fresh ? undefined : this.cached(connection);
+    admitForDiscovery?: () => Promise<boolean>,
+  ): Promise<Catalog | null> {
+    const cached = this.cached(connection);
     if (cached !== undefined) return cached;
+    const pending = this.discovering.get(connection.key);
+    if (pending !== undefined) return pending;
+    if (this.discovering.size >= 256) return null;
+    const loaded = this.loadCategories(connection, admitForDiscovery);
+    this.discovering.set(connection.key, loaded);
+    try {
+      return await loaded;
+    } finally {
+      this.discovering.delete(connection.key);
+    }
+  }
+
+  private async loadCategories(
+    connection: NonNullable<Awaited<ReturnType<ServiceBlocksService['connect']>>>,
+    admitForDiscovery?: () => Promise<boolean>,
+  ): Promise<Catalog | null> {
+    if (admitForDiscovery !== undefined && !(await admitForDiscovery())) return null;
     const value = await this.deps.adapter.blockCategories(connection.target, connection.http);
     if (!value.ok) this.discovered.delete(connection.key);
     if (value.ok || value.status === 404) {
@@ -485,38 +603,83 @@ export class ServiceBlocksService {
     );
   }
 
-  private async admit(scope: TenantContext): Promise<boolean> {
-    const budget = await this.deps.uow.run(scope, (tx) =>
-      this.deps.panels.takeProbeBudget(scope, this.deps.budget, this.deps.clock.now(), tx, 0),
-    );
+  private hasBudgetHeadroom(): boolean {
+    return this.deps.budget.capacity > this.deps.budgetReserve;
+  }
+
+  private async admit(scope: TenantContext, tx?: TransactionScope): Promise<boolean> {
+    const take = (transaction: TransactionScope) =>
+      this.deps.panels.takeProbeBudget(
+        scope,
+        this.deps.budget,
+        this.deps.clock.now(),
+        transaction,
+        this.deps.budgetReserve,
+      );
+    const budget = tx === undefined ? await this.deps.uow.run(scope, take) : await take(tx);
     return budget.permitted;
+  }
+
+  private async replayBeforeDiscovery<T>(
+    scope: TenantContext,
+    actor: ActorContext,
+    permission: PermissionKey,
+    denial: MutationDenial,
+    request: MutationRequest,
+    enabled: (tx: TransactionScope) => Promise<boolean>,
+  ): Promise<T | { readonly outcome: 'UNAVAILABLE' | 'UNCONFIRMED' } | null> {
+    const previous = await this.deps.idempotency.find(
+      scope,
+      actor.surface,
+      request.key,
+      request.hash,
+    );
+    if (previous === null) return null;
+    return runAuthorizedMutation(this.deps, scope, actor, permission, denial, async (tx) => {
+      if (!(await this.deps.activity.scopeIsActive(scope, tx)) || !(await enabled(tx))) {
+        return { outcome: 'UNAVAILABLE' };
+      }
+      return this.publishedResult<T>(scope, actor, request, tx);
+    });
+  }
+
+  private async publishedResult<T>(
+    scope: TenantContext,
+    actor: ActorContext,
+    { key, hash }: MutationRequest,
+    tx: TransactionScope,
+  ): Promise<T | { readonly outcome: 'UNCONFIRMED' }> {
+    const published = await this.deps.idempotency.find<T>(
+      scope,
+      actor.surface,
+      `${key}:result`,
+      hash,
+      tx,
+    );
+    return published?.result ?? { outcome: 'UNCONFIRMED' };
   }
 
   private async claim<T>(
     scope: TenantContext,
     actor: ActorContext,
     permission: PermissionKey,
-    key: string,
-    hash: string,
+    request: MutationRequest,
+    admitOnClaim: boolean,
     denial: MutationDenial,
     intent: AuditEntry,
     enabled: (tx: TransactionScope) => Promise<boolean>,
+    selection?: Selection,
   ): Promise<T | { readonly outcome: 'UNAVAILABLE' | 'UNCONFIRMED' | 'BUSY' } | null> {
     return runAuthorizedMutation(this.deps, scope, actor, permission, denial, async (tx) => {
       if (!(await this.deps.activity.scopeIsActive(scope, tx)) || !(await enabled(tx))) {
         return { outcome: 'UNAVAILABLE' };
       }
+      const { key, hash } = request;
       const previous = await this.deps.idempotency.find(scope, actor.surface, key, hash, tx);
       if (previous !== null) {
-        const published = await this.deps.idempotency.find<T>(
-          scope,
-          actor.surface,
-          `${key}:result`,
-          hash,
-          tx,
-        );
-        return published?.result ?? { outcome: 'UNCONFIRMED' };
+        return this.publishedResult<T>(scope, actor, request, tx);
       }
+      if (admitOnClaim && !(await this.admit(scope, tx))) return { outcome: 'BUSY' };
       const marked = await this.deps.idempotency.remember(
         scope,
         actor.surface,
@@ -526,6 +689,18 @@ export class ServiceBlocksService {
         tx,
       );
       if (!marked) return { outcome: 'BUSY' };
+      if (selection !== undefined) {
+        // The original canonical hash is kept for older versions. The reference
+        // lets Telegram replays find that hash without fetching a provider catalogue.
+        await this.deps.idempotency.remember(
+          scope,
+          actor.surface,
+          selection.key,
+          selection.hash,
+          { category: selection.category },
+          tx,
+        );
+      }
       await this.deps.audit.record(scope, actor, intent, tx);
       return null;
     });

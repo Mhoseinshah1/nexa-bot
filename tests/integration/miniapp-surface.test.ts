@@ -697,6 +697,12 @@ describe('the mini-app surface', () => {
           outcome: 'READY',
           state: { categories, inherited },
         });
+        const restrictionMethods = () =>
+          upstream.requests
+            .filter(({ path }) => path.endsWith('/blocks'))
+            .map(({ method }) => method);
+        expect(await ctx.container.serviceBlocks.offered(tenantA, service)).toBe(true);
+        expect(restrictionMethods()).toEqual(['GET']);
         const changed = await call(
           token,
           'PUT',
@@ -707,12 +713,17 @@ describe('the mini-app surface', () => {
         expect(serviceBlocksResponseSchema.parse(JSON.parse(changed.body))).toMatchObject({
           outcome: 'CHANGED',
         });
+        expect(restrictionMethods()).toEqual(['GET', 'GET', 'PUT', 'GET']);
         const ref = createHash('sha256').update('social').digest('base64url').slice(0, 16);
         await ctx.container.botRuntime.handle(
           tenantA,
           systemActor('bot'),
           tapFor(telegramUser)(`sb:${serviceId}.0.1.${ref}`),
         );
+        expect(restrictionMethods()).toEqual(['GET', 'GET', 'PUT', 'GET', 'GET', 'PUT', 'GET']);
+        expect(
+          upstream.requests.filter(({ path }) => path === '/api/subscription/categories'),
+        ).toHaveLength(2);
         expect(writeBodies).toEqual([
           { categories: ['retired-upstream-key', 'streaming'] },
           { categories: ['retired-upstream-key', 'streaming', 'social'] },

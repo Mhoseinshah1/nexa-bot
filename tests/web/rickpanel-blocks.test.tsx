@@ -56,6 +56,14 @@ describe('RickPanel administrator-wide restrictions', () => {
         },
       }),
     );
+    const changed = await screen.findByRole('checkbox', {
+      name: 'Provider catalogue item',
+      checked: true,
+    });
+    expect(changed).toBeEnabled();
+    expect(
+      api.calls.filter((call) => call.url.endsWith(route) && call.method === 'GET'),
+    ).toHaveLength(1);
   });
 
   it('shows the provider catalogue read-only when the installation may share the account', async () => {

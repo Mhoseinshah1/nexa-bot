@@ -914,7 +914,10 @@ import { DrizzlePanelSettingRepository } from './modules/control/settings/infras
 import { systemContext } from '@nexa/contracts';
 import { ServiceBlocksService } from './modules/commerce/provisioning/application/service-blocks.service.js';
 import { RickpanelAdapter } from './modules/platform/providers/infrastructure/rickpanel.adapter.js';
-import { PgBlockedCategoryLock } from './modules/platform/providers/infrastructure/pg-blocked-category-lock.js';
+import {
+  PgBlockedCategoryLock,
+  RICKPANEL_LOCK_CONNECTION_LIMIT,
+} from './modules/platform/providers/infrastructure/pg-blocked-category-lock.js';
 import { PanelSettingsResolver } from './modules/control/settings/application/panel-settings-resolver.js';
 import { PanelSettingsService } from './modules/control/settings/application/panel-settings.service.js';
 import {
@@ -7669,7 +7672,12 @@ export function createContainer(
     credentials: panelCredentials,
     settings: panelSettingsResolver,
     adapter: new RickpanelAdapter({}, providerSessions),
-    lock: new PgBlockedCategoryLock(applicationDatabaseUrl),
+    lock: new PgBlockedCategoryLock(
+      applicationDatabaseUrl,
+      Math.min(RICKPANEL_LOCK_CONNECTION_LIMIT, config.DATABASE_POOL_MAX),
+    ),
+    budgetReserve: usageSyncBackgroundReserve,
+    logger,
     http: panelHttp,
     budget: probeCore.probeBudget,
     guard,

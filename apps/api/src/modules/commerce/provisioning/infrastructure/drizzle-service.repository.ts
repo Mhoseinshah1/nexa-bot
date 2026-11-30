@@ -260,7 +260,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
           inArray(panels.providerType, ['rickpanel', 'marzban']),
           eq(services.providerUsername, username),
           ne(services.id, serviceId),
-          ne(services.state, 'TERMINATED'),
+          sql`${services.state} <> 'TERMINATED'`,
         ),
       )
       .limit(1);

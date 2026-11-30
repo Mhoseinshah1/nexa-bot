@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { blockedCategoryRef } from '../../../modules/platform/providers/application/blocked-category-update.js';
 // The service-card kernel: the customer's service list, one service's card and the actions
 // drawn on it that answer in place (refresh, files, link resend, suspend/resume/terminate,
 // note), and the helpers every card screen shares (`ownedService`, `showWorking`,
@@ -1223,11 +1223,6 @@ export async function ownedService(
   }
 }
 
-/** Use a fixed-length reference so provider-defined keys never overflow Telegram callbacks. */
-function blockCategoryRef(key: string): string {
-  return createHash('sha256').update(key).digest('base64url').slice(0, 16);
-}
-
 export async function serviceBlocks(
   rt: BotRuntime,
   scope: TenantContext,
@@ -1249,21 +1244,13 @@ export async function serviceBlocks(
     orderId: null,
   } as const;
   if (route === undefined) return unavailable;
-  const initial = await route.access(scope, actor, customer.id, service.id);
-  if (!('state' in initial)) return unavailable;
-  let result = initial;
-  if (ref !== undefined && (desired === '0' || desired === '1')) {
-    const matched = initial.categories.filter(({ key }) => blockCategoryRef(key) === ref);
-    const category = matched.length === 1 ? matched[0] : undefined;
-    if (category === undefined) return unavailable;
-    const updated = await route.access(scope, actor, customer.id, service.id, {
-      category: category.key,
-      blocked: desired === '1',
-      idempotencyKey: `${idempotencyKey}:blocks`,
-    });
-    if (!('state' in updated)) return unavailable;
-    result = updated;
-  }
+  const command =
+    ref !== undefined && (desired === '0' || desired === '1')
+      ? { categoryRef: ref, blocked: desired === '1', idempotencyKey: `${idempotencyKey}:blocks` }
+      : undefined;
+  const result = await route.access(scope, actor, customer.id, service.id, command);
+  if (result.outcome === 'BUSY') return { ...unavailable, key: 'bot.service.blocks_busy' };
+  if (!('state' in result)) return unavailable;
   const size = 6;
   const last = Math.min(9999, Math.max(0, Math.ceil(result.categories.length / size) - 1));
   const page = /^\d{1,4}$/u.test(index) ? Math.min(last, Number(index)) : 0;
@@ -1291,7 +1278,7 @@ export async function serviceBlocks(
         data:
           inherited || cooldown > 0
             ? `${prefix}.${page}`
-            : `${prefix}.${page}.${blocked ? '0' : '1'}.${blockCategoryRef(key)}`,
+            : `${prefix}.${page}.${blocked ? '0' : '1'}.${blockedCategoryRef(key)}`,
       };
     });
   if (page > 0)

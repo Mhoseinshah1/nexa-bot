@@ -217,6 +217,18 @@ describe('the service query plans', () => {
     expect(removedByFilter(plan), `rows were read and discarded:\n${plan}`).toBeLessThan(500);
   }, 60_000);
 
+  it('bounds the installation-wide RickPanel ambiguity check by exact live username', async () => {
+    const plan = await planFor(() => ({
+      sql: `SELECT s.id FROM panels p JOIN services s ON s.panel_id = p.id
+        WHERE p.provider_type IN ('rickpanel', 'marzban')
+          AND s.provider_username = $1 AND s.id <> $2 AND s.state <> 'TERMINATED'
+        LIMIT 1`,
+      params: [needle, ctx.container.ids.uuid()],
+    }));
+    expect(plan).toContain('services_live_provider_username_idx');
+    expect(plan).toMatch(/Index Cond:.*provider_username/);
+  });
+
   it('counts a panel’s live services from services_panel_capacity_state_idx, without the heap', async () => {
     // The statement the REAL repository sends, captured on its way through.
     const dialect = new PgDialect();
