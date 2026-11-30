@@ -1,8 +1,10 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { PanelBlocksCard, ServiceBlocksCard } from '../../apps/web/src/pages/rickpanel-blocks';
 import { restrictionCopyFa } from '@nexa/i18n';
 import { t } from '../../apps/web/src/i18n/web.fa';
+import { navigate } from '../../apps/web/src/router';
+import { LeaveGuardHost } from '../../apps/web/src/ui/kit';
 import { renderPage, stubApi } from './harness';
 
 const id = '018f0416-8c4b-7f27-b3ef-6f0628b85ffc';
@@ -112,12 +114,20 @@ it('shows a fresh service cooldown and keeps the draft when the whole save is re
       },
     },
   ]);
-  renderPage(<ServiceBlocksCard serviceId={id} mayEdit />);
+  renderPage(
+    <>
+      <ServiceBlocksCard serviceId={id} mayEdit />
+      <LeaveGuardHost />
+    </>,
+  );
   fireEvent.click(screen.getByRole('button', { name: t('web.rickpanel_blocks_refresh') }));
   const instagram = await screen.findByRole('button', { name: /اینستاگرام/ });
   fireEvent.click(instagram);
   fireEvent.click(screen.getByRole('button', { name: /Other category/ }));
   const save = screen.getByRole('button', { name: /ثبت تغییرات/ });
+  act(() => navigate('/elsewhere'));
+  expect(await screen.findByText(t('web.unsaved_question'))).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: t('web.unsaved_stay') }));
   fireEvent.click(save);
   expect(await screen.findByText(restrictionCopyFa.locked)).toBeVisible();
   expect(screen.getByText(restrictionCopyFa.cooldownHeading)).toBeVisible();
@@ -127,5 +137,14 @@ it('shows a fresh service cooldown and keeps the draft when the whole save is re
   expect(save).toBeDisabled();
   expect(save).toHaveTextContent('(2)');
   expect(screen.queryByText(restrictionCopyFa.changed)).not.toBeInTheDocument();
+  expect(api.calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: restrictionCopyFa.discardLocked }));
+  expect(save).toBeEnabled();
+  expect(save).toHaveTextContent('(1)');
+  expect(instagram).toBeDisabled();
+  expect(screen.getByRole('button', { name: /Other category/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   expect(api.calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
 });

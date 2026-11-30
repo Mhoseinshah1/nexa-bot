@@ -14,7 +14,15 @@ import { errorText } from '../error-text';
 import { formatNumber } from '../format';
 import { t } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
-import { Banner, Button, Card, Checkbox, ErrorRef, StateSwitch } from '../ui/kit';
+import {
+  Banner,
+  Button,
+  Card,
+  Checkbox,
+  ErrorRef,
+  StateSwitch,
+  useUnsavedChanges,
+} from '../ui/kit';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { panelSettingsKey } from './panel-connection-files';
 
@@ -112,6 +120,7 @@ function BlocksEditor({
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [draft, setDraft] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  useUnsavedChanges(draft.size > 0);
   const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'warn' }>();
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [now, setNow] = useState(Date.now);
@@ -227,15 +236,15 @@ function BlocksEditor({
     };
   });
   const activeCooldowns = categories.filter(({ seconds }) => seconds > 0);
+  const editableKeys = new Set(categories.filter(({ fixed }) => !fixed).map(({ key }) => key));
+  const hasUnavailableChanges = [...draft.keys()].some((key) => !editableKeys.has(key));
   const canSave =
     canChange &&
     !query.isFetching &&
     !save.isPending &&
     !needsRefresh &&
     draft.size > 0 &&
-    [...draft.keys()].every((key) =>
-      categories.some((category) => category.key === key && !category.fixed),
-    );
+    !hasUnavailableChanges;
   const submit = () => {
     if (!canSave || inFlight.current) return;
     inFlight.current = true;
@@ -330,6 +339,20 @@ function BlocksEditor({
               )}
               {canChange && (
                 <div className="restriction-actions">
+                  {hasUnavailableChanges && !needsRefresh && (
+                    <Button
+                      disabled={save.isPending || query.isFetching}
+                      onClick={() => {
+                        setDraft(
+                          (previous) =>
+                            new Map([...previous].filter(([key]) => editableKeys.has(key))),
+                        );
+                        setNotice(undefined);
+                      }}
+                    >
+                      {restrictionCopyFa.discardLocked}
+                    </Button>
+                  )}
                   <Button
                     className="restriction-save"
                     disabled={!canSave}

@@ -624,6 +624,7 @@ describe('the mini-app surface', () => {
       try {
         let categories = ['retired-upstream-key'];
         const inherited = ['managed-by-admin'];
+        const cooldown: Record<string, number> = { instagram: 120 };
         const writeBodies: unknown[] = [];
         upstream.intercept = ({ method, path, body }) => {
           if (path === '/api/subscription/categories') {
@@ -653,7 +654,7 @@ describe('the mini-app surface', () => {
               categories,
               inherited,
               effective: [...categories, ...inherited],
-              cooldown: { instagram: 120 },
+              cooldown,
             },
           };
         };
@@ -798,6 +799,20 @@ describe('the mini-app surface', () => {
           { categories: ['retired-upstream-key', 'reddit', 'streaming'] },
           { categories: ['retired-upstream-key', 'reddit', 'streaming', 'social', 'youtube'] },
         ]);
+        await press(button('شبکه‌های اجتماعی').callback_data);
+        await press(button('یوتیوب').callback_data);
+        cooldown.social = 120;
+        await press(button('ثبت تغییرات').callback_data);
+        expect(restrictionMethods().slice(8)).toEqual(['GET']);
+        expect(button('ثبت تغییرات').text).toContain('۲');
+        await press(button('شبکه‌های اجتماعی').callback_data);
+        expect(lastAnswer()).toMatchObject({ show_alert: true });
+        await press(button('لغو انتخاب‌های قفل‌شده').callback_data);
+        expect(button('ثبت تغییرات')).toMatchObject({
+          text: expect.stringContaining('۱'),
+          style: 'success',
+        });
+        expect(restrictionMethods().slice(8)).toEqual(['GET']);
         const secondCustomer = await sessionFor(700208);
         expect(
           (

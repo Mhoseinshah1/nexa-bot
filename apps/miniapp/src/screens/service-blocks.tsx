@@ -136,10 +136,12 @@ function ServiceBlocksDetails({ serviceId, onBack }: { serviceId: string; onBack
         })
       : [];
   const activeCooldowns = categories.filter(({ seconds }) => seconds > 0);
-  const unavailable =
-    categories.some(
-      ({ key, inherited, seconds }) => draft.has(key) && (inherited || seconds > 0),
-    ) || [...draft.keys()].some((key) => !categories.some((category) => category.key === key));
+  const editableKeys = new Set(
+    categories
+      .filter(({ inherited, seconds }) => !inherited && seconds === 0)
+      .map(({ key }) => key),
+  );
+  const unavailable = [...draft.keys()].some((key) => !editableKeys.has(key));
   return (
     <Card>
       <h2>{t('miniapp.blocks_title')}</h2>
@@ -202,6 +204,19 @@ function ServiceBlocksDetails({ serviceId, onBack }: { serviceId: string; onBack
             </div>
           )}
           <div className="restriction-actions">
+            {unavailable && !needsRefresh && (
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  setDraft(
+                    (previous) => new Map([...previous].filter(([key]) => editableKeys.has(key))),
+                  );
+                  setNotice(null);
+                }}
+              >
+                {restrictionCopyFa.discardLocked}
+              </Button>
+            )}
             <button
               type="button"
               className="btn restriction-save"

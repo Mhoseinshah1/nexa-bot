@@ -656,7 +656,7 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
         parts.length === 4 &&
         parts[1] === 'd' &&
         /^[a-zA-Z0-9_-]{11}$/u.test(parts[2] ?? '') &&
-        /^(?:[scbn]|\d{1,4})$/u.test(parts[3] ?? '');
+        /^(?:[scbnx]|\d{1,4})$/u.test(parts[3] ?? '');
       if (
         service.success &&
         (parts.length === 1 ||

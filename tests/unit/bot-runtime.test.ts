@@ -1206,6 +1206,7 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.service.blocks_cancel',
       'bot.service.blocks_changed',
       'bot.service.blocks_cooldown_alert',
+      'bot.service.blocks_discard_locked',
       'bot.service.blocks_inherited',
       'bot.service.blocks_inherited_alert',
       'bot.service.blocks_refresh',

@@ -48,9 +48,10 @@ function locked(draft: Draft, key: string, now: number): boolean {
   return draft.snapshot.state.inherited.includes(key) || remaining(draft, key, now) > 0;
 }
 
-function canSave(draft: Draft, now: number): boolean {
-  return (
-    draft.changes.length > 0 && draft.changes.every(({ category }) => !locked(draft, category, now))
+function editableChanges(draft: Draft, now: number): ServiceBlockChange[] {
+  const available = new Set(draft.snapshot.categories.map(({ key }) => key));
+  return draft.changes.filter(
+    ({ category }) => available.has(category) && !locked(draft, category, now),
   );
 }
 
@@ -100,7 +101,11 @@ function renderDraft(
   if (cooldowns.length > 0) {
     details.push([locale.copy.cooldownHeading, ...cooldowns].join('\n'));
   }
-  const save = canSave(draft, now);
+  const hasUnavailableChanges = editableChanges(draft, now).length !== draft.changes.length;
+  const save = draft.changes.length > 0 && !hasUnavailableChanges;
+  if (hasUnavailableChanges) {
+    buttons.push({ ...inlineLabel('service.blocks_discard_locked'), data: data('x') });
+  }
   buttons.push(
     {
       ...inlineLabel('service.blocks_save', { count: number.format(draft.changes.length) }),
@@ -189,7 +194,9 @@ export async function serviceBlocks(
     return openServiceCard(rt, scope, actor, customer, service.id);
   }
   if (action === 's') {
-    if (!canSave(draft, now)) return renderDraft(draft, prefix, now, locale);
+    if (draft.changes.length === 0 || editableChanges(draft, now).length !== draft.changes.length) {
+      return renderDraft(draft, prefix, now, locale);
+    }
     const claimed = JSON.stringify({ ...draft, saving: true });
     if (!(await store.swap(key, stored, claimed).catch(() => false))) {
       return toastReply('bot.callback.stale');
@@ -236,7 +243,9 @@ export async function serviceBlocks(
     revision: revision(),
     changes: [],
   };
-  if (action !== 'c') {
+  if (action === 'x') {
+    next.changes = editableChanges(draft, now);
+  } else if (action !== 'c') {
     const category = draft.snapshot.categories[Number(action)]?.key;
     if (category === undefined) return renderDraft(draft, prefix, now, locale);
     if (draft.snapshot.state.inherited.includes(category))
