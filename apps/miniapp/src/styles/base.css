@@ -584,3 +584,49 @@ h2 {
 .service-muted {
   opacity: 0.6;
 }
+
+.restriction-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.restriction-choice {
+  display: grid;
+  gap: 0.25rem;
+  align-content: center;
+  min-block-size: 44px;
+  padding: 0.5rem;
+  border: 1px solid var(--edge);
+  border-radius: 0.5rem;
+  background: var(--glass);
+  color: inherit;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+.restriction-choice:not(:disabled) {
+  cursor: pointer;
+}
+
+.restriction-choice[data-state='allowed'],
+.restriction-actions .restriction-save {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.restriction-choice[data-state='blocked'],
+.restriction-actions .restriction-cancel {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.restriction-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.restriction-notice {
+  white-space: pre-line;
+}

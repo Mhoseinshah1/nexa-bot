@@ -476,6 +476,33 @@ describe('«دکمه‌های شیشه‌ای ربات» — premium icons (Item
     expect(writes(api, 'bot.inline_buttons')).toHaveLength(0);
   });
 
+  it('restores one restriction button’s default color and icon without clearing other buttons', async () => {
+    const api = iconApi({ main_menu: '1', 'service.blocks_save': ICON }, 7);
+    renderPage(section());
+    await loaded();
+    const dialog = within(sheet('service.blocks_save'));
+    expect(dialog.getByTestId('ib-sheet-preview')).toHaveTextContent('{count}');
+    expect(dialog.getByRole('radio', { name: t('web.bb_style_success') })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    fireEvent.click(dialog.getByRole('radio', { name: t('web.bb_style_default') }));
+    fireEvent.click(
+      dialog.getByRole('button', { name: t('web.rickpanel_button_reset_appearance') }),
+    );
+    expect(dialog.getByRole('radio', { name: t('web.bb_style_success') })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(dialog.getByRole('textbox', { name: new RegExp(t('web.ib_icon')) })).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: t('web.ib_save') }));
+    await waitFor(() => expect(writes(api, 'bot.inline_button_icons')).toHaveLength(1));
+    expect(writes(api, 'bot.inline_button_icons')[0]?.body).toMatchObject({
+      value: { main_menu: '1' },
+    });
+    expect(writes(api, 'bot.inline_buttons')).toHaveLength(0);
+  });
+
   it('refuses to save an id that is not digits, says why, and saves once it is fixed', async () => {
     const api = iconApi();
     renderPage(section());

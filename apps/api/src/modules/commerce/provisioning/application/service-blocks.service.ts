@@ -12,6 +12,7 @@ import {
   type PermissionKey,
   type ProviderTarget,
   type TenantContext,
+  type ServiceBlockChange,
   type UnitOfWork,
   type UserId,
 } from '@nexa/contracts';
@@ -38,7 +39,7 @@ import {
 } from '../../../platform/panels/application/probe-core.js';
 import {
   blockedCategoryRef,
-  updateBlockedCategory,
+  updateBlockedCategories,
   type CategoryUpdateResult,
 } from '../../../platform/providers/application/blocked-category-update.js';
 import type { PgBlockedCategoryLock } from '../../../platform/providers/infrastructure/pg-blocked-category-lock.js';
@@ -76,7 +77,21 @@ interface ServiceBlocksDeps {
 
 type CategorySelector = { readonly category: string } | { readonly categoryRef: string };
 type Change = { readonly blocked: boolean; readonly idempotencyKey: string };
-type Command = CategorySelector & Change;
+type Batch = { readonly changes: readonly ServiceBlockChange[] };
+type Command = (CategorySelector & Change) | (Batch & Pick<Change, 'idempotencyKey'>);
+type AdminCommand = (ServiceBlockChange | Batch) &
+  Pick<Change, 'idempotencyKey'> & { readonly confirmGlobal: true };
+
+function orderedChanges(changes: readonly ServiceBlockChange[]): readonly ServiceBlockChange[] {
+  return [...changes].sort((left, right) =>
+    left.category < right.category ? -1 : left.category > right.category ? 1 : 0,
+  );
+}
+
+function requestedChanges(changes: readonly ServiceBlockChange[]) {
+  const [first] = changes;
+  return changes.length === 1 && first !== undefined ? first : { changes };
+}
 type MutationRequest = { readonly key: string; readonly hash: string };
 type Selection = MutationRequest & { readonly category: string };
 type State = Extract<Awaited<ReturnType<RickpanelAdapter['userBlocks']>>, { ok: true }>['value'];
@@ -144,13 +159,23 @@ export class ServiceBlocksService {
         : { outcome: 'REFUSED', status: answer.status };
     }
     const key = 'service-blocks:' + hashRequest({ key: command.idempotencyKey });
-    const identity = { serviceId, customerId, actorId: actor.id, blocked: command.blocked };
-    const hashFor = (category: string) => hashRequest({ ...identity, category });
+    const identity = { serviceId, customerId, actorId: actor.id };
+    const batch = 'changes' in command ? orderedChanges(command.changes) : undefined;
+    const hashFor = (category: string) =>
+      hashRequest({
+        ...identity,
+        category,
+        blocked: 'blocked' in command ? command.blocked : undefined,
+      });
     const reference =
       'categoryRef' in command
         ? {
             key: `${key}:selector`,
-            hash: hashRequest({ ...identity, categoryRef: command.categoryRef }),
+            hash: hashRequest({
+              ...identity,
+              blocked: command.blocked,
+              categoryRef: command.categoryRef,
+            }),
           }
         : undefined;
     const previousCategory =
@@ -166,6 +191,12 @@ export class ServiceBlocksService {
                 reference.hash,
               )
             )?.result.category;
+    const previousHash =
+      batch !== undefined
+        ? hashRequest({ ...identity, changes: batch })
+        : previousCategory === undefined
+          ? undefined
+          : hashFor(previousCategory);
     const enabled = async (tx: TransactionScope) => {
       const current =
         customerId === null
@@ -180,13 +211,13 @@ export class ServiceBlocksService {
         (await this.samePanel(scope, service.panelId, target, tx))
       );
     };
-    if (previousCategory !== undefined) {
+    if (previousHash !== undefined) {
       const replay = await this.replayBeforeDiscovery<Outcome>(
         scope,
         actor,
         permission,
         denial,
-        { key, hash: hashFor(previousCategory) },
+        { key, hash: previousHash },
         enabled,
       );
       if (replay !== null) return replay;
@@ -198,15 +229,29 @@ export class ServiceBlocksService {
         const catalog = await this.actionCategories(scope, connection, true);
         if (!('categories' in catalog)) return catalog;
         const { categories } = catalog;
-        const matching = categories.filter(({ key }) =>
-          'category' in command
-            ? key === command.category
-            : blockedCategoryRef(key) === command.categoryRef,
-        );
-        const selected = matching.length === 1 ? matching[0] : undefined;
-        if (selected === undefined) return { outcome: 'UNAVAILABLE' };
-        const category = selected.key;
-        const hash = hashFor(category);
+        let changes = batch;
+        let selection: Selection | undefined;
+        let hash = previousHash;
+        if (changes === undefined && 'blocked' in command) {
+          const matching = categories.filter(({ key }) =>
+            'category' in command
+              ? key === command.category
+              : blockedCategoryRef(key) === command.categoryRef,
+          );
+          const selected = matching.length === 1 ? matching[0] : undefined;
+          if (selected === undefined) return { outcome: 'UNAVAILABLE' };
+          const category = selected.key;
+          changes = [{ category, blocked: command.blocked }];
+          hash = hashFor(category);
+          selection = reference === undefined ? undefined : { ...reference, category };
+        }
+        if (
+          changes === undefined ||
+          hash === undefined ||
+          !this.validChanges(changes, categories)
+        ) {
+          return { outcome: 'UNAVAILABLE' };
+        }
         const replay = await this.claim<Outcome>(
           scope,
           actor,
@@ -219,17 +264,16 @@ export class ServiceBlocksService {
             entityType: 'Service',
             entityId: service.id,
             before: null,
-            after: { category, blocked: command.blocked },
+            after: requestedChanges(changes),
             result: 'SUCCESS',
           },
           enabled,
-          reference === undefined ? undefined : { ...reference, category },
+          selection,
         );
         if (replay !== null) return replay;
         let prior: State | undefined;
-        const updated = await updateBlockedCategory({
-          category,
-          blocked: command.blocked,
+        const updated = await updateBlockedCategories({
+          changes,
           read: async () => {
             const result = await read();
             if (result.ok && prior === undefined) prior = result.value;
@@ -245,7 +289,7 @@ export class ServiceBlocksService {
           scope,
           actor,
           denial,
-          { key, hash, blocked: command.blocked, category },
+          { key, hash, changes },
           prior,
           updated,
           categories,
@@ -265,7 +309,7 @@ export class ServiceBlocksService {
     scope: TenantContext,
     actor: ActorContext,
     panelId: string,
-    command?: Change & { readonly category: string; readonly confirmGlobal: true },
+    command?: AdminCommand,
   ): Promise<Outcome<AdminState>> {
     const denial = {
       action: 'panel.rickpanel_global_blocks',
@@ -310,11 +354,14 @@ export class ServiceBlocksService {
     }
     if (target.credentials.shape !== 'USERNAME_PASSWORD') return { outcome: 'UNAVAILABLE' };
     const key = 'admin-blocks:' + hashRequest({ key: command.idempotencyKey });
+    const changes =
+      'changes' in command
+        ? orderedChanges(command.changes)
+        : [{ category: command.category, blocked: command.blocked }];
     const hash = hashRequest({
       panelId,
-      category: command.category,
-      blocked: command.blocked,
       actorId: actor.id,
+      ...('changes' in command ? { changes } : requestedChanges(changes)),
     });
     const enabled = (tx: TransactionScope) => this.samePanel(scope, panelId, target, tx);
     const prior = await this.replayBeforeDiscovery<Outcome<AdminState>>(
@@ -333,7 +380,7 @@ export class ServiceBlocksService {
         const catalog = await this.actionCategories(scope, connection, true);
         if (!('categories' in catalog)) return catalog;
         const { categories } = catalog;
-        if (!categories.some(({ key }) => key === command.category)) {
+        if (!this.validChanges(changes, categories)) {
           return { outcome: 'UNAVAILABLE' };
         }
         const replay = await this.claim<Outcome<AdminState>>(
@@ -348,7 +395,7 @@ export class ServiceBlocksService {
             entityType: 'Panel',
             entityId: panelId,
             before: null,
-            after: { category: command.category, blocked: command.blocked },
+            after: requestedChanges(changes),
             reason: 'Confirmed upstream-wide effect',
             result: 'SUCCESS',
           },
@@ -356,9 +403,8 @@ export class ServiceBlocksService {
         );
         if (replay !== null) return replay;
         let before: AdminState | undefined;
-        const updated = await updateBlockedCategory({
-          category: command.category,
-          blocked: command.blocked,
+        const updated = await updateBlockedCategories({
+          changes,
           read: async () => {
             const current = await read();
             if (current.ok && before === undefined) before = current.value;
@@ -372,7 +418,7 @@ export class ServiceBlocksService {
           scope,
           actor,
           denial,
-          { key, hash, blocked: command.blocked, category: command.category },
+          { key, hash, changes },
           before,
           updated,
           categories,
@@ -406,11 +452,21 @@ export class ServiceBlocksService {
     return connection;
   }
 
+  private validChanges(
+    changes: readonly ServiceBlockChange[],
+    categories: readonly Category[],
+  ): boolean {
+    if (changes.length === 0) return false;
+    const keys = new Set(categories.map(({ key }) => key));
+    const selected = new Set(changes.map(({ category }) => category));
+    return selected.size === changes.length && changes.every(({ category }) => keys.has(category));
+  }
+
   private async completeMutation<T extends { readonly categories: readonly string[] }>(
     scope: TenantContext,
     actor: ActorContext,
     entity: MutationDenial,
-    request: { key: string; hash: string; blocked: boolean; category: string },
+    request: MutationRequest & Batch,
     prior: T | undefined,
     updated: CategoryUpdateResult<T>,
     categories: readonly Category[],
@@ -432,8 +488,7 @@ export class ServiceBlocksService {
             before: prior === undefined ? null : { categories: prior.categories },
             after: {
               operation: outcome.outcome,
-              category: request.category,
-              blocked: request.blocked,
+              ...requestedChanges(request.changes),
               ...('state' in outcome ? { categories: outcome.state.categories } : {}),
               ...(updated.outcome === 'LOCK_LOST' && updated.observed !== undefined
                 ? { observedCategories: updated.observed.categories }

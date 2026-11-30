@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ServiceBlockChange } from '@nexa/contracts';
+import { restrictionCategoryFa, restrictionCooldownFa, restrictionCopyFa } from '@nexa/i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fetchPanelSettings,
@@ -76,45 +78,185 @@ export function PanelBlocksCard({
 }
 
 export function ServiceBlocksCard({ serviceId, mayEdit }: { serviceId: string; mayEdit: boolean }) {
+  return (
+    <Card title={t('web.rickpanel_blocks_entry')}>
+      <BlocksEditor key={serviceId} id={serviceId} mayEdit={mayEdit} />
+    </Card>
+  );
+}
+
+function PanelGlobalBlocks({ panelId, mayEdit }: { panelId: string; mayEdit: boolean }) {
+  return (
+    <section className="stack">
+      <h3>{t('web.rickpanel_blocks_global')}</h3>
+      <BlocksEditor key={panelId} id={panelId} mayEdit={mayEdit} global />
+    </section>
+  );
+}
+
+const categoryList = new Intl.ListFormat('fa-IR');
+
+type BlockResult = Awaited<ReturnType<typeof fetchServiceBlocks | typeof fetchPanelBlocks>>;
+
+function BlocksEditor({
+  id,
+  mayEdit,
+  global = false,
+}: {
+  id: string;
+  mayEdit: boolean;
+  global?: boolean;
+}) {
   const client = useQueryClient();
+  const key = [global ? 'panel-blocks' : 'service-blocks', id];
   const [open, setOpen] = useState(false);
-  const [warning, setWarning] = useState<string>();
-  const key = ['service-blocks', serviceId];
+  const [confirm, setConfirm] = useState(false);
+  const [draft, setDraft] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'warn' }>();
+  const [needsRefresh, setNeedsRefresh] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const inFlight = useRef(false);
   const submission = useSubmissionKey();
-  const query = useQuery({
+  const query = useQuery<BlockResult>({
     queryKey: key,
-    queryFn: () => fetchServiceBlocks(serviceId),
+    queryFn: () => (global ? fetchPanelBlocks(id) : fetchServiceBlocks(id)),
     enabled: open,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
+  const data = query.data;
+  const view = data !== undefined && 'state' in data ? data : undefined;
+  const state = view?.state;
+  const cooldown = state !== undefined && 'cooldown' in state ? state.cooldown : undefined;
+  useEffect(() => {
+    if (!Object.values(cooldown ?? {}).some((seconds) => seconds > 0)) return;
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [cooldown]);
+
   const save = useMutation({
-    mutationFn: (command: { category: string; blocked: boolean }) => {
-      setWarning(undefined);
-      return saveServiceBlock(serviceId, {
-        ...command,
-        idempotencyKey: submission.current(command),
-      });
+    mutationFn: (changes: ServiceBlockChange[]): Promise<BlockResult> => {
+      if (global) {
+        const command = { changes, confirmGlobal: true as const };
+        return savePanelBlock(id, { ...command, idempotencyKey: submission.current(command) });
+      }
+      const command = { changes };
+      return saveServiceBlock(id, { ...command, idempotencyKey: submission.current(command) });
     },
     onSuccess: (result) => {
       submission.settle();
       if ('state' in result) {
-        client.setQueryData(key, result);
-      } else {
-        setWarning(
-          result.outcome === 'UNCONFIRMED'
-            ? t('web.rickpanel_blocks_unconfirmed')
-            : restrictionWarning(result),
+        const allowed =
+          view !== undefined && 'globalWriteAllowed' in view ? view.globalWriteAllowed : undefined;
+        client.setQueryData(
+          key,
+          global && !('globalWriteAllowed' in result) && allowed !== undefined
+            ? { ...result, globalWriteAllowed: allowed }
+            : result,
         );
       }
+      switch (result.outcome) {
+        case 'CHANGED':
+        case 'UNCHANGED':
+          setDraft(new Map());
+          setNotice({
+            text:
+              result.outcome === 'CHANGED'
+                ? (global
+                    ? [restrictionCopyFa.changed]
+                    : [
+                        restrictionCopyFa.changed,
+                        restrictionCopyFa.updated,
+                        restrictionCopyFa.successReminder,
+                      ]
+                  ).join('\n\n')
+                : restrictionCopyFa.unchanged,
+            tone: 'ok',
+          });
+          break;
+        case 'LOCKED':
+        case 'RATE_LIMITED':
+          setNotice({ text: restrictionCopyFa.locked, tone: 'warn' });
+          break;
+        default:
+          setNeedsRefresh(result.outcome === 'UNCONFIRMED' || result.outcome === 'UNAVAILABLE');
+          setNotice({
+            text:
+              result.outcome === 'UNCONFIRMED'
+                ? t('web.rickpanel_blocks_unconfirmed')
+                : restrictionWarning(result),
+            tone: 'warn',
+          });
+      }
     },
-    onError: (failure) => submission.settleOn(failure),
+    onError: (failure) => {
+      submission.settleOn(failure);
+      setNeedsRefresh(true);
+    },
+    onSettled: () => {
+      inFlight.current = false;
+    },
   });
-  const data = query.data;
+  const canChange =
+    mayEdit &&
+    state !== undefined &&
+    (!global ||
+      ('editable' in state &&
+        state.editable &&
+        view !== undefined &&
+        'globalWriteAllowed' in view &&
+        view.globalWriteAllowed === true));
+  const elapsed = Math.max(0, Math.floor((now - query.dataUpdatedAt) / 1000));
+  const categories = (view?.categories ?? []).map(({ key, name }) => {
+    const personal = state?.categories.includes(key) ?? false;
+    const inherited = state !== undefined && 'inherited' in state && state.inherited.includes(key);
+    const actual =
+      state !== undefined && 'effective' in state ? state.effective.includes(key) : personal;
+    const seconds = Object.hasOwn(cooldown ?? {}, key)
+      ? Math.max(0, (cooldown?.[key] ?? 0) - elapsed)
+      : 0;
+    const fixed = inherited || seconds > 0;
+    return {
+      key,
+      name: restrictionCategoryFa(key, name),
+      personal,
+      inherited,
+      seconds,
+      fixed,
+      blocked: inherited || (fixed ? actual : (draft.get(key) ?? actual)),
+    };
+  });
+  const activeCooldowns = categories.filter(({ seconds }) => seconds > 0);
+  const canSave =
+    canChange &&
+    !query.isFetching &&
+    !save.isPending &&
+    !needsRefresh &&
+    draft.size > 0 &&
+    [...draft.keys()].every((key) =>
+      categories.some((category) => category.key === key && !category.fixed),
+    );
+  const submit = () => {
+    if (!canSave || inFlight.current) return;
+    inFlight.current = true;
+    setConfirm(false);
+    setNotice(undefined);
+    save.mutate([...draft].map(([category, blocked]) => ({ category, blocked })));
+  };
+
   return (
-    <Card title={t('web.rickpanel_customer_blocks')}>
+    <div className="stack">
       <Button
-        disabled={query.isFetching || save.isPending}
+        disabled={query.isFetching || save.isPending || draft.size > 0}
         onClick={() => {
-          if (open) void query.refetch();
+          if (open)
+            void query.refetch().then((result) => {
+              if (result.isSuccess) {
+                setNeedsRefresh(false);
+                setNotice(undefined);
+                save.reset();
+              }
+            });
           else setOpen(true);
         }}
       >
@@ -128,166 +270,105 @@ export function ServiceBlocksCard({ serviceId, mayEdit }: { serviceId: string; m
               <ErrorRef error={save.error} />
             </Banner>
           )}
-          {warning !== undefined && <Banner tone="warn">{warning}</Banner>}
-          {data !== undefined && 'state' in data ? (
-            <div className="stack">
-              {data.categories.map(({ key, name }) => {
-                const inherited = data.state.inherited.includes(key);
-                const blocked = data.state.categories.includes(key);
-                const effective = data.state.effective.includes(key);
-                const cooldown = data.state.cooldown;
-                const seconds = Object.hasOwn(cooldown ?? {}, key) ? (cooldown?.[key] ?? 0) : 0;
-                return (
-                  <Checkbox
-                    key={key}
-                    checked={effective}
-                    label={
-                      <>
-                        <bdi>{name}</bdi>
-                        {' · '}
-                        {t(
-                          inherited
-                            ? 'web.rickpanel_blocks_inherited'
-                            : effective
-                              ? 'web.rickpanel_blocks_denied'
-                              : 'web.rickpanel_blocks_allowed',
-                        )}
-                        {seconds > 0 && (
-                          <>
-                            {' '}
-                            ·{' '}
-                            {t('web.rickpanel_blocks_wait').replace(
-                              '{seconds}',
-                              formatNumber(seconds),
-                            )}
-                          </>
-                        )}
-                      </>
-                    }
-                    disabled={
-                      !mayEdit || inherited || seconds > 0 || save.isPending || query.isFetching
-                    }
-                    onChange={() => save.mutate({ category: key, blocked: !blocked })}
-                  />
-                );
-              })}
-            </div>
-          ) : (
-            data !== undefined && <Banner tone="warn">{restrictionWarning(data)}</Banner>
-          )}
-        </StateSwitch>
-      )}
-    </Card>
-  );
-}
-
-function PanelGlobalBlocks({ panelId, mayEdit }: { panelId: string; mayEdit: boolean }) {
-  const client = useQueryClient();
-  const key = ['panel-blocks', panelId];
-  const [open, setOpen] = useState(false);
-  const [confirm, setConfirm] = useState<{
-    category: string;
-    blocked: boolean;
-    name: string;
-  } | null>(null);
-  const [warning, setWarning] = useState<string>();
-  const submission = useSubmissionKey();
-  const query = useQuery({
-    queryKey: key,
-    queryFn: () => fetchPanelBlocks(panelId),
-    enabled: open,
-  });
-  const change = useMutation({
-    mutationFn: ({ category, blocked }: { category: string; blocked: boolean }) => {
-      setWarning(undefined);
-      const command = { category, blocked, confirmGlobal: true as const };
-      return savePanelBlock(panelId, { ...command, idempotencyKey: submission.current(command) });
-    },
-    onSuccess: (result) => {
-      submission.settle();
-      if ('state' in result) {
-        const previous = query.data;
-        const allowed =
-          previous !== undefined && 'state' in previous ? previous.globalWriteAllowed : undefined;
-        client.setQueryData(
-          key,
-          result.globalWriteAllowed === undefined && allowed !== undefined
-            ? { ...result, globalWriteAllowed: allowed }
-            : result,
-        );
-      } else {
-        setWarning(
-          result.outcome === 'UNCONFIRMED'
-            ? t('web.rickpanel_blocks_unconfirmed')
-            : restrictionWarning(result),
-        );
-      }
-    },
-    onError: (failure) => submission.settleOn(failure),
-  });
-  const data = query.data;
-  const canChange =
-    mayEdit &&
-    data !== undefined &&
-    'state' in data &&
-    data.state.editable &&
-    data.globalWriteAllowed === true;
-  return (
-    <section className="stack">
-      <h3>{t('web.rickpanel_blocks_global')}</h3>
-      <Button
-        disabled={query.isFetching || change.isPending}
-        onClick={() => {
-          if (open) void query.refetch();
-          else setOpen(true);
-        }}
-      >
-        {t('web.rickpanel_blocks_refresh')}
-      </Button>
-      {open && (
-        <StateSwitch query={query}>
-          {change.isError && (
-            <Banner tone="danger">
-              {errorText(change.error)}
-              <ErrorRef error={change.error} />
+          {notice !== undefined && (
+            <Banner tone={notice.tone}>
+              <span className="restriction-notice">{notice.text}</span>
             </Banner>
           )}
-          {warning !== undefined && <Banner tone="warn">{warning}</Banner>}
-          {data !== undefined && 'state' in data ? (
-            <div className="stack">
-              {!canChange && (
+          {view !== undefined ? (
+            <>
+              {global && !canChange && (
                 <Banner tone="warn">{t('web.rickpanel_blocks_global_refused')}</Banner>
               )}
-              {data.categories.map(({ key, name }) => (
-                <Checkbox
-                  key={key}
-                  label={<bdi>{name}</bdi>}
-                  checked={data.state.categories.includes(key)}
-                  disabled={!canChange || change.isPending || query.isFetching}
-                  onChange={(blocked) => setConfirm({ category: key, blocked, name })}
-                />
-              ))}
-            </div>
+              {canChange && <p>{restrictionCopyFa.instructions}</p>}
+              <div className="restriction-grid">
+                {categories.map(({ key, name, personal, inherited, seconds, fixed, blocked }) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className="restriction-choice"
+                    data-state={fixed ? 'locked' : blocked ? 'blocked' : 'allowed'}
+                    aria-pressed={blocked}
+                    disabled={
+                      !canChange || fixed || save.isPending || query.isFetching || needsRefresh
+                    }
+                    onClick={() =>
+                      setDraft((previous) => {
+                        const next = new Map(previous);
+                        if (next.has(key)) next.delete(key);
+                        else next.set(key, !personal);
+                        return next;
+                      })
+                    }
+                  >
+                    <bdi>{name}</bdi>
+                    <small>
+                      {blocked ? '🔴' : '🟢'}{' '}
+                      {blocked ? restrictionCopyFa.blocked : restrictionCopyFa.allowed}
+                      {inherited
+                        ? ` · 🔐 ${restrictionCopyFa.inherited}`
+                        : seconds > 0
+                          ? ` · 🔒 ${restrictionCopyFa.cooldown}`
+                          : ''}
+                    </small>
+                  </button>
+                ))}
+              </div>
+              {activeCooldowns.length > 0 && (
+                <div>
+                  <p>{restrictionCopyFa.cooldownHeading}</p>
+                  <ul>
+                    {activeCooldowns.map(({ key, name, seconds }) => (
+                      <li key={key}>
+                        <bdi>{name}</bdi>
+                        {' · '}
+                        {restrictionCooldownFa(seconds)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {canChange && (
+                <div className="restriction-actions">
+                  <Button
+                    className="restriction-save"
+                    disabled={!canSave}
+                    onClick={() => (global ? setConfirm(true) : submit())}
+                  >
+                    ✅ {restrictionCopyFa.save} ({formatNumber(draft.size)})
+                  </Button>
+                  <Button
+                    className="restriction-cancel"
+                    disabled={save.isPending || draft.size === 0}
+                    onClick={() => {
+                      setDraft(new Map());
+                      if (!needsRefresh) setNotice(undefined);
+                    }}
+                  >
+                    ❌ {restrictionCopyFa.cancel}
+                  </Button>
+                </div>
+              )}
+            </>
           ) : (
             data !== undefined && <Banner tone="warn">{restrictionWarning(data)}</Banner>
           )}
         </StateSwitch>
       )}
-      {confirm !== null && (
+      {confirm && (
         <ConfirmDialog
           title={t('web.rickpanel_blocks_global')}
           question={t('web.rickpanel_blocks_global_confirm')}
-          detail={<bdi>{confirm.name}</bdi>}
+          detail={categoryList.format(
+            categories.filter(({ key }) => draft.has(key)).map(({ name }) => name),
+          )}
           confirmLabel={t('web.rickpanel_blocks_confirm')}
           cancelLabel={t('web.close')}
-          confirmDisabled={!canChange || change.isPending}
-          onConfirm={() => {
-            change.mutate(confirm);
-            setConfirm(null);
-          }}
-          onCancel={() => setConfirm(null)}
+          confirmDisabled={!canSave}
+          onConfirm={submit}
+          onCancel={() => setConfirm(false)}
         />
       )}
-    </section>
+    </div>
   );
 }

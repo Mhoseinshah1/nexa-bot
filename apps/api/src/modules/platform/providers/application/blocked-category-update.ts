@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ProviderFailureResult } from '@nexa/contracts';
+import type { ProviderFailureResult, ServiceBlockChange } from '@nexa/contracts';
 
 interface CategoryState {
   readonly categories: readonly string[];
@@ -11,8 +11,7 @@ interface CategoryState {
 type ProviderRead<T> = { readonly ok: true; readonly value: T } | ProviderFailureResult;
 
 interface CategoryUpdate<T extends CategoryState> {
-  readonly category: string;
-  readonly blocked: boolean;
+  readonly changes: readonly ServiceBlockChange[];
   readonly read: () => Promise<ProviderRead<T>>;
   readonly replace: (categories: readonly string[]) => Promise<ProviderRead<T>>;
   readonly holdsLock: () => Promise<boolean>;
@@ -41,32 +40,52 @@ function sameCategories(actual: readonly string[], expected: readonly string[]):
   );
 }
 
-/** One category change, executed under the caller's upstream lock. */
-export async function updateBlockedCategory<T extends CategoryState>(
+// Keep the legacy single-category entry point for callers and tests.
+export function updateBlockedCategory<T extends CategoryState>({
+  category,
+  blocked,
+  ...input
+}: Omit<CategoryUpdate<T>, 'changes'> & ServiceBlockChange): Promise<CategoryUpdateResult<T>> {
+  return updateBlockedCategories({ ...input, changes: [{ category, blocked }] });
+}
+
+/** Reject the entire selection if any requested change can no longer be applied. */
+export async function updateBlockedCategories<T extends CategoryState>(
   input: CategoryUpdate<T>,
 ): Promise<CategoryUpdateResult<T>> {
   const before = await input.read();
   if (!before.ok) return { outcome: 'REFUSED', status: before.status };
   const current = before.value;
-  if (current.editable === false || current.inherited?.includes(input.category) === true) {
+  if (
+    current.editable === false ||
+    input.changes.some(({ category }) => current.inherited?.includes(category))
+  ) {
     return { outcome: 'LOCKED', state: current };
   }
 
-  if (current.categories.includes(input.category) === input.blocked) {
+  const personal = new Set(current.categories);
+  const pending = input.changes.filter(
+    ({ category, blocked }) => personal.has(category) !== blocked,
+  );
+  if (pending.length === 0) {
     return (await input.holdsLock())
       ? { outcome: 'UNCHANGED', state: current }
       : { outcome: 'LOCK_LOST', observed: current };
   }
   if (
-    Object.hasOwn(current.cooldown ?? {}, input.category) &&
-    (current.cooldown?.[input.category] ?? 0) > 0
+    pending.some(
+      ({ category }) =>
+        Object.hasOwn(current.cooldown ?? {}, category) && (current.cooldown?.[category] ?? 0) > 0,
+    )
   ) {
     return { outcome: 'RATE_LIMITED', state: current };
   }
 
-  const replacement = input.blocked
-    ? [...current.categories, input.category]
-    : current.categories.filter((category) => category !== input.category);
+  for (const { category, blocked } of pending) {
+    if (blocked) personal.add(category);
+    else personal.delete(category);
+  }
+  const replacement = [...personal];
   if (input.mayReplace !== undefined && !(await input.mayReplace())) return { outcome: 'BUSY' };
   if (!(await input.holdsLock())) return { outcome: 'LOCK_LOST' };
 
@@ -86,6 +105,13 @@ export async function updateBlockedCategory<T extends CategoryState>(
   }
   if (!after.ok) return { outcome: 'UNCONFIRMED' };
   if (!write.ok && write.status === 429) return { outcome: 'RATE_LIMITED', state: after.value };
+  if (
+    input.changes.some(
+      ({ category, blocked }) => !blocked && after.value.inherited?.includes(category),
+    )
+  ) {
+    return { outcome: 'UNCONFIRMED' };
+  }
   return sameCategories(after.value.categories, replacement)
     ? { outcome: 'CHANGED', state: after.value }
     : { outcome: 'UNCONFIRMED' };

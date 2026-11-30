@@ -157,12 +157,18 @@ export interface PendingReply {
    * sent once as a new message — the smallest fallback, and the only one.
    */
   readonly edit?: boolean;
+  /** A screen whose buttons are anchored to this specific Telegram message. */
+  readonly editOnly?: true;
   /**
    * R3: a short notice on the tapped button (`answerCallbackQuery` text), from a template.
    * Used with `key: null` where the answer must leave the card exactly as it is — a
    * refresh that could not read the panel, a switch that is not available.
    */
-  readonly toast?: { readonly key: TemplateKey; readonly values: TemplateValues };
+  readonly toast?: {
+    readonly key: TemplateKey;
+    readonly values: TemplateValues;
+    readonly showAlert?: true;
+  };
   /**
    * NEXA v095 PR-4 A/C: this reply asks for the customer's phone in place of what they asked
    * for (the bot-wide gate, or a payment route that needs a verified number). The turn
