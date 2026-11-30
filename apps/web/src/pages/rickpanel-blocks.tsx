@@ -20,7 +20,9 @@ function restrictionWarning(result: { outcome: string; status?: number | null })
   if (result.outcome === 'REFUSED' && (result.status === 401 || result.status === 403)) {
     return t('web.rickpanel_blocks_provider_refused');
   }
-  return t('web.rickpanel_blocks_unavailable');
+  return t(
+    result.outcome === 'BUSY' ? 'web.rickpanel_blocks_busy' : 'web.rickpanel_blocks_unavailable',
+  );
 }
 
 export function PanelBlocksCard({
@@ -74,6 +76,7 @@ export function PanelBlocksCard({
 }
 
 export function ServiceBlocksCard({ serviceId, mayEdit }: { serviceId: string; mayEdit: boolean }) {
+  const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const [warning, setWarning] = useState<string>();
   const key = ['service-blocks', serviceId];
@@ -93,7 +96,9 @@ export function ServiceBlocksCard({ serviceId, mayEdit }: { serviceId: string; m
     },
     onSuccess: (result) => {
       submission.settle();
-      if (!('state' in result)) {
+      if ('state' in result) {
+        client.setQueryData(key, result);
+      } else {
         setWarning(
           result.outcome === 'UNCONFIRMED'
             ? t('web.rickpanel_blocks_unconfirmed')
@@ -102,7 +107,6 @@ export function ServiceBlocksCard({ serviceId, mayEdit }: { serviceId: string; m
       }
     },
     onError: (failure) => submission.settleOn(failure),
-    onSettled: () => query.refetch(),
   });
   const data = query.data;
   return (
@@ -178,6 +182,8 @@ export function ServiceBlocksCard({ serviceId, mayEdit }: { serviceId: string; m
 }
 
 function PanelGlobalBlocks({ panelId, mayEdit }: { panelId: string; mayEdit: boolean }) {
+  const client = useQueryClient();
+  const key = ['panel-blocks', panelId];
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState<{
     category: string;
@@ -187,7 +193,7 @@ function PanelGlobalBlocks({ panelId, mayEdit }: { panelId: string; mayEdit: boo
   const [warning, setWarning] = useState<string>();
   const submission = useSubmissionKey();
   const query = useQuery({
-    queryKey: ['panel-blocks', panelId],
+    queryKey: key,
     queryFn: () => fetchPanelBlocks(panelId),
     enabled: open,
   });
@@ -199,7 +205,17 @@ function PanelGlobalBlocks({ panelId, mayEdit }: { panelId: string; mayEdit: boo
     },
     onSuccess: (result) => {
       submission.settle();
-      if (result.outcome !== 'CHANGED' && result.outcome !== 'UNCHANGED') {
+      if ('state' in result) {
+        const previous = query.data;
+        const allowed =
+          previous !== undefined && 'state' in previous ? previous.globalWriteAllowed : undefined;
+        client.setQueryData(
+          key,
+          result.globalWriteAllowed === undefined && allowed !== undefined
+            ? { ...result, globalWriteAllowed: allowed }
+            : result,
+        );
+      } else {
         setWarning(
           result.outcome === 'UNCONFIRMED'
             ? t('web.rickpanel_blocks_unconfirmed')
@@ -208,7 +224,6 @@ function PanelGlobalBlocks({ panelId, mayEdit }: { panelId: string; mayEdit: boo
       }
     },
     onError: (failure) => submission.settleOn(failure),
-    onSettled: () => query.refetch(),
   });
   const data = query.data;
   const canChange =

@@ -1199,6 +1199,7 @@ describe('profile metadata, normalised before it is ever stored', () => {
       // RickPanel restrictions: status labels, explicit category changes and refresh-only navigation.
       'bot.service.blocks_allowed',
       'bot.service.blocks_blocked',
+      'bot.service.blocks_busy',
       'bot.service.blocks_button',
       'bot.service.blocks_changed',
       'bot.service.blocks_cooldown',

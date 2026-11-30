@@ -1632,6 +1632,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.service.blocks_button': 'مدیریت دسترسی برنامه‌ها',
   'bot.service.blocks_screen': 'مدیریت دسترسی برنامه‌ها',
   'bot.service.blocks_unavailable': 'دریافت وضعیت محدودیت‌ها ممکن نیست. دوباره تلاش کنید.',
+  'bot.service.blocks_busy': 'مدیریت دسترسی برنامه‌ها فعلاً شلوغ است. کمی بعد دوباره تلاش کنید.',
   'bot.service.blocks_changed':
     'تغییرات ثبت شد. برای اعمال تنظیمات جدید، اشتراک خود را در برنامه اتصال به‌روزرسانی کنید.',
   'bot.service.blocks_inherited': '🔒 {name}',

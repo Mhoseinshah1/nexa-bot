@@ -245,6 +245,13 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
       'ON "services" USING btree ("panel_id",lower("provider_username")) WHERE state <> \'TERMINATED\'',
   },
   {
+    // RickPanel URL aliases can span panels and tenants. The restriction ownership
+    // check needs one probe by exact username, even with many hosted panels.
+    // The query exposes only a boolean and uses an explicit system scope.
+    name: 'services_live_provider_username_idx',
+    definition: 'ON "services" USING btree ("provider_username") WHERE state <> \'TERMINATED\'',
+  },
+  {
     /*
      * One payment's wallet movements, in time order: the payment timeline's read (WP17,
      * Codex review of #81). Every other index on `wallet_entries` leads with the customer

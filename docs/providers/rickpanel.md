@@ -212,23 +212,53 @@ exclusivity in a multi-tenant installation. Account-wide restrictions already
 configured on the provider remain visible and inherited in every tenant.
 
 An existing non-terminated service with the same username on another RickPanel
-or Marzban panel makes ownership ambiguous. Nexa refuses application management
-for that username until the duplicate is resolved.
+or Marzban panel makes ownership ambiguous. Nexa hides application management
+for that username and refuses direct requests until the duplicate is resolved.
+The installation-wide lookup uses the concurrent
+`services_live_provider_username_idx` index and returns only a boolean.
+Nexa checks it on individual service details and again for changes.
 
-Nexa serializes writes for the same upstream base URL and user or administrator
-with a PostgreSQL session lock. It reads immediately before a replacement and
-keeps every unrelated personal key, including keys absent from discovery.
-After writing it reads the authoritative state. A 429 is followed by a read of
-the numeric category cooldown. There is no automatic retry of a replacement.
+Nexa serializes writes for the same upstream base URL and account with a
+PostgreSQL session lock. A second lock on the account name covers URL aliases.
+This can also serialize unrelated accounts with the same name on different panels.
+Each request-serving process admits at most `min(4, DATABASE_POOL_MAX)` lock
+sessions with no waiting queue. At the default pool size of 10, the Compose
+topology accounts for up to 70 pooled connections across seven roles and
+eight additional lock connections across one API and one Telegram worker.
+Each extra API or Telegram-worker replica can add four lock sessions at that
+pool size. Hosted tenants share those process limits. Plan the sum with pool
+sizes, other tools and PostgreSQL reserved connections within the existing
+`max_connections` (150 in tuned deployments, 100 in the Compose fallback).
+Inspect the lock sessions in `pg_stat_activity` under
+`application_name = 'nexa-rickpanel-restriction-lock'`.
 
-RickPanel implements last-write-wins without a version check. Independently
-written lists, including changes from RickPanel's own interface or another Nexa
-installation, can still overwrite concurrent changes. Within one Nexa installation, a second lock on the account name also covers
-configured URL aliases. It can serialize unrelated accounts with the same name
-on different panels. Customers apply the change by refreshing their
-subscription in their connection app.
+Category metadata is cached per process for 60 seconds, keyed by tenant, panel
+and credential revision. Concurrent misses for the same key share discovery.
+Reads and changes use the existing atomic tenant budget with the scheduled
+usage-sync reserve. This leaves 50 of the default 100 tokens for higher-priority
+work such as paid purchases, renewals and add-ons. Other higher-priority calls
+can also spend these tokens. Restrictions resume when the bucket refills above
+the floor. If the configured floor equals the whole bucket, there is no capacity
+for restrictions, so Nexa hides customer and individual service controls and reports
+that restriction management is unavailable. A temporary lack of capacity returns BUSY.
+
+A normal change reads fresh personal restrictions, sends the complete personal
+list with only the selected key changed, and reads back the authoritative state.
+A 429 is followed by a read of the numeric category cooldown. If the lock session
+is lost around the write or readback, Nexa reports UNCONFIRMED and records an
+`panel.rickpanel_restriction_lock_lost` operational event. It reads back where possible and never retries or reverts a
+replacement automatically. This requires direct PostgreSQL connections or a
+proxy that preserves the session. RickPanel has no conditional writes, so
+independent writers and replacement requests already on the wire when a lock
+is lost can still overwrite concurrent changes. Customers apply verified
+changes by refreshing their subscription in their connection app.
 
 Migration `0354_rickpanel_customer_blocks` allows the new panel setting in the
 existing settings table. Upgrades leave the switch off until an administrator
 enables it. If rolling back the application, leave the additive database
 migration and panel setting in place. The prior app ignores the new setting.
+The v1.1.2 hardening adds no Drizzle migration. The ordinary upgrade creates
+the lookup index concurrently. An application rollback can leave that index
+in place. Rolling back to v1.1.1 also restores its previous restriction
+admission behavior, so turn off customer editing before that rollback if
+restriction traffic is high.

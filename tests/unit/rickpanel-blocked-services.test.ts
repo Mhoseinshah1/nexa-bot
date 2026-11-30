@@ -122,6 +122,44 @@ describe('one blocked category replacement', () => {
     expect(replace).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [true, false, false],
+    [true, true, false],
+  ])(
+    'never confirms a PUT if the lock is lost during the write or readback (%s %s %s)',
+    async (...checks) => {
+      const after = { ...state, categories: [...state.categories, 'new-application'] };
+      const read = vi.fn().mockResolvedValueOnce(ok(state)).mockResolvedValueOnce(ok(after));
+      const replace = vi.fn().mockResolvedValue(ok(after));
+      const holdsLock = vi.fn(async () => checks.shift() ?? false);
+      expect(
+        await updateBlockedCategory({
+          category: 'new-application',
+          blocked: true,
+          read,
+          replace,
+          holdsLock,
+        }),
+      ).toEqual({ outcome: 'LOCK_LOST', observed: after });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(replace).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('cannot report even an unchanged state after losing the lock during the fresh GET', async () => {
+    const replace = vi.fn();
+    expect(
+      await updateBlockedCategory({
+        category: 'unknown-upstream-key',
+        blocked: true,
+        read: async () => ok(state),
+        replace,
+        holdsLock: async () => false,
+      }),
+    ).toEqual({ outcome: 'LOCK_LOST', observed: state });
+    expect(replace).not.toHaveBeenCalled();
+  });
+
   it('clears only the selected admin category and respects an uneditable account', async () => {
     const before = { categories: ['selected', 'legacy'], editable: true };
     const after = { ...before, categories: ['legacy'] };
@@ -145,7 +183,7 @@ describe('one blocked category replacement', () => {
   it.each([
     ['admin-key', false, true, 'LOCKED'],
     ['unknown-upstream-key', true, true, 'UNCHANGED'],
-    ['new-application', true, false, 'BUSY'],
+    ['new-application', true, false, 'LOCK_LOST'],
   ] as const)('refuses unnecessary writes for %s', async (category, blocked, held, outcome) => {
     const replace = vi.fn();
     expect(

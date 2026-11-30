@@ -90,7 +90,9 @@ function Detail({
   return (
     <>
       <ServiceCard service={service} now={new Date()} />
-      {service.blockManagement === true && <ServiceBlocks serviceId={service.id} />}
+      {service.blockManagement === true && (
+        <ServiceBlocks key={service.id} serviceId={service.id} />
+      )}
       {service.customerNote !== undefined && (
         <NoteEditor serviceId={service.id} note={service.customerNote} onChanged={onChanged} />
       )}

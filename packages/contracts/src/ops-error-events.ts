@@ -298,6 +298,7 @@ export const GATEWAY_ROW_FAILURE_ALERT_AFTER = 3;
  */
 export const SERVICE_PANEL_ACCOUNT_MISSING_CODE = 'service.panel_account_missing';
 export const SERVICE_PANEL_ACCOUNT_FOUND_CODE = 'service.panel_account_found';
+export const RICKPANEL_RESTRICTION_LOCK_LOST_CODE = 'panel.rickpanel_restriction_lock_lost';
 
 /** The dedupe key of one service's `SERVICE_PANEL_ACCOUNT_MISSING_CODE` condition. */
 export function servicePanelAccountMissingKey(serviceId: string): string {
@@ -546,6 +547,7 @@ export const OPS_ERROR_EVENTS: readonly OpsErrorEventDefinition[] = [
   failure('provisioning.authentication_deferred', 'DELIVERY', 'WINDOW'),
   failure(SERVICE_PANEL_ACCOUNT_MISSING_CODE, 'DELIVERY', 'CONDITION'),
   recovery(SERVICE_PANEL_ACCOUNT_FOUND_CODE, 'DELIVERY', SERVICE_PANEL_ACCOUNT_MISSING_CODE),
+  failure(RICKPANEL_RESTRICTION_LOCK_LOST_CODE, 'PANELS', 'PER_SUBJECT'),
   failure('panel.health.', 'PANELS', 'CONDITION', { prefix: true }),
   failure('panel.capacity.full', 'PANELS', 'CONDITION'),
   failure('panel.capacity.warning', 'PANELS', 'CONDITION'),

@@ -742,6 +742,7 @@ export const WEB_FA_SETTINGS = {
   'web.rickpanel_blocks_cooldown_button': 'برنامه با محدودیت زمانی تغییر',
   'web.rickpanel_blocks_previous_button': 'صفحهٔ قبل برنامه‌ها',
   'web.rickpanel_blocks_next_button': 'صفحهٔ بعد برنامه‌ها',
+  'web.rickpanel_blocks_busy': 'ظرفیت پردازش درخواست‌های محدودیت پر است. کمی بعد دوباره تلاش کنید.',
   'web.rickpanel_blocks_unavailable': 'وضعیت محدودیت‌ها از ریک‌پنل قابل دریافت نیست.',
   'web.rickpanel_blocks_unconfirmed':
     'ریک‌پنل نتیجهٔ تغییر را تأیید نکرد. وضعیت را دوباره بخوانید.',

@@ -12997,6 +12997,12 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.service.blocks_busy',
+    description: 'Restriction requests are temporarily at capacity. The customer can retry.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.service.blocks_changed',
     description: 'Application access restrictions for a service.',
     format: 'PLAIN_TEXT',
