@@ -1262,7 +1262,11 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     input: {
       readonly callbackQueryId: string;
       readonly botInstanceId: BotInstanceId;
-      readonly toast?: { readonly templateKey: TemplateKey; readonly values: TemplateValues };
+      readonly toast?: {
+        readonly templateKey: TemplateKey;
+        readonly values: TemplateValues;
+        readonly showAlert?: true;
+      };
     },
   ): Promise<void> {
     const token = await this.bots.tokenForBotInstance(scope, input.botInstanceId);
@@ -1283,6 +1287,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       body: callbackAnswerBody({
         callbackQueryId: input.callbackQueryId,
         ...(text === undefined ? {} : { text }),
+        ...(input.toast?.showAlert === true ? { showAlert: true } : {}),
       }),
     });
   }

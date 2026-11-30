@@ -34,10 +34,9 @@ describe('the inline button registry', () => {
     expect(new Set(labels).size).toBe(labels.length);
   });
 
-  it('never draws an administrator screen, and ships with every style at its default', () => {
+  it('never draws an administrator screen', () => {
     for (const entry of INLINE_BUTTONS) {
       expect(entry.label?.startsWith('bot.admin.') ?? false, entry.key).toBe(false);
-      expect(entry.defaultStyle, entry.key).toBe('default');
     }
   });
 
@@ -128,8 +127,21 @@ describe('the bot.inline_button_icons setting', () => {
  * R4 PR-F (F4): the owner's colour rule is a SUGGESTION the builder can apply, never a default.
  */
 describe('the suggested inline button colours', () => {
-  it('leaves every default as `default`, so an upgrade changes no keyboard', () => {
-    for (const entry of INLINE_BUTTONS) expect(entry.defaultStyle, entry.key).toBe('default');
+  it('uses the designed restrictions action colours and keeps all previous defaults', () => {
+    expect(
+      INLINE_BUTTONS.filter(({ defaultStyle }) => defaultStyle !== 'default').map(
+        ({ key, defaultStyle }) => ({ key, defaultStyle }),
+      ),
+    ).toEqual([
+      { key: 'service.blocks_save', defaultStyle: 'success' },
+      { key: 'service.blocks_cancel', defaultStyle: 'danger' },
+    ]);
+    expect(inlineButtonStyleOf('service.blocks_save', { 'service.blocks_save': 'primary' })).toBe(
+      'primary',
+    );
+    expect(inlineButtonStyleOf('service.blocks_save', { 'service.blocks_save': 'default' })).toBe(
+      'default',
+    );
   });
 
   it('suggests success for paying and confirming, danger for cancelling, primary for main actions', () => {

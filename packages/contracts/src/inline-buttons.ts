@@ -77,8 +77,7 @@ export interface InlineButtonDefinition {
    * and confirming, danger for cancelling and destructive confirmations, primary for the main
    * action of a screen — or `default` where the rule names none.
    *
-   * A suggestion, never applied by itself: `defaultStyle` stays `default` for every button, so
-   * an upgrade changes no customer's keyboard. The Web Admin's inline-button builder offers
+   * A suggestion, never applied by itself. The Web Admin's inline-button builder offers
    * «رنگ‌های پیشنهادی», which writes these into the tenant's `bot.inline_buttons` through the
    * ordinary versioned, audited setting save, where the owner can change each one again.
    */
@@ -90,13 +89,12 @@ function button<const K extends string>(
   group: InlineButtonGroup,
   label: TemplateKey | null,
   action: InlineButtonAction = 'CALLBACK',
+  defaultStyle: InlineButtonStyle = 'default',
 ): InlineButtonDefinition & { readonly key: K } {
-  // Every default is `default`: shipping the registry changes no customer's keyboard.
-  // A style is something an operator chooses, never something an upgrade imposes.
   return {
     key,
     label,
-    defaultStyle: 'default',
+    defaultStyle,
     group,
     action,
     suggestedStyle: INLINE_BUTTON_SUGGESTED_STYLES[key] ?? 'default',
@@ -276,6 +274,21 @@ export const INLINE_BUTTONS = [
   button('service.blocks_cooldown', 'SERVICE_ACTIONS', 'bot.service.blocks_cooldown'),
   button('service.blocks_blocked', 'SERVICE_ACTIONS', 'bot.service.blocks_blocked'),
   button('service.blocks_allowed', 'SERVICE_ACTIONS', 'bot.service.blocks_allowed'),
+  button(
+    'service.blocks_save',
+    'SERVICE_ACTIONS',
+    'bot.service.blocks_save',
+    'CALLBACK',
+    'success',
+  ),
+  button(
+    'service.blocks_cancel',
+    'SERVICE_ACTIONS',
+    'bot.service.blocks_cancel',
+    'CALLBACK',
+    'danger',
+  ),
+  button('service.blocks_back', 'SERVICE_ACTIONS', 'bot.service.blocks_back'),
   button('service.blocks_refresh', 'SERVICE_ACTIONS', 'bot.service.blocks_refresh'),
   button('service.blocks_previous', 'SERVICE_ACTIONS', 'bot.service.blocks_previous'),
   button('service.blocks_next', 'SERVICE_ACTIONS', 'bot.service.blocks_next'),

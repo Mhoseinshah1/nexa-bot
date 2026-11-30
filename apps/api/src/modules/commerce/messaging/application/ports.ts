@@ -91,7 +91,7 @@ export interface CustomerCallbackButton {
    * that this colour is never chosen by hand. Absent, the tenant's style applies as before.
    * Presentation only, like every style: never part of the route.
    */
-  readonly derivedStyle?: Exclude<InlineButtonStyle, 'default'>; /**
+  readonly derivedStyle?: InlineButtonStyle; /**
    * Owner spec §6: which registry button this is (`INLINE_BUTTONS`). The messenger draws its
    * STYLE from the tenant's `bot.inline_buttons`; the label is already the registry's
    * template (`inlineLabel`). Never part of the route: `data`, the URL or the copied text
@@ -575,7 +575,11 @@ export interface CustomerMessenger {
        * button's failure, where the card must stay exactly as it was and a new message
        * would be the "intermediate" message the owner asked to remove.
        */
-      readonly toast?: { readonly templateKey: TemplateKey; readonly values: TemplateValues };
+      readonly toast?: {
+        readonly templateKey: TemplateKey;
+        readonly values: TemplateValues;
+        readonly showAlert?: true;
+      };
     },
   ): Promise<void>;
 
