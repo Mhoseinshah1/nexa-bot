@@ -337,9 +337,9 @@ function BlocksEditor({
                   </ul>
                 </div>
               )}
-              {canChange && (
+              {(canChange || draft.size > 0) && (
                 <div className="restriction-actions">
-                  {hasUnavailableChanges && !needsRefresh && (
+                  {canChange && hasUnavailableChanges && !needsRefresh && (
                     <Button
                       disabled={save.isPending || query.isFetching}
                       onClick={() => {
@@ -353,13 +353,15 @@ function BlocksEditor({
                       {restrictionCopyFa.discardLocked}
                     </Button>
                   )}
-                  <Button
-                    className="restriction-save"
-                    disabled={!canSave}
-                    onClick={() => (global ? setConfirm(true) : submit())}
-                  >
-                    ✅ {restrictionCopyFa.save} ({formatNumber(draft.size)})
-                  </Button>
+                  {canChange && (
+                    <Button
+                      className="restriction-save"
+                      disabled={!canSave}
+                      onClick={() => (global ? setConfirm(true) : submit())}
+                    >
+                      ✅ {restrictionCopyFa.save} ({formatNumber(draft.size)})
+                    </Button>
+                  )}
                   <Button
                     className="restriction-cancel"
                     disabled={save.isPending || draft.size === 0}

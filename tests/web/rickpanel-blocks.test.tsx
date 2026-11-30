@@ -10,7 +10,7 @@ import { renderPage, stubApi } from './harness';
 const id = '018f0416-8c4b-7f27-b3ef-6f0628b85ffc';
 const route = `/panels/${id}/blocks`;
 
-function setup(globalWriteAllowed: boolean) {
+function setup(globalWriteAllowed: boolean, remainsEditable = true) {
   const categories = [
     { key: 'dynamic-key', name: 'Provider catalogue item' },
     { key: 'instagram', name: 'Instagram' },
@@ -31,8 +31,11 @@ function setup(globalWriteAllowed: boolean) {
       url: route,
       method: 'POST',
       body: {
-        outcome: 'CHANGED',
-        state: { categories: ['dynamic-key', 'instagram'], editable: true },
+        outcome: remainsEditable ? 'CHANGED' : 'LOCKED',
+        state: {
+          categories: remainsEditable ? ['dynamic-key', 'instagram'] : [],
+          editable: remainsEditable,
+        },
         categories,
       },
     },
@@ -85,6 +88,28 @@ describe('RickPanel administrator-wide restrictions', () => {
     expect(
       api.calls.filter((call) => call.url.endsWith(route) && call.method === 'GET'),
     ).toHaveLength(1);
+  });
+
+  it('keeps local cancellation available when the provider revokes global editing', async () => {
+    const api = setup(true, false);
+    const category = await screen.findByRole('button', { name: /Provider catalogue item/ });
+    fireEvent.click(category);
+    fireEvent.click(screen.getByRole('button', { name: /ثبت تغییرات/ }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: t('web.rickpanel_blocks_confirm'),
+      }),
+    );
+    expect(await screen.findByText(restrictionCopyFa.locked)).toBeVisible();
+    const refresh = screen.getByRole('button', { name: t('web.rickpanel_blocks_refresh') });
+    expect(refresh).toBeDisabled();
+    expect(category).toBeDisabled();
+    const cancel = screen.getByRole('button', { name: /لغو تغییرات/ });
+    expect(cancel).toBeEnabled();
+    fireEvent.click(cancel);
+    expect(refresh).toBeEnabled();
+    expect(category).toBeDisabled();
+    expect(api.calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
   });
 
   it('shows the provider catalogue read-only when the installation may share the account', async () => {
