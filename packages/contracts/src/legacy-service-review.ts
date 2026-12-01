@@ -90,8 +90,7 @@ export const LEGACY_SERVICE_ADOPTED_OUTCOMES = [
  * panel, map a product, wait for a complete inventory or a readable account). An approval is
  * only a request — the run that executes it re-runs every check and adopts nothing a check
  * refuses. Deliberately absent: a key, test, orphan, username or shape problem no decision
- * can fix; an ambiguous username or ownership (resolved by keeping the wrong claims as
- * history, never by picking one); a closed review row (reopen it in the terminal queue).
+ * can fix; an ambiguous username; ownership needs every other live claimant kept as history; a closed review row (reopen it in the terminal queue).
  */
 export const LEGACY_SERVICE_ADOPTABLE_OUTCOMES = [
   'ADOPTION_ELIGIBLE',
@@ -103,6 +102,7 @@ export const LEGACY_SERVICE_ADOPTABLE_OUTCOMES = [
   'INVENTORY_INCOMPLETE',
   'PROVIDER_READ_FAILED',
   'CUSTOMER_NOT_IMPORTED',
+  'AMBIGUOUS_OWNERSHIP',
 ] as const satisfies readonly LegacyServiceOutcome[];
 
 /**
