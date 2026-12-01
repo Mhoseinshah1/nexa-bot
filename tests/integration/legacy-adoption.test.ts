@@ -1017,6 +1017,46 @@ describe('Migration P6: legacy service adoption', () => {
     expect(
       await count(sql`SELECT count(*)::int AS n FROM services WHERE state = 'TERMINATED'`),
     ).toBe(1);
+    const restored = await adopted(
+      command({
+        telegramUserId,
+        legacyInvoiceKey: key,
+        supersedeEnded: true,
+        idempotencyKey: 'fixture:supersede-ended',
+      }),
+    );
+    expect(
+      await count(sql`SELECT count(*)::int AS n FROM services
+      WHERE source_ref = ${`invoice-superseded:${key}`} AND state = 'TERMINATED'`),
+    ).toBe(1);
+    expect(
+      await count(sql`SELECT count(*)::int AS n FROM orders
+      WHERE source_ref = ${`invoice-superseded:${key}`} AND origin = 'LEGACY_HISTORY'`),
+    ).toBe(1);
+    await db().execute(sql`DELETE FROM legacy_import_map WHERE tenant_id = ${tenantA.tenantId}
+      AND legacy_table = 'invoice' AND legacy_id = ${key}`);
+    expect(
+      await adopt(
+        command({ telegramUserId, legacyInvoiceKey: key, idempotencyKey: 'fixture:after-cleanup' }),
+      ),
+    ).toMatchObject({
+      kind: 'ALREADY_ADOPTED',
+      serviceId: restored.serviceId,
+    });
+    const other = tg();
+    await fx.customer({ telegramUserId: other });
+    expect(
+      await adopt(
+        command({
+          telegramUserId: other,
+          legacyInvoiceKey: key,
+          idempotencyKey: 'fixture:wrong-owner',
+        }),
+      ),
+    ).toMatchObject({
+      kind: 'MANUAL_REVIEW',
+      reason: 'CONFLICTING_EXISTING_ENTITY',
+    });
   });
 
   it('an account with no expiry is adopted whatever its plan says; an on_hold one is flagged', async () => {

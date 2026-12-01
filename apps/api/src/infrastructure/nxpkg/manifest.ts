@@ -38,6 +38,8 @@ export interface NxpkgManifest {
   package_schema_version: string;
   import_id: string;
   source_fingerprint: string;
+  ownership_rules_version?: number;
+  held_for_ownership?: number;
   converter: { name: string; version: string; [k: string]: unknown };
   created_at: string;
   compatibility: { min_importer_version: string; target: typeof TARGET; [k: string]: unknown };
@@ -111,6 +113,18 @@ export function gateManifestVersion(m: unknown): void {
     throw containerInvalid('manifest_package_schema_version');
   }
   if (semverMajor(v) !== SUPPORTED_SCHEMA_MAJOR) throw unsupportedVersion('package_schema_major');
+  for (const [field, minimum] of [
+    ['ownership_rules_version', 1],
+    ['held_for_ownership', 0],
+  ] as const) {
+    const value = m[field];
+    if (
+      value !== undefined &&
+      (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum)
+    ) {
+      throw bad(field);
+    }
+  }
   if (m['payload_format'] !== PAYLOAD_FORMAT) throw unsupportedVersion('payload_format');
 }
 

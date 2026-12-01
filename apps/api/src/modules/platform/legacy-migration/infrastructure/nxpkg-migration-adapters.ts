@@ -391,6 +391,7 @@ export class NxpkgMigrationAdapters
         sourceFingerprint: fingerprint,
         packageSchemaVersion: connector.identity.contractVersion,
         converterVersion: connector.identity.converterVersion,
+        ownershipRulesVersion: pkg.manifest.ownership_rules_version ?? 1,
         synthetic: connector.syntheticMarker !== null,
         panelTargets,
         recordCounts: connector.catalog.tables
@@ -470,6 +471,7 @@ export class NxpkgMigrationAdapters
         finalDumpSha256: opened.pkg.fileSha256,
       };
       const digest = run.report.sections['planTalliesDigest'];
+      const heldLiveServices = run.report.sections['heldLiveServices'];
       const holdSection = run.report.sections['ownershipHold'] as
         { readonly changedCategory?: unknown } | undefined;
       return {
@@ -485,6 +487,7 @@ export class NxpkgMigrationAdapters
             coverage: opened.connector.coverage,
           }),
           cutover,
+          ...(typeof heldLiveServices === 'number' ? { heldLiveServices } : {}),
           planTalliesDigest:
             typeof digest === 'string' && /^[0-9a-f]{64}$/u.test(digest) ? digest : null,
         },

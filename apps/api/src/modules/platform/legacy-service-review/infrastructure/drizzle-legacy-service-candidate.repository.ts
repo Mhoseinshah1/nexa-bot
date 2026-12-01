@@ -6,6 +6,7 @@ import {
   type TenantContext,
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
+import { legacyOwnershipClaimantsSettled } from '../../../../infrastructure/persistence/legacy-ownership-claims.js';
 import { lockLegacyImportExclusion } from '../../../../infrastructure/persistence/legacy-import-exclusion.js';
 import { readApprovedLegacyInvoiceNotes } from '../../../../infrastructure/persistence/approved-legacy-invoice-notes.js';
 import {
@@ -381,6 +382,14 @@ export class DrizzleLegacyServiceCandidateRepository implements LegacyServiceCan
     return rows[0] ?? null;
   }
 
+  ownershipClaimantsSettled(
+    scope: TenantContext,
+    invoiceKey: string,
+    panelId: string,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    return legacyOwnershipClaimantsSettled(tx.tx, requireTenantId(scope), invoiceKey, panelId);
+  }
   async lockInvoice(scope: TenantContext, invoiceKey: string, tx: TransactionScope): Promise<void> {
     const tenantId = requireTenantId(scope);
     // Reopening a settled candidate must serialize with cleanup’s readiness and delete.

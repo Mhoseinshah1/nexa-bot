@@ -10,8 +10,11 @@ import type {
   AdoptionInsert,
   AdoptionPanel,
   LegacyAdoptionStore,
+  LegacyAdoptionCommand,
 } from '../application/legacy-adoption-ports.js';
 import { legacyInvoiceLockName } from '../../../platform/legacy-import/application/legacy-import-ports.js';
+import { lockLegacyImportExclusion } from '../../../../infrastructure/persistence/legacy-import-exclusion.js';
+import { legacyOwnershipClaimantsSettled } from '../../../../infrastructure/persistence/legacy-ownership-claims.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 /**
@@ -29,6 +32,92 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
 @ScopeBound()
 export class DrizzleLegacyAdoptionStore implements LegacyAdoptionStore {
   constructor(private readonly db: Database) {}
+
+  async lockReview(scope: TenantContext, tx: TransactionScope): Promise<void> {
+    await lockLegacyImportExclusion(tx.tx, requireTenantId(scope));
+  }
+
+  async approvalStillValid(
+    scope: TenantContext,
+    command: LegacyAdoptionCommand,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const { approval, match } = command;
+    if (approval === undefined || match.kind !== 'ELIGIBLE') return false;
+    const tenantId = requireTenantId(scope);
+    const result = await tx.tx.execute(sql`
+      SELECT 1 FROM legacy_service_candidates
+       WHERE tenant_id = ${tenantId} AND id = ${approval.candidateId}
+         AND invoice_key = ${command.legacyInvoiceKey} AND version = ${approval.version}
+         AND review_state = 'ADOPTING' AND approved_outcome = ${approval.outcome}
+         AND invoice_checksum = ${command.sourceChecksum} AND approved_checksum = invoice_checksum
+         AND COALESCE(approved_panel_id::text, evidence->>'mappedPanelId') = ${match.panelId}
+       FOR NO KEY UPDATE`);
+    return (
+      result.rows.length === 1 &&
+      (approval.outcome !== 'AMBIGUOUS_OWNERSHIP' ||
+        (await legacyOwnershipClaimantsSettled(
+          tx.tx,
+          tenantId,
+          command.legacyInvoiceKey,
+          match.panelId,
+          match.username,
+          command.telegramUserId,
+        )))
+    );
+  }
+
+  async activeAdoptionForInvoice(
+    scope: TenantContext,
+    sourceRef: string,
+    telegramUserId: string,
+    tx: TransactionScope,
+  ): Promise<AdoptedServiceRecord | null> {
+    const rows = await tx.tx.execute<{
+      serviceId: string;
+      orderId: string;
+      customerId: string;
+      panelId: string;
+    }>(sql`
+      SELECT s.id AS "serviceId", s.order_id AS "orderId",
+             s.customer_id AS "customerId", s.panel_id AS "panelId"
+        FROM services s
+        JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
+        JOIN customers c ON c.tenant_id = s.tenant_id AND c.id = s.customer_id
+       WHERE s.tenant_id = ${requireTenantId(scope)} AND s.source_ref = ${sourceRef}
+         AND o.source_ref = s.source_ref AND o.origin = 'LEGACY_ADOPTION'
+         AND s.state <> 'TERMINATED' AND c.telegram_user_id = ${telegramUserId}
+       FOR SHARE OF s, o, c`);
+    return rows.rows[0] ?? null;
+  }
+
+  async supersedeEndedInvoice(
+    scope: TenantContext,
+    key: string,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const from = `invoice:${key}`;
+    const to = `invoice-superseded:${key}`;
+    const pair = await tx.tx.execute<{ service_id: string; order_id: string }>(sql`
+      SELECT s.id AS service_id, o.id AS order_id
+        FROM services s
+        JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
+       WHERE s.tenant_id = ${tenantId} AND s.source_ref = ${from} AND o.source_ref = ${from}
+         AND s.state = 'TERMINATED' AND s.source = 'MIRZA' AND o.origin = 'LEGACY_HISTORY'
+       FOR NO KEY UPDATE OF s, o`);
+    if (pair.rows.length !== 1) return false;
+    const row = pair.rows[0]!;
+    const service = await tx.tx.execute(sql`UPDATE services SET source_ref = ${to}
+      WHERE tenant_id = ${tenantId} AND id = ${row.service_id} AND source_ref = ${from}
+        AND state = 'TERMINATED' AND source = 'MIRZA'`);
+    const order = await tx.tx.execute(sql`UPDATE orders SET source_ref = ${to}
+      WHERE tenant_id = ${tenantId} AND id = ${row.order_id} AND source_ref = ${from}
+        AND origin = 'LEGACY_HISTORY'`);
+    if (service.rowCount !== 1 || order.rowCount !== 1)
+      throw new Error('Locked legacy history pair changed');
+    return true;
+  }
 
   /**
    * A transaction-scoped advisory lock on `(tenant, invoice key)`, the `legacy-shape:` form
@@ -72,7 +161,7 @@ export class DrizzleLegacyAdoptionStore implements LegacyAdoptionStore {
     const result = await tx.tx.execute(sql`
       SELECT id FROM customers
        WHERE tenant_id = ${tenantId} AND telegram_user_id = ${telegramUserId}
-       LIMIT 1`);
+       LIMIT 1 FOR SHARE`);
     const row = (result.rows as { id: string }[])[0];
     return row?.id ?? null;
   }
@@ -214,30 +303,5 @@ export class DrizzleLegacyAdoptionStore implements LegacyAdoptionStore {
         (${input.reservationId}, ${tenantId}, ${input.reservation.namespaceKey},
          ${input.reservation.username}, ${input.panelId}, ${input.orderId}, ${input.customerId},
          'CUSTOM', ${input.now}, ${input.now}, ${input.now})`);
-  }
-
-  async findService(
-    scope: TenantContext,
-    serviceId: string,
-    tx: TransactionScope,
-  ): Promise<AdoptedServiceRecord | null> {
-    const tenantId = requireTenantId(scope);
-    const result = await tx.tx.execute(sql`
-      SELECT s.id, s.order_id, s.customer_id, s.panel_id
-        FROM services s
-        JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
-       WHERE s.tenant_id = ${tenantId} AND s.id = ${serviceId}
-         AND o.origin = 'LEGACY_ADOPTION'`);
-    const row = (
-      result.rows as { id: string; order_id: string; customer_id: string; panel_id: string }[]
-    )[0];
-    return row === undefined
-      ? null
-      : {
-          serviceId: row.id,
-          orderId: row.order_id,
-          customerId: row.customer_id,
-          panelId: row.panel_id,
-        };
   }
 }

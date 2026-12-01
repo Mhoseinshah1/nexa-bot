@@ -209,8 +209,18 @@ export class LegacyServiceReviewService {
       request: { ...command, idempotencyKey: undefined },
       from: ['OPEN', 'ACKNOWLEDGED'],
       expectedVersion: command.expectedVersion,
-      change: (before) => {
-        const verdict = decideAdoptRequest(before, command.panelId);
+      change: async (before, tx) => {
+        const panelId = before.evidence.mappedPanelId ?? command.panelId;
+        const settled =
+          before.outcome === 'AMBIGUOUS_OWNERSHIP' &&
+          panelId !== undefined &&
+          (await this.deps.repository.ownershipClaimantsSettled(
+            scope,
+            before.invoiceKey,
+            panelId,
+            tx,
+          ));
+        const verdict = decideAdoptRequest(before, command.panelId, settled);
         if (!verdict.ok) {
           throw errors.conflict(
             verdict.code === 'NOT_ADOPTABLE'
@@ -273,7 +283,10 @@ export class LegacyServiceReviewService {
       readonly expectedVersion: number;
       readonly change: (
         before: LegacyServiceCandidateRecord,
-      ) => Omit<LegacyServiceReviewChange, 'updatedAt' | 'decidedAt' | 'decidedByAdminId'>;
+        tx: TransactionScope,
+      ) =>
+        | Omit<LegacyServiceReviewChange, 'updatedAt' | 'decidedAt' | 'decidedByAdminId'>
+        | Promise<Omit<LegacyServiceReviewChange, 'updatedAt' | 'decidedAt' | 'decidedByAdminId'>>;
     },
   ): Promise<LegacyServiceCandidateRecord> {
     const denial = { action: spec.action, entityType: ENTITY, entityId: id };
@@ -340,7 +353,7 @@ export class LegacyServiceReviewService {
           id,
           { from: spec.from, version: before.version },
           {
-            ...spec.change(before),
+            ...(await spec.change(before, tx)),
             decidedByAdminId: adminIdOf(actor),
             decidedAt: now,
             updatedAt: now,
@@ -420,6 +433,8 @@ function notInState(state: LegacyServiceReviewState): Error {
  */
 function decisionView(row: LegacyServiceCandidateRecord): Record<string, unknown> {
   return {
+    invoiceKey: row.invoiceKey,
+    invoiceChecksum: row.invoiceChecksum,
     reviewState: row.reviewState,
     outcome: row.outcome,
     approvedPanelId: row.approvedPanelId,

@@ -407,3 +407,11 @@ ADOPT_APPROVED (`approval_released`). A crash between claim and settle leaves AD
 next `resume` or `import`, which executes or settles it. A settle that loses to a person's
 reopen is counted `approvals.withdrawnDuringRun`, never as a refusal. Mutations I-20..I-22: 3 of 3
 killed.
+
+### Correcting an adoption
+
+TERMINATE on an active service can delete the account on the provider panel.
+For a wrong association, use the local-only correction procedure in the
+standalone repair tool for services that tool restored. This keeps the panel
+account and its credentials intact. Escalate other wrong associations to the
+operator for review.

@@ -97,6 +97,7 @@ const verifyReport = {
 
 const dryRunReport = {
   importerVerdict: 'READY',
+  heldLiveServices: 3,
   sections: [
     { section: 'customers', source: 10, imported: 9, archived: 0, skipped: 1, quarantined: 0 },
     { section: 'table:user', source: 10, imported: 9, archived: 0, skipped: 1, quarantined: 0 },
@@ -608,6 +609,11 @@ describe('the confirmation', () => {
     fireEvent.change(field, { target: { value: LEGACY_MIGRATION_APPROVAL_PHRASE.toLowerCase() } });
     expect(button).toBeDisabled();
     fireEvent.change(field, { target: { value: LEGACY_MIGRATION_APPROVAL_PHRASE } });
+    expect(button).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(t('web.mrz_held_confirm')), { target: { value: '2' } });
+    fireEvent.click(screen.getByLabelText(t('web.mrz_ownership_v1_confirm')));
+    expect(button).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(t('web.mrz_held_confirm')), { target: { value: '3' } });
     expect(button).toBeEnabled();
     fireEvent.click(button);
     await waitFor(() => expect(posts(api)).toHaveLength(1));
@@ -616,6 +622,8 @@ describe('the confirmation', () => {
       dryRunSha256: H('d'),
       confirmation: LEGACY_MIGRATION_APPROVAL_PHRASE,
       targetAcknowledgement: ACK,
+      acknowledgedHeldServices: 3,
+      acknowledgedOwnershipRulesV1: true,
     });
   });
 
@@ -653,6 +661,8 @@ describe('the confirmation', () => {
       t('web.lmg_approval_phrase').replace('{phrase}', LEGACY_MIGRATION_APPROVAL_PHRASE),
     );
     fireEvent.change(field, { target: { value: LEGACY_MIGRATION_APPROVAL_PHRASE } });
+    fireEvent.change(screen.getByLabelText(t('web.mrz_held_confirm')), { target: { value: '3' } });
+    fireEvent.click(screen.getByLabelText(t('web.mrz_ownership_v1_confirm')));
     fireEvent.click(screen.getByRole('button', { name: t('web.mrz_confirm_button') }));
     expect(await screen.findByText(t('web.mrz_fault_target_ack'))).toBeInTheDocument();
   });

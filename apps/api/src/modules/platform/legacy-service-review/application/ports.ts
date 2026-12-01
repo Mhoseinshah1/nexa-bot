@@ -219,6 +219,12 @@ export interface LegacyServiceCandidateRepository extends LegacyServiceCandidate
    * The invoice's transaction-scoped advisory lock — the one P6's adoption takes first — so
    * a decision on the candidate and an adoption of the invoice are serialised.
    */
+  ownershipClaimantsSettled(
+    scope: TenantContext,
+    invoiceKey: string,
+    panelId: string,
+    tx: TransactionScope,
+  ): Promise<boolean>;
   lockInvoice(scope: TenantContext, invoiceKey: string, tx: TransactionScope): Promise<void>;
   /** The importer's map row for the invoice, codes only. */
   importOutcome(

@@ -579,6 +579,8 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
         dryRunSha256: (await detail(id)).dryRunSha256,
         confirmation: LEGACY_MIGRATION_APPROVAL_PHRASE,
         targetAcknowledgement: ack,
+        acknowledgedHeldServices: (await detail(id)).dryRunReport?.heldLiveServices,
+        acknowledgedOwnershipRulesV1: true,
       });
     return { executor, toVerified, dryRun, approve };
   }
@@ -1593,6 +1595,60 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
     );
     return result.rows;
   }
+
+  it.each([false, true])(
+    'D2 resolves the local claim and still enforces the package hold (%s)',
+    async (held) => {
+      const page = productionLikePage();
+      const right = 'a000000f';
+      const sibling = 'b00000ab';
+      const pkg = await writePackage({
+        invoices: (rows) => [
+          ...rows,
+          {
+            ...rows.find((row) => row['id_invoice'] === right),
+            id_invoice: sibling,
+            id_user: '100000002',
+          },
+        ],
+        ownership: (invoice) => ({
+          decision: held && invoice['id_invoice'] === right ? 'AMBIGUOUS_OWNER' : 'NO_CONFLICT',
+          finalOwner: String(invoice['id_user']),
+        }),
+      });
+      const importId = await page.toVerified(pkg);
+      expect((await page.dryRun(importId)).status).toBe('DRY_RUN_DONE');
+      await page.approve(importId);
+      await page.executor.tick();
+      expect((await detail(importId)).status).toBe('COMPLETED');
+      const before = await candidateRows();
+      expect(before[right]?.['outcome']).toBe('AMBIGUOUS_OWNERSHIP');
+      expect(before[sibling]?.['outcome']).toBe('AMBIGUOUS_OWNERSHIP');
+      const review = ctx.container.legacyServiceReview;
+      await expect(
+        review.approveAdoption(tenantA, owner, String(before[right]?.['id']), {
+          idempotencyKey: key(),
+          expectedVersion: Number(before[right]?.['version']),
+          reason: 'Reviewed fixture',
+        }),
+      ).rejects.toMatchObject({ code: 'legacy_service_candidate.not_adoptable' });
+      await review.decide(tenantA, owner, String(before[sibling]?.['id']), {
+        idempotencyKey: key(),
+        expectedVersion: Number(before[sibling]?.['version']),
+        decision: 'KEEP_AS_HISTORY',
+        reason: 'Conflicting fixture history retained',
+      });
+      await approveCandidate(right);
+      const lane = await detail(await runLane(page, pkg));
+      expect(lane.status).toBe('ADOPT_DONE');
+      expect((await services()).filter((row) => row.username === 'svc_a2')).toEqual(
+        held ? [] : [{ panel: 'A', username: 'svc_a2', owner: '100000001' }],
+      );
+      expect((await candidateRows())[right]?.['review_state']).toBe(held ? 'OPEN' : 'ADOPTED');
+      expectReadsOnly(panelA);
+    },
+    180_000,
+  );
 
   it('§4b: a held invoice approved after the import is adopted by the lane once the targeted read resolves exactly one spelling — only it, only GETs of its one panel, no customer or money touched; the fresh-target guard still refuses another import', async () => {
     // b0000005: another held invoice (user 100000010, its own account), NOT approved. A still
