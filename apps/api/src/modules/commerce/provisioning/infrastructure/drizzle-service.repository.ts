@@ -356,7 +356,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
     tx: TransactionScope,
   ): Promise<boolean> {
     const rows = await tx.tx.execute<{ held: boolean }>(sql`
-      SELECT public.nexa_legacy_name_held(${service.panelId}::uuid, lower(${service.providerUsername})) AS held
+      SELECT public.nexa_legacy_name_held_anywhere(lower(${service.providerUsername})) AS held
         FROM orders
        WHERE tenant_id = ${requireTenantId(scope)}
          AND id = ${service.orderId}

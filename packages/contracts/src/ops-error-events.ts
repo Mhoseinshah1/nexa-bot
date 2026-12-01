@@ -458,7 +458,8 @@ export const LEGACY_CLEANUP_DESTINATION_READY_CODE =
 export const LEGACY_CLEANUP_RECONCILIATION_DIFFERS_CODE =
   'maintenance.legacy_cleanup_reconciliation_differs';
 
-export const LEGACY_CLEANUP_SERVICES_UNSETTLED_CODE = 'maintenance.legacy_cleanup_services_unsettled';
+export const LEGACY_CLEANUP_SERVICES_UNSETTLED_CODE =
+  'maintenance.legacy_cleanup_services_unsettled';
 
 const failure = (
   code: string,
