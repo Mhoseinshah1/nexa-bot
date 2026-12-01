@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -278,6 +279,58 @@ describe('WP15 provider safety: provenance, propagation and termination', () => 
     expect((await services.findById(tenantA, service.id))?.state).toBe('ACTIVE');
     expect(panel.createCalls()).toBe(1);
     expect(await refundCount(orderId)).toBe(0);
+  });
+
+  it('holds a legacy name across tenants even when the lost create has acceptance evidence', async () => {
+    panel.droppedReads = 1;
+    const orderId = await paidOrder('held-name');
+    await ctx.container.provisionerLoop.tick();
+    const svc = await serviceOf(orderId);
+    expect(svc.state).toBe('UNRECONCILED');
+    expect(
+      (await opsOf(svc.id)).find((op) => op.type === 'PROVISION')?.createAcceptedAt,
+    ).not.toBeNull();
+
+    const db = ctx.container.database.db;
+    const hash = 'a'.repeat(64);
+    const archiveRun = randomUUID();
+    const adminB = await createAdmin(ctx.container, tenantB, {
+      username: 'owner-held-fixture',
+      roleKeys: ['owner'],
+    });
+    await db.execute(sql`
+      INSERT INTO legacy_nxpkg_imports
+        (id, tenant_id, status, file_name, file_path, file_sha256, file_bytes, package_import_id,
+         requested_by_admin_id, adopt_report, finished_at, created_at, updated_at)
+      VALUES (${randomUUID()}, ${tenantB.tenantId}, 'ADOPT_DONE', 'synthetic.nxpkg',
+        '/nonexistent/fixture', ${hash}, 1, 'held-fixture', ${adminB.id}, '{}'::jsonb, now(), now(), now())`);
+    await db.execute(sql`
+      INSERT INTO legacy_invoice_archive_runs (id, tenant_id, state, read_set_version,
+        read_set_fingerprint, source_fingerprint, source_schema_hash, source_engine, synthetic,
+        source_invoice_rows, source_user_rows, source_product_rows, promoted_rows, inserted_new,
+        missing_in_snapshot, archive_invoices_after, started_at, verified_at, finished_at, updated_at)
+      VALUES (${archiveRun}, ${tenantB.tenantId}, 'COMPLETED', 1, ${hash}, ${hash}, ${hash},
+        'SYNTHETIC_FIXTURE', true, 1, 1, 0, 1, 1, 0, 1, now(), now(), now(), now())`);
+    await db.execute(sql`
+      INSERT INTO legacy_invoice_archive (id, tenant_id, run_id, invoice_key, revision, revision_reason,
+        key_shape_evidenced, raw_row, row_checksum, archive_checksum, classification, live, status,
+        is_test, legacy_user_id, owner_present, username, panel_code, product_ref, price_note,
+        sold_at_note, read_set_fingerprint, source_fingerprint, normalization_version, archived_at)
+      VALUES (${randomUUID()}, ${tenantB.tenantId}, ${archiveRun}, 'held', 1, 'FIRST_SEEN', true,
+        '{}'::jsonb, ${hash}, ${hash}, 'LIVE_CANDIDATE', true, 'active', false, '7000000202', true,
+        ${svc.providerUsername.toUpperCase()}, 'rp1', 'NONE', 'ABSENT', 'ABSENT', ${hash}, ${hash},
+        'legacy-invoice-archive:v1', now())`);
+    await makeDue();
+    await ctx.container.provisionerLoop.tick();
+
+    expect(await services.findById(tenantA, svc.id)).toMatchObject({
+      state: 'UNRECONCILED',
+      subscriptionUrl: null,
+    });
+    expect(await stalledReason(svc.id)).toBe('RECONCILE_LEGACY_HELD_NAME');
+    expect(await refundCount(orderId)).toBe(0);
+    expect(panel.createCalls()).toBe(1);
+    expect(deletes()).toBe(0);
   });
 
   it('G7: a pre-existing same-name account and a 409 are never adopted', async () => {

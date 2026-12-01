@@ -305,6 +305,12 @@ export interface ServiceRepository {
 
   findById(scope: TenantContext, id: string, tx?: unknown): Promise<ServiceRecord | null>;
 
+  legacyNameHeld(
+    scope: TenantContext,
+    service: ServiceRecord,
+    tx: TransactionScope,
+  ): Promise<boolean>;
+
   /**
    * Reads one service and holds its row lock until the transaction ends (WP6-C).
    *

@@ -25,7 +25,7 @@ import type { ScopeActivityReader } from '../../system/application/record-ping.s
 import { rememberOnce } from '../../idempotency/application/remember-once.js';
 import type { LegacyCompactionRepository, LegacyCompactionRow } from './ports.js';
 import { compactionDropTypes } from './read-map.js';
-import { LEGACY_CLEANUP_REVISION } from './cleanup-rules.js';
+import { LEGACY_CLEANUP_REVISION, serviceReviewSettled } from './cleanup-rules.js';
 
 /**
  * «فشرده‌سازی داده‌های ربات قبلی» (Round 4 PR-E, E1).
@@ -83,7 +83,12 @@ export class LegacyCompactionService {
         : await this.deps.archiveParts(run.archiveBackupId);
     return {
       available:
-        readiness.completed && readiness.reconciled && !readiness.inFlight && !active && !completed,
+        readiness.completed &&
+        readiness.reconciled &&
+        !readiness.inFlight &&
+        serviceReviewSettled(readiness.unsettled) &&
+        !active &&
+        !completed,
       run,
       archiveParts,
     };
@@ -132,6 +137,12 @@ export class LegacyCompactionService {
           throw errors.conflict(
             PLATFORM_ERROR_CODES.LEGACY_COMPACTION_UNAVAILABLE,
             'The legacy data can be compacted only after an import has completed with a clean balance reconciliation and while none is running.',
+          );
+        }
+        if (!serviceReviewSettled(readiness.unsettled)) {
+          throw errors.conflict(
+            PLATFORM_ERROR_CODES.LEGACY_COMPACTION_UNAVAILABLE,
+            'Legacy service review must be settled before cleanup.',
           );
         }
         if (await this.deps.repository.completedExists(scope.tenantId, tx.tx)) {
@@ -223,7 +234,13 @@ export class LegacyCompactionService {
       async (tx) => {
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return false;
         const readiness = await this.deps.repository.importReadiness(scope.tenantId, tx.tx);
-        if (!readiness.completed || readiness.inFlight || !readiness.reconciled) return false;
+        if (
+          !readiness.completed ||
+          readiness.inFlight ||
+          !readiness.reconciled ||
+          !serviceReviewSettled(readiness.unsettled)
+        )
+          return false;
         // PR-L: done only when a run of THESE rules completed; an older one makes this run a
         // SUPPLEMENTARY one («پاک‌سازی تکمیلی»), a new row beside it, the archive first again.
         const minRevision = LEGACY_CLEANUP_REVISION;

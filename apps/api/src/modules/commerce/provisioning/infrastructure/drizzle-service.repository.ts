@@ -100,7 +100,7 @@ function notRefundedAway(): SQL {
 function customerServiceMatches(query: string): SQL {
   const escaped = query.replace(/[\\%_]/gu, (character) => `\\${character}`);
   return sql`(
-    ${services.providerUsername} LIKE ${`${escaped.toLowerCase()}%`} ESCAPE '\\'
+    lower(${services.providerUsername}) LIKE ${`${escaped.toLowerCase()}%`} ESCAPE '\\'
     OR ${services.customerNote} ILIKE ${`%${escaped}%`} ESCAPE '\\'
   )`;
 }
@@ -258,7 +258,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
       .where(
         and(
           inArray(panels.providerType, ['rickpanel', 'marzban']),
-          eq(services.providerUsername, username),
+          sql`lower(${services.providerUsername}) = lower(${username})`,
           ne(services.id, serviceId),
           sql`${services.state} <> 'TERMINATED'`,
         ),
@@ -348,6 +348,20 @@ export class DrizzleServiceRepository implements ServiceRepository {
       .where(and(eq(services.tenantId, tenantId), eq(services.id, id)))
       .for('no key update', { skipLocked: true });
     return rows.length > 0;
+  }
+
+  async legacyNameHeld(
+    scope: TenantContext,
+    service: ServiceRecord,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const rows = await tx.tx.execute<{ held: boolean }>(sql`
+      SELECT public.nexa_legacy_name_held(lower(${service.providerUsername})) AS held
+        FROM orders
+       WHERE tenant_id = ${requireTenantId(scope)}
+         AND id = ${service.orderId}
+         AND origin <> 'LEGACY_ADOPTION'`);
+    return rows.rows[0]?.held === true;
   }
 
   async lockForUpdate(

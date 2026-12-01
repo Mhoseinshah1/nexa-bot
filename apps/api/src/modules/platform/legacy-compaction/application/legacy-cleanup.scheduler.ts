@@ -2,6 +2,7 @@ import {
   LEGACY_CLEANUP_AWAITING_DESTINATION_CODE,
   LEGACY_CLEANUP_DESTINATION_READY_CODE,
   LEGACY_CLEANUP_RECONCILIATION_DIFFERS_CODE,
+  LEGACY_CLEANUP_SERVICES_UNSETTLED_CODE,
   type ActorContext,
   type BackupDeliveryDestination,
   type Clock,
@@ -10,7 +11,7 @@ import {
 } from '@nexa/contracts';
 import type { LegacyCompactionService } from './legacy-compaction.service.js';
 import type { LegacyCompactionRepository } from './ports.js';
-import { LEGACY_CLEANUP_REVISION } from './cleanup-rules.js';
+import { LEGACY_CLEANUP_REVISION, serviceReviewSettled } from './cleanup-rules.js';
 
 /**
  * v0.9.7 PR-1 — the AUTOMATIC cleanup after an import («پاک‌سازی داده‌های انتقال»).
@@ -101,6 +102,16 @@ export class LegacyCleanupScheduler {
           'its working data is kept and nothing is cleaned up.',
         dedupeKey: `legacy-cleanup:reconciliation:${candidate.importId}`,
         context: { reason: 'reconciliation_not_clean' },
+      });
+      return;
+    }
+    if (!serviceReviewSettled(readiness.unsettled)) {
+      await this.daily(scope, at, {
+        code: LEGACY_CLEANUP_SERVICES_UNSETTLED_CODE,
+        severity: 'WARN',
+        message: 'Legacy service evidence is retained while service review is unsettled.',
+        dedupeKey: `legacy-cleanup:services:${candidate.importId}`,
+        context: { unsettled: readiness.unsettled },
       });
       return;
     }

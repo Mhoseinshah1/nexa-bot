@@ -23,7 +23,7 @@ import {
   type LegacyCompactionRow,
   type VacuumProof,
 } from '../application/ports.js';
-import { balanceReconciliationClean } from '../application/cleanup-rules.js';
+import { balanceReconciliationClean, serviceReviewSettled } from '../application/cleanup-rules.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 /**
@@ -242,11 +242,14 @@ export class DrizzleLegacyCompactionRepository implements LegacyCompactionReposi
     readonly completed: boolean;
     readonly inFlight: boolean;
     readonly reconciled: boolean;
+    readonly unsettled: number;
   }> {
+    if (tx !== undefined) await lockLegacyImportExclusion(tx, tenantId);
     const rows = await (tx ?? this.db).execute<{
       completed: boolean;
       in_flight: boolean;
       reconciliation: unknown;
+      unsettled: number;
     }>(sql`
       SELECT
         EXISTS (SELECT 1 FROM legacy_nxpkg_imports
@@ -254,6 +257,10 @@ export class DrizzleLegacyCompactionRepository implements LegacyCompactionReposi
         EXISTS (SELECT 1 FROM legacy_nxpkg_imports
                  WHERE tenant_id = ${tenantId}::uuid
                    AND NOT (status = ANY(${textArray(IMPORT_TERMINAL)}))) AS in_flight,
+        (SELECT count(*)::int FROM legacy_service_candidates
+          WHERE tenant_id = ${tenantId}::uuid
+            AND outcome NOT IN ('ADOPTED', 'ALREADY_ADOPTED')
+            AND review_state <> 'KEPT_AS_HISTORY') AS unsettled,
         -- The latest APPLIED import's recorded balance reconciliation (an adopt lane row has
         -- no apply report: the import it followed decides).
         (SELECT apply_report->'balanceReconciliation' FROM legacy_nxpkg_imports
@@ -264,6 +271,7 @@ export class DrizzleLegacyCompactionRepository implements LegacyCompactionReposi
       completed: row?.completed === true,
       inFlight: row?.in_flight === true,
       reconciled: balanceReconciliationClean(row?.reconciliation ?? null),
+      unsettled: row?.unsettled ?? -1,
     };
   }
 
@@ -399,16 +407,22 @@ export class DrizzleLegacyCompactionRepository implements LegacyCompactionReposi
     readonly tenantId: string;
     readonly leaseOwner: string;
     readonly now: Date;
-  }): Promise<'ADVANCED' | 'IMPORT_NOT_READY' | 'RECONCILIATION_NOT_CLEAN' | 'LEASE_LOST'> {
+  }): Promise<
+    | 'ADVANCED'
+    | 'IMPORT_NOT_READY'
+    | 'RECONCILIATION_NOT_CLEAN'
+    | 'SERVICES_UNSETTLED'
+    | 'LEASE_LOST'
+  > {
     return this.db.transaction(async (tx) => {
       // The lock FIRST, the readiness AFTER: an import's insert takes the same lock, so the
       // two decisions are serialised and each sees the other's committed row.
-      await lockLegacyImportExclusion(tx, input.tenantId);
       const readiness = await this.importReadiness(input.tenantId, tx);
       if (!readiness.completed || readiness.inFlight) return 'IMPORT_NOT_READY';
       // v0.9.7: nothing is archived, let alone deleted, unless the finished import's balance
       // reconciliation is recorded and names none of the blocking differences.
       if (!readiness.reconciled) return 'RECONCILIATION_NOT_CLEAN';
+      if (!serviceReviewSettled(readiness.unsettled)) return 'SERVICES_UNSETTLED';
       const moved = await this.advance(
         {
           id: input.id,
@@ -658,6 +672,7 @@ export class DrizzleLegacyCompactionRepository implements LegacyCompactionReposi
           tx,
           sql`DELETE FROM legacy_service_candidates WHERE id IN (
                 SELECT id FROM legacy_service_candidates WHERE tenant_id = ${tenant}
+                   AND (outcome IN ('ADOPTED', 'ALREADY_ADOPTED') OR review_state = 'KEPT_AS_HISTORY')
                  ORDER BY id LIMIT ${limit})`,
         );
       case 'legacy_import_map':
@@ -665,6 +680,8 @@ export class DrizzleLegacyCompactionRepository implements LegacyCompactionReposi
           tx,
           sql`DELETE FROM legacy_import_map m USING (
                 SELECT legacy_table, legacy_id FROM legacy_import_map WHERE tenant_id = ${tenant}
+                   -- Held customer mappings are evidence for financial reconciliation.
+                   AND (legacy_table <> 'user' OR status = 'IMPORTED')
                  ORDER BY legacy_table, legacy_id LIMIT ${limit}) AS picked
                WHERE m.tenant_id = ${tenant} AND m.legacy_table = picked.legacy_table
                  AND m.legacy_id = picked.legacy_id`,

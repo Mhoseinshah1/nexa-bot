@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -90,4 +91,29 @@ describe('the migration journal', () => {
     // the two and the one worth a test.
     expect(named).toEqual(onDisk);
   });
+});
+
+it('keeps every SQL migration shipped in v1.1.3 byte-identical', (context) => {
+  const cwd = join(__dirname, '../..');
+  if (spawnSync('git', ['rev-parse', '--verify', 'refs/tags/v1.1.3'], { cwd }).status !== 0) {
+    console.info('Fetch v1.1.3 to check the released migration bytes.');
+    context.skip();
+    return;
+  }
+  const lines = execFileSync('git', ['ls-tree', '-r', 'v1.1.3', '--', 'apps/api/drizzle'], {
+    cwd,
+    encoding: 'utf8',
+  })
+    .trim()
+    .split('\n')
+    .filter((line) => line.endsWith('.sql'));
+  const files = lines.map((line) => line.split('\t')[1]!);
+  const actual = execFileSync('git', ['hash-object', '--no-filters', '--stdin-paths'], {
+    cwd,
+    encoding: 'utf8',
+    input: files.join('\n') + '\n',
+  })
+    .trim()
+    .split('\n');
+  expect(files.filter((_, i) => actual[i] !== lines[i]?.split(/\s/u)[2])).toEqual([]);
 });

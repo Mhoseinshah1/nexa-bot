@@ -1830,36 +1830,32 @@ export class ProvisionerService {
       return this.attempted(operation, serviceId, 'PLANNED', null);
     }
 
-    if (
-      verdict.kind === 'ADOPT' &&
-      !(await this.deps.operations.hasCreateProvenance(scope, serviceId))
-    ) {
-      /*
-       * WP15 G7: NO BLIND ADOPTION.
-       *
-       * The panel holds an account with this service's username, and nothing durable
-       * says this installation made it: no create of this service was ever answered 2xx.
-       * A 409, a duplicate email, a timeout and a pre-existing account all look exactly
-       * like this to a lookup — adopting would hand a paying customer somebody else's
-       * account, or bind this service to one an operator created by hand.
-       *
-       * So nothing moves: the service stays `UNRECONCILED`, the lost create stays
-       * `UNKNOWN` (never refunded — it may be ours), its remaining rounds are spent
-       * because another read cannot change the answer, and an operator is told.
-       */
-      await this.deps.uow.run(scope, async (tx) => {
-        await this.deps.operations.transition(
+    const actor = this.actor();
+    const blocked = await this.deps.uow.run(scope, async (tx) => {
+      const current = await this.deps.services.lockForUpdate(scope, serviceId, tx);
+      if (current === null || current.state !== 'UNRECONCILED') return true;
+      const held = await this.deps.services.legacyNameHeld(scope, current, tx);
+      const unproven =
+        verdict.kind === 'ADOPT' &&
+        !(await this.deps.operations.hasCreateProvenance(scope, serviceId, tx));
+      // Ownership is decided in the same transaction as the state changes. A blocked
+      // reconcile leaves the lost create UNKNOWN and does not enter the refund path.
+      if (held || unproven) {
+        const failed = await this.deps.operations.transition(
           scope,
           operation.id,
           'IN_FLIGHT',
           'FAILED',
           {
-            failureMessage: 'an account with this username exists and nothing shows it is ours',
+            failureMessage: held
+              ? 'the username is held for an imported legacy account'
+              : 'an account with this username exists and nothing shows it is ours',
             nextAttemptAt: null,
           },
           now,
           tx,
         );
+        if (!failed) return true;
         await this.deps.operations.exhaustReconcileRounds(
           scope,
           serviceId,
@@ -1872,27 +1868,21 @@ export class ProvisionerService {
           {
             code: PROVISIONING_STALLED_CODE,
             severity: 'ERROR',
-            message:
-              'An account with this service’s username is on the panel and nothing shows this installation created it.',
+            message: held
+              ? 'This username is held for an imported legacy account. Reconcile needs operator review.'
+              : 'An account with this service’s username is on the panel and nothing shows this installation created it.',
             context: {
               serviceId,
               panelId: service.panelId,
-              reason: 'FOUND_WITHOUT_PROVENANCE',
+              reason: held ? 'RECONCILE_LEGACY_HELD_NAME' : 'FOUND_WITHOUT_PROVENANCE',
               operationType: operation.type,
             },
             dedupeKey: provisioningConditionKey(serviceId),
           },
           tx,
         );
-      });
-      return this.attempted(operation, serviceId, 'FAILED', null);
-    }
-
-    const actor = this.actor();
-    await this.deps.uow.run(scope, async (tx) => {
-      // The service row first: the lock order a TERMINATE and a PROVISION stamp take, so
-      // this transaction queues behind them instead of deadlocking with them.
-      await this.deps.services.lockForUpdate(scope, serviceId, tx);
+        return true;
+      }
       await this.deps.operations.transition(
         scope,
         operation.id,
@@ -2122,9 +2112,10 @@ export class ProvisionerService {
         },
         tx,
       );
+      return false;
     });
 
-    return this.attempted(operation, serviceId, 'SUCCEEDED', null);
+    return this.attempted(operation, serviceId, blocked ? 'FAILED' : 'SUCCEEDED', null);
   }
 
   /**
