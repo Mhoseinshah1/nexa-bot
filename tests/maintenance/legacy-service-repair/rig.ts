@@ -65,6 +65,8 @@ export interface Rig {
       readonly ownerId?: string;
       readonly reason?: string;
       readonly digest?: string;
+      /** The plan digest the owner's approvals name; defaults to `digest`. */
+      readonly approvedDigest?: string;
       readonly approvalsDigest?: string;
       readonly container?: Container;
       readonly extra?: readonly string[];
@@ -252,7 +254,12 @@ export async function repairRig(ctx: TestContext, name = 'rig'): Promise<Rig> {
         ]),
         plan,
         planSha256: digest,
-        approvals: { planSha256: digest, ownerAdminId: ownerId, reason, invoiceKeys: [...keys] },
+        approvals: {
+          planSha256: options.approvedDigest ?? digest,
+          ownerAdminId: ownerId,
+          reason,
+          invoiceKeys: [...keys],
+        },
         approvalsSha256: options.approvalsDigest ?? SUM,
         extractSha256: null,
         leaseLost: options.leaseLost ?? (() => false),

@@ -5,10 +5,12 @@ import { sha256 } from '../../../apps/api/src/maintenance/legacy-service-repair/
 import {
   createTestContainer,
   createTestContext,
+  testAppDatabaseUrl,
   testConfig,
   type TestContext,
 } from '../../integration/harness';
-import { repairRig, type Rig } from './rig';
+import { withRepairLease } from '../../../apps/api/src/maintenance/legacy-service-repair/lease';
+import { moneySnapshot, repairRig, type Rig } from './rig';
 
 /** Plan v3 §10.3 `apply-idempotent`: twice, six at once, and crashes before/after a P6 commit. */
 let ctx: TestContext;
@@ -56,16 +58,70 @@ it('applies once and replays as ALREADY_ADOPTED', async () => {
   await exactlyOne();
 });
 
-it('six concurrent apply processes on separate connections adopt exactly once', async () => {
-  const { plan } = await rig.plan();
+function processes(n: number): Container[] {
   const config = testConfig({ PANEL_HTTP_ALLOW_LOOPBACK: 'true' });
-  const containers: Container[] = Array.from({ length: 6 }, () => {
+  return Array.from({ length: n }, () => {
     const container = createTestContainer(config, 'migration', {
       connection: 'application',
     } as never);
     container.setInstallationTenant(rig.t as never);
     return container;
   });
+}
+
+async function ownedByTheInvoiceOwner() {
+  const rows = await rig.db.execute<{ telegram: string; audited: boolean }>(sql`
+    SELECT c.telegram_user_id AS telegram,
+           EXISTS (SELECT 1 FROM audit_logs a WHERE a.entity_id = s.id::text
+                    AND a.action = 'legacy.service_repair.adopt') AS audited
+      FROM services s JOIN customers c ON c.id = s.customer_id AND c.tenant_id = s.tenant_id
+     WHERE s.tenant_id = ${rig.t} AND s.source_ref = ${`invoice:${KEY}`}`);
+  expect(rows.rows).toEqual([{ telegram: '7000000303', audited: true }]);
+}
+
+it('six concurrent CLI processes (the real lease) adopt exactly once; the rest are refused or replay', async () => {
+  const { plan } = await rig.plan();
+  const money = await moneySnapshot(rig.db);
+  const containers = processes(6);
+  try {
+    const settled = await Promise.allSettled(
+      containers.map((container) =>
+        withRepairLease(testAppDatabaseUrl(), rig.t, (leaseLost) =>
+          rig.apply(plan, [KEY], { container, leaseLost }),
+        ),
+      ),
+    );
+    const outcomes = settled.flatMap((result) =>
+      result.status === 'fulfilled' ? result.value.outcomes.map((row) => row.outcome) : [],
+    );
+    expect(outcomes.filter((outcome) => outcome === 'ADOPTED')).toHaveLength(1);
+    expect(
+      outcomes.every((outcome) => outcome === 'ADOPTED' || outcome === 'ALREADY_ADOPTED'),
+    ).toBe(true);
+    for (const result of settled) {
+      if (result.status === 'rejected') expect(String(result.reason)).toContain('REPAIR_INTERLOCK');
+    }
+  } finally {
+    await Promise.all(containers.map((container) => container.shutdown()));
+  }
+  await exactlyOne();
+  await ownedByTheInvoiceOwner();
+  expect(await moneySnapshot(rig.db)).toEqual(money);
+  const runs = await rig.db.execute<{ status: string }>(
+    sql`SELECT status FROM legacy_import_runs WHERE tenant_id = ${rig.t}`,
+  );
+  expect(runs.rows).toEqual([{ status: 'COMPLETED' }]);
+}, 180_000);
+
+it('without the lease, the database alone still allows exactly one adoption (defense in depth)', async () => {
+  // Bypasses the CLI's process lease on purpose. Racers that start before the winner's
+  // commit re-prove the item, find it ALREADY_RESTORED, count it as drift and stop the run
+  // (DRIFT_THRESHOLD_EXCEEDED); others meet the per-invoice lock or the unique indexes.
+  // Whatever each racer reports, the rows below must hold: one service, order, reservation
+  // and map row, the invoice owner's, with its audit row, and no money moved.
+  const { plan } = await rig.plan();
+  const money = await moneySnapshot(rig.db);
+  const containers = processes(6);
   try {
     const settled = await Promise.allSettled(
       containers.map((container) => rig.apply(plan, [KEY], { container })),
@@ -73,17 +129,25 @@ it('six concurrent apply processes on separate connections adopt exactly once', 
     const outcomes = settled.flatMap((result) =>
       result.status === 'fulfilled' ? result.value.outcomes.map((row) => row.outcome) : [],
     );
-    expect(outcomes.filter((outcome) => outcome === 'ADOPTED')).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome === 'ADOPTED').length).toBeLessThanOrEqual(1);
+    expect(
+      outcomes.every((outcome) => outcome === 'ADOPTED' || outcome === 'ALREADY_ADOPTED'),
+    ).toBe(true);
     for (const result of settled) {
       if (result.status === 'rejected')
         expect(String(result.reason)).toMatch(
-          /REPAIR_INTERLOCK|APPROVAL_MISMATCH|could not serialize|deadlock|lock/u,
+          /DRIFT_THRESHOLD_EXCEEDED|REPAIR_INTERLOCK|APPROVAL_MISMATCH|could not serialize|deadlock detected|duplicate key/u,
         );
     }
   } finally {
     await Promise.all(containers.map((container) => container.shutdown()));
   }
   await exactlyOne();
+  await ownedByTheInvoiceOwner();
+  expect(await moneySnapshot(rig.db)).toEqual(money);
+  // A fresh plan proposes nothing more for this invoice.
+  const again = await rig.plan();
+  expect(again.plan.items).toEqual([]);
 }, 180_000);
 
 it('a crash after the P6 commit leaves the run RUNNING; the same plan resumes and never adopts twice', async () => {

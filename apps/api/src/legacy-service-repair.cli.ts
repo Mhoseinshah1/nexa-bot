@@ -9,10 +9,10 @@ import {
   expectedMigrations,
   migrationsFolder,
 } from './infrastructure/persistence/migration-state.js';
-import { PgLegacyImportProcessLock } from './modules/platform/legacy-importer/infrastructure/pg-legacy-import-process-lock.js';
 import { approvalSchema, repairArgs } from './maintenance/legacy-service-repair/args.js';
 import { applyRepair } from './maintenance/legacy-service-repair/apply.js';
 import { correct } from './maintenance/legacy-service-repair/correct.js';
+import { withRepairLease } from './maintenance/legacy-service-repair/lease.js';
 import { extractSchema } from './maintenance/legacy-service-repair/evidence.js';
 import { generatePlan, planSchema, readonly } from './maintenance/legacy-service-repair/plan.js';
 import {
@@ -155,15 +155,17 @@ async function main(argv: readonly string[]): Promise<number> {
       return result.every((row) => row.outcome === 'VERIFIED') ? 0 : 1;
     }
 
-    const lease = await new PgLegacyImportProcessLock(config.DATABASE_APP_URL).tryAcquire(
+    const failed = await withRepairLease(
+      config.DATABASE_APP_URL,
       scope.tenantId,
-    );
-    if (lease === null) throw new Error('REPAIR_INTERLOCK');
-    try {
-      if (args.mode === 'correct') {
-        const result = await correct(container, scope, actor, args, lease.isLost);
-        await report(args.reportDir, 'correct', { tenantId: scope.tenantId, ...result }, [result]);
-      } else {
+      async (leaseLost) => {
+        if (args.mode === 'correct') {
+          const result = await correct(container, scope, actor, args, leaseLost);
+          await report(args.reportDir, 'correct', { tenantId: scope.tenantId, ...result }, [
+            result,
+          ]);
+          return false;
+        }
         const planFile = await readPrivateJson(args.reportDir, args.planPath!);
         const approvalFile = await readPrivateJson(args.reportDir, args.approvalsPath!);
         const result = await applyRepair({
@@ -177,7 +179,7 @@ async function main(argv: readonly string[]): Promise<number> {
           approvalsSha256: approvalFile.digest,
           extractSha256,
           ...(extracted === undefined ? {} : { extracted }),
-          leaseLost: lease.isLost,
+          leaseLost,
         });
         await report(
           args.reportDir,
@@ -185,16 +187,12 @@ async function main(argv: readonly string[]): Promise<number> {
           { tenantId: scope.tenantId, ...result },
           result.outcomes,
         );
-        if (
-          result.outcomes.some(
-            (row) => row.outcome !== 'ADOPTED' && row.outcome !== 'ALREADY_ADOPTED',
-          )
-        )
-          return 1;
-      }
-    } finally {
-      await lease.release();
-    }
+        return result.outcomes.some(
+          (row) => row.outcome !== 'ADOPTED' && row.outcome !== 'ALREADY_ADOPTED',
+        );
+      },
+    );
+    if (failed) return 1;
     return 0;
   } catch (error) {
     const reason =

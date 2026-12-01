@@ -3,16 +3,15 @@ name: Legacy service repair (temporary tool)
 # Plan v3 §10.3/§10.4 for the maintenance branch only: the repair tool's synthetic suite,
 # the boundary rule, the mutation checks and the scale budget. Never merged into main.
 on:
-  push:
-    branches: ['maintenance/**']
+  # The maintenance branch's draft pull request runs this; a push run would duplicate it, and
+  # a schedule never fires off the default branch. Full scale is run on demand.
+  pull_request:
   workflow_dispatch:
     inputs:
       full-scale:
         description: Run the scale test at 130,000 invoices / 80,000 operations
         type: boolean
         default: true
-  schedule:
-    - cron: '41 3 * * 2'
 
 permissions:
   contents: read
@@ -23,6 +22,8 @@ env:
 jobs:
   repair:
     name: Repair tool suite, mutations and scale
+    # The repair branch only: this file never reaches main, and must not run for other PRs.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'maintenance/')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -31,7 +32,7 @@ jobs:
       REDIS_URL: redis://127.0.0.1:6379
       SECRETS_KEK: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       SECRETS_KEK_ID: ci-1
-      REPAIR_SCALE: ${{ (github.event_name == 'schedule' || inputs.full-scale) && '1' || '0' }}
+      REPAIR_SCALE: ${{ inputs.full-scale && '1' || '0' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -66,4 +67,11 @@ jobs:
       - name: Runtime packaging
         run: pnpm check:runtime
       - name: Compiled CLI starts and prints usage
-        run: node apps/api/dist/legacy-service-repair.cli.js --help 2>&1 | grep -q 'legacy-service-repair'
+        # No early-exiting pipe consumer (scripts/check-shell.sh): capture, then match.
+        run: |
+          set -euo pipefail
+          usage="$(node apps/api/dist/legacy-service-repair.cli.js --help)"
+          case "$usage" in
+            *legacy-service-repair*) echo "usage ok" ;;
+            *) echo "::error::the compiled repair CLI printed no usage"; exit 1 ;;
+          esac

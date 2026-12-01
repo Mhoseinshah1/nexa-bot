@@ -8,9 +8,9 @@ import type { TransactionScope } from '../../infrastructure/persistence/unit-of-
 import { DrizzleLegacyAdoptionStore } from '../../modules/commerce/legacy-adoption/infrastructure/drizzle-legacy-adoption.store.js';
 import { DrizzleLegacyImportRepository } from '../../modules/platform/legacy-import/infrastructure/drizzle-legacy-import.repository.js';
 import type { LegacyAdoptionOutcome } from '../../modules/commerce/legacy-adoption/application/legacy-adoption-ports.js';
-import { approvalSchema, type RepairArgs } from './args.js';
+import type { approvalSchema, RepairArgs } from './args.js';
 import { interlocks, loadEvidence, panelRows, type ExtractDecisions } from './evidence.js';
-import { digestProof, inventoriesFor, readonly, takenNames, type Plan } from './plan.js';
+import { digestProof, inventoriesFor, namesOf, readonly, takenNames, type Plan } from './plan.js';
 import { prove } from './proof.js';
 import { sha256 } from './report.js';
 import type { z } from 'zod';
@@ -260,7 +260,7 @@ export async function applyRepair(input: {
 
   try {
     const inventories = await inventoriesFor(container, scope, evidence);
-    const global = await takenNames(container);
+    const global = await readonly(container, scope, (tx) => takenNames(tx, namesOf(evidence)));
     for (let offset = 0; offset < selected.length; offset += args.batchSize) {
       const batch = selected.slice(offset, offset + args.batchSize);
       const required = new Map<string, number>();
@@ -367,7 +367,7 @@ export async function applyRepair(input: {
                   current,
                   inventories,
                   args.includeTrials,
-                  await takenNames(container, proof.canonical),
+                  await takenNames(tx.tx, [proof.canonical]),
                 );
                 const currentProof = prove(currentInput);
                 if (

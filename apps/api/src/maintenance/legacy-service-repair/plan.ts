@@ -2,10 +2,7 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { TenantContext } from '@nexa/contracts';
 import type { Container } from '../../container.js';
-import {
-  withDatabaseScope,
-  withSystemScope,
-} from '../../infrastructure/persistence/database-scope.js';
+import { withDatabaseScope } from '../../infrastructure/persistence/database-scope.js';
 import type { Executor } from '../../infrastructure/persistence/database.js';
 import { adoptedServiceState } from '../../modules/commerce/legacy-adoption/application/legacy-adoption.service.js';
 import { readPanel, type PanelInventory } from './panel.js';
@@ -109,24 +106,34 @@ export async function readonly<T>(
   );
 }
 
-export async function takenNames(container: Container, canonical?: string): Promise<Set<string>> {
-  return withSystemScope('Standalone legacy repair: check provider-name conflicts', async () => {
-    const { rows } = await container.database.db.execute<{ name: string }>(sql`
-      SELECT DISTINCT lower(s.provider_username) AS name FROM services s
-      JOIN panels p ON p.tenant_id = s.tenant_id AND p.id = s.panel_id
-      WHERE s.state <> 'TERMINATED' AND p.provider_type IN ('rickpanel', 'marzban')
-      ${canonical === undefined ? sql`` : sql`AND lower(s.provider_username) = ${canonical}`}
-    `);
-    const holds = await container.database.db.execute<{ namespace: string; username: string }>(sql`
-      SELECT namespace_key AS namespace, lower(username) AS username
-      FROM service_username_reservations
-      ${canonical === undefined ? sql`` : sql`WHERE lower(username) = ${canonical}`}
-    `);
-    return new Set([
-      ...rows.map((row) => row.name),
-      ...holds.rows.map((row) => JSON.stringify([row.namespace, row.username])),
-    ]);
-  });
+/** The lowercased usernames of every archived invoice: the names this run may ask about. */
+export function namesOf(evidence: Evidence): string[] {
+  return [...evidence.invoices.values()].flatMap((invoice) =>
+    invoice.username === null ? [] : [invoice.username.toLowerCase()],
+  );
+}
+
+/**
+ * Which of `names` are already provider usernames: a live RickPanel/Marzban service in ANY
+ * tenant (kept as the bare name: the product's host-alias rule, `ambiguousRickpanelUsername`)
+ * or a reservation in a namespace (kept as `[namespace, name]`). Asked through the
+ * existence-only 0356 function in the caller's own tenant-scoped transaction, so the tool
+ * crosses no tenant boundary itself (ADR-0037) and learns nothing about names it did not
+ * already hold. The names travel as one JSON parameter: a run can ask about 130,000.
+ */
+export async function takenNames(tx: Executor, names: Iterable<string>): Promise<Set<string>> {
+  const asked = [...new Set(names)];
+  if (asked.length === 0) return new Set();
+  const { rows } = await tx.execute<{ canonical: string; namespace_key: string | null }>(sql`
+    SELECT canonical, namespace_key FROM public.nexa_provider_usernames_in_use(
+      ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(asked)}::jsonb)))`);
+  return new Set(
+    rows.map((row) =>
+      row.namespace_key === null
+        ? row.canonical
+        : JSON.stringify([row.namespace_key, row.canonical]),
+    ),
+  );
 }
 
 export async function inventoriesFor(
@@ -169,7 +176,7 @@ export async function generatePlan(
     loadEvidence(tx, scope, container.clock.now(), extracted),
   );
   const inventories = await inventoriesFor(container, scope, evidence);
-  const taken = await takenNames(container);
+  const taken = await readonly(container, scope, (tx) => takenNames(tx, namesOf(evidence)));
   const items: PlanItem[] = [];
   const classified: { key: string; outcome: string; telegramId?: string; panelId?: string }[] = [];
   const plannedNames = new Set<string>();
