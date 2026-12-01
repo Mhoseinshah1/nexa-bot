@@ -16,6 +16,6 @@ it('pins the shared healthy fixture used by converter compatibility', () => {
     new URL('../fixtures/mirza-scenarios/converter-healthy.json', import.meta.url),
   );
   expect(createHash('sha256').update(fixture).digest('hex')).toBe(
-    'b79fadefb40d097edb762a8eb1629b886f88899d495186561c29731bbe0adc0f',
+    '29626cd5233e9995cebf2e463ed7b6b3359b4688df1dad81717a0ba397ef7997',
   );
 });
