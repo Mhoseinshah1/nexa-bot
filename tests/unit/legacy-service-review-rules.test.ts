@@ -82,13 +82,12 @@ describe('the outcome vocabulary', () => {
     }
     expect(LEGACY_SERVICE_APPROVAL_REFUSALS).not.toContain('ADOPTED');
     expect(LEGACY_SERVICE_APPROVAL_REFUSALS).toContain('SOURCE_CHANGED');
-    for (const o of [
-      'TEST_INVOICE_SKIPPED',
-      'INVOICE_KEY_INVALID',
-      'AMBIGUOUS_OWNERSHIP',
-    ] as const) {
+    for (const o of ['TEST_INVOICE_SKIPPED', 'INVOICE_KEY_INVALID'] as const) {
       expect(LEGACY_SERVICE_ADOPTABLE_OUTCOMES as readonly string[]).not.toContain(o);
     }
+    // A8 (D2): listed, but only CONDITIONALLY adoptable — see `decideAdoptRequest` below,
+    // which refuses it unless every other live claimant is kept as history.
+    expect(LEGACY_SERVICE_ADOPTABLE_OUTCOMES as readonly string[]).toContain('AMBIGUOUS_OWNERSHIP');
     for (const s of ['OPEN', 'KEPT_AS_HISTORY', 'ADOPT_APPROVED', 'ADOPTING', 'ADOPTED'] as const) {
       expect(LEGACY_SERVICE_REVIEW_STATES).toContain(s);
     }
@@ -169,15 +168,43 @@ describe('decideAdoptRequest', () => {
   });
 
   it('only an outcome a person can clear is adoptable', () => {
+    const listed = (o: string) =>
+      (LEGACY_SERVICE_ADOPTABLE_OUTCOMES as readonly string[]).includes(o);
     for (const outcome of LEGACY_SERVICE_OUTCOMES) {
-      const verdict = decideAdoptRequest(
-        { outcome, evidence: evidence({ mappedPanelId: PANEL_B }) },
-        undefined,
+      const candidate = { outcome, evidence: evidence({ mappedPanelId: PANEL_B }) };
+      // By default (claimants not proven settled) an ambiguous owner is never adoptable.
+      expect(decideAdoptRequest(candidate, undefined).ok, outcome).toBe(
+        listed(outcome) && outcome !== 'AMBIGUOUS_OWNERSHIP',
       );
-      expect(verdict.ok, outcome).toBe(
-        (LEGACY_SERVICE_ADOPTABLE_OUTCOMES as readonly string[]).includes(outcome),
+      // Settled claimants open exactly the ambiguous case and nothing else.
+      expect(decideAdoptRequest(candidate, undefined, true).ok, `${outcome} settled`).toBe(
+        listed(outcome),
       );
     }
+  });
+
+  it('A8 (D2): an ambiguous owner stays NOT_ADOPTABLE until the other claimants are settled', () => {
+    const candidate = {
+      outcome: 'AMBIGUOUS_OWNERSHIP' as const,
+      evidence: evidence({ mappedPanelId: PANEL_B }),
+    };
+    expect(decideAdoptRequest(candidate, undefined)).toMatchObject({
+      ok: false,
+      code: 'NOT_ADOPTABLE',
+    });
+    expect(decideAdoptRequest(candidate, undefined, false)).toMatchObject({
+      ok: false,
+      code: 'NOT_ADOPTABLE',
+    });
+    // Settled claimants never widen the panel rules: the mapped panel still wins.
+    expect(decideAdoptRequest(candidate, 'another-panel', true)).toMatchObject({
+      ok: false,
+      code: 'PANEL_REFUSED',
+    });
+    expect(decideAdoptRequest(candidate, undefined, true)).toEqual({
+      ok: true,
+      approvedPanelId: null,
+    });
   });
 });
 

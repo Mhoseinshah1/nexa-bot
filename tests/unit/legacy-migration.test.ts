@@ -129,6 +129,9 @@ const dryRunReport: LegacyMigrationDryRunReport = {
     finalDumpSha256: '1'.repeat(64),
   },
   planTalliesDigest: '2'.repeat(64),
+  // A9 (D9): one live invoice this dry run will not adopt; a production-like approval
+  // must echo exactly this count.
+  heldLiveServices: 1,
 };
 
 // --- the lifecycle ------------------------------------------------------------------------
@@ -464,17 +467,38 @@ describe('LegacyMigrationService', () => {
       dryRunReport,
       dryRunSha256: reportDigest(dryRunReport),
     });
-    const approve = (targetAcknowledgement?: string | null) =>
+    const approve = (
+      targetAcknowledgement?: string | null,
+      held: { acknowledgedHeldServices?: number; acknowledgedOwnershipRulesV1?: true } = {
+        acknowledgedHeldServices: 1,
+        acknowledgedOwnershipRulesV1: true,
+      },
+    ) =>
       h.service.approve(scope, actor, id, {
         idempotencyKey: key(),
         dryRunSha256: reportDigest(dryRunReport),
         confirmation: LEGACY_MIGRATION_APPROVAL_PHRASE,
         ...(targetAcknowledgement === undefined ? {} : { targetAcknowledgement }),
+        ...held,
       });
     const mismatch = LEGACY_MIGRATION_HTTP_ERROR_CODES.TARGET_ACK_MISMATCH;
     expect(await codeOf(approve())).toBe(mismatch);
     expect(await codeOf(approve(null))).toBe(mismatch);
     expect(await codeOf(approve('fedcba9876543210'))).toBe(mismatch);
+    expect(h.repository.rows.get(id)).toMatchObject({ status: 'DRY_RUN_DONE', targetAck: null });
+    expect(h.cutoverApprovals).toEqual([]);
+
+    // A9 (D9): the right installation acknowledgement is not enough on its own. The held
+    // count must be echoed exactly, and a package on the earlier ownership rules needs its
+    // own acknowledgement; every refusal approves nothing.
+    const invalid = LEGACY_MIGRATION_HTTP_ERROR_CODES.INVALID_STATE;
+    expect(await codeOf(approve(TARGET_ACK, { acknowledgedOwnershipRulesV1: true }))).toBe(invalid);
+    expect(
+      await codeOf(
+        approve(TARGET_ACK, { acknowledgedHeldServices: 0, acknowledgedOwnershipRulesV1: true }),
+      ),
+    ).toBe(invalid);
+    expect(await codeOf(approve(TARGET_ACK, { acknowledgedHeldServices: 1 }))).toBe(invalid);
     expect(h.repository.rows.get(id)).toMatchObject({ status: 'DRY_RUN_DONE', targetAck: null });
     expect(h.cutoverApprovals).toEqual([]);
 
@@ -509,12 +533,16 @@ describe('LegacyMigrationService', () => {
         dryRunReport: report,
         dryRunSha256: reportDigest(report),
       });
-      const approve = () =>
+      const approve = (acknowledgeHeld = true) =>
         h.service.approve(scope, actor, id, {
           idempotencyKey: key(),
           dryRunSha256: reportDigest(report),
           confirmation: LEGACY_MIGRATION_APPROVAL_PHRASE,
           targetAcknowledgement: productionLike ? TARGET_ACK : null,
+          ...(acknowledgeHeld && report.heldLiveServices !== undefined
+            ? { acknowledgedHeldServices: report.heldLiveServices }
+            : {}),
+          acknowledgedOwnershipRulesV1: true,
         });
       return { h, id, approve };
     };
@@ -539,6 +567,12 @@ describe('LegacyMigrationService', () => {
         code: LEGACY_MIGRATION_HTTP_ERROR_CODES.INVALID_STATE,
         details: expect.objectContaining({ reason: 'PROVIDER_INVENTORY_INCOMPLETE' }),
       });
+      // Validation order: the incomplete inventory is reported first, even when the held
+      // count is not acknowledged either.
+      await expect(approve(false)).rejects.toMatchObject({
+        code: LEGACY_MIGRATION_HTTP_ERROR_CODES.INVALID_STATE,
+        details: expect.objectContaining({ reason: 'PROVIDER_INVENTORY_INCOMPLETE' }),
+      });
       // Nothing approved and no cutover approval recorded: the dry run is asked for again.
       expect(h.repository.rows.get(id)).toMatchObject({
         status: 'DRY_RUN_DONE',
@@ -547,8 +581,19 @@ describe('LegacyMigrationService', () => {
       });
       expect(h.cutoverApprovals).toEqual([]);
     }
-    // The complete dry run of the same package is approvable on the same kind of target.
-    expect((await (await seeded(dryRunReport, true)).approve()).status).toBe('APPROVED');
+    // The complete dry run of the same package is approvable on the same kind of target —
+    // with its held count acknowledged, and never without it.
+    const complete = await seeded(dryRunReport, true);
+    await expect(complete.approve(false)).rejects.toMatchObject({
+      code: LEGACY_MIGRATION_HTTP_ERROR_CODES.INVALID_STATE,
+    });
+    expect(complete.h.cutoverApprovals).toEqual([]);
+    expect((await complete.approve()).status).toBe('APPROVED');
+    // A dry run from before the held count existed cannot be acknowledged: fail closed.
+    const { heldLiveServices: _dropped, ...countless } = dryRunReport;
+    await expect((await seeded(countless, true)).approve()).rejects.toMatchObject({
+      code: LEGACY_MIGRATION_HTTP_ERROR_CODES.INVALID_STATE,
+    });
     // The inventory hold: services left INVENTORY_INCOMPLETE by a per-name read that HELD are
     // quarantined — the dry run that records them as its hold is approvable.
     const hold = { version: 1 as const, invoices: 7, digest: 'c'.repeat(64) };
