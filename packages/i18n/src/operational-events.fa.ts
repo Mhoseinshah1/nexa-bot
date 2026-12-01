@@ -73,6 +73,7 @@ export const OPERATIONAL_EVENT_LABELS_FA: Readonly<Record<string, string>> = {
     'پاک‌سازی داده‌های انتقال منتظر تنظیم مقصد بکاپ است',
   'maintenance.legacy_cleanup_backup_destination_ready':
     'مقصد بکاپ تنظیم شد؛ پاک‌سازی داده‌های انتقال ادامه می‌یابد',
+  'maintenance.legacy_cleanup_services_unsettled': 'بازبینی سرویس‌های انتقال‌یافته کامل نیست',
   'maintenance.legacy_cleanup_reconciliation_differs':
     'پاک‌سازی داده‌های انتقال انجام نشد: تطبیق موجودی‌ها اختلاف دارد',
   'nexa.invoice_id_unsafe': 'شناسهٔ فاکتور درگاه ناامن است',
