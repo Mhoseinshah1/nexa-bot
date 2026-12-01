@@ -84,37 +84,46 @@ describe('migration upgrade paths (v1.1.3 → this release, v1.0.0 → this rele
     return { released, applied: await applied(), url: urlOf(name) };
   }
 
-  for (const tag of ['v1.1.3', 'v1.0.0']) {
-    it(`${tag} upgrades to this release and ${tag} code accepts the result`, async (context) => {
-      if (!hasTag(tag)) {
-        if (process.env['CI'] === 'true') throw new Error(`${tag} tag missing in CI`);
-        context.skip();
-        return;
-      }
-      const { released, applied, url } = await upgrade(tag);
-      expect(compareMigrations(applied, expectedMigrations(migrationsFolder())).state).toBe(
-        'current',
-      );
-      // Rolling back to the released code leaves a schema it reads as `ahead`, never `diverged`.
-      expect(compareMigrations(applied, expectedMigrations(released)).state).toMatch(
-        /^(ahead|current)$/u,
-      );
+  // CI checks out with tags (ci.yml `fetch-depth: 0`); this fails CI if a path would not run.
+  it.runIf(process.env['CI'] === 'true')('has both released tags in CI, so every path runs', () => {
+    expect(['v1.1.3', 'v1.0.0'].filter((tag) => !hasTag(tag))).toEqual([]);
+  });
 
-      const client = new Client(url);
-      await client.connect();
-      const fns = await client.query<{ name: string }>(
-        `SELECT p.oid::regprocedure::text AS name FROM pg_proc p
-          WHERE p.proname IN ('nexa_legacy_name_held', 'nexa_panel_namespace_key') ORDER BY 1`,
-      );
-      expect(fns.rows.map((row) => row.name)).toEqual([
-        'nexa_legacy_name_held(uuid,text)',
-        'nexa_panel_namespace_key(text,text)',
-      ]);
-      const held = await client.query<{ held: boolean }>(
-        `SELECT public.nexa_legacy_name_held(gen_random_uuid(), 'nobody') AS held`,
-      );
-      expect(held.rows[0]?.held).toBe(false);
-      await client.end();
-    }, 300_000);
+  for (const tag of ['v1.1.3', 'v1.0.0']) {
+    it.skipIf(!hasTag(tag))(
+      `${tag} upgrades to this release and ${tag} code accepts the result`,
+      async () => {
+        const { released, applied, url } = await upgrade(tag);
+        expect(compareMigrations(applied, expectedMigrations(migrationsFolder())).state).toBe(
+          'current',
+        );
+        // Rolling back to the released code leaves a schema it reads as `ahead`, never `diverged`.
+        expect(compareMigrations(applied, expectedMigrations(released)).state).toMatch(
+          /^(ahead|current)$/u,
+        );
+
+        const client = new Client(url);
+        await client.connect();
+        const fns = await client.query<{ name: string }>(
+          `SELECT p.oid::regprocedure::text AS name FROM pg_proc p
+          WHERE p.proname IN ('nexa_legacy_name_held', 'nexa_legacy_name_held_anywhere',
+                              'nexa_panel_namespace_key', 'nexa_provider_usernames_in_use')`,
+        );
+        expect(fns.rows.map((row) => row.name).sort()).toEqual(
+          [
+            'nexa_legacy_name_held(uuid,text)',
+            'nexa_legacy_name_held_anywhere(text)',
+            'nexa_panel_namespace_key(text,text)',
+            'nexa_provider_usernames_in_use(text[])',
+          ].sort(),
+        );
+        const held = await client.query<{ held: boolean }>(
+          `SELECT public.nexa_legacy_name_held(gen_random_uuid(), 'nobody') AS held`,
+        );
+        expect(held.rows[0]?.held).toBe(false);
+        await client.end();
+      },
+      300_000,
+    );
   }
 });
