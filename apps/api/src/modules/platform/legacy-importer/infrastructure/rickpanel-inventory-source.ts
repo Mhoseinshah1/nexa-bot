@@ -259,12 +259,16 @@ export interface PanelReadAccess {
 export function readOnlyGuard(
   http: ProviderHttpClient,
   counts: { reads: number; refusedWrites: number },
+  getOnly = false,
 ): ProviderHttpClient {
   return {
     send: async (request: ProviderHttpRequest): Promise<ProviderHttpResult> => {
       const isRead =
         (request.method === 'GET' && request.effect === 'READ') ||
-        (request.method === 'POST' && request.effect === 'READ' && request.path === TOKEN_PATH);
+        (!getOnly &&
+          request.method === 'POST' &&
+          request.effect === 'READ' &&
+          request.path === TOKEN_PATH);
       if (!isRead) {
         counts.refusedWrites += 1;
         return { ok: false, failure: 'BLOCKED_TARGET', status: null };
@@ -313,6 +317,7 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
        */
       readonly targeted?: boolean;
       readonly authentication?: ProviderBearerSessions;
+      readonly getOnly?: boolean;
       readonly beforeRequest?: (assertReady: () => void) => Promise<void>;
     } = {},
     private readonly now: () => Date = () => {
@@ -417,26 +422,30 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
     target: ProviderTarget,
   ): RickpanelReadOnlyHttp {
     const signal = this.options.signal;
-    return protectedReadSession(readOnlyRickpanelHttp(readOnlyGuard(client, this.counts)), {
-      policy: {
-        ...DEFAULT_PANEL_READ_POLICY,
-        ...this.options.policy,
-        requestIntervalMs: Math.max(
-          0,
-          Math.trunc(this.options.requestIntervalMs ?? INVENTORY_REQUEST_INTERVAL_MS),
-        ),
+    return protectedReadSession(
+      readOnlyRickpanelHttp(readOnlyGuard(client, this.counts, this.options.getOnly)),
+      {
+        ...(this.options.getOnly === true ? { cachedBearerOnly: true } : {}),
+        policy: {
+          ...DEFAULT_PANEL_READ_POLICY,
+          ...this.options.policy,
+          requestIntervalMs: Math.max(
+            0,
+            Math.trunc(this.options.requestIntervalMs ?? INVENTORY_REQUEST_INTERVAL_MS),
+          ),
+        },
+        clock: this.clock,
+        counters,
+        ...(signal === undefined ? {} : { signal }),
+        leaseLost,
+        ...(this.options.beforeRequest === undefined
+          ? {}
+          : { beforeRequest: this.options.beforeRequest }),
+        ...(this.options.authentication === undefined || target.authenticationScope === undefined
+          ? {}
+          : { sharedAuthentication: { manager: this.options.authentication, target } }),
       },
-      clock: this.clock,
-      counters,
-      ...(signal === undefined ? {} : { signal }),
-      leaseLost,
-      ...(this.options.beforeRequest === undefined
-        ? {}
-        : { beforeRequest: this.options.beforeRequest }),
-      ...(this.options.authentication === undefined || target.authenticationScope === undefined
-        ? {}
-        : { sharedAuthentication: { manager: this.options.authentication, target } }),
-    });
+    );
   }
 
   /**

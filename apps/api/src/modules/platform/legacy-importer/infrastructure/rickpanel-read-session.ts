@@ -158,6 +158,7 @@ function tokenOf(result: ProviderHttpResult): string | null {
 }
 
 export interface ProtectedReadOptions {
+  readonly cachedBearerOnly?: boolean;
   readonly sharedAuthentication?: {
     readonly manager: ProviderBearerSessions;
     readonly target: ProviderTarget;
@@ -331,23 +332,29 @@ export function protectedReadSession(
   };
 
   return Object.freeze({
-    exchangeToken: async (given: RickpanelTokenForm) => {
+    exchangeToken: async (given: RickpanelTokenForm): Promise<ProviderHttpResult> => {
       if (login !== null && form !== null && sameForm(given, form)) {
         counters.tokenReuses += 1;
         return login;
       }
       const authentication = options.sharedAuthentication;
-      if (authentication === undefined) return exchange(given);
+      if (authentication === undefined) {
+        return options.cachedBearerOnly === true
+          ? { ok: false, failure: 'AUTHENTICATION_FAILED', status: null }
+          : exchange(given);
+      }
       const open = () =>
-        authentication.manager.open(
-          'rickpanel',
-          authentication.target,
-          () =>
-            exchangeRickpanelToken(authentication.target, (form) =>
-              exchangeAttempt(form, performRequest),
-            ),
-          prepareRequest,
-        );
+        options.cachedBearerOnly === true
+          ? authentication.manager.openCached('rickpanel', authentication.target)
+          : authentication.manager.open(
+              'rickpanel',
+              authentication.target,
+              () =>
+                exchangeRickpanelToken(authentication.target, (form) =>
+                  exchangeAttempt(form, performRequest),
+                ),
+              prepareRequest,
+            );
       let opened = await open();
       // Manual reads retain their retry budget. Every wait precedes the next lease.
       while (!opened.ok && isTransport(opened) && (await retry(backoff(), 'backoff'))) {
