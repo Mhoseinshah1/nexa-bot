@@ -65,6 +65,19 @@ describe('standalone repair proof', () => {
       changed: { siblings: [{ ...normal.invoice, key: 'abcd0002', owner: '7000000123' }] },
     },
     {
+      label: 'NEWER_INVOICE_CLAIMS_NAME',
+      changed: {
+        siblings: [
+          {
+            ...normal.invoice,
+            key: 'abcd0003',
+            status: 'active',
+            soldAt: new Date((normal.invoice.soldAt?.getTime() ?? 0) + 86_400_000),
+          },
+        ],
+      },
+    },
+    {
       label: 'TRANSFER_PRESENT',
       changed: { activity: [{ owner, type: 'transfertouser', at: null, checksum: 'c' }] },
     },

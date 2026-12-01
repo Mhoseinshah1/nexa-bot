@@ -70,3 +70,26 @@ operator reports in the owner's restricted archive. Finish any RUNNING
 `legacy_import_runs` with `code_version LIKE 'legacy-service-repair+%'` before
 retiring the image. The plus sign is accepted by the existing version CHECK.
 Services, orders, reservations and audit evidence are regular Nexa rows.
+
+Before removing the image, this read-only query must return no row (the plus sign,
+not `@`, is what the existing version CHECK accepts and what the tool writes):
+
+```sql
+SELECT id, status FROM legacy_import_runs
+ WHERE tenant_id = $1 AND code_version LIKE 'legacy-service-repair+%'
+   AND status NOT IN ('COMPLETED', 'FAILED');
+```
+
+Then remove the image by digest and the private report directory after archiving it.
+After removal, `compareMigrations` must still be `current` (the tool adds no
+migration), sampled restored customers' My Services lists must be unchanged, usage
+sync must update a restored service, and no `RECONCILE_LEGACY_HELD_NAME` condition
+may be unexplained. `tests/unit/legacy-service-repair-boundary.test.ts` proves no
+runtime module references the tool.
+
+## Refusal reasons added after review
+
+`NEWER_INVOICE_CLAIMS_NAME`: a newer paid invoice claims the same panel account (for
+example the same owner's later purchase after a removed one). Only the newest claimant
+is ever restored, so one panel account is never bound to two invoices or to an older
+invoice's product and sale time.

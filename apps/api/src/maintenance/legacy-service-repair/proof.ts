@@ -101,6 +101,19 @@ export function prove(input: ProofInputs) {
         row.soldAt.getTime() < sold,
     );
   if (otherOwners.length > 0 && !possibleReuse) return fail('OTHER_OWNER_CLAIMS_NAME');
+  // One panel account is restored for one invoice only: the newest paid claimant. An older
+  // sibling (the same owner's ended or removed invoice, or a resolved reuse's previous
+  // owner) is history and never a second binding of the account. Unknown times fail closed.
+  if (
+    siblings.some(
+      (other) =>
+        sold === undefined ||
+        other.soldAt === null ||
+        other.soldAt.getTime() > sold ||
+        (other.soldAt.getTime() === sold && other.key > invoice.key),
+    )
+  )
+    return fail('NEWER_INVOICE_CLAIMS_NAME');
   if (activity.some((line) => line.type === 'transfertouser')) return fail('TRANSFER_PRESENT');
   const priorOwners = new Set(otherOwners.map((row) => row.owner));
   if (
