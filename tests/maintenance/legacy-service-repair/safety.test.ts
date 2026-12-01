@@ -130,6 +130,10 @@ it('authorizes and attaches locally once, preserves money and tenant scope, and 
         })}::jsonb, now())`);
 
     panel.seedUser('Fixture_User', { dataLimit: 50_000, usedTraffic: 7 });
+    const coldRequests = panel.requests.length;
+    const cold = await generatePlan(c, tenantA, repairArgs(['plan', '--tenant', t]), '1.2.0', null);
+    expect(cold.classified).toEqual([{ key, outcome: 'INVENTORY_INCOMPLETE' }]);
+    expect(panel.requests).toHaveLength(coldRequests);
     // Normal synthetic product traffic seeds the existing encrypted bearer cache. The repair
     // starts from the next request and is prohibited from sending its own token grant.
     await c.legacyPanelInventory({ inventoryRequestIntervalMs: 0 }).read(tenantA, panelId);

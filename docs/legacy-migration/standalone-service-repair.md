@@ -32,6 +32,10 @@ customers and accounts. A subscription link is represented by its SHA-256.
 
 The inventory reuses the configured encrypted RickPanel bearer cache and sends
 GET requests only. A missing or expired cached bearer stops that panel's read.
+Confirm the deployed inventory endpoint has no account-changing side effects.
+Nexa's general inventory caller documents RickPanel versions that may repair
+proxy rows while listing accounts. Those versions need a read-only inventory
+source before this tool can be used against them.
 The CLI accepts unambiguous offset timestamps for account creation. A provider
 that emits local wall times needs its timezone confirmed before changing this
 rule. A repair does not infer a provider account's owner from a timestamp.
