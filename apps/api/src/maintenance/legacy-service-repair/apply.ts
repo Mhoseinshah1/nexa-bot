@@ -190,9 +190,45 @@ export async function applyRepair(input: {
       ).rows,
   );
   const proved = new Map(previous.map((row) => [row.key, row]));
+  const refusals = await readonly(
+    container,
+    scope,
+    async (tx) =>
+      new Map(
+        (
+          await tx.execute<{ invoice_key: string; outcome: string }>(sql`
+      SELECT after->>'invoiceKey' AS invoice_key, after->>'outcome' AS outcome FROM audit_logs
+      WHERE tenant_id = ${scope.tenantId} AND action = 'legacy.service_repair.refuse'
+        AND entity_id = ${run.id} AND after->>'approvalBindingSha256' = ${approvalBindingSha256}
+    `)
+        ).rows.map((row) => [row.invoice_key, row.outcome]),
+      ),
+  );
+  const recordRefusal = async (key: string, outcome: string) => {
+    await container.uow.run(scope, async (tx) => {
+      await lockLegacyImportExclusion(tx.tx, scope.tenantId);
+      await assertOwner(container, scope, args, tx);
+      if (input.leaseLost()) throw new Error('REPAIR_INTERLOCK');
+      await interlocks(tx.tx, scope, run.id);
+      await audit(
+        container,
+        scope,
+        actor,
+        'legacy.service_repair.refuse',
+        run.id,
+        {
+          approvalBindingSha256,
+          invoiceKey: key,
+          outcome,
+        },
+        tx,
+      );
+    });
+    outcomes.push({ key, outcome });
+  };
   const replayOutcome = (key: string) => {
     const row = proved.get(key);
-    if (row === undefined) return { key, outcome: 'NOT_APPLIED' };
+    if (row === undefined) return { key, outcome: refusals.get(key) ?? 'NOT_APPLIED' };
     return {
       key,
       serviceId: row.service_id,
@@ -218,7 +254,7 @@ export async function applyRepair(input: {
       const batch = selected.slice(offset, offset + args.batchSize);
       const required = new Map<string, number>();
       for (const entry of batch) {
-        if (!proved.has(entry.key))
+        if (!proved.has(entry.key) && !refusals.has(entry.key))
           required.set(entry.panelId, (required.get(entry.panelId) ?? 0) + 1);
       }
       const panels = await readonly(container, scope, (tx) =>
@@ -237,22 +273,22 @@ export async function applyRepair(input: {
       }
       for (const entry of batch) {
         const { key } = entry;
-        if (proved.has(key)) {
+        if (proved.has(key) || refusals.has(key)) {
           outcomes.push(replayOutcome(key));
           continue;
         }
         const invoice = evidence.invoices.get(key);
         if (invoice === undefined) {
-          outcomes.push({ key, outcome: 'SKIPPED_CHANGED' });
+          await recordRefusal(key, 'SKIPPED_CHANGED');
           continue;
         }
         const proofInput = evidence.inputs(invoice, inventories, args.includeTrials, global);
         const proof = prove(proofInput);
         if (proof.kind !== 'PROVEN' || digestProof(proofInput, proof) !== entry.digest) {
-          outcomes.push({
+          await recordRefusal(
             key,
-            outcome: proof.reason === 'ALREADY_RESTORED' ? proof.reason : 'SKIPPED_CHANGED',
-          });
+            proof.reason === 'ALREADY_RESTORED' ? proof.reason : 'SKIPPED_CHANGED',
+          );
           continue;
         }
         try {
@@ -382,11 +418,11 @@ export async function applyRepair(input: {
             outcomes.push({ key, outcome: outcome.kind, serviceId: outcome.serviceId });
             global.add(proof.canonical);
           } else {
-            outcomes.push({ key, outcome: outcome.kind });
+            await recordRefusal(key, outcome.kind);
           }
         } catch (error) {
           if (!(error instanceof ItemSkipped)) throw error;
-          outcomes.push({ key, outcome: error.message });
+          await recordRefusal(key, error.message);
         }
       }
       if (

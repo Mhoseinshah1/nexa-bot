@@ -34,7 +34,7 @@ export async function verify(
             'sourceRef', s.source_ref, 'state', s.state, 'isTest', s.is_test, 'username', s.provider_username,
             'subscriptionUrl', s.subscription_url, 'deliveryState', s.delivery_state,
             'usedBytes', s.traffic_used_bytes::text, 'limitBytes', s.traffic_limit_bytes::text,
-            'expiresAt', s.expires_at, 'orderOrigin', o.origin, 'orderTotal', o.total_amount::text
+            'expiresAt', s.expires_at, 'soldAt', o.settled_at, 'orderOrigin', o.origin, 'orderTotal', o.total_amount::text
            ) END AS actual,
            (SELECT c.id FROM customers c WHERE c.tenant_id = a.tenant_id
               AND c.id <> s.customer_id ORDER BY c.id LIMIT 1) AS other_customer
@@ -81,7 +81,9 @@ export async function verify(
       expected.subscriptionUrlSha256;
     const expiry =
       typeof actual.expiresAt === 'string' ? new Date(actual.expiresAt).toISOString() : null;
+    const soldAt = typeof actual.soldAt === 'string' ? new Date(actual.soldAt).toISOString() : null;
     const figuresMatch =
+      soldAt === expected.soldAt &&
       actual.usedBytes === acceptedUsage.usedBytes &&
       actual.limitBytes === acceptedUsage.limitBytes &&
       expiry === acceptedUsage.expiresAt;

@@ -155,6 +155,9 @@ export function prove(input: ProofInputs) {
     (max, line) => (line.owner === owner && line.at !== null ? Math.max(max, line.at) : max),
     sold,
   );
+  if (sold > account.observedAt.getTime() || account.createdAt > account.observedAt.getTime()) {
+    return fail('RECREATION_SUSPECTED');
+  }
   if (account.createdAt < sold - DAY || account.createdAt > last + 14 * DAY)
     return fail('RECREATION_SUSPECTED');
   if (
