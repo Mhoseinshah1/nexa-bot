@@ -70,7 +70,8 @@ async function main(argv: readonly string[]): Promise<number> {
       )
         throw new Error('SCHEMA_MISMATCH');
     });
-    if (await container.recoveryQuiesced()) throw new Error('REPAIR_INTERLOCK');
+    if ((await container.recoveryRequests.installationLock()) !== null)
+      throw new Error('REPAIR_INTERLOCK');
     const extract =
       args.candidatesExtract === undefined
         ? null

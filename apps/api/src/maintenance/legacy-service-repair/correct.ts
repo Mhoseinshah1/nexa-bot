@@ -1,11 +1,10 @@
 import { sql } from 'drizzle-orm';
 import { isLegacyImportKey, type ActorContext, type TenantContext } from '@nexa/contracts';
 import type { Container } from '../../container.js';
-import { lockLegacyImportExclusion } from '../../infrastructure/persistence/legacy-import-exclusion.js';
 import { DrizzleLegacyAdoptionStore } from '../../modules/commerce/legacy-adoption/infrastructure/drizzle-legacy-adoption.store.js';
 import { DrizzleServiceRepository } from '../../modules/commerce/provisioning/infrastructure/drizzle-service.repository.js';
 import { DrizzleServiceUsernameRepository } from '../../modules/commerce/provisioning/infrastructure/drizzle-service-username.repository.js';
-import { ADOPT_AUDIT, assertOwner } from './apply.js';
+import { ADOPT_AUDIT, assertOwner, lockRepairTransaction } from './apply.js';
 import { interlocks } from './evidence.js';
 import type { RepairArgs } from './args.js';
 
@@ -22,7 +21,7 @@ export async function correct(
   const names = new DrizzleServiceUsernameRepository(db);
   const serviceId = args.serviceId;
   return container.uow.run(scope, async (tx) => {
-    await lockLegacyImportExclusion(tx.tx, scope.tenantId);
+    await lockRepairTransaction(container, scope, tx);
     await assertOwner(container, scope, args, tx);
     await interlocks(tx.tx, scope);
     if (leaseLost()) throw new Error('REPAIR_INTERLOCK');

@@ -3,6 +3,7 @@ import type { ActorContext, TenantContext } from '@nexa/contracts';
 import { OWNER_ROLE_KEY } from '@nexa/contracts';
 import type { Container } from '../../container.js';
 import { lockLegacyImportExclusion } from '../../infrastructure/persistence/legacy-import-exclusion.js';
+import { takeRestoreExclusionLock } from '../../infrastructure/persistence/restore-exclusion.js';
 import type { TransactionScope } from '../../infrastructure/persistence/unit-of-work.js';
 import { DrizzleLegacyAdoptionStore } from '../../modules/commerce/legacy-adoption/infrastructure/drizzle-legacy-adoption.store.js';
 import { DrizzleLegacyImportRepository } from '../../modules/platform/legacy-import/infrastructure/drizzle-legacy-import.repository.js';
@@ -16,6 +17,17 @@ import type { z } from 'zod';
 
 export const ADOPT_AUDIT = 'legacy.service_repair.adopt';
 const AUTH_AUDIT = 'legacy.service_repair.authorize';
+
+export async function lockRepairTransaction(
+  container: Container,
+  scope: TenantContext,
+  tx: TransactionScope,
+): Promise<void> {
+  await takeRestoreExclusionLock(tx);
+  await lockLegacyImportExclusion(tx.tx, scope.tenantId);
+  if ((await container.recoveryRequests.installationLock(tx)) !== null)
+    throw new Error('REPAIR_INTERLOCK');
+}
 
 export async function assertOwner(
   container: Container,
@@ -109,10 +121,9 @@ export async function applyRepair(input: {
   const approvalBindingSha256 = sha256(JSON.stringify(authorization));
   const fingerprint = sha256(`legacy-service-repair:${planSha256}`);
   const run = await container.uow.run(scope, async (tx) => {
-    await lockLegacyImportExclusion(tx.tx, scope.tenantId);
+    await lockRepairTransaction(container, scope, tx);
     await assertOwner(container, scope, args, tx);
-    if (input.leaseLost() || (await container.recoveryQuiesced()))
-      throw new Error('REPAIR_INTERLOCK');
+    if (input.leaseLost()) throw new Error('REPAIR_INTERLOCK');
     const prior = (
       await tx.tx.execute<{ id: string; status: string }>(sql`
       SELECT id, status FROM legacy_import_runs WHERE tenant_id = ${scope.tenantId}
@@ -206,7 +217,7 @@ export async function applyRepair(input: {
   );
   const recordRefusal = async (key: string, outcome: string) => {
     await container.uow.run(scope, async (tx) => {
-      await lockLegacyImportExclusion(tx.tx, scope.tenantId);
+      await lockRepairTransaction(container, scope, tx);
       await assertOwner(container, scope, args, tx);
       if (input.leaseLost()) throw new Error('REPAIR_INTERLOCK');
       await interlocks(tx.tx, scope, run.id);
@@ -316,7 +327,7 @@ export async function applyRepair(input: {
             },
             {
               before: async (tx) => {
-                await lockLegacyImportExclusion(tx.tx, scope.tenantId);
+                await lockRepairTransaction(container, scope, tx);
                 await assertOwner(container, scope, args, tx);
                 if (input.leaseLost()) throw new Error('REPAIR_INTERLOCK');
                 await interlocks(tx.tx, scope, run.id);
@@ -433,7 +444,7 @@ export async function applyRepair(input: {
       }
     }
     await container.uow.run(scope, async (tx) => {
-      await lockLegacyImportExclusion(tx.tx, scope.tenantId);
+      await lockRepairTransaction(container, scope, tx);
       await assertOwner(container, scope, args, tx);
       if (input.leaseLost()) throw new Error('REPAIR_INTERLOCK');
       await interlocks(tx.tx, scope, run.id);
@@ -463,7 +474,7 @@ export async function applyRepair(input: {
     if (!input.leaseLost()) {
       await container.uow
         .run(scope, async (tx) => {
-          await lockLegacyImportExclusion(tx.tx, scope.tenantId);
+          await lockRepairTransaction(container, scope, tx);
           await assertOwner(container, scope, args, tx);
           await runs.finish(
             scope,
