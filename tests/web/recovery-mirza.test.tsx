@@ -736,6 +736,8 @@ describe('the confirmation', () => {
       t('web.lmg_approval_phrase').replace('{phrase}', LEGACY_MIGRATION_APPROVAL_PHRASE),
     );
     fireEvent.change(field, { target: { value: LEGACY_MIGRATION_APPROVAL_PHRASE } });
+    fireEvent.change(screen.getByLabelText(t('web.mrz_held_confirm')), { target: { value: '3' } });
+    fireEvent.click(screen.getByLabelText(t('web.mrz_ownership_v1_confirm')));
     fireEvent.click(screen.getByRole('button', { name: t('web.mrz_confirm_button') }));
     expect(await screen.findByText(t('web.mrz_digest_missing_body'))).toBeInTheDocument();
   });
@@ -762,6 +764,8 @@ describe('the confirmation', () => {
       t('web.lmg_approval_phrase').replace('{phrase}', LEGACY_MIGRATION_APPROVAL_PHRASE),
     );
     fireEvent.change(field, { target: { value: LEGACY_MIGRATION_APPROVAL_PHRASE } });
+    fireEvent.change(screen.getByLabelText(t('web.mrz_held_confirm')), { target: { value: '3' } });
+    fireEvent.click(screen.getByLabelText(t('web.mrz_ownership_v1_confirm')));
     fireEvent.click(screen.getByRole('button', { name: t('web.mrz_confirm_button') }));
     expect(await screen.findByText(t('web.mrz_inventory_incomplete_body'))).toBeInTheDocument();
   });
