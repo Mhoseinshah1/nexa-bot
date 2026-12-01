@@ -1833,7 +1833,23 @@ export class ProvisionerService {
     const actor = this.actor();
     const blocked = await this.deps.uow.run(scope, async (tx) => {
       const current = await this.deps.services.lockForUpdate(scope, serviceId, tx);
-      if (current === null || current.state !== 'UNRECONCILED') return true;
+      if (current === null || current.state !== 'UNRECONCILED') {
+        // Nothing to reconcile any more: close this read now instead of leaving it
+        // IN_FLIGHT for the lease sweep. No refund, no provider call.
+        await this.deps.operations.transition(
+          scope,
+          operation.id,
+          'IN_FLIGHT',
+          'FAILED',
+          {
+            failureMessage: 'the service no longer awaits reconciliation',
+            nextAttemptAt: null,
+          },
+          now,
+          tx,
+        );
+        return true;
+      }
       const held = await this.deps.services.legacyNameHeld(scope, current, tx);
       const unproven =
         verdict.kind === 'ADOPT' &&

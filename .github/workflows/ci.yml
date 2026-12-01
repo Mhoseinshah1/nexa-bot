@@ -18,7 +18,8 @@ name: CI
 #   job `changes`). A push, a dispatch and the nightly run everything.
 on:
   push:
-    branches: [main]
+    # The legacy-service release branches run the full suite on every push (plan v3 §10.4).
+    branches: [main, 'hotfix/**', 'release/**', 'maintenance/**']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -269,6 +270,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Migration lineage (A12) and upgrade-path tests read released tags.
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Block Canonical hosts (outage drill)
         if: ${{ inputs.block_ubuntu_hosts }}
@@ -380,6 +385,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Migration lineage (A12) and upgrade-path tests read released tags.
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Block Canonical hosts (outage drill)
         if: ${{ inputs.block_ubuntu_hosts }}

@@ -281,7 +281,7 @@ describe('WP15 provider safety: provenance, propagation and termination', () => 
     expect(await refundCount(orderId)).toBe(0);
   });
 
-  it('holds a legacy name across tenants even when the lost create has acceptance evidence', async () => {
+  it('holds a legacy name for a tenant sharing the physical panel even when the lost create has acceptance evidence', async () => {
     panel.droppedReads = 1;
     const orderId = await paidOrder('held-name');
     await ctx.container.provisionerLoop.tick();
@@ -298,12 +298,22 @@ describe('WP15 provider safety: provenance, propagation and termination', () => 
       username: 'owner-held-fixture',
       roleKeys: ['owner'],
     });
+    // Tenant B's imported account lives on the SAME physical host as tenant A's panel.
+    const sharedB = await ctx.container.panels.create(tenantB, adminActorFor(adminB), {
+      name: 'Rick shared',
+      providerType: 'rickpanel',
+      baseUrl: panel.baseUrl,
+      credentials: { username: panel.username, password: panel.password },
+      activation: {},
+      idempotencyKey: 'panel-wp15-shared-b',
+    });
     await db.execute(sql`
       INSERT INTO legacy_nxpkg_imports
         (id, tenant_id, status, file_name, file_path, file_sha256, file_bytes, package_import_id,
-         requested_by_admin_id, adopt_report, finished_at, created_at, updated_at)
+         requested_by_admin_id, adopt_report, finished_at, created_at, updated_at, panel_bindings)
       VALUES (${randomUUID()}, ${tenantB.tenantId}, 'ADOPT_DONE', 'synthetic.nxpkg',
-        '/nonexistent/fixture', ${hash}, 1, 'held-fixture', ${adminB.id}, '{}'::jsonb, now(), now(), now())`);
+        '/nonexistent/fixture', ${hash}, 1, 'held-fixture', ${adminB.id}, '{}'::jsonb, now(), now(), now(),
+        ${JSON.stringify([{ codePanel: 'rp1', panelId: sharedB.view.panel.id }])}::jsonb)`);
     await db.execute(sql`
       INSERT INTO legacy_invoice_archive_runs (id, tenant_id, state, read_set_version,
         read_set_fingerprint, source_fingerprint, source_schema_hash, source_engine, synthetic,
