@@ -183,7 +183,7 @@ export async function applyRepair(input: {
     SELECT a.after->>'invoiceKey' AS key, a.entity_id AS service_id,
            (s.source_ref = 'invoice:' || (a.after->>'invoiceKey') AND s.state <> 'TERMINATED') AS live,
            (s.source_ref LIKE 'invoice-corrected:%') AS corrected
-      FROM audit_logs a LEFT JOIN services s ON s.tenant_id = a.tenant_id AND s.id = a.entity_id
+      FROM audit_logs a LEFT JOIN services s ON s.tenant_id = a.tenant_id AND s.id::text = a.entity_id
     WHERE a.tenant_id = ${scope.tenantId} AND a.action = ${ADOPT_AUDIT}
       AND a.after->>'runId' = ${run.id} AND a.after->>'authorizationSha256' = ${authorizationSha256}
     `)

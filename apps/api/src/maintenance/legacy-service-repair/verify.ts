@@ -38,7 +38,7 @@ export async function verify(
            ) END AS actual,
            (SELECT c.id FROM customers c WHERE c.tenant_id = a.tenant_id
               AND c.id <> s.customer_id ORDER BY c.id LIMIT 1) AS other_customer
-    FROM audit_logs a LEFT JOIN services s ON s.id = a.entity_id AND s.tenant_id = a.tenant_id
+    FROM audit_logs a LEFT JOIN services s ON s.id::text = a.entity_id AND s.tenant_id = a.tenant_id
     LEFT JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
     WHERE a.tenant_id = ${scope.tenantId} AND a.action = ${ADOPT_AUDIT} AND a.result = 'SUCCESS'
       AND a.after->>'planSha256' = ${planSha256} AND a.after->>'approvalsSha256' = ${approvalsSha256}
