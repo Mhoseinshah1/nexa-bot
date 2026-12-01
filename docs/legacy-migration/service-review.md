@@ -415,3 +415,7 @@ For a wrong association, use the local-only correction procedure in the
 standalone repair tool for services that tool restored. This keeps the panel
 account and its credentials intact. Escalate other wrong associations to the
 operator for review.
+
+When an approved provider-missing invoice replaces its ended history pair, the
+ended rows keep their state and amounts. The invoice links to the restored
+service, and the earlier ended row uses the generic title in operator lists.

@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { systemJobActor, type CorrelationId } from '@nexa/contracts';
+import { systemJobActor, type CorrelationId, type UserId } from '@nexa/contracts';
+import { DrizzleCustomerRepository } from '../../apps/api/src/modules/commerce/customers/infrastructure/drizzle-customer.repository';
+import {
+  services as renderServices,
+  serviceListButton,
+} from '../../apps/api/src/surfaces/telegram/runtime/service-card-flow';
 import { openNxpkg, type NxpkgPackage } from '../../apps/api/src/infrastructure/nxpkg';
 import { LegacyCleanupScheduler } from '../../apps/api/src/modules/platform/legacy-compaction/application/legacy-cleanup.scheduler';
 import { LegacyCompactionExecutor } from '../../apps/api/src/modules/platform/legacy-compaction/application/legacy-compaction.executor';
@@ -193,12 +198,22 @@ describe('current Mirza converter through migration and automatic cleanup', () =
   }
 
   it('resumes real converter output and preserves carried history without changing money or services', async () => {
-    const svc = await records('services');
-    const panelAccounts = (code: string) =>
-      svc
-        .filter((row) => row['code_panel'] === code)
-        .map((row) => String(row['panel_account_username']));
-    await rig.freshTenant({ rp1: panelAccounts(panelCodes[0]), rp2: panelAccounts(panelCodes[1]) });
+    const oracle = JSON.parse(
+      await readFile(join(__dirname, '../fixtures/mirza-scenarios/converter-healthy.json'), 'utf8'),
+    ) as {
+      panel_accounts: Record<'syn-a' | 'syn-b', string[]>;
+      expected: {
+        customers_created: number;
+        expires_at: string;
+        visible: Record<string, string[]>;
+        not_visible: Record<string, { owner: string; outcome: string }>;
+        wallet: Record<string, string>;
+      };
+    };
+    await rig.freshTenant({
+      rp1: oracle.panel_accounts['syn-a'],
+      rp2: oracle.panel_accounts['syn-b'],
+    });
     ctx.container.setInstallationTenant(tenantA.tenantId);
     expect(await activeState()).toMatchObject({ payments: 0, services: 0 });
     await ctx.container.settingsService.set(tenantA, rig.owner, {
@@ -287,15 +302,6 @@ describe('current Mirza converter through migration and automatic cleanup', () =
     expect(
       await rig.count('payments', "state NOT IN ('CONFIRMED', 'FAILED', 'CANCELLED', 'EXPIRED')"),
     ).toBe(0);
-    const ownersByUsername = new Map(
-      svc.map((row) => [row['panel_account_username'], row['owner_telegram_user_id']]),
-    );
-    const invoiceOwners = new Map(
-      (await records('invoices')).map((row) => [
-        `invoice:${String(row['invoice_key'])}`,
-        row['owner_telegram_user_id'],
-      ]),
-    );
     const services = await db().execute<{
       username: string;
       owner_id: string;
@@ -311,15 +317,17 @@ describe('current Mirza converter through migration and automatic cleanup', () =
       WHERE s.tenant_id = ${tenantA.tenantId}
     `);
     const adopted = services.rows.filter((service) => service.order_origin === 'LEGACY_ADOPTION');
-    expect(adopted).toHaveLength(svc.length);
+    expect(adopted).toHaveLength(Object.values(oracle.expected.visible).flat().length);
     for (const service of services.rows) {
-      expect(invoiceOwners.get(service.source_ref)).toBe(service.owner_id);
       if (service.order_origin === 'LEGACY_ADOPTION') {
-        expect(ownersByUsername.get(service.username)).toBe(service.owner_id);
+        expect(oracle.expected.visible[service.owner_id]).toContain(service.username);
         expect(service.service_state).toBe('ACTIVE');
       } else {
         expect(service.order_origin).toBe('LEGACY_HISTORY');
         expect(service.service_state).toBe('TERMINATED');
+        expect(
+          oracle.expected.not_visible[service.source_ref.replace(/^invoice:/u, '')]?.owner,
+        ).toBe(service.owner_id);
       }
     }
     expect(await settings()).toEqual(originalSettings);
@@ -330,6 +338,32 @@ describe('current Mirza converter through migration and automatic cleanup', () =
       SELECT id, telegram_user_id FROM customers WHERE tenant_id = ${tenantA.tenantId}
     `);
     const customerIds = new Map(customers.rows.map((row) => [row.telegram_user_id, row.id]));
+    expect(customerIds.size).toBe(oracle.expected.customers_created);
+    const repo = new DrizzleCustomerRepository(ctx.applicationDatabase.db);
+    for (const [telegramId, id] of customerIds) {
+      const expected = oracle.expected.visible[telegramId] ?? [];
+      const customer = await repo.findById(tenantA, id as UserId);
+      expect(customer).not.toBeNull();
+      const page = await ctx.container.provisioning.pageForCustomer(tenantA, id as UserId, 1);
+      expect(page.items.map((row) => row.providerUsername).sort(), telegramId).toEqual(expected);
+      expect(page.count).toBe(expected.length);
+      const reply = await renderServices(ctx.container.botRuntime, tenantA, customer!, 1);
+      expect(reply.key).toBe(expected.length === 0 ? 'bot.service.list_empty' : 'bot.service.list');
+      for (const service of page.items) {
+        expect(service.expiresAt?.toISOString()).toBe(oracle.expected.expires_at);
+        expect(service.subscriptionUrl).toContain(`/sub/${service.providerUsername}/seeded-token-`);
+        const button = serviceListButton(service, ctx.container.clock.now());
+        expect(reply.buttons).toContainEqual(button);
+      }
+    }
+    const wallets = await db().execute<{ owner: string; total: string }>(sql`
+      SELECT c.telegram_user_id AS owner, SUM(CASE WHEN w.direction = 'CREDIT' THEN w.amount ELSE -w.amount END)::text AS total
+        FROM wallet_entries w JOIN customers c ON c.tenant_id = w.tenant_id AND c.id = w.customer_id
+       WHERE w.tenant_id = ${tenantA.tenantId} GROUP BY c.telegram_user_id
+    `);
+    expect(Object.fromEntries(wallets.rows.map(({ owner, total }) => [owner, total]))).toEqual(
+      oracle.expected.wallet,
+    );
     for (const [file, type, field] of [
       ['archive/invoice_carried', 'archive_row', 'inboundid'],
       ['archive/service_other_carried', 'archive_row', 'id_invoice'],
@@ -376,6 +410,30 @@ describe('current Mirza converter through migration and automatic cleanup', () =
     expect(rows.some((row) => row.record_type === 'wheel_result')).toBe(true);
 
     const cleanup = automaticCleanup();
+    const unsettled = await db().execute<{
+      id: string;
+      key: string;
+      version: number;
+      outcome: string;
+    }>(sql`
+      SELECT id, invoice_key AS key, version, outcome FROM legacy_service_candidates
+       WHERE tenant_id = ${tenantA.tenantId} AND review_state NOT IN ('KEPT_AS_HISTORY', 'ADOPTED')
+    `);
+    expect(Object.fromEntries(unsettled.rows.map((row) => [row.key, row.outcome]))).toEqual(
+      Object.fromEntries(
+        Object.entries(oracle.expected.not_visible).map(([key, row]) => [key, row.outcome]),
+      ),
+    );
+    expect(await cleanup.tick()).toBeNull();
+    expect(await storedHistory()).toEqual(rows);
+    for (const candidate of unsettled.rows) {
+      await ctx.container.legacyServiceReview.decide(tenantA, rig.owner, candidate.id, {
+        decision: 'KEEP_AS_HISTORY',
+        expectedVersion: candidate.version,
+        idempotencyKey: rig.key(),
+        reason: 'Reviewed synthetic ended or excluded test invoice',
+      });
+    }
     expect(await cleanup.tick()).toMatchObject({
       state: 'COMPLETED',
       reason: 'INITIAL',

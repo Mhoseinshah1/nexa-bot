@@ -587,7 +587,7 @@ export class LegacyAdoptionService {
           sourceChanged: existing !== undefined && existing.checksum !== command.sourceChecksum,
         };
       }
-      if (command.supersedeEnded !== true || existing?.status === 'IMPORTED') return conflict;
+      if (existing?.status === 'IMPORTED') return conflict;
     }
     if (
       command.approval !== undefined &&
@@ -613,7 +613,7 @@ export class LegacyAdoptionService {
       return { kind: 'KEPT_AS_HISTORY' };
     }
 
-    const decided = await this.decide(scope, command, tx, memo);
+    const decided = await this.decide(scope, command, tx, carried, memo);
     if ('kind' in decided) {
       if (decided.kind === 'READ_FAILED') {
         const ref = await this.record(
@@ -661,6 +661,7 @@ export class LegacyAdoptionService {
     scope: TenantContext,
     command: LegacyAdoptionCommand,
     tx: TransactionScope,
+    carried: boolean,
     memo?: AdoptionBatchMemo,
   ): Promise<Decision | Plan> {
     const match = command.match;
@@ -717,6 +718,8 @@ export class LegacyAdoptionService {
     if (command.expectedCustomerId !== undefined && command.expectedCustomerId !== customerId) {
       return review('CONFLICTING_EXISTING_ENTITY');
     }
+
+    if (carried && command.supersedeEnded !== true) return review('CONFLICTING_EXISTING_ENTITY');
 
     /*
      * Owner rule 2026-10-18: a product NEVER holds an account on the panel back. The order

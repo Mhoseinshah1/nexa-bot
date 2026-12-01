@@ -82,7 +82,7 @@ export class DrizzleLegacyAdoptionStore implements LegacyAdoptionStore {
       SELECT s.id AS "serviceId", s.order_id AS "orderId",
              s.customer_id AS "customerId", s.panel_id AS "panelId"
         FROM services s
-        JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
+        JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id AND o.customer_id = s.customer_id
         JOIN customers c ON c.tenant_id = s.tenant_id AND c.id = s.customer_id
        WHERE s.tenant_id = ${requireTenantId(scope)} AND s.source_ref = ${sourceRef}
          AND o.source_ref = s.source_ref AND o.origin = 'LEGACY_ADOPTION'
@@ -102,9 +102,13 @@ export class DrizzleLegacyAdoptionStore implements LegacyAdoptionStore {
     const pair = await tx.tx.execute<{ service_id: string; order_id: string }>(sql`
       SELECT s.id AS service_id, o.id AS order_id
         FROM services s
-        JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
+        JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id AND o.customer_id = s.customer_id
        WHERE s.tenant_id = ${tenantId} AND s.source_ref = ${from} AND o.source_ref = ${from}
          AND s.state = 'TERMINATED' AND s.source = 'MIRZA' AND o.origin = 'LEGACY_HISTORY'
+         AND NOT EXISTS (SELECT 1 FROM services extra WHERE extra.tenant_id = s.tenant_id
+           AND extra.source_ref = s.source_ref AND extra.id <> s.id)
+         AND NOT EXISTS (SELECT 1 FROM orders extra WHERE extra.tenant_id = o.tenant_id
+           AND extra.source_ref = o.source_ref AND extra.id <> o.id)
        FOR NO KEY UPDATE OF s, o`);
     if (pair.rows.length !== 1) return false;
     const row = pair.rows[0]!;
