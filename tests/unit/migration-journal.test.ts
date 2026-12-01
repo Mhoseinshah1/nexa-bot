@@ -96,6 +96,9 @@ describe('the migration journal', () => {
 it('keeps every SQL migration shipped in v1.1.3 byte-identical', (context) => {
   const cwd = join(__dirname, '../..');
   if (spawnSync('git', ['rev-parse', '--verify', 'refs/tags/v1.1.3'], { cwd }).status !== 0) {
+    // CI fetches tags (ci.yml `fetch-depth: 0`); a missing tag there is a broken check, not a skip.
+    if (process.env['CI'] === 'true')
+      throw new Error('v1.1.3 tag missing: the lineage check cannot run');
     console.info('Fetch v1.1.3 to check the released migration bytes.');
     context.skip();
     return;
