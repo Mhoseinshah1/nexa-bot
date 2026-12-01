@@ -9,3 +9,18 @@ it('uses the importer’s exact never-paid statuses for held names', () => {
     LEGACY_NEVER_PAID_STATUSES,
   );
 });
+
+it('treats exactly the compaction repository’s finished imports as finished', () => {
+  const migration = readFileSync('apps/api/drizzle/0355_legacy_held_name_guard.sql', 'utf8');
+  const repository = readFileSync(
+    'apps/api/src/modules/platform/legacy-compaction/infrastructure/drizzle-legacy-compaction.repository.ts',
+    'utf8',
+  );
+  const done = /const IMPORT_DONE = \[([^\]]+)\]/u.exec(repository)?.[1];
+  const expected = [...done!.matchAll(/'([^']+)'/gu)].map((match) => match[1]);
+  const used = [...migration.matchAll(/i\.status IN \(([^)]+)\)/gu)].map((match) =>
+    [...match[1]!.matchAll(/'([^']+)'/gu)].map((value) => value[1]),
+  );
+  expect(used.length).toBeGreaterThan(0);
+  for (const statuses of used) expect(statuses).toEqual(expected);
+});

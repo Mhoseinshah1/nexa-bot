@@ -141,7 +141,7 @@ export class DrizzleServiceUsernameRepository
     tx: TransactionScope,
   ): Promise<boolean> {
     const held = await tx.tx.execute<{ held: boolean }>(
-      sql`SELECT public.nexa_legacy_name_held(lower(${username})) AS held`,
+      sql`SELECT public.nexa_legacy_name_held(${panelId}::uuid, lower(${username})) AS held`,
     );
     if (held.rows[0]?.held === true) return true;
     const [row] = await tx.tx
