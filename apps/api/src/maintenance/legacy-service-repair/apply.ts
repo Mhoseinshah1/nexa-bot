@@ -106,7 +106,7 @@ export async function applyRepair(input: {
     trialReason: args.trialReason,
     overCapacity: Object.fromEntries([...args.overCapacity].sort()),
   };
-  const authorizationSha256 = sha256(JSON.stringify(authorization));
+  const approvalBindingSha256 = sha256(JSON.stringify(authorization));
   const fingerprint = sha256(`legacy-service-repair:${planSha256}`);
   const run = await container.uow.run(scope, async (tx) => {
     await lockLegacyImportExclusion(tx.tx, scope.tenantId);
@@ -125,7 +125,7 @@ export async function applyRepair(input: {
       const match = await tx.tx.execute(sql`
         SELECT 1 FROM audit_logs WHERE tenant_id = ${scope.tenantId} AND entity_id = ${prior.id}
           AND action = ${AUTH_AUDIT} AND result = 'SUCCESS'
-          AND after->>'authorizationSha256' = ${authorizationSha256}
+          AND after->>'approvalBindingSha256' = ${approvalBindingSha256}
       `);
       if (match.rows.length !== 1) throw new Error('APPROVAL_MISMATCH');
       return prior;
@@ -151,7 +151,7 @@ export async function applyRepair(input: {
       started.id,
       {
         ...authorization,
-        authorizationSha256,
+        approvalBindingSha256,
         approvedCount: selected.length,
       },
       tx,
@@ -163,7 +163,7 @@ export async function applyRepair(input: {
         actor,
         'legacy.service_repair.authorize_trials',
         started.id,
-        { ...authorization, authorizationSha256 },
+        { ...authorization, approvalBindingSha256 },
         tx,
       );
     return started;
@@ -185,7 +185,7 @@ export async function applyRepair(input: {
            (s.source_ref LIKE 'invoice-corrected:%') AS corrected
       FROM audit_logs a LEFT JOIN services s ON s.tenant_id = a.tenant_id AND s.id::text = a.entity_id
     WHERE a.tenant_id = ${scope.tenantId} AND a.action = ${ADOPT_AUDIT}
-      AND a.after->>'runId' = ${run.id} AND a.after->>'authorizationSha256' = ${authorizationSha256}
+      AND a.after->>'runId' = ${run.id} AND a.after->>'approvalBindingSha256' = ${approvalBindingSha256}
     `)
       ).rows,
   );
@@ -359,7 +359,7 @@ export async function applyRepair(input: {
                   outcome.serviceId,
                   {
                     ...authorization,
-                    authorizationSha256,
+                    approvalBindingSha256,
                     runId: run.id,
                     invoiceKey: key,
                     invoiceChecksum: invoice.checksum,
@@ -410,7 +410,7 @@ export async function applyRepair(input: {
         run.id,
         {
           ...authorization,
-          authorizationSha256,
+          approvalBindingSha256,
           outcomesSha256: sha256(JSON.stringify(outcomes)),
           adopted: outcomes.filter(
             (entry) => entry.outcome === 'ADOPTED' || entry.outcome === 'ALREADY_ADOPTED',
