@@ -2493,6 +2493,13 @@
       "when": 1796112847317,
       "tag": "0355_legacy_held_name_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 356,
+      "version": "7",
+      "when": 1796199247317,
+      "tag": "0356_legacy_name_guard_scopes",
+      "breakpoints": true
     }
   ]
 }

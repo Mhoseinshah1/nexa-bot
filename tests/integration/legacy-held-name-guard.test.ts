@@ -22,6 +22,7 @@ describe('legacy held-name guard (0355)', () => {
   let ctx: TestContext;
   let shared: FakeRickpanel;
   let independent: FakeRickpanel;
+  let adminB: Awaited<ReturnType<typeof createAdmin>>;
   const panels: Record<'aShared' | 'aOwn' | 'bShared' | 'bOwn', string> = {
     aShared: '',
     aOwn: '',
@@ -46,7 +47,7 @@ describe('legacy held-name guard (0355)', () => {
       username: 'held-a',
       roleKeys: ['owner'],
     });
-    const adminB = await createAdmin(ctx.container, tenantB, {
+    adminB = await createAdmin(ctx.container, tenantB, {
       username: 'held-b',
       roleKeys: ['owner'],
     });
@@ -137,6 +138,24 @@ describe('legacy held-name guard (0355)', () => {
     await ctx.container.database.db.execute(sql`
       UPDATE legacy_invoice_archive SET status = 'unpaid' WHERE invoice_key = 'h1'`);
     expect(await inUse(tenantA, panels.aShared, 'heldbound')).toBe(false);
+  });
+
+  it('still blocks a lost-create reconcile through a hostname alias of the bound panel (D10)', async () => {
+    // B configures A's physical panel by another hostname: allocation (namespace-scoped)
+    // cannot see A's hold, but reconcile checks every importing tenant and never adopts.
+    const alias = await ctx.container.panels.create(tenantB, adminActorFor(adminB), {
+      name: 'b-alias',
+      providerType: 'rickpanel',
+      baseUrl: shared.baseUrl.replace('127.0.0.2', '127.0.0.4'),
+      credentials: { username: shared.username, password: shared.password },
+      activation: {},
+      idempotencyKey: 'panel-b-alias',
+    });
+    expect(await inUse(tenantB, alias.view.panel.id, 'heldbound')).toBe(false);
+    const { rows } = await ctx.container.database.db.execute<{ held: boolean; free: boolean }>(sql`
+      SELECT public.nexa_legacy_name_held_anywhere('heldbound') AS held,
+             public.nexa_legacy_name_held_anywhere('free-name') AS free`);
+    expect(rows[0]).toEqual({ held: true, free: false });
   });
 
   it('runs as the application role and cannot be bypassed by RLS scope', async () => {

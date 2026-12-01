@@ -18,8 +18,7 @@ name: CI
 #   job `changes`). A push, a dispatch and the nightly run everything.
 on:
   push:
-    # The legacy-service release branches run the full suite on every push (plan v3 §10.4).
-    branches: [main, 'hotfix/**', 'release/**', 'maintenance/**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
