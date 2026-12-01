@@ -181,16 +181,16 @@ it('authorizes and attaches locally once, preserves money and tenant scope, and 
         '--approvals',
         '/repair/approvals.json',
       ]);
-    const run = (ownerId: string) =>
+    const run = (ownerId: string, instance = c, digest = planSha256) =>
       applyRepair({
-        container: c,
+        container: instance,
         scope: tenantA,
         actor,
         args: inputArgs(ownerId),
         plan,
-        planSha256,
+        planSha256: digest,
         approvals: {
-          planSha256,
+          planSha256: digest,
           ownerAdminId: ownerId,
           reason: 'synthetic approval',
           invoiceKeys: [key],
@@ -201,6 +201,35 @@ it('authorizes and attaches locally once, preserves money and tenant scope, and 
       });
     await expect(run(otherOwner.id)).rejects.toThrow('OWNER_REQUIRED');
     expect((await db.execute(sql`SELECT id FROM legacy_import_runs`)).rows).toEqual([]);
+    const failAudit = new Proxy(c.audit, {
+      get(target, property, receiver) {
+        if (property !== 'record') return Reflect.get(target, property, receiver);
+        return (...args: Parameters<typeof c.audit.record>) => {
+          if (args[2].action === 'legacy.service_repair.adopt')
+            throw new Error('injected audit failure');
+          return target.record(...args);
+        };
+      },
+    });
+    await expect(
+      run(owner.id, { ...c, audit: failAudit }, sha256(JSON.stringify(plan) + '\n')),
+    ).rejects.toThrow('injected audit failure');
+    expect((await db.execute(sql`SELECT id FROM services WHERE tenant_id = ${t}`)).rows).toEqual(
+      [],
+    );
+    expect(
+      (await db.execute(sql`SELECT id FROM service_username_reservations WHERE tenant_id = ${t}`))
+        .rows,
+    ).toEqual([]);
+    expect(
+      (
+        await db.execute(sql`SELECT id FROM audit_logs WHERE tenant_id = ${t}
+      AND action = 'legacy.service_repair.adopt'`)
+      ).rows,
+    ).toEqual([]);
+    expect(
+      (await db.execute(sql`SELECT status FROM legacy_import_runs WHERE tenant_id = ${t}`)).rows,
+    ).toEqual([{ status: 'FAILED' }]);
     const first = await run(owner.id);
     expect(first.outcomes).toEqual([{ key, outcome: 'ADOPTED', serviceId: expect.any(String) }]);
     expect((await run(owner.id)).outcomes[0]?.outcome).toBe('ALREADY_ADOPTED');
