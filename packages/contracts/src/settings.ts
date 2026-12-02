@@ -1808,7 +1808,7 @@ export const SETTINGS = [
       ),
     defaultValue: [],
     configures: 'service_usage_reminders',
-    zeroMeaning: 'NOT_APPLICABLE',
+    zeroMeaning: 'LITERAL',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     consumer: 'ACTIVE',
