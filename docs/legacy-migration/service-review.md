@@ -104,7 +104,9 @@ only the review columns (`legacy.services.decide`), each decision ONE conditiona
 its from-states AND the version the operator saw, inside a transaction that re-checks the
 session and permission, reads `ScopeActivityReader`, takes the invoice's advisory lock (the one
 P6 takes first), refuses an invoice the map already holds as a service, is idempotent by key and
-audited (codes and ids only; DENIED too). `version` advances on every decision and whenever a
+audited (codes and ids only; DENIED too). The audit row names its invoice by a tenant-scoped
+SHA-256 of the invoice key (`invoiceKeySha256`) and the `invoiceChecksum`, never the key itself, so
+a decision can be matched to the cleanup's archive extract after the candidates are dropped. `version` advances on every decision and whenever a
 run changes something a decision rests on (outcome, blocker, checksum, evidence, archive link,
 service, state) — never for the run id alone. A KEEP and an adoption of the same invoice are
 serialised by that lock: P6 re-reads `KEPT_AS_HISTORY` under it and adopts nothing.

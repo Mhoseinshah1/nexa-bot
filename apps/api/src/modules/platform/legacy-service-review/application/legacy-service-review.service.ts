@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   LEGACY_SERVICE_OUTCOMES,
   LEGACY_SERVICE_REOPENABLE_STATES,
@@ -371,8 +372,8 @@ export class LegacyServiceReviewService {
             action: spec.action,
             entityType: ENTITY,
             entityId: id,
-            before: decisionView(before),
-            after: decisionView(after),
+            before: decisionView(scope.tenantId, before),
+            after: decisionView(scope.tenantId, after),
             result: 'SUCCESS',
           },
           tx,
@@ -428,12 +429,28 @@ function notInState(state: LegacyServiceReviewState): Error {
 }
 
 /**
- * What a decision audit row records: codes, NEXA ids, the checksum bound and the version —
- * never the invoice key's owner, a username or a Telegram id (the candidate holds none).
+ * The invoice a decision audit row is about, without the invoice key itself (an audit row never
+ * carries a legacy invoice key or a Telegram id — Item 9's rule). A2 (D14): after the cleanup
+ * drops the candidates, a decision is rebuilt by recomputing this from the archive extract's
+ * invoice keys. Domain-separated and tenant-scoped, so one tenant's fingerprints match nothing
+ * in another's.
  */
-function decisionView(row: LegacyServiceCandidateRecord): Record<string, unknown> {
+export function auditInvoiceKeySha256(tenantId: string, invoiceKey: string): string {
+  return createHash('sha256')
+    .update(`nexa.legacy-service-candidate.invoice-key.v1\u0000${tenantId}\u0000${invoiceKey}`)
+    .digest('hex');
+}
+
+/**
+ * What a decision audit row records: codes, NEXA ids, the invoice-key fingerprint, the checksum
+ * bound and the version — never the invoice key, a username or a Telegram id.
+ */
+function decisionView(
+  tenantId: string,
+  row: LegacyServiceCandidateRecord,
+): Record<string, unknown> {
   return {
-    invoiceKey: row.invoiceKey,
+    invoiceKeySha256: auditInvoiceKeySha256(tenantId, row.invoiceKey),
     invoiceChecksum: row.invoiceChecksum,
     reviewState: row.reviewState,
     outcome: row.outcome,
