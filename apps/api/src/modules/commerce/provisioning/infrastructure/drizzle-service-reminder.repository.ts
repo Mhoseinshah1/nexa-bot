@@ -1,5 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm';
 import {
+  BYTES_PER_GB,
   EXPIRY_DAY_MIN_NOTICE_MS,
   EXPIRY_REMINDER_KINDS,
   EXPIRY_REMINDER_STATES,
@@ -19,6 +20,7 @@ import { importedUnmeasuredUsageNotice } from '../../../../infrastructure/persis
 import { importedServiceNoticeRefused } from '../../../../infrastructure/persistence/imported-notice-guard.js';
 import type {
   ServiceReminderBasis,
+  UsageCandidateThresholds,
   ServiceReminderCandidate,
   ServiceReminderRaise,
   ServiceReminderRepository,
@@ -35,6 +37,7 @@ interface CandidateRow {
   readonly expires_at: string | null;
   readonly traffic_limit_bytes: string;
   readonly traffic_used_bytes: string;
+  readonly absolute_usage_baseline_remaining_bytes?: string | null;
   /** WP-A9: the expiry query only. */
   readonly expiry_day_starts_at?: string | null;
   /** Round 4 PR-H: the import baseline for the current period (`IMPORT_BASELINE_COLUMNS`). */
@@ -98,6 +101,10 @@ const REMINDERS_OPTED_OUT_COLUMN = sql`
 function toCandidate(row: CandidateRow): ServiceReminderCandidate {
   const limit = BigInt(row.traffic_limit_bytes);
   return {
+    absoluteUsageBaselineRemainingBytes:
+      row.absolute_usage_baseline_remaining_bytes == null
+        ? null
+        : BigInt(row.absolute_usage_baseline_remaining_bytes),
     serviceId: row.id,
     customerId: row.customer_id as UserId,
     providerUsername: row.provider_username,
@@ -268,14 +275,42 @@ export class DrizzleServiceReminderRepository implements ServiceReminderReposito
    */
   async listUsageCandidates(
     scope: TenantContext,
-    percent: { readonly lowest: number; readonly high: number; readonly full: number },
+    thresholds: UsageCandidateThresholds,
     limit: number,
     tx: TransactionScope,
   ): Promise<readonly ServiceReminderCandidate[]> {
     const tenantId = requireTenantId(scope);
+    const absolute = 'remainingBytes' in thresholds;
+    const reaches = (slot: 'lowest' | 'high' | 'full') => {
+      if (!absolute)
+        return sql`s.traffic_used_bytes * 100 >= s.traffic_limit_bytes * ${thresholds[slot]}`;
+      const offset = slot === 'lowest' ? 0 : slot === 'high' ? 1 : 2;
+      const bytes = thresholds.remainingBytes[offset];
+      return bytes === undefined
+        ? sql`FALSE`
+        : sql`(
+        s.traffic_limit_bytes - s.traffic_used_bytes <= ${bytes}
+        AND s.absolute_usage_baseline_remaining_bytes > ${bytes}
+      )`;
+    };
+    const epoch = absolute
+      ? sql`AND s.absolute_usage_setting_updated_at = (
+      SELECT cfg.updated_at FROM setting_values cfg
+      WHERE cfg.tenant_id = ${tenantId} AND cfg.setting_key = 'reminders.usage_remaining_gb'
+        AND cfg.value = ${JSON.stringify(thresholds.remainingBytes.map((value) => Number(value / BYTES_PER_GB)))}::jsonb
+    )`
+      : sql``;
+    const anyReached = absolute
+      ? sql`s.traffic_limit_bytes - s.traffic_used_bytes <= ${thresholds.remainingBytes[0] ?? 0n}
+        AND (${reaches('lowest')} OR ${reaches('high')} OR ${reaches('full')})`
+      : reaches('lowest');
+    const priority = absolute
+      ? sql`s.traffic_limit_bytes - s.traffic_used_bytes ASC`
+      : sql`(s.traffic_used_bytes * 100) / s.traffic_limit_bytes DESC`;
     const result = await this.exec(tx).execute(sql`
       SELECT s.id, s.customer_id, s.provider_username, s.expires_at,
              s.traffic_limit_bytes, s.traffic_used_bytes,
+             s.absolute_usage_baseline_remaining_bytes,
              ${IMPORT_BASELINE_COLUMNS},
              ${REMINDERS_OPTED_OUT_COLUMN}
       FROM services s
@@ -284,22 +319,23 @@ export class DrizzleServiceReminderRepository implements ServiceReminderReposito
         AND s.state = ANY(${sql.param([...USAGE_REMINDER_STATES])}::text[])
         AND s.traffic_limit_bytes > 0
         AND s.usage_synced_at IS NOT NULL
-        AND s.traffic_used_bytes * 100 >= s.traffic_limit_bytes * ${percent.lowest}
+        ${epoch}
+        AND ${anyReached}
         AND NOT EXISTS (
           SELECT 1 FROM service_reminders r
           WHERE r.tenant_id = s.tenant_id
             AND r.service_id = s.id
             AND r.kind = CASE
-              WHEN s.traffic_used_bytes * 100 >= s.traffic_limit_bytes * ${percent.full}
+              WHEN ${reaches('full')}
                 THEN 'USAGE_FINAL'
-              WHEN s.traffic_used_bytes * 100 >= s.traffic_limit_bytes * ${percent.high}
+              WHEN ${reaches('high')}
                 THEN 'USAGE_SECOND'
               ELSE 'USAGE_FIRST'
             END
             AND r.basis_expires_at IS NOT DISTINCT FROM s.expires_at
             AND r.basis_traffic_limit_bytes = s.traffic_limit_bytes
         )
-      ORDER BY (s.traffic_used_bytes * 100) / s.traffic_limit_bytes DESC, s.id ASC
+      ORDER BY ${priority}, s.id ASC
       LIMIT ${limit}
     `);
     return (result.rows as unknown as CandidateRow[]).map(toCandidate);

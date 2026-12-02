@@ -5,6 +5,8 @@ import {
   SERVICE_REMINDER_NOTIFICATION_KINDS,
   SERVICE_REMINDER_SWEEP_LIMIT,
   expiryReminderDue,
+  BYTES_PER_GB,
+  USAGE_REMINDER_KINDS,
   usageRemindersReached,
   systemJobActor,
   type AuditWriter,
@@ -658,6 +660,11 @@ export class ServiceReminderService {
       'reminders.expiry_second_days',
       tx,
     );
+    const usageRemainingGb = await settings.valueOf<readonly number[]>(
+      scope,
+      'reminders.usage_remaining_gb',
+      tx,
+    );
     const usageFirstPercent = await settings.valueOf<number>(
       scope,
       'reminders.usage_first_percent',
@@ -678,6 +685,7 @@ export class ServiceReminderService {
       expiredNoticeEnabled,
       expiryDayEnabled,
       usageEnabled,
+      usageRemainingGb: usageRemainingGb ?? [],
       expiryEarlyDays,
       expiryFirstDays,
       expirySecondDays,
@@ -816,11 +824,13 @@ export class ServiceReminderService {
     if (!thresholds.usageEnabled) return 0;
     const candidates = await this.deps.reminders.listUsageCandidates(
       scope,
-      {
-        lowest: thresholds.usageFirstPercent,
-        high: thresholds.usageSecondPercent,
-        full: thresholds.usageFinalPercent,
-      },
+      thresholds.usageRemainingGb !== undefined && thresholds.usageRemainingGb.length > 0
+        ? { remainingBytes: thresholds.usageRemainingGb.map((gb) => BigInt(gb) * BYTES_PER_GB) }
+        : {
+            lowest: thresholds.usageFirstPercent,
+            high: thresholds.usageSecondPercent,
+            full: thresholds.usageFinalPercent,
+          },
       SERVICE_REMINDER_SWEEP_LIMIT,
       tx,
     );
@@ -832,7 +842,13 @@ export class ServiceReminderService {
         candidate.trafficUsedBytes,
         candidate.trafficLimitBytes,
         thresholds,
-      );
+      ).filter((kind) => {
+        const absolute = thresholds.usageRemainingGb;
+        if (absolute === undefined || absolute.length === 0) return true;
+        const gb = absolute[USAGE_REMINDER_KINDS.indexOf(kind)];
+        const baseline = candidate.absoluteUsageBaselineRemainingBytes;
+        return gb !== undefined && baseline != null && baseline > BigInt(gb) * BYTES_PER_GB;
+      });
       const due = reached[0];
       if (due === undefined) continue;
       /*

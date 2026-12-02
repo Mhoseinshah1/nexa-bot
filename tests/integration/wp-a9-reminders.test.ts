@@ -433,6 +433,29 @@ describe('WP-A9 reminders', () => {
     expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
   });
 
+  it('switches to absolute traffic thresholds without replaying old low readings', async () => {
+    const existing = await service({ expiresInDays: 30, usedBytes: 47n * GIGABYTE });
+    const crossing = await service({ expiresInDays: 30, usedBytes: 19n * GIGABYTE });
+    expect(await setSetting('reminders.usage_remaining_gb', [20, 10, 5])).toBeNull();
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
+    const refresh = (id: string, used: bigint) =>
+      ctx.container.database.db.execute(sql`
+      UPDATE services SET traffic_used_bytes = ${used}, usage_synced_at = now() WHERE id = ${id}
+    `);
+    await refresh(existing, 47n * GIGABYTE);
+    await refresh(crossing, 46n * GIGABYTE);
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 1 });
+    const told = await toldAbout();
+    expect(told.has(existing)).toBe(false);
+    expect(told.get(crossing)).toBe('SERVICE_USAGE_FINAL');
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
+    await deliver();
+    expect(
+      sends.find((entry) => entry.templateKey === 'bot.service.usage_final')?.values
+        .remainingTraffic,
+    ).toBe(4n * GIGABYTE);
+  });
+
   it('warns at 20%, 10% and 5% remaining, and says so in the message', async () => {
     const below = await service({ expiresInDays: 30, usedBytes: (ALLOWANCE * 79n) / 100n });
     const twenty = await service({ expiresInDays: 30, usedBytes: (ALLOWANCE * 80n) / 100n });

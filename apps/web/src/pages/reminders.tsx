@@ -8,6 +8,7 @@ import {
   QUIET_HOURS_TIME_PATTERN,
   USAGE_REMINDER_PERCENT_MAX,
   quietHoursMinuteOfDay,
+  settingDefinition,
   usageRemainingPercent,
   type FeatureFlagResponse,
   type MoneyWire,
@@ -48,6 +49,7 @@ import { ErrorReport } from './settings';
 import { TemplateCard } from './content';
 import { featurePresentation } from './features-catalogue';
 import { ConfirmDialog, confirmDialogOpen } from '../ui/confirm-dialog';
+import { latinDigits } from '../ui/jalali';
 
 /**
  * WP-A9: the reminders screen — every automated customer reminder on one page.
@@ -88,6 +90,7 @@ const USAGE_ROWS = [
   ['reminders.usage_second_percent', 'web.reminders_usage_second'],
   ['reminders.usage_final_percent', 'web.reminders_usage_final'],
 ] as const;
+const ABSOLUTE_USAGE_SETTING = 'reminders.usage_remaining_gb';
 const USAGE_SETTINGS = USAGE_ROWS.map(([key]) => key);
 
 export function RemindersPage({
@@ -122,6 +125,8 @@ export function RemindersPage({
     typeof first?.value === 'number' &&
     early.value > 0 &&
     early.value <= first.value;
+  const absoluteUsage = settingOf(ABSOLUTE_USAGE_SETTING);
+  const absoluteThresholds = Array.isArray(absoluteUsage?.value) ? absoluteUsage.value : [];
   const selling = (settingOf('sales.currency')?.value ?? 'IRT') as SalesCurrencyCode;
 
   const { dirty, report } = useDirtySet();
@@ -229,31 +234,38 @@ export function RemindersPage({
       hint: t('web.reminders_usage_hint'),
       main: { key: 'service_usage_reminders', label: t('web.reminders_flag_usage') },
       flags: ['service_usage_reminders'],
-      keys: USAGE_SETTINGS,
+      keys: [ABSOLUTE_USAGE_SETTING, ...USAGE_SETTINGS],
       templates: USAGE_TEMPLATES,
-      summary: (
-        <>
-          <bdi dir="rtl">{USAGE_SETTINGS.map(remaining).join(' · ')}</bdi>{' '}
-          {t('web.reminders_unit_percent')}
-        </>
-      ),
+      summary:
+        absoluteThresholds.length > 0 ? (
+          <>
+            {absoluteThresholds.join(' · ')} {t('web.reminders_absolute_gb_unit')}
+          </>
+        ) : (
+          <>
+            <bdi dir="rtl">{USAGE_SETTINGS.map(remaining).join(' · ')}</bdi>{' '}
+            {t('web.reminders_unit_percent')}
+          </>
+        ),
       body: (
         <>
-          {USAGE_ROWS.map(([settingKey, label]) => (
-            <NumberRow
-              key={settingKey}
-              setting={settingOf(settingKey)}
-              label={t(label)}
-              hint={t('web.reminders_usage_values_hint')}
-              unit={t('web.reminders_unit_percent')}
-              min={0}
-              max={USAGE_REMINDER_PERCENT_MAX - 1}
-              // Stored as percent USED; shown and typed as percent REMAINING.
-              toShown={usageRemainingPercent}
-              toStored={usageRemainingPercent}
-              mayEdit={mayEdit}
-            />
-          ))}
+          <AbsoluteUsageRow setting={absoluteUsage} mayEdit={mayEdit} />
+          {absoluteThresholds.length === 0 &&
+            USAGE_ROWS.map(([settingKey, label]) => (
+              <NumberRow
+                key={settingKey}
+                setting={settingOf(settingKey)}
+                label={t(label)}
+                hint={t('web.reminders_usage_values_hint')}
+                unit={t('web.reminders_unit_percent')}
+                min={0}
+                max={USAGE_REMINDER_PERCENT_MAX - 1}
+                // Stored as percent USED; shown and typed as percent REMAINING.
+                toShown={usageRemainingPercent}
+                toStored={usageRemainingPercent}
+                mayEdit={mayEdit}
+              />
+            ))}
         </>
       ),
     },
@@ -823,6 +835,81 @@ function rangeText(min: number, max: number): string {
  * `toShown` and `toStored` are the presentation conversion and nothing else; the server's
  * schema and guard decide validity, and a refusal is shown in its own words.
  */
+function AbsoluteUsageRow({
+  setting,
+  mayEdit,
+}: {
+  setting: ResolvedSettingResponse | undefined;
+  mayEdit: boolean;
+}) {
+  const { draft, setDraft, unsaved, discard, expectedVersion, adopt, followConflict } = useRowDraft(
+    setting,
+    (value) => (Array.isArray(value) ? value.join(', ') : ''),
+  );
+  const refresh = useRefresh();
+  const submission = useSubmissionKey();
+  const label = t('web.reminders_absolute_gb');
+  const toasts = useSaveToasts(label);
+  const save = useMutation({
+    mutationFn: (command: {
+      idempotencyKey: string;
+      value: readonly number[];
+      expectedVersion: number | null;
+    }) => saveSetting({ key: ABSOLUTE_USAGE_SETTING, ...command }),
+    onSuccess: async (result) => {
+      submission.settle();
+      adopt(result.setting);
+      toasts.saved(result.changed);
+      await refresh();
+    },
+    onError: (error: unknown) => {
+      submission.settleOn(error);
+      followConflict(error);
+      toasts.failed(error);
+      void refresh();
+    },
+  });
+  useReportDirty(ABSOLUTE_USAGE_SETTING, unsaved);
+  if (setting === undefined) return null;
+  const text = latinDigits(draft).trim();
+  const values =
+    text === ''
+      ? []
+      : text.split(/[,،]/u).map((token) => (/^\d+$/u.test(token.trim()) ? Number(token) : NaN));
+  const valid = settingDefinition(ABSOLUTE_USAGE_SETTING).schema.safeParse(values).success;
+  const id = 'reminder-usage-absolute';
+  return (
+    <RowShell
+      id={id}
+      label={label}
+      hint={t('web.reminders_absolute_gb_hint')}
+      problem={valid ? null : t('web.reminders_absolute_gb_invalid')}
+      unsaved={unsaved}
+      onDiscard={discard}
+      mayEdit={mayEdit}
+      canSave={valid}
+      saving={save.isPending}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!valid) return;
+        const command = { value: values, expectedVersion };
+        save.mutate({ ...command, idempotencyKey: submission.current(command) });
+      }}
+      field={
+        <input
+          className="input"
+          id={id}
+          dir="ltr"
+          value={draft}
+          disabled={!mayEdit}
+          aria-invalid={!valid}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      }
+    />
+  );
+}
+
 function NumberRow({
   setting,
   label,
