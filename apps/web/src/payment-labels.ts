@@ -79,6 +79,7 @@ export const OUTCOME_UNKNOWN_REASON_LABELS: Readonly<Record<string, WebKey>> = {
 export const PAYMENT_EVIDENCE_KIND_LABELS: Readonly<Record<PaymentEvidenceKind, WebKey>> = {
   OPERATOR_REVIEW: 'web.pay_evidence_operator_review',
   WALLET_DEBIT: 'web.pay_evidence_wallet_debit',
+  AUTHORIZED_ZERO_PRICE: 'web.pay_evidence_authorized_zero_price',
   GATEWAY_CALLBACK: 'web.pay_evidence_gateway_callback',
   RECONCILIATION: 'web.pay_evidence_reconciliation',
   GATEWAY_INQUIRY: 'web.pay_evidence_gateway_inquiry',

@@ -1045,19 +1045,15 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.service.expired':
     '{icon:inactive} اعتبار سرویس «{service}» در {expiresAt} به پایان رسید.\n' +
     'از بخش «🛍 سرویس های من» می‌توانید آن را تمدید کنید.',
-  /*
-   * WP-A9: the usage sentences speak in traffic REMAINING, as the thresholds now do, and
-   * the final one no longer says the traffic ran out — its default is 5% remaining. At a
-   * stored 100% it reads «۰ درصد باقی مانده», which is the same fact.
-   */
+  /* The usage templates show measured remaining traffic and the original allowance. */
   'bot.service.usage_first':
-    '{icon:traffic} تنها {remainingPercent} درصد از حجم سرویس «{service}» باقی مانده است ({usedTraffic} از {totalTraffic} مصرف شده).\n' +
+    '{icon:traffic} تنها {remainingTraffic} از حجم سرویس «{service}» باقی مانده است ({usedTraffic} از {totalTraffic} مصرف شده).\n' +
     'در صورت نیاز می‌توانید از بخش «🛍 سرویس های من» حجم اضافه کنید.',
   'bot.service.usage_second':
-    '{icon:traffic} تنها {remainingPercent} درصد از حجم سرویس «{service}» باقی مانده است ({usedTraffic} از {totalTraffic} مصرف شده).\n' +
+    '{icon:traffic} تنها {remainingTraffic} از حجم سرویس «{service}» باقی مانده است ({usedTraffic} از {totalTraffic} مصرف شده).\n' +
     'برای جلوگیری از قطع شدن، از بخش «🛍 سرویس های من» حجم اضافه کنید.',
   'bot.service.usage_final':
-    '{icon:traffic} حجم سرویس «{service}» رو به پایان است: {remainingPercent} درصد باقی مانده ({usedTraffic} از {totalTraffic} مصرف شده).\n' +
+    '{icon:traffic} حجم سرویس «{service}» رو به پایان است: {remainingTraffic} باقی مانده ({usedTraffic} از {totalTraffic} مصرف شده).\n' +
     'از بخش «🛍 سرویس های من» می‌توانید حجم اضافه کنید.',
   /* WP-A9: the week-out warning and the day of expiry. */
   'bot.service.expiry_early':

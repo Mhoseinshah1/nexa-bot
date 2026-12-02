@@ -5,6 +5,12 @@
  */
 export const WEB_FA_SETTINGS = {
   // Settings
+  'web.reminders_absolute_gb': 'آستانه‌های حجم باقی‌مانده (گیگابایت)',
+  'web.reminders_absolute_gb_hint':
+    'حداکثر سه عدد صحیح مثبت، از بزرگ به کوچک، با ویرگول جدا کنید. هر گیگابایت برابر 1024 مگابایت است. مقدار خالی، تنظیمات درصدی فعلی را نگه می‌دارد.',
+  'web.reminders_absolute_gb_invalid':
+    'آستانه‌ها باید اعداد صحیح مثبت، متمایز و به ترتیب نزولی باشند.',
+  'web.reminders_absolute_gb_unit': 'گیگابایت',
   'web.settings_title': 'تنظیمات',
   'web.settings_categories_label': 'دسته‌بندی تنظیمات',
   'web.settings_about_fold': 'دربارهٔ این صفحه',

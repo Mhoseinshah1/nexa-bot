@@ -47,6 +47,13 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
       'ON "panels" USING btree ("tenant_id","created_at","id") WHERE status <> \'ARCHIVED\'',
   },
   {
+    name: 'services_absolute_usage_remaining_idx',
+    definition:
+      'ON "services" USING btree ("tenant_id", "absolute_usage_setting_updated_at", ' +
+      '((traffic_limit_bytes - traffic_used_bytes)), "id") ' +
+      'WHERE (absolute_usage_setting_updated_at IS NOT NULL) AND (traffic_limit_bytes > 0) AND (usage_synced_at IS NOT NULL)',
+  },
+  {
     /*
      * The alerts pagination keyset: `(tenant_id, first_seen_at, id)`.
      *

@@ -230,6 +230,7 @@ export class CheckoutService {
     customerId: UserId,
     total: Money,
   ): Promise<readonly CheckoutRoute[]> {
+    if (total.amountMinor === 0n) return [];
     const routes = await this.visibleOrderRoutes(scope, customerId, total);
     const manualOffered = await this.manualOfferedTo(scope, customerId);
     const offered: CheckoutRoute[] = [];
@@ -358,6 +359,7 @@ export class CheckoutService {
     total: Money,
     provider: PaymentGatewayProvider | null,
   ): Promise<PaymentGatewayProvider | null> {
+    if (total.amountMinor === 0n) return null;
     const routes =
       provider === null
         ? await this.deps.routes.routesFor(scope, customerId, 'SERVICE_PURCHASE', total)
@@ -429,6 +431,12 @@ export class CheckoutService {
     order: OrderRecord,
     idempotencyKey: string,
   ): Promise<ManualTransferInstruction> {
+    if (order.totals.total.amountMinor === 0n) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.PAYMENT_METHOD_UNAVAILABLE,
+        'Card to card is not offered for this order.',
+      );
+    }
     if (order.state === 'DRAFT') {
       if (!(await this.deps.payments.manualTransferOffered(scope))) {
         throw errors.conflict(

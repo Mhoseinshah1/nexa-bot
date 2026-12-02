@@ -328,12 +328,13 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     tx?: unknown,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
+    const zeroPrice = confirmation.evidenceKind === 'AUTHORIZED_ZERO_PRICE';
     const rows = await this.exec(tx)
       .update(payments)
       .set({
         state: 'CONFIRMED',
-        evidenceKind: confirmation.evidenceKind,
-        evidenceNote: confirmation.evidenceNote,
+        evidenceKind: zeroPrice ? 'RECONCILIATION' : confirmation.evidenceKind,
+        evidenceNote: zeroPrice ? 'AUTHORIZED_ZERO_PRICE' : confirmation.evidenceNote,
         confirmedByAdminId: confirmation.confirmedByAdminId,
         confirmedAt: confirmation.confirmedAt,
         updatedAt: now,
@@ -1300,6 +1301,24 @@ type Row = {
   updatedAt: Date;
 };
 
+/** The explicit marker keeps persisted evidence readable by the v1.2.0 web client. */
+export function readPaymentEvidence(row: {
+  readonly method: string;
+  readonly amount: bigint;
+  readonly evidenceKind: string | null;
+  readonly evidenceNote: string | null;
+}): PaymentEvidenceKind | null {
+  if (
+    row.method === 'WALLET' &&
+    row.amount === 0n &&
+    row.evidenceKind === 'RECONCILIATION' &&
+    row.evidenceNote === 'AUTHORIZED_ZERO_PRICE'
+  ) {
+    return 'AUTHORIZED_ZERO_PRICE';
+  }
+  return row.evidenceKind as PaymentEvidenceKind | null;
+}
+
 function toRecord(row: Row): PaymentRecord {
   return {
     id: row.id as PaymentId,
@@ -1313,7 +1332,7 @@ function toRecord(row: Row): PaymentRecord {
     amount: money(row.amount, row.currency as CurrencyCode),
     reference: row.reference,
     code: row.code,
-    evidenceKind: row.evidenceKind as PaymentEvidenceKind | null,
+    evidenceKind: readPaymentEvidence(row),
     evidenceNote: row.evidenceNote,
     externalReference: row.externalReference,
     confirmedAt: row.confirmedAt,

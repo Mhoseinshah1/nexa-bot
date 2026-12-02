@@ -1,3 +1,4 @@
+import { resellerAddonPriceRowsSchema, resellerAddonPriceResultSchema } from '@nexa/contracts';
 import {
   HOSTED_BACKUP_ROUTES,
   type HostedBackupResponse,
@@ -3897,6 +3898,35 @@ export function replaceResellerTierGrants(
  * Round 4 PR-G: one keyset page of a tier's price table — every product, by category then
  * product, beside the tier's price for it. `catalog.view` and `resellers.view` on the server.
  */
+export type ResellerAddonPriceTarget = {
+  readonly kind: 'tier' | 'individual';
+  readonly id: string;
+};
+
+function resellerAddonPricePath(target: ResellerAddonPriceTarget): string {
+  const collection = target.kind === 'tier' ? 'reseller-tiers' : 'resellers';
+  return `/${collection}/${encodeURIComponent(target.id)}/addon-prices`;
+}
+
+export function fetchResellerAddonPrices(target: ResellerAddonPriceTarget, ids: readonly string[]) {
+  const query = new URLSearchParams({ ids: ids.join(',') });
+  return authedGet(`${resellerAddonPricePath(target)}?${query}`, resellerAddonPriceRowsSchema);
+}
+
+export function saveResellerAddonPrices(
+  target: ResellerAddonPriceTarget,
+  body: {
+    readonly idempotencyKey: string;
+    readonly prices: readonly {
+      readonly addonId: string;
+      readonly price: { readonly amountMinor: string; readonly currency: CurrencyCode } | null;
+      readonly authorizeZero?: boolean;
+    }[];
+  },
+) {
+  return post(resellerAddonPricePath(target), body, resellerAddonPriceResultSchema);
+}
+
 export function fetchResellerTierPrices(
   tierId: string,
   query: { cursor?: string; limit?: number; categoryId?: string } = {},

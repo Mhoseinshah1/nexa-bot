@@ -1159,6 +1159,109 @@ describe('the mini-app surface', () => {
       },
     );
 
+    it('buys authorized zero-cost traffic and time through the Mini App with an empty wallet', async () => {
+      const c = ctx.container;
+      const productId = await product(await marzbanPanel());
+      const token = await sessionFor(700204);
+      const customerId = await customerIdOf(700204);
+      await credit(customerId, 250_000n);
+      const opened = await call(token, 'POST', MINIAPP_ROUTES.orders, {}, { productId });
+      const order = miniAppOrderSchema.parse(JSON.parse(opened.body));
+      expect(
+        (await call(token, 'POST', MINIAPP_ROUTES.orderPayWallet, { orderId: order.id }))
+          .statusCode,
+      ).toBe(201);
+      await c.provisionerLoop.tick();
+      const repository = new DrizzleServiceRepository(c.database.db);
+      const current = await repository.findByOrderId(tenantA, order.id as OrderId);
+      if (current === null) throw new Error('no service');
+      const tier = await c.resellersAdmin.createTier(tenantA, owner, {
+        idempotencyKey: 'mini-free-tier',
+        write: {
+          name: 'Mini App free package fixtures',
+          pricingMode: 'LIST_PRICE',
+          discountPercentage: null,
+          creditLimit: money(0n, 'IRT'),
+        },
+      });
+      await c.resellersAdmin.replaceGrants(tenantA, owner, {
+        idempotencyKey: 'mini-free-grants',
+        tierId: tier.id,
+        grants: (['OPERATION', 'PRODUCT', 'PANEL', 'BOT'] as const).map((kind) => ({
+          kind,
+          subject: null,
+        })),
+      });
+      await c.resellersAdmin.register(tenantA, owner, {
+        idempotencyKey: 'mini-free-reseller',
+        customerId,
+        write: {
+          tierId: tier.id,
+          pricingMode: 'TIER',
+          discountPercentage: null,
+          creditLimit: null,
+        },
+      });
+      for (const kind of ['ADD_TIME', 'ADD_TRAFFIC'] as const) {
+        const addon = await c.serviceAddons.create(tenantA, owner, {
+          idempotencyKey: `mini-free-${kind}`,
+          draft: {
+            kind,
+            title: 'Extra',
+            sortOrder: 10,
+            specification:
+              kind === 'ADD_TRAFFIC'
+                ? { kind, trafficBytes: 5n * GIB, durationDays: null }
+                : { kind, trafficBytes: null, durationDays: 7 },
+            price: money(50_000n, 'IRT'),
+          },
+        });
+        await c.serviceAddons.activate(tenantA, owner, {
+          addonId: addon.id,
+          idempotencyKey: `mini-free-activate-${kind}`,
+        });
+        await c.resellersAdmin.setAddonPrices(
+          tenantA,
+          owner,
+          { customerId },
+          {
+            idempotencyKey: `mini-free-price-${kind}`,
+            prices: [{ addonId: addon.id, price: money(0n, 'IRT'), authorizeZero: true }],
+          },
+        );
+        const offer = await call(token, 'GET', MINIAPP_ROUTES.serviceOffer, {
+          serviceId: current.id,
+          kind,
+        });
+        expect(offer.statusCode, offer.body).toBe(200);
+        expect(
+          miniAppServiceOfferSchema.parse(JSON.parse(offer.body)).options[0]?.price.amountMinor,
+        ).toBe('0');
+        const quoted = await call(
+          token,
+          'POST',
+          MINIAPP_ROUTES.serviceQuote,
+          { serviceId: current.id },
+          { kind, addonId: addon.id },
+        );
+        expect(quoted.statusCode, quoted.body).toBe(201);
+        const addonOrder = miniAppOrderSchema.parse(JSON.parse(quoted.body));
+        const paid = await call(token, 'POST', MINIAPP_ROUTES.orderPayWallet, {
+          orderId: addonOrder.id,
+        });
+        expect(paid.statusCode, paid.body).toBe(201);
+        await c.provisionerLoop.tick();
+      }
+      expect(await ledgerOf(customerId)).toEqual([
+        { direction: 'DEBIT', reason: 'PURCHASE', amount: '250000' },
+      ]);
+      const after = await repository.findById(tenantA, current.id);
+      expect(after?.trafficLimitBytes).toBe(current.trafficLimitBytes + 5n * GIB);
+      expect(after?.expiresAt?.getTime()).toBe(
+        (current.expiresAt?.getTime() ?? 0) + 7 * 86_400_000,
+      );
+    });
+
     it('refuses a wallet payment the balance does not cover, before confirming anything', async () => {
       const panelId = await marzbanPanel();
       const productId = await product(panelId);

@@ -1,8 +1,13 @@
+import { z } from 'zod';
 import { Body, Controller, Get, Inject, Param, Post, Put, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
   CONTROL_ERROR_CODES,
+  CURRENCY_CODES,
+  MAX_MONEY_AMOUNT_MINOR,
+  RESELLER_TIER_PRICES_WRITE_MAX,
+  uuidV7Schema,
   RESELLER_MINIMUM_ROUTES,
   RESELLER_ROUTES,
   RESELLER_TIER_ROUTES,
@@ -44,6 +49,7 @@ import {
   type ResellerAdminTrials,
   type ResellerTierTarget,
 } from '@nexa/contracts';
+import type { AddonPriceView } from '../../modules/commerce/resellers/application/reseller-admin.service.js';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
 import { singleValued } from './query.js';
@@ -70,6 +76,31 @@ import type { AuditHistoryRecord } from '../../modules/platform/audit/applicatio
  * `ResellerAdminService`, so nothing is protected by the Web Admin not drawing a button.
  * Every path is a literal, never a client URL builder called with `':id'`.
  */
+const addonPriceEditsSchema = z.object({
+  idempotencyKey: z.string().min(8).max(255),
+  prices: z
+    .array(
+      z.object({
+        addonId: uuidV7Schema,
+        authorizeZero: z.boolean().optional(),
+        price: z
+          .object({
+            amountMinor: z
+              .string()
+              .regex(/^(?:0|[1-9]\d{0,18})$/u)
+              .refine(
+                (value) =>
+                  /^(?:0|[1-9]\d{0,18})$/u.test(value) && BigInt(value) <= MAX_MONEY_AMOUNT_MINOR,
+              ),
+            currency: z.enum(CURRENCY_CODES),
+          })
+          .nullable(),
+      }),
+    )
+    .min(1)
+    .max(RESELLER_TIER_PRICES_WRITE_MAX),
+});
+
 @Controller(`${API_PREFIX}`)
 export class ResellersController {
   constructor(@Inject(CONTAINER) private readonly container: Container) {}
@@ -134,6 +165,110 @@ export class ResellersController {
       grants: command.grants.map((g) => ({ kind: g.kind, subject: g.subject })),
     });
     return { tier: toTierSummary(tier) };
+  }
+
+  @Get('reseller-tiers/:id/addon-prices')
+  async tierAddonPrices(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Query('ids') ids: unknown,
+  ) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.addonPriceRows(
+      await this.container.resellersAdmin.addonPrices(
+        scope,
+        actor,
+        { tierId: id },
+        this.addonIds(ids),
+      ),
+    );
+  }
+
+  @Get('resellers/:customerId/addon-prices')
+  async resellerAddonPrices(
+    @Req() request: FastifyRequest,
+    @Param('customerId') customerId: string,
+    @Query('ids') ids: unknown,
+  ) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.addonPriceRows(
+      await this.container.resellersAdmin.addonPrices(
+        scope,
+        actor,
+        { customerId },
+        this.addonIds(ids),
+      ),
+    );
+  }
+
+  private addonIds(raw: unknown) {
+    return z
+      .array(uuidV7Schema)
+      .min(1)
+      .max(RESELLER_TIER_PRICES_WRITE_MAX)
+      .parse(z.string().max(8000).parse(raw).split(','));
+  }
+
+  private addonPriceRows(prices: ReadonlyMap<string, AddonPriceView>) {
+    const wire = (price: Money | undefined) =>
+      price === undefined
+        ? null
+        : {
+            amountMinor: price.amountMinor.toString(),
+            currency: price.currency,
+          };
+    return {
+      items: [...prices].map(([addonId, price]) => ({
+        addonId,
+        tier: wire(price.tier),
+        individual: wire(price.individual),
+        tierEffective: wire(price.tierEffective),
+        tierRule: price.tierRule ?? null,
+      })),
+    };
+  }
+
+  @Post('reseller-tiers/:id/addon-prices')
+  async setTierAddonPrices(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.resellersAdmin.setAddonPrices(
+      scope,
+      actor,
+      { tierId: id },
+      this.addonEdits(body),
+    );
+  }
+
+  @Post('resellers/:customerId/addon-prices')
+  async setResellerAddonPrices(
+    @Req() request: FastifyRequest,
+    @Param('customerId') customerId: string,
+    @Body() body: unknown,
+  ) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.resellersAdmin.setAddonPrices(
+      scope,
+      actor,
+      { customerId },
+      this.addonEdits(body),
+    );
+  }
+
+  private addonEdits(body: unknown) {
+    const command = addonPriceEditsSchema.parse(body);
+    return {
+      idempotencyKey: command.idempotencyKey,
+      prices: command.prices.map((edit) => ({
+        addonId: edit.addonId,
+        ...(edit.authorizeZero === true ? { authorizeZero: true } : {}),
+        price:
+          edit.price === null ? null : money(BigInt(edit.price.amountMinor), edit.price.currency),
+      })),
+    };
   }
 
   /** Round 4 PR-G: one keyset page of the tier's price table. */

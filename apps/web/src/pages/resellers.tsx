@@ -1,3 +1,4 @@
+import { ResellerAddonPrices } from './reseller-addon-prices';
 import { useState, type FormEvent } from 'react';
 import { ListFilterBar } from '../ui/filter-bar';
 import { Drawer, Menu, Modal } from '../ui/overlays';
@@ -335,6 +336,7 @@ export function ResellersPage({
    * Each of those asks first while the form holds unsaved edits.
    */
   const discard = useDiscardGuard();
+  const addonPricesGuard = useDiscardGuard();
   /** The reseller whose standing (credit, purchases, history) is open — a READ. */
   const [viewing, setViewing] = useState<string | null>(null);
   /*
@@ -361,7 +363,7 @@ export function ResellersPage({
       setEditing(null);
     };
     // The edit form, or the allowed-products draft, may hold unsaved changes.
-    discard.confirmDiscard(close);
+    discard.confirmDiscard(() => addonPricesGuard.confirmDiscard(close));
   };
 
   const apply = (event: FormEvent) => {
@@ -734,6 +736,13 @@ export function ResellersPage({
               onClose={closeStanding}
               onDirtyChange={discard.onDirtyChange}
             />
+            {mayViewCatalog && (
+              <ResellerAddonPrices
+                target={{ kind: 'individual', id: viewing }}
+                mayEdit={mayEdit}
+                onDirtyChange={addonPricesGuard.onDirtyChange}
+              />
+            )}
           </div>
         )}
       </Drawer>
@@ -771,6 +780,7 @@ export function ResellersPage({
       </Modal>
 
       {discard.dialog}
+      {addonPricesGuard.dialog}
     </>
   );
 }

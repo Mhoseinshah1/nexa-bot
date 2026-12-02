@@ -394,118 +394,162 @@ describe('extra traffic and time: configured on the web, bought in the bot', () 
     expect(capped.statusCode).toBe(400);
   });
 
-  it('sells the web-configured traffic and time packages: panel changed, wallet debited, order recorded', async () => {
-    const service = await activeService();
-    const trafficAddon = await offerOverHttp({
-      kind: 'ADD_TRAFFIC',
-      title: 'ده گیگ',
-      trafficGb: '10',
-      priceAmount: '90000',
-    });
-    const timeAddon = await offerOverHttp({
-      kind: 'ADD_TIME',
-      title: 'سی روز',
-      durationDays: 30,
-      priceAmount: '120000',
-    });
-    await ctx.container.wallet.adjust(tenantA, owner, customerA, {
-      idempotencyKey: 'packages-fund',
-      direction: 'CREDIT',
-      amountMinor: 1_000_000n,
-      currency: 'IRT',
-      note: 'fixture',
-    });
+  it.each([false, true])(
+    'sells configured traffic and time packages through the bot (explicit zero: %s)',
+    async (free) => {
+      const service = await activeService();
+      const trafficAddon = await offerOverHttp({
+        kind: 'ADD_TRAFFIC',
+        title: 'ده گیگ',
+        trafficGb: '10',
+        priceAmount: '90000',
+      });
+      const timeAddon = await offerOverHttp({
+        kind: 'ADD_TIME',
+        title: 'سی روز',
+        durationDays: 30,
+        priceAmount: '120000',
+      });
+      if (free) {
+        const tier = await ctx.container.resellersAdmin.createTier(tenantA, owner, {
+          idempotencyKey: 'package-test-tier',
+          write: {
+            name: 'Package test tier',
+            pricingMode: 'LIST_PRICE',
+            discountPercentage: null,
+            creditLimit: money(0n, 'IRT'),
+          },
+        });
+        await ctx.container.resellersAdmin.replaceGrants(tenantA, owner, {
+          idempotencyKey: 'package-test-grants',
+          tierId: tier.id,
+          grants: (['OPERATION', 'PRODUCT', 'PANEL', 'BOT'] as const).map((kind) => ({
+            kind,
+            subject: null,
+          })),
+        });
+        await ctx.container.resellersAdmin.register(tenantA, owner, {
+          idempotencyKey: 'package-test-register',
+          customerId: customerA,
+          write: {
+            tierId: tier.id,
+            pricingMode: 'TIER',
+            discountPercentage: null,
+            creditLimit: null,
+          },
+        });
+        await ctx.container.resellersAdmin.setAddonPrices(
+          tenantA,
+          owner,
+          { tierId: tier.id },
+          {
+            idempotencyKey: 'package-test-zero-prices',
+            prices: [trafficAddon, timeAddon].map((addonId) => ({
+              addonId,
+              authorizeZero: true,
+              price: money(0n, 'IRT'),
+            })),
+          },
+        );
+      } else {
+        await ctx.container.wallet.adjust(tenantA, owner, customerA, {
+          idempotencyKey: 'packages-fund',
+          direction: 'CREDIT',
+          amountMinor: 1_000_000n,
+          currency: 'IRT',
+          note: 'fixture',
+        });
+      }
 
-    const before = await services.findById(tenantA, service.id);
-    // Copied: the fake hands out its live record, which the provisioner then mutates.
-    const expireBefore = panel.users.get(service.username)?.expire ?? 0;
-    expect(panel.users.get(service.username)?.dataLimit).toBe(Number(50n * GIB));
-    const walletBefore = await balance();
+      const before = await services.findById(tenantA, service.id);
+      // Copied: the fake hands out its live record, which the provisioner then mutates.
+      const expireBefore = panel.users.get(service.username)?.expire ?? 0;
+      expect(panel.users.get(service.username)?.dataLimit).toBe(Number(50n * GIB));
+      const walletBefore = await balance();
 
-    // The service card offers the extra-traffic button; the time packages sit behind the
-    // renewal button (`n:`), and `h:` opens them directly.
-    await ctx.container.botRuntime.handle(tenantA, systemActor('bot'), tap(`s:${service.id}`));
-    expect(drawnCallbacks()).toEqual(
-      expect.arrayContaining([`v:${service.id}`, `n:${service.id}`]),
-    );
+      // The service card offers the extra-traffic button; the time packages sit behind the
+      // renewal button (`n:`), and `h:` opens them directly.
+      await ctx.container.botRuntime.handle(tenantA, systemActor('bot'), tap(`s:${service.id}`));
+      expect(drawnCallbacks()).toEqual(
+        expect.arrayContaining([`v:${service.id}`, `n:${service.id}`]),
+      );
 
-    // --- extra traffic: v: opens the packages, a: quotes one, q: confirms, the wallet pays.
-    await ctx.container.botRuntime.handle(tenantA, systemActor('bot'), tap(`v:${service.id}`));
-    expect(drawnCallbacks()).toContain(`a:${encodeIdPair(service.id, trafficAddon)}`);
-    await ctx.container.botRuntime.handle(
-      tenantA,
-      systemActor('bot'),
-      tap(`a:${encodeIdPair(service.id, trafficAddon)}`),
-    );
-    const [trafficOrder] = await actionOrder('ADD_TRAFFIC');
-    expect(trafficOrder).toMatchObject({
-      state: 'DRAFT',
-      total_amount: '90000',
-      currency: 'IRT',
-      action_kind: 'ADD_TRAFFIC',
-      addon_id: trafficAddon,
-    });
-    await ctx.container.botRuntime.handle(
-      tenantA,
-      systemActor('bot'),
-      tap(`q:${trafficOrder!.id}`),
-    );
-    await ctx.container.payments.settleFromWallet(tenantA, systemActor('pay-t'), customerA, {
-      idempotencyKey: 'packages-pay-traffic',
-      orderId: trafficOrder!.id as never,
-    });
-    expect(walletBefore - (await balance())).toBe(90_000n);
+      // --- extra traffic: v: opens the packages, a: quotes one, q: confirms, the wallet pays.
+      await ctx.container.botRuntime.handle(tenantA, systemActor('bot'), tap(`v:${service.id}`));
+      expect(drawnCallbacks()).toContain(`a:${encodeIdPair(service.id, trafficAddon)}`);
+      await ctx.container.botRuntime.handle(
+        tenantA,
+        systemActor('bot'),
+        tap(`a:${encodeIdPair(service.id, trafficAddon)}`),
+      );
+      const [trafficOrder] = await actionOrder('ADD_TRAFFIC');
+      expect(trafficOrder).toMatchObject({
+        state: 'DRAFT',
+        total_amount: free ? '0' : '90000',
+        currency: 'IRT',
+        action_kind: 'ADD_TRAFFIC',
+        addon_id: trafficAddon,
+      });
+      await ctx.container.botRuntime.handle(
+        tenantA,
+        systemActor('bot'),
+        tap(`q:${trafficOrder!.id}`),
+      );
+      await ctx.container.botRuntime.handle(
+        tenantA,
+        systemActor('bot'),
+        tap(`w:${trafficOrder!.id}`),
+      );
+      expect(walletBefore - (await balance())).toBe(free ? 0n : 90_000n);
 
-    // One action in flight per service: the provisioner applies the first before the second.
-    await ctx.container.provisionerLoop.tick();
-    expect(panel.users.get(service.username)?.dataLimit).toBe(Number(50n * GIB + 10n * GIB));
+      // One action in flight per service: the provisioner applies the first before the second.
+      await ctx.container.provisionerLoop.tick();
+      expect(panel.users.get(service.username)?.dataLimit).toBe(Number(50n * GIB + 10n * GIB));
 
-    // --- extra time.
-    await ctx.container.botRuntime.handle(tenantA, systemActor('bot'), tap(`h:${service.id}`));
-    expect(drawnCallbacks()).toContain(`b:${encodeIdPair(service.id, timeAddon)}`);
-    await ctx.container.botRuntime.handle(
-      tenantA,
-      systemActor('bot'),
-      tap(`b:${encodeIdPair(service.id, timeAddon)}`),
-    );
-    const [timeOrder] = await actionOrder('ADD_TIME');
-    expect(timeOrder).toMatchObject({
-      state: 'DRAFT',
-      total_amount: '120000',
-      action_kind: 'ADD_TIME',
-      addon_id: timeAddon,
-    });
-    await ctx.container.botRuntime.handle(tenantA, systemActor('bot'), tap(`q:${timeOrder!.id}`));
-    await ctx.container.payments.settleFromWallet(tenantA, systemActor('pay-h'), customerA, {
-      idempotencyKey: 'packages-pay-time',
-      orderId: timeOrder!.id as never,
-    });
-    expect(walletBefore - (await balance())).toBe(90_000n + 120_000n);
+      // --- extra time.
+      await ctx.container.botRuntime.handle(tenantA, systemActor('bot'), tap(`h:${service.id}`));
+      expect(drawnCallbacks()).toContain(`b:${encodeIdPair(service.id, timeAddon)}`);
+      await ctx.container.botRuntime.handle(
+        tenantA,
+        systemActor('bot'),
+        tap(`b:${encodeIdPair(service.id, timeAddon)}`),
+      );
+      const [timeOrder] = await actionOrder('ADD_TIME');
+      expect(timeOrder).toMatchObject({
+        state: 'DRAFT',
+        total_amount: free ? '0' : '120000',
+        action_kind: 'ADD_TIME',
+        addon_id: timeAddon,
+      });
+      await ctx.container.botRuntime.handle(tenantA, systemActor('bot'), tap(`q:${timeOrder!.id}`));
+      await ctx.container.botRuntime.handle(tenantA, systemActor('bot'), tap(`w:${timeOrder!.id}`));
+      expect(walletBefore - (await balance())).toBe(free ? 0n : 90_000n + 120_000n);
 
-    // --- the provisioner applies both to the PANEL.
-    await ctx.container.provisionerLoop.tick();
-    const ops = await operations.listForService(tenantA, service.id, 50);
-    expect(ops.find((one) => one.type === 'ADD_TRAFFIC')?.state).toBe('SUCCEEDED');
-    expect(ops.find((one) => one.type === 'ADD_TIME')?.state).toBe('SUCCEEDED');
+      // --- the provisioner applies both to the PANEL.
+      await ctx.container.provisionerLoop.tick();
+      const ops = await operations.listForService(tenantA, service.id, 50);
+      expect(ops.find((one) => one.type === 'ADD_TRAFFIC')?.state).toBe('SUCCEEDED');
+      expect(ops.find((one) => one.type === 'ADD_TIME')?.state).toBe('SUCCEEDED');
 
-    const after = panel.users.get(service.username);
-    expect(after?.dataLimit, 'the panel allowance grew by the 10 GB package').toBe(
-      Number(50n * GIB + 10n * GIB),
-    );
-    expect(after?.expire, 'the panel window grew by the 30-day package').toBe(
-      expireBefore + 30 * 86_400,
-    );
-    const row = await services.findById(tenantA, service.id);
-    expect(row?.trafficLimitBytes).toBe((before?.trafficLimitBytes ?? 0n) + 10n * GIB);
-    expect(row?.expiresAt?.getTime()).toBe((before?.expiresAt?.getTime() ?? 0) + 30 * 86_400_000);
+      const after = panel.users.get(service.username);
+      expect(after?.dataLimit, 'the panel allowance grew by the 10 GB package').toBe(
+        Number(50n * GIB + 10n * GIB),
+      );
+      expect(after?.expire, 'the panel window grew by the 30-day package').toBe(
+        expireBefore + 30 * 86_400,
+      );
+      const row = await services.findById(tenantA, service.id);
+      expect(row?.trafficLimitBytes).toBe((before?.trafficLimitBytes ?? 0n) + 10n * GIB);
+      expect(row?.expiresAt?.getTime()).toBe((before?.expiresAt?.getTime() ?? 0) + 30 * 86_400_000);
 
-    // --- and the orders are recorded as paid, one action row each.
-    const paid = await ctx.container.database.db.execute<{ purpose: string; state: string }>(
-      sql`SELECT purpose, state FROM orders WHERE purpose IN ('ADD_TRAFFIC', 'ADD_TIME') ORDER BY purpose`,
-    );
-    expect(paid.rows).toEqual([
-      { purpose: 'ADD_TIME', state: 'PAID' },
-      { purpose: 'ADD_TRAFFIC', state: 'PAID' },
-    ]);
-  });
+      // --- and the orders are recorded as paid, one action row each.
+      const paid = await ctx.container.database.db.execute<{ purpose: string; state: string }>(
+        sql`SELECT purpose, state FROM orders WHERE purpose IN ('ADD_TRAFFIC', 'ADD_TIME') ORDER BY purpose`,
+      );
+      expect(paid.rows).toEqual([
+        { purpose: 'ADD_TIME', state: 'PAID' },
+        { purpose: 'ADD_TRAFFIC', state: 'PAID' },
+      ]);
+    },
+  );
 });

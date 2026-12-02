@@ -7134,6 +7134,14 @@ export const TEMPLATES = [
         repeatable: true,
       },
       {
+        token: 'remainingTraffic',
+        type: 'BYTES',
+        description:
+          'The measured remaining traffic in bytes, rendered in the standard traffic units.',
+        required: false,
+        repeatable: true,
+      },
+      {
         // WP-A9: the thresholds are presented as traffic REMAINING, and so is the sentence.
         token: 'remainingPercent',
         type: 'NUMBER',
@@ -7186,6 +7194,14 @@ export const TEMPLATES = [
         token: 'usagePercent',
         type: 'NUMBER',
         description: 'The whole-percent figure the two above work out to.',
+        required: false,
+        repeatable: true,
+      },
+      {
+        token: 'remainingTraffic',
+        type: 'BYTES',
+        description:
+          'The measured remaining traffic in bytes, rendered in the standard traffic units.',
         required: false,
         repeatable: true,
       },
@@ -7247,6 +7263,14 @@ export const TEMPLATES = [
         token: 'usagePercent',
         type: 'NUMBER',
         description: 'The whole-percent figure the two above work out to.',
+        required: false,
+        repeatable: true,
+      },
+      {
+        token: 'remainingTraffic',
+        type: 'BYTES',
+        description:
+          'The measured remaining traffic in bytes, rendered in the standard traffic units.',
         required: false,
         repeatable: true,
       },

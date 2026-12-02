@@ -58,8 +58,7 @@ import {
  * (g) an automatic rule that loses    — the personal price, equal to the invoice.
  *
  * Packages (extra traffic) are not under the personal discount (`PERSONAL_DISCOUNT_PURPOSES`,
- * OQ-R10-D3-02), so their lists and invoices stay at the package price in every case — the
- * list follows the invoice, never the other way round.
+ * OQ-R10-D3-02), so each list and invoice agrees on the standard or reseller package price.
  */
 
 const BOT_A = SEED_IDS.botA1 as BotInstanceId;
@@ -433,18 +432,12 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
     title: string,
     shown: bigint,
     personal: { percent: number; price: bigint } | null,
-    /**
-     * Only for a line the personal discount does not win and whose list never showed what the
-     * invoice charges: a reseller's package (the list has never applied the reseller layer to
-     * a package, OQ-R11-A9-05). Pinned, so a change to it is a decision, not an accident.
-     */
-    unlistedInvoice?: bigint,
   ) {
     const was = money(shown, 'IRT');
     if (personal === null) {
       expect(line.bot).toBe(title.replace('{price}', formatMoney(was)));
       expect(line.mini).toEqual({ price: was, personal: null });
-      expect(line.invoice).toEqual(money(unlistedInvoice ?? shown, 'IRT'));
+      expect(line.invoice).toEqual(was);
       return;
     }
     const now = money(personal.price, 'IRT');
@@ -550,7 +543,7 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
     await setPercent(10);
     expectListed(await plan(), PLAN, 80_000n, null);
     expectListed(await renewal(), RENEW, 80_000n, null);
-    expectListed(await traffic(), PACKAGE_LINE, PACKAGE, null, 40_000n);
+    expectListed(await traffic(), PACKAGE_LINE, 40_000n, null);
   });
 
   it('(d) a reseller whose personal discount is better: the personal price, never stacked', async () => {
@@ -560,7 +553,7 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
     await setPercent(35);
     expectListed(await plan(), PLAN, 80_000n, { percent: 35, price: 65_000n });
     expectListed(await renewal(), RENEW, 80_000n, { percent: 35, price: 65_000n });
-    expectListed(await traffic(), PACKAGE_LINE, PACKAGE, null, 40_000n);
+    expectListed(await traffic(), PACKAGE_LINE, 40_000n, null);
   });
 
   it('(e) the flag off: a stored percent changes no list', async () => {

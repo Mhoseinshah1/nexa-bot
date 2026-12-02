@@ -27,6 +27,8 @@ import {
   orders,
   productCategories,
   products,
+  resellerAddonPrices,
+  serviceAddons,
   resellerEntitlementOverrides,
   resellerGrantOverrides,
   resellerMinimumNotices,
@@ -38,6 +40,8 @@ import {
 } from '../../../../infrastructure/persistence/schema.js';
 import { archivedClause } from '../../catalog/infrastructure/drizzle-product.repository.js';
 import type {
+  AddonPriceEdit,
+  AddonPriceScope,
   OrderResellerTermsRecord,
   ResellerCursor,
   ResellerListing,
@@ -134,6 +138,147 @@ function displayName(row: {
 @ScopeBound()
 export class DrizzleResellerRepository implements ResellerRepository {
   constructor(private readonly db: Database) {}
+
+  async addonListPrices(
+    scope: TenantContext,
+    addonIds: readonly string[],
+    tx: unknown,
+  ): Promise<ReadonlyMap<string, Money>> {
+    const tenantId = requireTenantId(scope);
+    const table = serviceAddons;
+    const query = exec(this.db, tx)
+      .select({ id: table.id, amount: table.priceAmount, currency: table.priceCurrency })
+      .from(table)
+      .where(
+        and(
+          eq(table.tenantId, tenantId),
+          inArray(table.id, [...addonIds]),
+          eq(table.status, 'ACTIVE'),
+          inArray(table.kind, ['ADD_TRAFFIC', 'ADD_TIME']),
+        ),
+      );
+    const rows = await (tx === undefined ? query : query.for('share'));
+    return new Map(
+      rows.flatMap((row) =>
+        row.amount === null || row.currency === null
+          ? []
+          : [[row.id, money(row.amount, row.currency as CurrencyCode)]],
+      ),
+    );
+  }
+
+  async writeAddonPrices(
+    scope: TenantContext,
+    subject: AddonPriceScope,
+    edits: readonly AddonPriceEdit[],
+    tx: unknown,
+  ): Promise<void> {
+    const tenantId = requireTenantId(scope);
+    const table = resellerAddonPrices;
+    const executor = exec(this.db, tx);
+    const clears = edits.flatMap((edit) => (edit.price === null ? [edit.addonId] : []));
+    if (clears.length > 0) {
+      await executor
+        .delete(table)
+        .where(
+          and(
+            eq(table.tenantId, tenantId),
+            subject.tierId === undefined
+              ? eq(table.resellerCustomerId, subject.customerId)
+              : eq(table.tierId, subject.tierId),
+            inArray(table.addonId, clears),
+          ),
+        );
+    }
+    const sets = edits.flatMap((edit) =>
+      edit.price === null
+        ? []
+        : [
+            {
+              tenantId,
+              tierId: subject.tierId ?? null,
+              resellerCustomerId: subject.customerId ?? null,
+              addonId: edit.addonId,
+              priceAmount: edit.price.amountMinor,
+              priceCurrency: edit.price.currency,
+            },
+          ],
+    );
+    if (sets.length > 0) {
+      await executor
+        .insert(table)
+        .values(sets)
+        .onConflictDoUpdate({
+          target: [table.tenantId, table.tierId, table.resellerCustomerId, table.addonId],
+          set: {
+            priceAmount: sql`excluded.price_amount`,
+            priceCurrency: sql`excluded.price_currency`,
+          },
+        });
+    }
+  }
+
+  async addonPricesFor(
+    scope: TenantContext,
+    tierId: string | null,
+    customerId: string | null,
+    addonIds: readonly string[],
+    tx?: unknown,
+  ): Promise<ReadonlyMap<string, { readonly tier?: Money; readonly individual?: Money }>> {
+    const tenantId = requireTenantId(scope);
+    const table = resellerAddonPrices;
+    const rows = await exec(this.db, tx)
+      .select()
+      .from(table)
+      .where(
+        and(
+          eq(table.tenantId, tenantId),
+          inArray(table.addonId, [...addonIds]),
+          or(
+            tierId === null ? undefined : eq(table.tierId, tierId),
+            customerId === null ? undefined : eq(table.resellerCustomerId, customerId),
+          ),
+        ),
+      );
+    const prices = new Map<string, { tier?: Money; individual?: Money }>();
+    for (const row of rows) {
+      const entry = prices.get(row.addonId) ?? {};
+      const price = money(row.priceAmount, row.priceCurrency as CurrencyCode);
+      if (row.resellerCustomerId === null) entry.tier = price;
+      else entry.individual = price;
+      prices.set(row.addonId, entry);
+    }
+    return prices;
+  }
+
+  async matchedLegacyProduct(
+    scope: TenantContext,
+    serviceId: string,
+    customerId: string,
+    storedProductId: string,
+    panelId: string,
+    tx?: unknown,
+  ): Promise<{ readonly id: string; readonly categoryId: string } | null> {
+    const tenantId = requireTenantId(scope);
+    // The persisted, unique tariff match is usable for catalogue eligibility only
+    // if it still names an active product of this service's panel and shape.
+    const result = await exec(this.db, tx).execute<{ id: string; categoryId: string }>(sql`
+      SELECT p.id, p.category_id AS "categoryId"
+      FROM services s
+      JOIN legacy_product_shapes shape ON shape.tenant_id = s.tenant_id AND shape.product_id = s.product_id
+      JOIN products p ON p.tenant_id = shape.tenant_id AND p.id = shape.tariff_source_product_id
+      JOIN product_categories category ON category.tenant_id = p.tenant_id AND category.id = p.category_id
+      WHERE s.tenant_id = ${tenantId} AND s.id = ${serviceId}
+        AND s.customer_id = ${customerId} AND s.product_id = ${storedProductId}
+        AND s.panel_id = ${panelId} AND s.source = 'MIRZA'
+        AND NOT shape.is_custom AND shape.resolution = 'MATCHED_PUBLIC_PRODUCT'
+        AND p.panel_id = s.panel_id AND p.status = 'ACTIVE' AND p.audience = 'EVERYONE'
+        AND category.status = 'ACTIVE'
+        AND p.traffic_bytes = shape.traffic_bytes AND p.duration_days = shape.duration_days
+      ${tx === undefined ? sql`` : sql`FOR SHARE OF shape, p, category`}
+    `);
+    return result.rows[0] ?? null;
+  }
 
   // -- Tiers ------------------------------------------------------------------------
 

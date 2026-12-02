@@ -175,6 +175,7 @@ describe('WP-A9 reminders', () => {
     readonly usedBytes?: bigint;
     readonly limitBytes?: bigint;
     readonly state?: string;
+    readonly archivedUsageBaseline?: { readonly epoch: Date; readonly remainingBytes: bigint };
   }): Promise<string> {
     const orderId = await order({ state: 'PAID' });
     const id = ctx.container.ids.uuid();
@@ -183,13 +184,15 @@ describe('WP-A9 reminders', () => {
       INSERT INTO services (id, tenant_id, customer_id, order_id, panel_id, product_id,
                             provider_username, subscription_ref, provider_client_id,
                             traffic_limit_bytes, traffic_used_bytes, usage_synced_at,
-                            state, provisioned_at, terminated_at, expires_at)
+                            state, provisioned_at, terminated_at, absolute_usage_setting_updated_at,
+                            absolute_usage_baseline_remaining_bytes, expires_at)
       VALUES (${id}, ${tenantA.tenantId}, ${customerA}, ${orderId}, ${panelA}, ${productA},
               ${'u' + Math.random().toString(16).slice(2, 12)},
               ${Math.random().toString(16).slice(2).padEnd(32, '0').slice(0, 32)},
               ${ctx.container.ids.uuid()},
               ${options.limitBytes ?? ALLOWANCE}, ${options.usedBytes ?? 0n}, now(),
               ${options.state ?? 'ACTIVE'}, now(), NULL,
+              ${options.archivedUsageBaseline?.epoch ?? null}, ${options.archivedUsageBaseline?.remainingBytes ?? null},
               ${
                 options.expiresAt !== undefined
                   ? sql`${options.expiresAt}::timestamptz`
@@ -433,6 +436,68 @@ describe('WP-A9 reminders', () => {
     expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
   });
 
+  it('preserves the measured absolute baseline when replaying an archived service row', async () => {
+    expect(await setSetting('reminders.usage_remaining_gb', [20, 10, 5])).toBeNull();
+    const { rows } = await ctx.container.database.db.execute<{ epoch: string }>(sql`
+      SELECT updated_at AS epoch FROM setting_values
+      WHERE tenant_id = ${tenantA.tenantId} AND setting_key = 'reminders.usage_remaining_gb'
+    `);
+    expect(rows[0]?.epoch).toBeDefined();
+    const baseline = 35n * GIGABYTE;
+    const id = await service({
+      expiresInDays: 30,
+      usedBytes: 47n * GIGABYTE,
+      archivedUsageBaseline: { epoch: new Date(rows[0]!.epoch), remainingBytes: baseline },
+    });
+    const restored = await ctx.container.database.db.execute(sql`
+      SELECT absolute_usage_baseline_remaining_bytes::text AS baseline FROM services WHERE id = ${id}
+    `);
+    expect(restored.rows).toEqual([{ baseline: baseline.toString() }]);
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 1 });
+  });
+
+  it('switches to absolute traffic thresholds without replaying old low readings', async () => {
+    const existing = await service({ expiresInDays: 30, usedBytes: 47n * GIGABYTE });
+    const crossing = await service({ expiresInDays: 30, usedBytes: 19n * GIGABYTE });
+    expect(await setSetting('reminders.usage_remaining_gb', [20, 20, 5])).not.toBeNull();
+    expect(await setSetting('reminders.usage_remaining_gb', [5, 10, 20])).not.toBeNull();
+    expect(await setSetting('reminders.usage_remaining_gb', [20, 1.5])).not.toBeNull();
+    const unlimited = await service({ expiresInDays: 30, limitBytes: 0n });
+    expect(await setSetting('reminders.usage_remaining_gb', [20, 10, 5])).toBeNull();
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
+    const refresh = (id: string, used: bigint) =>
+      ctx.container.database.db.execute(sql`
+      UPDATE services SET traffic_used_bytes = ${used}, usage_synced_at = now() WHERE id = ${id}
+    `);
+    await refresh(existing, 47n * GIGABYTE);
+    await refresh(crossing, 46n * GIGABYTE);
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 1 });
+    const told = await toldAbout();
+    expect(told.has(existing)).toBe(false);
+    expect(told.has(unlimited)).toBe(false);
+    expect(told.get(crossing)).toBe('SERVICE_USAGE_FINAL');
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
+    await deliver();
+    expect(
+      sends.find((entry) => entry.templateKey === 'bot.service.usage_final')?.values
+        .remainingTraffic,
+    ).toBe(4n * GIGABYTE);
+
+    // A provider correction and another low sample do not reopen a spent slot.
+    await refresh(crossing, 19n * GIGABYTE);
+    await refresh(crossing, ALLOWANCE);
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
+
+    // Successful delivery updates the allowance and establishes a new usage baseline.
+    await ctx.container.database.db.execute(sql`
+      UPDATE services SET traffic_limit_bytes = ${80n * GIGABYTE}, usage_synced_at = now() WHERE id = ${crossing}
+    `);
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
+    await refresh(crossing, 80n * GIGABYTE);
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 1 });
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
+  });
+
   it('warns at 20%, 10% and 5% remaining, and says so in the message', async () => {
     const below = await service({ expiresInDays: 30, usedBytes: (ALLOWANCE * 79n) / 100n });
     const twenty = await service({ expiresInDays: 30, usedBytes: (ALLOWANCE * 80n) / 100n });
@@ -451,6 +516,7 @@ describe('WP-A9 reminders', () => {
     expect(byTemplate.get('bot.service.usage_first')?.remainingPercent).toBe(20);
     expect(byTemplate.get('bot.service.usage_second')?.remainingPercent).toBe(10);
     expect(byTemplate.get('bot.service.usage_final')?.remainingPercent).toBe(5);
+    expect(byTemplate.get('bot.service.usage_first')?.remainingTraffic).toBeDefined();
   });
 
   it('turns the week-out warning off with zero, and "today" off with its flag', async () => {

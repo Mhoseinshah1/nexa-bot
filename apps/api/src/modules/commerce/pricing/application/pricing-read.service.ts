@@ -118,6 +118,7 @@ export class PricingReadService {
     }
 
     let base: OrderTotalsRecord;
+    let addonId: string | undefined;
     let productId: string | null = null;
     let categoryId: string | null = null;
 
@@ -150,6 +151,7 @@ export class PricingReadService {
           'That package cannot be priced for this purpose.',
         );
       }
+      addonId = addon.id;
       // An add-on has no product and no category, exactly as `quoteAddon` prices it at
       // checkout: a product- or category-scoped rule is refused on scope.
       // WP-A5: a per-user rate is previewed for ONE user, under the trace checkout uses.
@@ -164,6 +166,7 @@ export class PricingReadService {
       purpose: request.purpose,
       productId,
       categoryId,
+      ...(addonId === undefined ? {} : { addonId }),
       customerId,
       ...(request.code === undefined ? {} : { code: request.code }),
       now,

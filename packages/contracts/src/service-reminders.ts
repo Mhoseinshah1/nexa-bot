@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BYTES_PER_GB } from './traffic-input.js';
 import type { CustomerNotificationKind } from './customer-notifications.js';
 
 /**
@@ -145,6 +146,7 @@ export interface ServiceReminderThresholds {
   readonly expiryFirstDays: number;
   readonly expirySecondDays: number;
   readonly usageEnabled: boolean;
+  readonly usageRemainingGb?: readonly number[];
   readonly usageFirstPercent: number;
   readonly usageSecondPercent: number;
   readonly usageFinalPercent: number;
@@ -312,9 +314,17 @@ export function usageRemindersReached(
   limitBytes: bigint,
   thresholds: Pick<
     ServiceReminderThresholds,
-    'usageFirstPercent' | 'usageSecondPercent' | 'usageFinalPercent'
+    'usageFirstPercent' | 'usageSecondPercent' | 'usageFinalPercent' | 'usageRemainingGb'
   >,
 ): readonly (typeof USAGE_REMINDER_KINDS)[number][] {
+  const absolute = thresholds.usageRemainingGb;
+  if (absolute !== undefined && absolute.length > 0) {
+    if (limitBytes <= 0n) return [];
+    return USAGE_REMINDER_KINDS.flatMap((kind, index) => {
+      const gb = absolute[index];
+      return gb !== undefined && limitBytes - usedBytes <= BigInt(gb) * BYTES_PER_GB ? [kind] : [];
+    }).reverse();
+  }
   const percent = usageReminderPercent(thresholds);
   return [...USAGE_REMINDER_KINDS]
     .sort((a, b) => percent[b] - percent[a])

@@ -494,6 +494,7 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.refund_answer_column': 'اقدام',
   'web.pay_evidence_operator_review': 'بررسی مدیر',
   'web.pay_evidence_wallet_debit': 'برداشت از کیف پول',
+  'web.pay_evidence_authorized_zero_price': 'تسویه با قیمت صفر تأییدشده',
   'web.pay_evidence_gateway_callback': 'پیام تأییدشدهٔ درگاه',
   'web.pay_evidence_reconciliation': 'تطبیق با پاسخ درگاه',
   'web.pay_evidence_gateway_inquiry': 'استعلام از درگاه',

@@ -190,6 +190,7 @@ export class UndeliverableOrderRefunder {
     const { order, from, payment, reason, now, recovers } = input;
     const orderId = order.id as OrderId;
     const trial = isFreeTrial(order);
+    const freePackage = payment?.evidenceKind === 'AUTHORIZED_ZERO_PRICE';
     if (payment === null && !trial) return false;
 
     const to = nextState(ORDER_MACHINE, from, 'REFUND');
@@ -237,7 +238,7 @@ export class UndeliverableOrderRefunder {
      * around the ledger — it is the ledger having nothing to say.
      */
     const refund =
-      payment === null
+      payment === null || freePackage
         ? null
         : await this.deps.refunds.refundUndeliverable(scope, actor, { payment, now }, tx);
     const credited = refund?.amount ?? order.totals.total;
@@ -249,7 +250,9 @@ export class UndeliverableOrderRefunder {
         severity: 'INFO',
         message: trial
           ? `trial order ${orderId} could not be delivered (${reason}); the trial was given back and does not count`
-          : `order ${orderId} could not be delivered (${reason}) and was refunded to the customer's wallet`,
+          : freePackage
+            ? `zero-price order ${orderId} could not be delivered (${reason}); no money moved`
+            : `order ${orderId} could not be delivered (${reason}) and was refunded to the customer's wallet`,
         dedupeKey: undeliverableConditionKey(orderId),
         context: {
           orderId,
@@ -286,6 +289,7 @@ export class UndeliverableOrderRefunder {
      * messaging concern may not veto a decision about money. The refund is on the
      * ledger either way, and `/wallet` shows it.
      */
+    if (freePackage) return true;
     await this.deps.notifier.notify(
       scope,
       order.customerId,

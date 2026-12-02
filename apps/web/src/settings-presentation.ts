@@ -129,6 +129,7 @@ export type SettingControl =
  * «دکمه‌های ربات» page beside the labels it arranges.
  */
 export const SETTINGS_MANAGED_ELSEWHERE: readonly SettingKey[] = [
+  'reminders.usage_remaining_gb',
   // R5A item 4: each gateway's late-credit switch, and the one polling window, are drawn on
   // that gateway's own page («پرداخت دیرهنگام»), beside the route they govern.
   LATE_CREDIT_SETTING_KEYS.TONPAYS,
@@ -665,6 +666,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     description: 'web.setting_reminders_expiry_second_days_desc',
     group: 'reminders',
     control: { kind: 'integer', unit: 'web.unit_days' },
+  },
+  'reminders.usage_remaining_gb': {
+    title: 'web.reminders_absolute_gb',
+    description: 'web.reminders_absolute_gb_hint',
+    group: 'reminders',
+    control: { kind: 'text' },
   },
   'reminders.usage_first_percent': {
     title: 'web.setting_reminders_usage_first_percent',

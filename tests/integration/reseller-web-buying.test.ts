@@ -9,7 +9,7 @@ import {
   type ResellerPurchaseQuote,
   type UserId,
 } from '@nexa/contracts';
-import { tenantA } from './harness';
+import { adminActorFor, createAdmin, tenantA, tenantB } from './harness';
 import { codeOf, systemActor, useSellingHarness } from './reseller-selling-harness';
 
 /**
@@ -119,6 +119,249 @@ describe('the reseller web panel — buying (PR-5)', () => {
     expect(custom.offered).toBe(false);
   });
 
+  it.each(['ADD_TRAFFIC', 'ADD_TIME'] as const)(
+    'quotes and settles fixed %s prices',
+    async (kind) => {
+      const test = h();
+      const c = test.api.container;
+      const service = await test.delivered(test.reseller, await test.product());
+      const addon = await c.serviceAddons.create(tenantA, test.owner, {
+        idempotencyKey: randomUUID(),
+        draft: {
+          kind,
+          title: 'Extension',
+          sortOrder: 10,
+          specification:
+            kind === 'ADD_TRAFFIC'
+              ? { kind, trafficBytes: 5_368_709_120n, durationDays: null }
+              : { kind, trafficBytes: null, durationDays: 5 },
+          price: money(50_000n, 'IRT'),
+        },
+      });
+      await c.serviceAddons.activate(tenantA, test.owner, {
+        addonId: addon.id,
+        idempotencyKey: randomUUID(),
+      });
+      const tier = { tierId: test.tierId };
+      const individual = { customerId: test.reseller };
+      const set = (subject: typeof tier | typeof individual, value: bigint | null) =>
+        c.resellersAdmin.setAddonPrices(tenantA, test.owner, subject, {
+          idempotencyKey: randomUUID(),
+          prices: [{ addonId: addon.id, price: value === null ? null : money(value, 'IRT') }],
+        });
+      expect(await set(tier, 31_000n)).toEqual({ updated: 1 });
+      const preview = await c.resellersAdmin.addonPrices(tenantA, test.owner, tier, [addon.id]);
+      expect(preview.get(addon.id)).toMatchObject({
+        tierEffective: money(31_000n, 'IRT'),
+        tierRule: 'FIXED',
+      });
+      expect(await set(tier, 31_000n)).toEqual({ updated: 0 });
+      await set(individual, 24_000n);
+      await test.credit(test.reseller, 50_000n);
+      const before = await test.balance(test.reseller);
+      const cookie = await test.signedIn();
+      const path = `/services/${service.id}`;
+      const offerPrice = async () => {
+        const response = await test.call(cookie, 'GET', `${path}/offer/${kind}`);
+        expect(response.statusCode, response.body).toBe(200);
+        return miniAppServiceOfferSchema.parse(response.json()).options[0]?.price.amountMinor;
+      };
+      expect(await offerPrice()).toBe('24000');
+      const draft = await test.call(
+        cookie,
+        'POST',
+        `${path}/quote`,
+        { kind, addonId: addon.id },
+        randomUUID(),
+      );
+      expect(draft.statusCode, draft.body).toBe(200);
+      const order = miniAppOrderSchema.parse(draft.json());
+      expect(order.total.amountMinor).toBe('24000');
+      expect(await set(individual, null)).toEqual({ updated: 1 });
+      expect(await set(individual, null)).toEqual({ updated: 0 });
+      expect(await offerPrice()).toBe('31000');
+      const stale = await test.call(
+        cookie,
+        'POST',
+        `/orders/${order.id}/pay-wallet`,
+        {},
+        randomUUID(),
+      );
+      expect(codeOf(stale)).toBe('commerce.reseller_terms_changed');
+      expect(await test.balance(test.reseller)).toBe(before);
+      await set(individual, 24_000n);
+      const paid = await test.call(
+        cookie,
+        'POST',
+        `/orders/${order.id}/pay-wallet`,
+        {},
+        randomUUID(),
+      );
+      expect(paid.statusCode, paid.body).toBe(200);
+      expect(await test.balance(test.reseller)).toBe(before - 24_000n);
+      await set(individual, null);
+      await set(tier, null);
+      expect(await offerPrice()).toBe('40000');
+    },
+  );
+
+  it.each([
+    ['ADD_TRAFFIC', 'success'],
+    ['ADD_TIME', 'success'],
+    ['ADD_TRAFFIC', 'rule-refused'],
+    ['ADD_TIME', 'drop-after-apply'],
+  ] as const)(
+    'settles an explicitly free %s once without a ledger entry (%s)',
+    async (kind, outcome) => {
+      const test = h();
+      const c = test.api.container;
+      const service = await test.delivered(test.reseller, await test.product());
+      const addon = await c.serviceAddons.create(tenantA, test.owner, {
+        idempotencyKey: randomUUID(),
+        draft: {
+          kind,
+          title: 'Extension',
+          sortOrder: 10,
+          specification:
+            kind === 'ADD_TRAFFIC'
+              ? { kind, trafficBytes: 5_368_709_120n, durationDays: null }
+              : { kind, trafficBytes: null, durationDays: 5 },
+          price: money(50_000n, 'IRT'),
+        },
+      });
+      await c.serviceAddons.activate(tenantA, test.owner, {
+        addonId: addon.id,
+        idempotencyKey: randomUUID(),
+      });
+      const configure = (authorizeZero: boolean) =>
+        c.resellersAdmin.setAddonPrices(
+          tenantA,
+          test.owner,
+          { tierId: test.tierId },
+          {
+            idempotencyKey: randomUUID(),
+            prices: [{ addonId: addon.id, price: money(0n, 'IRT'), authorizeZero }],
+          },
+        );
+      await expect(configure(false)).rejects.toMatchObject({ code: 'commerce.request_invalid' });
+      await configure(true);
+      const before = await test.balance(test.reseller);
+      const cookie = await test.signedIn();
+      const servicePath = `/services/${service.id}`;
+      const offer = await test.call(cookie, 'GET', `${servicePath}/offer/${kind}`);
+      expect(offer.statusCode, offer.body).toBe(200);
+      expect(miniAppServiceOfferSchema.parse(offer.json()).options[0]?.price.amountMinor).toBe('0');
+      const draft = await test.call(
+        cookie,
+        'POST',
+        `${servicePath}/quote`,
+        { kind, addonId: addon.id },
+        randomUUID(),
+      );
+      expect(draft.statusCode, draft.body).toBe(200);
+      const order = miniAppOrderSchema.parse(draft.json());
+      const key = randomUUID();
+      const pay = () => test.call(cookie, 'POST', `/orders/${order.id}/pay-wallet`, {}, key);
+      const settled = await pay();
+      expect(settled.statusCode, settled.body).toBe(200);
+      const replay = await pay();
+      expect(replay.statusCode, replay.body).toBe(200);
+      expect(await test.balance(test.reseller)).toBe(before);
+      const { rows } = await test.db().execute(sql`
+      SELECT p.amount::text AS amount, p.evidence_kind AS evidence, p.evidence_note AS note,
+        (SELECT count(*)::int FROM wallet_entries w WHERE w.order_id = p.order_id) AS debits,
+        (SELECT count(*)::int FROM provisioning_operations op WHERE op.order_id = p.order_id) AS operations
+      FROM payments p WHERE p.order_id = ${order.id}
+    `);
+      expect(rows).toEqual([
+        {
+          amount: '0',
+          evidence: 'RECONCILIATION',
+          note: 'AUTHORIZED_ZERO_PRICE',
+          debits: 0,
+          operations: 1,
+        },
+      ]);
+      const attempts = test.bridge.count('allowance');
+      if (outcome !== 'success') test.bridge.behave('allowance', outcome);
+      await c.provisionerLoop.tick();
+      expect(test.bridge.count('allowance') - attempts).toBe(1);
+      const account = test.bridge.accounts.get(service.providerUsername);
+      expect(account).toBeDefined();
+      if (kind === 'ADD_TRAFFIC') {
+        expect(account?.limitBytes).toBe(
+          service.trafficLimitBytes + (outcome === 'rule-refused' ? 0n : 5_368_709_120n),
+        );
+      } else {
+        expect(Date.parse(account?.expiresAt ?? '')).toBe(
+          (service.expiresAt?.getTime() ?? 0) + 5 * 86_400_000,
+        );
+      }
+      const refunds = await test.db().execute(sql`
+        SELECT count(*)::int AS count FROM refunds r JOIN payments p ON p.id = r.payment_id WHERE p.order_id = ${order.id}
+      `);
+      expect(refunds.rows).toEqual([{ count: 0 }]);
+      expect(await test.balance(test.reseller)).toBe(before);
+    },
+  );
+
+  it('rejects unauthorized and cross-tenant package price edits atomically', async () => {
+    const test = h();
+    const c = test.api.container;
+    const otherOwner = adminActorFor(
+      await createAdmin(c, tenantB, { username: 'other-package-owner', roleKeys: ['owner'] }),
+    );
+    const viewer = adminActorFor(
+      await createAdmin(c, tenantA, { username: 'package-finance-viewer', roleKeys: ['finance'] }),
+    );
+    const draft = {
+      kind: 'ADD_TIME',
+      title: 'Extension',
+      sortOrder: 10,
+      specification: { kind: 'ADD_TIME', trafficBytes: null, durationDays: 5 },
+      price: money(50_000n, 'IRT'),
+    } as const;
+    const local = await c.serviceAddons.create(tenantA, test.owner, {
+      idempotencyKey: randomUUID(),
+      draft,
+    });
+    const foreign = await c.serviceAddons.create(tenantB, otherOwner, {
+      idempotencyKey: randomUUID(),
+      draft,
+    });
+    await c.serviceAddons.activate(tenantA, test.owner, {
+      addonId: local.id,
+      idempotencyKey: randomUUID(),
+    });
+    await c.serviceAddons.activate(tenantB, otherOwner, {
+      addonId: foreign.id,
+      idempotencyKey: randomUUID(),
+    });
+    const tier = { tierId: test.tierId };
+    const edit = { addonId: local.id, price: money(0n, 'IRT'), authorizeZero: true };
+    await expect(
+      c.resellersAdmin.setAddonPrices(tenantA, viewer, tier, {
+        idempotencyKey: randomUUID(),
+        prices: [edit],
+      }),
+    ).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+    await expect(
+      c.resellersAdmin.setAddonPrices(tenantA, test.owner, tier, {
+        idempotencyKey: randomUUID(),
+        prices: [edit, { ...edit, addonId: foreign.id }],
+      }),
+    ).rejects.toMatchObject({ code: 'commerce.request_invalid' });
+    await expect(
+      c.resellersAdmin.addonPrices(tenantA, viewer, tier, [local.id]),
+    ).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+    const saved = await c.resellersAdmin.addonPrices(tenantA, test.owner, tier, [
+      local.id,
+      foreign.id,
+    ]);
+    expect(saved.get(local.id)?.tier).toBeUndefined();
+    expect(saved.has(foreign.id)).toBe(false);
+  });
+
   it('buys extra traffic for its own expired service at the existing reseller quote', async () => {
     const service = await h().delivered(h().reseller, await h().product());
     const expired = new Date(Date.now() - 86_400_000);
@@ -158,7 +401,7 @@ describe('the reseller web panel — buying (PR-5)', () => {
     const offer = miniAppServiceOfferSchema.parse(response.json());
     expect(offer.options[0]).toMatchObject({
       addonId: traffic.id,
-      price: { amountMinor: '50000', currency: 'IRT' },
+      price: { amountMinor: '40000', currency: 'IRT' },
     });
     const body = { kind: 'ADD_TRAFFIC', addonId: traffic.id };
     expect((await h().call(other, 'POST', `${path}/quote`, body, randomUUID())).statusCode).toBe(

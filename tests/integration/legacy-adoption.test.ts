@@ -661,6 +661,137 @@ describe('Migration P6: legacy service adoption', () => {
     expect(svc?.product_id).toBe(hidden);
   });
 
+  it.each(['ADD_TRAFFIC', 'ADD_TIME'] as const)(
+    'quotes %s for an adopted service with an allowed historical product mapping',
+    async (kind) => {
+      const c = ctx.container;
+      const telegramUserId = tg();
+      const customer = await fx.customer({ telegramUserId });
+      const { view } = await c.panels.create(tenantA, owner, {
+        name: 'RickPanel extensions',
+        providerType: 'rickpanel',
+        baseUrl: 'https://rp-extensions.example.test',
+        credentials: { username: 'nexa', password: 'synthetic-password' },
+        activation: {},
+        idempotencyKey: randomUUID(),
+      });
+      const extensionPanel = view.panel.id;
+      await db().execute(
+        sql`UPDATE products SET panel_id = ${extensionPanel} WHERE id = ${product}`,
+      );
+      const hidden = await hiddenShape(true);
+      const service = await adopted(
+        command({
+          telegramUserId,
+          productId: hidden,
+          match: eligible('extension-user', extensionPanel),
+        }),
+      );
+      const tier = await c.resellersAdmin.createTier(tenantA, owner, {
+        idempotencyKey: randomUUID(),
+        write: {
+          name: 'Historical service tier',
+          pricingMode: 'PERCENTAGE_DISCOUNT',
+          discountPercentage: 20,
+          creditLimit: money(0n, 'IRT'),
+        },
+      });
+      await c.resellersAdmin.replaceGrants(tenantA, owner, {
+        idempotencyKey: randomUUID(),
+        tierId: tier.id,
+        grants: [
+          { kind: 'OPERATION', subject: kind },
+          { kind: 'PRODUCT', subject: product },
+          { kind: 'PANEL', subject: extensionPanel },
+          { kind: 'BOT', subject: null },
+        ],
+      });
+      await c.resellersAdmin.register(tenantA, owner, {
+        idempotencyKey: randomUUID(),
+        customerId: customer,
+        write: {
+          tierId: tier.id,
+          pricingMode: 'TIER',
+          discountPercentage: null,
+          creditLimit: null,
+        },
+      });
+      const addon = await c.serviceAddons.create(tenantA, owner, {
+        idempotencyKey: randomUUID(),
+        draft: {
+          kind,
+          title: 'Extension',
+          sortOrder: 10,
+          specification:
+            kind === 'ADD_TRAFFIC'
+              ? { kind, trafficBytes: 5n * GB, durationDays: null }
+              : { kind, trafficBytes: null, durationDays: 5 },
+          price: money(50_000n, 'IRT'),
+        },
+      });
+      await c.serviceAddons.activate(tenantA, owner, {
+        addonId: addon.id,
+        idempotencyKey: randomUUID(),
+      });
+      const offer = await c.commercialActions.offer(
+        tenantA,
+        owner,
+        customer as UserId,
+        service.serviceId,
+        kind,
+      );
+      expect(offer.addons.map((item) => item.id)).toContain(addon.id);
+      const { order } = await c.commercialActions.draft(tenantA, owner, customer as UserId, {
+        serviceId: service.serviceId,
+        kind,
+        addonId: addon.id,
+        idempotencyKey: randomUUID(),
+      });
+      expect(order.totals.total).toEqual(money(40_000n, 'IRT'));
+      expect(order.line.productId).toBe(hidden);
+      await db().execute(sql`UPDATE products SET panel_id = ${panel} WHERE id = ${product}`);
+      await expect(
+        c.commercialActions.offer(tenantA, owner, customer as UserId, service.serviceId, kind),
+      ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.RESELLER_NOT_ENTITLED });
+      const confirmation = { orderId: order.id, idempotencyKey: randomUUID() };
+      await expect(
+        c.commercialActions.confirm(tenantA, owner, customer as UserId, confirmation),
+      ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.RESELLER_NOT_ENTITLED });
+      await db().execute(
+        sql`UPDATE products SET panel_id = ${extensionPanel} WHERE id = ${product}`,
+      );
+      const confirmed = await c.commercialActions.confirm(
+        tenantA,
+        owner,
+        customer as UserId,
+        confirmation,
+      );
+      expect(confirmed.state).toBe('AWAITING_PAYMENT');
+      await c.wallet.adjust(tenantA, owner, customer as UserId, {
+        idempotencyKey: randomUUID(),
+        direction: 'CREDIT',
+        amountMinor: 50_000n,
+        currency: 'IRT',
+        note: 'Synthetic add-on balance',
+      });
+      const payment = { orderId: order.id, idempotencyKey: randomUUID() };
+      await c.payments.settleFromWallet(tenantA, owner, customer as UserId, payment);
+      await c.payments.settleFromWallet(tenantA, owner, customer as UserId, payment);
+      expect(
+        await rows<{ amount: string }>(sql`
+        SELECT amount::text AS amount FROM wallet_entries
+         WHERE customer_id = ${customer} AND direction = 'DEBIT' AND reason = 'PURCHASE'
+      `),
+      ).toEqual([{ amount: '40000' }]);
+      expect(
+        await count(sql`
+        SELECT count(*)::int AS n FROM provisioning_operations
+         WHERE service_id = ${service.serviceId} AND type = ${kind}
+      `),
+      ).toBe(1);
+    },
+  );
+
   it('the P7 importer seam: a candidate adopts through its shape or an explicit product id', async () => {
     const telegramUserId = tg();
     const customerId = await fx.customer({ telegramUserId });

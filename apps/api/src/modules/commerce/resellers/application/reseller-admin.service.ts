@@ -1,5 +1,7 @@
+import { resellerCostMinor } from '../domain/reseller-pricing.js';
 import {
   COMMERCE_ERROR_CODES,
+  money,
   PRODUCT_PAGE_MAX,
   RESELLER_DEFAULT_CREDIT_LIMIT_MINOR,
   RESELLER_REASON_MAX_LENGTH,
@@ -103,6 +105,14 @@ import type {
   ResellerWrite,
   TierWrite,
 } from './ports.js';
+import type { AddonPriceEdit, AddonPriceScope } from './ports.js';
+
+export interface AddonPriceView {
+  readonly tier?: Money;
+  readonly individual?: Money;
+  readonly tierEffective?: Money;
+  readonly tierRule?: 'FIXED' | 'PERCENTAGE' | 'STANDARD';
+}
 
 export const RESELLERS_VIEW_PERMISSION: PermissionKey = 'resellers.view';
 export const RESELLERS_EDIT_PERMISSION: PermissionKey = 'resellers.edit';
@@ -557,6 +567,151 @@ export class ResellerAdminService {
       },
     );
     return { tierId, ...result };
+  }
+
+  async addonPrices(
+    scope: TenantContext,
+    actor: ActorContext,
+    subject: AddonPriceScope,
+    ids: readonly string[],
+  ): Promise<ReadonlyMap<string, AddonPriceView>> {
+    await this.deps.guard.check(scope, actor, RESELLERS_VIEW_PERMISSION);
+    await this.deps.guard.check(scope, actor, PRODUCT_VIEW_PERMISSION);
+    if (subject.tierId !== undefined) {
+      const tierId = this.id(subject.tierId, 'tier');
+      const tier = await this.deps.resellers.findTier(scope, tierId);
+      if (tier === null) throw tierNotFound();
+      const prices = await this.deps.resellers.addonPricesFor(scope, tierId, null, ids);
+      const lists = await this.deps.resellers.addonListPrices(scope, ids, undefined);
+      const out = new Map<string, AddonPriceView>(prices);
+      for (const [id, list] of lists) {
+        const price = prices.get(id);
+        const fixedPrice = price?.tier?.currency === list.currency ? price.tier : null;
+        const percent = tier.pricingMode === 'PERCENTAGE_DISCOUNT' ? tier.discountPercentage : null;
+        const cost = resellerCostMinor(list.amountMinor, { fixedPrice, percent });
+        out.set(id, {
+          ...price,
+          tierEffective: money(cost, list.currency),
+          tierRule: fixedPrice !== null ? 'FIXED' : percent !== null ? 'PERCENTAGE' : 'STANDARD',
+        });
+      }
+      return out;
+    }
+    const customerId = this.id(subject.customerId, 'customer');
+    const reseller = await this.deps.resellers.findByCustomer(scope, customerId);
+    if (reseller === null) throw resellerNotFound();
+    return this.deps.resellers.addonPricesFor(scope, reseller.tierId, customerId, ids);
+  }
+
+  async setAddonPrices(
+    scope: TenantContext,
+    actor: ActorContext,
+    subject: AddonPriceScope,
+    input: { readonly prices: readonly AddonPriceEdit[]; readonly idempotencyKey: string },
+  ): Promise<{ readonly updated: number }> {
+    const tierId = subject.tierId === undefined ? null : this.id(subject.tierId, 'tier');
+    const customerId =
+      subject.customerId === undefined ? null : this.id(subject.customerId, 'customer');
+    const prices = [...input.prices].sort((a, b) => a.addonId.localeCompare(b.addonId));
+    const after = prices.map((edit) => ({
+      addonId: edit.addonId,
+      price: serialisableMoney(edit.price),
+      ...(edit.authorizeZero === true ? { authorizeZero: true } : {}),
+    }));
+    const requestHash = hashRequest({ tierId, customerId, after });
+    const denial = {
+      action: 'reseller.addon_prices',
+      entityType: tierId === null ? 'Reseller' : 'ResellerTier',
+      entityId: tierId ?? customerId,
+    };
+    await this.authorize(scope, actor, denial);
+    const replay = await this.replay<{ updated: string }>(scope, input.idempotencyKey, requestHash);
+    if (replay !== null) return { updated: Number(replay.updated) };
+    return runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      RESELLERS_EDIT_PERMISSION,
+      denial,
+      async (tx) => {
+        await this.assertScopeActive(scope, tx);
+        if (tierId !== null) {
+          if ((await this.deps.resellers.lockTier(scope, tierId, tx)) === null)
+            throw tierNotFound();
+        } else if (
+          customerId === null ||
+          (await this.deps.resellers.lockByCustomer(scope, customerId, tx)) === null
+        ) {
+          throw resellerNotFound();
+        }
+        const concurrentReplay = await this.deps.idempotency.find<{ updated: string }>(
+          scope,
+          IDEMPOTENCY_NAMESPACE,
+          input.idempotencyKey,
+          requestHash,
+          tx,
+        );
+        if (concurrentReplay !== null) return { updated: Number(concurrentReplay.result.updated) };
+        const ids = prices.map((edit) => edit.addonId);
+        const lists = await this.deps.resellers.addonListPrices(scope, ids, tx);
+        if (
+          new Set(ids).size !== ids.length ||
+          prices.some(({ addonId, price, authorizeZero }) => {
+            if (price === null) return false;
+            const list = lists.get(addonId);
+            return (
+              list === undefined ||
+              list.currency !== price.currency ||
+              price.amountMinor < 0n ||
+              (price.amountMinor === 0n && authorizeZero !== true) ||
+              price.amountMinor > list.amountMinor
+            );
+          })
+        ) {
+          throw errors.validation(
+            COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+            'Each price must name a distinct active traffic or time package and be in its list currency at or below list price. A zero price requires explicit authorization.',
+          );
+        }
+        const before = await this.deps.resellers.addonPricesFor(scope, tierId, customerId, ids, tx);
+        const previousPrice = (addonId: string) =>
+          (tierId === null ? before.get(addonId)?.individual : before.get(addonId)?.tier) ?? null;
+        const changed = prices.filter(({ addonId, price }) => {
+          const previous = previousPrice(addonId);
+          return (
+            price?.amountMinor !== previous?.amountMinor || price?.currency !== previous?.currency
+          );
+        });
+        if (changed.length > 0) {
+          await this.deps.resellers.writeAddonPrices(scope, subject, changed, tx);
+          const changedIds = new Set(changed.map(({ addonId }) => addonId));
+          await this.deps.audit.record(
+            scope,
+            actor,
+            {
+              ...denial,
+              before: {
+                prices: changed.map(({ addonId }) => ({
+                  addonId,
+                  price: serialisableMoney(previousPrice(addonId)),
+                })),
+              },
+              after: { prices: after.filter(({ addonId }) => changedIds.has(addonId)) },
+              result: 'SUCCESS',
+            },
+            tx,
+          );
+        }
+        await this.remember(
+          scope,
+          input.idempotencyKey,
+          requestHash,
+          { updated: String(changed.length) },
+          tx,
+        );
+        return { updated: changed.length };
+      },
+    );
   }
 
   // -- Resellers --------------------------------------------------------------------------

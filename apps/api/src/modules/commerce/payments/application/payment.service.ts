@@ -1246,6 +1246,7 @@ export class PaymentService {
           now,
           'REFUSE_AFTER_DEADLINE',
           liveBeforeWithdrawal,
+          true,
         );
 
         for (const cancelledId of withdrawn) {
@@ -1270,6 +1271,26 @@ export class PaymentService {
         }
 
         const total = order.totals.total;
+        const free = total.amountMinor === 0n;
+        if (
+          free &&
+          !(
+            (order.purpose === 'ADD_TRAFFIC' || order.purpose === 'ADD_TIME') &&
+            order.totals.quote.trace.some(
+              (step) =>
+                (step.step === 'TIER_PRICE' || step.step === 'USER_OVERRIDE') &&
+                step.ruleId !== null &&
+                step.amountBefore.amountMinor > 0n &&
+                step.amountAfter.amountMinor === 0n &&
+                step.amountAfter.currency === total.currency,
+            )
+          )
+        ) {
+          throw errors.conflict(
+            COMMERCE_ERROR_CODES.ORDER_STATE_INVALID,
+            'This order lacks an authorized zero price.',
+          );
+        }
 
         const balance = await this.deps.wallet.balanceOf(scope, customerId, total.currency, tx);
         /*
@@ -1329,22 +1350,24 @@ export class PaymentService {
          * insert and the ledger insert land on a unique index that already holds their
          * row. One command, two idempotent writes, no process memory.
          */
-        const { entry, inserted } = await this.deps.wallet.append(
-          scope,
-          {
-            id: this.deps.ids.uuid(),
-            customerId,
-            direction: 'DEBIT',
-            reason: 'PURCHASE',
-            amount: total,
-            reference: this.referenceFor(intent.idempotencyKey, 'purchase'),
-            orderId,
-            paymentId: payment.id,
-            note: null,
-            now,
-          },
-          tx,
-        );
+        const debit = free
+          ? null
+          : await this.deps.wallet.append(
+              scope,
+              {
+                id: this.deps.ids.uuid(),
+                customerId,
+                direction: 'DEBIT',
+                reason: 'PURCHASE',
+                amount: total,
+                reference: this.referenceFor(intent.idempotencyKey, 'purchase'),
+                orderId,
+                paymentId: payment.id,
+                note: null,
+                now,
+              },
+              tx,
+            );
 
         const confirmed = await this.confirmAndSettle(
           scope,
@@ -1353,7 +1376,7 @@ export class PaymentService {
           payment,
           order,
           {
-            evidenceKind: 'WALLET_DEBIT',
+            evidenceKind: free ? 'AUTHORIZED_ZERO_PRICE' : 'WALLET_DEBIT',
             evidenceNote: null,
             confirmedByAdminId: null,
             confirmedAt: now,
@@ -1379,7 +1402,8 @@ export class PaymentService {
          * settlement would make this reachable, and a gate added then would be a gate
          * somebody had to notice was missing.
          */
-        if (inserted) {
+        if (debit?.inserted) {
+          const { entry } = debit;
           await this.deps.outbox.write(tx, actor, {
             eventType: 'WalletEntryRecorded',
             aggregateType: 'Wallet',
@@ -6217,6 +6241,7 @@ export class PaymentService {
     confirmation: {
       readonly evidenceKind:
         | 'WALLET_DEBIT'
+        | 'AUTHORIZED_ZERO_PRICE'
         | 'OPERATOR_REVIEW'
         | 'GATEWAY_INQUIRY'
         | 'GATEWAY_CALLBACK'
@@ -6384,7 +6409,7 @@ export class PaymentService {
      * which is neither confirmable nor refundable (Codex C4 on PR #50). So the
      * transfer is confirmed and the money goes straight back to the wallet.
      */
-    const onIneligible = confirmation.evidenceKind === 'WALLET_DEBIT' ? 'REFUSE' : 'REFUND';
+    const onIneligible = payment.method === 'WALLET' ? 'REFUSE' : 'REFUND';
     /*
      * BOTH branches ask, and that is Codex M1.
      *
@@ -6747,12 +6772,16 @@ export class PaymentService {
     deadline: 'REFUSE_AFTER_DEADLINE' | 'OPERATOR_MAY_CONFIRM_LATE',
     /** Read by a caller that withdraws payments before this check (`settleFromWallet`). */
     paymentLiveBefore?: boolean,
+    allowsZero = false,
   ): Promise<OrderRecord> {
     const order = await this.deps.orders.findById(scope, orderId, tx);
     if (order === null || order.customerId !== customerId) {
       throw errors.notFound(COMMERCE_ERROR_CODES.ORDER_NOT_FOUND, 'Unknown order.');
     }
-    if (order.state !== 'AWAITING_PAYMENT') {
+    if (
+      order.state !== 'AWAITING_PAYMENT' ||
+      (!allowsZero && order.totals.total.amountMinor === 0n)
+    ) {
       throw errors.conflict(
         COMMERCE_ERROR_CODES.ORDER_STATE_INVALID,
         'That order is not awaiting payment.',

@@ -191,7 +191,47 @@ export interface ResellerWrite {
   readonly creditLimit: Money | null;
 }
 
+export type AddonPriceScope =
+  | { readonly tierId: string; readonly customerId?: never }
+  | { readonly customerId: string; readonly tierId?: never };
+
+export interface AddonPriceEdit {
+  readonly addonId: string;
+  readonly authorizeZero?: boolean;
+  readonly price: Money | null;
+}
+
 export interface ResellerRepository {
+  addonListPrices(
+    scope: TenantContext,
+    addonIds: readonly string[],
+    tx: unknown,
+  ): Promise<ReadonlyMap<string, Money>>;
+
+  writeAddonPrices(
+    scope: TenantContext,
+    subject: AddonPriceScope,
+    edits: readonly AddonPriceEdit[],
+    tx: unknown,
+  ): Promise<void>;
+
+  addonPricesFor(
+    scope: TenantContext,
+    tierId: string | null,
+    customerId: string | null,
+    addonIds: readonly string[],
+    tx?: unknown,
+  ): Promise<ReadonlyMap<string, { readonly tier?: Money; readonly individual?: Money }>>;
+
+  matchedLegacyProduct(
+    scope: TenantContext,
+    serviceId: string,
+    customerId: string,
+    storedProductId: string,
+    panelId: string,
+    tx?: unknown,
+  ): Promise<{ readonly id: string; readonly categoryId: string } | null>;
+
   // -- Tiers --------------------------------------------------------------------
 
   /** False when another tier of this tenant already has the name, in any case. */

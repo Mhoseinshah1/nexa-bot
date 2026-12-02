@@ -2500,6 +2500,41 @@
       "when": 1796112848317,
       "tag": "0356_legacy_name_guard_scopes",
       "breakpoints": true
+    },
+    {
+      "idx": 357,
+      "version": "7",
+      "when": 1796239299210,
+      "tag": "0357_reseller_addon_prices",
+      "breakpoints": true
+    },
+    {
+      "idx": 358,
+      "version": "7",
+      "when": 1796240250942,
+      "tag": "0358_authorized_zero_package_settlement",
+      "breakpoints": true
+    },
+    {
+      "idx": 359,
+      "version": "7",
+      "when": 1796240718831,
+      "tag": "0359_absolute_usage_reminder_baselines",
+      "breakpoints": true
+    },
+    {
+      "idx": 360,
+      "version": "7",
+      "when": 1796242054285,
+      "tag": "0360_preserve_restored_absolute_usage_baselines",
+      "breakpoints": true
+    },
+    {
+      "idx": 361,
+      "version": "7",
+      "when": 1796242878852,
+      "tag": "0361_compatible_zero_price_evidence",
+      "breakpoints": true
     }
   ]
 }

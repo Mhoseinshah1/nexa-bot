@@ -1368,6 +1368,7 @@ export class CustomerNotificationService {
       ...(snapshot.basisExpiresAt === null ? {} : { expiresAt: snapshot.basisExpiresAt }),
       usedTraffic: snapshot.usedBytes,
       totalTraffic: limit,
+      remainingTraffic: limit > snapshot.usedBytes ? limit - snapshot.usedBytes : 0n,
       /*
        * Integer arithmetic, and floored, for the reason `usageReached` gives: the
        * comparison that produced this reminder was exact at the boundary and the

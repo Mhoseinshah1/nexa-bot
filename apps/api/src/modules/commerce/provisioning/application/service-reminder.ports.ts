@@ -33,6 +33,7 @@ export interface ServiceReminderBasis {
  * `basis` and is never reconstructed from this one.
  */
 export interface ServiceReminderCandidate {
+  readonly absoluteUsageBaselineRemainingBytes?: bigint | null;
   readonly serviceId: string;
   readonly customerId: UserId;
   /** The account name on the panel. What the customer is shown, and all they are shown. */
@@ -116,6 +117,10 @@ export interface ServiceReminderRaise {
  * overwrite usage, and a loop whose only job is to say "three days left" has no need
  * of any of it. The two candidate queries read `services`; they cannot write it.
  */
+export type UsageCandidateThresholds =
+  | { readonly lowest: number; readonly high: number; readonly full: number }
+  | { readonly remainingBytes: readonly bigint[] };
+
 export interface ServiceReminderRepository {
   /**
    * Services inside the widest expiry threshold with the DUE kind not yet raised for
@@ -155,7 +160,7 @@ export interface ServiceReminderRepository {
    */
   listUsageCandidates(
     scope: TenantContext,
-    percent: { readonly lowest: number; readonly high: number; readonly full: number },
+    thresholds: UsageCandidateThresholds,
     limit: number,
     tx: TransactionScope,
   ): Promise<readonly ServiceReminderCandidate[]>;

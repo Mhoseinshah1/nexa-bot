@@ -1796,6 +1796,24 @@ export const SETTINGS = [
     consumer: 'ACTIVE',
   },
   {
+    key: 'reminders.usage_remaining_gb',
+    description:
+      'Up to three descending whole GiB thresholds for remaining traffic. An empty list retains the installation’s percentage settings.',
+    schema: z
+      .array(z.number().int().min(1).max(1_024_000))
+      .max(3)
+      .refine(
+        (values) => values.every((value, index) => index === 0 || value < (values[index - 1] ?? 0)),
+        'Thresholds must be distinct and in descending order.',
+      ),
+    defaultValue: [],
+    configures: 'service_usage_reminders',
+    zeroMeaning: 'LITERAL',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    consumer: 'ACTIVE',
+  },
+  {
     key: 'reminders.usage_first_percent',
     description:
       'The first traffic-usage threshold, as the percent of the allowance USED; the Web ' +

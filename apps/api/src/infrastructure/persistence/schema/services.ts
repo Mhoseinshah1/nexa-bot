@@ -179,6 +179,10 @@ export const services = pgTable(
     locationKey: text('location_key'),
     locationLabel: text('location_label'),
     usageSyncedAt: timestamptz('usage_synced_at'),
+    absoluteUsageSettingUpdatedAt: timestamptz('absolute_usage_setting_updated_at'),
+    absoluteUsageBaselineRemainingBytes: bigint('absolute_usage_baseline_remaining_bytes', {
+      mode: 'bigint',
+    }),
     /**
      * R4 A2: when a live panel check found this service's account MISSING on its panel —
      * the panel answered, twice and authenticated, that it does not exist — or NULL.

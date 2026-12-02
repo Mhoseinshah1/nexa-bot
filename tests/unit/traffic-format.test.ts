@@ -185,12 +185,13 @@ describe('the renderer owns the unit', () => {
       service: 'zahra01',
       usagePercent: 80,
       remainingPercent: 20,
+      remainingTraffic: 10n * GIB,
       usedTraffic: 40n * GIB,
       totalTraffic: 53_687_091_200n,
     });
     // WP-A9: the sentence speaks in traffic remaining, with the used figure in units beside it.
     expect(reminder).toContain('(40 گیگابایت از 50 گیگابایت مصرف شده)');
-    expect(reminder).toContain('20 درصد');
+    expect(reminder).toContain('تنها 10 گیگابایت');
   });
 
   it('leaves a value that is not a whole number exactly as given rather than guessing', () => {
