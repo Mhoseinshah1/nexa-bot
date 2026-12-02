@@ -25,7 +25,11 @@ export async function seedFinishedImport(
       ${JSON.stringify(panelBindings)}::jsonb)`);
 }
 
-/** One archived Mirza invoice (revision 1) for `tenantId`. */
+/**
+ * One archived Mirza invoice for `tenantId`, at `revision` (default 1, FIRST_SEEN). A later
+ * revision is what a later archive run appends when the source row changed (ROW_CHANGED):
+ * the archive is append-only, so a newer state is a newer row, never an update.
+ */
 export async function seedArchivedInvoice(
   db: Database,
   tenantId: string,
@@ -35,9 +39,12 @@ export async function seedArchivedInvoice(
     readonly status?: string;
     readonly panelCode?: string | null;
     readonly owner?: string;
+    readonly revision?: number;
   },
 ): Promise<void> {
   const status = row.status ?? 'active';
+  const revision = row.revision ?? 1;
+  const first = revision === 1;
   const code = row.panelCode === undefined ? 'rp1' : row.panelCode;
   const live = LIVE.has(status);
   const classification = !live ? 'NOT_LIVE' : code === null ? 'NO_PANEL' : 'LIVE_CANDIDATE';
@@ -46,16 +53,19 @@ export async function seedArchivedInvoice(
     INSERT INTO legacy_invoice_archive_runs (id, tenant_id, state, read_set_version,
       read_set_fingerprint, source_fingerprint, source_schema_hash, source_engine, synthetic,
       source_invoice_rows, source_user_rows, source_product_rows, promoted_rows, inserted_new,
-      missing_in_snapshot, archive_invoices_after, started_at, verified_at, finished_at, updated_at)
+      inserted_revision, missing_in_snapshot, archive_invoices_after, started_at, verified_at,
+      finished_at, updated_at)
     VALUES (${run}, ${tenantId}, 'COMPLETED', 1, ${HASH}, ${HASH}, ${HASH},
-      'SYNTHETIC_FIXTURE', true, 1, 1, 0, 1, 1, 0, 1, now(), now(), now(), now())`);
+      'SYNTHETIC_FIXTURE', true, 1, 1, 0, 1, ${first ? 1 : 0}, ${first ? 0 : 1}, 0, 1,
+      now(), now(), now(), now())`);
   await db.execute(sql`
     INSERT INTO legacy_invoice_archive (id, tenant_id, run_id, invoice_key, revision, revision_reason,
       key_shape_evidenced, raw_row, row_checksum, archive_checksum, classification, live, status,
       is_test, legacy_user_id, owner_present, username, panel_code, product_ref, price_note,
       sold_at_note, read_set_fingerprint, source_fingerprint, normalization_version, archived_at)
-    VALUES (${randomUUID()}, ${tenantId}, ${run}, ${row.key}, 1, 'FIRST_SEEN', true,
-      '{}'::jsonb, ${HASH}, ${HASH}, ${classification}, ${live}, ${status}, false,
+    VALUES (${randomUUID()}, ${tenantId}, ${run}, ${row.key}, ${revision},
+      ${first ? 'FIRST_SEEN' : 'ROW_CHANGED'}, true,
+      '{}'::jsonb, ${first ? HASH : 'b'.repeat(64)}, ${HASH}, ${classification}, ${live}, ${status}, false,
       ${row.owner ?? '7000000202'}, true, ${row.username}, ${code}, 'NONE', 'ABSENT', 'ABSENT',
       ${HASH}, ${HASH}, 'legacy-invoice-archive:v1', now())`);
 }
