@@ -7,6 +7,7 @@ import {
   generatePlan,
   type Plan,
 } from '../../../apps/api/src/maintenance/legacy-service-repair/plan';
+import type { PanelRequestCounts } from '../../../apps/api/src/maintenance/legacy-service-repair/panel';
 import { sha256 } from '../../../apps/api/src/maintenance/legacy-service-repair/report';
 import { AudienceFixtures } from '../../integration/audience-fixtures';
 import { adminActorFor, createAdmin, tenantA, type TestContext } from '../../integration/harness';
@@ -37,6 +38,22 @@ export interface RigAccount {
   readonly createdAt?: string | null;
   readonly dataLimit?: number | null;
   readonly usedTraffic?: number;
+  /** A subscription path the single-user read answers with (`subscription_url`). */
+  readonly subscriptionPath?: string;
+}
+
+export interface RigServeOptions {
+  /**
+   * How `GET /api/user/{name}` matches a spelling. `insensitive` (the default, as the operator
+   * confirmed for production) answers the one account whose name folds to the asked spelling;
+   * `sensitive` answers exact spellings only, so two spellings can be two accounts.
+   */
+  readonly lookup?: 'insensitive' | 'sensitive';
+}
+
+/** Every request after `serve` that would walk `GET /api/users` (any page, any query). */
+export function listRequests(requests: readonly { method: string; path: string }[]): number {
+  return requests.filter((one) => /^\/api\/users(?:[/?#]|$)/u.test(one.path)).length;
 }
 
 export interface Rig {
@@ -56,8 +73,10 @@ export interface Rig {
   /** Writes the import's completeness counts for everything seeded so far (plan §9.3). */
   seal(): Promise<void>;
   /** Warms the encrypted bearer cache through normal product traffic, then serves `accounts`. */
-  serve(accounts: readonly RigAccount[]): Promise<void>;
-  plan(extra?: readonly string[]): ReturnType<typeof generatePlan>;
+  serve(accounts: readonly RigAccount[], options?: RigServeOptions): Promise<void>;
+  /** `panel.requests.length` when `serve` finished warming: the first request the repair made. */
+  servedFrom(): number;
+  plan(extra?: readonly string[], counts?: PanelRequestCounts): ReturnType<typeof generatePlan>;
   apply(
     plan: Plan,
     keys: readonly string[],
@@ -71,6 +90,7 @@ export interface Rig {
       readonly container?: Container;
       readonly extra?: readonly string[];
       readonly leaseLost?: () => boolean;
+      readonly panelRequests?: PanelRequestCounts;
     },
   ): ReturnType<typeof applyRepair>;
   close(): Promise<void>;
@@ -130,6 +150,7 @@ export async function repairRig(ctx: TestContext, name = 'rig'): Promise<Rig> {
         ${`legacy:fixture:${name}:${historyId}`}, ${JSON.stringify(payload)}::jsonb, now())`);
   };
 
+  let served = 0;
   const rig: Rig = {
     c,
     db,
@@ -201,32 +222,61 @@ export async function repairRig(ctx: TestContext, name = 'rig'): Promise<Rig> {
                })}::jsonb
          WHERE id = ${importId}`);
     },
-    async serve(accounts) {
+    async serve(accounts, options = {}) {
       panel.intercept = null;
       for (const account of accounts)
         panel.seedUser(account.username, { dataLimit: 50_000, usedTraffic: 1 });
+      // Warms the cached bearer the repair needs (it never logs in). This is product traffic,
+      // the way the running release leaves a bearer; it is before `servedFrom()`.
       await c.legacyPanelInventory({ inventoryRequestIntervalMs: 0 }).read(tenantA, panelId);
-      panel.intercept = (request) =>
-        request.method === 'GET' && request.path.startsWith('/api/users')
-          ? {
-              status: 200,
-              body: {
-                users: accounts.map((account) => ({
-                  username: account.username,
-                  status: account.status ?? 'active',
-                  created_at:
-                    account.createdAt === undefined ? '2026-01-01T00:00:01Z' : account.createdAt,
-                  data_limit: account.dataLimit ?? 50_000,
-                  used_traffic: account.usedTraffic ?? 7,
-                  expire: 0,
-                })),
-                total: accounts.length,
-              },
-            }
-          : null;
+      served = panel.requests.length;
+      const record = (account: RigAccount) => ({
+        username: account.username,
+        status: account.status ?? 'active',
+        created_at: account.createdAt === undefined ? '2026-01-01T00:00:01Z' : account.createdAt,
+        data_limit: account.dataLimit ?? 50_000,
+        used_traffic: account.usedTraffic ?? 7,
+        expire: 0,
+        ...(account.subscriptionPath === undefined
+          ? {}
+          : { subscription_url: account.subscriptionPath }),
+      });
+      const sensitive = options.lookup === 'sensitive';
+      panel.intercept = (request) => {
+        if (request.method !== 'GET') return null;
+        // Still answered, so a list walk would succeed and be COUNTED rather than fail quietly.
+        if (/^\/api\/users(?:[/?#]|$)/u.test(request.path)) {
+          return {
+            status: 200,
+            body: { users: accounts.map(record), total: accounts.length },
+          };
+        }
+        const single = /^\/api\/user\/([^/?#]+)$/u.exec(request.path);
+        if (single === null) return null;
+        const asked = decodeURIComponent(single[1] ?? '');
+        const exact = accounts.find((account) => account.username === asked);
+        const folded = sensitive
+          ? []
+          : accounts.filter((account) => account.username.toLowerCase() === asked.toLowerCase());
+        const hit = exact ?? (folded.length === 1 ? folded[0] : undefined);
+        return hit === undefined
+          ? { status: 404, body: { detail: 'User not found' } }
+          : { status: 200, body: record(hit) };
+      };
     },
-    plan(extra = []) {
-      return generatePlan(c, tenantA, repairArgs(['plan', '--tenant', t, ...extra]), RELEASE, null);
+    servedFrom() {
+      return served;
+    },
+    plan(extra = [], counts) {
+      return generatePlan(
+        c,
+        tenantA,
+        repairArgs(['plan', '--tenant', t, ...extra]),
+        RELEASE,
+        null,
+        undefined,
+        counts,
+      );
     },
     apply(plan, keys, options = {}) {
       const ownerId = options.ownerId ?? owner.id;
@@ -263,6 +313,7 @@ export async function repairRig(ctx: TestContext, name = 'rig'): Promise<Rig> {
         approvalsSha256: options.approvalsDigest ?? SUM,
         extractSha256: null,
         leaseLost: options.leaseLost ?? (() => false),
+        ...(options.panelRequests === undefined ? {} : { panelRequests: options.panelRequests }),
       });
     },
     async close() {

@@ -47,6 +47,17 @@ describe('the legacy service repair boundary', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('never walks the RickPanel user list (GET api/users repairs listed users on the panel)', () => {
+    const offenders = TOOL.flatMap((file) => {
+      const hit =
+        /\b(listUsersPage|walkRickpanelUsage|legacyPanelInventory|USERS_LIST_PATH)\b|\.walk\(|\.read\(\s*scope|['"`]\/?api\/users/u.exec(
+          readFileSync(file, 'utf8'),
+        );
+      return hit === null ? [] : [`${file}: ${hit[0]}`];
+    });
+    expect(offenders).toEqual([]);
+  });
+
   it('is referenced by no runtime module, surface or web page', () => {
     const runtime = [
       ...sources('apps/api/src').filter(

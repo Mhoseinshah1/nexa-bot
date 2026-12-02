@@ -6,7 +6,7 @@ import { legacyShapeKey } from '../../modules/commerce/catalog/application/legac
 import { canonicalLegacyUsername } from '../../modules/platform/legacy-import/application/legacy-service-matching.js';
 import { namespaceKeyFor } from '../../modules/commerce/provisioning/application/username-allocator.js';
 import type { Activity, Invoice, ProofInputs, RepairPanel, Verdict } from './proof.js';
-import type { PanelInventory } from './panel.js';
+import { inventoryFor, type PanelInventory, type TargetedInventory } from './panel.js';
 import { sha256 } from './report.js';
 
 const TYPES = ['service_operation', 'service_cancellation_request', 'service_ownership'] as const;
@@ -350,11 +350,16 @@ export async function loadEvidence(
     invoices,
     inputs(
       invoice: Invoice,
-      inventories: ReadonlyMap<string, PanelInventory | null>,
+      reads: ReadonlyMap<string, TargetedInventory | null>,
       includeTrials: boolean,
       globallyTaken: ReadonlySet<string>,
     ): ProofInputs {
       const name = canonicalLegacyUsername(invoice.username ?? '') ?? '';
+      // A panel whose read did not cover THIS name is unread for it, never "not there".
+      const inventories = new Map<string, PanelInventory | null>();
+      for (const [panelId, read] of reads) {
+        inventories.set(panelId, inventoryFor(read, name));
+      }
       const state = carried.get(invoice.key);
       return {
         invoice,

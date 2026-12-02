@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { createTestContext, type TestContext } from '../../integration/harness';
-import { repairRig, tableCounts, type Rig } from './rig';
+import { listRequests, repairRig, tableCounts, type Rig } from './rig';
 
 /** Plan v3 §10.3 `audit-plan-readonly`: audit and plan write no row of any kind. */
 let ctx: TestContext;
@@ -35,4 +35,6 @@ it('leaves every table, including audit_logs, runs and idempotency, unchanged', 
   expect(rig.panel.requests.slice(requests).every((request) => request.method === 'GET')).toBe(
     true,
   );
+  // RickPanel's list route repairs proxy-less users while listing: never called.
+  expect(listRequests(rig.panel.requests.slice(requests))).toBe(0);
 });

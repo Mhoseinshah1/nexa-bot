@@ -303,7 +303,17 @@ export type RickpanelInventoryOutcome =
 
 export type RickpanelAccountLookup =
   | { readonly ok: true; readonly found: false }
-  | { readonly ok: true; readonly found: true; readonly account: RickpanelInventoryAccount }
+  | {
+      readonly ok: true;
+      readonly found: true;
+      readonly account: RickpanelInventoryAccount;
+      /**
+       * Only with `recordFacts` (the standalone repair's per-name read): the record's raw
+       * `created_at` and the link `subscriptionFrom` derives from the SAME record, exactly as
+       * the list path derives them from a row.
+       */
+      readonly facts?: { readonly createdAtRaw: unknown; readonly subscriptionUrl: string | null };
+    }
   | { readonly ok: false; readonly failure: ProviderFailureKind; readonly status: number | null };
 
 /**
@@ -917,6 +927,7 @@ export class RickpanelInventoryReader {
     target: ProviderTarget,
     http: RickpanelReadOnlyHttp,
     username: string,
+    options: { readonly recordFacts?: boolean } = {},
   ): Promise<RickpanelAccountLookup> {
     const canonical = canonicalUsername(username);
     if (canonical === null) {
@@ -940,7 +951,16 @@ export class RickpanelInventoryReader {
     if (account === null || account.username !== canonical) {
       return { ok: false, failure: 'MALFORMED_RESPONSE', status: read.status };
     }
-    return { ok: true, found: true, account };
+    if (options.recordFacts !== true || record === null) return { ok: true, found: true, account };
+    return {
+      ok: true,
+      found: true,
+      account,
+      facts: {
+        createdAtRaw: record['created_at'],
+        subscriptionUrl: subscriptionFrom(target.baseUrl, record),
+      },
+    };
   }
 }
 

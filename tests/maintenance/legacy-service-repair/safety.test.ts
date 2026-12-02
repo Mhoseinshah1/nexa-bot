@@ -137,25 +137,26 @@ it('authorizes and attaches locally once, preserves money and tenant scope, and 
     // Normal synthetic product traffic seeds the existing encrypted bearer cache. The repair
     // starts from the next request and is prohibited from sending its own token grant.
     await c.legacyPanelInventory({ inventoryRequestIntervalMs: 0 }).read(tenantA, panelId);
-    panel.intercept = (request) =>
-      request.method === 'GET' && request.path.startsWith('/api/users')
-        ? {
-            status: 200,
-            body: {
-              users: [
-                {
-                  username: 'Fixture_User',
-                  status: 'active',
-                  created_at: '2026-01-01T00:00:01Z',
-                  data_limit: 50_000,
-                  used_traffic: 7,
-                  expire: 0,
-                },
-              ],
-              total: 1,
-            },
-          }
-        : null;
+    const fixture = {
+      username: 'Fixture_User',
+      status: 'active',
+      created_at: '2026-01-01T00:00:01Z',
+      data_limit: 50_000,
+      used_traffic: 7,
+      expire: 0,
+    };
+    panel.intercept = (request) => {
+      if (request.method !== 'GET') return null;
+      // Answered, so a list walk would be visible below rather than fail.
+      if (request.path.startsWith('/api/users')) {
+        return { status: 200, body: { users: [fixture], total: 1 } };
+      }
+      const single = /^\/api\/user\/([^/?#]+)$/u.exec(request.path);
+      if (single === null) return null;
+      return decodeURIComponent(single[1] ?? '').toLowerCase() === 'fixture_user'
+        ? { status: 200, body: fixture }
+        : { status: 404, body: { detail: 'User not found' } };
+    };
     const requestsBefore = panel.requests.length;
     const actor = systemJobActor('legacy-service-repair', c.ids.uuid() as CorrelationId);
     const planResult = await generatePlan(
@@ -275,6 +276,12 @@ it('authorizes and attaches locally once, preserves money and tenant scope, and 
     expect(panel.requests.slice(requestsBefore).every((request) => request.method === 'GET')).toBe(
       true,
     );
+    // Plan, apply and every replay: exact single-user reads only, never the list route.
+    expect(
+      panel.requests
+        .slice(requestsBefore)
+        .filter((request) => !/^\/api\/user\/[^/?#]+$/u.test(request.path)),
+    ).toEqual([]);
     expect(panel.users.has('Fixture_User')).toBe(true);
   } finally {
     await panel.close();

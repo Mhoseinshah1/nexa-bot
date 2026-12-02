@@ -22,6 +22,8 @@ PROOF = "apps/api/src/maintenance/legacy-service-repair/proof.ts"
 UNIT = ["pnpm", "exec", "vitest", "run", "--project", "unit"]
 INTEGRATION = ["pnpm", "exec", "vitest", "run", "--project", "integration"]
 ORACLE = INTEGRATION + ["tests/maintenance/legacy-service-repair/oracle.test.ts"]
+PANEL = "apps/api/src/maintenance/legacy-service-repair/panel.ts"
+PANEL_UNIT = UNIT + ["tests/unit/legacy-service-repair-panel.test.ts"]
 
 # (id, file, exact text, replacement, killing command)
 MUTATIONS = [
@@ -50,6 +52,14 @@ MUTATIONS = [
     ("OWNER-BY-PERMISSION", "apps/api/src/maintenance/legacy-service-repair/apply.ts",
      "AND r.key = ${OWNER_ROLE_KEY} AND r.is_system", "AND true",
      INTEGRATION + ["tests/maintenance/legacy-service-repair/apply-drift.test.ts", "-t", "non-owner"]),
+    # RickPanel blocker: the targeted read. GET api/users repairs listed users on the panel.
+    ("LIST-ROUTE", PANEL,
+     "            request.effect === 'READ' &&\n            SINGLE_USER_READ.test(path)\n",
+     "            request.effect === 'READ'\n", PANEL_UNIT),
+    ("UNREAD-NAME", PANEL, "if (read === null || !read.queried.has(name)) return null;",
+     "if (read === null) return null;", PANEL_UNIT),
+    ("LOOKUP-FAIL-OPEN", PANEL, "if (!lookup.ok) return null;", "if (!lookup.ok) continue;", PANEL_UNIT),
+    ("TIME-NO-OFFSET", PANEL, "createdAtFormat(raw).base === 'OFFSET'", "true", PANEL_UNIT),
 ]
 
 

@@ -41,12 +41,27 @@ customers and accounts. A subscription link is represented by its SHA-256.
    Archive the final deferred register. A customer who starts later can go through
    the same review from an image rebuilt on the release then installed.
 
-The inventory reuses the configured encrypted RickPanel bearer cache and sends
-GET requests only. A missing or expired cached bearer stops that panel's read.
-Confirm the deployed inventory endpoint has no account-changing side effects.
-Nexa's general inventory caller documents RickPanel versions that may repair
-proxy rows while listing accounts. Those versions need a read-only inventory
-source before this tool can be used against them.
+The panel read is TARGETED. The tool never sends `GET api/users` (in any mode):
+the deployed RickPanel documents that listing repairs any listed user that has
+no proxies and pushes the change to the nodes. Its only panel request is
+`GET api/user/{name}`, one per known spelling of each name a decision needs:
+the archive's username, any `services.provider_username` of the tenant that
+folds to it, and the lowercase name. Names whose outcome does not depend on the
+panel (trials, converter verdicts, other owners, ...) are not read. `apply`
+re-reads only the approved names still to adopt. Reads use the encrypted
+bearer cache only (no login) and the installation-wide paced read gate, 250
+names per gate lease. A wire allowlist stops any other request before the
+network, counts it, and fails that panel closed (INVENTORY_INCOMPLETE); so does
+any failed lookup. A name the read did not ask about is never treated as absent.
+Every run writes `<mode>-panel-requests.json` with `singleUser`, `list`,
+`other`, `blocked` and `blockedList` counts; all but `singleUser` must be 0.
+
+Remaining API-side assumptions (operator-confirmed, not provable from the
+OpenAPI): `GET api/user/{name}` changes no account (documented with no side
+effect, and observed so in production use); usernames are unique without
+regard to case (a case-sensitive panel answers two spellings as two accounts,
+which is CASE_COLLISION); `created_at` keeps its UTC offset. Rate limits for
+this route are not documented, so keep the release's paced interval.
 The CLI accepts unambiguous offset timestamps for account creation. A provider
 that emits local wall times needs its timezone confirmed before changing this
 rule. A repair does not infer a provider account's owner from a timestamp.

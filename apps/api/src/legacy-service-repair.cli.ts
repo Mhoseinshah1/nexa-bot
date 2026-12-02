@@ -21,6 +21,7 @@ import {
   report,
 } from './maintenance/legacy-service-repair/report.js';
 import { verify } from './maintenance/legacy-service-repair/verify.js';
+import { emptyPanelRequestCounts } from './maintenance/legacy-service-repair/panel.js';
 
 const HELP =
   'legacy-service-repair <audit|plan|apply|verify|correct|deferred> --tenant <uuid> --report-dir /repair';
@@ -37,6 +38,15 @@ async function main(argv: readonly string[]): Promise<number> {
     tenantId: args.tenantId as TenantContext['tenantId'],
     botInstanceId: null,
   };
+  // Every panel request the run sent or stopped, written as `<mode>-panel-requests` (RUNBOOK E.2).
+  const panelRequests = emptyPanelRequestCounts();
+  const requestReport = () =>
+    report(
+      args.reportDir,
+      `${args.mode}-panel-requests`,
+      { tenantId: scope.tenantId, ...panelRequests },
+      [],
+    );
   const config = loadConfig({ ...process.env, LOG_LEVEL: 'fatal' });
   if (config.DATABASE_APP_URL === undefined) throw new Error('APP_DATABASE_REQUIRED');
   if (
@@ -87,7 +97,9 @@ async function main(argv: readonly string[]): Promise<number> {
         config.BUILD_VERSION,
         extractSha256,
         extracted,
+        panelRequests,
       );
+      await requestReport();
       if (args.mode === 'plan') await report(args.reportDir, 'plan', plan, classified);
       else {
         const deferred = classified.filter((row) => row.outcome === 'WAITING_FOR_CUSTOMER');
@@ -180,7 +192,9 @@ async function main(argv: readonly string[]): Promise<number> {
           extractSha256,
           ...(extracted === undefined ? {} : { extracted }),
           leaseLost,
+          panelRequests,
         });
+        await requestReport();
         await report(
           args.reportDir,
           'apply',
@@ -200,6 +214,7 @@ async function main(argv: readonly string[]): Promise<number> {
         ? error.message
         : 'REPAIR_REFUSED';
     await report(args.reportDir, `${args.mode}-failure`, { tenantId: scope.tenantId, reason }, []);
+    if (args.mode !== 'verify' && args.mode !== 'correct') await requestReport();
     process.stderr.write(`${reason}\n`);
     return 1;
   } finally {

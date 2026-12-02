@@ -10,7 +10,8 @@ import { DrizzleLegacyImportRepository } from '../../modules/platform/legacy-imp
 import type { LegacyAdoptionOutcome } from '../../modules/commerce/legacy-adoption/application/legacy-adoption-ports.js';
 import type { approvalSchema, RepairArgs } from './args.js';
 import { interlocks, loadEvidence, panelRows, type ExtractDecisions } from './evidence.js';
-import { digestProof, inventoriesFor, namesOf, readonly, takenNames, type Plan } from './plan.js';
+import { digestProof, namesOf, readNeeded, readonly, takenNames, type Plan } from './plan.js';
+import { emptyPanelRequestCounts, type PanelRequestCounts } from './panel.js';
 import { prove } from './proof.js';
 import { sha256 } from './report.js';
 import type { z } from 'zod';
@@ -85,6 +86,7 @@ export async function applyRepair(input: {
   extractSha256: string | null;
   extracted?: ExtractDecisions;
   leaseLost: () => boolean;
+  panelRequests?: PanelRequestCounts;
 }) {
   const { container, scope, actor, args, plan, planSha256, approvals, approvalsSha256, extracted } =
     input;
@@ -259,8 +261,21 @@ export async function applyRepair(input: {
   }
 
   try {
-    const inventories = await inventoriesFor(container, scope, evidence);
     const global = await readonly(container, scope, (tx) => takenNames(tx, namesOf(evidence)));
+    // Only the approved invoices this run has not settled yet: their names, nothing else.
+    const pending = selected.flatMap(({ key }) => {
+      const invoice = evidence.invoices.get(key);
+      return invoice === undefined || proved.has(key) || refusals.has(key) ? [] : [invoice];
+    });
+    const inventories = await readNeeded(
+      container,
+      scope,
+      evidence,
+      pending,
+      args.includeTrials,
+      global,
+      input.panelRequests ?? emptyPanelRequestCounts(),
+    );
     for (let offset = 0; offset < selected.length; offset += args.batchSize) {
       const batch = selected.slice(offset, offset + args.batchSize);
       const required = new Map<string, number>();

@@ -5,9 +5,16 @@ import type { Container } from '../../container.js';
 import { withDatabaseScope } from '../../infrastructure/persistence/database-scope.js';
 import type { Executor } from '../../infrastructure/persistence/database.js';
 import { adoptedServiceState } from '../../modules/commerce/legacy-adoption/application/legacy-adoption.service.js';
-import { readPanel, type PanelInventory } from './panel.js';
+import {
+  emptyPanelRequestCounts,
+  readPanelNames,
+  type NeededNames,
+  type PanelRequestCounts,
+  type TargetedInventory,
+} from './panel.js';
 import { loadEvidence, type Evidence, type ExtractDecisions } from './evidence.js';
-import { prove, type ProofInputs, type Proven } from './proof.js';
+import { prove, type Invoice, type ProofInputs, type Proven } from './proof.js';
+import { canonicalLegacyUsername } from '../../modules/platform/legacy-import/application/legacy-service-matching.js';
 import { sha256 } from './report.js';
 import type { RepairArgs } from './args.js';
 
@@ -136,16 +143,92 @@ export async function takenNames(tx: Executor, names: Iterable<string>): Promise
   );
 }
 
-export async function inventoriesFor(
+/**
+ * The targeted read. For each invoice, the unchanged proof is first run with every panel unread:
+ * an invoice the proof settles before the panel step (ineligible, trial, transfer, other owner,
+ * converter verdict, unbound panel, ...) needs no panel request at all. Every other invoice's
+ * canonical name is read on the panels the proof would consult, under every exact spelling Nexa
+ * knows (archive, any revision; this tenant's services, any state; the lowercase name itself),
+ * one `GET api/user/<spelling>` each. Nothing else is ever sent (`panel.ts`).
+ */
+export async function readNeeded(
   container: Container,
   scope: TenantContext,
   evidence: Evidence,
-) {
-  const inventories = new Map<string, PanelInventory | null>();
-  for (const panel of evidence.panels) {
-    if (panel.active) inventories.set(panel.id, await readPanel(container, scope, panel.id));
+  invoices: Iterable<Invoice>,
+  includeTrials: boolean,
+  taken: ReadonlySet<string>,
+  counts: PanelRequestCounts,
+  panelFilter?: string,
+): Promise<ReadonlyMap<string, TargetedInventory | null>> {
+  const unread = new Map<string, TargetedInventory | null>(
+    evidence.panels.filter((panel) => panel.active).map((panel) => [panel.id, null]),
+  );
+  const needed = new Map<string, Set<string>>();
+  for (const invoice of invoices) {
+    const probe = evidence.inputs(invoice, unread, includeTrials, taken);
+    const outcome = prove(probe);
+    if (
+      outcome.kind !== 'UNRESOLVED' ||
+      (outcome.reason !== 'INVENTORY_INCOMPLETE' && outcome.reason !== 'PANEL_AMBIGUOUS')
+    )
+      continue;
+    const name = canonicalLegacyUsername(invoice.username ?? '');
+    if (name === null) continue;
+    const bound = invoice.code === null ? undefined : probe.bindings.get(invoice.code);
+    const panels =
+      bound === undefined ? evidence.panels.filter((p) => p.active).map((p) => p.id) : [bound];
+    for (const panelId of panels) {
+      if (panelFilter !== undefined && bound !== undefined && panelId !== panelFilter) continue;
+      const names = needed.get(panelId) ?? new Set<string>();
+      names.add(name);
+      needed.set(panelId, names);
+    }
   }
-  return inventories;
+  const all = [...new Set([...needed.values()].flatMap((names) => [...names]))].sort();
+  const spellings = await readonly(container, scope, (tx) => knownSpellings(tx, scope, all));
+  const reads = new Map<string, TargetedInventory | null>();
+  for (const panel of evidence.panels) {
+    if (!panel.active) continue;
+    const names = needed.get(panel.id);
+    if (names === undefined || names.size === 0) {
+      reads.set(panel.id, { accounts: new Map(), queried: new Set() });
+      continue;
+    }
+    const request: NeededNames = new Map(
+      [...names].sort().map((name) => [name, spellings.get(name) ?? new Set<string>()]),
+    );
+    reads.set(panel.id, await readPanelNames(container, scope, panel.id, request, counts));
+  }
+  return reads;
+}
+
+/** Canonical name → every exact spelling Nexa holds for it (only spellings that fold to it). */
+export async function knownSpellings(
+  tx: Executor,
+  scope: TenantContext,
+  names: readonly string[],
+): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+  const result = new Map<string, Set<string>>();
+  for (let offset = 0; offset < names.length; offset += 5000) {
+    const asked = names.slice(offset, offset + 5000);
+    const { rows } = await tx.execute<{ exact: string }>(sql`
+      WITH asked AS (SELECT jsonb_array_elements_text(${JSON.stringify(asked)}::jsonb) AS name)
+      SELECT DISTINCT a.username AS exact FROM legacy_invoice_archive a JOIN asked ON lower(a.username) = asked.name
+       WHERE a.tenant_id = ${scope.tenantId} AND a.username IS NOT NULL
+      UNION
+      SELECT DISTINCT s.provider_username FROM services s JOIN asked ON lower(s.provider_username) = asked.name
+       WHERE s.tenant_id = ${scope.tenantId} AND s.provider_username IS NOT NULL
+    `);
+    for (const { exact } of rows) {
+      const canonical = canonicalLegacyUsername(exact);
+      if (canonical === null || !asked.includes(canonical)) continue;
+      const set = result.get(canonical) ?? new Set<string>();
+      set.add(exact);
+      result.set(canonical, set);
+    }
+  }
+  return result;
 }
 
 export async function serviceSnapshot(tx: Executor, scope: TenantContext, ids: readonly string[]) {
@@ -171,24 +254,33 @@ export async function generatePlan(
   buildVersion: string,
   extractSha256: string | null,
   extracted?: ExtractDecisions,
+  counts: PanelRequestCounts = emptyPanelRequestCounts(),
 ) {
   const evidence = await readonly(container, scope, (tx) =>
     loadEvidence(tx, scope, container.clock.now(), extracted),
   );
-  const inventories = await inventoriesFor(container, scope, evidence);
   const taken = await readonly(container, scope, (tx) => takenNames(tx, namesOf(evidence)));
+  const selected = [...evidence.invoices.values()].filter(
+    (invoice) =>
+      (args.filters.invoiceKeys.length === 0 || args.filters.invoiceKeys.includes(invoice.key)) &&
+      (args.filters.telegramIds.length === 0 ||
+        args.filters.telegramIds.includes(invoice.owner ?? '')),
+  );
+  const inventories = await readNeeded(
+    container,
+    scope,
+    evidence,
+    selected,
+    args.includeTrials,
+    taken,
+    counts,
+    args.filters.panelId,
+  );
   const items: PlanItem[] = [];
   const classified: { key: string; outcome: string; telegramId?: string; panelId?: string }[] = [];
   const plannedNames = new Set<string>();
   const proposed = new Map<string, number>();
-  for (const invoice of evidence.invoices.values()) {
-    if (args.filters.invoiceKeys.length > 0 && !args.filters.invoiceKeys.includes(invoice.key))
-      continue;
-    if (
-      args.filters.telegramIds.length > 0 &&
-      !args.filters.telegramIds.includes(invoice.owner ?? '')
-    )
-      continue;
+  for (const invoice of selected) {
     const inputs = evidence.inputs(invoice, inventories, args.includeTrials, taken);
     const proof = prove(inputs);
     const panelId =
