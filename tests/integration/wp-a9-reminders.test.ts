@@ -451,6 +451,7 @@ describe('WP-A9 reminders', () => {
     expect(byTemplate.get('bot.service.usage_first')?.remainingPercent).toBe(20);
     expect(byTemplate.get('bot.service.usage_second')?.remainingPercent).toBe(10);
     expect(byTemplate.get('bot.service.usage_final')?.remainingPercent).toBe(5);
+    expect(byTemplate.get('bot.service.usage_first')?.remainingTraffic).toBeDefined();
   });
 
   it('turns the week-out warning off with zero, and "today" off with its flag', async () => {
