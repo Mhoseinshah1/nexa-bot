@@ -360,24 +360,59 @@ describe('the one-time Mirza import, end to end', () => {
    * working tables — and not one customer, balance, order, service, payment or notification
    * changes. Runs last: it empties what the tests above read.
    */
-  it('the automatic cleanup then runs, and changes no count, sum or balance', async () => {
-    const before = await footprint();
-    const balancesBefore = await balances();
+  it('the automatic cleanup waits for the service review, then runs and changes no count, sum or balance', async () => {
     const c = ctx.container;
     const actor = systemJobActor('mirza-e2e-cleanup', 'corr-mirza-e2e' as CorrelationId);
-    const scheduler = new LegacyCleanupScheduler({
-      repository: new DrizzleLegacyCompactionRepository(
-        c.database.db,
-        ownerMaintenanceConnector(testConfig().DATABASE_URL, { lockTimeoutMs: 5_000 }),
-      ),
-      service: c.legacyCompaction,
-      backupDestination: async () => 'DEDICATED_CHAT',
-      opsLog: c.opsLog,
-      clock: c.clock,
-      actor: () => actor,
-      logger: { info() {}, warn() {} },
-    });
-    await scheduler.tick();
+    const newScheduler = () =>
+      new LegacyCleanupScheduler({
+        repository: new DrizzleLegacyCompactionRepository(
+          c.database.db,
+          ownerMaintenanceConnector(testConfig().DATABASE_URL, { lockTimeoutMs: 5_000 }),
+        ),
+        service: c.legacyCompaction,
+        backupDestination: async () => 'DEDICATED_CHAT',
+        opsLog: c.opsLog,
+        clock: c.clock,
+        actor: () => actor,
+        logger: { info() {}, warn() {} },
+      });
+    const compactionRuns = async () =>
+      Number(
+        (
+          await rows<{ n: string }>(
+            sql`SELECT count(*)::text AS n FROM legacy_compaction_runs WHERE tenant_id = ${TENANT}`,
+          )
+        )[0]?.n,
+      );
+
+    // A1: candidates the import did not adopt are unsettled evidence; nothing is cleaned up yet.
+    const review = c.legacyServiceReview;
+    const open: Awaited<ReturnType<typeof review.list>>['items'][number][] = [];
+    for (let after: string | undefined; ; ) {
+      const page = await review.list(tenantA, rig.owner, after === undefined ? {} : { after });
+      open.push(
+        ...page.items.filter((i) => i.reviewState === 'OPEN' || i.reviewState === 'ACKNOWLEDGED'),
+      );
+      if (page.nextCursor === null) break;
+      after = page.nextCursor;
+    }
+    expect(open.length, 'the import leaves candidates for the owner to review').toBeGreaterThan(0);
+    await newScheduler().tick();
+    expect(await compactionRuns(), 'unsettled evidence is retained').toBe(0);
+
+    // The owner settles each one through the review page's own decision (reason and audit).
+    for (const item of open) {
+      await review.decide(tenantA, rig.owner, item.id, {
+        idempotencyKey: `mirza-e2e:keep:${item.id}`,
+        expectedVersion: item.version,
+        decision: 'KEEP_AS_HISTORY',
+        reason: 'Mirza e2e: reviewed, kept as history',
+      });
+    }
+
+    const before = await footprint();
+    const balancesBefore = await balances();
+    await newScheduler().tick();
     const backupId = '00000000-0000-4000-8000-00000000e2e1';
     const executor = new LegacyCompactionExecutor({
       repository: new DrizzleLegacyCompactionRepository(
