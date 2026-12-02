@@ -8,6 +8,7 @@ import {
   type ResellerAddonPriceTarget,
 } from '../api/client';
 import { t } from '../i18n/web.fa';
+import { ErrorRef } from '../ui/technical-details';
 import { latinDigits } from '../ui/jalali';
 import { Banner, Button, Card, Money } from '../ui/kit';
 import { messageFor } from './settings';
@@ -112,7 +113,12 @@ export function ResellerAddonPrices({
             {t('web.addon_prices_time')}
           </Button>
         </div>
-        {queryError !== null && <Banner tone="danger">{messageFor(queryError)}</Banner>}
+        {queryError !== null && (
+          <Banner tone="danger">
+            {messageFor(queryError)}
+            <ErrorRef error={queryError} />
+          </Banner>
+        )}
         {(catalog.isPending || (ids.length > 0 && rules.isPending)) && <p>{t('web.loading')}</p>}
         {catalog.isSuccess && ids.length === 0 && <p>{t('web.addon_prices_empty')}</p>}
         {rules.isSuccess &&
@@ -167,7 +173,10 @@ export function ResellerAddonPrices({
                 )}
                 {previewId === addon.id && preview.isPending && <p>{t('web.loading')}</p>}
                 {previewId === addon.id && preview.isError && (
-                  <Banner tone="danger">{messageFor(preview.error)}</Banner>
+                  <Banner tone="danger">
+                    {messageFor(preview.error)}
+                    <ErrorRef error={preview.error} />
+                  </Banner>
                 )}
                 {previewId === addon.id && preview.data !== undefined && (
                   <p>
@@ -213,7 +222,12 @@ export function ResellerAddonPrices({
         {dirty && changes.length !== Object.keys(edits).length && (
           <Banner tone="danger">{t('web.addon_prices_invalid')}</Banner>
         )}
-        {save.isError && <Banner tone="danger">{messageFor(save.error)}</Banner>}
+        {save.isError && (
+          <Banner tone="danger">
+            {messageFor(save.error)}
+            <ErrorRef error={save.error} />
+          </Banner>
+        )}
         {save.isSuccess && !dirty && (
           <Banner tone="ok">
             {t(save.data.updated === 0 ? 'web.addon_prices_unchanged' : 'web.addon_prices_saved')}
