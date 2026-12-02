@@ -124,7 +124,7 @@ it('the plan binds the subscription link from the single-user record', async () 
   await rig.seal();
   await rig.serve([{ username: 'Link_User', subscriptionPath: '/sub/linktoken0001' }]);
   const { plan } = await rig.plan();
-  expect(plan.items[0]?.subscriptionUrlSha256).toBe(
+  expect(plan.items[0]?.row.subscriptionUrlSha256).toBe(
     sha256(`${rig.panel.baseUrl.replace(/\/+$/u, '')}/sub/linktoken0001`),
   );
 });
