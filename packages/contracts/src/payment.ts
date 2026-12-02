@@ -202,6 +202,8 @@ export const PAYMENT_EVIDENCE_KINDS = [
   'OPERATOR_REVIEW',
   /** A debit committed against the customer's own ledger in the same transaction. */
   'WALLET_DEBIT',
+  /** Settlement of an explicitly priced zero-cost reseller package. */
+  'AUTHORIZED_ZERO_PRICE',
   /**
    * A verified callback from a configured gateway, delivered to this installation.
    *
