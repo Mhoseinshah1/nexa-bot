@@ -31,7 +31,7 @@ describe('legacy held-name guard (0355)', () => {
   };
 
   beforeAll(async () => {
-    ctx = await createTestContext();
+    ctx = await createTestContext({ PANEL_HTTP_ALLOW_LOOPBACK: 'true' });
   });
   afterAll(async () => {
     await ctx.close();
