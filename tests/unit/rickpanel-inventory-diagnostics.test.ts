@@ -212,6 +212,25 @@ describe('a walk says why it is or is not gap-free', () => {
     expect(b.d.chainBreaks.DUPLICATE_IN_PAGE).toBe(1);
   });
 
+  it('a duplicate first seen on this page is counted only as a duplicate in the page', async () => {
+    const panel = fakeListPanel(300);
+    panel.view = (rows, offset) => (offset === 180 ? [...rows.slice(0, -1), name(191)] : rows);
+    const { coverage, d } = await walkOf(panel);
+    consistent(coverage.gapFree, d);
+    expect(d.chainBreaks.DUPLICATE_IN_PAGE).toBe(1);
+    expect(d.chainBreaks.REPEAT_OUTSIDE_OVERLAP).toBe(0);
+  });
+
+  it('a name re-created inside the overlap is a repeat outside the overlap', async () => {
+    const panel = fakeListPanel(300);
+    panel.beforePage = (offset) => {
+      if (offset === 180) panel.created.set(name(181), panel.clock + 1);
+    };
+    const { coverage, d } = await walkOf(panel);
+    consistent(coverage.gapFree, d);
+    expect(d.chainBreaks.REPEAT_OUTSIDE_OVERLAP).toBe(1);
+  });
+
   it('a sale mid-walk: the total moved, by how much, and the walk still ended at its own total', async () => {
     const panel = fakeListPanel(300);
     panel.beforePage = (_o, page) => {
