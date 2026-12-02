@@ -108,7 +108,7 @@ function sameHex(a: string, b: string): boolean {
 
 /** The ownership records' facts the hold needs, and their bindings, streamed once. */
 export async function readOwnershipRecords(
-  pkg: Pick<NxpkgDecisionsTarget, 'has' | 'iterJsonl'>,
+  pkg: Pick<NxpkgDecisionsTarget, 'has' | 'iterJsonl' | 'manifest'>,
 ): Promise<{
   readonly facts: readonly NxpkgOwnershipRecordFacts[];
   readonly bindings: ReadonlyMap<
@@ -123,9 +123,14 @@ export async function readOwnershipRecords(
     const key = record['idempotency_key'];
     const invoiceKey = record['invoice_key'];
     const decision = record['ownership_decision'];
+    const rulesVersion = record['rules_version'] ?? 1;
     const finalOwner = record['final_owner_telegram_user_id'];
     if (
       record['record_type'] !== 'legacy_service_ownership' ||
+      (rulesVersion !== 1 && rulesVersion !== 2) ||
+      rulesVersion !== (pkg.manifest.ownership_rules_version ?? 1) ||
+      (record['schema'] !== `mirza.service_ownership.v${rulesVersion}` &&
+        (rulesVersion !== 1 || record['schema'] !== undefined)) ||
       typeof key !== 'string' ||
       key === '' ||
       !(invoiceKey === null || typeof invoiceKey === 'string') ||
@@ -142,7 +147,7 @@ export async function readOwnershipRecords(
       ]);
     }
     bindings.set(key, { binding: sha256Hex(canonicalJson(record)), invoiceKey });
-    facts.push({ key, invoiceKey, decision, finalOwner });
+    facts.push({ key, invoiceKey, decision, finalOwner, rulesVersion });
   }
   return { facts, bindings };
 }

@@ -1,0 +1,41 @@
+{
+  "invoices": [
+    ["8000041abcd", "7000000010", "same_owner", "active", "1700000200"],
+    ["8000042abcd", "7000000010", "same_owner", "removebyuser", "1700000000"],
+    ["8000043abcd", "7000000011", "same_owner", "unpaid", "1700000400"],
+    ["8000044abcd", "7000000010", "shared", "active", "1700000100"],
+    ["8000045abcd", "7000000011", "shared", "active", "1700000200"],
+    ["8000046abcd", "7000000010", "expired", "end_of_time", "1700000000"],
+    ["8000047abcd", "7000000010", "warned", "sendedwarn", "1700000000"],
+    ["8000048abcd", "7000000010", "on_hold", "send_on_hold", "1700000000"],
+    ["8000049abcd", "7000000011", "transferred", "active", "1700000000"],
+    ["8000050abcd", "7000000010", "foreign", "active", "1700000000"]
+  ],
+  "service_operations": [
+    [1, "7000000010", "same_owner", "{}", "extend_user"],
+    [2, "7000000010", "transferred", "7000000011", "transfertouser"],
+    [3, "7000000011", "foreign", "{}", "extend_user"]
+  ],
+  "expected": {
+    "decisions": {
+      "8000041abcd": ["CONFIRMED_CURRENT_OWNER", "7000000010"],
+      "8000044abcd": ["AMBIGUOUS_OWNER", null],
+      "8000045abcd": ["AMBIGUOUS_OWNER", null],
+      "8000049abcd": ["CONFIRMED_TRANSFER", "7000000011"],
+      "8000050abcd": ["AMBIGUOUS_OWNER", null]
+    },
+    "held_for_ownership": 3,
+    "status_tiers": {
+      "8000041abcd": "LIVE",
+      "8000042abcd": "ENDED",
+      "8000043abcd": "NEVER_PAID",
+      "8000044abcd": "LIVE",
+      "8000045abcd": "LIVE",
+      "8000046abcd": "ENDED",
+      "8000047abcd": "ENDED",
+      "8000048abcd": "ENDED",
+      "8000049abcd": "LIVE",
+      "8000050abcd": "LIVE"
+    }
+  }
+}

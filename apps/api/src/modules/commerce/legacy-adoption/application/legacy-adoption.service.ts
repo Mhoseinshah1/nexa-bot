@@ -205,6 +205,8 @@ export function adoptionRequestHash(command: LegacyAdoptionCommand): string {
     // Older commands had no note. Keep their hashes and distinguish a present note
     // from an optional line product even when they occupy the same array position.
     ...(command.customerNote == null ? [] : [['customerNote', command.customerNote]]),
+    ...(command.supersedeEnded === true ? [['supersedeEnded']] : []),
+    ...(command.approval === undefined ? [] : [['approval', command.approval]]),
   ]);
   return createHash('sha256').update(canonical).digest('hex');
 }
@@ -323,6 +325,8 @@ export class LegacyAdoptionService {
       legacyPurchasedAt: candidate.legacyPurchasedAt ?? null,
       expectedCustomerId: candidate.customerId,
       customerNote: candidate.customerNote ?? null,
+      ...(candidate.supersedeEnded === true ? { supersedeEnded: true } : {}),
+      ...(candidate.approval === undefined ? {} : { approval: candidate.approval }),
     };
     /*
      * The key carries the request's own hash. A resumed run re-reads the inventory, so its
@@ -362,6 +366,13 @@ export class LegacyAdoptionService {
   ): Promise<LegacyAdoptionOutcome[]> {
     for (const command of commands) assertAdoptionCommand(command);
     if (commands.length === 0) return [];
+    if (commands.some((command) => command.approval !== undefined)) {
+      // Wait for the previous panel batch before taking the tenant review lock.
+      await options.beforePanelLock?.();
+      const results: LegacyAdoptionOutcome[] = [];
+      for (const command of commands) results.push(await this.adopt(scope, actor, command));
+      return results;
+    }
     const denial = { action: AUDIT_ADOPT, entityType: 'Service', entityId: null };
     try {
       await this.deps.guard.check(scope, actor, LEGACY_ADOPTION_PERMISSION);
@@ -513,6 +524,7 @@ export class LegacyAdoptionService {
             'This installation has stopped accepting work.',
           );
         }
+        if (command.approval !== undefined) await this.deps.store.lockReview(scope, tx);
         const outcome = await this.decideAndWrite(scope, actor, command, tx);
         await rememberOnce(
           this.deps.idempotency,
@@ -549,17 +561,39 @@ export class LegacyAdoptionService {
       [command.legacyInvoiceKey],
       tx,
     );
-    if (existing?.status === 'IMPORTED' && existing.entityType === 'SERVICE' && existing.entityId) {
-      const service = await this.deps.store.findService(scope, existing.entityId, tx);
-      if (service === null) {
-        throw new Error('legacy_import_map names an adopted service that does not exist');
+    const conflict = {
+      kind: 'MANUAL_REVIEW',
+      reason: 'CONFLICTING_EXISTING_ENTITY',
+      recorded: false,
+    } as const;
+    const sourceRef = `invoice:${command.legacyInvoiceKey}`;
+    const carried = await this.deps.store.invoiceCarried(scope, sourceRef, tx);
+    if (carried || existing?.status === 'IMPORTED') {
+      const service = await this.deps.store.activeAdoptionForInvoice(
+        scope,
+        sourceRef,
+        command.telegramUserId,
+        tx,
+      );
+      if (
+        service !== null &&
+        (command.expectedCustomerId === undefined ||
+          command.expectedCustomerId === service.customerId) &&
+        (existing?.status !== 'IMPORTED' || existing.entityId === service.serviceId)
+      ) {
+        return {
+          kind: 'ALREADY_ADOPTED',
+          ...service,
+          sourceChanged: existing !== undefined && existing.checksum !== command.sourceChecksum,
+        };
       }
-      return {
-        kind: 'ALREADY_ADOPTED',
-        ...service,
-        sourceChanged: existing.checksum !== command.sourceChecksum,
-      };
+      if (existing?.status === 'IMPORTED') return conflict;
     }
+    if (
+      command.approval !== undefined &&
+      !(await this.deps.store.approvalStillValid(scope, command, tx))
+    )
+      return conflict;
 
     /*
      * Item 9: a person closed this invoice's review to reruns. Nothing is decided or written
@@ -579,7 +613,7 @@ export class LegacyAdoptionService {
       return { kind: 'KEPT_AS_HISTORY' };
     }
 
-    const decided = await this.decide(scope, command, tx, memo);
+    const decided = await this.decide(scope, command, tx, carried, memo);
     if ('kind' in decided) {
       if (decided.kind === 'READ_FAILED') {
         const ref = await this.record(
@@ -610,6 +644,12 @@ export class LegacyAdoptionService {
       await this.auditDecision(scope, actor, command, ref, 'MANUAL_REVIEW', decided.reason, tx);
       return { kind: 'MANUAL_REVIEW', reason: decided.reason, recorded: true };
     }
+    if (
+      carried &&
+      !(await this.deps.store.supersedeEndedInvoice(scope, command.legacyInvoiceKey, tx))
+    ) {
+      return conflict;
+    }
     return this.write(scope, actor, command, decided, tx, memo);
   }
 
@@ -621,6 +661,7 @@ export class LegacyAdoptionService {
     scope: TenantContext,
     command: LegacyAdoptionCommand,
     tx: TransactionScope,
+    carried: boolean,
     memo?: AdoptionBatchMemo,
   ): Promise<Decision | Plan> {
     const match = command.match;
@@ -678,10 +719,7 @@ export class LegacyAdoptionService {
       return review('CONFLICTING_EXISTING_ENTITY');
     }
 
-    // The invoice is already a row of ours (an ended service recorded it): never a second one.
-    if (await this.deps.store.invoiceCarried(scope, `invoice:${command.legacyInvoiceKey}`, tx)) {
-      return review('CONFLICTING_EXISTING_ENTITY');
-    }
+    if (carried && command.supersedeEnded !== true) return review('CONFLICTING_EXISTING_ENTITY');
 
     /*
      * Owner rule 2026-10-18: a product NEVER holds an account on the panel back. The order

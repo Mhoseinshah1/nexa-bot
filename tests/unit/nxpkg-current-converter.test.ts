@@ -21,7 +21,7 @@ const options = (workDir: string) => ({
 describe('the package from the current Mirza converter', () => {
   let work: string;
   let keyFileText: string;
-  let facts: { passphrase: string; source: { users: number; invoices: number } };
+  let facts: { contract: string; passphrase: string; source: { users: number; invoices: number } };
 
   beforeAll(async () => {
     work = await mkdtemp(join(tmpdir(), 'nxpkg-current-reader-'));
@@ -34,14 +34,18 @@ describe('the package from the current Mirza converter', () => {
   });
 
   it.each(['keyfile', 'passphrase'] as const)(
-    'authenticates and classifies actual 1.5.0 records in the %s package',
+    'authenticates and classifies actual converter records in the %s package',
     async (kind) => {
       const secret: NxpkgSecret =
         kind === 'keyfile' ? { keyFileText } : { passphrase: facts.passphrase.normalize('NFD') };
       const pkg = await openNxpkg(join(fixtures, `synthetic-${kind}.nxpkg`), secret, options(work));
       try {
         expect(pkg.header.created_by.name).toBe('mirza2nexa');
-        expect(pkg.manifest.package_schema_version).toBe('1.5.0');
+        expect(pkg.manifest.package_schema_version).toBe(facts.contract);
+        if (facts.contract === '1.6.0') {
+          expect(pkg.manifest.ownership_rules_version).toBe(2);
+          expect(pkg.manifest.held_for_ownership).toBeGreaterThanOrEqual(0);
+        }
         expect(pkg.manifest['readiness']).toBe('ready');
         const plan = planHistoryFiles(pkg.files().map((file) => file.path));
         expect(plan.operational).toContain('records/invoices.jsonl');

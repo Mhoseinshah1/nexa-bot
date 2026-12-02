@@ -991,6 +991,8 @@ describe('legacy migration: the executor over a real package', () => {
         idempotencyKey: key(),
         dryRunSha256: dry.dryRunSha256,
         confirmation: LEGACY_MIGRATION_APPROVAL_PHRASE,
+        acknowledgedHeldServices: dry.dryRunReport?.heldLiveServices,
+        acknowledgedOwnershipRulesV1: true,
         ...(targetAcknowledgement === undefined ? {} : { targetAcknowledgement }),
       });
     // Refused on a mismatch — none, null, another database's — nothing approved or recorded.
@@ -1006,6 +1008,25 @@ describe('legacy migration: the executor over a real package', () => {
     expect((await row(id))?.['status']).toBe('DRY_RUN_DONE');
     expect(await count('legacy_cutover_approvals')).toBe(0);
 
+    for (const acknowledgement of [
+      {},
+      {
+        acknowledgedHeldServices: (dry.dryRunReport?.heldLiveServices ?? 0) + 1,
+        acknowledgedOwnershipRulesV1: true,
+      },
+      { acknowledgedHeldServices: dry.dryRunReport?.heldLiveServices },
+    ]) {
+      await expect(
+        pageService.approve(tenantA, owner, id, {
+          idempotencyKey: key(),
+          dryRunSha256: dry.dryRunSha256,
+          confirmation: LEGACY_MIGRATION_APPROVAL_PHRASE,
+          targetAcknowledgement: ack,
+          ...acknowledgement,
+        }),
+      ).rejects.toMatchObject({ code: LEGACY_MIGRATION_HTTP_ERROR_CODES.INVALID_STATE });
+    }
+    expect(await count('legacy_cutover_approvals')).toBe(0);
     await approve(ack);
     expect(await row(id)).toMatchObject({ status: 'APPROVED', target_ack: ack });
     // The owner's cutover approval, recorded by the same approval in the owner's name.
@@ -1251,6 +1272,8 @@ describe('legacy migration: the executor over a real package', () => {
         dryRunSha256: (await detail(id)).dryRunSha256,
         confirmation: LEGACY_MIGRATION_APPROVAL_PHRASE,
         targetAcknowledgement: ack,
+        acknowledgedHeldServices: (await detail(id)).dryRunReport?.heldLiveServices,
+        acknowledgedOwnershipRulesV1: true,
       });
     return { executor, service, toDryRun, approve, importerSignals };
   }

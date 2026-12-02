@@ -235,6 +235,8 @@ export const legacyMigrationApproveRequestSchema = z
     dryRunSha256: hex64,
     confirmation: z.string().max(64),
     targetAcknowledgement: legacyMigrationTargetAcknowledgementSchema.nullable().default(null),
+    acknowledgedHeldServices: z.number().int().nonnegative().optional(),
+    acknowledgedOwnershipRulesV1: z.literal(true).optional(),
   })
   .strict();
 export type LegacyMigrationApproveRequest = z.infer<typeof legacyMigrationApproveRequestSchema>;
@@ -277,6 +279,7 @@ export const legacyMigrationVerifyReportSchema = z.object({
   sourceFingerprint: z.string(),
   packageSchemaVersion: z.string(),
   converterVersion: z.string(),
+  ownershipRulesVersion: z.number().int().positive().optional(),
   /** The package was converted from a SYNTHETIC source: never a real migration. */
   synthetic: z.boolean(),
   panelTargets: z.array(legacyMigrationPanelTargetSchema),
@@ -351,6 +354,7 @@ export type LegacyMigrationCutoverValues = z.infer<typeof legacyMigrationCutover
  */
 export const legacyMigrationDryRunReportSchema = z.object({
   importerVerdict: z.string(),
+  heldLiveServices: count.optional(),
   sections: z.array(legacyMigrationSectionCountsSchema),
   warnings: z.array(legacyMigrationCodeCountSchema),
   quarantine: z.array(legacyMigrationCodeCountSchema),

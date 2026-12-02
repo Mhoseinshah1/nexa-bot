@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { LEGACY_NXPKG_AUDIT_ACTIONS } from '@nexa/contracts';
 import { canonicalJsonString } from '../../apps/api/src/infrastructure/nxpkg/canonical-json';
 import {
   MigrationRig,
@@ -102,6 +103,28 @@ function stable(value: unknown): unknown {
 const multiset = (list: readonly unknown[]): string[] =>
   list.map((r) => canonicalJsonString(plain(stable(plain(r))))).sort();
 
+type AuditRow = { action: string; after: Record<string, unknown> | null } & Record<string, unknown>;
+
+/**
+ * A9 (D9) added the held-count and rules-v1 acknowledgements to the approval's audit row after
+ * these digests were pinned. They record what the owner acknowledged, not what the importer
+ * wrote, so they are asserted here — exactly the values this non-production approval sent (none)
+ * — and lifted off that one row; every other field of every audit row stays in the digest.
+ */
+function withoutApprovalAcknowledgements(list: readonly AuditRow[]): AuditRow[] {
+  const approvals = list.filter((row) => row.action === LEGACY_NXPKG_AUDIT_ACTIONS.approve);
+  expect(approvals, 'one approval audit row').toHaveLength(1);
+  return list.map((row) => {
+    if (row.action !== LEGACY_NXPKG_AUDIT_ACTIONS.approve) return row;
+    const { acknowledgedHeldServices, acknowledgedOwnershipRulesV1, ...after } = row.after ?? {};
+    expect({ acknowledgedHeldServices, acknowledgedOwnershipRulesV1 }).toEqual({
+      acknowledgedHeldServices: null,
+      acknowledgedOwnershipRulesV1: false,
+    });
+    return { ...row, after };
+  });
+}
+
 describe('legacy migration: the speed work writes exactly what the per-row importer wrote', () => {
   let ctx: TestContext;
   let work: string;
@@ -155,8 +178,15 @@ describe('legacy migration: the speed work writes exactly what the per-row impor
     const t = `tenant_id = '${TENANT}'`;
     const tg = (column: string) =>
       `(SELECT telegram_user_id FROM customers c WHERE c.id = ${column})`;
+    // A9 (D9) added the held count to the dry-run report after these digests were pinned. It is
+    // a count the owner acknowledges, not something the importer writes, so it is checked here
+    // and left out of the digest — the pins stay the per-row importer's verbatim output.
+    if (dry.dryRunReport === null) throw new Error('the dry run wrote no report');
+    const { heldLiveServices, ...dryRunReport } = dry.dryRunReport;
+    expect(Number.isSafeInteger(heldLiveServices), 'the dry run reports its held count').toBe(true);
+    expect(heldLiveServices).toBeGreaterThanOrEqual(0);
     const sections: Record<string, unknown> = {
-      dryRunReport: stable(dry.dryRunReport),
+      dryRunReport: stable(dryRunReport),
       applyCounts: {
         importerVerdict: view.progress.importerVerdict,
         reconcileVerdict: view.progress.reconcileVerdict,
@@ -198,10 +228,12 @@ describe('legacy migration: the speed work writes exactly what the per-row impor
       ),
       // Every row, generated ids and times removed, as a sorted multiset.
       audit: multiset(
-        await rows(
-          `SELECT action, entity_type, result, actor_type, actor_label, source_surface, reason,
-                  before, after, (entity_id IS NOT NULL) AS has_entity
-             FROM audit_logs WHERE ${t}`,
+        withoutApprovalAcknowledgements(
+          (await rows(
+            `SELECT action, entity_type, result, actor_type, actor_label, source_surface, reason,
+                    before, after, (entity_id IS NOT NULL) AS has_entity
+               FROM audit_logs WHERE ${t}`,
+          )) as AuditRow[],
         ),
       ),
       outbox: multiset(

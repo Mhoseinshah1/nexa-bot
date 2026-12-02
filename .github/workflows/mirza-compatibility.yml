@@ -12,6 +12,9 @@ on:
       converter-ref:
         type: string
         default: ''
+      converter-v2-ref:
+        type: string
+        default: ''
   schedule:
     - cron: '17 2 * * 1'
   workflow_dispatch:
@@ -21,12 +24,22 @@ on:
         type: string
         default: main
 
+      converter-v2-ref:
+        description: Published converter 0.9.0 commit or branch to verify beside 0.8.1
+        type: string
+        default: ''
+
 permissions:
   contents: read
 
 jobs:
   compatibility:
     name: Encrypted converter package and PostgreSQL import
+    strategy:
+      fail-fast: false
+      matrix:
+        # Plan v3 §10.4: always both the released 0.8.1 converter and the 0.9.0 (C1) converter.
+        contract: ['baseline', 'v2']
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -45,7 +58,7 @@ jobs:
           repository: Mhoseinshah1/mirza-to-nexa
           # CI, including the nightly caller, uses a reviewed immutable converter revision.
           # This workflow's own weekly schedule checks upstream main for drift.
-          ref: ${{ inputs.converter-ref || (!inputs.use-ci-build && github.event_name == 'schedule' && 'main') || '015ce8ab4a028bac9114770561b41d2cc2e37904' }}
+          ref: ${{ matrix.contract == 'v2' && (inputs.converter-v2-ref || '0cb1b46126546f619708f11b2603982b27b3939a') || inputs.converter-ref || (!inputs.use-ci-build && github.event_name == 'schedule' && 'main') || '015ce8ab4a028bac9114770561b41d2cc2e37904' }}
           path: .mirza-upstream
           persist-credentials: false
 

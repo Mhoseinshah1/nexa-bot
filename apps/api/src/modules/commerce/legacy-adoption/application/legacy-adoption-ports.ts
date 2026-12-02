@@ -75,7 +75,15 @@ export interface AdoptionRuntimeFacts {
   readonly subscriptionUrl: string | null;
 }
 
+export interface LegacyAdoptionApproval {
+  readonly candidateId: string;
+  readonly version: number;
+  readonly outcome: 'AMBIGUOUS_OWNERSHIP' | 'PROVIDER_MISSING';
+}
+
 export interface LegacyAdoptionCommand {
+  readonly supersedeEnded?: boolean;
+  readonly approval?: LegacyAdoptionApproval;
   /** The RUNNING `APPLY` legacy import run this decision is recorded under. */
   readonly runId: string;
   /** `invoice.id_invoice` — the map's `legacy_id` for `legacy_table = 'invoice'`. */
@@ -121,6 +129,8 @@ export interface LegacyAdoptionCommand {
  * A hidden shape needs no product id: the shape row names its own product.
  */
 export interface LegacyAdoptionCandidate {
+  readonly supersedeEnded?: boolean;
+  readonly approval?: LegacyAdoptionApproval;
   readonly runId: string;
   readonly legacyInvoiceId: string;
   readonly checksum: string;
@@ -290,6 +300,19 @@ export interface AdoptionInsert {
  * provisioning.
  */
 export interface LegacyAdoptionStore {
+  lockReview(scope: TenantContext, tx: TransactionScope): Promise<void>;
+  approvalStillValid(
+    scope: TenantContext,
+    command: LegacyAdoptionCommand,
+    tx: TransactionScope,
+  ): Promise<boolean>;
+  activeAdoptionForInvoice(
+    scope: TenantContext,
+    sourceRef: string,
+    telegramUserId: string,
+    tx: TransactionScope,
+  ): Promise<AdoptedServiceRecord | null>;
+  supersedeEndedInvoice(scope: TenantContext, key: string, tx: TransactionScope): Promise<boolean>;
   /** Serialises every adoption of one invoice for the rest of the transaction. */
   lockInvoice(scope: TenantContext, legacyInvoiceKey: string, tx: TransactionScope): Promise<void>;
   /**
@@ -338,9 +361,4 @@ export interface LegacyAdoptionStore {
    */
   invoiceCarried(scope: TenantContext, sourceRef: string, tx: TransactionScope): Promise<boolean>;
   insertAdoption(scope: TenantContext, input: AdoptionInsert, tx: TransactionScope): Promise<void>;
-  findService(
-    scope: TenantContext,
-    serviceId: string,
-    tx: TransactionScope,
-  ): Promise<AdoptedServiceRecord | null>;
 }

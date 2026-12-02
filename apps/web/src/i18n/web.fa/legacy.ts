@@ -354,6 +354,10 @@ export const WEB_FA_LEGACY = {
   'web.mrz_steps_label': 'گام‌های بازیابی از ربات قبلی',
   'web.mrz_step_upload': 'بارگذاری',
   'web.mrz_step_review': 'بررسی',
+  'web.mrz_held_services': 'سرویس‌هایی که منتظر بازبینی می‌مانند',
+  'web.mrz_held_confirm': 'تعداد سرویس‌های نیازمند بازبینی را وارد کنید',
+  'web.mrz_held_missing': 'تعداد سرویس‌های نیازمند بازبینی مشخص نیست. اجرای آزمایشی را تکرار کنید.',
+  'web.mrz_ownership_v1_confirm': 'می‌پذیرم که این بسته با قواعد قدیمی تشخیص مالکیت ساخته شده است.',
   'web.mrz_step_confirm': 'تأیید بازیابی',
   'web.mrz_step_run': 'اجرا و نتیجه',
   'web.mrz_no_permission':

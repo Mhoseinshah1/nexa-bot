@@ -663,6 +663,14 @@ export class LegacyMigrationService {
       importId: id,
       dryRunSha256: command.dryRunSha256,
       targetAcknowledgement: targetAck,
+      ...(command.acknowledgedHeldServices === undefined
+        ? {}
+        : {
+            acknowledgedHeldServices: command.acknowledgedHeldServices,
+          }),
+      ...(command.acknowledgedOwnershipRulesV1 === true
+        ? { acknowledgedOwnershipRulesV1: true }
+        : {}),
     });
     return this.idempotent(
       scope,
@@ -725,6 +733,26 @@ export class LegacyMigrationService {
             'A restore of this installation is confirmed and not finished. Nothing was approved.',
           );
         }
+        // A9 (D9) after the restore interlock: a confirmed restore is the refusal an operator
+        // must see first; either way nothing is approved without the held-count acknowledgement.
+        if (this.deps.productionLikeTarget) {
+          const held = row.dryRunReport?.heldLiveServices;
+          if (!Number.isSafeInteger(held) || command.acknowledgedHeldServices !== held) {
+            throw errors.conflict(
+              CODES.INVALID_STATE,
+              'Acknowledge the held service count from this dry run. Run a new dry run if the count is missing.',
+            );
+          }
+          if (
+            (row.verifyReport.ownershipRulesVersion ?? 1) < 2 &&
+            command.acknowledgedOwnershipRulesV1 !== true
+          ) {
+            throw errors.conflict(
+              CODES.INVALID_STATE,
+              'Acknowledge that this package used the earlier ownership rules.',
+            );
+          }
+        }
         const now = this.deps.clock.now();
         const moved = await this.deps.repository.transition(
           {
@@ -772,6 +800,8 @@ export class LegacyMigrationService {
               dryRunSha256: command.dryRunSha256,
               packageSourceFingerprint: row.packageSourceFingerprint,
               targetAcknowledged: targetAck !== null,
+              acknowledgedHeldServices: command.acknowledgedHeldServices ?? null,
+              acknowledgedOwnershipRulesV1: command.acknowledgedOwnershipRulesV1 === true,
               cutoverApprovalId: cutover.approvalId,
             },
             reason: 'The owner approved a Mirza package dry run and started its import.',

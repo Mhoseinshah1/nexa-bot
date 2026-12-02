@@ -150,7 +150,16 @@ export type AdoptRequestDecision =
 export function decideAdoptRequest(
   candidate: { readonly outcome: LegacyServiceOutcome; readonly evidence: LegacyServiceEvidence },
   panelId: string | undefined,
+  ownershipClaimantsSettled = false,
 ): AdoptRequestDecision {
+  if (candidate.outcome === 'AMBIGUOUS_OWNERSHIP' && !ownershipClaimantsSettled) {
+    return {
+      ok: false,
+      code: 'NOT_ADOPTABLE',
+      message:
+        'Keep every other live claimant for this panel account as history before approving adoption.',
+    };
+  }
   if (!(LEGACY_SERVICE_ADOPTABLE_OUTCOMES as readonly string[]).includes(candidate.outcome)) {
     return {
       ok: false,

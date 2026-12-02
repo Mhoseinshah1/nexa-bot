@@ -1324,6 +1324,11 @@ function ConfirmStep({
   const invalidate = useInvalidate();
   const [phrase, setPhrase] = useState('');
   const key = useSubmissionKey();
+  const [heldInput, setHeldInput] = useState('');
+  const [ownershipV1, setOwnershipV1] = useState(false);
+  const production = capabilities.productionLikeTarget;
+  const held = row.dryRunReport?.heldLiveServices;
+  const needsV1 = production && (row.verifyReport?.ownershipRulesVersion ?? 1) < 2;
   const digest = row.dryRunSha256 ?? '';
   const approve = useMutation({
     mutationFn: () => {
@@ -1331,6 +1336,8 @@ function ConfirmStep({
         dryRunSha256: digest,
         confirmation: phrase,
         targetAcknowledgement: capabilities.targetAcknowledgement,
+        ...(production ? { acknowledgedHeldServices: Number(heldInput) } : {}),
+        ...(needsV1 && ownershipV1 ? { acknowledgedOwnershipRulesV1: true as const } : {}),
       };
       return approveLegacyMigration(row.id, {
         ...body,
@@ -1340,11 +1347,17 @@ function ConfirmStep({
     onSuccess: () => {
       key.settle();
       setPhrase('');
+      setHeldInput('');
+      setOwnershipV1(false);
       invalidate();
     },
     onError: (error) => key.settleOn(error, { onConflict: invalidate }),
   });
   const matches = phrase === capabilities.approvalPhrase;
+  const acknowledged =
+    (!production ||
+      (held !== undefined && /^[0-9]+$/u.test(heldInput) && Number(heldInput) === held)) &&
+    (!needsV1 || ownershipV1);
   // A courtesy: the server refuses this approval whatever is drawn here.
   // The services the report's inventory hold quarantines are not counted (they import as
   // history and review); a whole-panel read failure, or a report with no hold, still is.
@@ -1380,6 +1393,12 @@ function ConfirmStep({
                 ],
               ] as [ReactNode, ReactNode][])),
           [t('web.lmg_dry_run_digest'), <Copyable key="d" value={digest} />],
+          ...(held === undefined
+            ? []
+            : ([[t('web.mrz_held_services'), <Num key="held" value={held} />]] as [
+                ReactNode,
+                ReactNode,
+              ][])),
         ]}
       />
       <Banner tone="warn" title={t('web.mrz_protective_title')}>
@@ -1397,17 +1416,42 @@ function ConfirmStep({
           {t('web.mrz_digest_missing_body')}
         </Banner>
       )}
+      {production && held === undefined && (
+        <Banner tone="danger">{t('web.mrz_held_missing')}</Banner>
+      )}
       {!mayApply ? (
         <Banner tone="neutral">{t('web.lmg_approval_owner_only')}</Banner>
-      ) : inventoryIncomplete || digestMissing ? null : (
+      ) : inventoryIncomplete || digestMissing || (production && held === undefined) ? null : (
         <form
           className="stack inset danger-zone"
           onSubmit={(event) => {
             event.preventDefault();
-            if (matches) approve.mutate();
+            if (matches && acknowledged) approve.mutate();
           }}
         >
           <Banner tone="danger">{t('web.lmg_approval_warning')}</Banner>
+          {production && (
+            <Field label={t('web.mrz_held_confirm')} htmlFor="mrz-held-count">
+              <Input
+                id="mrz-held-count"
+                type="number"
+                min={0}
+                step={1}
+                value={heldInput}
+                onChange={(event) => setHeldInput(event.currentTarget.value)}
+              />
+            </Field>
+          )}
+          {needsV1 && (
+            <label>
+              <input
+                type="checkbox"
+                checked={ownershipV1}
+                onChange={(event) => setOwnershipV1(event.currentTarget.checked)}
+              />
+              {t('web.mrz_ownership_v1_confirm')}
+            </label>
+          )}
           <Field
             label={t('web.lmg_approval_phrase').replace('{phrase}', capabilities.approvalPhrase)}
             htmlFor="mrz-phrase"
@@ -1426,7 +1470,11 @@ function ConfirmStep({
             <Banner tone="warn">{t('web.recovery_confirm_wrong')}</Banner>
           )}
           <div className="btn-group">
-            <Button type="submit" variant="danger-solid" disabled={!matches || approve.isPending}>
+            <Button
+              type="submit"
+              variant="danger-solid"
+              disabled={!matches || !acknowledged || approve.isPending}
+            >
               {t('web.mrz_confirm_button')}
             </Button>
           </div>

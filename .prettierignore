@@ -16,3 +16,6 @@ docs/web-redesign/v095/approved-demo.html
 
 # The owner-approved reseller-panel demo, kept byte for byte (2026-11-11)
 docs/reseller-panel/approved-demo.dc.html
+# Plan v3 oracle scenarios, byte-pinned by MANIFEST.sha256 and shared verbatim with
+# mirza-to-nexa (tests/fixtures/scenarios); reformatting would break both repos' pins.
+tests/fixtures/mirza-scenarios/s*.json

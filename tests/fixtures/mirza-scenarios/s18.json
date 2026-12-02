@@ -1,0 +1,118 @@
+{
+  "id": "S18",
+  "title": "status spelled with another case is not live, still paid",
+  "rules": [
+    "R1",
+    "R5"
+  ],
+  "observed_at": "2026-11-20T00:00:00Z",
+  "mirza": {
+    "users": [
+      "7000000000",
+      "7000000001",
+      "7000000002",
+      "7000000003",
+      "7000000004",
+      "7000000005",
+      "7000000006",
+      "7000000007",
+      "7000000008",
+      "7000000009",
+      "7000000010",
+      "7000000011",
+      "7000000012",
+      "7000000013",
+      "7000000014",
+      "7000000015",
+      "7000000016",
+      "7000000017",
+      "7000000018",
+      "7000000019",
+      "7000000020",
+      "7000000021",
+      "7000000022",
+      "7000000023",
+      "7000000024",
+      "7000000025",
+      "7000000026",
+      "7000000027",
+      "7000000028",
+      "7000000029",
+      "7000000030",
+      "7000000031",
+      "7000000032",
+      "7000000033",
+      "7000000034",
+      "7000000035",
+      "7000000036",
+      "7000000037",
+      "7000000038",
+      "7000000039"
+    ],
+    "invoices": [
+      {
+        "key": "8018001abcd",
+        "owner": "7000000010",
+        "username": "s18user",
+        "status": "Active",
+        "sold_at": 1735689600,
+        "code_panel": "rp1",
+        "is_test": false
+      }
+    ],
+    "service_operations": []
+  },
+  "panel": {
+    "panels": [
+      "panel-1",
+      "panel-2"
+    ],
+    "bindings": {
+      "rp1": "panel-1",
+      "rp2": "panel-2"
+    },
+    "accounts": [
+      {
+        "panel": "panel-1",
+        "username": "s18user",
+        "state": "ACTIVE",
+        "created_at": "2025-01-01T01:00:00+00:00",
+        "used_bytes": "1000000",
+        "limit_bytes": "50000000000",
+        "expires_at": "2027-01-01T00:00:00+00:00",
+        "subscription_url": "https://sub.example/s18user"
+      }
+    ]
+  },
+  "nexa": {
+    "customers": [
+      "7000000010"
+    ],
+    "taken": [],
+    "restored": [],
+    "corrected": [],
+    "ended_rows": {},
+    "kept_as_history": [],
+    "no_product": [],
+    "incomplete_panels": [],
+    "include_trials": false
+  },
+  "expected": {
+    "converter": {},
+    "repair": {
+      "8018001abcd": {
+        "kind": "PROVEN",
+        "reason": "PROVEN",
+        "owner": "7000000010",
+        "panel": "panel-1",
+        "provider_username": "s18user",
+        "supersede_ended": false
+      }
+    },
+    "visible": {
+      "7000000010": [
+        "s18user"
+      ]
+    }
+  }
+}

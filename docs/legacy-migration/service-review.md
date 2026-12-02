@@ -104,7 +104,9 @@ only the review columns (`legacy.services.decide`), each decision ONE conditiona
 its from-states AND the version the operator saw, inside a transaction that re-checks the
 session and permission, reads `ScopeActivityReader`, takes the invoice's advisory lock (the one
 P6 takes first), refuses an invoice the map already holds as a service, is idempotent by key and
-audited (codes and ids only; DENIED too). `version` advances on every decision and whenever a
+audited (codes and ids only; DENIED too). The audit row names its invoice by a tenant-scoped
+SHA-256 of the invoice key (`invoiceKeySha256`) and the `invoiceChecksum`, never the key itself, so
+a decision can be matched to the cleanup's archive extract after the candidates are dropped. `version` advances on every decision and whenever a
 run changes something a decision rests on (outcome, blocker, checksum, evidence, archive link,
 service, state) — never for the run id alone. A KEEP and an adoption of the same invoice are
 serialised by that lock: P6 re-reads `KEPT_AS_HISTORY` under it and adopts nothing.
@@ -407,3 +409,15 @@ ADOPT_APPROVED (`approval_released`). A crash between claim and settle leaves AD
 next `resume` or `import`, which executes or settles it. A settle that loses to a person's
 reopen is counted `approvals.withdrawnDuringRun`, never as a refusal. Mutations I-20..I-22: 3 of 3
 killed.
+
+### Correcting an adoption
+
+TERMINATE on an active service can delete the account on the provider panel.
+For a wrong association, use the local-only correction procedure in the
+standalone repair tool for services that tool restored. This keeps the panel
+account and its credentials intact. Escalate other wrong associations to the
+operator for review.
+
+When an approved provider-missing invoice replaces its ended history pair, the
+ended rows keep their state and amounts. The invoice links to the restored
+service, and the earlier ended row uses the generic title in operator lists.

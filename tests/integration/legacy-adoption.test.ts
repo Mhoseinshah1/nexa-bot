@@ -977,6 +977,49 @@ describe('Migration P6: legacy service adoption', () => {
     expect(o.state).toBe('ACTIVE');
   });
 
+  it('A5: a second ended row for one invoice cannot exist, so supersedeEnded only ever retags exactly one', async () => {
+    const telegramUserId = tg();
+    const customerId = await fx.customer({ telegramUserId });
+    const key = invoiceKey();
+    const ended = (serviceId: string) =>
+      ctx.container.uow.run(tenantA, (tx) =>
+        new DrizzleEndedServicesRepository(db()).insertEnded(
+          tenantA,
+          {
+            orderId: ctx.container.ids.uuid(),
+            serviceId,
+            sourceRef: `invoice:${key}`,
+            customerId,
+            panelId: panel,
+            product: {
+              productId: product,
+              title: 'سرویس قدیمی',
+              durationDays: 30,
+              trafficBytes: 50n * GB,
+            },
+            lineTitle: 'سرویس قدیمی',
+            providerUsername: `legacy_${key}_${serviceId.slice(0, 4)}`,
+            subscriptionRef: 'c'.repeat(32),
+            amountMinor: 150_000n,
+            currency: 'IRT',
+            purchasedAt: new Date('2025-01-01T00:00:00.000Z'),
+            isTest: false,
+            now: new Date('2026-10-17T00:00:00.000Z'),
+          },
+          tx,
+        ),
+      );
+    await ended(ctx.container.ids.uuid());
+    const before = await businessRows();
+    await expect(ended(ctx.container.ids.uuid())).rejects.toThrow();
+    expect(await businessRows(), 'the refused second row left nothing behind').toEqual(before);
+    expect(
+      await count(
+        sql`SELECT count(*)::int AS n FROM services WHERE source_ref = ${`invoice:${key}`}`,
+      ),
+    ).toBe(1);
+  });
+
   it('an invoice already recorded as an ENDED service is a conflict for a person — never a second row', async () => {
     const telegramUserId = tg();
     const customerId = await fx.customer({ telegramUserId });
@@ -1017,6 +1060,46 @@ describe('Migration P6: legacy service adoption', () => {
     expect(
       await count(sql`SELECT count(*)::int AS n FROM services WHERE state = 'TERMINATED'`),
     ).toBe(1);
+    const restored = await adopted(
+      command({
+        telegramUserId,
+        legacyInvoiceKey: key,
+        supersedeEnded: true,
+        idempotencyKey: 'fixture:supersede-ended',
+      }),
+    );
+    expect(
+      await count(sql`SELECT count(*)::int AS n FROM services
+      WHERE source_ref = ${`invoice-superseded:${key}`} AND state = 'TERMINATED'`),
+    ).toBe(1);
+    expect(
+      await count(sql`SELECT count(*)::int AS n FROM orders
+      WHERE source_ref = ${`invoice-superseded:${key}`} AND origin = 'LEGACY_HISTORY'`),
+    ).toBe(1);
+    await db().execute(sql`DELETE FROM legacy_import_map WHERE tenant_id = ${tenantA.tenantId}
+      AND legacy_table = 'invoice' AND legacy_id = ${key}`);
+    expect(
+      await adopt(
+        command({ telegramUserId, legacyInvoiceKey: key, idempotencyKey: 'fixture:after-cleanup' }),
+      ),
+    ).toMatchObject({
+      kind: 'ALREADY_ADOPTED',
+      serviceId: restored.serviceId,
+    });
+    const other = tg();
+    await fx.customer({ telegramUserId: other });
+    expect(
+      await adopt(
+        command({
+          telegramUserId: other,
+          legacyInvoiceKey: key,
+          idempotencyKey: 'fixture:wrong-owner',
+        }),
+      ),
+    ).toMatchObject({
+      kind: 'MANUAL_REVIEW',
+      reason: 'CONFLICTING_EXISTING_ENTITY',
+    });
   });
 
   it('an account with no expiry is adopted whatever its plan says; an on_hold one is flagged', async () => {

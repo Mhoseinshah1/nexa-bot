@@ -90,6 +90,7 @@ export interface VerifiedOwnershipDecisions {
 /** What the hold needs of one `records/service_ownership.jsonl` record. */
 export interface NxpkgOwnershipRecordFacts {
   readonly key: string;
+  readonly rulesVersion?: number;
   readonly invoiceKey: string | null;
   readonly decision: string | null;
   readonly finalOwner: string | null;

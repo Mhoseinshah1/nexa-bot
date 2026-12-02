@@ -482,6 +482,8 @@ describe('the recovery executor', () => {
       // A real dry run always reports the plan's digest; a production-like approval refuses
       // one without it (PLAN_DIGEST_MISSING), so the hand-written row carries one.
       planTalliesDigest: H('7'),
+      // A9 (D9): the dry run's count of live invoices it will not adopt.
+      heldLiveServices: 0,
     };
     // A REAL sealed key: a restored database must name only keys this installation holds.
     const sealed = container.cipher.encrypt('the package passphrase', {
@@ -644,6 +646,8 @@ describe('the recovery executor', () => {
           dryRunSha256: H('8'),
           confirmation: 'IMPORT MIRZA',
           targetAcknowledgement: capabilities.targetAcknowledgement,
+          acknowledgedHeldServices: 0,
+          acknowledgedOwnershipRulesV1: true,
         })
         .then(
           (view) => ((settled = true), view.status as string),
@@ -719,6 +723,8 @@ describe('the recovery executor', () => {
       // A real dry run always reports the plan's digest; a production-like approval refuses
       // one without it (PLAN_DIGEST_MISSING), so the hand-written row carries one.
       planTalliesDigest: H('7'),
+      // A9 (D9): the dry run's count of live invoices it will not adopt.
+      heldLiveServices: 0,
     };
     const verifyReport = {
       packageImportId: 'pkg',
@@ -786,6 +792,8 @@ describe('the recovery executor', () => {
           dryRunSha256: H('8'),
           confirmation: 'IMPORT MIRZA',
           targetAcknowledgement: capabilities.targetAcknowledgement,
+          acknowledgedHeldServices: 0,
+          acknowledgedOwnershipRulesV1: true,
         }),
       ),
     ).toBe('legacy_migration.recovery_active');

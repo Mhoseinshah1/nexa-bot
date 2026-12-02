@@ -68,6 +68,7 @@ import {
 import {
   decideLegacyUser,
   legacyProfileUsername,
+  legacyTelegramId,
   type ServiceCandidateCategory,
 } from './decisions.js';
 import { legacyShapeKey } from '../../../commerce/catalog/application/legacy-shape.js';
@@ -132,7 +133,12 @@ import { buildFinalReportV2 } from './final-report-v2.js';
 import type { LegacyInventory } from './legacy-inventory.js';
 import { decideEvidenceClass, type EvidenceClass } from './production-guard.js';
 import { LEGACY_REPORT_FORMAT, type LegacyImportReport, type LegacyReportMode } from './report.js';
-import { serviceCandidateInvoices, sha256Hex, type LegacySnapshot } from './source-snapshot.js';
+import {
+  isLiveInvoiceStatus,
+  serviceCandidateInvoices,
+  sha256Hex,
+  type LegacySnapshot,
+} from './source-snapshot.js';
 import { productMapAgainstReview, productMapRefusalMessage } from './product-map-review.js';
 import {
   approvalGate,
@@ -1102,6 +1108,10 @@ export class LegacyImporterService {
         panelMapping: this.mappingSection(mapping),
         provider: this.providerSection(prepared),
         plan: prepared.plan.tallies,
+        heldLiveServices: prepared.plan.services.filter(
+          ({ invoice, decision }) =>
+            isLiveInvoiceStatus(invoice.status) && decision.category !== 'ADOPTION_ELIGIBLE',
+        ).length,
         // What an import is given back as `dryRunTalliesDigest` (DRY_RUN_MISMATCH).
         planTalliesDigest: planTalliesDigest(prepared.plan),
         ...ownershipHoldSection(input, prepared.plan),
@@ -1927,6 +1937,7 @@ export class LegacyImporterService {
           inventories,
           laneSoldAt.get(invoice.idInvoice) ?? null,
           note.note,
+          claims.executing.get(invoice.idInvoice),
         );
         if (note.overLimit && matchesAdoption(outcome)) notesOverLimit += 1;
         eligibleResults.set(invoice.idInvoice, { kind: 'ADOPTION', outcome });
@@ -2082,15 +2093,16 @@ export class LegacyImporterService {
       .map((u) => u.id)
       .filter((id) => /^[1-9][0-9]{0,18}$/u.test(id));
     const existing = await destination.customersByTelegramIds(scope, telegramIds);
-    const importable = [...importableLegacyUserIds(snapshot.users, existing)];
+    const mappedUsers = new Set<string>();
     const imported = new Map<string, { telegramUserId: string; customerId: string }>();
-    for (let i = 0; i < importable.length; i += CUSTOMER_BATCH) {
+    for (let i = 0; i < telegramIds.length; i += CUSTOMER_BATCH) {
       const rows = await this.deps.runs.findByLegacyKeys(
         scope,
         'user',
-        importable.slice(i, i + CUSTOMER_BATCH),
+        telegramIds.slice(i, i + CUSTOMER_BATCH),
       );
       for (const row of rows) {
+        if (row.status === 'IMPORTED') mappedUsers.add(row.legacyId);
         const user = users.get(row.legacyId);
         if (
           user === undefined ||
@@ -2110,6 +2122,14 @@ export class LegacyImporterService {
           customerId: row.entityId,
         });
       }
+    }
+
+    for (const user of snapshot.users) {
+      if (mappedUsers.has(user.id)) continue;
+      const telegramUserId = legacyTelegramId(user.id);
+      if (telegramUserId === null) continue;
+      const customerId = existing.get(telegramUserId);
+      if (customerId !== undefined) imported.set(user.id, { telegramUserId, customerId });
     }
 
     const shapeKeys = new Set<string>();
@@ -2956,6 +2976,7 @@ export class LegacyImporterService {
               prepared.inventories,
               soldAt.get(job.invoice.idInvoice) ?? null,
               job.note.note,
+              executing.get(job.invoice.idInvoice),
             ),
           );
           let outcomes: LegacyAdoptionOutcome[];
@@ -3260,6 +3281,7 @@ export class LegacyImporterService {
     /** The invoice's original purchase time (the archive's `time_sell`), or null when unread. */
     legacyPurchasedAt: Date | null,
     customerNote: string | null,
+    approval?: LegacyServiceCandidateRecord,
   ): LegacyAdoptionCandidate {
     // Navigation only (owner rule 2026-10-18): a mapped product, its shape's hidden product
     // when that product is gone, or the shape's hidden product — never a condition.
@@ -3288,6 +3310,17 @@ export class LegacyImporterService {
       product,
       legacyPurchasedAt,
       customerNote,
+      ...(approval?.approvedOutcome === 'PROVIDER_MISSING' ? { supersedeEnded: true } : {}),
+      ...(approval?.approvedOutcome === 'PROVIDER_MISSING' ||
+      approval?.approvedOutcome === 'AMBIGUOUS_OWNERSHIP'
+        ? {
+            approval: {
+              candidateId: approval.id,
+              version: approval.version,
+              outcome: approval.approvedOutcome,
+            },
+          }
+        : {}),
       runtime:
         facts === undefined || read === undefined || !read.ok || !read.complete
           ? null

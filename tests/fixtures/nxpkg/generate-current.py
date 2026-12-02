@@ -1,4 +1,4 @@
-"""Generate encrypted contract 1.5.0 fixtures with the installed Mirza2Nexa converter."""
+"""Generate encrypted contract fixtures with the installed Mirza2Nexa converter."""
 
 import argparse
 import json
@@ -8,12 +8,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from mirza2nexa import __version__
+from mirza2nexa.nxpkg.manifest import PACKAGE_SCHEMA_VERSION
 from mirza2nexa.nxpkg.reader import PackageReader
 from mirza2nexa.panel_targets import parse_targets
 from mirza2nexa.pipeline import ConvertOptions, convert_archive
 from mirza2nexa.synth import SynthSpec, write_zip
 
-CONTRACT = "1.5.0"
+CONTRACT = PACKAGE_SCHEMA_VERSION
 SEED = 7
 USERS = 30
 # Public synthetic values. They protect only the test fixture.
