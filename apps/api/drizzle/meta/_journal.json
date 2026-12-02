@@ -2497,7 +2497,7 @@
     {
       "idx": 356,
       "version": "7",
-      "when": 1796199247317,
+      "when": 1796112848317,
       "tag": "0356_legacy_name_guard_scopes",
       "breakpoints": true
     }
