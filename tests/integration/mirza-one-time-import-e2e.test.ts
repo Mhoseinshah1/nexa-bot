@@ -360,7 +360,7 @@ describe('the one-time Mirza import, end to end', () => {
    * working tables — and not one customer, balance, order, service, payment or notification
    * changes. Runs last: it empties what the tests above read.
    */
-  it('the automatic cleanup waits for the service review, then runs and changes no count, sum or balance', async () => {
+  it('cleanup waits for the review, then changes no count, sum or balance', async () => {
     const c = ctx.container;
     const actor = systemJobActor('mirza-e2e-cleanup', 'corr-mirza-e2e' as CorrelationId);
     const newScheduler = () =>
@@ -376,27 +376,25 @@ describe('the one-time Mirza import, end to end', () => {
         actor: () => actor,
         logger: { info() {}, warn() {} },
       });
-    const compactionRuns = async () =>
-      Number(
-        (
-          await rows<{ n: string }>(
-            sql`SELECT count(*)::text AS n FROM legacy_compaction_runs WHERE tenant_id = ${TENANT}`,
-          )
-        )[0]?.n,
+    const compactionRuns = async (): Promise<number> => {
+      const found = await rows<{ n: number }>(
+        sql`SELECT count(*)::int AS n FROM legacy_compaction_runs WHERE tenant_id = ${TENANT}`,
       );
+      return Number(found[0]?.n);
+    };
 
-    // A1: candidates the import did not adopt are unsettled evidence; nothing is cleaned up yet.
+    // A1: candidates the import did not adopt are unsettled evidence; nothing is cleaned up.
     const review = c.legacyServiceReview;
+    const unsettled = new Set(['OPEN', 'ACKNOWLEDGED']);
     const open: Awaited<ReturnType<typeof review.list>>['items'][number][] = [];
     for (let after: string | undefined; ; ) {
-      const page = await review.list(tenantA, rig.owner, after === undefined ? {} : { after });
-      open.push(
-        ...page.items.filter((i) => i.reviewState === 'OPEN' || i.reviewState === 'ACKNOWLEDGED'),
-      );
+      const query = after === undefined ? {} : { after };
+      const page = await review.list(tenantA, rig.owner, query);
+      open.push(...page.items.filter((item) => unsettled.has(item.reviewState)));
       if (page.nextCursor === null) break;
       after = page.nextCursor;
     }
-    expect(open.length, 'the import leaves candidates for the owner to review').toBeGreaterThan(0);
+    expect(open.length, 'the import leaves candidates to review').toBeGreaterThan(0);
     await newScheduler().tick();
     expect(await compactionRuns(), 'unsettled evidence is retained').toBe(0);
 
