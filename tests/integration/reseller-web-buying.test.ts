@@ -149,7 +149,13 @@ describe('the reseller web panel — buying (PR-5)', () => {
           idempotencyKey: randomUUID(),
           prices: [{ addonId: addon.id, price: value === null ? null : money(value, 'IRT') }],
         });
-      await set(tier, 31_000n);
+      expect(await set(tier, 31_000n)).toEqual({ updated: 1 });
+      const preview = await c.resellersAdmin.addonPrices(tenantA, test.owner, tier, [addon.id]);
+      expect(preview.get(addon.id)).toMatchObject({
+        tierEffective: money(31_000n, 'IRT'),
+        tierRule: 'FIXED',
+      });
+      expect(await set(tier, 31_000n)).toEqual({ updated: 0 });
       await set(individual, 24_000n);
       await test.credit(test.reseller, 50_000n);
       const before = await test.balance(test.reseller);
@@ -171,7 +177,8 @@ describe('the reseller web panel — buying (PR-5)', () => {
       expect(draft.statusCode, draft.body).toBe(200);
       const order = miniAppOrderSchema.parse(draft.json());
       expect(order.total.amountMinor).toBe('24000');
-      await set(individual, null);
+      expect(await set(individual, null)).toEqual({ updated: 1 });
+      expect(await set(individual, null)).toEqual({ updated: 0 });
       expect(await offerPrice()).toBe('31000');
       const stale = await test.call(
         cookie,
@@ -342,7 +349,8 @@ describe('the reseller web panel — buying (PR-5)', () => {
       local.id,
       foreign.id,
     ]);
-    expect(saved.size).toBe(0);
+    expect(saved.get(local.id)?.tier).toBeUndefined();
+    expect(saved.has(foreign.id)).toBe(false);
   });
 
   it('buys extra traffic for its own expired service at the existing reseller quote', async () => {

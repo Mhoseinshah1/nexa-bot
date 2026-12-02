@@ -12,6 +12,7 @@ export const WEB_FA_RESELLERS = {
   'web.addon_prices_time': 'زمان اضافه',
   'web.addon_prices_effective': 'پیش‌نمایش قیمت مؤثر',
   'web.addon_prices_individual_rule': 'قاعدهٔ نماینده',
+  'web.addon_prices_tier_effective': 'قیمت مؤثر رده پیش از تخفیف‌های فروش',
   'web.addon_prices_tier_rule': 'قاعدهٔ رده',
   'web.addon_prices_empty': 'بسته‌ای یافت نشد.',
   'web.addon_prices_standard': 'قیمت عادی',
@@ -19,6 +20,7 @@ export const WEB_FA_RESELLERS = {
   'web.addon_prices_fixed': 'قیمت ثابت ثبت‌شده',
   'web.addon_prices_inherited': 'قیمت ارثی',
   'web.addon_prices_invalid': 'مبلغ باید عدد صحیح معتبر و حداکثر برابر با قیمت عادی باشد.',
+  'web.addon_prices_unchanged': 'قیمت بسته‌ها تغییری نکرد.',
   'web.addon_prices_saved': 'قیمت بسته‌ها ذخیره شد.',
   'web.addon_prices_confirm':
     'قیمت‌های واردشده را بررسی کنید. تأیید این تغییرات، بسته‌ای با مبلغ صفر را رایگان می‌کند.',

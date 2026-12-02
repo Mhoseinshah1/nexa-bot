@@ -1,5 +1,7 @@
+import { resellerCostMinor } from '../domain/reseller-pricing.js';
 import {
   COMMERCE_ERROR_CODES,
+  money,
   PRODUCT_PAGE_MAX,
   RESELLER_DEFAULT_CREDIT_LIMIT_MINOR,
   RESELLER_REASON_MAX_LENGTH,
@@ -104,6 +106,13 @@ import type {
   TierWrite,
 } from './ports.js';
 import type { AddonPriceEdit, AddonPriceScope } from './ports.js';
+
+export interface AddonPriceView {
+  readonly tier?: Money;
+  readonly individual?: Money;
+  readonly tierEffective?: Money;
+  readonly tierRule?: 'FIXED' | 'PERCENTAGE' | 'STANDARD';
+}
 
 export const RESELLERS_VIEW_PERMISSION: PermissionKey = 'resellers.view';
 export const RESELLERS_EDIT_PERMISSION: PermissionKey = 'resellers.edit';
@@ -565,12 +574,27 @@ export class ResellerAdminService {
     actor: ActorContext,
     subject: AddonPriceScope,
     ids: readonly string[],
-  ) {
+  ): Promise<ReadonlyMap<string, AddonPriceView>> {
     await this.deps.guard.check(scope, actor, RESELLERS_VIEW_PERMISSION);
     if (subject.tierId !== undefined) {
       const tierId = this.id(subject.tierId, 'tier');
-      if ((await this.deps.resellers.findTier(scope, tierId)) === null) throw tierNotFound();
-      return this.deps.resellers.addonPricesFor(scope, tierId, null, ids);
+      const tier = await this.deps.resellers.findTier(scope, tierId);
+      if (tier === null) throw tierNotFound();
+      const prices = await this.deps.resellers.addonPricesFor(scope, tierId, null, ids);
+      const lists = await this.deps.resellers.addonListPrices(scope, ids, undefined);
+      const out = new Map<string, AddonPriceView>(prices);
+      for (const [id, list] of lists) {
+        const price = prices.get(id);
+        const fixedPrice = price?.tier?.currency === list.currency ? price.tier : null;
+        const percent = tier.pricingMode === 'PERCENTAGE_DISCOUNT' ? tier.discountPercentage : null;
+        const cost = resellerCostMinor(list.amountMinor, { fixedPrice, percent });
+        out.set(id, {
+          ...price,
+          tierEffective: money(cost, list.currency),
+          tierRule: fixedPrice !== null ? 'FIXED' : percent !== null ? 'PERCENTAGE' : 'STANDARD',
+        });
+      }
+      return out;
     }
     const customerId = this.id(subject.customerId, 'customer');
     const reseller = await this.deps.resellers.findByCustomer(scope, customerId);
@@ -649,34 +673,42 @@ export class ResellerAdminService {
           );
         }
         const before = await this.deps.resellers.addonPricesFor(scope, tierId, customerId, ids, tx);
-        await this.deps.resellers.writeAddonPrices(scope, subject, prices, tx);
-        await this.deps.audit.record(
-          scope,
-          actor,
-          {
-            ...denial,
-            before: {
-              prices: ids.map((addonId) => ({
-                addonId,
-                price: serialisableMoney(
-                  (tierId === null ? before.get(addonId)?.individual : before.get(addonId)?.tier) ??
-                    null,
-                ),
-              })),
+        const previousPrice = (addonId: string) =>
+          (tierId === null ? before.get(addonId)?.individual : before.get(addonId)?.tier) ?? null;
+        const changed = prices.filter(({ addonId, price }) => {
+          const previous = previousPrice(addonId);
+          return (
+            price?.amountMinor !== previous?.amountMinor || price?.currency !== previous?.currency
+          );
+        });
+        if (changed.length > 0) {
+          await this.deps.resellers.writeAddonPrices(scope, subject, changed, tx);
+          const changedIds = new Set(changed.map(({ addonId }) => addonId));
+          await this.deps.audit.record(
+            scope,
+            actor,
+            {
+              ...denial,
+              before: {
+                prices: changed.map(({ addonId }) => ({
+                  addonId,
+                  price: serialisableMoney(previousPrice(addonId)),
+                })),
+              },
+              after: { prices: after.filter(({ addonId }) => changedIds.has(addonId)) },
+              result: 'SUCCESS',
             },
-            after: { prices: after },
-            result: 'SUCCESS',
-          },
-          tx,
-        );
+            tx,
+          );
+        }
         await this.remember(
           scope,
           input.idempotencyKey,
           requestHash,
-          { updated: String(prices.length) },
+          { updated: String(changed.length) },
           tx,
         );
-        return { updated: prices.length };
+        return { updated: changed.length };
       },
     );
   }

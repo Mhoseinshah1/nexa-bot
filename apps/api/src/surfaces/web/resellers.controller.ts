@@ -49,6 +49,7 @@ import {
   type ResellerAdminTrials,
   type ResellerTierTarget,
 } from '@nexa/contracts';
+import type { AddonPriceView } from '../../modules/commerce/resellers/application/reseller-admin.service.js';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
 import { singleValued } from './query.js';
@@ -208,9 +209,7 @@ export class ResellersController {
       .parse(z.string().max(8000).parse(raw).split(','));
   }
 
-  private addonPriceRows(
-    prices: ReadonlyMap<string, { readonly tier?: Money; readonly individual?: Money }>,
-  ) {
+  private addonPriceRows(prices: ReadonlyMap<string, AddonPriceView>) {
     const wire = (price: Money | undefined) =>
       price === undefined
         ? null
@@ -223,6 +222,8 @@ export class ResellersController {
         addonId,
         tier: wire(price.tier),
         individual: wire(price.individual),
+        tierEffective: wire(price.tierEffective),
+        tierRule: price.tierRule ?? null,
       })),
     };
   }

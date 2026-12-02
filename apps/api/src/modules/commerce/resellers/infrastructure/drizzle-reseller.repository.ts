@@ -146,7 +146,7 @@ export class DrizzleResellerRepository implements ResellerRepository {
   ): Promise<ReadonlyMap<string, Money>> {
     const tenantId = requireTenantId(scope);
     const table = serviceAddons;
-    const rows = await exec(this.db, tx)
+    const query = exec(this.db, tx)
       .select({ id: table.id, amount: table.priceAmount, currency: table.priceCurrency })
       .from(table)
       .where(
@@ -156,8 +156,8 @@ export class DrizzleResellerRepository implements ResellerRepository {
           eq(table.status, 'ACTIVE'),
           inArray(table.kind, ['ADD_TRAFFIC', 'ADD_TIME']),
         ),
-      )
-      .for('share');
+      );
+    const rows = await (tx === undefined ? query : query.for('share'));
     return new Map(
       rows.flatMap((row) =>
         row.amount === null || row.currency === null

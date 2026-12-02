@@ -144,6 +144,16 @@ export function ResellerAddonPrices({
                     {inherited != null && <Money value={inherited} />}
                   </p>
                 )}
+                {!unavailable && target.kind === 'tier' && price?.tierEffective != null && (
+                  <p>
+                    {t('web.addon_prices_tier_effective')} <Money value={price.tierEffective} />{' '}
+                    {price.tierRule === 'FIXED'
+                      ? t('web.addon_prices_tier_rule')
+                      : price.tierRule === 'PERCENTAGE'
+                        ? t('web.reseller_pricing_percentage')
+                        : t('web.addon_prices_standard')}
+                  </p>
+                )}
                 {!unavailable && target.kind === 'individual' && (
                   <Button
                     size="sm"
@@ -204,7 +214,11 @@ export function ResellerAddonPrices({
           <Banner tone="danger">{t('web.addon_prices_invalid')}</Banner>
         )}
         {save.isError && <Banner tone="danger">{messageFor(save.error)}</Banner>}
-        {save.isSuccess && !dirty && <Banner tone="ok">{t('web.addon_prices_saved')}</Banner>}
+        {save.isSuccess && !dirty && (
+          <Banner tone="ok">
+            {t(save.data.updated === 0 ? 'web.addon_prices_unchanged' : 'web.addon_prices_saved')}
+          </Banner>
+        )}
         {review && (
           <Banner tone="warn">
             <p>{t('web.addon_prices_confirm')}</p>

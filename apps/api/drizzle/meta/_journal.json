@@ -2521,6 +2521,13 @@
       "when": 1796240718831,
       "tag": "0359_absolute_usage_reminder_baselines",
       "breakpoints": true
+    },
+    {
+      "idx": 360,
+      "version": "7",
+      "when": 1796242054285,
+      "tag": "0360_preserve_restored_absolute_usage_baselines",
+      "breakpoints": true
     }
   ]
 }

@@ -63,9 +63,13 @@ export function decideTierPrice(
  * the tier's price for the line — one unit, since `MAX_ORDER_QUANTITY` is 1 (a line of more
  * units would need the quantity here) — and never more than the list price: a tier price
  * above list charges the list, so a reseller never pays more than an ordinary customer and
- * `order_reseller_terms`' `cost <= list` holds. Existing tier product table prices and configured reseller package prices are positive.
+ * `order_reseller_terms`' `cost <= list` holds. Product table prices are positive. Package
+ * rules may explicitly authorize zero.
  */
-export function resellerCostMinor(listMinor: bigint, terms: ResellerPricingTerms): bigint {
+export function resellerCostMinor(
+  listMinor: bigint,
+  terms: Pick<ResellerPricingTerms, 'fixedPrice' | 'percent'>,
+): bigint {
   if (terms.fixedPrice !== null) {
     const fixed = terms.fixedPrice.amountMinor * BigInt(MAX_ORDER_QUANTITY);
     return fixed < listMinor ? fixed : listMinor;
