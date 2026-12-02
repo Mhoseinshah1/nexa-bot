@@ -268,13 +268,19 @@ describe('the reseller web panel — buying (PR-5)', () => {
       expect(replay.statusCode, replay.body).toBe(200);
       expect(await test.balance(test.reseller)).toBe(before);
       const { rows } = await test.db().execute(sql`
-      SELECT p.amount::text AS amount, p.evidence_kind AS evidence,
+      SELECT p.amount::text AS amount, p.evidence_kind AS evidence, p.evidence_note AS note,
         (SELECT count(*)::int FROM wallet_entries w WHERE w.order_id = p.order_id) AS debits,
         (SELECT count(*)::int FROM provisioning_operations op WHERE op.order_id = p.order_id) AS operations
       FROM payments p WHERE p.order_id = ${order.id}
     `);
       expect(rows).toEqual([
-        { amount: '0', evidence: 'AUTHORIZED_ZERO_PRICE', debits: 0, operations: 1 },
+        {
+          amount: '0',
+          evidence: 'RECONCILIATION',
+          note: 'AUTHORIZED_ZERO_PRICE',
+          debits: 0,
+          operations: 1,
+        },
       ]);
       const attempts = test.bridge.count('allowance');
       if (outcome !== 'success') test.bridge.behave('allowance', outcome);

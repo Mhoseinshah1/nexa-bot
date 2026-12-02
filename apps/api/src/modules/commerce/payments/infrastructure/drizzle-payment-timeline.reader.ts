@@ -1,3 +1,4 @@
+import { readPaymentEvidence } from './drizzle-payment.repository.js';
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import type {
   ActorType,
@@ -13,7 +14,6 @@ import type {
   OrderPurpose,
   PaymentGatewayProvider,
   LedgerReason,
-  PaymentEvidenceKind,
   PaymentId,
   PaymentMethod,
   PaymentReceiptKind,
@@ -280,7 +280,7 @@ export class DrizzlePaymentTimelineReader implements PaymentTimelineReader {
         createdAt: payment.createdAt,
         customerSignalledAt: payment.customerSignalledAt,
         confirmedAt: payment.confirmedAt,
-        evidenceKind: payment.evidenceKind as PaymentEvidenceKind | null,
+        evidenceKind: readPaymentEvidence(payment),
         confirmedByAdminId: payment.confirmedByAdminId,
         resolvedAt: payment.resolvedAt,
         resolvedByAdminId: payment.resolvedByAdminId,
