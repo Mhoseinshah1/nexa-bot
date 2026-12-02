@@ -619,6 +619,14 @@ export class ResellerAdminService {
         ) {
           throw resellerNotFound();
         }
+        const concurrentReplay = await this.deps.idempotency.find<{ updated: string }>(
+          scope,
+          IDEMPOTENCY_NAMESPACE,
+          input.idempotencyKey,
+          requestHash,
+          tx,
+        );
+        if (concurrentReplay !== null) return { updated: Number(concurrentReplay.result.updated) };
         const ids = prices.map((edit) => edit.addonId);
         const lists = await this.deps.resellers.addonListPrices(scope, ids, tx);
         if (

@@ -436,6 +436,10 @@ describe('WP-A9 reminders', () => {
   it('switches to absolute traffic thresholds without replaying old low readings', async () => {
     const existing = await service({ expiresInDays: 30, usedBytes: 47n * GIGABYTE });
     const crossing = await service({ expiresInDays: 30, usedBytes: 19n * GIGABYTE });
+    expect(await setSetting('reminders.usage_remaining_gb', [20, 20, 5])).not.toBeNull();
+    expect(await setSetting('reminders.usage_remaining_gb', [5, 10, 20])).not.toBeNull();
+    expect(await setSetting('reminders.usage_remaining_gb', [20, 1.5])).not.toBeNull();
+    const unlimited = await service({ expiresInDays: 30, limitBytes: 0n });
     expect(await setSetting('reminders.usage_remaining_gb', [20, 10, 5])).toBeNull();
     expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
     const refresh = (id: string, used: bigint) =>
@@ -447,6 +451,7 @@ describe('WP-A9 reminders', () => {
     expect(await servicePass()).toEqual({ expiry: 0, usage: 1 });
     const told = await toldAbout();
     expect(told.has(existing)).toBe(false);
+    expect(told.has(unlimited)).toBe(false);
     expect(told.get(crossing)).toBe('SERVICE_USAGE_FINAL');
     expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
     await deliver();
@@ -454,6 +459,20 @@ describe('WP-A9 reminders', () => {
       sends.find((entry) => entry.templateKey === 'bot.service.usage_final')?.values
         .remainingTraffic,
     ).toBe(4n * GIGABYTE);
+
+    // A provider correction and another low sample do not reopen a spent slot.
+    await refresh(crossing, 19n * GIGABYTE);
+    await refresh(crossing, ALLOWANCE);
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
+
+    // Successful delivery updates the allowance and establishes a new usage baseline.
+    await ctx.container.database.db.execute(sql`
+      UPDATE services SET traffic_limit_bytes = ${80n * GIGABYTE}, usage_synced_at = now() WHERE id = ${crossing}
+    `);
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
+    await refresh(crossing, 80n * GIGABYTE);
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 1 });
+    expect(await servicePass()).toEqual({ expiry: 0, usage: 0 });
   });
 
   it('warns at 20%, 10% and 5% remaining, and says so in the message', async () => {
