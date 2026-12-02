@@ -3,6 +3,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ActorContext, TenantContext } from '@nexa/contracts';
 import { DrizzleServiceUsernameRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service-username.repository';
 import { namespaceKeyFor } from '../../apps/api/src/modules/commerce/provisioning/application/username-allocator';
+import { createDatabase } from '../../apps/api/src/infrastructure/persistence/database';
+import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
+import { TENANT_POLICY } from '../../apps/api/src/infrastructure/persistence/row-level-security';
 import { startFakeRickpanel, type FakeRickpanel } from '../support/fake-rickpanel';
 import { seedArchivedInvoice, seedFinishedImport } from '../support/legacy-archive-seed';
 import {
@@ -11,6 +14,7 @@ import {
   createTestContext,
   tenantA,
   tenantB,
+  testAppDatabaseUrl,
   type TestContext,
 } from './harness';
 
@@ -135,9 +139,21 @@ describe('legacy held-name guard (0355)', () => {
   });
 
   it('stops holding once the latest archived status is never-paid', async () => {
-    await ctx.container.database.db.execute(sql`
-      UPDATE legacy_invoice_archive SET status = 'unpaid' WHERE invoice_key = 'h1'`);
+    const db = ctx.container.database.db;
+    // The archive is append-only: an archived row is never rewritten, not even by its owner.
+    const rewrite = sql`
+      UPDATE legacy_invoice_archive SET status = 'unpaid' WHERE invoice_key = 'h1'`;
+    await expect(db.execute(rewrite)).rejects.toThrow();
+    expect(await inUse(tenantA, panels.aShared, 'heldbound')).toBe(true);
+    // A later archive run that saw the invoice become never-paid appends revision 2.
+    await seedArchivedInvoice(db, tenantA.tenantId as string, {
+      key: 'h1',
+      username: 'HeldBound',
+      status: 'unpaid',
+      revision: 2,
+    });
     expect(await inUse(tenantA, panels.aShared, 'heldbound')).toBe(false);
+    expect(await inUse(tenantB, panels.bShared, 'heldbound')).toBe(false);
   });
 
   it('still blocks a lost-create reconcile through a hostname alias of the bound panel (D10)', async () => {
@@ -159,8 +175,46 @@ describe('legacy held-name guard (0355)', () => {
   });
 
   it('runs as the application role and cannot be bypassed by RLS scope', async () => {
-    const { rows } = await ctx.container.database.db.execute<{ role: string; held: boolean }>(sql`
-      SELECT current_user AS role, public.nexa_legacy_name_held(${panels.bShared}::uuid, 'heldbound') AS held`);
-    expect(rows[0]).toEqual({ role: 'nexa_app', held: true });
+    // The tenant policy the application installs is on the archive (migrate.ts).
+    type Secured = { rls: boolean; policies: number };
+    const secured = await ctx.container.database.db.execute<Secured>(sql`
+      SELECT c.relrowsecurity AS rls,
+             (SELECT count(*)::int FROM pg_policy p
+               WHERE p.polrelid = c.oid AND p.polname = ${TENANT_POLICY}) AS policies
+        FROM pg_class c WHERE c.oid = 'public.legacy_invoice_archive'::regclass`);
+    expect(secured.rows[0]).toEqual({ rls: true, policies: 1 });
+
+    // One connection of the application's own pool: the restricted role, bound per checkout.
+    const app = createDatabase(testAppDatabaseUrl(), 1);
+    try {
+      const countH1 = sql`
+        SELECT count(*)::text AS n FROM legacy_invoice_archive WHERE invoice_key = 'h1'`;
+      const archived = (scope: TenantContext) =>
+        withDatabaseScope(scope, async () =>
+          Number((await app.db.execute<{ n: string }>(countH1)).rows[0]?.n),
+        );
+      // RLS isolation: tenant A sees its archived invoice; tenant B cannot read it.
+      expect(await archived(tenantA)).toBe(1);
+      expect(await archived(tenantB)).toBe(0);
+      // Unbound, the application role reads nothing at all.
+      const unbound = sql`SELECT 1 FROM legacy_invoice_archive LIMIT 1`;
+      const noTenant = { cause: { code: '42501' } };
+      await expect(app.db.execute(unbound)).rejects.toMatchObject(noTenant);
+
+      // Yet in tenant B's scope, as nexa_app, the guard still answers for A's hold on the
+      // shared host: a yes/no from the definer function, never the archived row itself.
+      type Answer = { role: string; held: boolean; other: boolean };
+      const guard = sql`
+        SELECT current_user AS role,
+               public.nexa_legacy_name_held(${panels.bShared}::uuid, 'heldbound') AS held,
+               public.nexa_legacy_name_held(${panels.bOwn}::uuid, 'heldbound') AS other`;
+      const asB = await withDatabaseScope(
+        tenantB,
+        async () => (await app.db.execute<Answer>(guard)).rows[0],
+      );
+      expect(asB).toEqual({ role: 'nexa_app', held: true, other: false });
+    } finally {
+      await app.close();
+    }
   });
 });
