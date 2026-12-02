@@ -2,12 +2,12 @@
 
 ## Changes
 
-| Workstream | Review branch | Implementation head |
-|---|---|---|
-| R1 | `hotfix/legacy-service-protection` | `ac809417e8cab3b0d834be4995247a46e8a1b6de` |
-| R2 | `release/legacy-permanent-fixes` | `e70796f9f328ac0e6a687f17ee0a07e479565a46` |
-| C1 | `fix/ownership-same-owner` in Mirza-to-Nexa | `0cb1b46126546f619708f11b2603982b27b3939a` |
-| Repair | `maintenance/legacy-service-repair` | `ee4edbace12a7cabb626cbbdd8f7f095cbca6814` |
+| Workstream | Review branch                               | Implementation head                        |
+| ---------- | ------------------------------------------- | ------------------------------------------ |
+| R1         | `hotfix/legacy-service-protection`          | `ac809417e8cab3b0d834be4995247a46e8a1b6de` |
+| R2         | `release/legacy-permanent-fixes`            | `e70796f9f328ac0e6a687f17ee0a07e479565a46` |
+| C1         | `fix/ownership-same-owner` in Mirza-to-Nexa | `0cb1b46126546f619708f11b2603982b27b3939a` |
+| Repair     | `maintenance/legacy-service-repair`         | `ee4edbace12a7cabb626cbbdd8f7f095cbca6814` |
 
 Nexa starts at `v1.1.3` (`94be82a84838ff487045243509e4618b07cd0378`) and stacks
 R1, R2, then the repair branch. C1 starts at

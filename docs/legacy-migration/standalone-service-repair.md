@@ -17,14 +17,25 @@ customers and accounts. A subscription link is represented by its SHA-256.
    panel capacity. Preserve the plan file exactly, including its final newline.
 3. The tenant owner writes `approvals.json` with `planSha256`, `ownerAdminId`,
    `reason` and an `invoiceKeys` array. Use the SHA-256 of the plan file.
-4. Use `apply --tenant <id> --plan /repair/plan.json --approvals
-   /repair/approvals.json --owner-admin-id <id> --reason <reason>
-   --running-release <installed release>`. Start a new plan for skipped or refused
-   items. The existing run can be inspected with its plan and approvals after a
+4. Apply the approved plan:
+
+   ```sh
+   apply --tenant <id> --plan /repair/plan.json --approvals /repair/approvals.json \
+     --owner-admin-id <id> --reason <reason> --running-release <installed release>
+   ```
+
+   Start a new plan for skipped or refused items. The existing run can be inspected with its plan and approvals after a
    process crash. Run audit rows and adoption audit rows survive a missing report.
-5. Run `verify --tenant <id> --plan /repair/plan.json --approvals
-   /repair/approvals.json`. Verify compares runtime usage to the facts committed
+
+5. Verify the run:
+
+   ```sh
+   verify --tenant <id> --plan /repair/plan.json --approvals /repair/approvals.json
+   ```
+
+   Verify compares runtime usage to the facts committed
    by the apply transaction and requires the subscription fingerprint to match.
+
 6. Run `deferred --tenant <id> --deferred-register /repair/audit.json` against
    the previous audit or register. Give customers time to start Nexa on their own.
    Archive the final deferred register. A customer who starts later can go through
