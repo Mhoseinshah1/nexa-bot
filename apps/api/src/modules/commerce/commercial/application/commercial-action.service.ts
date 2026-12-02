@@ -1039,6 +1039,7 @@ export class CommercialActionService {
           now,
           tx,
           service.source === 'MIRZA' ? service.id : undefined,
+          action.addonId ?? undefined,
         );
 
         const to = nextState(ORDER_MACHINE, 'DRAFT', 'CONFIRM');
@@ -1392,6 +1393,7 @@ export class CommercialActionService {
       scope,
       {
         base: quoteAddon(addon.price, now),
+        addonId: addon.id,
         purpose: kind,
         productId: null,
         categoryId: null,
@@ -2019,6 +2021,7 @@ export class CommercialActionService {
           : [
               {
                 id: addon.id,
+                addonId: addon.id,
                 base: quoteAddon(addon.price, now),
                 productId: null,
                 categoryId: null,

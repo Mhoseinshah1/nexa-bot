@@ -22,7 +22,7 @@ export interface ResellerPricingTerms {
   readonly percent: number | null;
   /**
    * Round 4 PR-G: a `FIXED_PRICE_TABLE` tier's price for the product being priced, or null
-   * when the layer is a rate (or the list price). Non-null only with layer `TIER`.
+   * when the layer is a rate (or the list price). Non-null for an applied tier or individual fixed-price rule.
    */
   readonly fixedPrice: Money | null;
 }
@@ -63,8 +63,7 @@ export function decideTierPrice(
  * the tier's price for the line — one unit, since `MAX_ORDER_QUANTITY` is 1 (a line of more
  * units would need the quantity here) — and never more than the list price: a tier price
  * above list charges the list, so a reseller never pays more than an ordinary customer and
- * `order_reseller_terms`' `cost <= list` holds. A table price is at least one minor unit
- * (`reseller_tier_product_prices_amount_check`), so the cost is never zero.
+ * `order_reseller_terms`' `cost <= list` holds. Existing tier product table prices and configured reseller package prices are positive.
  */
 export function resellerCostMinor(listMinor: bigint, terms: ResellerPricingTerms): bigint {
   if (terms.fixedPrice !== null) {

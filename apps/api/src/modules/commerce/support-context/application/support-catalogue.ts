@@ -214,6 +214,7 @@ export class SupportCatalogueReader {
         now,
         items: priced.map((addon) => ({
           id: addon.id,
+          addonId: addon.id,
           base: quoteAddon(addon.price, now),
           productId: null,
           categoryId: null,

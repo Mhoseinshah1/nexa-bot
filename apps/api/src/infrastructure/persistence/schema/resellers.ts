@@ -48,7 +48,7 @@ import {
 import { botInstances, tenants } from './tenancy.js';
 import { admins } from './identity.js';
 import { customers } from './customers.js';
-import { products } from './catalogue.js';
+import { products, serviceAddons } from './catalogue.js';
 import { orders } from './orders.js';
 
 /**
@@ -359,6 +359,53 @@ export const resellers = pgTable(
   ],
 );
 
+/** A fixed package price at exactly one scope. Absence means inheritance. */
+export const resellerAddonPrices = pgTable(
+  'reseller_addon_prices',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id),
+    tierId: uuid('tier_id'),
+    resellerCustomerId: uuid('reseller_customer_id'),
+    addonId: uuid('addon_id').notNull(),
+    priceAmount: bigint('price_amount', { mode: 'bigint' }).notNull(),
+    priceCurrency: text('price_currency').notNull(),
+  },
+  (table) => [
+    unique('reseller_addon_prices_scope_key')
+      .on(table.tenantId, table.tierId, table.resellerCustomerId, table.addonId)
+      .nullsNotDistinct(),
+    index('reseller_addon_prices_customer_idx').on(
+      table.tenantId,
+      table.resellerCustomerId,
+      table.addonId,
+    ),
+    index('reseller_addon_prices_addon_idx').on(table.tenantId, table.addonId),
+    foreignKey({
+      columns: [table.tenantId, table.tierId],
+      foreignColumns: [resellerTiers.tenantId, resellerTiers.id],
+      name: 'reseller_addon_prices_tier_fk',
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [table.tenantId, table.resellerCustomerId],
+      foreignColumns: [resellers.tenantId, resellers.customerId],
+      name: 'reseller_addon_prices_customer_fk',
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [table.tenantId, table.addonId],
+      foreignColumns: [serviceAddons.tenantId, serviceAddons.id],
+      name: 'reseller_addon_prices_addon_fk',
+    }).onDelete('cascade'),
+    check(
+      'reseller_addon_prices_scope_check',
+      sql`num_nonnulls(tier_id, reseller_customer_id) = 1`,
+    ),
+    check('reseller_addon_prices_amount_check', sql`price_amount >= 0`),
+    check('reseller_addon_prices_currency_check', enumCheck('price_currency', CURRENCY_CODES)),
+  ],
+);
+
 /**
  * Round N, package D (R1): one row per entitlement DIMENSION a reseller overrides. The
  * reseller's grants of that dimension — `reseller_grant_overrides` — REPLACE the tier's
@@ -561,10 +608,10 @@ export const orderResellerTerms = pgTable(
           AND (layer <> 'TIER' OR percent IS NOT NULL OR fixed_price)
           AND (layer <> 'LIST' OR (percent IS NULL AND cost_amount = list_amount))`,
     ),
-    /** A table price is the tier's, has no percent, and took something off the list. */
+    /** An applied fixed price has no percent and took something off the list. */
     check(
       'order_reseller_terms_fixed_price_check',
-      sql`NOT fixed_price OR (layer = 'TIER' AND percent IS NULL AND cost_amount < list_amount AND cost_amount > 0)`,
+      sql`NOT fixed_price OR (layer IN ('TIER', 'OVERRIDE') AND percent IS NULL AND cost_amount < list_amount)`,
     ),
   ],
 );

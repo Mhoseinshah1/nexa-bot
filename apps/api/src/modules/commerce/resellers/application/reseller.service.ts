@@ -51,6 +51,7 @@ export interface ResellerStanding {
  * PRODUCT, for the purposes its table covers, in the list price's currency.
  */
 export interface ResellerPricingSubject {
+  readonly addonId?: string;
   readonly purpose: DiscountablePurpose;
   readonly productId: string | null;
   readonly currency: CurrencyCode;
@@ -249,7 +250,7 @@ export class ResellerService {
     scope: TenantContext,
     customerId: string,
     purpose: DiscountablePurpose,
-    items: readonly { readonly productId: string | null; readonly currency: CurrencyCode }[],
+    items: readonly Omit<ResellerPricingSubject, 'purpose'>[],
     tx?: unknown,
   ): Promise<readonly (ResellerPricingTerms | 'UNSELLABLE')[] | null> {
     const standing = await this.standing(scope, customerId, tx);
@@ -315,9 +316,33 @@ export class ResellerService {
     scope: TenantContext,
     standing: ResellerStanding,
     purpose: DiscountablePurpose,
-    items: readonly { readonly productId: string | null; readonly currency: CurrencyCode }[],
+    items: readonly Omit<ResellerPricingSubject, 'purpose'>[],
     tx: unknown,
   ): Promise<readonly (ResellerPricingTerms | 'UNSELLABLE')[]> {
+    if (purpose === 'ADD_TRAFFIC' || purpose === 'ADD_TIME') {
+      const ids = items.flatMap((item) => (item.addonId === undefined ? [] : [item.addonId]));
+      if (ids.length > 0) {
+        const prices = await this.deps.resellers.addonPricesFor(
+          scope,
+          standing.tier.id,
+          standing.reseller.customerId,
+          ids,
+          tx,
+        );
+        return items.map((item) => {
+          const price = item.addonId === undefined ? undefined : prices.get(item.addonId);
+          const base = this.termsFrom(standing, purpose, item.currency, undefined);
+          if (base === 'UNSELLABLE') return base;
+          if (price?.individual?.currency === item.currency && price.individual.amountMinor > 0n) {
+            return { ...base, layer: 'OVERRIDE', percent: null, fixedPrice: price.individual };
+          }
+          if (price?.tier?.currency === item.currency && price.tier.amountMinor > 0n) {
+            return { ...base, layer: 'TIER', percent: null, fixedPrice: price.tier };
+          }
+          return base;
+        });
+      }
+    }
     const gate = tierPriceGateOf(standing);
     const productIds = items.flatMap((item) => (item.productId === null ? [] : [item.productId]));
     const table =
@@ -394,6 +419,7 @@ export class ResellerService {
     now: Date,
     tx: TransactionScope,
     targetServiceId?: string,
+    addonId?: string,
   ): Promise<void> {
     if (!isDiscountablePurpose(order.purpose)) return;
     /*
@@ -435,7 +461,12 @@ export class ResellerService {
     const terms = await this.termsFor(
       scope,
       standing,
-      { purpose: order.purpose, productId, currency: order.totals.currency },
+      {
+        purpose: order.purpose,
+        productId,
+        currency: order.totals.currency,
+        ...(addonId === undefined ? {} : { addonId }),
+      },
       tx,
     );
     const base = order.totals.quote.trace.find((s) => s.step === 'BASE_PRICE');

@@ -273,6 +273,7 @@ export const TENANT_TABLES: readonly string[] = [
   // resellers.ts
   'reseller_tiers',
   'reseller_tier_product_prices',
+  'reseller_addon_prices',
   'reseller_tier_grants',
   'resellers',
   'reseller_entitlement_overrides',

@@ -119,6 +119,85 @@ describe('the reseller web panel — buying (PR-5)', () => {
     expect(custom.offered).toBe(false);
   });
 
+  it.each(['ADD_TRAFFIC', 'ADD_TIME'] as const)(
+    'quotes and settles fixed %s prices',
+    async (kind) => {
+      const test = h();
+      const c = test.api.container;
+      const service = await test.delivered(test.reseller, await test.product());
+      const addon = await c.serviceAddons.create(tenantA, test.owner, {
+        idempotencyKey: randomUUID(),
+        draft: {
+          kind,
+          title: 'Extension',
+          sortOrder: 10,
+          specification:
+            kind === 'ADD_TRAFFIC'
+              ? { kind, trafficBytes: 5_368_709_120n, durationDays: null }
+              : { kind, trafficBytes: null, durationDays: 5 },
+          price: money(50_000n, 'IRT'),
+        },
+      });
+      await c.serviceAddons.activate(tenantA, test.owner, {
+        addonId: addon.id,
+        idempotencyKey: randomUUID(),
+      });
+      const tier = { tierId: test.tierId };
+      const individual = { customerId: test.reseller };
+      const set = (subject: typeof tier | typeof individual, value: bigint | null) =>
+        c.resellersAdmin.setAddonPrices(tenantA, test.owner, subject, {
+          idempotencyKey: randomUUID(),
+          prices: [{ addonId: addon.id, price: value === null ? null : money(value, 'IRT') }],
+        });
+      await set(tier, 31_000n);
+      await set(individual, 24_000n);
+      await test.credit(test.reseller, 50_000n);
+      const before = await test.balance(test.reseller);
+      const cookie = await test.signedIn();
+      const path = `/services/${service.id}`;
+      const offerPrice = async () => {
+        const response = await test.call(cookie, 'GET', `${path}/offer/${kind}`);
+        expect(response.statusCode, response.body).toBe(200);
+        return miniAppServiceOfferSchema.parse(response.json()).options[0]?.price.amountMinor;
+      };
+      expect(await offerPrice()).toBe('24000');
+      const draft = await test.call(
+        cookie,
+        'POST',
+        `${path}/quote`,
+        { kind, addonId: addon.id },
+        randomUUID(),
+      );
+      expect(draft.statusCode, draft.body).toBe(200);
+      const order = miniAppOrderSchema.parse(draft.json());
+      expect(order.total.amountMinor).toBe('24000');
+      await set(individual, null);
+      expect(await offerPrice()).toBe('31000');
+      const stale = await test.call(
+        cookie,
+        'POST',
+        `/orders/${order.id}/pay-wallet`,
+        {},
+        randomUUID(),
+      );
+      expect(codeOf(stale)).toBe('commerce.reseller_terms_changed');
+      expect(await test.balance(test.reseller)).toBe(before);
+      await set(individual, 24_000n);
+      const paid = await test.call(
+        cookie,
+        'POST',
+        `/orders/${order.id}/pay-wallet`,
+        {},
+        randomUUID(),
+      );
+      expect(paid.statusCode, paid.body).toBe(200);
+      expect(await test.balance(test.reseller)).toBe(before - 24_000n);
+      await set(individual, null);
+      await set(tier, null);
+      expect(await offerPrice()).toBe('40000');
+    },
+  );
+
   it('buys extra traffic for its own expired service at the existing reseller quote', async () => {
     const service = await h().delivered(h().reseller, await h().product());
     const expired = new Date(Date.now() - 86_400_000);

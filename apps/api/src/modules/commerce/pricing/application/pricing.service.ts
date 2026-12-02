@@ -66,6 +66,7 @@ export interface PricingServiceDeps {
       subject: {
         readonly purpose: DiscountablePurpose;
         readonly productId: string | null;
+        readonly addonId?: string;
         readonly currency: CurrencyCode;
       },
       tx?: unknown,
@@ -75,7 +76,11 @@ export interface PricingServiceDeps {
       scope: TenantContext,
       customerId: string,
       purpose: DiscountablePurpose,
-      items: readonly { readonly productId: string | null; readonly currency: CurrencyCode }[],
+      items: readonly {
+        readonly productId: string | null;
+        readonly currency: CurrencyCode;
+        readonly addonId?: string;
+      }[],
       tx?: unknown,
     ): Promise<readonly (ResellerPricingTerms | 'UNSELLABLE')[] | null>;
     recordPurchase(
@@ -84,6 +89,7 @@ export interface PricingServiceDeps {
       now: Date,
       tx: TransactionScope,
       targetServiceId?: string,
+      addonId?: string,
     ): Promise<void>;
   };
   readonly outbox: OutboxWriter;
@@ -117,6 +123,7 @@ export function personalDiscountApplies(purpose: string): boolean {
 export interface PriceRequest {
   readonly base: OrderTotalsRecord;
   readonly purpose: DiscountablePurpose;
+  readonly addonId?: string;
   readonly productId: string | null;
   readonly categoryId: string | null;
   readonly customerId: string | null;
@@ -133,6 +140,7 @@ export interface PriceRequest {
 export interface ListPriceItem {
   readonly id: string;
   readonly base: OrderTotalsRecord;
+  readonly addonId?: string;
   readonly productId: string | null;
   readonly categoryId: string | null;
 }
@@ -235,6 +243,7 @@ export class PricingService {
           {
             purpose: request.purpose,
             productId: request.productId,
+            ...(request.addonId === undefined ? {} : { addonId: request.addonId }),
             currency: request.base.currency,
           },
           tx,
@@ -290,6 +299,7 @@ export class PricingService {
           request.purpose,
           request.items.map((item) => ({
             productId: item.productId,
+            ...(item.addonId === undefined ? {} : { addonId: item.addonId }),
             currency: item.base.currency,
           })),
         );
@@ -357,6 +367,7 @@ export class PricingService {
           request.purpose,
           request.items.map((item) => ({
             productId: item.productId,
+            ...(item.addonId === undefined ? {} : { addonId: item.addonId }),
             currency: item.base.currency,
           })),
         );
@@ -536,13 +547,14 @@ export class PricingService {
     now: Date,
     tx: TransactionScope,
     targetServiceId?: string,
+    addonId?: string,
   ): Promise<void> {
     /*
      * The reseller's purchase record, and the authoritative entitlement decision, before
      * anything is redeemed (R6, R9): a reseller whose terms or grants changed since the
      * quote is refused here and this transaction takes nothing with it.
      */
-    await this.deps.resellers.recordPurchase(scope, order, now, tx, targetServiceId);
+    await this.deps.resellers.recordPurchase(scope, order, now, tx, targetServiceId, addonId);
 
     /*
      * R10 D3: a personal discount the quote applied is re-decided — flag still on, percent
