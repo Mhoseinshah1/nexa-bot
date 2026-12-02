@@ -83,6 +83,7 @@ export interface PricingServiceDeps {
       order: OrderRecord,
       now: Date,
       tx: TransactionScope,
+      targetServiceId?: string,
     ): Promise<void>;
   };
   readonly outbox: OutboxWriter;
@@ -534,13 +535,14 @@ export class PricingService {
     order: OrderRecord,
     now: Date,
     tx: TransactionScope,
+    targetServiceId?: string,
   ): Promise<void> {
     /*
      * The reseller's purchase record, and the authoritative entitlement decision, before
      * anything is redeemed (R6, R9): a reseller whose terms or grants changed since the
      * quote is refused here and this transaction takes nothing with it.
      */
-    await this.deps.resellers.recordPurchase(scope, order, now, tx);
+    await this.deps.resellers.recordPurchase(scope, order, now, tx, targetServiceId);
 
     /*
      * R10 D3: a personal discount the quote applied is re-decided — flag still on, percent

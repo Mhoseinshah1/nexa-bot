@@ -458,6 +458,7 @@ export class CommercialActionService {
       return { kind, product: null, addons: [], devices: null, locations: shown };
     }
 
+    await this.assertResellerAddonEntitlement(scope, service, kind);
     const offerable = await this.offerableAddons(
       scope,
       service,
@@ -570,7 +571,15 @@ export class CommercialActionService {
       }
       // The same helper `offer` lists through, so the button is drawn exactly when its
       // tap has something to show.
-      if ((await this.offerableAddons(scope, service, kind, 1)).length > 0) available.push(kind);
+      if ((await this.offerableAddons(scope, service, kind, 1)).length === 0) continue;
+      try {
+        await this.assertResellerAddonEntitlement(scope, service, kind);
+        available.push(kind);
+      } catch (error: unknown) {
+        if (!isNexaError(error) || error.code !== COMMERCE_ERROR_CODES.RESELLER_NOT_ENTITLED) {
+          throw error;
+        }
+      }
     }
     return available;
   }
@@ -755,6 +764,9 @@ export class CommercialActionService {
               operation: input.kind,
               productId: priced.productId ?? service.productId,
               panelId: service.panelId,
+              ...(isIndependentAddon(input.kind) && service.source === 'MIRZA'
+                ? { targetServiceId: service.id }
+                : {}),
             },
             tx,
           );
@@ -1020,7 +1032,14 @@ export class CommercialActionService {
 
         // What the quote spent, redeemed under the rules' locks, before the transition
         // (WP8 P6) — the same call `OrderService.confirm` makes, for the same reasons.
-        await this.deps.pricing.redeem(scope, actor, before, now, tx);
+        await this.deps.pricing.redeem(
+          scope,
+          actor,
+          before,
+          now,
+          tx,
+          service.source === 'MIRZA' ? service.id : undefined,
+        );
 
         const to = nextState(ORDER_MACHINE, 'DRAFT', 'CONFIRM');
         if (to === null) throw new Error('ORDER_MACHINE no longer allows CONFIRM from DRAFT.');
@@ -1959,6 +1978,27 @@ export class CommercialActionService {
       ...product,
       personalDiscount: personal.get(product.id) ?? null,
     }));
+  }
+
+  private async assertResellerAddonEntitlement(
+    scope: TenantContext,
+    service: ServiceRecord,
+    operation: 'ADD_TRAFFIC' | 'ADD_TIME',
+  ): Promise<void> {
+    assertExtendable(service);
+    const standing = await this.deps.resellers.standing(scope, service.customerId, undefined);
+    if (standing === null) return;
+    await this.deps.resellers.assertEntitled(
+      scope,
+      standing,
+      {
+        operation,
+        productId: service.productId,
+        panelId: service.panelId,
+        ...(service.source === 'MIRZA' ? { targetServiceId: service.id } : {}),
+      },
+      undefined,
+    );
   }
 
   /** Use the checkout pricing engine to price all packages in the offer together. */

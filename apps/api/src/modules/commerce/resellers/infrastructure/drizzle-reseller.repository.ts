@@ -135,6 +135,35 @@ function displayName(row: {
 export class DrizzleResellerRepository implements ResellerRepository {
   constructor(private readonly db: Database) {}
 
+  async matchedLegacyProduct(
+    scope: TenantContext,
+    serviceId: string,
+    customerId: string,
+    storedProductId: string,
+    panelId: string,
+    tx?: unknown,
+  ): Promise<{ readonly id: string; readonly categoryId: string } | null> {
+    const tenantId = requireTenantId(scope);
+    // The persisted, unique tariff match is usable for catalogue eligibility only
+    // if it still names an active product of this service's panel and shape.
+    const result = await exec(this.db, tx).execute<{ id: string; categoryId: string }>(sql`
+      SELECT p.id, p.category_id AS "categoryId"
+      FROM services s
+      JOIN legacy_product_shapes shape ON shape.tenant_id = s.tenant_id AND shape.product_id = s.product_id
+      JOIN products p ON p.tenant_id = shape.tenant_id AND p.id = shape.tariff_source_product_id
+      JOIN product_categories category ON category.tenant_id = p.tenant_id AND category.id = p.category_id
+      WHERE s.tenant_id = ${tenantId} AND s.id = ${serviceId}
+        AND s.customer_id = ${customerId} AND s.product_id = ${storedProductId}
+        AND s.panel_id = ${panelId} AND s.source = 'MIRZA'
+        AND NOT shape.is_custom AND shape.resolution = 'MATCHED_PUBLIC_PRODUCT'
+        AND p.panel_id = s.panel_id AND p.status = 'ACTIVE' AND p.audience = 'EVERYONE'
+        AND category.status = 'ACTIVE'
+        AND p.traffic_bytes = shape.traffic_bytes AND p.duration_days = shape.duration_days
+      ${tx === undefined ? sql`` : sql`FOR SHARE OF shape, p, category`}
+    `);
+    return result.rows[0] ?? null;
+  }
+
   // -- Tiers ------------------------------------------------------------------------
 
   async createTier(

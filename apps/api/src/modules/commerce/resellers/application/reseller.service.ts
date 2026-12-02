@@ -79,6 +79,7 @@ export interface ResellerActionSubject {
   readonly operation: DiscountablePurpose;
   readonly productId: string;
   readonly panelId: string;
+  readonly targetServiceId?: string;
 }
 
 /**
@@ -154,13 +155,36 @@ export class ResellerService {
     tx: unknown,
   ): Promise<void> {
     const product = await this.deps.products.findById(scope, subject.productId as ProductId, tx);
-    const decision = decideEntitlement(standing.grants, {
+    const target = {
       operation: subject.operation,
       productId: subject.productId,
       categoryId: product?.categoryId ?? null,
       panelId: subject.panelId,
       botInstanceId: scope.botInstanceId,
-    });
+    };
+    let decision = decideEntitlement(standing.grants, target);
+    if (
+      !decision.allowed &&
+      decision.dimension === 'CATALOGUE' &&
+      subject.targetServiceId !== undefined &&
+      (subject.operation === 'ADD_TRAFFIC' || subject.operation === 'ADD_TIME')
+    ) {
+      const mapped = await this.deps.resellers.matchedLegacyProduct(
+        scope,
+        subject.targetServiceId,
+        standing.reseller.customerId,
+        subject.productId,
+        subject.panelId,
+        tx,
+      );
+      if (mapped !== null) {
+        decision = decideEntitlement(standing.grants, {
+          ...target,
+          productId: mapped.id,
+          categoryId: mapped.categoryId,
+        });
+      }
+    }
     if (!decision.allowed) {
       throw errors.conflict(
         COMMERCE_ERROR_CODES.RESELLER_NOT_ENTITLED,
@@ -369,6 +393,7 @@ export class ResellerService {
     order: OrderRecord,
     now: Date,
     tx: TransactionScope,
+    targetServiceId?: string,
   ): Promise<void> {
     if (!isDiscountablePurpose(order.purpose)) return;
     /*
@@ -392,7 +417,12 @@ export class ResellerService {
     await this.assertEntitled(
       scope,
       standing,
-      { operation: order.purpose, productId, panelId: order.line.panelId },
+      {
+        operation: order.purpose,
+        productId,
+        panelId: order.line.panelId,
+        ...(targetServiceId === undefined ? {} : { targetServiceId }),
+      },
       tx,
     );
 

@@ -192,6 +192,15 @@ export interface ResellerWrite {
 }
 
 export interface ResellerRepository {
+  matchedLegacyProduct(
+    scope: TenantContext,
+    serviceId: string,
+    customerId: string,
+    storedProductId: string,
+    panelId: string,
+    tx?: unknown,
+  ): Promise<{ readonly id: string; readonly categoryId: string } | null>;
+
   // -- Tiers --------------------------------------------------------------------
 
   /** False when another tier of this tenant already has the name, in any case. */

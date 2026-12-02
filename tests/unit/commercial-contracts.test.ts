@@ -380,6 +380,7 @@ describe('add-on offers', () => {
       settings: { valueOf: async () => 'IRT' },
       addons: { listOfferable: async () => ({ items: [addon], hasMore: false }) },
       clock: { now: () => new Date('2026-12-01') },
+      resellers: { standing: async () => null },
       pricing: {
         personalListPrices: async () => new Map(),
         quoteListPrices: async () =>
