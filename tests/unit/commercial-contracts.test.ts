@@ -7,6 +7,7 @@ import {
   IDEMPOTENT_MUTATIONS,
   isAddonPurchasable,
   isIdempotentMutation,
+  money,
   nextState,
   operationTypeForAddonKind,
   operationTypeForOrderPurpose,
@@ -23,6 +24,7 @@ import {
   UNLIMITED_TRAFFIC_BYTES,
   DEFAULT_PANEL_POLICY,
   type OrderPurpose,
+  type UserId,
 } from '@nexa/contracts';
 
 /**
@@ -351,5 +353,41 @@ describe('availableFor separates an outage from a refusal', () => {
     // renewal simply is not offered. No throw, no button.
     const withdrawn = serviceWith(async () => null);
     await expect(withdrawn.availableFor(scope, actor, service)).resolves.not.toContain('RENEW');
+  });
+});
+
+describe('add-on offers', () => {
+  it.each(['ADD_TRAFFIC', 'ADD_TIME'] as const)('shows the checkout price for %s', async (kind) => {
+    const serviceId = '0191f4a0-2d3c-7c2b-9a41-6f2b0c7e51aa';
+    const customerId = '0191f4a0-9e77-7d18-8c03-2b9d4e5a1f62' as UserId;
+    const service = {
+      id: serviceId,
+      customerId,
+      productId: '0191f4a0-9e77-7d18-8c03-2b9d4e5a1f60',
+      panelId: '0191f4a0-9e77-7d18-8c03-2b9d4e5a1f61',
+      source: 'MIRZA',
+      state: 'ACTIVE',
+      expiresAt: new Date('2027-01-01'),
+      trafficLimitBytes: 1024n ** 3n,
+    };
+    const addon = { id: 'package-1', price: money(50_000n, 'IRT') };
+    const checkoutPrice = money(40_000n, 'IRT');
+    const commercial = new CommercialActionService({
+      guard: { check: async () => undefined },
+      services: { findById: async () => service },
+      panels: { operability: async () => ({ ok: true }) },
+      panelPolicy: { forPanel: async () => ({ readable: true, policy: DEFAULT_PANEL_POLICY }) },
+      settings: { valueOf: async () => 'IRT' },
+      addons: { listOfferable: async () => ({ items: [addon], hasMore: false }) },
+      clock: { now: () => new Date('2026-12-01') },
+      pricing: {
+        personalListPrices: async () => new Map(),
+        quoteListPrices: async () =>
+          new Map([[addon.id, { total: checkoutPrice, personalPercent: null }]]),
+      },
+    } as never);
+
+    const offer = await commercial.offer({} as never, {} as never, customerId, serviceId, kind);
+    expect(offer.addons).toMatchObject([{ id: addon.id, price: checkoutPrice }]);
   });
 });

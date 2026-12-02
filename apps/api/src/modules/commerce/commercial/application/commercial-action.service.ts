@@ -339,7 +339,10 @@ export interface CommercialActionServiceDeps {
    * to renewals and add-ons at draft time, and confirmation redeems them. Codes do not
    * reach this service — the commercial evidence row is written with the draft.
    */
-  readonly pricing: Pick<PricingService, 'price' | 'redeem' | 'personalListPrices'>;
+  readonly pricing: Pick<
+    PricingService,
+    'price' | 'redeem' | 'personalListPrices' | 'quoteListPrices'
+  >;
   /** A buyer's reseller standing and entitlements (`docs/wp9-reseller-audit.md` R5, R6). */
   readonly resellers: Pick<
     ResellerService,
@@ -1958,13 +1961,7 @@ export class CommercialActionService {
     }));
   }
 
-  /**
-   * R11 A9: the traffic / time packages with the personal discount each one's quote would
-   * carry, priced exactly as `quoteAddon` prices the draft — `quoteAddon(price)`, no product,
-   * no category. `PERSONAL_DISCOUNT_PURPOSES` holds neither kind today (OQ-R10-D3-02), so
-   * the boundary answers "none" without a read and the list is unchanged; asked anyway, so
-   * the list follows the invoice the day the owner widens it.
-   */
+  /** Use the checkout pricing engine to price all packages in the offer together. */
   private async listedAddons(
     scope: TenantContext,
     service: ServiceRecord,
@@ -1972,7 +1969,7 @@ export class CommercialActionService {
     addons: readonly ServiceAddonRecord[],
   ): Promise<readonly Listed<ServiceAddonRecord>[]> {
     const now = this.deps.clock.now();
-    const personal = await this.deps.pricing.personalListPrices(scope, {
+    const prices = await this.deps.pricing.quoteListPrices(scope, {
       purpose: kind,
       customerId: service.customerId,
       now,
@@ -1989,7 +1986,16 @@ export class CommercialActionService {
             ],
       ),
     });
-    return addons.map((addon) => ({ ...addon, personalDiscount: personal.get(addon.id) ?? null }));
+    return addons.flatMap<Listed<ServiceAddonRecord>>((addon) => {
+      const quote = prices.get(addon.id);
+      if (quote === undefined) return [];
+      if (quote.personalPercent === null) {
+        return [{ ...addon, price: quote.total, personalDiscount: null }];
+      }
+      return [
+        { ...addon, personalDiscount: { price: quote.total, percent: quote.personalPercent } },
+      ];
+    });
   }
 
   /**

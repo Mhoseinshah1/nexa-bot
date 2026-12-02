@@ -158,7 +158,7 @@ describe('the reseller web panel — buying (PR-5)', () => {
     const offer = miniAppServiceOfferSchema.parse(response.json());
     expect(offer.options[0]).toMatchObject({
       addonId: traffic.id,
-      price: { amountMinor: '50000', currency: 'IRT' },
+      price: { amountMinor: '40000', currency: 'IRT' },
     });
     const body = { kind: 'ADD_TRAFFIC', addonId: traffic.id };
     expect((await h().call(other, 'POST', `${path}/quote`, body, randomUUID())).statusCode).toBe(
