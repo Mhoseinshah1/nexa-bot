@@ -3660,6 +3660,11 @@ export const resellerAddonPriceRowsSchema = z.object({
       individual: z
         .object({ amountMinor: z.string(), currency: z.enum(CURRENCY_CODES) })
         .nullable(),
+      tierEffective: z
+        .object({ amountMinor: z.string(), currency: z.enum(CURRENCY_CODES) })
+        .nullable()
+        .optional(),
+      tierRule: z.enum(['FIXED', 'PERCENTAGE', 'STANDARD']).nullable().optional(),
     }),
   ),
 });
