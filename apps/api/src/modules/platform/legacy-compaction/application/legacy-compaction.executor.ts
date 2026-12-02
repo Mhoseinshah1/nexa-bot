@@ -7,6 +7,7 @@ import {
   type TenantContext,
   type UnitOfWork,
 } from '@nexa/contracts';
+import { serviceReviewSettled } from './cleanup-rules.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { ScopeActivityReader } from '../../system/application/record-ping.service.js';
 import type { BackupOutcome } from '../../backup/application/backup.service.js';
@@ -274,6 +275,9 @@ export class LegacyCompactionExecutor {
         if (begun === 'RECONCILIATION_NOT_CLEAN') {
           await this.fail(run, 'legacy_compaction.reconciliation_not_clean');
         }
+        if (begun === 'SERVICES_UNSETTLED') {
+          await this.fail(run, 'legacy_compaction.services_unsettled');
+        }
         return 'NEXT';
       }
       case 'ARCHIVING': {
@@ -483,6 +487,8 @@ export class LegacyCompactionExecutor {
       if (await this.deps.quiesced()) return 'WAIT';
       const result = await this.deps.uow.run(scope, async (tx) => {
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return null;
+        const readiness = await this.deps.repository.importReadiness(run.tenantId, tx.tx);
+        if (!serviceReviewSettled(readiness.unsettled)) return 'SERVICES_UNSETTLED' as const;
         await this.deps.repository.authorise(tx.tx, run.id);
         const done = await batch(tx.tx, cursor);
         const now = this.deps.clock.now();
@@ -526,6 +532,10 @@ export class LegacyCompactionExecutor {
         return done;
       });
       if (result === null) return 'WAIT';
+      if (result === 'SERVICES_UNSETTLED') {
+        await this.fail(run, 'legacy_compaction.services_unsettled');
+        return 'NEXT';
+      }
       if (result.last === null) return 'NEXT';
       cursor = result.last;
     }
@@ -543,6 +553,8 @@ export class LegacyCompactionExecutor {
       if (await this.deps.quiesced()) return 'WAIT';
       const result = await this.deps.uow.run(scope, async (tx) => {
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return null;
+        const readiness = await this.deps.repository.importReadiness(run.tenantId, tx.tx);
+        if (!serviceReviewSettled(readiness.unsettled)) return 'SERVICES_UNSETTLED' as const;
         await this.deps.repository.authorise(tx.tx, run.id);
         const done = await this.deps.repository.clearBatch(tx.tx, {
           tenantId: run.tenantId,
@@ -583,6 +595,10 @@ export class LegacyCompactionExecutor {
         return done;
       });
       if (result === null) return 'WAIT';
+      if (result === 'SERVICES_UNSETTLED') {
+        await this.fail(run, 'legacy_compaction.services_unsettled');
+        return 'NEXT';
+      }
       if (result.table === null) return 'NEXT';
     }
   }
@@ -595,6 +611,7 @@ export class LegacyCompactionExecutor {
       | 'legacy_compaction.archive_out_of_memory'
       | 'legacy_compaction.import_not_completed'
       | 'legacy_compaction.reconciliation_not_clean'
+      | 'legacy_compaction.services_unsettled'
       | 'legacy_compaction.step_failed'
       | 'legacy_compaction.vacuum_failed',
     backupId?: string,

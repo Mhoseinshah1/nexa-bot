@@ -189,6 +189,15 @@ describe('the automatic cleanup after an import (v0.9.7)', () => {
         'active', false, ${telegramId}, true, 'syn_user', 'rp1', NULL, 'NONE', 'synthetic',
         '150000', 150000, 'IRT', NULL, '1700000000', to_timestamp(1700000000), NULL, ${HASH},
         ${HASH}, 'legacy-invoice-archive:v1', now())`);
+    const decisionAdmin =
+      tenantId === tenantA.tenantId
+        ? owner.id
+        : (
+            await createAdmin(ctx.container, tenantB, {
+              username: 'owner-cleanup-b',
+              roleKeys: ['owner'],
+            })
+          ).id;
     for (const [key, outcome, svcId] of [
       [invoice, 'ADOPTED', svc],
       [`${invoice}-held`, 'INVENTORY_INCOMPLETE', null],
@@ -196,10 +205,12 @@ describe('the automatic cleanup after an import (v0.9.7)', () => {
       await db().execute(sql`
         INSERT INTO legacy_service_candidates (id, tenant_id, invoice_key, run_id,
           source_fingerprint, synthetic, invoice_checksum, outcome, evidence, evidence_hash,
-          panel_code, archive_id, service_id, review_state, first_decided_at, updated_at)
+          panel_code, archive_id, service_id, review_state, first_decided_at, updated_at,
+          decided_by_admin_id, decided_at, decision_reason)
         VALUES (${randomUUID()}, ${tenantId}, ${key}, ${run}, ${HASH}, true, ${HASH}, ${outcome},
           '{}'::jsonb, ${HASH}, 'rp1', ${key === invoice ? archive : null}, ${svcId},
-          ${svcId === null ? 'OPEN' : 'ADOPTED'}, now(), now())`);
+           ${svcId === null ? 'KEPT_AS_HISTORY' : 'ADOPTED'}, now(), now(),
+          ${decisionAdmin}, now(), 'Synthetic fixture reviewed')`);
     }
     // The import's trial decision and the limit of 0 it imposed.
     const decidedAt = new Date('2026-10-01T00:00:00Z');
@@ -385,6 +396,39 @@ describe('the automatic cleanup after an import (v0.9.7)', () => {
     expect(ended?.state).toBe('FAILED');
     expect(ended?.failureCode).toBe('legacy_compaction.reconciliation_not_clean');
     expect(titles).toEqual([]);
+    expect(await working()).toEqual(FULL);
+  });
+
+  it('blocks both requests and a previously queued clear when service evidence is unsettled', async () => {
+    await nxpkgImport({
+      status: 'COMPLETED',
+      finishedAt: new Date(nowMs - 60_000),
+      reconciliation: CLEAN,
+    });
+    const setState = async (state: 'OPEN' | 'KEPT_AS_HISTORY') =>
+      db().execute(sql`UPDATE legacy_service_candidates SET review_state = ${state}
+        WHERE tenant_id = ${tenantA.tenantId} AND service_id IS NULL`);
+    await setState('OPEN');
+    const scheduled = scheduler();
+    await scheduled.tick();
+    expect(await runs()).toEqual([]);
+    await expect(
+      ctx.container.legacyCompaction.request(tenantA, adminActorFor(owner), {
+        phrase: LEGACY_COMPACTION_CONFIRMATION_PHRASE,
+        idempotencyKey: 'web:unsettled-fixture',
+      }),
+    ).rejects.toThrow('Legacy service review must be settled');
+    await setState('KEPT_AS_HISTORY');
+    nowMs += 2 * 60 * 60_000;
+    await scheduled.tick();
+    const [queued] = await runs();
+    await db().execute(sql`UPDATE legacy_compaction_runs SET state = 'CLEARING',
+      archive_backup_id = ${randomUUID()}, before = '{}'::jsonb WHERE id = ${queued?.id}`);
+    await setState('OPEN');
+    expect(await executor().executor.tick()).toMatchObject({
+      state: 'FAILED',
+      failureCode: 'legacy_compaction.services_unsettled',
+    });
     expect(await working()).toEqual(FULL);
   });
 

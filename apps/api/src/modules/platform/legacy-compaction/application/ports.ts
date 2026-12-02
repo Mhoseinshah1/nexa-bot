@@ -97,6 +97,7 @@ export interface LegacyCompactionRepository {
     readonly inFlight: boolean;
     /** v0.9.7: the latest applied import's balance reconciliation is recorded and clean. */
     readonly reconciled: boolean;
+    readonly unsettled: number;
   }>;
   /**
    * v0.9.7: the tenants whose latest finished import has not been cleaned up — no active run,
@@ -154,7 +155,13 @@ export interface LegacyCompactionRepository {
     readonly tenantId: string;
     readonly leaseOwner: string;
     readonly now: Date;
-  }): Promise<'ADVANCED' | 'IMPORT_NOT_READY' | 'RECONCILIATION_NOT_CLEAN' | 'LEASE_LOST'>;
+  }): Promise<
+    | 'ADVANCED'
+    | 'IMPORT_NOT_READY'
+    | 'RECONCILIATION_NOT_CLEAN'
+    | 'SERVICES_UNSETTLED'
+    | 'LEASE_LOST'
+  >;
   advance(
     input: {
       readonly id: string;

@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -91,3 +92,40 @@ describe('the migration journal', () => {
     expect(named).toEqual(onDisk);
   });
 });
+
+const REPO = join(__dirname, '../..');
+const RELEASED_TAG_PRESENT =
+  spawnSync('git', ['rev-parse', '--verify', 'refs/tags/v1.1.3'], { cwd: REPO }).status === 0;
+
+// CI checks out with tags (ci.yml `fetch-depth: 0`), so there the lineage check below always
+// runs: this test fails CI if it ever would not. A laptop clone without tags reports the
+// check below as skipped, visibly, and never as passed.
+it.runIf(process.env['CI'] === 'true')(
+  'has the v1.1.3 tag in CI, so the lineage check runs',
+  () => {
+    expect(RELEASED_TAG_PRESENT).toBe(true);
+  },
+);
+
+it.skipIf(!RELEASED_TAG_PRESENT)(
+  'keeps every SQL migration shipped in v1.1.3 byte-identical',
+  () => {
+    const cwd = REPO;
+    const lines = execFileSync('git', ['ls-tree', '-r', 'v1.1.3', '--', 'apps/api/drizzle'], {
+      cwd,
+      encoding: 'utf8',
+    })
+      .trim()
+      .split('\n')
+      .filter((line) => line.endsWith('.sql'));
+    const files = lines.map((line) => line.split('\t')[1]!);
+    const actual = execFileSync('git', ['hash-object', '--no-filters', '--stdin-paths'], {
+      cwd,
+      encoding: 'utf8',
+      input: files.join('\n') + '\n',
+    })
+      .trim()
+      .split('\n');
+    expect(files.filter((_, i) => actual[i] !== lines[i]?.split(/\s/u)[2])).toEqual([]);
+  },
+);

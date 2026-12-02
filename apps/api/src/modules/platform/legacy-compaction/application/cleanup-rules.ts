@@ -22,6 +22,10 @@ export function balanceReconciliationClean(recorded: unknown): boolean {
   return LEGACY_CLEANUP_BLOCKING_DIFFERENCES.every((kind) => parsed.data.differences[kind] === 0);
 }
 
+export function serviceReviewSettled(unsettled: number): boolean {
+  return unsettled === 0;
+}
+
 /**
  * PR-L: the revision of the cleanup's rules a new run applies. 1 is every run before PR-L:
  * its vacuum was never proven (on an installation connecting as `nexa_app` it was skipped

@@ -269,6 +269,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Migration lineage (A12) and upgrade-path tests read released tags.
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Block Canonical hosts (outage drill)
         if: ${{ inputs.block_ubuntu_hosts }}
@@ -380,6 +384,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Migration lineage (A12) and upgrade-path tests read released tags.
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Block Canonical hosts (outage drill)
         if: ${{ inputs.block_ubuntu_hosts }}

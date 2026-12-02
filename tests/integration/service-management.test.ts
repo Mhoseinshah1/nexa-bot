@@ -6,6 +6,7 @@ import {
   COMMERCE_ERROR_CODES,
   EMPTY_PRODUCT_DISPLAY,
   money,
+  systemContext,
   type ActorContext,
   type BotInstanceId,
   type CorrelationId,
@@ -498,6 +499,43 @@ describe('a customer manages the service they bought', () => {
     (await ctx.container.provisioning.pageForCustomer(tenantA, customerA, 1)).items.map(
       (item) => item.id,
     );
+
+  // =========================================================================
+  // Plan v3 A4 (D6) and A10: provider usernames compare case-insensitively
+  // =========================================================================
+
+  it('finds a mixed-case service name with any letter case in My Services search (A4, D6)', async () => {
+    const service = await activeService('search-case');
+    await ctx.container.database.db.execute(
+      sql`UPDATE services SET provider_username = 'MixedCaseName' WHERE id = ${service.id}`,
+    );
+    for (const query of ['mixedcase', 'MIXEDCASE', 'MixedCaseName']) {
+      expect(
+        (await ctx.container.provisioning.searchForCustomer(tenantA, customerA, query)).map(
+          (item) => item.id,
+        ),
+        query,
+      ).toEqual([service.id]);
+      const page = await ctx.container.provisioning.pageForCustomer(tenantA, customerA, 1, query);
+      expect(
+        page.items.map((item) => item.id),
+        `page ${query}`,
+      ).toEqual([service.id]);
+    }
+  });
+
+  it('treats a differently cased name on another live service as a host-alias conflict (A10)', async () => {
+    const first = await activeService('alias-first');
+    const second = await activeService('alias-second');
+    await ctx.container.database.db.execute(
+      sql`UPDATE services SET provider_username = 'AliasUser' WHERE id = ${first.id}`,
+    );
+    const system = systemContext('a10-host-alias');
+    expect(await services.ambiguousRickpanelUsername(system, second.id, 'aliasuser')).toBe(true);
+    expect(await services.ambiguousRickpanelUsername(system, second.id, 'ALIASUSER')).toBe(true);
+    expect(await services.ambiguousRickpanelUsername(system, first.id, 'AliasUser')).toBe(false);
+    expect(await services.ambiguousRickpanelUsername(system, second.id, 'other-name')).toBe(false);
+  });
 
   it('drops a service an OPERATOR ended from the customer’s list, count and search (FIX-10)', async () => {
     const kept = await activeService('list-kept');

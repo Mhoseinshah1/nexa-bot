@@ -70,6 +70,7 @@ export const LEGACY_COMPACTION_FAILURE_CODES = [
    * `LEGACY_CLEANUP_BLOCKING_DIFFERENCES` kind. Nothing was archived or deleted.
    */
   'legacy_compaction.reconciliation_not_clean',
+  'legacy_compaction.services_unsettled',
   /**
    * The VACUUM FULL did not happen: refused (the connection is not the tables' owner, which
    * PostgreSQL answers with a WARNING and no error), a table not rewritten, or a vacuum that

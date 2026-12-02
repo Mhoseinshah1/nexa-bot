@@ -6,6 +6,7 @@ import {
   type TenantContext,
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
+import { lockLegacyImportExclusion } from '../../../../infrastructure/persistence/legacy-import-exclusion.js';
 import { readApprovedLegacyInvoiceNotes } from '../../../../infrastructure/persistence/approved-legacy-invoice-notes.js';
 import {
   requireTenantId,
@@ -382,6 +383,8 @@ export class DrizzleLegacyServiceCandidateRepository implements LegacyServiceCan
 
   async lockInvoice(scope: TenantContext, invoiceKey: string, tx: TransactionScope): Promise<void> {
     const tenantId = requireTenantId(scope);
+    // Reopening a settled candidate must serialize with cleanup’s readiness and delete.
+    await lockLegacyImportExclusion(tx.tx, tenantId);
     await tx.tx.execute(
       sql`SELECT pg_advisory_xact_lock(hashtextextended(${legacyInvoiceLockName(tenantId, invoiceKey)}, 0))`,
     );

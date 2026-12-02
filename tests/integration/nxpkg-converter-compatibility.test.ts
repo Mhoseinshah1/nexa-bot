@@ -375,7 +375,36 @@ describe('current Mirza converter through migration and automatic cleanup', () =
     );
     expect(rows.some((row) => row.record_type === 'wheel_result')).toBe(true);
 
+    // A1 (D7): cleanup clears nothing while any held service is neither adopted nor kept
+    // as history. The import above leaves such candidates (the package's held services),
+    // so the first tick must refuse and leave every history row in place.
     const cleanup = automaticCleanup();
+    const beforeGate = await storedHistory();
+    expect(await cleanup.tick(), 'cleanup waits for the held services').toBeNull();
+    expect(await storedHistory()).toEqual(beforeGate);
+    const review = ctx.container.legacyServiceReview;
+    let kept = 0;
+    for (const reviewState of ['OPEN', 'ACKNOWLEDGED'] as const) {
+      let after: string | undefined;
+      do {
+        const page = await review.list(tenantA, rig.owner, {
+          reviewState,
+          ...(after === undefined ? {} : { after }),
+        });
+        for (const candidate of page.items) {
+          if (candidate.outcome === 'ADOPTED' || candidate.outcome === 'ALREADY_ADOPTED') continue;
+          await review.decide(tenantA, rig.owner, candidate.id, {
+            idempotencyKey: randomUUID(),
+            expectedVersion: candidate.version,
+            decision: 'KEEP_AS_HISTORY',
+            reason: 'synthetic compatibility run: kept as history',
+          });
+          kept += 1;
+        }
+        after = page.nextCursor ?? undefined;
+      } while (after !== undefined);
+    }
+    expect(kept, 'the real converter package holds services for review').toBeGreaterThan(0);
     expect(await cleanup.tick()).toMatchObject({
       state: 'COMPLETED',
       reason: 'INITIAL',

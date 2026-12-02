@@ -458,6 +458,9 @@ export const LEGACY_CLEANUP_DESTINATION_READY_CODE =
 export const LEGACY_CLEANUP_RECONCILIATION_DIFFERS_CODE =
   'maintenance.legacy_cleanup_reconciliation_differs';
 
+export const LEGACY_CLEANUP_SERVICES_UNSETTLED_CODE =
+  'maintenance.legacy_cleanup_services_unsettled';
+
 const failure = (
   code: string,
   area: OpsErrorArea,
@@ -685,6 +688,7 @@ export const OPS_ERROR_EVENTS: readonly OpsErrorEventDefinition[] = [
   // v0.9.7: the finished import's balance reconciliation is missing or names a difference;
   // the cleanup waits for a person and deletes nothing.
   failure(LEGACY_CLEANUP_RECONCILIATION_DIFFERS_CODE, 'SYSTEM', 'CONDITION'),
+  failure(LEGACY_CLEANUP_SERVICES_UNSETTLED_CODE, 'SYSTEM', 'CONDITION'),
   fact('system.ping', 'SYSTEM', 'PER_OCCURRENCE'),
 
   // --- BEGIN phase 6A PR-2: capacity guards (owner only; recorded on the installation tenant)

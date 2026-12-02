@@ -4,6 +4,7 @@ import {
   LEGACY_CLEANUP_BLOCKING_DIFFERENCES,
   LEGACY_CLEANUP_DESTINATION_READY_CODE,
   LEGACY_CLEANUP_RECONCILIATION_DIFFERS_CODE,
+  LEGACY_CLEANUP_SERVICES_UNSETTLED_CODE,
   type BackupDeliveryDestination,
   type OperationalEventInput,
 } from '@nexa/contracts';
@@ -84,6 +85,7 @@ describe('the automatic cleanup scheduler', () => {
     reconciled: boolean;
     destination: BackupDeliveryDestination;
     awaitingOpen?: boolean;
+    unsettled?: number;
   }) {
     let now = Date.parse('2026-11-03T10:00:00Z');
     const recorded: OperationalEventInput[] = [];
@@ -97,6 +99,7 @@ describe('the automatic cleanup scheduler', () => {
           completed: true,
           inFlight: false,
           reconciled: input.reconciled,
+          unsettled: input.unsettled ?? 0,
         }),
         awaitingDestinationOpen: async () => input.awaitingOpen === true,
       },
@@ -134,6 +137,18 @@ describe('the automatic cleanup scheduler', () => {
     await h.scheduler.tick();
     expect(h.requested).toEqual([]);
     expect(h.recorded.map((e) => e.code)).toEqual([LEGACY_CLEANUP_RECONCILIATION_DIFFERS_CODE]);
+  });
+
+  it('retains unsettled service evidence even with a clean reconciliation and backup', async () => {
+    const h = harness({ reconciled: true, destination: 'DEDICATED_CHAT', unsettled: 1 });
+    await h.scheduler.tick();
+    h.later(2 * 3_600_000);
+    await h.scheduler.tick();
+    expect(h.requested).toEqual([]);
+    expect(h.recorded.map((e) => e.code)).toEqual([LEGACY_CLEANUP_SERVICES_UNSETTLED_CODE]);
+    h.later(24 * 3_600_000);
+    await h.scheduler.tick();
+    expect(h.recorded).toHaveLength(2);
   });
 
   it('requests nothing without a backup destination, and re-alerts at most daily', async () => {

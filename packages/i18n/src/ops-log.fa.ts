@@ -376,6 +376,7 @@ export const OPS_LOG_WORDS_FA = {
     CALL_STRANDED: 'پنل جواب نداد و ساخت سرویس نیمه‌کاره ماند',
     ATTEMPTS_SPENT: 'تلاش‌های ساخت سرویس تمام شد و پنل خطا داد',
     PROVISION_CYCLE_EXHAUSTED: 'تلاش‌های ساخت سرویس تمام شد',
+    RECONCILE_LEGACY_HELD_NAME: 'نام سرویس برای انتقال از ربات قبلی محفوظ است',
     FOUND_WITHOUT_PROVENANCE: 'سرویس روی پنل پیدا شد اما مال این سفارش نبود',
     ALLOWANCE_UNVERIFIED: 'اعمال تغییر روی پنل تأیید نشد',
     TERMINATED_BEFORE_PROVISION: 'سرویس پیش از ساخته شدن حذف شد',
