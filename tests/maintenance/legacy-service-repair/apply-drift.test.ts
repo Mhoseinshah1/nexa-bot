@@ -1,3 +1,4 @@
+import { OWNER_ROLE_KEY } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { repairArgs } from '../../../apps/api/src/maintenance/legacy-service-repair/args';
@@ -119,6 +120,51 @@ describe('one approved item that changed', () => {
       expect.objectContaining({ key: keys[0], outcome: 'ADOPTED' }),
     ]);
   });
+});
+
+it('refuses a non-owner admin who holds every owner permission, writing nothing', async () => {
+  const keys = await seed(1);
+  const { plan } = await rig.plan();
+  // A custom role (not the system owner role) granted a copy of every owner permission.
+  const roleId = rig.c.ids.uuid();
+  await rig.db.execute(sql`
+    INSERT INTO roles (id, tenant_id, key, name, is_system)
+    VALUES (${roleId}, ${rig.t}, 'repair_lookalike', 'Owner look-alike', false)`);
+  const copied = await rig.db.execute(sql`
+    INSERT INTO role_permissions (tenant_id, role_id, permission_key)
+    SELECT rp.tenant_id, ${roleId}, rp.permission_key
+      FROM role_permissions rp
+      JOIN roles r ON r.tenant_id = rp.tenant_id AND r.id = rp.role_id
+     WHERE rp.tenant_id = ${rig.t} AND r.key = ${OWNER_ROLE_KEY} AND r.is_system`);
+  const owned = await rig.db.execute<{ keys: string[] }>(sql`
+    SELECT array_agg(rp.permission_key ORDER BY rp.permission_key) AS keys
+      FROM role_permissions rp
+      JOIN roles r ON r.tenant_id = rp.tenant_id AND r.id = rp.role_id
+     WHERE rp.tenant_id = ${rig.t} AND r.key = ${OWNER_ROLE_KEY} AND r.is_system`);
+  const lookalike = await rig.db.execute<{ keys: string[] }>(sql`
+    SELECT array_agg(permission_key ORDER BY permission_key) AS keys
+      FROM role_permissions WHERE tenant_id = ${rig.t} AND role_id = ${roleId}`);
+  expect(copied.rowCount, 'the owner role has permissions to copy').toBeGreaterThan(0);
+  expect(lookalike.rows[0]?.keys, 'equivalent permissions').toEqual(owned.rows[0]?.keys);
+  const admin = await createAdmin(rig.c, tenantA, {
+    username: 'repair-lookalike',
+    roleKeys: ['repair_lookalike'],
+  });
+
+  const money = await moneySnapshot(rig.db);
+  await expect(rig.apply(plan, keys, { ownerId: admin.id })).rejects.toThrow('OWNER_REQUIRED');
+  expect(await services()).toBe(0);
+  expect(await runs(), 'refused before the run began').toBe(0);
+  const audits = await rig.db.execute(sql`
+    SELECT id FROM audit_logs
+     WHERE tenant_id = ${rig.t} AND action LIKE 'legacy.service_repair.%' AND result = 'SUCCESS'`);
+  expect(audits.rows, 'no repair was authorized or adopted').toEqual([]);
+  expect(await moneySnapshot(rig.db), 'no wallet, debt or balance moved').toEqual(money);
+
+  // The owner role is what authorizes: the same plan, by the owner, adopts.
+  expect((await rig.apply(plan, keys)).outcomes).toEqual([
+    expect.objectContaining({ key: keys[0], outcome: 'ADOPTED' }),
+  ]);
 });
 
 it('skips a single changed item below the 5 % threshold and adopts the rest of the batch', async () => {
