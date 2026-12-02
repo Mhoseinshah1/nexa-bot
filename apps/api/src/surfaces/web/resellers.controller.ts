@@ -166,6 +166,67 @@ export class ResellersController {
     return { tier: toTierSummary(tier) };
   }
 
+  @Get('reseller-tiers/:id/addon-prices')
+  async tierAddonPrices(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Query('ids') ids: unknown,
+  ) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.addonPriceRows(
+      await this.container.resellersAdmin.addonPrices(
+        scope,
+        actor,
+        { tierId: id },
+        this.addonIds(ids),
+      ),
+    );
+  }
+
+  @Get('resellers/:customerId/addon-prices')
+  async resellerAddonPrices(
+    @Req() request: FastifyRequest,
+    @Param('customerId') customerId: string,
+    @Query('ids') ids: unknown,
+  ) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.addonPriceRows(
+      await this.container.resellersAdmin.addonPrices(
+        scope,
+        actor,
+        { customerId },
+        this.addonIds(ids),
+      ),
+    );
+  }
+
+  private addonIds(raw: unknown) {
+    return z
+      .array(uuidV7Schema)
+      .min(1)
+      .max(RESELLER_TIER_PRICES_WRITE_MAX)
+      .parse(z.string().max(8000).parse(raw).split(','));
+  }
+
+  private addonPriceRows(
+    prices: ReadonlyMap<string, { readonly tier?: Money; readonly individual?: Money }>,
+  ) {
+    const wire = (price: Money | undefined) =>
+      price === undefined
+        ? null
+        : {
+            amountMinor: price.amountMinor.toString(),
+            currency: price.currency,
+          };
+    return {
+      items: [...prices].map(([addonId, price]) => ({
+        addonId,
+        tier: wire(price.tier),
+        individual: wire(price.individual),
+      })),
+    };
+  }
+
   @Post('reseller-tiers/:id/addon-prices')
   async setTierAddonPrices(
     @Req() request: FastifyRequest,

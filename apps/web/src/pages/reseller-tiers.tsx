@@ -63,6 +63,7 @@ import { Icon } from '../ui/icons';
 import { SaveBar } from './editor-layout';
 import { Drawer } from '../ui/overlays';
 import { TierHistoryCard } from './reseller-standing';
+import { ResellerAddonPrices } from './reseller-addon-prices';
 import { TierPricesEditor } from './reseller-tier-prices';
 import { ErrorRef } from '../ui/technical-details';
 
@@ -376,6 +377,7 @@ export function ResellerTiersPage({
   /** Round 4 PR-G: whose product-prices drawer is open; closing over edits asks first. */
   const [pricesId, setPricesId] = useState<string | null>(null);
   const pricesGuard = useDiscardGuard();
+  const addonPricesGuard = useDiscardGuard();
   const pricesKey = useSubmissionKey();
   const pricing = rows.find((row) => row.id === pricesId);
   const editing = rows.find((row) => row.id === editingId);
@@ -533,19 +535,31 @@ export function ResellerTiersPage({
 
       <Drawer
         open={pricing !== undefined}
-        onClose={() => pricesGuard.confirmDiscard(() => setPricesId(null))}
+        onClose={() =>
+          pricesGuard.confirmDiscard(() => addonPricesGuard.confirmDiscard(() => setPricesId(null)))
+        }
         title={`${t('web.tier_prices_open')} — ${pricing?.name ?? ''}`}
         wide
       >
         {pricing !== undefined && (
-          <TierPricesEditor
-            key={pricing.id}
-            tier={pricing}
-            mayEdit={mayEdit}
-            mayViewCatalog={mayViewCatalog}
-            held={pricesKey}
-            onDirtyChange={pricesGuard.onDirtyChange}
-          />
+          <div className="stack">
+            <TierPricesEditor
+              key={pricing.id}
+              tier={pricing}
+              mayEdit={mayEdit}
+              mayViewCatalog={mayViewCatalog}
+              held={pricesKey}
+              onDirtyChange={pricesGuard.onDirtyChange}
+            />
+            {mayViewCatalog && (
+              <ResellerAddonPrices
+                key={`addons-${pricing.id}`}
+                target={{ kind: 'tier', id: pricing.id }}
+                mayEdit={mayEdit}
+                onDirtyChange={addonPricesGuard.onDirtyChange}
+              />
+            )}
+          </div>
         )}
       </Drawer>
 
@@ -586,6 +600,7 @@ export function ResellerTiersPage({
       {discard.dialog}
       {editGuard.dialog}
       {pricesGuard.dialog}
+      {addonPricesGuard.dialog}
     </>
   );
 }

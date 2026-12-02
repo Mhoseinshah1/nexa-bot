@@ -5,6 +5,29 @@
  */
 export const WEB_FA_RESELLERS = {
   // --- Resellers (WP9-B) ---------------------------------------------------
+  'web.addon_prices_title': 'قیمت بسته‌های افزایشی',
+  'web.addon_prices_precedence':
+    'قیمت اختصاصی نماینده، سپس قیمت رده و پس از آن تخفیف درصدی یا قیمت عادی اعمال می‌شود. برای بازگشت به قیمت ارثی، مقدار را پاک کنید.',
+  'web.addon_prices_traffic': 'حجم اضافه',
+  'web.addon_prices_time': 'زمان اضافه',
+  'web.addon_prices_effective': 'پیش‌نمایش قیمت مؤثر',
+  'web.addon_prices_individual_rule': 'قاعدهٔ نماینده',
+  'web.addon_prices_tier_rule': 'قاعدهٔ رده',
+  'web.addon_prices_empty': 'بسته‌ای یافت نشد.',
+  'web.addon_prices_standard': 'قیمت عادی',
+  'web.addon_prices_unavailable': 'بسته در دسترس نیست',
+  'web.addon_prices_fixed': 'قیمت ثابت ثبت‌شده',
+  'web.addon_prices_inherited': 'قیمت ارثی',
+  'web.addon_prices_invalid': 'مبلغ باید عدد صحیح معتبر و حداکثر برابر با قیمت عادی باشد.',
+  'web.addon_prices_saved': 'قیمت بسته‌ها ذخیره شد.',
+  'web.addon_prices_confirm':
+    'قیمت‌های واردشده را بررسی کنید. تأیید این تغییرات، بسته‌ای با مبلغ صفر را رایگان می‌کند.',
+  'web.addon_prices_remove': 'حذف قیمت ثابت',
+  'web.addon_prices_discard': 'لغو تغییرات',
+  'web.addon_prices_review': 'مرور تغییرات',
+  'web.addon_prices_save': 'تأیید و ذخیره',
+  'web.addon_prices_first_page': 'صفحهٔ اول',
+  'web.addon_prices_next_page': 'صفحهٔ بعد',
   'web.resellers_title': 'نمایندگان',
   'web.resellers_intro':
     'مشتریانی که با قیمت نمایندگی خرید می‌کنند و سطح هر کدام. نماینده همان مشتری است با یک ردیف نمایندگی و مثل هر مشتری فقط با موجودی کیف پول خرید می‌کند.',

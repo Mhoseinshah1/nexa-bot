@@ -560,6 +560,24 @@ export class ResellerAdminService {
     return { tierId, ...result };
   }
 
+  async addonPrices(
+    scope: TenantContext,
+    actor: ActorContext,
+    subject: AddonPriceScope,
+    ids: readonly string[],
+  ) {
+    await this.deps.guard.check(scope, actor, RESELLERS_VIEW_PERMISSION);
+    if (subject.tierId !== undefined) {
+      const tierId = this.id(subject.tierId, 'tier');
+      if ((await this.deps.resellers.findTier(scope, tierId)) === null) throw tierNotFound();
+      return this.deps.resellers.addonPricesFor(scope, tierId, null, ids);
+    }
+    const customerId = this.id(subject.customerId, 'customer');
+    const reseller = await this.deps.resellers.findByCustomer(scope, customerId);
+    if (reseller === null) throw resellerNotFound();
+    return this.deps.resellers.addonPricesFor(scope, reseller.tierId, customerId, ids);
+  }
+
   async setAddonPrices(
     scope: TenantContext,
     actor: ActorContext,
