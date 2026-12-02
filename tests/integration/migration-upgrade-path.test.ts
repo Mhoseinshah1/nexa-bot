@@ -32,8 +32,9 @@ function releasedFolder(tag: string): string {
   return join(dir, 'apps/api/drizzle');
 }
 
-describe('migration upgrade paths (v1.1.3 → this release, v1.0.0 → this release)', () => {
+describe('migration upgrade paths from released schemas', () => {
   const created: string[] = [];
+  const upgradeTenant = '019290ab-cdef-7012-8345-6789abcdef01';
   const temp: string[] = [];
   const adminUrl = () => testConfig().DATABASE_URL;
   const urlOf = (name: string) => {
@@ -77,6 +78,22 @@ describe('migration upgrade paths (v1.1.3 → this release, v1.0.0 → this rele
       expect(compareMigrations(await applied(), expectedMigrations(released)).state).toBe(
         'current',
       );
+      if (fromTag === 'v1.2.0') {
+        const releasedClient = new Client(urlOf(name));
+        await releasedClient.connect();
+        try {
+          await releasedClient.query(
+            `INSERT INTO tenants (id, kind, slug, display_name) VALUES ($1, 'PRIMARY', 'upgrade-test', 'Upgrade test')`,
+            [upgradeTenant],
+          );
+          await releasedClient.query(
+            `INSERT INTO setting_values (id, tenant_id, setting_key, value, version) VALUES (gen_random_uuid(), $1, 'reminders.usage_first_percent', '73', 4)`,
+            [upgradeTenant],
+          );
+        } finally {
+          await releasedClient.end();
+        }
+      }
       await migrate(handle.db, { migrationsFolder: migrationsFolder() });
     } finally {
       await handle.close();
@@ -86,10 +103,10 @@ describe('migration upgrade paths (v1.1.3 → this release, v1.0.0 → this rele
 
   // CI checks out with tags (ci.yml `fetch-depth: 0`); this fails CI if a path would not run.
   it.runIf(process.env['CI'] === 'true')('has both released tags in CI, so every path runs', () => {
-    expect(['v1.1.3', 'v1.0.0'].filter((tag) => !hasTag(tag))).toEqual([]);
+    expect(['v1.2.0', 'v1.1.3', 'v1.0.0'].filter((tag) => !hasTag(tag))).toEqual([]);
   });
 
-  for (const tag of ['v1.1.3', 'v1.0.0']) {
+  for (const tag of ['v1.2.0', 'v1.1.3', 'v1.0.0']) {
     it.skipIf(!hasTag(tag))(
       `${tag} upgrades to this release and ${tag} code accepts the result`,
       async () => {
@@ -104,6 +121,26 @@ describe('migration upgrade paths (v1.1.3 → this release, v1.0.0 → this rele
 
         const client = new Client(url);
         await client.connect();
+        if (tag === 'v1.2.0') {
+          const settings = await client.query(
+            `SELECT setting_key, value, version FROM setting_values WHERE tenant_id = $1`,
+            [upgradeTenant],
+          );
+          expect(settings.rows).toEqual([
+            { setting_key: 'reminders.usage_first_percent', value: 73, version: 4 },
+          ]);
+          const oldSchema = await client.query(
+            `SELECT column_name FROM information_schema.columns WHERE table_name = 'payments' AND column_name = 'amount'`,
+          );
+          expect(oldSchema.rowCount).toBe(1);
+          const handle = createDatabase(url, 1);
+          try {
+            await migrate(handle.db, { migrationsFolder: released });
+            await migrate(handle.db, { migrationsFolder: migrationsFolder() });
+          } finally {
+            await handle.close();
+          }
+        }
         const fns = await client.query<{ name: string }>(
           `SELECT p.oid::regprocedure::text AS name FROM pg_proc p
           WHERE p.proname IN ('nexa_legacy_name_held', 'nexa_legacy_name_held_anywhere',
