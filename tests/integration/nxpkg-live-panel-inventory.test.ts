@@ -39,6 +39,7 @@ import {
   type FakeRickpanelRequest,
 } from '../support/fake-rickpanel';
 import { newRawKey, writeNxpkg } from '../support/nxpkg/writer';
+import { AudienceFixtures } from './audience-fixtures';
 import {
   READY_MANIFEST,
   snapshotOfDataset,
@@ -238,6 +239,7 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
   async function writePackage(
     options: {
       readonly invoices?: (rows: Row[]) => Row[];
+      readonly users?: (rows: Row[]) => Row[];
       readonly ownership?: (invoice: Row) => {
         readonly decision: string;
         readonly finalOwner: string | null;
@@ -256,6 +258,7 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
           false,
         ).kind !== 'INVALID_IDENTITY',
     );
+    const chosenUsers = options.users === undefined ? users : options.users([...users] as Row[]);
     const invoices = (built.tables['invoice'] ?? []) as Row[];
     const invoiceRows = options.invoices === undefined ? invoices : options.invoices([...invoices]);
     const schema = built.schema.filter((c) => !c.table.startsWith('nexa_synthetic'));
@@ -272,7 +275,7 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
       schema,
       tables: {
         ...built.tables,
-        user: users,
+        user: chosenUsers,
         invoice: invoiceRows,
       },
     } as Dataset;
@@ -1649,6 +1652,45 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
     },
     180_000,
   );
+
+  it('A7 (D3): a refused user\u2019s service is adopted by the lane for the customer who started Nexa later — no wallet, debt or user-map row moves', async () => {
+    const page = productionLikePage();
+    let invoiceKey = '';
+    const pkg = await writePackage({
+      // The import refuses this user (an unreadable balance), so their live invoice is held.
+      users: (rows) =>
+        rows.map((row) => (row['id'] === '100000009' ? { ...row, Balance: 'not-a-number' } : row)),
+      invoices: (rows) => {
+        invoiceKey = String(rows.find((row) => row['username'] === 'svc_b2')?.['id_invoice']);
+        return rows;
+      },
+    });
+    const importId = await page.toVerified(pkg);
+    expect((await page.dryRun(importId)).status).toBe('DRY_RUN_DONE');
+    await page.approve(importId);
+    await page.executor.tick();
+    expect((await detail(importId)).status).toBe('COMPLETED');
+    expect((await candidateRows())[invoiceKey]?.['outcome']).toBe('CUSTOMER_NOT_IMPORTED');
+
+    // The customer starts the bot later; only then can the owner's approval be executed.
+    const customerId = await new AudienceFixtures(ctx, tenantA.tenantId).customer({
+      telegramUserId: '100000009',
+    });
+    const before = await moneyState();
+    await approveCandidate(invoiceKey);
+    const lane = await detail(await runLane(page, pkg));
+    expect(lane.status, JSON.stringify(lane.errorCode)).toBe('ADOPT_DONE');
+    expect((await services()).filter((row) => row.username === 'svc_b2')).toEqual([
+      { panel: 'B', username: 'svc_b2', owner: '100000009' },
+    ]);
+    const owned = await ctx.container.database.db.execute<{ customer_id: string }>(
+      sql`SELECT customer_id FROM services WHERE tenant_id = ${TENANT} AND provider_username = 'svc_b2'`,
+    );
+    expect(owned.rows).toEqual([{ customer_id: customerId }]);
+    expect((await candidateRows())[invoiceKey]?.['review_state']).toBe('ADOPTED');
+    expect(await moneyState(), 'the lane writes invoice rows only').toEqual(before);
+    expectReadsOnly(panelB);
+  }, 180_000);
 
   it('§4b: a held invoice approved after the import is adopted by the lane once the targeted read resolves exactly one spelling — only it, only GETs of its one panel, no customer or money touched; the fresh-target guard still refuses another import', async () => {
     // b0000005: another held invoice (user 100000010, its own account), NOT approved. A still
