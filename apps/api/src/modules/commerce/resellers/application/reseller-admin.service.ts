@@ -576,6 +576,7 @@ export class ResellerAdminService {
     ids: readonly string[],
   ): Promise<ReadonlyMap<string, AddonPriceView>> {
     await this.deps.guard.check(scope, actor, RESELLERS_VIEW_PERMISSION);
+    await this.deps.guard.check(scope, actor, PRODUCT_VIEW_PERMISSION);
     if (subject.tierId !== undefined) {
       const tierId = this.id(subject.tierId, 'tier');
       const tier = await this.deps.resellers.findTier(scope, tierId);

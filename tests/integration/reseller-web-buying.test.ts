@@ -345,6 +345,9 @@ describe('the reseller web panel — buying (PR-5)', () => {
         prices: [edit, { ...edit, addonId: foreign.id }],
       }),
     ).rejects.toMatchObject({ code: 'commerce.request_invalid' });
+    await expect(
+      c.resellersAdmin.addonPrices(tenantA, viewer, tier, [local.id]),
+    ).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
     const saved = await c.resellersAdmin.addonPrices(tenantA, test.owner, tier, [
       local.id,
       foreign.id,
