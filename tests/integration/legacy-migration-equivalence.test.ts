@@ -155,8 +155,15 @@ describe('legacy migration: the speed work writes exactly what the per-row impor
     const t = `tenant_id = '${TENANT}'`;
     const tg = (column: string) =>
       `(SELECT telegram_user_id FROM customers c WHERE c.id = ${column})`;
+    // A9 (D9) added the held count to the dry-run report after these digests were pinned. It is
+    // a count the owner acknowledges, not something the importer writes, so it is checked here
+    // and left out of the digest — the pins stay the per-row importer's verbatim output.
+    if (dry.dryRunReport === null) throw new Error('the dry run wrote no report');
+    const { heldLiveServices, ...dryRunReport } = dry.dryRunReport;
+    expect(Number.isSafeInteger(heldLiveServices), 'the dry run reports its held count').toBe(true);
+    expect(heldLiveServices).toBeGreaterThanOrEqual(0);
     const sections: Record<string, unknown> = {
-      dryRunReport: stable(dry.dryRunReport),
+      dryRunReport: stable(dryRunReport),
       applyCounts: {
         importerVerdict: view.progress.importerVerdict,
         reconcileVerdict: view.progress.reconcileVerdict,
