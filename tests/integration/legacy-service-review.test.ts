@@ -65,6 +65,7 @@ import {
   approveSyntheticProductReview,
   recordSyntheticProductsRead,
 } from './legacy-product-review-fixture';
+import { auditInvoiceKeySha256 } from '../../apps/api/src/modules/platform/legacy-service-review/application/legacy-service-review.service';
 
 /**
  * Mirza migration PR5 — service adoption outcomes and the operator's review (Area D; owner
@@ -467,15 +468,22 @@ describe('Mirza PR5: legacy service candidates and their review', () => {
     expectOnlyReads();
   });
 
-  it('A2 (D14): every review decision audit row carries the invoice key and checksum', async () => {
+  it('A2 (D14): every review decision audit row identifies its invoice by fingerprint and checksum — never the invoice key', async () => {
     const snap = await snapshot();
     await apply('audit-a2', snap);
-    const c = await candidate(snap.liveInvoices[0]!.idInvoice);
-    await review().decide(tenantA, owner, c.id, {
+    // A candidate the import left open (an adopted one cannot be kept: never both a keep and a service).
+    const c = await candidate(invoiceKeyOf(snap, 'svc_shared'));
+    expect(c.reviewState).toBe('OPEN');
+    const kept = await review().decide(tenantA, owner, c.id, {
       idempotencyKey: key(),
       expectedVersion: c.version,
       decision: 'KEEP_AS_HISTORY',
       reason: 'نگه‌داری به‌عنوان سابقه',
+    });
+    await review().reopen(tenantA, owner, c.id, {
+      idempotencyKey: key(),
+      expectedVersion: kept.version,
+      reason: 'دوباره',
     });
     const rows = await db().execute<{
       before: Record<string, unknown>;
@@ -484,14 +492,24 @@ describe('Mirza PR5: legacy service candidates and their review', () => {
       sql`SELECT before, after FROM audit_logs WHERE entity_id = ${c.id}
            AND action LIKE 'legacy.service_candidate.%' AND result = 'SUCCESS'`,
     );
-    expect(rows.rows.length).toBeGreaterThan(0);
+    expect(rows.rows.length).toBe(2);
+    const fingerprint = auditInvoiceKeySha256(tenantA.tenantId, c.invoiceKey);
+    expect(fingerprint).toMatch(/^[0-9a-f]{64}$/u);
+    expect(fingerprint, 'tenant-scoped').not.toBe(
+      auditInvoiceKeySha256(tenantB.tenantId, c.invoiceKey),
+    );
     for (const row of rows.rows) {
       for (const side of [row.before, row.after]) {
         expect(side).toMatchObject({
-          invoiceKey: c.invoiceKey,
+          invoiceKeySha256: fingerprint,
           invoiceChecksum: c.invoiceChecksum,
         });
+        expect(side).not.toHaveProperty('invoiceKey');
       }
+    }
+    const text = JSON.stringify(rows.rows);
+    for (const word of [c.invoiceKey, 'svc_shared', '100000003']) {
+      expect(text, `audit carries ${word}`).not.toContain(word);
     }
   });
 
