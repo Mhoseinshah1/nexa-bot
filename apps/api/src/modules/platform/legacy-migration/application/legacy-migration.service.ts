@@ -727,6 +727,14 @@ export class LegacyMigrationService {
         }
         const values = row.dryRunReport?.cutover;
         if (values === undefined || row.verifyReport === null) throw invalidState(row.status);
+        if (await this.deps.recoveryActive(tx)) {
+          throw errors.conflict(
+            CODES.RECOVERY_ACTIVE,
+            'A restore of this installation is confirmed and not finished. Nothing was approved.',
+          );
+        }
+        // A9 (D9) after the restore interlock: a confirmed restore is the refusal an operator
+        // must see first; either way nothing is approved without the held-count acknowledgement.
         if (this.deps.productionLikeTarget) {
           const held = row.dryRunReport?.heldLiveServices;
           if (!Number.isSafeInteger(held) || command.acknowledgedHeldServices !== held) {
@@ -744,12 +752,6 @@ export class LegacyMigrationService {
               'Acknowledge that this package used the earlier ownership rules.',
             );
           }
-        }
-        if (await this.deps.recoveryActive(tx)) {
-          throw errors.conflict(
-            CODES.RECOVERY_ACTIVE,
-            'A restore of this installation is confirmed and not finished. Nothing was approved.',
-          );
         }
         const now = this.deps.clock.now();
         const moved = await this.deps.repository.transition(

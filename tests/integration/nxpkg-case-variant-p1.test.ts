@@ -578,13 +578,20 @@ describe('P1: no presence and no absence without a gap-free walk (Web Admin .nxp
       await executor.tick();
       return detail(id);
     };
-    const approve = async (id: string) =>
-      pageService.approve(tenantA, owner, id, {
+    const approve = async (id: string) => {
+      const dry = await detail(id);
+      return pageService.approve(tenantA, owner, id, {
         idempotencyKey: key(),
-        dryRunSha256: (await detail(id)).dryRunSha256,
+        dryRunSha256: dry.dryRunSha256,
         confirmation: LEGACY_MIGRATION_APPROVAL_PHRASE,
         targetAcknowledgement: ack,
+        // A9 (D9): echo the dry run's held count; this package predates rules v2.
+        ...(dry.dryRunReport?.heldLiveServices === undefined
+          ? {}
+          : { acknowledgedHeldServices: dry.dryRunReport.heldLiveServices }),
+        acknowledgedOwnershipRulesV1: true,
       });
+    };
     return { executor, toVerified, dryRun, approve };
   }
 
