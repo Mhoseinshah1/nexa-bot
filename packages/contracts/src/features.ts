@@ -154,6 +154,7 @@ export const FEATURE_FLAGS = [
     defaultEnabled: true,
     blastRadius: 'TENANT_WIDE',
     configuredBy: [
+      'reminders.usage_remaining_gb',
       'reminders.usage_first_percent',
       'reminders.usage_second_percent',
       'reminders.usage_final_percent',

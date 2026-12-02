@@ -3652,6 +3652,21 @@ export type ResellerTierProductPricesWriteRequest = z.infer<
   typeof resellerTierProductPricesWriteSchema
 >;
 
+export const resellerAddonPriceRowsSchema = z.object({
+  items: z.array(
+    z.object({
+      addonId: z.string(),
+      tier: z.object({ amountMinor: z.string(), currency: z.enum(CURRENCY_CODES) }).nullable(),
+      individual: z
+        .object({ amountMinor: z.string(), currency: z.enum(CURRENCY_CODES) })
+        .nullable(),
+    }),
+  ),
+});
+export type ResellerAddonPriceRows = z.infer<typeof resellerAddonPriceRowsSchema>;
+
+export const resellerAddonPriceResultSchema = z.object({ updated: z.number().int().nonnegative() });
+
 export const resellerTierProductPricesWriteResponseSchema = z.object({
   tierId: z.string(),
   /** How many rows were set and how many cleared — the server's count of what it changed. */
