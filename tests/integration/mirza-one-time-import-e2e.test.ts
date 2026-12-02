@@ -387,7 +387,7 @@ describe('the one-time Mirza import, end to end', () => {
     const review = c.legacyServiceReview;
     const unsettled = new Set(['OPEN', 'ACKNOWLEDGED']);
     const open: Awaited<ReturnType<typeof review.list>>['items'][number][] = [];
-    for (let after: string | undefined; ; ) {
+    for (let after: string | undefined; ;) {
       const query = after === undefined ? {} : { after };
       const page = await review.list(tenantA, rig.owner, query);
       open.push(...page.items.filter((item) => unsettled.has(item.reviewState)));
