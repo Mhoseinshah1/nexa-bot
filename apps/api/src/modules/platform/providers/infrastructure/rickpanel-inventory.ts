@@ -761,9 +761,14 @@ export class RickpanelInventoryReader {
       if (new Set(pageIds).size !== pageIds.length) unchain('DUPLICATE_IN_PAGE');
       if (previousPage !== null) {
         const fromPrevious = new Set(previousPage);
-        const seenEarlier = new Set(order.slice(0, order.length - fresh));
+        // Every page name is known by now. Checking the names first seen here keeps
+        // this set bounded by the page size instead of rebuilding the walk's prefix.
+        const firstSeenHere = new Set(order.slice(order.length - fresh));
         for (let i = 0; i < pageIds.length; i += 1) {
-          if (seenEarlier.has(pageNames[i] as string) && !fromPrevious.has(pageIds[i] as string)) {
+          if (
+            !firstSeenHere.has(pageNames[i] as string) &&
+            !fromPrevious.has(pageIds[i] as string)
+          ) {
             unchain('REPEAT_OUTSIDE_OVERLAP');
           }
         }
