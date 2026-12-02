@@ -251,6 +251,11 @@ describe('Mirza restore through the restore page, at scale', () => {
         dryRunSha256: dry.dryRunSha256,
         confirmation: LEGACY_MIGRATION_APPROVAL_PHRASE,
         targetAcknowledgement: targetAcknowledgement(TARGET, TENANT),
+        // A9 (D9): the count the dry run reported, as the owner types it on the page.
+        ...(dry.dryRunReport?.heldLiveServices === undefined
+          ? {}
+          : { acknowledgedHeldServices: dry.dryRunReport.heldLiveServices }),
+        acknowledgedOwnershipRulesV1: true,
       });
 
       // While the import applies, a write that is not the import's own is refused (sampled).

@@ -335,17 +335,28 @@ export async function runImport(
     input.step('04', 'dry-run', 'FAIL', failedDetail(view));
     return view;
   }
-  input.step('04', 'dry-run', 'PASS', `DRY_RUN_DONE; digest ${view.dryRunSha256}`);
+  const held = view.dryRunReport?.heldLiveServices;
+  input.step(
+    '04',
+    'dry-run',
+    'PASS',
+    `DRY_RUN_DONE; digest ${view.dryRunSha256}; held live services ${held === undefined ? 'not reported' : String(held)}`,
+  );
 
-  // GO-2 / I6 — the owner's approval, exactly as the page sends it, then the apply.
+  // GO-2 / I6 — the owner's approval, exactly as the page sends it, then the apply. On a
+  // production-like target the page makes the owner type the held count the dry run printed
+  // (A9); the rehearsal echoes the count it printed above. A dry run that did not report one
+  // sends none, so the approval is refused rather than guessed.
   const capabilities = await service.capabilities(scope, owner);
+  const production = capabilities.productionLikeTarget;
+  const needsV1 = production && (view.verifyReport?.ownershipRulesVersion ?? 1) < 2;
   await service.approve(scope, owner, view.id, {
     idempotencyKey: key(),
     dryRunSha256: view.dryRunSha256,
     confirmation: capabilities.approvalPhrase,
-    targetAcknowledgement: capabilities.productionLikeTarget
-      ? capabilities.targetAcknowledgement
-      : null,
+    targetAcknowledgement: production ? capabilities.targetAcknowledgement : null,
+    ...(production && held !== undefined ? { acknowledgedHeldServices: held } : {}),
+    ...(needsV1 ? { acknowledgedOwnershipRulesV1: true as const } : {}),
   });
   return settle(view.id, 'COMPLETED');
 }
