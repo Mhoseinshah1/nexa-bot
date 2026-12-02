@@ -1,0 +1,77 @@
+name: Legacy service repair (temporary tool)
+
+# Plan v3 §10.3/§10.4 for the maintenance branch only: the repair tool's synthetic suite,
+# the boundary rule, the mutation checks and the scale budget. Never merged into main.
+on:
+  # The maintenance branch's draft pull request runs this; a push run would duplicate it, and
+  # a schedule never fires off the default branch. Full scale is run on demand.
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      full-scale:
+        description: Run the scale test at 130,000 invoices / 80,000 operations
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  repair:
+    name: Repair tool suite, mutations and scale
+    # The repair branch only: this file never reaches main, and must not run for other PRs.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'maintenance/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      DATABASE_URL: postgres://nexa:nexa@127.0.0.1:5432/nexa_test
+      TEST_DATABASE_URL: postgres://nexa:nexa@127.0.0.1:5432/nexa_test
+      REDIS_URL: redis://127.0.0.1:6379
+      SECRETS_KEK: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      SECRETS_KEK_ID: ci-1
+      REPAIR_SCALE: ${{ inputs.full-scale && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Start PostgreSQL and Redis (bounded retry)
+        run: bash scripts/ci-start-services.sh
+      - name: Apply migrations without application secrets
+        run: env -u SECRETS_KEK -u SECRETS_KEK_ID pnpm db:migrate
+      - name: Boundary and oracle (unit)
+        run: >-
+          pnpm exec vitest run --project unit
+          tests/unit/legacy-service-repair-boundary.test.ts tests/unit/mirza-scenarios.test.ts
+          tests/unit/legacy-held-name-sql.test.ts tests/unit/legacy-cleanup-rules.test.ts
+      - name: Repair tool synthetic suite (integration)
+        run: pnpm exec vitest run --project integration tests/maintenance/legacy-service-repair
+      - name: Held-name guard, upgrade paths and A1-A10 regressions
+        run: >-
+          pnpm exec vitest run --project integration
+          tests/integration/legacy-held-name-guard.test.ts tests/integration/migration-upgrade-path.test.ts
+          tests/integration/wp15-provider-safety.test.ts tests/integration/legacy-service-review.test.ts
+          tests/integration/legacy-adoption.test.ts tests/integration/legacy-import-cleanup.test.ts
+      - name: Mutation checks (each must be killed)
+        run: python3 scripts/mutate-legacy-service-repair.py
+      - name: Runtime packaging
+        run: pnpm check:runtime
+      - name: Compiled CLI starts and prints usage
+        # No early-exiting pipe consumer (scripts/check-shell.sh): capture, then match.
+        run: |
+          set -euo pipefail
+          usage="$(node apps/api/dist/legacy-service-repair.cli.js --help)"
+          case "$usage" in
+            *legacy-service-repair*) echo "usage ok" ;;
+            *) echo "::error::the compiled repair CLI printed no usage"; exit 1 ;;
+          esac

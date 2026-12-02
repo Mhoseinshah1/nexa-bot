@@ -187,7 +187,7 @@ export default defineConfig({
         test: {
           ...shared,
           name: 'integration',
-          include: ['tests/integration/**/*.test.ts'],
+          include: ['tests/integration/**/*.test.ts', 'tests/maintenance/**/*.test.ts'],
           setupFiles: ['tests/integration/setup.ts'],
           // Integration tests share one database; running files in parallel
           // would have them truncating each other's tables.

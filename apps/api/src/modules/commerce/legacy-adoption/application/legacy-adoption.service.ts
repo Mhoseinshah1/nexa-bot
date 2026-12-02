@@ -476,6 +476,11 @@ export class LegacyAdoptionService {
     scope: TenantContext,
     actor: ActorContext,
     command: LegacyAdoptionCommand,
+    /** Standalone repair image only. Evidence and its audit commit with adoption. */
+    repair?: {
+      before(tx: TransactionScope): Promise<void>;
+      after(tx: TransactionScope, outcome: LegacyAdoptionOutcome): Promise<void>;
+    },
   ): Promise<LegacyAdoptionOutcome> {
     assertAdoptionCommand(command);
     const denial = { action: AUDIT_ADOPT, entityType: 'Service', entityId: null };
@@ -509,7 +514,7 @@ export class LegacyAdoptionService {
       command.idempotencyKey,
       hash,
     );
-    if (replay !== null) return replay.result;
+    if (replay !== null && repair === undefined) return replay.result;
 
     return runAuthorizedMutation(
       this.mutationDeps(),
@@ -524,6 +529,8 @@ export class LegacyAdoptionService {
             'This installation has stopped accepting work.',
           );
         }
+        if (repair !== undefined) await repair.before(tx);
+        if (replay !== null) return replay.result;
         if (command.approval !== undefined) await this.deps.store.lockReview(scope, tx);
         const outcome = await this.decideAndWrite(scope, actor, command, tx);
         await rememberOnce(
@@ -535,6 +542,7 @@ export class LegacyAdoptionService {
           outcome,
           tx,
         );
+        if (repair !== undefined) await repair.after(tx, outcome);
         return outcome;
       },
     );

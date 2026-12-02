@@ -46,6 +46,7 @@ ENTRYPOINTS=(
   # Migration P7: the legacy importer runs from the runtime image during a rehearsal and
   # the cutover; it carries a runtime dependency (mysql2) no other entrypoint loads.
   "apps/api/dist/legacy-import.cli.js"
+  "apps/api/dist/legacy-service-repair.cli.js"
   # Gate G6: the read-only RickPanel probe runs from the runtime image on staging.
   "apps/api/dist/rickpanel-probe.cli.js"
   # Round 11 A2: `botctl cutover rehearse` runs it from the runtime image on the test server.

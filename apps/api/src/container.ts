@@ -1211,6 +1211,7 @@ export interface LegacyInventoryOptions {
    */
   readonly inventoryTargeted?: boolean;
   readonly inventoryBackground?: boolean;
+  readonly inventoryGetOnly?: boolean;
   readonly inventoryBeforeRequest?: (assertReady: () => void) => Promise<void>;
 }
 
@@ -2073,7 +2074,7 @@ export interface Container {
    * The same read-only source, as itself: for the G6 probe CLI (`rickpanel-probe.cli.ts`),
    * which reads through `withReadSession` — the importer's gate, pacing and one login.
    */
-  readonly rickpanelInventorySource: () => RickpanelInventorySource;
+  readonly rickpanelInventorySource: (options?: LegacyInventoryOptions) => RickpanelInventorySource;
 
   shutdown(): Promise<void>;
 }
@@ -9955,6 +9956,7 @@ export function createContainer(
           options.inventoryRequestIntervalMs ?? config.RICKPANEL_INVENTORY_REQUEST_INTERVAL_MS,
         gate: panelReadGate,
         authentication: providerSessions,
+        ...(options.inventoryGetOnly === true ? { getOnly: true } : {}),
         ...(options.inventoryBeforeRequest === undefined
           ? {}
           : { beforeRequest: options.inventoryBeforeRequest }),
@@ -10926,7 +10928,7 @@ export function createContainer(
     outboundAllowList,
     installationKeyRepository,
     legacyPanelInventory: (options = {}) => legacyInventory(options),
-    rickpanelInventorySource: () => legacyInventory(),
+    rickpanelInventorySource: (options = {}) => legacyInventory(options),
     legacyImporter: (options = {}) => {
       const importerRepository = new DrizzleLegacyImporterRepository(database.db, (scope) =>
         settingsResolver.valueOf<CurrencyCode>(scope, 'sales.currency'),

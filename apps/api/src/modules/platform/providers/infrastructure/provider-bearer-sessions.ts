@@ -141,20 +141,9 @@ export class ProviderBearerSessions {
     this.encryptionKey = derive('payload');
   }
 
-  async open(
-    provider: BearerProvider,
-    target: ProviderTarget,
-    login: Login,
-    admitLogin?: AdmitLogin,
-  ): Promise<ProviderFailureResult | OpenBearerSession> {
+  private cacheKey(provider: BearerProvider, target: ProviderTarget): string | null {
     const scope = target.authenticationScope;
-    if (scope === undefined || target.credentials.shape !== 'USERNAME_PASSWORD') {
-      await admitLogin?.();
-      const auth = await login();
-      return auth.ok
-        ? { ok: true, token: auth.token, send: (_request, send) => send(auth.token) }
-        : auth;
-    }
+    if (scope === undefined || target.credentials.shape !== 'USERNAME_PASSWORD') return null;
     const partition = createHmac('sha256', this.indexKey)
       .update(
         JSON.stringify([
@@ -169,7 +158,42 @@ export class ProviderBearerSessions {
         ]),
       )
       .digest('hex');
-    const key = `nexa:provider-session:v1:{${partition}}`;
+    return `nexa:provider-session:v1:{${partition}}`;
+  }
+
+  /** For the standalone repair image: use a current bearer without any grant or refresh. */
+  async openCached(
+    provider: BearerProvider,
+    target: ProviderTarget,
+  ): Promise<ProviderFailureResult | OpenBearerSession> {
+    const key = this.cacheKey(provider, target);
+    const cached = key === null ? null : await this.get(key);
+    if (cached?.ok !== true) return { ok: false, failure: 'AUTHENTICATION_FAILED', status: null };
+    return {
+      ok: true,
+      token: cached.token,
+      send: (request, send) =>
+        request.method === 'GET' && request.effect !== 'WRITE'
+          ? send(cached.token)
+          : Promise.resolve({ ok: false, failure: 'BLOCKED_TARGET', status: null }),
+    };
+  }
+
+  async open(
+    provider: BearerProvider,
+    target: ProviderTarget,
+    login: Login,
+    admitLogin?: AdmitLogin,
+  ): Promise<ProviderFailureResult | OpenBearerSession> {
+    const scope = target.authenticationScope;
+    if (scope === undefined || target.credentials.shape !== 'USERNAME_PASSWORD') {
+      await admitLogin?.();
+      const auth = await login();
+      return auth.ok
+        ? { ok: true, token: auth.token, send: (_request, send) => send(auth.token) }
+        : auth;
+    }
+    const key = this.cacheKey(provider, target)!;
     const observe: Observe = (event) => this.observe(provider, event, scope.tenantId);
     const acquire = () => this.acquire(key, login, observe, admitLogin);
     let active = await acquire();
