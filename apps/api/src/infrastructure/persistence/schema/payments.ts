@@ -307,7 +307,13 @@ export const payments = pgTable(
       'payments_legacy_import_source_check',
       sql`evidence_kind IS DISTINCT FROM 'LEGACY_IMPORT' OR source = 'MIRZA'`,
     ),
-    check('payments_amount_check', sql`amount > 0`),
+    check(
+      'payments_amount_check',
+      sql`amount > 0 OR (
+      amount = 0 AND method = 'WALLET' AND order_id IS NOT NULL
+      AND (evidence_kind = 'AUTHORIZED_ZERO_PRICE' OR (state = 'PENDING' AND evidence_kind IS NULL))
+    ) IS TRUE`,
+    ),
     /**
      * A confirmed payment has a time AND evidence. Both, together.
      *

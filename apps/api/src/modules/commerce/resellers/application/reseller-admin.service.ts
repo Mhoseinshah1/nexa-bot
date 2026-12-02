@@ -573,6 +573,7 @@ export class ResellerAdminService {
     const after = prices.map((edit) => ({
       addonId: edit.addonId,
       price: serialisableMoney(edit.price),
+      ...(edit.authorizeZero === true ? { authorizeZero: true } : {}),
     }));
     const requestHash = hashRequest({ tierId, customerId, after });
     const denial = {
@@ -604,20 +605,21 @@ export class ResellerAdminService {
         const lists = await this.deps.resellers.addonListPrices(scope, ids, tx);
         if (
           new Set(ids).size !== ids.length ||
-          prices.some(({ addonId, price }) => {
+          prices.some(({ addonId, price, authorizeZero }) => {
             if (price === null) return false;
             const list = lists.get(addonId);
             return (
               list === undefined ||
               list.currency !== price.currency ||
-              price.amountMinor <= 0n ||
+              price.amountMinor < 0n ||
+              (price.amountMinor === 0n && authorizeZero !== true) ||
               price.amountMinor > list.amountMinor
             );
           })
         ) {
           throw errors.validation(
             COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
-            'Each price must name a distinct active traffic or time package and be positive, in its list currency, at or below list price.',
+            'Each price must name a distinct active traffic or time package and be in its list currency at or below list price. A zero price requires explicit authorization.',
           );
         }
         const before = await this.deps.resellers.addonPricesFor(scope, tierId, customerId, ids, tx);

@@ -2507,6 +2507,13 @@
       "when": 1796239299210,
       "tag": "0357_reseller_addon_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 358,
+      "version": "7",
+      "when": 1796240250942,
+      "tag": "0358_authorized_zero_package_settlement",
+      "breakpoints": true
     }
   ]
 }

@@ -197,6 +197,7 @@ export type AddonPriceScope =
 
 export interface AddonPriceEdit {
   readonly addonId: string;
+  readonly authorizeZero?: boolean;
   readonly price: Money | null;
 }
 

@@ -198,6 +198,75 @@ describe('the reseller web panel — buying (PR-5)', () => {
     },
   );
 
+  it.each(['ADD_TRAFFIC', 'ADD_TIME'] as const)(
+    'settles an explicitly free %s once without a ledger entry',
+    async (kind) => {
+      const test = h();
+      const c = test.api.container;
+      const service = await test.delivered(test.reseller, await test.product());
+      const addon = await c.serviceAddons.create(tenantA, test.owner, {
+        idempotencyKey: randomUUID(),
+        draft: {
+          kind,
+          title: 'Extension',
+          sortOrder: 10,
+          specification:
+            kind === 'ADD_TRAFFIC'
+              ? { kind, trafficBytes: 5_368_709_120n, durationDays: null }
+              : { kind, trafficBytes: null, durationDays: 5 },
+          price: money(50_000n, 'IRT'),
+        },
+      });
+      await c.serviceAddons.activate(tenantA, test.owner, {
+        addonId: addon.id,
+        idempotencyKey: randomUUID(),
+      });
+      const configure = (authorizeZero: boolean) =>
+        c.resellersAdmin.setAddonPrices(
+          tenantA,
+          test.owner,
+          { tierId: test.tierId },
+          {
+            idempotencyKey: randomUUID(),
+            prices: [{ addonId: addon.id, price: money(0n, 'IRT'), authorizeZero }],
+          },
+        );
+      await expect(configure(false)).rejects.toMatchObject({ code: 'commerce.request_invalid' });
+      await configure(true);
+      const before = await test.balance(test.reseller);
+      const cookie = await test.signedIn();
+      const servicePath = `/services/${service.id}`;
+      const offer = await test.call(cookie, 'GET', `${servicePath}/offer/${kind}`);
+      expect(offer.statusCode, offer.body).toBe(200);
+      expect(miniAppServiceOfferSchema.parse(offer.json()).options[0]?.price.amountMinor).toBe('0');
+      const draft = await test.call(
+        cookie,
+        'POST',
+        `${servicePath}/quote`,
+        { kind, addonId: addon.id },
+        randomUUID(),
+      );
+      expect(draft.statusCode, draft.body).toBe(200);
+      const order = miniAppOrderSchema.parse(draft.json());
+      const key = randomUUID();
+      const pay = () => test.call(cookie, 'POST', `/orders/${order.id}/pay-wallet`, {}, key);
+      const settled = await pay();
+      expect(settled.statusCode, settled.body).toBe(200);
+      const replay = await pay();
+      expect(replay.statusCode, replay.body).toBe(200);
+      expect(await test.balance(test.reseller)).toBe(before);
+      const { rows } = await test.db().execute(sql`
+      SELECT p.amount::text AS amount, p.evidence_kind AS evidence,
+        (SELECT count(*)::int FROM wallet_entries w WHERE w.order_id = p.order_id) AS debits,
+        (SELECT count(*)::int FROM provisioning_operations op WHERE op.order_id = p.order_id) AS operations
+      FROM payments p WHERE p.order_id = ${order.id}
+    `);
+      expect(rows).toEqual([
+        { amount: '0', evidence: 'AUTHORIZED_ZERO_PRICE', debits: 0, operations: 1 },
+      ]);
+    },
+  );
+
   it('buys extra traffic for its own expired service at the existing reseller quote', async () => {
     const service = await h().delivered(h().reseller, await h().product());
     const expired = new Date(Date.now() - 86_400_000);

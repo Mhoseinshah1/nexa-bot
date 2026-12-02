@@ -81,14 +81,15 @@ const addonPriceEditsSchema = z.object({
     .array(
       z.object({
         addonId: uuidV7Schema,
+        authorizeZero: z.boolean().optional(),
         price: z
           .object({
             amountMinor: z
               .string()
-              .regex(/^[1-9]\d{0,18}$/u)
+              .regex(/^(?:0|[1-9]\d{0,18})$/u)
               .refine(
                 (value) =>
-                  /^[1-9]\d{0,18}$/u.test(value) && BigInt(value) <= MAX_MONEY_AMOUNT_MINOR,
+                  /^(?:0|[1-9]\d{0,18})$/u.test(value) && BigInt(value) <= MAX_MONEY_AMOUNT_MINOR,
               ),
             currency: z.enum(CURRENCY_CODES),
           })
@@ -201,6 +202,7 @@ export class ResellersController {
       idempotencyKey: command.idempotencyKey,
       prices: command.prices.map((edit) => ({
         addonId: edit.addonId,
+        ...(edit.authorizeZero === true ? { authorizeZero: true } : {}),
         price:
           edit.price === null ? null : money(BigInt(edit.price.amountMinor), edit.price.currency),
       })),

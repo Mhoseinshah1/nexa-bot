@@ -333,10 +333,10 @@ export class ResellerService {
           const price = item.addonId === undefined ? undefined : prices.get(item.addonId);
           const base = this.termsFrom(standing, purpose, item.currency, undefined);
           if (base === 'UNSELLABLE') return base;
-          if (price?.individual?.currency === item.currency && price.individual.amountMinor > 0n) {
+          if (price?.individual?.currency === item.currency && price.individual.amountMinor >= 0n) {
             return { ...base, layer: 'OVERRIDE', percent: null, fixedPrice: price.individual };
           }
-          if (price?.tier?.currency === item.currency && price.tier.amountMinor > 0n) {
+          if (price?.tier?.currency === item.currency && price.tier.amountMinor >= 0n) {
             return { ...base, layer: 'TIER', percent: null, fixedPrice: price.tier };
           }
           return base;
