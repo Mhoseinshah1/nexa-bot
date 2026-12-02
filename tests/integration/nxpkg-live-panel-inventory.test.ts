@@ -1655,13 +1655,19 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
 
   it('A7 (D3): a refused user\u2019s service is adopted by the lane for the customer who started Nexa later — no wallet, debt or user-map row moves', async () => {
     const page = productionLikePage();
+    // User 100000009 owns svc_b1 (panel B; the custom shape the baseline adopts) and svc_b2
+    // (an unknown time unit: an unsupported shape, never adoptable).
+    const keyOf = (rows: Row[], name: string) =>
+      String(rows.find((row) => row['username'] === name)?.['id_invoice']);
     let invoiceKey = '';
+    let unsupportedKey = '';
     const pkg = await writePackage({
       // The import refuses this user (an unreadable balance), so their live invoice is held.
       users: (rows) =>
         rows.map((row) => (row['id'] === '100000009' ? { ...row, Balance: 'not-a-number' } : row)),
       invoices: (rows) => {
-        invoiceKey = String(rows.find((row) => row['username'] === 'svc_b2')?.['id_invoice']);
+        invoiceKey = keyOf(rows, 'svc_b1');
+        unsupportedKey = keyOf(rows, 'svc_b2');
         return rows;
       },
     });
@@ -1670,7 +1676,10 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
     await page.approve(importId);
     await page.executor.tick();
     expect((await detail(importId)).status).toBe('COMPLETED');
-    expect((await candidateRows())[invoiceKey]?.['outcome']).toBe('CUSTOMER_NOT_IMPORTED');
+    const imported = await candidateRows();
+    expect(imported[invoiceKey]?.['outcome']).toBe('CUSTOMER_NOT_IMPORTED');
+    expect(imported[unsupportedKey]?.['outcome']).toBe('CUSTOMER_NOT_IMPORTED');
+    expect((await services()).filter((row) => row.owner === '100000009')).toEqual([]);
 
     // The customer starts the bot later; only then can the owner's approval be executed.
     const customerId = await new AudienceFixtures(ctx, tenantA.tenantId).customer({
@@ -1680,14 +1689,17 @@ describe('Web Admin .nxpkg over a live RickPanel that keeps selling (per-name in
     await approveCandidate(invoiceKey);
     const lane = await detail(await runLane(page, pkg));
     expect(lane.status, JSON.stringify(lane.errorCode)).toBe('ADOPT_DONE');
-    expect((await services()).filter((row) => row.username === 'svc_b2')).toEqual([
-      { panel: 'B', username: 'svc_b2', owner: '100000009' },
+    // Only the approved invoice, for the customer this Telegram id now is.
+    expect((await services()).filter((row) => row.owner === '100000009')).toEqual([
+      { panel: 'B', username: 'svc_b1', owner: '100000009' },
     ]);
     const owned = await ctx.container.database.db.execute<{ customer_id: string }>(
-      sql`SELECT customer_id FROM services WHERE tenant_id = ${TENANT} AND provider_username = 'svc_b2'`,
+      sql`SELECT customer_id FROM services WHERE tenant_id = ${TENANT} AND provider_username = 'svc_b1'`,
     );
     expect(owned.rows).toEqual([{ customer_id: customerId }]);
     expect((await candidateRows())[invoiceKey]?.['review_state']).toBe('ADOPTED');
+    // The same user's unapproved invoice stays held: the lane adopts what the owner approved.
+    expect((await candidateRows())[unsupportedKey]?.['review_state']).toBe('OPEN');
     expect(await moneyState(), 'the lane writes invoice rows only').toEqual(before);
     expectReadsOnly(panelB);
   }, 180_000);
