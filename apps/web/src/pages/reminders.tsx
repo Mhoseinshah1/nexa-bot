@@ -875,7 +875,9 @@ function AbsoluteUsageRow({
   const values =
     text === ''
       ? []
-      : text.split(/[,،]/u).map((token) => (/^\d+$/u.test(token.trim()) ? Number(token) : NaN));
+      : text
+          .split(/[,\u060C]/u)
+          .map((token) => (/^\d+$/u.test(token.trim()) ? Number(token) : NaN));
   const valid = settingDefinition(ABSOLUTE_USAGE_SETTING).schema.safeParse(values).success;
   const id = 'reminder-usage-absolute';
   return (
