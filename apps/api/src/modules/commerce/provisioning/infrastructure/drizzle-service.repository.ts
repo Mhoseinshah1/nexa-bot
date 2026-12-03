@@ -169,7 +169,8 @@ function toRecord(row: Row): ServiceRecord {
     orderId: row.orderId as OrderId,
     panelId: row.panelId as PanelId,
     productId: row.productId as ProductId | null,
-    isTrial: row.isTrial,
+    isTrial: row.isTrial && row.trialConversionOrderId === null,
+    trialConversionOrderId: row.trialConversionOrderId as OrderId | null,
     state: row.state as ServiceState,
     stateSince: row.stateSince,
     providerUsername: row.providerUsername,
@@ -1584,6 +1585,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
       readonly expiresAt: Date | null;
       readonly trafficLimitBytes: bigint | null;
       readonly deviceLimit?: number | null;
+      readonly trialConversionOrderId?: OrderId;
       readonly addon?: {
         readonly expiryCause: ServiceExpiryCause | null;
         readonly usedBytes: bigint;
@@ -1596,6 +1598,12 @@ export class DrizzleServiceRepository implements ServiceRepository {
     const patch: Record<string, unknown> = { state: to, updatedAt: now };
     // PR-3: a renewal that revives an EXPIRED service starts its new state's clock.
     if (to !== from) patch['stateSince'] = now;
+    if (allowance.trialConversionOrderId !== undefined) {
+      patch['trialConversionOrderId'] =
+        sql`COALESCE(${services.trialConversionOrderId}, ${allowance.trialConversionOrderId}::uuid)`;
+      // Invalidate an expired trial's previously scheduled cleanup cycle.
+      patch['stateSince'] = now;
+    }
     if (allowance.expiresAt !== null) patch['expiresAt'] = allowance.expiresAt;
     if (allowance.trafficLimitBytes !== null) {
       patch['trafficLimitBytes'] = allowance.trafficLimitBytes;

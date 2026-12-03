@@ -14,7 +14,7 @@ export interface EntitlementGrant {
 /** What a commercial action is asking to do, in the four dimensions a tier constrains. */
 export interface EntitlementSubject {
   readonly operation: DiscountablePurpose;
-  readonly productId: string;
+  readonly productId: string | null;
   readonly categoryId: string | null;
   readonly panelId: string;
   /** The bot the request arrived through, or null when it arrived through no bot. */

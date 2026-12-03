@@ -499,7 +499,7 @@ export class DrizzleOpsLogFacts implements OpsLogFacts {
     const [row] = await this.rows(
       tx,
       sql`SELECT s.id, s.code, s.customer_id, s.order_id, s.panel_id, p.name AS panel_name,
-                 s.provider_username, s.is_trial, s.state, s.expires_at, s.traffic_limit_bytes,
+                 s.provider_username, (s.is_trial AND s.trial_conversion_order_id IS NULL) AS is_trial, s.state, s.expires_at, s.traffic_limit_bytes,
                  s.traffic_used_bytes, s.last_seen_at, s.source
             FROM services s
             LEFT JOIN panels p ON p.tenant_id = s.tenant_id AND p.id = s.panel_id

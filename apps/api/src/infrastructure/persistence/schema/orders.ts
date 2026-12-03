@@ -522,13 +522,12 @@ export const orders = pgTable(
      */
     check('orders_trial_is_free_check', sql`purpose <> 'TRIAL' OR total_amount = 0`),
     /**
-     * A custom service names no product, and every other purpose names one (Package D) —
-     * except a trial, which names one when the release before R1 issued it from
-     * `trial.product_id` and none when it was issued from a panel's trial configuration.
+     * Renewals name their paid plan. Trials and allowance purchases on a productless
+     * trial-origin service can have no owning product. Custom purchases have none.
      */
     check(
       'orders_product_purpose_check',
-      sql`purpose = 'TRIAL' OR (product_id IS NULL) = (purpose = 'CUSTOM_SERVICE')`,
+      sql`purpose IN ('TRIAL', 'ADD_TRAFFIC', 'ADD_TIME') OR (product_id IS NULL) = (purpose = 'CUSTOM_SERVICE')`,
     ),
     /** R1: hours are a trial's, positive and bounded; no other purpose carries them. */
     check(

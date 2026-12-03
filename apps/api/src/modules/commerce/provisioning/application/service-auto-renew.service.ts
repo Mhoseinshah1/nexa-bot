@@ -95,9 +95,12 @@ export function autoRenewActor(runId: string): ActorContext {
  * can be renewed RIGHT NOW is the renewal's own decision (`renewalQuote`).
  */
 export function autoRenewEligible(
-  service: Pick<ServiceRecord, 'source' | 'productId' | 'expiresAt' | 'state'>,
+  service: Pick<ServiceRecord, 'source' | 'productId' | 'expiresAt' | 'state'> &
+    Partial<Pick<ServiceRecord, 'isTrial' | 'trialConversionOrderId'>>,
 ): boolean {
   return (
+    !service.isTrial &&
+    service.trialConversionOrderId == null &&
     !renewsFromPanelPlans(service) &&
     service.productId !== null &&
     service.expiresAt !== null &&

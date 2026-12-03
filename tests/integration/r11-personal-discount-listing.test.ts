@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import {
   miniAppCategoryResponseSchema,
   miniAppPath,
   miniAppServiceOfferSchema,
+  miniAppOrderSchema,
   money,
   type ActorContext,
   type BotInstanceId,
@@ -36,6 +37,7 @@ import {
   resetDatabase,
   tenantA,
   testConfig,
+  validatePanelConnection,
 } from './harness';
 
 /**
@@ -115,6 +117,8 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
   let customer: UserId;
   let productA: ProductId;
   let serviceId: string;
+  let renewalPanel: string;
+  let renewalProduct: ProductId;
   let addonId: string;
   let token: string;
   let n = 0;
@@ -192,6 +196,8 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
     });
     const panelRenew = renewable.view.panel.id;
     const renewProduct = await product('پلن تمدید', panelRenew);
+    renewalPanel = panelRenew;
+    renewalProduct = renewProduct;
     customer = await resolve();
     const bought = await container.orders.createDraft(viaBot, customerActor(key()), {
       idempotencyKey: key(),
@@ -459,7 +465,7 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
   const RENEW = '🔄 تمدید پلن تمدید — {price}';
   const PACKAGE_LINE = 'ده گیگ — {price}';
 
-  async function reseller(tierPercent: number): Promise<void> {
+  async function reseller(tierPercent: number) {
     const tier = await api.container.resellersAdmin.createTier(tenantA, owner, {
       idempotencyKey: key(),
       write: {
@@ -484,6 +490,7 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
       customerId: customer,
       write: { tierId: tier.id, pricingMode: 'TIER', discountPercentage: null, creditLimit: null },
     });
+    return tier.id;
   }
 
   async function automaticRule(percent: bigint): Promise<void> {
@@ -581,6 +588,125 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
     await automaticRule(10n);
     expectListed(await plan(), PLAN, LIST, { percent: 30, price: 70_000n });
     expectListed(await renewal(), RENEW, LIST, { percent: 30, price: 70_000n });
+  });
+
+  it('offers and quotes all three paid trial conversions in Telegram and the Mini App', async () => {
+    const c = api.container;
+    await validatePanelConnection(c, tenantA, renewalPanel);
+    const trial = await c.panelTrials.get(tenantA, owner, renewalPanel);
+    await c.panelTrials.update(tenantA, owner, renewalPanel, {
+      idempotencyKey: key(),
+      expectedRevision: trial.revision,
+      enabled: true,
+      trafficAmount: '1',
+      trafficUnit: 'GB',
+      durationHours: 24,
+      label: null,
+    });
+    const issued = await c.trials.claim(viaBot, customerActor(key()), customer, {
+      panelId: renewalPanel,
+      idempotencyKey: key(),
+    });
+    if (issued.outcome !== 'ISSUED') throw new Error(JSON.stringify(issued));
+    const id = issued.serviceId;
+    await c.database.db.execute(sql`
+      UPDATE services SET state = 'ACTIVE', provisioned_at = now(), expires_at = now() + interval '1 day'
+      WHERE id = ${id}`);
+    const time = await c.serviceAddons.create(tenantA, owner, {
+      idempotencyKey: key(),
+      draft: {
+        kind: 'ADD_TIME',
+        title: 'پنج روز',
+        sortOrder: 10,
+        specification: { kind: 'ADD_TIME', trafficBytes: null, durationDays: 5 },
+        price: money(PACKAGE, 'IRT'),
+      },
+    });
+    await c.serviceAddons.activate(tenantA, owner, { addonId: time.id, idempotencyKey: key() });
+    await setFlag('personal_discount', true);
+    const tierId = await reseller(20);
+    await setPercent(35);
+    const cases = [
+      { kind: 'ADD_TRAFFIC', menu: `v:${id}`, prefix: 'a:', lookup: addonId, amount: 40_000n },
+      { kind: 'ADD_TIME', menu: `h:${id}`, prefix: 'b:', lookup: time.id, amount: 40_000n },
+      { kind: 'RENEW', menu: `n:${id}`, prefix: 'rq:', lookup: renewalProduct, amount: 65_000n },
+    ] as const;
+    for (const { kind, menu, prefix, lookup, amount } of cases) {
+      let buttons = await tap(menu);
+      if (kind === 'RENEW' && !buttons.some((button) => button.callback_data?.startsWith(prefix))) {
+        const category = buttons.find((button) => button.callback_data?.startsWith('rj:'));
+        if (category?.callback_data === undefined) throw new Error('No renewal category');
+        buttons = await tap(category.callback_data);
+      }
+      const choice = buttons.find((button) => button.callback_data?.startsWith(prefix));
+      if (choice?.callback_data === undefined) throw new Error(`No paid trial option for ${kind}`);
+      expect(choice.text.replace(/[\u2066\u2069]/gu, '')).toContain(
+        formatMoney(money(amount, 'IRT')),
+      );
+      await tap(choice.callback_data);
+      const botOrders = await c.database.db.execute(sql`
+        SELECT o.total_amount::text AS amount FROM orders o
+        JOIN service_commercial_actions a ON a.tenant_id = o.tenant_id AND a.order_id = o.id
+        WHERE a.service_id = ${id} AND a.kind = ${kind}`);
+      expect(botOrders.rows).toEqual([{ amount: String(amount) }]);
+
+      const offer = await miniGet(
+        MINIAPP_ROUTES.serviceOffer,
+        { serviceId: id, kind },
+        miniAppServiceOfferSchema,
+      );
+      const option = offer.options.find((one) => (one.planId ?? one.addonId) === lookup);
+      expect(option?.personalDiscount?.price.amountMinor ?? option?.price.amountMinor).toBe(
+        String(amount),
+      );
+      const response = await inject({
+        method: 'POST',
+        url: `${MINIAPP_API_PREFIX}${miniAppPath(MINIAPP_ROUTES.serviceQuote, { serviceId: id })}`,
+        headers: { authorization: `Bearer ${token}`, 'idempotency-key': randomUUID() },
+        payload: {
+          kind,
+          planId: kind === 'RENEW' ? lookup : null,
+          addonId: kind === 'RENEW' ? null : lookup,
+        },
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      expect(miniAppOrderSchema.parse(response.json()).total.amountMinor).toBe(String(amount));
+    }
+    await c.resellersAdmin.setAddonPrices(
+      tenantA,
+      owner,
+      { tierId },
+      {
+        idempotencyKey: key(),
+        prices: [{ addonId: time.id, price: money(34_000n, 'IRT') }],
+      },
+    );
+    expect(
+      (
+        await miniGet(
+          MINIAPP_ROUTES.serviceOffer,
+          { serviceId: id, kind: 'ADD_TIME' },
+          miniAppServiceOfferSchema,
+        )
+      ).options[0]?.price.amountMinor,
+    ).toBe('34000');
+    await c.resellersAdmin.setAddonPrices(
+      tenantA,
+      owner,
+      { tierId },
+      {
+        idempotencyKey: key(),
+        prices: [{ addonId: time.id, price: money(0n, 'IRT'), authorizeZero: true }],
+      },
+    );
+    await expect(
+      c.commercialActions.draft(viaBot, customerActor(key()), customer, {
+        serviceId: id,
+        kind: 'ADD_TIME',
+        addonId: time.id,
+        idempotencyKey: key(),
+      }),
+    ).rejects.toMatchObject({ code: 'commerce.service_action_unavailable' });
   });
 
   it('listing writes nothing: no order, no quote, no row', async () => {

@@ -2906,12 +2906,13 @@ export class ProvisionerService {
         now,
         tx,
       );
-      if (!moved && (isAddon || fromOperationState === 'UNKNOWN')) return;
+      if (!moved && (isAddon || serviceAtCall.isTrial || fromOperationState === 'UNKNOWN')) return;
       // Expiry or suspension can change while the provider call is on the wire.
       // Use the latest service state to record an independent add-on.
-      const service = isAddon
-        ? await this.deps.services.lockForUpdate(scope, serviceId, tx)
-        : serviceAtCall;
+      const service =
+        isAddon || serviceAtCall.isTrial
+          ? await this.deps.services.lockForUpdate(scope, serviceId, tx)
+          : serviceAtCall;
       if (
         service === null ||
         (isAddon && !OPERATION_LEGAL_FROM[operation.type].includes(service.state))
@@ -2944,19 +2945,29 @@ export class ProvisionerService {
         (operation.type === 'RENEW' && from === 'EXPIRED'
           ? (nextState(SERVICE_MACHINE, 'EXPIRED', 'RENEW') ?? from)
           : from);
+      const trialConversionOrderId =
+        service.isTrial && operation.orderId !== null ? operation.orderId : undefined;
       const applied = await this.deps.services.recordAllowance(
         scope,
         serviceId,
         from,
         to,
-        { ...target, ...(addon === undefined ? {} : { addon }) },
+        {
+          ...target,
+          ...(addon === undefined ? {} : { addon }),
+          ...(trialConversionOrderId === undefined ? {} : { trialConversionOrderId }),
+        },
         now,
         tx,
       );
       if (!applied) return;
 
       if (usage !== null && to === 'ACTIVE') {
-        const usedBytes = addon?.usedBytes ?? usage.usedBytes;
+        const observedUsedBytes = addon?.usedBytes ?? usage.usedBytes;
+        const usedBytes =
+          trialConversionOrderId !== undefined && observedUsedBytes < service.trafficUsedBytes
+            ? service.trafficUsedBytes
+            : observedUsedBytes;
         const recorded = await this.deps.services.recordUsage(
           scope,
           serviceId,
@@ -3004,6 +3015,7 @@ export class ProvisionerService {
             trafficLimitBytes: (target.trafficLimitBytes ?? service.trafficLimitBytes).toString(),
             deviceLimit: target.deviceLimit ?? service.deviceLimit,
             orderId: operation.orderId,
+            ...(trialConversionOrderId === undefined ? {} : { trialConverted: true }),
           },
           result: 'SUCCESS',
         },

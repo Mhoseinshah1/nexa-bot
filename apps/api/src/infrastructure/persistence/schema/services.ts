@@ -93,6 +93,7 @@ export const services = pgTable(
      * one inserts without the column, and the trigger still marks its trials.
      */
     isTrial: boolean('is_trial').notNull().default(false),
+    trialConversionOrderId: uuid('trial_conversion_order_id'),
     state: text('state').notNull().default('PENDING_PROVISION'),
     /** The order's reserved name, frozen before payment. Unique per panel, for adoption. */
     providerUsername: text('provider_username').notNull(),

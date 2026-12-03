@@ -76,7 +76,8 @@ function subject(overrides: Partial<EntitlementSubject> = {}): EntitlementSubjec
 function catalogueShows(grants: readonly EntitlementGrant[], s: EntitlementSubject): boolean {
   const view = catalogueScope(grants, s.botInstanceId);
   if (!view.shows) return false;
-  const byProduct = view.productIds === 'ALL' || view.productIds.includes(s.productId);
+  const byProduct =
+    view.productIds === 'ALL' || (s.productId !== null && view.productIds.includes(s.productId));
   const byCategory =
     view.categoryIds === 'ALL' ||
     (s.categoryId !== null && view.categoryIds.includes(s.categoryId));
@@ -525,4 +526,20 @@ describe('the reseller price layer', () => {
     expect(applyResellerLayer(list, terms('TIER', 0))).toBe(list);
     expect(quotedResellerLayer(list.quote.trace)).toBeNull();
   });
+});
+
+it('requires a wildcard catalogue grant for productless trial packages', () => {
+  const request = subject({ operation: 'ADD_TIME', productId: null, categoryId: null });
+  const narrow = EVERYTHING.filter(
+    (grant) => grant.kind !== 'PRODUCT' && grant.kind !== 'CATEGORY',
+  );
+  expect(decideEntitlement([...narrow, { kind: 'PRODUCT', subject: PRODUCT }], request)).toEqual({
+    allowed: false,
+    dimension: 'CATALOGUE',
+  });
+  expect(decideEntitlement([...narrow, { kind: 'CATEGORY', subject: CATEGORY }], request)).toEqual({
+    allowed: false,
+    dimension: 'CATALOGUE',
+  });
+  expect(decideEntitlement(EVERYTHING, request)).toEqual({ allowed: true });
 });

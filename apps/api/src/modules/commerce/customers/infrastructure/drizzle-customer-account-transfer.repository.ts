@@ -34,7 +34,7 @@ export class DrizzleCustomerAccountTransferRepository implements CustomerAccount
   async facts(scope: TenantContext, sourceId: UserId, tx?: unknown): Promise<AccountTransferFacts> {
     const tenantId = requireTenantId(scope);
     const services = await this.exec(tx).execute(sql`
-      SELECT s.id, s.state, s.is_trial, s.provider_username,
+      SELECT s.id, s.state, (s.is_trial AND s.trial_conversion_order_id IS NULL) AS is_trial, s.provider_username,
              EXISTS (
                SELECT 1 FROM service_refund_requests r
                WHERE r.tenant_id = s.tenant_id AND r.service_id = s.id AND r.state = 'COMPLETED'

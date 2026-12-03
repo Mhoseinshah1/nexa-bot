@@ -55,10 +55,12 @@ export interface ServiceRecord {
    */
   readonly productId: ProductId | null;
   /**
-   * R1: a free trial — `services.is_trial`, which the database sets from the creating
-   * order's purpose and never lets change. Read, never written by the application.
+   * Free-trial mode, derived from the creating order's preserved trial provenance
+   * and the absence of a successful paid conversion.
    */
   readonly isTrial: boolean;
+  /** The first successfully applied paid extension, when the service started as a trial. */
+  readonly trialConversionOrderId?: OrderId | null;
   readonly state: ServiceState;
   /** When the current lifecycle state began. Older and imported rows can lack the stamp. */
   readonly stateSince: Date | null;
@@ -759,6 +761,7 @@ export interface ServiceRepository {
       /** WP-A5: the device limit an `ADD_DEVICES` applied. Null (or absent): untouched. */
       readonly deviceLimit?: number | null;
       /** A confirmed add-on can change the remaining expiry cause or record higher usage. */
+      readonly trialConversionOrderId?: OrderId;
       readonly addon?: {
         readonly expiryCause: ServiceExpiryCause | null;
         readonly usedBytes: bigint;
