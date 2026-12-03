@@ -609,6 +609,12 @@ export const WEB_FA_ERRORS = {
   'web.err_commerce_receipt_unavailable': 'فایل رسید در دسترس نیست.',
   'web.err_commerce_receipt_window_expired': 'مهلت ارسال رسید تمام شده است.',
   'web.err_commerce_referral_gift_disabled': 'هدیهٔ معرفی غیرفعال است.',
+  'web.err_referral_reconciliation_inactive':
+    'در وضعیت فعلی سامانه نمی‌توان طرح تسویهٔ کمیسیون‌های معرفی را اعمال کرد.',
+  'web.err_referral_reconciliation_owner_required':
+    'فقط مالک سامانه می‌تواند طرح تسویهٔ کمیسیون‌های معرفی را تأیید کند.',
+  'web.err_referral_reconciliation_plan_changed':
+    'طرح تسویه تغییر کرده یا سفارشی برای تسویه ندارد. گزارش تازه را بررسی کنید.',
   'web.err_commerce_refund_exceeds_refundable': 'مبلغ بازپرداخت بیشتر از مبلغ قابل بازپرداخت است.',
   'web.err_commerce_refund_not_found': 'بازپرداخت پیدا نشد.',
   'web.err_commerce_refund_not_permitted': 'بازپرداخت این پرداخت مجاز نیست.',

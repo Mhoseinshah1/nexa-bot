@@ -994,7 +994,7 @@ describe('the referral signup gift and the referral statistics', () => {
     });
   });
   // -------------------------------------------------------------------------
-  // 9. A referral the Mirza import carried is history: it pays nobody
+  // 9. Imported referrals retain their original gifts and can earn on new sales
   // -------------------------------------------------------------------------
 
   describe('a referral carried by the Mirza import', () => {
@@ -1035,20 +1035,20 @@ describe('the referral signup gift and the referral statistics', () => {
       expect(await f.giftRows()).toEqual([]);
     });
 
-    it('earns no purchase commission: none is promised at confirmation (and a NEXA referral does)', async () => {
+    it('promises a commission at confirmation for new purchases by Mirza and NEXA referees', async () => {
       const nexa = await f.referred('940101', '940102');
       const mirza = await f.referred('940103', '940104');
       await markAsMirza(mirza.referralId);
 
       const mirzaOrder = await f.confirmed(mirza.referee, 1_000_000n);
-      expect(await commissionRows()).toBe(0);
-      const nexaOrder = await f.confirmed(nexa.referee, 1_000_000n);
       expect(await commissionRows()).toBe(1);
+      const nexaOrder = await f.confirmed(nexa.referee, 1_000_000n);
+      expect(await commissionRows()).toBe(2);
       expect(
         await f.count(
           sql`SELECT count(*)::int AS n FROM order_referral_commissions WHERE order_id = ${mirzaOrder.id}`,
         ),
-      ).toBe(0);
+      ).toBe(1);
       expect(
         await f.count(
           sql`SELECT count(*)::int AS n FROM order_referral_commissions WHERE order_id = ${nexaOrder.id}`,
@@ -1056,13 +1056,17 @@ describe('the referral signup gift and the referral statistics', () => {
       ).toBe(1);
     });
 
-    it('is never settled by the commission sweep, even for a commission promised before the mark', async () => {
+    it('never settles an imported order, even if a pending commission already exists', async () => {
       const { referee, referrer, referralId } = await f.referred();
       const order = await f.confirmed(referee, 1_000_000n);
       await f.paidFromWallet(order);
       expect(await commissionRows()).toBe(1);
       await markAsMirza(referralId);
       await f.deliver(order.id);
+      await ctx.container.database.db.execute(sql`
+        UPDATE orders SET source = 'MIRZA', source_ref = ${`order:${order.id}`}
+         WHERE id = ${order.id}
+      `);
 
       expect(await ctx.container.referralCommissions.settle(tenantA, order.id)).toBe(false);
       expect(await ctx.container.referralCommissions.settleDue(tenantA, 50)).toBe(0);
