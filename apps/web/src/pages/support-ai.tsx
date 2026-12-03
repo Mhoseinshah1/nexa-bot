@@ -643,11 +643,13 @@ function ConfigCard({
   const providerOptions = (
     <>
       <option value="">{t('web.sai_provider_none')}</option>
-      {SUPPORT_AI_PROVIDERS.map((provider) => (
-        <option key={provider} value={provider}>
-          {t(SUPPORT_AI_PROVIDER_LABELS[provider])}
-        </option>
-      ))}
+      {SUPPORT_AI_PROVIDERS.filter((provider) => response.capabilities[provider] !== undefined).map(
+        (provider) => (
+          <option key={provider} value={provider}>
+            {t(SUPPORT_AI_PROVIDER_LABELS[provider])}
+          </option>
+        ),
+      )}
     </>
   );
 
