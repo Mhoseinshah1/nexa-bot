@@ -78,7 +78,7 @@ export function tierPriceGateOf(standing: ResellerStanding | null): TierPriceGat
 /** What a commercial action asks for; the category is resolved here, from the product. */
 export interface ResellerActionSubject {
   readonly operation: DiscountablePurpose;
-  readonly productId: string;
+  readonly productId: string | null;
   readonly panelId: string;
   readonly targetServiceId?: string;
 }
@@ -155,7 +155,10 @@ export class ResellerService {
     subject: ResellerActionSubject,
     tx: unknown,
   ): Promise<void> {
-    const product = await this.deps.products.findById(scope, subject.productId as ProductId, tx);
+    const product =
+      subject.productId === null
+        ? null
+        : await this.deps.products.findById(scope, subject.productId as ProductId, tx);
     const target = {
       operation: subject.operation,
       productId: subject.productId,
@@ -168,6 +171,7 @@ export class ResellerService {
       !decision.allowed &&
       decision.dimension === 'CATALOGUE' &&
       subject.targetServiceId !== undefined &&
+      subject.productId !== null &&
       (subject.operation === 'ADD_TRAFFIC' || subject.operation === 'ADD_TIME')
     ) {
       const mapped = await this.deps.resellers.matchedLegacyProduct(
@@ -438,8 +442,7 @@ export class ResellerService {
     }
 
     const productId = order.line.productId;
-    // Every purpose but CUSTOM_SERVICE names a product (`orders_product_purpose_check`).
-    if (productId === null) throw new Error(`order ${order.id} names no product`);
+    // A package for a productless trial uses the same grants with no catalogue subject.
     await this.assertEntitled(
       scope,
       standing,

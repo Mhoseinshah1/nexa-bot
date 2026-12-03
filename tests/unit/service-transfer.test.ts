@@ -114,6 +114,14 @@ describe('which services may change hands (F3), in one evaluator', () => {
     },
   );
 
+  it('allows a paid conversion without losing the original trial order', async () => {
+    const converted = service({ trialConversionOrderId: service({}).orderId });
+    expect(await evaluator({ purpose: 'TRIAL' }).ineligibilityOf(scope, converted)).toBeNull();
+    expect(
+      await evaluator({ purpose: 'TRIAL', payment: true }).ineligibilityOf(scope, converted),
+    ).toBe('PAYMENT_PENDING');
+  });
+
   it('refuses a trial, an undecided operation, a refund request and a pending payment', async () => {
     expect(await evaluator({ purpose: 'TRIAL' }).ineligibilityOf(scope, service({}))).toBe('TRIAL');
     expect(await evaluator({ operation: true }).ineligibilityOf(scope, service({}))).toBe(

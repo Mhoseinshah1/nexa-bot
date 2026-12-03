@@ -171,7 +171,7 @@ export class ServiceTransferService {
     // `services_order_fk` requires the row: its absence is a broken database.
     if (order === null) throw new Error(`service ${service.id} names no order`);
     // A trial is free and counts against its claimant's allowance: it does not move.
-    if (order.purpose === 'TRIAL') return 'TRIAL';
+    if (order.purpose === 'TRIAL' && service.trialConversionOrderId == null) return 'TRIAL';
     if (await this.deps.repository.operationUndecided(scope, service.id, tx)) {
       return 'OPERATION_PENDING';
     }

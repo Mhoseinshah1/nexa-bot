@@ -165,7 +165,7 @@ describe('RickPanel service management through the application layer', () => {
     customerId = resolved.customer.id;
   });
 
-  async function paidOrder(key: string): Promise<OrderId> {
+  async function paidProduct(): Promise<ProductId> {
     const product = await products.create(tenantA, {
       id: ctx.container.ids.uuid() as ProductId,
       draft: {
@@ -182,10 +182,15 @@ describe('RickPanel service management through the application layer', () => {
       now: ctx.container.clock.now(),
     });
     await products.setStatus(tenantA, product.id, 'INACTIVE', 'ACTIVE', ctx.container.clock.now());
+    return product.id;
+  }
+
+  async function paidOrder(key: string): Promise<OrderId> {
+    const productId = await paidProduct();
     const draft = await ctx.container.orders.createDraft(tenantA, systemActor(key), {
       idempotencyKey: `${key}-draft`,
       customerId,
-      productId: product.id,
+      productId,
     });
     const confirmed = await ctx.container.orders.confirm(tenantA, systemActor(key), {
       idempotencyKey: `${key}-confirm`,
@@ -314,6 +319,130 @@ describe('RickPanel service management through the application layer', () => {
       service.expiresAt === null ? 0 : Math.floor(service.expiresAt.getTime() / 1000),
     );
   }
+
+  it.each([
+    ['ADD_TRAFFIC', 'success'],
+    ['ADD_TIME', 'success'],
+    ['RENEW', 'success'],
+    ['ADD_TRAFFIC', 'lost-response'],
+    ['ADD_TRAFFIC', 'stays-expired'],
+    ['ADD_TIME', 'provider-missing'],
+  ] as const)(
+    'settles a delivered panel trial %s (%s) with one charge and preserves its history',
+    async (kind, outcome) => {
+      const c = ctx.container;
+      const config = await c.panelTrials.get(tenantA, owner, panelId);
+      await c.panelTrials.update(tenantA, owner, panelId, {
+        idempotencyKey: 'trial-settings',
+        expectedRevision: config.revision,
+        enabled: true,
+        trafficAmount: '1',
+        trafficUnit: 'GB',
+        durationHours: 24,
+        label: null,
+      });
+      const claim = await c.trials.claim(tenantA, systemActor('trial'), customerId, {
+        panelId,
+        idempotencyKey: 'trial',
+      });
+      if (claim.outcome !== 'ISSUED') throw new Error(JSON.stringify(claim));
+      await c.provisionerLoop.tick();
+      const trial = await reload(claim.serviceId);
+      expect(trial).toMatchObject({ isTrial: true, productId: null, state: 'ACTIVE' });
+
+      const expiredByTime = kind !== 'ADD_TRAFFIC' || outcome === 'stays-expired';
+      const provider = onPanel(trial);
+      if (provider === undefined) throw new Error('trial missing on simulated panel');
+      provider.usedTraffic = expiredByTime ? 1024 : provider.dataLimit;
+      if (expiredByTime) provider.expire = Math.floor(Date.now() / 1000) - 60;
+      await c.database.db.execute(sql`
+        UPDATE services SET state = 'EXPIRED', state_since = now() - interval '3 days',
+          expiry_cause = ${expiredByTime ? 'TIME' : 'TRAFFIC'},
+          traffic_used_bytes = ${String(provider.usedTraffic)}::bigint,
+          expires_at = ${new Date(provider.expire * 1000)}
+        WHERE id = ${trial.id}`);
+      const expired = await reload(trial.id);
+      const selection =
+        kind === 'RENEW'
+          ? { productId: await paidProduct() }
+          : {
+              addonId: await offeredAddon(
+                kind,
+                kind === 'ADD_TRAFFIC' ? { trafficBytes: 5_368_709_120n } : { durationDays: 5 },
+                'trial-conversion',
+              ),
+            };
+      const actor = systemActor('trial-conversion');
+      const available = await c.commercialActions.availableFor(tenantA, actor, expired);
+      expect(available).toContain(kind);
+      const { order } = await c.commercialActions.draft(tenantA, actor, customerId, {
+        serviceId: trial.id,
+        kind,
+        ...selection,
+        idempotencyKey: 'trial-quote',
+      });
+      await c.commercialActions.confirm(tenantA, actor, customerId, {
+        orderId: order.id,
+        idempotencyKey: 'trial-confirm',
+      });
+      await c.wallet.adjust(tenantA, owner, customerId, {
+        idempotencyKey: 'trial-fund',
+        direction: 'CREDIT',
+        amountMinor: 1_000_000n,
+        currency: 'IRT',
+        note: 'fixture',
+      });
+      const payment = { orderId: order.id, idempotencyKey: 'trial-pay' };
+      await c.payments.settleFromWallet(tenantA, actor, customerId, payment);
+      await c.payments.settleFromWallet(tenantA, actor, customerId, payment);
+      expect((await reload(trial.id)).isTrial).toBe(true);
+      const attempts = panel.putCalls();
+      if (outcome === 'lost-response') panel.lostPutAnswers = 1;
+      if (outcome === 'provider-missing') panel.removeUser(trial.providerUsername);
+      await c.provisionerLoop.tick();
+      if (outcome === 'provider-missing') {
+        await c.provisionerLoop.tick();
+        expect((await operationOf(trial.id, kind))?.state).toBe('FAILED');
+        expect((await reload(trial.id)).isTrial).toBe(true);
+        expect(await debits()).toHaveLength(1);
+        expect(await refunds()).toEqual([
+          { direction: 'CREDIT', reason: 'REFUND', amount: '50000' },
+        ]);
+        return;
+      }
+      if (outcome === 'lost-response') {
+        expect((await operationOf(trial.id, kind))?.state).toBe('UNKNOWN');
+        expect((await reload(trial.id)).isTrial).toBe(true);
+        expect(await refunds()).toHaveLength(0);
+        await makeVerificationDue();
+      }
+      await c.provisionerLoop.tick();
+      const converted = await reload(trial.id);
+      expect((await operationOf(trial.id, kind))?.state).toBe('SUCCEEDED');
+      expect(panel.putCalls() - attempts).toBe(1);
+      expect(converted).toMatchObject({
+        isTrial: false,
+        trialConversionOrderId: order.id,
+        state: outcome === 'stays-expired' ? 'EXPIRED' : 'ACTIVE',
+        orderId: trial.orderId,
+        providerUsername: trial.providerUsername,
+        providerClientId: trial.providerClientId,
+        subscriptionUrl: trial.subscriptionUrl,
+        trafficUsedBytes: BigInt(provider.usedTraffic),
+      });
+      expect(converted.stateSince?.getTime()).toBeGreaterThan(expired.stateSince?.getTime() ?? 0);
+      if (kind === 'ADD_TIME') expect(converted.trafficLimitBytes).toBe(trial.trafficLimitBytes);
+      if (kind === 'ADD_TRAFFIC') expect(converted.expiresAt).toEqual(expired.expiresAt);
+      expect(await debits()).toHaveLength(1);
+      expect(await refunds()).toHaveLength(0);
+      expect(
+        await c.trials.claim(tenantA, actor, customerId, {
+          panelId,
+          idempotencyKey: 'repeat-trial',
+        }),
+      ).toEqual({ outcome: 'REFUSED', reason: 'LIMIT_REACHED' });
+    },
+  );
 
   it('renews: charged once, applied once, and Nexa and the panel agree', async () => {
     const service = await deliveredService('renew');

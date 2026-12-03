@@ -164,6 +164,10 @@ export function renewsFromPanelPlans(service: Pick<ServiceRecord, 'source'>): bo
   return service.source === 'MIRZA';
 }
 
+function selectsPanelRenewalPlan(service: ServiceRecord): boolean {
+  return renewsFromPanelPlans(service) || service.isTrial || service.trialConversionOrderId != null;
+}
+
 /**
  * The refusals that mean "not offerable", as opposed to "this installation is broken".
  *
@@ -405,12 +409,11 @@ export class CommercialActionService {
   ): Promise<CommercialOffer> {
     await this.deps.guard.check(scope, actor, COMMERCIAL_ACTION_PERMISSION);
     const service = await this.ownedService(scope, customerId, serviceId);
-    assertExtendable(service);
     this.assertLifecycleAllows(kind, service);
     await this.assertPanelCanPerform(scope, service, kind);
 
     if (kind === 'RENEW') {
-      if (renewsFromPanelPlans(service)) {
+      if (selectsPanelRenewalPlan(service)) {
         if (browse !== undefined) return this.browsePanelRenewal(scope, service, browse);
         // An empty list is an answer, not a refusal: the surface says no plan is available.
         const plans = await this.listedRenewals(
@@ -501,23 +504,36 @@ export class CommercialActionService {
     await this.deps.guard.check(scope, actor, COMMERCIAL_ACTION_PERMISSION);
     const available: CommercialKind[] = [];
     // A custom service has nothing to renew from and no add-on path (Package D §9).
-    if (service.productId === null) return available;
+    if (service.productId === null && !selectsPanelRenewalPlan(service)) return available;
     // WP-A8: the panel's policy, read once for every kind below.
     const policy = await this.deps.panelPolicy.forPanel(scope, service.panelId);
     for (const kind of COMMERCIAL_ORDER_PURPOSES as readonly CommercialKind[]) {
       if (!OPERATION_LEGAL_FROM[kind].includes(service.state)) continue;
+      if (
+        (service.isTrial || service.productId === null) &&
+        kind !== 'RENEW' &&
+        !isIndependentAddon(kind)
+      )
+        continue;
+      if (service.isTrial && service.missingOnPanelAt != null) continue;
       if (isIndependentAddon(kind) && addonDeliveryProblem(service, kind) !== null) continue;
       const operable = await this.deps.panels.operability(scope, service.panelId, kind);
       if (!operable.ok) continue;
       if (!commercialPolicyAllows(policy, kind)) continue;
-      if (kind === 'RENEW' && renewsFromPanelPlans(service)) {
+      if (kind === 'RENEW' && selectsPanelRenewalPlan(service)) {
         /*
          * Owner rule 2026-10-18: an imported service's renewal is offered whenever the
          * service, its panel and the panel's policy allow one — the screen it opens lists the
          * panel's current plans, or says in a sentence that none is available right now.
          * Every plan is re-decided by the draft that a tap on it opens.
          */
-        available.push(kind);
+        if (
+          !service.isTrial ||
+          (await this.listedRenewals(scope, service, await this.panelRenewalPlans(scope, service)))
+            .length > 0
+        ) {
+          available.push(kind);
+        }
         continue;
       }
       if (kind === 'RENEW') {
@@ -571,7 +587,17 @@ export class CommercialActionService {
       }
       // The same helper `offer` lists through, so the button is drawn exactly when its
       // tap has something to show.
-      if ((await this.offerableAddons(scope, service, kind, 1)).length === 0) continue;
+      const addons = await this.offerableAddons(
+        scope,
+        service,
+        kind,
+        service.isTrial ? ADDON_OFFER_LIMIT : 1,
+      );
+      if (
+        addons.length === 0 ||
+        (service.isTrial && (await this.listedAddons(scope, service, kind, addons)).length === 0)
+      )
+        continue;
       try {
         await this.assertResellerAddonEntitlement(scope, service, kind);
         available.push(kind);
@@ -719,16 +745,15 @@ export class CommercialActionService {
          * rather than be sold. The surface's own check is a courtesy; this is the one
          * that counts.
          */
-        if (isIndependentAddon(input.kind)) {
+        if (input.kind === 'RENEW' || isIndependentAddon(input.kind)) {
           // A draft and the auto-delete planner use the same lifecycle lock. Once the
           // draft exists, the planner sees it in its final blocker check.
           await this.deps.services.lockLifecycle(scope, serviceId, tx);
         }
         const service = await this.ownedService(scope, customerId, serviceId, tx);
-        assertExtendable(service);
         this.assertLifecycleAllows(input.kind, service);
         if (
-          isIndependentAddon(input.kind) &&
+          (service.isTrial || isIndependentAddon(input.kind)) &&
           (await this.deps.operations.terminationUndecided(scope, service.id, tx))
         ) {
           throw errors.conflict(
@@ -747,6 +772,8 @@ export class CommercialActionService {
               : input.kind === 'CHANGE_LOCATION'
                 ? await this.quoteLocation(scope, service, locationId, now, tx)
                 : await this.quoteAddon(scope, service, input.kind, addonId, now, tx);
+
+        this.assertPaidTrialQuote(service, priced.totals.total);
 
         /*
          * A reseller's tier must grant the action (`docs/wp9-reseller-audit.md` R5, R6):
@@ -1016,12 +1043,13 @@ export class CommercialActionService {
          */
         const service = await this.ownedService(scope, customerId, action.serviceId, tx);
         this.assertLifecycleAllows(action.kind, service);
+        this.assertPaidTrialQuote(service, before.totals.total);
         if (isIndependentAddon(action.kind)) {
           this.assertAddonDelivery(service, action.kind, action.purchasedTrafficBytes);
         }
         await this.assertPanelCanPerform(scope, service, action.kind, tx);
         await this.assertStillOffered(scope, action, tx);
-        if (action.kind === 'RENEW' && renewsFromPanelPlans(service)) {
+        if (action.kind === 'RENEW' && selectsPanelRenewalPlan(service)) {
           await this.assertStillPanelPlan(scope, service, action, tx);
         }
         await this.assertWithinPanelCap(scope, service, action, tx);
@@ -1133,11 +1161,10 @@ export class CommercialActionService {
     const now = this.deps.clock.now();
     return this.deps.uow.run(scope, async (tx) => {
       const service = await this.ownedService(scope, customerId, serviceId, tx);
-      assertExtendable(service);
-      if (renewsFromPanelPlans(service) && planId === null) {
+      if (selectsPanelRenewalPlan(service) && planId === null) {
         throw errors.conflict(
           COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
-          'An imported service renews from a plan the customer chooses.',
+          'This service renews from a plan the customer chooses.',
         );
       }
       this.assertLifecycleAllows('RENEW', service);
@@ -1145,7 +1172,7 @@ export class CommercialActionService {
       const priced = await this.quoteRenewal(
         scope,
         service,
-        renewsFromPanelPlans(service) ? planId : null,
+        selectsPanelRenewalPlan(service) ? planId : null,
         now,
         tx,
       );
@@ -1162,7 +1189,9 @@ export class CommercialActionService {
           tx,
         );
       }
-      return { total: priced.totals.total, productId: priced.productId ?? service.productId };
+      this.assertPaidTrialQuote(service, priced.totals.total);
+      if (priced.productId === null) throw new Error('Renewal has no paid plan.');
+      return { total: priced.totals.total, productId: priced.productId };
     });
   }
 
@@ -1250,7 +1279,7 @@ export class CommercialActionService {
     now: Date,
     tx: TransactionScope,
   ): Promise<PricedAction> {
-    const product = renewsFromPanelPlans(service)
+    const product = selectsPanelRenewalPlan(service)
       ? await this.chosenPanelPlan(scope, service, planId, tx)
       : await this.ownProductRenewal(scope, service, planId, tx);
     const price = product.price;
@@ -1783,6 +1812,15 @@ export class CommercialActionService {
     return service;
   }
 
+  private assertPaidTrialQuote(service: ServiceRecord, total: Money): void {
+    if (service.isTrial && total.amountMinor <= 0n) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
+        'A trial conversion requires a positive payment.',
+      );
+    }
+  }
+
   /**
    * The service must be in a state this action means something from.
    *
@@ -1790,6 +1828,14 @@ export class CommercialActionService {
    * now rather than by an operation that is planned, paid for and then abandoned.
    */
   private assertLifecycleAllows(kind: CommercialKind, service: ServiceRecord): void {
+    const conversionKind = kind === 'RENEW' || isIndependentAddon(kind);
+    if (!conversionKind || !selectsPanelRenewalPlan(service)) assertExtendable(service);
+    if (service.isTrial && (!conversionKind || service.missingOnPanelAt != null)) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
+        'This trial cannot receive that purchase.',
+      );
+    }
     if (!OPERATION_LEGAL_FROM[kind].includes(service.state)) {
       throw errors.conflict(
         COMMERCE_ERROR_CODES.SERVICE_ACTION_NOT_ALLOWED,
@@ -1959,8 +2005,8 @@ export class CommercialActionService {
     items: readonly ProductRecord[],
   ): Promise<readonly Listed<ProductRecord>[]> {
     const now = this.deps.clock.now();
-    const personal = await this.deps.pricing.personalListPrices(scope, {
-      purpose: 'RENEW',
+    const request = {
+      purpose: 'RENEW' as const,
       customerId: service.customerId,
       now,
       items: items.flatMap((product) =>
@@ -1975,7 +2021,25 @@ export class CommercialActionService {
               },
             ],
       ),
-    });
+    };
+    if (service.isTrial) {
+      const prices = await this.deps.pricing.quoteListPrices(scope, request);
+      return items.flatMap((product) => {
+        const price = prices.get(product.id);
+        if (price === undefined || price.total.amountMinor <= 0n) return [];
+        return [
+          {
+            ...product,
+            price: price.personalPercent === null ? price.total : product.price,
+            personalDiscount:
+              price.personalPercent === null
+                ? null
+                : { price: price.total, percent: price.personalPercent },
+          },
+        ];
+      });
+    }
+    const personal = await this.deps.pricing.personalListPrices(scope, request);
     return (await this.offeredRenewals(scope, service, items)).map((product) => ({
       ...product,
       personalDiscount: personal.get(product.id) ?? null,
@@ -1987,7 +2051,6 @@ export class CommercialActionService {
     service: ServiceRecord,
     operation: 'ADD_TRAFFIC' | 'ADD_TIME',
   ): Promise<void> {
-    assertExtendable(service);
     const standing = await this.deps.resellers.standing(scope, service.customerId, undefined);
     if (standing === null) return;
     await this.deps.resellers.assertEntitled(
@@ -2031,7 +2094,7 @@ export class CommercialActionService {
     });
     return addons.flatMap<Listed<ServiceAddonRecord>>((addon) => {
       const quote = prices.get(addon.id);
-      if (quote === undefined) return [];
+      if (quote === undefined || (service.isTrial && quote.total.amountMinor <= 0n)) return [];
       if (quote.personalPercent === null) {
         return [{ ...addon, price: quote.total, personalDiscount: null }];
       }

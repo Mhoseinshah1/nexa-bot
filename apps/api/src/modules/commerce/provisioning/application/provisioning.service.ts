@@ -1845,6 +1845,7 @@ export class ProvisioningService {
        */
       readonly targetLocationKey?: string;
       readonly orderId?: OrderId;
+      readonly paidAmountMinor?: bigint;
     },
     tx: TransactionScope,
     onIneligible: 'REFUSE' | 'REFUND',
@@ -1894,6 +1895,20 @@ export class ProvisioningService {
         'That service is no longer owned by the customer who bought this action.',
         'SERVICE_NOT_OWNED',
       );
+    }
+
+    if (service.isTrial) {
+      if (
+        (action.kind !== 'RENEW' && !isIndependentAddon(action.kind)) ||
+        service.missingOnPanelAt !== null ||
+        (action.paidAmountMinor ?? 0n) <= 0n
+      ) {
+        return refuse(
+          COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
+          'This trial cannot receive that purchase.',
+          'TRIAL_CONVERSION_UNAVAILABLE',
+        );
+      }
     }
 
     if (!OPERATION_LEGAL_FROM[action.kind].includes(service.state)) {
@@ -2103,6 +2118,7 @@ export class ProvisioningService {
         purchasedTrafficBytes: action.purchasedTrafficBytes,
         purchasedDeviceCount: action.purchasedDeviceCount,
         orderId: order.id,
+        paidAmountMinor: order.totals.total.amountMinor,
       },
       tx,
       onIneligible,

@@ -2535,6 +2535,13 @@
       "when": 1796242878852,
       "tag": "0361_compatible_zero_price_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 362,
+      "version": "7",
+      "when": 1796294796047,
+      "tag": "0362_paid_trial_conversion",
+      "breakpoints": true
     }
   ]
 }

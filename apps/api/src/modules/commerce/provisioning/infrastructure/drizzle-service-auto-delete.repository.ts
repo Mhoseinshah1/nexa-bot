@@ -56,7 +56,8 @@ const NOT_BLOCKED = sql.raw(`NOT EXISTS (
     SELECT 1 FROM provisioning_operations op
      WHERE op.tenant_id = s.tenant_id AND op.service_id = s.id
        AND (op.state IN ('PLANNED', 'IN_FLIGHT')
-            OR (op.state = 'UNKNOWN' AND op.type IN ('ADD_TRAFFIC', 'ADD_TIME')))
+            OR (op.state = 'UNKNOWN' AND (op.type IN ('ADD_TRAFFIC', 'ADD_TIME')
+                OR (s.is_trial AND s.trial_conversion_order_id IS NULL AND op.type = 'RENEW'))))
        AND op.type NOT IN ('SYNC_USAGE', 'RECONCILE'))
   AND NOT EXISTS (
     SELECT 1 FROM service_commercial_actions a

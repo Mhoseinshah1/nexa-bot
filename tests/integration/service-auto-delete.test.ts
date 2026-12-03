@@ -545,6 +545,65 @@ describe('PR-3 — automatic deletion of finished services', () => {
     ).rejects.toMatchObject({ code: 'commerce.service_action_not_allowed' });
   });
 
+  it('keeps an expired trial during paid renewal and while its provider result is uncertain', async () => {
+    const c = ctx.container;
+    await setSetting(a, 'after_time_days', 2);
+    const paid = await services.findById(tenantA, await activeService(a, '960044'));
+    if (paid?.productId == null) throw new Error('No paid product');
+    const customer = await resolveCustomer(a, '960045');
+    const config = await c.panelTrials.get(tenantA, a.owner, a.panelId);
+    await c.panelTrials.update(tenantA, a.owner, a.panelId, {
+      idempotencyKey: key('trial'),
+      expectedRevision: config.revision,
+      enabled: true,
+      trafficAmount: '1',
+      trafficUnit: 'GB',
+      durationHours: 24,
+      label: null,
+    });
+    const issued = await c.trials.claim(tenantA, botActor('trial'), customer, {
+      panelId: a.panelId,
+      idempotencyKey: key('claim'),
+    });
+    if (issued.outcome !== 'ISSUED') throw new Error(JSON.stringify(issued));
+    const serviceId = issued.serviceId;
+    await c.provisionerLoop.tick();
+    await expire(serviceId, { trafficUsedUp: false });
+    await age(serviceId, 3);
+    await c.serviceAutoDelete.runOnce(tenantA);
+    await leadElapsed();
+    const actor = botActor('convert');
+    const { order } = await c.commercialActions.draft(tenantA, actor, customer, {
+      serviceId,
+      kind: 'RENEW',
+      productId: paid.productId,
+      idempotencyKey: key('quote'),
+    });
+    await c.commercialActions.confirm(tenantA, actor, customer, {
+      orderId: order.id,
+      idempotencyKey: key('confirm'),
+    });
+    await c.wallet.adjust(tenantA, a.owner, customer, {
+      idempotencyKey: key('credit'),
+      direction: 'CREDIT',
+      amountMinor: PRICE,
+      currency: 'IRT',
+      note: 'fixture',
+    });
+    await Promise.all([
+      c.serviceAutoDelete.runOnce(tenantA),
+      c.payments.settleFromWallet(tenantA, actor, customer, {
+        orderId: order.id,
+        idempotencyKey: key('pay'),
+      }),
+    ]);
+    await run(sql`UPDATE provisioning_operations SET state = 'UNKNOWN', attempts = 1,
+      call_started_at = now(), next_attempt_at = NULL WHERE order_id = ${order.id}`);
+    expect((await c.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+    expect(await terminates(serviceId)).toHaveLength(0);
+    expect(await services.findById(tenantA, serviceId)).toMatchObject({ isTrial: true });
+  });
+
   it('deletes through the terminate path exactly once; a failed TERMINATE is never planned again', async () => {
     await setSetting(a, 'after_time_days', 2);
     await setSetting(a, 'warn_hours', 0);

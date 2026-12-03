@@ -2564,6 +2564,7 @@ export class PaymentService {
         purchasedDeviceCount: action.purchasedDeviceCount,
         // WP-A6: a location change's target is on the change request frozen with the order.
         orderId: order.id,
+        paidAmountMinor: order.totals.total.amountMinor,
       },
       tx,
       onIneligible,
