@@ -461,7 +461,8 @@ export class DrizzleReferralCommissionRepository implements ReferralCommissionRe
           eq(referrals.tenantId, orderReferralCommissions.tenantId),
           eq(referrals.id, orderReferralCommissions.referralId),
           sql`(${referrals.source} = 'NEXA' OR
-                (${orders.origin} = 'STANDARD' AND ${orders.createdAt} >= ${referrals.createdAt}))`,
+                (${orders.origin} = 'STANDARD' AND ${orders.source} = 'NEXA'
+                 AND ${orders.createdAt} >= ${referrals.createdAt}))`,
         ),
       )
       .where(and(...conditions))

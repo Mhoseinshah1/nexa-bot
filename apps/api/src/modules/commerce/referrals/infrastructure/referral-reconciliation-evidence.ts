@@ -53,7 +53,8 @@ export async function reconciliationEvidence(
            EXISTS (
              SELECT 1 FROM orders previous
               WHERE previous.tenant_id = o.tenant_id AND previous.customer_id = o.customer_id
-                AND previous.id <> o.id AND previous.origin = 'STANDARD' AND previous.purpose <> 'TRIAL'
+                AND previous.id <> o.id AND previous.origin = 'STANDARD' AND previous.source = 'NEXA'
+                AND previous.purpose <> 'TRIAL'
                 AND previous.state IN ('PAID', 'REFUNDED')
                 AND previous.created_at >= cutover.finished_at AND previous.confirmed_at <= o.confirmed_at
                 AND previous.total_amount > 0
@@ -68,7 +69,7 @@ export async function reconciliationEvidence(
          WHERE a.tenant_id = o.tenant_id AND a.entity_type = 'Order' AND a.entity_id = o.id::text
            AND a.action = 'order.confirm' AND a.result = 'SUCCESS' AND a."after"->'changed' = 'true'::jsonb
            AND a.occurred_at >= cutover.finished_at AND o.created_at >= cutover.finished_at
-           AND o.origin = 'STANDARD' AND o.purpose <> 'TRIAL'
+           AND o.origin = 'STANDARD' AND o.source = 'NEXA' AND o.purpose <> 'TRIAL'
            AND NOT EXISTS (SELECT 1 FROM legacy_import_map m
              WHERE m.tenant_id = o.tenant_id AND m.entity_id = o.id)
          ORDER BY a.occurred_at, a.id LIMIT 1
