@@ -9,7 +9,7 @@ import { z } from 'zod';
  */
 
 /** The three providers the program requires. A provider type is CODE, not a row. */
-export const SUPPORT_AI_PROVIDERS = ['OPENAI', 'ANTHROPIC', 'ZAI'] as const;
+export const SUPPORT_AI_PROVIDERS = ['OPENAI', 'ANTHROPIC', 'ZAI', 'GOOGLE'] as const;
 export type SupportAiProvider = (typeof SUPPORT_AI_PROVIDERS)[number];
 
 /**
