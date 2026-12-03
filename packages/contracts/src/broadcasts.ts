@@ -63,7 +63,15 @@ export const BROADCAST_STATES = [
 export type BroadcastState = (typeof BROADCAST_STATES)[number];
 
 export type BroadcastEvent =
-  'SCHEDULE' | 'START' | 'PAUSE' | 'RESUME' | 'COMPLETE' | 'CANCEL' | 'RETRY' | 'PREPARE' | 'PREPARATION_FAILED';
+  | 'SCHEDULE'
+  | 'START'
+  | 'PAUSE'
+  | 'RESUME'
+  | 'COMPLETE'
+  | 'CANCEL'
+  | 'RETRY'
+  | 'PREPARE'
+  | 'PREPARATION_FAILED';
 
 /**
  * The machine. Every change is a conditional UPDATE naming its `from` states, so a replay, a
