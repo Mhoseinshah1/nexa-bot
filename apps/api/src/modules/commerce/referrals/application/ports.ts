@@ -30,7 +30,7 @@ export interface ReferralRecord {
   readonly referrerId: string;
   readonly refereeId: string;
   readonly trigger: ReferralTrigger;
-  /** `MIRZA`: an attribution the one-time import carried. History; it pays nobody. */
+  /** `MIRZA`: an attribution the one-time import carried. Preserved for prospective commission attribution. */
   readonly source: RecordSource;
   readonly createdAt: Date;
 }

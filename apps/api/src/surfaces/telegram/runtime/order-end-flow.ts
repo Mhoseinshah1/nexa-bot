@@ -243,6 +243,7 @@ export function endedOrderScreen(rt: BotRuntime, order: OrderRecord): PendingRep
     values: content.values,
     buttons: content.buttons,
     orderId: order.id,
+    ...(ending === 'EXPIRED' ? { edit: true, editOnly: true as const } : {}),
     // A definite 429 puts the message back on the step it was tapped at (Codex, #354).
     wizard: { kind: 'ORDER', step: 'CLOSED', subjectId: order.id, reopenOnRateLimit: true },
   };

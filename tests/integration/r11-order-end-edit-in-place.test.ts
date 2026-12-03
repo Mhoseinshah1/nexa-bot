@@ -422,6 +422,38 @@ describe('an ended order is answered ON its own payment message (R11 A11)', () =
     expect(methods(), 'and never a second time').toEqual([]);
   });
 
+  it.each([false, true])(
+    'gateway order expiry edits only the original message (refused=%s)',
+    async (refused) => {
+      const message = 899;
+      const orderId = await cardInvoiceOn(message, 'gateway-expiry');
+      const gatewayId = ctx.container.ids.uuid();
+      await ctx.container.database.db.execute(sql`
+        INSERT INTO payments (id, tenant_id, customer_id, order_id, method, gateway_provider,
+                              amount, currency, reference, expires_at, created_at)
+        SELECT ${gatewayId}, tenant_id, customer_id, order_id, 'GATEWAY', 'TONPAYS',
+               amount, currency, 'gateway-expiry-fixture', expires_at, created_at + interval '1 millisecond'
+          FROM payments WHERE order_id = ${orderId}
+      `);
+      await ctx.container.database.db.execute(sql`
+        UPDATE telegram_wizards SET step = 'INVOICE_PENDING', payment_id = ${gatewayId}
+         WHERE subject_id = ${orderId}
+      `);
+      await lapse(orderId);
+      await ctx.container.paymentExpirySweep.runOnce(tenantA);
+      if (refused) uneditable.add(message);
+
+      await deliver();
+      expect(methods()).toEqual(
+        refused ? ['editMessageText', 'editMessageReplyMarkup'] : ['editMessageText'],
+      );
+      expect((await notices()).map((row) => [row.kind, row.state])).toEqual([
+        ['ORDER_EXPIRED', refused ? 'FAILED' : 'DELIVERED'],
+      ]);
+      if (!refused) expectEndedScreen(editsOf(message)[0], null, EXPIRED_HEADER);
+    },
+  );
+
   it('two sweeps and two dispatchers at once still produce ONE notice and ONE edit', async () => {
     const message = 803;
     const orderId = await cardInvoiceOn(message, 'race');
@@ -750,6 +782,20 @@ describe('an ended order is answered ON its own payment message (R11 A11)', () =
       );
     expect(refused?.code).toBe('commerce.order_expired');
     expect(refused?.details).toEqual({});
+  });
+
+  it('a refused expiry edit from a stale button does not send a replacement', async () => {
+    const message = 896;
+    const orderId = await preinvoiceOn(message, 'stale-expiry');
+    await ctx.container.database.db.execute(
+      sql`UPDATE orders SET expires_at = now() - interval '1 minute' WHERE id = ${orderId}`,
+    );
+    uneditable.add(message);
+
+    const result = await tapOn(message, `pm:${orderId}`);
+    expect(result.replyKey).toBe('bot.order.expired_screen');
+    expect(methods()).toContain('editMessageReplyMarkup');
+    expect(methods()).not.toContain('sendMessage');
   });
 
   it('a draft past its hold whose ended-screen edit is rate-limited answers the next tap', async () => {

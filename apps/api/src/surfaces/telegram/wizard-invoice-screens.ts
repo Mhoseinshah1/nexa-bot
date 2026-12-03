@@ -13,6 +13,7 @@ import type {
   CustomerButton,
   CustomerMessenger,
   CustomerSendResult,
+  GatewayTerminalEdit,
 } from '../../modules/commerce/messaging/application/ports.js';
 import {
   orderScreenReadiness,
@@ -181,10 +182,24 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
   }
 
   async refresh(scope: TenantContext, paymentId: string): Promise<void> {
+    await this.refreshPayment(scope, paymentId, false);
+  }
+
+  refreshTerminal(scope: TenantContext, paymentId: string): Promise<GatewayTerminalEdit | null> {
+    return this.refreshPayment(scope, paymentId, true);
+  }
+
+  private async refreshPayment(
+    scope: TenantContext,
+    paymentId: string,
+    terminalOnly: boolean,
+  ): Promise<GatewayTerminalEdit | null> {
     const payment = await this.deps.payments.findById(scope, paymentId as PaymentId);
-    if (payment === null || payment.method !== 'GATEWAY') return;
+    if (payment === null || payment.method !== 'GATEWAY') return null;
+    const failedOrExpired = payment.state === 'FAILED' || payment.state === 'EXPIRED';
+    if (terminalOnly && !failedOrExpired) return null;
     const invoice = await this.deps.invoices.invoiceForPayment(scope, payment.id);
-    if (invoice === null) return;
+    if (invoice === null) return null;
     const facts = (await this.deps.invoices.cardFactsFor?.(scope, invoice)) ?? null;
     const screen = gatewayAttemptScreen(
       { payment, invoice },
@@ -193,7 +208,7 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
       facts,
     );
     // Still being created: the loading screen stays, and this is called again when it is not.
-    if (screen.wizard?.invoicePending === true || screen.key === null) return;
+    if (screen.wizard?.invoicePending === true || screen.key === null) return null;
     const step = screen.wizard?.step ?? 'NOTICE';
     /*
      * A card-transfer attempt (TonPays Telegram, §8.1) changes while it is an INVOICE — a new
@@ -202,9 +217,13 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
      */
     const cardTransfer =
       PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].invoiceForm === 'CARD_TRANSFER';
-    const origins: readonly TelegramWizardStep[] =
+    const invoiceSteps: readonly TelegramWizardStep[] =
       step === 'INVOICE' && !cardTransfer ? ['INVOICE_PENDING'] : ['INVOICE_PENDING', 'INVOICE'];
-    // One move per origin, so a 429 knows which step to put its one wizard back on.
+    // An immediate refresh can die after advancing the wizard but before editing Telegram.
+    // The durable notification can repeat that edit on the same message after restart.
+    // Process NOTICE first so this pass never picks up a wizard it just advanced.
+    const origins = terminalOnly ? (['NOTICE', ...invoiceSteps] as const) : invoiceSteps;
+    let result: CustomerSendResult | null = null;
     for (const origin of origins) {
       const moved = await this.deps.state.moveAll(
         scope,
@@ -227,11 +246,24 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
           },
           false,
         );
+        if (failedOrExpired && step === 'NOTICE' && edited.outcome === 'REFUSED') {
+          try {
+            await this.deps.messenger.clearButtons?.(scope, {
+              chatId: wizard.chatId,
+              messageId: wizard.messageId,
+              botInstanceId: wizard.botInstanceId,
+            });
+          } catch {
+            // Callbacks on the old keyboard still check the attempt state.
+          }
+        }
+        if (result?.outcome !== 'RATE_LIMITED') result = edited;
         if (edited.outcome === 'RATE_LIMITED') {
           await this.deps.state.moveBack(scope, this.deps.actor(), wizard, origin);
         }
       }
     }
+    return result === null ? null : { result, templateKey: screen.key, values: screen.values };
   }
 
   /**

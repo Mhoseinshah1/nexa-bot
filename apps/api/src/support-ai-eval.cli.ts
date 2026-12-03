@@ -6,6 +6,7 @@ import type { SupportAiProvider, TenantContext, TenantId } from '@nexa/contracts
 import { createDatabase } from './infrastructure/persistence/database.js';
 import { tenants } from './infrastructure/persistence/schema.js';
 import { DrizzleSupportAiConfigRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai.repository.js';
+import { GeminiAdapter } from './infrastructure/ai/gemini-adapter.js';
 import { AnthropicAdapter } from './infrastructure/ai/anthropic-adapter.js';
 import { OpenAiAdapter } from './infrastructure/ai/openai-adapter.js';
 import { ZaiAdapter } from './infrastructure/ai/zai-adapter.js';
@@ -66,6 +67,8 @@ function adapterFor(provider: SupportAiProvider): SupportAiAdapter {
       return new OpenAiAdapter();
     case 'ANTHROPIC':
       return new AnthropicAdapter();
+    case 'GOOGLE':
+      return new GeminiAdapter();
     case 'ZAI':
       return new ZaiAdapter();
   }

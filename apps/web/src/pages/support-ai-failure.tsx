@@ -82,6 +82,7 @@ const PROVIDER_NAMES: Readonly<Record<SupportAiProvider, WebKey>> = {
   OPENAI: 'web.sai_provider_openai',
   ANTHROPIC: 'web.sai_provider_anthropic',
   ZAI: 'web.sai_provider_zai',
+  GOOGLE: 'web.sai_provider_google',
 };
 
 /** The provider-side particulars every failure view shares; absent fields are not drawn. */

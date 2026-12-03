@@ -46,7 +46,7 @@ It returns a discriminated outcome:
 
 Each adapter declares its `capabilities` (`structuredOutput`, `vision`, `maxImageBytes`).
 Core code never branches on a provider name, only on declared capabilities. The
-OpenAI, Anthropic and Z.AI adapters live under `apps/api/src/infrastructure/ai/` and call
+OpenAI, Anthropic, Z.AI and Google Gemini adapters live under `apps/api/src/infrastructure/ai/` and call
 the providers over `fetch` with handwritten wire schemas. **No SDK dependency** is added
 (`OQ-TB-08`).
 

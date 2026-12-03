@@ -231,6 +231,30 @@ describe('the support AI settings page', () => {
    * `stylesheet-contract.test.tsx`) — anchored, the page moved by a row and pushed the rows
    * above off the screen.
    */
+  it('offers Gemini and its Flash-Lite models when the API advertises Gemini capabilities', async () => {
+    const response = configResponse();
+    settings([
+      {
+        url: '/support-ai/config',
+        method: 'GET',
+        body: {
+          ...response,
+          capabilities: {
+            ...response.capabilities,
+            GOOGLE: { structuredOutput: true, vision: true },
+          },
+          credentials: [...response.credentials, credential({ provider: 'GOOGLE' })],
+        },
+      },
+    ]);
+    const provider = await screen.findByLabelText(t('web.sai_primary'));
+    expect(
+      within(provider).getByRole('option', { name: t('web.sai_provider_google') }),
+    ).toHaveValue('GOOGLE');
+    fireEvent.change(provider, { target: { value: 'GOOGLE' } });
+    expect(await screen.findByRole('option', { name: 'gemini-3.5-flash-lite' })).toBeVisible();
+  });
+
   it('adds a fallback where the button was, in a form that leaves scroll anchoring', async () => {
     settings();
     const add = await screen.findByRole('button', { name: t('web.sai_fallback_add') });

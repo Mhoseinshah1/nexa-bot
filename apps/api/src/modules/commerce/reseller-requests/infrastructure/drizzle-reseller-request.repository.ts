@@ -685,6 +685,28 @@ export class DrizzleResellerRequestRepository implements ResellerRequestReposito
     return Number((result.rows[0] as Record<string, unknown> | undefined)?.n ?? 0);
   }
 
+  async completeQuestionnaire(
+    scope: TenantContext,
+    requestId: string,
+    answers: readonly ResellerRequestAnswer[],
+    now: Date,
+    tx: unknown,
+  ): Promise<boolean> {
+    const rows = await this.exec(tx)
+      .update(resellerRequests)
+      .set({ answers: [...answers], updatedAt: now })
+      .where(
+        and(
+          eq(resellerRequests.tenantId, requireTenantId(scope)),
+          eq(resellerRequests.id, requestId),
+          eq(resellerRequests.status, 'PENDING'),
+          sql`jsonb_array_length(${resellerRequests.answers}) = 0`,
+        ),
+      )
+      .returning({ id: resellerRequests.id });
+    return rows.length === 1;
+  }
+
   async touch(scope: TenantContext, requestId: string, now: Date, tx: unknown): Promise<void> {
     const tenantId = requireTenantId(scope);
     await this.exec(tx)

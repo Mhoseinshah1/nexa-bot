@@ -13,6 +13,8 @@ import {
   type ActorContext,
   type CorrelationId,
 } from '@nexa/contracts';
+import { reconciliationEvidence } from '../../apps/api/src/modules/commerce/referrals/infrastructure/referral-reconciliation-evidence';
+import { AudienceFixtures } from './audience-fixtures';
 import { runAsLegacyMigration } from '../../apps/api/src/infrastructure/persistence/write-gate';
 import { LegacyMigrationExecutor } from '../../apps/api/src/modules/platform/legacy-migration/application/legacy-migration-executor';
 import { failedDetail } from '../../apps/api/src/cutover-rehearse-import';
@@ -585,6 +587,38 @@ describe('legacy migration: the executor over a real package', () => {
     // M4: the next tick's sweep removes the finished import's package (not retained).
     await executor.tick();
     expect(await readdir(join(migrationRoot, id))).toEqual([]);
+
+    const db = ctx.container.database.db;
+    const [referrer, referee] = (
+      await db.execute<{ id: string }>(sql`
+        SELECT id FROM customers WHERE tenant_id = ${TENANT}
+          AND telegram_user_id IN ('100000001', '100000003') ORDER BY telegram_user_id
+      `)
+    ).rows;
+    if (referrer === undefined || referee === undefined)
+      throw new Error('missing imported customers');
+    // The package fixture has no referrals. Attach a historical referral to two imported
+    // customers and use the real package completion to decide its cutover.
+    await db.execute(sql`
+      INSERT INTO referrals (id, tenant_id, referrer_id, referee_id, trigger, source, source_ref, created_at)
+      SELECT ${ctx.container.ids.uuid()}, tenant_id, ${referrer.id}, ${referee.id},
+             'ON_SIGNUP', 'MIRZA', 'synthetic-import', created_at
+        FROM legacy_nxpkg_imports WHERE tenant_id = ${TENANT} AND id = ${id}
+    `);
+    const orderId = await new AudienceFixtures(ctx, TENANT).order({
+      customerId: referee.id,
+      panelId: panelAId,
+    });
+    const evidence = await ctx.container.uow.run(tenantA, (tx) =>
+      reconciliationEvidence(tenantA, tx),
+    );
+    expect(evidence).toContainEqual(
+      expect.objectContaining({
+        orderId,
+        cutoverRunId: done.applyLegacyRunId,
+        confirmationId: null,
+      }),
+    );
   }, 300_000);
 
   it('a source the report cannot hold (an invalid legacy id: C3) is COMPLETED_WITH_DISCREPANCY', async () => {

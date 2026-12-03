@@ -18,6 +18,7 @@ import {
   type ConnectionFileCaptionPlacement,
   ADMIN_MENU_BUTTON,
   ADMIN_MENU_COMMAND,
+  OWNER_ROLE_KEY,
   BACKUP_LEASE_STALE_AFTER_MS,
   BACKUP_ARCHIVE_KEEP_COUNT_DEFAULT,
   BACKUP_ARCHIVE_KEEP_DAYS_DEFAULT,
@@ -805,6 +806,8 @@ import { CashbackRuleAdminService } from './modules/commerce/pricing/application
 import { PricingReadService } from './modules/commerce/pricing/application/pricing-read.service.js';
 import { PricingService } from './modules/commerce/pricing/application/pricing.service.js';
 import { CashbackService } from './modules/commerce/pricing/application/cashback.service.js';
+import { ReferralReconciliation } from './modules/commerce/referrals/application/referral-reconciliation.js';
+import { reconciliationEvidence } from './modules/commerce/referrals/infrastructure/referral-reconciliation-evidence.js';
 import { ReferralProgram } from './modules/commerce/referrals/application/referral-program.js';
 import { TelegramBotUsernames } from './modules/commerce/referrals/infrastructure/telegram-bot-username.js';
 import { ReferralCommissionService } from './modules/commerce/referrals/application/referral-commission.service.js';
@@ -1040,6 +1043,7 @@ import {
   DrizzleSupportAiRunRecorder,
 } from './modules/control/support-ai/infrastructure/drizzle-support-ai.repository.js';
 import { OpenAiAdapter } from './infrastructure/ai/openai-adapter.js';
+import { GeminiAdapter } from './infrastructure/ai/gemini-adapter.js';
 import { AnthropicAdapter } from './infrastructure/ai/anthropic-adapter.js';
 import { ZaiAdapter } from './infrastructure/ai/zai-adapter.js';
 import { BusinessConversationService } from './modules/commerce/business-chats/application/business-conversation.service.js';
@@ -1600,6 +1604,7 @@ export interface Container {
   readonly referralCommissions: ReferralCommissionService;
   /** WP9: the operator's read-only view of attributions and commissions. */
   readonly referralsRead: ReferralReadService;
+  readonly referralReconciliation: ReferralReconciliation;
   /** R11 B3: the customer's own invited-friends list (mini app), behind `referral_friends_list`. */
   readonly referralFriends: ReferralFriendsService;
   /** WP12's business reports, Super Admin only (`docs/wp12-business-analytics-audit.md`). */
@@ -3099,6 +3104,24 @@ export function createContainer(
    */
   const referralRepository = new DrizzleReferralRepository(database.db);
   const referralCommissionRepository = new DrizzleReferralCommissionRepository(database.db);
+  const referralReconciliation = new ReferralReconciliation({
+    evidence: reconciliationEvidence,
+    isOwner: async (scope, actor, tx) =>
+      actor.type === 'WEB_ADMIN' &&
+      actor.id !== null &&
+      actor.impersonation === undefined &&
+      (await admins.roleKeysFor(scope, actor.id as AdminId, tx)).includes(OWNER_ROLE_KEY),
+    commissions: referralCommissionRepository,
+    scopeActivity: tenants,
+    uow,
+    guard,
+    sessions,
+    audit,
+    opsLog,
+    clock,
+    ids,
+    idempotency,
+  });
   const referralProgram = new ReferralProgram({
     referrals: referralRepository,
     commissions: referralCommissionRepository,
@@ -5448,6 +5471,7 @@ export function createContainer(
    * and by nothing of its own. `docs/wp6-audit.md` §2.
    */
   const trialService = new TrialService({
+    telegramAdmins,
     grants: trialGrantRepository,
     overrides: trialOverrideRepository,
     orders: orderRepository,
@@ -7079,6 +7103,7 @@ export function createContainer(
       },
       // B14: a wallet credit's tracking code (receipt or gateway), from the payment's own row.
       paymentReferences: paymentRepository,
+      editGatewayTerminal: (scope, paymentId) => wizardScreens.refreshTerminal(scope, paymentId),
       /*
        * R11 B1: the mini app's notification centre keeps the words of a delivered message.
        * The tenant's own resolver, so an edited template is what is stored, exactly as it is
@@ -7286,7 +7311,10 @@ export function createContainer(
     uow,
     clock,
     ids,
-    scopeIsActive: (scope) => uow.run(scope, async (tx) => tenants.scopeIsActive(scope, tx)),
+    scopeIsActive: (scope, tx) =>
+      tx === undefined
+        ? uow.run(scope, (bound) => tenants.scopeIsActive(scope, bound))
+        : tenants.scopeIsActive(scope, tx),
     logger,
     marketingOptOut: marketingOptOutPolicy,
   });
@@ -8096,6 +8124,7 @@ export function createContainer(
     ['OPENAI', new OpenAiAdapter()],
     ['ANTHROPIC', new AnthropicAdapter()],
     ['ZAI', new ZaiAdapter()],
+    ['GOOGLE', new GeminiAdapter()],
   ]);
   const supportAiCredentials = new DrizzleSupportAiCredentialStore(
     database.db,
@@ -10425,6 +10454,7 @@ export function createContainer(
     referrals: referralProgram,
     referralCommissions: referralCommissionService,
     referralsRead: referralReadService,
+    referralReconciliation,
     referralFriends: referralFriendsService,
     reports: reportingService,
     operationsOverview,

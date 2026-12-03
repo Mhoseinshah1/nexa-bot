@@ -358,6 +358,7 @@ export function toItem(record: BroadcastRecord, counts: BroadcastCounts): Broadc
     audienceAsOf: record.audienceAsOf?.toISOString() ?? null,
     recipientCount: record.recipientCount,
     fingerprint: record.audienceFingerprint,
+    preparationError: record.preparationError,
     scheduledAt: record.scheduledAt?.toISOString() ?? null,
     counts,
     progressPercent:

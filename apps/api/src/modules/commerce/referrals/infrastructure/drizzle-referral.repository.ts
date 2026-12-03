@@ -455,14 +455,14 @@ export class DrizzleReferralCommissionRepository implements ReferralCommissionRe
           eq(orders.id, orderReferralCommissions.orderId),
         ),
       )
-      // A commission of an attribution the Mirza import carried is never settled: that
-      // referral is history (see `ReferralProgram.promise`, which never promises one).
       .innerJoin(
         referrals,
         and(
           eq(referrals.tenantId, orderReferralCommissions.tenantId),
           eq(referrals.id, orderReferralCommissions.referralId),
-          eq(referrals.source, 'NEXA'),
+          sql`(${referrals.source} = 'NEXA' OR
+                (${orders.origin} = 'STANDARD' AND ${orders.source} = 'NEXA'
+                 AND ${orders.createdAt} >= ${referrals.createdAt}))`,
         ),
       )
       .where(and(...conditions))

@@ -451,6 +451,12 @@ export interface CustomerSendResult {
   readonly messageId?: number;
 }
 
+export interface GatewayTerminalEdit {
+  readonly result: CustomerSendResult;
+  readonly templateKey: TemplateKey;
+  readonly values: TemplateValues;
+}
+
 /** R2: a message this bot sent, named for a keyboard removal or a deletion. */
 export interface CustomerMessageRef {
   readonly chatId: string;

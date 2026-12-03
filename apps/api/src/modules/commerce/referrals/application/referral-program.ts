@@ -378,7 +378,7 @@ export class ReferralProgram {
     tx: TransactionScope,
   ): Promise<void> {
     // A trial is not a purchase and earns nobody anything (plan §9.7).
-    if (!isDiscountablePurpose(order.purpose)) return;
+    if (order.origin !== 'STANDARD' || !isDiscountablePurpose(order.purpose)) return;
 
     const terms = await this.terms(scope, tx);
     if (!terms.active || terms.percent === null) return;
@@ -394,10 +394,13 @@ export class ReferralProgram {
 
     const referral = await this.deps.referrals.findByReferee(scope, order.customerId, tx);
     if (referral === null) return;
-    // An attribution the Mirza import carried is history: no commission is promised on a
-    // NEXA purchase of a customer Mirza referred, and none is ever earned from one.
-    if (referral.source !== 'NEXA') return;
-    const commissionScope = referralScopeOf(referral.trigger);
+    // Imported signup attributions keep their provenance and use the policy in force
+    // when the new purchase settles. Native attributions retain their original scope.
+    if (referral.source === 'MIRZA' && order.createdAt < referral.createdAt) return;
+    const commissionScope =
+      referral.source === 'MIRZA' && referral.trigger === 'ON_SIGNUP'
+        ? terms.scope
+        : referralScopeOf(referral.trigger);
     if (commissionScope === null) return;
 
     const referrer = await this.deps.customers.findById(scope, referral.referrerId as UserId, tx);

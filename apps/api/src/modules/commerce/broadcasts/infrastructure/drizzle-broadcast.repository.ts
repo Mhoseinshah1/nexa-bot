@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { sql, type SQL } from 'drizzle-orm';
 import {
   BROADCAST_FAILURE_STATES,
@@ -35,6 +36,7 @@ import type {
   BroadcastMediaInput,
   BroadcastMediaSource,
   BroadcastRecord,
+  BroadcastPreparationError,
   BroadcastRepository,
   ClaimedRecipient,
   PinOutcome,
@@ -59,6 +61,7 @@ interface BroadcastRow {
   frozen_audience_id: string | null;
   audience_definition: unknown;
   audience_hash: string;
+  preparation_error: BroadcastPreparationError | null;
   audience_as_of: Date | string | null;
   recipient_count: number | null;
   audience_fingerprint: string | null;
@@ -102,6 +105,7 @@ function toRecord(row: BroadcastRow): BroadcastRecord {
     frozenAudienceId: row.frozen_audience_id,
     audienceDefinition: canonicalAudienceDefinition(row.audience_definition),
     audienceHash: row.audience_hash,
+    preparationError: row.preparation_error,
     audienceAsOf: maybeDate(row.audience_as_of),
     recipientCount: row.recipient_count,
     audienceFingerprint: row.audience_fingerprint,
@@ -320,7 +324,7 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     return sql`SELECT b.id, b.title, b.state, b.pause_reason, b.content_kind, b.body, b.buttons,
                       b.purpose, b.source_chat_id, b.source_message_id::text AS source_message_id,
                       b.source_verified_at, b.pin, b.frozen_audience_id,
-                      b.audience_definition, b.audience_hash, b.audience_as_of, b.recipient_count,
+                      b.audience_definition, b.audience_hash, b.audience_as_of, b.recipient_count, b.preparation_error,
                       b.audience_fingerprint, b.scheduled_at, b.version,
                       b.created_by_admin_id AS created_by_id, ca.username AS created_by_username,
                       b.launched_by_admin_id AS launched_by_id, la.username AS launched_by_username,
@@ -546,86 +550,203 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
       ON CONFLICT DO NOTHING`);
   }
 
-  async materialise(
+  async captureAudience(
     scope: TenantContext,
-    id: string,
     evaluation: AudienceEvaluation,
-    now: Date,
+    frozenAudienceId: string | null,
     tx: TransactionScope,
   ) {
     const tenantId = requireTenantId(scope);
-    const at = now.toISOString();
-    /*
-     * The recipient identity is frozen HERE: the customer, the bot the message will go
-     * through and the chat. A customer who never wrote to a bot is recorded UNREACHABLE at
-     * once — part of the confirmed count, never silently dropped from it.
-     */
-    await this.exec(tx).execute(sql`
-      INSERT INTO broadcast_recipients (tenant_id, broadcast_id, customer_id, bot_instance_id,
-                                        chat_id, state, resolved_at, error_code, created_at,
-                                        updated_at)
-      SELECT ${tenantId}::uuid, ${id}::uuid, a.customer_id, a.bot_instance_id, a.chat_id,
-             CASE WHEN a.bot_instance_id IS NULL THEN 'UNREACHABLE' ELSE 'PENDING' END,
-             CASE WHEN a.bot_instance_id IS NULL THEN ${at}::timestamptz END,
-             CASE WHEN a.bot_instance_id IS NULL THEN 'broadcast.no_bot_recorded' END,
-             ${at}::timestamptz, ${at}::timestamptz
-        FROM (${audienceCustomersQuery(evaluation)}) a`);
-    const [row] = await this.rows<{ count: number; fingerprint: string }>(
-      sql`SELECT count(*)::int AS count, ${fingerprintOf(sql`r.customer_id`)} AS fingerprint
-            FROM broadcast_recipients r
-           WHERE r.tenant_id = ${tenantId}::uuid AND r.broadcast_id = ${id}::uuid`,
+    const members =
+      frozenAudienceId === null
+        ? audienceCustomersQuery(evaluation)
+        : sql`SELECT customer_id, bot_instance_id, chat_id FROM frozen_audience_members
+             WHERE tenant_id = ${tenantId}::uuid AND frozen_audience_id = ${frozenAudienceId}::uuid
+               AND service_id IS NULL`;
+    const rows = await this.rows<{ destinations: string; count: number; ids: string }>(
+      sql`WITH numbered AS (
+            SELECT customer_id, bot_instance_id, chat_id,
+                   (row_number() OVER (ORDER BY customer_id) - 1) / 1000 AS ordinal
+              FROM (${members}) members
+          )
+          SELECT json_agg(json_build_object(
+                   'customer_id', customer_id, 'bot_instance_id', bot_instance_id, 'chat_id', chat_id
+                 ))::text AS destinations, count(*)::int AS count,
+                 string_agg(customer_id::text, ',' ORDER BY customer_id) AS ids
+            FROM numbered GROUP BY ordinal ORDER BY ordinal`,
       tx,
     );
-    return { count: row?.count ?? 0, fingerprint: row?.fingerprint ?? '' };
+    // Same fingerprint as fingerprintOf, streamed across ordered chunks.
+    const fingerprint = createHash('md5');
+    let count = 0;
+    for (const row of rows) {
+      if (count > 0) fingerprint.update(',');
+      fingerprint.update(row.ids);
+      count += row.count;
+    }
+    return {
+      count,
+      fingerprint: fingerprint.digest('hex'),
+      chunks: rows.map((row) => row.destinations),
+    };
   }
 
-  async materialiseFromFrozen(
+  async materialiseChunk(
     scope: TenantContext,
     id: string,
-    frozenAudienceId: string,
-    input: { readonly excludeMarketingOptOuts: boolean; readonly now: Date },
+    destinations: string,
+    now: Date,
     tx: TransactionScope,
-  ) {
+  ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
-    const at = input.now.toISOString();
-    /*
-     * A COPY of the frozen members: the customer, the bot and the chat as they were frozen.
-     * Two live facts are decided at once, each recorded as its own resolved row rather than
-     * dropped from the count: no bot to reach (UNREACHABLE, as the live materialisation
-     * records it) and, for a MARKETING send, a customer who has opted out since (SKIPPED).
-     */
-    const optedOut = input.excludeMarketingOptOuts
-      ? sql`c.marketing_opt_out_at IS NOT NULL`
-      : sql`false`;
-    await this.exec(tx).execute(sql`
-      INSERT INTO broadcast_recipients (tenant_id, broadcast_id, customer_id, bot_instance_id,
-                                        chat_id, state, resolved_at, error_code, created_at,
-                                        updated_at)
-      SELECT ${tenantId}::uuid, ${id}::uuid, m.customer_id, m.bot_instance_id, m.chat_id,
-             CASE WHEN ${optedOut} THEN 'SKIPPED'
-                  WHEN m.bot_instance_id IS NULL THEN 'UNREACHABLE' ELSE 'PENDING' END,
-             CASE WHEN ${optedOut} OR m.bot_instance_id IS NULL THEN ${at}::timestamptz END,
-             CASE WHEN ${optedOut} THEN 'broadcast.marketing_opted_out'
-                  WHEN m.bot_instance_id IS NULL THEN 'broadcast.no_bot_recorded' END,
-             ${at}::timestamptz, ${at}::timestamptz
-        FROM frozen_audience_members m
-        JOIN customers c ON c.tenant_id = m.tenant_id AND c.id = m.customer_id
-       WHERE m.tenant_id = ${tenantId}::uuid AND m.frozen_audience_id = ${frozenAudienceId}::uuid
-         AND m.service_id IS NULL`);
-    const [row] = await this.rows<{ count: number; fingerprint: string }>(
-      sql`SELECT count(*)::int AS count, ${fingerprintOf(sql`r.customer_id`)} AS fingerprint
-            FROM broadcast_recipients r
-           WHERE r.tenant_id = ${tenantId}::uuid AND r.broadcast_id = ${id}::uuid`,
+    const at = now.toISOString();
+    const [result] = await this.rows<{ complete: boolean }>(
+      sql`WITH destinations AS (
+            SELECT * FROM jsonb_to_recordset(${destinations}::jsonb)
+              AS a(customer_id uuid, bot_instance_id uuid, chat_id text)
+          ), eligible AS (
+            SELECT a.*
+              FROM destinations a
+              JOIN customers c ON c.tenant_id = ${tenantId}::uuid AND c.id = a.customer_id
+              LEFT JOIN bot_instances b ON b.tenant_id = ${tenantId}::uuid AND b.id = a.bot_instance_id
+             WHERE (a.bot_instance_id IS NULL OR b.id IS NOT NULL)
+               AND NOT EXISTS (
+                 SELECT 1 FROM broadcast_recipients r WHERE r.tenant_id = ${tenantId}::uuid
+                   AND r.broadcast_id = ${id}::uuid AND r.customer_id = a.customer_id
+               )
+          ), written AS (
+            INSERT INTO broadcast_recipients (tenant_id, broadcast_id, customer_id, bot_instance_id,
+                                              chat_id, state, resolved_at, error_code, created_at, updated_at)
+            SELECT ${tenantId}::uuid, ${id}::uuid, a.customer_id, a.bot_instance_id, a.chat_id,
+                   CASE WHEN a.bot_instance_id IS NULL THEN 'UNREACHABLE' ELSE 'PENDING' END,
+                   CASE WHEN a.bot_instance_id IS NULL THEN ${at}::timestamptz END,
+                   CASE WHEN a.bot_instance_id IS NULL THEN 'broadcast.no_bot_recorded' END,
+                   ${at}::timestamptz, ${at}::timestamptz
+              FROM eligible a
+             WHERE (SELECT count(DISTINCT customer_id) FROM eligible) = (SELECT count(*) FROM destinations)
+            RETURNING 1
+          )
+          SELECT (SELECT count(*) FROM written) = (SELECT count(*) FROM destinations) AS complete`,
       tx,
     );
-    return { count: row?.count ?? 0, fingerprint: row?.fingerprint ?? '' };
+    return result?.complete === true;
+  }
+
+  async stageAudience(
+    scope: TenantContext,
+    id: string,
+    chunks: readonly string[],
+    tx: TransactionScope,
+  ): Promise<void> {
+    await this.exec(tx).execute(sql`
+      INSERT INTO broadcast_preparation_chunks (tenant_id, broadcast_id, ordinal, destinations)
+      SELECT ${requireTenantId(scope)}::uuid, ${id}::uuid, ordinal::int, destinations::jsonb
+        FROM unnest(${sql.param([...chunks])}::text[]) WITH ORDINALITY AS c(destinations, ordinal)
+    `);
+  }
+
+  async prepareNextBatch(
+    scope: TenantContext,
+    now: Date,
+    tx: TransactionScope,
+  ): ReturnType<BroadcastRepository['prepareNextBatch']> {
+    const tenantId = requireTenantId(scope);
+    const at = now.toISOString();
+    const [job] = await this.rows<{
+      id: string;
+      cleaning: boolean;
+      scheduled_at: Date | null;
+      recipient_count: number;
+      audience_fingerprint: string;
+    }>(
+      sql`SELECT id, preparation_cleanup AS cleaning, scheduled_at, recipient_count, audience_fingerprint
+            FROM broadcasts
+           WHERE tenant_id = ${tenantId}::uuid AND (state = 'PREPARING' OR preparation_cleanup)
+           ORDER BY updated_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+      tx,
+    );
+    if (job === undefined) return null;
+    const match = sql`tenant_id = ${tenantId}::uuid AND broadcast_id = ${job.id}::uuid`;
+    const broadcast = sql`tenant_id = ${tenantId}::uuid AND id = ${job.id}::uuid`;
+    if (job.cleaning) {
+      // No recipient in these broadcasts was exposed to the dispatcher.
+      const removed = await this.rows<{ customer_id: string }>(
+        sql`DELETE FROM broadcast_recipients WHERE ${match} AND customer_id IN (
+              SELECT customer_id FROM broadcast_recipients WHERE ${match} LIMIT 1000
+            ) RETURNING customer_id`,
+        tx,
+      );
+      await this.exec(tx).execute(sql`UPDATE broadcasts
+        SET preparation_cleanup = ${removed.length === 1000}, updated_at = ${at}::timestamptz
+        WHERE ${broadcast}`);
+      return { id: job.id };
+    }
+
+    const [chunk] = await this.rows<{ ordinal: number; destinations: string }>(
+      sql`SELECT ordinal, destinations::text FROM broadcast_preparation_chunks
+           WHERE ${match} ORDER BY ordinal LIMIT 1`,
+      tx,
+    );
+    let error: BroadcastPreparationError | undefined;
+    if (chunk !== undefined) {
+      if (await this.materialiseChunk(scope, job.id, chunk.destinations, now, tx)) {
+        await this.exec(tx).execute(sql`DELETE FROM broadcast_preparation_chunks
+          WHERE ${match} AND ordinal = ${chunk.ordinal}`);
+        await this.exec(tx).execute(sql`UPDATE broadcasts SET updated_at = ${at}::timestamptz
+          WHERE ${broadcast}`);
+        return { id: job.id };
+      }
+      error = 'recipient_unavailable';
+    } else {
+      const [actual] = await this.rows<{ count: number; fingerprint: string }>(
+        sql`SELECT count(*)::int AS count, ${fingerprintOf(sql`customer_id`)} AS fingerprint
+              FROM broadcast_recipients WHERE ${match}`,
+        tx,
+      );
+      if (
+        actual?.count !== job.recipient_count ||
+        actual.fingerprint !== job.audience_fingerprint
+      ) {
+        error = 'snapshot_mismatch';
+      }
+    }
+
+    const to =
+      error !== undefined
+        ? 'PREPARATION_FAILED'
+        : job.scheduled_at !== null
+          ? 'SCHEDULED'
+          : 'SENDING';
+    // A missing destination leaves its entire chunk intact. A mismatched final snapshot
+    // has no reliable continuation and can only be replaced by a newly confirmed audience.
+    if (error === 'snapshot_mismatch') await this.cancelPreparation(scope, job.id, tx);
+    await this.exec(tx).execute(sql`UPDATE broadcasts
+      SET state = ${to}, preparation_error = ${error ?? null}, updated_at = ${at}::timestamptz,
+          version = version + ${error === undefined ? 0 : 1},
+          started_at = CASE WHEN ${to} = 'SENDING' THEN ${at}::timestamptz END
+      WHERE ${broadcast}`);
+    return { id: job.id, to, ...(error === undefined ? {} : { error }) } as const;
+  }
+
+  async cancelPreparation(scope: TenantContext, id: string, tx: TransactionScope) {
+    const tenantId = requireTenantId(scope);
+    await this.exec(tx).execute(sql`DELETE FROM broadcast_preparation_chunks
+      WHERE tenant_id = ${tenantId}::uuid AND broadcast_id = ${id}::uuid`);
+    await this.exec(tx).execute(sql`UPDATE broadcasts SET preparation_cleanup = true
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid`);
+  }
+
+  async resetPreparation(scope: TenantContext, id: string, tx: TransactionScope): Promise<void> {
+    const match = sql`tenant_id = ${requireTenantId(scope)}::uuid AND broadcast_id = ${id}::uuid`;
+    await this.exec(tx).execute(sql`DELETE FROM broadcast_preparation_chunks WHERE ${match}`);
+    await this.exec(tx).execute(sql`DELETE FROM broadcast_recipients WHERE ${match}`);
   }
 
   async markLaunched(
     scope: TenantContext,
     id: string,
     input: {
-      readonly to: 'SENDING' | 'SCHEDULED';
+      readonly to: 'SENDING' | 'SCHEDULED' | 'PREPARING';
       readonly scheduledAt: Date | null;
       readonly asOf: Date;
       readonly count: number;
@@ -639,14 +760,15 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     const at = input.now.toISOString();
     const rows = await this.rows<{ id: string }>(
       sql`UPDATE broadcasts
-             SET state = ${input.to}, scheduled_at = ${input.scheduledAt?.toISOString() ?? null}::timestamptz,
+             SET state = ${input.to}, preparation_error = NULL, preparation_cleanup = false,
+                 scheduled_at = ${input.scheduledAt?.toISOString() ?? null}::timestamptz,
                  audience_as_of = ${input.asOf.toISOString()}::timestamptz,
                  recipient_count = ${input.count}, audience_fingerprint = ${input.fingerprint},
                  launched_by_admin_id = ${input.launchedByAdminId}::uuid,
                  launched_at = ${at}::timestamptz,
                  started_at = CASE WHEN ${input.to} = 'SENDING' THEN ${at}::timestamptz END,
                  updated_at = ${at}::timestamptz
-           WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid AND state = 'DRAFT'
+           WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid AND state IN ('DRAFT', 'PREPARATION_FAILED')
        RETURNING id`,
       tx,
     );
@@ -666,6 +788,7 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     const rows = await this.rows<{ id: string }>(
       sql`UPDATE broadcasts
              SET state = ${to},
+                 preparation_error = CASE WHEN ${to} = 'PREPARING' THEN NULL ELSE preparation_error END,
                  pause_reason = ${to === 'PAUSED' ? (input.pauseReason ?? 'OPERATOR') : null},
                  paused_at = CASE WHEN ${to} = 'PAUSED' THEN ${at} ELSE paused_at END,
                  started_at = CASE WHEN ${to} = 'SENDING' THEN coalesce(started_at, ${at})
@@ -675,6 +798,11 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
                  updated_at = ${at}
            WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
              AND state = ANY(${sql.param([...from])}::text[])
+             AND (${to} <> 'PREPARING' OR (
+               NOT preparation_cleanup AND preparation_error = 'recipient_unavailable'
+               AND EXISTS (SELECT 1 FROM broadcast_preparation_chunks c
+                 WHERE c.tenant_id = broadcasts.tenant_id AND c.broadcast_id = broadcasts.id)
+             ))
        RETURNING id`,
       tx,
     );

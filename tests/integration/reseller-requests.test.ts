@@ -138,6 +138,67 @@ describe('reseller requests (PR-2)', () => {
     return rowsNow[rowsNow.length - 1]?.id as string;
   }
 
+  it('requests the current questionnaire for the same old application and preserves its history', async () => {
+    await saveQuestions([]);
+    const id = await fileRequestWithoutAnswers();
+    const [before] = await requestsOf();
+    expect(before?.answers).toEqual([]);
+    await saveQuestions([
+      { text: 'لطفاً کسب و کارتان را معرفی کنید', required: true, maxLength: 500 },
+      { text: 'اختیاری', required: false, maxLength: 100 },
+    ]);
+    const invitation = {
+      requestId: id,
+      text: 'پرسش‌نامه را از منوی نمایندگی تکمیل کنید',
+      requestQuestionnaire: true as const,
+      idempotencyKey: key(),
+    };
+    const written = await c().resellerRequests.postMessage(tenantA, f.owner, invitation);
+    const replay = await c().resellerRequests.postMessage(tenantA, f.owner, invitation);
+    expect(replay.message.id).toBe(written.message.id);
+    expect(replay.replayed).toBe(true);
+    await saveQuestions([{ text: 'سؤال جدید', required: true, maxLength: 100 }]);
+    const intro = await say(f, LABEL, TG.customer);
+    expect(intro.replyKey).toBe('bot.reseller_request.intro');
+    const customer = { customerId: f.customer, botInstanceId: BOT_A, draftId: written.message.id };
+    const longAnswer = 'فروشگاه اینترنتی محصولات ایرانی '.repeat(10).trim();
+    await c().resellerRequests.step(tenantA, systemActor('questionnaire-answer'), {
+      ...customer,
+      action: 'ANSWER',
+      text: longAnswer,
+    });
+    await c().resellerRequests.step(tenantA, systemActor('questionnaire-skip'), {
+      ...customer,
+      action: 'SKIP',
+    });
+    const submission = { ...customer, idempotencyKey: key() };
+    expect(
+      await c().resellerRequests.submit(tenantA, systemActor('questionnaire-submit'), submission),
+    ).toMatchObject({ kind: 'FILED', request: { id }, replayed: false });
+    expect(
+      await c().resellerRequests.submit(tenantA, systemActor('questionnaire-replay'), submission),
+    ).toMatchObject({ kind: 'FILED', request: { id }, replayed: true });
+    expect(await requestsOf()).toMatchObject([
+      {
+        id,
+        status: 'PENDING',
+        answers: [
+          { text: 'لطفاً کسب و کارتان را معرفی کنید', answer: longAnswer, required: true },
+          { text: 'اختیاری', answer: null, required: false },
+        ],
+      },
+    ]);
+    expect((await c().resellerRequests.get(tenantA, f.owner, id)).messages).toHaveLength(1);
+  });
+
+  async function fileRequestWithoutAnswers(): Promise<string> {
+    const draft = await begin();
+    await step('x', draft);
+    const [request] = await requestsOf();
+    if (request === undefined) throw new Error('Expected the original application');
+    return request.id;
+  }
+
   /** A tap on a log message's button, as a Telegram group sends it. */
   function groupTap(data: string, telegramUserId: string) {
     const id = 880_000 + (n += 1);

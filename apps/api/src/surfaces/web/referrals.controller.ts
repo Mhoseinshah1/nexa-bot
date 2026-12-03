@@ -1,10 +1,11 @@
-import { Controller, Get, Inject, Param, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
   REFERRAL_ROUTES,
   referralCommissionListQuerySchema,
   referralListQuerySchema,
+  referralReconciliationApplySchema,
   type CustomerReferralResponse,
   type ReferralCommissionListResponse,
   type ReferralCommissionSummaryResponse,
@@ -24,9 +25,8 @@ import type {
 /**
  * Referral attributions and commissions, over HTTP (`docs/wp9-referral-audit.md` F10).
  *
- * READ-ONLY: three GETs and no write, because there is no administrative write to an
- * attribution or a commission. Authentication here; `referrals.view` is charged by
- * `ReferralReadService`, so nothing is protected by the Web Admin not drawing a page.
+ * Listing uses the read service. Historical reconciliation uses an owner-only,
+ * reviewed plan and leaves financial settlement to the commission worker.
  *
  * Every path is a literal, never a client URL builder called with `':id'`.
  */
@@ -80,6 +80,22 @@ export class ReferralsController {
       commissions: result.items.map(toCommissionSummary),
       nextCursor: result.next === null ? null : encodeKeysetCursor(result.next),
     };
+  }
+
+  @Get(REFERRAL_ROUTES.reconciliation)
+  async reconciliation(@Req() request: FastifyRequest) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.referralReconciliation.dryRun(scope, actor);
+  }
+
+  @Post(REFERRAL_ROUTES.reconciliation)
+  async applyReconciliation(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.referralReconciliation.apply(
+      scope,
+      actor,
+      referralReconciliationApplySchema.parse(body),
+    );
   }
 
   @Get('users/:id/referral')

@@ -229,6 +229,33 @@
 
 /* --- the reseller-request thread ------------------------------------------------------ */
 
+.rr-detail-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--gap, 16px);
+  align-items: start;
+}
+
+.rr-detail-layout > .stack {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .rr-detail-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rr-message {
+    max-inline-size: 100%;
+  }
+}
+
+.rr-answers {
+  margin: 0;
+  padding-inline-start: 1.5rem;
+}
+
 .rr-thread {
   display: grid;
   gap: 10px;
@@ -262,8 +289,9 @@
 
 .rr-answer {
   display: grid;
-  gap: 2px;
-  padding-block: 8px;
+  justify-items: start;
+  gap: 8px;
+  padding-block: 14px;
   border-block-end: 1px solid var(--line);
 }
 

@@ -891,7 +891,7 @@ export function gatewayAttemptScreen(
    * and closed tests because a review window may be what the invoice is inside when the
    * provider finds the mismatch.
    */
-  if (cardFacts !== null && invoice.creationState === 'CREATED') {
+  if (payment.state === 'PENDING' && cardFacts !== null && invoice.creationState === 'CREATED') {
     const needed = providerNeedScreen(payment, invoice, orderId, at, cardFacts);
     if (needed !== null) return needed;
   }
@@ -1112,6 +1112,7 @@ export function gatewayAttemptScreen(
                   : (PROVIDER_PAY_BUTTON_KEYS[invoice.provider] ?? 'payment.gateway_pay'),
               ),
               url: link,
+              paymentMethod: invoice.provider,
             },
           ]
         : []),

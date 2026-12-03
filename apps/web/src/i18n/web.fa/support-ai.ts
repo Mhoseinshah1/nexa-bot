@@ -50,6 +50,7 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sai_provider_openai': 'OpenAI',
   'web.sai_provider_anthropic': 'Anthropic',
   'web.sai_provider_zai': 'Z.AI',
+  'web.sai_provider_google': 'گوگل جمینای',
   'web.sai_model': 'شناسهٔ مدل',
   'web.sai_vision': 'اجازهٔ خواندن تصویر (برای مدل‌هایی که پشتیبانی می‌کنند)',
   // Hotfix: the automatic-reply allowlist and confidence floor on «دستیار هوشمند پشتیبانی».
@@ -300,6 +301,7 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sai_outcome_refused': 'ارائه‌دهنده پاسخ را رد کرد',
   'web.sai_outcome_timeout': 'پایان مهلت',
   'web.sai_usage': 'مصرف',
+  'web.sai_cost_estimate': 'برآورد هزینهٔ استاندارد Gemini',
   'web.sai_usage_hint': 'خلاصهٔ فراخوانی‌ها؛ هیچ پرسش یا پاسخی ذخیره نمی‌شود.',
   'web.sai_usage_since': 'از',
   'web.sai_usage_empty': 'هنوز فراخوانی‌ای ثبت نشده است.',

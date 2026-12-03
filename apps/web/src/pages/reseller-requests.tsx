@@ -24,9 +24,9 @@ import {
   saveResellerRequestQuestions,
 } from '../api/client';
 import { errorText } from '../error-text';
-import { formatTimestamp } from '../format';
+import { formatNumber, formatTimestamp } from '../format';
 import { t } from '../i18n/web.fa';
-import { setQuery, useLinkHandler, type Route } from '../router';
+import { navigate, setQuery, useLinkHandler, type Route } from '../router';
 import { useSubmissionKey } from '../submission-key';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -203,18 +203,30 @@ function RequestsList({ route, denied }: { route: Route; denied: boolean }) {
     },
     { key: 'status', header: t('web.status'), render: (row) => <StatusBadge row={row} /> },
     {
-      key: 'last',
-      header: t('web.rr_col_last'),
-      render: (row) => (
-        <span className="nowrap muted">
-          {row.lastMessageAt === null ? '—' : formatTimestamp(row.lastMessageAt)}
-        </span>
-      ),
+      key: 'completion',
+      header: t('web.rr_answers'),
+      render: (row) =>
+        row.questionnaire === undefined || row.questionnaire.total === 0 ? (
+          '—'
+        ) : (
+          <span>
+            {formatNumber(row.questionnaire.answered)} / {formatNumber(row.questionnaire.total)}
+          </span>
+        ),
     },
     {
       key: 'created',
       header: t('web.rr_col_created'),
-      render: (row) => <span className="nowrap muted">{formatTimestamp(row.createdAt)}</span>,
+      render: (row) => <span className="muted">{formatTimestamp(row.createdAt)}</span>,
+    },
+    {
+      key: 'detail',
+      header: t('web.rr_detail_action'),
+      render: (row) => (
+        <a href={`/reseller-requests/${encodeURIComponent(row.id)}`} onClick={onLink}>
+          {t('web.rr_detail_action')}
+        </a>
+      ),
     },
   ];
 
@@ -259,6 +271,7 @@ function RequestsList({ route, denied }: { route: Route; denied: boolean }) {
           columns={columns}
           rows={rows}
           rowKey={(row) => row.id}
+          onRowActivate={(row) => navigate(`/reseller-requests/${encodeURIComponent(row.id)}`)}
         />
         <CursorPager
           order="newest-first"
@@ -512,20 +525,40 @@ export function ResellerRequestDetailPage({
       />
       <StateSwitch query={request} denied={denied}>
         {data !== undefined && (
-          <div className="two-col ops-sticky-cols">
+          <div className="rr-detail-layout">
             <div className="stack">
               <Card title={t('web.rr_answers')}>
                 {data.answers.length === 0 && (
                   <Empty variant="compact" title={t('web.rr_no_answers')} />
                 )}
-                {data.answers.map((one) => (
-                  <div className="rr-answer" key={one.questionId}>
-                    <span className="muted small">{one.text}</span>
-                    <span className="rr-answer-text">
-                      {one.answer ?? <span className="muted">{t('web.rr_answer_skipped')}</span>}
-                    </span>
-                  </div>
-                ))}
+                {data.answers.length === 0 && mayEdit && data.status === 'PENDING' && (
+                  <QuestionnaireAction id={data.id} />
+                )}
+                {data.answers.length > 0 && (
+                  <ol className="rr-answers">
+                    {data.answers.map((one) => (
+                      <li className="rr-answer" key={one.questionId}>
+                        <span className="strong rr-answer-text" dir="auto">
+                          {one.text}
+                        </span>
+                        <Badge tone={one.answer !== null ? 'ok' : 'neutral'}>
+                          {t(
+                            one.answer !== null
+                              ? 'web.rr_answer_completed'
+                              : one.required
+                                ? 'web.rr_answer_unanswered'
+                                : 'web.rr_answer_skipped',
+                          )}
+                        </Badge>
+                        {one.answer !== null && (
+                          <span className="rr-answer-text" dir="auto">
+                            {one.answer}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                )}
               </Card>
               <ThreadCard messages={data.messages} />
               {data.status === 'PENDING' ? (
@@ -550,6 +583,10 @@ export function ResellerRequestDetailPage({
                     ],
                     [t('web.rr_services_count'), data.servicesCount],
                     [t('web.rr_col_created'), formatTimestamp(data.createdAt)],
+                    [
+                      t('web.rr_col_last'),
+                      data.lastMessageAt === null ? '—' : formatTimestamp(data.lastMessageAt),
+                    ],
                     ...(data.decidedAt === null
                       ? []
                       : ([[t('web.rr_decided_at'), formatTimestamp(data.decidedAt)]] as [
@@ -577,6 +614,59 @@ export function ResellerRequestDetailPage({
         )}
       </StateSwitch>
     </>
+  );
+}
+
+function QuestionnaireAction({ id }: { id: string }) {
+  const queries = useQueryClient();
+  const submission = useSubmissionKey();
+  const [asked, setAsked] = useState(false);
+  const [sent, setSent] = useState(false);
+  const text = t('web.rr_questionnaire_invitation');
+  const request = useMutation({
+    mutationFn: () =>
+      messageResellerRequest({
+        id,
+        idempotencyKey: submission.current({ id, text }),
+        text,
+        requestQuestionnaire: true,
+      }),
+    onSuccess: () => {
+      setAsked(false);
+      setSent(true);
+      void queries.invalidateQueries({ queryKey: ['reseller-request', id] });
+    },
+  });
+  return (
+    <div className="stack">
+      {sent ? (
+        <Banner tone="info">{t('web.rr_questionnaire_requested')}</Banner>
+      ) : (
+        <div>
+          <Button disabled={request.isPending} onClick={() => setAsked(true)}>
+            {t('web.rr_questionnaire_request')}
+          </Button>
+        </div>
+      )}
+      {asked && (
+        <ConfirmDialog
+          title={t('web.rr_questionnaire_request')}
+          question={text}
+          confirmLabel={t('web.rr_questionnaire_request')}
+          cancelLabel={t('web.cb_cancel')}
+          onConfirm={() => {
+            setAsked(false);
+            request.mutate();
+          }}
+          onCancel={() => setAsked(false)}
+        />
+      )}
+      {request.error !== null && (
+        <Banner tone="danger">
+          {errorText(request.error)} <ErrorRef error={request.error} />
+        </Banner>
+      )}
+    </div>
   );
 }
 

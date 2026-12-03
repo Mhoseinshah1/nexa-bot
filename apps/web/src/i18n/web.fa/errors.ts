@@ -34,8 +34,15 @@ export const WEB_FA_ERRORS = {
   'web.rr_empty_hint': 'وقتی مشتری از ربات درخواست نمایندگی بدهد، اینجا دیده می‌شود.',
   'web.rr_detail': 'درخواست نمایندگی',
   'web.rr_answers': 'پاسخ‌های متقاضی',
-  'web.rr_no_answers': 'سؤالی تعریف نشده بود؛ متقاضی پاسخی نداده است.',
-  'web.rr_answer_skipped': 'پاسخ داده نشد',
+  'web.rr_no_answers': 'پاسخی برای این درخواست ثبت نشده است.',
+  'web.rr_detail_action': 'مشاهدهٔ درخواست',
+  'web.rr_answer_completed': 'پاسخ داده شده',
+  'web.rr_answer_skipped': 'رد شده (اختیاری)',
+  'web.rr_answer_unanswered': 'بی‌پاسخ',
+  'web.rr_questionnaire_request': 'درخواست تکمیل پرسش‌نامه',
+  'web.rr_questionnaire_requested': 'درخواست تکمیل پرسش‌نامه ثبت شد.',
+  'web.rr_questionnaire_invitation':
+    'لطفاً از منوی اصلی ربات، بخش درخواست نمایندگی را باز کنید و پرسش‌نامهٔ همین درخواست را تکمیل کنید.',
   'web.rr_summary': 'خلاصه',
   'web.rr_services_count': 'تعداد سرویس‌ها',
   'web.rr_decided_at': 'زمان تصمیم',
@@ -602,6 +609,12 @@ export const WEB_FA_ERRORS = {
   'web.err_commerce_receipt_unavailable': 'فایل رسید در دسترس نیست.',
   'web.err_commerce_receipt_window_expired': 'مهلت ارسال رسید تمام شده است.',
   'web.err_commerce_referral_gift_disabled': 'هدیهٔ معرفی غیرفعال است.',
+  'web.err_referral_reconciliation_inactive':
+    'در وضعیت فعلی سامانه نمی‌توان طرح تسویهٔ کمیسیون‌های معرفی را اعمال کرد.',
+  'web.err_referral_reconciliation_owner_required':
+    'فقط مالک سامانه می‌تواند طرح تسویهٔ کمیسیون‌های معرفی را تأیید کند.',
+  'web.err_referral_reconciliation_plan_changed':
+    'طرح تسویه تغییر کرده یا سفارشی برای تسویه ندارد. گزارش تازه را بررسی کنید.',
   'web.err_commerce_refund_exceeds_refundable': 'مبلغ بازپرداخت بیشتر از مبلغ قابل بازپرداخت است.',
   'web.err_commerce_refund_not_found': 'بازپرداخت پیدا نشد.',
   'web.err_commerce_refund_not_permitted': 'بازپرداخت این پرداخت مجاز نیست.',

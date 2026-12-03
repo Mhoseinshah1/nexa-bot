@@ -210,6 +210,12 @@ export const resellerRequestSummarySchema = z.object({
   createdAt: iso,
   decidedAt: iso.nullable(),
   lastMessageAt: iso.nullable(),
+  questionnaire: z
+    .object({
+      answered: z.number().int().nonnegative(),
+      total: z.number().int().nonnegative(),
+    })
+    .optional(),
 });
 export type ResellerRequestSummary = z.infer<typeof resellerRequestSummarySchema>;
 
@@ -251,6 +257,7 @@ export type ResellerRequestDetailResponse = z.infer<typeof resellerRequestDetail
 export const resellerRequestMessageRequestSchema = z.object({
   idempotencyKey,
   text: z.string().trim().min(1).max(RESELLER_REQUEST_MESSAGE_MAX),
+  requestQuestionnaire: z.literal(true).optional(),
 });
 export const resellerRequestApproveRequestSchema = z.object({
   idempotencyKey,

@@ -63,6 +63,7 @@ export class ResellerRequestsController {
         customerUsername: item.customerUsername,
         status: item.request.status,
         conversing: item.conversing,
+        questionnaire: questionnaireOf(item.request),
         createdAt: item.request.createdAt.toISOString(),
         decidedAt: item.request.decidedAt?.toISOString() ?? null,
         lastMessageAt: item.request.lastMessageAt?.toISOString() ?? null,
@@ -204,6 +205,7 @@ export class ResellerRequestsController {
       decidedAt: r.decidedAt?.toISOString() ?? null,
       lastMessageAt: r.lastMessageAt?.toISOString() ?? null,
       answers: [...r.answers],
+      questionnaire: questionnaireOf(r),
       reason: r.reason,
       decidedByName: detail.decidedByName,
       tierId: r.tierId,
@@ -228,5 +230,12 @@ function questionView(question: QuestionRecord) {
     text: question.text,
     required: question.required,
     maxLength: question.maxLength,
+  };
+}
+
+function questionnaireOf(request: RequestRecord) {
+  return {
+    answered: request.answers.filter((answer) => answer.answer !== null).length,
+    total: request.answers.length,
   };
 }

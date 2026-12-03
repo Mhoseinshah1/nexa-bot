@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SupportAiOutcomeKind } from '@nexa/contracts';
 import { AnthropicAdapter } from '../../apps/api/src/infrastructure/ai/anthropic-adapter';
+import { GeminiAdapter } from '../../apps/api/src/infrastructure/ai/gemini-adapter';
 import { OpenAiAdapter } from '../../apps/api/src/infrastructure/ai/openai-adapter';
 import { ZaiAdapter, ZAI_BASE_URLS } from '../../apps/api/src/infrastructure/ai/zai-adapter';
 import {
@@ -231,6 +232,54 @@ const zaiWire: Wire = {
   overloaded: { status: 503, body: { error: { code: '500', message: 'busy' } } },
 };
 
+function geminiAnswer(text: string, finishReason = 'STOP'): Fixture {
+  return {
+    status: 200,
+    body: {
+      modelVersion: 'gemini-3.5-flash-lite',
+      candidates: [
+        {
+          finishReason,
+          content: { parts: [{ text: 'Internal reasoning', thought: true }, { text }] },
+        },
+      ],
+      usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 12, thoughtsTokenCount: 18 },
+    },
+  };
+}
+
+const geminiWire: Wire = {
+  ok: (json) => geminiAnswer(JSON.stringify(json)),
+  refusal: { status: 200, body: { promptFeedback: { blockReason: 'SAFETY' } } },
+  truncated: geminiAnswer('{"text":', 'MAX_TOKENS'),
+  truncatedParseable: geminiAnswer('{}', 'MAX_TOKENS'),
+  notJson: geminiAnswer('سلام'),
+  authFailed: {
+    status: 400,
+    body: {
+      error: {
+        status: 'INVALID_ARGUMENT',
+        details: [{ reason: 'API_KEY_INVALID' }],
+      },
+    },
+  },
+  quota: {
+    status: 429,
+    body: {
+      error: {
+        status: 'RESOURCE_EXHAUSTED',
+        details: [{ violations: [{ quotaId: 'RequestsPerDayPerProjectPerModel' }] }],
+      },
+    },
+  },
+  rateLimited: {
+    status: 429,
+    body: { error: { status: 'RESOURCE_EXHAUSTED' } },
+    headers: { 'retry-after': '2' },
+  },
+  overloaded: { status: 503, body: { error: { status: 'UNAVAILABLE' } } },
+};
+
 const request: Omit<SupportAiRequest, 'model' | 'timeoutMs'> = {
   system: 'You are NEXA support.',
   messages: [{ role: 'user', text: 'اینترنت وصل نمی‌شود' }],
@@ -268,6 +317,7 @@ const suites: {
     make: (fetch) => new AnthropicAdapter({ fetch, now: () => 0 }),
   },
   { name: 'Z.AI', wire: zaiWire, make: (fetch) => new ZaiAdapter({ fetch, now: () => 0 }) },
+  { name: 'Gemini', wire: geminiWire, make: (fetch) => new GeminiAdapter({ fetch, now: () => 0 }) },
 ];
 
 describe.each(suites)('the $name adapter honours the provider contract', ({ wire, make }) => {
@@ -365,6 +415,85 @@ describe.each(suites)('the $name adapter honours the provider contract', ({ wire
 });
 
 describe('provider-specific wire details', () => {
+  it('Gemini sends Persian text and images with a closed JSON schema and normalizes thinking tokens', async () => {
+    const fetch = fetchAnswering(geminiWire.ok(decision));
+    const adapter = new GeminiAdapter({ fetch });
+    const answer = await adapter.generate(
+      { apiKey: KEY, region: null },
+      {
+        ...request,
+        model: 'gemini-3.5-flash-lite',
+        timeoutMs: 1000,
+        messages: [
+          { role: 'assistant', text: 'سلام' },
+          { role: 'user', text: 'تصویر خطا', images: [{ mediaType: 'image/png', base64: 'AQID' }] },
+        ],
+      },
+    );
+    expect(answer).toMatchObject({
+      outcome: 'OK',
+      output: decision,
+      usage: { inputTokens: 120, outputTokens: 30 },
+    });
+    const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+    );
+    expect(init.headers).toMatchObject({ 'x-goog-api-key': KEY });
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      systemInstruction: { parts: [{ text: request.system }] },
+      contents: [
+        { role: 'model', parts: [{ text: 'سلام' }] },
+        {
+          role: 'user',
+          parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }, { text: 'تصویر خطا' }],
+        },
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        responseJsonSchema: request.jsonSchema,
+        maxOutputTokens: outputTokenBudget(400),
+        thinkingConfig: { thinkingLevel: 'MINIMAL' },
+      },
+    });
+    await adapter.generate(
+      { apiKey: KEY, region: null },
+      { ...request, model: 'future-model', timeoutMs: 1000 },
+    );
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1].body)).generationConfig).not.toHaveProperty(
+      'thinkingConfig',
+    );
+  });
+
+  it('Gemini checks model access and refuses models without generateContent', async () => {
+    const fetch = fetchAnswering({
+      status: 200,
+      body: { supportedGenerationMethods: ['generateContent'] },
+    });
+    expect(
+      await new GeminiAdapter({ fetch }).testConnection(
+        { apiKey: KEY, region: null },
+        'model-x',
+        1000,
+      ),
+    ).toMatchObject({ outcome: 'OK', model: 'model-x' });
+    expect(fetch.mock.calls[0]?.[1].method).toBe('GET');
+    const unsupported = fetchAnswering({
+      status: 200,
+      body: { supportedGenerationMethods: ['embedContent'] },
+    });
+    expect(
+      await new GeminiAdapter({ fetch: unsupported }).testConnection(
+        { apiKey: KEY, region: null },
+        'model-x',
+        1000,
+      ),
+    ).toMatchObject({
+      outcome: 'INVALID_OUTPUT',
+      detail: { failureClass: 'unsupported_capability' },
+    });
+  });
+
   it('OpenAI asks for strict json_schema output with max_completion_tokens', async () => {
     const fetch = fetchAnswering(openAiWire.ok(decision));
     await new OpenAiAdapter({ fetch }).generate(

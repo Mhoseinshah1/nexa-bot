@@ -966,6 +966,135 @@ describe('the referral program: attribution, the promise, the credit and its rev
       expect(order.totals.total.amountMinor).toBe(99_999n);
     });
 
+    it.each(['FIRST_PAID_ORDER', 'EVERY_PAID_ORDER'] as const)(
+      'pays new purchases under %s for a migrated signup attribution',
+      async (scope) => {
+        await f.program({ scope, percent: 7 });
+        const referrer = await f.registered('934010');
+        const referee = await f.registered('934011');
+        await ctx.container.database.db.execute(sql`
+          INSERT INTO referrals (id, tenant_id, referrer_id, referee_id, trigger, source, source_ref)
+          VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, ${referrer}, ${referee},
+                  'ON_SIGNUP', 'MIRZA', 'synthetic-import')
+        `);
+        const first = await f.confirmed(referee, 100_000n);
+        const second = await f.confirmed(referee, 100_000n);
+        for (const order of [first, second]) {
+          expect(await f.commission(order.id)).toMatchObject({
+            state: 'PENDING',
+            scope,
+            percent: 7,
+          });
+          await f.paidFromWallet(order);
+          await f.deliver(order.id);
+        }
+        await Promise.all([
+          ctx.container.referralCommissions.settle(tenantA, first.id),
+          ctx.container.referralCommissions.settle(tenantA, first.id),
+          ctx.container.referralCommissions.settle(tenantA, second.id),
+        ]);
+        expect(await f.balance(referrer)).toBe(scope === 'FIRST_PAID_ORDER' ? 7_000n : 14_000n);
+      },
+    );
+
+    it('requires review of historical evidence and reliably excludes a missing cutover', async () => {
+      const referrer = await f.registered('934020');
+      const referee = await f.registered('934021');
+      await ctx.container.database.db.execute(sql`
+        INSERT INTO referrals (id, tenant_id, referrer_id, referee_id, trigger, source, source_ref)
+        VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, ${referrer}, ${referee},
+                'ON_SIGNUP', 'MIRZA', 'unverified-import')
+      `);
+      const order = await f.confirmed(referee, 100_000n);
+      await f.paidFromWallet(order);
+      await f.deliver(order.id);
+      const plan = await ctx.container.referralReconciliation.dryRun(tenantA, owner);
+      expect(plan.entries).toEqual([]);
+      expect(plan.totals).toMatchObject([
+        {
+          referrerId: referrer,
+          currency: 'IRT',
+          amountMinor: '0',
+          excluded: { cutover_or_native_order_unproven: 1 },
+        },
+      ]);
+      await expect(
+        ctx.container.referralReconciliation.apply(tenantA, owner, {
+          digest: plan.digest,
+          idempotencyKey: 'empty-plan-apply',
+        }),
+      ).rejects.toMatchObject({ code: 'referral.reconciliation_plan_changed' });
+      expect(await f.commission(order.id)).toBeUndefined();
+    });
+
+    it('queues an approved historical plan at the evidenced rate and replays without a second credit', async () => {
+      await f.program({
+        scope: 'EVERY_PAID_ORDER',
+        percent: 7,
+        minimum: { amountMinor: 5_000n, currency: 'IRT' },
+      });
+      const referrer = await f.registered('934030');
+      const referee = await f.registered('934031');
+      const order = await f.confirmed(referee, 100_000n);
+      await f.paidFromWallet(order);
+      await f.deliver(order.id);
+      // The released behavior left this historical order without a commission.
+      const db = ctx.container.database.db;
+      const applyRunId = ctx.container.ids.uuid();
+      await db.execute(sql`
+        INSERT INTO legacy_import_runs
+          (id, tenant_id, mode, status, source_fingerprint, rows_seen, rows_imported,
+           started_at, last_progress_at, finished_at)
+        VALUES (${applyRunId}, ${tenantA.tenantId}, 'APPLY', 'COMPLETED', repeat('a',64),
+          1, 1, now() - interval '3 days', now() - interval '2 days', now() - interval '2 days')
+      `);
+      await db.execute(sql`
+        INSERT INTO referrals (id, tenant_id, referrer_id, referee_id, trigger, source, source_ref, created_at)
+        VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, ${referrer}, ${referee},
+                'ON_SIGNUP', 'MIRZA', 'synthetic-import', now() - interval '3 days')
+      `);
+      expect((await ctx.container.referralReconciliation.dryRun(tenantA, owner)).entries).toEqual(
+        [],
+      );
+      await db.execute(sql`
+        INSERT INTO legacy_nxpkg_imports
+          (id, tenant_id, status, file_name, file_path, file_sha256, file_bytes,
+           package_source_fingerprint, apply_legacy_run_id, requested_by_admin_id,
+           approved_by_admin_id, approved_dry_run_sha256, approved_at, created_at, updated_at, finished_at)
+        VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, 'COMPLETED', 'fixture.nxpkg',
+          '/synthetic/fixture.nxpkg', repeat('b', 64), 1, repeat('a', 64), ${applyRunId}, ${owner.id},
+          ${owner.id}, repeat('d', 64), now() - interval '2 days', now() - interval '3 days',
+          now() - interval '1 day', now() - interval '1 day')
+      `);
+      await db.execute(sql`
+        INSERT INTO legacy_import_runs
+          (id, tenant_id, mode, status, source_fingerprint, rows_seen, rows_imported,
+           started_at, last_progress_at, finished_at)
+        VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, 'APPLY', 'COMPLETED', repeat('c',64),
+          1, 1, now(), now(), now() + interval '1 hour')
+      `);
+      await f.program({ percent: 10 });
+      const plan = await ctx.container.referralReconciliation.dryRun(tenantA, owner);
+      expect(plan.entries).toMatchObject([{ orderId: order.id, percent: 7, amount: '7000' }]);
+      expect(await f.balance(referrer)).toBe(0n);
+      await expect(
+        ctx.container.referralReconciliation.apply(tenantA, owner, {
+          digest: '0'.repeat(64),
+          idempotencyKey: 'wrong-plan-apply',
+        }),
+      ).rejects.toMatchObject({ code: 'referral.reconciliation_plan_changed' });
+      const approved = { digest: plan.digest, idempotencyKey: 'historical-plan-apply' };
+      expect(await ctx.container.referralReconciliation.apply(tenantA, owner, approved)).toEqual({
+        queued: 1,
+      });
+      expect((await f.commission(order.id))?.state).toBe('PENDING');
+      expect(await ctx.container.referralReconciliation.apply(tenantA, owner, approved)).toEqual({
+        queued: 1,
+      });
+      await ctx.container.referralCommissions.settle(tenantA, order.id);
+      expect(await f.balance(referrer)).toBe(7_000n);
+    });
+
     it('promises nothing on an order by a customer nobody referred', async () => {
       await f.program();
       const { referrer } = await f.referred();

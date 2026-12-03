@@ -496,7 +496,15 @@ export async function gatewayAttemptReply(
   scope: TenantContext,
 ): Promise<PendingReply> {
   const facts = await rt.deps.gateway.cardFactsFor(scope, attempt.invoice);
-  return gatewayAttemptScreen(attempt, orderId, rt.deps.clock.now(), facts);
+  const screen = gatewayAttemptScreen(attempt, orderId, rt.deps.clock.now(), facts);
+  const editOnly =
+    screen.wizard?.step === 'NOTICE' &&
+    (attempt.payment.state === 'FAILED' ||
+      attempt.payment.state === 'EXPIRED' ||
+      (attempt.payment.state === 'PENDING' &&
+        (attempt.invoice.creationState === 'CREATE_FAILED' ||
+          screen.key === 'bot.payment.gateway_closed')));
+  return editOnly ? { ...screen, edit: true, editOnly: true } : screen;
 }
 
 /**

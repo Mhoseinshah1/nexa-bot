@@ -99,7 +99,7 @@ export interface BroadcastDispatcherDeps {
   readonly uow: UnitOfWork<TransactionScope>;
   readonly clock: Clock;
   readonly ids: IdGenerator;
-  readonly scopeIsActive: (scope: TenantContext) => Promise<boolean>;
+  readonly scopeIsActive: (scope: TenantContext, tx?: TransactionScope) => Promise<boolean>;
   /** Spec §9: whether a stored opt-out is honoured; absent reads as honoured. */
   readonly marketingOptOut?: MarketingOptOutPolicy;
   readonly logger: {
@@ -159,6 +159,28 @@ export class BroadcastDispatcher {
     if (!(await this.deps.scopeIsActive(scope))) return tally;
     const actor = this.actor();
     const now = this.deps.clock.now();
+
+    // Bound the work per pass, and commit every batch so no recipient lock spans the job.
+    for (let batch = 0; batch < 8; batch += 1) {
+      const prepared = await this.deps.uow.run(scope, async (tx) => {
+        if (!(await this.deps.scopeIsActive(scope, tx))) return null;
+        const result = await this.deps.repository.prepareNextBatch(
+          scope,
+          this.deps.clock.now(),
+          tx,
+        );
+        if (result?.to !== undefined) {
+          await this.deps.outbox.write(tx, actor, {
+            eventType: 'BroadcastStateChanged',
+            aggregateType: 'Broadcast',
+            aggregateId: result.id,
+            payload: { broadcastId: result.id, from: 'PREPARING', to: result.to, recipients: null },
+          });
+        }
+        return result;
+      });
+      if (prepared === null) break;
+    }
 
     // Scheduled broadcasts whose time has come.
     const started = await this.deps.uow.run(scope, async (tx) => {

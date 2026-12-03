@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import {
   EMPTY_PRODUCT_DISPLAY,
   type ActorContext,
+  type AdminId,
   type BotInstanceId,
   type CorrelationId,
   type PanelId,
@@ -284,6 +285,52 @@ describe('a free trial', () => {
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
+
+  it('exempts only customers currently linked to an authorized administrator of this tenant', async () => {
+    await configureTrial({ limit: 0 });
+    const checked = () =>
+      ctx.container.trials.availabilityFor(tenantA, systemActor('trial-link'), customerId);
+    expect(await checked()).toEqual({ available: false, reason: 'LIMIT_REACHED' });
+    const link = (
+      scope: typeof tenantA,
+      actor: ActorContext,
+      id: AdminId,
+      telegramUserId: string | null,
+    ) =>
+      ctx.container.adminManagement.setTelegramBinding(scope, actor, id, {
+        telegramUserId,
+        reason: 'Synthetic linked administrator trial',
+      });
+    const foreign = adminActorFor(
+      await createAdmin(ctx.container, tenantB, {
+        username: 'trial-foreign-owner',
+        roleKeys: ['owner'],
+      }),
+    );
+    await link(tenantB, foreign, foreign.id as AdminId, '950950');
+    expect(await checked()).toEqual({ available: false, reason: 'LIMIT_REACHED' });
+    await link(tenantA, owner, owner.id as AdminId, '950950');
+    expect(await checked()).toMatchObject({ available: true });
+    expect(await claim(customerId, 'linked-owner-trial-1')).toMatchObject({ outcome: 'ISSUED' });
+    expect(await claim(customerId, 'linked-owner-trial-2')).toMatchObject({ outcome: 'ISSUED' });
+    await link(tenantA, owner, owner.id as AdminId, null);
+    expect(await checked()).toEqual({ available: false, reason: 'LIMIT_REACHED' });
+
+    const admin = await createAdmin(ctx.container, tenantA, {
+      username: 'trial-admin',
+      roleKeys: ['operator'],
+    });
+    await link(tenantA, owner, admin.id, '950950');
+    expect(await claim(customerId, 'linked-admin-trial')).toMatchObject({ outcome: 'ISSUED' });
+    await ctx.container.adminManagement.setStatus(tenantA, owner, admin.id, {
+      status: 'DISABLED',
+      reason: 'Synthetic linked administrator access revoked',
+    });
+    expect(await claim(customerId, 'disabled-admin-trial')).toMatchObject({
+      outcome: 'REFUSED',
+      reason: 'LIMIT_REACHED',
+    });
+  });
 
   it('is off by default, and says so without writing anything', async () => {
     expect(await offered()).toBe('UNCONFIGURED');

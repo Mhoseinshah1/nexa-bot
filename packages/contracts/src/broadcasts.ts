@@ -47,6 +47,8 @@ import type { TemplateDefinition } from './templates.js';
 export const BROADCAST_STATES = [
   /** Being composed. Editable; nobody is materialised yet. */
   'DRAFT',
+  'PREPARING',
+  'PREPARATION_FAILED',
   /** Confirmed, recipients frozen, waiting for `scheduled_at`. */
   'SCHEDULED',
   /** Recipients are being sent to. */
@@ -61,7 +63,15 @@ export const BROADCAST_STATES = [
 export type BroadcastState = (typeof BROADCAST_STATES)[number];
 
 export type BroadcastEvent =
-  'SCHEDULE' | 'START' | 'PAUSE' | 'RESUME' | 'COMPLETE' | 'CANCEL' | 'RETRY';
+  | 'SCHEDULE'
+  | 'START'
+  | 'PAUSE'
+  | 'RESUME'
+  | 'COMPLETE'
+  | 'CANCEL'
+  | 'RETRY'
+  | 'PREPARE'
+  | 'PREPARATION_FAILED';
 
 /**
  * The machine. Every change is a conditional UPDATE naming its `from` states, so a replay, a
@@ -79,6 +89,16 @@ export const BROADCAST_MACHINE: StateMachineDefinition<BroadcastState, Broadcast
    */
   terminal: ['CANCELLED'],
   transitions: [
+    { from: 'DRAFT', to: 'PREPARING', on: 'PREPARE' },
+    { from: 'PREPARING', to: 'SENDING', on: 'START' },
+    { from: 'PREPARING', to: 'SCHEDULED', on: 'SCHEDULE' },
+    { from: 'PREPARING', to: 'PREPARATION_FAILED', on: 'PREPARATION_FAILED' },
+    { from: 'PREPARING', to: 'CANCELLED', on: 'CANCEL' },
+    { from: 'PREPARATION_FAILED', to: 'PREPARING', on: 'RETRY' },
+    { from: 'PREPARATION_FAILED', to: 'PREPARING', on: 'PREPARE' },
+    { from: 'PREPARATION_FAILED', to: 'SENDING', on: 'START' },
+    { from: 'PREPARATION_FAILED', to: 'SCHEDULED', on: 'SCHEDULE' },
+    { from: 'PREPARATION_FAILED', to: 'CANCELLED', on: 'CANCEL' },
     { from: 'DRAFT', to: 'SCHEDULED', on: 'SCHEDULE' },
     { from: 'DRAFT', to: 'SENDING', on: 'START' },
     { from: 'SCHEDULED', to: 'SENDING', on: 'START' },
@@ -641,6 +661,7 @@ export const broadcastSchema = z.object({
   audienceAsOf: z.iso.datetime().nullable(),
   recipientCount: z.number().int().nonnegative().nullable(),
   fingerprint: z.string().nullable(),
+  preparationError: z.enum(['snapshot_mismatch', 'recipient_unavailable']).nullable().optional(),
   scheduledAt: z.iso.datetime().nullable(),
   counts: broadcastCountsSchema,
   /** Attempted recipients over the frozen total, floored, 0–100. Null for a draft. */

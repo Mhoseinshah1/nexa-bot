@@ -16,7 +16,11 @@ import type {
   AudienceReader,
   AudienceSummary,
 } from '../application/ports.js';
-import { audienceCustomersQuery, fingerprintOf } from './audience-sql.js';
+import {
+  audienceCustomerPredicate,
+  audienceCustomersQuery,
+  fingerprintOf,
+} from './audience-sql.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 @ScopeBound()
@@ -77,8 +81,8 @@ export class DrizzleAudienceReader implements AudienceReader {
       telegram_user_id: string;
     }>(
       sql`SELECT c.id, c.first_name, c.username, c.telegram_user_id
-            FROM (${audienceCustomersQuery({ tenantId, definition, asOf, ...options })}) a
-            JOIN customers c ON c.tenant_id = ${tenantId}::uuid AND c.id = a.customer_id
+            FROM customers c
+           WHERE ${audienceCustomerPredicate({ tenantId, definition, asOf, ...options })}
            ORDER BY c.created_at DESC, c.id DESC
            LIMIT ${limit}`,
       tx,

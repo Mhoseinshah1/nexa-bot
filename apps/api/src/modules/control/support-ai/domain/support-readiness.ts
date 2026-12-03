@@ -53,7 +53,7 @@ export function supportReadiness(facts: SupportReadinessFacts): SupportReadiness
   const primary = facts.config.primary;
   const credential =
     primary === null ? null : facts.credentials.find((row) => row.provider === primary.provider);
-  const capabilities = primary === null ? null : facts.capabilities[primary.provider];
+  const capabilities = primary === null ? null : (facts.capabilities[primary.provider] ?? null);
   const checks: Line[] = [];
 
   // 1. A Business connection that may reply.

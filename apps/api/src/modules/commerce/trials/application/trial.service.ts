@@ -1,3 +1,4 @@
+import type { TelegramAdminService } from '../../../platform/identity/application/telegram-admin.service.js';
 import {
   COMMERCE_ERROR_CODES,
   MAX_ORDER_QUANTITY,
@@ -131,6 +132,7 @@ class TrialRefused extends Error {
 }
 
 export interface TrialServiceDeps {
+  readonly telegramAdmins: Pick<TelegramAdminService, 'resolve'>;
   readonly grants: TrialGrantRepository;
   /** The customer's custom limit, read by the one allowance evaluator. */
   readonly overrides: Pick<TrialOverrideRepository, 'find'>;
@@ -207,7 +209,7 @@ export class TrialService {
     customerId: UserId,
   ): Promise<TrialAvailability> {
     await this.deps.guard.check(scope, actor, TRIAL_CLAIM_PERMISSION);
-    const refusal = await this.refusalBeforeWriting(scope, customerId);
+    const refusal = await this.refusalBeforeWriting(scope, customerId, actor);
     if (refusal !== null) return { available: false, reason: refusal };
     const offers = await trialOffersFor(this.deps, scope);
     if (offers.length > 0) return { available: true, offers };
@@ -310,7 +312,7 @@ export class TrialService {
 
           const refusal =
             input.reseller === undefined
-              ? await this.refusalBeforeWriting(scope, customerId, tx)
+              ? await this.refusalBeforeWriting(scope, customerId, actor, tx)
               : await this.resellerRefusal(scope, customerId, input.reseller, tx);
           if (refusal !== null) return { outcome: 'REFUSED', reason: refusal } as const;
           /*
@@ -537,6 +539,7 @@ export class TrialService {
   private async refusalBeforeWriting(
     scope: TenantContext,
     customerId: UserId,
+    actor?: ActorContext,
     tx?: TransactionScope,
   ): Promise<TrialRejection | null> {
     /*
@@ -551,6 +554,17 @@ export class TrialService {
       throw errors.notFound(COMMERCE_ERROR_CODES.CUSTOMER_NOT_FOUND, 'Unknown customer.');
     }
     if (customer.status === 'BLOCKED') return 'CUSTOMER_BLOCKED';
+    if (
+      actor?.surface === 'TELEGRAM' &&
+      (await this.deps.telegramAdmins.resolve(
+        scope,
+        customer.telegramUserId,
+        actor.correlationId,
+        tx,
+      )) !== null
+    ) {
+      return null;
+    }
 
     /*
      * The ONE allowance evaluator, the same function the operator's view renders

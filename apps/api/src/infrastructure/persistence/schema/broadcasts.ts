@@ -190,6 +190,8 @@ export const broadcasts = pgTable(
     recipientCount: integer('recipient_count'),
     audienceFingerprint: text('audience_fingerprint'),
     scheduledAt: timestamptz('scheduled_at'),
+    preparationError: text('preparation_error'),
+    preparationCleanup: boolean('preparation_cleanup').notNull().default(false),
     version: integer('version').notNull().default(1),
     createdByAdminId: uuid('created_by_admin_id').references(() => admins.id),
     launchedByAdminId: uuid('launched_by_admin_id').references(() => admins.id),
@@ -204,6 +206,13 @@ export const broadcasts = pgTable(
   (table) => [
     unique('broadcasts_tenant_id_key').on(table.tenantId, table.id),
     index('broadcasts_tenant_created_idx').on(table.tenantId, table.createdAt, table.id),
+    index('broadcasts_preparation_idx')
+      .on(table.tenantId, table.updatedAt, table.id)
+      .where(sql`state = 'PREPARING' OR preparation_cleanup`),
+    check(
+      'broadcasts_preparation_error_check',
+      sql`preparation_error IS NULL OR preparation_error IN ('snapshot_mismatch', 'recipient_unavailable')`,
+    ),
     /** The scheduler's question: which confirmed broadcasts are due to start. */
     index('broadcasts_scheduled_idx')
       .on(table.scheduledAt)
@@ -250,6 +259,31 @@ export const broadcasts = pgTable(
     check('broadcasts_completed_check', sql`(state = 'COMPLETED') = (completed_at IS NOT NULL)`),
     check('broadcasts_cancelled_check', sql`(state = 'CANCELLED') = (cancelled_at IS NOT NULL)`),
     check('broadcasts_recipient_count_check', sql`recipient_count IS NULL OR recipient_count >= 0`),
+  ],
+);
+
+/**
+ * A confirmed audience's destinations, captured in one MVCC read and consumed in short
+ * worker transactions. There are no customer or bot locks until a batch is materialised.
+ */
+export const broadcastPreparationChunks = pgTable(
+  'broadcast_preparation_chunks',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    broadcastId: uuid('broadcast_id').notNull(),
+    ordinal: integer('ordinal').notNull(),
+    destinations: jsonb('destinations').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'broadcast_preparation_chunks_pk',
+      columns: [table.tenantId, table.broadcastId, table.ordinal],
+    }),
+    foreignKey({
+      name: 'broadcast_preparation_chunks_broadcast_fk',
+      columns: [table.tenantId, table.broadcastId],
+      foreignColumns: [broadcasts.tenantId, broadcasts.id],
+    }).onDelete('cascade'),
   ],
 );
 

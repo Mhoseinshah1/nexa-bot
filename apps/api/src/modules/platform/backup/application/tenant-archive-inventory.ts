@@ -106,6 +106,7 @@ export const TENANT_TABLES: readonly string[] = [
   'frozen_audiences',
   'frozen_audience_members',
   'broadcasts',
+  'broadcast_preparation_chunks',
   'broadcast_media',
   'broadcast_media_handles',
   'broadcast_recipients',
