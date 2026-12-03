@@ -3460,9 +3460,15 @@ export const customerReferralResponseSchema = z.object({
 });
 export type CustomerReferralResponse = z.infer<typeof customerReferralResponseSchema>;
 
+export const referralReconciliationApplySchema = z.strictObject({
+  digest: z.string().regex(/^[a-f0-9]{64}$/u),
+  idempotencyKey: z.string().min(8).max(128),
+});
+
 export const REFERRAL_ROUTES = {
   list: '/referrals',
   commissions: '/referral-commissions',
+  reconciliation: '/referral-commissions/reconciliation',
   // Under `/users`, as every per-customer route is (`CUSTOMER_ROUTES`).
   customer: (id: string) => `/users/${encodeURIComponent(id)}/referral`,
 } as const;
