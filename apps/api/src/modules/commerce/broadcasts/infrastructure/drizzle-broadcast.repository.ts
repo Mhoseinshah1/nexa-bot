@@ -61,6 +61,8 @@ interface BroadcastRow {
   frozen_audience_id: string | null;
   audience_definition: unknown;
   audience_hash: string;
+  preparation_cleanup: boolean;
+  preparation_retained: boolean;
   preparation_error: BroadcastPreparationError | null;
   audience_as_of: Date | string | null;
   recipient_count: number | null;
@@ -105,6 +107,8 @@ function toRecord(row: BroadcastRow): BroadcastRecord {
     frozenAudienceId: row.frozen_audience_id,
     audienceDefinition: canonicalAudienceDefinition(row.audience_definition),
     audienceHash: row.audience_hash,
+    preparationCleanup: row.preparation_cleanup,
+    preparationRetained: row.preparation_retained,
     preparationError: row.preparation_error,
     audienceAsOf: maybeDate(row.audience_as_of),
     recipientCount: row.recipient_count,
@@ -325,6 +329,13 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
                       b.purpose, b.source_chat_id, b.source_message_id::text AS source_message_id,
                       b.source_verified_at, b.pin, b.frozen_audience_id,
                       b.audience_definition, b.audience_hash, b.audience_as_of, b.recipient_count, b.preparation_error,
+                      b.preparation_cleanup,
+                      (b.state = 'PREPARATION_FAILED' AND (
+                        EXISTS (SELECT 1 FROM broadcast_preparation_chunks c
+                          WHERE c.tenant_id = b.tenant_id AND c.broadcast_id = b.id)
+                        OR EXISTS (SELECT 1 FROM broadcast_recipients r
+                          WHERE r.tenant_id = b.tenant_id AND r.broadcast_id = b.id)
+                      )) AS preparation_retained,
                       b.audience_fingerprint, b.scheduled_at, b.version,
                       b.created_by_admin_id AS created_by_id, ca.username AS created_by_username,
                       b.launched_by_admin_id AS launched_by_id, la.username AS launched_by_username,
@@ -670,14 +681,31 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     const broadcast = sql`tenant_id = ${tenantId}::uuid AND id = ${job.id}::uuid`;
     if (job.cleaning) {
       // No recipient in these broadcasts was exposed to the dispatcher.
+      // One chunk holds at most 1,000 destinations. Drain staged chunks first,
+      // then materialised recipients, under the same row lock as preparation.
+      const chunks = await this.rows<{ ordinal: number }>(
+        sql`DELETE FROM broadcast_preparation_chunks WHERE ${match} AND ordinal = (
+              SELECT ordinal FROM broadcast_preparation_chunks WHERE ${match} ORDER BY ordinal LIMIT 1
+            ) RETURNING ordinal`,
+        tx,
+      );
+      if (chunks.length > 0) {
+        await this.exec(tx).execute(sql`UPDATE broadcasts SET updated_at = ${at}::timestamptz
+          WHERE ${broadcast}`);
+        return { id: job.id };
+      }
+
       const removed = await this.rows<{ customer_id: string }>(
         sql`DELETE FROM broadcast_recipients WHERE ${match} AND customer_id IN (
-              SELECT customer_id FROM broadcast_recipients WHERE ${match} LIMIT 1000
+              SELECT customer_id FROM broadcast_recipients WHERE ${match}
+               ORDER BY customer_id LIMIT 1000
             ) RETURNING customer_id`,
         tx,
       );
+      const cleaning = removed.length === 1000;
       await this.exec(tx).execute(sql`UPDATE broadcasts
-        SET preparation_cleanup = ${removed.length === 1000}, updated_at = ${at}::timestamptz
+        SET preparation_cleanup = ${cleaning}, updated_at = ${at}::timestamptz,
+            version = version + ${cleaning ? 0 : 1}
         WHERE ${broadcast}`);
       return { id: job.id };
     }
@@ -730,16 +758,9 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
 
   async cancelPreparation(scope: TenantContext, id: string, tx: TransactionScope) {
     const tenantId = requireTenantId(scope);
-    await this.exec(tx).execute(sql`DELETE FROM broadcast_preparation_chunks
-      WHERE tenant_id = ${tenantId}::uuid AND broadcast_id = ${id}::uuid`);
     await this.exec(tx).execute(sql`UPDATE broadcasts SET preparation_cleanup = true
-      WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid`);
-  }
-
-  async resetPreparation(scope: TenantContext, id: string, tx: TransactionScope): Promise<void> {
-    const match = sql`tenant_id = ${requireTenantId(scope)}::uuid AND broadcast_id = ${id}::uuid`;
-    await this.exec(tx).execute(sql`DELETE FROM broadcast_preparation_chunks WHERE ${match}`);
-    await this.exec(tx).execute(sql`DELETE FROM broadcast_recipients WHERE ${match}`);
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
+        AND state IN ('PREPARING', 'PREPARATION_FAILED', 'CANCELLED')`);
   }
 
   async markLaunched(
@@ -769,6 +790,7 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
                  started_at = CASE WHEN ${input.to} = 'SENDING' THEN ${at}::timestamptz END,
                  updated_at = ${at}::timestamptz
            WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid AND state IN ('DRAFT', 'PREPARATION_FAILED')
+             AND NOT preparation_cleanup
        RETURNING id`,
       tx,
     );

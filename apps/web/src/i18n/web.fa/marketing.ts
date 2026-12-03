@@ -497,6 +497,10 @@ export const WEB_FA_MARKETING = {
   'web.bc_state_preparing': 'در حال آماده‌سازی',
   'web.bc_state_preparation_failed': 'آماده‌سازی ناموفق',
   'web.bc_reconfirm_audience': 'تأیید دوباره مخاطبان',
+  'web.bc_preparation_clear': 'پاک کردن آماده‌سازی ناموفق',
+  'web.bc_preparation_clear_question':
+    'فهرست قبلی پاک شود؟ برای ارسال باید مخاطبان را دوباره بررسی و تأیید کنید.',
+  'web.bc_preparation_cleaning': 'در حال پاک‌سازی؛ گیرندگان باقی‌مانده',
   'web.bc_preparation_progress': 'گیرندگان آماده‌شده',
   'web.bc_preparation_recipient_unavailable':
     'یکی از گیرندگان تأییدشده دیگر در دسترس نیست. پیامی ارسال نشد.',

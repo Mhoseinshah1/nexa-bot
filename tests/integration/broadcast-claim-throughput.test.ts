@@ -256,7 +256,19 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
     return launched.id;
   }
 
-  it('prepares 200,000 confirmed members in bounded restartable transactions', async () => {
+  it(
+    'prepares 200,000 confirmed members in bounded restartable transactions',
+    () => benchmarkPreparation(false),
+    240_000,
+  );
+
+  it(
+    'recovers 200,000 materialized recipients before freshly confirmed preparation',
+    () => benchmarkPreparation(true),
+    240_000,
+  );
+
+  async function benchmarkPreparation(recover: boolean) {
     await customers(SEED_IDS.tenantA, SEED_IDS.botA1, 69, 200_000);
     const broadcasts = ctx.container.broadcasts;
     const draft = await broadcasts.create(tenantA, owner, {
@@ -289,10 +301,10 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
     expect(replay.id).toBe(launch.id);
     const [staging] = (
       await db().execute<{ batches: number; max_size: number }>(sql`
-        SELECT count(*)::int AS batches, max(jsonb_array_length(destinations)) AS max_size
-          FROM broadcast_preparation_chunks
-         WHERE tenant_id = ${tenantA.tenantId}::uuid AND broadcast_id = ${draft.id}::uuid
-      `)
+      SELECT count(*)::int AS batches, max(jsonb_array_length(destinations)) AS max_size
+        FROM broadcast_preparation_chunks
+       WHERE tenant_id = ${tenantA.tenantId}::uuid AND broadcast_id = ${draft.id}::uuid
+    `)
     ).rows;
     expect(staging).toEqual({ batches: 200, max_size: 1000 });
 
@@ -303,11 +315,11 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
           fingerprint: string;
           newcomer: boolean;
         }>(sql`
-      SELECT count(*)::int AS count,
-             md5(coalesce(string_agg(customer_id::text, ',' ORDER BY customer_id), '')) AS fingerprint,
-             coalesce(bool_or(chat_id = '68000000'), false) AS newcomer
-        FROM broadcast_recipients WHERE broadcast_id = ${draft.id}::uuid
-    `)
+    SELECT count(*)::int AS count,
+           md5(coalesce(string_agg(customer_id::text, ',' ORDER BY customer_id), '')) AS fingerprint,
+           coalesce(bool_or(chat_id = '68000000'), false) AS newcomer
+      FROM broadcast_recipients WHERE broadcast_id = ${draft.id}::uuid
+  `)
       ).rows[0];
 
     const webhookSecret = 'synthetic-broadcast-benchmark-secret';
@@ -334,19 +346,26 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
     let updateId = 0;
     const durations: number[] = [];
     const traffic: number[] = [];
+    const cleanupDurations: number[] = [];
+    let finalPreview = preview;
+    let trafficStart = 0;
     let finished = false;
     const concurrentActivity = async () => {
       await customers(SEED_IDS.tenantA, SEED_IDS.botA1, 68, 1);
       const newcomer = (
         await db().execute<{ id: string }>(sql`
-        SELECT id FROM customers WHERE tenant_id = ${SEED_IDS.tenantA} AND telegram_user_id = '68000000'
-      `)
+      SELECT id FROM customers WHERE tenant_id = ${SEED_IDS.tenantA} AND telegram_user_id = '68000000'
+    `)
       ).rows[0];
       if (newcomer === undefined) throw new Error('Missing synthetic customer');
       while (!finished) {
         const at = performance.now();
         const [ready, webhook] = await Promise.all([
-          server.inject({ method: 'GET', url: `${API_PREFIX}/users?limit=1`, headers: { cookie } }),
+          server.inject({
+            method: 'GET',
+            url: `${API_PREFIX}/users?limit=1`,
+            headers: { cookie },
+          }),
           server.inject({
             method: 'POST',
             url: `/telegram/webhook/${SEED_IDS.botA1}`,
@@ -372,15 +391,57 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
     try {
       // A fresh worker/repository resumes the durable chunks on the next transaction.
       for (let batch = 0; batch <= 200; batch += 1) {
+        if (recover && batch === 200) {
+          // Corrupt the expected fingerprint only after all 200k recipients are staged.
+          await db().execute(sql`UPDATE broadcasts SET audience_fingerprint = repeat('0', 32)
+          WHERE id = ${draft.id}::uuid`);
+        }
         const at = performance.now();
         const result = await ctx.container.uow.run(tenantA, (tx) =>
           repository().prepareNextBatch(tenantA, clock.now(), tx),
         );
         durations.push(performance.now() - at);
-        expect(result?.to).toBe(batch === 200 ? 'SCHEDULED' : undefined);
+        expect(result?.to).toBe(
+          batch === 200 ? (recover ? 'PREPARATION_FAILED' : 'SCHEDULED') : undefined,
+        );
         if (batch === 0) {
           expect((await facts())?.count).toBe(1000);
           expect((await broadcasts.get(tenantA, owner, draft.id)).state).toBe('PREPARING');
+        }
+      }
+      if (recover) {
+        expect((await facts())?.count).toBe(200_000);
+        await expect(broadcasts.preview(tenantA, owner, draft.id)).rejects.toMatchObject({
+          code: 'audience.changed',
+        });
+        expect(await repository().botsWithWork(tenantA, clock.now())).toEqual([]);
+        trafficStart = traffic.length;
+        for (let batch = 0; batch <= 200; batch += 1) {
+          const at = performance.now();
+          await ctx.container.uow.run(tenantA, (tx) =>
+            repository().prepareNextBatch(tenantA, clock.now(), tx),
+          );
+          cleanupDurations.push(performance.now() - at);
+          if (batch === 0) expect((await facts())?.count).toBe(199_000);
+        }
+        expect((await facts())?.count).toBe(0);
+        const cleared = await broadcasts.get(tenantA, owner, draft.id);
+        expect(cleared).toMatchObject({ preparationCleanup: false, preparationRetained: false });
+        finalPreview = await broadcasts.preview(tenantA, owner, draft.id);
+        const confirmed = await broadcasts.launch(tenantA, owner, draft.id, {
+          ...input,
+          idempotencyKey: idem(),
+          expectedVersion: cleared.version,
+          expectedRecipients: finalPreview.customers,
+          expectedFingerprint: finalPreview.fingerprint,
+          typedCount: finalPreview.customers,
+        });
+        expect(confirmed.state).toBe('PREPARING');
+        for (let batch = 0; batch <= 201; batch += 1) {
+          const result = await ctx.container.uow.run(tenantA, (tx) =>
+            repository().prepareNextBatch(tenantA, clock.now(), tx),
+          );
+          expect(result?.to).toBe(batch === 201 ? 'SCHEDULED' : undefined);
         }
       }
     } finally {
@@ -392,9 +453,9 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
       }
     }
     expect(await facts()).toEqual({
-      count: 200_000,
-      fingerprint: preview.fingerprint,
-      newcomer: false,
+      count: finalPreview.customers,
+      fingerprint: finalPreview.fingerprint,
+      newcomer: recover,
     });
     if (trafficFailure !== undefined) throw trafficFailure;
     expect(traffic.length).toBeGreaterThan(0);
@@ -403,6 +464,10 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
     process.stdout.write(
       `broadcast preparation benchmark ${JSON.stringify({
         recipients: preview.customers,
+        recover,
+        cleanupMs: Math.round(cleanupDurations.reduce((sum, duration) => sum + duration, 0)),
+        maxCleanupBatchMs: Math.round(Math.max(0, ...cleanupDurations)),
+        cleanupTrafficSamples: recover ? traffic.length - trafficStart : 0,
         launchMs: Math.round(launchMs),
         prepMs: Math.round(durations.reduce((sum, duration) => sum + duration, 0)),
         maxBatchMs: Math.round(Math.max(...durations.slice(0, -1))),
@@ -412,7 +477,7 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
         nodePeakRssKiB: process.resourceUsage().maxRSS,
       })}\n`,
     );
-  }, 120_000);
+  }
 
   it('cancels a partially prepared audience without dispatching', async () => {
     await customers(SEED_IDS.tenantA, SEED_IDS.botA1, 67, 2_500);
