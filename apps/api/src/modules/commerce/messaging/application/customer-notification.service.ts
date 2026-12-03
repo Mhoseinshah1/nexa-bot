@@ -28,6 +28,7 @@ import type {
   CustomerNotificationRecord,
   CustomerNotificationRepository,
   CustomerSendResult,
+  GatewayTerminalEdit,
 } from './ports.js';
 import {
   ORDER_END_ANSWER_STEPS,
@@ -364,7 +365,7 @@ export interface CustomerNotificationDeps {
   readonly editGatewayTerminal?: (
     scope: TenantContext,
     paymentId: string,
-  ) => Promise<CustomerSendResult | null>;
+  ) => Promise<GatewayTerminalEdit | null>;
   readonly paymentReferences?: {
     trackingCodeFor: (scope: TenantContext, paymentId: string) => Promise<string | null>;
     /**
@@ -1674,6 +1675,7 @@ export class CustomerNotificationService {
        * answer: it is the lane's ordinary fallback.
        */
       let answer: CustomerSendResult | OrderScreenWait | null = null;
+      let gatewayEdit: GatewayTerminalEdit | null = null;
       const expiredPayment =
         row.kind === 'PAYMENT_EXPIRED'
           ? await this.deps.paymentReferences?.orderIdFor?.(scope, row.subjectId)
@@ -1683,7 +1685,8 @@ export class CustomerNotificationService {
         expiredPayment === null ||
         expiredPayment?.method === 'GATEWAY';
       if (gatewayTerminal) {
-        answer = (await this.deps.editGatewayTerminal?.(scope, row.subjectId)) ?? null;
+        gatewayEdit = (await this.deps.editGatewayTerminal?.(scope, row.subjectId)) ?? null;
+        answer = gatewayEdit?.result ?? null;
         if (answer === null || answer.outcome === 'REFUSED') {
           this.deps.logger.info(
             { notificationId: row.id, kind: row.kind },
@@ -1841,9 +1844,9 @@ export class CustomerNotificationService {
           ? await this.renderedTextFor(
               scope,
               row,
-              content.values,
-              content.templateKey,
-              answered !== null || content.file !== undefined,
+              gatewayEdit?.values ?? content.values,
+              gatewayEdit?.templateKey ?? content.templateKey,
+              gatewayEdit === null && (answered !== null || content.file !== undefined),
             )
           : null;
       const recorded = await this.deps.uow.run(scope, async (tx) => {

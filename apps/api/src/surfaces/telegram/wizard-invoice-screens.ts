@@ -13,6 +13,7 @@ import type {
   CustomerButton,
   CustomerMessenger,
   CustomerSendResult,
+  GatewayTerminalEdit,
 } from '../../modules/commerce/messaging/application/ports.js';
 import {
   orderScreenReadiness,
@@ -184,7 +185,7 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
     await this.refreshPayment(scope, paymentId, false);
   }
 
-  refreshTerminal(scope: TenantContext, paymentId: string): Promise<CustomerSendResult | null> {
+  refreshTerminal(scope: TenantContext, paymentId: string): Promise<GatewayTerminalEdit | null> {
     return this.refreshPayment(scope, paymentId, true);
   }
 
@@ -192,7 +193,7 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
     scope: TenantContext,
     paymentId: string,
     terminalOnly: boolean,
-  ): Promise<CustomerSendResult | null> {
+  ): Promise<GatewayTerminalEdit | null> {
     const payment = await this.deps.payments.findById(scope, paymentId as PaymentId);
     if (payment === null || payment.method !== 'GATEWAY') return null;
     if (terminalOnly && !['FAILED', 'EXPIRED'].includes(payment.state)) return null;
@@ -250,7 +251,7 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
         }
       }
     }
-    return result;
+    return result === null ? null : { result, templateKey: screen.key, values: screen.values };
   }
 
   /**

@@ -21,6 +21,7 @@ import {
 import type {
   CustomerMessage,
   CustomerSendResult,
+  GatewayTerminalEdit,
 } from '../../apps/api/src/modules/commerce/messaging/application/ports';
 import { DrizzleCustomerRepository } from '../../apps/api/src/modules/commerce/customers/infrastructure/drizzle-customer.repository';
 import { DrizzlePaymentRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-payment.repository';
@@ -114,7 +115,7 @@ describe('the customer notification lane', () => {
       readonly active?: boolean;
       /** Roadmap E6: wire the tracking-code reader production wires. */
       readonly references?: boolean;
-      readonly editGatewayTerminal?: (paymentId: string) => Promise<CustomerSendResult | null>;
+      readonly editGatewayTerminal?: (paymentId: string) => Promise<GatewayTerminalEdit | null>;
     } = {},
   ) {
     return new CustomerNotificationService({
@@ -123,6 +124,9 @@ describe('the customer notification lane', () => {
         : {
             editGatewayTerminal: (_scope, paymentId) => options.editGatewayTerminal!(paymentId),
           }),
+      centreText: {
+        render: async (_scope, key, values) => `${key} ${JSON.stringify(values)}`,
+      },
       ...(options.references === true
         ? { paymentReferences: new DrizzlePaymentRepository(ctx.container.database.db) }
         : {}),
@@ -212,7 +216,7 @@ describe('the customer notification lane', () => {
 
   async function rows(scope: typeof tenantA) {
     const result = await ctx.container.database.db.execute(
-      sql`SELECT id, kind, state, attempts, next_attempt_at, send_started_at, resolved_at
+      sql`SELECT id, kind, state, attempts, next_attempt_at, send_started_at, resolved_at, rendered_text
           FROM customer_notifications WHERE tenant_id = ${scope.tenantId} ORDER BY created_at`,
     );
     return result.rows as unknown as readonly {
@@ -223,6 +227,7 @@ describe('the customer notification lane', () => {
       next_attempt_at: Date | null;
       send_started_at: Date | null;
       resolved_at: Date | null;
+      rendered_text: string | null;
     }[];
   }
 
@@ -414,9 +419,13 @@ describe('the customer notification lane', () => {
     expect(await enqueue(tenantA, id, 'GATEWAY_PAYMENT_FAILED', paymentId)).toBe(true);
     expect(await enqueue(tenantA, id, 'GATEWAY_PAYMENT_FAILED', paymentId)).toBe(false);
     const edits: string[] = [];
-    const edit = async (target: string): Promise<CustomerSendResult> => {
+    const edit = async (target: string): Promise<GatewayTerminalEdit> => {
       edits.push(target);
-      return { outcome: 'DELIVERED' };
+      return {
+        result: { outcome: 'DELIVERED' },
+        templateKey: 'bot.payment.gateway_closed',
+        values: { reference: 'GATEWAY1' },
+      };
     };
     await Promise.all([
       sweep(lane({ editGatewayTerminal: edit })),
@@ -426,6 +435,9 @@ describe('the customer notification lane', () => {
     expect(edits).toEqual([paymentId]);
     expect(sends).toHaveLength(0);
     expect((await rows(tenantA))[0]?.state).toBe('DELIVERED');
+    expect((await rows(tenantA))[0]?.rendered_text).toBe(
+      'bot.payment.gateway_closed {"reference":"GATEWAY1"}',
+    );
   });
 
   it('a rate limit spends NO attempt and leaves the row claimable at Telegram’s time', async () => {
