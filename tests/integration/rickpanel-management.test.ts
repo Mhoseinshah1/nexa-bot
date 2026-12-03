@@ -325,6 +325,7 @@ describe('RickPanel service management through the application layer', () => {
     ['ADD_TIME', 'success'],
     ['RENEW', 'success'],
     ['ADD_TRAFFIC', 'lost-response'],
+    ['ADD_TRAFFIC', 'stays-expired'],
     ['ADD_TIME', 'provider-missing'],
   ] as const)(
     'settles a delivered panel trial %s (%s) with one charge and preserves its history',
@@ -349,13 +350,14 @@ describe('RickPanel service management through the application layer', () => {
       const trial = await reload(claim.serviceId);
       expect(trial).toMatchObject({ isTrial: true, productId: null, state: 'ACTIVE' });
 
-      const expiredByTime = kind !== 'ADD_TRAFFIC';
+      const expiredByTime = kind !== 'ADD_TRAFFIC' || outcome === 'stays-expired';
       const provider = onPanel(trial);
       if (provider === undefined) throw new Error('trial missing on simulated panel');
       provider.usedTraffic = expiredByTime ? 1024 : provider.dataLimit;
       if (expiredByTime) provider.expire = Math.floor(Date.now() / 1000) - 60;
       await c.database.db.execute(sql`
-        UPDATE services SET state = 'EXPIRED',
+        UPDATE services SET state = 'EXPIRED', state_since = now() - interval '3 days',
+          expiry_cause = ${expiredByTime ? 'TIME' : 'TRAFFIC'},
           traffic_used_bytes = ${String(provider.usedTraffic)}::bigint,
           expires_at = ${new Date(provider.expire * 1000)}
         WHERE id = ${trial.id}`);
@@ -421,13 +423,14 @@ describe('RickPanel service management through the application layer', () => {
       expect(converted).toMatchObject({
         isTrial: false,
         trialConversionOrderId: order.id,
-        state: 'ACTIVE',
+        state: outcome === 'stays-expired' ? 'EXPIRED' : 'ACTIVE',
         orderId: trial.orderId,
         providerUsername: trial.providerUsername,
         providerClientId: trial.providerClientId,
         subscriptionUrl: trial.subscriptionUrl,
         trafficUsedBytes: BigInt(provider.usedTraffic),
       });
+      expect(converted.stateSince?.getTime()).toBeGreaterThan(expired.stateSince?.getTime() ?? 0);
       if (kind === 'ADD_TIME') expect(converted.trafficLimitBytes).toBe(trial.trafficLimitBytes);
       if (kind === 'ADD_TRAFFIC') expect(converted.expiresAt).toEqual(expired.expiresAt);
       expect(await debits()).toHaveLength(1);

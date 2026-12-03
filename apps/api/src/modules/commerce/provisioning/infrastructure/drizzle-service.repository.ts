@@ -1617,7 +1617,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
       patch['trafficUsedBytes'] = sql`GREATEST(${services.trafficUsedBytes}, ${usedBytes})`;
       patch['missingOnPanelAt'] = null;
       patch['expiryCause'] = expiryCause;
-      if (from === 'EXPIRED' && to === from) {
+      if (from === 'EXPIRED' && to === from && allowance.trialConversionOrderId === undefined) {
         // Start a new deletion cycle only when the actual reason changes.
         const previousCause = sql`COALESCE(${services.expiryCause}, ${SERVICE_EXPIRY_CAUSE_SQL})`;
         patch['stateSince'] = sql`CASE WHEN ${previousCause} IS DISTINCT FROM ${expiryCause}::text
