@@ -7,6 +7,7 @@ import {
   broadcastRecipientListQuerySchema,
   createBroadcastRequestSchema,
   launchBroadcastRequestSchema,
+  clearBroadcastPreparationRequestSchema,
   updateBroadcastRequestSchema,
   uploadBroadcastMediaRequestSchema,
   type AudiencePreviewResponse,
@@ -219,6 +220,25 @@ export class BroadcastsController {
     return this.respond(scope, actor, await this.container.broadcasts.cancel(scope, actor, id));
   }
 
+  @Post(':id/clear-preparation')
+  async clearPreparation(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<BroadcastResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.respond(
+      scope,
+      actor,
+      await this.container.broadcasts.clearPreparation(
+        scope,
+        actor,
+        id,
+        clearBroadcastPreparationRequestSchema.parse(body).expectedVersion,
+      ),
+    );
+  }
+
   @Post(':id/retry-failed')
   async retryFailed(
     @Req() request: FastifyRequest,
@@ -359,6 +379,8 @@ export function toItem(record: BroadcastRecord, counts: BroadcastCounts): Broadc
     recipientCount: record.recipientCount,
     fingerprint: record.audienceFingerprint,
     preparationError: record.preparationError,
+    preparationCleanup: record.preparationCleanup,
+    preparationRetained: record.preparationRetained,
     scheduledAt: record.scheduledAt?.toISOString() ?? null,
     counts,
     progressPercent:

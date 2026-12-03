@@ -5320,9 +5320,14 @@ export function launchBroadcast(
 
 export function steerBroadcast(
   id: string,
-  action: 'pause' | 'resume' | 'cancel' | 'retryFailed',
+  action: 'pause' | 'resume' | 'cancel' | 'retryFailed' | 'clearPreparation',
+  expectedVersion?: number,
 ): Promise<BroadcastResponse> {
-  return post(BROADCAST_ROUTES[action](id), {}, broadcastResponseSchema);
+  return post(
+    BROADCAST_ROUTES[action](id),
+    action === 'clearPreparation' ? { expectedVersion } : {},
+    broadcastResponseSchema,
+  );
 }
 
 export function fetchBulkOperations(
