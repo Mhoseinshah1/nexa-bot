@@ -522,23 +522,26 @@ export async function gatewayRefundCardText(
 }
 
 /**
- * A refused `gr:`/`gk:` (TPTG-19): a payment still PENDING (a receipt already on its way, a
- * cooldown) or in review / UNKNOWN is redrawn as it stands — the review screens included;
- * anything else that is no longer payable answers `gateway_closed` and nothing more.
+ * A refused `gr:`/`gk:` (TPTG-19): redraw a pending or unresolved attempt. A closed
+ * attempt shows `gateway_closed`; failed and expired attempts edit their own message.
  */
 export function refusedCardTap(
   rt: BotRuntime,
   scope: TenantContext,
   view: GatewayAttemptView,
 ): Promise<PendingReply> | PendingReply {
-  if (view.payment.state === 'PENDING' || view.payment.state === 'UNKNOWN') {
-    return gatewayAttemptReply(rt, { ...view, reissued: true }, view.payment.orderId, scope);
+  const { payment } = view;
+  if (payment.state === 'PENDING' || payment.state === 'UNKNOWN') {
+    return gatewayAttemptReply(rt, { ...view, reissued: true }, payment.orderId, scope);
   }
   return {
     key: 'bot.payment.gateway_closed',
-    values: { reference: paymentTrackingCode(view.payment) },
+    values: { reference: paymentTrackingCode(payment) },
     buttons: [mainMenuButton()],
     orderId: null,
+    ...(payment.state === 'FAILED' || payment.state === 'EXPIRED'
+      ? { edit: true, editOnly: true as const }
+      : {}),
   };
 }
 

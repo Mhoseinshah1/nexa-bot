@@ -20,10 +20,18 @@ export async function reconciliationEvidence(
   );
   const result = await tx.tx.execute<ReconciliationEvidence & Record<string, unknown>>(sql`
     WITH cutover AS (
-      SELECT id, finished_at FROM legacy_import_runs
-       WHERE tenant_id = ${tenantId}::uuid AND mode = 'APPLY' AND status = 'COMPLETED'
-         AND rows_imported > 0 AND finished_at IS NOT NULL
-       ORDER BY finished_at DESC, id LIMIT 1
+      SELECT run.id, package.finished_at
+        FROM (
+          SELECT tenant_id, apply_legacy_run_id, package_source_fingerprint, finished_at
+            FROM legacy_nxpkg_imports
+           WHERE tenant_id = ${tenantId}::uuid AND status = 'COMPLETED'
+           ORDER BY finished_at DESC NULLS LAST, id DESC LIMIT 1
+        ) package
+        JOIN legacy_import_runs run
+          ON run.tenant_id = package.tenant_id AND run.id = package.apply_legacy_run_id
+         AND run.source_fingerprint = package.package_source_fingerprint
+       WHERE run.mode = 'APPLY' AND run.status = 'COMPLETED' AND run.rows_imported > 0
+         AND run.finished_at <= package.finished_at
     ), policy AS MATERIALIZED (
       SELECT id, entity_id, occurred_at, "after"
         FROM audit_logs

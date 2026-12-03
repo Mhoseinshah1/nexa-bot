@@ -2947,6 +2947,16 @@ export class BotRuntime {
       },
       !typed && origin !== null && origin.media,
     );
+    if (edited.outcome === 'REFUSED' && reply.editOnly === true) {
+      await this.deps.messenger
+        .clearButtons?.(scope, {
+          chatId: target.chatId,
+          messageId: target.messageId,
+          botInstanceId: target.botInstanceId,
+        })
+        .catch(() => undefined);
+      return edited.outcome;
+    }
     if (edited.outcome === 'REFUSED') {
       edited = await this.deps.messenger.send(scope, {
         chatId: target.chatId,

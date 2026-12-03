@@ -604,6 +604,16 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
       sql`WITH destinations AS (
             SELECT * FROM jsonb_to_recordset(${destinations}::jsonb)
               AS a(customer_id uuid, bot_instance_id uuid, chat_id text)
+          ), eligible AS (
+            SELECT a.*
+              FROM destinations a
+              JOIN customers c ON c.tenant_id = ${tenantId}::uuid AND c.id = a.customer_id
+              LEFT JOIN bot_instances b ON b.tenant_id = ${tenantId}::uuid AND b.id = a.bot_instance_id
+             WHERE (a.bot_instance_id IS NULL OR b.id IS NOT NULL)
+               AND NOT EXISTS (
+                 SELECT 1 FROM broadcast_recipients r WHERE r.tenant_id = ${tenantId}::uuid
+                   AND r.broadcast_id = ${id}::uuid AND r.customer_id = a.customer_id
+               )
           ), written AS (
             INSERT INTO broadcast_recipients (tenant_id, broadcast_id, customer_id, bot_instance_id,
                                               chat_id, state, resolved_at, error_code, created_at, updated_at)
@@ -612,11 +622,8 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
                    CASE WHEN a.bot_instance_id IS NULL THEN ${at}::timestamptz END,
                    CASE WHEN a.bot_instance_id IS NULL THEN 'broadcast.no_bot_recorded' END,
                    ${at}::timestamptz, ${at}::timestamptz
-              FROM destinations a
-              JOIN customers c ON c.tenant_id = ${tenantId}::uuid AND c.id = a.customer_id
-              LEFT JOIN bot_instances b ON b.tenant_id = ${tenantId}::uuid AND b.id = a.bot_instance_id
-             WHERE a.bot_instance_id IS NULL OR b.id IS NOT NULL
-             ON CONFLICT DO NOTHING
+              FROM eligible a
+             WHERE (SELECT count(DISTINCT customer_id) FROM eligible) = (SELECT count(*) FROM destinations)
             RETURNING 1
           )
           SELECT (SELECT count(*) FROM written) = (SELECT count(*) FROM destinations) AS complete`,
@@ -710,9 +717,12 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
         : job.scheduled_at !== null
           ? 'SCHEDULED'
           : 'SENDING';
-    if (error !== undefined) await this.cancelPreparation(scope, job.id, tx);
+    // A missing destination leaves its entire chunk intact. A mismatched final snapshot
+    // has no reliable continuation and can only be replaced by a newly confirmed audience.
+    if (error === 'snapshot_mismatch') await this.cancelPreparation(scope, job.id, tx);
     await this.exec(tx).execute(sql`UPDATE broadcasts
       SET state = ${to}, preparation_error = ${error ?? null}, updated_at = ${at}::timestamptz,
+          version = version + ${error === undefined ? 0 : 1},
           started_at = CASE WHEN ${to} = 'SENDING' THEN ${at}::timestamptz END
       WHERE ${broadcast}`);
     return { id: job.id, to, ...(error === undefined ? {} : { error }) } as const;
@@ -724,6 +734,12 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
       WHERE tenant_id = ${tenantId}::uuid AND broadcast_id = ${id}::uuid`);
     await this.exec(tx).execute(sql`UPDATE broadcasts SET preparation_cleanup = true
       WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid`);
+  }
+
+  async resetPreparation(scope: TenantContext, id: string, tx: TransactionScope): Promise<void> {
+    const match = sql`tenant_id = ${requireTenantId(scope)}::uuid AND broadcast_id = ${id}::uuid`;
+    await this.exec(tx).execute(sql`DELETE FROM broadcast_preparation_chunks WHERE ${match}`);
+    await this.exec(tx).execute(sql`DELETE FROM broadcast_recipients WHERE ${match}`);
   }
 
   async markLaunched(
@@ -744,14 +760,15 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     const at = input.now.toISOString();
     const rows = await this.rows<{ id: string }>(
       sql`UPDATE broadcasts
-             SET state = ${input.to}, scheduled_at = ${input.scheduledAt?.toISOString() ?? null}::timestamptz,
+             SET state = ${input.to}, preparation_error = NULL, preparation_cleanup = false,
+                 scheduled_at = ${input.scheduledAt?.toISOString() ?? null}::timestamptz,
                  audience_as_of = ${input.asOf.toISOString()}::timestamptz,
                  recipient_count = ${input.count}, audience_fingerprint = ${input.fingerprint},
                  launched_by_admin_id = ${input.launchedByAdminId}::uuid,
                  launched_at = ${at}::timestamptz,
                  started_at = CASE WHEN ${input.to} = 'SENDING' THEN ${at}::timestamptz END,
                  updated_at = ${at}::timestamptz
-           WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid AND state = 'DRAFT'
+           WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid AND state IN ('DRAFT', 'PREPARATION_FAILED')
        RETURNING id`,
       tx,
     );
@@ -771,6 +788,7 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     const rows = await this.rows<{ id: string }>(
       sql`UPDATE broadcasts
              SET state = ${to},
+                 preparation_error = CASE WHEN ${to} = 'PREPARING' THEN NULL ELSE preparation_error END,
                  pause_reason = ${to === 'PAUSED' ? (input.pauseReason ?? 'OPERATOR') : null},
                  paused_at = CASE WHEN ${to} = 'PAUSED' THEN ${at} ELSE paused_at END,
                  started_at = CASE WHEN ${to} = 'SENDING' THEN coalesce(started_at, ${at})
@@ -780,6 +798,11 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
                  updated_at = ${at}
            WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
              AND state = ANY(${sql.param([...from])}::text[])
+             AND (${to} <> 'PREPARING' OR (
+               NOT preparation_cleanup AND preparation_error = 'recipient_unavailable'
+               AND EXISTS (SELECT 1 FROM broadcast_preparation_chunks c
+                 WHERE c.tenant_id = broadcasts.tenant_id AND c.broadcast_id = broadcasts.id)
+             ))
        RETURNING id`,
       tx,
     );

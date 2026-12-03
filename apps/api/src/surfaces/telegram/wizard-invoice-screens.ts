@@ -196,7 +196,8 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
   ): Promise<GatewayTerminalEdit | null> {
     const payment = await this.deps.payments.findById(scope, paymentId as PaymentId);
     if (payment === null || payment.method !== 'GATEWAY') return null;
-    if (terminalOnly && !['FAILED', 'EXPIRED'].includes(payment.state)) return null;
+    const failedOrExpired = payment.state === 'FAILED' || payment.state === 'EXPIRED';
+    if (terminalOnly && !failedOrExpired) return null;
     const invoice = await this.deps.invoices.invoiceForPayment(scope, payment.id);
     if (invoice === null) return null;
     const facts = (await this.deps.invoices.cardFactsFor?.(scope, invoice)) ?? null;
@@ -245,6 +246,17 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
           },
           false,
         );
+        if (failedOrExpired && step === 'NOTICE' && edited.outcome === 'REFUSED') {
+          try {
+            await this.deps.messenger.clearButtons?.(scope, {
+              chatId: wizard.chatId,
+              messageId: wizard.messageId,
+              botInstanceId: wizard.botInstanceId,
+            });
+          } catch {
+            // Callbacks on the old keyboard still check the attempt state.
+          }
+        }
         if (result?.outcome !== 'RATE_LIMITED') result = edited;
         if (edited.outcome === 'RATE_LIMITED') {
           await this.deps.state.moveBack(scope, this.deps.actor(), wizard, origin);

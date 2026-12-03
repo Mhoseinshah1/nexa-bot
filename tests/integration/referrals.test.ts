@@ -1040,17 +1040,38 @@ describe('the referral program: attribution, the promise, the credit and its rev
       await f.deliver(order.id);
       // The released behavior left this historical order without a commission.
       const db = ctx.container.database.db;
+      const applyRunId = ctx.container.ids.uuid();
       await db.execute(sql`
         INSERT INTO legacy_import_runs
           (id, tenant_id, mode, status, source_fingerprint, rows_seen, rows_imported,
            started_at, last_progress_at, finished_at)
-        VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, 'APPLY', 'COMPLETED', repeat('a',64),
+        VALUES (${applyRunId}, ${tenantA.tenantId}, 'APPLY', 'COMPLETED', repeat('a',64),
           1, 1, now() - interval '3 days', now() - interval '2 days', now() - interval '2 days')
       `);
       await db.execute(sql`
         INSERT INTO referrals (id, tenant_id, referrer_id, referee_id, trigger, source, source_ref, created_at)
         VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, ${referrer}, ${referee},
                 'ON_SIGNUP', 'MIRZA', 'synthetic-import', now() - interval '3 days')
+      `);
+      expect((await ctx.container.referralReconciliation.dryRun(tenantA, owner)).entries).toEqual(
+        [],
+      );
+      await db.execute(sql`
+        INSERT INTO legacy_nxpkg_imports
+          (id, tenant_id, status, file_name, file_path, file_sha256, file_bytes,
+           package_source_fingerprint, apply_legacy_run_id, requested_by_admin_id,
+           approved_by_admin_id, approved_dry_run_sha256, approved_at, created_at, updated_at, finished_at)
+        VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, 'COMPLETED', 'fixture.nxpkg',
+          '/synthetic/fixture.nxpkg', repeat('b', 64), 1, repeat('a', 64), ${applyRunId}, ${owner.id},
+          ${owner.id}, repeat('d', 64), now() - interval '2 days', now() - interval '3 days',
+          now() - interval '1 day', now() - interval '1 day')
+      `);
+      await db.execute(sql`
+        INSERT INTO legacy_import_runs
+          (id, tenant_id, mode, status, source_fingerprint, rows_seen, rows_imported,
+           started_at, last_progress_at, finished_at)
+        VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, 'APPLY', 'COMPLETED', repeat('c',64),
+          1, 1, now(), now(), now() + interval '1 hour')
       `);
       await f.program({ percent: 10 });
       const plan = await ctx.container.referralReconciliation.dryRun(tenantA, owner);

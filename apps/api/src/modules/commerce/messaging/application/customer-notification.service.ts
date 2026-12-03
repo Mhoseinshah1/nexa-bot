@@ -368,6 +368,7 @@ export interface CustomerNotificationDeps {
   ) => Promise<GatewayTerminalEdit | null>;
   readonly paymentReferences?: {
     trackingCodeFor: (scope: TenantContext, paymentId: string) => Promise<string | null>;
+    latestMethodForOrder?: (scope: TenantContext, orderId: string) => Promise<string | null>;
     /**
      * R12 F3 item 1: the order a payment pays for (null for a top-up), read at send time so a
      * payment notice's button can open that order's payment methods. Absent, no such button.
@@ -1003,10 +1004,9 @@ export class CustomerNotificationService {
      * R11 A11: an unpaid order that ENDED — its window closed, or the customer cancelled it —
      * is answered ON the order's own payment message (`closesOrder`, FIX-08's edit-in-place):
      * that message is edited into the summary with «🔁 سفارش دوباره» and «🏠 منوی اصلی», and
-     * loses its card, copy and pay buttons. Only when it cannot be edited (none known — a
-     * mini-app order —, deleted, too old) is this sent, ONCE: the row is the dedupe, one per
-     * order and kind (`customer_notifications_subject_key`), and the lane's stamp makes two
-     * dispatchers one answer.
+     * loses its card, copy and pay buttons. A cancellation or a non-gateway expiry can send
+     * once when the edit is unavailable. There is one row per order and kind
+     * (`customer_notifications_subject_key`), and the send stamp prevents duplicate delivery.
      *
      * Null — nothing sent, nothing edited — unless the order is IN the ending the kind
      * states: an order paid just before its deadline never reaches `EXPIRED` (the sweep's
@@ -1627,6 +1627,13 @@ export class CustomerNotificationService {
        * outcome is edited onto it afterwards rather than buried under their late edit. Put
        * back like a quiet-hours hold: no attempt spent, nothing stamped (`order-screen-answer.ts`).
        */
+      const gatewayOrderExpiry =
+        row.kind === 'ORDER_EXPIRED' &&
+        (await this.deps.paymentReferences?.latestMethodForOrder?.(scope, row.subjectId)) ===
+          'GATEWAY';
+      const answerSteps = gatewayOrderExpiry
+        ? [...ORDER_END_ANSWER_STEPS, 'INVOICE_PENDING' as const, 'INVOICE_LOADING' as const]
+        : content.answerSteps;
       const destination = { chatId: lookup.contact.chatId, botInstanceId: row.botInstanceId };
       const answersOrder =
         content.closesOrder !== undefined &&
@@ -1640,7 +1647,7 @@ export class CustomerNotificationService {
           scope,
           answersOrder,
           destination,
-          content.answerSteps,
+          answerSteps,
         );
         if (ready?.kind === 'WAIT') {
           const at = this.deps.clock.now();
@@ -1666,14 +1673,6 @@ export class CustomerNotificationService {
       // FIX-08: the Telegram call starts here when the outcome is edited onto the order's
       // payment message instead of sent.
       let callStartedAt = this.deps.clock.now();
-      /*
-       * FIX-08: the outcome EDITED onto the order's payment message. ONE Telegram request for
-       * this row, like the send it replaces, and recorded exactly like one below. Null means
-       * nothing was edited — no message, another writer took it, or Telegram refused the
-       * edit outright — and only then is the outcome sent as before. A throw here is a
-       * database step before the edit (`answerOrder`), so the send below is never a second
-       * answer: it is the lane's ordinary fallback.
-       */
       let answer: CustomerSendResult | OrderScreenWait | null = null;
       let gatewayEdit: GatewayTerminalEdit | null = null;
       const expiredPayment =
@@ -1687,30 +1686,7 @@ export class CustomerNotificationService {
       if (gatewayTerminal) {
         gatewayEdit = (await this.deps.editGatewayTerminal?.(scope, row.subjectId)) ?? null;
         answer = gatewayEdit?.result ?? null;
-        if (answer === null || answer.outcome === 'REFUSED') {
-          this.deps.logger.info(
-            { notificationId: row.id, kind: row.kind },
-            'gateway payment outcome had no editable invoice',
-          );
-          const at = this.deps.clock.now();
-          await this.deps.uow.run(scope, (tx) =>
-            this.deps.notifications.record(
-              scope,
-              row.id,
-              'FAILED',
-              { resolvedAt: at, nextAttemptAt: null },
-              at,
-              tx,
-            ),
-          );
-          return 'failed';
-        }
-      }
-      if (
-        !gatewayTerminal &&
-        answersOrder !== null &&
-        this.deps.orderScreens?.answer !== undefined
-      ) {
+      } else if (answersOrder !== null && this.deps.orderScreens?.answer !== undefined) {
         try {
           answer = await this.deps.orderScreens.answer(
             scope,
@@ -1721,13 +1697,13 @@ export class CustomerNotificationService {
               values: content.values,
               buttons: content.buttons,
             },
-            content.answerSteps,
+            answerSteps,
           );
         } catch (error: unknown) {
           answer = null;
           this.deps.logger.error(
             { err: error instanceof Error ? error.name : 'unknown', notificationId: row.id },
-            'order outcome could not be put on its payment message; sent as a new message',
+            'order outcome could not be put on its payment message',
           );
         }
       }
@@ -1745,6 +1721,34 @@ export class CustomerNotificationService {
         );
         return 'screenSettling';
       }
+      if (
+        (gatewayTerminal || gatewayOrderExpiry) &&
+        (answer === null || answer.outcome === 'REFUSED')
+      ) {
+        if (gatewayOrderExpiry && content.closesOrder !== undefined) {
+          try {
+            await this.deps.orderScreens?.close(scope, content.closesOrder);
+          } catch (error: unknown) {
+            this.deps.logger.error(
+              { err: error, notificationId: row.id },
+              'expired gateway screens could not be closed',
+            );
+          }
+        }
+        const at = this.deps.clock.now();
+        await this.deps.uow.run(scope, (tx) =>
+          this.deps.notifications.record(
+            scope,
+            row.id,
+            'FAILED',
+            { resolvedAt: at, nextAttemptAt: null },
+            at,
+            tx,
+          ),
+        );
+        return 'failed';
+      }
+
       const answered: CustomerSendResult | null = answer;
 
       /*

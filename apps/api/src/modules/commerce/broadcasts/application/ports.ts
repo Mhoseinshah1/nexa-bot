@@ -266,6 +266,7 @@ export interface BroadcastRepository {
     readonly error?: BroadcastPreparationError;
   }>;
   cancelPreparation(scope: TenantContext, id: string, tx: TransactionScope): Promise<void>;
+  resetPreparation(scope: TenantContext, id: string, tx: TransactionScope): Promise<void>;
   markLaunched(
     scope: TenantContext,
     id: string,

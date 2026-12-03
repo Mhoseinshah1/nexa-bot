@@ -201,6 +201,126 @@ describe('broadcast', () => {
     return Object.fromEntries(result.rows.map((row) => [row.chat_id, row.state]));
   }
 
+  it('retries the frozen preparation after a recipient returns without picking up newcomers', async () => {
+    const [first, missing, third] = await customers(3);
+    const broadcast = await draft();
+    const service = ctx.container.broadcasts;
+    const preview = await service.preview(tenantA, owner, broadcast.id);
+    const db = ctx.container.database.db;
+    const repo = new DrizzleBroadcastRepository(db);
+    const step = () =>
+      ctx.container.uow.run(tenantA, (tx) => repo.prepareNextBatch(tenantA, clock.now(), tx));
+    const destination = (id: string | undefined, chatId: string) => ({
+      customer_id: id,
+      bot_instance_id: SEED_IDS.botA1,
+      chat_id: chatId,
+    });
+    // Stage two chunks without creating a thousand unrelated customer fixtures.
+    await ctx.container.uow.run(tenantA, async (tx) => {
+      await repo.markLaunched(
+        tenantA,
+        broadcast.id,
+        {
+          to: 'PREPARING',
+          scheduledAt: null,
+          asOf: clock.now(),
+          count: preview.customers,
+          fingerprint: preview.fingerprint,
+          launchedByAdminId: null,
+          now: clock.now(),
+        },
+        tx,
+      );
+      await repo.stageAudience(
+        tenantA,
+        broadcast.id,
+        [
+          JSON.stringify([destination(first, '881000')]),
+          JSON.stringify([destination(missing, '881001'), destination(third, '881002')]),
+        ],
+        tx,
+      );
+    });
+    const [removed] = (
+      await db.execute<{ customer: string }>(sql`
+      DELETE FROM customers WHERE id = ${missing} RETURNING to_jsonb(customers)::text AS customer
+    `)
+    ).rows;
+    if (removed === undefined) throw new Error('missing fixture customer');
+
+    await step();
+    expect(await step()).toMatchObject({
+      to: 'PREPARATION_FAILED',
+      error: 'recipient_unavailable',
+    });
+    expect(await states(broadcast.id)).toEqual({ '881000': 'PENDING' });
+    await dispatcher.pass(tenantA);
+    expect(transport.delivered).toEqual([]);
+
+    await db.execute(sql`
+      INSERT INTO customers SELECT * FROM jsonb_populate_record(NULL::customers, ${removed.customer}::jsonb)
+    `);
+    await customers(1, 99);
+    await Promise.all([
+      service.resume(tenantA, owner, broadcast.id),
+      service.resume(tenantA, owner, broadcast.id),
+    ]);
+    await step();
+    expect(await step()).toMatchObject({ to: 'SENDING' });
+    expect(await states(broadcast.id)).toEqual({
+      '881000': 'PENDING',
+      '881001': 'PENDING',
+      '881002': 'PENDING',
+    });
+  });
+
+  it('requires a new audience confirmation when the preparation snapshot was lost', async () => {
+    await customers(2);
+    const broadcast = await draft();
+    const service = ctx.container.broadcasts;
+    const preview = await service.preview(tenantA, owner, broadcast.id);
+    const repo = new DrizzleBroadcastRepository(ctx.container.database.db);
+    await ctx.container.uow.run(tenantA, async (tx) => {
+      await repo.markLaunched(
+        tenantA,
+        broadcast.id,
+        {
+          to: 'PREPARING',
+          scheduledAt: null,
+          asOf: clock.now(),
+          count: preview.customers,
+          fingerprint: preview.fingerprint,
+          launchedByAdminId: null,
+          now: clock.now(),
+        },
+        tx,
+      );
+      expect(await repo.prepareNextBatch(tenantA, clock.now(), tx)).toMatchObject({
+        to: 'PREPARATION_FAILED',
+        error: 'snapshot_mismatch',
+      });
+    });
+    await expect(service.resume(tenantA, owner, broadcast.id)).rejects.toMatchObject({
+      code: AUDIENCE_ERROR_CODES.CHANGED,
+    });
+    await customers(1, 99);
+    const failed = await service.get(tenantA, owner, broadcast.id);
+    await expect(
+      service.launch(tenantA, owner, broadcast.id, {
+        idempotencyKey: idem(),
+        mode: 'NOW',
+        scheduledAt: null,
+        expectedVersion: failed.version,
+        expectedDefinitionHash: preview.definitionHash,
+        expectedRecipients: preview.customers,
+        expectedFingerprint: preview.fingerprint,
+        typedCount: null,
+      }),
+    ).rejects.toMatchObject({ code: AUDIENCE_ERROR_CODES.CHANGED });
+    expect(await states(broadcast.id)).toEqual({});
+    expect(await launchNow(broadcast.id)).toMatchObject({ state: 'SENDING', recipientCount: 3 });
+  });
+
   it('freezes exactly the previewed audience, and refuses a launch whose audience moved', async () => {
     const ids = await customers(3);
     const broadcast = await draft();

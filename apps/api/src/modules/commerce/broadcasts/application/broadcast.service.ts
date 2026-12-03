@@ -923,7 +923,9 @@ export class BroadcastService {
           tx,
         );
         if (already !== null) return;
-        if (current.state !== 'DRAFT') throw this.stateConflict(current.state);
+        if (current.state !== 'DRAFT' && current.state !== 'PREPARATION_FAILED') {
+          throw this.stateConflict(current.state);
+        }
         if (current.version !== input.expectedVersion) throw this.versionConflict(current.version);
         if (current.audienceHash !== input.expectedDefinitionHash) {
           throw this.versionConflict(current.version);
@@ -1000,6 +1002,9 @@ export class BroadcastService {
           frozen.chunks.length > 1 ? 'PREPARING' : input.mode === 'NOW' ? 'SENDING' : 'SCHEDULED';
         const firstChunk = frozen.chunks[0];
         if (firstChunk === undefined) throw new Error('Nonempty audience had no destinations');
+        if (current.state === 'PREPARATION_FAILED') {
+          await this.deps.repository.resetPreparation(scope, id, tx);
+        }
         if (
           to !== 'PREPARING' &&
           !(await this.deps.repository.materialiseChunk(scope, id, firstChunk, now, tx))
@@ -1034,7 +1039,7 @@ export class BroadcastService {
             action: 'broadcast.launch',
             entityType: 'Broadcast',
             entityId: id,
-            before: { state: 'DRAFT', version: current.version },
+            before: { state: current.state, version: current.version },
             after: {
               state: to,
               scheduledAt: input.scheduledAt?.toISOString() ?? null,
@@ -1050,7 +1055,7 @@ export class BroadcastService {
           eventType: 'BroadcastStateChanged',
           aggregateType: 'Broadcast',
           aggregateId: id,
-          payload: { broadcastId: id, from: 'DRAFT', to, recipients: frozen.count },
+          payload: { broadcastId: id, from: current.state, to, recipients: frozen.count },
         });
         await rememberOnce(
           this.deps.idempotency,
@@ -1071,9 +1076,18 @@ export class BroadcastService {
     return this.steer(scope, actor, id, 'broadcast.pause', ['SENDING'], 'PAUSED', 'PAUSED');
   }
 
-  /** PAUSED → SENDING, for an operator's pause and for a bot that became usable again. */
+  /** Resume sending or retry preparation from the retained snapshot. */
   async resume(scope: TenantContext, actor: ActorContext, id: string): Promise<BroadcastRecord> {
-    return this.steer(scope, actor, id, 'broadcast.resume', ['PAUSED'], 'SENDING', 'SENDING');
+    return this.steer(
+      scope,
+      actor,
+      id,
+      'broadcast.resume',
+      ['PAUSED', 'PREPARATION_FAILED'],
+      (state) =>
+        state === 'PREPARATION_FAILED' || state === 'PREPARING' ? 'PREPARING' : 'SENDING',
+      'SENDING',
+    );
   }
 
   /**
@@ -1162,7 +1176,7 @@ export class BroadcastService {
     id: string,
     action: string,
     from: readonly BroadcastState[],
-    to: BroadcastState,
+    target: BroadcastState | ((state: BroadcastState) => BroadcastState),
     already: BroadcastState,
     alongside?: (tx: TransactionScope, now: Date, current: BroadcastRecord) => Promise<void>,
   ): Promise<BroadcastRecord> {
@@ -1180,7 +1194,8 @@ export class BroadcastService {
         const current = await this.deps.repository.lock(scope, id, tx);
         if (current === null) throw this.notFound();
         // Already where it was asked to go: a repeated click is answered, not refused.
-        if (current.state === already) return;
+        const to = typeof target === 'function' ? target(current.state) : target;
+        if (current.state === already || (to === 'PREPARING' && current.state === to)) return;
         const moved = await this.deps.repository.transition(
           scope,
           id,
@@ -1189,7 +1204,15 @@ export class BroadcastService {
           { now, ...(to === 'PAUSED' ? { pauseReason: 'OPERATOR' as const } : {}) },
           tx,
         );
-        if (!moved) throw this.stateConflict(current.state);
+        if (!moved) {
+          if (to === 'PREPARING') {
+            throw errors.conflict(
+              AUDIENCE_ERROR_CODES.CHANGED,
+              'Preview and reconfirm the audience.',
+            );
+          }
+          throw this.stateConflict(current.state);
+        }
         if (alongside !== undefined) await alongside(tx, now, current);
         await this.deps.audit.record(
           scope,

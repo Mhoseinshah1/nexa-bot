@@ -1328,7 +1328,13 @@ function LaunchCard({
     (!isSourcedBroadcastKind(record.contentKind) || record.sourceVerifiedAt !== null);
   const sourced = isSourcedBroadcastKind(record.contentKind);
   return (
-    <Card title={t('web.bc_launch')} hint={t('web.bc_launch_hint')} tone="danger">
+    <Card
+      title={t(
+        record.state === 'PREPARATION_FAILED' ? 'web.bc_reconfirm_audience' : 'web.bc_launch',
+      )}
+      hint={t('web.bc_launch_hint')}
+      tone="danger"
+    >
       {sourced && (
         <Banner tone={record.sourceVerifiedAt === null ? 'warn' : 'ok'}>
           {record.sourceVerifiedAt === null ? (
@@ -1343,14 +1349,16 @@ function LaunchCard({
       {sourced && <p className="muted small">{t('web.bcx_source_per_bot')}</p>}
       {blocked && <Banner tone="info">{t('web.bcx_save_before_test')}</Banner>}
       <div className="form-actions">
-        <Button
-          size="sm"
-          icon="send"
-          disabled={blocked || test.isPending}
-          onClick={() => test.mutate()}
-        >
-          {t('web.bc_test')}
-        </Button>
+        {record.state === 'DRAFT' && (
+          <Button
+            size="sm"
+            icon="send"
+            disabled={blocked || test.isPending}
+            onClick={() => test.mutate()}
+          >
+            {t('web.bc_test')}
+          </Button>
+        )}
         <Button
           size="sm"
           icon="users"
@@ -1594,7 +1602,9 @@ function ReportCard({ record, maySend }: { record: BroadcastResponseItem; maySen
               {t('web.bc_pause')}
             </Button>
           )}
-          {record.state === 'PAUSED' && (
+          {(record.state === 'PAUSED' ||
+            (record.state === 'PREPARATION_FAILED' &&
+              record.preparationError === 'recipient_unavailable')) && (
             <Button
               size="sm"
               icon="play"
@@ -2251,7 +2261,14 @@ export function BroadcastDetailPage({
               rows={[
                 {
                   key: 'report',
-                  main: <ReportCard record={record} maySend={maySend} />,
+                  main: (
+                    <>
+                      <ReportCard record={record} maySend={maySend} />
+                      {maySend && record.state === 'PREPARATION_FAILED' && (
+                        <LaunchCard key={record.version} record={record} />
+                      )}
+                    </>
+                  ),
                   side: summary,
                 },
                 {
