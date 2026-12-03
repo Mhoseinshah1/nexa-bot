@@ -583,6 +583,10 @@ export function ResellerRequestDetailPage({
                     ],
                     [t('web.rr_services_count'), data.servicesCount],
                     [t('web.rr_col_created'), formatTimestamp(data.createdAt)],
+                    [
+                      t('web.rr_col_last'),
+                      data.lastMessageAt === null ? '—' : formatTimestamp(data.lastMessageAt),
+                    ],
                     ...(data.decidedAt === null
                       ? []
                       : ([[t('web.rr_decided_at'), formatTimestamp(data.decidedAt)]] as [
