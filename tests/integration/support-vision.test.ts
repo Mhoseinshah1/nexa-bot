@@ -253,6 +253,7 @@ describe('Vision in Assist Mode (TB6)', () => {
       OPENAI: recordingAdapter('OPENAI', true),
       ANTHROPIC: recordingAdapter('ANTHROPIC', true),
       ZAI: recordingAdapter('ZAI', false),
+      GOOGLE: recordingAdapter('GOOGLE', true),
     };
     const configs = new DrizzleSupportAiConfigRepository(c.database.db);
     const chain = new SupportAiChain({
@@ -261,7 +262,7 @@ describe('Vision in Assist Mode (TB6)', () => {
       ),
       credentials: {
         states: async () =>
-          (['OPENAI', 'ANTHROPIC', 'ZAI'] as const).map((provider) => ({
+          (['OPENAI', 'ANTHROPIC', 'ZAI', 'GOOGLE'] as const).map((provider) => ({
             provider,
             setAt: new Date(),
             region: null,

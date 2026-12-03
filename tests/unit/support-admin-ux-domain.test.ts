@@ -50,6 +50,7 @@ function facts(over: Partial<SupportReadinessFacts> = {}): SupportReadinessFacts
       OPENAI: { structuredOutput: true, vision: true },
       ANTHROPIC: { structuredOutput: true, vision: true },
       ZAI: { structuredOutput: true, vision: false },
+      GOOGLE: { structuredOutput: true, vision: true },
     },
     connections: [{ status: 'ACTIVE' }],
     supportHandles: ['@MyShop'],

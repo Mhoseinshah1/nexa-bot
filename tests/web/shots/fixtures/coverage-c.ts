@@ -29,6 +29,7 @@ const REQUEST_SUMMARY = {
   createdAt: ago(180),
   decidedAt: null,
   lastMessageAt: null,
+  questionnaire: { answered: 6, total: 7 },
 };
 
 /** The hosting status is parsed by a shape-only parser in the client; no zod schema exists. */
@@ -56,14 +57,25 @@ export const COVERAGE_C: readonly ShotFixture[] = [
     request: {
       ...REQUEST_SUMMARY,
       answers: [
-        {
-          questionId: 'q1',
-          text: 'چه حجمی در ماه می‌فروشید؟',
-          required: true,
-          maxLength: 200,
-          answer: 'حدود ۵۰ سرویس در ماه',
-        },
-      ],
+        'نام فروشگاه شما چیست؟',
+        'چه حجمی در ماه می‌فروشید؟',
+        'چند سال سابقهٔ فروش دارید؟',
+        'چگونه با مشتریان ارتباط می‌گیرید؟',
+        'ساعات پاسخ‌گویی شما چیست؟',
+        'چه خدماتی ارائه می‌دهید؟',
+        'توضیحات تکمیلی',
+      ].map((text, index) => ({
+        questionId: `q${index + 1}`,
+        text,
+        required: index !== 6,
+        maxLength: 500,
+        answer:
+          index === 6
+            ? null
+            : index === 4
+              ? 'پاسخ‌گویی‌به‌مشتریان‌فروشگاه‌اینترنتی'.repeat(12)
+              : 'حدود ۵۰ سرویس در ماه',
+      })),
       reason: null,
       decidedByName: null,
       tierId: null,

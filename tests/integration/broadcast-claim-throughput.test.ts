@@ -1,10 +1,14 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  API_PREFIX,
+  AUTH_ROUTES,
   BROADCAST_LARGE_AUDIENCE,
   BROADCAST_LEASE_MS,
   BROADCAST_RETRY_FLOOR_MS,
   BROADCAST_SENDS_PER_SECOND,
+  SESSION_COOKIE_NAME,
+  TELEGRAM_SECRET_TOKEN_HEADER,
   type ActorContext,
   type Clock,
   type TenantContext,
@@ -28,6 +32,8 @@ import { DrizzleRecipientFactsReader } from '../../apps/api/src/modules/commerce
 import {
   adminActorFor,
   createAdmin,
+  createApiApp,
+  testConfig,
   createTestContext,
   SEED_IDS,
   tenantA,
@@ -164,7 +170,11 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
   beforeEach(async () => {
     await ctx.reset();
     owner = adminActorFor(
-      await createAdmin(ctx.container, tenantA, { username: 'owner-fx13', roleKeys: ['owner'] }),
+      await createAdmin(ctx.container, tenantA, {
+        username: 'owner-fx13',
+        password: 'synthetic-broadcast-test-password',
+        roleKeys: ['owner'],
+      }),
     );
     ownerB = adminActorFor(
       await createAdmin(ctx.container, tenantB, { username: 'owner-fx13b', roleKeys: ['owner'] }),
@@ -220,7 +230,193 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
       audience: { version: 1 },
     });
     const preview = await broadcasts.preview(scope, actor, draft.id);
-    const launched = await broadcasts.launch(scope, actor, draft.id, {
+    const input = {
+      idempotencyKey: idem(),
+      mode: 'NOW' as const,
+      scheduledAt: null,
+      expectedVersion: draft.version,
+      expectedDefinitionHash: preview.definitionHash,
+      expectedRecipients: preview.customers,
+      expectedFingerprint: preview.fingerprint,
+      typedCount: preview.customers >= BROADCAST_LARGE_AUDIENCE ? preview.customers : null,
+    };
+    const launched = await broadcasts.launch(scope, actor, draft.id, input);
+    if (launched.state === 'PREPARING') {
+      while (true) {
+        const batch = await ctx.container.uow.run(scope, (tx) =>
+          repository().prepareNextBatch(scope, clock.now(), tx),
+        );
+        if (batch?.to === 'SENDING') break;
+        expect(batch).not.toBeNull();
+        expect(batch?.to).toBeUndefined();
+      }
+    } else {
+      expect(launched.state).toBe('SENDING');
+    }
+    return launched.id;
+  }
+
+  it('prepares 200,000 confirmed members in bounded restartable transactions', async () => {
+    await customers(SEED_IDS.tenantA, SEED_IDS.botA1, 69, 200_000);
+    const broadcasts = ctx.container.broadcasts;
+    const draft = await broadcasts.create(tenantA, owner, {
+      idempotencyKey: idem(),
+      title: 'Large synthetic audience',
+      contentKind: 'TEXT',
+      body: 'hello',
+      buttons: [],
+      audience: { version: 1 },
+    });
+    const preview = await broadcasts.preview(tenantA, owner, draft.id);
+    expect(preview.customers).toBe(200_000);
+    const input = {
+      idempotencyKey: idem(),
+      mode: 'SCHEDULE' as const,
+      scheduledAt: new Date(clock.now().getTime() + 3_600_000),
+      expectedVersion: draft.version,
+      expectedDefinitionHash: preview.definitionHash,
+      expectedRecipients: preview.customers,
+      expectedFingerprint: preview.fingerprint,
+      typedCount: preview.customers,
+    };
+    const started = performance.now();
+    const [launch, replay] = await Promise.all([
+      broadcasts.launch(tenantA, owner, draft.id, input),
+      broadcasts.launch(tenantA, owner, draft.id, input),
+    ]);
+    const launchMs = performance.now() - started;
+    expect(launch.state).toBe('PREPARING');
+    expect(replay.id).toBe(launch.id);
+
+    const facts = async () =>
+      (
+        await db().execute<{
+          count: number;
+          fingerprint: string;
+          newcomer: boolean;
+        }>(sql`
+      SELECT count(*)::int AS count,
+             md5(coalesce(string_agg(customer_id::text, ',' ORDER BY customer_id), '')) AS fingerprint,
+             coalesce(bool_or(chat_id = '68000000'), false) AS newcomer
+        FROM broadcast_recipients WHERE broadcast_id = ${draft.id}::uuid
+    `)
+      ).rows[0];
+
+    const webhookSecret = 'synthetic-broadcast-benchmark-secret';
+    const api = await createApiApp(
+      testConfig({
+        TELEGRAM_WEBHOOK_ENABLED: 'true',
+        TELEGRAM_WEBHOOK_SECRET: webhookSecret,
+      }),
+    );
+    const server = api.app.getHttpAdapter().getInstance();
+    const session = await server.inject({
+      method: 'POST',
+      url: `${API_PREFIX}${AUTH_ROUTES.login}`,
+      headers: { origin: 'https://admin.example.test' },
+      payload: { username: 'owner-fx13', password: 'synthetic-broadcast-test-password' },
+    });
+    const cookie = new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`).exec(
+      String(session.headers['set-cookie'] ?? ''),
+    )?.[0];
+    if (cookie === undefined) {
+      await api.close();
+      throw new Error(`Fixture login returned HTTP ${session.statusCode}`);
+    }
+    let updateId = 0;
+    const durations: number[] = [];
+    const traffic: number[] = [];
+    let finished = false;
+    const concurrentActivity = async () => {
+      await customers(SEED_IDS.tenantA, SEED_IDS.botA1, 68, 1);
+      const newcomer = (
+        await db().execute<{ id: string }>(sql`
+        SELECT id FROM customers WHERE tenant_id = ${SEED_IDS.tenantA} AND telegram_user_id = '68000000'
+      `)
+      ).rows[0];
+      if (newcomer === undefined) throw new Error('Missing synthetic customer');
+      while (!finished) {
+        const at = performance.now();
+        const [ready, webhook] = await Promise.all([
+          server.inject({ method: 'GET', url: `${API_PREFIX}/users?limit=1`, headers: { cookie } }),
+          server.inject({
+            method: 'POST',
+            url: `/telegram/webhook/${SEED_IDS.botA1}`,
+            headers: { [TELEGRAM_SECRET_TOKEN_HEADER]: webhookSecret },
+            payload: { update_id: ++updateId },
+          }),
+          broadcasts.get(tenantB, ownerB, draft.id).catch((error: unknown) => {
+            expect(error).toMatchObject({ code: 'broadcast.not_found' });
+          }),
+          db().execute(
+            sql`UPDATE customers SET last_seen_at = now() WHERE id = ${newcomer.id}::uuid`,
+          ),
+        ]);
+        expect(ready.statusCode).toBe(200);
+        expect(webhook.statusCode).toBe(201);
+        traffic.push(performance.now() - at);
+      }
+    };
+    let trafficFailure: unknown;
+    const activity = concurrentActivity().catch((error: unknown) => {
+      trafficFailure = error;
+    });
+    try {
+      // A fresh worker/repository resumes the durable chunks on the next transaction.
+      for (let batch = 0; batch <= 200; batch += 1) {
+        const at = performance.now();
+        const result = await ctx.container.uow.run(tenantA, (tx) =>
+          repository().prepareNextBatch(tenantA, clock.now(), tx),
+        );
+        durations.push(performance.now() - at);
+        expect(result?.to).toBe(batch === 200 ? 'SCHEDULED' : undefined);
+        if (batch === 0) {
+          expect((await facts())?.count).toBe(1000);
+          expect((await broadcasts.get(tenantA, owner, draft.id)).state).toBe('PREPARING');
+        }
+      }
+    } finally {
+      finished = true;
+      try {
+        await activity;
+      } finally {
+        await api.close();
+      }
+    }
+    expect(await facts()).toEqual({
+      count: 200_000,
+      fingerprint: preview.fingerprint,
+      newcomer: false,
+    });
+    if (trafficFailure !== undefined) throw trafficFailure;
+    expect(traffic.length).toBeGreaterThan(0);
+    expect(Math.max(...durations)).toBeLessThan(5000);
+    process.stdout.write(
+      `broadcast preparation benchmark ${JSON.stringify({
+        recipients: preview.customers,
+        launchMs: Math.round(launchMs),
+        prepMs: Math.round(durations.reduce((sum, duration) => sum + duration, 0)),
+        maxBatchMs: Math.round(Math.max(...durations)),
+        maxConcurrentMs: Math.round(Math.max(...traffic)),
+        concurrentSamples: traffic.length,
+        nodePeakRssKiB: process.resourceUsage().maxRSS,
+      })}\n`,
+    );
+  }, 120_000);
+
+  it('cancels a partially prepared audience without dispatching', async () => {
+    await customers(SEED_IDS.tenantA, SEED_IDS.botA1, 67, 2_500);
+    const broadcasts = ctx.container.broadcasts;
+    const draft = await broadcasts.create(tenantA, owner, {
+      idempotencyKey: idem(),
+      title: 'Cancelled audience',
+      contentKind: 'TEXT',
+      body: 'hello',
+      buttons: [],
+      audience: { version: 1 },
+    });
+    const preview = await broadcasts.preview(tenantA, owner, draft.id);
+    await broadcasts.launch(tenantA, owner, draft.id, {
       idempotencyKey: idem(),
       mode: 'NOW',
       scheduledAt: null,
@@ -228,11 +424,17 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
       expectedDefinitionHash: preview.definitionHash,
       expectedRecipients: preview.customers,
       expectedFingerprint: preview.fingerprint,
-      typedCount: preview.customers >= BROADCAST_LARGE_AUDIENCE ? preview.customers : null,
+      typedCount: preview.customers,
     });
-    expect(launched.state).toBe('SENDING');
-    return launched.id;
-  }
+    await ctx.container.uow.run(tenantA, (tx) =>
+      repository().prepareNextBatch(tenantA, clock.now(), tx),
+    );
+    expect((await broadcasts.cancel(tenantA, owner, draft.id)).state).toBe('CANCELLED');
+    const transport = new RateLimitedTelegram(clock, 25, 1000);
+    await dispatcherWith(transport).pass(tenantA);
+    expect(transport.requests).toHaveLength(0);
+    expect((await broadcasts.counts(tenantA, owner, [draft.id])).get(draft.id)?.total ?? 0).toBe(0);
+  });
 
   /** The pre-FIX-13 claim's SELECT, unlocked: the specification of which rows, in what order. */
   async function referenceClaim(bot: string, take: number): Promise<string[]> {

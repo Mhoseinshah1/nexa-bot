@@ -114,9 +114,15 @@ describe('the customer notification lane', () => {
       readonly active?: boolean;
       /** Roadmap E6: wire the tracking-code reader production wires. */
       readonly references?: boolean;
+      readonly editGatewayTerminal?: (paymentId: string) => Promise<CustomerSendResult | null>;
     } = {},
   ) {
     return new CustomerNotificationService({
+      ...(options.editGatewayTerminal === undefined
+        ? {}
+        : {
+            editGatewayTerminal: (_scope, paymentId) => options.editGatewayTerminal!(paymentId),
+          }),
       ...(options.references === true
         ? { paymentReferences: new DrizzlePaymentRepository(ctx.container.database.db) }
         : {}),
@@ -395,8 +401,31 @@ describe('the customer notification lane', () => {
     expect(byKey.get('bot.payment.received_for_review')).toEqual({
       reference: 'AAAAAAA4',
     });
-    // A gateway attempt's failure quotes the code its invoice carried.
-    expect(byKey.get('bot.payment.gateway_failed')).toEqual({ reference: 'AAAAAAA5' });
+    // A missing gateway invoice is recorded as a failed edit and sends no replacement.
+    expect(byKey.has('bot.payment.gateway_failed')).toBe(false);
+    expect((await rows(tenantA)).find((row) => row.kind === 'GATEWAY_PAYMENT_FAILED')?.state).toBe(
+      'FAILED',
+    );
+  });
+
+  it('deduplicates terminal gateway edits across queue workers and leaves successful notices alone', async () => {
+    const id = await customer(tenantA, '5006');
+    const paymentId = ctx.container.ids.uuid();
+    expect(await enqueue(tenantA, id, 'GATEWAY_PAYMENT_FAILED', paymentId)).toBe(true);
+    expect(await enqueue(tenantA, id, 'GATEWAY_PAYMENT_FAILED', paymentId)).toBe(false);
+    const edits: string[] = [];
+    const edit = async (target: string): Promise<CustomerSendResult> => {
+      edits.push(target);
+      return { outcome: 'DELIVERED' };
+    };
+    await Promise.all([
+      sweep(lane({ editGatewayTerminal: edit })),
+      sweep(lane({ editGatewayTerminal: edit })),
+    ]);
+    await sweep(lane({ editGatewayTerminal: edit }));
+    expect(edits).toEqual([paymentId]);
+    expect(sends).toHaveLength(0);
+    expect((await rows(tenantA))[0]?.state).toBe('DELIVERED');
   });
 
   it('a rate limit spends NO attempt and leaves the row claimable at Telegram’s time', async () => {
