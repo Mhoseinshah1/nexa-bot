@@ -742,14 +742,22 @@ export const supportAiConfigReadSchema = supportAiConfigShape
   .superRefine(refineSupportAiConfig);
 export type SupportAiConfigRead = z.infer<typeof supportAiConfigReadSchema>;
 
+const supportAiCapabilityViewSchema = z.object({
+  structuredOutput: z.boolean(),
+  vision: z.boolean(),
+});
+
 export const supportAiConfigResponseSchema = z.object({
   config: supportAiConfigReadSchema,
   version: z.number().int(),
   credentials: z.array(supportAiCredentialViewSchema),
-  capabilities: z.record(
-    z.enum(SUPPORT_AI_PROVIDERS),
-    z.object({ structuredOutput: z.boolean(), vision: z.boolean() }),
-  ),
+  capabilities: z.object({
+    OPENAI: supportAiCapabilityViewSchema,
+    ANTHROPIC: supportAiCapabilityViewSchema,
+    ZAI: supportAiCapabilityViewSchema,
+    // A v1.2.1 API replica can still serve the settings page during a rolling update.
+    GOOGLE: supportAiCapabilityViewSchema.optional(),
+  }),
   /**
    * TB10: `support.ai_provider.unavailable` is open — the last chain call found no provider
    * that could answer, and none has answered since. Read from the operational log, which
