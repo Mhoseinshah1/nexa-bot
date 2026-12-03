@@ -23,6 +23,7 @@ export interface BroadcastRecord {
   readonly id: string;
   readonly title: string;
   readonly state: BroadcastState;
+  readonly preparationError: BroadcastPreparationError | null;
   readonly pauseReason: BroadcastPauseReason | null;
   readonly contentKind: BroadcastContentKind;
   /** RAW, as the operator typed it. */
@@ -171,6 +172,14 @@ export interface BotDeliveryRow {
   readonly heldUntil: Date | null;
 }
 
+export interface BroadcastAudienceSnapshot {
+  readonly count: number;
+  readonly fingerprint: string;
+  readonly chunks: readonly string[];
+}
+
+export type BroadcastPreparationError = 'snapshot_mismatch' | 'recipient_unavailable';
+
 export interface BroadcastRepository {
   create(scope: TenantContext, draft: BroadcastDraftInput, tx: TransactionScope): Promise<void>;
   find(scope: TenantContext, id: string, tx?: unknown): Promise<BroadcastRecord | null>;
@@ -228,36 +237,40 @@ export interface BroadcastRepository {
     tx: TransactionScope,
   ): Promise<void>;
 
-  /**
-   * Materialises the recipients of `evaluation` for broadcast `id` in the caller's
-   * transaction, and answers with what was frozen: the count and the fingerprint, computed
-   * from the ROWS written, not from a second evaluation.
-   */
-  materialise(
+  captureAudience(
+    scope: TenantContext,
+    evaluation: AudienceEvaluation,
+    frozenAudienceId: string | null,
+    tx: TransactionScope,
+  ): Promise<BroadcastAudienceSnapshot>;
+  materialiseChunk(
     scope: TenantContext,
     id: string,
-    evaluation: AudienceEvaluation,
+    destinations: string,
     now: Date,
     tx: TransactionScope,
-  ): Promise<{ readonly count: number; readonly fingerprint: string }>;
-  /**
-   * Round N close (§A): the recipients COPIED from a frozen audience's members. A member who
-   * opted out of promotions is written SKIPPED at once when the broadcast is MARKETING — a
-   * frozen set decides WHO, never whether a promotional message may still be sent — and is
-   * part of the count and fingerprint, exactly as an unreachable member is.
-   */
-  materialiseFromFrozen(
+  ): Promise<boolean>;
+  stageAudience(
     scope: TenantContext,
     id: string,
-    frozenAudienceId: string,
-    input: { readonly excludeMarketingOptOuts: boolean; readonly now: Date },
+    chunks: readonly string[],
     tx: TransactionScope,
-  ): Promise<{ readonly count: number; readonly fingerprint: string }>;
+  ): Promise<void>;
+  prepareNextBatch(
+    scope: TenantContext,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<null | {
+    readonly id: string;
+    readonly to?: 'SENDING' | 'SCHEDULED' | 'PREPARATION_FAILED';
+    readonly error?: BroadcastPreparationError;
+  }>;
+  cancelPreparation(scope: TenantContext, id: string, tx: TransactionScope): Promise<void>;
   markLaunched(
     scope: TenantContext,
     id: string,
     input: {
-      readonly to: 'SENDING' | 'SCHEDULED';
+      readonly to: 'SENDING' | 'SCHEDULED' | 'PREPARING';
       readonly scheduledAt: Date | null;
       readonly asOf: Date;
       readonly count: number;

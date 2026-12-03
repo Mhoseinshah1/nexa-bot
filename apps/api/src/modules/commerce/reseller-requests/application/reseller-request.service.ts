@@ -63,6 +63,7 @@ export const RESELLER_REQUEST_EDIT_PERMISSION: PermissionKey = 'resellers.edit';
 /** What the bot's own customer-side writes run under (`SYSTEM_JOB` holds it), as tickets do. */
 const CUSTOMER_PERMISSION: PermissionKey = 'maintenance.run';
 
+const QUESTIONNAIRE_MESSAGE_PREFIX = 'questionnaire:';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface ResellerRequestServiceDeps {
@@ -325,6 +326,16 @@ export class ResellerRequestService {
         await this.assertScopeActive(scope, tx);
         await this.deps.requests.lockCustomer(scope, input.customerId, tx);
         const blocked = await this.entryBlock(scope, input.customerId, tx);
+        if (blocked?.kind === 'OPEN' && blocked.request.answers.length === 0) {
+          const draft = await this.deps.requests.findDraftByCustomer(scope, input.customerId, tx);
+          if (
+            draft !== null &&
+            draft.botInstanceId === input.botInstanceId &&
+            (await this.questionnaireRequestId(scope, draft.id, tx)) === blocked.request.id
+          ) {
+            return { kind: 'START', view: draftView(draft, 'INTRO') };
+          }
+        }
         if (blocked !== null) return blocked;
         const questions = await this.deps.requests.listQuestions(scope, tx);
         const draft = await this.deps.requests.putDraft(
@@ -349,6 +360,7 @@ export class ResellerRequestService {
     actor: ActorContext,
     input: {
       readonly customerId: UserId;
+      readonly botInstanceId?: BotInstanceId;
       readonly draftId: string;
       readonly action: DraftAction;
       readonly text?: string;
@@ -367,6 +379,9 @@ export class ResellerRequestService {
         await this.deps.requests.lockCustomer(scope, input.customerId, tx);
         const draft = await this.deps.requests.findDraftByCustomer(scope, input.customerId, tx);
         if (draft === null || draft.id !== input.draftId) return { kind: 'GONE' };
+        if (input.botInstanceId !== undefined && draft.botInstanceId !== input.botInstanceId) {
+          return { kind: 'GONE' };
+        }
         const total = draft.questions.length;
         if (input.idempotencyKey !== undefined && draft.lastStepKey === input.idempotencyKey) {
           return {
@@ -441,6 +456,7 @@ export class ResellerRequestService {
     actor: ActorContext,
     input: {
       readonly customerId: UserId;
+      readonly botInstanceId?: BotInstanceId;
       readonly draftId: string;
       readonly idempotencyKey: string;
     },
@@ -460,10 +476,40 @@ export class ResellerRequestService {
           if (replay.customerId !== input.customerId) return { kind: 'GONE' };
           return { kind: 'FILED', request: replay, replayed: true };
         }
+        const completionHash = hashRequest({
+          customerId: input.customerId,
+          draftId: input.draftId,
+        });
+        const completion = await this.deps.idempotency.find<{ requestId: string }>(
+          scope,
+          actor.surface,
+          openingKey,
+          completionHash,
+          tx,
+        );
+        if (completion !== null) {
+          const request = await this.deps.requests.findById(scope, completion.result.requestId, tx);
+          return request?.customerId === input.customerId
+            ? { kind: 'FILED', request, replayed: true }
+            : { kind: 'GONE' };
+        }
         const draft = await this.deps.requests.findDraftByCustomer(scope, input.customerId, tx);
         if (draft === null || draft.id !== input.draftId) return { kind: 'GONE' };
+        if (input.botInstanceId !== undefined && draft.botInstanceId !== input.botInstanceId) {
+          return { kind: 'GONE' };
+        }
+        const requested = await this.questionnaireRequestId(scope, draft.id, tx);
         const blocked = await this.entryBlock(scope, input.customerId, tx);
-        if (blocked !== null) return { kind: 'REFUSED', entry: blocked };
+        if (requested === null && blocked !== null) return { kind: 'REFUSED', entry: blocked };
+        if (
+          requested !== null &&
+          (blocked?.kind !== 'OPEN' ||
+            blocked.request.id !== requested ||
+            draft.botInstanceId !== input.botInstanceId ||
+            draft.position < draft.questions.length)
+        ) {
+          return { kind: 'GONE' };
+        }
         const snapshot: ResellerRequestAnswer[] = draft.questions.map((question, index) => ({
           questionId: question.questionId,
           text: question.text,
@@ -476,6 +522,46 @@ export class ResellerRequestService {
             RESELLER_REQUEST_ERROR_CODES.ANSWER_INVALID,
             'A required question has no answer.',
           );
+        }
+        if (requested !== null) {
+          const request = await this.lockedRequestOf(scope, requested, tx);
+          if (
+            request?.customerId !== input.customerId ||
+            request.botInstanceId !== draft.botInstanceId ||
+            !(await this.deps.requests.completeQuestionnaire(
+              scope,
+              requested,
+              snapshot,
+              this.deps.clock.now(),
+              tx,
+            ))
+          ) {
+            return { kind: 'GONE' };
+          }
+          await this.deps.requests.deleteDraft(scope, draft.id, tx);
+          await rememberOnce(
+            this.deps.idempotency,
+            scope,
+            actor.surface,
+            openingKey,
+            completionHash,
+            { requestId: request.id },
+            tx,
+          );
+          await this.deps.audit.record(
+            scope,
+            actor,
+            {
+              action: 'reseller_request.questionnaire.completed',
+              entityType: 'ResellerRequest',
+              entityId: request.id,
+              before: { questions: 0 },
+              after: { questions: snapshot.length },
+              result: 'SUCCESS',
+            },
+            tx,
+          );
+          return { kind: 'FILED', request: { ...request, answers: snapshot }, replayed: false };
         }
         const request = await this.deps.requests.insertRequest(
           scope,
@@ -722,20 +808,33 @@ export class ResellerRequestService {
   async postMessage(
     scope: TenantContext,
     actor: ActorContext,
-    input: { readonly requestId: string; readonly text: string; readonly idempotencyKey: string },
+    input: {
+      readonly requestId: string;
+      readonly text: string;
+      readonly idempotencyKey: string;
+      readonly requestQuestionnaire?: true | undefined;
+    },
   ): Promise<{ readonly message: MessageRecord; readonly replayed: boolean }> {
     const body = normalizeMessage(input.text);
     if (body === null) throw this.messageInvalid();
     const requestId = this.idOf(input.requestId);
+    const questionnaire = input.requestQuestionnaire === true;
+    const action = questionnaire
+      ? 'reseller_request.questionnaire.requested'
+      : 'reseller_request.message';
     const denial = {
-      action: 'reseller_request.message',
+      action,
       entityType: 'ResellerRequest',
       entityId: requestId,
     };
     await this.authorize(scope, actor, denial);
     const adminId = this.adminIdOf(actor);
-    const key = `${actor.surface}:${adminId}:${input.idempotencyKey}`;
-    const requestHash = hashRequest({ op: 'admin-message', requestId, body });
+    const key = `${questionnaire ? QUESTIONNAIRE_MESSAGE_PREFIX : ''}${actor.surface}:${adminId}:${input.idempotencyKey}`;
+    const requestHash = hashRequest({
+      op: questionnaire ? 'request-questionnaire' : 'admin-message',
+      requestId,
+      body,
+    });
     return runAuthorizedMutation(
       this.mutationDeps(),
       scope,
@@ -744,6 +843,11 @@ export class ResellerRequestService {
       denial,
       async (tx) => {
         await this.assertScopeActive(scope, tx);
+        if (questionnaire) {
+          const candidate = await this.deps.requests.findById(scope, requestId, tx);
+          if (candidate === null) throw this.notFound();
+          await this.deps.requests.lockCustomer(scope, candidate.customerId, tx);
+        }
         const request = await this.lockedRequestOf(scope, requestId, tx);
         if (request === null) throw this.notFound();
         const written = await this.deps.requests.findMessageByKey(scope, key, tx);
@@ -754,10 +858,45 @@ export class ResellerRequestService {
         if (request.status !== 'PENDING') throw this.closed();
         await this.assertRoom(scope, request.id, tx);
         const now = this.deps.clock.now();
+        const messageId = this.deps.ids.uuid();
+        if (questionnaire) {
+          const existing = await this.deps.requests.findDraftByCustomer(
+            scope,
+            request.customerId,
+            tx,
+          );
+          if (
+            existing !== null &&
+            (await this.questionnaireRequestId(scope, existing.id, tx)) === request.id
+          ) {
+            throw errors.conflict(
+              RESELLER_REQUEST_ERROR_CODES.ANSWER_INVALID,
+              'The applicant already has this questionnaire.',
+            );
+          }
+          const questions = await this.deps.requests.listQuestions(scope, tx);
+          if (request.answers.length !== 0 || questions.length === 0) {
+            throw errors.conflict(
+              RESELLER_REQUEST_ERROR_CODES.ANSWER_INVALID,
+              'There is no unanswered application to complete.',
+            );
+          }
+          await this.deps.requests.putDraft(
+            scope,
+            {
+              id: messageId,
+              customerId: request.customerId,
+              botInstanceId: request.botInstanceId,
+              questions: questions.map(asked),
+            },
+            now,
+            tx,
+          );
+        }
         const message = await this.deps.requests.insertMessage(
           scope,
           {
-            id: this.deps.ids.uuid(),
+            id: messageId,
             requestId: request.id,
             senderType: 'ADMIN',
             authorAdminId: adminId,
@@ -790,7 +929,7 @@ export class ResellerRequestService {
           scope,
           actor,
           {
-            action: 'reseller_request.message',
+            action,
             entityType: 'ResellerRequest',
             entityId: request.id,
             before: null,
@@ -1175,6 +1314,18 @@ export class ResellerRequestService {
     return (await this.deps.requests.listMessages(scope, requestId)).some(
       (one) => one.senderType === 'ADMIN',
     );
+  }
+
+  private async questionnaireRequestId(
+    scope: TenantContext,
+    draftId: string,
+    tx: TransactionScope,
+  ) {
+    // An invitation uses the same durable identity for its thread message and questionnaire.
+    const message = await this.deps.requests.findMessageById(scope, draftId, tx);
+    return message?.idempotencyKey.startsWith(QUESTIONNAIRE_MESSAGE_PREFIX) === true
+      ? message.requestId
+      : null;
   }
 
   private lockedRequestOf(

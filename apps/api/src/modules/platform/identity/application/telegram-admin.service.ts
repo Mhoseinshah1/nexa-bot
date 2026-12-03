@@ -90,8 +90,9 @@ export class TelegramAdminService {
     scope: TenantContext,
     telegramUserId: string,
     correlationId: CorrelationId,
+    tx?: unknown,
   ): Promise<TelegramAdminIdentity | null> {
-    const admin = await this.deps.admins.findByTelegramUserId(scope, telegramUserId);
+    const admin = await this.deps.admins.findByTelegramUserId(scope, telegramUserId, tx);
     if (admin === null) return null;
 
     const actor: ActorContext = {
@@ -112,7 +113,7 @@ export class TelegramAdminService {
      * here would be a second implementation of authority — the failure this codebase
      * is built to avoid, in the one place where it would grant rather than refuse.
      */
-    const permissions = await this.deps.permissions.resolve(scope, actor);
+    const permissions = await this.deps.permissions.resolve(scope, actor, tx);
     if (permissions.size === 0) return null;
 
     return { admin, actor, permissions };

@@ -231,17 +231,7 @@ export class PaymentExpiryService {
           },
           tx,
         );
-        /*
-         * R11 A11: ONE expiry notice per order, ever — the order's own, `ORDER_EXPIRED`,
-         * which `customer_notifications_subject_key` already makes unique per order and
-         * the lane edits onto the order's payment message. A payment AGAINST an order is
-         * therefore told nothing of its own: an order can hold several attempts (a card
-         * transfer, then a gateway, then another gateway; a gateway attempt's lifetime
-         * runs from ITS creation, not the order's), each expiring at its own minute, and
-         * each used to send «مهلت پرداخت شما به پایان رسید» as a new message — one order,
-         * several expiry messages minutes apart. A top-up has no order, so its payment
-         * is still the subject and keeps its notice.
-         */
+        // A top-up has no order expiry notice.
         if (payment.orderId === null) {
           await this.deps.notifier.notify(
             scope,
@@ -260,6 +250,24 @@ export class PaymentExpiryService {
 
       let heldNames = 0;
       const orders = await this.deps.orders.expireDue(scope, now, PAYMENT_EXPIRY_SWEEP_LIMIT, tx);
+      const endedOrders = new Set(orders.map((order) => order.id));
+      for (const payment of payments) {
+        // If this pass closes the order too, its own notice already closes the payment screen.
+        if (
+          payment.method === 'GATEWAY' &&
+          payment.orderId !== null &&
+          !endedOrders.has(payment.orderId)
+        ) {
+          await this.deps.notifier.notify(
+            scope,
+            payment.customerId,
+            'PAYMENT_EXPIRED',
+            payment.id,
+            now,
+            tx,
+          );
+        }
+      }
       for (const order of orders) {
         /*
          * The slot, back in the transaction that ended the order.

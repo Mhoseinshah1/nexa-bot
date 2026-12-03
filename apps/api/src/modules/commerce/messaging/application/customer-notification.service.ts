@@ -361,6 +361,10 @@ export interface CustomerNotificationDeps {
    * `{reference}`: a replayed or re-dispatched notification reads the same row and renders
    * the same code. Absent, the line is simply not drawn.
    */
+  readonly editGatewayTerminal?: (
+    scope: TenantContext,
+    paymentId: string,
+  ) => Promise<CustomerSendResult | null>;
   readonly paymentReferences?: {
     trackingCodeFor: (scope: TenantContext, paymentId: string) => Promise<string | null>;
     /**
@@ -370,7 +374,7 @@ export interface CustomerNotificationDeps {
     orderIdFor?: (
       scope: TenantContext,
       paymentId: string,
-    ) => Promise<{ readonly orderId: string | null } | null>;
+    ) => Promise<{ readonly orderId: string | null; readonly method?: string } | null>;
   };
   /**
    * Round 11, B1: renders a delivered message once more, for the mini app's notification
@@ -1670,7 +1674,40 @@ export class CustomerNotificationService {
        * answer: it is the lane's ordinary fallback.
        */
       let answer: CustomerSendResult | OrderScreenWait | null = null;
-      if (answersOrder !== null && this.deps.orderScreens?.answer !== undefined) {
+      const expiredPayment =
+        row.kind === 'PAYMENT_EXPIRED'
+          ? await this.deps.paymentReferences?.orderIdFor?.(scope, row.subjectId)
+          : undefined;
+      const gatewayTerminal =
+        row.kind === 'GATEWAY_PAYMENT_FAILED' ||
+        expiredPayment === null ||
+        expiredPayment?.method === 'GATEWAY';
+      if (gatewayTerminal) {
+        answer = (await this.deps.editGatewayTerminal?.(scope, row.subjectId)) ?? null;
+        if (answer === null || answer.outcome === 'REFUSED') {
+          this.deps.logger.info(
+            { notificationId: row.id, kind: row.kind },
+            'gateway payment outcome had no editable invoice',
+          );
+          const at = this.deps.clock.now();
+          await this.deps.uow.run(scope, (tx) =>
+            this.deps.notifications.record(
+              scope,
+              row.id,
+              'FAILED',
+              { resolvedAt: at, nextAttemptAt: null },
+              at,
+              tx,
+            ),
+          );
+          return 'failed';
+        }
+      }
+      if (
+        !gatewayTerminal &&
+        answersOrder !== null &&
+        this.deps.orderScreens?.answer !== undefined
+      ) {
         try {
           answer = await this.deps.orderScreens.answer(
             scope,

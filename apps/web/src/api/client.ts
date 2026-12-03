@@ -6288,10 +6288,15 @@ export function messageResellerRequest(input: {
   id: string;
   idempotencyKey: string;
   text: string;
+  requestQuestionnaire?: true;
 }): Promise<ResellerRequestDetailResponse> {
   return post(
     RESELLER_REQUEST_ROUTES.message(input.id),
-    { idempotencyKey: input.idempotencyKey, text: input.text },
+    {
+      idempotencyKey: input.idempotencyKey,
+      text: input.text,
+      requestQuestionnaire: input.requestQuestionnaire,
+    },
     resellerRequestDetailResponseSchema,
   );
 }

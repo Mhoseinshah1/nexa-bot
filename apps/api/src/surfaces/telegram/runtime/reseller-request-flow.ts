@@ -231,6 +231,7 @@ export async function stepTurn(
   try {
     if (action === 'x') {
       const result = await service.submit(scope, actor, {
+        botInstanceId: input.botInstanceId,
         customerId: customer.id,
         draftId,
         idempotencyKey: input.idempotencyKey,
@@ -251,6 +252,7 @@ export async function stepTurn(
       };
     }
     const outcome = await service.step(scope, actor, {
+      botInstanceId: input.botInstanceId,
       customerId: customer.id,
       draftId,
       idempotencyKey: input.idempotencyKey,
@@ -304,6 +306,7 @@ export async function answerText(
   if (service === undefined || capture.subjectId === null) return null;
   try {
     const outcome = await service.step(scope, actor, {
+      botInstanceId: input.botInstanceId,
       customerId: customer.id,
       draftId: capture.subjectId,
       action: 'ANSWER',

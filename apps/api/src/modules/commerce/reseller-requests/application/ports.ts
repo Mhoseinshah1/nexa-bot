@@ -239,5 +239,12 @@ export interface ResellerRequestRepository {
   ): Promise<readonly MessageRecord[]>;
   countMessages(scope: TenantContext, requestId: string, tx: unknown): Promise<number>;
   /** Stamps `last_message_at` (and `updated_at`). */
+  completeQuestionnaire(
+    scope: TenantContext,
+    requestId: string,
+    answers: readonly ResellerRequestAnswer[],
+    now: Date,
+    tx: unknown,
+  ): Promise<boolean>;
   touch(scope: TenantContext, requestId: string, now: Date, tx: unknown): Promise<void>;
 }

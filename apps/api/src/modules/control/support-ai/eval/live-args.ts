@@ -73,7 +73,7 @@ export interface EvalArgs {
 }
 
 export const EVAL_USAGE =
-  'usage: support-ai-eval [--live --provider OPENAI|ANTHROPIC|ZAI --model M [--model M2 ...] [--region INTERNATIONAL|CHINA]] [--only id,id] [--json report.json] [--timeout-ms N] [--suite classic|sai|all] [--preset recommended] [--config-from-db TENANT_SLUG] [--replay LOCAL_FILE]';
+  'usage: support-ai-eval [--live --provider OPENAI|ANTHROPIC|ZAI|GOOGLE --model M [--model M2 ...] [--region INTERNATIONAL|CHINA]] [--only id,id] [--json report.json] [--timeout-ms N] [--suite classic|sai|all] [--preset recommended] [--config-from-db TENANT_SLUG] [--replay LOCAL_FILE]';
 
 export function parseEvalArgs(argv: readonly string[]): EvalArgs {
   const models: string[] = [];

@@ -889,6 +889,22 @@ export class BroadcastService {
       }
     }
 
+    // Capture destinations in one scoped MVCC read before taking the authorization fence.
+    // The write re-checks authority, draft version, and the exact confirmed fingerprint.
+    const draft = await this.require(scope, id);
+    const frozen = await this.deps.uow.run(scope, (tx) =>
+      this.deps.repository.captureAudience(
+        scope,
+        {
+          tenantId: scope.tenantId as string,
+          definition: draft.audienceDefinition,
+          asOf: now,
+          excludeMarketingOptOuts: MATERIALISE_OPTED_OUT.excludeMarketingOptOuts,
+        },
+        draft.frozenAudienceId,
+        tx,
+      ),
+    );
     await runAuthorizedMutation(
       this.mutationDeps(),
       scope,
@@ -899,6 +915,14 @@ export class BroadcastService {
         await this.assertScopeActive(scope, tx);
         const current = await this.deps.repository.lock(scope, id, tx);
         if (current === null) throw this.notFound();
+        const already = await this.deps.idempotency.find<{ broadcastId: string }>(
+          scope,
+          NAMESPACE,
+          input.idempotencyKey,
+          requestHash,
+          tx,
+        );
+        if (already !== null) return;
         if (current.state !== 'DRAFT') throw this.stateConflict(current.state);
         if (current.version !== input.expectedVersion) throw this.versionConflict(current.version);
         if (current.audienceHash !== input.expectedDefinitionHash) {
@@ -937,38 +961,10 @@ export class BroadcastService {
             );
           }
         }
-        // Spec §9: the opt-out is the send's decision, never the launch's (see above).
-        const { excludeMarketingOptOuts } = MATERIALISE_OPTED_OUT;
-        /*
-         * Round N close (§A): a draft bound to a frozen audience COPIES its members, and the
-         * rows written must be the rows frozen (the header's count and fingerprint) as well as
-         * what the operator confirmed. A live draft evaluates its definition now, as before.
-         */
         const source =
           current.frozenAudienceId === null
             ? null
             : await this.frozenSource(scope, current.frozenAudienceId, current.audienceHash, tx);
-        const frozen =
-          source !== null
-            ? await this.deps.repository.materialiseFromFrozen(
-                scope,
-                id,
-                source.id,
-                { excludeMarketingOptOuts, now },
-                tx,
-              )
-            : await this.deps.repository.materialise(
-                scope,
-                id,
-                {
-                  tenantId: scope.tenantId as string,
-                  definition: current.audienceDefinition,
-                  asOf: now,
-                  excludeMarketingOptOuts,
-                },
-                now,
-                tx,
-              );
         if (
           source !== null &&
           (frozen.count !== source.count || frozen.fingerprint !== source.fingerprint)
@@ -989,7 +985,6 @@ export class BroadcastService {
           frozen.count !== input.expectedRecipients ||
           frozen.fingerprint !== input.expectedFingerprint
         ) {
-          // Thrown INSIDE the transaction: the materialised rows roll back with it.
           throw errors.conflict(
             AUDIENCE_ERROR_CODES.CHANGED,
             `The preview showed ${String(input.expectedRecipients)} recipients and the audience is ${String(
@@ -1001,7 +996,19 @@ export class BroadcastService {
         if (frozen.count >= BROADCAST_LARGE_AUDIENCE && input.typedCount !== frozen.count) {
           throw this.confirmationRequired(frozen.count);
         }
-        const to = input.mode === 'NOW' ? 'SENDING' : 'SCHEDULED';
+        const to =
+          frozen.chunks.length > 1 ? 'PREPARING' : input.mode === 'NOW' ? 'SENDING' : 'SCHEDULED';
+        const firstChunk = frozen.chunks[0];
+        if (firstChunk === undefined) throw new Error('Nonempty audience had no destinations');
+        if (
+          to !== 'PREPARING' &&
+          !(await this.deps.repository.materialiseChunk(scope, id, firstChunk, now, tx))
+        ) {
+          throw errors.conflict(
+            AUDIENCE_ERROR_CODES.CHANGED,
+            'A confirmed recipient is no longer available.',
+          );
+        }
         const launched = await this.deps.repository.markLaunched(
           scope,
           id,
@@ -1017,6 +1024,9 @@ export class BroadcastService {
           tx,
         );
         if (!launched) throw this.stateConflict(current.state);
+        if (to === 'PREPARING') {
+          await this.deps.repository.stageAudience(scope, id, frozen.chunks, tx);
+        }
         await this.deps.audit.record(
           scope,
           actor,
@@ -1077,11 +1087,15 @@ export class BroadcastService {
       actor,
       id,
       'broadcast.cancel',
-      ['SCHEDULED', 'SENDING', 'PAUSED'],
+      ['PREPARING', 'PREPARATION_FAILED', 'SCHEDULED', 'SENDING', 'PAUSED'],
       'CANCELLED',
       'CANCELLED',
-      async (tx, now) => {
-        await this.deps.repository.cancelPending(scope, id, now, tx);
+      async (tx, now, current) => {
+        if (current.state === 'PREPARING' || current.state === 'PREPARATION_FAILED') {
+          await this.deps.repository.cancelPreparation(scope, id, tx);
+        } else {
+          await this.deps.repository.cancelPending(scope, id, now, tx);
+        }
       },
     );
   }
@@ -1150,7 +1164,7 @@ export class BroadcastService {
     from: readonly BroadcastState[],
     to: BroadcastState,
     already: BroadcastState,
-    alongside?: (tx: TransactionScope, now: Date) => Promise<void>,
+    alongside?: (tx: TransactionScope, now: Date, current: BroadcastRecord) => Promise<void>,
   ): Promise<BroadcastRecord> {
     const denial = { action, entityType: 'Broadcast', entityId: id };
     await this.authorize(scope, actor, denial);
@@ -1176,7 +1190,7 @@ export class BroadcastService {
           tx,
         );
         if (!moved) throw this.stateConflict(current.state);
-        if (alongside !== undefined) await alongside(tx, now);
+        if (alongside !== undefined) await alongside(tx, now, current);
         await this.deps.audit.record(
           scope,
           actor,

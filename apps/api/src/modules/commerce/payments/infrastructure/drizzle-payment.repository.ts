@@ -1176,14 +1176,14 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     scope: TenantContext,
     paymentId: string,
     tx?: unknown,
-  ): Promise<{ readonly orderId: string | null } | null> {
+  ): Promise<{ readonly orderId: string | null; readonly method: string } | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await this.exec(tx)
-      .select({ orderId: payments.orderId })
+      .select({ orderId: payments.orderId, method: payments.method })
       .from(payments)
       .where(and(eq(payments.tenantId, tenantId), eq(payments.id, paymentId)))
       .limit(1);
-    return row === undefined ? null : { orderId: row.orderId };
+    return row === undefined ? null : row;
   }
 
   async rejectionReasonFor(

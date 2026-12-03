@@ -77,7 +77,11 @@ import {
 } from './support-ai-failure';
 import { ErrorRef } from '../ui/technical-details';
 import { ReadinessCard } from './support-ai-readiness';
-import { SUPPORT_AI_KNOWN_MODELS, SUPPORT_AI_OTHER_MODEL } from './support-ai-models';
+import {
+  geminiUsageEstimate,
+  SUPPORT_AI_KNOWN_MODELS,
+  SUPPORT_AI_OTHER_MODEL,
+} from './support-ai-models';
 import { TestConsoleCard } from './support-ai-console';
 
 /**
@@ -127,6 +131,7 @@ export const SUPPORT_AI_PROVIDER_LABELS: Readonly<Record<SupportAiProvider, WebK
   OPENAI: 'web.sai_provider_openai',
   ANTHROPIC: 'web.sai_provider_anthropic',
   ZAI: 'web.sai_provider_zai',
+  GOOGLE: 'web.sai_provider_google',
 };
 
 export const OUTCOME_LABELS: Readonly<Record<SupportAiOutcomeKind, WebKey>> = {
@@ -1487,6 +1492,11 @@ function UsageCard() {
       key: 'output',
       header: t('web.sai_output_tokens'),
       render: (row) => <Num value={row.outputTokens} />,
+    },
+    {
+      key: 'cost',
+      header: t('web.sai_cost_estimate'),
+      render: (row) => <Ltr>{geminiUsageEstimate(row) ?? '—'}</Ltr>,
     },
     {
       key: 'latency',

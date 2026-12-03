@@ -494,6 +494,13 @@ export const WEB_FA_MARKETING = {
   'web.bc_progress': 'پیشرفت',
   'web.bc_created': 'زمان ساخت',
   'web.bc_state_draft': 'پیش‌نویس',
+  'web.bc_state_preparing': 'در حال آماده‌سازی',
+  'web.bc_state_preparation_failed': 'آماده‌سازی ناموفق',
+  'web.bc_preparation_progress': 'گیرندگان آماده‌شده',
+  'web.bc_preparation_recipient_unavailable':
+    'یکی از گیرندگان تأییدشده دیگر در دسترس نیست. پیامی ارسال نشد.',
+  'web.bc_preparation_snapshot_mismatch':
+    'فهرست آماده‌شده با مخاطبان تأییدشده هم‌خوانی ندارد. پیامی ارسال نشد.',
   'web.bc_state_scheduled': 'زمان‌بندی‌شده',
   'web.bc_state_sending': 'در حال ارسال',
   'web.bc_state_paused': 'متوقف‌شده',

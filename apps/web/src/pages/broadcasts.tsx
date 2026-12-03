@@ -123,6 +123,8 @@ import { ErrorRef } from '../ui/technical-details';
 
 export const BROADCAST_STATE_LABELS: Readonly<Record<BroadcastState, WebKey>> = {
   DRAFT: 'web.bc_state_draft',
+  PREPARING: 'web.bc_state_preparing',
+  PREPARATION_FAILED: 'web.bc_state_preparation_failed',
   SCHEDULED: 'web.bc_state_scheduled',
   SENDING: 'web.bc_state_sending',
   PAUSED: 'web.bc_state_paused',
@@ -131,6 +133,8 @@ export const BROADCAST_STATE_LABELS: Readonly<Record<BroadcastState, WebKey>> = 
 };
 const STATE_TONES: Readonly<Record<BroadcastState, Tone>> = {
   DRAFT: 'neutral',
+  PREPARING: 'info',
+  PREPARATION_FAILED: 'danger',
   SCHEDULED: 'info',
   SENDING: 'warn',
   PAUSED: 'warn',
@@ -1522,6 +1526,21 @@ function ReportCard({ record, maySend }: { record: BroadcastResponseItem; maySen
             ),
           })}
     >
+      {record.state === 'PREPARING' && (
+        <Banner tone="info">
+          {t('web.bc_preparation_progress')} {formatNumber(c.total)} /{' '}
+          {formatNumber(record.recipientCount ?? 0)}
+        </Banner>
+      )}
+      {record.state === 'PREPARATION_FAILED' && (
+        <Banner tone="danger">
+          {t(
+            record.preparationError === 'recipient_unavailable'
+              ? 'web.bc_preparation_recipient_unavailable'
+              : 'web.bc_preparation_snapshot_mismatch',
+          )}
+        </Banner>
+      )}
       <div className="stat-grid cb-stat-row">
         <StatCard label={t('web.bc_total')} value={formatNumber(c.total)} />
         <StatCard label={t('web.bc_r_sent')} value={formatNumber(c.sent)} />
@@ -1596,7 +1615,9 @@ function ReportCard({ record, maySend }: { record: BroadcastResponseItem; maySen
             </Button>
           )}
           <span className="spacer" />
-          {['SCHEDULED', 'SENDING', 'PAUSED'].includes(record.state) && (
+          {['PREPARING', 'PREPARATION_FAILED', 'SCHEDULED', 'SENDING', 'PAUSED'].includes(
+            record.state,
+          ) && (
             <Button
               size="sm"
               variant="danger"
@@ -2131,7 +2152,11 @@ export function BroadcastDetailPage({
     queryFn: () => fetchBroadcast(id),
     enabled: !denied,
     refetchInterval: (query) =>
-      query.state.data?.broadcast.state === 'SENDING' ? BROADCAST_LIVE_REFRESH_MS : false,
+      ['PREPARING', 'SENDING', 'SCHEDULED'].some(
+        (state) => query.state.data?.broadcast.state === state,
+      )
+        ? BROADCAST_LIVE_REFRESH_MS
+        : false,
   });
   const record = detail.data?.broadcast;
   const [composerDirty, setComposerDirty] = useState(false);
