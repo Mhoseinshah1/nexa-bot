@@ -592,6 +592,10 @@ export type BroadcastLaunchMode = (typeof BROADCAST_LAUNCH_MODES)[number];
  * ever authorise the send it described. From `BROADCAST_LARGE_AUDIENCE` recipients the count
  * must also be TYPED back (`typedCount`).
  */
+export const clearBroadcastPreparationRequestSchema = z
+  .object({ expectedVersion: z.number().int().positive() })
+  .strict();
+
 export const launchBroadcastRequestSchema = z
   .object({
     idempotencyKey: z.string().min(8).max(255),
