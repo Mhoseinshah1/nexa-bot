@@ -143,7 +143,10 @@ export class SupportContextBuilder {
      * query of `knowledgeQueryFor` (their words, the last intent and topic, the knowledge cited
      * before, an open troubleshooting episode).
      */
-    options: { readonly query?: KnowledgeQuery | null } = {},
+    options: {
+      readonly query?: KnowledgeQuery | null;
+      readonly serviceMatch?: import('../../provisioning/application/ports.js').SupportServiceMatch;
+    } = {},
   ): Promise<SupportContextBuild> {
     const now = this.deps.clock.now();
     const [articles, faqRows, accounts, appRows, customer] = await Promise.all([
@@ -202,6 +205,7 @@ export class SupportContextBuilder {
         scope,
         customer.id,
         SUPPORT_CONTEXT_LIMITS.services,
+        options.serviceMatch,
       ),
       this.deps.reader.recentOrders(scope, customer.id, SUPPORT_CONTEXT_LIMITS.orders),
       this.deps.reader.recentPayments(
@@ -267,7 +271,12 @@ export class SupportContextBuilder {
         },
       },
       {
-        services: services.map((service) => service.id),
+        // An explicitly quoted label or link can match several owned services.
+        // Show their safe facts, but expose no tool targets until the customer narrows it.
+        services:
+          options.serviceMatch !== undefined && services.length > 1
+            ? []
+            : services.map((service) => service.id),
         orders: orderFacts.map((order) => order.id),
         payments: paymentFacts.map((payment) => payment.id),
         catalogue: catalogue.plans.map((plan) => plan.productId),

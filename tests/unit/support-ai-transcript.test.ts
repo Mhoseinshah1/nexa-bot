@@ -57,6 +57,22 @@ function reply(
   };
 }
 
+describe('provider transcript privacy', () => {
+  it('removes subscription links and card numbers from the same prompt', () => {
+    const [turn] = transcriptMessages([
+      {
+        origin: 'INBOUND',
+        author: 'CUSTOMER',
+        kind: 'TEXT',
+        text: 'وصل نمی‌شود https://example.test/private-subscription 4111111111111111',
+      },
+    ]);
+    expect(turn?.text).toContain('وصل نمیشود');
+    expect(turn?.text).not.toContain('private-subscription');
+    expect(turn?.text).not.toContain('4111111111111111');
+  });
+});
+
 describe('D7 — mergeTranscript', () => {
   it('without an echo, a delivered reply is a line of the transcript, in time order', () => {
     const lines = mergeTranscript(

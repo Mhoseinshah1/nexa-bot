@@ -1,8 +1,10 @@
-import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import {
   errors,
   isSystemContext,
   money,
+  publicCodeFromSearch,
+  trackingCodeFromSearch,
   type CurrencyCode,
   type PaymentMethod,
   type PaymentState,
@@ -14,6 +16,7 @@ import {
 } from '@nexa/contracts';
 import {
   PAYMENT_METHOD_NAMES_FA,
+  SUPPORT_ORDER_REFUNDED_FA,
   SUPPORT_PAYMENT_STATE_LABELS_FA,
   SUPPORT_PAYMENT_UNDER_REVIEW_FA,
   formatMoney,
@@ -23,7 +26,7 @@ import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
-import { payments, services } from '../../../../infrastructure/persistence/schema.js';
+import { orders, payments, services } from '../../../../infrastructure/persistence/schema.js';
 import { underReviewCondition } from '../../../commerce/support-context/infrastructure/drizzle-support-context.reader.js';
 import type { ProductRepository } from '../../../commerce/catalog/application/ports.js';
 import type { PaymentCheckFact } from '../domain/actions.js';
@@ -98,13 +101,32 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
     customerId: string,
     since: Date,
     tx?: unknown,
+    reference?: string,
   ): Promise<readonly PaymentCheckFact[]> {
     const tenantId = requireTenantId(scope);
+    const publicCode = reference === undefined ? null : publicCodeFromSearch(reference);
+    const legacy = reference === undefined ? null : trackingCodeFromSearch(reference);
+    if (reference !== undefined && publicCode === null && legacy === null) return [];
+    const matching =
+      publicCode !== null
+        ? or(
+            eq(payments.code, publicCode),
+            sql`${payments.orderId} IN (
+            SELECT ${orders.id} FROM ${orders}
+             WHERE ${orders.tenantId} = ${tenantId} AND ${orders.customerId} = ${customerId}
+               AND ${orders.code} = ${publicCode}
+          )`,
+          )
+        : legacy !== null
+          ? sql`split_part(${payments.reference}, ':', 1) = ${legacy}`
+          : gte(payments.createdAt, since);
     const rows = await this.executor(tx)
       .select({
         id: payments.id,
         code: payments.code,
         orderId: payments.orderId,
+        orderPurpose: orders.purpose,
+        orderState: orders.state,
         amount: payments.amount,
         currency: payments.currency,
         method: payments.method,
@@ -114,13 +136,15 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         underReview: sql<boolean>`${underReviewCondition()}`,
       })
       .from(payments)
-      .where(
+      .leftJoin(
+        orders,
         and(
-          eq(payments.tenantId, tenantId),
-          eq(payments.customerId, customerId),
-          gte(payments.createdAt, since),
+          eq(orders.tenantId, payments.tenantId),
+          eq(orders.customerId, payments.customerId),
+          eq(orders.id, payments.orderId),
         ),
       )
+      .where(and(eq(payments.tenantId, tenantId), eq(payments.customerId, customerId), matching))
       .orderBy(desc(payments.createdAt), desc(payments.id))
       .limit(CHECK_PAYMENTS);
     // The services a CONFIRMED purchase created: the customer's own, live, with a link to give.
@@ -149,6 +173,10 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
     return rows.map((row) => {
       const state = row.state as PaymentState;
       const underReview = row.underReview === true;
+      const settlementOnly =
+        row.orderId === null ||
+        row.orderState === 'REFUNDED' ||
+        (row.orderPurpose !== 'NEW_SERVICE' && row.orderPurpose !== 'CUSTOM_SERVICE');
       const service = delivered.find((candidate) => candidate.orderId === row.orderId);
       return {
         code: row.code,
@@ -157,12 +185,16 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         gateway: row.gatewayProvider,
         state,
         underReview,
-        stateLabel: underReview
-          ? SUPPORT_PAYMENT_UNDER_REVIEW_FA
-          : SUPPORT_PAYMENT_STATE_LABELS_FA[state],
+        stateLabel:
+          row.orderState === 'REFUNDED'
+            ? SUPPORT_ORDER_REFUNDED_FA
+            : underReview
+              ? SUPPORT_PAYMENT_UNDER_REVIEW_FA
+              : SUPPORT_PAYMENT_STATE_LABELS_FA[state],
         createdAt: row.createdAt,
+        settlementOnly,
         delivered:
-          state === 'CONFIRMED' && service !== undefined
+          state === 'CONFIRMED' && !settlementOnly && service !== undefined
             ? { serviceId: service.id, username: service.username }
             : null,
       };

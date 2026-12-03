@@ -73,6 +73,7 @@ import {
   composeButtons,
   paymentCheckBranch,
   paymentCheckSummary,
+  quotedPaymentReference,
   planAction,
   toolCallLimitReached,
   type ActionPlan,
@@ -488,7 +489,13 @@ export class SupportAutoReplyService {
         // Review of PR #369: decided BEFORE the unsupported-content reply — a receipt sent as a
         // PDF, a voice note or a file in answer to the ONE question goes to a person with the
         // payment summary, never «please type», and the pending check is not lost.
-        return this.paymentCheckFollowUp(scope, job, conversation, pending.outcome);
+        return this.paymentCheckFollowUp(
+          scope,
+          job,
+          conversation,
+          pending.outcome,
+          quotedPaymentReference(trigger?.text ?? null),
+        );
       }
       // 3b'. A voice message, sticker or non-image file gets ONE templated request to type the
       // question; the conversation stays with the AI (no handoff, no provider call).
@@ -497,7 +504,15 @@ export class SupportAutoReplyService {
       }
       // «Paid but not received»: still a HARD handoff — but the AI looks first.
       if (!money.pass && moneyMatterOf(moneyWindow) === 'PAID_NOT_RECEIVED') {
-        return this.paymentCheck(scope, job, conversation, context.linked, botLink, tools);
+        return this.paymentCheck(
+          scope,
+          job,
+          conversation,
+          context.linked,
+          botLink,
+          tools,
+          quotedPaymentReference(trigger?.text ?? null),
+        );
       }
     }
     if (!money.pass) return this.handOff(scope, job, money, null, null);
@@ -1613,6 +1628,7 @@ export class SupportAutoReplyService {
     job: SupportAiJobRecord,
     conversation: BusinessConversationRecord,
     pending: 'sent_payment_delivered' | 'sent_payment_ask',
+    reference: string | null,
   ): Promise<AutoJobResult> {
     const payments =
       conversation.customerId === null || this.deps.tools === undefined
@@ -1621,6 +1637,8 @@ export class SupportAutoReplyService {
             scope,
             conversation.customerId,
             this.checkSince(),
+            undefined,
+            reference ?? undefined,
           );
     const summary = paymentCheckSummary({
       customerId: conversation.customerId,
@@ -1662,6 +1680,7 @@ export class SupportAutoReplyService {
     linked: boolean,
     botLink: string | null,
     tools: { readonly actions: boolean; readonly label: boolean; readonly feedback: boolean },
+    reference: string | null,
   ): Promise<AutoJobResult> {
     const keys = SUPPORT_AI_TEMPLATE_KEYS;
     const used = await this.deps.tools?.jobs.toolCallCount(scope, {
@@ -1708,8 +1727,15 @@ export class SupportAutoReplyService {
       scope,
       conversation.customerId,
       this.checkSince(),
+      undefined,
+      reference ?? undefined,
     );
-    const branch = paymentCheckBranch(payments);
+    // A reference can match several attempts on the same order. Ask for one
+    // payment reference instead of choosing by recency.
+    const branch = paymentCheckBranch(reference !== null && payments.length > 1 ? [] : payments);
+    if (reference !== null && payments.length === 1 && branch.kind === 'NOT_FOUND') {
+      return handOffTold(await this.preparer.paymentLines(scope, payments), null, payments);
+    }
     switch (branch.kind) {
       case 'UNDER_REVIEW': {
         const body = await this.render(scope, keys.paymentUnderReview, {
@@ -1718,6 +1744,12 @@ export class SupportAutoReplyService {
         });
         return handOffTold(body, null, payments);
       }
+      case 'SETTLEMENT_ONLY':
+        return handOffTold(
+          await this.preparer.paymentLines(scope, [branch.payment]),
+          null,
+          payments,
+        );
       case 'SETTLED_PENDING': {
         const body = await this.render(scope, keys.paymentSettledPending, {
           code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,

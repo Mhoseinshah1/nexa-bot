@@ -288,6 +288,10 @@ export interface ProvisionOutcome {
   readonly usageSyncedAt: Date | null;
 }
 
+export type SupportServiceMatch =
+  | { readonly kind: 'label'; readonly value: string }
+  | { readonly kind: 'link_digest'; readonly value: string };
+
 export interface ServiceRepository {
   /**
    * Writes the service a settled order produced.
@@ -673,6 +677,7 @@ export interface ServiceRepository {
     scope: TenantContext,
     customerId: UserId,
     limit: number,
+    match?: SupportServiceMatch,
   ): Promise<readonly ServiceRecord[]>;
 
   /**

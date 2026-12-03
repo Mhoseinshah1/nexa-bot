@@ -223,7 +223,7 @@ export class SupportToolPreparer {
   }
 
   /** The customer's payments as status lines (`bot.support.ai_payment_status_line`). */
-  private async paymentLines(
+  async paymentLines(
     scope: ScopeContext,
     payments: readonly PaymentCheckFact[],
   ): Promise<string | null> {

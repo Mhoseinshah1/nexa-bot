@@ -26,12 +26,13 @@ export interface SupportAiToolReader {
     readonly filesOnly: boolean;
   } | null>;
 
-  /** THIS customer's payments created at or after `since`, newest first, at most five. */
+  /** Exact reference across all ages when supplied, otherwise recent payments. At most five. */
   paymentsForCheck(
     scope: ScopeContext,
     customerId: string,
     since: Date,
     tx?: unknown,
+    reference?: string,
   ): Promise<readonly PaymentCheckFact[]>;
 
   /** Whether the trial's deep link may be offered to this customer (the claim's own rule). */

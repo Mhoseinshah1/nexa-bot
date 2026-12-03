@@ -5,6 +5,7 @@ import {
   SUPPORT_AI_SUMMARY_MAX_CHARS,
   type BusinessMessageOrigin,
 } from '@nexa/contracts';
+import { redactOperatorText } from '../../../../infrastructure/redaction.js';
 import type { SupportTranscriptAuthor } from './transcript.js';
 
 /**
@@ -238,10 +239,9 @@ export function transcriptMessages(
       line.text === null
         ? null
         : // Bounded again after: NFKC can lengthen a line (a ligature becomes its letters).
-          neutraliseMarkers(line.text.slice(0, SUPPORT_AI_TRANSCRIPT_MESSAGE_CHARS)).slice(
-            0,
-            SUPPORT_AI_TRANSCRIPT_MESSAGE_CHARS,
-          );
+          neutraliseMarkers(
+            redactOperatorText(line.text).slice(0, SUPPORT_AI_TRANSCRIPT_MESSAGE_CHARS),
+          ).slice(0, SUPPORT_AI_TRANSCRIPT_MESSAGE_CHARS);
     const image = options.attachImages && line.kind === 'PHOTO' ? (line.image ?? null) : null;
     let body: string;
     if (line.kind === 'PHOTO') {

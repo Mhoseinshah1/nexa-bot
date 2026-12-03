@@ -1,3 +1,4 @@
+import { DrizzleSupportAiToolReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-tools.reader';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
@@ -1449,6 +1450,40 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
         (await db().execute(sql`SELECT id FROM customers WHERE telegram_user_id = ${CUSTOMER}`))
           .rows[0] as { id: string }
       ).id;
+    it('looks up an old exact payment without exposing it through another customer or tenant', async () => {
+      const own = await customerId();
+      const foreign = ctx.container.ids.uuid();
+      await db().execute(sql`
+        INSERT INTO customers (id, tenant_id, telegram_user_id, status)
+        VALUES (${foreign}, ${SEED_IDS.tenantA}, '998877', 'ACTIVE')
+      `);
+      const [old] = (
+        await db().execute<{ code: string }>(sql`
+        INSERT INTO payments (id, tenant_id, customer_id, method, amount, currency, reference, created_at)
+        VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${own}, 'MANUAL_TRANSFER',
+                250000, 'IRT', 'a1b2c3d4e5f6a7b8:manual', now() - interval '30 days')
+        RETURNING code
+      `)
+      ).rows;
+      if (old === undefined) throw new Error('Missing synthetic payment');
+      const reader = new DrizzleSupportAiToolReader({
+        db: db(),
+        filesOnly: { isFilesOnly: async () => false },
+        trials: { eligibleForSupportOffer: async () => false },
+        products: { findById: async () => null },
+      });
+      const since = new Date(Date.now() - 86_400_000);
+      const read = (scope: typeof tenantA, customer: string, reference?: string) =>
+        ctx.container.uow.run(scope, (tx) =>
+          reader.paymentsForCheck(scope, customer, since, tx, reference),
+        );
+      expect(await read(tenantA, own)).toEqual([]);
+      expect(await read(tenantA, own, old.code)).toMatchObject([{ code: old.code }]);
+      expect(await read(tenantA, own, 'a1b2c3d4e5f6a7b8')).toMatchObject([{ code: old.code }]);
+      expect(await read(tenantA, foreign, old.code)).toEqual([]);
+      expect(await read(tenantB, own, old.code)).toEqual([]);
+    });
+
     const recordEdit = (m: ParsedBusinessMessage, text: string) =>
       ctx.container.businessConversations.recordMessage(scopeA, system(), {
         idempotencyKey: key('edit'),

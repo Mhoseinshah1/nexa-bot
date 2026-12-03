@@ -1252,8 +1252,15 @@ export class DrizzleServiceRepository implements ServiceRepository {
     scope: TenantContext,
     customerId: UserId,
     limit: number,
+    match?: import('../application/ports.js').SupportServiceMatch,
   ): Promise<readonly ServiceRecord[]> {
     const tenantId = requireTenantId(scope);
+    const selector =
+      match?.kind === 'label'
+        ? or(eq(services.providerUsername, match.value), eq(services.customerNote, match.value))
+        : match?.kind === 'link_digest'
+          ? sql`sha256(convert_to(${services.subscriptionUrl}, 'UTF8')) = decode(${match.value}, 'hex')`
+          : undefined;
     const rows = await this.db
       .select()
       .from(services)
@@ -1262,6 +1269,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
           eq(services.tenantId, tenantId),
           eq(services.customerId, customerId),
           notRefundedAway(),
+          selector,
         ),
       )
       .orderBy(

@@ -869,8 +869,9 @@ export class ProvisioningService {
     scope: TenantContext,
     customerId: UserId,
     limit: number,
+    match?: import('./ports.js').SupportServiceMatch,
   ): Promise<readonly ServiceRecord[]> {
-    return this.deps.services.supportServicesForCustomer(scope, customerId, limit);
+    return this.deps.services.supportServicesForCustomer(scope, customerId, limit, match);
   }
 
   /**

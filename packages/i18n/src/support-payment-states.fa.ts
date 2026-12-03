@@ -16,3 +16,5 @@ export const SUPPORT_PAYMENT_STATE_LABELS_FA: Readonly<Record<PaymentState, stri
 };
 
 export const SUPPORT_PAYMENT_UNDER_REVIEW_FA = 'در حال بررسی';
+
+export const SUPPORT_ORDER_REFUNDED_FA = 'مبلغ سفارش بازپرداخت شده است';

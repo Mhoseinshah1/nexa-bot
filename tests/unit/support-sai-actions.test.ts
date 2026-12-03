@@ -14,6 +14,7 @@ import {
   deepLinkUrl,
   paymentCheckBranch,
   paymentCheckSummary,
+  quotedPaymentReference,
   planAction,
   toolCallLimitReached,
   type ActionContext,
@@ -52,6 +53,16 @@ const linked: ActionContext = {
   catalogue: new Map([['C1', PRODUCT_ID]]),
   botUsername: 'nexa_test_bot',
 };
+
+describe('quoted payment references', () => {
+  it('accepts explicit Persian and pasted tracking codes, excluding URLs and free text', () => {
+    expect(quotedPaymentReference('کد پیگیری: #۲۳AB۴۵CD')).toBe('23AB45CD');
+    expect(quotedPaymentReference('شماره سفارش 23ab45cd')).toBe('23AB45CD');
+    expect(quotedPaymentReference('a1b2c3d4e5f6a7b8')).toBe('a1b2c3d4e5f6a7b8');
+    expect(quotedPaymentReference('https://example.test/23AB45CD')).toBeNull();
+    expect(quotedPaymentReference('پرداخت کردم ولی نرسید')).toBeNull();
+  });
+});
 
 describe('tool scoping: a tool takes no id from the model, only an alias of THIS payload', () => {
   it('resolves an alias the payload showed to the server-side row', () => {
@@ -370,6 +381,7 @@ describe('check-before-handoff', () => {
     expect(paymentCheckBranch([fact({ state: 'PENDING' })]).kind).toBe('UNDER_REVIEW');
     expect(paymentCheckBranch([fact({ state: 'UNKNOWN' })]).kind).toBe('UNDER_REVIEW');
     expect(paymentCheckBranch([fact({ underReview: true })]).kind).toBe('UNDER_REVIEW');
+    expect(paymentCheckBranch([fact({ settlementOnly: true })]).kind).toBe('SETTLEMENT_ONLY');
     expect(paymentCheckBranch([fact({})]).kind).toBe('SETTLED_PENDING');
     expect(paymentCheckBranch([fact({ delivered: service })])).toMatchObject({
       kind: 'SETTLED_DELIVERED',

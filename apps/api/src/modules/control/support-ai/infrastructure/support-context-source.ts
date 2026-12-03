@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { redactOperatorText } from '../../../../infrastructure/redaction.js';
+import type { SupportServiceMatch } from '../../../commerce/provisioning/application/ports.js';
 import {
   errors,
   isSystemContext,
@@ -56,6 +59,9 @@ export class TbSupportContextSource implements SupportContextSource {
       customerId,
       {
         query: await this.queryFor(scope, options),
+        ...matchOption(
+          options.transcript?.findLast((line) => line.origin === 'INBOUND')?.text ?? options.query,
+        ),
       },
     );
     const aliases = new Map<string, string>();
@@ -113,6 +119,24 @@ export class TbSupportContextSource implements SupportContextSource {
           );
     return knowledgeQueryFor(options.transcript, prior);
   }
+}
+
+function matchOption(text: string | null | undefined): { serviceMatch?: SupportServiceMatch } {
+  const input = text?.trim() ?? '';
+  if (/^https?:\/\/[^\s]+$/iu.test(input) && input.length <= 2048) {
+    return {
+      serviceMatch: {
+        kind: 'link_digest',
+        value: createHash('sha256').update(input).digest('hex'),
+      },
+    };
+  }
+  const label = /^(?:نام کاربری|نام سرویس|username)\s*[:：]\s*([^\r\n]{1,120})$/iu
+    .exec(input)?.[1]
+    ?.trim();
+  return label === undefined || label === '' || redactOperatorText(label) !== label
+    ? {}
+    : { serviceMatch: { kind: 'label', value: label } };
 }
 
 /**

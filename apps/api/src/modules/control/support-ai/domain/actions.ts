@@ -1,5 +1,7 @@
 import {
   BUSINESS_MESSAGE_TEXT_MAX,
+  publicCodeFromSearch,
+  trackingCodeFromSearch,
   type SUPPORT_AI_SERVICE_ACTION_KINDS,
   SUPPORT_AI_TOOL_CALL_LIMIT,
   supportAiStartPayload,
@@ -199,6 +201,17 @@ export function composeButtons(parts: {
 // handoff, but the AI looks first and tells the customer the facts it can read, in ONE message.
 // ---------------------------------------------------------------------------------------------
 
+/** Recognize a pasted code or an explicitly labelled reference, never an arbitrary URL. */
+export function quotedPaymentReference(text: string | null): string | null {
+  if (text === null) return null;
+  const normalized = text.replace(/[۰-۹٠-٩]/gu, (digit) => String(digit.charCodeAt(0) & 15));
+  const candidate =
+    /(?:کد\s*(?:پیگیری|سفارش|پرداخت)|شماره\s*(?:پیگیری|سفارش)|reference)\s*[:：]?\s*(#[A-Z0-9]+|[A-Z0-9]+)(?![A-Z0-9])/iu.exec(
+      normalized,
+    )?.[1] ?? normalized.trim();
+  return publicCodeFromSearch(candidate) ?? trackingCodeFromSearch(candidate);
+}
+
 /** One of THIS customer's recent payments, as the check reads it (already in Persian). */
 export interface PaymentCheckFact {
   /** The tracking code the customer quotes; null for a row from before codes existed. */
@@ -215,10 +228,9 @@ export interface PaymentCheckFact {
   /** The state as the customer is told it (under review wins). */
   readonly stateLabel: string;
   readonly createdAt: Date;
-  /**
-   * For a CONFIRMED payment of a purchase: the service it delivered, when that service is live
-   * with a subscription to give. Null otherwise (not delivered yet, a renewal, a top-up).
-   */
+  /** A settlement that does not imply a new service is owed. */
+  readonly settlementOnly?: boolean;
+  /** A service already exists for this purchase and its configuration can be offered. */
   readonly delivered: { readonly serviceId: string; readonly username: string } | null;
 }
 
@@ -233,6 +245,7 @@ export type PaymentCheckBranch =
     }
   /** Confirmed, but no delivered service to give (pending, a renewal, a top-up): hard handoff. */
   | { readonly kind: 'SETTLED_PENDING'; readonly payment: PaymentCheckFact }
+  | { readonly kind: 'SETTLEMENT_ONLY'; readonly payment: PaymentCheckFact }
   /** Nothing matching: ask ONCE for the receipt, the code or the amount and time. */
   | { readonly kind: 'NOT_FOUND' };
 
@@ -250,6 +263,7 @@ export function paymentCheckBranch(payments: readonly PaymentCheckFact[]): Payme
   if (open !== undefined) return { kind: 'UNDER_REVIEW', payment: open };
   const confirmed = payments.find((payment) => payment.state === 'CONFIRMED');
   if (confirmed === undefined) return { kind: 'NOT_FOUND' };
+  if (confirmed.settlementOnly === true) return { kind: 'SETTLEMENT_ONLY', payment: confirmed };
   return confirmed.delivered === null
     ? { kind: 'SETTLED_PENDING', payment: confirmed }
     : { kind: 'SETTLED_DELIVERED', payment: confirmed, service: confirmed.delivered };
@@ -260,7 +274,7 @@ export const PAYMENT_CHECK_SUMMARY_WORDS = {
   title: 'بررسی پیش از ارجاع («پرداخت کردم ولی نرسید»)',
   customer: 'مشتری',
   unlinked: 'مشتری به حسابی در ربات وصل نیست',
-  payments: 'پرداخت‌های دو هفتهٔ اخیر',
+  payments: 'پرداخت‌های بررسی‌شده',
   none: 'هیچ پرداختی پیدا نشد',
   told: 'به مشتری گفته شد',
   noCode: 'بدون کد',

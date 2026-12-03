@@ -1,3 +1,4 @@
+import { TbSupportContextSource } from '../../apps/api/src/modules/control/support-ai/infrastructure/support-context-source';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -95,6 +96,25 @@ describe('TB3 — support context', () => {
                    WHERE id = ${id}`);
     return id;
   }
+
+  it('resolves exact owned service labels and subscription links without revealing the link', async () => {
+    const own = await fx.customer({ telegramUserId: '981321' });
+    const another = await fx.customer({ telegramUserId: '981322' });
+    const panel = await fx.panel();
+    const id = await liveService(own, panel);
+    const source = new TbSupportContextSource(ctx.container.supportContext);
+    const byLink = await source.build(tenantA, own, { query: SUB_URL });
+    expect([...byLink.references.services.values()]).toEqual([id]);
+    expect(byLink.json).not.toContain(SUB_URL);
+    const byLabel = await source.build(tenantA, own, { query: `نام سرویس: ${NOTE}` });
+    expect([...byLabel.references.services.values()]).toEqual([id]);
+    const foreign = await source.build(tenantA, another, { query: SUB_URL });
+    expect(foreign.references.services.size).toBe(0);
+    await liveService(own, panel);
+    const ambiguous = await source.build(tenantA, own, { query: SUB_URL });
+    expect(ambiguous.aliases.size).toBeGreaterThanOrEqual(2);
+    expect(ambiguous.references.services.size).toBe(0);
+  });
 
   async function payment(
     customerId: string,
