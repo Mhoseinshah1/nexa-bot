@@ -328,39 +328,46 @@ describe('the appearance page', () => {
     expect(screen.getByText(t('web.appearance_test_nothing'))).toBeInTheDocument();
   });
 
-  it('offers keyboard ID diagnostics without a bound chat or a configured message slot', async () => {
-    const appearance = view({ operatorTelegramBound: false, hasKeyboardEmojiIds: true });
-    const api = stubApi([
-      route(appearance),
-      {
-        method: 'POST',
-        url: '/appearance/test',
-        body: {
-          bot: appearance.bots[0],
-          decoratedSlots: 0,
-          emojiIdCheck: {
-            status: 'CHECKED',
-            missingSlots: [],
-            missingButtonIds: [ID],
-            keyboardIdsOnly: true,
+  it.each([false, true])(
+    'offers keyboard ID diagnostics without a bound chat (library: %s)',
+    async (hasLibraryEmoji) => {
+      const appearance = view({
+        operatorTelegramBound: false,
+        hasKeyboardEmojiIds: true,
+        ...(hasLibraryEmoji ? { hasLibraryEmoji: true } : {}),
+      });
+      const api = stubApi([
+        route(appearance),
+        {
+          method: 'POST',
+          url: '/appearance/test',
+          body: {
+            bot: appearance.bots[0],
+            decoratedSlots: 0,
+            emojiIdCheck: {
+              status: 'CHECKED',
+              missingSlots: [],
+              missingButtonIds: [ID],
+              keyboardIdsOnly: true,
+            },
           },
         },
-      },
-    ]);
-    renderPage(<AppearancePage denied={false} mayEdit />);
-    const button = await screen.findByRole('button', {
-      name: t('web.appearance_emoji_keyboard_check'),
-    });
-    expect(button).toBeEnabled();
-    fireEvent.click(button);
-    expect(await screen.findByText(t('web.appearance_emoji_keyboard_checked'))).toBeVisible();
-    expect(await screen.findByText(ID)).toBeVisible();
-    expect(screen.getByText(t('web.appearance_test_never'))).toBeVisible();
-    expect(api.calls.find((call) => call.url.endsWith('/appearance/test'))?.body).toMatchObject({
-      botInstanceId: BOT_A,
-      verifyEmojiIds: true,
-    });
-  });
+      ]);
+      renderPage(<AppearancePage denied={false} mayEdit />);
+      const button = await screen.findByRole('button', {
+        name: t('web.appearance_emoji_keyboard_check'),
+      });
+      expect(button).toBeEnabled();
+      fireEvent.click(button);
+      expect(await screen.findByText(t('web.appearance_emoji_keyboard_checked'))).toBeVisible();
+      expect(await screen.findByText(ID)).toBeVisible();
+      expect(screen.getByText(t('web.appearance_test_never'))).toBeVisible();
+      expect(api.calls.find((call) => call.url.endsWith('/appearance/test'))?.body).toMatchObject({
+        botInstanceId: BOT_A,
+        verifyEmojiIds: true,
+      });
+    },
+  );
 
   it('is reachable from the bot group on settings.view, and is a page of its own', () => {
     const entry = NAV.find((one) => one.path === '/appearance');

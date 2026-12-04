@@ -266,7 +266,7 @@ export function AppearancePage({
                   bots={view.bots}
                   operatorTelegramBound={view.operatorTelegramBound}
                   configured={
-                    view.hasLibraryEmoji === true ||
+                    (view.operatorTelegramBound && view.hasLibraryEmoji === true) ||
                     view.slots.some((slot) => slot.enabled && slot.customEmojiId !== null)
                   }
                   hasKeyboardEmojiIds={view.hasKeyboardEmojiIds === true}
@@ -560,7 +560,7 @@ function TestCard({
 }: {
   bots: readonly AppearanceBotView[];
   operatorTelegramBound: boolean;
-  /** Whether at least one slot is switched on with a custom emoji id. */
+  /** Whether the text probe has a configured slot or a usable library entry. */
   configured: boolean;
   hasKeyboardEmojiIds: boolean;
   mayEdit: boolean;

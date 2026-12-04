@@ -504,6 +504,19 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
       'hasLibraryEmoji',
     );
 
+    const unbound = await cookieFor('unbound', 'the-unbound-password');
+    const lookup = await post(APPEARANCE_ROUTES.test, unbound, {
+      idempotencyKey: 'appearance-library-lookup',
+      botInstanceId: BOT_A1,
+      verifyEmojiIds: true,
+    });
+    expect(lookup.statusCode).toBe(201);
+    expect(appearanceTestResponseSchema.parse(lookup.json())).toMatchObject({
+      bot: { id: BOT_A1, customEmojiTest: null },
+      emojiIdCheck: { status: 'CHECKED', keyboardIdsOnly: true },
+    });
+    expect(calls).toEqual([{ method: 'getCustomEmojiStickers', body: { custom_emoji_ids: [ID] } }]);
+
     const result = await post(APPEARANCE_ROUTES.test, owner, {
       idempotencyKey: 'appearance-library-probe',
       botInstanceId: BOT_A1,
@@ -513,7 +526,9 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
       bot: { id: BOT_A1, customEmojiTest: { outcome: 'SENT' } },
       decoratedSlots: 1,
     });
-    expect(calls[0]?.body).toMatchObject({ entities: [{ custom_emoji_id: ID, length: 2 }] });
+    expect(calls.find(({ method }) => method === 'sendMessage')?.body).toMatchObject({
+      entities: [{ custom_emoji_id: ID, length: 2 }],
+    });
   });
 
   it('requires an echoed keyboard icon, preserves the text verdict and scopes the proof to one bot', async () => {

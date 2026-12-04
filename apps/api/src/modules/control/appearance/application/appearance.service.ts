@@ -358,9 +358,13 @@ export class AppearanceService {
         ? [...((await this.deps.buttonEmojiIds?.(scope)) ?? []), ...library.map(({ id }) => id)]
         : [];
     const keyboardEmojiId = configuredSlot?.customEmojiId ?? buttonEmojiIds[0];
+    const operatorChatId = await this.operatorTelegramId(scope, actor);
     const keyboardIdsOnly =
-      command.keyboardProbe !== true && !configured && buttonEmojiIds.length > 0;
-    const chatId = keyboardIdsOnly ? null : await this.operatorTelegramId(scope, actor);
+      command.keyboardProbe !== true &&
+      configuredSlot === undefined &&
+      (testEmoji === undefined || operatorChatId === null) &&
+      buttonEmojiIds.length > 0;
+    const chatId = keyboardIdsOnly ? null : operatorChatId;
     if (!keyboardIdsOnly && chatId === null) {
       throw errors.preconditionFailed(
         APPEARANCE_ERROR_CODES.ADMIN_NOT_BOUND,
