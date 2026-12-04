@@ -69,7 +69,11 @@ export type SupportImageLoad =
       readonly outcome: 'SKIPPED';
       readonly reason: Extract<
         SupportAiImageSkipReason,
-        'NO_FILE_REFERENCE' | 'TOO_LARGE' | 'UNSUPPORTED_TYPE' | 'DOWNLOAD_FAILED'
+        | 'NO_FILE_REFERENCE'
+        | 'TOO_LARGE'
+        | 'UNSUPPORTED_TYPE'
+        | 'DOWNLOAD_FAILED'
+        | 'NO_VISION_CAPABILITY'
       >;
     };
 

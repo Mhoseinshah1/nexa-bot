@@ -1,4 +1,4 @@
-import type { ScopeContext } from '@nexa/contracts';
+import type { Money, ScopeContext, SupportAiButtonPolicy } from '@nexa/contracts';
 import type { PaymentCheckFact } from '../domain/actions.js';
 
 /**
@@ -35,6 +35,7 @@ export interface SupportAiToolReader {
     reference?: string,
   ): Promise<readonly PaymentCheckFact[]>;
 
+  walletBalance?(scope: ScopeContext, customerId: string, tx?: unknown): Promise<Money>;
   /** Whether the trial's deep link may be offered to this customer (the claim's own rule). */
   trialEligible(scope: ScopeContext, customerId: string): Promise<boolean>;
 
@@ -44,12 +45,14 @@ export interface SupportAiToolReader {
 
 /** The three owner switches PR-3 reads (Web Admin, settings page, support group). */
 export interface SupportAiToolSettings {
+  buttonPolicy?(scope: ScopeContext, tx?: unknown): Promise<SupportAiButtonPolicy>;
   read(
     scope: ScopeContext,
     tx?: unknown,
   ): Promise<{
     /** `support.ai.actions_enabled` (default off). */
     readonly actions: boolean;
+    readonly walletInquiry?: boolean;
     /** `support.ai.label_enabled` (default off). */
     readonly label: boolean;
     /** `support.ai.feedback_enabled` (default on; read only with `actions`). */

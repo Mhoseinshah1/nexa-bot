@@ -203,7 +203,7 @@ describe('fetching a customer image', () => {
 
   function source(
     reference: { fileId: string; fileSize: number | null } | null,
-    options: { timeoutMs?: number; token?: string | null } = {},
+    options: { timeoutMs?: number; token?: string | null; requireSafeImage?: true } = {},
   ) {
     const findById = vi.fn(async (_scope: unknown, id: string) =>
       id === 'conv-a' ? ({ id: 'conv-a', botInstanceId: 'bot-a' } as never) : null,
@@ -223,10 +223,25 @@ describe('fetching a customer image', () => {
       bots: { tokenForBotInstance },
       apiBaseUrl: base,
       fileBaseUrl: base,
+      ...(options.requireSafeImage === true ? { requireSafeImage: true } : {}),
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
     return { images, findById, photoReference, tokenForBotInstance };
   }
+
+  it('does not access a photo or bot token when safe pixel sanitization is unavailable', async () => {
+    const sourceUnderTest = source(
+      { fileId: 'private-receipt', fileSize: null },
+      { requireSafeImage: true },
+    );
+    const load = await sourceUnderTest.images.load(scopeA, {
+      conversationId: 'conv-a',
+      messageId: 'msg-a',
+    });
+    expect(load).toEqual({ outcome: 'SKIPPED', reason: 'NO_VISION_CAPABILITY' });
+    expect(sourceUnderTest.photoReference).not.toHaveBeenCalled();
+    expect(sourceUnderTest.tokenForBotInstance).not.toHaveBeenCalled();
+  });
 
   it('aborts a stream that passes the bound, and calls it TOO_LARGE', async () => {
     const { images } = source({ fileId: 'endless', fileSize: null });

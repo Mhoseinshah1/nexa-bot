@@ -767,6 +767,8 @@ export function resolve(
     return {
       element: (
         <SupportAiPage
+          mayViewSettings={may('settings.view')}
+          mayEditSettings={may('settings.edit')}
           denied={!may('support_ai.configure')}
           mayAutoReply={may('support_ai.auto_reply')}
           maySearchCustomers={may('users.view') && may('users.search')}

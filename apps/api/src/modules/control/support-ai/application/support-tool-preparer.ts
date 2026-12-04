@@ -1,6 +1,9 @@
 import {
   SUPPORT_AI_PAYMENT_CHECK_WINDOW_DAYS,
   SUPPORT_AI_TEMPLATE_KEYS,
+  SUPPORT_AI_BUTTONS,
+  supportAiButtonVisible,
+  type SupportAiButtonKey,
   type BusinessOutboundButton,
   type Clock,
   type ScopeContext,
@@ -15,7 +18,7 @@ import {
   type ActionPlan,
   type PaymentCheckFact,
 } from '../domain/actions.js';
-import type { SupportAiToolReader } from './support-ai-tools.js';
+import type { SupportAiToolReader, SupportAiToolSettings } from './support-ai-tools.js';
 
 /** Phase 4 PR-3: what a tool adds to one reply, prepared before the enqueue. */
 export interface PreparedTool {
@@ -61,6 +64,7 @@ export class SupportToolPreparer {
   constructor(
     private readonly deps: {
       readonly reader?: SupportAiToolReader;
+      readonly settings?: SupportAiToolSettings;
       readonly templates?: Pick<TemplateResolver, 'render'>;
       readonly clock: Clock;
     },
@@ -96,7 +100,11 @@ export class SupportToolPreparer {
     labelKey: string,
     target: { readonly url: string } | { readonly callbackData: string },
   ): Promise<BusinessOutboundButton | null> {
-    const label = await this.render(scope, labelKey);
+    if (!Object.hasOwn(SUPPORT_AI_BUTTONS, labelKey)) return null;
+    const key = labelKey as SupportAiButtonKey;
+    const policy = await this.deps.settings?.buttonPolicy?.(scope);
+    if (policy !== undefined && !supportAiButtonVisible(policy, key)) return null;
+    const label = policy?.buttons[key]?.label ?? (await this.render(scope, key));
     if (label === null) return null;
     return {
       label: label.slice(0, 64),
@@ -236,7 +244,7 @@ export class SupportToolPreparer {
         route: payment.route,
       });
       if (line === null) return null;
-      lines.push(line);
+      lines.push(line, ...(payment.investigation?.lines ?? []));
     }
     return lines.join('\n');
   }

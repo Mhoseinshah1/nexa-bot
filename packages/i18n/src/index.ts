@@ -53,6 +53,7 @@ export { SUPPORT_HANDOFF_REASON_LABELS_FA } from './support-handoff-reasons.fa.j
 export {
   SUPPORT_PAYMENT_STATE_LABELS_FA,
   SUPPORT_ORDER_REFUNDED_FA,
+  SUPPORT_INVESTIGATION_FA,
   SUPPORT_PAYMENT_UNDER_REVIEW_FA,
 } from './support-payment-states.fa.js';
 export { TONPAYS_REJECT_REASONS_FA, rejectReasonFa } from './gateway-reject-reasons.fa.js';

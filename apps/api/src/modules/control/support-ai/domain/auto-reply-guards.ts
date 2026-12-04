@@ -858,6 +858,22 @@ const QUESTION_WORDS: ReadonlySet<string> = new Set([
 /** Every question mark a customer may type: ASCII, Arabic, fullwidth, and the doubled ones (m2). */
 const QUESTION_MARKS = /[?؟？⁇⁈⁉❓❔]/u;
 
+export function requestsWalletBalance(text: string | null): boolean {
+  if (text === null) return false;
+  return /^(?:موجودی کیف پول(?:م| من)?(?: چقدر است| چقدره)?|wallet balance|my wallet balance)$/u.test(
+    normalizeTitle(foldCustomerText(text)),
+  );
+}
+
+/** Short, explicit handoff commands, evaluated before any provider call. */
+export function explicitlyRequestsHuman(text: string | null): boolean {
+  if (text === null) return false;
+  const command = normalizeTitle(foldCustomerText(text));
+  return /^(?:(?:لطفا )?(?:پشتیبان انسانی|اپراتور انسانی)(?: می خواهم| میخوام)?|با (?:ادمین|پشتیبان|اپراتور) صحبت کنم|(?:human|live) (?:agent|support)(?: please)?|poshtiban ensani)$/u.test(
+    command,
+  );
+}
+
 /** Whether a customer's message only says thanks, or that the problem is solved. */
 export function isClosingAcknowledgement(text: string | null): boolean {
   if (text === null || QUESTION_MARKS.test(text)) return false;

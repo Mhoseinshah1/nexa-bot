@@ -288,14 +288,16 @@ export const supportAnalyticsResponseSchema = z.object({
       .catch(undefined),
   }),
   /** Delivered automatic replies from jobs started in this window. Silence is unconfirmed. */
-  replyQuality: z.object({
-    deterministic: count,
-    model: count,
-    toolJobs: count,
-    confirmed: count,
-    unresolved: count,
-    unconfirmed: count,
-  }).optional(),
+  replyQuality: z
+    .object({
+      deterministic: count,
+      model: count,
+      toolJobs: count,
+      confirmed: count,
+      unresolved: count,
+      unconfirmed: count,
+    })
+    .optional(),
   /** `support_ai_jobs` of kind `ASSIST_DRAFT` created in the window, by their state now. */
   assist: z.object({
     requested: count,

@@ -107,6 +107,7 @@ import type {
   ProductId,
   TenantContext,
   TenantKind,
+  UserId,
   Translator,
   // Round N: the audience's balance range is written in the selling currency.
   SalesCurrencyCode,
@@ -8307,6 +8308,7 @@ export function createContainer(
   // A8: the knowledge query also reads the conversation's earlier decisions.
   const supportContextSource = new TbSupportContextSource(supportContext, supportAiJobs);
   const supportImages = new TelegramSupportImageSource({
+    requireSafeImage: true,
     conversations: businessConversationRepository,
     messages: businessMessageRepository,
     bots: botInstances,
@@ -8340,6 +8342,20 @@ export function createContainer(
     tools: {
       reader: new DrizzleSupportAiToolReader({
         db: database.db,
+        walletBalance: async (scope, customerId, tx) => {
+          const currency = await settingsResolver.valueOf<CurrencyCode>(
+            scope,
+            'sales.currency',
+            tx,
+          );
+          const balance = await walletRepository.balanceOf(
+            scope as TenantContext,
+            customerId as UserId,
+            currency,
+            tx,
+          );
+          return money(balance.amountMinor, balance.currency);
+        },
         filesOnly: panelFilesOnlyReader,
         trials: trialService,
         products: productRepository,
@@ -8398,6 +8414,7 @@ export function createContainer(
   });
   // Phase 4 PR-3: the support AI's own buttons under a Business message (bound to their row).
   const supportAiCallbacks = new SupportAiCallbackService({
+    settings: new SettingsSupportAiToolSettings(settingsResolver),
     outbound: businessOutboundRepository,
     conversations: businessConversationRepository,
     connections: businessConnectionRepository,

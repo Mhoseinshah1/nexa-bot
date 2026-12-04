@@ -7,6 +7,9 @@ import {
   supportAiStartPayload,
   type BusinessOutboundButton,
   type BusinessOutboundButtons,
+  type OperationState,
+  type RefundState,
+  type ServiceDeliveryState,
   type PaymentState,
   type SupportAiActionKind,
   type SupportAiDecision,
@@ -186,12 +189,12 @@ export function composeAiMessage(parts: {
 /** The keyboard of an automatic message: the tool's button, then 👍 / 👎, then the human button. */
 export function composeButtons(parts: {
   readonly action: BusinessOutboundButton | null;
-  readonly feedback: readonly [BusinessOutboundButton, BusinessOutboundButton] | null;
+  readonly feedback: readonly BusinessOutboundButton[] | null;
   readonly human: BusinessOutboundButton | null;
 }): BusinessOutboundButtons | null {
   const rows: BusinessOutboundButton[][] = [];
   if (parts.action !== null) rows.push([parts.action]);
-  if (parts.feedback !== null) rows.push([...parts.feedback]);
+  if (parts.feedback !== null && parts.feedback.length > 0) rows.push([...parts.feedback]);
   if (parts.human !== null) rows.push([parts.human]);
   return rows.length === 0 ? null : rows;
 }
@@ -228,6 +231,19 @@ export interface PaymentCheckFact {
   /** The state as the customer is told it (under review wins). */
   readonly stateLabel: string;
   readonly createdAt: Date;
+  readonly investigation?: {
+    readonly lines: readonly string[];
+    readonly orderCode: string | null;
+    readonly product: string | null;
+    readonly provisioning: OperationState | null;
+    readonly delivery: ServiceDeliveryState | null;
+    readonly refunds: readonly { readonly state: RefundState; readonly amount: string }[];
+    readonly wallet: readonly {
+      readonly credit: boolean;
+      readonly amount: string;
+      readonly late: boolean;
+    }[];
+  };
   /** A settlement that does not imply a new service is owed. */
   readonly settlementOnly?: boolean;
   /** A service already exists for this purchase and its configuration can be offered. */
@@ -299,10 +315,17 @@ export function paymentCheckSummary(input: {
     input.payments.length === 0
       ? w.none
       : input.payments
-          .map(
-            (payment) =>
-              `${payment.code ?? w.noCode} — ${payment.stateLabel} — ${payment.amount} — ${payment.route}${payment.gateway === null ? '' : ` (${payment.gateway})`}`,
-          )
+          .map((payment) => {
+            const route =
+              payment.gateway === null ? payment.route : `${payment.route} (${payment.gateway})`;
+            return [
+              payment.code ?? w.noCode,
+              payment.stateLabel,
+              payment.amount,
+              route,
+              ...(payment.investigation?.lines ?? []),
+            ].join(' — ');
+          })
           .join('؛ ');
   const text = `${w.title}. ${who}. ${w.payments}: ${found}. ${w.told}: «${input.told}»`;
   return text.length <= input.max ? text : `${text.slice(0, input.max - 1)}…`;

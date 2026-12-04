@@ -4,6 +4,28 @@
  * One slice of `WEB_FA`; `../web.fa.ts` merges every slice and is what pages import.
  */
 export const WEB_FA_SUPPORT_AI = {
+  'web.sa_auto_deterministic': 'پاسخ تحویل‌شده بدون فراخوانی مدل',
+  'web.sa_auto_model': 'پاسخ تحویل‌شده با فراخوانی مدل',
+  'web.sa_auto_tool_jobs': 'کارهای ثبت‌شده با ابزار',
+  'web.sa_auto_confirmed': 'پاسخ با تأیید حل مشکل',
+  'web.sa_auto_unresolved': 'پاسخ با اعلام حل نشدن مشکل',
+  'web.sa_auto_unconfirmed': 'پاسخ بدون تأیید نتیجه',
+  'web.sai_wallet_inquiry_title': 'پاسخ به پرسش موجودی کیف پول',
+  'web.sai_wallet_inquiry_hint':
+    'دستیار می‌تواند موجودی ثبت‌شدهٔ حساب متصل را بخواند. برداشت یا واریز انجام نمی‌دهد.',
+  'web.sai_buttons_title': 'دکمه‌ها و اقدامات',
+  'web.sai_buttons_hint': 'نمایش و عنوان دکمه‌های اختیاری دستیار در تلگرام را تنظیم کنید.',
+  'web.sai_buttons_visibility': 'نمایش دکمه‌های اختیاری',
+  'web.sai_buttons_search': 'جست‌وجوی دکمه‌ها',
+  'web.sai_buttons_edit_label': 'ویرایش عنوان',
+  'web.sai_buttons_preview': 'پیش‌نمایش دکمه‌ها',
+  'web.sai_buttons_reset': 'بازنشانی به پیش‌فرض',
+  'web.sai_buttons_services': 'سرویس‌ها و کانفیگ',
+  'web.sai_buttons_guides': 'راهنما و عیب‌یابی',
+  'web.sai_buttons_payments': 'پرداخت و کیف پول',
+  'web.sai_buttons_commerce': 'خرید، تمدید و بسته‌های اضافه',
+  'web.sai_buttons_support': 'پشتیبانی و پیگیری درخواست',
+  'web.sai_buttons_feedback': 'بازخورد و مدیریت گفتگو',
   'web.sai_tickets_title': 'پاسخ هوش مصنوعی در تیکت‌های ربات',
   'web.sai_tickets_hint':
     'اگر روشن شود، هوش مصنوعی اولین پاسخ را در تیکت‌های ربات و بخش پشتیبانی مینی‌اپ هم می‌نویسد؛ با همان محافظ‌ها، ابزارها و بررسی پاسخ‌های حساب تجاری.',

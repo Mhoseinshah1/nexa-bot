@@ -54,6 +54,8 @@ import {
   autoRepeatedAdviceGuard,
   customerTextsSinceReply,
   isClosingAcknowledgement,
+  explicitlyRequestsHuman,
+  requestsWalletBalance,
   moneyGuardWindow,
   moneyMatterOf,
   type AutoContextFlags,
@@ -399,7 +401,9 @@ export class SupportAutoReplyService {
 
   constructor(private readonly deps: SupportAutoReplyServiceDeps) {
     this.preparer = new SupportToolPreparer({
-      ...(deps.tools === undefined ? {} : { reader: deps.tools.reader }),
+      ...(deps.tools === undefined
+        ? {}
+        : { reader: deps.tools.reader, settings: deps.tools.settings }),
       ...(deps.templates === undefined ? {} : { templates: deps.templates }),
       clock: deps.clock,
     });
@@ -455,6 +459,15 @@ export class SupportAutoReplyService {
     // enqueue still checks again, under the conversation's lock.
     if (!(await this.deps.control.autoSendPossible(scope, conversation.id))) {
       return this.drop(scope, job, 'dropped_connection');
+    }
+    if (explicitlyRequestsHuman(trigger?.text ?? null)) {
+      return this.handOff(
+        scope,
+        job,
+        failVerdict('human_requested', 'HUMAN_REQUESTED'),
+        null,
+        null,
+      );
     }
     const botLink = await this.botLinkOf(scope, conversation.botInstanceId);
     // 3c. D9: money in what the customer wrote is a person's, whatever topic a model would pick.
@@ -516,6 +529,15 @@ export class SupportAutoReplyService {
       }
     }
     if (!money.pass) return this.handOff(scope, job, money, null, null);
+    if (
+      tools.actions &&
+      tools.walletInquiry &&
+      context.linked &&
+      conversation.customerId !== null &&
+      requestsWalletBalance(trigger?.text ?? null)
+    ) {
+      return this.answerWallet(scope, job, conversation.customerId);
+    }
     // 3d. Roadmap A3 — the progress guards, deterministic and before any provider cost, on the
     // transcript since the AI's part in this epoch began: three «نشد» in a row after its advice,
     // or a customer repeating one message or flooding the chat, go to a person.
@@ -544,12 +566,27 @@ export class SupportAutoReplyService {
         loaded.set(messageId, { image: load.image, byteSize: load.byteSize });
       else skipped.set(messageId, load.reason);
     }
+    const needsText = (messageId: string) => {
+      const reason = skipped.get(messageId);
+      return reason === 'NO_VISION_CAPABILITY' || reason === 'VISION_DISABLED';
+    };
     // The image the reply would be about must be SEEN, or nobody answers it automatically.
     const required = [
       ...(trigger !== null && trigger.kind === 'PHOTO' ? [trigger.id] : []),
-      ...(plan.latestInboundImageId === null ? [] : [plan.latestInboundImageId]),
+      ...(plan.latestInboundImageId === null ||
+      (trigger?.kind === 'TEXT' && needsText(plan.latestInboundImageId))
+        ? []
+        : [plan.latestInboundImageId]),
     ];
     const unseen = autoImageGuard({ required, loaded: new Set(loaded.keys()) });
+    if (!unseen.pass && trigger?.kind === 'PHOTO' && needsText(trigger.id)) {
+      return this.answerUnsupported(
+        scope,
+        job,
+        tools,
+        this.imageWriter(scope, job.id, skipped, loaded, () => 'NOT_ANSWERED'),
+      );
+    }
     if (!unseen.pass) {
       return this.handOff(
         scope,
@@ -1349,7 +1386,12 @@ export class SupportAutoReplyService {
   private async toolSettings(
     scope: ScopeContext,
     tx?: unknown,
-  ): Promise<{ readonly actions: boolean; readonly label: boolean; readonly feedback: boolean }> {
+  ): Promise<{
+    readonly actions: boolean;
+    readonly label: boolean;
+    readonly feedback: boolean;
+    readonly walletInquiry?: boolean;
+  }> {
     if (this.deps.tools === undefined) {
       // The label is the one switch that does not need the tools; without the wiring, none.
       return SUPPORT_AI_TOOLS_OFF;
@@ -1429,12 +1471,12 @@ export class SupportAutoReplyService {
           callbackData: supportAiCallbackData('human', rowId),
         })
       : null;
-    const feedback = question !== null && yes !== null && no !== null;
+    const feedback = [yes, no].filter((button) => button !== null);
     const text = composeAiMessage({
       label,
       reply: parts.reply,
       extra: parts.extra,
-      feedbackQuestion: feedback ? question : null,
+      feedbackQuestion: feedback.length > 0 ? question : null,
     });
     if (text === null) return 'TOO_LONG';
     return {
@@ -1442,7 +1484,7 @@ export class SupportAutoReplyService {
       text,
       buttons: composeButtons({
         action: parts.actionButton,
-        feedback: feedback ? [yes, no] : null,
+        feedback,
         human,
       }),
     };
@@ -1492,6 +1534,66 @@ export class SupportAutoReplyService {
     );
   }
 
+  private async answerWallet(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+    customerId: string,
+  ): Promise<AutoJobResult> {
+    return this.inJobTransaction(scope, job, undefined, async (tx, now) => {
+      const current = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+      if (current?.customerId !== customerId)
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      const { config } = await this.deps.configs.get(scope, tx);
+      if (config.mode !== 'AUTO_REPLY_SAFE')
+        return this.finish(scope, job, 'dropped_mode', now, tx);
+      const tools = await this.toolSettings(scope, tx);
+      if (!tools.actions || !tools.walletInquiry)
+        return this.finish(scope, job, 'dropped_mode', now, tx);
+      const flags = await this.deps.facts.autoGuardFlags(scope, customerId, tx);
+      const { verdict } = await this.preflight(
+        scope,
+        job,
+        job.conversationId,
+        config,
+        flags.customerBlocked,
+        now,
+        tx,
+      );
+      if (!verdict.pass) return this.handOffChecked(scope, job, verdict, null, null, now, tx);
+      const balance = await this.deps.tools?.reader.walletBalance?.(scope, customerId, tx);
+      const body =
+        balance === undefined
+          ? undefined
+          : await this.deps.templates?.render(
+              scope,
+              'bot.wallet.balance',
+              { balance },
+              undefined,
+              tx,
+            );
+      if (body === undefined || body.trim() === '') {
+        return this.handOffChecked(
+          scope,
+          job,
+          fail('content', 'UNSUPPORTED_CONTENT'),
+          null,
+          null,
+          now,
+          tx,
+        );
+      }
+      return this.enqueueComposed(
+        scope,
+        job,
+        { rowId: this.deps.ids.uuid(), text: body, buttons: null },
+        'sent',
+        null,
+        now,
+        tx,
+      );
+    });
+  }
+
   /**
    * A voice message, a sticker or a non-image file (tools on): ONE templated message asking the
    * customer to type the question, under the captured epoch like any automatic reply. The
@@ -1502,18 +1604,21 @@ export class SupportAutoReplyService {
     scope: ScopeContext,
     job: SupportAiJobRecord,
     tools: { readonly actions: boolean; readonly label: boolean; readonly feedback: boolean },
+    images?: ImageWrite,
   ): Promise<AutoJobResult> {
     const body = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.unsupportedContent);
     const message =
       body === null
         ? null
-        : await this.composeMessage(scope, tools, {
-            reply: body,
-            extra: null,
-            actionButton: null,
-            feedback: false,
-          });
-    return this.inJobTransaction(scope, job, undefined, async (tx, now) => {
+        : !tools.actions && !tools.label
+          ? { rowId: this.deps.ids.uuid(), text: body, buttons: null }
+          : await this.composeMessage(scope, tools, {
+              reply: body,
+              extra: null,
+              actionButton: null,
+              feedback: false,
+            });
+    return this.inJobTransaction(scope, job, images, async (tx, now) => {
       if (message === null || message === 'TOO_LONG') {
         return this.handOffChecked(
           scope,
@@ -1558,7 +1663,7 @@ export class SupportAutoReplyService {
     message: ComposedMessage,
     outcome: Extract<
       SupportAiAutoOutcome,
-      'sent_unsupported_content' | 'sent_payment_ask' | 'sent_payment_delivered'
+      'sent' | 'sent_unsupported_content' | 'sent_payment_ask' | 'sent_payment_delivered'
     >,
     toolAction: Exclude<SupportAiActionKind, 'NONE'> | null,
     now: Date,
@@ -1750,13 +1855,12 @@ export class SupportAutoReplyService {
           null,
           payments,
         );
-      case 'SETTLED_PENDING': {
-        const body = await this.render(scope, keys.paymentSettledPending, {
-          code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
-          amount: branch.payment.amount,
-        });
-        return handOffTold(body, null, payments);
-      }
+      case 'SETTLED_PENDING':
+        return handOffTold(
+          await this.preparer.paymentLines(scope, [branch.payment]),
+          null,
+          payments,
+        );
       case 'NOT_FOUND': {
         const body = await this.render(scope, keys.paymentNotFound);
         const message =
@@ -2128,7 +2232,7 @@ const PAYMENT_CHECKED: Extract<AutoVerdict, { pass: false }> = {
  */
 const SERVER_DECISION_NOTES: Readonly<
   Record<
-    'sent_unsupported_content' | 'sent_payment_ask' | 'sent_payment_delivered',
+    'sent' | 'sent_unsupported_content' | 'sent_payment_ask' | 'sent_payment_delivered',
     {
       readonly topic: SupportAiDecision['topic'];
       readonly summary: string;
@@ -2136,6 +2240,11 @@ const SERVER_DECISION_NOTES: Readonly<
     }
   >
 > = {
+  sent: {
+    topic: 'PAYMENT_STATUS',
+    summary: 'موجودی کیف پول از دفتر مالی برای صاحب حساب خوانده شد.',
+    intent: 'موجودی کیف پول',
+  },
   sent_unsupported_content: {
     topic: 'OTHER',
     summary: 'پیام صوتی، استیکر یا فایل؛ از مشتری خواسته شد سؤال را بنویسد.',

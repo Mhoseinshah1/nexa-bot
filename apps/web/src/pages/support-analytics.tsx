@@ -286,6 +286,33 @@ function AnalyticsBody({
                     [t('web.sa_auto_pending'), <Num key="p" value={data.auto.pending} />],
                   ]}
                 />
+                {data.replyQuality !== undefined && (
+                  <KV
+                    items={[
+                      [
+                        t('web.sa_auto_deterministic'),
+                        <Num key="deterministic" value={data.replyQuality.deterministic} />,
+                      ],
+                      [t('web.sa_auto_model'), <Num key="model" value={data.replyQuality.model} />],
+                      [
+                        t('web.sa_auto_tool_jobs'),
+                        <Num key="tool" value={data.replyQuality.toolJobs} />,
+                      ],
+                      [
+                        t('web.sa_auto_confirmed'),
+                        <Num key="confirmed" value={data.replyQuality.confirmed} />,
+                      ],
+                      [
+                        t('web.sa_auto_unresolved'),
+                        <Num key="unresolved" value={data.replyQuality.unresolved} />,
+                      ],
+                      [
+                        t('web.sa_auto_unconfirmed'),
+                        <Num key="unconfirmed" value={data.replyQuality.unconfirmed} />,
+                      ],
+                    ]}
+                  />
+                )}
                 {supportAutoOutcomeCountsOf(data).length > 0 && (
                   <Distribution
                     scale="max"

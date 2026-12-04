@@ -1,3 +1,4 @@
+import { SupportAiButtonsCard } from './support-ai-buttons';
 import { useState, type ReactNode } from 'react';
 import { OpsActionDrawer } from './ops-drawer';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -225,8 +226,12 @@ export function SupportAiPage({
   denied,
   mayAutoReply,
   maySearchCustomers = false,
+  mayViewSettings = false,
+  mayEditSettings = false,
 }: {
   denied: boolean;
+  mayViewSettings?: boolean;
+  mayEditSettings?: boolean;
   mayAutoReply: boolean;
   /** `users.view` and `users.search`: the test console may pick a real customer. */
   maySearchCustomers?: boolean;
@@ -292,6 +297,7 @@ export function SupportAiPage({
                 { key: 'usage', main: <UsageCard /> },
               ]}
             />
+            {mayViewSettings && <SupportAiButtonsCard mayEdit={mayEditSettings} />}
             <Disclosure size="sm" summary={t('web.sai_about_fold')}>
               <p className="muted small">{t('web.sai_intro')}</p>
             </Disclosure>

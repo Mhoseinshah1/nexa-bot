@@ -2,6 +2,7 @@ import {
   BUSINESS_ESCALATION_SUMMARY_MAX,
   SUPPORT_AI_TEMPLATE_KEYS,
   parseSupportAiCallbackData,
+  supportAiButtonVisible,
   type Clock,
   type ScopeContext,
   type TemplateKey,
@@ -18,7 +19,10 @@ import type {
 import type { ParsedBusinessCallback } from '../../../commerce/business-chats/domain/telegram-business.js';
 import type { DrizzleSupportAiJobRepository } from '../infrastructure/drizzle-support-ai-job.repository.js';
 
+import type { SupportAiToolSettings } from './support-ai-tools.js';
+
 export interface SupportAiCallbackDeps {
+  readonly settings?: SupportAiToolSettings;
   readonly outbound: Pick<BusinessOutboundRepository, 'findById' | 'recordFeedback'>;
   readonly conversations: Pick<BusinessConversationRepository, 'lockById'>;
   readonly connections: Pick<BusinessConnectionRepository, 'findById'>;
@@ -80,9 +84,31 @@ export class SupportAiCallbackService {
 
     const result = await this.deps.uow.run(scope, async (tx): Promise<SupportAiCallbackResult> => {
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE';
+      if (this.deps.settings !== undefined) {
+        const flags = await this.deps.settings.read(scope, tx);
+        const policy = await this.deps.settings.buttonPolicy?.(scope, tx);
+        const key =
+          parsed.action === 'human'
+            ? keys.buttonHuman
+            : parsed.action === 'yes'
+              ? keys.buttonYes
+              : keys.buttonNo;
+        if (
+          !flags.actions ||
+          (parsed.action !== 'human' && !flags.feedback) ||
+          (policy !== undefined && !supportAiButtonVisible(policy, key))
+        ) {
+          return 'REFUSED';
+        }
+      }
       const now = this.deps.clock.now();
       const row = await this.deps.outbound.findById(scope, parsed.rowId, tx);
       if (row === null || row.origin !== 'AUTO' || row.state !== 'DELIVERED') return 'REFUSED';
+      if (
+        !row.buttons?.some((group) => group.some((button) => button.callbackData === callback.data))
+      ) {
+        return 'REFUSED';
+      }
       if (row.telegramMessageId === null || row.telegramMessageId !== callback.messageId) {
         return 'REFUSED';
       }

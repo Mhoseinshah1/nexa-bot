@@ -21,7 +21,7 @@ import { SUPPORT_AI_DRAFT_SUPERSEDED_CODE } from './drizzle-support-ai-job.repos
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 /**
- * TB10 — the support analytics, read (program §46–§47). Seven grouped statements, each
+ * TB10 — the support analytics, read (program §46–§47). Grouped statements, each
  * TENANT-LEADING and each served by a `(tenant_id, …)` index: the two snapshots by the
  * table's tenant index, the five windowed counts by a `(tenant_id, created_at)` range,
  * half-open — `created_at >= start AND created_at < end`.
@@ -30,7 +30,7 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
  * prompt, a draft, a summary or a title — so nothing a customer wrote can leave through
  * this read.
  *
- * ONE SNAPSHOT (PR #205 review, N3). The seven statements run inside one `REPEATABLE READ,
+ * ONE SNAPSHOT (PR #205 review, N3). The statements run inside one `REPEATABLE READ,
  * READ ONLY` transaction, so the page's figures are one observation: a handoff committed
  * between two statements cannot appear in the handoffs by reason and be missing from the
  * conversations by state beside it. Read-only, so it takes no lock and writes nothing.
@@ -127,7 +127,27 @@ export class DrizzleSupportAnalyticsReader {
        WHERE tenant_id = ${tenantId}::uuid
        GROUP BY source, state, enabled`);
 
+    const [replyQuality] = await rows<NonNullable<SupportAnalyticsFacts['replyQuality']>>(sql`
+      SELECT count(*) FILTER (WHERE sent AND NOT model)::int AS deterministic,
+             count(*) FILTER (WHERE sent AND model)::int AS model,
+             count(*) FILTER (WHERE tool_action IS NOT NULL)::int AS "toolJobs",
+             count(*) FILTER (WHERE sent AND feedback = 'UP')::int AS confirmed,
+             count(*) FILTER (WHERE sent AND feedback = 'DOWN')::int AS unresolved,
+             count(*) FILTER (WHERE sent AND feedback IS NULL)::int AS unconfirmed
+        FROM (
+          SELECT (b.state = 'DELIVERED') AS sent, b.feedback, j.tool_action,
+                 (j.provider IS NOT NULL OR EXISTS (
+                   SELECT 1 FROM support_ai_runs r
+                    WHERE r.tenant_id = j.tenant_id AND r.job_id = j.id
+                 )) AS model
+            FROM support_ai_jobs j
+            LEFT JOIN business_outbound_messages b
+              ON b.tenant_id = j.tenant_id AND b.id = j.sent_outbound_id AND b.origin = 'AUTO'
+           WHERE j.tenant_id = ${tenantId}::uuid AND j.kind = 'AUTO_DECISION'
+             AND j.created_at >= ${start}::timestamptz AND j.created_at < ${end}::timestamptz
+        ) measured`);
     return {
+      ...(replyQuality === undefined ? {} : { replyQuality }),
       conversations: conversations.map((row) => ({
         state: row.state as BusinessConversationState,
         count: Number(row.n),

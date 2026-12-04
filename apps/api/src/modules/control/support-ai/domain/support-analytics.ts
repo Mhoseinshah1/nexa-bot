@@ -25,6 +25,7 @@ import {
  * is what one `GROUP BY` produced; nothing here has been classified yet.
  */
 export interface SupportAnalyticsFacts {
+  readonly replyQuality?: NonNullable<SupportAnalyticsResponse['replyQuality']>;
   readonly conversations: readonly {
     readonly state: BusinessConversationState;
     readonly count: number;
@@ -159,6 +160,7 @@ export function assembleSupportAnalytics(
         .sort(byCountThenKey((row) => row.outcome)),
     },
     assist,
+    ...(facts.replyQuality === undefined ? {} : { replyQuality: facts.replyQuality }),
     providerRuns: [...facts.runs].sort(
       (a, b) =>
         a.provider.localeCompare(b.provider) ||

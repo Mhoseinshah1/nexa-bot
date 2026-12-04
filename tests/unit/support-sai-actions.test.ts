@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUSINESS_MESSAGE_TEXT_MAX,
+  DEFAULT_SUPPORT_AI_BUTTON_POLICY,
+  SUPPORT_AI_TEMPLATE_KEYS,
+  supportAiButtonPolicySchema,
+  supportAiButtonVisible,
   SUPPORT_AI_TOOL_CALL_LIMIT,
   businessOutboundButtonsSchema,
   parseSupportAiCallbackData,
@@ -22,6 +26,7 @@ import {
 } from '../../apps/api/src/modules/control/support-ai/domain/actions';
 import {
   autoPreflight,
+  explicitlyRequestsHuman,
   moneyMatterOf,
 } from '../../apps/api/src/modules/control/support-ai/domain/auto-reply-guards';
 import {
@@ -53,6 +58,26 @@ const linked: ActionContext = {
   catalogue: new Map([['C1', PRODUCT_ID]]),
   botUsername: 'nexa_test_bot',
 };
+
+describe('support controls', () => {
+  it('preserves individual preferences when a parent hides its buttons', () => {
+    const key = SUPPORT_AI_TEMPLATE_KEYS.buttonHuman;
+    const saved = supportAiButtonPolicySchema.parse({
+      ...DEFAULT_SUPPORT_AI_BUTTON_POLICY,
+      categories: { support: false },
+      buttons: { [key]: { visible: true, label: 'همکار پشتیبانی' } },
+    });
+    expect(supportAiButtonVisible(saved, key)).toBe(false);
+    expect(supportAiButtonVisible({ ...saved, categories: { support: true } }, key)).toBe(true);
+    expect(saved.buttons[key]?.label).toBe('همکار پشتیبانی');
+  });
+
+  it('recognizes explicit human requests without treating a mention as consent', () => {
+    expect(explicitlyRequestsHuman('پشتیبان انسانی میخوام')).toBe(true);
+    expect(explicitlyRequestsHuman('human agent please')).toBe(true);
+    expect(explicitlyRequestsHuman('پشتیبان انسانی گفت پرداخت را بررسی می‌کند')).toBe(false);
+  });
+});
 
 describe('quoted payment references', () => {
   it('accepts explicit Persian and pasted tracking codes, excluding URLs and free text', () => {

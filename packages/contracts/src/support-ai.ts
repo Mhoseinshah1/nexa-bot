@@ -1486,23 +1486,44 @@ export const SUPPORT_AI_BUTTONS = {
   [SUPPORT_AI_TEMPLATE_KEYS.buttonOpenBot]: 'support',
 } as const;
 
-export const SUPPORT_AI_BUTTON_CATEGORIES = ['services', 'guides', 'payments', 'commerce', 'support', 'feedback'] as const;
+export const SUPPORT_AI_BUTTON_CATEGORIES = [
+  'services',
+  'guides',
+  'payments',
+  'commerce',
+  'support',
+  'feedback',
+] as const;
 export type SupportAiButtonKey = keyof typeof SUPPORT_AI_BUTTONS;
 export type SupportAiButtonCategory = (typeof SUPPORT_AI_BUTTON_CATEGORIES)[number];
-export const supportAiButtonPolicySchema = z.object({
-  visible: z.boolean(),
-  categories: z.partialRecord(z.enum(SUPPORT_AI_BUTTON_CATEGORIES), z.boolean()),
-  buttons: z.partialRecord(
-    z.enum(Object.keys(SUPPORT_AI_BUTTONS) as SupportAiButtonKey[]),
-    z.object({ visible: z.boolean(), label: z.string().trim().min(1).max(64).nullable() }).strict(),
-  ),
-}).strict();
+export const supportAiButtonPolicySchema = z
+  .object({
+    visible: z.boolean(),
+    categories: z.partialRecord(z.enum(SUPPORT_AI_BUTTON_CATEGORIES), z.boolean()),
+    buttons: z.partialRecord(
+      z.enum(Object.keys(SUPPORT_AI_BUTTONS) as SupportAiButtonKey[]),
+      z
+        .object({ visible: z.boolean(), label: z.string().trim().min(1).max(64).nullable() })
+        .strict(),
+    ),
+  })
+  .strict();
 export type SupportAiButtonPolicy = z.infer<typeof supportAiButtonPolicySchema>;
-export const DEFAULT_SUPPORT_AI_BUTTON_POLICY: SupportAiButtonPolicy = { visible: true, categories: {}, buttons: {} };
+export const DEFAULT_SUPPORT_AI_BUTTON_POLICY: SupportAiButtonPolicy = {
+  visible: true,
+  categories: {},
+  buttons: {},
+};
 
-export function supportAiButtonVisible(policy: SupportAiButtonPolicy, key: SupportAiButtonKey): boolean {
-  return policy.visible && policy.categories[SUPPORT_AI_BUTTONS[key]] !== false &&
-    policy.buttons[key]?.visible !== false;
+export function supportAiButtonVisible(
+  policy: SupportAiButtonPolicy,
+  key: SupportAiButtonKey,
+): boolean {
+  return (
+    policy.visible &&
+    policy.categories[SUPPORT_AI_BUTTONS[key]] !== false &&
+    policy.buttons[key]?.visible !== false
+  );
 }
 
 /**

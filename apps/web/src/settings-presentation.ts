@@ -143,6 +143,7 @@ export const SETTINGS_MANAGED_ELSEWHERE: readonly SettingKey[] = [
   CARD_SWITCH_SETTING_KEYS.COOLDOWN_SECONDS,
   CARD_SWITCH_SETTING_KEYS.MAX_DISTINCT_CARDS,
   'bot.main_menu',
+  'support.ai.button_policy',
   // Reseller-phase PR-6: the dedicated bot's fee and grace days, on «میزبانی‌ها» →
   // «درخواست‌های نماینده‌ها», beside the requests they price.
   RESELLER_BOT_MONTHLY_FEE_SETTING_KEY,
@@ -564,6 +565,18 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     description: 'web.setting_support_ai_handoff_alert_pct_desc',
     group: 'support',
     control: { kind: 'integer' },
+  },
+  'support.ai.wallet_inquiry_enabled': {
+    title: 'web.sai_wallet_inquiry_title',
+    description: 'web.sai_wallet_inquiry_hint',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
+  'support.ai.button_policy': {
+    title: 'web.sai_buttons_title',
+    description: 'web.sai_buttons_hint',
+    group: 'support',
+    control: { kind: 'text' },
   },
   'support.ai.actions_enabled': {
     title: 'web.setting_support_ai_actions_enabled',

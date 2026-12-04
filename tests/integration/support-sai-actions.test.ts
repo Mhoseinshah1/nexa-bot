@@ -2,6 +2,9 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_SAFE_TOPICS,
+  DEFAULT_SUPPORT_AI_BUTTON_POLICY,
+  money,
+  type SupportAiButtonPolicy,
   SUPPORT_AI_TOOL_CALL_LIMIT,
   supportAiCallbackData,
   systemJobActor,
@@ -20,6 +23,7 @@ import {
 import { SupportAiCallbackService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-callback.service';
 import type { AutoContextFlags } from '../../apps/api/src/modules/control/support-ai/domain/auto-reply-guards';
 import { DrizzleSupportAiJobRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository';
+import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
 import { DrizzleSupportAiConfigRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
 import {
   DrizzleSupportAiToolReader,
@@ -106,7 +110,8 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   let outputs: Record<string, unknown>[];
   let calls: number;
   let flags: AutoContextFlags;
-  let tools: { actions: boolean; label: boolean; feedback: boolean };
+  let tools: { actions: boolean; label: boolean; feedback: boolean; walletInquiry?: boolean };
+  let buttonPolicy: SupportAiButtonPolicy;
   let trialEligible: boolean;
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
   let contextJson: string;
@@ -290,6 +295,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     toasts = [];
     tools = { actions: true, label: false, feedback: true };
     trialEligible = true;
+    buttonPolicy = DEFAULT_SUPPORT_AI_BUTTON_POLICY;
     references = { services: new Map(), catalogue: new Map() };
     contextJson = '{"services":[]}';
     flags = {
@@ -352,6 +358,10 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       tools: {
         reader: new DrizzleSupportAiToolReader({
           db: c.database.db,
+          walletBalance: async (_scope, id) => {
+            expect(id).toBe(customerId);
+            return money(25_000n, 'IRT');
+          },
           filesOnly: {
             isFilesOnly: async (_scope, id) =>
               (
@@ -362,7 +372,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
           trials: { eligibleForSupportOffer: async () => trialEligible },
           products: { findById: async () => null },
         }),
-        settings: { read: async () => tools },
+        settings: { read: async () => tools, buttonPolicy: async () => buttonPolicy },
         jobs,
       },
     });
@@ -390,6 +400,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       logger: c.logger,
     });
     callbacks = new SupportAiCallbackService({
+      settings: { read: async () => tools, buttonPolicy: async () => buttonPolicy },
       outbound,
       conversations,
       connections: new DrizzleBusinessConnectionRepository(c.database.db),
@@ -420,6 +431,15 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       scopeA,
     );
     expect(read).toEqual({ actions: false, label: false, feedback: true });
+  });
+
+  it('answers an opted-in wallet balance request without calling the model', async () => {
+    tools = { ...tools, walletInquiry: true };
+    const id = await turn('موجودی کیف پولم چقدره؟');
+    expect(calls).toBe(0);
+    expect(await outcomes(id)).toEqual(['sent']);
+    await deliver();
+    expect(transport.sent[0]?.text).toMatch(/موجودی/u);
   });
 
   it('tools off: an action in the decision is ignored — the reply goes as text, no buttons', async () => {
@@ -692,6 +712,33 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).toContain('تأیید شده');
   });
 
+  it('reports recorded refund and delivery evidence without equating payment with delivery', async () => {
+    const service = await liveService();
+    await db().execute(sql`UPDATE services SET delivery_state = 'PENDING', delivered_at = NULL
+      WHERE id = ${service.id}`);
+    const id = await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'RFD23456' });
+    await db().execute(sql`INSERT INTO refunds
+      (id, tenant_id, payment_id, customer_id, order_id, state, channel, amount, currency, reason)
+      VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${id}, ${customerId},
+              ${service.orderId}, 'REQUESTED', 'EXTERNAL_MANUAL', 100000, 'IRT', 'fixture note')`);
+    const reader = new DrizzleSupportAiToolReader({
+      db: db(),
+      filesOnly: { isFilesOnly: async () => false },
+      trials: { eligibleForSupportOffer: async () => false },
+      products: { findById: async () => null },
+    });
+    const facts = await ctx.container.uow.run(scopeA, (tx) =>
+      reader.paymentsForCheck(scopeA, customerId, new Date(0), tx, 'RFD23456'),
+    );
+    expect(facts).toMatchObject([
+      {
+        investigation: { delivery: 'PENDING', refunds: [{ state: 'REQUESTED' }] },
+      },
+    ]);
+    expect(JSON.stringify(facts)).not.toContain('fixture note');
+    expect(JSON.stringify(facts)).not.toContain(service.url);
+  });
+
   it('confirmed and delivered: the service’s link with «مشکل حل شد؟»; a thanks closes it, no handoff', async () => {
     const service = await liveService();
     await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
@@ -822,6 +869,20 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     return { id, rowId: row!.id, tap };
   }
 
+  it('rejects a stale optional callback and still honors an explicit human request in text', async () => {
+    const { id, tap } = await deliveredReply();
+    buttonPolicy = { ...buttonPolicy, categories: { support: false } };
+    expect(await tap('human')).toBe('REFUSED');
+    expect((await conversation(id)).state).toBe('AI_ACTIVE');
+    const before = calls;
+    const handoff = await turn('پشتیبان انسانی میخوام');
+    expect(calls).toBe(before);
+    expect(await conversation(handoff)).toMatchObject({
+      state: 'HANDOFF_REQUIRED',
+      handoffReason: 'HUMAN_REQUESTED',
+    });
+  });
+
   it('«👤 پشتیبان انسانی»: a HARD handoff on tap', async () => {
     const { id, tap } = await deliveredReply();
     expect(await tap('human')).toBe('HUMAN');
@@ -863,7 +924,24 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
 
   it('👎: a SOFT handoff with the answer’s topic and intent (the knowledge-gap entry); 👍 recorded once', async () => {
     const { id, rowId, tap } = await deliveredReply();
+    const reader = new DrizzleSupportAnalyticsReader(db());
+    const window = {
+      start: new Date(Date.now() - 3_600_000),
+      end: new Date(Date.now() + 3_600_000),
+    };
+    expect((await reader.read(tenantA, window)).replyQuality).toMatchObject({
+      model: 1,
+      confirmed: 0,
+      unresolved: 0,
+      unconfirmed: 1,
+    });
     expect(await tap('no')).toBe('FEEDBACK_DOWN');
+    expect((await reader.read(tenantA, window)).replyQuality).toMatchObject({
+      model: 1,
+      confirmed: 0,
+      unresolved: 1,
+      unconfirmed: 0,
+    });
     expect(await conversation(id)).toMatchObject({
       state: 'HANDOFF_REQUIRED',
       handoffReason: 'CUSTOMER_UNSATISFIED',

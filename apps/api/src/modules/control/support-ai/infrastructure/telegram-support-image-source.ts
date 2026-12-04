@@ -46,6 +46,8 @@ export class TelegramSupportImageSource implements SupportImageSource {
       };
       readonly apiBaseUrl: string;
       readonly fileBaseUrl: string;
+      /** Live support cannot establish that pixels contain no credentials or financial identifiers. */
+      readonly requireSafeImage?: true;
       readonly timeoutMs?: number;
       /** The transport; injectable so a unit test does not need a socket. */
       readonly fetchFile?: (request: TelegramFileRequest) => Promise<TelegramFileOutcome>;
@@ -56,6 +58,9 @@ export class TelegramSupportImageSource implements SupportImageSource {
     scope: ScopeContext,
     input: { readonly conversationId: string; readonly messageId: string },
   ): Promise<SupportImageLoad> {
+    if (this.deps.requireSafeImage === true) {
+      return { outcome: 'SKIPPED', reason: 'NO_VISION_CAPABILITY' };
+    }
     const conversation = await this.deps.conversations.findById(scope, input.conversationId);
     if (conversation === null) return { outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' };
     const reference = await this.deps.messages.photoReference(scope, {

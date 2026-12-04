@@ -1237,7 +1237,8 @@ export const SETTINGS = [
   },
   {
     key: 'support.ai.wallet_inquiry_enabled',
-    description: 'Allow the support assistant to answer a linked customer’s exact wallet balance inquiry.',
+    description:
+      'Allow the support assistant to answer a linked customer’s exact wallet balance inquiry.',
     schema: z.boolean(),
     defaultValue: false,
     zeroMeaning: 'NOT_APPLICABLE',

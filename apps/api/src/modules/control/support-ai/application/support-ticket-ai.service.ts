@@ -154,7 +154,9 @@ export class SupportTicketAiService {
 
   constructor(private readonly deps: SupportTicketAiServiceDeps) {
     this.preparer = new SupportToolPreparer({
-      ...(deps.tools === undefined ? {} : { reader: deps.tools.reader }),
+      ...(deps.tools === undefined
+        ? {}
+        : { reader: deps.tools.reader, settings: deps.tools.settings }),
       ...(deps.templates === undefined ? {} : { templates: deps.templates }),
       clock: deps.clock,
     });
