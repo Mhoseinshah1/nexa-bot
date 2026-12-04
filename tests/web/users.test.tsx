@@ -464,7 +464,7 @@ describe('the customer list', () => {
     renderPage(<UsersPage route={LIST_ROUTE} maySearch denied={false} />);
     await screen.findByText('5551234567');
 
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_newer') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
     await waitFor(() =>
       expect(api.calls.some((call) => call.url.includes('cursor=Y3Vyc29yLW9uZQ'))).toBe(true),
     );
@@ -472,7 +472,7 @@ describe('the customer list', () => {
     // The pager is a sibling of `StateSwitch` and is drawn only in the `ready`
     // state, so it is gone while the new page is in flight. Waiting for it back
     // is waiting for the second page to have arrived.
-    const back = await screen.findByRole('button', { name: t('web.page_older') });
+    const back = await screen.findByRole('button', { name: t('web.page_newer') });
     // Back pops the trail rather than asking the server to reverse: a keyset
     // cursor only goes forward, and the previous page's start is a cursor this
     // component already held.
@@ -483,9 +483,30 @@ describe('the customer list', () => {
     // and in neither case by a request carrying a cursor.
     await screen.findByText('5551234567');
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: t('web.page_older') })).toBeDisabled(),
+      expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeDisabled(),
     );
     for (const call of api.calls.slice(forward)) expect(call.url).not.toContain('cursor=');
+  });
+
+  it('changes customer sort without reusing the previous page cursor', async () => {
+    const api = stubApi(list([customer()], 'Y3Vyc29yLW9uZQ'));
+    const view = renderPage(<UsersPage route={LIST_ROUTE} maySearch denied={false} />);
+    await screen.findByText('5551234567');
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    await waitFor(() => expect(api.calls.some((call) => call.url.includes('cursor='))).toBe(true));
+    view.rerender(
+      <UsersPage
+        route={{
+          path: '/users',
+          query: new URLSearchParams({ sort: 'activity' }),
+        }}
+        maySearch
+        denied={false}
+      />,
+    );
+    await waitFor(() => expect(api.calls.at(-1)?.url).toContain('sort=activity'));
+    expect(api.calls.at(-1)?.url).not.toContain('cursor=');
+    expect(await screen.findByRole('button', { name: t('web.page_previous') })).toBeDisabled();
   });
 
   it('does not offer a pager page it cannot serve', async () => {
@@ -494,8 +515,8 @@ describe('the customer list', () => {
     await screen.findByText('5551234567');
     // `nextCursor: null` is the last page. An enabled button here would push a
     // cursor, change the query key and issue a request for nothing.
-    expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeDisabled();
     expect(screen.getByRole('button', { name: t('web.page_older') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeDisabled();
   });
 
   it('says the list is empty without claiming a search found nothing', async () => {

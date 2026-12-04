@@ -511,6 +511,7 @@ import {
   customerResponseSchema,
   type CustomerListResponse,
   type CustomerResponse,
+  type CustomerSort,
   type CustomerStatus,
   PAYMENT_ACCOUNT_ROUTES,
   SERVICE_ADDON_ROUTES,
@@ -1527,6 +1528,7 @@ export function fetchProviders(): Promise<ProviderListResponse> {
 export function fetchCustomers(
   query: {
     limit?: number;
+    sort?: CustomerSort;
     cursor?: string;
     telegramUserId?: string;
     username?: string;
@@ -1539,6 +1541,7 @@ export function fetchCustomers(
   } = {},
 ): Promise<CustomerListResponse> {
   const params = new URLSearchParams();
+  if (query.sort !== undefined) params.set('sort', query.sort);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.cursor !== undefined && query.cursor !== '') params.set('cursor', query.cursor);
   if (query.telegramUserId !== undefined && query.telegramUserId !== '') {

@@ -318,6 +318,7 @@ export async function adminCustomers(
 ): Promise<PendingReply> {
   const page = await rt.deps.customers.list(scope, actor, {
     limit: ADMIN_QUEUE_LIMIT,
+    search: { sort: 'oldest' },
     /*
      * The decoded token, used as this module's cursor.
      *

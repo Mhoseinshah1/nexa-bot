@@ -3,6 +3,7 @@ import type {
   ListSearchTerm,
   ListTotal,
   CustomerStatus,
+  CustomerSort,
   RecordSource,
   ScopeContext,
   TenantContext,
@@ -94,14 +95,12 @@ export interface CustomerResolution {
 /**
  * A page of customers, keyset-paginated.
  *
- * The cursor is `(createdAt, id)` and never a mutable column: `panels` learned that
- * the hard way in 0026, where a keyset on an editable name could not order a stable
- * traversal. A customer's username is editable by the customer themselves, which is
- * worse.
+ * The cursor holds the selected timestamp and ID. Activity can move while browsing;
+ * registration order uses the immutable creation timestamp.
  */
 export interface CustomerCursor {
   /**
-   * The stored `created_at`, as PostgreSQL's OWN text, NEVER as a `Date`.
+   * The selected timestamp, as PostgreSQL's OWN text, NEVER as a `Date`.
    *
    * The same rule `PanelCursor` states, for the same measured reason:
    * `timestamptz` keeps microseconds and a JavaScript `Date` keeps milliseconds,
@@ -143,6 +142,7 @@ export interface CustomerPage {
  * is half-remembered and a prefix is what an operator actually has.
  */
 export interface CustomerSearch {
+  readonly sort?: CustomerSort;
   readonly telegramUserId?: string;
   readonly usernamePrefix?: string;
   /**
@@ -220,8 +220,7 @@ export interface CustomerRepository {
 
   /**
    * The count chip's total for the same filters as `list`, without its cursor (web
-   * redesign PR-10): exact when small, the planner's estimate when large, `null` when none
-   * could be produced in time. Never throws, and never waits on `list`.
+   * redesign PR-10): exact when available, `null` when none could be produced in time.
    */
   total(scope: TenantContext, search: CustomerSearch): Promise<ListTotal | null>;
 

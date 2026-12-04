@@ -284,8 +284,7 @@ export class DrizzleOrderRepository implements OrderRepository {
 
   /**
    * The count chip's total for the same filters the list applies, without its cursor
-   * (PR-10). Exact when the planner expects a small selection, its estimate otherwise;
-   * see `listTotal`. `null` when none could be produced in time.
+   * (PR-10). Exact when available within the count budget.
    */
   async total(
     scope: TenantContext,
@@ -295,8 +294,9 @@ export class DrizzleOrderRepository implements OrderRepository {
     try {
       return await listTotal(
         this.db,
+        scope,
         orders,
-        and(...this.searchConditions(requireTenantId(scope), search, productIds)),
+        and(...this.searchConditions(requireTenantId(scope), search, productIds))!,
       );
     } catch {
       // A total never fails the list that asked for it.

@@ -116,7 +116,7 @@ describe('the customer query plans', () => {
     const anchor = await ctx.container.database.withClient(async (client) => {
       const { rows } = await client.query<{ id: string; at: string }>(
         `SELECT id, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
-           FROM customers WHERE tenant_id = $1 ORDER BY created_at ASC, id ASC LIMIT 1`,
+           FROM customers WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`,
         [tenantA.tenantId],
       );
       return rows[0] as { id: string; at: string };

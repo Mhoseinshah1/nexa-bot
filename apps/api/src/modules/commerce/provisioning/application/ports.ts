@@ -378,7 +378,7 @@ export interface ServiceRepository {
 
   /**
    * The count chip's total for the same filters as `list`, without its cursor (web
-   * redesign PR-10): exact when small, the planner's estimate when large, `null` when none
+   * redesign PR-10): exact when available, `null` when none
    * could be produced in time. Never throws, and never waits on `list`.
    */
   total(scope: TenantContext, search: ServiceSearch): Promise<ListTotal | null>;

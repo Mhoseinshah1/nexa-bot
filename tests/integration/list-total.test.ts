@@ -3,33 +3,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DrizzleCustomerRepository } from '../../apps/api/src/modules/commerce/customers/infrastructure/drizzle-customer.repository';
 import { DrizzleOrderRepository } from '../../apps/api/src/modules/commerce/orders/infrastructure/drizzle-order.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
-import {
-  LIST_TOTAL_EXACT_CEILING,
-  listTotal,
-} from '../../apps/api/src/infrastructure/persistence/list-total';
+import { listTotal } from '../../apps/api/src/infrastructure/persistence/list-total';
 import { customers } from '../../apps/api/src/infrastructure/persistence/schema';
 import { createTestContext, tenantA, tenantB, type TestContext } from './harness';
 
-/**
- * The count chip's total (web redesign PR-10), on tables the size a Mirza import makes.
- *
- * What this file protects, each with the way it fails when reverted:
- *
- * - A big selection is NOT counted. `estimated: true` is only ever returned by the planner
- *   path, so seeing it on 200 000 rows proves no `count(*)` ran; replacing the estimate with
- *   an exact count flips the flag and fails here.
- * - The answer comes back inside a time bound far below what a count of the tenant costs
- *   on a loaded server, so a regression that scans shows up as a slow test.
- * - A small selection (a filter that matches a handful of rows, or a small tenant) IS
- *   exact, so the chip shows «۷», not «حدود ۷».
- * - Another tenant's rows are in neither figure.
- * - A total that cannot be produced in time is `null` and the call returns, which is what
- *   lets the page draw its list without it.
- *
- * The three repositories are the real ones; the fixture is written straight in, the way
- * `services-plan.test.ts` does, because 600 000 settled orders is a fixture nobody can
- * afford and nothing here asserts product behaviour.
- */
+/** Exact counts and cache behavior against a synthetic Mirza-sized fixture. */
 /** The target rows per table for tenant A; `FLOOR` is the least a slow runner may stop at. */
 const BIG = 200_000;
 /**
@@ -48,8 +26,7 @@ const FLOOR = 50_000;
 const CHUNK = 25_000;
 const SMALL = 3_000;
 const BLOCKED = 7;
-/** Generous for a loaded CI runner and still two orders below a scan of 200k rows ×3. */
-const BOUND_MS = 400;
+const BOUND_MS = 1_500;
 
 describe('list totals on large tables', () => {
   let ctx: TestContext;
@@ -234,22 +211,21 @@ describe('list totals on large tables', () => {
     return { result, ms: performance.now() - start };
   };
 
-  const within = (value: number, expected: number) =>
-    expect(Math.abs(value - expected) / expected).toBeLessThan(0.1);
-
-  it('estimates the customers of a large tenant instead of counting them', async () => {
-    // The planner path needs far more rows than its 5 000 threshold; a slow runner may have
-    // stopped the fixture early, but never below this.
+  it('counts a large tenant exactly and serves repeated requests from cache', async () => {
     expect(Math.min(rowsA.customers, rowsA.orders, rowsA.services)).toBeGreaterThanOrEqual(FLOOR);
     const repository = new DrizzleCustomerRepository(ctx.container.database.db);
     const { result, ms } = await timed(() => repository.total(tenantA, {}));
-    expect(result).not.toBeNull();
-    expect(result?.estimated).toBe(true);
-    within(result?.value ?? 0, rowsA.customers);
+    expect(result).toEqual({ value: rowsA.customers, estimated: false });
     expect(ms).toBeLessThan(BOUND_MS);
+    const cached = await timed(() => repository.total(tenantA, {}));
+    expect(cached.result).toBe(result);
+    expect(cached.ms).toBeLessThan(50);
+    process.stderr.write(
+      `exact customer count ${rowsA.customers}: ${ms.toFixed(1)} ms, cached ${cached.ms.toFixed(2)} ms\n`,
+    );
   });
 
-  it('estimates the orders and the services of a large tenant the same way', async () => {
+  it('counts large order and service lists exactly', async () => {
     const orders = new DrizzleOrderRepository(ctx.container.database.db);
     const services = new DrizzleServiceRepository(ctx.container.database.db);
     const o = await timed(() => orders.total(tenantA, {}, []));
@@ -258,9 +234,9 @@ describe('list totals on large tables', () => {
       [o, rowsA.orders],
       [s, rowsA.services],
     ] as const) {
-      expect(one.result?.estimated).toBe(true);
-      within(one.result?.value ?? 0, expected);
+      expect(one.result).toEqual({ value: expected, estimated: false });
       expect(one.ms).toBeLessThan(BOUND_MS);
+      process.stderr.write(`exact count ${expected}: ${one.ms.toFixed(1)} ms\n`);
     }
   });
 
@@ -285,31 +261,28 @@ describe('list totals on large tables', () => {
     expect(await servicesRepo.total(tenantB, {})).toEqual({ value: SMALL, estimated: false });
   });
 
-  it('returns the estimate, executing no count, when the count itself is planned as costly', async () => {
-    // The same 7-row selection that is exact above, with the cost ceiling lowered under the
-    // count's plan: the planner's row estimate is returned and flagged, nothing is counted.
-    const out = await listTotal(
-      ctx.container.database.db,
-      customers,
-      sql`${customers.tenantId} = ${tenantA.tenantId} AND ${customers.status} = 'BLOCKED'`,
-      { countCostCeiling: 1 },
-    );
-    expect(out?.estimated).toBe(true);
-    expect(out?.value).toBeGreaterThan(0);
-  });
-
-  it('keeps the exact path under the ceiling', () => {
-    expect(LIST_TOTAL_EXACT_CEILING).toBeLessThan(SMALL * 2);
+  it('coalesces concurrent cold counts and protects other requests from a backlog', async () => {
+    const db = ctx.container.database.db;
+    const where = sql`${customers.tenantId} = ${tenantA.tenantId} AND ${customers.telegramUserId} = '900000001' AND (SELECT 1 FROM pg_sleep(0.1)) = 1`;
+    const first = listTotal(db, tenantA, customers, where);
+    const same = listTotal(db, tenantA, customers, where);
+    const second = listTotal(db, tenantA, customers, sql`${where} AND true`);
+    const rejected = await listTotal(db, tenantA, customers, sql`${where} AND false`);
+    expect(rejected).toBeNull();
+    const [a, b, c] = await Promise.all([first, same, second]);
+    expect(a).toEqual({ value: 1, estimated: false });
+    expect(b).toBe(a);
+    expect(c).toEqual(a);
   });
 
   it('returns null, and returns, when the figure cannot be produced in time', async () => {
-    // One row by the planner's estimate (equality on a unique key), so the exact path runs
-    // — and `pg_sleep` per examined row outlives the statement timeout.
+    // The delay outlives PostgreSQL's statement timeout, even for an indexed single row.
     const { result, ms } = await timed(() =>
       listTotal(
         ctx.container.database.db,
+        tenantA,
         customers,
-        sql`${customers.tenantId} = ${tenantA.tenantId} AND ${customers.telegramUserId} = '900000001' AND pg_sleep(5) IS NOT NULL`,
+        sql`${customers.tenantId} = ${tenantA.tenantId} AND ${customers.telegramUserId} = '900000001' AND (SELECT 1 FROM pg_sleep(5)) = 1`,
       ),
     );
     expect(result).toBeNull();

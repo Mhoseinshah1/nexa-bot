@@ -544,14 +544,14 @@ export class DrizzleServiceRepository implements ServiceRepository {
 
   /**
    * The count chip's total for the same filters the list applies, without its cursor
-   * (PR-10). Exact when the planner expects a small selection, its estimate otherwise;
-   * see `listTotal`. `null` when none could be produced in time.
+   * (PR-10). Exact when available within the count budget.
    */
   total(scope: TenantContext, search: ServiceSearch): Promise<ListTotal | null> {
     return listTotal(
       this.db,
+      scope,
       services,
-      and(...this.searchConditions(requireTenantId(scope), search)),
+      and(...this.searchConditions(requireTenantId(scope), search))!,
     );
   }
 

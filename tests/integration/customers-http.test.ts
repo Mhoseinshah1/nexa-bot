@@ -460,6 +460,60 @@ describe('customer HTTP surface', () => {
     expect(new Set(seen).size).toBe(3);
   });
 
+  it('orders tied imported timestamps consistently across filtered pages and sort modes', async () => {
+    const ids = await Promise.all(
+      ['901100101', '901100102', '901100103', '901100104'].map((id) =>
+        customerIn(tenantA, id, { username: `sorting_${id}` }),
+      ),
+    );
+    const [a, b, c, d] = ids as [UserId, UserId, UserId, UserId];
+    await api.container.database.db.execute(sql`
+      UPDATE customers
+         SET created_at = CASE WHEN id = ${d} THEN '2026-01-02T00:00:00.123456Z'::timestamptz
+                               ELSE '2026-01-01T00:00:00.123456Z'::timestamptz END,
+             last_seen_at = CASE WHEN id = ${a} THEN '2026-01-04T00:00:00.654321Z'::timestamptz
+                                 ELSE '2026-01-03T00:00:00.654321Z'::timestamptz END,
+             source = 'MIRZA', source_ref = telegram_user_id
+       WHERE id IN (${a}, ${b}, ${c}, ${d})
+    `);
+    await api.container.database.db.execute(sql`
+      UPDATE customers SET status = 'BLOCKED', blocked_at = now() WHERE id IN (${b}, ${c})
+    `);
+    async function traverse(query: string) {
+      const result: UserId[] = [];
+      let cursor: string | null = null;
+      do {
+        const response = await get(
+          `${CUSTOMER_ROUTES.list}?limit=1${query}${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`,
+          operatorCookie,
+        );
+        expect(response.statusCode).toBe(200);
+        const page = customerListResponseSchema.parse(response.json());
+        result.push(...page.customers.map((item) => item.id as UserId));
+        cursor = page.nextCursor;
+        expect(result.length).toBeLessThanOrEqual(4);
+      } while (cursor !== null);
+      return result;
+    }
+    const newest = [d, ...[a, b, c].sort().reverse()];
+    expect(await traverse('')).toEqual(newest);
+    expect(await traverse('&sort=oldest')).toEqual([...newest].reverse());
+    expect(await traverse('&sort=activity')).toEqual([a, ...[b, c, d].sort().reverse()]);
+    expect(await traverse('&status=BLOCKED')).toEqual([b, c].sort().reverse());
+    expect(await traverse('&status=ACTIVE&username=sorting_')).toEqual([d, a]);
+    const first = customerListResponseSchema.parse(
+      (await get(`${CUSTOMER_ROUTES.list}?limit=1`, operatorCookie)).json(),
+    );
+    expect(
+      (
+        await get(
+          `${CUSTOMER_ROUTES.list}?sort=oldest&cursor=${encodeURIComponent(first.nextCursor!)}`,
+          operatorCookie,
+        )
+      ).statusCode,
+    ).toBe(400);
+  });
+
   it('refuses a cursor it did not mint rather than restarting the traversal', async () => {
     await customerIn(tenantA, '900200004');
     await customerIn(tenantA, '900200005');
@@ -505,12 +559,16 @@ describe('customer HTTP surface', () => {
     await customerIn(tenantB, '900300002', { username: 'b_two' });
     const inA = await customerIn(tenantA, '900300003', { username: 'a_one' });
 
+    await api.container.database.db.execute(sql`
+      UPDATE customers SET created_at = '2026-01-01'::timestamptz WHERE id = ${inA}
+    `);
+
     // B's cursor, built exactly as the server mints one, from B's real row.
     const bRow = await api.container.database.db.execute(sql`
       SELECT id, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at
         FROM customers WHERE id = ${inB}`);
     const b = bRow.rows[0] as { id: string; at: string };
-    const crossed = Buffer.from(`${b.id}:${b.at}`, 'utf8').toString('base64url');
+    const crossed = `newest.${Buffer.from(`${b.id}:${b.at}`, 'utf8').toString('base64url')}`;
 
     const response = await get(
       `${CUSTOMER_ROUTES.list}?limit=50&cursor=${encodeURIComponent(crossed)}`,

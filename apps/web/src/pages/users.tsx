@@ -1,7 +1,13 @@
 import { useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { keepPageWhileTurning, useKeptTotal } from '../ui/paging';
-import { uuidV7Schema, type CustomerStatus, type CustomerSummaryResponse } from '@nexa/contracts';
+import {
+  customerSortSchema,
+  uuidV7Schema,
+  type CustomerSort,
+  type CustomerStatus,
+  type CustomerSummaryResponse,
+} from '@nexa/contracts';
 import { fetchCustomers } from '../api/client';
 import { formatTimestamp } from '../format';
 import { mayRequest, queryState } from '../view-state';
@@ -69,15 +75,16 @@ import {
 export function customersQuery(input: {
   readonly appliedSearch: string;
   readonly appliedStatus: CustomerStatus | null;
+  readonly sort?: CustomerSort;
   readonly appliedTag: string | null;
   /** The search is SENT only for an actor holding `users.search`; see the page. */
   readonly searching: boolean;
   readonly cursor: string | undefined;
 }): PageQuery<Awaited<ReturnType<typeof fetchCustomers>>> {
-  const { appliedSearch, appliedStatus, appliedTag, searching, cursor } = input;
+  const { appliedSearch, appliedStatus, appliedTag, searching, cursor, sort = 'newest' } = input;
   // Joined on `|`, which a status literal cannot contain; the search text is LAST, so
   // whatever it contains, no two (status, tag, search) triples produce the same signature.
-  const searchSignature = [appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
+  const searchSignature = [sort, appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
   return {
     // The search is part of the key. Sharing one key across filters would serve
     // the previous result under the new heading for a frame, which is the sort
@@ -86,6 +93,7 @@ export function customersQuery(input: {
     queryFn: () =>
       fetchCustomers({
         limit: LIST_PAGE_SIZE,
+        ...(sort === 'newest' ? {} : { sort }),
         ...(cursor === undefined ? {} : { cursor }),
         // Only for an actor holding `users.search`: the server charges it for `q`, and a
         // search left in the URL by somebody else must not turn the list into a 403.
@@ -112,7 +120,7 @@ export function customersFirstScreen(): readonly PageQuery[] {
 }
 
 /** Every URL key the customer list filters on, its search included (clear-all, saved views). */
-const USER_FILTER_KEYS = ['q', 'status', 'tag'] as const;
+const USER_FILTER_KEYS = ['q', 'status', 'tag', 'sort'] as const;
 
 /** The saved-filters menu's suggestions (W1.4), exactly the demo's for this list. */
 export const USER_PRESETS: readonly ViewPreset[] = [
@@ -146,6 +154,7 @@ export function UsersPage({
    */
   const appliedSearch = appliedListSearch(route);
   const appliedStatus = statusFromQuery(route.query.get('status'));
+  const sort = customerSortSchema.catch('newest').parse(route.query.get('sort'));
   /*
    * Program §8: the tag FILTER, by the tag's id — a label is editable text and a filter on it
    * would change meaning on a rename. Like the status filter it is not a search: the server
@@ -169,7 +178,7 @@ export function UsersPage({
    * Joined on `|`, which a status literal cannot contain; the search text is LAST, so
    * whatever it contains, no two (status, search) pairs produce the same signature.
    */
-  const searchSignature = [appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
+  const searchSignature = [sort, appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
   const [trail, setTrail] = useState<{ signature: string; cursors: readonly string[] }>({
     signature: searchSignature,
     cursors: [],
@@ -200,6 +209,7 @@ export function UsersPage({
         appliedSearch,
         appliedStatus,
         appliedTag,
+        sort,
         searching,
         cursor,
       }),
@@ -334,7 +344,35 @@ export function UsersPage({
       ? tag.label
       : t('web.users_filter_tag_archived').replace('{label}', tag.label);
   const appliedTagRow = tags.find((tag) => tag.id === appliedTag);
+  const sortLabels = {
+    newest: t('web.users_sort_newest'),
+    oldest: t('web.users_sort_oldest'),
+    activity: t('web.users_sort_activity'),
+  };
   const userFilters: ListFilter[] = [
+    {
+      key: 'sort',
+      label: t('web.users_sort'),
+      active: sort === 'newest' ? null : sortLabels[sort],
+      onClear: () => setQuery(route, 'sort', null),
+      control: (
+        <Select
+          size="sm"
+          aria-label={t('web.users_sort')}
+          value={sort}
+          onChange={(event) => {
+            const next = customerSortSchema.parse(event.target.value);
+            setQuery(route, 'sort', next === 'newest' ? null : next);
+          }}
+        >
+          {customerSortSchema.options.map((option) => (
+            <option key={option} value={option}>
+              {sortLabels[option]}
+            </option>
+          ))}
+        </Select>
+      ),
+    },
     {
       key: 'status',
       label: t('web.status'),
@@ -400,7 +438,7 @@ export function UsersPage({
     <>
       <PageHead
         title={t('web.users_title')}
-        // PR-10: the server's total (exact, or «حدود N» when it is the planner's estimate);
+        // PR-10: the server's cached exact total, when available;
         // absent when it could not produce one in time, and then no chip is drawn.
         count={total?.value}
         countEstimated={total?.estimated}
@@ -514,7 +552,9 @@ export function UsersPage({
             replaced — see the panels pager for the defect this shape fixes. */}
         {!denied && queryState(customers) === 'ready' && (
           <CursorPager
-            order="oldest-first"
+            order={
+              sort === 'activity' ? 'sequence' : sort === 'oldest' ? 'oldest-first' : 'newest-first'
+            }
             shown={rows.length}
             hasPrevious={cursors.length > 0}
             hasNext={nextCursor !== null}
