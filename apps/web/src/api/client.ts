@@ -5328,7 +5328,9 @@ export function steerBroadcast(
 ): Promise<BroadcastResponse> {
   return post(
     BROADCAST_ROUTES[action](id),
-    action === 'clearPreparation' ? { expectedVersion } : {},
+    action === 'clearPreparation'
+      ? { expectedVersion, idempotencyKey: `broadcast-cleanup:${id}:${String(expectedVersion)}` }
+      : {},
     broadcastResponseSchema,
   );
 }

@@ -234,7 +234,7 @@ export class BroadcastsController {
         scope,
         actor,
         id,
-        clearBroadcastPreparationRequestSchema.parse(body).expectedVersion,
+        clearBroadcastPreparationRequestSchema.parse(body),
       ),
     );
   }

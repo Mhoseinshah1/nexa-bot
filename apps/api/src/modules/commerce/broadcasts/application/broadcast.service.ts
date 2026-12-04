@@ -1118,10 +1118,23 @@ export class BroadcastService {
     scope: TenantContext,
     actor: ActorContext,
     id: string,
-    expectedVersion: number,
+    input: { readonly expectedVersion: number; readonly idempotencyKey: string },
   ): Promise<BroadcastRecord> {
     const action = { action: 'broadcast.clear_preparation', entityType: 'Broadcast', entityId: id };
     await this.authorize(scope, actor, action);
+    const requestHash = hashRequest({
+      action: action.action,
+      id,
+      expectedVersion: input.expectedVersion,
+    });
+    const replay = await this.deps.idempotency.find<{ broadcastId: string }>(
+      scope,
+      NAMESPACE,
+      input.idempotencyKey,
+      requestHash,
+    );
+    if (replay !== null) return this.require(scope, replay.result.broadcastId);
+
     await runAuthorizedMutation(
       this.mutationDeps(),
       scope,
@@ -1132,19 +1145,37 @@ export class BroadcastService {
         await this.assertScopeActive(scope, tx);
         const current = await this.deps.repository.lock(scope, id, tx);
         if (current === null) throw this.notFound();
-        if (current.state !== 'PREPARATION_FAILED') throw this.stateConflict(current.state);
-        if (current.version !== expectedVersion) throw this.versionConflict(current.version);
-        if (current.preparationCleanup || !current.preparationRetained) return;
-        await this.deps.repository.cancelPreparation(scope, id, tx);
-        await this.deps.audit.record(
+        const already = await this.deps.idempotency.find<{ broadcastId: string }>(
           scope,
-          actor,
-          {
-            ...action,
-            before: { preparationCleanup: false },
-            after: { preparationCleanup: true },
-            result: 'SUCCESS',
-          },
+          NAMESPACE,
+          input.idempotencyKey,
+          requestHash,
+          tx,
+        );
+        if (already !== null) return;
+        if (current.state !== 'PREPARATION_FAILED') throw this.stateConflict(current.state);
+        if (current.version !== input.expectedVersion) throw this.versionConflict(current.version);
+        if (!current.preparationCleanup && current.preparationRetained) {
+          await this.deps.repository.cancelPreparation(scope, id, tx);
+          await this.deps.audit.record(
+            scope,
+            actor,
+            {
+              ...action,
+              before: { preparationCleanup: false },
+              after: { preparationCleanup: true },
+              result: 'SUCCESS',
+            },
+            tx,
+          );
+        }
+        await rememberOnce(
+          this.deps.idempotency,
+          scope,
+          NAMESPACE,
+          input.idempotencyKey,
+          requestHash,
+          { broadcastId: id },
           tx,
         );
       },

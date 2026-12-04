@@ -259,9 +259,10 @@ describe('broadcast', () => {
 
     if (clear) {
       const failed = await service.get(tenantA, owner, broadcast.id);
+      const cleanup = { expectedVersion: failed.version, idempotencyKey: idem() };
       const requests = await Promise.all([
-        service.clearPreparation(tenantA, owner, broadcast.id, failed.version),
-        service.clearPreparation(tenantA, owner, broadcast.id, failed.version),
+        service.clearPreparation(tenantA, owner, broadcast.id, cleanup),
+        service.clearPreparation(tenantA, owner, broadcast.id, cleanup),
       ]);
       expect(requests.every((result) => result.preparationCleanup)).toBe(true);
       await expect(service.preview(tenantA, owner, broadcast.id)).rejects.toMatchObject({
@@ -276,9 +277,24 @@ describe('broadcast', () => {
       expect(cleared.preparationCleanup).toBe(false);
       expect(cleared.version).toBeGreaterThan(failed.version);
       await expect(
-        service.clearPreparation(tenantA, owner, broadcast.id, failed.version),
+        service.clearPreparation(tenantA, owner, broadcast.id, cleanup),
+      ).resolves.toMatchObject({
+        preparationCleanup: false,
+        version: cleared.version,
+      });
+      await expect(
+        service.clearPreparation(tenantA, owner, broadcast.id, {
+          ...cleanup,
+          idempotencyKey: idem(),
+        }),
       ).rejects.toMatchObject({ code: BROADCAST_ERROR_CODES.VERSION_CONFLICT });
       expect(await launchNow(broadcast.id)).toMatchObject({ state: 'SENDING', recipientCount: 2 });
+      await expect(
+        service.clearPreparation(tenantA, owner, broadcast.id, cleanup),
+      ).resolves.toMatchObject({
+        state: 'SENDING',
+        recipientCount: 2,
+      });
       expect(await states(broadcast.id)).toEqual({ '881000': 'PENDING', '881002': 'PENDING' });
       return;
     }
