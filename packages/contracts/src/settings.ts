@@ -1236,8 +1236,20 @@ export const SETTINGS = [
     consumer: 'ACTIVE',
   },
   {
+    key: 'support.ai.wallet_inquiry_enabled',
+    description: 'Allow the support assistant to answer a linked customer’s exact wallet balance inquiry.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
     key: 'support.ai.button_policy',
-    description: 'Visibility and label overrides for the support assistant’s optional Telegram buttons.',
+    description:
+      'Visibility and label overrides for the support assistant’s optional Telegram buttons.',
     schema: supportAiButtonPolicySchema,
     defaultValue: DEFAULT_SUPPORT_AI_BUTTON_POLICY,
     zeroMeaning: 'NOT_APPLICABLE',
