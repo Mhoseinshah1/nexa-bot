@@ -13,6 +13,18 @@
 	# consumer. It binds 127.0.0.1:2019 by default and is not published, but
 	# "not published" is a compose property and this is the container's own.
 	admin off
+	# Proxy errors can log a request even without access logging. Keep the
+	# request method and host while excluding headers and raw request targets.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>uri delete
+				resp_headers delete
+			}
+		}
+	}
 	# Phase 6A PR-4: certificates on demand for the domains hosted owners point at this
 	# server. Caddy asks this URL (`?domain=<name>` is appended) BEFORE it requests any
 	# certificate; a 2xx is permission, anything else is refusal. The API answers 200 only for a
@@ -52,7 +64,7 @@ http://127.0.0.1:8080 {
 	import nexa_routes
 }
 
-{$NEXA_DOMAIN} {
+{$NEXA_DOMAIN} {$NEXA_COMPATIBILITY_DOMAINS} {
 	# HSTS is set HERE rather than in the shared snippet, because it is the one
 	# header that must not be sent by the CI topology: an HSTS response from a
 	# plain-HTTP test origin would pin `localhost` to HTTPS in the runner's

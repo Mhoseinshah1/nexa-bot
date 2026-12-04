@@ -63,6 +63,13 @@ assert_fails 'accepted a version with a space' nexa_valid_version 'v1 2'
 assert_fails 'accepted a shell metacharacter' nexa_valid_version 'v1;rm -rf /'
 assert_fails 'accepted a command substitution' nexa_valid_version 'v$(id)'
 assert_ok 'rejected an ordinary version' nexa_valid_version 'v1.2.3'
+
+test_case 'allows only distinct, explicit compatibility hostnames'
+assert_ok 'rejected a single-domain installation' nexa_valid_compatibility_domains 'main.example.test' ''
+assert_ok 'rejected valid aliases' nexa_valid_compatibility_domains 'main.example.test' 'old.example.test other.example.test'
+for invalid in 'main.example.test' '*.example.test' 'https://old.example.test' 'old.example.test:443' 'old.example.test old.example.test' $'old.example.test\nhttps://'; do
+  assert_fails 'accepted an invalid compatibility domain list' nexa_valid_compatibility_domains 'main.example.test' "$invalid"
+done
 assert_ok 'rejected a pre-release version' nexa_valid_version '1.2.3-rc.1'
 
 test_case 'refuses a domain that is not a bare hostname'

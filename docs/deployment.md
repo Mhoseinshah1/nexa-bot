@@ -1204,6 +1204,9 @@ Tests: `tests/deploy/harden-check.test.sh`, against fixture files under `NEXA_HO
 
 ## Updating
 
+For installations that serve additional hostnames, see the
+[compatibility domain upgrade procedure](production-stabilization.md#compatibility-domains).
+
 ```bash
 sudo botctl update v1.1.0
 ```
