@@ -286,6 +286,7 @@ export const PLACEHOLDER_TYPE_LABELS_FA: Readonly<Record<PlaceholderType, string
  * here and the specific one is in `PLACEHOLDER_LABEL_OVERRIDES_FA` below.
  */
 export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
+  purchase: 'مبلغ خرید',
   // Phase 4 PR-1: the bot's start link an unlinked Business customer is sent.
   botLink: 'لینک شروع ربات',
   // Phase 4 PR-3: the customer's own subscription link the support AI sends.
