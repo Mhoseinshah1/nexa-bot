@@ -593,7 +593,10 @@ export type BroadcastLaunchMode = (typeof BROADCAST_LAUNCH_MODES)[number];
  * must also be TYPED back (`typedCount`).
  */
 export const clearBroadcastPreparationRequestSchema = z
-  .object({ expectedVersion: z.number().int().positive() })
+  .object({
+    idempotencyKey: z.string().min(8).max(255),
+    expectedVersion: z.number().int().positive(),
+  })
   .strict();
 
 export const launchBroadcastRequestSchema = z
