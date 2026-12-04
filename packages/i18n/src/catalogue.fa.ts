@@ -1808,6 +1808,10 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.broadcast.message': '{message}',
   'bot.wallet.mass_credited': '{icon:referral} مبلغ {amount} به کیف پول شما اضافه شد.',
   // R4 A5: an administrator's own credit or debit. The reason line only when it was ticked.
+  'bot.wallet.referral_commission_credited':
+    '{icon:referral} پورسانت معرفی به کیف پول شما واریز شد.\n' +
+    'مبلغ خرید: {purchase}\nدرصد پورسانت: {percent}٪\n' +
+    'پورسانت واریزشده: {amount}\n{icon:wallet} موجودی کیف پول: {balance}',
   'bot.wallet.admin_credited':
     '{icon:wallet} مبلغ {amount} به کیف پول شما اضافه شد.\n\n{icon:amount} موجودی جدید: {balance}\n📝 دلیل: {reason}',
   'bot.wallet.admin_debited':

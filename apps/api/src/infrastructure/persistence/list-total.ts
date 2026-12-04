@@ -1,123 +1,98 @@
+import { createHash } from 'node:crypto';
 import { count, sql, type SQL } from 'drizzle-orm';
-import type { PgTable } from 'drizzle-orm/pg-core';
-import type { ListTotal } from '@nexa/contracts';
+import { PgDialect, type PgTable } from 'drizzle-orm/pg-core';
+import type { ListTotal, TenantContext } from '@nexa/contracts';
 import type { Database } from './database.js';
+import { withDatabaseScope } from './database-scope.js';
 
-/**
- * The total behind a list's count chip (web redesign PR-10), computed so that it can never
- * make the list slower or fail it.
- *
- * Three rules, each with the failure it prevents:
- *
- * - NO `count(*)` over a large selection. A tenant that imported ~200k customers, services
- *   or orders would pay a scan on every page turn. The planner is asked first
- *   (`EXPLAIN (FORMAT JSON)` plans and does not execute, so it costs a millisecond whatever
- *   the table holds, and it honours the tenant filter and the list's own filters, which a
- *   table-wide `reltuples` would not). Only when it expects at most `EXACT_COUNT_CEILING`
- *   rows is the selection counted, and that count is itself capped by a `LIMIT`, so a stale
- *   estimate cannot turn it into a scan of everything.
- * - A count that overshoots the ceiling, or an estimate that was wrong, is returned as the
- *   estimate with `estimated: true` and never as an exact figure.
- * - The work runs in its own short transaction under `SET LOCAL statement_timeout`. A
- *   `Promise.race` would hand the page back on time and leave the query running on a pooled
- *   connection; here the server cancels it. Any failure, timeout included, is `null` — the
- *   page then draws no chip — because a count chip is not worth a failed list.
- *
- * The caller passes the list's own FILTERS (tenant included), never its keyset cursor: the
- * total is of the selection, not of the rest of the traversal.
- */
-export const LIST_TOTAL_EXACT_CEILING = 5_000;
 export const LIST_TOTAL_TIMEOUT_MS = 1_500;
-/**
- * The planner's total cost above which the capped `count(*)` is not executed: the estimate
- * is returned as it is. A selection the planner thinks is small but whose cheapest plan is
- * a walk of a big table (a rare, un-indexed filter) would otherwise run until the timeout.
- */
-export const LIST_TOTAL_COUNT_COST_CEILING = 20_000;
+const CACHE_TTL_MS = 60_000;
+const FAILURE_TTL_MS = 5_000;
+const MAX_CACHED_TOTALS = 512;
+const MAX_CONCURRENT_COUNTS = 2;
 
-/** True when every pooled connection is busy and callers are already queueing for one. */
+interface CountState {
+  readonly cached: Map<string, { readonly result: ListTotal | null; readonly expires: number }>;
+  readonly pending: Map<string, Promise<ListTotal | null>>;
+}
+
+const states = new WeakMap<Database, CountState>();
+const dialect = new PgDialect();
+
 function poolSaturated(db: Database): boolean {
   const pool = (db as unknown as { $client?: { idleCount?: number; waitingCount?: number } })
     .$client;
-  return (
-    pool !== undefined &&
-    typeof pool.idleCount === 'number' &&
-    typeof pool.waitingCount === 'number' &&
-    pool.idleCount === 0 &&
-    pool.waitingCount > 0
-  );
+  return pool?.idleCount === 0 && (pool.waitingCount ?? 0) > 0;
 }
 
+/** Exact count of the tenant's filters. A cold count may be omitted under load. */
 export async function listTotal(
   db: Database,
+  scope: TenantContext,
   table: PgTable,
-  where: SQL | undefined,
-  /** Only a test lowers the ceiling, to reach the "too costly to count" branch. */
-  options: { readonly countCostCeiling?: number } = {},
+  where: SQL,
 ): Promise<ListTotal | null> {
-  // A chip is not worth queueing behind the page for a connection.
-  if (poolSaturated(db)) return null;
+  const { sql: statement, params } = dialect.sqlToQuery(
+    sql`SELECT count(*) FROM ${table} WHERE ${where}`,
+  );
+  const key = createHash('sha256')
+    .update(JSON.stringify([scope.tenantId, statement, params]))
+    .digest('hex');
+  let state = states.get(db);
+  if (state === undefined) {
+    state = { cached: new Map(), pending: new Map() };
+    states.set(db, state);
+  }
+  const cached = state.cached.get(key);
+  if (cached !== undefined) {
+    state.cached.delete(key);
+    if (cached.expires > performance.now()) {
+      state.cached.set(key, cached);
+      return cached.result;
+    }
+  }
+  const pending = state.pending.get(key);
+  if (pending !== undefined) return pending;
+  if (state.pending.size >= MAX_CONCURRENT_COUNTS || poolSaturated(db)) return null;
+
+  const run = countWithin(db, scope, table, where);
+  state.pending.set(key, run);
   try {
-    return await db.transaction(async (tx) => {
-      await tx.execute(
-        sql`SET LOCAL statement_timeout = ${sql.raw(String(LIST_TOTAL_TIMEOUT_MS))}`,
-      );
-      // One backend: a parallel scan for a count would take workers from the page.
-      await tx.execute(sql`SET LOCAL max_parallel_workers_per_gather = 0`);
-      const selection = tx
-        .select({ one: sql`1`.as('one') })
-        .from(table)
-        .where(where);
-      const plan = await tx.execute(sql`EXPLAIN (FORMAT JSON) ${selection}`);
-      const estimate = planRows(plan);
-      if (estimate === null) return null;
-      if (estimate > LIST_TOTAL_EXACT_CEILING) return { value: estimate, estimated: true };
-      const capped = tx
-        .select({ one: sql`1`.as('one') })
-        .from(table)
-        .where(where)
-        .limit(LIST_TOTAL_EXACT_CEILING + 1)
-        .as('capped');
-      // Plan the count itself: a cheap estimate of ROWS says nothing about what finding
-      // them costs. Past the ceiling, the estimate is the answer and nothing is executed.
-      const countPlan = await tx.execute(
-        sql`EXPLAIN (FORMAT JSON) ${tx.select({ n: count() }).from(capped)}`,
-      );
-      const cost = planTotalCost(countPlan);
-      if (cost === null || cost > (options.countCostCeiling ?? LIST_TOTAL_COUNT_COST_CEILING)) {
-        return { value: estimate, estimated: true };
-      }
-      const counted = await tx.select({ n: count() }).from(capped);
-      const exact = Number(counted[0]?.n ?? 0);
-      return exact > LIST_TOTAL_EXACT_CEILING
-        ? { value: Math.max(estimate, exact), estimated: true }
-        : { value: exact, estimated: false };
+    const result = await run;
+    state.cached.set(key, {
+      result,
+      expires: performance.now() + (result === null ? FAILURE_TTL_MS : CACHE_TTL_MS),
     });
-  } catch {
-    return null;
+    if (state.cached.size > MAX_CACHED_TOTALS) {
+      const oldest = state.cached.keys().next();
+      if (!oldest.done) state.cached.delete(oldest.value);
+    }
+    return result;
+  } finally {
+    state.pending.delete(key);
   }
 }
 
-/** The top plan node's `Total Cost` out of `EXPLAIN (FORMAT JSON)`; null for anything else. */
-export function planTotalCost(result: unknown): number | null {
-  const rows = (result as { rows?: Record<string, unknown>[] }).rows;
-  const cell = rows?.[0]?.['QUERY PLAN'];
-  const parsed: unknown = typeof cell === 'string' ? JSON.parse(cell) : cell;
-  const cost = (parsed as { Plan?: { 'Total Cost'?: unknown } }[] | undefined)?.[0]?.Plan?.[
-    'Total Cost'
-  ];
-  return typeof cost === 'number' && Number.isFinite(cost) ? cost : null;
-}
-
-/** The top plan node's `Plan Rows` out of `EXPLAIN (FORMAT JSON)`; null for anything else. */
-export function planRows(result: unknown): number | null {
-  const rows = (result as { rows?: Record<string, unknown>[] }).rows;
-  const cell = rows?.[0]?.['QUERY PLAN'];
-  const parsed: unknown = typeof cell === 'string' ? JSON.parse(cell) : cell;
-  const rowsOfPlan = (parsed as { Plan?: { 'Plan Rows'?: unknown } }[] | undefined)?.[0]?.Plan?.[
-    'Plan Rows'
-  ];
-  return typeof rowsOfPlan === 'number' && Number.isFinite(rowsOfPlan)
-    ? Math.max(0, Math.round(rowsOfPlan))
-    : null;
+async function countWithin(
+  db: Database,
+  scope: TenantContext,
+  table: PgTable,
+  where: SQL,
+): Promise<ListTotal | null> {
+  const deadline = performance.now() + LIST_TOTAL_TIMEOUT_MS;
+  try {
+    return await withDatabaseScope(scope, () =>
+      db.transaction(async (tx) => {
+        const remaining = Math.ceil(deadline - performance.now());
+        if (remaining <= 0) return null;
+        await tx.execute(sql`SET LOCAL statement_timeout = ${sql.raw(String(remaining))}`);
+        await tx.execute(sql`SET LOCAL lock_timeout = 100`);
+        await tx.execute(sql`SET LOCAL max_parallel_workers_per_gather = 0`);
+        const [row] = await tx.select({ n: count() }).from(table).where(where);
+        return row === undefined ? null : { value: row.n, estimated: false };
+      }),
+    );
+  } catch {
+    return null;
+  }
 }

@@ -23,6 +23,8 @@ export interface BroadcastRecord {
   readonly id: string;
   readonly title: string;
   readonly state: BroadcastState;
+  readonly preparationCleanup: boolean;
+  readonly preparationRetained: boolean;
   readonly preparationError: BroadcastPreparationError | null;
   readonly pauseReason: BroadcastPauseReason | null;
   readonly contentKind: BroadcastContentKind;
@@ -266,7 +268,6 @@ export interface BroadcastRepository {
     readonly error?: BroadcastPreparationError;
   }>;
   cancelPreparation(scope: TenantContext, id: string, tx: TransactionScope): Promise<void>;
-  resetPreparation(scope: TenantContext, id: string, tx: TransactionScope): Promise<void>;
   markLaunched(
     scope: TenantContext,
     id: string,

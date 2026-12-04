@@ -660,6 +660,7 @@ export class BroadcastService {
   async preview(scope: TenantContext, actor: ActorContext, id: string): Promise<AudiencePreview> {
     await this.deps.guard.check(scope, actor, BROADCAST_SEND);
     const record = await this.require(scope, id);
+    this.assertPreparationCleared(record);
     if (record.frozenAudienceId !== null) {
       // A frozen draft's preview IS its frozen header: the launch copies those members.
       const frozen = await this.frozenSource(scope, record.frozenAudienceId, record.audienceHash);
@@ -892,6 +893,7 @@ export class BroadcastService {
     // Capture destinations in one scoped MVCC read before taking the authorization fence.
     // The write re-checks authority, draft version, and the exact confirmed fingerprint.
     const draft = await this.require(scope, id);
+    this.assertPreparationCleared(draft);
     const frozen = await this.deps.uow.run(scope, (tx) =>
       this.deps.repository.captureAudience(
         scope,
@@ -926,6 +928,7 @@ export class BroadcastService {
         if (current.state !== 'DRAFT' && current.state !== 'PREPARATION_FAILED') {
           throw this.stateConflict(current.state);
         }
+        this.assertPreparationCleared(current);
         if (current.version !== input.expectedVersion) throw this.versionConflict(current.version);
         if (current.audienceHash !== input.expectedDefinitionHash) {
           throw this.versionConflict(current.version);
@@ -1002,9 +1005,6 @@ export class BroadcastService {
           frozen.chunks.length > 1 ? 'PREPARING' : input.mode === 'NOW' ? 'SENDING' : 'SCHEDULED';
         const firstChunk = frozen.chunks[0];
         if (firstChunk === undefined) throw new Error('Nonempty audience had no destinations');
-        if (current.state === 'PREPARATION_FAILED') {
-          await this.deps.repository.resetPreparation(scope, id, tx);
-        }
         if (
           to !== 'PREPARING' &&
           !(await this.deps.repository.materialiseChunk(scope, id, firstChunk, now, tx))
@@ -1112,6 +1112,84 @@ export class BroadcastService {
         }
       },
     );
+  }
+
+  async clearPreparation(
+    scope: TenantContext,
+    actor: ActorContext,
+    id: string,
+    input: { readonly expectedVersion: number; readonly idempotencyKey: string },
+  ): Promise<BroadcastRecord> {
+    const action = { action: 'broadcast.clear_preparation', entityType: 'Broadcast', entityId: id };
+    await this.authorize(scope, actor, action);
+    const requestHash = hashRequest({
+      action: action.action,
+      id,
+      expectedVersion: input.expectedVersion,
+    });
+    const replay = await this.deps.idempotency.find<{ broadcastId: string }>(
+      scope,
+      NAMESPACE,
+      input.idempotencyKey,
+      requestHash,
+    );
+    if (replay !== null) return this.require(scope, replay.result.broadcastId);
+
+    await runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      BROADCAST_SEND,
+      action,
+      async (tx) => {
+        await this.assertScopeActive(scope, tx);
+        const current = await this.deps.repository.lock(scope, id, tx);
+        if (current === null) throw this.notFound();
+        const already = await this.deps.idempotency.find<{ broadcastId: string }>(
+          scope,
+          NAMESPACE,
+          input.idempotencyKey,
+          requestHash,
+          tx,
+        );
+        if (already !== null) return;
+        if (current.state !== 'PREPARATION_FAILED') throw this.stateConflict(current.state);
+        if (current.version !== input.expectedVersion) throw this.versionConflict(current.version);
+        if (!current.preparationCleanup && current.preparationRetained) {
+          await this.deps.repository.cancelPreparation(scope, id, tx);
+          await this.deps.audit.record(
+            scope,
+            actor,
+            {
+              ...action,
+              before: { preparationCleanup: false },
+              after: { preparationCleanup: true },
+              result: 'SUCCESS',
+            },
+            tx,
+          );
+        }
+        await rememberOnce(
+          this.deps.idempotency,
+          scope,
+          NAMESPACE,
+          input.idempotencyKey,
+          requestHash,
+          { broadcastId: id },
+          tx,
+        );
+      },
+    );
+    return this.require(scope, id);
+  }
+
+  private assertPreparationCleared(record: BroadcastRecord): void {
+    if (record.preparationCleanup || record.preparationRetained) {
+      throw errors.conflict(
+        AUDIENCE_ERROR_CODES.CHANGED,
+        'Clear the failed preparation before confirming another audience.',
+      );
+    }
   }
 
   /**

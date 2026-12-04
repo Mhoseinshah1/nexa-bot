@@ -201,7 +201,7 @@ describe('broadcast', () => {
     return Object.fromEntries(result.rows.map((row) => [row.chat_id, row.state]));
   }
 
-  it('retries the frozen preparation after a recipient returns without picking up newcomers', async () => {
+  it.each([false, true])('recovers retained broadcast preparation (clear=%s)', async (clear) => {
     const [first, missing, third] = await customers(3);
     const broadcast = await draft();
     const service = ctx.container.broadcasts;
@@ -257,6 +257,48 @@ describe('broadcast', () => {
     await dispatcher.pass(tenantA);
     expect(transport.delivered).toEqual([]);
 
+    if (clear) {
+      const failed = await service.get(tenantA, owner, broadcast.id);
+      const cleanup = { expectedVersion: failed.version, idempotencyKey: idem() };
+      const requests = await Promise.all([
+        service.clearPreparation(tenantA, owner, broadcast.id, cleanup),
+        service.clearPreparation(tenantA, owner, broadcast.id, cleanup),
+      ]);
+      expect(requests.every((result) => result.preparationCleanup)).toBe(true);
+      await expect(service.preview(tenantA, owner, broadcast.id)).rejects.toMatchObject({
+        code: AUDIENCE_ERROR_CODES.CHANGED,
+      });
+      // The first pass drains the retained chunk, and leaves recipients untouched.
+      await step();
+      expect(await states(broadcast.id)).toEqual({ '881000': 'PENDING' });
+      await step();
+      expect(await states(broadcast.id)).toEqual({});
+      const cleared = await service.get(tenantA, owner, broadcast.id);
+      expect(cleared.preparationCleanup).toBe(false);
+      expect(cleared.version).toBeGreaterThan(failed.version);
+      await expect(
+        service.clearPreparation(tenantA, owner, broadcast.id, cleanup),
+      ).resolves.toMatchObject({
+        preparationCleanup: false,
+        version: cleared.version,
+      });
+      await expect(
+        service.clearPreparation(tenantA, owner, broadcast.id, {
+          ...cleanup,
+          idempotencyKey: idem(),
+        }),
+      ).rejects.toMatchObject({ code: BROADCAST_ERROR_CODES.VERSION_CONFLICT });
+      expect(await launchNow(broadcast.id)).toMatchObject({ state: 'SENDING', recipientCount: 2 });
+      await expect(
+        service.clearPreparation(tenantA, owner, broadcast.id, cleanup),
+      ).resolves.toMatchObject({
+        state: 'SENDING',
+        recipientCount: 2,
+      });
+      expect(await states(broadcast.id)).toEqual({ '881000': 'PENDING', '881002': 'PENDING' });
+      return;
+    }
+
     await db.execute(sql`
       INSERT INTO customers SELECT * FROM jsonb_populate_record(NULL::customers, ${removed.customer}::jsonb)
     `);
@@ -303,6 +345,10 @@ describe('broadcast', () => {
     await expect(service.resume(tenantA, owner, broadcast.id)).rejects.toMatchObject({
       code: AUDIENCE_ERROR_CODES.CHANGED,
     });
+    await expect(service.preview(tenantA, owner, broadcast.id)).rejects.toMatchObject({
+      code: AUDIENCE_ERROR_CODES.CHANGED,
+    });
+    await ctx.container.uow.run(tenantA, (tx) => repo.prepareNextBatch(tenantA, clock.now(), tx));
     await customers(1, 99);
     const failed = await service.get(tenantA, owner, broadcast.id);
     await expect(

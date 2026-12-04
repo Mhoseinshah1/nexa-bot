@@ -211,7 +211,7 @@ export function notificationButtons(
     ];
   }
   // R4 A5: a manual debit opens the wallet, where the new balance and its history are.
-  if (kind === 'WALLET_ADMIN_DEBITED') {
+  if (kind === 'WALLET_ADMIN_DEBITED' || kind === 'REFERRAL_COMMISSION_CREDITED') {
     return [{ ...inlineLabel('wallet.open'), data: WALLET_OPEN_CALLBACK_DATA }];
   }
   // R4 A5: unblocked — the way back into the bot.

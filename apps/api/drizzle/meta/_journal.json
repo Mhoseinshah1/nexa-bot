@@ -2556,6 +2556,13 @@
       "when": 1796312909029,
       "tag": "0364_broadcast_preparation",
       "breakpoints": true
+    },
+    {
+      "idx": 365,
+      "version": "7",
+      "when": 1796368438967,
+      "tag": "0365_referral_commission_notice",
+      "breakpoints": true
     }
   ]
 }

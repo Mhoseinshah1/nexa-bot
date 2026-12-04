@@ -365,6 +365,11 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
     definition: 'ON "customers" USING btree ("tenant_id",lower(last_name) text_pattern_ops)',
   },
   {
+    name: 'customers_tenant_blocked_page_idx',
+    definition:
+      'ON "customers" USING btree ("tenant_id","blocked_at","id") WHERE blocked_at IS NOT NULL',
+  },
+  {
     // An order by the SNAPSHOT title the customer bought, by prefix.
     name: 'orders_tenant_line_title_idx',
     definition: 'ON "orders" USING btree ("tenant_id",lower(line_title) text_pattern_ops)',

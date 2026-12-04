@@ -2283,7 +2283,19 @@ export type CustomerSummaryResponse = z.infer<typeof customerSummarySchema>;
  * on a Telegram id would be a way to enumerate ids, while a username is half-remembered
  * and a prefix is what an operator actually has.
  */
+export const customerSortSchema = z.enum(['newest', 'oldest', 'activity']);
+export type CustomerSort = z.infer<typeof customerSortSchema>;
+export type CustomerListOrder = CustomerSort | 'blocked';
+
+export function customerListOrder(
+  status: (typeof CUSTOMER_STATUSES)[number] | null | undefined,
+  sort?: CustomerSort,
+): CustomerListOrder {
+  return sort ?? (status === 'BLOCKED' ? 'blocked' : 'newest');
+}
+
 export const customerListQuerySchema = z.object({
+  sort: customerSortSchema.optional(),
   limit: z.coerce.number().int().positive().max(CUSTOMER_PAGE_MAX).optional(),
   cursor: z.string().max(512).optional(),
   /** Only rows from this source (the «منبع» filter). */
@@ -2325,13 +2337,9 @@ export type CustomerListQuery = z.infer<typeof customerListQuerySchema>;
 /**
  * How many rows a list holds, for the count chip in a page head (web redesign PR-10).
  *
- * The keyset lists send a page and a cursor and never a total, so the Web Admin could not
- * draw a count without lying (a client count is the length of the page). `value` is the
- * number of rows the SAME filters select, in the caller's tenant. `estimated` is true when
- * the server took the planner's row estimate instead of counting, which it does whenever
- * the selection is large (a count over ~200k customers, services or orders would slow the
- * list); the page then shows it as «حدود N». The field is absent when the server could not
- * produce a figure in time: the list itself never waits for it, and never fails because of it.
+ * Totals count the rows that match the same tenant and filters as the page.
+ * Current APIs return a cached exact count when available within the query budget.
+ * The estimate marker lets the Web Admin label estimates from older servers.
  */
 export const listTotalSchema = z.object({
   value: z.number().int().nonnegative(),

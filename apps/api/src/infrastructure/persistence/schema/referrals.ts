@@ -5,6 +5,7 @@
  */
 import {
   bigint,
+  boolean,
   check,
   foreignKey,
   index,
@@ -164,6 +165,7 @@ export const orderReferralCommissions = pgTable(
     percent: integer('percent').notNull(),
     /** The order's final total, which the percent was taken of. */
     basisAmount: bigint('basis_amount', { mode: 'bigint' }).notNull(),
+    notifyOnEarn: boolean('notify_on_earn').notNull().default(false),
     /** What was promised: `floor(basis × percent / 100)`. */
     amount: bigint('amount', { mode: 'bigint' }).notNull(),
     currency: text('currency').notNull(),

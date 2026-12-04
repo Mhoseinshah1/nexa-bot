@@ -54,6 +54,7 @@ export interface ReferralCommissionRecord {
   readonly scope: ReferralCommissionScope;
   readonly percent: number;
   readonly basis: Money;
+  readonly notifyOnEarn?: boolean;
   readonly amount: Money;
   readonly state: ReferralCommissionState;
   readonly earnedAmount: bigint | null;
@@ -182,6 +183,7 @@ export interface ReferralCommissionRepository {
       readonly scope: ReferralCommissionScope;
       readonly percent: number;
       readonly basis: Money;
+      readonly notifyOnEarn?: boolean;
       readonly amount: Money;
       readonly now: Date;
     },

@@ -587,7 +587,7 @@ export function ServicesPage({
     <>
       <PageHead
         title={t('web.services_title')}
-        // PR-10: the server's total (exact, or «حدود N» when it is the planner's estimate);
+        // PR-10: the server's cached exact total, when available;
         // absent when it could not produce one in time, and then no chip is drawn.
         count={total?.value}
         countEstimated={total?.estimated}

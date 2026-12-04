@@ -286,6 +286,7 @@ export const PLACEHOLDER_TYPE_LABELS_FA: Readonly<Record<PlaceholderType, string
  * here and the specific one is in `PLACEHOLDER_LABEL_OVERRIDES_FA` below.
  */
 export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
+  purchase: 'مبلغ خرید',
   // Phase 4 PR-1: the bot's start link an unlinked Business customer is sent.
   botLink: 'لینک شروع ربات',
   // Phase 4 PR-3: the customer's own subscription link the support AI sends.
@@ -888,6 +889,12 @@ export const PLACEHOLDER_LABEL_OVERRIDES_FA: Partial<
   // Round N: the broadcast wrapper and the two mass-action notices.
   'bot.broadcast.message': { message: 'متن پیام همگانی' },
   'bot.wallet.mass_credited': { amount: 'مبلغ شارژ همگانی' },
+  'bot.wallet.referral_commission_credited': {
+    purchase: 'مبلغ خرید',
+    percent: 'درصد پورسانت',
+    amount: 'پورسانت واریزشده',
+    balance: 'موجودی کیف پول',
+  },
   'bot.wallet.admin_credited': {
     amount: 'مبلغ افزوده‌شده',
     balance: 'موجودی جدید',
@@ -4939,6 +4946,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'هر پیام همگانی درون این قالب فرستاده می‌شود؛ می‌توانید سرتیتر یا پانویس ثابتی به همهٔ پیام‌های همگانی اضافه کنید.',
   ],
   // --- R4 PR-A ---
+  'bot.wallet.referral_commission_credited': [
+    'اطلاع واریز پورسانت معرفی',
+    'پس از واریز پورسانت یک خرید جدید به کیف پول معرف فرستاده می‌شود.',
+  ],
   'bot.wallet.admin_credited': [
     'اطلاع افزایش دستی موجودی',
     'وقتی ادمین کیف پول مشتری را دستی شارژ می‌کند فرستاده می‌شود؛ هرگز برای موجودی منتقل‌شده از ربات قبلی.',

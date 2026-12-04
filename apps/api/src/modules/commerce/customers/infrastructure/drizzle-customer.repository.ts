@@ -1,4 +1,5 @@
-import { and, asc, eq, getTableColumns, or, sql, type SQL } from 'drizzle-orm';
+import { customerListOrder } from '@nexa/contracts';
+import { and, asc, desc, eq, getTableColumns, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import type {
   CustomerStatus,
   ListSearchTerm,
@@ -191,13 +192,9 @@ export class DrizzleCustomerRepository implements CustomerRepository {
    * `limit + 1` rows are read and the extra one is discarded, which is how the page
    * knows whether there is a next one without a second COUNT.
    *
-   * The cursor is compared as a ROW — `(created_at, id) > (c::timestamptz, i::uuid)` —
-   * which is the form `drizzle-panel.repository.ts` uses against the same shape of
-   * index, `(tenant_id, created_at, id)`. The instant arrives as PostgreSQL's own
-   * microsecond text and is cast back explicitly, so the value that came out is the
-   * value that goes in; see `CustomerCursor.createdAt` for what a `Date` here costs.
-   *
-   * `created_at` is rendered with `to_char` rather than read through the driver for the
+   * The row comparison follows the selected order, with the same direction for
+   * the timestamp and ID. Cursor timestamps retain PostgreSQL microseconds.
+   * The timestamp is rendered with `to_char` for the
    * same reason, and explicitly rather than by `::text`, because `::text` follows the
    * session's `DateStyle` and this has to be the same string on every connection.
    */
@@ -242,9 +239,19 @@ export class DrizzleCustomerRepository implements CustomerRepository {
   ) {
     const tenantId = requireTenantId(scope);
     const conditions = this.searchConditions(tenantId, search);
+    const mode = customerListOrder(search.status, search.sort);
+    const timestamp =
+      mode === 'blocked'
+        ? customers.blockedAt
+        : mode === 'activity'
+          ? customers.lastSeenAt
+          : customers.createdAt;
+    if (mode === 'blocked') conditions.push(isNotNull(customers.blockedAt));
+    const oldest = mode === 'oldest';
+    const order = oldest ? asc : desc;
     if (cursor !== null) {
       conditions.push(
-        sql`(${customers.createdAt}, ${customers.id}) > (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`,
+        sql`(${timestamp}, ${customers.id}) ${oldest ? sql`>` : sql`<`} (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`,
       );
     }
 
@@ -252,24 +259,24 @@ export class DrizzleCustomerRepository implements CustomerRepository {
       .select({
         ...getTableColumns(customers),
         /** The cursor's own half of the key, in the one spelling the cursor carries. */
-        createdAtText: sql<string>`to_char(${customers.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+        createdAtText: sql<string>`to_char(${timestamp} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       })
       .from(customers)
       .where(and(...conditions))
-      .orderBy(asc(customers.createdAt), asc(customers.id))
+      .orderBy(order(timestamp), order(customers.id))
       .limit(limit + 1);
   }
 
   /**
    * The count chip's total for the same filters the list applies, without its cursor
-   * (PR-10). Exact when the planner expects a small selection, its estimate otherwise;
-   * see `listTotal`. `null` when none could be produced in time.
+   * (PR-10). Exact when available within the count budget.
    */
   total(scope: TenantContext, search: CustomerSearch): Promise<ListTotal | null> {
     return listTotal(
       this.db,
+      scope,
       customers,
-      and(...this.searchConditions(requireTenantId(scope), search)),
+      and(...this.searchConditions(requireTenantId(scope), search))!,
     );
   }
 

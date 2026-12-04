@@ -53,6 +53,11 @@ export const WEB_FA_CUSTOMERS = {
   'web.users_search_clear': 'پاک کردن',
   'web.users_search_denied':
     'برای جست‌وجو به دسترسی users.search نیاز است. فهرست بدون جست‌وجو در دسترس شماست.',
+  'web.users_sort': 'ترتیب نمایش',
+  'web.users_sort_newest': 'جدیدترین ثبت‌نام',
+  'web.users_sort_oldest': 'قدیمی‌ترین ثبت‌نام',
+  'web.users_sort_activity': 'آخرین فعالیت',
+  'web.users_sort_blocked': 'آخرین مسدودشده‌ها',
   'web.users_filter_all': 'همه',
   // The import's provenance (owner decision 2026-10-17): the row badge and the «منبع» filter.
   // Neutral wording (owner decision 2026-10-18): no «میرزا» outside the one-time import page.

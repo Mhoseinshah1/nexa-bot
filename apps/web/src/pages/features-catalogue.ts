@@ -478,6 +478,16 @@ export const FEATURE_PRESENTATION: Readonly<Record<FeatureFlagKey, FeaturePresen
       confirmLabel: 'web.terms_enforce_confirm',
     },
   },
+  referral_commission_notice: {
+    title: 'web.feature_referral_commission_notice_title',
+    summary: 'web.feature_referral_commission_notice_summary',
+    category: 'sales',
+    where: ['bot'],
+    offEffect: 'web.feature_referral_commission_notice_off_effect',
+    related: { path: '/users', label: 'web.nav_users' },
+    disableEffect: null,
+    confirmEnable: null,
+  },
   // R4 A5: switching either off silently stops telling customers about a manual adjustment.
   wallet_admin_credit_notice: {
     title: 'web.feature_wallet_admin_credit_notice_title',

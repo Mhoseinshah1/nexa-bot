@@ -1505,8 +1505,8 @@ function LaunchCard({
 function ReportCard({ record, maySend }: { record: BroadcastResponseItem; maySend: boolean }) {
   const client = useQueryClient();
   const steer = useMutation({
-    mutationFn: (action: 'pause' | 'resume' | 'cancel' | 'retryFailed') =>
-      steerBroadcast(record.id, action),
+    mutationFn: (action: 'pause' | 'resume' | 'cancel' | 'retryFailed' | 'clearPreparation') =>
+      steerBroadcast(record.id, action, record.version),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['broadcast', record.id] });
       // A retry on a PAUSED broadcast leaves its state — the failures' key — unchanged and
@@ -1519,6 +1519,7 @@ function ReportCard({ record, maySend }: { record: BroadcastResponseItem; maySen
   });
   const [cancelAsked, setCancelAsked] = useState(false);
   const [retryAsked, setRetryAsked] = useState(false);
+  const [clearAsked, setClearAsked] = useState(false);
   const c = record.counts;
   const outcome = broadcastOutcome(record.state, c);
   return (
@@ -1547,6 +1548,11 @@ function ReportCard({ record, maySend }: { record: BroadcastResponseItem; maySen
               ? 'web.bc_preparation_recipient_unavailable'
               : 'web.bc_preparation_snapshot_mismatch',
           )}
+        </Banner>
+      )}
+      {record.preparationCleanup && (
+        <Banner tone="info">
+          {t('web.bc_preparation_cleaning')} {formatNumber(c.total)}
         </Banner>
       )}
       <div className="stat-grid cb-stat-row">
@@ -1604,7 +1610,9 @@ function ReportCard({ record, maySend }: { record: BroadcastResponseItem; maySen
           )}
           {(record.state === 'PAUSED' ||
             (record.state === 'PREPARATION_FAILED' &&
-              record.preparationError === 'recipient_unavailable')) && (
+              record.preparationError === 'recipient_unavailable' &&
+              record.preparationRetained &&
+              !record.preparationCleanup)) && (
             <Button
               size="sm"
               icon="play"
@@ -1624,6 +1632,13 @@ function ReportCard({ record, maySend }: { record: BroadcastResponseItem; maySen
               {t('web.bc_retry_failed')} ({formatNumber(c.failed)})
             </Button>
           )}
+          {record.state === 'PREPARATION_FAILED' &&
+            record.preparationRetained &&
+            !record.preparationCleanup && (
+              <Button size="sm" disabled={steer.isPending} onClick={() => setClearAsked(true)}>
+                {t('web.bc_preparation_clear')}
+              </Button>
+            )}
           <span className="spacer" />
           {['PREPARING', 'PREPARATION_FAILED', 'SCHEDULED', 'SENDING', 'PAUSED'].includes(
             record.state,
@@ -1651,6 +1666,19 @@ function ReportCard({ record, maySend }: { record: BroadcastResponseItem; maySen
             steer.mutate('retryFailed');
           }}
           onCancel={() => setRetryAsked(false)}
+        />
+      )}
+      {clearAsked && (
+        <ConfirmDialog
+          title={record.title}
+          question={t('web.bc_preparation_clear_question')}
+          confirmLabel={t('web.bc_preparation_clear')}
+          cancelLabel={t('web.bc_back')}
+          onConfirm={() => {
+            setClearAsked(false);
+            steer.mutate('clearPreparation');
+          }}
+          onCancel={() => setClearAsked(false)}
         />
       )}
       {cancelAsked && (
@@ -1861,6 +1889,7 @@ const HISTORY_LABELS: Readonly<Record<BroadcastHistoryAction, WebKey>> = {
   'broadcast.media_set': 'web.bcx_h_media_set',
   'broadcast.media_remove': 'web.bcx_h_media_remove',
   'broadcast.test': 'web.bcx_h_test',
+  'broadcast.clear_preparation': 'web.bc_preparation_clear',
   'broadcast.launch': 'web.bcx_h_launch',
   'broadcast.pause': 'web.bcx_h_pause',
   'broadcast.resume': 'web.bcx_h_resume',
@@ -2162,6 +2191,7 @@ export function BroadcastDetailPage({
     queryFn: () => fetchBroadcast(id),
     enabled: !denied,
     refetchInterval: (query) =>
+      query.state.data?.broadcast.preparationCleanup ||
       ['PREPARING', 'SENDING', 'SCHEDULED'].some(
         (state) => query.state.data?.broadcast.state === state,
       )
@@ -2264,9 +2294,12 @@ export function BroadcastDetailPage({
                   main: (
                     <>
                       <ReportCard record={record} maySend={maySend} />
-                      {maySend && record.state === 'PREPARATION_FAILED' && (
-                        <LaunchCard key={record.version} record={record} />
-                      )}
+                      {maySend &&
+                        record.state === 'PREPARATION_FAILED' &&
+                        !record.preparationCleanup &&
+                        !record.preparationRetained && (
+                          <LaunchCard key={record.version} record={record} />
+                        )}
                     </>
                   ),
                   side: summary,

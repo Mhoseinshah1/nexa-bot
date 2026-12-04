@@ -15250,6 +15250,41 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.wallet.referral_commission_credited',
+    description: 'Sent to the referrer after a new purchase commission is credited.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'purchase',
+        type: 'MONEY',
+        description: 'The purchase total that the commission was based on.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'percent',
+        type: 'NUMBER',
+        description: 'The recorded referral commission percentage.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'amount',
+        type: 'MONEY',
+        description: 'The commission credited to the wallet.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'balance',
+        type: 'MONEY',
+        description: 'Current wallet balance in the credited currency.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.wallet.admin_credited',
     description:
       'R4 A5: told to a customer when an administrator credits their wallet by hand (Web Admin ' +

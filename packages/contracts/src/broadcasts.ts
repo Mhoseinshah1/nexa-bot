@@ -592,6 +592,13 @@ export type BroadcastLaunchMode = (typeof BROADCAST_LAUNCH_MODES)[number];
  * ever authorise the send it described. From `BROADCAST_LARGE_AUDIENCE` recipients the count
  * must also be TYPED back (`typedCount`).
  */
+export const clearBroadcastPreparationRequestSchema = z
+  .object({
+    idempotencyKey: z.string().min(8).max(255),
+    expectedVersion: z.number().int().positive(),
+  })
+  .strict();
+
 export const launchBroadcastRequestSchema = z
   .object({
     idempotencyKey: z.string().min(8).max(255),
@@ -661,6 +668,8 @@ export const broadcastSchema = z.object({
   audienceAsOf: z.iso.datetime().nullable(),
   recipientCount: z.number().int().nonnegative().nullable(),
   fingerprint: z.string().nullable(),
+  preparationCleanup: z.boolean().optional(),
+  preparationRetained: z.boolean().optional(),
   preparationError: z.enum(['snapshot_mismatch', 'recipient_unavailable']).nullable().optional(),
   scheduledAt: z.iso.datetime().nullable(),
   counts: broadcastCountsSchema,
@@ -849,6 +858,7 @@ export const BROADCAST_HISTORY_ACTIONS = [
   'broadcast.media_remove',
   'broadcast.test',
   'broadcast.launch',
+  'broadcast.clear_preparation',
   'broadcast.pause',
   'broadcast.resume',
   'broadcast.cancel',
@@ -899,6 +909,7 @@ export const BROADCAST_ROUTES = {
   pause: (id: string) => `/broadcasts/${id}/pause`,
   resume: (id: string) => `/broadcasts/${id}/resume`,
   cancel: (id: string) => `/broadcasts/${id}/cancel`,
+  clearPreparation: (id: string) => `/broadcasts/${id}/clear-preparation`,
   retryFailed: (id: string) => `/broadcasts/${id}/retry-failed`,
   recipients: (id: string) => `/broadcasts/${id}/recipients`,
   /** Broadcast V2: the failures, grouped by state and reason. */

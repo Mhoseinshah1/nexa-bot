@@ -507,6 +507,13 @@ export const FEATURE_FLAGS = [
     configuredBy: [],
   },
   {
+    key: 'referral_commission_notice',
+    description: 'Notify the referrer after a new purchase commission is credited.',
+    defaultEnabled: true,
+    blastRadius: 'LOCAL',
+    configuredBy: [],
+  },
+  {
     key: 'wallet_admin_credit_notice',
     description:
       'R4 A5: tell a customer when an administrator credits their wallet by hand \u2014 the ' +

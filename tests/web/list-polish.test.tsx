@@ -193,7 +193,7 @@ describe('the cursor trail after a filter change', () => {
       { url: '/customer-tags', body: { tags: [] } },
     ]);
     renderPage(<LiveUsers />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.page_newer') }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.page_older') }));
     await waitFor(() => expect(lastRead(api.calls, '/users').url).toContain('cursor=C2'));
     fireEvent.click(
       within(openFilterPanel()).getByRole('button', { name: t('web.user_status_blocked') }),
@@ -208,7 +208,7 @@ describe('the cursor trail after a filter change', () => {
     // The first page of the unfiltered list (served from cache here, so asked of the pager):
     // no trail behind it, so nothing to go back to.
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: t('web.page_older') })).toBeDisabled(),
+      expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeDisabled(),
     );
     expect(lastRead(api.calls, '/users').url).not.toContain('cursor=');
   });

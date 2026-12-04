@@ -675,6 +675,7 @@ export const EVENT_PAYLOAD_SCHEMAS = {
     reason: z.string(),
     amountMinor: z.string(),
     currency: z.string(),
+    referralCommissionOrderId: z.uuid().optional(),
   }),
   ServiceProvisioned: z.object({
     customerId: z.string(),
