@@ -372,6 +372,7 @@ export const CUSTOMER_NOTIFICATION_KINDS = [
    */
   'WALLET_ADMIN_CREDITED',
   'WALLET_ADMIN_DEBITED',
+  'REFERRAL_COMMISSION_CREDITED',
   /*
    * R4 A5: the customer's block was lifted. The subject is the `CustomerUnblocked` outbox
    * message — one per unblock, so a customer unblocked twice is told twice — and the
@@ -541,6 +542,7 @@ export const CUSTOMER_NOTIFICATION_AUTOMATED: Readonly<Record<CustomerNotificati
     INCIDENT_NOTICE: false,
     WALLET_ADMIN_CREDITED: false,
     WALLET_ADMIN_DEBITED: false,
+    REFERRAL_COMMISSION_CREDITED: false,
     ACCOUNT_UNBLOCKED: false,
     SERVICE_TRAFFIC_ADDED: false,
     SERVICE_TIME_ADDED: false,
@@ -755,6 +757,7 @@ export const CUSTOMER_NOTIFICATION_PRECONDITIONS: Readonly<
    */
   WALLET_ADMIN_CREDITED: false,
   WALLET_ADMIN_DEBITED: false,
+  REFERRAL_COMMISSION_CREDITED: false,
   ACCOUNT_UNBLOCKED: false,
   /*
    * R5C-1 item 4: `false`. A SUCCEEDED operation's frozen targets and the order's frozen line
@@ -883,6 +886,7 @@ export const CUSTOMER_NOTIFICATION_QUIET_HOURS: Readonly<
   // R4 A5: an administrator acted now; the customer is told now.
   WALLET_ADMIN_CREDITED: false,
   WALLET_ADMIN_DEBITED: false,
+  REFERRAL_COMMISSION_CREDITED: false,
   ACCOUNT_UNBLOCKED: false,
   // R5C-1: the receipt of a package the customer just paid for is expected NOW.
   SERVICE_TRAFFIC_ADDED: false,
@@ -1001,6 +1005,7 @@ export const CUSTOMER_NOTIFICATION_TEMPLATES: Readonly<
   // R4 A5: values read at send time from the ledger entry the notification names.
   WALLET_ADMIN_CREDITED: 'bot.wallet.admin_credited',
   WALLET_ADMIN_DEBITED: 'bot.wallet.admin_debited',
+  REFERRAL_COMMISSION_CREDITED: 'bot.wallet.referral_commission_credited',
   ACCOUNT_UNBLOCKED: 'bot.account.unblocked',
   // R5C-1 item 4: values read at send time from the operation the notification names.
   SERVICE_TRAFFIC_ADDED: 'bot.service.addon_traffic_added',
