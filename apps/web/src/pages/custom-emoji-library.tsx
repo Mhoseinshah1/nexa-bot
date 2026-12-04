@@ -82,9 +82,9 @@ export function CustomEmojiLibrary({ mayEdit }: { readonly mayEdit: boolean }) {
       {save.isError && <Banner tone="danger">{messageFor(save.error)}</Banner>}
       {entries.length > 0 && (
         <ul>
-          {entries.map((item) => (
-            <li key={item.id}>
-              {item.fallback} {item.name} <Ltr>{item.id}</Ltr>{' '}
+          {entries.map(({ id: customEmojiId, fallback, name }) => (
+            <li key={customEmojiId}>
+              {fallback} {name} <Ltr>{customEmojiId}</Ltr>{' '}
               {mayEdit && row !== undefined && (
                 <Button
                   type="button"
@@ -92,7 +92,7 @@ export function CustomEmojiLibrary({ mayEdit }: { readonly mayEdit: boolean }) {
                   disabled={save.isPending}
                   onClick={() =>
                     save.mutate({
-                      value: entries.filter(({ id }) => id !== item.id),
+                      value: entries.filter(({ id }) => id !== customEmojiId),
                       expectedVersion: row.version,
                     })
                   }
