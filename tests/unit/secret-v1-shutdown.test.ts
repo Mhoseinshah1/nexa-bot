@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { shutdownVerdict, type ShutdownEvidence } from '../../apps/api/src/secrets.cli';
+import {
+  parseArgs,
+  retirementReport,
+  shutdownVerdict,
+  type ShutdownEvidence,
+} from '../../apps/api/src/secrets.cli';
 import { acceptsV1 } from '../../apps/api/src/infrastructure/config/config.schema';
 import { parseKeyring } from '../../apps/api/src/infrastructure/crypto/keyring';
 
@@ -25,6 +30,65 @@ const READY: ShutdownEvidence = {
 
 const blockers = (evidence: Partial<ShutdownEvidence>): string =>
   shutdownVerdict({ ...READY, ...evidence }).blockers.join(' | ');
+
+describe('key retirement', () => {
+  const known = {
+    keyId: 'old-key',
+    configured: true,
+    active: false,
+    liveImported: false,
+    healthy: true,
+    secrets: 0,
+    wrappedKeys: 0,
+  };
+
+  it.each(['', 'old key', 'old:key', 'old\nkey', 'a'.repeat(65)])(
+    'rejects invalid IDs %j',
+    (id) => {
+      expect(() => parseArgs(['retire-check', '--key', id])).toThrow('Invalid key id');
+    },
+  );
+
+  it('refuses unknown or tombstoned labels without claiming safety', () => {
+    expect(retirementReport({ ...known, configured: false })).toMatchObject({
+      exitCode: 1,
+      text: expect.stringContaining('does not name a configured or live imported key'),
+    });
+  });
+
+  it('refuses a second identifier before running the check', () => {
+    expect(() => parseArgs(['retire-check', '--key', 'old', '--key', 'different'])).toThrow(
+      'single key id',
+    );
+  });
+
+  it('reports the dependency on an unavailable wrapping key', () => {
+    expect(retirementReport({ ...known, configured: false, wrappedKeys: 1 })).toMatchObject({
+      exitCode: 1,
+      text: expect.stringContaining('wraps 1 imported key(s)'),
+    });
+  });
+
+  it('reports an orphaned live import without advising deletion', () => {
+    const result = retirementReport({ ...known, configured: false, liveImported: true });
+    expect(result).toMatchObject({
+      exitCode: 0,
+      text: expect.stringContaining('NO LIVE DEPENDENCIES'),
+    });
+    expect(result.text).toContain('retained backup');
+    expect(retirementReport({ ...known, configured: false, liveImported: true })).toEqual(result);
+  });
+
+  it('keeps existing active, dependency and bookkeeping safeguards', () => {
+    expect(retirementReport({ ...known, active: true }).exitCode).toBe(1);
+    expect(retirementReport({ ...known, healthy: false }).exitCode).toBe(1);
+    expect(retirementReport({ ...known, secrets: 1 }).exitCode).toBe(1);
+    expect(retirementReport(known)).toMatchObject({
+      exitCode: 0,
+      text: expect.stringContaining('SAFE TO REMOVE FROM THE KEYRING'),
+    });
+  });
+});
 
 describe('the v1 shutdown gate', () => {
   it('is ready only when every condition holds', () => {

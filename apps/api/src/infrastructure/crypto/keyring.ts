@@ -23,6 +23,10 @@
 const KEY_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const KEY_BYTES = 32;
 
+export function isSecretKeyId(id: string): boolean {
+  return KEY_ID.test(id);
+}
+
 /**
  * Which spelling the host's configuration uses.
  *
@@ -180,7 +184,7 @@ export function parseKeyring(input: KeyringInput): KeyringResult {
       }
       const id = trimmed.slice(0, separator);
       const value = trimmed.slice(separator + 1);
-      if (!KEY_ID.test(id)) {
+      if (!isSecretKeyId(id)) {
         problems.push(`key id "${id}" must be 1-64 of letters, digits, dot, underscore or hyphen`);
         continue;
       }
@@ -206,7 +210,7 @@ export function parseKeyring(input: KeyringInput): KeyringResult {
     // reinstall or a hand-edit of /etc/nexa/nexa.env. They alias to a one-entry
     // keyring whose only key is active, which is exactly what v1 did.
     if (legacyId.length === 0) problems.push('SECRETS_KEK is set but SECRETS_KEK_ID is not');
-    else if (!KEY_ID.test(legacyId))
+    else if (!isSecretKeyId(legacyId))
       problems.push(`SECRETS_KEK_ID "${legacyId}" is not a valid id`);
     if (legacyKey.length === 0) problems.push('SECRETS_KEK_ID is set but SECRETS_KEK is not');
     else {
