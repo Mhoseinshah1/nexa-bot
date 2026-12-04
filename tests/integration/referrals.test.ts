@@ -1255,12 +1255,15 @@ describe('the referral program: attribution, the promise, the credit and its rev
             idempotencyKey: 'disable-referral-commission-notice',
           });
         }
-        const { referrer, referee } = await f.referred();
+        const { referrer, referee } = mirza
+          ? { referrer: await f.registered('930001'), referee: await f.registered('930002') }
+          : await f.referred();
         if (mirza) {
           await ctx.container.database.db.execute(sql`
-          UPDATE referrals SET source = 'MIRZA', source_ref = 'commission-notice-test'
-          WHERE tenant_id = ${tenantA.tenantId} AND referee_id = ${referee}
-        `);
+            INSERT INTO referrals (id, tenant_id, referrer_id, referee_id, trigger, source, source_ref)
+            VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, ${referrer}, ${referee},
+                    'ON_SIGNUP', 'MIRZA', 'commission-notice-test')
+          `);
         }
         const order = await f.confirmed(referee, 100_000n);
         await f.paidFromWallet(order);

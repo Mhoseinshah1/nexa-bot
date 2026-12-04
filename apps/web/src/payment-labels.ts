@@ -157,6 +157,7 @@ export const CUSTOMER_NOTIFICATION_KIND_NAMES: Readonly<Record<CustomerNotificat
     INCIDENT_NOTICE: 'web.pay_notice_incident_notice',
     WALLET_ADMIN_CREDITED: 'web.pay_notice_wallet_admin_credited',
     WALLET_ADMIN_DEBITED: 'web.pay_notice_wallet_admin_debited',
+    REFERRAL_COMMISSION_CREDITED: 'web.feature_referral_commission_notice_title',
     ACCOUNT_UNBLOCKED: 'web.pay_notice_account_unblocked',
     SERVICE_TRAFFIC_ADDED: 'web.pay_notice_service_traffic_added',
     SERVICE_TIME_ADDED: 'web.pay_notice_service_time_added',
