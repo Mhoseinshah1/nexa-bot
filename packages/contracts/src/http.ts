@@ -2285,6 +2285,15 @@ export type CustomerSummaryResponse = z.infer<typeof customerSummarySchema>;
  */
 export const customerSortSchema = z.enum(['newest', 'oldest', 'activity']);
 export type CustomerSort = z.infer<typeof customerSortSchema>;
+export type CustomerListOrder = CustomerSort | 'blocked';
+
+export function customerListOrder(
+  status: (typeof CUSTOMER_STATUSES)[number] | null | undefined,
+  sort?: CustomerSort,
+): CustomerListOrder {
+  return sort ?? (status === 'BLOCKED' ? 'blocked' : 'newest');
+}
+
 
 export const customerListQuerySchema = z.object({
   sort: customerSortSchema.optional(),
