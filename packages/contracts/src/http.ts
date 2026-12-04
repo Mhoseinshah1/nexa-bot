@@ -2283,7 +2283,11 @@ export type CustomerSummaryResponse = z.infer<typeof customerSummarySchema>;
  * on a Telegram id would be a way to enumerate ids, while a username is half-remembered
  * and a prefix is what an operator actually has.
  */
+export const customerSortSchema = z.enum(['newest', 'oldest', 'activity']);
+export type CustomerSort = z.infer<typeof customerSortSchema>;
+
 export const customerListQuerySchema = z.object({
+  sort: customerSortSchema.optional(),
   limit: z.coerce.number().int().positive().max(CUSTOMER_PAGE_MAX).optional(),
   cursor: z.string().max(512).optional(),
   /** Only rows from this source (the «منبع» filter). */
