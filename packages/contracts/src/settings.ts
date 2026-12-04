@@ -169,6 +169,7 @@ import {
   inlineButtonStylesSchema,
 } from './inline-buttons.js';
 import { paymentMethodAppearancesSchema } from './payment-method-appearance.js';
+import { CUSTOM_EMOJI_LIBRARY_SETTING_KEY, customEmojiLibrarySchema } from './appearance.js';
 import {
   FX_FRESH_TTL_SECONDS_DEFAULT,
   FX_FRESH_TTL_SECONDS_MAX,
@@ -2166,6 +2167,17 @@ export const SETTINGS = [
     defaultValue: {},
     configures: null,
     // Empty is not "no buttons": every button is then drawn without an icon.
+    zeroMeaning: 'LITERAL',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    consumer: 'ACTIVE',
+  },
+  {
+    key: CUSTOM_EMOJI_LIBRARY_SETTING_KEY,
+    description: 'The tenant’s reusable Telegram custom emoji IDs, names and Unicode fallbacks.',
+    schema: customEmojiLibrarySchema,
+    defaultValue: [],
+    configures: null,
     zeroMeaning: 'LITERAL',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',

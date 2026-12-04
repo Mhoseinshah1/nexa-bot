@@ -214,6 +214,24 @@ export function parseCustomEmojiMarkerBody(
   return { id: match[1] as string, fallback };
 }
 
+export const customEmojiLibraryEntrySchema = z
+  .object({
+    id: customEmojiIdSchema,
+    name: z.string().trim().min(1).max(64),
+    fallback: z
+      .string()
+      .trim()
+      .refine((value) => parseCustomEmojiMarkerBody(`1:${value}`) !== null),
+  })
+  .strict();
+
+export const customEmojiLibrarySchema = z
+  .array(customEmojiLibraryEntrySchema)
+  .max(100)
+  .refine((entries) => new Set(entries.map(({ id }) => id)).size === entries.length);
+export type CustomEmojiLibraryEntry = z.infer<typeof customEmojiLibraryEntrySchema>;
+export const CUSTOM_EMOJI_LIBRARY_SETTING_KEY = 'bot.custom_emoji_library';
+
 /** The part of a Telegram `MessageEntity` a capture reads. Offsets are UTF-16 code units. */
 export interface CapturedEntity {
   readonly type: string;
@@ -268,6 +286,15 @@ export function descriptionPlainText(stored: string): string {
     const named = parseCustomEmojiMarkerBody(body);
     return named === null ? whole : named.fallback;
   });
+}
+
+/** The Unicode fallbacks for both appearance slots and directly supplied emoji IDs. */
+export function appearancePlainText(body: string): string {
+  return body.replace(STORED_CUSTOM_EMOJI, (whole, marker: string) =>
+    isAppearanceSlot(marker)
+      ? APPEARANCE_SLOT_FALLBACKS[marker]
+      : (parseCustomEmojiMarkerBody(marker)?.fallback ?? whole),
+  );
 }
 
 /** One custom emoji of an editable description, kept beside the text, never inside it. */
@@ -397,6 +424,7 @@ export const appearanceResponseSchema = z.object({
   operatorTelegramBound: z.boolean(),
   /** A configured raw keyboard icon can be checked even when every message slot is empty. */
   hasKeyboardEmojiIds: z.literal(true).optional(),
+  hasLibraryEmoji: z.literal(true).optional(),
 });
 export type AppearanceResponse = z.infer<typeof appearanceResponseSchema>;
 
