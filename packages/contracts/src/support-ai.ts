@@ -1470,6 +1470,41 @@ export const SUPPORT_AI_TEMPLATE_KEYS = {
   buttonOpenBot: 'bot.support.ai_button_open_bot',
 } as const;
 
+export const SUPPORT_AI_BUTTONS = {
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonHuman]: 'support',
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonYes]: 'feedback',
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonNo]: 'feedback',
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonBuy]: 'commerce',
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonRenew]: 'commerce',
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonAddTraffic]: 'commerce',
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonAddTime]: 'commerce',
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonChangeLocation]: 'services',
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonTrial]: 'commerce',
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonRotate]: 'services',
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonTopup]: 'payments',
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonServiceInBot]: 'services',
+  [SUPPORT_AI_TEMPLATE_KEYS.buttonOpenBot]: 'support',
+} as const;
+
+export const SUPPORT_AI_BUTTON_CATEGORIES = ['services', 'guides', 'payments', 'commerce', 'support', 'feedback'] as const;
+export type SupportAiButtonKey = keyof typeof SUPPORT_AI_BUTTONS;
+export type SupportAiButtonCategory = (typeof SUPPORT_AI_BUTTON_CATEGORIES)[number];
+export const supportAiButtonPolicySchema = z.object({
+  visible: z.boolean(),
+  categories: z.partialRecord(z.enum(SUPPORT_AI_BUTTON_CATEGORIES), z.boolean()),
+  buttons: z.partialRecord(
+    z.enum(Object.keys(SUPPORT_AI_BUTTONS) as SupportAiButtonKey[]),
+    z.object({ visible: z.boolean(), label: z.string().trim().min(1).max(64).nullable() }).strict(),
+  ),
+}).strict();
+export type SupportAiButtonPolicy = z.infer<typeof supportAiButtonPolicySchema>;
+export const DEFAULT_SUPPORT_AI_BUTTON_POLICY: SupportAiButtonPolicy = { visible: true, categories: {}, buttons: {} };
+
+export function supportAiButtonVisible(policy: SupportAiButtonPolicy, key: SupportAiButtonKey): boolean {
+  return policy.visible && policy.categories[SUPPORT_AI_BUTTONS[key]] !== false &&
+    policy.buttons[key]?.visible !== false;
+}
+
 /**
  * The bot flows a support-AI deep link opens, each an EXISTING flow of the bot (its own
  * intent), reached by `https://t.me/<bot>?start=<payload>`. The payload names the flow and, for

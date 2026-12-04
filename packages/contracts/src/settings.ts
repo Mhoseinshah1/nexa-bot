@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_SUPPORT_AI_BUTTON_POLICY, supportAiButtonPolicySchema } from './support-ai.js';
 import { OPERATIONAL_SEVERITIES } from './ports.js';
 import { PANEL_BALANCING_STRATEGIES } from './panels.js';
 import { ORDER_EXPIRY_MINUTES_MAX, ORDER_EXPIRY_MINUTES_MIN } from './commerce.js';
@@ -1228,6 +1229,17 @@ export const SETTINGS = [
       'changes itself. Off by default: replies are text only, as before.',
     schema: z.boolean(),
     defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'support.ai.button_policy',
+    description: 'Visibility and label overrides for the support assistant’s optional Telegram buttons.',
+    schema: supportAiButtonPolicySchema,
+    defaultValue: DEFAULT_SUPPORT_AI_BUTTON_POLICY,
     zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
