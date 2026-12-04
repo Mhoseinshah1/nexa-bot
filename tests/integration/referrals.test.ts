@@ -1110,6 +1110,15 @@ describe('the referral program: attribution, the promise, the credit and its rev
       });
       await ctx.container.referralCommissions.settle(tenantA, order.id);
       expect(await f.balance(referrer)).toBe(7_000n);
+      await ctx.container.relay.processBatch();
+      expect(
+        (
+          await db.execute(sql`
+        SELECT id FROM customer_notifications
+        WHERE kind = 'REFERRAL_COMMISSION_CREDITED' AND subject_id = ${order.id}
+      `)
+        ).rows,
+      ).toEqual([]);
     });
 
     it('promises nothing on an order by a customer nobody referred', async () => {
@@ -1236,13 +1245,12 @@ describe('the referral program: attribution, the promise, the credit and its rev
     });
 
     it.each([
-      { mirza: false, enabled: true, prospective: true, sends: true },
-      { mirza: true, enabled: true, prospective: true, sends: true },
-      { mirza: true, enabled: true, prospective: false, sends: false },
-      { mirza: false, enabled: false, prospective: true, sends: false },
+      { mirza: false, enabled: true },
+      { mirza: true, enabled: true },
+      { mirza: false, enabled: false },
     ])(
-      'queues the notice only for a new eligible credit ($mirza, $enabled, $prospective)',
-      async ({ mirza, enabled, prospective, sends }) => {
+      'queues the notice only for a new eligible credit (Mirza: $mirza, enabled: $enabled)',
+      async ({ mirza, enabled }) => {
         await f.program();
         if (!enabled) {
           const flag = (await ctx.container.featureFlags.list(tenantA, owner)).find(
@@ -1267,11 +1275,6 @@ describe('the referral program: attribution, the promise, the credit and its rev
         }
         const order = await f.confirmed(referee, 100_000n);
         await f.paidFromWallet(order);
-        if (!prospective) {
-          await ctx.container.database.db.execute(sql`
-          UPDATE order_referral_commissions SET notify_on_earn = false WHERE order_id = ${order.id}
-        `);
-        }
         const notices = async () =>
           (
             await ctx.container.database.db.execute(sql`
@@ -1288,16 +1291,25 @@ describe('the referral program: attribution, the promise, the credit and its rev
         await ctx.container.relay.processBatch();
         await ctx.container.relay.processBatch();
         expect(await notices()).toEqual(
-          sends
+          enabled
             ? [{ tenant_id: tenantA.tenantId, customer_id: referrer, subject_id: order.id }]
             : [],
         );
         expect(notificationButtons('REFERRAL_COMMISSION_CREDITED', {})).toMatchObject([
           { inline: 'wallet.open' },
         ]);
-        if (sends) {
+        if (enabled) {
           await f.adjust(referrer, 'CREDIT', 5_000n);
+          ctx.container.setInstallationTenant(tenantA.tenantId);
           await ctx.container.customerNotificationLoop.tick();
+          expect(
+            (
+              await ctx.container.database.db.execute(sql`
+            SELECT state, attempts FROM customer_notifications
+            WHERE kind = 'REFERRAL_COMMISSION_CREDITED' AND subject_id = ${order.id}
+          `)
+            ).rows,
+          ).toEqual([{ state: 'DELIVERED', attempts: 1 }]);
           const notice = getMe.sent.find((message) => message.text.includes('پورسانت واریزشده'));
           expect(String(notice?.chat_id)).toBe('930001');
           expect(notice?.reply_markup?.inline_keyboard?.flat()).toHaveLength(1);
