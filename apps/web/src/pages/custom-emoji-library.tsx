@@ -10,7 +10,7 @@ import {
 import { fetchSettings, saveSetting } from '../api/client';
 import { t } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
-import { Banner, Button, Card, Field, Ltr } from '../ui/kit';
+import { Banner, Button, Card, ErrorRef, Field, Ltr, StateSwitch } from '../ui/kit';
 import { useUnsavedChanges } from '../ui/unsaved';
 import { messageFor } from './settings';
 
@@ -77,77 +77,82 @@ export function CustomEmojiLibrary({ mayEdit }: { readonly mayEdit: boolean }) {
 
   return (
     <Card title={t('web.emoji_library_title')} hint={t('web.emoji_library_hint')}>
-      <EmojiLibraryOptions id="appearance-custom-emoji-library" entries={entries} />
-      {settings.isError && <Banner tone="danger">{messageFor(settings.error)}</Banner>}
-      {save.isError && <Banner tone="danger">{messageFor(save.error)}</Banner>}
-      {entries.length > 0 && (
-        <ul>
-          {entries.map(({ id: customEmojiId, fallback, name }) => (
-            <li key={customEmojiId}>
-              {fallback} {name} <Ltr>{customEmojiId}</Ltr>{' '}
-              {mayEdit && row !== undefined && (
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={save.isPending}
-                  onClick={() =>
-                    save.mutate({
-                      value: entries.filter(({ id }) => id !== customEmojiId),
-                      expectedVersion: row.version,
-                    })
-                  }
-                >
-                  {t('web.emoji_library_remove')}
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {mayEdit && row !== undefined && (
-        <form
-          className="form-grid"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (proposed?.success && !save.isPending) {
-              save.mutate({ value: proposed.data, expectedVersion: row.version });
-            }
-          }}
-        >
-          <Field label={t('web.emoji_library_name')} htmlFor="emoji-library-name">
-            <input
-              id="emoji-library-name"
-              maxLength={64}
-              value={draft.name}
-              disabled={save.isPending}
-              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-            />
-          </Field>
-          <Field label={t('web.bc_custom_emoji_id')} htmlFor="emoji-library-id">
-            <input
-              id="emoji-library-id"
-              dir="ltr"
-              inputMode="numeric"
-              maxLength={32}
-              value={draft.id}
-              disabled={save.isPending}
-              onChange={(event) => setDraft({ ...draft, id: event.target.value })}
-            />
-          </Field>
-          <Field label={t('web.bc_emoji_fallback')} htmlFor="emoji-library-fallback">
-            <input
-              id="emoji-library-fallback"
-              maxLength={4}
-              value={draft.fallback}
-              disabled={save.isPending}
-              onChange={(event) => setDraft({ ...draft, fallback: event.target.value })}
-            />
-          </Field>
-          <Button type="submit" disabled={!proposed?.success || save.isPending}>
-            {t('web.emoji_library_save')}
-          </Button>
-        </form>
-      )}
+      <StateSwitch query={settings}>
+        <EmojiLibraryOptions id="appearance-custom-emoji-library" entries={entries} />
+        {save.isError && (
+          <Banner tone="danger">
+            {messageFor(save.error)} <ErrorRef error={save.error} />
+          </Banner>
+        )}
+        {entries.length > 0 && (
+          <ul>
+            {entries.map(({ id: customEmojiId, fallback, name }) => (
+              <li key={customEmojiId}>
+                {fallback} {name} <Ltr>{customEmojiId}</Ltr>{' '}
+                {mayEdit && row !== undefined && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={save.isPending}
+                    onClick={() =>
+                      save.mutate({
+                        value: entries.filter(({ id }) => id !== customEmojiId),
+                        expectedVersion: row.version,
+                      })
+                    }
+                  >
+                    {t('web.emoji_library_remove')}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {mayEdit && row !== undefined && (
+          <form
+            className="form-grid"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (proposed?.success && !save.isPending) {
+                save.mutate({ value: proposed.data, expectedVersion: row.version });
+              }
+            }}
+          >
+            <Field label={t('web.emoji_library_name')} htmlFor="emoji-library-name">
+              <input
+                id="emoji-library-name"
+                maxLength={64}
+                value={draft.name}
+                disabled={save.isPending}
+                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+              />
+            </Field>
+            <Field label={t('web.bc_custom_emoji_id')} htmlFor="emoji-library-id">
+              <input
+                id="emoji-library-id"
+                dir="ltr"
+                inputMode="numeric"
+                maxLength={32}
+                value={draft.id}
+                disabled={save.isPending}
+                onChange={(event) => setDraft({ ...draft, id: event.target.value })}
+              />
+            </Field>
+            <Field label={t('web.bc_emoji_fallback')} htmlFor="emoji-library-fallback">
+              <input
+                id="emoji-library-fallback"
+                maxLength={4}
+                value={draft.fallback}
+                disabled={save.isPending}
+                onChange={(event) => setDraft({ ...draft, fallback: event.target.value })}
+              />
+            </Field>
+            <Button type="submit" disabled={!proposed?.success || save.isPending}>
+              {t('web.emoji_library_save')}
+            </Button>
+          </form>
+        )}
+      </StateSwitch>
     </Card>
   );
 }
