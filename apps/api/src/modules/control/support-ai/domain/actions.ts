@@ -235,6 +235,7 @@ export interface PaymentCheckFact {
     readonly lines: readonly string[];
     readonly orderCode: string | null;
     readonly product: string | null;
+    readonly gateway: 'lateCompletion' | 'creationUnknown' | null;
     readonly provisioning: OperationState | null;
     readonly delivery: ServiceDeliveryState | null;
     readonly refunds: readonly { readonly state: RefundState; readonly amount: string }[];

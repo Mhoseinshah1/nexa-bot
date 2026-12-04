@@ -27,6 +27,10 @@ export const SUPPORT_ORDER_REFUNDED_FA = 'مبلغ سفارش بازپرداخت
 export const SUPPORT_INVESTIGATION_FA = {
   order: 'سفارش',
   product: 'محصول',
+  gateway: {
+    creationUnknown: 'نتیجهٔ ایجاد درخواست درگاه هنوز مشخص نیست.',
+    lateCompletion: 'پرداخت پس از بسته‌شدن درخواست درگاه گزارش شده و نیاز به بررسی دارد.',
+  },
   provisioning: {
     PLANNED: 'عملیات سرویس در صف است.',
     IN_FLIGHT: 'عملیات سرویس در حال انجام است.',

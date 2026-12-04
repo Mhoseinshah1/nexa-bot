@@ -712,6 +712,39 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).toContain('تأیید شده');
   });
 
+  it('reports ambiguous gateway creation using only the owned recorded attempt', async () => {
+    const id = ctx.container.ids.uuid();
+    await db().execute(sql`
+      INSERT INTO payments (id, tenant_id, customer_id, method, state, amount,
+                            currency, reference, gateway_provider, expires_at, code)
+      VALUES (${id}, ${SEED_IDS.tenantA}, ${customerId}, 'GATEWAY', 'PENDING', 250000,
+              'IRT', ${key('ref')}, 'TONPAYS', now() + interval '30 minutes', 'GTW23456')
+    `);
+    await db().execute(sql`
+      INSERT INTO gateway_invoices (payment_id, tenant_id, provider, provider_order_id,
+                                    creation_state, creation_error_code, provider_unit, sent_amount)
+      VALUES (${id}, ${SEED_IDS.tenantA}, 'TONPAYS', '1001234567', 'CREATE_UNKNOWN',
+              'SYNTHETIC_INTERNAL_ERROR', 'IRT', 250000)
+    `);
+    const reader = new DrizzleSupportAiToolReader({
+      db: db(),
+      filesOnly: { isFilesOnly: async () => false },
+      trials: { eligibleForSupportOffer: async () => false },
+      products: { findById: async () => null },
+    });
+    const unrelated = await fixtures.customer({ telegramUserId: STRANGER });
+    const lookup = (ownerId: string) =>
+      ctx.container.uow.run(scopeA, (tx) =>
+        reader.paymentsForCheck(scopeA, ownerId, new Date(0), tx, 'GTW23456'),
+      );
+    expect(await lookup(unrelated)).toEqual([]);
+    const owned = await lookup(customerId);
+    expect(owned).toMatchObject([
+      { state: 'PENDING', investigation: { gateway: 'creationUnknown' } },
+    ]);
+    expect(JSON.stringify(owned)).not.toMatch(/SYNTHETIC_INTERNAL_ERROR|1001234567/);
+  });
+
   it('reports recorded refund and delivery evidence without equating payment with delivery', async () => {
     const service = await liveService();
     await db().execute(sql`UPDATE services SET delivery_state = 'PENDING', delivered_at = NULL

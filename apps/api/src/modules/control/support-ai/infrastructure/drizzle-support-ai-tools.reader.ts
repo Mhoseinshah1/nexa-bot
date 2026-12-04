@@ -32,6 +32,7 @@ import {
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
+  gatewayInvoices,
   orders,
   payments,
   provisioningOperations,
@@ -145,6 +146,8 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         currency: payments.currency,
         method: payments.method,
         gatewayProvider: payments.gatewayProvider,
+        invoiceCreation: gatewayInvoices.creationState,
+        invoiceOutcome: gatewayInvoices.outcome,
         state: payments.state,
         createdAt: payments.createdAt,
         underReview: sql<boolean>`${underReviewCondition()}`,
@@ -156,6 +159,14 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
           eq(orders.tenantId, payments.tenantId),
           eq(orders.customerId, payments.customerId),
           eq(orders.id, payments.orderId),
+        ),
+      )
+      .leftJoin(
+        gatewayInvoices,
+        and(
+          eq(gatewayInvoices.tenantId, payments.tenantId),
+          eq(gatewayInvoices.paymentId, payments.id),
+          eq(gatewayInvoices.provider, payments.gatewayProvider),
         ),
       )
       .where(and(eq(payments.tenantId, tenantId), eq(payments.customerId, customerId), matching))
@@ -277,6 +288,12 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
       const investigation = {
         orderCode: row.orderCode,
         product: row.product,
+        gateway:
+          row.invoiceOutcome === 'LATE_COMPLETION'
+            ? ('lateCompletion' as const)
+            : row.invoiceOutcome === null && row.invoiceCreation === 'CREATE_UNKNOWN'
+              ? ('creationUnknown' as const)
+              : null,
         provisioning: operationStateSchema.safeParse(service?.operation).data ?? null,
         delivery: serviceDeliveryStateSchema.safeParse(service?.delivery).data ?? null,
         refunds: recordedRefunds,
@@ -338,6 +355,7 @@ function investigationLines(
   if (fact.orderCode !== null) lines.push(`${labels.order}: ${fact.orderCode}`);
   if (fact.product !== null)
     lines.push(`${labels.product}: ${redactOperatorText(fact.product).slice(0, 100)}`);
+  if (fact.gateway !== null) lines.push(labels.gateway[fact.gateway]);
   if (fact.provisioning !== null) lines.push(labels.provisioning[fact.provisioning]);
   if (fact.delivery !== null) lines.push(labels.delivery[fact.delivery]);
   for (const refund of fact.refunds) lines.push(`${labels.refund[refund.state]}: ${refund.amount}`);
