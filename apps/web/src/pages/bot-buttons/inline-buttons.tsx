@@ -343,6 +343,7 @@ export function InlineButtonsSection({
   const submission = useSubmissionKey();
   const iconSubmission = useSubmissionKey();
   const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, enabled: !denied });
+  const emojiLibrary = emojiLibraryEntries(settings.data);
   // R4 PR-F (F8): the preview follows the tenant's two rich-message switches. The features
   // page reads the same list under the same key and the same permission (`settings.view`).
   const features = useQuery({
@@ -743,6 +744,7 @@ export function InlineButtonsSection({
             typedIcon={currentIcons[openEntry.key] ?? ''}
             icon={inlineButtonIconOf(openEntry.key, canonicalIcons(currentIcons))}
             iconBad={badIcons.includes(openEntry.key)}
+            hasLibraryEmoji={emojiLibrary.length > 0}
             template={templateOf(openEntry.label)}
             mayEdit={mayEdit}
             mayViewTemplates={mayViewTemplates}
@@ -759,10 +761,7 @@ export function InlineButtonsSection({
             onClose={() => setOpen(null)}
           />
         )}
-        <EmojiLibraryOptions
-          id="inline-button-emoji-library"
-          entries={emojiLibraryEntries(settings.data)}
-        />
+        <EmojiLibraryOptions id="inline-button-emoji-library" entries={emojiLibrary} />
       </StateSwitch>
     </Card>
   );
@@ -780,6 +779,7 @@ function InlineButtonSheet({
   typedIcon,
   icon,
   iconBad,
+  hasLibraryEmoji,
   template,
   mayEdit,
   mayViewTemplates,
@@ -798,6 +798,7 @@ function InlineButtonSheet({
   typedIcon: string;
   icon: string | null;
   iconBad: boolean;
+  hasLibraryEmoji: boolean;
   template: TemplateViewResponse | undefined;
   mayEdit: boolean;
   mayViewTemplates: boolean;
@@ -865,7 +866,7 @@ function InlineButtonSheet({
             id={`ib-icon-${entry.key}`}
             type="text"
             inputMode="numeric"
-            list="inline-button-emoji-library"
+            list={hasLibraryEmoji ? 'inline-button-emoji-library' : undefined}
             dir="ltr"
             autoComplete="off"
             spellCheck={false}

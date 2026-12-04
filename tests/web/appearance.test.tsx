@@ -45,7 +45,7 @@ describe('the appearance page', () => {
     const newEntry = { id: ID, name: 'هدیه', fallback: '🎁' };
     const stored = setting({ key, version: 3, value: [old] });
     const api = stubApi([
-      route(),
+      route(view({ hasLibraryEmoji: true })),
       { url: '/settings', body: { settings: [stored] } },
       {
         url: `/settings/${key}`,
@@ -70,6 +70,12 @@ describe('the appearance page', () => {
         idempotencyKey: expect.any(String),
         value: [old, newEntry],
       }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: t('web.appearance_slot_payment') }));
+    const sheet = screen.getByRole('dialog', { name: t('web.appearance_slot_payment') });
+    expect(within(sheet).getByRole('combobox')).toHaveAttribute(
+      'list',
+      'appearance-custom-emoji-library',
     );
   });
 

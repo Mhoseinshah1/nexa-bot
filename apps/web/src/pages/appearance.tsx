@@ -297,6 +297,7 @@ export function AppearancePage({
           slot={opened}
           draft={draftOf(opened, drafts)}
           mayEdit={mayEdit}
+          hasLibraryEmoji={view?.hasLibraryEmoji === true}
           submission={slotSubmission}
           onDraft={(next) => setDrafts((all) => ({ ...all, [draftKey(opened)]: next }))}
           onSettled={() => {
@@ -390,6 +391,7 @@ function SlotSheet({
   slot,
   draft,
   mayEdit,
+  hasLibraryEmoji,
   submission,
   onDraft,
   onSettled,
@@ -398,6 +400,7 @@ function SlotSheet({
   slot: AppearanceSlotView;
   draft: SlotDraft;
   mayEdit: boolean;
+  hasLibraryEmoji: boolean;
   /** Held by the page (see `slotSubmission`). */
   submission: SubmissionKey;
   onDraft: (next: SlotDraft) => void;
@@ -519,7 +522,7 @@ function SlotSheet({
             className="input ltr mono appearance-id"
             dir="ltr"
             inputMode="numeric"
-            list="appearance-custom-emoji-library"
+            list={hasLibraryEmoji ? 'appearance-custom-emoji-library' : undefined}
             value={draft.customEmojiId}
             disabled={!mayEdit || busy}
             onChange={(event) => onDraft({ ...draft, customEmojiId: event.target.value })}

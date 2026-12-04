@@ -46,6 +46,7 @@ export function PaymentAppearanceCard({
   mayEdit: boolean;
 }) {
   const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
+  const emojiLibrary = emojiLibraryEntries(settings.data);
   const client = useQueryClient();
   const submission = useSubmissionKey();
   const rows = settings.data?.settings ?? [];
@@ -194,15 +195,12 @@ export function PaymentAppearanceCard({
                 id="payment-appearance-icon"
                 dir="ltr"
                 inputMode="numeric"
-                list={`payment-emoji-library-${method}`}
+                list={emojiLibrary.length > 0 ? `payment-emoji-library-${method}` : undefined}
                 value={current.icon}
                 disabled={!editable}
                 onChange={(event) => edit({ icon: asciiDigits(event.target.value).trim() })}
               />
-              <EmojiLibraryOptions
-                id={`payment-emoji-library-${method}`}
-                entries={emojiLibraryEntries(settings.data)}
-              />
+              <EmojiLibraryOptions id={`payment-emoji-library-${method}`} entries={emojiLibrary} />
             </Field>
           )}
           {row?.storedValueInvalid === true && (

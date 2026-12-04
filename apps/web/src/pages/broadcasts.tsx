@@ -921,7 +921,7 @@ function Composer({
                       dir="ltr"
                       inputMode="numeric"
                       maxLength={32}
-                      list="bc-custom-emoji-library"
+                      list={emojiLibrary.length > 0 ? 'bc-custom-emoji-library' : undefined}
                       value={textEmojiId}
                       onChange={(event) => {
                         const value = event.target.value;
@@ -1161,7 +1161,7 @@ function Composer({
                     dir="ltr"
                     inputMode="numeric"
                     maxLength={32}
-                    list="bc-custom-emoji-library"
+                    list={emojiLibrary.length > 0 ? 'bc-custom-emoji-library' : undefined}
                     pattern="[0-9]{1,32}"
                     value={button.customEmojiId ?? ''}
                     onChange={(event) => {
