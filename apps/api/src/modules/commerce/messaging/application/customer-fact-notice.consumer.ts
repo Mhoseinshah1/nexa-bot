@@ -1,3 +1,4 @@
+import { EVENT_PAYLOAD_SCHEMAS } from '@nexa/contracts';
 import type {
   CustomerNotificationKind,
   DomainEvent,
@@ -21,7 +22,7 @@ import type { CustomerNotifier } from './customer-notifier.js';
  * ## Which ledger movements, and only those
  *
  * `WalletEntryRecorded` is emitted for EVERY movement — a purchase, a refund, a commission, an
- * imported opening balance (`MIGRATION_OPENING_BALANCE`). Exactly two reasons are told here,
+ * imported opening balance (`MIGRATION_OPENING_BALANCE`). The manual adjustments told here are
  * `ADMIN_CREDIT` and `ADMIN_DEBIT`, the two `WalletService.adjust` writes and nothing else
  * does; every other reason, the import's above all, is ignored by this ALLOW-list, never by a
  * deny-list a new reason could slip past. Each direction has the owner's toggle (default ON),
@@ -62,6 +63,24 @@ export class CustomerFactNoticeConsumer implements EventConsumer {
         readonly entryId?: unknown;
         readonly customerId?: unknown;
       };
+      if (payload.reason === 'REFERRAL_COMMISSION') {
+        const parsed = EVENT_PAYLOAD_SCHEMAS.WalletEntryRecorded.safeParse(event.payload);
+        if (!parsed.success || parsed.data.direction !== 'CREDIT') return;
+        const { customerId, referralCommissionOrderId } = parsed.data;
+        // Only new prospective commissions carry this marker. Older outbox rows and
+        // commissions created by historical reconciliation never queue a notice.
+        if (referralCommissionOrderId === undefined) return;
+        if (!(await this.deps.flags.isEnabled(scope, 'referral_commission_notice', tx))) return;
+        await this.deps.notifier.notify(
+          scope,
+          customerId as UserId,
+          'REFERRAL_COMMISSION_CREDITED',
+          referralCommissionOrderId,
+          this.deps.clock.now(),
+          tx,
+        );
+        return;
+      }
       if (
         typeof payload.reason !== 'string' ||
         !Object.hasOwn(WALLET_ADMIN_NOTICE, payload.reason)

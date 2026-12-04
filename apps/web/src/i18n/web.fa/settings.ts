@@ -500,6 +500,11 @@ export const WEB_FA_SETTINGS = {
   'web.feature_terms_reprompt_confirm_question': 'پذیرش دوباره پس از هر نسخهٔ تازه روشن شود؟',
   'web.feature_terms_reprompt_confirm_detail':
     'از همین لحظه، تا وقتی الزام پذیرش روشن است، هر مشتری‌ای که نسخهٔ فعلی را نپذیرفته — حتی اگر نسخهٔ قبلی را پذیرفته باشد — تا پذیرش آن نمی‌تواند از ربات استفاده کند.',
+  'web.feature_referral_commission_notice_off_effect':
+    'پیام واریز پورسانت برای معرف فرستاده نمی‌شود.',
+  'web.feature_referral_commission_notice_title': 'اطلاع واریز پورسانت معرفی',
+  'web.feature_referral_commission_notice_summary':
+    'پس از واریز پورسانت خرید جدید، مبلغ خرید و موجودی کیف پول برای معرف فرستاده می‌شود.',
   'web.feature_wallet_admin_credit_notice_title': 'پیام افزایش موجودی دستی به مشتری',
   'web.feature_wallet_admin_credit_notice_summary':
     'وقتی ادمین کیف پول مشتری را دستی شارژ می‌کند، به مشتری مبلغ و موجودی جدید گفته می‌شود؛ دلیل فقط اگر «نمایش دلیل به مشتری» زده شده باشد. برای موجودی منتقل‌شده از ربات قبلی هرگز پیامی فرستاده نمی‌شود.',

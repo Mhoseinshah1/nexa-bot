@@ -207,6 +207,7 @@ export class ReferralCommissionService {
               reason: entry.reason,
               amountMinor: entry.amount.amountMinor.toString(),
               currency: entry.amount.currency,
+              ...(commission.notifyOnEarn === true ? { referralCommissionOrderId: orderId } : {}),
             },
           });
         }

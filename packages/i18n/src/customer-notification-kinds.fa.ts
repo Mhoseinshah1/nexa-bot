@@ -52,6 +52,7 @@ export const CUSTOMER_NOTIFICATION_KIND_NAMES_FA: Readonly<
   DIRECT_MESSAGE: 'پیام مستقیم',
   DIRECT_MESSAGE_MEDIA: 'پیام مستقیم با رسانه',
   INCIDENT_NOTICE: 'اطلاعیهٔ رخداد',
+  REFERRAL_COMMISSION_CREDITED: 'واریز پورسانت معرفی',
   WALLET_ADMIN_CREDITED: 'افزایش دستی موجودی',
   WALLET_ADMIN_DEBITED: 'کسر دستی موجودی',
   ACCOUNT_UNBLOCKED: 'رفع مسدودی حساب',

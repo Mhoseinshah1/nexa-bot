@@ -7089,6 +7089,34 @@ export function createContainer(
       refundFigures: walletRepository,
       // R4 A5: an administrator's adjustment, read from its own ledger entry.
       adminAdjustments: walletRepository,
+      referralCommission: async (scope, customerId, orderId) => {
+        if (!(await featureFlagResolver.isEnabled(scope, 'referral_commission_notice')))
+          return null;
+        const commission = await referralCommissionRepository.findByOrder(scope, orderId);
+        if (
+          commission?.state !== 'EARNED' ||
+          commission.notifyOnEarn !== true ||
+          commission.referrerId !== customerId ||
+          commission.earnedEntryId === null
+        )
+          return null;
+        const entry = await walletRepository.findByReference(scope, `${orderId}:referral`);
+        if (
+          entry === null ||
+          entry.id !== commission.earnedEntryId ||
+          entry.customerId !== customerId ||
+          entry.reason !== 'REFERRAL_COMMISSION' ||
+          entry.direction !== 'CREDIT'
+        )
+          return null;
+        const balance = await walletRepository.balanceOf(scope, customerId, entry.amount.currency);
+        return {
+          purchase: commission.basis,
+          percent: commission.percent,
+          amount: entry.amount,
+          balance: money(balance.amountMinor, balance.currency),
+        };
+      },
       // The rejection's reason (File 01 §7), from the payment's own row.
       rejectionReasons: paymentRepository,
       // The same repository, for the same reason: the three payment-credit sentences

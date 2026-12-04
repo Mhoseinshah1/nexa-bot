@@ -19,6 +19,7 @@ import {
   type TicketAttachmentKind,
   type TicketReplyFileMimeType,
   type TenantContext,
+  type UserId,
   type UnitOfWork,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
@@ -601,6 +602,11 @@ export interface CustomerNotificationDeps {
       steps?: readonly TelegramWizardStep[],
     ): Promise<CustomerSendResult | OrderScreenWait | null>;
   };
+  readonly referralCommission?: (
+    scope: TenantContext,
+    customerId: UserId,
+    orderId: string,
+  ) => Promise<{ purchase: Money; percent: number; amount: Money; balance: Money } | null>;
   /**
    * R4 A5: what `WALLET_ADMIN_CREDITED` / `WALLET_ADMIN_DEBITED` render, read at send time from
    * the ledger entry the notification names — a reader, not a payload (ADR 0030 §1). Null when
@@ -1070,6 +1076,12 @@ export class CustomerNotificationService {
      * the ADMIN_CREDIT/ADMIN_DEBIT entry the row names. Null — nothing sent — when the entry is
      * not an administrative adjustment of the kind's own direction.
      */
+    if (row.kind === 'REFERRAL_COMMISSION_CREDITED') {
+      const values = await this.deps.referralCommission?.(scope, row.customerId, row.subjectId);
+      return values == null
+        ? null
+        : { values, buttons: this.deps.buttonsFor?.(row.kind, {}) ?? [] };
+    }
     if (row.kind === 'WALLET_ADMIN_CREDITED' || row.kind === 'WALLET_ADMIN_DEBITED') {
       if (this.deps.adminAdjustments === undefined) return null;
       const facts = await this.deps.adminAdjustments.adminAdjustmentFor(scope, row.subjectId);

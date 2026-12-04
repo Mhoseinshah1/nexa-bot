@@ -25,7 +25,7 @@ import {
   type TenantContext,
   type UserId,
 } from '@nexa/contracts';
-import { CATALOGUE_FA } from '@nexa/i18n';
+import { CATALOGUE_FA, formatMoney } from '@nexa/i18n';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import type { Container } from '../../apps/api/src/container';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
@@ -46,7 +46,8 @@ import {
   testConfig,
   type TestContext,
 } from './harness';
-import { bodyWithoutRtlMarks } from '../support/customer-text';
+import { notificationButtons } from '../../apps/api/src/surfaces/telegram/runtime/keyboards';
+import { bodyWithoutRtlMarks, withoutRtlMarks } from '../support/customer-text';
 
 /**
  * The referral program, from the link a customer arrives through to the commission their
@@ -82,14 +83,29 @@ const BOT_A_USERNAME = 'acme_store_bot';
 interface FakeGetMe {
   readonly url: string;
   username: string | null;
+  readonly sent: {
+    chat_id: string | number;
+    text: string;
+    reply_markup?: { inline_keyboard?: unknown[][] };
+  }[];
   close(): Promise<void>;
 }
 
 async function fakeGetMe(): Promise<FakeGetMe> {
-  const fake = { username: BOT_A_USERNAME as string | null };
+  const fake = { username: BOT_A_USERNAME as string | null, sent: [] as FakeGetMe['sent'] };
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    request.resume();
+    let body = '';
+    request.setEncoding('utf8');
+    request.on('data', (chunk: string) => {
+      body += chunk;
+    });
     request.on('end', () => {
+      if (request.url?.endsWith('/sendMessage')) {
+        fake.sent.push(JSON.parse(body) as FakeGetMe['sent'][number]);
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ ok: true, result: { message_id: fake.sent.length } }));
+        return;
+      }
       if (fake.username === null) {
         response.writeHead(401, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ ok: false, error_code: 401, description: 'Unauthorized' }));
@@ -533,6 +549,7 @@ describe('the referral program: attribution, the promise, the credit and its rev
 
   beforeEach(async () => {
     getMe.username = BOT_A_USERNAME;
+    getMe.sent.length = 0;
     await ctx.reset();
     panelA = ctx.container.ids.uuid();
     await ctx.container.database.db.execute(sql`
@@ -1217,6 +1234,77 @@ describe('the referral program: attribution, the promise, the credit and its rev
         0n,
       );
     });
+
+    it.each([
+      { mirza: false, enabled: true, prospective: true, sends: true },
+      { mirza: true, enabled: true, prospective: true, sends: true },
+      { mirza: true, enabled: true, prospective: false, sends: false },
+      { mirza: false, enabled: false, prospective: true, sends: false },
+    ])(
+      'queues the notice only for a new eligible credit ($mirza, $enabled, $prospective)',
+      async ({ mirza, enabled, prospective, sends }) => {
+        await f.program();
+        if (!enabled) {
+          const flag = (await ctx.container.featureFlags.list(tenantA, owner)).find(
+            (entry) => entry.key === 'referral_commission_notice',
+          )!;
+          await ctx.container.featureFlags.set(tenantA, owner, {
+            key: 'referral_commission_notice',
+            enabled: false,
+            expectedVersion: flag.version,
+            idempotencyKey: 'disable-referral-commission-notice',
+          });
+        }
+        const { referrer, referee } = await f.referred();
+        if (mirza) {
+          await ctx.container.database.db.execute(sql`
+          UPDATE referrals SET source = 'MIRZA', source_ref = 'commission-notice-test'
+          WHERE tenant_id = ${tenantA.tenantId} AND referee_id = ${referee}
+        `);
+        }
+        const order = await f.confirmed(referee, 100_000n);
+        await f.paidFromWallet(order);
+        if (!prospective) {
+          await ctx.container.database.db.execute(sql`
+          UPDATE order_referral_commissions SET notify_on_earn = false WHERE order_id = ${order.id}
+        `);
+        }
+        const notices = async () =>
+          (
+            await ctx.container.database.db.execute(sql`
+        SELECT tenant_id, customer_id, subject_id FROM customer_notifications
+        WHERE kind = 'REFERRAL_COMMISSION_CREDITED'
+      `)
+          ).rows;
+        await ctx.container.relay.processBatch();
+        expect(await notices()).toEqual([]);
+        await f.deliver(order.id);
+        expect(await ctx.container.referralCommissions.settle(tenantA, order.id)).toBe(true);
+        expect(await f.balance(referrer)).toBe(10_000n);
+        expect(await notices()).toEqual([]);
+        await ctx.container.relay.processBatch();
+        await ctx.container.relay.processBatch();
+        expect(await notices()).toEqual(
+          sends
+            ? [{ tenant_id: tenantA.tenantId, customer_id: referrer, subject_id: order.id }]
+            : [],
+        );
+        expect(notificationButtons('REFERRAL_COMMISSION_CREDITED', {})).toMatchObject([
+          { inline: 'wallet.open' },
+        ]);
+        if (sends) {
+          await f.adjust(referrer, 'CREDIT', 5_000n);
+          await ctx.container.customerNotificationLoop.tick();
+          const notice = getMe.sent.find((message) => message.text.includes('پورسانت واریزشده'));
+          expect(String(notice?.chat_id)).toBe('930001');
+          expect(notice?.reply_markup?.inline_keyboard?.flat()).toHaveLength(1);
+          expect(withoutRtlMarks(notice!.text)).toContain(formatMoney(money(100_000n, 'IRT')));
+          expect(withoutRtlMarks(notice!.text)).toContain(formatMoney(money(10_000n, 'IRT')));
+          expect(withoutRtlMarks(notice!.text)).toContain(formatMoney(money(15_000n, 'IRT')));
+          expect(notice!.text).not.toContain('930002');
+        }
+      },
+    );
 
     it('counts only an operation of the type the order BOUGHT as delivery', async () => {
       await f.program();

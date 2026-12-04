@@ -479,6 +479,16 @@ export const FEATURE_PRESENTATION: Readonly<Record<FeatureFlagKey, FeaturePresen
     },
   },
   // R4 A5: switching either off silently stops telling customers about a manual adjustment.
+  referral_commission_notice: {
+    title: 'web.feature_referral_commission_notice_title',
+    summary: 'web.feature_referral_commission_notice_summary',
+    category: 'sales',
+    where: ['bot'],
+    offEffect: 'web.feature_referral_commission_notice_off_effect',
+    related: { path: '/users', label: 'web.nav_users' },
+    disableEffect: 'web.feature_referral_commission_notice_off_effect',
+    confirmEnable: null,
+  },
   wallet_admin_credit_notice: {
     title: 'web.feature_wallet_admin_credit_notice_title',
     summary: 'web.feature_wallet_admin_credit_notice_summary',

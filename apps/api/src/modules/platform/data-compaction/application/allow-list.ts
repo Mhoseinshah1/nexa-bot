@@ -200,6 +200,7 @@ export const CUSTOMER_NOTIFICATION_COMPACTION: Readonly<
   REFUND_COMPLETED: MONEY,
   WALLET_ADMIN_CREDITED: MONEY,
   WALLET_ADMIN_DEBITED: MONEY,
+  REFERRAL_COMMISSION_CREDITED: MONEY,
   WALLET_MASS_CREDITED: {
     compact: 'NEVER',
     reason: 'A mass credit (money); the bulk operation report joins these rows.',

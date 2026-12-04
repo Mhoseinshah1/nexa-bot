@@ -430,6 +430,7 @@ export class ReferralProgram {
         scope: commissionScope,
         percent: terms.percent,
         basis: total,
+        notifyOnEarn: true,
         amount: money(amount, total.currency),
         now,
       },
