@@ -17,6 +17,7 @@ import {
   isSourcedBroadcastKind,
   isBroadcastActionButton,
   validateTemplateBody,
+  parseCustomEmojiMarkerBody,
   type ActorContext,
   type AudiencePreview,
   type AuditWriter,
@@ -191,7 +192,14 @@ export function broadcastBodyIssues(kind: BroadcastContentKind, body: string): r
   if (isSourcedBroadcastKind(kind)) return [];
   const max = kind === 'TEXT' ? BROADCAST_TEXT_MAX_LENGTH : BROADCAST_CAPTION_MAX_LENGTH;
   return validateTemplateBody({ ...BROADCAST_BODY_DEFINITION, maxLength: max }, body)
-    .filter((issue) => !(kind !== 'TEXT' && issue.kind === 'EMPTY'))
+    .filter(
+      (issue) =>
+        !(kind !== 'TEXT' && issue.kind === 'EMPTY') &&
+        !(
+          issue.kind === 'UNKNOWN_ICON' &&
+          parseCustomEmojiMarkerBody(issue.token?.slice('icon:'.length) ?? '') !== null
+        ),
+    )
     .map((issue) => (issue.token === undefined ? issue.kind : `${issue.kind}:${issue.token}`));
 }
 

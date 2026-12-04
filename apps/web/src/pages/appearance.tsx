@@ -24,6 +24,7 @@ import { t, type WebKey } from '../i18n/web.fa';
 import { APPEARANCE_SLOT_LABEL as SLOT_LABEL } from '../appearance-labels';
 import { messageFor } from './settings';
 import { CategoryColorsSection } from './category-colors';
+import { CustomEmojiLibrary } from './custom-emoji-library';
 import { QrTemplateSection } from './qr-template';
 import {
   Badge,
@@ -264,15 +265,17 @@ export function AppearancePage({
                 <TestCard
                   bots={view.bots}
                   operatorTelegramBound={view.operatorTelegramBound}
-                  configured={view.slots.some(
-                    (slot) => slot.enabled && slot.customEmojiId !== null,
-                  )}
+                  configured={
+                    view.hasLibraryEmoji === true ||
+                    view.slots.some((slot) => slot.enabled && slot.customEmojiId !== null)
+                  }
                   hasKeyboardEmojiIds={view.hasKeyboardEmojiIds === true}
                   mayEdit={mayEdit}
                 />
               </div>
             )}
           </StateSwitch>
+          <CustomEmojiLibrary mayEdit={mayEdit} />
         </div>
         {/* UX Batch 01, item 2: its own reads, so an appearance failure does not hide it. */}
         <div hidden={tab !== 'colors'}>
@@ -516,6 +519,7 @@ function SlotSheet({
             className="input ltr mono appearance-id"
             dir="ltr"
             inputMode="numeric"
+            list="appearance-custom-emoji-library"
             value={draft.customEmojiId}
             disabled={!mayEdit || busy}
             onChange={(event) => onDraft({ ...draft, customEmojiId: event.target.value })}

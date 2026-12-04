@@ -5,6 +5,7 @@ import type {
   BotInstanceId,
   CustomerNotificationKind,
   CustomerNotificationState,
+  EditableEmoji,
   InlineButtonKey,
   InlineButtonStyle,
   Money,
@@ -683,6 +684,7 @@ export interface AppearanceProbeMessage {
   readonly templateKey: TemplateKey;
   readonly verifyEmojiIds?: boolean;
   readonly buttonEmojiIds?: readonly string[];
+  readonly testEmoji?: EditableEmoji;
 }
 
 /**

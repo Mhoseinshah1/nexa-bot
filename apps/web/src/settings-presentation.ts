@@ -153,6 +153,7 @@ export const SETTINGS_MANAGED_ELSEWHERE: readonly SettingKey[] = [
   'bot.inline_buttons',
   // Phase 2 Item 3: the inline buttons' optional premium icons, beside their styles.
   'bot.inline_button_icons',
+  'bot.custom_emoji_library',
   'bot.payment_method_appearance',
   // UX Batch 01, item 2: each category's colour, on «🎨 ظاهر ربات» beside the categories.
   'bot.category_colors',
@@ -817,6 +818,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
   'bot.inline_button_icons': {
     title: 'web.setting_bot_inline_button_icons',
     description: 'web.setting_bot_inline_button_icons_desc',
+    group: 'support',
+    control: { kind: 'text' },
+  },
+  'bot.custom_emoji_library': {
+    title: 'web.emoji_library_title',
+    description: 'web.emoji_library_hint',
     group: 'support',
     control: { kind: 'text' },
   },

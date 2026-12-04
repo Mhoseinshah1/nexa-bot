@@ -44,6 +44,7 @@ import {
   appearanceFallbackText,
   decorateAppearance,
   keyboardAppearance,
+  mayCarryCustomEmoji,
   NO_DECORATION,
   type AppearanceDecoration,
   type DecoratedText,
@@ -143,12 +144,16 @@ export function broadcastTelegramButton(
 ): TelegramButton {
   const slot = button.appearanceSlot;
   const glyph = slot === undefined ? undefined : APPEARANCE_SLOT_FALLBACKS[slot];
-  const id = slot === undefined ? undefined : keyboardAppearance(decoration).customEmoji.get(slot);
+  const keyboard = keyboardAppearance(decoration);
+  const customId = mayCarryCustomEmoji(keyboard) ? button.customEmojiId : undefined;
+  const slotId = slot === undefined ? undefined : keyboard.customEmoji.get(slot);
   const label = broadcastButtonFallbackLabel(button);
+  const id = customId ?? slotId;
+  const iconText = glyph !== undefined && label !== glyph ? label.slice(glyph.length + 1) : label;
   const visual =
-    id === undefined || glyph === undefined || label === glyph
+    id === undefined || (customId === undefined && label === glyph)
       ? { text: label }
-      : { text: label.slice(glyph.length + 1), iconCustomEmojiId: id, fallbackText: label };
+      : { text: iconText, iconCustomEmojiId: id, fallbackText: label };
   return isBroadcastActionButton(button)
     ? { ...visual, data: broadcastActionCallbackData(button.action) }
     : { ...visual, url: button.url };
@@ -300,7 +305,7 @@ export class TelegramBroadcastTransport implements BroadcastTransport {
     const botId = request.botInstanceId as BotInstanceId;
     const appearance = this.outboundAppearance;
     const configuredButtons = rendered.buttons.some(
-      (button) => button.appearanceSlot !== undefined,
+      (button) => button.appearanceSlot !== undefined || button.customEmojiId !== undefined,
     );
     const decoration =
       appearance === undefined || (!configuredButtons && !rendered.text.includes('{icon:'))

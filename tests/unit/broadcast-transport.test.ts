@@ -2,7 +2,9 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { money, type TenantContext } from '@nexa/contracts';
+import { broadcastBodyIssues } from '../../apps/api/src/modules/commerce/broadcasts/application/broadcast.service';
 import {
+  broadcastTelegramButton,
   classify,
   classifyPin,
   TelegramBroadcastTransport,
@@ -124,6 +126,42 @@ describe('classify on a forward or copy (D2-F1)', () => {
 });
 
 describe('TelegramBroadcastTransport', () => {
+  it('validates raw text and caption emoji while rejecting malformed markers', () => {
+    for (const kind of ['TEXT', 'VIDEO'] as const) {
+      expect(broadcastBodyIssues(kind, '🎁 سلام {icon:1234567890123456789:✅}')).toEqual([]);
+      expect(broadcastBodyIssues(kind, 'سلام {icon:not-an-id:✅}')).toEqual([
+        'UNKNOWN_ICON:icon:not-an-id:✅',
+      ]);
+    }
+  });
+
+  it('gates direct URL and callback icons on the sending bot’s keyboard capability', () => {
+    const customEmojiId = '1234567890123456789';
+    const buttons = [
+      { label: 'سایت', url: 'https://example.test', customEmojiId },
+      { label: 'ادامه', action: 'CATALOG' as const, customEmojiId },
+    ];
+    const eligible = { customEmoji: new Map(), eligible: true };
+    const noKeyboard = { ...eligible, keyboard: { customEmoji: new Map(), eligible: false } };
+    expect(buttons.map((button) => broadcastTelegramButton(button, eligible))).toEqual([
+      {
+        text: 'سایت',
+        url: 'https://example.test',
+        iconCustomEmojiId: customEmojiId,
+        fallbackText: 'سایت',
+      },
+      {
+        text: 'ادامه',
+        data: 'bc:CATALOG',
+        iconCustomEmojiId: customEmojiId,
+        fallbackText: 'ادامه',
+      },
+    ]);
+    expect(buttons.map((button) => broadcastTelegramButton(button, noKeyboard))).toEqual([
+      { text: 'سایت', url: 'https://example.test' },
+      { text: 'ادامه', data: 'bc:CATALOG' },
+    ]);
+  });
   let server: Server;
   let base: string;
   /** When set, the fake Bot API answers 400 with this description. */
@@ -205,7 +243,7 @@ describe('TelegramBroadcastTransport', () => {
         botInstanceId: 'bot',
         rendered: {
           contentKind: kind,
-          text: '🎁 سلام {icon:success}',
+          text: '🎁 سلام {icon:success} {icon:9876543210987654321:🧪}',
           buttons: [{ label: '✅ ادامه', action: 'CATALOG', appearanceSlot: 'success' }],
           source: null,
         },
@@ -219,6 +257,12 @@ describe('TelegramBroadcastTransport', () => {
       length: '✅'.length,
       custom_emoji_id: '1234567890123456789',
     };
+    const direct = {
+      type: 'custom_emoji',
+      offset: '🎁 سلام ✅ '.length,
+      length: '🧪'.length,
+      custom_emoji_id: '9876543210987654321',
+    };
     const replyMarkup = {
       inline_keyboard: [
         [
@@ -231,13 +275,13 @@ describe('TelegramBroadcastTransport', () => {
       ],
     };
     expect(JSON.parse(received[0]?.body ?? '{}')).toMatchObject({
-      text: '🎁 سلام ✅',
-      entities: [entity],
+      text: '🎁 سلام ✅ 🧪',
+      entities: [entity, direct],
       reply_markup: replyMarkup,
     });
     expect(JSON.parse(received[1]?.body ?? '{}')).toMatchObject({
-      caption: '🎁 سلام ✅',
-      caption_entities: [entity],
+      caption: '🎁 سلام ✅ 🧪',
+      caption_entities: [entity, direct],
       reply_markup: replyMarkup,
     });
     expect(JSON.parse(received[1]?.body ?? '{}')).not.toHaveProperty('parse_mode');

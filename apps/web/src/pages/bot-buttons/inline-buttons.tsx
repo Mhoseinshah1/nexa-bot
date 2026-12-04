@@ -18,6 +18,7 @@ import {
   type TemplateViewResponse,
 } from '@nexa/contracts';
 import { fetchFeatureFlags, fetchSettings, saveSetting } from '../../api/client';
+import { EmojiLibraryOptions, emojiLibraryEntries } from '../custom-emoji-library';
 import { t, type WebKey } from '../../i18n/web.fa';
 import { useSubmissionKey } from '../../submission-key';
 import {
@@ -758,6 +759,10 @@ export function InlineButtonsSection({
             onClose={() => setOpen(null)}
           />
         )}
+        <EmojiLibraryOptions
+          id="inline-button-emoji-library"
+          entries={emojiLibraryEntries(settings.data)}
+        />
       </StateSwitch>
     </Card>
   );
@@ -860,6 +865,7 @@ function InlineButtonSheet({
             id={`ib-icon-${entry.key}`}
             type="text"
             inputMode="numeric"
+            list="inline-button-emoji-library"
             dir="ltr"
             autoComplete="off"
             spellCheck={false}

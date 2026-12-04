@@ -16,12 +16,15 @@ import {
   BROADCAST_TITLE_MAX_LENGTH,
   BROADCAST_ACTIONS,
   BROADCAST_PLACEHOLDER_TOKENS,
+  appearancePlainText,
   broadcastButtonFallbackLabel,
   broadcastMediaType,
   broadcastOutcome,
+  customEmojiMarker,
   isAppearanceSlot,
   isBroadcastActionButton,
   isSourcedBroadcastKind,
+  parseCustomEmojiMarkerBody,
   type AudiencePreview,
   type AppearanceSlot,
   type BroadcastAction,
@@ -49,6 +52,7 @@ import {
   fetchBroadcastRecipients,
   fetchBroadcasts,
   fetchFeatureFlags,
+  fetchSettings,
   launchBroadcast,
   previewBroadcast,
   removeBroadcastMedia,
@@ -70,6 +74,7 @@ import { APPEARANCE_SLOT_LABEL } from '../appearance-labels';
 import { RecordLink, recordHref } from '../ui/record-ref';
 import { navigate, setQuery, useLinkHandler, type Route } from '../router';
 import { useSubmissionKey } from '../submission-key';
+import { EmojiLibraryOptions, emojiLibraryEntries } from './custom-emoji-library';
 import {
   Badge,
   Banner,
@@ -393,14 +398,20 @@ export function BroadcastsPage({
 }
 
 /** A new broadcast: the composer with nothing in it. */
-export function BroadcastNewPage({ maySend }: { maySend: boolean }) {
+export function BroadcastNewPage({
+  maySend,
+  mayViewAppearance = false,
+}: {
+  maySend: boolean;
+  mayViewAppearance?: boolean;
+}) {
   if (!maySend) {
     return <PermissionDeniedState />;
   }
   return (
     <>
       <PageHead title={t('web.bc_new')} />
-      <Composer record={null} />
+      <Composer record={null} mayViewAppearance={mayViewAppearance} />
     </>
   );
 }
@@ -415,6 +426,7 @@ export interface ComposerButton {
   url: string;
   action: BroadcastAction;
   appearanceSlot?: AppearanceSlot | undefined;
+  customEmojiId?: string | undefined;
 }
 
 /** A composer button as the API takes it. */
@@ -422,6 +434,7 @@ export function wireButton(button: ComposerButton): BroadcastButton {
   const visual = {
     label: button.label.trim(),
     ...(button.appearanceSlot === undefined ? {} : { appearanceSlot: button.appearanceSlot }),
+    ...(button.customEmojiId?.trim() ? { customEmojiId: button.customEmojiId.trim() } : {}),
   };
   return button.kind === 'ACTION'
     ? { ...visual, action: button.action }
@@ -429,7 +442,11 @@ export function wireButton(button: ComposerButton): BroadcastButton {
 }
 
 function composerButton(button: BroadcastButton): ComposerButton {
-  const visual = { label: button.label, appearanceSlot: button.appearanceSlot };
+  const visual = {
+    label: button.label,
+    appearanceSlot: button.appearanceSlot,
+    customEmojiId: button.customEmojiId,
+  };
   return isBroadcastActionButton(button)
     ? { ...visual, kind: 'ACTION', url: 'https://', action: button.action }
     : { ...visual, kind: 'URL', url: button.url, action: 'CATALOG' };
@@ -558,7 +575,9 @@ export function renderBroadcastPreview(
   if (DIGITS.test(sample.servicesActive.trim())) {
     values.servicesActive = Number(sample.servicesActive);
   }
-  return renderTemplateBody(BROADCAST_BODY_DEFINITION, body, values, undefined, presentation);
+  return appearancePlainText(
+    renderTemplateBody(BROADCAST_BODY_DEFINITION, body, values, undefined, presentation),
+  );
 }
 
 /**
@@ -603,13 +622,21 @@ export function defaultSample(): SampleRecipient {
 function Composer({
   record,
   onDirtyChange,
+  mayViewAppearance,
 }: {
   record: BroadcastResponseItem | null;
   onDirtyChange?: (dirty: boolean) => void;
+  mayViewAppearance: boolean;
 }) {
   const [state, setState] = useState<ComposerState>(() => initial(record));
   const presentation = useBroadcastPresentation();
   const richOn = useRichMessagesOn();
+  const settings = useQuery({
+    queryKey: ['settings'],
+    queryFn: fetchSettings,
+    enabled: mayViewAppearance,
+  });
+  const emojiLibrary = mayViewAppearance ? emojiLibraryEntries(settings.data) : [];
   /*
    * The saved draft the edits are based on, and whose version a save names. PR #245 (Codex
    * CX2, review M1): when the server's draft moves on — a 409 re-read, another operator's
@@ -650,6 +677,7 @@ function Composer({
   const set = (patch: Partial<ComposerState>) => setState((current) => ({ ...current, ...patch }));
   const max =
     state.contentKind === 'TEXT' ? BROADCAST_TEXT_MAX_LENGTH : BROADCAST_CAPTION_MAX_LENGTH;
+  const firstButton = state.buttons[0];
   // A TEXT broadcast is a rich message only with «دکمه‌های داخل پیام» on: then its table is a
   // table and its buttons sit INSIDE the bubble; otherwise plain lines and buttons below.
   const inBubble = richOn && state.contentKind === 'TEXT';
@@ -662,9 +690,11 @@ function Composer({
     ));
   // R4 A6: the preview's sample recipient, and the chips' insertion at the caret.
   const [sample, setSample] = useState<SampleRecipient>(defaultSample);
+  const [textEmojiId, setTextEmojiId] = useState('');
+  const [textEmojiFallback, setTextEmojiFallback] = useState('');
+  const textEmoji = parseCustomEmojiMarkerBody(`${textEmojiId.trim()}:${textEmojiFallback.trim()}`);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
-  const insertToken = (token: BroadcastPlaceholderToken) => {
-    const text = `{${token}}`;
+  const insertBodyText = (text: string) => {
     const area = bodyRef.current;
     const at = area?.selectionStart ?? state.body.length;
     const end = area?.selectionEnd ?? at;
@@ -878,11 +908,49 @@ function Composer({
                       type="button"
                       className="chip bc-chip"
                       title={`{${token}}`}
-                      onClick={() => insertToken(token)}
+                      onClick={() => insertBodyText(`{${token}}`)}
                     >
                       {t(BROADCAST_PLACEHOLDER_LABELS[token])}
                     </button>
                   ))}
+                </div>
+                <div className="form-grid">
+                  <Field label={t('web.bc_custom_emoji_id')} htmlFor="bc-text-emoji-id">
+                    <input
+                      id="bc-text-emoji-id"
+                      dir="ltr"
+                      inputMode="numeric"
+                      maxLength={32}
+                      list="bc-custom-emoji-library"
+                      value={textEmojiId}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setTextEmojiId(value);
+                        const match = emojiLibrary.find(({ id }) => id === value);
+                        if (match !== undefined) setTextEmojiFallback(match.fallback);
+                      }}
+                    />
+                  </Field>
+                  <Field label={t('web.bc_emoji_fallback')} htmlFor="bc-text-emoji-fallback">
+                    <input
+                      id="bc-text-emoji-fallback"
+                      maxLength={4}
+                      value={textEmojiFallback}
+                      onChange={(event) => setTextEmojiFallback(event.target.value)}
+                    />
+                  </Field>
+                  <Button
+                    size="sm"
+                    type="button"
+                    disabled={textEmoji === null}
+                    onClick={() => {
+                      if (textEmoji !== null) {
+                        insertBodyText(customEmojiMarker(textEmoji.id, textEmoji.fallback));
+                      }
+                    }}
+                  >
+                    {t('web.bc_insert_emoji')}
+                  </Button>
                 </div>
                 <div className="bc-chips" role="group" aria-label={t('web.table_block_insert')}>
                   <button type="button" className="chip bc-chip" onClick={insertTableBlock}>
@@ -924,6 +992,10 @@ function Composer({
               {!inBubble && previewButtons}
             </div>
             <p className="muted small">{t('web.bc_preview_hint')}</p>
+            {(state.body.includes('{icon:') ||
+              state.buttons.some(
+                (button) => button.appearanceSlot !== undefined || Boolean(button.customEmojiId),
+              )) && <p className="muted small">{t('web.bc_emoji_test_hint')}</p>}
             {/*
               R4 A6: the sample recipient — typed here, drawn in the preview above and nowhere
               else; never saved, never sent.
@@ -1080,9 +1152,49 @@ function Composer({
                     ))}
                   </select>
                 </Field>
+                <Field
+                  label={t('web.bc_custom_emoji_id')}
+                  htmlFor={`bc-btn-custom-emoji-${String(index)}`}
+                >
+                  <input
+                    id={`bc-btn-custom-emoji-${String(index)}`}
+                    dir="ltr"
+                    inputMode="numeric"
+                    maxLength={32}
+                    list="bc-custom-emoji-library"
+                    pattern="[0-9]{1,32}"
+                    value={button.customEmojiId ?? ''}
+                    onChange={(event) => {
+                      const customEmojiId = event.target.value;
+                      set({
+                        buttons: state.buttons.map((item, at) =>
+                          at === index ? { ...item, customEmojiId } : item,
+                        ),
+                      });
+                    }}
+                  />
+                </Field>
               </div>
             ))}
             <div className="form-actions">
+              {state.buttons.length > 1 && firstButton !== undefined && (
+                <Button
+                  size="sm"
+                  type="button"
+                  disabled={firstButton.appearanceSlot === undefined && !firstButton.customEmojiId}
+                  onClick={() =>
+                    set({
+                      buttons: state.buttons.map((button) => ({
+                        ...button,
+                        appearanceSlot: firstButton.appearanceSlot,
+                        customEmojiId: firstButton.customEmojiId,
+                      })),
+                    })
+                  }
+                >
+                  {t('web.bc_apply_first_emoji')}
+                </Button>
+              )}
               <Button
                 size="sm"
                 icon="plus"
@@ -1109,6 +1221,7 @@ function Composer({
               )}
             </div>
           </div>
+          <EmojiLibraryOptions id="bc-custom-emoji-library" entries={emojiLibrary} />
         </FormSection>
       )}
 
@@ -2181,10 +2294,12 @@ export function BroadcastDetailPage({
   id,
   denied,
   maySend,
+  mayViewAppearance = false,
 }: {
   id: string;
   denied: boolean;
   maySend: boolean;
+  mayViewAppearance?: boolean;
 }) {
   const detail = useQuery({
     queryKey: ['broadcast', id],
@@ -2272,6 +2387,7 @@ export function BroadcastDetailPage({
                     key={`composer-${record.id}`}
                     record={record}
                     onDirtyChange={setComposerDirty}
+                    mayViewAppearance={mayViewAppearance}
                   />
                   <MediaCard record={record} blocked={composerDirty} />
                   {/* Keyed by version: a saved edit (purpose, audience, text) voids the count

@@ -4,7 +4,7 @@ import { APPEARANCE_SLOTS, APPEARANCE_SLOT_FALLBACKS } from '@nexa/contracts';
 import { AppearancePage } from '../../apps/web/src/pages/appearance';
 import { NAV, resolve } from '../../apps/web/src/app';
 import { t } from '../../apps/web/src/i18n/web.fa';
-import { renderPage, stubApi } from './harness';
+import { renderPage, setting, stubApi } from './harness';
 
 /**
  * «🎨 ظاهر ربات» (Premium UI): every slot with its Persian name, fallback emoji, custom id,
@@ -39,6 +39,40 @@ const view = (overrides: Record<string, unknown> = {}) => ({
 const route = (body = view()) => ({ url: '/appearance', body });
 
 describe('the appearance page', () => {
+  it('saves a named custom emoji at the version read from the tenant settings', async () => {
+    const key = 'bot.custom_emoji_library';
+    const old = { id: '123', name: 'جشن', fallback: '🎉' };
+    const newEntry = { id: ID, name: 'هدیه', fallback: '🎁' };
+    const stored = setting({ key, version: 3, value: [old] });
+    const api = stubApi([
+      route(),
+      { url: '/settings', body: { settings: [stored] } },
+      {
+        url: `/settings/${key}`,
+        body: { changed: true, setting: { ...stored, version: 4, value: [old, newEntry] } },
+      },
+    ]);
+    renderPage(<AppearancePage denied={false} mayEdit />);
+
+    fireEvent.change(await screen.findByLabelText(t('web.emoji_library_name')), {
+      target: { value: newEntry.name },
+    });
+    fireEvent.change(screen.getByLabelText(t('web.bc_custom_emoji_id')), {
+      target: { value: newEntry.id },
+    });
+    fireEvent.change(screen.getByLabelText(t('web.bc_emoji_fallback')), {
+      target: { value: newEntry.fallback },
+    });
+    fireEvent.click(screen.getByRole('button', { name: t('web.emoji_library_save') }));
+    await waitFor(() =>
+      expect(api.calls.find(({ url }) => url.endsWith(`/settings/${key}`))?.body).toMatchObject({
+        expectedVersion: 3,
+        idempotencyKey: expect.any(String),
+        value: [old, newEntry],
+      }),
+    );
+  });
+
   it('lists every slot with its Persian name, fallback emoji and marker, and nothing to press for a viewer', async () => {
     stubApi([route()]);
     const { container } = renderPage(<AppearancePage denied={false} mayEdit={false} />);

@@ -556,7 +556,12 @@ export function resolve(
   }
   if (route.path === '/broadcasts/new') {
     return {
-      element: <BroadcastNewPage maySend={may('broadcasts.send')} />,
+      element: (
+        <BroadcastNewPage
+          maySend={may('broadcasts.send')}
+          mayViewAppearance={may('settings.view')}
+        />
+      ),
       crumbs: [nav('broadcasts'), { label: t('web.bc_new') }],
       title: t('web.bc_new'),
     };
@@ -570,6 +575,7 @@ export function resolve(
           id={broadcast['id'] ?? ''}
           denied={!may('broadcasts.view')}
           maySend={may('broadcasts.send')}
+          mayViewAppearance={may('settings.view')}
         />
       ),
       crumbs: [nav('broadcasts'), { label: t('web.bc_detail') }],
