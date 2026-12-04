@@ -260,24 +260,32 @@ export class DrizzleResellerRepository implements ResellerRepository {
     tx?: unknown,
   ): Promise<{ readonly id: string; readonly categoryId: string } | null> {
     const tenantId = requireTenantId(scope);
-    // The persisted, unique tariff match is usable for catalogue eligibility only
-    // if it still names an active product of this service's panel and shape.
+    // Keep an explicit tariff match authoritative. For an unresolved, inactive shape,
+    // an exact public plan on the service's panel can supply the catalogue subject
+    // only when it is unique. This lookup never updates or lists the historical plan.
     const result = await exec(this.db, tx).execute<{ id: string; categoryId: string }>(sql`
       SELECT p.id, p.category_id AS "categoryId"
       FROM services s
       JOIN legacy_product_shapes shape ON shape.tenant_id = s.tenant_id AND shape.product_id = s.product_id
-      JOIN products p ON p.tenant_id = shape.tenant_id AND p.id = shape.tariff_source_product_id
+      JOIN products historical ON historical.tenant_id = s.tenant_id AND historical.id = s.product_id
+      JOIN products p ON p.tenant_id = shape.tenant_id AND p.panel_id = s.panel_id
       JOIN product_categories category ON category.tenant_id = p.tenant_id AND category.id = p.category_id
       WHERE s.tenant_id = ${tenantId} AND s.id = ${serviceId}
         AND s.customer_id = ${customerId} AND s.product_id = ${storedProductId}
         AND s.panel_id = ${panelId} AND s.source = 'MIRZA'
-        AND NOT shape.is_custom AND shape.resolution = 'MATCHED_PUBLIC_PRODUCT'
-        AND p.panel_id = s.panel_id AND p.status = 'ACTIVE' AND p.audience = 'EVERYONE'
+        AND NOT shape.is_custom
+        AND (
+          (shape.resolution = 'MATCHED_PUBLIC_PRODUCT' AND p.id = shape.tariff_source_product_id)
+          OR (shape.tariff_status = 'UNRESOLVED' AND historical.status = 'INACTIVE'
+              AND historical.audience = 'HIDDEN' AND p.price_amount > 0 AND p.price_currency IS NOT NULL)
+        )
+        AND p.status = 'ACTIVE' AND p.audience = 'EVERYONE'
         AND category.status = 'ACTIVE'
         AND p.traffic_bytes = shape.traffic_bytes AND p.duration_days = shape.duration_days
-      ${tx === undefined ? sql`` : sql`FOR SHARE OF shape, p, category`}
+      LIMIT 2
+      ${tx === undefined ? sql`` : sql`FOR SHARE OF shape, historical, p, category`}
     `);
-    return result.rows[0] ?? null;
+    return result.rows.length === 1 ? (result.rows[0] ?? null) : null;
   }
 
   // -- Tiers ------------------------------------------------------------------------

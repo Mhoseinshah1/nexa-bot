@@ -661,9 +661,14 @@ describe('Migration P6: legacy service adoption', () => {
     expect(svc?.product_id).toBe(hidden);
   });
 
-  it.each(['ADD_TRAFFIC', 'ADD_TIME'] as const)(
-    'quotes %s for an adopted service with an allowed historical product mapping',
-    async (kind) => {
+  it.each([
+    ['ADD_TRAFFIC', true],
+    ['ADD_TIME', true],
+    ['ADD_TRAFFIC', false],
+    ['ADD_TIME', false],
+  ] as const)(
+    'quotes %s for an adopted service (stored mapping: %s)',
+    async (kind, storedMapping) => {
       const c = ctx.container;
       const telegramUserId = tg();
       const customer = await fx.customer({ telegramUserId });
@@ -679,7 +684,7 @@ describe('Migration P6: legacy service adoption', () => {
       await db().execute(
         sql`UPDATE products SET panel_id = ${extensionPanel} WHERE id = ${product}`,
       );
-      const hidden = await hiddenShape(true);
+      const hidden = await hiddenShape(storedMapping);
       const service = await adopted(
         command({
           telegramUserId,
@@ -691,9 +696,10 @@ describe('Migration P6: legacy service adoption', () => {
         idempotencyKey: randomUUID(),
         write: {
           name: 'Historical service tier',
-          pricingMode: 'PERCENTAGE_DISCOUNT',
-          discountPercentage: 20,
+          pricingMode: storedMapping ? 'PERCENTAGE_DISCOUNT' : 'LIST_PRICE',
+          discountPercentage: storedMapping ? 20 : null,
           creditLimit: money(0n, 'IRT'),
+          unpricedListFallback: false,
         },
       });
       await c.resellersAdmin.replaceGrants(tenantA, owner, {
@@ -733,6 +739,22 @@ describe('Migration P6: legacy service adoption', () => {
         addonId: addon.id,
         idempotencyKey: randomUUID(),
       });
+      if (!storedMapping) {
+        await c.resellersAdmin.setAddonPrices(
+          tenantA,
+          owner,
+          { tierId: tier.id },
+          {
+            idempotencyKey: randomUUID(),
+            prices: [{ addonId: addon.id, price: money(40_000n, 'IRT') }],
+          },
+        );
+        const second = await publicProduct(250_000n, undefined, tenantA, extensionPanel);
+        await expect(
+          c.commercialActions.offer(tenantA, owner, customer as UserId, service.serviceId, kind),
+        ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.RESELLER_NOT_ENTITLED });
+        await products.setStatus(tenantA, second, 'ACTIVE', 'INACTIVE', c.clock.now());
+      }
       const offer = await c.commercialActions.offer(
         tenantA,
         owner,
@@ -741,6 +763,9 @@ describe('Migration P6: legacy service adoption', () => {
         kind,
       );
       expect(offer.addons.map((item) => item.id)).toContain(addon.id);
+      expect(offer.addons.find((item) => item.id === addon.id)?.price).toEqual(
+        money(40_000n, 'IRT'),
+      );
       const { order } = await c.commercialActions.draft(tenantA, owner, customer as UserId, {
         serviceId: service.serviceId,
         kind,
@@ -749,6 +774,12 @@ describe('Migration P6: legacy service adoption', () => {
       });
       expect(order.totals.total).toEqual(money(40_000n, 'IRT'));
       expect(order.line.productId).toBe(hidden);
+      if (!storedMapping) {
+        expect(await products.findById(tenantA, hidden)).toMatchObject({
+          status: 'INACTIVE',
+          audience: 'HIDDEN',
+        });
+      }
       await db().execute(sql`UPDATE products SET panel_id = ${panel} WHERE id = ${product}`);
       await expect(
         c.commercialActions.offer(tenantA, owner, customer as UserId, service.serviceId, kind),
