@@ -5,9 +5,10 @@ import {
   blockCustomerRequestSchema,
   unblockCustomerRequestSchema,
   classifyListSearch,
+  customerListOrder,
   customerListQuerySchema,
   errors,
-  type CustomerSort,
+  type CustomerListOrder,
   CUSTOMER_ROUTES,
   CONTROL_ERROR_CODES,
   type CustomerListResponse,
@@ -75,16 +76,16 @@ export class CustomersController {
       ...(query.tag === undefined ? {} : { tag: query.tag }),
       ...(query.source === undefined ? {} : { source: query.source }),
     });
-    const sort = page.sort ?? 'newest';
+    const order = customerListOrder(page.status, page.sort);
     const text = page.q === undefined ? null : classifyListSearch(page.q);
     const result = await this.container.customers.list(scope, actor, {
       withTotal: true,
       ...(page.limit === undefined ? {} : { limit: page.limit }),
       // The shared cursor, the same one Panels uses. A cursor this server did not mint
       // is a 400 and never a silent restart of the traversal.
-      ...(page.cursor === undefined ? {} : { cursor: customerCursorFrom(page.cursor, sort) }),
+      ...(page.cursor === undefined ? {} : { cursor: customerCursorFrom(page.cursor, order) }),
       search: {
-        sort,
+        ...(page.sort === undefined ? {} : { sort: page.sort }),
         ...(page.telegramUserId === undefined ? {} : { telegramUserId: page.telegramUserId }),
         ...(page.username === undefined ? {} : { usernamePrefix: page.username }),
         ...(page.status === undefined ? {} : { status: page.status }),
@@ -102,7 +103,7 @@ export class CustomersController {
     return {
       customers: result.items.map(toSummary),
       nextCursor:
-        result.nextCursor === null ? null : `${sort}.${encodeKeysetCursor(result.nextCursor)}`,
+        result.nextCursor === null ? null : `${order}.${encodeKeysetCursor(result.nextCursor)}`,
       // Omitted, not null, when none could be produced in time (`listTotalSchema`).
       ...(result.total === null ? {} : { total: result.total }),
     };
@@ -195,8 +196,8 @@ function toSummary(record: CustomerRecord): CustomerSummaryResponse {
  * `:id` path parameter is handed to a service that parses it. Nothing is re-validated
  * here, because a second copy of the validation is the thing the extraction removed.
  */
-function customerCursorFrom(raw: string, sort: CustomerSort): CustomerCursor {
-  const prefix = `${sort}.`;
+function customerCursorFrom(raw: string, order: CustomerListOrder): CustomerCursor {
+  const prefix = `${order}.`;
   if (!raw.startsWith(prefix)) {
     throw errors.validation(
       CONTROL_ERROR_CODES.INVALID_VALUE,

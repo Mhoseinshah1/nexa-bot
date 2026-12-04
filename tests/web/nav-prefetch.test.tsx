@@ -269,7 +269,7 @@ describe('the sidebar prefetch', () => {
       .findAll({ queryKey: ['customers'] })
       .map((query) => query.queryKey[1]);
     // status | tag | search: the search text stays last.
-    expect(keys).toEqual(expect.arrayContaining(['||', '||ali_tehran']));
+    expect(keys).toEqual(expect.arrayContaining(['newest|||', 'newest|||ali_tehran']));
     expect(new Set(keys).size).toBe(keys.length);
   });
 

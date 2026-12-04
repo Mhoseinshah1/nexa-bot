@@ -190,4 +190,32 @@ describe('the customer query plans', () => {
     expect(plan, `the customers were walked:\n${plan}`).not.toContain('Seq Scan on customers');
     expect(removedByFilter(plan), `too many rows discarded:\n${plan}`).toBeLessThan(500);
   }, 60_000);
+  it('continues a blocked page inside the partial index instead of sorting the tenant', async () => {
+    const anchor = await ctx.container.database.withClient(async (client) => {
+      await client.query(
+        `UPDATE customers
+         SET status = 'BLOCKED', blocked_at = '2026-01-01T10:00:00.123456Z'
+         WHERE tenant_id = $1 AND telegram_user_id BETWEEN '900000001' AND '900002000'`,
+        [tenantA.tenantId],
+      );
+      await client.query('ANALYZE customers');
+      const { rows } = await client.query<{ id: string }>(
+        'SELECT id FROM customers WHERE tenant_id = $1 AND blocked_at IS NOT NULL ORDER BY id DESC LIMIT 1',
+        [tenantA.tenantId],
+      );
+      return rows[0]!.id;
+    });
+    const repository = new DrizzleCustomerRepository(ctx.container.database.db);
+    const plan = await planFor(() =>
+      repository
+        .listStatement(tenantA, { status: 'BLOCKED' }, PAGE, {
+          createdAt: '2026-01-01T10:00:00.123456Z',
+          id: anchor as never,
+        })
+        .toSQL(),
+    );
+    expect(plan).toContain('customers_tenant_blocked_page_idx');
+    expect(plan).toMatch(/Index Cond:.*ROW\(/s);
+    expect(plan).not.toContain('Sort Key:');
+  }, 60_000);
 });

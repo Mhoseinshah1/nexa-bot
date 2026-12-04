@@ -514,6 +514,60 @@ describe('customer HTTP surface', () => {
     ).toBe(400);
   });
 
+  it('pages tied block times and moves a newly blocked or reblocked customer to the top', async () => {
+    const oldest = await customerIn(tenantA, '901100201', { username: 'blocksort_old' });
+    const firstTie = await customerIn(tenantA, '901100202', { username: 'blocksort_first' });
+    const secondTie = await customerIn(tenantA, '901100203', { username: 'blocksort_second' });
+    const otherTenant = await customerIn(tenantB, '901100204', { username: 'blocksort_foreign' });
+    await api.container.database.db.execute(sql`
+      UPDATE customers
+         SET created_at = CASE WHEN id = ${firstTie} THEN '2026-01-03'::timestamptz
+                               ELSE '2026-01-02'::timestamptz END,
+             status = 'BLOCKED', blocked_at = '2026-01-04T01:00:00.123456Z'
+       WHERE id IN (${firstTie}, ${secondTie}, ${otherTenant})
+    `);
+    await api.container.database.db.execute(sql`
+      UPDATE customers SET created_at = '2026-01-01'::timestamptz WHERE id = ${oldest}
+    `);
+
+    async function blockedIds(sort = '') {
+      const ids: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const response = await get(
+          `${CUSTOMER_ROUTES.list}?status=BLOCKED&username=blocksort_&limit=1${sort}${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`,
+          operatorCookie,
+        );
+        expect(response.statusCode).toBe(200);
+        const page = customerListResponseSchema.parse(response.json());
+        ids.push(...page.customers.map((item) => item.id));
+        cursor = page.nextCursor;
+        expect(ids.length).toBeLessThanOrEqual(3);
+      } while (cursor !== null);
+      return ids;
+    }
+
+    const tied = [firstTie, secondTie].sort().reverse();
+    expect(await blockedIds()).toEqual(tied);
+    const block = async () => {
+      const response = await post(CUSTOMER_ROUTES.block(oldest), operatorCookie, {
+        idempotencyKey: idempotencyKey(),
+        reason: 'Blocked for the sorting regression',
+      });
+      expect(response.statusCode).toBe(201);
+    };
+    await block();
+    expect(await blockedIds()).toEqual([oldest, ...tied]);
+    expect(await blockedIds('&sort=newest')).toEqual([firstTie, secondTie, oldest]);
+    const unblock = await post(CUSTOMER_ROUTES.unblock(oldest), operatorCookie, {
+      idempotencyKey: idempotencyKey(),
+    });
+    expect(unblock.statusCode).toBe(201);
+    expect(await blockedIds()).toEqual(tied);
+    await block();
+    expect(await blockedIds()).toEqual([oldest, ...tied]);
+  });
+
   it('refuses a cursor it did not mint rather than restarting the traversal', async () => {
     await customerIn(tenantA, '900200004');
     await customerIn(tenantA, '900200005');

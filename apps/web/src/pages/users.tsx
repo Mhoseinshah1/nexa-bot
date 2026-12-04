@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { keepPageWhileTurning, useKeptTotal } from '../ui/paging';
 import {
+  customerListOrder,
   customerSortSchema,
   uuidV7Schema,
   type CustomerSort,
@@ -81,10 +82,11 @@ export function customersQuery(input: {
   readonly searching: boolean;
   readonly cursor: string | undefined;
 }): PageQuery<Awaited<ReturnType<typeof fetchCustomers>>> {
-  const { appliedSearch, appliedStatus, appliedTag, searching, cursor, sort = 'newest' } = input;
+  const { appliedSearch, appliedStatus, appliedTag, searching, cursor, sort } = input;
   // Joined on `|`, which a status literal cannot contain; the search text is LAST, so
   // whatever it contains, no two (status, tag, search) triples produce the same signature.
-  const searchSignature = [sort, appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
+  const order = customerListOrder(appliedStatus, sort);
+  const searchSignature = [order, appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
   return {
     // The search is part of the key. Sharing one key across filters would serve
     // the previous result under the new heading for a frame, which is the sort
@@ -93,7 +95,7 @@ export function customersQuery(input: {
     queryFn: () =>
       fetchCustomers({
         limit: LIST_PAGE_SIZE,
-        ...(sort === 'newest' ? {} : { sort }),
+        ...(sort === undefined ? {} : { sort }),
         ...(cursor === undefined ? {} : { cursor }),
         // Only for an actor holding `users.search`: the server charges it for `q`, and a
         // search left in the URL by somebody else must not turn the list into a 403.
@@ -154,7 +156,7 @@ export function UsersPage({
    */
   const appliedSearch = appliedListSearch(route);
   const appliedStatus = statusFromQuery(route.query.get('status'));
-  const sort = customerSortSchema.catch('newest').parse(route.query.get('sort'));
+  const sort = customerSortSchema.optional().catch(undefined).parse(route.query.get('sort'));
   /*
    * Program §8: the tag FILTER, by the tag's id — a label is editable text and a filter on it
    * would change meaning on a rename. Like the status filter it is not a search: the server
@@ -178,7 +180,8 @@ export function UsersPage({
    * Joined on `|`, which a status literal cannot contain; the search text is LAST, so
    * whatever it contains, no two (status, search) pairs produce the same signature.
    */
-  const searchSignature = [sort, appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
+  const order = customerListOrder(appliedStatus, sort);
+  const searchSignature = [order, appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
   const [trail, setTrail] = useState<{ signature: string; cursors: readonly string[] }>({
     signature: searchSignature,
     cursors: [],
@@ -209,7 +212,7 @@ export function UsersPage({
         appliedSearch,
         appliedStatus,
         appliedTag,
-        sort,
+        ...(sort === undefined ? {} : { sort }),
         searching,
         cursor,
       }),
@@ -353,23 +356,27 @@ export function UsersPage({
     {
       key: 'sort',
       label: t('web.users_sort'),
-      active: sort === 'newest' ? null : sortLabels[sort],
+      active: sort === undefined ? null : sortLabels[sort],
       onClear: () => setQuery(route, 'sort', null),
       control: (
         <Select
           size="sm"
           aria-label={t('web.users_sort')}
-          value={sort}
-          onChange={(event) => {
-            const next = customerSortSchema.parse(event.target.value);
-            setQuery(route, 'sort', next === 'newest' ? null : next);
-          }}
+          value={sort ?? ''}
+          onChange={(event) => setQuery(route, 'sort', event.target.value || null)}
         >
-          {customerSortSchema.options.map((option) => (
-            <option key={option} value={option}>
-              {sortLabels[option]}
-            </option>
-          ))}
+          <option value="">
+            {appliedStatus === 'BLOCKED' ? t('web.users_sort_blocked') : sortLabels.newest}
+          </option>
+          {customerSortSchema.options
+            .filter(
+              (option) => option !== 'newest' || appliedStatus === 'BLOCKED' || sort === option,
+            )
+            .map((option) => (
+              <option key={option} value={option}>
+                {sortLabels[option]}
+              </option>
+            ))}
         </Select>
       ),
     },
@@ -553,7 +560,11 @@ export function UsersPage({
         {!denied && queryState(customers) === 'ready' && (
           <CursorPager
             order={
-              sort === 'activity' ? 'sequence' : sort === 'oldest' ? 'oldest-first' : 'newest-first'
+              order === 'activity'
+                ? 'sequence'
+                : order === 'oldest'
+                  ? 'oldest-first'
+                  : 'newest-first'
             }
             shown={rows.length}
             hasPrevious={cursors.length > 0}

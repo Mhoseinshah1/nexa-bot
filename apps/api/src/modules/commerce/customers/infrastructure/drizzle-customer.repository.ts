@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, getTableColumns, or, sql, type SQL } from 'drizzle-orm';
+import { customerListOrder } from '@nexa/contracts';
+import { and, asc, desc, eq, getTableColumns, isNotNull, or, sql, type SQL } from 'drizzle-orm';
 import type {
   CustomerStatus,
   ListSearchTerm,
@@ -238,8 +239,15 @@ export class DrizzleCustomerRepository implements CustomerRepository {
   ) {
     const tenantId = requireTenantId(scope);
     const conditions = this.searchConditions(tenantId, search);
-    const timestamp = search.sort === 'activity' ? customers.lastSeenAt : customers.createdAt;
-    const oldest = search.sort === 'oldest';
+    const mode = customerListOrder(search.status, search.sort);
+    const timestamp =
+      mode === 'blocked'
+        ? customers.blockedAt
+        : mode === 'activity'
+          ? customers.lastSeenAt
+          : customers.createdAt;
+    if (mode === 'blocked') conditions.push(isNotNull(customers.blockedAt));
+    const oldest = mode === 'oldest';
     const order = oldest ? asc : desc;
     if (cursor !== null) {
       conditions.push(

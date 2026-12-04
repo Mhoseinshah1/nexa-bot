@@ -2294,7 +2294,6 @@ export function customerListOrder(
   return sort ?? (status === 'BLOCKED' ? 'blocked' : 'newest');
 }
 
-
 export const customerListQuerySchema = z.object({
   sort: customerSortSchema.optional(),
   limit: z.coerce.number().int().positive().max(CUSTOMER_PAGE_MAX).optional(),

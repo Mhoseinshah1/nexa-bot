@@ -509,6 +509,29 @@ describe('the customer list', () => {
     expect(await screen.findByRole('button', { name: t('web.page_previous') })).toBeDisabled();
   });
 
+  it('uses the blocked default unless the operator chooses registration order', async () => {
+    const api = stubApi(list([customer()], 'Y3Vyc29yLW9uZQ'));
+    const blocked = { path: '/users', query: new URLSearchParams({ status: 'BLOCKED' }) };
+    const view = renderPage(<UsersPage route={blocked} maySearch denied={false} />);
+    await screen.findByText('5551234567');
+    expect(api.calls.at(-1)?.url).toContain('status=BLOCKED');
+    expect(api.calls.at(-1)?.url).not.toContain('sort=');
+
+    view.rerender(
+      <UsersPage
+        route={{
+          path: '/users',
+          query: new URLSearchParams({ status: 'BLOCKED', sort: 'newest' }),
+        }}
+        maySearch
+        denied={false}
+      />,
+    );
+    await waitFor(() => expect(api.calls.at(-1)?.url).toContain('sort=newest'));
+    expect(api.calls.at(-1)?.url).toContain('status=BLOCKED');
+    expect(api.calls.at(-1)?.url).not.toContain('cursor=');
+  });
+
   it('does not offer a pager page it cannot serve', async () => {
     stubApi(list([customer()], null));
     renderPage(<UsersPage route={LIST_ROUTE} maySearch denied={false} />);
