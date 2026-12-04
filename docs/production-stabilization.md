@@ -72,11 +72,12 @@ sudo install -m 0644 /etc/nexa/Caddyfile.v1.2.3.dual-domain /opt/nexa/deploy/cad
 sudo botctl restart
 ```
 
-Repeat both health checks and `sudo botctl telegram status`. When rolling back across the
-broadcast changes, finish or pause drafts and runs that use direct emoji IDs first. The older
-composer and transport only know the appearance slot representation. The old release can
-continue to serve the database and older drafts. Keep database restores for the separate
-[disaster recovery procedure](backup.md).
+Repeat both health checks and `sudo botctl telegram status`. Pause broadcasts that use direct
+button emoji IDs before rolling back. v1.2.3's Web Admin can reject broadcast lists and detail
+responses containing saved direct button IDs, including completed broadcasts. Use appearance
+slots during the rollback window if Web Admin access on v1.2.3 is required. If you already
+saved direct IDs, upgrade forward again to regain those views. Keep database restores for the
+separate [disaster recovery procedure](backup.md).
 
 ## Nobitex HTTP 403
 
