@@ -544,6 +544,7 @@ import {
   appearanceResponseSchema,
   appearanceSlotMutationResponseSchema,
   appearanceTestResponseSchema,
+  appearancePreviewResponseSchema,
   type AppearanceResponse,
   type AppearanceSlotMutationResponse,
   type AppearanceTestResponse,
@@ -699,6 +700,12 @@ import {
   type SupportAiUsageResponse,
   // TB8: support knowledge and the learning-candidate queue.
   SUPPORT_KNOWLEDGE_ROUTES,
+  SUPPORT_KNOWLEDGE_PORTABLE_ROUTES,
+  portableKnowledgeImportResultSchema,
+  portableKnowledgePackageSchema,
+  supportKnowledgeMatchResultSchema,
+  type KnowledgeAutomationPolicy,
+  type KNOWLEDGE_PLATFORMS,
   supportKnowledgeArticleViewSchema,
   supportKnowledgeRevisionViewSchema,
   supportLearningCandidateViewSchema,
@@ -1827,6 +1834,7 @@ export function deleteProductCategory(input: {
  */
 export function fetchOrders(
   query: {
+    chronology?: 'newest' | 'oldest';
     limit?: number;
     cursor?: string;
     state?: OrderState;
@@ -1838,6 +1846,7 @@ export function fetchOrders(
   } = {},
 ): Promise<OrderListResponse> {
   const params = new URLSearchParams();
+  if (query.chronology !== undefined) params.set('chronology', query.chronology);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.cursor !== undefined && query.cursor !== '') params.set('cursor', query.cursor);
   if (query.state !== undefined) params.set('state', query.state);
@@ -1877,9 +1886,15 @@ export function fetchWallet(customerId: string): Promise<WalletResponse> {
 
 export function fetchWalletEntries(
   customerId: string,
-  query: { limit?: number; cursor?: string; importedCursor?: string } = {},
+  query: {
+    limit?: number;
+    cursor?: string;
+    importedCursor?: string;
+    chronology?: 'newest' | 'oldest';
+  } = {},
 ): Promise<WalletEntryListResponse> {
   const params = new URLSearchParams();
+  if (query.chronology !== undefined) params.set('chronology', query.chronology);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.cursor !== undefined && query.cursor !== '') params.set('cursor', query.cursor);
   if (query.importedCursor !== undefined && query.importedCursor !== '') {
@@ -1930,6 +1945,7 @@ function setPaymentWindow(
 
 export function fetchPayments(
   query: {
+    chronology?: 'newest' | 'oldest';
     limit?: number;
     cursor?: string;
     state?: PaymentState;
@@ -1951,6 +1967,7 @@ export function fetchPayments(
   } = {},
 ): Promise<PaymentListResponse> {
   const params = new URLSearchParams();
+  if (query.chronology !== undefined) params.set('chronology', query.chronology);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.cursor !== undefined && query.cursor !== '') params.set('cursor', query.cursor);
   if (query.state !== undefined) params.set('state', query.state);
@@ -1986,6 +2003,7 @@ export function fetchPayments(
  */
 export function fetchServices(
   query: {
+    chronology?: 'newest' | 'oldest';
     limit?: number;
     cursor?: string;
     state?: ServiceState;
@@ -2006,6 +2024,7 @@ export function fetchServices(
   } = {},
 ): Promise<ServiceListResponse> {
   const params = new URLSearchParams();
+  if (query.chronology !== undefined) params.set('chronology', query.chronology);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.cursor !== undefined && query.cursor !== '') params.set('cursor', query.cursor);
   if (query.lifecycle !== undefined) params.set('lifecycle', query.lifecycle);
@@ -4515,6 +4534,9 @@ export function requeueOpsGroup(idempotencyKey: string): Promise<OpsGroupRequeue
 export function fetchAppearance(): Promise<AppearanceResponse> {
   return authedGet(APPEARANCE_ROUTES.view, appearanceResponseSchema);
 }
+export function fetchEmojiPreviews(ids: readonly string[]) {
+  return post(APPEARANCE_ROUTES.previews, { ids }, appearancePreviewResponseSchema);
+}
 
 /** Set one slot's custom emoji id and switch, against the version it was read at. */
 export function saveAppearanceSlot(input: {
@@ -4925,6 +4947,8 @@ export function runSupportTestConsole(input: {
   readonly idempotencyKey: string;
   readonly question: string;
   readonly customerId: string | null;
+  readonly platform?: (typeof KNOWLEDGE_PLATFORMS)[number];
+  readonly draftIds?: readonly string[];
 }): Promise<SupportTestConsoleResponse> {
   return post(
     SUPPORT_AI_CONSOLE_ROUTES.testConsole,
@@ -4932,6 +4956,8 @@ export function runSupportTestConsole(input: {
       idempotencyKey: input.idempotencyKey,
       question: input.question,
       customerId: input.customerId,
+      ...(input.platform === undefined ? {} : { platform: input.platform }),
+      ...(input.draftIds === undefined ? {} : { draftIds: input.draftIds }),
     },
     supportTestConsoleResponseSchema,
   );
@@ -5037,7 +5063,11 @@ function queryOf(filter: Record<string, string | undefined>): string {
 
 /** The knowledge base, filtered by source and state. `support_knowledge.view`. */
 export function fetchSupportKnowledge(
-  filter: { source?: SupportKnowledgeSource; state?: SupportKnowledgeArticleState } = {},
+  filter: {
+    source?: SupportKnowledgeSource;
+    state?: SupportKnowledgeArticleState;
+    q?: string;
+  } = {},
 ): Promise<SupportKnowledgeArticleView[]> {
   return authedGet(
     `${SUPPORT_KNOWLEDGE_ROUTES.articles}${queryOf(filter)}`,
@@ -5055,6 +5085,38 @@ export function fetchSupportKnowledgeRevisions(
   );
 }
 
+export function previewKnowledgeImport(document: unknown) {
+  return post(
+    SUPPORT_KNOWLEDGE_PORTABLE_ROUTES.preview,
+    document,
+    portableKnowledgeImportResultSchema,
+  );
+}
+
+export function previewKnowledgeMatches(input: {
+  readonly question: string;
+  readonly platform?: (typeof KNOWLEDGE_PLATFORMS)[number];
+  readonly draftIds: readonly string[];
+}) {
+  return post(SUPPORT_KNOWLEDGE_PORTABLE_ROUTES.matches, input, supportKnowledgeMatchResultSchema);
+}
+export function commitKnowledgeImport(input: {
+  readonly document: unknown;
+  readonly rows: readonly number[];
+  readonly idempotencyKey: string;
+  readonly replacements?: readonly { row: number; articleId: string; expectedVersion: number }[];
+}) {
+  return post(SUPPORT_KNOWLEDGE_PORTABLE_ROUTES.import, input, portableKnowledgeImportResultSchema);
+}
+
+export function exportSupportKnowledge(filter: {
+  readonly state?: SupportKnowledgeArticleState | undefined;
+  readonly category?: SupportKnowledgeContent['category'] | undefined;
+  readonly ids?: readonly string[] | undefined;
+}) {
+  return post(SUPPORT_KNOWLEDGE_PORTABLE_ROUTES.export, filter, portableKnowledgePackageSchema);
+}
+
 /** A reviewer writes an article: published at once, or saved as a draft. `.review`. */
 export function createSupportKnowledge(input: {
   readonly idempotencyKey: string;
@@ -5070,6 +5132,7 @@ export function updateSupportKnowledge(input: {
   readonly idempotencyKey: string;
   readonly expectedVersion: number;
   readonly content: SupportKnowledgeContent;
+  readonly automation?: KnowledgeAutomationPolicy;
 }): Promise<SupportKnowledgeArticleView> {
   const { id, ...body } = input;
   return put(SUPPORT_KNOWLEDGE_ROUTES.article(id), body, supportKnowledgeArticleViewSchema);
