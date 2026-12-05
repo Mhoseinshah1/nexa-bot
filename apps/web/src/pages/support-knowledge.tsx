@@ -8,6 +8,8 @@ import {
   SUPPORT_KNOWLEDGE_LIMITS,
   SUPPORT_KNOWLEDGE_SOURCES,
   SUPPORT_LEARNING_CANDIDATE_STATES,
+  KNOWLEDGE_AUTOMATION_POLICIES,
+  type KnowledgeAutomationPolicy,
   type SupportKnowledgeArticleState,
   type SupportKnowledgeArticleView,
   type SupportKnowledgeCategory,
@@ -56,6 +58,15 @@ import {
 } from '../ui/kit';
 import { Icon } from '../ui/icons';
 import { ErrorRef } from '../ui/technical-details';
+import { SupportKnowledgeTransfer } from './support-knowledge-transfer';
+import { SupportKnowledgeTest } from './support-knowledge-test';
+import { SupportKnowledgeReview } from './support-knowledge-review';
+
+const AUTOMATION_LABELS: Readonly<Record<KnowledgeAutomationPolicy, WebKey>> = {
+  AUTOMATIC: 'web.sk_automation_auto',
+  HUMAN_REVIEW: 'web.sk_automation_human',
+  OPERATOR_ONLY: 'web.sk_automation_operator',
+};
 
 /**
  * TB8 — support knowledge (ADR-0035): the one home of what the support agent may answer from,
@@ -261,10 +272,12 @@ const PERSIAN_COMMA_SPACE = '\u060C ';
 export function SupportKnowledgePage({
   denied,
   mayReview,
+  mayRunModel = false,
   route,
 }: {
   denied: boolean;
   mayReview: boolean;
+  mayRunModel?: boolean;
   /**
    * Phase 4 PR-5: «ساخت مقاله از این» (the knowledge-gaps report) arrives as `?new=1&title=…`,
    * which opens the create form with that TITLE and nothing else - the customers' own words
@@ -277,9 +290,15 @@ export function SupportKnowledgePage({
   const submission = useSubmissionKey();
   const [source, setSource] = useState<AnyFilter<SupportKnowledgeSource>>('ALL');
   const [state, setState] = useState<AnyFilter<SupportKnowledgeArticleState>>('ALL');
+  const [searchText, setSearchText] = useState('');
+  const [search, setSearch] = useState('');
+  const [transfer, setTransfer] = useState<'import' | 'export' | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const filter = {
     ...(source === 'ALL' ? {} : { source }),
     ...(state === 'ALL' ? {} : { state }),
+    ...(search === '' ? {} : { q: search }),
   };
   const articles = useQuery({
     queryKey: ['support-knowledge', filter],
@@ -288,7 +307,7 @@ export function SupportKnowledgePage({
   });
   const rows = articles.data ?? [];
   // W1.8: the server sends the whole list; it is drawn ten at a time.
-  const paging = usePagedRows(rows, `${source}|${state}`);
+  const paging = usePagedRows(rows, `${source}|${state}|${search}`);
   const prefill = !denied && mayReview && route?.query.get('new') === '1';
   const [editor, setEditor] = useState<Editor>(prefill ? { kind: 'create' } : { kind: 'closed' });
   const [form, setForm] = useState<ContentForm>(
@@ -300,6 +319,7 @@ export function SupportKnowledgePage({
       : EMPTY_CONTENT,
   );
   const [publishNow, setPublishNow] = useState(true);
+  const [automation, setAutomation] = useState<KnowledgeAutomationPolicy>();
   const [history, setHistory] = useState<SupportKnowledgeArticleView | null>(null);
 
   const refresh = () => void queries.invalidateQueries({ queryKey: ['support-knowledge'] });
@@ -314,6 +334,7 @@ export function SupportKnowledgePage({
       content: SupportKnowledgeContent;
       basis: SupportKnowledgeArticleView | null;
       publish: boolean;
+      automation?: KnowledgeAutomationPolicy;
     }) =>
       command.basis === null
         ? createSupportKnowledge({
@@ -326,6 +347,7 @@ export function SupportKnowledgePage({
             idempotencyKey: command.idempotencyKey,
             expectedVersion: command.basis.version,
             content: command.content,
+            ...(command.automation === undefined ? {} : { automation: command.automation }),
           }),
     onSuccess: () => {
       submission.settle();
@@ -389,6 +411,9 @@ export function SupportKnowledgePage({
       content,
       basis: editor.kind === 'edit' ? editor.basis : null,
       publish: publishNow,
+      ...(editor.kind === 'edit' && editor.basis.state === 'DRAFT' && automation !== undefined
+        ? { automation }
+        : {}),
     };
     save.mutate({ ...command, idempotencyKey: submission.current(command) });
   };
@@ -455,6 +480,7 @@ export function SupportKnowledgePage({
               onClick={() => {
                 setEditor({ kind: 'edit', basis: row });
                 setForm(formOf(row));
+                setAutomation(row.automation);
               }}
             >
               {t('web.sk_edit')}
@@ -472,22 +498,24 @@ export function SupportKnowledgePage({
               {t('web.sk_publish')}
             </button>
           )}
-          {mayReview && row.state === 'APPROVED' && (
-            <button
-              type="button"
-              className="btn ghost sm"
-              disabled={busy}
-              onClick={() =>
-                control.mutate({
-                  id: row.id,
-                  action: row.enabled ? 'disable' : 'enable',
-                  expectedVersion: row.version,
-                })
-              }
-            >
-              {t(row.enabled ? 'web.sk_disable' : 'web.sk_enable')}
-            </button>
-          )}
+          {mayReview &&
+            row.state === 'APPROVED' &&
+            (row.automation === undefined || row.automation === 'AUTOMATIC') && (
+              <button
+                type="button"
+                className="btn ghost sm"
+                disabled={busy}
+                onClick={() =>
+                  control.mutate({
+                    id: row.id,
+                    action: row.enabled ? 'disable' : 'enable',
+                    expectedVersion: row.version,
+                  })
+                }
+              >
+                {t(row.enabled ? 'web.sk_disable' : 'web.sk_enable')}
+              </button>
+            )}
           {mayReview && row.state !== 'RETIRED' && (
             <button
               type="button"
@@ -523,7 +551,28 @@ export function SupportKnowledgePage({
 
   return (
     <>
-      <PageHead title={t('web.sk_title')} actions={mayReview ? newButton : undefined} />
+      <PageHead
+        title={t('web.sk_title')}
+        actions={
+          mayReview ? (
+            <>
+              {newButton}
+              <button type="button" className="btn sm" onClick={() => setTransfer('import')}>
+                {t('web.sk_import_json')}
+              </button>
+              <button type="button" className="btn sm" onClick={() => setTransfer('export')}>
+                {t('web.sk_export_json')}
+              </button>
+              <button type="button" className="btn sm" onClick={() => setTesting(true)}>
+                {t('web.saic_title')}
+              </button>
+              <button type="button" className="btn sm" onClick={() => setReviewing(true)}>
+                {t('web.sk_review_selected')}
+              </button>
+            </>
+          ) : undefined
+        }
+      />
       <Banner tone="info" slim>
         {t('web.sk_only_approved')}
       </Banner>
@@ -532,6 +581,26 @@ export function SupportKnowledgePage({
         {/* Demo parity: the state is a filter of the filters panel, not a chip row above it. */}
         <ListFilterBar
           label={t('web.sk_title')}
+          search={
+            <form
+              className="form-actions"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setSearch(searchText.trim());
+              }}
+            >
+              <input
+                type="search"
+                aria-label={t('web.sk_search')}
+                maxLength={120}
+                value={searchText}
+                onChange={(event) => setSearchText(event.target.value)}
+              />
+              <button type="submit" className="btn sm">
+                {t('web.sk_search')}
+              </button>
+            </form>
+          }
           filters={[
             {
               key: 'source',
@@ -620,6 +689,27 @@ export function SupportKnowledgePage({
         )}
         <form onSubmit={submit} className="stack">
           <ContentFields idPrefix="sk" form={form} onChange={setForm} />
+          {editor.kind === 'edit' &&
+            editor.basis.state === 'DRAFT' &&
+            editor.basis.automation !== undefined && (
+              <Field label={t('web.sk_automation_policy')} htmlFor="sk-automation">
+                <select
+                  id="sk-automation"
+                  value={automation ?? editor.basis.automation}
+                  onChange={(event) =>
+                    setAutomation(
+                      KNOWLEDGE_AUTOMATION_POLICIES.find((item) => item === event.target.value),
+                    )
+                  }
+                >
+                  {KNOWLEDGE_AUTOMATION_POLICIES.map((policy) => (
+                    <option key={policy} value={policy}>
+                      {t(AUTOMATION_LABELS[policy])}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
           {editor.kind === 'create' && (
             <label className="checkbox">
               <input
@@ -654,6 +744,28 @@ export function SupportKnowledgePage({
       >
         {history !== null && <RevisionList article={history} />}
       </Drawer>
+      {transfer !== null && (
+        <SupportKnowledgeTransfer
+          mode={transfer}
+          exportState={state === 'ALL' ? undefined : state}
+          articles={transfer === 'export' ? rows : undefined}
+          categories={KNOWLEDGE_CATEGORY_LABELS}
+          onClose={() => setTransfer(null)}
+        />
+      )}
+      {testing && (
+        <SupportKnowledgeTest
+          drafts={rows.filter((row) => row.state === 'DRAFT')}
+          mayRunModel={mayRunModel}
+          onClose={() => setTesting(false)}
+        />
+      )}
+      {reviewing && (
+        <SupportKnowledgeReview
+          drafts={rows.filter((row) => row.state === 'DRAFT')}
+          onClose={() => setReviewing(false)}
+        />
+      )}
     </>
   );
 }

@@ -23,6 +23,7 @@ import {
   SUPPORT_KNOWLEDGE_ARTICLE_STATES,
   SUPPORT_KNOWLEDGE_CATEGORIES,
   SUPPORT_KNOWLEDGE_LIMITS,
+  type PortableKnowledgeMetadata,
   SUPPORT_KNOWLEDGE_REVISION_ORIGINS,
   SUPPORT_KNOWLEDGE_SOURCES,
   SUPPORT_LEARNING_CANDIDATE_STATES,
@@ -265,11 +266,33 @@ export const supportKnowledgeArticles = pgTable(
     sourceKey: text('source_key'),
     builtRevision: integer('built_revision'),
     builtHash: text('built_hash'),
+    externalRef: text('external_ref'),
+    portableMetadata: jsonb('portable_metadata').$type<PortableKnowledgeMetadata>(),
+    portableReplacement: jsonb('portable_replacement').$type<{
+      articleId: string;
+      expectedVersion: number;
+    }>(),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
   },
   (table) => [
     unique('support_knowledge_articles_tenant_id_key').on(table.tenantId, table.id),
+    uniqueIndex('support_knowledge_articles_external_ref_key')
+      .on(table.tenantId, table.externalRef)
+      .where(sql`external_ref IS NOT NULL`),
+    check(
+      'support_knowledge_articles_portable_check',
+      sql`(external_ref IS NULL AND portable_metadata IS NULL) OR (
+        source = 'MANUAL' AND external_ref IS NOT NULL AND portable_metadata IS NOT NULL
+        AND external_ref ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'
+        AND (portable_metadata->>'automation' IN ('AUTOMATIC','HUMAN_REVIEW','OPERATOR_ONLY')) IS TRUE
+        AND (NOT enabled OR portable_metadata->>'automation' = 'AUTOMATIC')
+      )`,
+    ),
+    check(
+      'support_knowledge_articles_replacement_check',
+      sql`portable_replacement IS NULL OR (external_ref IS NOT NULL AND enabled = false AND state IN ('DRAFT', 'RETIRED'))`,
+    ),
     /** TB9: one article per source item. */
     uniqueIndex('support_knowledge_articles_source_key')
       .on(table.tenantId, table.sourceType, table.sourceKey)

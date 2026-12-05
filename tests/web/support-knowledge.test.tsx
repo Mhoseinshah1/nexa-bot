@@ -136,6 +136,47 @@ describe('the knowledge page', () => {
     expect(screen.getAllByText(t('web.sk_state_draft')).length).toBeGreaterThan(0);
   });
 
+  it('previews Persian JSON and submits only the selected draft rows', async () => {
+    const api = stubApi([
+      { url: '/support-knowledge/articles', method: 'GET', body: { articles: [] } },
+      {
+        url: '/support-knowledge/import/preview',
+        method: 'POST',
+        body: {
+          rows: [
+            { row: 0, title: 'ویندوز', status: 'NEW' },
+            { row: 1, title: 'اندروید', status: 'NEW' },
+          ],
+        },
+      },
+      {
+        url: '/support-knowledge/import',
+        method: 'POST',
+        body: { rows: [{ row: 0, title: 'ویندوز', status: 'IMPORTED' }] },
+      },
+    ]);
+    renderPage(<SupportKnowledgePage denied={false} mayReview />);
+    fireEvent.click(screen.getByRole('button', { name: t('web.sk_import_json') }));
+    const dialog = within(screen.getByRole('dialog'));
+    const document = ['ویندوز', 'اندروید'].map((title, index) => ({
+      idempotencyKey: `legacy-article-${index}`,
+      content: { title, body: 'متن راهنما', category: 'CONNECTION', tags: [] },
+      publish: true,
+    }));
+    fireEvent.change(dialog.getByLabelText(t('web.sk_import_json')), {
+      target: { value: JSON.stringify(document) },
+    });
+    fireEvent.click(dialog.getByRole('button', { name: t('web.sk_import_preview') }));
+    const choices = await dialog.findAllByRole('checkbox');
+    expect(api.calls.some(({ url }) => url.endsWith('/support-knowledge/import'))).toBe(false);
+    fireEvent.click(choices[1]!);
+    fireEvent.click(dialog.getByRole('button', { name: t('web.sk_import_commit') }));
+    await waitFor(() => {
+      const request = api.calls.find(({ url }) => url.endsWith('/support-knowledge/import'));
+      expect(request?.body).toMatchObject({ rows: [0], document });
+    });
+  });
+
   it('the filters reach the server', async () => {
     const api = page();
     await screen.findByText('چطور لینک را وارد کنم؟');

@@ -737,6 +737,7 @@ export function resolve(
         <SupportKnowledgePage
           denied={!may('support_knowledge.view')}
           mayReview={may('support_knowledge.review')}
+          mayRunModel={may('support_ai.configure')}
           route={route}
         />
       ),

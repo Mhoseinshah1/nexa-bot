@@ -1,6 +1,10 @@
 import {
   SUPPORT_KNOWLEDGE_ERROR_CODES,
   SUPPORT_KNOWLEDGE_LIMITS,
+  portableKnowledgeExportFilterSchema,
+  portableKnowledgeImportSchema,
+  portableKnowledgeSelectionSchema,
+  supportKnowledgeMatchQuerySchema,
   errors,
   supportKnowledgeControlRequestSchema,
   supportKnowledgeCreateRequestSchema,
@@ -15,6 +19,7 @@ import {
   type IdempotencyStore,
   type OperationalEventRecorder,
   type PermissionKey,
+  type PortableKnowledgeImportResult,
   type ScopeContext,
   type SupportKnowledgeArticleState,
   type SupportKnowledgeBuildSourceType,
@@ -34,6 +39,15 @@ import type { SessionRepository } from '../../../platform/identity/application/p
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { detectSensitive, scrubSensitive } from '../domain/scrubber.js';
+import {
+  permitsPortableAutomaticReply,
+  portableKnowledgeSensitive,
+} from '../domain/portable-knowledge.js';
+import { prepareKnowledgeImport } from './portable-knowledge-import.js';
+import {
+  matchingErrorSignature,
+  selectRelevantKnowledge,
+} from '../../../commerce/support-context/domain/knowledge-relevance.js';
 import type { SettingsResolver } from '../../settings/application/settings-resolver.js';
 import type {
   DrizzleSupportKnowledgeRepository,
@@ -118,10 +132,11 @@ export class SupportKnowledgeService {
     filter: {
       readonly source?: SupportKnowledgeSource | undefined;
       readonly state?: SupportKnowledgeArticleState | undefined;
+      readonly q?: string | undefined;
     },
   ): Promise<readonly KnowledgeArticleRecord[]> {
     await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_VIEW_PERMISSION);
-    return this.deps.repository.listArticles(scope, filter, SUPPORT_KNOWLEDGE_LIST_LIMIT);
+    return this.deps.repository.listArticles(scope, filter, SUPPORT_KNOWLEDGE_LIMITS.articles);
   }
 
   async revisions(
@@ -146,6 +161,223 @@ export class SupportKnowledgeService {
 
   // --- articles --------------------------------------------------------------------
 
+  async previewImport(
+    scope: ScopeContext,
+    actor: ActorContext,
+    body: unknown,
+  ): Promise<PortableKnowledgeImportResult> {
+    await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_REVIEW_PERMISSION);
+    const document = portableKnowledgeImportSchema.parse(body);
+    const existing = await this.deps.repository.listArticles(
+      scope,
+      {},
+      SUPPORT_KNOWLEDGE_LIMITS.articles,
+    );
+    return { rows: prepareKnowledgeImport(document, existing).result };
+  }
+
+  async importDrafts(
+    scope: ScopeContext,
+    actor: ActorContext,
+    body: unknown,
+  ): Promise<PortableKnowledgeImportResult> {
+    const action = 'support_knowledge.articles.import';
+    const denial = { action, entityType: 'SupportKnowledgeArticle', entityId: null };
+    return runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      SUPPORT_KNOWLEDGE_REVIEW_PERMISSION,
+      denial,
+      async (tx) => {
+        const command = portableKnowledgeSelectionSchema.parse(body);
+        const requestHash = hashRequest({
+          action,
+          document: command.document,
+          rows: command.rows,
+          replacements: command.replacements,
+        });
+        await this.deps.repository.lockArticleCapacity(scope, tx);
+        const replay = await this.deps.idempotency.find<PortableKnowledgeImportResult>(
+          scope,
+          actor.surface,
+          command.idempotencyKey,
+          requestHash,
+          tx,
+        );
+        if (replay !== null) return replay.result;
+        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
+          throw errors.conflict(
+            SUPPORT_KNOWLEDGE_ERROR_CODES.SCOPE_STOPPED,
+            'This installation has stopped accepting work.',
+          );
+        }
+        const existing = await this.deps.repository.listArticles(
+          scope,
+          {},
+          SUPPORT_KNOWLEDGE_LIMITS.articles,
+          tx,
+        );
+        const { result, entries } = prepareKnowledgeImport(command.document, existing);
+        const replacements = new Map(
+          command.replacements.map((replacement) => [replacement.row, replacement]),
+        );
+        const byExternalRef = new Map(existing.map((article) => [article.externalRef, article]));
+        const now = this.deps.clock.now();
+        const rows: PortableKnowledgeImportResult['rows'] = [];
+        let capacity = SUPPORT_KNOWLEDGE_LIMITS.articles - existing.length;
+        for (const index of command.rows) {
+          const row = result[index] ?? { row: index, status: 'INVALID' };
+          const proposed = replacements.get(index);
+          const replacement =
+            row.status === 'CONFLICT' &&
+            proposed !== undefined &&
+            row.articleId === proposed.articleId &&
+            row.expectedVersion === proposed.expectedVersion
+              ? { articleId: proposed.articleId, expectedVersion: proposed.expectedVersion }
+              : undefined;
+          if (row.status !== 'NEW' && replacement === undefined) {
+            rows.push(row);
+            continue;
+          }
+          const entry = entries.get(index);
+          if (entry?.metadata === undefined)
+            throw new Error('A valid knowledge import row lacks content.');
+          const externalRef =
+            replacement === undefined
+              ? entry.externalId
+              : `proposal:${hashRequest({ ...replacement, content: entry.content, metadata: entry.metadata })}`;
+          const duplicate = byExternalRef.get(externalRef);
+          if (duplicate !== undefined) {
+            rows.push({ ...row, status: 'UNCHANGED', articleId: duplicate.id });
+            continue;
+          }
+          if (capacity <= 0) {
+            rows.push({ ...row, status: 'LIMIT' });
+            continue;
+          }
+          const article = await this.deps.repository.insertArticle(
+            scope,
+            {
+              id: this.deps.ids.uuid(),
+              source: 'MANUAL',
+              state: 'DRAFT',
+              content: entry.content,
+              revision: 0,
+              candidateId: null,
+              createdByAdminId: actor.id,
+              now,
+              portable: {
+                externalRef,
+                metadata: entry.metadata,
+                ...(replacement === undefined ? {} : { replacement }),
+              },
+            },
+            tx,
+          );
+          capacity -= 1;
+          rows.push({ ...row, status: 'IMPORTED', articleId: article.id });
+        }
+        const counts = rows.reduce<Partial<Record<(typeof rows)[number]['status'], number>>>(
+          (totals, { status }) => ({ ...totals, [status]: (totals[status] ?? 0) + 1 }),
+          {},
+        );
+        await this.deps.audit.record(
+          scope,
+          actor,
+          { ...denial, result: 'SUCCESS', before: null, after: { counts } },
+          tx,
+        );
+        const answer = { rows };
+        await rememberOnce(
+          this.deps.idempotency,
+          scope,
+          actor.surface,
+          command.idempotencyKey,
+          requestHash,
+          answer,
+          tx,
+        );
+        return answer;
+      },
+    );
+  }
+
+  async exportArticles(scope: ScopeContext, actor: ActorContext, body: unknown) {
+    await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_REVIEW_PERMISSION);
+    const filter = portableKnowledgeExportFilterSchema.parse(body);
+    const rows = await this.deps.repository.listArticles(
+      scope,
+      filter,
+      SUPPORT_KNOWLEDGE_LIMITS.articles,
+    );
+    return {
+      version: 1 as const,
+      articles: rows
+        .filter(
+          (row) =>
+            row.portableReplacement === undefined &&
+            !portableKnowledgeSensitive(row, row.portableMetadata),
+        )
+        .map((row) => ({
+          externalId: row.externalRef ?? row.id,
+          content: {
+            title: row.title,
+            body: row.body,
+            category: row.category,
+            tags: [...row.tags],
+          },
+          ...(row.portableMetadata === undefined ? {} : { metadata: row.portableMetadata }),
+          review: {
+            state: row.state,
+            revision: row.revision,
+            updatedAt: row.updatedAt.toISOString(),
+          },
+        })),
+    };
+  }
+
+  async reviewedDrafts(scope: ScopeContext, actor: ActorContext, ids: readonly string[]) {
+    await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_REVIEW_PERMISSION);
+    if (ids.length === 0) return [];
+    const uniqueIds = [...new Set(ids)];
+    const rows = await this.deps.repository.listArticles(
+      scope,
+      { state: 'DRAFT', ids: uniqueIds },
+      uniqueIds.length,
+    );
+    if (rows.length !== uniqueIds.length) throw articleNotFound();
+    return rows;
+  }
+
+  async previewMatches(scope: ScopeContext, actor: ActorContext, body: unknown) {
+    const started = this.deps.clock.now().getTime();
+    const { question, platform, draftIds } = supportKnowledgeMatchQuerySchema.parse(body);
+    const drafts = await this.reviewedDrafts(scope, actor, draftIds);
+    const published = await this.deps.repository.activeForContext(
+      scope,
+      SUPPORT_KNOWLEDGE_LIMITS.articles,
+    );
+    const candidates = [...drafts, ...published];
+    const query = platform === undefined ? question : `${question}\n${platform}`;
+    return {
+      matches: selectRelevantKnowledge(candidates, query, 5).map((article) => ({
+        reference: article.portableMetadata?.reference ?? article.externalRef ?? article.id,
+        title: article.title,
+        state: article.state,
+        automation:
+          article.portableMetadata?.automation ??
+          (article.state === 'DRAFT' ? 'HUMAN_REVIEW' : 'AUTOMATIC'),
+        reason:
+          matchingErrorSignature(article, query) === undefined
+            ? ('WEIGHTED_RELEVANCE' as const)
+            : ('EXACT_SIGNATURE' as const),
+      })),
+      available: candidates.length,
+      elapsedMs: Math.max(0, this.deps.clock.now().getTime() - started),
+    };
+  }
+
   /** A reviewer writes an article: published at once as revision 1, or saved as a DRAFT. */
   async createArticle(
     scope: ScopeContext,
@@ -167,6 +399,7 @@ export class SupportKnowledgeService {
       (rid) => this.articleOrNull(scope, rid),
       async (tx, now) => {
         assertClean(command.content, await this.supportHandles(scope));
+        await this.deps.repository.lockArticleCapacity(scope, tx);
         if (
           (await this.deps.repository.countArticles(scope, tx)) >= SUPPORT_KNOWLEDGE_LIMITS.articles
         ) {
@@ -221,7 +454,12 @@ export class SupportKnowledgeService {
         entityType: 'SupportKnowledgeArticle',
         entityId: articleId,
         idempotencyKey: command.idempotencyKey,
-        request: { articleId, expectedVersion: command.expectedVersion, content: command.content },
+        request: {
+          articleId,
+          expectedVersion: command.expectedVersion,
+          content: command.content,
+          ...(command.automation === undefined ? {} : { automation: command.automation }),
+        },
       },
       (rid) => this.articleOrNull(scope, rid),
       async (tx, now) => {
@@ -231,7 +469,24 @@ export class SupportKnowledgeService {
         // Whatever the article's source: a LEARNED article edited after its approval is
         // republished, and a MANUAL one is repeated to every customer just the same. Phase 4
         // PR-2: a built article keeps its source's business allowlist.
-        assertClean(command.content, await this.supportHandles(scope), before.sourceType);
+        const metadata =
+          command.automation === undefined
+            ? undefined
+            : {
+                ...before.portableMetadata,
+                automation: command.automation,
+              };
+        if (
+          metadata !== undefined &&
+          (before.portableMetadata === undefined || before.state !== 'DRAFT')
+        ) {
+          throw notInState(before.state);
+        }
+        await this.assertReviewable(
+          scope,
+          metadata === undefined ? before : { ...before, portableMetadata: metadata },
+          command.content,
+        );
         const publish = before.state === 'APPROVED';
         const after = await this.deps.repository.rewrite(
           scope,
@@ -240,6 +495,8 @@ export class SupportKnowledgeService {
             expectedVersion: command.expectedVersion,
             from: [before.state],
             content: command.content,
+            ...(metadata === undefined ? {} : { metadata }),
+            ...(before.portableReplacement === undefined ? {} : { enabled: false }),
             publish,
             now,
           },
@@ -308,6 +565,17 @@ export class SupportKnowledgeService {
       async (tx, now) => {
         const before = await this.requireArticle(scope, articleId, tx);
         assertVersion(before.version, command.expectedVersion);
+        if (
+          command.enabled &&
+          (before.portableReplacement !== undefined ||
+            (before.portableMetadata?.automation !== undefined &&
+              before.portableMetadata.automation !== 'AUTOMATIC'))
+        ) {
+          throw errors.conflict(
+            SUPPORT_KNOWLEDGE_ERROR_CODES.NOT_IN_STATE,
+            'This knowledge requires human handling.',
+          );
+        }
         if (before.enabled === command.enabled)
           return { result: before, id: articleId, audit: null };
         const after = await this.deps.repository.setEnabled(
@@ -412,6 +680,7 @@ export class SupportKnowledgeService {
             },
           };
         }
+        await this.deps.repository.lockArticleCapacity(scope, tx);
         if (
           (await this.deps.repository.countArticles(scope, tx)) >= SUPPORT_KNOWLEDGE_LIMITS.articles
         ) {
@@ -569,7 +838,10 @@ export class SupportKnowledgeService {
         // What is published is scrubbed as it is published, whoever wrote the draft and
         // whenever: the draft may predate a scrubber rule.
         if (spec.publish) {
-          assertClean(before, await this.supportHandles(scope), before.sourceType);
+          await this.assertReviewable(scope, before, before);
+          if (before.portableReplacement !== undefined) {
+            return this.publishReplacement(scope, actor, before, tx, now);
+          }
         }
         const after = await this.deps.repository.rewrite(
           scope,
@@ -702,6 +974,97 @@ export class SupportKnowledgeService {
 
   private candidateOrNull(scope: ScopeContext, id: string) {
     return this.deps.repository.findCandidate(scope, id);
+  }
+
+  private async assertReviewable(
+    scope: ScopeContext,
+    article: KnowledgeArticleRecord,
+    content: Pick<KnowledgeArticleRecord, 'title' | 'body' | 'tags'>,
+  ) {
+    if (article.portableMetadata === undefined) {
+      assertClean(content, await this.supportHandles(scope), article.sourceType);
+      return;
+    }
+    if (portableKnowledgeSensitive(content, article.portableMetadata)) {
+      throw errors.conflict(
+        SUPPORT_KNOWLEDGE_ERROR_CODES.SENSITIVE_CONTENT,
+        'This knowledge contains sensitive data.',
+      );
+    }
+    if (
+      article.portableMetadata.automation === 'AUTOMATIC' &&
+      !permitsPortableAutomaticReply([content.title, content.body, ...content.tags].join('\n'))
+    ) {
+      throw errors.conflict(
+        SUPPORT_KNOWLEDGE_ERROR_CODES.NOT_IN_STATE,
+        'This knowledge requires human handling.',
+      );
+    }
+  }
+
+  private async publishReplacement(
+    scope: ScopeContext,
+    actor: ActorContext,
+    draft: KnowledgeArticleRecord,
+    tx: TransactionScope,
+    now: Date,
+  ): Promise<Applied<KnowledgeArticleRecord>> {
+    const proposal = draft.portableReplacement;
+    const metadata = draft.portableMetadata;
+    if (proposal === undefined || metadata === undefined) throw notInState(draft.state);
+    const target = await this.requireArticle(scope, proposal.articleId, tx);
+    assertVersion(target.version, proposal.expectedVersion);
+    if (
+      target.externalRef === undefined ||
+      target.portableReplacement !== undefined ||
+      target.state === 'RETIRED'
+    ) {
+      throw notInState(target.state);
+    }
+    const after = await this.deps.repository.rewrite(
+      scope,
+      target.id,
+      {
+        from: [target.state],
+        to: 'APPROVED',
+        expectedVersion: target.version,
+        content: {
+          title: draft.title,
+          body: draft.body,
+          category: draft.category,
+          tags: [...draft.tags],
+        },
+        metadata,
+        enabled: target.state === 'DRAFT' || target.enabled,
+        publish: true,
+        now,
+      },
+      tx,
+    );
+    if (after === null) throw await this.articleMoved(scope, target.id, tx);
+    const closed = await this.deps.repository.rewrite(
+      scope,
+      draft.id,
+      {
+        from: ['DRAFT'],
+        to: 'RETIRED',
+        expectedVersion: draft.version,
+        publish: false,
+        now,
+      },
+      tx,
+    );
+    if (closed === null) throw await this.articleMoved(scope, draft.id, tx);
+    await this.recordRevision(scope, actor, after, 'MANUAL', now, tx);
+    return {
+      result: after,
+      id: after.id,
+      audit: {
+        entityId: after.id,
+        before: articleAudit(target),
+        after: { ...articleAudit(after), proposalId: draft.id },
+      },
+    };
   }
 
   private async requireArticle(

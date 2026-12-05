@@ -1,0 +1,2 @@
+ALTER TABLE "support_knowledge_articles" ADD COLUMN "portable_replacement" jsonb;--> statement-breakpoint
+ALTER TABLE "support_knowledge_articles" ADD CONSTRAINT "support_knowledge_articles_replacement_check" CHECK (portable_replacement IS NULL OR (external_ref IS NOT NULL AND enabled = false AND state IN ('DRAFT', 'RETIRED')));

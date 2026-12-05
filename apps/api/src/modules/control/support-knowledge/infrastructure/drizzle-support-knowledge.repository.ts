@@ -1,6 +1,8 @@
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import {
   SUPPORT_LEARNING_MAX_SOURCES,
+  portableKnowledgeMetadataSchema,
+  type PortableKnowledgeMetadata,
   type ScopeContext,
   type SupportAiConfidence,
   type SupportAiProvider,
@@ -35,6 +37,8 @@ import {
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import { escapeLike } from '../../../../infrastructure/persistence/list-search.js';
+import { permitsPortableAutomaticReply } from '../domain/portable-knowledge.js';
 
 /** `pg_advisory_xact_lock` class of the learning enqueue ('LJ'), keyed by the tenant. */
 export const SUPPORT_LEARNING_ENQUEUE_LOCK_CLASS = 0x4c4a;
@@ -66,6 +70,9 @@ export interface KnowledgeArticleRecord {
   readonly sourceKey: string | null;
   readonly builtRevision: number | null;
   readonly builtHash: string | null;
+  readonly externalRef?: string;
+  readonly portableMetadata?: PortableKnowledgeMetadata;
+  readonly portableReplacement?: { readonly articleId: string; readonly expectedVersion: number };
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -168,6 +175,9 @@ function article(row: ArticleRow): KnowledgeArticleRecord {
     sourceKey: row.sourceKey,
     builtRevision: row.builtRevision,
     builtHash: row.builtHash,
+    ...(row.externalRef === null ? {} : { externalRef: row.externalRef }),
+    ...(row.portableMetadata === null ? {} : { portableMetadata: row.portableMetadata }),
+    ...(row.portableReplacement === null ? {} : { portableReplacement: row.portableReplacement }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -255,11 +265,22 @@ export class DrizzleSupportKnowledgeRepository {
           eq(supportKnowledgeArticles.tenantId, tenantId),
           eq(supportKnowledgeArticles.state, 'APPROVED'),
           eq(supportKnowledgeArticles.enabled, true),
+          sql`(${supportKnowledgeArticles.portableMetadata} IS NULL OR ${supportKnowledgeArticles.portableMetadata}->>'automation' = 'AUTOMATIC')`,
         ),
       )
       .orderBy(desc(supportKnowledgeArticles.updatedAt), asc(supportKnowledgeArticles.id))
       .limit(limit);
-    return rows.map(article);
+    return rows
+      .filter((row) => {
+        if (row.portableMetadata === null) return true;
+        const parsed = portableKnowledgeMetadataSchema.safeParse(row.portableMetadata);
+        return (
+          parsed.success &&
+          parsed.data.automation === 'AUTOMATIC' &&
+          permitsPortableAutomaticReply([row.title, row.body, ...row.tags].join('\n'))
+        );
+      })
+      .map(article);
   }
 
   async listArticles(
@@ -267,11 +288,16 @@ export class DrizzleSupportKnowledgeRepository {
     filter: {
       readonly source?: SupportKnowledgeSource | undefined;
       readonly state?: SupportKnowledgeArticleState | undefined;
+      readonly category?: SupportKnowledgeCategory | undefined;
+      readonly ids?: readonly string[] | undefined;
+      readonly q?: string | undefined;
     },
     limit: number,
+    tx?: unknown,
   ): Promise<readonly KnowledgeArticleRecord[]> {
     const tenantId = requireTenantId(scope);
-    const rows = await this.db
+    const term = filter.q === undefined ? undefined : `%${escapeLike(filter.q)}%`;
+    const rows = await exec(this.db, tx)
       .select()
       .from(supportKnowledgeArticles)
       .where(
@@ -281,6 +307,15 @@ export class DrizzleSupportKnowledgeRepository {
             ? undefined
             : eq(supportKnowledgeArticles.source, filter.source),
           filter.state === undefined ? undefined : eq(supportKnowledgeArticles.state, filter.state),
+          filter.category === undefined
+            ? undefined
+            : eq(supportKnowledgeArticles.category, filter.category),
+          filter.ids === undefined ? undefined : inArray(supportKnowledgeArticles.id, filter.ids),
+          term === undefined
+            ? undefined
+            : sql`(${supportKnowledgeArticles.title} ILIKE ${term}
+            OR ${supportKnowledgeArticles.body} ILIKE ${term}
+            OR array_to_string(${supportKnowledgeArticles.tags}, ' ') ILIKE ${term})`,
         ),
       )
       .orderBy(desc(supportKnowledgeArticles.updatedAt), asc(supportKnowledgeArticles.id))
@@ -313,6 +348,12 @@ export class DrizzleSupportKnowledgeRepository {
     return Number(row?.n ?? 0);
   }
 
+  async lockArticleCapacity(scope: ScopeContext, tx: TransactionScope): Promise<void> {
+    await tx.tx.execute(
+      sql`SELECT pg_advisory_xact_lock(19265, hashtext(${requireTenantId(scope)}))`,
+    );
+  }
+
   async insertArticle(
     scope: ScopeContext,
     row: {
@@ -330,6 +371,11 @@ export class DrizzleSupportKnowledgeRepository {
         readonly hash: string;
       };
       readonly now: Date;
+      readonly portable?: {
+        readonly externalRef: string;
+        readonly metadata: PortableKnowledgeMetadata;
+        readonly replacement?: { readonly articleId: string; readonly expectedVersion: number };
+      };
     },
     tx: unknown,
   ): Promise<KnowledgeArticleRecord> {
@@ -341,7 +387,10 @@ export class DrizzleSupportKnowledgeRepository {
         tenantId,
         source: row.source,
         state: row.state,
-        enabled: true,
+        enabled:
+          row.portable === undefined ||
+          (row.portable.replacement === undefined &&
+            row.portable.metadata.automation === 'AUTOMATIC'),
         title: row.content.title,
         body: row.content.body,
         category: row.content.category,
@@ -354,6 +403,9 @@ export class DrizzleSupportKnowledgeRepository {
         sourceKey: row.built?.sourceKey ?? null,
         builtRevision: row.built === undefined ? null : row.revision,
         builtHash: row.built?.hash ?? null,
+        externalRef: row.portable?.externalRef ?? null,
+        portableMetadata: row.portable?.metadata ?? null,
+        portableReplacement: row.portable?.replacement ?? null,
         createdAt: row.now,
         updatedAt: row.now,
       })
@@ -376,6 +428,8 @@ export class DrizzleSupportKnowledgeRepository {
       readonly from: readonly SupportKnowledgeArticleState[];
       readonly to?: SupportKnowledgeArticleState;
       readonly content?: SupportKnowledgeContent;
+      readonly metadata?: PortableKnowledgeMetadata;
+      readonly enabled?: boolean;
       readonly publish: boolean;
       readonly now: Date;
     },
@@ -395,6 +449,12 @@ export class DrizzleSupportKnowledgeRepository {
               tags: [...content.tags],
             }),
         ...(input.to === undefined ? {} : { state: input.to }),
+        ...(input.metadata === undefined
+          ? {}
+          : {
+              portableMetadata: input.metadata,
+              enabled: input.metadata.automation === 'AUTOMATIC' && (input.enabled ?? true),
+            }),
         revision: input.publish
           ? sql`${supportKnowledgeArticles.revision} + 1`
           : sql`${supportKnowledgeArticles.revision}`,
