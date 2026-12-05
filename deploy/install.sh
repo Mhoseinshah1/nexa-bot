@@ -203,6 +203,7 @@ SUPPORTED_ARCH=("x86_64" "aarch64")
 
 # --- Arguments ----------------------------------------------------------------
 DOMAIN=""
+COMPATIBILITY_DOMAINS=""
 ACME_EMAIL=""
 VERSION=""
 TENANT_SLUG="nexa"
@@ -431,6 +432,9 @@ preflight_operator_inputs() {
   fi
   nexa_valid_domain "$DOMAIN" ||
     nexa_die "\"$DOMAIN\" is not a valid hostname. Give a bare name such as admin.example.com — no scheme, no port, no path."
+  COMPATIBILITY_DOMAINS="$(nexa_env_value "${NEXA_CONFIG_DIR}/deploy.env" NEXA_COMPATIBILITY_DOMAINS 2>/dev/null || true)"
+  nexa_valid_compatibility_domains "$DOMAIN" "$COMPATIBILITY_DOMAINS" ||
+    nexa_die 'NEXA_COMPATIBILITY_DOMAINS must be a space-separated list of distinct DNS names other than NEXA_DOMAIN.'
   if [ -z "$ACME_EMAIL" ]; then
     [ -t 0 ] || nexa_die "--acme-email is required; Let's Encrypt sends expiry warnings to it."
     ask_operator_value "E-mail for Let's Encrypt expiry notices" ACME_EMAIL \
@@ -998,6 +1002,7 @@ write_deploy_env() {
     printf '# Written by the Nexa installer. No secrets belong in this file.\n'
     printf 'NEXA_IMAGE=%s\n' "$image"
     printf 'NEXA_DOMAIN=%s\n' "$DOMAIN"
+    printf 'NEXA_COMPATIBILITY_DOMAINS=%s\n' "$COMPATIBILITY_DOMAINS"
     printf 'NEXA_ACME_EMAIL=%s\n' "$ACME_EMAIL"
     printf 'NEXA_CONFIG_DIR=%s\n' "$NEXA_CONFIG_DIR"
     printf 'NEXA_DEPLOY_DIR=%s\n' "$NEXA_DEPLOY_DIR"

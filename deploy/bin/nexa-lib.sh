@@ -103,6 +103,19 @@ nexa_valid_domain() {
     [ ${#1} -le 253 ]
 }
 
+# Operator-configured aliases of the primary site, as space-separated DNS names.
+nexa_valid_compatibility_domains() {
+  local primary="$1" domains="$2" domain seen="," IFS=' '
+  local -a entries
+  [ -n "$domains" ] || return 0
+  [[ "$domains" =~ ^[a-z0-9.-]+(\ [a-z0-9.-]+)*$ ]] || return 1
+  read -r -a entries <<< "$domains"
+  for domain in "${entries[@]}"; do
+    nexa_valid_domain "$domain" && [[ "$domain" != "$primary" && "$seen" != *",${domain},"* ]] || return 1
+    seen+="${domain},"
+  done
+}
+
 # An image digest, as `sha256:` plus exactly 64 lowercase hex characters.
 nexa_valid_digest() {
   [[ $1 =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -907,6 +920,13 @@ nexa_bring_up_with_edge() {
   local image="$1" edge="$2"
   if [ -z "$edge" ]; then
     nexa_warn "refusing to start the stack without an edge configuration generation."
+    return 1
+  fi
+  local primary aliases
+  primary="$(nexa_env_value "${NEXA_CONFIG_DIR}/deploy.env" NEXA_DOMAIN 2>/dev/null || true)"
+  aliases="$(nexa_env_value "${NEXA_CONFIG_DIR}/deploy.env" NEXA_COMPATIBILITY_DOMAINS 2>/dev/null || true)"
+  if ! nexa_valid_compatibility_domains "$primary" "$aliases"; then
+    nexa_warn 'NEXA_COMPATIBILITY_DOMAINS must be a space-separated list of distinct DNS names other than NEXA_DOMAIN.'
     return 1
   fi
 

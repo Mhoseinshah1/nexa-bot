@@ -16,6 +16,7 @@ import {
   templateDefinition,
   APPEARANCE_SLOTS,
   appearanceMarker,
+  customEmojiMarker,
   categoryButtonIconOf,
   categoryButtonStyleOf,
   categoryButtonText,
@@ -1648,10 +1649,15 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       }
     }
     const diagnostics = emojiIdCheck === undefined ? {} : { emojiIdCheck };
+    const testEmoji = message.testEmoji;
+    const block =
+      testEmoji === undefined
+        ? APPEARANCE_PROBE_BLOCK
+        : customEmojiMarker(testEmoji.id, testEmoji.fallback);
     const decorated = decorateAppearance(
-      `${rendered}\n\n${APPEARANCE_PROBE_BLOCK}`,
+      `${rendered}\n\n${block}`,
       format,
-      decoration,
+      testEmoji === undefined ? decoration : { ...decoration, eligible: true },
     );
     if (decorated.text.length === 0 || decorated.text.length > TELEGRAM_MESSAGE_MAX) {
       return {

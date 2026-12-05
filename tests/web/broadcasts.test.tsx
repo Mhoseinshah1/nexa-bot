@@ -160,6 +160,9 @@ describe('broadcast in the Web Admin', () => {
     );
     // A token outside the catalogue is left as written, never silently filled.
     expect(renderBroadcastPreview('{subscriptionUrl}', TEHRAN)).toBe('{subscriptionUrl}');
+    expect(renderBroadcastPreview('🎁 سلام {icon:1234567890123456789:✅}', TEHRAN)).toBe(
+      '🎁 سلام ✅',
+    );
   });
 
   it('R4 A6: a chip for every catalogue token, and the preview draws the sample typed in the form', () => {
@@ -231,10 +234,12 @@ describe('broadcast in the Web Admin', () => {
       url: 'https://example.com',
       action: 'CATALOG',
       appearanceSlot: 'link',
+      customEmojiId: '1234567890123456789',
     });
     expect(broadcastMessageButtonSchema.parse(decorated)).toEqual({
       ...link,
       appearanceSlot: 'link',
+      customEmojiId: '1234567890123456789',
     });
   });
 

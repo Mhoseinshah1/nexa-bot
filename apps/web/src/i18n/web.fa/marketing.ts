@@ -553,6 +553,18 @@ export const WEB_FA_MARKETING = {
   'web.bc_button_label': 'متن دکمه',
   'web.bc_button_emoji': 'نشانهٔ دکمه از تنظیمات ظاهر',
   'web.bc_button_emoji_default': 'فقط متن دکمه',
+  'web.bc_custom_emoji_id': 'شناسهٔ ایموجی سفارشی تلگرام',
+  'web.bc_emoji_fallback': 'ایموجی معمولی جایگزین',
+  'web.bc_insert_emoji': 'درج ایموجی در پیام',
+  'web.bc_apply_first_emoji': 'اعمال نشانهٔ دکمهٔ اول به همه',
+  'web.emoji_library_title': 'کتابخانهٔ ایموجی سفارشی',
+  'web.emoji_library_hint':
+    'شناسه و ایموجی جایگزین را برای استفاده در پیام‌ها و دکمه‌ها ذخیره کنید.',
+  'web.emoji_library_name': 'نام در کتابخانه',
+  'web.emoji_library_save': 'ذخیره در کتابخانه',
+  'web.emoji_library_remove': 'حذف از کتابخانه',
+  'web.bc_emoji_test_hint':
+    'پیش‌نمایش، شکل جایگزین را نشان می‌دهد. قبل از شروع، با ربات مقصد به تلگرام خودتان ارسال آزمایشی کنید. اگر ربات یا تلگرام ایموجی سفارشی را نپذیرد، پیام با ایموجی یا متن جایگزین ارسال می‌شود.',
   'web.bc_button_url': 'لینک (https یا tg)',
   'web.bc_button_add': 'افزودن دکمه',
   'web.bc_button_remove': 'حذف آخرین دکمه',

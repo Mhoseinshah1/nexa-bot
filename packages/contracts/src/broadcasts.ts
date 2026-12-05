@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { audienceFingerprintSchema } from './audience.js';
-import { APPEARANCE_SLOT_FALLBACKS, APPEARANCE_SLOTS } from './appearance.js';
+import { APPEARANCE_SLOT_FALLBACKS, APPEARANCE_SLOTS, customEmojiIdSchema } from './appearance.js';
 import { uuidV7Schema } from './ids.js';
 import type { StateMachineDefinition } from './state-machine.js';
 import { AUDIT_RESULTS } from './ports.js';
@@ -447,6 +447,7 @@ export const broadcastButtonSchema = z
     label: z.string().trim().min(1).max(BROADCAST_BUTTON_LABEL_MAX_LENGTH),
     url: httpsUrl,
     appearanceSlot: z.enum(APPEARANCE_SLOTS).optional(),
+    customEmojiId: customEmojiIdSchema.optional(),
   })
   .strict();
 export type BroadcastUrlButton = z.infer<typeof broadcastButtonSchema>;
@@ -504,6 +505,7 @@ export const broadcastActionButtonSchema = z
     label: z.string().trim().min(1).max(BROADCAST_BUTTON_LABEL_MAX_LENGTH),
     action: z.enum(BROADCAST_ACTIONS),
     appearanceSlot: z.enum(APPEARANCE_SLOTS).optional(),
+    customEmojiId: customEmojiIdSchema.optional(),
   })
   .strict();
 export type BroadcastActionButton = z.infer<typeof broadcastActionButtonSchema>;

@@ -9,7 +9,11 @@ import { createContainer, type Container } from './container.js';
 import { loadConfig } from './infrastructure/config/load-config.js';
 import { envelopeKeyId, envelopeVersion } from './infrastructure/crypto/secret-cipher.js';
 import { resolveKeyring } from './infrastructure/crypto/resolve-keyring.js';
-import type { KeyringFormat, SecretKeyring } from './infrastructure/crypto/keyring.js';
+import {
+  isSecretKeyId,
+  type KeyringFormat,
+  type SecretKeyring,
+} from './infrastructure/crypto/keyring.js';
 import { acceptsV1, type AppConfig } from './infrastructure/config/config.schema.js';
 import { SECRET_COLUMNS, type SecretColumn } from './infrastructure/crypto/secret-registry.js';
 import {
@@ -79,8 +83,18 @@ function parseArgs(argv: readonly string[]): Args {
     return parsed;
   };
   const keyId = value('--key');
-  if (command === 'retire-check' && keyId === null) {
-    throw new UsageError('retire-check needs --key <id>: the key you are asking about.');
+  if (command === 'retire-check') {
+    if (keyId === null) {
+      throw new UsageError('retire-check needs --key <id>: the key you are asking about.');
+    }
+    if (argv.length !== 3 || argv[1] !== '--key') {
+      throw new UsageError('Use retire-check --key <id> with a single key id.');
+    }
+    if (!isSecretKeyId(keyId)) {
+      throw new UsageError(
+        'Invalid key id. Use 1–64 ASCII letters, digits, dots, dashes or underscores.',
+      );
+    }
   }
   return {
     json: argv.includes('--json'),
@@ -310,6 +324,51 @@ function dependenciesOn(statuses: readonly ColumnStatus[], keyId: string): numbe
   return statuses.reduce((total, status) => total + (status.byKeyId.get(keyId) ?? 0), 0);
 }
 
+export function retirementReport(input: {
+  readonly keyId: string;
+  readonly configured: boolean;
+  readonly active: boolean;
+  readonly liveImported: boolean;
+  readonly healthy: boolean;
+  readonly secrets: number;
+  readonly wrappedKeys: number;
+}): { readonly text: string; readonly exitCode: 0 | 1 } {
+  const { keyId, configured, active, liveImported, healthy, secrets, wrappedKeys } = input;
+  if (active) {
+    return {
+      exitCode: 1,
+      text: `REFUSED: "${keyId}" is the active key. New secrets are encrypted with it.`,
+    };
+  }
+  if (!healthy) {
+    return {
+      exitCode: 1,
+      text: 'REFUSED: some rows record a key id their envelope does not name.',
+    };
+  }
+  if (secrets > 0 || wrappedKeys > 0) {
+    return {
+      exitCode: 1,
+      text:
+        `REFUSED: "${keyId}" still protects ${secrets} live secret(s) and wraps ${wrappedKeys} imported key(s). ` +
+        'Keep or recover the key material and run `botctl secrets rewrap`.',
+    };
+  }
+  if (!configured && !liveImported) {
+    return {
+      exitCode: 1,
+      text: `REFUSED: "${keyId}" does not name a configured or live imported key.`,
+    };
+  }
+  const verdict = configured
+    ? `SAFE TO REMOVE FROM THE KEYRING: no live ciphertext or imported key depends on "${keyId}".`
+    : `NO LIVE DEPENDENCIES: "${keyId}" is an imported key. This check is read-only. See the imported key procedure in docs/backup.md.`;
+  return {
+    exitCode: 0,
+    text: `${verdict}\n\nKeep the key material offline for as long as any retained backup can require it.`,
+  };
+}
+
 /**
  * One row, one short transaction.
  *
@@ -508,21 +567,21 @@ async function rewrapInstallationKeys(
     // A tombstone holds no key: nothing to re-wrap.
     if (row.wrappedMaterial === null) continue;
     const wrapped = row.wrappedMaterial;
-    if (row.wrappedUnderKeyId === activeKeyId) {
-      skipped += 1;
-      continue;
-    }
     const material = unwrapInstallationKey({
       keyId: row.keyId,
       wrapped,
       fingerprint: row.fingerprint,
-      keys: container.keyring.keys,
+      keys: container.keyring.configuredKeys,
     });
     if (material === null) {
       unavailable += 1;
       continue;
     }
     try {
+      if (row.wrappedUnderKeyId === activeKeyId) {
+        skipped += 1;
+        continue;
+      }
       const next = wrapInstallationKey({
         keyId: row.keyId,
         material,
@@ -655,40 +714,23 @@ async function main(): Promise<void> {
 
     if (args.command === 'retire-check') {
       const keyId = args.keyId as string;
-      // A check, never a mutation. It answers whether removing a key from
-      // SECRETS_KEYS would strand ciphertext; the operator edits the file.
-      if (keyId === activeKeyId) {
-        process.stdout.write(
-          `${preamble}${text}\nREFUSED: "${keyId}" is the active key. New secrets are encrypted with it.\n`,
+      const configured = keyring.keys.has(keyId);
+      const liveImported =
+        !configured &&
+        (await container.installationKeyRepository.all()).some(
+          (row) => row.keyId === keyId && row.wrappedMaterial !== null,
         );
-        process.exitCode = 1;
-        return;
-      }
-      if (!healthy) {
-        process.stdout.write(
-          `${preamble}${text}\nREFUSED: some rows record a key id their envelope does not name.\n`,
-        );
-        process.exitCode = 1;
-        return;
-      }
-      // An imported key stored wrapped under this one is a dependency too: removing
-      // the wrapping key strands it, and with it whatever it decrypts.
-      const dependencies = dependenciesOn(statuses, keyId) + (wrappedKeys.get(keyId) ?? 0);
-      if (dependencies > 0) {
-        process.stdout.write(
-          `${preamble}${text}\nREFUSED: ${dependencies} row(s) still decrypt with "${keyId}". Run ` +
-            '`botctl secrets rewrap` until none do.\n',
-        );
-        process.exitCode = 1;
-        return;
-      }
-      process.stdout.write(
-        `${preamble}${text}\nSAFE TO REMOVE FROM THE KEYRING: no live ciphertext depends on "${keyId}".\n\n` +
-          'This is NOT permission to destroy the key material. Every retained backup taken before\n' +
-          'the re-encryption still contains ciphertext under it, and a fresh backup does not make\n' +
-          'those readable. Keep the key offline until the last such backup has passed its\n' +
-          'retention window.\n',
-      );
+      const verdict = retirementReport({
+        keyId,
+        configured,
+        active: keyId === activeKeyId,
+        liveImported,
+        healthy,
+        secrets: dependenciesOn(statuses, keyId),
+        wrappedKeys: wrappedKeys.get(keyId) ?? 0,
+      });
+      process.stdout.write(`${preamble}${text}\n${verdict.text}\n`);
+      process.exitCode = verdict.exitCode;
       return;
     }
 
@@ -708,10 +750,11 @@ async function main(): Promise<void> {
     process.stdout.write(
       `imported keys: re-wrapped ${keys.rewrapped}, already current ${keys.skipped}` +
         (keys.unavailable > 0
-          ? `, UNAVAILABLE ${keys.unavailable} (their wrapping key is not held)`
+          ? `, UNAVAILABLE ${keys.unavailable} (could not authenticate their wrapped material; see docs/backup.md)`
           : '') +
         '\n',
     );
+    if (keys.unavailable > 0) process.exitCode = 1;
   } finally {
     await container.shutdown();
   }

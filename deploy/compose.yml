@@ -694,6 +694,7 @@ services:
       # Interpolated from deploy.env, which holds no secrets. Caddy reads them
       # in the Caddyfile.
       NEXA_DOMAIN: ${NEXA_DOMAIN:?NEXA_DOMAIN must be set}
+      NEXA_COMPATIBILITY_DOMAINS: ${NEXA_COMPATIBILITY_DOMAINS:-}
       NEXA_ACME_EMAIL: ${NEXA_ACME_EMAIL:?NEXA_ACME_EMAIL must be set}
       # The generation of the edge configuration this container was created
       # for. Caddy never reads it. It is here so that compose RECREATES this

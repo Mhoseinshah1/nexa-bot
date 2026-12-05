@@ -35,6 +35,8 @@ import {
   BACKUP_LOCAL_COPIES_SETTING_KEY,
   BACKUP_ARCHIVE_KEEP_ON_HOST_DEFAULT,
   BACKUP_ARCHIVE_KEEP_ON_HOST_SETTING_KEY,
+  CUSTOM_EMOJI_LIBRARY_SETTING_KEY,
+  type CustomEmojiLibraryEntry,
   BACKUP_SCHEDULE_SETTING_KEYS,
   LEGACY_IMPORT_DEMOTION_CAP_SETTING_KEYS,
   LEGACY_IMPORT_ADOPTION_CONCURRENCY_SETTING_KEY,
@@ -6862,6 +6864,8 @@ export function createContainer(
     // The SAME messenger every customer message goes through: the test message is decorated
     // by the same renderer, sent by the same transport, and read by the same classification.
     probe: customerMessenger,
+    libraryEmoji: (scope) =>
+      settingsResolver.valueOf<CustomEmojiLibraryEntry[]>(scope, CUSTOM_EMOJI_LIBRARY_SETTING_KEY),
     buttonEmojiIds: async (scope) => {
       const [inline, categories, paymentMethods] = await Promise.all([
         settingsResolver.valueOf<InlineButtonIcons>(scope, 'bot.inline_button_icons'),

@@ -367,6 +367,7 @@ DIGEST_A="$(docker buildx imagetools inspect "${IMAGE_REPO}:v1.0.0" --format '{{
 {
   printf 'NEXA_IMAGE=%s@%s\n' "$IMAGE_REPO" "$DIGEST_A"
   printf 'NEXA_DOMAIN=localhost\n'
+  printf 'NEXA_COMPATIBILITY_DOMAINS=old.example.test earlier.example.test\n'
   printf 'NEXA_ACME_EMAIL=ci@localhost\n'
   printf 'NEXA_CONFIG_DIR=%s\n' "$NEXA_CONFIG_DIR"
   printf 'NEXA_DEPLOY_DIR=%s\n' "$NEXA_DEPLOY_DIR"
@@ -563,6 +564,17 @@ EDGE_RECORDED="$(sed -n 's/^NEXA_EDGE_CONFIG=//p' "${NEXA_CONFIG_DIR}/deploy.env
 # pool can still serve, and the loop below already re-fetches them — this states
 # the dependency so a reader knows why the two checks are next to each other.
 pass "the edge runs v2.0.0's configuration (X-Nexa-Edge: ${EDGE_MARKER_V2}, generation ${EDGE_RECORDED#sha256:})"
+aliases='old.example.test earlier.example.test'
+assert_compatibility_domains() {
+  local adapted
+  grep -qxF "NEXA_COMPATIBILITY_DOMAINS=${aliases}" "${NEXA_CONFIG_DIR}/deploy.env" ||
+    fail 'the configured compatibility domains were lost'
+  adapted="$(compose exec -T caddy caddy adapt --config /etc/caddy/Caddyfile 2>/dev/null)" ||
+    fail 'the production Caddyfile could not be adapted'
+  jq -e '[.apps.tls.automation.policies[].subjects[]?] | unique == ["earlier.example.test", "localhost", "old.example.test"]' \
+    <<< "$adapted" >/dev/null || fail 'the production TLS policy does not include all configured domains'
+}
+assert_compatibility_domains
 pass "the edge serves v2.0.0's document and every asset it names (${serving})"
 
 #   1. `current` is a SYMLINK into releases/. A directory of the same name
@@ -791,6 +803,7 @@ EDGE_RUNNING_BACK="$(docker inspect "$(compose ps -q caddy)" \
 [ "$EDGE_RECORDED_BACK" != "$EDGE_RECORDED" ] ||
   fail "the rollback left the edge generation at v2.0.0's value"
 pass "the rollback returned the edge to v1.0.0's configuration (X-Nexa-Edge: ${EDGE_MARKER_BACK})"
+assert_compatibility_domains
 
 # ---------------------------------------------------------------------------
 step "update again, to prove the installation is not stuck"

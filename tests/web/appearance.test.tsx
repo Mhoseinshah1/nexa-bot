@@ -4,7 +4,7 @@ import { APPEARANCE_SLOTS, APPEARANCE_SLOT_FALLBACKS } from '@nexa/contracts';
 import { AppearancePage } from '../../apps/web/src/pages/appearance';
 import { NAV, resolve } from '../../apps/web/src/app';
 import { t } from '../../apps/web/src/i18n/web.fa';
-import { renderPage, stubApi } from './harness';
+import { renderPage, setting, stubApi } from './harness';
 
 /**
  * «🎨 ظاهر ربات» (Premium UI): every slot with its Persian name, fallback emoji, custom id,
@@ -39,6 +39,46 @@ const view = (overrides: Record<string, unknown> = {}) => ({
 const route = (body = view()) => ({ url: '/appearance', body });
 
 describe('the appearance page', () => {
+  it('saves a named custom emoji at the version read from the tenant settings', async () => {
+    const key = 'bot.custom_emoji_library';
+    const old = { id: '123', name: 'جشن', fallback: '🎉' };
+    const newEntry = { id: ID, name: 'هدیه', fallback: '🎁' };
+    const stored = setting({ key, version: 3, value: [old] });
+    const api = stubApi([
+      route(view({ hasLibraryEmoji: true })),
+      { url: '/settings', body: { settings: [stored] } },
+      {
+        url: `/settings/${key}`,
+        body: { changed: true, setting: { ...stored, version: 4, value: [old, newEntry] } },
+      },
+    ]);
+    renderPage(<AppearancePage denied={false} mayEdit />);
+
+    fireEvent.change(await screen.findByLabelText(t('web.emoji_library_name')), {
+      target: { value: newEntry.name },
+    });
+    fireEvent.change(screen.getByLabelText(t('web.bc_custom_emoji_id')), {
+      target: { value: newEntry.id },
+    });
+    fireEvent.change(screen.getByLabelText(t('web.bc_emoji_fallback')), {
+      target: { value: newEntry.fallback },
+    });
+    fireEvent.click(screen.getByRole('button', { name: t('web.emoji_library_save') }));
+    await waitFor(() =>
+      expect(api.calls.find(({ url }) => url.endsWith(`/settings/${key}`))?.body).toMatchObject({
+        expectedVersion: 3,
+        idempotencyKey: expect.any(String),
+        value: [old, newEntry],
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: t('web.appearance_slot_payment') }));
+    const sheet = screen.getByRole('dialog', { name: t('web.appearance_slot_payment') });
+    expect(within(sheet).getByRole('combobox')).toHaveAttribute(
+      'list',
+      'appearance-custom-emoji-library',
+    );
+  });
+
   it('lists every slot with its Persian name, fallback emoji and marker, and nothing to press for a viewer', async () => {
     stubApi([route()]);
     const { container } = renderPage(<AppearancePage denied={false} mayEdit={false} />);
@@ -288,39 +328,46 @@ describe('the appearance page', () => {
     expect(screen.getByText(t('web.appearance_test_nothing'))).toBeInTheDocument();
   });
 
-  it('offers keyboard ID diagnostics without a bound chat or a configured message slot', async () => {
-    const appearance = view({ operatorTelegramBound: false, hasKeyboardEmojiIds: true });
-    const api = stubApi([
-      route(appearance),
-      {
-        method: 'POST',
-        url: '/appearance/test',
-        body: {
-          bot: appearance.bots[0],
-          decoratedSlots: 0,
-          emojiIdCheck: {
-            status: 'CHECKED',
-            missingSlots: [],
-            missingButtonIds: [ID],
-            keyboardIdsOnly: true,
+  it.each([false, true])(
+    'offers keyboard ID diagnostics without a bound chat (library: %s)',
+    async (hasLibraryEmoji) => {
+      const appearance = view({
+        operatorTelegramBound: false,
+        hasKeyboardEmojiIds: true,
+        ...(hasLibraryEmoji ? { hasLibraryEmoji: true } : {}),
+      });
+      const api = stubApi([
+        route(appearance),
+        {
+          method: 'POST',
+          url: '/appearance/test',
+          body: {
+            bot: appearance.bots[0],
+            decoratedSlots: 0,
+            emojiIdCheck: {
+              status: 'CHECKED',
+              missingSlots: [],
+              missingButtonIds: [ID],
+              keyboardIdsOnly: true,
+            },
           },
         },
-      },
-    ]);
-    renderPage(<AppearancePage denied={false} mayEdit />);
-    const button = await screen.findByRole('button', {
-      name: t('web.appearance_emoji_keyboard_check'),
-    });
-    expect(button).toBeEnabled();
-    fireEvent.click(button);
-    expect(await screen.findByText(t('web.appearance_emoji_keyboard_checked'))).toBeVisible();
-    expect(await screen.findByText(ID)).toBeVisible();
-    expect(screen.getByText(t('web.appearance_test_never'))).toBeVisible();
-    expect(api.calls.find((call) => call.url.endsWith('/appearance/test'))?.body).toMatchObject({
-      botInstanceId: BOT_A,
-      verifyEmojiIds: true,
-    });
-  });
+      ]);
+      renderPage(<AppearancePage denied={false} mayEdit />);
+      const button = await screen.findByRole('button', {
+        name: t('web.appearance_emoji_keyboard_check'),
+      });
+      expect(button).toBeEnabled();
+      fireEvent.click(button);
+      expect(await screen.findByText(t('web.appearance_emoji_keyboard_checked'))).toBeVisible();
+      expect(await screen.findByText(ID)).toBeVisible();
+      expect(screen.getByText(t('web.appearance_test_never'))).toBeVisible();
+      expect(api.calls.find((call) => call.url.endsWith('/appearance/test'))?.body).toMatchObject({
+        botInstanceId: BOT_A,
+        verifyEmojiIds: true,
+      });
+    },
+  );
 
   it('is reachable from the bot group on settings.view, and is a page of its own', () => {
     const entry = NAV.find((one) => one.path === '/appearance');

@@ -1161,6 +1161,32 @@ under one. `sudo botctl secrets verify` lists what reads; `sudo botctl secrets r
 secret onto the active key. Nothing imports, exports or removes a key any more, and
 `botctl backup verify|restore --kit` is refused with the reason.
 
+### An imported key cannot be loaded
+
+Each live imported record holds decrypt-only material wrapped under a configured key.
+Removing that wrapping key from `SECRETS_KEYS` before rewrapping the record leaves the
+record unreadable even when every application secret still decrypts.
+
+1. Run `sudo botctl secrets verify`, then `sudo botctl secrets retire-check --key <imported-id>`
+   and `sudo botctl secrets retire-check --key <wrapping-id>`. The first retirement check
+   counts live secrets for the imported ID. The second also counts imported records that
+   name the wrapping ID. A clean imported-key check does not remove or change the record.
+2. Locate the exact historical wrapping key in offline escrow. Keep a verified backup and
+   its recovery material. On an isolated recovery installation, verify that the old key can
+   open the imported record. Follow the [keyring procedure](deployment.md#secrets-keys-and-rotation)
+   to add the old pair to `SECRETS_KEYS` as a decrypt-only configured key and keep
+   `SECRETS_ACTIVE_KEY_ID` on the existing active key.
+3. Run `sudo botctl secrets rewrap` until it reports no remaining work or unavailable records.
+   It moves the imported record's wrap to the existing active key and preserves the imported
+   key itself. Run `sudo botctl secrets verify` and the retirement check for the wrapping ID
+   again. Remove the old configured pair only when its check passes, then reload the roles
+   with `sudo botctl restart`. Keep both historical keys and backup passwords in escrow for
+   as long as a retained backup requires them.
+4. If the exact wrapping material is missing or fails authentication, retain the wrapped
+   record and investigate the historical backups and escrow copies. The supported workflows
+   preserve imported records and removal tombstones during restore. Editing the table could
+   break that protection. Keep the warning visible while waiting for recovery material.
+
 ## Relationship to `botctl backup`
 
 `deploy/bin/botctl backup` is the deployment tool's own dump — a `pg_dump` taken

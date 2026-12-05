@@ -24,6 +24,7 @@ import { t, type WebKey } from '../i18n/web.fa';
 import { APPEARANCE_SLOT_LABEL as SLOT_LABEL } from '../appearance-labels';
 import { messageFor } from './settings';
 import { CategoryColorsSection } from './category-colors';
+import { CustomEmojiLibrary } from './custom-emoji-library';
 import { QrTemplateSection } from './qr-template';
 import {
   Badge,
@@ -264,15 +265,17 @@ export function AppearancePage({
                 <TestCard
                   bots={view.bots}
                   operatorTelegramBound={view.operatorTelegramBound}
-                  configured={view.slots.some(
-                    (slot) => slot.enabled && slot.customEmojiId !== null,
-                  )}
+                  configured={
+                    (view.operatorTelegramBound && view.hasLibraryEmoji === true) ||
+                    view.slots.some((slot) => slot.enabled && slot.customEmojiId !== null)
+                  }
                   hasKeyboardEmojiIds={view.hasKeyboardEmojiIds === true}
                   mayEdit={mayEdit}
                 />
               </div>
             )}
           </StateSwitch>
+          <CustomEmojiLibrary mayEdit={mayEdit} />
         </div>
         {/* UX Batch 01, item 2: its own reads, so an appearance failure does not hide it. */}
         <div hidden={tab !== 'colors'}>
@@ -294,6 +297,7 @@ export function AppearancePage({
           slot={opened}
           draft={draftOf(opened, drafts)}
           mayEdit={mayEdit}
+          hasLibraryEmoji={view?.hasLibraryEmoji === true}
           submission={slotSubmission}
           onDraft={(next) => setDrafts((all) => ({ ...all, [draftKey(opened)]: next }))}
           onSettled={() => {
@@ -387,6 +391,7 @@ function SlotSheet({
   slot,
   draft,
   mayEdit,
+  hasLibraryEmoji,
   submission,
   onDraft,
   onSettled,
@@ -395,6 +400,7 @@ function SlotSheet({
   slot: AppearanceSlotView;
   draft: SlotDraft;
   mayEdit: boolean;
+  hasLibraryEmoji: boolean;
   /** Held by the page (see `slotSubmission`). */
   submission: SubmissionKey;
   onDraft: (next: SlotDraft) => void;
@@ -516,6 +522,7 @@ function SlotSheet({
             className="input ltr mono appearance-id"
             dir="ltr"
             inputMode="numeric"
+            list={hasLibraryEmoji ? 'appearance-custom-emoji-library' : undefined}
             value={draft.customEmojiId}
             disabled={!mayEdit || busy}
             onChange={(event) => onDraft({ ...draft, customEmojiId: event.target.value })}
@@ -553,7 +560,7 @@ function TestCard({
 }: {
   bots: readonly AppearanceBotView[];
   operatorTelegramBound: boolean;
-  /** Whether at least one slot is switched on with a custom emoji id. */
+  /** Whether the text probe has a configured slot or a usable library entry. */
   configured: boolean;
   hasKeyboardEmojiIds: boolean;
   mayEdit: boolean;

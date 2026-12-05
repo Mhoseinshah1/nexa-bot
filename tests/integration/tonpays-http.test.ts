@@ -212,11 +212,12 @@ describe('TonPays over HTTP', () => {
     const t = Math.floor(Date.now() / 1000);
     const signed = (at: number) =>
       `t=${String(at)},v1=${tonpaysSignatureOf(WHSEC, String(at), Buffer.from(raw, 'utf8'))}`;
-    const send = (signature: string | undefined) =>
+    const send = (signature: string | undefined, host = 'primary.example.test') =>
       inject({
         method: 'POST',
         url,
         headers: {
+          host,
           'content-type': 'application/json',
           'x-tonpays-delivery-id': 'TP-UNKNOWN:completed:1',
           ...(signature === undefined ? {} : { 'x-tonpays-signature': signature }),
@@ -227,7 +228,13 @@ describe('TonPays over HTTP', () => {
     expect((await send(`t=${String(t)},v1=${'a'.repeat(64)}`)).statusCode).toBe(401);
     expect((await send(signed(t - 301))).statusCode).toBe(401);
     expect((await send(signed(t - 299))).statusCode).toBe(200);
-    expect((await send(signed(t))).json()).toEqual({ ok: true });
+    for (const host of ['old.example.test', 'primary.example.test']) {
+      const callback = await send(signed(t), host);
+      expect(callback.statusCode, host).toBe(200);
+      expect(callback.headers.location).toBeUndefined();
+      expect(callback.json()).toEqual({ ok: true });
+      expect((await send(undefined, host)).statusCode, host).toBe(401);
+    }
 
     const [rejected] = (
       await api.container.database.db.execute(

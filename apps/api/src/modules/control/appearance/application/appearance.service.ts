@@ -22,6 +22,7 @@ import {
   type AuditWriter,
   type BotInstanceId,
   type Clock,
+  type EditableEmoji,
   type IdGenerator,
   type IdempotencyStore,
   type OperationalEventRecorder,
@@ -60,6 +61,7 @@ export interface AppearanceServiceDeps {
   readonly repository: AppearanceRepository;
   readonly probe: AppearanceProbeSender;
   readonly buttonEmojiIds?: (scope: TenantContext) => Promise<readonly string[]>;
+  readonly libraryEmoji?: (scope: TenantContext) => Promise<readonly EditableEmoji[]>;
   readonly admins: AppearanceAdminReader;
   readonly guard: PermissionGuard;
   readonly uow: UnitOfWork<TransactionScope>;
@@ -98,17 +100,19 @@ export class AppearanceService {
 
   async view(scope: TenantContext, actor: ActorContext): Promise<AppearanceResponse> {
     await this.deps.guard.check(scope, actor, APPEARANCE_VIEW_PERMISSION);
-    const [stored, bots, telegramUserId, buttonEmojiIds] = await Promise.all([
+    const [stored, bots, telegramUserId, buttonEmojiIds, library] = await Promise.all([
       this.deps.repository.listSlots(scope),
       this.deps.repository.listBots(scope),
       this.operatorTelegramId(scope, actor),
       this.deps.buttonEmojiIds?.(scope),
+      this.deps.libraryEmoji?.(scope),
     ]);
     return {
       slots: this.slotViews(stored),
       bots: bots.map(botView),
       operatorTelegramBound: telegramUserId !== null,
-      ...(buttonEmojiIds?.length ? { hasKeyboardEmojiIds: true } : {}),
+      ...(buttonEmojiIds?.length || library?.length ? { hasKeyboardEmojiIds: true } : {}),
+      ...(library?.length ? { hasLibraryEmoji: true } : {}),
     };
   }
 
@@ -346,15 +350,21 @@ export class AppearanceService {
     const configuredSlot = (await this.deps.repository.listSlots(scope)).find(
       (slot) => slot.enabled && slot.customEmojiId !== null,
     );
-    const configured = configuredSlot !== undefined;
+    const library = (await this.deps.libraryEmoji?.(scope)) ?? [];
+    const testEmoji = configuredSlot === undefined ? library[0] : undefined;
+    const configured = configuredSlot !== undefined || testEmoji !== undefined;
     const buttonEmojiIds =
       command.verifyEmojiIds === true || command.keyboardProbe === true
-        ? ((await this.deps.buttonEmojiIds?.(scope)) ?? [])
+        ? [...((await this.deps.buttonEmojiIds?.(scope)) ?? []), ...library.map(({ id }) => id)]
         : [];
     const keyboardEmojiId = configuredSlot?.customEmojiId ?? buttonEmojiIds[0];
+    const operatorChatId = await this.operatorTelegramId(scope, actor);
     const keyboardIdsOnly =
-      command.keyboardProbe !== true && !configured && buttonEmojiIds.length > 0;
-    const chatId = keyboardIdsOnly ? null : await this.operatorTelegramId(scope, actor);
+      command.keyboardProbe !== true &&
+      configuredSlot === undefined &&
+      (testEmoji === undefined || operatorChatId === null) &&
+      buttonEmojiIds.length > 0;
+    const chatId = keyboardIdsOnly ? null : operatorChatId;
     if (!keyboardIdsOnly && chatId === null) {
       throw errors.preconditionFailed(
         APPEARANCE_ERROR_CODES.ADMIN_NOT_BOUND,
@@ -413,6 +423,7 @@ export class AppearanceService {
             chatId,
             botInstanceId,
             templateKey: APPEARANCE_TEST_TEMPLATE,
+            ...(testEmoji === undefined ? {} : { testEmoji }),
             ...(command.verifyEmojiIds === true ? { verifyEmojiIds: true, buttonEmojiIds } : {}),
           });
     const emojiIdCheck = keyboardIdsOnly
@@ -536,7 +547,7 @@ export class AppearanceService {
     const configured = (await this.deps.repository.listSlots(scope)).some(
       (slot) => slot.enabled && slot.customEmojiId !== null,
     );
-    if (configured) return;
+    if (configured || (await this.deps.libraryEmoji?.(scope))?.length) return;
     for (const bot of await this.deps.repository.listBots(scope)) {
       const dedupeKey = appearanceDecorationConditionKey(bot.id);
       if (!(await this.deps.conditions.conditionIsOpen(scope, dedupeKey))) continue;

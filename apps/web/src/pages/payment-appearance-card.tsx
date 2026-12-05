@@ -19,6 +19,7 @@ import { useSubmissionKey } from '../submission-key';
 import { Banner, Card, ErrorRef, Field, Input, Select, StateSwitch } from '../ui/kit';
 import { useUnsavedChanges } from '../ui/unsaved';
 import { asciiDigits } from './bot-buttons/inline-buttons';
+import { EmojiLibraryOptions, emojiLibraryEntries } from './custom-emoji-library';
 
 const settingKey = 'bot.payment_method_appearance';
 const styleNames = {
@@ -45,6 +46,7 @@ export function PaymentAppearanceCard({
   mayEdit: boolean;
 }) {
   const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
+  const emojiLibrary = emojiLibraryEntries(settings.data);
   const client = useQueryClient();
   const submission = useSubmissionKey();
   const rows = settings.data?.settings ?? [];
@@ -193,10 +195,12 @@ export function PaymentAppearanceCard({
                 id="payment-appearance-icon"
                 dir="ltr"
                 inputMode="numeric"
+                list={emojiLibrary.length > 0 ? `payment-emoji-library-${method}` : undefined}
                 value={current.icon}
                 disabled={!editable}
                 onChange={(event) => edit({ icon: asciiDigits(event.target.value).trim() })}
               />
+              <EmojiLibraryOptions id={`payment-emoji-library-${method}`} entries={emojiLibrary} />
             </Field>
           )}
           {row?.storedValueInvalid === true && (
