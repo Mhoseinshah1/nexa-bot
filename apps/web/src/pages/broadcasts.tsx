@@ -16,6 +16,7 @@ import {
   BROADCAST_TITLE_MAX_LENGTH,
   BROADCAST_ACTIONS,
   BROADCAST_PLACEHOLDER_TOKENS,
+  INLINE_BUTTON_STYLES,
   appearancePlainText,
   broadcastButtonFallbackLabel,
   broadcastMediaType,
@@ -24,6 +25,7 @@ import {
   isAppearanceSlot,
   isBroadcastActionButton,
   isSourcedBroadcastKind,
+  normalizePastedTelegramEmoji,
   parseCustomEmojiMarkerBody,
   type AudiencePreview,
   type AppearanceSlot,
@@ -40,6 +42,8 @@ import {
   type BroadcastResponseItem,
   type BroadcastState,
   type BroadcastTestResponse,
+  type CustomEmojiLibraryEntry,
+  type InlineButtonStyle,
 } from '@nexa/contracts';
 import { renderTemplateBody } from '@nexa/i18n';
 import {
@@ -74,7 +78,12 @@ import { APPEARANCE_SLOT_LABEL } from '../appearance-labels';
 import { RecordLink, recordHref } from '../ui/record-ref';
 import { navigate, setQuery, useLinkHandler, type Route } from '../router';
 import { useSubmissionKey } from '../submission-key';
-import { EmojiLibraryOptions, emojiLibraryEntries } from './custom-emoji-library';
+import {
+  EmojiLibraryOptions,
+  EmojiLibraryPicker,
+  emojiLibraryEntries,
+} from './custom-emoji-library';
+import { STYLE_LABEL } from './bot-buttons/inspector';
 import {
   Badge,
   Banner,
@@ -427,6 +436,8 @@ export interface ComposerButton {
   action: BroadcastAction;
   appearanceSlot?: AppearanceSlot | undefined;
   customEmojiId?: string | undefined;
+  customEmojiFallback?: string | undefined;
+  style?: InlineButtonStyle | undefined;
 }
 
 /** A composer button as the API takes it. */
@@ -435,6 +446,10 @@ export function wireButton(button: ComposerButton): BroadcastButton {
     label: button.label.trim(),
     ...(button.appearanceSlot === undefined ? {} : { appearanceSlot: button.appearanceSlot }),
     ...(button.customEmojiId?.trim() ? { customEmojiId: button.customEmojiId.trim() } : {}),
+    ...(button.customEmojiId?.trim() && button.customEmojiFallback?.trim()
+      ? { customEmojiFallback: button.customEmojiFallback.trim() }
+      : {}),
+    ...(button.style === undefined || button.style === 'default' ? {} : { style: button.style }),
   };
   return button.kind === 'ACTION'
     ? { ...visual, action: button.action }
@@ -446,6 +461,8 @@ function composerButton(button: BroadcastButton): ComposerButton {
     label: button.label,
     appearanceSlot: button.appearanceSlot,
     customEmojiId: button.customEmojiId,
+    customEmojiFallback: button.customEmojiFallback,
+    style: button.style,
   };
   return isBroadcastActionButton(button)
     ? { ...visual, kind: 'ACTION', url: 'https://', action: button.action }
@@ -684,7 +701,12 @@ function Composer({
   const previewButtons = state.buttons
     .filter((button) => button.label.trim() !== '')
     .map((button, index) => (
-      <div className="bc-inline-button" key={index} data-in-bubble={inBubble ? 'true' : 'false'}>
+      <div
+        className="bc-inline-button"
+        key={index}
+        data-in-bubble={inBubble ? 'true' : 'false'}
+        data-button-style={button.style}
+      >
         {broadcastButtonFallbackLabel(wireButton(button))}
       </div>
     ));
@@ -699,7 +721,10 @@ function Composer({
     const at = area?.selectionStart ?? state.body.length;
     const end = area?.selectionEnd ?? at;
     const next = `${state.body.slice(0, at)}${text}${state.body.slice(end)}`;
-    if (next.length > max) return;
+    if (next.length > max) {
+      toast({ tone: 'danger', message: t('web.bc_paste_too_long') });
+      return;
+    }
     set({ body: next });
     requestAnimationFrame(() => {
       area?.focus();
@@ -897,8 +922,20 @@ function Composer({
                     value={state.body}
                     maxLength={max}
                     onChange={(event) => set({ body: event.target.value })}
+                    onPaste={(event) => {
+                      const clipboard = event.clipboardData.getData('text/plain');
+                      const normalized = normalizePastedTelegramEmoji(clipboard);
+                      if (normalized !== clipboard) {
+                        event.preventDefault();
+                        insertBodyText(normalized);
+                      }
+                    }}
                   />
                 </Field>
+                <EmojiLibraryPicker
+                  entries={emojiLibrary}
+                  onSelect={(entry) => insertBodyText(customEmojiMarker(entry.id, entry.fallback))}
+                />
                 {/* R4 A6: a chip inserts its token where the caret is, in the bot's syntax. */}
                 <div className="bc-chips" role="group" aria-label={t('web.bc_placeholders')}>
                   <span className="muted small">{t('web.bc_placeholders')}:</span>
@@ -1152,6 +1189,40 @@ function Composer({
                     ))}
                   </select>
                 </Field>
+                <Field label={t('web.bb_style_title')} htmlFor={`bc-btn-style-${String(index)}`}>
+                  <select
+                    id={`bc-btn-style-${String(index)}`}
+                    value={button.style ?? 'default'}
+                    onChange={(event) => {
+                      const style = INLINE_BUTTON_STYLES.find(
+                        (value) => value === event.target.value,
+                      );
+                      set({
+                        buttons: state.buttons.map((item, at) =>
+                          at === index ? { ...item, style } : item,
+                        ),
+                      });
+                    }}
+                  >
+                    {INLINE_BUTTON_STYLES.map((style) => (
+                      <option key={style} value={style}>
+                        {t(STYLE_LABEL[style])}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <EmojiLibraryPicker
+                  entries={emojiLibrary}
+                  onSelect={({ id, fallback }: CustomEmojiLibraryEntry) =>
+                    set({
+                      buttons: state.buttons.map((item, at) =>
+                        at === index
+                          ? { ...item, customEmojiId: id, customEmojiFallback: fallback }
+                          : item,
+                      ),
+                    })
+                  }
+                />
                 <Field
                   label={t('web.bc_custom_emoji_id')}
                   htmlFor={`bc-btn-custom-emoji-${String(index)}`}
@@ -1166,14 +1237,59 @@ function Composer({
                     value={button.customEmojiId ?? ''}
                     onChange={(event) => {
                       const customEmojiId = event.target.value;
+                      const customEmojiFallback = emojiLibrary.find(
+                        ({ id }) => id === customEmojiId,
+                      )?.fallback;
                       set({
                         buttons: state.buttons.map((item, at) =>
-                          at === index ? { ...item, customEmojiId } : item,
+                          at === index ? { ...item, customEmojiId, customEmojiFallback } : item,
                         ),
                       });
                     }}
                   />
                 </Field>
+                {button.customEmojiId && (
+                  <>
+                    <Field
+                      label={t('web.bc_emoji_fallback')}
+                      htmlFor={`bc-btn-fallback-${String(index)}`}
+                    >
+                      <input
+                        id={`bc-btn-fallback-${String(index)}`}
+                        maxLength={4}
+                        value={button.customEmojiFallback ?? ''}
+                        onChange={(event) => {
+                          const customEmojiFallback = event.target.value;
+                          set({
+                            buttons: state.buttons.map((item, at) =>
+                              at === index ? { ...item, customEmojiFallback } : item,
+                            ),
+                          });
+                        }}
+                      />
+                    </Field>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        set({
+                          buttons: state.buttons.map((item, at) =>
+                            at === index
+                              ? {
+                                  ...item,
+                                  customEmojiId: undefined,
+                                  customEmojiFallback: undefined,
+                                }
+                              : item,
+                          ),
+                        })
+                      }
+                    >
+                      {t('web.emoji_library_remove')}
+                    </Button>
+                  </>
+                )}
               </div>
             ))}
             <div className="form-actions">
@@ -1188,6 +1304,7 @@ function Composer({
                         ...button,
                         appearanceSlot: firstButton.appearanceSlot,
                         customEmojiId: firstButton.customEmojiId,
+                        customEmojiFallback: firstButton.customEmojiFallback,
                       })),
                     })
                   }

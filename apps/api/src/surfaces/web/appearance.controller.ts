@@ -29,6 +29,12 @@ export class AppearanceController {
     return this.container.appearance.view(scope, actor);
   }
 
+  @Post(APPEARANCE_ROUTES.previews)
+  async previews(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.appearance.previewEmoji(scope, actor, body);
+  }
+
   @Post(routePattern(APPEARANCE_ROUTES.slot, 'slot'))
   async saveSlot(
     @Req() request: FastifyRequest,

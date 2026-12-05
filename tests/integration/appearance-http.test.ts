@@ -71,6 +71,11 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
   /** When set, decides each `sendMessage` answer in turn; cleared before every test. */
   let answerSend: (() => { status: number; body: Record<string, unknown> }) | null;
   let ownerB: SeededAdmin;
+  let serveThumbnail = false;
+  const thumbnailBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX3sAAAAASUVORK5CYII=',
+    'base64',
+  );
 
   const inject = (options: Record<string, unknown>) =>
     api.app
@@ -93,7 +98,34 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
     }
     if (method === 'getCustomEmojiStickers') {
       response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ ok: true, result: [{ custom_emoji_id: ID }] }));
+      response.end(
+        JSON.stringify({
+          ok: true,
+          result: [
+            {
+              custom_emoji_id: ID,
+              ...(serveThumbnail
+                ? { thumbnail: { file_id: 'static-fixture', width: 1, height: 1 } }
+                : {}),
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    if (serveThumbnail && method === 'getFile') {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          ok: true,
+          result: { file_path: 'stickers/test-preview.png', file_size: thumbnailBytes.length },
+        }),
+      );
+      return;
+    }
+    if (serveThumbnail && method === 'test-preview.png') {
+      response.writeHead(200, { 'content-type': 'image/png' });
+      response.end(thumbnailBytes);
       return;
     }
     response.writeHead(200, { 'content-type': 'application/json' });
@@ -129,6 +161,7 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
     calls = [];
     sendAnswer = { status: 200, body: { ok: true, result: { message_id: 1 } } };
     answerSend = null;
+    serveThumbnail = false;
     await resetDatabase(api.container.database.db);
     await seed(api.container.database.db, api.container.cipher);
     api.container.setInstallationTenant(tenantA.tenantId);
@@ -450,6 +483,39 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
     expect((await view(unbound)).bots.find((bot) => bot.id === BOT_A1)?.customEmojiTest).toBeNull();
     expect(calls).toEqual([
       { method: 'getCustomEmojiStickers', body: { custom_emoji_ids: [ID, missing] } },
+    ]);
+  });
+
+  it('proxies only this tenant’s saved thumbnails and reuses a bounded cached response', async () => {
+    const cookie = await cookieFor('owner', 'the-owners-real-password');
+    const saved = await post(CONTROL_ROUTES.setting('bot.custom_emoji_library'), cookie, {
+      expectedVersion: null,
+      idempotencyKey: 'appearance-thumb-settings',
+      value: [{ id: ID, name: 'نمونه', fallback: '⚡️' }],
+    });
+    expect(saved.statusCode).toBeLessThan(300);
+    serveThumbnail = true;
+    const request = { ids: [ID, '4996984691283199142'] };
+    const first = await post(APPEARANCE_ROUTES.previews, cookie, request);
+    expect(first.json()).toEqual({
+      previews: [
+        {
+          id: ID,
+          mimeType: 'image/png',
+          contentBase64: thumbnailBytes.toString('base64'),
+        },
+      ],
+    });
+    expect(first.body).not.toContain('static-fixture');
+    expect(first.body).not.toContain('test-preview.png');
+    expect((await post(APPEARANCE_ROUTES.previews, cookie, request)).json()).toEqual(first.json());
+    expect(
+      await api.container.appearance.previewEmoji(tenantB, adminActorFor(ownerB), request),
+    ).toEqual({ previews: [] });
+    expect(calls.map(({ method }) => method)).toEqual([
+      'getCustomEmojiStickers',
+      'getFile',
+      'test-preview.png',
     ]);
   });
 
