@@ -19,7 +19,14 @@ import { diagnosticError } from '../../infrastructure/redaction.js';
 function failureKind(exception: unknown): string {
   if (isNexaError(exception)) return `domain.${exception.kind.toLowerCase()}`;
   if (exception instanceof HttpException) return 'http.framework';
-  return databaseFailureKind(exception) ?? 'application.unexpected';
+  const database = databaseFailureKind(exception);
+  if (database !== undefined) return database;
+  // Keep the existing aggregation for trusted built-in types. Error.name can be arbitrary text.
+  if (exception instanceof TypeError) return 'TypeError';
+  if (exception instanceof RangeError) return 'RangeError';
+  if (exception instanceof SyntaxError) return 'SyntaxError';
+  if (exception instanceof ReferenceError) return 'ReferenceError';
+  return 'application.unexpected';
 }
 
 /**
