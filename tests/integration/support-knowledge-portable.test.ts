@@ -107,7 +107,7 @@ describe('portable support knowledge', () => {
           externalId: 'zed-kb-20261205-win-01',
           content: {
             ...content,
-            body: 'راهنمای https://support.apple.com/guide/iphone/ را ببینید. ⚡️',
+            body: 'راهنمای https://support.apple.com/guide/iphone/ و https://support.google.com/chrome/answer/95414 و https://support.microsoft.com/en-us/windows/fix-network-7a46d995-a9aa-4235-8eca-584c1643aa88 را ببینید. ⚡️',
           },
         },
         {
@@ -122,17 +122,22 @@ describe('portable support knowledge', () => {
         { externalId: 'WIN-05', content, metadata: { related: ['ghp_syntheticcredential'] } },
         { externalId: 'WIN-06', content: { ...content, body: 'متن\0معیوب' } },
         { externalId: 'WIN-07', content, metadata: { aliases: ['invalid\ud800'] } },
+        {
+          externalId: 'WIN-08',
+          content: { ...content, body: 'https://support.apple.com/private/%2e%2e/guide' },
+        },
       ],
     };
     const result = await service().importDrafts(tenantA, owner, {
       document,
-      rows: [0, 1, 2, 3, 4, 5, 6],
+      rows: [0, 1, 2, 3, 4, 5, 6, 7],
       idempotencyKey: 'privacy-and-unicode',
     });
     expect(result.rows.map(({ status, fields }) => ({ status, fields }))).toEqual([
       { status: 'IMPORTED', fields: undefined },
       ...Array.from({ length: 4 }, () => ({ status: 'INVALID', fields: ['privacy'] })),
       ...Array.from({ length: 2 }, () => ({ status: 'INVALID', fields: ['unicode'] })),
+      { status: 'INVALID', fields: ['privacy'] },
     ]);
     expect((await service().exportArticles(tenantA, owner, {})).articles).toHaveLength(1);
   });

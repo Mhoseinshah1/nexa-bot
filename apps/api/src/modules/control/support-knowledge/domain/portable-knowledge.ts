@@ -14,12 +14,32 @@ const PUBLIC_DOCS = new Map([
   ['sing-box.sagernet.org', '/'],
 ]);
 
+function withoutPublicArticleId(host: string, path: string): string {
+  if (host === 'support.microsoft.com') {
+    return path.replace(
+      /(\/[\p{L}\p{M}\d-]+-)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(\/?)$/iu,
+      '$1$2',
+    );
+  }
+  if (host === 'support.google.com') {
+    return path.replace(/^(\/[a-z][a-z-]+\/answer\/)\d{5,10}(\/?)$/u, '$1$2');
+  }
+  return path;
+}
+
 function withoutPublicDocumentation(text: string): string {
   return text.replace(/https:\/\/[^\s<>"'\])]+/giu, (candidate) => {
     try {
       const url = new URL(candidate);
       const prefix = PUBLIC_DOCS.get(url.hostname);
+      const original = /^https:\/\/([^/?#\\]+)(\/[^?#\\]*)?$/iu.exec(candidate);
       const path = decodeURIComponent(url.pathname);
+      if (
+        original?.[1]?.toLowerCase() !== url.hostname ||
+        /%(?:2f|5c|3a|25|3f|23)/iu.test(candidate) ||
+        decodeURIComponent(original[2] ?? '/') !== path
+      )
+        return candidate;
       return prefix !== undefined &&
         url.protocol === 'https:' &&
         url.username === '' &&
@@ -31,7 +51,8 @@ function withoutPublicDocumentation(text: string): string {
         !/(?:^|[/_.-])(?:private|api.?key|auth|token|key|secrets?|sub|subs|subscription|invite)(?:[/_.-]|$)/iu.test(
           path,
         ) &&
-        detectSensitive(path.replaceAll('/', ' ')).length === 0
+        detectSensitive(withoutPublicArticleId(url.hostname, path).replaceAll('/', ' ')).length ===
+          0
         ? ''
         : candidate;
     } catch {

@@ -472,6 +472,36 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
     const notificationsUnderLoad = await notificationLoad;
     if ('error' in notificationsUnderLoad) throw notificationsUnderLoad.error;
     expect(traffic.length).toBeGreaterThan(0);
+    let activeCampaign = null;
+    if (!recover) {
+      clock.advance(3_600_000);
+      const telegram = new RateLimitedTelegram(clock, 30, 7_000);
+      const sampledDispatch = async () => {
+        const dispatcher = dispatcherWith(telegram);
+        const reports = [];
+        for (let second = 0; second < 4; second += 1) {
+          clock.advance(1_000);
+          reports.push(await dispatcher.pass(tenantA));
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        return reports;
+      };
+      const [notifications, dispatch] = await Promise.allSettled([
+        notificationLatencySample(() => telegram.otherLane(SEED_IDS.botA1, 1)),
+        sampledDispatch(),
+      ]);
+      if (notifications.status === 'rejected') throw notifications.reason;
+      if (dispatch.status === 'rejected') throw dispatch.reason;
+      expect(dispatch.value[0]?.started).toBe(1);
+      expect(dispatch.value.map(({ sent }) => sent)).toEqual(
+        Array.from({ length: 4 }, () => BROADCAST_SENDS_PER_SECOND),
+      );
+      expect(new Set(telegram.sent().map(({ chatId }) => chatId)).size).toBe(
+        telegram.sent().length,
+      );
+      expect(telegram.peakPerSecond(SEED_IDS.botA1)).toBeLessThanOrEqual(30);
+      activeCampaign = { sent: telegram.sent().length, notifications: notifications.value };
+    }
     // Measure wall time separately from the transaction-size invariant so host
     // scheduling and storage delays stay visible in the report.
     process.stdout.write(
@@ -489,12 +519,13 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
         concurrentSamples: traffic.length,
         idleNotifications,
         concurrentNotifications: notificationsUnderLoad.sample,
+        activeCampaign,
         nodePeakRssKiB: process.resourceUsage().maxRSS,
       })}\n`,
     );
   }
 
-  async function notificationLatencySample() {
+  async function notificationLatencySample(onSend?: () => void) {
     const seed = await db().execute<{ id: UserId }>(sql`
       SELECT id FROM customers WHERE tenant_id = ${tenantA.tenantId}::uuid
         AND telegram_user_id = '69000000'
@@ -520,6 +551,7 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
       messenger: {
         send: async () => {
           await new Promise((resolve) => setTimeout(resolve, 120));
+          onSend?.();
           return { outcome: 'DELIVERED' };
         },
         acknowledge: async () => undefined,
