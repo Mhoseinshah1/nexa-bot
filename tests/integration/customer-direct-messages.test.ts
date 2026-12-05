@@ -65,7 +65,7 @@ interface Sent {
   readonly body: Record<string, unknown>;
   readonly raw: Buffer;
 }
-type Mode = 'OK' | 'REFUSE' | 'RATE_LIMIT' | 'SERVER_ERROR';
+type Mode = 'OK' | 'REFUSE' | 'RECIPIENT_UNAVAILABLE' | 'RATE_LIMIT' | 'SERVER_ERROR';
 
 const PNG = Buffer.concat([
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -116,13 +116,17 @@ describe('Phase A2 — direct message from Customer 360', () => {
           body = { unparseable: true };
         }
         sent.push({ url, body, raw });
-        if (mode === 'REFUSE') {
-          response.writeHead(403, { 'content-type': 'application/json' });
+        if (mode === 'REFUSE' || mode === 'RECIPIENT_UNAVAILABLE') {
+          const recipientUnavailable = mode === 'RECIPIENT_UNAVAILABLE';
+          const status = recipientUnavailable ? 403 : 400;
+          response.writeHead(status, { 'content-type': 'application/json' });
           response.end(
             JSON.stringify({
               ok: false,
-              error_code: 403,
-              description: 'Forbidden: bot was blocked by the user',
+              error_code: status,
+              description: recipientUnavailable
+                ? 'Forbidden: bot was blocked by the user'
+                : 'Bad Request: message is too long',
             }),
           );
           return;
@@ -512,6 +516,15 @@ describe('Phase A2 — direct message from Customer 360', () => {
     await tick();
     expect(sends()).toHaveLength(1);
     expect((await history())[0]?.delivery).toBe('UNKNOWN');
+  });
+
+  it('reports an explicit recipient refusal as failed on the first attempt', async () => {
+    await send();
+    mode = 'RECIPIENT_UNAVAILABLE';
+    await tick();
+    expect((await history())[0]).toMatchObject({ delivery: 'FAILED', attempts: 1 });
+    await tick();
+    expect(sends()).toHaveLength(1);
   });
 
   it('a stranded send (process died after the stamp) is resolved UNKNOWN, never re-sent', async () => {
