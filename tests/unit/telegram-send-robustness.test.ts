@@ -496,6 +496,82 @@ describe('the customer messenger never sends one message twice', () => {
     expect(seen).toHaveLength(1);
     expect(asText).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['INVOICE_LOADING', 'INVOICE_PENDING'],
+    ['RECEIPT_WAIT', 'RECEIPT_REVIEW'],
+  ] as const)(
+    'releases the %s wizard hold after a recipient refusal without another Telegram request',
+    async (step, nextStep) => {
+      const { instance } = messenger(true);
+      const target = {
+        id: 'wizard-1',
+        kind: 'TOPUP',
+        step,
+        paymentId: 'payment-1',
+        botInstanceId: BOT,
+        chatId: '42',
+        messageId: 5,
+      };
+      const land = vi.fn(async () => true);
+      const moveAll = vi.fn(async () => [target]);
+      const refresh = vi.fn();
+      const runtime = new BotRuntime({
+        messenger: instance,
+        messageState: { land, moveAll },
+        invoiceScreens: { refresh },
+        receipts: { filedForCustomer: async () => true },
+      } as never);
+      const seen = stubFetch([
+        {
+          status: 403,
+          body: {
+            ok: false,
+            error_code: 403,
+            description: 'Forbidden: bot was blocked by the user',
+          },
+        },
+      ]);
+      const actor = systemJobActor('wizard', 'test-wizard' as CorrelationId);
+      expect(
+        await runtime.editWizard(
+          scope,
+          actor,
+          {
+            key: PLAIN_KEY,
+            values: {},
+            buttons: [],
+            orderId: null,
+            wizard: {
+              kind: 'TOPUP',
+              step,
+              paymentId: target.paymentId,
+              ...(step === 'INVOICE_LOADING'
+                ? { invoicePending: true }
+                : { receiptPrompt: { customerId: 'user-1' } }),
+            },
+          },
+          target as never,
+          null,
+          '42',
+          { botInstanceId: BOT, update: {}, idempotencyKey: 'test-wizard' },
+        ),
+      ).toBe('REFUSED');
+      expect(land).toHaveBeenCalledWith(
+        scope,
+        actor,
+        target,
+        expect.objectContaining({ step, hold: true }),
+      );
+      const where = { paymentId: target.paymentId, id: target.id };
+      if (step === 'RECEIPT_WAIT') {
+        expect(moveAll).toHaveBeenNthCalledWith(1, scope, actor, where, [step], step);
+      }
+      expect(moveAll).toHaveBeenLastCalledWith(scope, actor, where, [step], nextStep);
+      expect(refresh).not.toHaveBeenCalled();
+      expect(seen).toHaveLength(1);
+    },
+  );
 });
 
 /**

@@ -2953,18 +2953,17 @@ export class BotRuntime {
       },
       !typed && origin !== null && origin.media,
     );
-    if (edited.reason === 'RECIPIENT_UNAVAILABLE') return edited.outcome;
-    if (edited.outcome === 'REFUSED' && reply.editOnly === true) {
-      await this.deps.messenger
-        .clearButtons?.(scope, {
-          chatId: target.chatId,
-          messageId: target.messageId,
-          botInstanceId: target.botInstanceId,
-        })
-        .catch(() => undefined);
-      return edited.outcome;
-    }
-    if (edited.outcome === 'REFUSED') {
+    if (edited.outcome === 'REFUSED' && edited.reason !== 'RECIPIENT_UNAVAILABLE') {
+      if (reply.editOnly === true) {
+        await this.deps.messenger
+          .clearButtons?.(scope, {
+            chatId: target.chatId,
+            messageId: target.messageId,
+            botInstanceId: target.botInstanceId,
+          })
+          .catch(() => undefined);
+        return edited.outcome;
+      }
       edited = await this.deps.messenger.send(scope, {
         chatId: target.chatId,
         templateKey: reply.key,
@@ -3003,8 +3002,17 @@ export class BotRuntime {
      * of this turn and the worker moves the mark first edits the message into the invoice or
      * the attempt's end, so neither waits for a status-check tap.
      */
-    if (prompt !== null)
-      await cardReceiptFlow.settleReceiptPrompt(this, scope, actor, target, prompt);
+    const canContactRecipient = edited.reason !== 'RECIPIENT_UNAVAILABLE';
+    if (prompt !== null) {
+      await cardReceiptFlow.settleReceiptPrompt(
+        this,
+        scope,
+        actor,
+        target,
+        prompt,
+        canContactRecipient,
+      );
+    }
     if (loading && directive.paymentId != null) {
       await state.moveAll(
         scope,
@@ -3013,7 +3021,7 @@ export class BotRuntime {
         ['INVOICE_LOADING'],
         'INVOICE_PENDING',
       );
-      await this.deps.invoiceScreens?.refresh(scope, directive.paymentId);
+      if (canContactRecipient) await this.deps.invoiceScreens?.refresh(scope, directive.paymentId);
     }
     return edited.outcome;
   }
