@@ -46,7 +46,9 @@ export function membershipOf(member: {
     case 'member':
       return { kind: 'MEMBER' };
     case 'restricted':
-      return member.isMember === true ? { kind: 'MEMBER' } : { kind: 'NOT_MEMBER' };
+      return member.isMember === null
+        ? { kind: 'UNKNOWN', code: 'telegram.chat_member_status' }
+        : { kind: member.isMember ? 'MEMBER' : 'NOT_MEMBER' };
     case 'left':
     case 'kicked':
       return { kind: 'NOT_MEMBER' };
@@ -134,23 +136,24 @@ export class ChannelMembershipService {
     },
   ): Promise<TelegramChannel[]> {
     const required = (await this.deps.channels(scope)).filter((channel) => channel.mandatory);
-    if (required.length === 0) return [];
-    const answers = await Promise.all(
+    const checks = await Promise.all(
       required.map((channel) => this.answerFor(scope, input, channel)),
     );
     const nowMs = this.deps.clock.now().getTime();
     const unknown = required.flatMap((channel, index) => {
-      const answer = answers[index];
+      const answer = checks[index]?.answer;
       return answer?.kind === 'UNKNOWN'
         ? [{ channel: telegramChannelIdentity(channel), reason: answer.code }]
         : [];
     });
     if (unknown.length > 0) {
       await this.unavailable(scope, input.botInstanceId, unknown, nowMs);
-    } else {
+    } else if (checks.every((check) => !check.cached)) {
+      // Earlier, cached answers still govern access for this customer. They cannot
+      // demonstrate recovery from an outage another check discovered since then.
       await this.available(scope, input.botInstanceId, nowMs);
     }
-    return required.filter((_, index) => answers[index]?.kind === 'NOT_MEMBER');
+    return required.filter((_, index) => checks[index]?.answer.kind === 'NOT_MEMBER');
   }
 
   private async answerFor(
@@ -161,7 +164,7 @@ export class ChannelMembershipService {
       readonly fresh: boolean;
     },
     channel: TelegramChannel,
-  ): Promise<ChannelMembershipAnswer> {
+  ): Promise<{ readonly answer: ChannelMembershipAnswer; readonly cached: boolean }> {
     const identity = telegramChannelIdentity(channel);
     const key = `${scope.tenantId}:${input.botInstanceId}:${identity}:${input.telegramUserId}`;
     const cached = this.cache.get(key);
@@ -170,12 +173,12 @@ export class ChannelMembershipService {
       cached.until > this.deps.clock.now().getTime() &&
       (!input.fresh || cached.answer.kind === 'MEMBER')
     ) {
-      return cached.answer;
+      return { answer: cached.answer, cached: true };
     }
     // A read already under way began after the cache went stale, so it is as fresh as a
     // new one would be — the check button shares it too.
     const pending = this.inFlight.get(key);
-    if (pending !== undefined) return pending;
+    if (pending !== undefined) return { answer: await pending, cached: false };
 
     const read = this.read(scope, input, identity).then((answer) => {
       this.remember(key, answer, this.deps.clock.now().getTime());
@@ -183,7 +186,7 @@ export class ChannelMembershipService {
     });
     this.inFlight.set(key, read);
     try {
-      return await read;
+      return { answer: await read, cached: false };
     } finally {
       this.inFlight.delete(key);
     }
@@ -279,7 +282,7 @@ export class ChannelMembershipService {
     await this.recordQuietly(scope, {
       code: CHANNEL_MEMBERSHIP_RECOVERED_CODE,
       severity: 'INFO',
-      message: 'The bot can check membership of every required channel again.',
+      message: 'No required channel has an unresolved membership check.',
       context: { botInstanceId },
       // Its own key: the recorder dedupes on the key alone, so a recovery written under
       // the outage's key would land ON the outage row rather than resolve it.

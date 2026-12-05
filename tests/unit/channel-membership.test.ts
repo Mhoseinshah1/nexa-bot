@@ -81,7 +81,8 @@ describe('membershipOf (brief B2)', () => {
       kind: 'NOT_MEMBER',
     });
     expect(membershipOf({ status: 'restricted', isMember: null })).toEqual({
-      kind: 'NOT_MEMBER',
+      kind: 'UNKNOWN',
+      code: 'telegram.chat_member_status',
     });
   });
 
@@ -278,6 +279,39 @@ describe('ChannelMembershipService (brief B1, B5, B6)', () => {
       recoversDedupeKey?: string;
     }[];
     expect(recovery?.recoversDedupeKey).toBe(outage?.dedupeKey);
+  });
+
+  it('keeps an administrator-permission outage open when an earlier cached member is checked', async () => {
+    let failing = false;
+    const { ask, read, record } = harness([PUBLIC], () =>
+      failing ? { kind: 'UNKNOWN', code: 'telegram.rejected.403' } : { kind: 'MEMBER' },
+    );
+    await ask({ user: '1' });
+    failing = true;
+    expect(await ask({ user: '2' })).toEqual([]);
+    expect(await ask({ user: '1' })).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(record.mock.calls.map(([, event]) => event.code)).toEqual([
+      CHANNEL_MEMBERSHIP_UNAVAILABLE_CODE,
+    ]);
+    failing = false;
+    await ask({ user: '3' });
+    expect(record.mock.calls[1]?.[1].code).toBe(CHANNEL_MEMBERSHIP_RECOVERED_CODE);
+  });
+
+  it('resolves an outage when the last required channel is removed without another Telegram read', async () => {
+    const { ask, configure, read, record } = harness([PUBLIC], () => ({
+      kind: 'UNKNOWN',
+      code: 'telegram.rejected.403',
+    }));
+    await ask();
+    configure([OPTIONAL]);
+    expect(await ask()).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(record.mock.calls.map(([, event]) => event.code)).toEqual([
+      CHANNEL_MEMBERSHIP_UNAVAILABLE_CODE,
+      CHANNEL_MEMBERSHIP_RECOVERED_CODE,
+    ]);
   });
 
   it('shares one Telegram read among concurrent turns for the same key (Codex review of #86)', async () => {
