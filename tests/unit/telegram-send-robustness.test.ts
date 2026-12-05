@@ -25,6 +25,7 @@ import { starsCreateOutcome } from '../../apps/api/src/modules/commerce/payments
 import { BusinessTransport } from '../../apps/api/src/modules/commerce/business-chats/application/business-transport';
 import { TelegramBusinessGateway } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/telegram-business.gateway';
 import { TelegramNotificationTransport } from '../../apps/api/src/modules/control/notifications/infrastructure/telegram-transport';
+import { BotRuntime } from '../../apps/api/src/surfaces/telegram/bot-runtime';
 
 /**
  * Roadmap D1 (Telegram robustness): THREE outcomes, kept apart on every send path.
@@ -349,7 +350,7 @@ describe('the customer messenger never sends one message twice', () => {
         templateKey: PLAIN_KEY,
         values: {},
       });
-    return { send, events };
+    return { send, events, instance };
   }
 
   it.each<[string, Answer | 'NETWORK' | 'HANG', string]>([
@@ -473,6 +474,27 @@ describe('the customer messenger never sends one message twice', () => {
     expect(events).toEqual([]);
     expect(await send()).toMatchObject({ outcome: 'DELIVERED' });
     expect(events.map((event) => event.code)).toContain('telegram.customer_send_ok');
+  });
+
+  it('does not fall back to a new message when an edit refuses the same recipient', async () => {
+    const { instance } = messenger(true);
+    const runtime = new BotRuntime({ messenger: instance } as never);
+    const seen = stubFetch([
+      {
+        status: 403,
+        body: { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' },
+      },
+    ]);
+    const asText = vi.fn(async () => ({ outcome: 'DELIVERED' as const }));
+    const result = await runtime.editOrSend(
+      scope,
+      { botInstanceId: BOT, chatId: '42', messageId: 5 },
+      { key: PLAIN_KEY, values: {}, buttons: [], orderId: null },
+      asText,
+    );
+    expect(result).toEqual({ outcome: 'REFUSED', reason: 'RECIPIENT_UNAVAILABLE' });
+    expect(seen).toHaveLength(1);
+    expect(asText).not.toHaveBeenCalled();
   });
 });
 

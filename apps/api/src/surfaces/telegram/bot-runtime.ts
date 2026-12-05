@@ -889,7 +889,7 @@ export class BotRuntime {
             },
           });
         }
-        if (led.outcome === 'REFUSED') {
+        if (led.outcome === 'REFUSED' && led.reason !== 'RECIPIENT_UNAVAILABLE') {
           led = await this.deps.messenger.send(scope, {
             chatId,
             templateKey: lead.caption.key,
@@ -984,7 +984,13 @@ export class BotRuntime {
         source: { kind: 'FILE_ID', fileId: reply.media.fileId },
       });
     }
-    if (reply.media !== undefined && sent.outcome === 'REFUSED') sent = await asText();
+    if (
+      reply.media !== undefined &&
+      sent.outcome === 'REFUSED' &&
+      (sent.reason !== 'RECIPIENT_UNAVAILABLE' || reply.media.botInstanceId !== input.botInstanceId)
+    ) {
+      sent = await asText();
+    }
     /*
      * R2: a new message that IS a wizard screen or a review message is recorded against its
      * Telegram id, so the next tap on it — or the decision taken on it — edits it in place.
@@ -2947,6 +2953,7 @@ export class BotRuntime {
       },
       !typed && origin !== null && origin.media,
     );
+    if (edited.reason === 'RECIPIENT_UNAVAILABLE') return edited.outcome;
     if (edited.outcome === 'REFUSED' && reply.editOnly === true) {
       await this.deps.messenger
         .clearButtons?.(scope, {
@@ -3133,7 +3140,7 @@ export class BotRuntime {
         : {}),
       ...(reply.buttons.length === 0 ? {} : { buttons: reply.buttons }),
     });
-    if (sent.outcome !== 'REFUSED') return sent;
+    if (sent.outcome !== 'REFUSED' || sent.reason === 'RECIPIENT_UNAVAILABLE') return sent;
     /*
      * Over the caption bound the file goes bare and the words follow as their own text; any
      * other refusal sends the words alone. A bare file's own outcome is decorative here.
@@ -3178,7 +3185,11 @@ export class BotRuntime {
       values: reply.values,
       buttons: reply.buttons,
     });
-    return edited.outcome === 'REFUSED' && reply.editOnly !== true ? asText() : edited;
+    return edited.outcome === 'REFUSED' &&
+      edited.reason !== 'RECIPIENT_UNAVAILABLE' &&
+      reply.editOnly !== true
+      ? asText()
+      : edited;
   }
 }
 

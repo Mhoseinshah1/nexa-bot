@@ -243,7 +243,7 @@ export class ReceiptReviewPushService {
        * buttons as text, as the pull item does (PAY-37). Not on UNKNOWN or RATE_LIMITED:
        * the first may have arrived, and the second would be refused again.
        */
-      if (result.outcome === 'REFUSED') {
+      if (result.outcome === 'REFUSED' && result.reason !== 'RECIPIENT_UNAVAILABLE') {
         asFile = false;
         result = await this.deps.messenger.send(scope, {
           chatId: reviewer.chatId,

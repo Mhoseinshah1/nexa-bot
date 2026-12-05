@@ -887,6 +887,14 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     };
   }
 
+  private classifyEdit(result: TelegramSendOutcome): CustomerSendResult {
+    if (isMessageNotModified(result)) return { outcome: 'DELIVERED' };
+    const sent = this.classify(result).sent;
+    return sent.outcome === 'REFUSED' && sent.reason === undefined
+      ? { outcome: 'REFUSED', reason: 'NOT_EDITABLE' }
+      : sent;
+  }
+
   /**
    * Opens or re-opens the one condition for this bot.
    *
@@ -1193,9 +1201,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       }),
       iconed,
     );
-    if (isMessageNotModified(outcome)) return { outcome: 'DELIVERED' };
-    const sent = this.classify(outcome).sent;
-    return sent.outcome === 'REFUSED' ? { outcome: 'REFUSED', reason: 'NOT_EDITABLE' } : sent;
+    return this.classifyEdit(outcome);
   }
 
   /** R2: every button off a message this bot sent; its text stays. */
@@ -1359,13 +1365,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     // An edit with no buttons is not an inline-button screen: the ordinary edit, as `send`.
     const richOutcome =
       buttons.length > 0 ? await this.richEdit(scope, message, token, buttons, decoration) : null;
-    if (richOutcome !== null) {
-      if (isMessageNotModified(richOutcome)) return { outcome: 'DELIVERED' };
-      const richSent = this.classify(richOutcome).sent;
-      return richSent.outcome === 'REFUSED'
-        ? { outcome: 'REFUSED', reason: 'NOT_EDITABLE' }
-        : richSent;
-    }
+    if (richOutcome !== null) return this.classifyEdit(richOutcome);
     const iconed = rawIconSource(message.buttons, buttons, this.categoryIconsDrawn.get(buttons));
     const plainText = html ? undoHtmlDecoration(text) : text;
     const { raw: outcome } = await this.deliverDecorated(
@@ -1388,9 +1388,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       }),
       iconed,
     );
-    if (isMessageNotModified(outcome)) return { outcome: 'DELIVERED' };
-    const sent = this.classify(outcome).sent;
-    return sent.outcome === 'REFUSED' ? { outcome: 'REFUSED', reason: 'NOT_EDITABLE' } : sent;
+    return this.classifyEdit(outcome);
   }
 
   /**
