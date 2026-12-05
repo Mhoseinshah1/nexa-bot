@@ -69,7 +69,10 @@ export class TelegramNotificationTransport implements NotificationTransport {
     private readonly appearance?: TelegramOutboundAppearance,
   ) {}
 
-  async send(message: OutboundMessage): Promise<TransportResult> {
+  async send(
+    message: OutboundMessage,
+    onNetworkWait?: (timeoutMs: number) => () => void,
+  ): Promise<TransportResult> {
     // The dispatcher commits its claim before calling this, on purpose, and
     // `telegramSend` asserts it — see `transaction-boundary.ts`: a send inside the
     // claim transaction could be rolled back after Telegram had already delivered.
@@ -163,10 +166,27 @@ export class TelegramNotificationTransport implements NotificationTransport {
       if (topicId !== null) body.message_thread_id = topicId;
       return { token, apiBaseUrl: this.apiBaseUrl, timeoutMs: this.timeoutMs, body };
     };
+    const send = async (request: Parameters<typeof telegramSend>[0]) => {
+      const done = onNetworkWait?.(request.timeoutMs);
+      try {
+        return await telegramSend(request);
+      } finally {
+        done?.();
+      }
+    };
     let result =
       this.appearance === undefined
-        ? await telegramSend(request(decorateAppearance(marked, format, NO_DECORATION)))
-        : await this.appearance.send('OPERATIONS', botId, marked, format, decoration, request);
+        ? await send(request(decorateAppearance(marked, format, NO_DECORATION)))
+        : await this.appearance.send(
+            'OPERATIONS',
+            botId,
+            marked,
+            format,
+            decoration,
+            request,
+            false,
+            send,
+          );
     /*
      * A button Telegram cannot open (BUTTON_URL_INVALID) is not a reason to lose the log
      * line: the address was a courtesy. Sent once more, plain. Only that refusal — any other
@@ -195,7 +215,7 @@ export class TelegramNotificationTransport implements NotificationTransport {
             }),
       });
       if (topicId !== null) plain.message_thread_id = topicId;
-      result = await telegramSend({
+      result = await send({
         token,
         apiBaseUrl: this.apiBaseUrl,
         timeoutMs: this.timeoutMs,

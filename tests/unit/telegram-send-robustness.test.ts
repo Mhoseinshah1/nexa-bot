@@ -25,6 +25,7 @@ import { starsCreateOutcome } from '../../apps/api/src/modules/commerce/payments
 import { BusinessTransport } from '../../apps/api/src/modules/commerce/business-chats/application/business-transport';
 import { TelegramBusinessGateway } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/telegram-business.gateway';
 import { TelegramNotificationTransport } from '../../apps/api/src/modules/control/notifications/infrastructure/telegram-transport';
+import { BotRuntime } from '../../apps/api/src/surfaces/telegram/bot-runtime';
 
 /**
  * Roadmap D1 (Telegram robustness): THREE outcomes, kept apart on every send path.
@@ -247,8 +248,12 @@ describe('every lane keeps the three apart', () => {
     const limited = await transport.send(message);
     expect(limited).toMatchObject({ rateLimited: true });
     expect(limited).not.toHaveProperty('retryAfterMs');
+    const endWait = vi.fn();
+    const beginWait = vi.fn(() => endWait);
     stubFetch(['HANG']);
-    expect(await transport.send(message)).not.toHaveProperty('rateLimited');
+    expect(await transport.send(message, beginWait)).not.toHaveProperty('rateLimited');
+    expect(beginWait).toHaveBeenCalledExactlyOnceWith(50);
+    expect(endWait).toHaveBeenCalledTimes(1);
   });
 
   it('business: the CONNECTION’s bot sends, and a 2xx it cannot read is UNKNOWN', async () => {
@@ -345,7 +350,7 @@ describe('the customer messenger never sends one message twice', () => {
         templateKey: PLAIN_KEY,
         values: {},
       });
-    return { send, events };
+    return { send, events, instance };
   }
 
   it.each<[string, Answer | 'NETWORK' | 'HANG', string]>([
@@ -400,7 +405,7 @@ describe('the customer messenger never sends one message twice', () => {
     expect(events.map((event) => event.code)).toContain(APPEARANCE_DECORATION_FAILED_CODE);
   });
 
-  it('a revoked token is recorded as TOKEN_REJECTED, any other refusal as REFUSED', async () => {
+  it('keeps token rejection and ambiguous authorization failures visible', async () => {
     const revoked = messenger(false);
     stubFetch([{ status: 401, body: { ok: false, error_code: 401, description: 'Unauthorized' } }]);
     expect(await revoked.send()).toEqual({ outcome: 'REFUSED' });
@@ -426,7 +431,7 @@ describe('the customer messenger never sends one message twice', () => {
     stubFetch([
       {
         status: 403,
-        body: { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' },
+        body: { ok: false, error_code: 403, description: 'Forbidden' },
       },
     ]);
     expect(await refused.send()).toEqual({ outcome: 'REFUSED' });
@@ -435,6 +440,153 @@ describe('the customer messenger never sends one message twice', () => {
       context: { reason: 'REFUSED' },
     });
   });
+
+  it.each([
+    [403, 'Forbidden: bot was blocked by the user'],
+    [403, 'Forbidden: user is deactivated'],
+    [403, "Forbidden: bot can't initiate conversation with a user"],
+    [400, 'Bad Request: chat not found'],
+  ])(
+    'returns a terminal recipient refusal without a bot-wide alert or a plain resend (%s %s)',
+    async (status, description) => {
+      const { send, events } = messenger(true);
+      const seen = stubFetch([
+        { status, body: { ok: false, error_code: status, description } },
+        { status: 200, body: { ok: true, result: { message_id: 1 } } },
+      ]);
+      expect(await send()).toEqual({ outcome: 'REFUSED', reason: 'RECIPIENT_UNAVAILABLE' });
+      expect(seen).toHaveLength(1);
+      expect(await send()).toMatchObject({ outcome: 'DELIVERED' });
+      expect(events).toEqual([]);
+    },
+  );
+
+  it.each([
+    'Forbidden: bot is not a member of the channel chat',
+    'Forbidden: not enough rights to send messages to the chat',
+  ])('keeps Telegram permission errors visible to operators (%s)', async (description) => {
+    const { send, events } = messenger(false);
+    stubFetch([{ status: 403, body: { ok: false, error_code: 403, description } }]);
+    expect(await send()).toEqual({ outcome: 'REFUSED' });
+    expect(events).toEqual([
+      expect.objectContaining({
+        code: CUSTOMER_SEND_FAILED_CODE,
+        context: expect.objectContaining({ reason: 'REFUSED', errorCode: 'telegram.rejected.403' }),
+      }),
+    ]);
+  });
+
+  it('preserves an existing systemic alert until an actual delivery succeeds', async () => {
+    const { send, events } = messenger(false, true);
+    stubFetch([
+      {
+        status: 403,
+        body: { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' },
+      },
+      { status: 200, body: { ok: true, result: { message_id: 1 } } },
+    ]);
+    expect(await send()).toEqual({ outcome: 'REFUSED', reason: 'RECIPIENT_UNAVAILABLE' });
+    expect(events).toEqual([]);
+    expect(await send()).toMatchObject({ outcome: 'DELIVERED' });
+    expect(events.map((event) => event.code)).toContain('telegram.customer_send_ok');
+  });
+
+  it('does not fall back to a new message when an edit refuses the same recipient', async () => {
+    const { instance } = messenger(true);
+    const runtime = new BotRuntime({ messenger: instance } as never);
+    const seen = stubFetch([
+      {
+        status: 403,
+        body: { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' },
+      },
+    ]);
+    const asText = vi.fn(async () => ({ outcome: 'DELIVERED' as const }));
+    const result = await runtime.editOrSend(
+      scope,
+      { botInstanceId: BOT, chatId: '42', messageId: 5 },
+      { key: PLAIN_KEY, values: {}, buttons: [], orderId: null },
+      asText,
+    );
+    expect(result).toEqual({ outcome: 'REFUSED', reason: 'RECIPIENT_UNAVAILABLE' });
+    expect(seen).toHaveLength(1);
+    expect(asText).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['INVOICE_LOADING', 'INVOICE_PENDING'],
+    ['RECEIPT_WAIT', 'RECEIPT_REVIEW'],
+  ] as const)(
+    'releases the %s wizard hold after a recipient refusal without another Telegram request',
+    async (step, nextStep) => {
+      const { instance } = messenger(true);
+      const target = {
+        id: 'wizard-1',
+        kind: 'TOPUP',
+        step,
+        paymentId: 'payment-1',
+        botInstanceId: BOT,
+        chatId: '42',
+        messageId: 5,
+      };
+      const land = vi.fn(async () => true);
+      const moveAll = vi.fn(async () => [target]);
+      const refresh = vi.fn();
+      const runtime = new BotRuntime({
+        messenger: instance,
+        messageState: { land, moveAll },
+        invoiceScreens: { refresh },
+        receipts: { filedForCustomer: async () => true },
+      } as never);
+      const seen = stubFetch([
+        {
+          status: 403,
+          body: {
+            ok: false,
+            error_code: 403,
+            description: 'Forbidden: bot was blocked by the user',
+          },
+        },
+      ]);
+      const actor = systemJobActor('wizard', 'test-wizard' as CorrelationId);
+      expect(
+        await runtime.editWizard(
+          scope,
+          actor,
+          {
+            key: PLAIN_KEY,
+            values: {},
+            buttons: [],
+            orderId: null,
+            wizard: {
+              kind: 'TOPUP',
+              step,
+              paymentId: target.paymentId,
+              ...(step === 'INVOICE_LOADING'
+                ? { invoicePending: true }
+                : { receiptPrompt: { customerId: 'user-1' } }),
+            },
+          },
+          target as never,
+          null,
+          '42',
+          { botInstanceId: BOT, update: {}, idempotencyKey: 'test-wizard' },
+        ),
+      ).toBe('REFUSED');
+      expect(land).toHaveBeenCalledWith(
+        scope,
+        actor,
+        target,
+        expect.objectContaining({ step, hold: true }),
+      );
+      const where = { paymentId: target.paymentId, id: target.id };
+      if (step === 'RECEIPT_WAIT') {
+        expect(moveAll).toHaveBeenNthCalledWith(1, scope, actor, where, [step], step);
+      }
+      expect(moveAll).toHaveBeenLastCalledWith(scope, actor, where, [step], nextStep);
+      expect(refresh).not.toHaveBeenCalled();
+      expect(seen).toHaveLength(1);
+    },
+  );
 });
 
 /**

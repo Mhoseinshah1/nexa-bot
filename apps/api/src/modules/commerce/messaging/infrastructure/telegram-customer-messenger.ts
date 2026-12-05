@@ -363,6 +363,20 @@ interface ClassifiedOutcome {
   readonly errorCode: string | null;
 }
 
+/** Match explicit private-chat refusals. An ambiguous 403 can still be a bot failure. */
+function isUnavailableRecipient(result: TelegramSendOutcome): boolean {
+  if (result.outcome !== 'FAILED_PERMANENT') return false;
+  const reason = result.errorMessage.trim();
+  return (
+    (result.errorCode === 'telegram.rejected.403' &&
+      /^(?:Forbidden:\s*)?(?:bot was blocked by the user|user is deactivated|bot can't initiate conversation with a user)$/iu.test(
+        reason,
+      )) ||
+    (result.errorCode === 'telegram.rejected.400' &&
+      /^(?:Bad Request:\s*)?(?:chat not found|user not found)$/iu.test(reason))
+  );
+}
+
 /**
  * A caption as it goes on the wire, and the same caption with its decoration undone —
  * the one retry a refused decorated send is allowed (`deliverDecorated`).
@@ -815,7 +829,9 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
      * the operator condition for it would cry wolf on every busy minute. `classify`
      * carries the rest of the argument.
      */
-    if (worst.sent.outcome === 'RATE_LIMITED') return worst.sent;
+    if (worst.sent.outcome === 'RATE_LIMITED' || worst.sent.reason === 'RECIPIENT_UNAVAILABLE') {
+      return worst.sent;
+    }
     await this.recordFailure(
       scope,
       message,
@@ -863,9 +879,20 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       };
     }
     return {
-      sent: { outcome: result.outcome === 'FAILED_RETRYABLE' ? 'UNKNOWN' : 'REFUSED' },
+      sent: {
+        outcome: result.outcome === 'FAILED_RETRYABLE' ? 'UNKNOWN' : 'REFUSED',
+        ...(isUnavailableRecipient(result) ? { reason: 'RECIPIENT_UNAVAILABLE' } : {}),
+      },
       errorCode: result.errorCode,
     };
+  }
+
+  private classifyEdit(result: TelegramSendOutcome): CustomerSendResult {
+    if (isMessageNotModified(result)) return { outcome: 'DELIVERED' };
+    const sent = this.classify(result).sent;
+    return sent.outcome === 'REFUSED' && sent.reason === undefined
+      ? { outcome: 'REFUSED', reason: 'NOT_EDITABLE' }
+      : sent;
   }
 
   /**
@@ -1174,9 +1201,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       }),
       iconed,
     );
-    if (isMessageNotModified(outcome)) return { outcome: 'DELIVERED' };
-    const sent = this.classify(outcome).sent;
-    return sent.outcome === 'REFUSED' ? { outcome: 'REFUSED', reason: 'NOT_EDITABLE' } : sent;
+    return this.classifyEdit(outcome);
   }
 
   /** R2: every button off a message this bot sent; its text stays. */
@@ -1340,13 +1365,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     // An edit with no buttons is not an inline-button screen: the ordinary edit, as `send`.
     const richOutcome =
       buttons.length > 0 ? await this.richEdit(scope, message, token, buttons, decoration) : null;
-    if (richOutcome !== null) {
-      if (isMessageNotModified(richOutcome)) return { outcome: 'DELIVERED' };
-      const richSent = this.classify(richOutcome).sent;
-      return richSent.outcome === 'REFUSED'
-        ? { outcome: 'REFUSED', reason: 'NOT_EDITABLE' }
-        : richSent;
-    }
+    if (richOutcome !== null) return this.classifyEdit(richOutcome);
     const iconed = rawIconSource(message.buttons, buttons, this.categoryIconsDrawn.get(buttons));
     const plainText = html ? undoHtmlDecoration(text) : text;
     const { raw: outcome } = await this.deliverDecorated(
@@ -1369,9 +1388,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       }),
       iconed,
     );
-    if (isMessageNotModified(outcome)) return { outcome: 'DELIVERED' };
-    const sent = this.classify(outcome).sent;
-    return sent.outcome === 'REFUSED' ? { outcome: 'REFUSED', reason: 'NOT_EDITABLE' } : sent;
+    return this.classifyEdit(outcome);
   }
 
   /**
@@ -1986,7 +2003,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
           : { replyToMessageId: message.replyToMessageId }),
       }),
     });
-    if (outcome.outcome !== 'FAILED_PERMANENT') return outcome;
+    if (outcome.outcome !== 'FAILED_PERMANENT' || isUnavailableRecipient(outcome)) return outcome;
     await this.recordRichRefusal(scope, message, 'sendRichMessage', outcome.errorCode);
     return null;
   }
@@ -2013,7 +2030,13 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         inlineRows: screen.inlineRows,
       }),
     });
-    if (outcome.outcome !== 'FAILED_PERMANENT' || isMessageNotModified(outcome)) return outcome;
+    if (
+      outcome.outcome !== 'FAILED_PERMANENT' ||
+      isMessageNotModified(outcome) ||
+      isUnavailableRecipient(outcome)
+    ) {
+      return outcome;
+    }
     await this.recordRichRefusal(scope, message, 'editMessageText', outcome.errorCode);
     return null;
   }
@@ -2102,7 +2125,8 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     if (
       (!textDecorated && iconed === false) ||
       first.outcome !== 'FAILED_PERMANENT' ||
-      isMessageNotModified(first)
+      isMessageNotModified(first) ||
+      isUnavailableRecipient(first)
     ) {
       return { raw: first, decorationRefused: false };
     }

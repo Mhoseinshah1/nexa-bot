@@ -271,17 +271,18 @@ describe('roadmap D1–D3 — the right bot for every send, and no blind retry',
     },
   );
 
-  it('a definite refusal is REFUSED, one request, and the next send through the bot still works', async () => {
+  it('a recipient refusal makes one request and leaves the bot-wide condition untouched', async () => {
     telegram.failNext('sendMessage', {
       kind: 'refuse',
       description: 'Bad Request: chat not found',
     });
-    expect(await send(BOT_A1, '1010')).toEqual({ outcome: 'REFUSED' });
-    expect(await send(BOT_A1, '1010')).toMatchObject({ outcome: 'DELIVERED' });
+    expect(await send(BOT_A1, '1010')).toEqual({
+      outcome: 'REFUSED',
+      reason: 'RECIPIENT_UNAVAILABLE',
+    });
+    expect(await send(BOT_A1, '1013')).toMatchObject({ outcome: 'DELIVERED' });
     expect(calls('sendMessage')).toHaveLength(2);
-    expect(await failureEvents()).toEqual([
-      expect.objectContaining({ reason: 'REFUSED', errorCode: 'telegram.rejected.400' }),
-    ]);
+    expect(await failureEvents()).toEqual([]);
   });
 
   // ------------------- PR #238 review B1: the row the operator reads says the right thing
@@ -300,7 +301,7 @@ describe('roadmap D1–D3 — the right bot for every send, and no blind retry',
   it('B1 step order 1: a refusal, a recovery, then a revoked token — the token remedy IS shown', async () => {
     telegram.failNext('sendMessage', {
       kind: 'refuse',
-      description: 'Bad Request: chat not found',
+      description: 'Bad Request: message is too long',
     });
     expect(await send(BOT_A1, '1011')).toEqual({ outcome: 'REFUSED' });
     expect(await send(BOT_A1, '1011')).toMatchObject({ outcome: 'DELIVERED' });

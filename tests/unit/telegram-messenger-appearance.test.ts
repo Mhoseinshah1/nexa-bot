@@ -378,6 +378,7 @@ describe('fallback', () => {
       }),
     ).toEqual({
       outcome: 'REFUSED',
+      reason: 'RECIPIENT_UNAVAILABLE',
     });
     expect(calls).toHaveLength(2);
     expect(refused).toEqual([]);

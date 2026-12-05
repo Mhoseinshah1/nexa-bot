@@ -968,14 +968,14 @@ describe('the customer Telegram turn', () => {
     };
   };
 
-  it('collapses every kind of send failure for one bot onto ONE condition row', async () => {
+  it('collapses bot-wide send failures onto ONE condition row', async () => {
     // A 500 (retryable, so the outcome is UNKNOWN) and then a 400 (permanent, so
     // REFUSED). These used to be two codes, `_unknown` and `_refused`, each keyed
     // by its Telegram error code — which is how one bot accumulated a row per
     // distinct error and a recovery could name none of them.
     failWith(500, 'Internal Server Error');
     await start();
-    failWith(400, 'Bad Request: chat not found');
+    failWith(400, 'Bad Request: message is too long');
     await start({ from: { id: 777000111, is_bot: false, first_name: 'Sara' } });
 
     const rows = await sendEvents();

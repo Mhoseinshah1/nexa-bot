@@ -24,9 +24,13 @@ import {
   TonPaysAdapter,
   type FetchLike,
 } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-adapter';
+import { TonPaysTelegramAdapter } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-telegram-adapter';
 import {
+  GATEWAY_CREATE_BATCH,
+  GATEWAY_INQUIRY_BATCH,
   GatewayPaymentService,
   gatewayReturnUrl,
+  type GatewayPaymentServiceDeps,
 } from '../../apps/api/src/modules/commerce/payments/application/gateway-payment.service';
 import { DrizzleOperationalConditionReader } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-event.reader';
 import {
@@ -37,6 +41,7 @@ import {
   tenantA,
   type TestContext,
 } from './harness';
+import { FakeTonPaysTelegram } from './tonpays-telegram-fixture';
 
 /**
  * CentralPay, end to end against a real database (`docs/centralpay-gateway-audit.md`).
@@ -189,6 +194,8 @@ describe('CentralPay, through the one settlement path', () => {
       readonly invoices?: DrizzleGatewayInvoiceRepository;
       /** FIX10: a second provider beside CentralPay, served by this adapter. */
       readonly tonpays?: TonPaysAdapter;
+      readonly tonpaysTelegram?: TonPaysTelegramAdapter;
+      readonly budget?: GatewayPaymentServiceDeps['budget'];
     } = {},
   ): GatewayPaymentService {
     const db = ctx.container.database.db;
@@ -206,7 +213,9 @@ describe('CentralPay, through the one settlement path', () => {
           ? adapter
           : provider === 'TONPAYS'
             ? (overrides.tonpays ?? null)
-            : null,
+            : provider === 'TONPAYS_TELEGRAM'
+              ? (overrides.tonpaysTelegram ?? null)
+              : null,
       credentials: new Proxy(
         new DrizzleGatewayCredentialStore(db, ctx.container.cipher, () => ctx.container.ids.uuid()),
         {
@@ -218,7 +227,7 @@ describe('CentralPay, through the one settlement path', () => {
       ),
       botTokens: { tokenForBotInstance: () => Promise.resolve(null) },
       presentation: () => Promise.reject(new Error('CentralPay renders no invoice text')),
-      budget: new DrizzleGatewayCallBudget(db),
+      budget: overrides.budget ?? new DrizzleGatewayCallBudget(db),
       callbackUrlFor: async (scope: TenantContext, provider) =>
         gatewayReturnUrl(await origins.originFor(scope), provider, String(scope.tenantId)),
       customers: new DrizzleCustomerRepository(db),
@@ -547,6 +556,77 @@ describe('CentralPay, through the one settlement path', () => {
         providerReference: `REF-${orderId}`,
       });
       expect(await ledger()).toHaveLength(1);
+    });
+
+    it('services another provider past full TonPays Telegram create and inquiry batches', async () => {
+      await enableCentralPay();
+      await ctx.container.paymentGateways.configure(tenantA, owner, {
+        idempotencyKey: key(),
+        provider: 'TONPAYS_TELEGRAM',
+        config: OPEN_ROUTE,
+      });
+      await ctx.container.paymentGateways.setCredential(tenantA, owner, {
+        idempotencyKey: key(),
+        provider: 'TONPAYS_TELEGRAM',
+        apiKey: 'synthetic-telegram-provider-key',
+      });
+      await ctx.container.paymentGateways.setStatus(tenantA, owner, {
+        idempotencyKey: key(),
+        provider: 'TONPAYS_TELEGRAM',
+        status: 'ACTIVE',
+      });
+      const requestTonPays = (amount: bigint) => {
+        const attemptKey = key();
+        return ctx.container.payments.requestGatewayTopup(
+          { tenantId: tenantA.tenantId, botInstanceId: BOT_A },
+          systemActor(attemptKey),
+          maryam,
+          {
+            idempotencyKey: attemptKey,
+            amount: money(amount, 'IRT'),
+            provider: 'TONPAYS_TELEGRAM',
+          },
+        );
+      };
+      const olderInvoices = GATEWAY_INQUIRY_BATCH + 1;
+      for (let index = 0; index < olderInvoices; index += 1) {
+        await requestTonPays(TOPUP_TOMAN + BigInt(index) * 1_000n);
+      }
+      const tonPaysFake = new FakeTonPaysTelegram();
+      const tonpaysTelegram = new TonPaysTelegramAdapter({ fetch: tonPaysFake.fetch });
+      const setup = laneWith(fake, { tonpaysTelegram });
+      for (let sent = 0; sent < olderInvoices; sent += GATEWAY_CREATE_BATCH) {
+        await setup.runOnce(tenantA);
+      }
+      expect(tonPaysFake.creates).toHaveLength(olderInvoices);
+
+      offsetMs += 30_000;
+      const awaitingInquiry = await topup();
+      await setup.runOnce(tenantA);
+      const awaitingInvoice = await invoiceOf(awaitingInquiry.payment.id);
+      expect(awaitingInvoice.creation_state).toBe('CREATED');
+      fake.pay(awaitingInvoice.provider_order_id);
+      const held = await requestTonPays(200_000n);
+      for (let index = 0; index < GATEWAY_CREATE_BATCH; index += 1) {
+        await requestTonPays(210_000n + BigInt(index) * 1_000n);
+      }
+      const newAttempt = await topup(350_000n);
+      const previousChecks = tonPaysFake.checks.length;
+      const mixed = laneWith(fake, {
+        tonpaysTelegram,
+        budget: { take: async (_scope, provider) => provider !== 'TONPAYS_TELEGRAM' },
+      });
+
+      offsetMs += 6 * 60_000;
+      const report = await mixed.runOnce(tenantA);
+      expect(report).toMatchObject({ budgetExhausted: true, created: 1, settled: 1 });
+      expect((await invoiceOf(newAttempt.payment.id)).creation_state).toBe('CREATED');
+      expect((await paymentOf(held.payment.id)).state).toBe('PENDING');
+      expect(tonPaysFake.creates).toHaveLength(olderInvoices);
+      expect(tonPaysFake.checks).toHaveLength(previousChecks);
+      expect((await ledger()).map((entry) => entry.payment_id)).toEqual([
+        awaitingInquiry.payment.id,
+      ]);
     });
 
     it('never fulfils an amount mismatch: UNKNOWN for an operator, nothing credited, not confirmable', async () => {
