@@ -15,6 +15,7 @@
  * simple rule can make them.
  */
 
+import type { PortableKnowledgeMetadata } from '@nexa/contracts';
 import { expandQueryText, normalizePersian, PROTECTED_WORDS } from './persian-text.js';
 
 /**
@@ -98,6 +99,63 @@ export interface KnowledgeRankInput {
   readonly title: string;
   readonly body: string;
   readonly tags: readonly string[];
+  readonly portableMetadata?: PortableKnowledgeMetadata | undefined;
+}
+
+const PLATFORM_TERMS: Record<NonNullable<PortableKnowledgeMetadata['platform']>, RegExp> = {
+  WINDOWS: /(?<!\p{L})(?:windows|ویندوز)(?!\p{L})/u,
+  MACOS: /(?<!\p{L})(?:macos|macbook|مک‌بوک|مکبوک)(?!\p{L})/u,
+  LINUX: /(?<!\p{L})(?:linux|ubuntu|لینوکس)(?!\p{L})/u,
+  ANDROID: /(?<!\p{L})(?:android|اندروید)(?!\p{L})/u,
+  IOS: /(?<!\p{L})(?:ios|iphone|ipad|ایفون|ایپد)(?!\p{L})/u,
+};
+
+function queryText(query: KnowledgeQuery): string {
+  return typeof query === 'string' ? query : (query[0]?.text ?? '');
+}
+
+function queryPlatform(text: string): PortableKnowledgeMetadata['platform'] {
+  const named = Object.entries(PLATFORM_TERMS).filter(([, pattern]) => pattern.test(text));
+  return named.length === 1 ? (named[0]?.[0] as PortableKnowledgeMetadata['platform']) : undefined;
+}
+
+export function knowledgePlatformCompatible(
+  entry: KnowledgeRankInput,
+  query: KnowledgeQuery,
+): boolean {
+  const platform = queryPlatform(normalizePersian(queryText(query)));
+  return (
+    platform === undefined ||
+    entry.portableMetadata?.platform === undefined ||
+    platform === entry.portableMetadata.platform
+  );
+}
+
+function foldedPhrase(text: string): string {
+  return normalizePersian(text).replace(/\s+/gu, ' ').trim();
+}
+
+function exactSignature(entry: KnowledgeRankInput, text: string): string | undefined {
+  if (entry.portableMetadata?.errorSignatures === undefined) return undefined;
+  return entry.portableMetadata.errorSignatures.find((signature) => {
+    const term = foldedPhrase(signature);
+    if (term.length < 3) return false;
+    let at = text.indexOf(term);
+    while (at !== -1) {
+      const before = text.charAt(at - 1);
+      const after = text.charAt(at + term.length);
+      if (!/[\p{L}\p{N}_]/u.test(before) && !/[\p{L}\p{N}_]/u.test(after)) return true;
+      at = text.indexOf(term, at + term.length);
+    }
+    return false;
+  });
+}
+
+export function matchingErrorSignature(
+  entry: KnowledgeRankInput,
+  query: KnowledgeQuery,
+): string | undefined {
+  return exactSignature(entry, foldedPhrase(queryText(query)));
 }
 
 /** Words that say nothing about the question: every article has them. */
@@ -291,7 +349,13 @@ export function knowledgeScores(
   if (words.length === 0 || entries.length === 0) return entries.map(() => 0);
   const indexed = entries.map((entry) => ({
     title: matchTerms(entry.title),
-    tags: matchTerms(entry.tags.join(' ')),
+    tags: matchTerms(
+      [
+        ...entry.tags,
+        ...(entry.portableMetadata?.aliases ?? []),
+        entry.portableMetadata?.app ?? '',
+      ].join(' '),
+    ),
     body: matchTerms(entry.body),
   }));
   const rarity = new Map<string, number>();
@@ -330,11 +394,26 @@ export function selectRelevantKnowledge<T extends KnowledgeRankInput>(
   query: KnowledgeQuery,
   limit: number,
 ): T[] {
-  const scores = knowledgeScores(entries, query);
-  return entries
-    .map((entry, index) => ({ entry, index, score: scores[index] ?? 0 }))
-    .filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
+  const text = foldedPhrase(queryText(query));
+  const platform = queryPlatform(text);
+  const compatible =
+    platform === undefined
+      ? entries
+      : entries.filter(
+          (entry) =>
+            entry.portableMetadata?.platform === undefined ||
+            entry.portableMetadata.platform === platform,
+        );
+  const scores = knowledgeScores(compatible, query);
+  return compatible
+    .map((entry, index) => ({
+      entry,
+      index,
+      score: scores[index] ?? 0,
+      exact: Number(exactSignature(entry, text) !== undefined),
+    }))
+    .filter(({ score, exact }) => score > 0 || exact > 0)
+    .sort((a, b) => b.exact - a.exact || b.score - a.score || a.index - b.index)
     .slice(0, Math.max(0, limit))
     .map(({ entry }) => entry);
 }

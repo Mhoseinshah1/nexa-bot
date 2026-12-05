@@ -2563,6 +2563,20 @@
       "when": 1796368438967,
       "tag": "0365_referral_commission_notice",
       "breakpoints": true
+    },
+    {
+      "idx": 366,
+      "version": "7",
+      "when": 1796471002550,
+      "tag": "0366_support_knowledge_portable",
+      "breakpoints": true
+    },
+    {
+      "idx": 367,
+      "version": "7",
+      "when": 1796472292417,
+      "tag": "0367_support_knowledge_replacement",
+      "breakpoints": true
     }
   ]
 }

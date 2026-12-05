@@ -119,6 +119,36 @@ describe('broadcast and mass-operation HTTP surface', () => {
     });
   });
 
+  it('persists pasted caption emoji, individual colours and fallbacks without launching', async () => {
+    const buttons = [
+      { label: 'سایت', url: 'https://example.test', style: 'primary' },
+      {
+        label: 'ادامه',
+        action: 'CATALOG',
+        style: 'success',
+        customEmojiId: '4996984691283199142',
+        customEmojiFallback: '⚡️',
+      },
+    ];
+    const created = await post(BROADCAST_ROUTES.create, owner, {
+      idempotencyKey: idem(),
+      title: 'Emoji',
+      contentKind: 'PHOTO',
+      body: '🎁 فارسی ![⚡️](tg://emoji?id=4996984691283199142)\n\nپایان',
+      buttons,
+      audience: { version: 1 },
+    });
+    expect(created.statusCode).toBe(201);
+    const { broadcast } = broadcastResponseSchema.parse(created.json());
+    const reopened = await get(`/broadcasts/${broadcast.id}`, owner);
+    expect(reopened.statusCode).toBe(200);
+    expect(broadcastResponseSchema.parse(reopened.json()).broadcast).toMatchObject({
+      body: '🎁 فارسی {icon:4996984691283199142:⚡️}\n\nپایان',
+      buttons,
+      state: 'DRAFT',
+    });
+  });
+
   it('composes, stages media, previews, launches and reports a broadcast', async () => {
     const created = await post(BROADCAST_ROUTES.create, owner, {
       idempotencyKey: idem(),

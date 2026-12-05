@@ -14,6 +14,8 @@ import {
   saveAppearanceSlotRequestSchema,
   type ActorContext,
   type AppearanceBotView,
+  appearancePreviewRequestSchema,
+  type AppearanceEmojiPreview,
   type AppearanceResponse,
   type AppearanceSlot,
   type AppearanceSlotMutationResponse,
@@ -96,7 +98,60 @@ export interface AppearanceServiceDeps {
  * reads, `settings.edit` writes and tests.
  */
 export class AppearanceService {
+  private readonly previews = new Map<
+    string,
+    {
+      readonly expiresAt: number;
+      readonly value: Promise<AppearanceEmojiPreview | null>;
+    }
+  >();
+  private previewBatches = 0;
+
   constructor(private readonly deps: AppearanceServiceDeps) {}
+
+  async previewEmoji(scope: TenantContext, actor: ActorContext, body: unknown) {
+    await this.deps.guard.check(scope, actor, APPEARANCE_VIEW_PERMISSION);
+    const request = appearancePreviewRequestSchema.parse(body);
+    const library = new Set(((await this.deps.libraryEmoji?.(scope)) ?? []).map(({ id }) => id));
+    const ids = [...new Set(request.ids)].filter((id) => library.has(id));
+    const bot = (await this.deps.repository.listBots(scope)).find(
+      ({ status }) => status === 'ACTIVE',
+    );
+    const loadPreviews = this.deps.probe.loadEmojiPreviews?.bind(this.deps.probe);
+    if (ids.length === 0 || bot === undefined || loadPreviews === undefined)
+      return { previews: [] };
+    const keyOf = (id: string) => `${scope.tenantId}|${bot.id}|${id}`;
+    const now = this.deps.clock.now().getTime();
+    const missing = ids.filter((id) => (this.previews.get(keyOf(id))?.expiresAt ?? 0) <= now);
+    if (missing.length > 0 && this.previewBatches < 2) {
+      this.previewBatches += 1;
+      const batch = loadPreviews(scope, bot.id, missing)
+        .catch(() => [])
+        .finally(() => {
+          this.previewBatches -= 1;
+        });
+      for (const id of missing) {
+        const key = keyOf(id);
+        this.previews.delete(key);
+        this.previews.set(key, {
+          expiresAt: now + 5 * 60_000,
+          value: batch.then((rows) => rows.find((row) => row.id === id) ?? null),
+        });
+      }
+      while (this.previews.size > 64) {
+        const oldest = this.previews.keys().next().value;
+        if (typeof oldest !== 'string') break;
+        this.previews.delete(oldest);
+      }
+    }
+    const previews = await Promise.all(
+      ids.map((id) => {
+        const entry = this.previews.get(keyOf(id));
+        return entry !== undefined && entry.expiresAt > now ? entry.value : null;
+      }),
+    );
+    return { previews: previews.filter((preview) => preview !== null) };
+  }
 
   async view(scope: TenantContext, actor: ActorContext): Promise<AppearanceResponse> {
     await this.deps.guard.check(scope, actor, APPEARANCE_VIEW_PERMISSION);

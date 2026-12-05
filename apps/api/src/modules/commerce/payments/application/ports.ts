@@ -200,6 +200,7 @@ export interface PaymentPage {
 }
 
 export interface PaymentSearch {
+  readonly chronology?: 'newest' | 'oldest';
   readonly state?: PaymentState;
   /** Only rows from this source (the source filter). */
   readonly source?: RecordSource;

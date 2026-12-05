@@ -235,11 +235,13 @@ describe('broadcast in the Web Admin', () => {
       action: 'CATALOG',
       appearanceSlot: 'link',
       customEmojiId: '1234567890123456789',
+      colour: 'success',
     });
     expect(broadcastMessageButtonSchema.parse(decorated)).toEqual({
       ...link,
       appearanceSlot: 'link',
       customEmojiId: '1234567890123456789',
+      style: 'success',
     });
   });
 
@@ -513,7 +515,7 @@ describe('a draft that moved on while it was being edited (PR #245, Codex CX2 an
     const body = (await screen.findByLabelText('متن پیام')) as HTMLTextAreaElement;
     fireEvent.change(body, { target: { value: 'متن من' } });
     const before = reads();
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ تغییرات' }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.bc_save') }));
     // The 409 re-reads the draft (the onConflict the web foundation added).
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     expect(
@@ -523,7 +525,7 @@ describe('a draft that moved on while it was being edited (PR #245, Codex CX2 an
     expect(drafts()).toHaveLength(1);
     expect((drafts()[0] as HTMLTextAreaElement).value).toBe('متن من');
     // Save waits for the choice; loading the latest replaces the text only when asked.
-    expect(screen.getByRole('button', { name: 'ذخیرهٔ تغییرات' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.bc_save') })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: /بارگذاری نسخهٔ تازه/ }));
     await waitFor(() => expect((drafts()[0] as HTMLTextAreaElement).value).toBe('متن همکار'));
     expect(drafts()).toHaveLength(1);
@@ -534,10 +536,10 @@ describe('a draft that moved on while it was being edited (PR #245, Codex CX2 an
     renderPage(<BroadcastDetailPage id={ID} denied={false} maySend />);
     const body = (await screen.findByLabelText('متن پیام')) as HTMLTextAreaElement;
     fireEvent.change(body, { target: { value: 'متن من' } });
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ تغییرات' }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.bc_save') }));
     fireEvent.click(await screen.findByRole('button', { name: /نگه‌داشتن تغییرات من/ }));
     expect((drafts()[0] as HTMLTextAreaElement).value).toBe('متن من');
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ تغییرات' }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.bc_save') }));
     await waitFor(() =>
       expect(
         api.calls.filter((call) => call.method === 'POST' && call.url.endsWith('/draft')),
@@ -608,6 +610,16 @@ describe('a draft that moved on while it was being edited (PR #245, Codex CX2 an
     });
   });
 
+  it('normalizes pasted emoji without changing surrounding text or links', async () => {
+    stubApi([OPTIONS, { url: `/broadcasts/${ID}`, body: { broadcast: broadcast() } }]);
+    renderPage(<BroadcastDetailPage id={ID} denied={false} maySend />);
+    const editor = (await screen.findByLabelText('متن پیام')) as HTMLTextAreaElement;
+    editor.select();
+    const paste = '🎁 فارسی ![⚡️](tg://emoji?id=4996984691283199142)\n![x](https://example.test)';
+    fireEvent.paste(editor, { clipboardData: { getData: () => paste } });
+    expect(editor.value).toBe('🎁 فارسی {icon:4996984691283199142:⚡️}\n![x](https://example.test)');
+  });
+
   it('sends no audience key at its default, so an older server accepts the save (review m3)', async () => {
     const api = stubApi([
       OPTIONS,
@@ -616,7 +628,7 @@ describe('a draft that moved on while it was being edited (PR #245, Codex CX2 an
     ]);
     renderPage(<BroadcastDetailPage id={ID} denied={false} maySend />);
     fireEvent.change(await screen.findByLabelText('متن پیام'), { target: { value: 'تازه' } });
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ تغییرات' }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.bc_save') }));
     await waitFor(() => expect(api.calls.some((call) => call.url.endsWith('/draft'))).toBe(true));
     const audience = (
       api.calls.find((call) => call.url.endsWith('/draft'))?.body as {

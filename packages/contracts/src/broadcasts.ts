@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { audienceFingerprintSchema } from './audience.js';
-import { APPEARANCE_SLOT_FALLBACKS, APPEARANCE_SLOTS, customEmojiIdSchema } from './appearance.js';
+import {
+  APPEARANCE_SLOT_FALLBACKS,
+  APPEARANCE_SLOTS,
+  customEmojiIdSchema,
+  customEmojiLibraryEntrySchema,
+  normalizePastedTelegramEmoji,
+} from './appearance.js';
+import { INLINE_BUTTON_STYLES } from './inline-buttons.js';
 import { uuidV7Schema } from './ids.js';
 import type { StateMachineDefinition } from './state-machine.js';
 import { AUDIT_RESULTS } from './ports.js';
@@ -441,13 +448,19 @@ const httpsUrl = z
   .max(BROADCAST_BUTTON_URL_MAX_LENGTH)
   .regex(BROADCAST_BUTTON_URL_PATTERN, 'a button opens an https:// or tg:// link');
 
+const broadcastButtonAppearance = {
+  appearanceSlot: z.enum(APPEARANCE_SLOTS).optional(),
+  customEmojiId: customEmojiIdSchema.optional(),
+  customEmojiFallback: customEmojiLibraryEntrySchema.shape.fallback.optional(),
+  style: z.enum(INLINE_BUTTON_STYLES).optional(),
+};
+
 /** A LINK button: an `https://` or `tg://` URL. The only kind a campaign carries. */
 export const broadcastButtonSchema = z
   .object({
     label: z.string().trim().min(1).max(BROADCAST_BUTTON_LABEL_MAX_LENGTH),
     url: httpsUrl,
-    appearanceSlot: z.enum(APPEARANCE_SLOTS).optional(),
-    customEmojiId: customEmojiIdSchema.optional(),
+    ...broadcastButtonAppearance,
   })
   .strict();
 export type BroadcastUrlButton = z.infer<typeof broadcastButtonSchema>;
@@ -504,8 +517,7 @@ export const broadcastActionButtonSchema = z
   .object({
     label: z.string().trim().min(1).max(BROADCAST_BUTTON_LABEL_MAX_LENGTH),
     action: z.enum(BROADCAST_ACTIONS),
-    appearanceSlot: z.enum(APPEARANCE_SLOTS).optional(),
-    customEmojiId: customEmojiIdSchema.optional(),
+    ...broadcastButtonAppearance,
   })
   .strict();
 export type BroadcastActionButton = z.infer<typeof broadcastActionButtonSchema>;
@@ -518,10 +530,15 @@ export const broadcastMessageButtonSchema = z.union([
 export type BroadcastButton = z.infer<typeof broadcastMessageButtonSchema>;
 
 export function broadcastButtonFallbackLabel(
-  button: Pick<BroadcastButton, 'label' | 'appearanceSlot'>,
+  button: Pick<
+    BroadcastButton,
+    'label' | 'appearanceSlot' | 'customEmojiId' | 'customEmojiFallback'
+  >,
 ): string {
-  if (button.appearanceSlot === undefined) return button.label;
-  const glyph = APPEARANCE_SLOT_FALLBACKS[button.appearanceSlot];
+  const slot = button.appearanceSlot;
+  const custom = button.customEmojiId === undefined ? undefined : button.customEmojiFallback;
+  const glyph = custom ?? (slot === undefined ? undefined : APPEARANCE_SLOT_FALLBACKS[slot]);
+  if (glyph === undefined) return button.label;
   return button.label === glyph || button.label.startsWith(`${glyph} `)
     ? button.label
     : `${glyph} ${button.label}`;
@@ -535,7 +552,11 @@ export function isBroadcastActionButton(button: BroadcastButton): button is Broa
 const broadcastContentFields = {
   title: z.string().trim().min(1).max(BROADCAST_TITLE_MAX_LENGTH),
   contentKind: z.enum(BROADCAST_CONTENT_KINDS),
-  body: z.string().max(BROADCAST_TEXT_MAX_LENGTH),
+  body: z
+    .string()
+    .max(BROADCAST_TEXT_MAX_LENGTH)
+    .transform(normalizePastedTelegramEmoji)
+    .pipe(z.string().max(BROADCAST_TEXT_MAX_LENGTH)),
   buttons: z.array(broadcastMessageButtonSchema).max(BROADCAST_BUTTONS_MAX).default([]),
   audience: z.unknown(),
   /** Round N close (§D). Promotional unless the operator says otherwise. */

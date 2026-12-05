@@ -45,6 +45,7 @@ export class WallexFxSource implements FxSourceAdapter {
     if (!result.ok) return { kind: 'UNAVAILABLE', code: 'wallex.unreadable' };
     const body = parseExactJson(result.bodyText);
     if (!isExactObject(body)) return { kind: 'UNAVAILABLE', code: 'wallex.not_json' };
+    if (body['success'] === false) return { kind: 'UNAVAILABLE', code: 'wallex.api_failure' };
     const payload = body['result'];
     if (!isExactObject(payload)) return { kind: 'UNAVAILABLE', code: 'wallex.no_result' };
     const markets = payload['markets'];

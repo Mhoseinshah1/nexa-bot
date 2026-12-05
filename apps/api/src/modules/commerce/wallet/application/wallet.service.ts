@@ -41,6 +41,7 @@ import type {
   WalletCursor,
   WalletEntryPage,
   WalletImportedPage,
+  WalletTimelineCursor,
   WalletEntryRecord,
   WalletRepository,
 } from './ports.js';
@@ -278,6 +279,30 @@ export class WalletService {
     await this.assertCustomerExists(scope, id);
     const limit = Math.min(Math.max(query.limit ?? WALLET_PAGE_DEFAULT, 1), WALLET_PAGE_MAX);
     return this.deps.repository.listImported(scope, id, limit, query.cursor ?? null);
+  }
+
+  async timeline(
+    scope: TenantContext,
+    actor: ActorContext,
+    customerId: string,
+    query: {
+      readonly limit?: number | undefined;
+      readonly cursor: WalletTimelineCursor | null;
+      readonly newest: boolean;
+    },
+  ) {
+    await this.deps.guard.check(scope, actor, WALLET_VIEW_PERMISSION);
+    const id = this.customerId(customerId);
+    await this.assertCustomerExists(scope, id);
+    const limit = Math.min(Math.max(query.limit ?? WALLET_PAGE_DEFAULT, 1), WALLET_PAGE_MAX);
+    return this.deps.repository.listTimeline(
+      scope,
+      id,
+      await this.sellingCurrency(scope),
+      limit,
+      query.cursor,
+      query.newest,
+    );
   }
 
   /**

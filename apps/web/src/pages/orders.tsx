@@ -198,7 +198,7 @@ function Duration({ days }: { days: number }) {
 // ---------------------------------------------------------------------------
 
 /** Every URL key the order list filters on, its search included (clear-all, saved views). */
-const ORDER_FILTER_KEYS = ['q', 'state'] as const;
+const ORDER_FILTER_KEYS = ['q', 'state', 'chronology'] as const;
 
 /** The saved-filters menu's suggestions (W1.4), exactly the demo's for this list. */
 export const ORDER_PRESETS: readonly ViewPreset[] = [
@@ -210,6 +210,7 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
   const onLink = useLinkHandler();
 
   const appliedState = stateFromQuery(route.query.get('state'));
+  const oldest = route.query.get('chronology') === 'oldest';
   /*
    * ONE search box (spec §10), in the URL as `q`: a Telegram id, an order / customer /
    * product id, an `@username`, or a product name. The old pair of internal-uuid boxes is
@@ -223,7 +224,9 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
    * one filter strands every row before it under another. Joined on `|`, which an order
    * state cannot contain; the search text is last.
    */
-  const searchSignature = [appliedState ?? '', appliedSearch].join('|');
+  const searchSignature = [appliedState ?? '', oldest ? 'oldest' : 'newest', appliedSearch].join(
+    '|',
+  );
   const [trail, setTrail] = useState<{ signature: string; cursors: readonly string[] }>({
     signature: searchSignature,
     cursors: [],
@@ -244,6 +247,7 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
       queryFn: () =>
         fetchOrders({
           limit: LIST_PAGE_SIZE,
+          ...(oldest ? { chronology: 'oldest' } : {}),
           ...(cursor === undefined ? {} : { cursor }),
           ...(appliedState === null ? {} : { state: appliedState }),
           ...(appliedSearch === '' ? {} : { q: appliedSearch }),
@@ -268,7 +272,13 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
     { header: t('web.order_total'), value: (row) => row.totalAmount },
     { header: t('web.payment_currency'), value: (row) => row.currency },
     { header: t('web.order_customer'), value: (row) => row.customerTelegramUserId ?? '' },
-    { header: t('web.order_created_at'), value: (row) => formatTimestampNumeric(row.createdAt) },
+    {
+      header: t('web.order_created_at'),
+      value: (row) =>
+        row.occurredAt === null
+          ? t('web.chronology_unknown')
+          : formatTimestampNumeric(row.occurredAt ?? row.createdAt),
+    },
     {
       header: t('web.order_expires_at'),
       value: (row) => (row.expiresAt === null ? '' : formatTimestampNumeric(row.expiresAt)),
@@ -320,7 +330,13 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
     {
       key: 'created',
       header: t('web.order_created_at'),
-      render: (row) => <span className="nowrap">{formatTimestampNumeric(row.createdAt)}</span>,
+      render: (row) => (
+        <span className="nowrap">
+          {row.occurredAt === null
+            ? t('web.chronology_unknown')
+            : formatTimestampNumeric(row.occurredAt ?? row.createdAt)}
+        </span>
+      ),
     },
     {
       key: 'expires',
@@ -341,6 +357,23 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
   const toolbarHidden = !mayRequest(orders, denied);
 
   const orderFilters: ListFilter[] = [
+    {
+      key: 'chronology',
+      label: t('web.chronology'),
+      active: oldest ? t('web.chronology_oldest') : null,
+      onClear: () => setQuery(route, 'chronology', null),
+      control: (
+        <ChipGroup
+          label={t('web.chronology')}
+          value={oldest ? 'oldest' : 'newest'}
+          onChange={(next) => setQuery(route, 'chronology', next === 'oldest' ? next : null)}
+          items={[
+            { id: 'newest', label: t('web.chronology_newest') },
+            { id: 'oldest', label: t('web.chronology_oldest') },
+          ]}
+        />
+      ),
+    },
     {
       key: 'state',
       label: t('web.status'),
@@ -445,7 +478,7 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
         {/* A sibling of `StateSwitch`: drawn only over rows it can vouch for. */}
         {!denied && queryState(orders) === 'ready' && (
           <CursorPager
-            order="oldest-first"
+            order={oldest ? 'oldest-first' : 'newest-first'}
             shown={rows.length}
             hasPrevious={cursors.length > 0}
             hasNext={nextCursor !== null}

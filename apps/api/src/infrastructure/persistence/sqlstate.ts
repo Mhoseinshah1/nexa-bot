@@ -18,6 +18,10 @@ export function isUniqueViolation(error: unknown, constraint?: string): boolean 
   return constraint === undefined || findConstraint(error) === constraint;
 }
 
+export function databaseErrorCode(error: unknown): string | undefined {
+  return typeof error === 'object' && error !== null ? findCode(error) : undefined;
+}
+
 /**
  * The SQLSTATE, wherever the driver put it.
  *

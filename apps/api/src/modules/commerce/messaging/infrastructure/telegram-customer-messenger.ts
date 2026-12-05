@@ -15,6 +15,7 @@ import {
   packMainMenuRows,
   templateDefinition,
   APPEARANCE_SLOTS,
+  APPEARANCE_PREVIEW_MAX_BYTES,
   appearanceMarker,
   customEmojiMarker,
   categoryButtonIconOf,
@@ -26,12 +27,14 @@ import {
   CUSTOMER_NOTIFICATION_TEMPLATES,
   MESSAGING_ERROR_CODES,
   type AppearanceTestErrorCode,
+  type AppearanceEmojiPreview,
   type CategoryColors,
   type CategoryIcons,
   type InlineButtonIcons,
   type InlineButtonStyles,
   type PaymentMethodAppearances,
 } from '@nexa/contracts';
+import { telegramFetchFile } from '../../../../infrastructure/telegram/fetch-file.js';
 import { CATALOGUE_FA, formatMoney, formatMoneyIsolated } from '@nexa/i18n';
 import {
   buttonsHaveIcons,
@@ -44,6 +47,7 @@ import {
   fileUploadBody,
   mediaGroupUploadBody,
   telegramExistingCustomEmoji,
+  telegramCustomEmojiStickerFiles,
   telegramSend,
   telegramVerifyInlineKeyboardEmoji,
   textMessageBody,
@@ -1714,6 +1718,43 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     const token = await this.bots.tokenForBotInstance(scope, botInstanceId);
     if (token === null) return { status: 'UNAVAILABLE', missingSlots: [] };
     return this.checkEmojiIds(token, NO_DECORATION, buttonEmojiIds);
+  }
+
+  async loadEmojiPreviews(
+    scope: TenantContext,
+    botInstanceId: BotInstanceId,
+    ids: readonly string[],
+  ) {
+    const token = await this.bots.tokenForBotInstance(scope, botInstanceId);
+    if (token === null) return [];
+    const config = {
+      token,
+      apiBaseUrl: this.apiBaseUrl,
+      timeoutMs: Math.min(this.timeoutMs, 2_500),
+    };
+    const stickers = await telegramCustomEmojiStickerFiles(config, ids);
+    if (stickers === null) return [];
+    const entries = await Promise.all(
+      [...stickers].map(async ([id, fileId]): Promise<AppearanceEmojiPreview | null> => {
+        if (fileId === null) return null;
+        const fetched = await telegramFetchFile({
+          ...config,
+          fileBaseUrl: this.apiBaseUrl,
+          fileId,
+          maxBytes: APPEARANCE_PREVIEW_MAX_BYTES,
+        });
+        if (fetched.outcome !== 'SUCCEEDED') return null;
+        const bytes = Buffer.from(fetched.bytes);
+        const mimeType =
+          bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+            ? 'image/png'
+            : bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
+              ? 'image/webp'
+              : null;
+        return mimeType === null ? null : { id, mimeType, contentBase64: bytes.toString('base64') };
+      }),
+    );
+    return entries.filter((entry) => entry !== null);
   }
 
   async sendKeyboardProbe(

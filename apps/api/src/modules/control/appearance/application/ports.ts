@@ -1,4 +1,5 @@
 import type {
+  AppearanceEmojiPreview,
   AppearanceSlot,
   AppearanceTestErrorCode,
   AppearanceTestOutcome,
@@ -128,6 +129,11 @@ export interface AppearanceRepository {
 
 /** The one send the service makes: the messenger's probe, behind a port it cannot widen. */
 export interface AppearanceProbeSender {
+  loadEmojiPreviews?(
+    scope: TenantContext,
+    botInstanceId: BotInstanceId,
+    ids: readonly string[],
+  ): Promise<readonly AppearanceEmojiPreview[]>;
   sendKeyboardProbe(
     scope: TenantContext,
     message: Pick<AppearanceProbeMessage, 'botInstanceId' | 'chatId'>,

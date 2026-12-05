@@ -214,6 +214,17 @@ export function parseCustomEmojiMarkerBody(
   return { id: match[1] as string, fallback };
 }
 
+/** Normalize only Telegram's clipboard image syntax. The surrounding text is unchanged. */
+export function normalizePastedTelegramEmoji(text: string): string {
+  return text.replace(
+    /(?<!\\)!\[([^\]\r\n[]{1,4})\]\(tg:\/\/emoji\?id=([0-9]{1,32})\)/gu,
+    (whole, fallback: string, id: string) => {
+      const emoji = parseCustomEmojiMarkerBody(`${id}:${fallback}`);
+      return emoji === null ? whole : customEmojiMarker(emoji.id, emoji.fallback);
+    },
+  );
+}
+
 export const customEmojiLibraryEntrySchema = z
   .object({
     id: customEmojiIdSchema,
@@ -495,11 +506,37 @@ export const appearanceTestResponseSchema = z.object({
 });
 export type AppearanceTestResponse = z.infer<typeof appearanceTestResponseSchema>;
 
+export const APPEARANCE_PREVIEW_BATCH = 8;
+export const APPEARANCE_PREVIEW_MAX_BYTES = 24 * 1024;
+export const appearancePreviewRequestSchema = z
+  .object({
+    ids: z.array(customEmojiIdSchema).min(1).max(APPEARANCE_PREVIEW_BATCH),
+  })
+  .strict();
+export const appearancePreviewResponseSchema = z.object({
+  previews: z
+    .array(
+      z.object({
+        id: customEmojiIdSchema,
+        mimeType: z.enum(['image/png', 'image/webp']),
+        contentBase64: z
+          .string()
+          .max((APPEARANCE_PREVIEW_MAX_BYTES * 4) / 3)
+          .regex(/^[A-Za-z0-9+/]+={0,2}$/u),
+      }),
+    )
+    .max(APPEARANCE_PREVIEW_BATCH),
+});
+export type AppearanceEmojiPreview = z.infer<
+  typeof appearancePreviewResponseSchema
+>['previews'][number];
+
 export const APPEARANCE_ROUTES = {
   view: '/appearance',
   slot: (slot: string) => `/appearance/slots/${encodeURIComponent(slot)}`,
   slotReset: (slot: string) => `/appearance/slots/${encodeURIComponent(slot)}/reset`,
   test: '/appearance/test',
+  previews: '/appearance/emoji-previews',
 } as const;
 
 export const APPEARANCE_ERROR_CODES = {

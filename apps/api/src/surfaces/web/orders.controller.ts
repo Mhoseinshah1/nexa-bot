@@ -64,6 +64,7 @@ export class OrdersController {
     // on this surface uses rather than trusting the schema to refuse it.
     const query = singleValued(raw);
     const page = orderListQuerySchema.parse({
+      chronology: query.chronology,
       ...(query.limit === undefined ? {} : { limit: query.limit }),
       ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
       ...(query.state === undefined ? {} : { state: query.state }),
@@ -78,6 +79,7 @@ export class OrdersController {
       ...(page.limit === undefined ? {} : { limit: page.limit }),
       ...(page.cursor === undefined ? {} : { cursor: orderCursorFrom(page.cursor) }),
       search: {
+        chronology: page.chronology ?? 'newest',
         ...(page.state === undefined ? {} : { state: page.state }),
         ...(page.customerId === undefined ? {} : { customerId: page.customerId as UserId }),
         ...(page.productId === undefined ? {} : { productId: page.productId as ProductId }),
@@ -210,6 +212,7 @@ function toSummary(
     confirmedAt: record.confirmedAt === null ? null : record.confirmedAt.toISOString(),
     settledAt: record.settledAt === null ? null : record.settledAt.toISOString(),
     createdAt: record.createdAt.toISOString(),
+    ...(record.occurredAt === undefined ? {} : { occurredAt: record.occurredAt }),
     updatedAt: record.updatedAt.toISOString(),
   };
 }

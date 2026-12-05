@@ -765,6 +765,7 @@ import {
 import { DrizzleFxQuoteRepository } from './modules/commerce/fx/infrastructure/drizzle-fx.repository.js';
 import {
   FX_BITPIN_MAX_RESPONSE_BYTES,
+  FX_WALLEX_MAX_RESPONSE_BYTES,
   FX_SOURCE_MAX_RESPONSE_BYTES,
   FX_SOURCE_TIMEOUT_MS,
 } from './modules/commerce/fx/infrastructure/fx-source-parsing.js';
@@ -5176,7 +5177,12 @@ export function createContainer(
     maxResponseBytes: FX_SOURCE_MAX_RESPONSE_BYTES,
     maxRetries: 0,
   });
-  // Bitpin alone answers a ~275 KB market list; its own client carries the raised cap.
+  const wallexHttp = new SafeHttpClient({
+    ...urlPolicy,
+    totalTimeoutMs: FX_SOURCE_TIMEOUT_MS,
+    maxResponseBytes: FX_WALLEX_MAX_RESPONSE_BYTES,
+    maxRetries: 0,
+  });
   const bitpinHttp = new SafeHttpClient({
     ...urlPolicy,
     totalTimeoutMs: FX_SOURCE_TIMEOUT_MS,
@@ -5187,7 +5193,7 @@ export function createContainer(
     repository: new DrizzleFxQuoteRepository(database.db),
     sources: new Map<FxSource, FxSourceAdapter>([
       ['NOBITEX', new NobitexFxSource(fxHttp.forBase(config.FX_NOBITEX_BASE_URL))],
-      ['WALLEX', new WallexFxSource(fxHttp.forBase(config.FX_WALLEX_BASE_URL))],
+      ['WALLEX', new WallexFxSource(wallexHttp.forBase(config.FX_WALLEX_BASE_URL))],
       ['TABDEAL', new TabdealFxSource(fxHttp.forBase(config.FX_TABDEAL_BASE_URL))],
       ['BITPIN', new BitpinFxSource(bitpinHttp.forBase(config.FX_BITPIN_BASE_URL))],
       ['RAMZINEX', new RamzinexFxSource(fxHttp.forBase(config.FX_RAMZINEX_BASE_URL))],
@@ -8460,6 +8466,7 @@ export function createContainer(
     configs: supportAiConfigs,
     chain: supportAiChain,
     context: supportContextSource,
+    knowledge: supportKnowledge,
     guard,
     uow,
     audit,

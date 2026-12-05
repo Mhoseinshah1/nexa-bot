@@ -28,6 +28,7 @@ import type { ScopeActivityReader } from '../../../platform/system/application/r
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { BusinessConversationService } from '../../../commerce/business-chats/application/business-conversation.service.js';
+import type { KnowledgeArticleFact } from '../../../commerce/support-context/application/ports.js';
 import type {
   BusinessConversationRepository,
   BusinessMessageRepository,
@@ -93,6 +94,7 @@ export interface SupportContextSource {
      */
     options?: {
       readonly query?: string | null;
+      readonly previewArticles?: readonly KnowledgeArticleFact[];
       readonly conversationId?: string;
       readonly transcript?: readonly SupportTranscriptLine[];
     },

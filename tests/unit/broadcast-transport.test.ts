@@ -126,6 +126,29 @@ describe('classify on a forward or copy (D2-F1)', () => {
 });
 
 describe('TelegramBroadcastTransport', () => {
+  it('keeps the selected colour and restores the saved fallback without an icon', () => {
+    const customEmojiId = '4996984691283199142';
+    const button = {
+      label: 'ادامه',
+      action: 'CATALOG' as const,
+      customEmojiId,
+      customEmojiFallback: '⚡️',
+      style: 'success' as const,
+    };
+    expect(broadcastTelegramButton(button, { customEmoji: new Map(), eligible: true })).toEqual({
+      text: 'ادامه',
+      data: 'bc:CATALOG',
+      iconCustomEmojiId: customEmojiId,
+      fallbackText: '⚡️ ادامه',
+      style: 'success',
+    });
+    expect(broadcastTelegramButton(button)).toEqual({
+      text: '⚡️ ادامه',
+      data: 'bc:CATALOG',
+      style: 'success',
+    });
+  });
+
   it('validates raw text and caption emoji while rejecting malformed markers', () => {
     for (const kind of ['TEXT', 'VIDEO'] as const) {
       expect(broadcastBodyIssues(kind, '🎁 سلام {icon:1234567890123456789:✅}')).toEqual([]);

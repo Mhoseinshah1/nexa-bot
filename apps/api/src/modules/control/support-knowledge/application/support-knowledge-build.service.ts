@@ -3,6 +3,7 @@ import {
   SUPPORT_KNOWLEDGE_BUILD_ERROR_CODES,
   SUPPORT_KNOWLEDGE_BUILD_LIMITS,
   SUPPORT_KNOWLEDGE_ERROR_CODES,
+  SUPPORT_KNOWLEDGE_LIMITS,
   errors,
   supportKnowledgeBuildApplyRequestSchema,
   supportKnowledgeBuildResolveRequestSchema,
@@ -823,12 +824,15 @@ export class SupportKnowledgeBuildService {
     now: Date,
     tx: TransactionScope,
   ): Promise<ApplyOutcome> {
+    await this.deps.repository.lockArticleCapacity(scope, tx);
     const existing = (await this.deps.repository.listBuilt(scope, tx)).find(
       (row) => row.sourceType === target.sourceType && row.sourceKey === target.sourceKey,
     );
     // An article for this source appeared since the build: never a second one. The proposal
     // is closed as SKIPPED (S4) — left PENDING it would be offered, and refused, for ever.
     if (existing !== undefined) return this.skip(scope, actor, target, now, tx);
+    if ((await this.deps.repository.countArticles(scope, tx)) >= SUPPORT_KNOWLEDGE_LIMITS.articles)
+      return this.skip(scope, actor, target, now, tx);
     const articleId = this.deps.ids.uuid();
     const claimed = await this.deps.repository.decideProposal(
       scope,

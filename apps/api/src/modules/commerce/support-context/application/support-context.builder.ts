@@ -47,11 +47,13 @@ import {
 } from '../domain/support-context-payload.js';
 import {
   selectRelevantKnowledge,
+  knowledgePlatformCompatible,
   weightedQueryTerms,
   type KnowledgeQuery,
 } from '../domain/knowledge-relevance.js';
 import type { SupportCatalogue, SupportCatalogueReader } from './support-catalogue.js';
 import type {
+  KnowledgeArticleFact,
   SupportContextReader,
   SupportKnowledgeReader,
   SupportOrderFact,
@@ -143,7 +145,10 @@ export class SupportContextBuilder {
      * query of `knowledgeQueryFor` (their words, the last intent and topic, the knowledge cited
      * before, an open troubleshooting episode).
      */
-    options: { readonly query?: KnowledgeQuery | null } = {},
+    options: {
+      readonly query?: KnowledgeQuery | null;
+      readonly previewArticles?: readonly KnowledgeArticleFact[];
+    } = {},
   ): Promise<SupportContextBuild> {
     const now = this.deps.clock.now();
     const [articles, faqRows, accounts, appRows, customer] = await Promise.all([
@@ -155,7 +160,11 @@ export class SupportContextBuilder {
       this.deps.clientApps.list(scope, { status: 'ENABLED' }),
       customerId === null ? null : this.deps.customers.findById(scope, customerId as UserId),
     ]);
-    const selected = selectKnowledge(articles, faqRows, options.query ?? '');
+    const selected = selectKnowledge(
+      options.previewArticles === undefined ? articles : [...options.previewArticles, ...articles],
+      faqRows,
+      options.query ?? '',
+    );
     // By position, after the selection: `K1` is the most relevant entry the model reads. The
     // byte budget drops from the tail, so a surviving entry keeps its alias.
     const knowledge = selected.entries.map((entry, index): SupportContextKnowledge => ({
@@ -341,7 +350,6 @@ function survivingReferences(
 }
 
 /** The candidates `selectKnowledge` reads: approved articles as the reader returns them. */
-type KnowledgeArticleFact = Awaited<ReturnType<SupportKnowledgeReader['activeForContext']>>[number];
 
 /**
  * Phase 4 PR-2: answers are clipped to `SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS`; when nothing
@@ -372,6 +380,8 @@ export function selectKnowledge(
       title: row.title,
       body: row.body,
       tags: row.tags,
+      portableMetadata: row.portableMetadata,
+      reference: row.portableMetadata?.reference ?? row.externalRef,
       entry: {
         source: 'KNOWLEDGE',
         question: clip(row.title, 512),
@@ -388,6 +398,8 @@ export function selectKnowledge(
         title: row.question,
         body: row.answer,
         tags: [] as readonly string[],
+        portableMetadata: undefined,
+        reference: undefined,
         entry: {
           source: 'FAQ',
           question: clip(row.question, 512),
@@ -408,12 +420,32 @@ export function selectKnowledge(
     matched.length > 0 || !hasQuery
       ? matched
       : candidates
-          .filter((candidate) => candidate.appId === null)
+          .filter(
+            (candidate) => candidate.appId === null && candidate.portableMetadata === undefined,
+          )
           .slice(0, SUPPORT_CONTEXT_FALLBACK_KNOWLEDGE);
+  const withRelated = [...chosen];
+  if (matched.length > 0) {
+    const related = new Set(
+      chosen.flatMap((candidate) => candidate.portableMetadata?.related ?? []),
+    );
+    for (const candidate of candidates) {
+      if (withRelated.length >= Math.min(SUPPORT_CONTEXT_LIMITS.knowledge, chosen.length + 2))
+        break;
+      if (
+        candidate.reference !== undefined &&
+        related.has(candidate.reference) &&
+        !withRelated.includes(candidate) &&
+        knowledgePlatformCompatible(candidate, query)
+      ) {
+        withRelated.push(candidate);
+      }
+    }
+  }
   return {
-    entries: chosen.map((candidate) => candidate.entry),
+    entries: withRelated.map((candidate) => candidate.entry),
     builtAppIds: new Set(
-      chosen.flatMap((candidate) => (candidate.appId === null ? [] : [candidate.appId])),
+      withRelated.flatMap((candidate) => (candidate.appId === null ? [] : [candidate.appId])),
     ),
     available: candidates.length,
   };

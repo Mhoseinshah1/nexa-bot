@@ -13,6 +13,21 @@ import {
 import { recordQuietly } from '../../modules/platform/opslog/application/error-events.js';
 import { CONTAINER, type Container } from '../../container.js';
 import { currentCorrelationId } from '../../infrastructure/logging/logger.js';
+import { databaseFailureKind } from '../../infrastructure/logging/database-failure.js';
+import { diagnosticError } from '../../infrastructure/redaction.js';
+
+function failureKind(exception: unknown): string {
+  if (isNexaError(exception)) return `domain.${exception.kind.toLowerCase()}`;
+  if (exception instanceof HttpException) return 'http.framework';
+  const database = databaseFailureKind(exception);
+  if (database !== undefined) return database;
+  // Keep the existing aggregation for trusted built-in types. Error.name can be arbitrary text.
+  if (exception instanceof TypeError) return 'TypeError';
+  if (exception instanceof RangeError) return 'RangeError';
+  if (exception instanceof SyntaxError) return 'SyntaxError';
+  if (exception instanceof ReferenceError) return 'ReferenceError';
+  return 'application.unexpected';
+}
 
 /**
  * Maps failures to HTTP responses from the error KIND, never from the message.
@@ -34,18 +49,30 @@ export class DomainErrorFilter implements ExceptionFilter {
     const body = this.toBody(exception, correlationId, status);
 
     if (status >= 500) {
-      // The exception OBJECT (FIX-04): the logger's redactor renders an error
-      // with its cause chain, keeps the stack's frames and redacts the message
-      // the stack repeats, and renders a non-Error throw as what it is rather
-      // than `[object Object]`.
-      this.container.logger.error({ err: exception }, 'Unhandled failure');
+      const request = host.switchToHttp().getRequest<FastifyRequest | undefined>();
+      const route = request?.routeOptions?.url ?? 'unrouted';
+      const method = request?.method ?? 'UNKNOWN';
+      const kind = failureKind(exception);
+      // Provider/database errors can contain arbitrary query values and request bodies.
+      // The diagnostic error preserves redacted call sites and reasons without free text.
+      this.container.logger.error(
+        {
+          route,
+          method,
+          kind,
+          status,
+          correlationId,
+          err: diagnosticError(exception, failureKind),
+        },
+        'Unhandled failure',
+      );
       // A write that failed on a tenant foreign key means this process's cached tenant no
       // longer exists (the database was replaced by a restore): the guard re-resolves it.
       // It never retries the failed request; the operator's next attempt uses the new one.
       this.container.installationTenantGuard.onWriteError(exception);
       // FIX-05: and to the operations log. Not awaited — the answer to the client never
       // waits on it — and it never throws (`recordQuietly`).
-      void this.reportUnhandled(exception, host, status, correlationId);
+      void this.reportUnhandled({ route, method, kind, status, correlationId });
     }
 
     void reply.status(status).send(body);
@@ -53,21 +80,24 @@ export class DomainErrorFilter implements ExceptionFilter {
 
   /**
    * One row per route and failure name per aggregation window: a broken endpoint hit a
-   * thousand times is one message with a counter. The ROUTE PATTERN (`/api/payments/:id`),
-   * never the URL — a URL carries ids and, on the webhook paths, tenant ids — and the
-   * failure's NAME, never its message, which is for the process log alone.
+   * thousand times is one message with a counter. This event stores a route pattern
+   * such as `/api/payments/:id` and a bounded classification.
    */
-  private async reportUnhandled(
-    exception: unknown,
-    host: ArgumentsHost,
-    status: number,
-    correlationId: string,
-  ): Promise<void> {
+  private async reportUnhandled({
+    route,
+    method,
+    kind,
+    status,
+    correlationId,
+  }: {
+    readonly route: string;
+    readonly method: string;
+    readonly kind: string;
+    readonly status: number;
+    readonly correlationId: string;
+  }): Promise<void> {
     const tenantId = this.container.installationTenantId;
     if (tenantId === null) return;
-    const request = host.switchToHttp().getRequest<FastifyRequest | undefined>();
-    const route = request?.routeOptions?.url ?? 'unrouted';
-    const name = exception instanceof Error ? exception.name : 'unknown';
     await recordQuietly(
       this.container.opsLog,
       { tenantId, botInstanceId: null },
@@ -76,13 +106,13 @@ export class DomainErrorFilter implements ExceptionFilter {
         severity: OPS_ERROR_CLASS_POLICY.ERROR.storedSeverity,
         message: `An API request failed with ${String(status)}.`,
         dedupeKey: opsAggregationKey(
-          `${INTERNAL_UNHANDLED_CODE}:${route}:${name}`,
+          `${INTERNAL_UNHANDLED_CODE}:${route}:${kind}`,
           this.container.clock.now(),
         ),
         ...(correlationId === 'unknown' ? {} : { correlationId: correlationId as CorrelationId }),
         context: {
-          method: `${request?.method ?? 'UNKNOWN'} ${route}`,
-          kind: name,
+          method: `${method} ${route}`,
+          kind,
           httpStatus: status,
         },
       },

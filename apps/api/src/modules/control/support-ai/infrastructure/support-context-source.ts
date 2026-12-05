@@ -9,6 +9,7 @@ import {
 } from '@nexa/contracts';
 import { CATALOGUE_FA, PAYMENT_METHOD_NAMES_FA, formatMoney } from '@nexa/i18n';
 import type { SupportContextBuilder } from '../../../commerce/support-context/application/support-context.builder.js';
+import type { KnowledgeArticleFact } from '../../../commerce/support-context/application/ports.js';
 import type { KnowledgeQuery } from '../../../commerce/support-context/domain/knowledge-relevance.js';
 import type { SupportContextSource } from '../application/support-assist.service.js';
 import {
@@ -47,6 +48,7 @@ export class TbSupportContextSource implements SupportContextSource {
     customerId: string | null,
     options: {
       readonly query?: string | null;
+      readonly previewArticles?: readonly KnowledgeArticleFact[];
       readonly conversationId?: string;
       readonly transcript?: readonly SupportTranscriptLine[];
     } = {},
@@ -56,6 +58,9 @@ export class TbSupportContextSource implements SupportContextSource {
       customerId,
       {
         query: await this.queryFor(scope, options),
+        ...(options.previewArticles === undefined
+          ? {}
+          : { previewArticles: options.previewArticles }),
       },
     );
     const aliases = new Map<string, string>();

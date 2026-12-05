@@ -149,14 +149,23 @@ export function broadcastTelegramButton(
   const slotId = slot === undefined ? undefined : keyboard.customEmoji.get(slot);
   const label = broadcastButtonFallbackLabel(button);
   const id = customId ?? slotId;
-  const iconText = glyph !== undefined && label !== glyph ? label.slice(glyph.length + 1) : label;
+  const iconText =
+    button.customEmojiId !== undefined && button.customEmojiFallback !== undefined
+      ? button.label
+      : glyph !== undefined && label !== glyph
+        ? label.slice(glyph.length + 1)
+        : label;
   const visual =
     id === undefined || (customId === undefined && label === glyph)
       ? { text: label }
       : { text: iconText, iconCustomEmojiId: id, fallbackText: label };
+  const styled = {
+    ...visual,
+    ...(button.style === undefined || button.style === 'default' ? {} : { style: button.style }),
+  };
   return isBroadcastActionButton(button)
-    ? { ...visual, data: broadcastActionCallbackData(button.action) }
-    : { ...visual, url: button.url };
+    ? { ...styled, data: broadcastActionCallbackData(button.action) }
+    : { ...styled, url: button.url };
 }
 
 /**

@@ -147,12 +147,12 @@ describe('the cursor trail after a filter change', () => {
       .filter((c) => c.method === 'GET' && new URL(c.url, 'http://x').pathname.endsWith(path))
       .at(-1)!;
 
-  // Every list's pager reads «قبلی / بعدی» (W1.8).
+  // The newest-first orders list advances towards older records.
   it('starts the orders list again from its first page when every filter is cleared', async () => {
     navigate('/orders', { replace: true, force: true });
     const api = stubApi([{ url: '/orders', body: { orders: [order()], nextCursor: 'C2' } }]);
     renderPage(<LiveOrders />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.page_newer') }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.page_older') }));
     await waitFor(() => expect(lastRead(api.calls, '/orders').url).toContain('cursor=C2'));
     fireEvent.click(
       within(openFilterPanel()).getByRole('button', { name: t('web.order_state_paid') }),
@@ -173,7 +173,7 @@ describe('the cursor trail after a filter change', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = stubApi([{ url: '/orders', body: { orders: [order()], nextCursor: 'C2' } }]);
     renderPage(<LiveOrders />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.page_newer') }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.page_older') }));
     await waitFor(() => expect(lastRead(api.calls, '/orders').url).toContain('cursor=C2'));
     const box = screen.getByLabelText(t('web.list_search_label'));
     fireEvent.change(box, { target: { value: 'alir' } });
