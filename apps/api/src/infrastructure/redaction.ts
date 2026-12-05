@@ -331,6 +331,34 @@ export function redactStack(stack: string): string {
   return [header, ...frames, ...tail].join('\n');
 }
 
+/** Preserve an unexpected request failure's call sites and causes without logging free text. */
+export function diagnosticError(
+  thrown: unknown,
+  classify: (error: unknown) => string,
+  depth = 0,
+): Error {
+  const reason = classify(thrown);
+  const diagnostic = new Error(reason);
+  diagnostic.stack = `Error: ${reason}`;
+  if (!(thrown instanceof Error)) return diagnostic;
+  try {
+    const stack = thrown.stack;
+    const header = thrown.message === '' ? thrown.name : `${thrown.name}: ${thrown.message}`;
+    if (stack?.startsWith(`${header}\n`)) {
+      const frames = stack.slice(header.length + 1).split('\n', MAX_STACK_LINES);
+      diagnostic.stack = redactStack(
+        [diagnostic.stack, ...frames.filter((line) => SAFE_STACK_FRAME.test(line))].join('\n'),
+      );
+    }
+    if (depth < 3 && thrown.cause !== undefined && thrown.cause !== thrown) {
+      diagnostic.cause = diagnosticError(thrown.cause, classify, depth + 1);
+    }
+  } catch {
+    return diagnostic;
+  }
+  return diagnostic;
+}
+
 /**
  * Redacts a structured value by KEY before it is written anywhere durable — an audit row's
  * before/after, an operational event's context. A string is returned as written, except

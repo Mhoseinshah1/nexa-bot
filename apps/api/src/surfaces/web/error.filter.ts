@@ -14,6 +14,7 @@ import { recordQuietly } from '../../modules/platform/opslog/application/error-e
 import { CONTAINER, type Container } from '../../container.js';
 import { currentCorrelationId } from '../../infrastructure/logging/logger.js';
 import { databaseFailureKind } from '../../infrastructure/logging/database-failure.js';
+import { diagnosticError } from '../../infrastructure/redaction.js';
 
 function failureKind(exception: unknown): string {
   if (isNexaError(exception)) return `domain.${exception.kind.toLowerCase()}`;
@@ -46,9 +47,16 @@ export class DomainErrorFilter implements ExceptionFilter {
       const method = request?.method ?? 'UNKNOWN';
       const kind = failureKind(exception);
       // Provider/database errors can contain arbitrary query values and request bodies.
-      // Send only the registered route pattern and a bounded classification to the log.
+      // The diagnostic error preserves redacted call sites and reasons without free text.
       this.container.logger.error(
-        { route, method, kind, status, correlationId },
+        {
+          route,
+          method,
+          kind,
+          status,
+          correlationId,
+          err: diagnosticError(exception, failureKind),
+        },
         'Unhandled failure',
       );
       // A write that failed on a tenant foreign key means this process's cached tenant no
@@ -65,8 +73,8 @@ export class DomainErrorFilter implements ExceptionFilter {
 
   /**
    * One row per route and failure name per aggregation window: a broken endpoint hit a
-   * thousand times is one message with a counter. The ROUTE PATTERN (`/api/payments/:id`),
-   * route pattern and bounded classification safe for operations telemetry.
+   * thousand times is one message with a counter. This event stores a route pattern
+   * such as `/api/payments/:id` and a bounded classification.
    */
   private async reportUnhandled({
     route,

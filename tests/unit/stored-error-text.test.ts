@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { NexaError } from '@nexa/contracts';
 import { REDACTED, redactStoredText } from '../../apps/api/src/infrastructure/redaction';
+import { redactLogArguments } from '../../apps/api/src/infrastructure/logging/logger';
 import { DomainErrorFilter } from '../../apps/api/src/surfaces/web/error.filter';
 import type { Container } from '../../apps/api/src/container';
 
@@ -122,7 +123,7 @@ describe('a 500 response body', () => {
 
   it('still logs the failure for the operator', () => {
     const { logged } = run(internal);
-    expect(logged).toEqual([
+    expect(logged).toMatchObject([
       {
         correlationId: 'unknown',
         method: 'POST',
@@ -135,9 +136,20 @@ describe('a 500 response body', () => {
 
   it('classifies a wrapped deadlock while omitting its SQL and credentials', () => {
     const cause = Object.assign(new Error(TRANSPORT_TEXT), { code: '40P01' });
-    const { logged } = run(new Error('SELECT private_subscription_link', { cause }));
-    expect(logged[0]).toMatchObject({ kind: 'database.deadlock' });
-    expect(JSON.stringify(logged)).not.toContain('private_subscription_link');
-    expect(JSON.stringify(logged)).not.toContain(FAKE_TOKEN);
+    const error = new Error('SELECT private_subscription_link', { cause });
+    error.stack = `${error.name}: ${error.message}\n    at launch (/app/dist/launch.js:42:7)`;
+    cause.stack = `${cause.name}: ${cause.message}\n    at query (/app/dist/query.js:53:1)`;
+    const { logged } = run(error);
+    expect(logged[0]).toMatchObject({
+      kind: 'database.deadlock',
+      err: {
+        message: 'database.deadlock',
+        stack: expect.stringContaining('launch.js:42:7'),
+        cause: { message: 'database.deadlock', stack: expect.stringContaining('query.js:53:1') },
+      },
+    });
+    const rendered = JSON.stringify(redactLogArguments(logged));
+    expect(rendered).not.toContain('private_subscription_link');
+    expect(rendered).not.toContain(FAKE_TOKEN);
   });
 });
