@@ -4223,6 +4223,7 @@ export const ORDER_PAGE_MAX = 100;
  * wire with no reader is a field that drifts from the column behind it.
  */
 export const orderSummarySchema = z.object({
+  occurredAt: z.iso.datetime({ offset: true }).nullable().optional(),
   id: z.string(),
   /**
    * The short public code (Round 4, PR-C; `public-code.ts`) — what every surface prints
@@ -4306,6 +4307,7 @@ export type OrderSummaryResponse = z.infer<typeof orderSummarySchema>;
  * an operator actually quotes from a support conversation is an id.
  */
 export const orderListQuerySchema = z.object({
+  chronology: z.enum(['newest', 'oldest']).optional(),
   limit: z.coerce.number().int().positive().max(ORDER_PAGE_MAX).optional(),
   cursor: z.string().max(512).optional(),
   /** Only rows from this source (the «منبع» filter). */
@@ -4686,6 +4688,7 @@ export const walletImportedEntrySchema = z.object({
 export type WalletImportedEntryResponse = z.infer<typeof walletImportedEntrySchema>;
 
 export const walletEntryListQuerySchema = z.object({
+  chronology: z.enum(['newest', 'oldest']).optional(),
   limit: z.coerce.number().int().positive().max(WALLET_PAGE_MAX).optional(),
   cursor: z.string().min(1).max(255).optional(),
   /** The cursor of the imported-history array (`importedNextCursor`). */
@@ -4699,6 +4702,14 @@ export const walletEntryListResponseSchema = z.object({
   /** Mirza history, newest first, never summed into the balance. Empty for a NEXA-only customer. */
   importedEntries: z.array(walletImportedEntrySchema).optional(),
   importedNextCursor: z.string().nullable().optional(),
+  timeline: z
+    .array(
+      z.discriminatedUnion('kind', [
+        z.object({ kind: z.literal('ledger'), entry: walletEntrySummarySchema }),
+        z.object({ kind: z.literal('imported'), entry: walletImportedEntrySchema }),
+      ]),
+    )
+    .optional(),
 });
 export type WalletEntryListResponse = z.infer<typeof walletEntryListResponseSchema>;
 
@@ -5023,6 +5034,7 @@ export type PaymentDetailResponse = z.infer<typeof paymentDetailSchema>;
 
 export const paymentListQuerySchema = z
   .object({
+    chronology: z.enum(['newest', 'oldest']).optional(),
     limit: z.coerce.number().int().positive().max(PAYMENT_PAGE_MAX).optional(),
     cursor: z.string().min(1).max(255).optional(),
     /** Only rows from this source (the «منبع» filter). */
@@ -6488,6 +6500,7 @@ export const serviceSummarySchema = z.object({
    * the server sends it on every row.
    */
   originalStartedAt: z.iso.datetime().nullable().default(null),
+  occurredAt: z.iso.datetime({ offset: true }).nullable().optional(),
   /**
    * Who the service is for, as Telegram knows them (spec §10): the numeric id is the
    * operator-facing customer identity, the internal `customerId` stays for links. Defaulted
@@ -6650,6 +6663,7 @@ export const SERVICE_LIST_LIFECYCLES = ['LIVE', 'ENDED', 'ALL'] as const;
 export type ServiceListLifecycle = (typeof SERVICE_LIST_LIFECYCLES)[number];
 
 export const serviceListQuerySchema = z.object({
+  chronology: z.enum(['newest', 'oldest']).optional(),
   limit: z.coerce.number().int().positive().max(SERVICE_PAGE_MAX).optional(),
   cursor: z.string().min(1).max(255).optional(),
   /** The lifecycle tab; absent means `ALL`. See `SERVICE_LIST_LIFECYCLES`. */
