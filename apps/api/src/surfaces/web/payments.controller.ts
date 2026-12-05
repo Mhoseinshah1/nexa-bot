@@ -109,6 +109,7 @@ export class PaymentsController {
     // A repeated parameter is an ARRAY, not a string — the guard every list here uses.
     const query = singleValued(raw);
     const page = paymentListQuerySchema.parse({
+      chronology: query.chronology,
       ...(query.limit === undefined ? {} : { limit: query.limit }),
       ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
       ...(query.state === undefined ? {} : { state: query.state }),
@@ -134,6 +135,7 @@ export class PaymentsController {
         ...(page.limit === undefined ? {} : { limit: page.limit }),
         ...(page.cursor === undefined ? {} : { cursor: paymentCursorFrom(page.cursor) }),
         search: {
+          chronology: page.chronology ?? 'newest',
           ...(page.state === undefined ? {} : { state: page.state }),
           ...(page.method === undefined ? {} : { method: page.method }),
           ...(page.source === undefined ? {} : { source: page.source }),

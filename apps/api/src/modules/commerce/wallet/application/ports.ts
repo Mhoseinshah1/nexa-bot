@@ -147,6 +147,12 @@ export interface WalletImportedPage {
   readonly nextCursor: WalletCursor | null;
 }
 
+export type WalletTimelineCursor = WalletCursor & { readonly lane: 0 | 1 };
+export type WalletTimelineRow = { readonly cursor: WalletTimelineCursor } & (
+  | { readonly kind: 'ledger'; readonly entry: WalletEntryRecord }
+  | { readonly kind: 'imported'; readonly entry: WalletImportedRecord }
+);
+
 export interface WalletRepository {
   /**
    * Appends an entry, or returns the one already written under this reference.
@@ -231,4 +237,16 @@ export interface WalletRepository {
     cursor: WalletCursor | null,
     tx?: unknown,
   ): Promise<WalletImportedPage>;
+
+  listTimeline(
+    scope: TenantContext,
+    customerId: UserId,
+    currency: CurrencyCode,
+    limit: number,
+    cursor: WalletTimelineCursor | null,
+    newest: boolean,
+  ): Promise<{
+    readonly items: readonly WalletTimelineRow[];
+    readonly nextCursor: WalletTimelineCursor | null;
+  }>;
 }

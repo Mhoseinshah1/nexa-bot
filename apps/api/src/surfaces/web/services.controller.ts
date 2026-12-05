@@ -95,6 +95,7 @@ export class ServicesController {
     // A repeated parameter is an ARRAY, not a string — the guard every list here uses.
     const query = singleValued(raw);
     const page = serviceListQuerySchema.parse({
+      chronology: query.chronology,
       ...(query.limit === undefined ? {} : { limit: query.limit }),
       ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
       ...(query.lifecycle === undefined ? {} : { lifecycle: query.lifecycle }),
@@ -123,6 +124,7 @@ export class ServicesController {
       ...(page.limit === undefined ? {} : { limit: page.limit }),
       ...(page.cursor === undefined ? {} : { cursor: serviceCursorFrom(page.cursor) }),
       search: {
+        chronology: page.chronology ?? 'newest',
         /* `ALL` is no filter at all, the same as leaving it out. */
         ...(page.lifecycle === undefined || page.lifecycle === 'ALL'
           ? {}
@@ -599,6 +601,7 @@ function toSummary(
     updatedAt: record.updatedAt.toISOString(),
     // The ORIGINAL purchase (Track 3 §3): the import's own date for an imported service.
     originalStartedAt: record.originalStartedAt.toISOString(),
+    ...(record.occurredAt === undefined ? {} : { occurredAt: record.occurredAt }),
     locationLabel: record.locationLabel,
     // R4 A2: «روی پنل نیست» — the flag, never a state.
     missingOnPanelAt:

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, sql, type SQLWrapper } from 'drizzle-orm';
 import { money, type Money } from '@nexa/contracts';
 import { balanceInCommitOrder } from './balance-in-commit-order.js';
 import type {
@@ -29,7 +29,10 @@ import type {
   WalletEntryPage,
   WalletEntryRecord,
   WalletImportedPage,
+  WalletImportedRecord,
   WalletRepository,
+  WalletTimelineCursor,
+  WalletTimelineRow,
 } from '../application/ports.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
@@ -596,25 +599,81 @@ export class DrizzleWalletRepository implements WalletRepository {
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
     return {
-      items: page.map(({ row }) => ({
-        id: row.id,
-        customerId: row.customerId as UserId,
-        source: 'MIRZA' as const,
-        origin: row.origin as WalletHistoryImportOrigin,
-        sourceRef: row.sourceRef,
-        direction: row.direction as LedgerDirection | null,
-        amountMinor: row.amountMinor,
-        signedAmountMinor: row.signedAmountMinor,
-        currency: row.currency as CurrencyCode,
-        rawKind: row.rawKind,
-        note: row.note,
-        occurredAt: row.occurredAt,
-      })),
+      items: page.map(({ row }) => toImportedRecord(row)),
       nextCursor:
         rows.length > limit && last !== undefined
           ? { createdAt: last.occurredAtText, id: last.row.id }
           : null,
     };
+  }
+
+  async listTimeline(
+    scope: TenantContext,
+    customerId: UserId,
+    currency: CurrencyCode,
+    limit: number,
+    cursor: WalletTimelineCursor | null,
+    newest: boolean,
+  ) {
+    const tenantId = requireTenantId(scope);
+    const direction = newest ? desc : asc;
+    const cmp = sql.raw(newest ? '<' : '>');
+    const seek = (at: SQLWrapper, id: SQLWrapper, lane: 0 | 1) =>
+      cursor === null
+        ? undefined
+        : sql`(${at}, ${id}, ${lane}::int) ${cmp}
+          (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid, ${cursor.lane}::int)`;
+    // Either indexed stream can contribute at most one page plus the look-ahead row.
+    const [ledger, imported] = await Promise.all([
+      this.db
+        .select(columns())
+        .from(walletEntries)
+        .where(
+          and(
+            eq(walletEntries.tenantId, tenantId),
+            eq(walletEntries.customerId, customerId),
+            eq(walletEntries.currency, currency),
+            seek(walletEntries.createdAt, walletEntries.id, 0),
+          ),
+        )
+        .orderBy(direction(walletEntries.createdAt), direction(walletEntries.id))
+        .limit(limit + 1),
+      this.db
+        .select({
+          entry: walletHistoryImports,
+          at: sql<string>`to_char(${walletHistoryImports.occurredAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+        })
+        .from(walletHistoryImports)
+        .where(
+          and(
+            eq(walletHistoryImports.tenantId, tenantId),
+            eq(walletHistoryImports.customerId, customerId),
+            seek(walletHistoryImports.occurredAt, walletHistoryImports.id, 1),
+          ),
+        )
+        .orderBy(direction(walletHistoryImports.occurredAt), direction(walletHistoryImports.id))
+        .limit(limit + 1),
+    ]);
+    function compare(a: WalletTimelineRow, b: WalletTimelineRow) {
+      const left = `${a.cursor.createdAt}|${a.cursor.id}|${a.cursor.lane}`;
+      const right = `${b.cursor.createdAt}|${b.cursor.id}|${b.cursor.lane}`;
+      const order = left < right ? -1 : left > right ? 1 : 0;
+      return newest ? -order : order;
+    }
+    const merged = [
+      ...ledger.map((entry): WalletTimelineRow => ({
+        kind: 'ledger',
+        entry: toRecord(entry),
+        cursor: { createdAt: entry.createdAtText, id: entry.id, lane: 0 },
+      })),
+      ...imported.map(({ entry, at }): WalletTimelineRow => ({
+        kind: 'imported',
+        entry: toImportedRecord(entry),
+        cursor: { createdAt: at, id: entry.id, lane: 1 },
+      })),
+    ].sort(compare);
+    const items = merged.slice(0, limit);
+    return { items, nextCursor: merged.length > limit ? (items.at(-1)?.cursor ?? null) : null };
   }
 
   async findByReference(
@@ -640,6 +699,23 @@ function beforeCursor(cursor: WalletCursor) {
     sql`${walletEntries.createdAt} < ${at}`,
     and(sql`${walletEntries.createdAt} = ${at}`, sql`${walletEntries.id} < ${cursor.id}`),
   );
+}
+
+function toImportedRecord(row: typeof walletHistoryImports.$inferSelect): WalletImportedRecord {
+  return {
+    id: row.id,
+    customerId: row.customerId as UserId,
+    source: 'MIRZA',
+    origin: row.origin as WalletHistoryImportOrigin,
+    sourceRef: row.sourceRef,
+    direction: row.direction as LedgerDirection | null,
+    amountMinor: row.amountMinor,
+    signedAmountMinor: row.signedAmountMinor,
+    currency: row.currency as CurrencyCode,
+    rawKind: row.rawKind,
+    note: row.note,
+    occurredAt: row.occurredAt,
+  };
 }
 
 function columns() {

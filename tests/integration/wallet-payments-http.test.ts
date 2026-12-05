@@ -324,6 +324,55 @@ describe('wallet and payment HTTP surfaces', () => {
     expect(bogus.statusCode).toBe(400);
   });
 
+  it('pages a mixed ledger and MIRZA history by genuine occurrence, including ties', async () => {
+    const owner = adminActorFor(
+      await createAdmin(api.container, tenantA, { username: 'mixed-pager', roleKeys: ['owner'] }),
+    );
+    const posted = await api.container.wallet.adjust(tenantA, owner, customerA, {
+      idempotencyKey: 'mixed-wallet-post',
+      direction: 'CREDIT',
+      amountMinor: 4_000n,
+      currency: 'IRT',
+      note: 'Native',
+    });
+    const imported = api.container.ids.uuid();
+    await api.container.database.db.execute(sql`
+      INSERT INTO wallet_history_imports
+        (id, tenant_id, customer_id, source_ref, origin, occurred_at, direction,
+         amount_minor, signed_amount_minor, currency, note, created_at)
+      VALUES
+        (${imported}, ${tenantA.tenantId}, ${customerA}, 'wallet-tx:synthetic-tie',
+         'WALLET_TRANSACTION', ${posted.createdAt.toISOString()}::timestamptz, 'CREDIT', 500000,
+         500000, 'IRT', 'Tie', now()),
+        (gen_random_uuid(), ${tenantA.tenantId}, ${customerA}, 'wallet-tx:synthetic-old',
+         'WALLET_TRANSACTION', '2020-01-01T00:00:00Z', 'CREDIT', 700000,
+         700000, 'IRT', 'Earlier', now())
+    `);
+    async function read(chronology: 'newest' | 'oldest') {
+      const base = `${WALLET_ROUTES.entries(customerA)}?limit=1&chronology=${chronology}`;
+      let cursor: string | null = null;
+      const notes: (string | null)[] = [];
+      do {
+        const response = await get(
+          `${base}${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`,
+          viewerCookie,
+        );
+        const page = walletEntryListResponseSchema.parse(response.json());
+        expect(page.timeline).toHaveLength(1);
+        notes.push(page.timeline?.[0]?.entry.note ?? null);
+        cursor = page.nextCursor;
+        expect(notes.length).toBeLessThanOrEqual(3);
+      } while (cursor !== null);
+      return notes;
+    }
+    const descending = await read('newest');
+    expect(descending.slice(0, 2).sort()).toEqual(['Native', 'Tie']);
+    expect(descending.at(-1)).toBe('Earlier');
+    expect(await read('oldest')).toEqual([...descending].reverse());
+    const balance = await get(WALLET_ROUTES.balance(customerA), viewerCookie);
+    expect(balance.json().wallet).toMatchObject({ balanceAmount: '4000', entryCount: 1 });
+  });
+
   it('refuses a reader who holds no users.view', async () => {
     const response = await get(WALLET_ROUTES.balance(customerA), technicalCookie);
     expect(response.statusCode).toBe(403);

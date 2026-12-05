@@ -72,6 +72,8 @@ export interface OrderTotalsRecord {
 }
 
 export interface OrderRecord {
+  /** Genuine occurrence for the admin list, null when the historical purchase is unknown. */
+  readonly occurredAt?: string | null;
   readonly id: OrderId;
   /**
    * The 8-character public code (PR-C) every surface prints instead of the id. Assigned by
@@ -158,6 +160,8 @@ export interface OrderPage {
  * from a support conversation are ids.
  */
 export interface OrderSearch {
+  /** Admin chronology, using the purchase date where adoption preserved one. */
+  readonly chronology?: 'newest' | 'oldest';
   readonly state?: OrderState;
   readonly customerId?: UserId;
   readonly productId?: ProductId;

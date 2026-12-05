@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { ProductCategoryId } from '@nexa/contracts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -22,6 +22,7 @@ import {
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { seed, SEED_IDS } from '../../apps/api/src/infrastructure/persistence/seed';
+import { orders } from '../../apps/api/src/infrastructure/persistence/schema';
 import {
   createApiApp,
   createAdmin,
@@ -342,6 +343,65 @@ describe('order HTTP surface', () => {
     // A cursor this server did not mint is a 400, never a silent restart at page one.
     const bad = await get(`${ORDER_ROUTES.list}?cursor=not-a-cursor`, viewerCookie);
     expect(bad.statusCode).toBe(400);
+  });
+
+  it('uses the historical purchase and puts unknown adoption dates last in both directions', async () => {
+    const product = await sellableProduct(tenantA, panelA);
+    const native = await draftFor(tenantA, customerA, product.id);
+    const [sample] = await api.container.database.db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, native.id));
+    if (sample === undefined) throw new Error('Missing fixture order');
+    const importedAt = new Date('2030-01-01T00:00:00Z');
+    const dated = api.container.ids.uuid();
+    const undated = api.container.ids.uuid();
+    const purchase = new Date('2020-01-01T00:00:00Z');
+    await api.container.database.db.insert(orders).values(
+      [
+        { id: dated, at: purchase },
+        { id: undated, at: importedAt },
+      ].map(({ id, at }) => ({
+        ...sample,
+        id,
+        code: null,
+        origin: 'LEGACY_ADOPTION',
+        state: 'PAID',
+        source: 'MIRZA',
+        sourceRef: `invoice:${id}`,
+        subtotalAmount: 0n,
+        discountAmount: 0n,
+        totalAmount: 0n,
+        lineUnitPriceAmount: 0n,
+        createdAt: importedAt,
+        updatedAt: importedAt,
+        confirmedAt: at,
+        settledAt: at,
+        expiresAt: null,
+      })),
+    );
+    const newest = orderListResponseSchema.parse(
+      (await get(ORDER_ROUTES.list, viewerCookie)).json(),
+    );
+    expect(newest.orders.map(({ id }) => id)).toEqual([native.id, dated, undated]);
+    expect(newest.orders[1]).toMatchObject({
+      occurredAt: '2020-01-01T00:00:00.000000Z',
+      source: 'MIRZA',
+    });
+    expect(newest.orders[2]).toMatchObject({ occurredAt: null, source: 'MIRZA' });
+    const oldest = orderListResponseSchema.parse(
+      (await get(`${ORDER_ROUTES.list}?chronology=oldest`, viewerCookie)).json(),
+    );
+    expect(oldest.orders.map(({ id }) => id)).toEqual([dated, native.id, undated]);
+    const [unchanged] = await api.container.database.db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, dated));
+    expect(unchanged).toMatchObject({
+      createdAt: importedAt,
+      settledAt: purchase,
+      totalAmount: 0n,
+    });
   });
 
   // -------------------------------------------------------------------------

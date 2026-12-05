@@ -38,6 +38,17 @@ export interface OnlineIndex {
 
 export const ONLINE_INDEXES: readonly OnlineIndex[] = [
   {
+    // Admin chronology probes the small adoption subset separately from the native keyset.
+    name: 'orders_tenant_adoption_chronology_idx',
+    definition: 'ON "orders" USING btree ("tenant_id") WHERE origin = \'LEGACY_ADOPTION\'',
+  },
+  {
+    // Only the MIRZA services without an explicit historical start need the order lookup.
+    name: 'services_tenant_imported_chronology_idx',
+    definition:
+      'ON "services" USING btree ("tenant_id") WHERE source = \'MIRZA\' AND original_started_at IS NULL',
+  },
+  {
     // The panel pagination keyset: `(tenant_id, created_at, id)` filtered to
     // the live list, which is exactly what `pageKeysQuery` walks. Serves it as
     // an index-only scan with the `ROW(created_at, id) > ROW(...)`

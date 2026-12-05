@@ -288,9 +288,10 @@ export class DrizzlePaymentRepository implements PaymentRepository {
         sql`${payments.createdAt} < ${search.createdIn.end.toISOString()}::timestamptz`,
       );
     }
+    const newest = search.chronology === 'newest';
     if (cursor !== null) {
       conditions.push(
-        sql`(${payments.createdAt}, ${payments.id}) > (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`,
+        sql`(${payments.createdAt}, ${payments.id}) ${sql.raw(newest ? '<' : '>')} (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`,
       );
     }
 
@@ -301,7 +302,10 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       })
       .from(payments)
       .where(and(...conditions))
-      .orderBy(asc(payments.createdAt), asc(payments.id))
+      .orderBy(
+        newest ? desc(payments.createdAt) : asc(payments.createdAt),
+        newest ? desc(payments.id) : asc(payments.id),
+      )
       .limit(limit + 1);
   }
 
