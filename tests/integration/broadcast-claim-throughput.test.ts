@@ -487,7 +487,10 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
         return reports;
       };
       const [notifications, dispatch] = await Promise.allSettled([
-        notificationLatencySample(() => telegram.otherLane(SEED_IDS.botA1, 1)),
+        notificationLatencySample({
+          count: 30 - BROADCAST_SENDS_PER_SECOND,
+          onSend: () => telegram.otherLane(SEED_IDS.botA1, 1),
+        }),
         sampledDispatch(),
       ]);
       if (notifications.status === 'rejected') throw notifications.reason;
@@ -525,7 +528,13 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
     );
   }
 
-  async function notificationLatencySample(onSend?: () => void) {
+  async function notificationLatencySample({
+    count = 20,
+    onSend,
+  }: {
+    readonly count?: number;
+    readonly onSend?: () => void;
+  } = {}) {
     const seed = await db().execute<{ id: UserId }>(sql`
       SELECT id FROM customers WHERE tenant_id = ${tenantA.tenantId}::uuid
         AND telegram_user_id = '69000000'
@@ -579,7 +588,7 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
       },
     });
     await ctx.container.uow.run(tenantA, async (tx) => {
-      for (let index = 0; index < 20; index += 1) {
+      for (let index = 0; index < count; index += 1) {
         await notices.enqueue(
           tenantA,
           {
@@ -595,7 +604,7 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
       }
     });
     await lane.deliverDue(tenantA, CUSTOMER_NOTIFICATION_SWEEP_LIMIT);
-    expect(durations).toHaveLength(20);
+    expect(durations).toHaveLength(count);
     const percentiles = (values: number[]) => {
       const sorted = [...values].sort((a, b) => a - b);
       const at = (p: number) => sorted[Math.ceil(sorted.length * p) - 1];
