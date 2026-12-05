@@ -1822,7 +1822,7 @@ export class CustomerNotificationService {
 
       const at = this.deps.clock.now();
       // FIX-03: where the wait went — the queue, or the Telegram call — one line per send.
-      this.observeLatency(row, sendStartedAt, callStartedAt, at, result.outcome);
+      this.observeLatency(row, sendStartedAt, callStartedAt, at, result);
 
       /*
        * A rate limit: back on the queue, at Telegram's own time, with NO attempt spent.
@@ -1849,7 +1849,8 @@ export class CustomerNotificationService {
           ? 'DELIVERED'
           : result.outcome === 'UNKNOWN'
             ? 'UNCONFIRMED'
-            : attemptsAfter >= CUSTOMER_NOTIFICATION_MAX_ATTEMPTS
+            : result.reason === 'RECIPIENT_UNAVAILABLE' ||
+                attemptsAfter >= CUSTOMER_NOTIFICATION_MAX_ATTEMPTS
               ? 'FAILED'
               : 'PENDING';
 
@@ -1973,7 +1974,7 @@ export class CustomerNotificationService {
     sendStartedAt: Date,
     callStartedAt: Date,
     outcomeAt: Date,
-    outcome: string,
+    result: CustomerSendResult,
   ): void {
     try {
       const latency = notificationLatency(row.createdAt, sendStartedAt, callStartedAt, outcomeAt);
@@ -1982,7 +1983,8 @@ export class CustomerNotificationService {
         kind: row.kind,
         subjectId: row.subjectId,
         attemptsBefore: row.attempts,
-        outcome,
+        outcome: result.outcome,
+        ...(result.reason === undefined ? {} : { reason: result.reason }),
         ...latency,
       };
       const immediate = !CUSTOMER_NOTIFICATION_QUIET_HOURS[row.kind];
