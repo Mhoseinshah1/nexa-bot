@@ -850,9 +850,9 @@ export class CustomerNotificationService {
       claimed = rows.length;
       await deliver(rows);
     } else {
-      const deliverImmediate = async () => {
+      const claimImmediate = () => {
         const immediateAt = this.deps.clock.now();
-        const rows = await this.deps.uow.run(scope, (tx) =>
+        return this.deps.uow.run(scope, (tx) =>
           this.deps.notifications.claimDue(
             scope,
             immediateAt,
@@ -862,8 +862,6 @@ export class CustomerNotificationService {
             'IMMEDIATE',
           ),
         );
-        claimed += rows.length;
-        await deliver(rows);
       };
       const claimReminders = (allowance: number) => {
         const reminderAt = this.deps.clock.now();
@@ -875,7 +873,9 @@ export class CustomerNotificationService {
           allowance,
         );
       };
-      await deliverImmediate();
+      const immediate = await claimImmediate();
+      claimed += immediate.length;
+      await deliver(immediate);
       // Reserve room inside the existing pass cap for outcomes arriving during reminder
       // sends. Claim reminders together so a large due queue is not repeatedly sorted.
       const chunk = 8;
@@ -883,12 +883,33 @@ export class CustomerNotificationService {
       const reminderLimit = capacity > chunk ? capacity - chunk : capacity;
       const reminders = await claimReminders(reminderLimit);
       claimed += reminders.length;
+      let priorityProbeFailed = false;
       for (let offset = 0; offset < reminders.length; offset += chunk) {
-        if (offset > 0 && claimed < limit) await deliverImmediate();
+        if (offset > 0 && claimed < limit && !priorityProbeFailed) {
+          const arrived = await claimImmediate().catch((error: unknown) => {
+            // The reminder leases are already committed. Finish the owned batch
+            // even if the optional priority probe cannot reach PostgreSQL.
+            priorityProbeFailed = true;
+            this.deps.logger.error(
+              { error: error instanceof Error ? error.name : 'unknown' },
+              'customer notification priority recheck failed',
+            );
+            return [];
+          });
+          claimed += arrived.length;
+          await deliver(arrived);
+        }
         await deliver(reminders.slice(offset, offset + chunk));
       }
-      if (reminderLimit < capacity && reminders.length === reminderLimit && claimed < limit) {
-        await deliverImmediate();
+      if (
+        !priorityProbeFailed &&
+        reminderLimit < capacity &&
+        reminders.length === reminderLimit &&
+        claimed < limit
+      ) {
+        const arrived = await claimImmediate();
+        claimed += arrived.length;
+        await deliver(arrived);
         if (claimed < limit) {
           const tail = await claimReminders(limit - claimed);
           claimed += tail.length;

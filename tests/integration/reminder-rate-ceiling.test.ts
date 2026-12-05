@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   REMINDER_BURST_CLEARED_CODE,
   REMINDER_BURST_CODE,
@@ -352,6 +352,30 @@ describe('Round 4 PR-H: the reminder ceiling and the burst alarm', () => {
       save: (scope, window, now, tx) => real.save(scope, window, now, tx),
     });
     expect(await lane.deliverDue(tenantA, 200)).toMatchObject({ claimed: 1, delivered: 1 });
+  });
+
+  it('finishes the reminders already claimed if a priority recheck fails', async () => {
+    limits = { perMinute: 18, burstPerHour: 0 };
+    await raiseReminders(18);
+    const repo = DrizzleCustomerNotificationRepository.prototype;
+    const claim = repo.claimDue;
+    let immediateClaims = 0;
+    const spy = vi.spyOn(repo, 'claimDue').mockImplementation(function (
+      this: DrizzleCustomerNotificationRepository,
+      ...args: Parameters<typeof claim>
+    ) {
+      if (args[5] === 'IMMEDIATE' && ++immediateClaims === 2) {
+        return Promise.reject(new Error('transient claim failure'));
+      }
+      return claim.apply(this, args);
+    });
+    try {
+      expect(await deliver()).toMatchObject({ claimed: 18, delivered: 18 });
+      expect(immediateClaims).toBe(2);
+      expect(await pending()).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('opens one burst condition for the ERRORS topic, keeps it while the hour stays high, and closes it once an hour ends quiet', async () => {
