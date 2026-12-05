@@ -24,9 +24,11 @@ import {
   TonPaysAdapter,
   type FetchLike,
 } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-adapter';
+import { TonPaysTelegramAdapter } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-telegram-adapter';
 import {
   GatewayPaymentService,
   gatewayReturnUrl,
+  type GatewayPaymentServiceDeps,
 } from '../../apps/api/src/modules/commerce/payments/application/gateway-payment.service';
 import { DrizzleOperationalConditionReader } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-event.reader';
 import {
@@ -189,6 +191,8 @@ describe('CentralPay, through the one settlement path', () => {
       readonly invoices?: DrizzleGatewayInvoiceRepository;
       /** FIX10: a second provider beside CentralPay, served by this adapter. */
       readonly tonpays?: TonPaysAdapter;
+      readonly tonpaysTelegram?: TonPaysTelegramAdapter;
+      readonly budget?: GatewayPaymentServiceDeps['budget'];
     } = {},
   ): GatewayPaymentService {
     const db = ctx.container.database.db;
@@ -206,7 +210,9 @@ describe('CentralPay, through the one settlement path', () => {
           ? adapter
           : provider === 'TONPAYS'
             ? (overrides.tonpays ?? null)
-            : null,
+            : provider === 'TONPAYS_TELEGRAM'
+              ? (overrides.tonpaysTelegram ?? null)
+              : null,
       credentials: new Proxy(
         new DrizzleGatewayCredentialStore(db, ctx.container.cipher, () => ctx.container.ids.uuid()),
         {
@@ -218,7 +224,7 @@ describe('CentralPay, through the one settlement path', () => {
       ),
       botTokens: { tokenForBotInstance: () => Promise.resolve(null) },
       presentation: () => Promise.reject(new Error('CentralPay renders no invoice text')),
-      budget: new DrizzleGatewayCallBudget(db),
+      budget: overrides.budget ?? new DrizzleGatewayCallBudget(db),
       callbackUrlFor: async (scope: TenantContext, provider) =>
         gatewayReturnUrl(await origins.originFor(scope), provider, String(scope.tenantId)),
       customers: new DrizzleCustomerRepository(db),
@@ -547,6 +553,59 @@ describe('CentralPay, through the one settlement path', () => {
         providerReference: `REF-${orderId}`,
       });
       expect(await ledger()).toHaveLength(1);
+    });
+
+    it('does not let the Telegram TonPays call budget block another provider’s creation or inquiry', async () => {
+      await enableCentralPay();
+      const awaitingInquiry = await createdAttempt();
+      fake.pay(awaitingInquiry.orderId);
+      await ctx.container.paymentGateways.configure(tenantA, owner, {
+        idempotencyKey: key(),
+        provider: 'TONPAYS_TELEGRAM',
+        config: OPEN_ROUTE,
+      });
+      await ctx.container.paymentGateways.setCredential(tenantA, owner, {
+        idempotencyKey: key(),
+        provider: 'TONPAYS_TELEGRAM',
+        apiKey: 'synthetic-telegram-provider-key',
+      });
+      await ctx.container.paymentGateways.setStatus(tenantA, owner, {
+        idempotencyKey: key(),
+        provider: 'TONPAYS_TELEGRAM',
+        status: 'ACTIVE',
+      });
+      const attemptKey = key();
+      const held = await ctx.container.payments.requestGatewayTopup(
+        tenantA,
+        systemActor(attemptKey),
+        maryam,
+        {
+          idempotencyKey: attemptKey,
+          amount: money(TOPUP_TOMAN, 'IRT'),
+          provider: 'TONPAYS_TELEGRAM',
+        },
+      );
+      const newAttempt = await topup(350_000n);
+      let heldProviderCalls = 0;
+      const mixed = laneWith(fake, {
+        tonpaysTelegram: new TonPaysTelegramAdapter({
+          fetch: () => {
+            heldProviderCalls += 1;
+            return Promise.reject(new Error('test transport must not be called'));
+          },
+        }),
+        budget: { take: async (_scope, provider) => provider !== 'TONPAYS_TELEGRAM' },
+      });
+
+      offsetMs += 6 * 60_000;
+      const report = await mixed.runOnce(tenantA);
+      expect(report).toMatchObject({ budgetExhausted: true, created: 1, settled: 1 });
+      expect((await invoiceOf(newAttempt.payment.id)).creation_state).toBe('CREATED');
+      expect((await paymentOf(held.payment.id)).state).toBe('PENDING');
+      expect(heldProviderCalls).toBe(0);
+      expect((await ledger()).map((entry) => entry.payment_id)).toEqual([
+        awaitingInquiry.paymentId,
+      ]);
     });
 
     it('never fulfils an amount mismatch: UNKNOWN for an operator, nothing credited, not confirmable', async () => {

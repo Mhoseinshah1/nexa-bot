@@ -835,25 +835,26 @@ export class GatewayPaymentService {
     let inquiryLaneFailed = true;
     // Each row is asked at most once a pass: one the hinted phase reached is not asked again.
     const askedThisPass = new Set<string>();
+    const inquiryBudgetExhausted = new Set<PaymentGatewayProvider>();
     await this.isolatedLane(scope, report, 'INQUIRY', async () => {
-      await this.runInquiries(scope, actor, report, 'HINTED', askedThisPass);
+      await this.runInquiries(
+        scope,
+        actor,
+        report,
+        'HINTED',
+        askedThisPass,
+        inquiryBudgetExhausted,
+      );
       inquiryLaneFailed = false;
     });
-    // FIX-06: whether the CALL budget is gone — the creations' answer, not the inquiries'.
-    let callBudgetSpent = false;
+    const creationBudgetExhausted = new Set<PaymentGatewayProvider>();
     await this.isolatedLane(scope, report, 'CREATION', async () => {
-      const inquiryShareSpent = report.budgetExhausted;
-      report.budgetExhausted = false;
-      try {
-        await this.runCreations(scope, actor, report);
-      } finally {
-        callBudgetSpent = report.budgetExhausted;
-        report.budgetExhausted ||= inquiryShareSpent;
-      }
+      await this.runCreations(scope, actor, report, creationBudgetExhausted);
     });
-    if (!report.budgetExhausted && !inquiryLaneFailed) {
+    if (!inquiryLaneFailed) {
+      for (const provider of creationBudgetExhausted) inquiryBudgetExhausted.add(provider);
       await this.isolatedLane(scope, report, 'INQUIRY', () =>
-        this.runInquiries(scope, actor, report, 'ALL', askedThisPass),
+        this.runInquiries(scope, actor, report, 'ALL', askedThisPass, inquiryBudgetExhausted),
       );
     }
 
@@ -869,6 +870,11 @@ export class GatewayPaymentService {
      * though their own limit had room. A receipt upload is how a TonPays Telegram approval
      * starts; it must not wait behind background inquiries. Each lane takes its own budget.
      */
+    // The following provider lanes serve card-transfer routes. A different provider's
+    // exhausted budget should not prevent a customer from sending or updating a receipt.
+    let callBudgetSpent = [...creationBudgetExhausted].some(
+      (provider) => PAYMENT_GATEWAY_DESCRIPTORS[provider].invoiceForm === 'CARD_TRANSFER',
+    );
     if (!callBudgetSpent) {
       await this.isolatedLane(scope, report, 'CARD_CHANGE', async () => {
         const cards = await this.runCardChanges(scope, actor, report);
@@ -900,6 +906,7 @@ export class GatewayPaymentService {
     scope: TenantContext,
     actor: ActorContext,
     report: { -readonly [K in keyof GatewayPassReport]: GatewayPassReport[K] },
+    budgetExhausted: Set<PaymentGatewayProvider>,
   ): Promise<void> {
     const now = this.deps.clock.now();
     const creationLease = new Date(now.getTime() + this.leaseMs());
@@ -907,6 +914,8 @@ export class GatewayPaymentService {
       this.deps.invoices.claimCreating(scope, now, this.leaseMs(), GATEWAY_CREATE_BATCH, tx),
     );
     for (const [index, claimed] of creating.entries()) {
+      const { provider } = claimed.invoice;
+      if (budgetExhausted.has(provider)) continue;
       if (!this.rowFitsLease(creationLease)) {
         // FIX10 R1: no lease left for one more row; these go back for the next pass.
         report.leaseReleased += creating.length - index;
@@ -946,9 +955,15 @@ export class GatewayPaymentService {
       }
       if (result === 'BUDGET') {
         report.budgetExhausted = true;
-        // The deferred row cleared its own lease; the rows not reached give theirs back.
-        await this.releaseUnreached(scope, 'CREATION', creating.slice(index + 1), creationLease);
-        break;
+        // The deferred row cleared its own lease. Only this provider is out of budget.
+        budgetExhausted.add(provider);
+        await this.releaseUnreached(
+          scope,
+          'CREATION',
+          creating.slice(index + 1).filter((row) => row.invoice.provider === provider),
+          creationLease,
+        );
+        continue;
       }
       await this.rowSucceeded(scope, {
         kind: 'INVOICE',
@@ -972,6 +987,7 @@ export class GatewayPaymentService {
     which: 'HINTED' | 'ALL',
     /** Rows already asked this pass: never claimed for a second answer in the same pass. */
     askedThisPass: Set<string>,
+    budgetExhausted: Set<PaymentGatewayProvider>,
   ): Promise<void> {
     const inquiryNow = this.deps.clock.now();
     const inquiryLease = new Date(inquiryNow.getTime() + this.leaseMs());
@@ -1020,7 +1036,10 @@ export class GatewayPaymentService {
      * asked again by the NEXT pass, never twice in one). The rest go straight back.
      */
     const due = claimed.filter(
-      (row) => !askedThisPass.has(row.invoice.paymentId) && (which === 'ALL' || this.isHinted(row)),
+      (row) =>
+        !budgetExhausted.has(row.invoice.provider) &&
+        !askedThisPass.has(row.invoice.paymentId) &&
+        (which === 'ALL' || this.isHinted(row)),
     );
     await this.releaseUnreached(
       scope,
@@ -1029,6 +1048,8 @@ export class GatewayPaymentService {
       inquiryLease,
     );
     for (const [index, claimed] of due.entries()) {
+      const { provider } = claimed.invoice;
+      if (budgetExhausted.has(provider)) continue;
       if (!this.rowFitsLease(inquiryLease)) {
         // FIX10 R1: no lease left for one more row; these go back for the next pass.
         report.leaseReleased += due.length - index;
@@ -1071,13 +1092,15 @@ export class GatewayPaymentService {
       }
       if (result === 'BUDGET') {
         report.budgetExhausted = true;
-        /*
-         * The row that met the empty budget was rescheduled five seconds out; it and
-         * every row after it give their leases back, or each would sit leased for the
-         * whole lease and miss that retry — the last inquiry before a deadline among them.
-         */
-        await this.releaseUnreached(scope, 'INQUIRY', due.slice(index), inquiryLease);
-        break;
+        budgetExhausted.add(provider);
+        // Include the row rescheduled five seconds out so its lease does not delay the retry.
+        await this.releaseUnreached(
+          scope,
+          'INQUIRY',
+          due.slice(index).filter((row) => row.invoice.provider === provider),
+          inquiryLease,
+        );
+        continue;
       }
       await this.rowSucceeded(scope, {
         kind: 'INVOICE',
