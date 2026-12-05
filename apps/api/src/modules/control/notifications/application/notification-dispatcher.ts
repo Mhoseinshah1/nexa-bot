@@ -395,8 +395,8 @@ export class NotificationDispatcher {
     try {
       const result = await running;
       // Idle and successfully completed passes are evidence that claims can be made
-      // and settled. A pass with only unrecordable outcomes is not.
-      if (this.running && result.unrecorded === 0 && result.unreleased === 0) {
+      // and settled, including a direct tick. Stop clears progress after the tick drains.
+      if (result.unrecorded === 0 && result.unreleased === 0) {
         this.progress.record(this.clock.now().getTime());
       }
       return result;
