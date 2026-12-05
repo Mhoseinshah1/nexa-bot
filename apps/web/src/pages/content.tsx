@@ -4,7 +4,10 @@ import {
   CONTROL_ERROR_CODES,
   TEMPLATE_CATEGORIES,
   coerceTemplateValue,
+  customEmojiMarker,
+  normalizePastedTelegramEmoji,
   placeholderTokensIn,
+  templateAllowsDirectCustomEmoji,
   templateCategoryOf,
   type TemplateCategory,
   type PlaceholderDefinition,
@@ -12,6 +15,7 @@ import {
 } from '@nexa/contracts';
 import {
   ApiError,
+  fetchSettings,
   fetchTemplateRevisions,
   fetchTemplates,
   previewTemplate,
@@ -33,6 +37,7 @@ import {
   type TemplateGroup,
 } from '../template-copy';
 import { ErrorReport } from './settings';
+import { EmojiLibraryPicker, emojiLibraryEntries } from './custom-emoji-library';
 import { DirtyScope, UnsavedCount, useDirtySet, useReportDirty } from './ops-b-layout';
 import {
   Disclosure,
@@ -150,7 +155,15 @@ interface TemplateSection {
  * operator's unsaved draft in its own state, and unmounting it when somebody opened
  * another text or searched for something else would silently throw that draft away.
  */
-export function ContentPage({ mayEdit, denied }: { mayEdit: boolean; denied: boolean }) {
+export function ContentPage({
+  mayEdit,
+  denied,
+  mayViewAppearance = false,
+}: {
+  mayEdit: boolean;
+  denied: boolean;
+  mayViewAppearance?: boolean;
+}) {
   const templates = useQuery({
     queryKey: ['templates'],
     queryFn: fetchTemplates,
@@ -544,7 +557,11 @@ export function ContentPage({ mayEdit, denied }: { mayEdit: boolean; denied: boo
                 .filter((template) => opened.has(template.key))
                 .map((template) => (
                   <div key={template.key} hidden={template.key !== selected}>
-                    <TemplateCard template={template} mayEdit={mayEdit} />
+                    <TemplateCard
+                      template={template}
+                      mayEdit={mayEdit}
+                      mayViewAppearance={mayViewAppearance && template.key === selected}
+                    />
                   </div>
                 ))}
             </div>
@@ -643,10 +660,12 @@ function TemplateListItem({
 export const TemplateCard = memo(function TemplateCard({
   template,
   mayEdit,
+  mayViewAppearance = false,
   onChanged,
 }: {
   template: TemplateViewResponse;
   mayEdit: boolean;
+  mayViewAppearance?: boolean;
   /**
    * Run after a save or a revert committed, once the card's own queries are invalidated.
    * A page that draws this card beside a read model of the same text (the bot's menu, its
@@ -673,6 +692,30 @@ export const TemplateCard = memo(function TemplateCard({
   // anything that has been through the renderer.
   const [draft, setDraft] = useState(template.overrideBody ?? template.defaultBody);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const canInsertEmoji = mayEdit && templateAllowsDirectCustomEmoji(template.key);
+  const [libraryOpened, setLibraryOpened] = useState(false);
+  const [pasteTooLong, setPasteTooLong] = useState(false);
+  const library = useQuery({
+    queryKey: ['settings'],
+    queryFn: fetchSettings,
+    enabled: canInsertEmoji && mayViewAppearance && libraryOpened,
+  });
+  const insertEmojiText = (text: string) => {
+    const area = bodyRef.current;
+    const start = area?.selectionStart ?? draft.length;
+    const end = area?.selectionEnd ?? start;
+    const next = `${draft.slice(0, start)}${text}${draft.slice(end)}`;
+    if (next.length > template.maxLength) {
+      setPasteTooLong(true);
+      return;
+    }
+    setPasteTooLong(false);
+    setDraft(next);
+    requestAnimationFrame(() => {
+      area?.focus();
+      area?.setSelectionRange(start + text.length, start + text.length);
+    });
+  };
   // R5C-2 B2: a table skeleton at the caret, on lines of its own.
   const insertTableBlock = () => {
     const area = bodyRef.current;
@@ -988,10 +1031,34 @@ export const TemplateCard = memo(function TemplateCard({
           value={draft}
           rows={4}
           maxLength={template.maxLength}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setPasteTooLong(false);
+            setDraft(event.target.value);
+          }}
+          onPaste={(event) => {
+            if (!canInsertEmoji) return;
+            const text = event.clipboardData.getData('text/plain');
+            const normalized = normalizePastedTelegramEmoji(text);
+            if (normalized !== text) {
+              event.preventDefault();
+              insertEmojiText(normalized);
+            }
+          }}
           disabled={!mayEdit}
           dir="auto"
         />
+        {pasteTooLong && (
+          <Banner tone="warn" role="alert">
+            {t('web.template_issue_too_long')}
+          </Banner>
+        )}
+        {canInsertEmoji && mayViewAppearance && (
+          <EmojiLibraryPicker
+            entries={emojiLibraryEntries(library.data)}
+            onOpen={() => setLibraryOpened(true)}
+            onSelect={({ id, fallback }) => insertEmojiText(customEmojiMarker(id, fallback))}
+          />
+        )}
         <p className="muted small">
           {/* In words, not `n / max`: a slash between two numbers reads backwards in
             a right-to-left line. */}

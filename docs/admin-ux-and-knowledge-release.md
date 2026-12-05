@@ -36,6 +36,15 @@ changes. Test Delivery uses the saved draft and the selected sending bot. Launch
 has its own audience confirmation. Telegram draws the default, primary, success,
 and danger styles. [Telegram button reference](https://core.telegram.org/bots/api#inlinekeyboardbutton)
 
+## Premium emoji in message templates
+
+The Messages editor accepts the same paste format and direct markers in eligible
+customer text and captions. This includes first and returning welcome messages,
+help, unknown-command and terms messages, transfer instructions, and connection-file
+captions. Open the emoji library to choose a saved tenant entry. The preview shows
+its Unicode fallback. Direct emoji in HTML belong in message text, outside tag
+attributes. Telegram text and keyboard permissions are evaluated independently.
+
 ## Support knowledge packages
 
 The Support Knowledge page accepts UTF-8 JSON files and pasted JSON. The legacy
@@ -186,6 +195,9 @@ database in place. The v1.2.4 reader can reject broadcasts containing the new
 style or direct fallback fields. Use default styles and omit the direct fallback
 during a rollback window where old Admin must read those drafts. If the
 fields are already persisted, restore Admin access with a forward upgrade.
+The v1.2.4 renderer can read direct emoji markers in saved welcome messages. Its
+editor refuses a new save containing them, so use a forward upgrade to edit those
+messages with direct emoji.
 The additive columns preserve v1.2.4 writes for regular articles. During a rollback,
 pause edits, enablement and publication for imported articles and replacement
 drafts. The database rejects older commands that would bypass their restrictions.

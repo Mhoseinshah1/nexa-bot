@@ -1,6 +1,10 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  API_PREFIX,
+  AUTH_ROUTES,
+  CONTROL_ROUTES,
+  SESSION_COOKIE_NAME,
   TELEGRAM_SECRET_TOKEN_HEADER,
   defaultMainMenuButtonConfig,
   type ActorContext,
@@ -302,6 +306,91 @@ describe('the customer reply keyboard on the wire (round T, T2)', () => {
     // Same tenant, same layout, same message: the untested bot draws no icon.
     expect(keyboardOf(sends()[1]?.body)).toEqual(PUBLISHED_PLAIN);
     expect(await testOutcome(BOT_A1)).toBe('SENT');
+  });
+
+  it('saves and reopens premium greetings, with independent text and keyboard eligibility on the wire', async () => {
+    const id = '4996984691283199142';
+    const marker = `{icon:${id}:⚡️}`;
+    const session = await inject({
+      method: 'POST',
+      url: `${API_PREFIX}${AUTH_ROUTES.login}`,
+      headers: { origin: ORIGIN },
+      payload: { username: 'owner', password: 'the-owners-real-password' },
+    });
+    const cookie = new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`).exec(
+      String(session.headers['set-cookie']),
+    )?.[0];
+    expect(cookie).toBeDefined();
+    const headers = { origin: ORIGIN, cookie };
+    for (const [templateKey, body] of [
+      ['bot.start.welcome', `💬 سلام {firstName} ${marker}\n${marker}`],
+      ['bot.start.welcome_back', `خوش برگشتی {firstName} ${marker}`],
+    ] as const) {
+      const url = `${API_PREFIX}${CONTROL_ROUTES.template(templateKey)}`;
+      const saved = await inject({
+        method: 'POST',
+        url,
+        headers,
+        payload: {
+          body,
+          idempotencyKey: key('emoji-template'),
+          expectedRevision: null,
+          expectedVersion: null,
+        },
+      });
+      expect(saved.statusCode).toBe(201);
+      expect(saved.json()).toMatchObject({ template: { overrideBody: body, revision: 1 } });
+      const reopened = await inject({ method: 'GET', url, headers });
+      expect(reopened.statusCode).toBe(200);
+      expect(reopened.json()).toMatchObject({ overrideBody: body, revision: 1 });
+      const history = await inject({
+        method: 'GET',
+        url: `${API_PREFIX}${CONTROL_ROUTES.templateRevisions(templateKey)}`,
+        headers,
+      });
+      expect(history.json()).toMatchObject({ revisions: [{ body, revision: 1 }] });
+      const preview = await inject({
+        method: 'POST',
+        url: `${API_PREFIX}${CONTROL_ROUTES.templatePreview(templateKey)}`,
+        headers,
+        payload: { body, values: { firstName: 'Sara' } },
+      });
+      expect(preview.statusCode).toBe(201);
+      expect(preview.json()).toMatchObject({ rendered: expect.stringContaining('Sara ⚡️') });
+      expect(
+        (await api.container.templatesService.get(tenantB, ownerB, templateKey)).overrideBody,
+      ).toBeNull();
+    }
+
+    await db().execute(sql`UPDATE bot_instances SET keyboard_emoji_eligible = (id = ${BOT_A2}::uuid)
+      WHERE id IN (${BOT_A1}::uuid, ${BOT_A2}::uuid)`);
+    await publishLayout();
+    expect((await say(BOT_A1)).statusCode).toBe(201);
+    expect((await say(BOT_A1)).statusCode).toBe(201);
+    expect((await say(BOT_A2)).statusCode).toBe(201);
+    expect((await say(BOT_B1)).statusCode).toBe(201);
+    const [welcome, returning, fallback, otherTenant] = sends().map(({ body }) => body);
+    const firstPrefix = '💬 سلام Ali ';
+    const returnPrefix = 'خوش برگشتی Ali ';
+    const entity = (offset: number) => ({
+      type: 'custom_emoji',
+      custom_emoji_id: id,
+      offset,
+      length: '⚡️'.length,
+    });
+    expect(welcome).toMatchObject({
+      text: `${firstPrefix}⚡️\n⚡️`,
+      entities: [entity(firstPrefix.length), entity(`${firstPrefix}⚡️\n`.length)],
+    });
+    expect(keyboardOf(welcome)).toEqual(PUBLISHED_PLAIN);
+    expect(returning).toMatchObject({
+      text: `${returnPrefix}⚡️`,
+      entities: [entity(returnPrefix.length)],
+    });
+    expect(fallback).toMatchObject({ text: `${returnPrefix}⚡️` });
+    expect(fallback?.['entities']).toBeUndefined();
+    expect(keyboardOf(fallback)).toEqual(PUBLISHED_ICONED);
+    expect(JSON.stringify(otherTenant)).not.toContain(id);
   });
 
   it('isolates tenants: an eligible bot of a tenant that never published draws its own default rows, none of tenant A’s published ones', async () => {

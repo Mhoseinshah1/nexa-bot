@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { templateDefinition, templateViewSchema, type TemplateKey } from '@nexa/contracts';
+import {
+  CUSTOM_EMOJI_LIBRARY_SETTING_KEY,
+  templateDefinition,
+  templateViewSchema,
+  type TemplateKey,
+} from '@nexa/contracts';
 import { ContentPage } from '../../apps/web/src/pages/content';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { PLACEHOLDER_LABELS_FA, TEMPLATE_COPY_FA } from '../../apps/web/src/i18n/templates.fa';
-import { renderPage, stubApi } from './harness';
+import { renderPage, setting, stubApi } from './harness';
 
 /**
  * The template screen, in Persian (WP-A3).
@@ -72,6 +77,65 @@ async function renderAll() {
 }
 
 describe('a template card', () => {
+  it('normalizes pasted emoji and inserts saved emoji into a welcome draft at the selection', async () => {
+    const key = 'bot.start.welcome';
+    const start = 'سلام {firstName} ';
+    const body = `${start}{icon:4996984691283199142:⚡️}\n{icon:5445284980978621387:✨}`;
+    const api = stubApi([
+      { url: '/templates', body: { templates: [view(key, start)] } },
+      {
+        url: '/settings',
+        body: {
+          settings: [
+            setting({
+              key: CUSTOM_EMOJI_LIBRARY_SETTING_KEY,
+              value: [{ id: '5445284980978621387', name: 'درخشش', fallback: '✨' }],
+            }),
+          ],
+        },
+      },
+      {
+        url: `/templates/${key}`,
+        method: 'POST',
+        body: {
+          template: view(key, start, {
+            body,
+            overrideBody: body,
+            source: 'TENANT',
+            revision: 1,
+            version: 1,
+          }),
+          changed: true,
+          revision: 1,
+        },
+      },
+    ]);
+    renderPage(<ContentPage mayEdit denied={false} mayViewAppearance />);
+    await screen.findByRole('button', { name: new RegExp(nameOf(key)) });
+    open(key);
+    const field = editor(key);
+    expect(api.calls.some(({ url }) => url.endsWith('/settings'))).toBe(false);
+    field.setSelectionRange(start.length, start.length);
+    fireEvent.paste(field, {
+      clipboardData: { getData: () => '![⚡️](tg://emoji?id=4996984691283199142)\n' },
+    });
+    await waitFor(() => expect(field.value).toBe(`${start}{icon:4996984691283199142:⚡️}\n`));
+    const disclosure = screen.getByText(t('web.emoji_library_title')).closest('details')!;
+    disclosure.open = true;
+    fireEvent(disclosure, new Event('toggle'));
+    const choice = await screen.findByRole('button', { name: /درخشش/u });
+    field.setSelectionRange(field.value.length, field.value.length);
+    fireEvent.click(choice);
+    await waitFor(() => expect(field.value).toBe(body));
+    fireEvent.click(screen.getByRole('button', { name: t('web.save') }));
+    await waitFor(() =>
+      expect(
+        api.calls.find(({ method, url }) => method === 'POST' && url.endsWith(`/templates/${key}`))
+          ?.body,
+      ).toMatchObject({ body }),
+    );
+  });
+
   it('R5C-2 B2: «افزودن جدول» puts a table skeleton in the body, on lines of its own', async () => {
     await renderAll();
     const body = editor(BALANCE);

@@ -140,7 +140,7 @@ export const WEB_FA_BOT_1 = {
   'web.template_issue_missing': 'این متغیر در این پیام اجباری است و نباید حذف شود',
   'web.template_issue_repeated': 'این متغیر فقط یک بار می‌تواند در متن بیاید',
   'web.template_issue_unknown_icon':
-    'این نشانگر آیکون به هیچ جایگاهی در «ظاهر ربات» اشاره نمی‌کند و اگر ذخیره می‌شد، عیناً برای گیرنده فرستاده می‌شد',
+    'این نشانگر ایموجی در این بخش از متن معتبر نیست. شناسه، ایموجی جایگزین و محل درج را بررسی کنید',
   'web.template_samples_invalid': 'مقدار نمونهٔ برخی متغیرها با نوع آن‌ها جور نیست.',
   'web.template_sample_invalid': 'مقدار نمونه معتبر نیست',
   'web.template_not_overridden':

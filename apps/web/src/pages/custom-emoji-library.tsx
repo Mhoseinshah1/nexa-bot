@@ -45,19 +45,27 @@ export function EmojiLibraryOptions({
 export function EmojiLibraryPicker({
   entries,
   onSelect,
+  onOpen,
 }: {
   readonly entries: readonly CustomEmojiLibraryEntry[];
   readonly onSelect: (entry: CustomEmojiLibraryEntry) => void;
+  readonly onOpen?: () => void;
 }) {
   const [search, setSearch] = useState('');
   const preview = useMutation({ mutationFn: fetchEmojiPreviews });
-  if (entries.length === 0) return null;
+  if (entries.length === 0 && onOpen === undefined) return null;
   const query = search.trim().toLocaleLowerCase('fa');
   const matches = entries.filter(({ id, name, fallback }) =>
     `${name} ${fallback} ${id}`.toLocaleLowerCase('fa').includes(query),
   );
   return (
-    <Disclosure summary={t('web.emoji_library_title')} size="sm">
+    <Disclosure
+      summary={t('web.emoji_library_title')}
+      size="sm"
+      onToggle={(open) => {
+        if (open) onOpen?.();
+      }}
+    >
       <input
         type="search"
         dir="rtl"
@@ -65,6 +73,9 @@ export function EmojiLibraryPicker({
         placeholder={t('web.emoji_library_search')}
         value={search}
         onChange={(event) => setSearch(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') event.preventDefault();
+        }}
       />
       {matches.length > 0 && (
         <Button
