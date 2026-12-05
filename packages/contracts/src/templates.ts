@@ -1,4 +1,9 @@
-import { APPEARANCE_SLOTS, appearanceMarkersIn, isAppearanceSlot } from './appearance.js';
+import {
+  APPEARANCE_SLOTS,
+  appearanceMarkersIn,
+  isAppearanceSlot,
+  parseCustomEmojiMarkerBody,
+} from './appearance.js';
 import { CURRENCY_CODES, currencyCodeSchema, money, type Money } from './money.js';
 import { OPS_LOG_TEMPLATES } from './ops-log-types.js';
 import { RESELLER_REQUEST_TEMPLATES } from './reseller-requests.js';
@@ -158,6 +163,8 @@ export interface TemplateDefinition {
   readonly description: string;
   readonly format: TemplateFormat;
   readonly placeholders: readonly PlaceholderDefinition[];
+  /** This customer's message or caption passes through Telegram appearance decoration. */
+  readonly allowsDirectCustomEmoji?: true;
   /**
    * A tighter ceiling than `TEMPLATE_BODY_MAX_LENGTH`, for a key Telegram itself bounds.
    *
@@ -582,6 +589,7 @@ export const TEMPLATES = [
   },
   {
     key: 'bot.help',
+    allowsDirectCustomEmoji: true,
     description:
       'The list of what this bot can do, answered by /help. Exists because two of the ' +
       'four commands were discoverable only by guessing: `bot.start.welcome` names ' +
@@ -593,6 +601,7 @@ export const TEMPLATES = [
   },
   {
     key: 'bot.unknown_command',
+    allowsDirectCustomEmoji: true,
     description:
       'Shown when the bot receives free text or a command it does not understand. Names no command (not /help): it points at the menu buttons, and the main menu follows it with no extra tap.',
     format: 'PLAIN_TEXT',
@@ -819,6 +828,7 @@ export const TEMPLATES = [
   // own gap. The Web Admin edits and previews the RAW body with a labelled sample customer.
   {
     key: 'bot.start.welcome',
+    allowsDirectCustomEmoji: true,
     description:
       'Greeting for a customer the installation has not seen before. R6 item 3: it may use the ' +
       'variables below, every one filled at SEND time from the RECEIVING customer’s own data ' +
@@ -901,6 +911,7 @@ export const TEMPLATES = [
   },
   {
     key: 'bot.start.welcome_back',
+    allowsDirectCustomEmoji: true,
     description:
       'Greeting for a returning customer, and the main-menu reply. The same variables as ' +
       '`bot.start.welcome`, filled at send time from the receiving customer’s own data.',
@@ -1020,6 +1031,7 @@ export const TEMPLATES = [
   },
   {
     key: 'bot.terms.required',
+    allowsDirectCustomEmoji: true,
     description:
       'Program §6: shown INSTEAD of what the customer asked for while terms enforcement is on ' +
       'and they have not accepted the current published version. Carries that version’s title ' +
@@ -1045,6 +1057,7 @@ export const TEMPLATES = [
   },
   {
     key: 'bot.terms.updated',
+    allowsDirectCustomEmoji: true,
     description:
       'Program §6: the answer to an accept button of a version that is no longer the current ' +
       'one — the rules changed after the customer was shown them. Nothing was accepted; the ' +
@@ -5806,6 +5819,7 @@ export const TEMPLATES = [
   },
   {
     key: 'bot.payment.transfer_instructions',
+    allowsDirectCustomEmoji: true,
     description:
       'The invoice: heading, invoice id, payable amount, the destination lines, then ' +
       'the tenant-editable instructions. R8 A2: the default body is the owner-approved card ' +
@@ -6655,6 +6669,7 @@ export const TEMPLATES = [
   },
   {
     key: 'bot.service.file_caption',
+    allowsDirectCustomEmoji: true,
     description:
       "The caption on one connection file. By default the panel's own ready-made caption, " +
       'cleaned and bounded — the source of truth since round N (F2). UX Batch 01 item 4: a ' +
@@ -6675,6 +6690,7 @@ export const TEMPLATES = [
    */
   {
     key: 'bot.service.connection_file_caption',
+    allowsDirectCustomEmoji: true,
     description:
       'The caption on a connection file the panel sent WITHOUT a caption of its own: the ' +
       "service username and nothing else. Since round N (F2) the panel's own caption " +
@@ -15424,6 +15440,10 @@ export function isTemplateKey(value: string): value is TemplateKey {
   return TEMPLATE_BY_KEY.has(value);
 }
 
+export function templateAllowsDirectCustomEmoji(key: string): boolean {
+  return TEMPLATE_BY_KEY.get(key)?.allowsDirectCustomEmoji === true;
+}
+
 /**
  * A value supplied for one declared placeholder.
  *
@@ -15664,6 +15684,35 @@ export function overrideBodyForFormat(definition: TemplateDefinition, body: stri
   return body.replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;');
 }
 
+/** Direct emoji emit HTML tags. Find markers where Telegram permits no nested entity. */
+function htmlRestrictedEmojiMarkers(body: string): ReadonlySet<string> {
+  const found = new Set<string>();
+  for (const match of body.matchAll(
+    /<(code|pre|tg-emoji)(?:\s[^<>]*)?>[\s\S]*?(?:<\/\1\s*>|$)/giu,
+  )) {
+    for (const marker of appearanceMarkersIn(match[0])) found.add(marker);
+  }
+  let start = -1;
+  let quote: '"' | "'" | undefined;
+  for (let at = 0; at < body.length; at += 1) {
+    const character = body[at];
+    if (start === -1) {
+      if (character === '<') start = at;
+    } else if (quote !== undefined) {
+      if (character === quote) quote = undefined;
+    } else if (character === '"' || character === "'") {
+      quote = character;
+    } else if (character === '>') {
+      for (const marker of appearanceMarkersIn(body.slice(start, at + 1))) found.add(marker);
+      start = -1;
+    }
+  }
+  if (start !== -1) {
+    for (const marker of appearanceMarkersIn(body.slice(start))) found.add(marker);
+  }
+  return found;
+}
+
 /**
  * Validates a raw body against one key's declaration.
  *
@@ -15739,19 +15788,25 @@ export function validateTemplateBody(
     }
   }
 
-  /*
-   * Premium UI: an icon marker names a declared slot or the body is refused. The
-   * appearance renderer leaves an unknown marker LITERAL rather than guessing, so the
-   * only place a typo can be caught before a customer reads `{icon:paymnt}` is here.
-   */
+  // Only templates sent through appearance decoration accept direct IDs. In HTML
+  // templates a direct marker belongs in message text, outside the tag syntax.
+  const restrictedMarkers =
+    definition.allowsDirectCustomEmoji === true && definition.format === 'TELEGRAM_HTML'
+      ? htmlRestrictedEmojiMarkers(overrideBodyForFormat(definition, body))
+      : undefined;
   for (const slot of new Set(appearanceMarkersIn(body))) {
-    if (!isAppearanceSlot(slot)) {
-      issues.push({
-        kind: 'UNKNOWN_ICON',
-        token: `icon:${slot}`,
-        detail: `{icon:${slot}} names no appearance slot; the slots are ${APPEARANCE_SLOTS.join(', ')}.`,
-      });
-    }
+    if (isAppearanceSlot(slot)) continue;
+    if (
+      definition.allowsDirectCustomEmoji === true &&
+      parseCustomEmojiMarkerBody(slot) !== null &&
+      restrictedMarkers?.has(slot) !== true
+    )
+      continue;
+    issues.push({
+      kind: 'UNKNOWN_ICON',
+      token: `icon:${slot}`,
+      detail: `{icon:${slot}} is not a valid icon at this position in ${key}; known slots are ${APPEARANCE_SLOTS.join(', ')}.`,
+    });
   }
 
   return issues;

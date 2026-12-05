@@ -69,6 +69,40 @@ describe('placeholder syntax', () => {
 });
 
 describe('validateTemplateBody', () => {
+  it('accepts direct emoji in welcome text without relaxing placeholder or keyboard validation', () => {
+    const marker = '{icon:4996984691283199142:⚡️}';
+    for (const key of ['bot.start.welcome', 'bot.start.welcome_back'] as const) {
+      const definition = templateDefinition(key);
+      expect(validateTemplateBody(definition, `سلام {firstName} ${marker}\n${marker}`)).toEqual([]);
+      expect(validateTemplateBody(definition, `${marker} {unknown}`)).toMatchObject([
+        { kind: 'UNKNOWN_PLACEHOLDER', token: 'unknown' },
+      ]);
+      expect(validateTemplateBody(definition, 'سلام {icon:not-a-number:⚡️}')).toMatchObject([
+        { kind: 'UNKNOWN_ICON' },
+      ]);
+    }
+    expect(
+      validateTemplateBody(templateDefinition('bot.menu.wallet'), `کیف پول ${marker}`),
+    ).toMatchObject([{ kind: 'UNKNOWN_ICON' }]);
+  });
+
+  it('accepts direct emoji in HTML text and refuses it inside quoted tag syntax', () => {
+    const key = 'bot.payment.transfer_instructions';
+    const definition = templateDefinition(key);
+    const marker = '{icon:4996984691283199142:⚡️}';
+    const body = CATALOGUE_FA[key];
+    expect(validateTemplateBody(definition, `${body}\n<b>${marker}</b>`)).toEqual([]);
+    expect(validateTemplateBody(definition, `${body}\n<code>${marker}</code>`)).toMatchObject([
+      { kind: 'UNKNOWN_ICON' },
+    ]);
+    expect(
+      validateTemplateBody(
+        definition,
+        `${body}\n<a href="https://example.test/>${marker}">راهنما</a>`,
+      ),
+    ).toMatchObject([{ kind: 'UNKNOWN_ICON' }]);
+  });
+
   it('accepts a body that uses exactly what the key declares', () => {
     expect(
       validateTemplateBody(templateDefinition('bot.ping.reply'), 'سلام {correlationId}'),
