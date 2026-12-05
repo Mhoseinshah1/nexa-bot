@@ -214,6 +214,17 @@ export function parseCustomEmojiMarkerBody(
   return { id: match[1] as string, fallback };
 }
 
+/** Normalize only Telegram's clipboard image syntax. The surrounding text is unchanged. */
+export function normalizePastedTelegramEmoji(text: string): string {
+  return text.replace(
+    /(?<!\\)!\[([^\[\]\r\n]{1,4})\]\(tg:\/\/emoji\?id=([0-9]{1,32})\)/gu,
+    (whole, fallback: string, id: string) => {
+      const emoji = parseCustomEmojiMarkerBody(`${id}:${fallback}`);
+      return emoji === null ? whole : customEmojiMarker(emoji.id, emoji.fallback);
+    },
+  );
+}
+
 export const customEmojiLibraryEntrySchema = z
   .object({
     id: customEmojiIdSchema,
