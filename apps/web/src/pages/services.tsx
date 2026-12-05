@@ -288,6 +288,7 @@ const SERVICE_FILTER_KEYS = [
   'productId',
   'locationKey',
   'expiring',
+  'chronology',
 ] as const;
 
 /** The saved-filters menu's suggestions (W1.4), exactly the demo's for this list. */
@@ -348,6 +349,7 @@ export function ServicesPage({
 }) {
   const onLink = useLinkHandler();
   const cursor = route.query.get('cursor');
+  const oldest = route.query.get('chronology') === 'oldest';
   // Track 3 §3: which part of a service's life is shown; the default is the live services.
   const lifecycle = lifecycleOf(route);
   const state = route.query.get('state');
@@ -372,6 +374,7 @@ export function ServicesPage({
     filters.productId,
     filters.locationKey,
     filters.expiringWithinHours,
+    oldest,
   ];
   const services = useQuery(
     keepPageWhileTurning(
@@ -380,6 +383,7 @@ export function ServicesPage({
         queryFn: () =>
           fetchServices({
             limit: LIST_PAGE_SIZE,
+            ...(oldest ? { chronology: 'oldest' } : {}),
             ...(cursor === null ? {} : { cursor }),
             // Sent explicitly, ALL included: the server's default is ALL, the page's is LIVE.
             lifecycle,
@@ -491,7 +495,9 @@ export function ServicesPage({
       header: t('web.service_started_at'),
       render: (row) => (
         <span className="nowrap">
-          {formatTimestampNumeric(row.originalStartedAt ?? row.createdAt)}
+          {row.occurredAt === null
+            ? t('web.chronology_unknown')
+            : formatTimestampNumeric(row.occurredAt ?? row.originalStartedAt ?? row.createdAt)}
         </span>
       ),
     },
@@ -536,6 +542,23 @@ export function ServicesPage({
     enabled: !toolbarHidden,
   });
   const serviceFilters: ListFilter[] = [
+    {
+      key: 'chronology',
+      label: t('web.chronology'),
+      active: oldest ? t('web.chronology_oldest') : null,
+      onClear: () => setFilter('chronology', null),
+      control: (
+        <ChipGroup
+          label={t('web.chronology')}
+          value={oldest ? 'oldest' : 'newest'}
+          onChange={(next) => setFilter('chronology', next === 'oldest' ? next : null)}
+          items={[
+            { id: 'newest', label: t('web.chronology_newest') },
+            { id: 'oldest', label: t('web.chronology_oldest') },
+          ]}
+        />
+      ),
+    },
     {
       key: 'state',
       label: t('web.service_state'),
@@ -685,7 +708,7 @@ export function ServicesPage({
                 The cursor lives in the URL, so Previous returns to the first page.
               */}
                   <CursorPager
-                    order="newest-first"
+                    order={oldest ? 'oldest-first' : 'newest-first'}
                     shown={services.data.services.length}
                     hasPrevious={cursor !== null}
                     hasNext={services.data.nextCursor !== null}

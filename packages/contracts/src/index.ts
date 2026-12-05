@@ -205,6 +205,7 @@ export * from './support-context.js';
 export * from './support-ai.js';
 /** TB8: support knowledge and controlled learning (ADR-0035). */
 export * from './support-knowledge.js';
+export * from './support-knowledge-portable.js';
 /** TB10: read-only support analytics over a half-open report window. */
 export * from './support-analytics.js';
 /** Phase 4 PR-5: readiness card, test console (sends nothing), handoff-text reports. */

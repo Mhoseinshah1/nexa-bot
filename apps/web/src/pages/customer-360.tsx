@@ -1464,6 +1464,7 @@ function WalletCard({
 }) {
   const [cursor, setCursor] = useState<string | null>(null);
   const [importedCursor, setImportedCursor] = useState<string | null>(null);
+  const [chronology, setChronology] = useState<'newest' | 'oldest'>('newest');
 
   const wallet = useQuery({
     queryKey: ['wallet', customerId],
@@ -1472,9 +1473,10 @@ function WalletCard({
   });
   const entries = useQuery(
     keepPageWhileTurning({
-      queryKey: ['wallet-entries', customerId, cursor, importedCursor],
+      queryKey: ['wallet-entries', customerId, cursor, importedCursor, chronology],
       queryFn: () =>
         fetchWalletEntries(customerId, {
+          chronology,
           limit: LIST_PAGE_SIZE,
           ...(cursor === null ? {} : { cursor }),
           ...(importedCursor === null ? {} : { importedCursor }),
@@ -1576,14 +1578,14 @@ function WalletCard({
     },
   ];
 
-  const walletRows: WalletRow[] = [
+  const walletRows: WalletRow[] = entries.data?.timeline ?? [
     ...(entries.data?.entries ?? []).map((entry): WalletRow => ({ kind: 'ledger', entry })),
     ...(entries.data?.importedEntries ?? []).map((entry): WalletRow => ({
       kind: 'imported',
       entry,
     })),
   ];
-  const hasImported = (entries.data?.importedEntries ?? []).length > 0 || importedCursor !== null;
+  const hasImported = walletRows.some((row) => row.kind === 'imported') || importedCursor !== null;
   const balance = wallet.data?.wallet;
   /*
    * BELOW ZERO is a real state, for two reasons: a reseller's legacy purchase drawn on the
@@ -1646,6 +1648,20 @@ function WalletCard({
       </StateSwitch>
 
       <h3 className="ca-subhead">{t('web.wallet_history_title')}</h3>
+      <label>
+        {t('web.chronology')}
+        <select
+          value={chronology}
+          onChange={(event) => {
+            setCursor(null);
+            setImportedCursor(null);
+            setChronology(event.target.value === 'oldest' ? 'oldest' : 'newest');
+          }}
+        >
+          <option value="newest">{t('web.chronology_newest')}</option>
+          <option value="oldest">{t('web.chronology_oldest')}</option>
+        </select>
+      </label>
       <StateSwitch query={entries}>
         {entries.data === undefined ? null : walletRows.length === 0 && importedCursor === null ? (
           <Empty variant="compact" title={t('web.wallet_history_empty')} />
@@ -1659,8 +1675,8 @@ function WalletCard({
               dense
             />
             <CursorPager
-              order="newest-first"
-              shown={entries.data.entries.length}
+              order={chronology === 'newest' ? 'newest-first' : 'oldest-first'}
+              shown={entries.data.timeline?.length ?? entries.data.entries.length}
               hasPrevious={cursor !== null}
               hasNext={entries.data.nextCursor !== null}
               onPrevious={() => setCursor(null)}
@@ -1675,14 +1691,16 @@ function WalletCard({
             {hasImported && (
               <>
                 <p className="muted small">{t('web.wallet_imported_hint')}</p>
-                <CursorPager
-                  order="newest-first"
-                  shown={(entries.data.importedEntries ?? []).length}
-                  hasPrevious={importedCursor !== null}
-                  hasNext={(entries.data.importedNextCursor ?? null) !== null}
-                  onPrevious={() => setImportedCursor(null)}
-                  onNext={() => setImportedCursor(entries.data?.importedNextCursor ?? null)}
-                />
+                {entries.data.timeline === undefined && (
+                  <CursorPager
+                    order="newest-first"
+                    shown={(entries.data.importedEntries ?? []).length}
+                    hasPrevious={importedCursor !== null}
+                    hasNext={(entries.data.importedNextCursor ?? null) !== null}
+                    onPrevious={() => setImportedCursor(null)}
+                    onNext={() => setImportedCursor(entries.data?.importedNextCursor ?? null)}
+                  />
+                )}
               </>
             )}
           </>

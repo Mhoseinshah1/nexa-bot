@@ -175,6 +175,7 @@ export class NotificationDispatcher {
   /** The tick currently running, so `stop` can wait for it. */
   private inFlight: Promise<unknown> | null = null;
   private windowStartedAt = 0;
+  private lastQueueWarningAt: number | null = null;
   private sentInWindow = 0;
   /**
    * Telegram answered 429: nothing is sent before this instant (HF-A4).
@@ -308,7 +309,7 @@ export class NotificationDispatcher {
     }
   }
 
-  /** Whether a tick has completed recently enough. See `LoopProgress`. */
+  /** Whether a pass or an individual delivery has made progress recently enough. */
   isFresh(nowMs: number): boolean {
     return this.progress.isFresh(nowMs);
   }
@@ -317,7 +318,7 @@ export class NotificationDispatcher {
     if (this.running) return;
     this.running = true;
     this.progress.begin(this.clock.now().getTime());
-    const loop = () => {
+    const loop = (delayMs: number) => {
       if (!this.running) return;
       this.timer = setTimeout(() => {
         // Held so `stop` can wait for it. A tick that is mid-send owns a
@@ -325,26 +326,35 @@ export class NotificationDispatcher {
         // pool is closed.
         // Guarded: the `catch` below logging through a logger that throws used to reject
         // `running` with nothing left to catch it, and an unhandled rejection exits Node.
+        let nextDelay = this.options.pollIntervalMs;
         const running = runGuardedTick(
           'notification-dispatcher',
-          () =>
-            this.tick().catch((error: unknown) => {
+          async () => {
+            try {
+              const result = await this.tick();
+              if (result.sent === this.options.batchSize) {
+                // A full, successfully delivered batch is evidence that work may be queued
+                // behind it. Continue on the same lane and budget without the idle delay.
+                nextDelay = Math.min(nextDelay, 50);
+              }
+            } catch (error) {
               this.logger.error(
                 { err: error instanceof Error ? error.message : String(error) },
                 'Notification dispatcher tick failed',
               );
-            }),
+            }
+          },
           this.logger,
         ).finally(() => {
           this.inFlight = null;
-          loop();
+          loop(nextDelay);
         });
         this.inFlight = running;
         void running;
-      }, this.options.pollIntervalMs);
+      }, delayMs);
       this.timer.unref?.();
     };
-    loop();
+    loop(this.options.pollIntervalMs);
   }
 
   /**
@@ -384,10 +394,11 @@ export class NotificationDispatcher {
     this.inFlight = running;
     try {
       const result = await running;
-      // Only a tick that COMPLETED. The poll loop's own catch is deliberately
-      // NOT a place this is recorded: a tick that threw and was logged is
-      // exactly what the health check exists to surface.
-      this.progress.record(this.clock.now().getTime());
+      // Idle and successfully completed passes are evidence that claims can be made
+      // and settled, including a direct tick. Stop clears progress after the tick drains.
+      if (result.unrecorded === 0 && result.unreleased === 0) {
+        this.progress.record(this.clock.now().getTime());
+      }
       return result;
     } finally {
       // Only if it is still ours: the poll loop replaces this with its own
@@ -438,6 +449,31 @@ export class NotificationDispatcher {
       Math.min(this.options.batchSize, budget),
       this.options.leaseMs,
     );
+    const claimedAt = this.clock.now().getTime();
+    const oldestQueuedMs = claimed.reduce(
+      (age, intent) => Math.max(age, claimedAt - intent.createdAt.getTime()),
+      0,
+    );
+    if (
+      oldestQueuedMs > 10_000 &&
+      (this.lastQueueWarningAt === null || claimedAt - this.lastQueueWarningAt >= 60_000)
+    ) {
+      this.lastQueueWarningAt = claimedAt;
+      try {
+        this.logger.warn(
+          {
+            oldestQueuedMs,
+            claimAndSweepMs: Math.max(0, claimedAt - now.getTime()),
+            claimed: claimed.length,
+            exhausted,
+            budget,
+          },
+          'Operational notification queue delay',
+        );
+      } catch {
+        // A diagnostic must not abandon the claimed batch.
+      }
+    }
 
     let sent = 0;
     let failed = 0;
@@ -545,6 +581,9 @@ export class NotificationDispatcher {
         continue;
       }
 
+      // A long batch may be healthy even when its total duration exceeds the watchdog
+      // window. Advance only after a delivery outcome has returned, never before an await.
+      if (this.running) this.progress.record(this.clock.now().getTime());
       if (delivery.result === 'SENT') sent += 1;
       else if (delivery.result === 'FAILED') abandoned += 1;
       else if (delivery.result === 'SUPERSEDED') {

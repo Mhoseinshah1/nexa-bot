@@ -4,6 +4,7 @@ import {
   SUPPORT_CONTEXT_KNOWLEDGE_RESERVE_BYTES,
   SUPPORT_CONTEXT_MAX_BYTES,
   type Clock,
+  type PortableKnowledgeMetadata,
   type SupportContextPayload,
   type TenantContext,
 } from '@nexa/contracts';
@@ -176,6 +177,80 @@ describe('D2 — relevance', () => {
     const once = selectRelevantKnowledge(rows, 'نصب روی', 20).map((r) => r.title);
     expect(selectRelevantKnowledge(rows, 'نصب روی', 20).map((r) => r.title)).toEqual(once);
     expect(once.slice(0, 2)).toEqual(['نصب روی تلویزیون', 'نصب روی ویندوز']);
+  });
+
+  it('ranks exact and compatible Persian technical knowledge with a thousand candidates', () => {
+    const make = (
+      id: string,
+      title: string,
+      platform: PortableKnowledgeMetadata['platform'],
+      error: string,
+      alias: string,
+    ) => ({
+      id,
+      title,
+      body: 'نسخهٔ برنامه و متن خطا را بررسی کنید.',
+      tags: [],
+      portableMetadata: {
+        platform,
+        errorSignatures: [error],
+        aliases: [alias],
+        automation: 'AUTOMATIC',
+      } satisfies PortableKnowledgeMetadata,
+    });
+    const articles = [
+      make('IOS-01', 'Element not found روی گوشی', 'IOS', 'Element not found', 'قطع اتصال لحظه‌ای'),
+      make(
+        'WIN-01',
+        'درایور اتصال در رایانه',
+        'WINDOWS',
+        'Element not found',
+        'خطای راه‌اندازی ویندوز',
+      ),
+      make('WIN-02', 'خطا در اتصال پیشرفته', 'WINDOWS', 'ERR_TUN_170', 'وصل نمی‌شود'),
+      make('WIN-03', 'خطا در شبکه خصوصی', 'WINDOWS', 'ERR_TUN_17', 'تونل وصل نمیشه'),
+      make('IOS-02', 'خطای تنظیمات برنامه', 'IOS', 'خطای ۱۲۳۴', 'پیغام راه‌اندازی'),
+    ];
+    const collection = [
+      ...articles,
+      ...Array.from({ length: 995 }, (_, index) => ({
+        id: `fixture-${index}`,
+        title: 'راهنمای راه‌اندازی قسمت حساب',
+        body: 'تنظیمات حساب را در منو باز کنید.',
+        tags: [],
+      })),
+    ];
+    const labels = [
+      ['Windows Element not found', 'WIN-01'],
+      ['iPhone Element not found', 'IOS-01'],
+      ['Windows ERR_TUN_17', 'WIN-03'],
+      ['ویندوز ERR_TUN_170', 'WIN-02'],
+      ['iOS خطاي 1234', 'IOS-02'],
+      ['در ویندوز خطای راه‌اندازی دارم', 'WIN-01'],
+    ] as const;
+    const measure = (candidates: typeof collection) => {
+      const start = performance.now();
+      const answers = labels.map(([query, expected]) => ({
+        expected,
+        chosen: selectRelevantKnowledge(candidates, query, 5).map(({ id }) => id),
+      }));
+      return {
+        top1: answers.filter(({ expected, chosen }) => chosen[0] === expected).length,
+        top5: answers.filter(({ expected, chosen }) => chosen.includes(expected)).length,
+        latencyMs: Math.round(performance.now() - start),
+        maxContext: Math.max(...answers.map(({ chosen }) => chosen.length)),
+      };
+    };
+    const baseline = measure(
+      collection.map(({ id, title, body, tags }) => ({ id, title, body, tags })),
+    );
+    const current = measure(collection);
+    expect(current).toMatchObject({ top1: labels.length, top5: labels.length });
+    expect(current.top1).toBeGreaterThan(baseline.top1);
+    expect(current.maxContext).toBeLessThanOrEqual(5);
+    process.stdout.write(
+      `support knowledge eval ${JSON.stringify({ cases: labels.length, candidates: collection.length, baseline, current })}\n`,
+    );
   });
 
   it('the query is the customer’s latest messages, oldest first', () => {

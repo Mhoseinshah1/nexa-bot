@@ -737,6 +737,7 @@ export function resolve(
         <SupportKnowledgePage
           denied={!may('support_knowledge.view')}
           mayReview={may('support_knowledge.review')}
+          mayRunModel={may('support_ai.configure')}
           route={route}
         />
       ),
@@ -1335,7 +1336,13 @@ export function resolve(
 
   if (route.path === '/content') {
     return {
-      element: <ContentPage mayEdit={may('templates.edit')} denied={!may('templates.view')} />,
+      element: (
+        <ContentPage
+          mayEdit={may('templates.edit')}
+          denied={!may('templates.view')}
+          mayViewAppearance={may('settings.view')}
+        />
+      ),
       crumbs: [{ label: t('web.nav_templates') }],
       title: t('web.nav_templates'),
     };

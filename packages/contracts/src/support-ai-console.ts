@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BUSINESS_HANDOFF_KINDS, BUSINESS_HANDOFF_REASONS } from './business-chats.js';
+import { KNOWLEDGE_PLATFORMS } from './support-knowledge-portable.js';
 import {
   SUPPORT_AI_AUTO_OUTCOMES,
   SUPPORT_AI_CONFIDENCES,
@@ -104,13 +105,20 @@ export type SupportReadinessResponse = z.infer<typeof supportReadinessResponseSc
 
 export const SUPPORT_TEST_QUESTION_MAX = 1000;
 
-export const supportTestConsoleRequestSchema = z.object({
-  idempotencyKey: z.string().min(8).max(128),
-  /** What the owner types as if a customer had sent it. */
-  question: z.string().trim().min(1).max(SUPPORT_TEST_QUESTION_MAX),
-  /** A real customer whose facts the context carries; null tests as an unlinked customer. */
-  customerId: z.uuid().nullable().default(null),
-});
+export const supportTestConsoleRequestSchema = z
+  .object({
+    idempotencyKey: z.string().min(8).max(128),
+    /** What the owner types as if a customer had sent it. */
+    question: z.string().trim().min(1).max(SUPPORT_TEST_QUESTION_MAX),
+    /** A real customer whose facts the context carries; null tests as an unlinked customer. */
+    customerId: z.uuid().nullable().default(null),
+    platform: z.enum(KNOWLEDGE_PLATFORMS).optional(),
+    draftIds: z.array(z.uuid()).max(5).optional(),
+  })
+  .refine((value) => value.customerId === null || (value.draftIds?.length ?? 0) === 0, {
+    path: ['draftIds'],
+    message: 'Draft testing uses a synthetic unlinked customer.',
+  });
 export type SupportTestConsoleRequest = z.infer<typeof supportTestConsoleRequestSchema>;
 
 /**
@@ -166,6 +174,7 @@ export const supportTestConsoleResponseSchema = z.object({
   customerLinked: z.boolean(),
   inputTokens: z.number().int().nonnegative().nullable(),
   outputTokens: z.number().int().nonnegative().nullable(),
+  elapsedMs: z.number().int().nonnegative().optional(),
 });
 export type SupportTestConsoleResponse = z.infer<typeof supportTestConsoleResponseSchema>;
 

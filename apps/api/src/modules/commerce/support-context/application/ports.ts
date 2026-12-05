@@ -5,6 +5,7 @@ import type {
   PaymentGatewayProvider,
   PaymentMethod,
   PaymentState,
+  PortableKnowledgeMetadata,
   TenantContext,
   UserId,
 } from '@nexa/contracts';
@@ -132,6 +133,11 @@ export interface SupportKnowledgeReader {
       /** TB9: the source a NEXA_BUILD article was built from; null for any other article. */
       readonly sourceType: string | null;
       readonly sourceKey: string | null;
+      readonly externalRef?: string;
+      readonly portableMetadata?: PortableKnowledgeMetadata;
     }[]
   >;
 }
+export type KnowledgeArticleFact = Awaited<
+  ReturnType<SupportKnowledgeReader['activeForContext']>
+>[number];

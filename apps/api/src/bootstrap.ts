@@ -14,6 +14,8 @@ import {
   CUSTOM_MENU_TEXT_MAX,
   DIRECT_MESSAGE_TEXT_MAX_LENGTH,
   BROADCAST_MEDIA_MAX_BYTES,
+  SUPPORT_KNOWLEDGE_PACKAGE_BYTES,
+  SUPPORT_KNOWLEDGE_PORTABLE_ROUTES,
   MINIAPP_API_PREFIX,
   RESELLER_API_PREFIX,
   MINIAPP_BODY_LIMIT_BYTES,
@@ -402,6 +404,13 @@ export async function createApiApp(
      * at the bound needs; the schema still decides the DECODED size.
      */
     const methods = Array.isArray(route.method) ? route.method : [route.method];
+    if (
+      methods.includes('POST') &&
+      (route.url.endsWith(SUPPORT_KNOWLEDGE_PORTABLE_ROUTES.import) ||
+        route.url.endsWith(SUPPORT_KNOWLEDGE_PORTABLE_ROUTES.preview))
+    ) {
+      route.bodyLimit = SUPPORT_KNOWLEDGE_PACKAGE_BYTES;
+    }
     if (methods.includes('POST') && TENANT_MEDIA_UPLOAD_ROUTE.test(route.url)) {
       route.bodyLimit = TENANT_MEDIA_UPLOAD_BODY_LIMIT_BYTES;
     }

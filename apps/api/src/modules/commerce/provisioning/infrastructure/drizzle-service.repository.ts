@@ -47,6 +47,7 @@ import {
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
   customers,
+  orders,
   panels,
   provisioningOperations,
   serviceRefundRequests,
@@ -451,9 +452,23 @@ export class DrizzleServiceRepository implements ServiceRepository {
     cursor: ServiceCursor | null,
     tx?: unknown,
   ): Promise<ServicePage> {
-    const rows = await this.listStatement(scope, search, limit, cursor, tx);
+    const regular = this.listStatement(scope, search, limit, cursor, tx);
+    const rows =
+      search.chronology === undefined
+        ? await regular
+        : (await Promise.all([regular, this.listStatement(scope, search, limit, cursor, tx, true)]))
+            .flat()
+            .sort((a, b) => {
+              const left = `${a.keysetAtText}|${a.id}`;
+              const right = `${b.keysetAtText}|${b.id}`;
+              const order = left < right ? -1 : left > right ? 1 : 0;
+              return search.chronology === 'newest' ? -order : order;
+            });
 
-    const page = rows.slice(0, limit).map(toRecord);
+    const page = rows.slice(0, limit).map((row) => ({
+      ...toRecord(row),
+      ...(search.chronology === undefined ? {} : { occurredAt: row.occurredAt }),
+    }));
     const lastRow = rows[limit - 1];
     return {
       items: page,
@@ -491,36 +506,28 @@ export class DrizzleServiceRepository implements ServiceRepository {
     limit: number,
     cursor: ServiceCursor | null,
     tx?: unknown,
+    missingOriginal = false,
   ) {
     const tenantId = requireTenantId(scope);
     const filters = this.searchConditions(tenantId, search);
+    const newest = search.chronology !== 'oldest';
+    const direction = newest ? desc : asc;
+    const needsOrigin = sql`${services.source} = 'MIRZA' AND ${services.originalStartedAt} IS NULL`;
+    if (search.chronology !== undefined)
+      filters.push(missingOriginal ? sql`(${needsOrigin})` : sql`NOT (${needsOrigin})`);
+    const occurred = missingOriginal
+      ? sql`(SELECT CASE WHEN ${orders.origin} = 'LEGACY_ADOPTION' THEN
+           CASE WHEN ${orders.settledAt} < ${orders.createdAt} THEN ${orders.settledAt} END
+         WHEN ${orders.origin} = 'LEGACY_HISTORY' THEN ${services.createdAt} END
+         FROM ${orders} WHERE ${orders.tenantId} = ${services.tenantId} AND ${orders.id} = ${services.orderId})`
+      : SERVICE_STARTED_AT;
+    const position = missingOriginal
+      ? sql`COALESCE(${occurred}, ${newest ? '0001-01-01' : '9999-12-31T23:59:59.999999Z'}::timestamptz)`
+      : SERVICE_STARTED_AT;
     if (cursor !== null) {
-      /*
-       * Keyset, on `(COALESCE(original_started_at, created_at), id)`, DESCENDING.
-       *
-       * The instant is the service's ORIGINAL purchase since Track 3 §3: `created_at` for
-       * every service this installation made, and the previous bot's own date for an
-       * imported one — whose `created_at` is the import for an adopted live service, which
-       * put a year of history at the top of the list as "today". `SERVICE_STARTED_AT` is the
-       * one spelling, shared with the ORDER BY and the three online indexes that serve it.
-       *
-       * The instant alone is not unique, so an offset would skip or repeat a row whenever
-       * two services started in the same millisecond — which is exactly what a batch
-       * settlement or an import produces. The tuple form rather than the spelled-out
-       * `a < x OR (a = x AND id < y)` is what the btree can use as an index condition;
-       * `backup_runs.page` carries the same note.
-       *
-       * The DIRECTION is the owner's, recorded as revision 13 and rendered on `/services`
-       * in words: newest first, decided by the server. `/users`, `/orders` and `/products`
-       * page the other way, so this is a deliberate divergence rather than a copy that
-       * drifted.
-       *
-       * The instant is PostgreSQL's own microsecond TEXT and is cast back explicitly, so
-       * the value that came out is the value that goes in; `ServiceCursor.createdAt`
-       * records what a `Date` cost here and why nothing had noticed.
-       */
+      // The tuple can use the normal chronology index and keeps timestamp ties stable.
       filters.push(
-        sql`(${SERVICE_STARTED_AT}, ${services.id}) < (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`,
+        sql`(${position}, ${services.id}) ${sql.raw(newest ? '<' : '>')} (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`,
       );
     }
 
@@ -534,11 +541,14 @@ export class DrizzleServiceRepository implements ServiceRepository {
          * because `::text` follows the session's `DateStyle` and this has to be the
          * same string on every connection.
          */
-        keysetAtText: sql<string>`to_char(${SERVICE_STARTED_AT} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+        keysetAtText: sql<string>`to_char(${position} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+        occurredAt: sql<
+          string | null
+        >`to_char(${occurred} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       })
       .from(services)
       .where(and(...filters))
-      .orderBy(desc(SERVICE_STARTED_AT), desc(services.id))
+      .orderBy(direction(position), direction(services.id))
       .limit(limit + 1);
   }
 

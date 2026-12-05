@@ -14,6 +14,12 @@ import { SUPPORT_AI_CONFIDENCES, SUPPORT_AI_PROVIDERS } from './support-ai.js';
 /** An article's current state. `DRAFT` and `RETIRED` never reach the agent. */
 export const SUPPORT_KNOWLEDGE_ARTICLE_STATES = ['DRAFT', 'APPROVED', 'RETIRED'] as const;
 export type SupportKnowledgeArticleState = (typeof SUPPORT_KNOWLEDGE_ARTICLE_STATES)[number];
+export const KNOWLEDGE_AUTOMATION_POLICIES = [
+  'AUTOMATIC',
+  'HUMAN_REVIEW',
+  'OPERATOR_ONLY',
+] as const;
+export type KnowledgeAutomationPolicy = (typeof KNOWLEDGE_AUTOMATION_POLICIES)[number];
 
 /**
  * Where an article came from. `MANUAL` — a reviewer wrote it; `LEARNED` — an approved learning
@@ -210,6 +216,7 @@ export const supportKnowledgeUpdateRequestSchema = z
     idempotencyKey: idempotencyKeySchema,
     expectedVersion: versionSchema,
     content: supportKnowledgeContentSchema,
+    automation: z.enum(KNOWLEDGE_AUTOMATION_POLICIES).optional(),
   })
   .strict();
 
@@ -258,6 +265,7 @@ export const supportKnowledgeArticleViewSchema = z.object({
   source: z.enum(SUPPORT_KNOWLEDGE_SOURCES),
   state: z.enum(SUPPORT_KNOWLEDGE_ARTICLE_STATES),
   enabled: z.boolean(),
+  automation: z.enum(KNOWLEDGE_AUTOMATION_POLICIES).optional(),
   title: z.string(),
   body: z.string(),
   category: z.enum(SUPPORT_KNOWLEDGE_CATEGORIES),

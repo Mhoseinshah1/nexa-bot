@@ -37,6 +37,7 @@ import type { TransactionScope } from '../../../../infrastructure/persistence/un
  * Derived because that is what lets a reconcile ask for it after a write was lost.
  */
 export interface ServiceRecord {
+  readonly occurredAt?: string | null;
   readonly id: string;
   /**
    * The 8-character public code (PR-C) every surface prints instead of the id. Assigned by
@@ -217,6 +218,7 @@ export interface ServiceCustomerIdentity {
 }
 
 export interface ServiceSearch {
+  readonly chronology?: 'newest' | 'oldest';
   readonly customerId?: UserId;
   /**
    * Track 3 §3, the list's tabs: `LIVE` is every non-terminal state, `ENDED` the terminal

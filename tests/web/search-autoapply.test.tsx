@@ -216,7 +216,7 @@ const SPECS: readonly Spec[] = [
     body: (rows, next) => ({ payments: rowsOf(PAYMENT, rows), nextCursor: next ? 'C2' : null }),
     terms: ['ali', 'alireza'],
     paste: '  5551234567 \n',
-    next: 'web.page_newer',
+    next: 'web.page_older',
     cursorParam: 'cursor',
   },
   {

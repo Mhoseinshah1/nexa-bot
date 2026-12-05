@@ -1364,6 +1364,13 @@ export class BroadcastService {
         const visual = {
           label: button.label.trim(),
           ...(button.appearanceSlot === undefined ? {} : { appearanceSlot: button.appearanceSlot }),
+          ...(button.customEmojiId === undefined ? {} : { customEmojiId: button.customEmojiId }),
+          ...(button.customEmojiFallback === undefined
+            ? {}
+            : { customEmojiFallback: button.customEmojiFallback }),
+          ...(button.style === undefined || button.style === 'default'
+            ? {}
+            : { style: button.style }),
         };
         return isBroadcastActionButton(button)
           ? { ...visual, action: button.action }

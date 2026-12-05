@@ -4,6 +4,8 @@ import {
   API_PREFIX,
   walletAdjustRequestSchema,
   walletEntryListQuerySchema,
+  CONTROL_ERROR_CODES,
+  errors,
   type WalletEntryListResponse,
   type WalletEntryResponse,
   type WalletEntrySummaryResponse,
@@ -18,6 +20,7 @@ import type {
   WalletCursor,
   WalletEntryRecord,
   WalletImportedRecord,
+  WalletTimelineCursor,
 } from '../../modules/commerce/wallet/application/ports.js';
 
 /**
@@ -78,10 +81,28 @@ export class WalletController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const query = singleValued(raw);
     const page = walletEntryListQuerySchema.parse({
+      chronology: query.chronology,
       ...(query.limit === undefined ? {} : { limit: query.limit }),
       ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
       ...(query.importedCursor === undefined ? {} : { importedCursor: query.importedCursor }),
     });
+    if (page.chronology !== undefined) {
+      const { items, nextCursor } = await this.container.wallet.timeline(scope, actor, customerId, {
+        limit: page.limit,
+        cursor: page.cursor === undefined ? null : walletTimelineCursorFrom(page.cursor),
+        newest: page.chronology === 'newest',
+      });
+      return {
+        entries: items.flatMap((row) => (row.kind === 'ledger' ? [toSummary(row.entry)] : [])),
+        nextCursor:
+          nextCursor === null ? null : `${nextCursor.lane}.${encodeKeysetCursor(nextCursor)}`,
+        timeline: items.map((row) =>
+          row.kind === 'ledger'
+            ? { kind: 'ledger', entry: toSummary(row.entry) }
+            : { kind: 'imported', entry: toImportedSummary(row.entry) },
+        ),
+      };
+    }
     const result = await this.container.wallet.history(scope, actor, customerId, {
       ...(page.limit === undefined ? {} : { limit: page.limit }),
       ...(page.cursor === undefined ? {} : { cursor: walletCursorFrom(page.cursor) }),
@@ -137,6 +158,13 @@ export class WalletController {
 function walletCursorFrom(raw: string): WalletCursor {
   const position = decodeKeysetCursor(raw);
   return { createdAt: position.createdAt, id: position.id };
+}
+
+function walletTimelineCursorFrom(raw: string): WalletTimelineCursor {
+  const lane = raw.startsWith('0.') ? 0 : raw.startsWith('1.') ? 1 : undefined;
+  if (lane === undefined)
+    throw errors.validation(CONTROL_ERROR_CODES.INVALID_VALUE, 'Invalid wallet timeline cursor.');
+  return { ...walletCursorFrom(raw.slice(2)), lane };
 }
 
 /**

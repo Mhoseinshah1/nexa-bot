@@ -11,6 +11,7 @@ import { WallexFxSource } from '../../apps/api/src/modules/commerce/fx/infrastru
 import {
   FX_BITPIN_MAX_RESPONSE_BYTES,
   FX_SOURCE_MAX_RESPONSE_BYTES,
+  FX_WALLEX_MAX_RESPONSE_BYTES,
   wholeTomanMean,
 } from '../../apps/api/src/modules/commerce/fx/infrastructure/fx-source-parsing';
 
@@ -360,6 +361,52 @@ describe("Bitpin's ~275 KB list over the real outbound client", () => {
       });
     } finally {
       raised.close();
+    }
+  });
+
+  it('reads both measured catalogue sizes under their own decoded caps', async () => {
+    const wallex = JSON.stringify({
+      success: true,
+      result: {
+        markets: [
+          { symbol: 'OTHER', metadata: 'a'.repeat(608_000) },
+          { symbol: 'USDTTMN', price: '268450.5' },
+        ],
+      },
+    });
+    const bitpin = JSON.stringify({
+      results: [
+        { code: 'OTHER_IRT', metadata: 'a'.repeat(3_252_000) },
+        { code: 'USDT_IRT', price: '268450.5' },
+      ],
+    });
+    const cases = [
+      {
+        body: wallex,
+        cap: FX_WALLEX_MAX_RESPONSE_BYTES,
+        oldCap: 256 * 1024,
+        Adapter: WallexFxSource,
+      },
+      {
+        body: bitpin,
+        cap: FX_BITPIN_MAX_RESPONSE_BYTES,
+        oldCap: 320 * 1024,
+        Adapter: BitpinFxSource,
+      },
+    ];
+    for (const { body, cap, oldCap, Adapter } of cases) {
+      const old = await serve('gzip', body, oldCap);
+      const current = await serve('gzip', body, cap);
+      try {
+        expect(await new Adapter(old.http).read('USDT')).toMatchObject({ kind: 'UNAVAILABLE' });
+        expect(await new Adapter(current.http).read('USDT')).toMatchObject({
+          kind: 'READ',
+          reading: { rate: { mantissa: 268_451n, scale: 0 }, currency: 'IRT' },
+        });
+      } finally {
+        old.close();
+        current.close();
+      }
     }
   });
 });

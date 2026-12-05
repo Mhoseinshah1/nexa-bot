@@ -903,7 +903,16 @@ function ReinquireButton({ paymentId }: { paymentId: string }) {
 }
 
 /** The URL parameters a saved filter holds on this list: the search and every filter. */
-const PAYMENT_VIEW_KEYS = ['q', 'queue', 'gateway', 'range', 'state', 'method', 'disposition'];
+const PAYMENT_VIEW_KEYS = [
+  'q',
+  'queue',
+  'gateway',
+  'range',
+  'state',
+  'method',
+  'disposition',
+  'chronology',
+];
 
 /**
  * Saved filters (W1.4) on the payments list. A view is the list's filter parameters; applying
@@ -951,6 +960,7 @@ export function PaymentsPage({
   // «پاک کردن همه»: every filter, the search and the cursor in one navigation (PR #285, A1).
   const { searchKey, clearAll } = useListClearAll(route, PAYMENT_VIEW_KEYS);
   const cursor = route.query.get('cursor');
+  const oldest = route.query.get('chronology') === 'oldest';
   const state = route.query.get('state');
   const method = route.query.get('method');
   const disposition = route.query.get('disposition');
@@ -977,11 +987,13 @@ export function PaymentsPage({
           queue,
           gateway,
           range,
+          oldest,
         ],
         queryFn: () =>
           fetchPayments({
             // W1.8: ten rows a page; the keyset cursor is unchanged.
             limit: LIST_PAGE_SIZE,
+            ...(oldest ? { chronology: 'oldest' } : {}),
             ...(cursor === null ? {} : { cursor }),
             ...(state === null ? {} : { state: state as PaymentState }),
             ...(method === null ? {} : { method: method as PaymentMethod }),
@@ -1248,6 +1260,14 @@ export function PaymentsPage({
             filters={[
               queryChipFilter({
                 route,
+                param: 'chronology',
+                label: t('web.chronology'),
+                value: oldest ? 'oldest' : null,
+                allLabel: t('web.chronology_newest'),
+                items: [{ id: 'oldest', label: t('web.chronology_oldest') }],
+              }),
+              queryChipFilter({
+                route,
                 param: 'queue',
                 label: t('web.payment_ops_queue'),
                 value: queue,
@@ -1345,10 +1365,8 @@ export function PaymentsPage({
               <Disclosure size="sm" summary={t('web.payments_about_fold')}>
                 <p className="muted small">{t('web.payment_ops_intro')}</p>
               </Disclosure>
-              {/* An ascending keyset (created_at, id) with the cursor in the URL: "newer" is
-                  the next page, and "older" returns to the first. */}
               <CursorPager
-                order="oldest-first"
+                order={oldest ? 'oldest-first' : 'newest-first'}
                 shown={payments.data.payments.length}
                 hasPrevious={cursor !== null}
                 hasNext={payments.data.nextCursor !== null}

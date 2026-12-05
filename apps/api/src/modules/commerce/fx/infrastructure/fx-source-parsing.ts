@@ -118,8 +118,8 @@ function failureCode(kind: ProviderFailureKind): string {
 export const FX_SOURCE_TIMEOUT_MS = 5_000;
 export const FX_SOURCE_MAX_RESPONSE_BYTES = 256 * 1024;
 /**
- * Bitpin's market list is about 275 KB DECOMPRESSED (owner's curl, 2026-10-24), which the
- * 256 KiB cap above refuses. It gets its own client at 320 KiB, so the raise covers that one
- * source and no other; the cap still applies to the decompressed bytes.
+ * The two catalogues exceeded their prior caps in a public read on 2026-12-05.
+ * Keep separate bounds for the ~609 kB Wallex and ~3.25 MB Bitpin responses.
  */
-export const FX_BITPIN_MAX_RESPONSE_BYTES = 320 * 1024;
+export const FX_WALLEX_MAX_RESPONSE_BYTES = 768 * 1024;
+export const FX_BITPIN_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;

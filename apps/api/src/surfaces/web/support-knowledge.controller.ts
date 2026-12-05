@@ -5,6 +5,7 @@ import {
   API_PREFIX,
   SUPPORT_KNOWLEDGE_ARTICLE_STATES,
   SUPPORT_KNOWLEDGE_BUILD_ROUTES,
+  SUPPORT_KNOWLEDGE_PORTABLE_ROUTES,
   SUPPORT_KNOWLEDGE_ROUTES,
   SUPPORT_KNOWLEDGE_SOURCES,
   SUPPORT_LEARNING_CANDIDATE_STATES,
@@ -28,6 +29,7 @@ import type {
 const articleFilterSchema = z.object({
   source: z.enum(SUPPORT_KNOWLEDGE_SOURCES).optional(),
   state: z.enum(SUPPORT_KNOWLEDGE_ARTICLE_STATES).optional(),
+  q: z.string().trim().min(1).max(120).optional(),
 });
 const candidateFilterSchema = z.object({
   state: z.enum(SUPPORT_LEARNING_CANDIDATE_STATES).optional(),
@@ -41,6 +43,30 @@ const candidateFilterSchema = z.object({
 @Controller(`${API_PREFIX}`)
 export class SupportKnowledgeController {
   constructor(@Inject(CONTAINER) private readonly container: Container) {}
+
+  @Post(SUPPORT_KNOWLEDGE_PORTABLE_ROUTES.preview)
+  async previewImport(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.supportKnowledge.previewImport(scope, actor, body);
+  }
+
+  @Post(SUPPORT_KNOWLEDGE_PORTABLE_ROUTES.import)
+  async importDrafts(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.supportKnowledge.importDrafts(scope, actor, body);
+  }
+
+  @Post(SUPPORT_KNOWLEDGE_PORTABLE_ROUTES.export)
+  async exportArticles(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.supportKnowledge.exportArticles(scope, actor, body);
+  }
+
+  @Post(SUPPORT_KNOWLEDGE_PORTABLE_ROUTES.matches)
+  async previewMatches(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.supportKnowledge.previewMatches(scope, actor, body);
+  }
 
   @Get(SUPPORT_KNOWLEDGE_ROUTES.articles)
   async articles(
@@ -219,6 +245,7 @@ export function articleView(row: KnowledgeArticleRecord): SupportKnowledgeArticl
     source: row.source,
     state: row.state,
     enabled: row.enabled,
+    ...(row.portableMetadata === undefined ? {} : { automation: row.portableMetadata.automation }),
     title: row.title,
     body: row.body,
     category: row.category,

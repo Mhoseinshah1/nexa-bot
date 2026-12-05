@@ -1,5 +1,6 @@
 import {
   SUPPORT_AI_DECISION_JSON_SCHEMA,
+  SUPPORT_KNOWLEDGE_ERROR_CODES,
   businessHandoffKindOf,
   errors,
   supportTestConsoleRequestSchema,
@@ -18,6 +19,11 @@ import type { PermissionGuard } from '../../../platform/access/application/permi
 import { recordMutationDenial } from '../../../platform/access/application/authorized-mutation.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import type { SupportKnowledgeService } from '../../support-knowledge/application/support-knowledge.service.js';
+import {
+  permitsPortableAutomaticReply,
+  portableKnowledgeSensitive,
+} from '../../support-knowledge/domain/portable-knowledge.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
   autoDecisionGuards,
@@ -46,6 +52,7 @@ export interface SupportTestConsoleDeps {
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
   readonly chain: Pick<SupportAiChain, 'generate'>;
   readonly context: SupportContextSource;
+  readonly knowledge?: Pick<SupportKnowledgeService, 'reviewedDrafts'>;
   readonly guard: PermissionGuard;
   readonly uow: UnitOfWork<TransactionScope>;
   readonly audit: AuditWriter;
@@ -99,6 +106,8 @@ export class SupportTestConsoleService {
       command: 'support_ai.test_console.run',
       question: command.question,
       customerId: command.customerId,
+      ...(command.draftIds === undefined ? {} : { draftIds: command.draftIds }),
+      ...(command.platform === undefined ? {} : { platform: command.platform }),
     });
     // A replay is a double click: the first run already paid, and its answer is not stored.
     const replay = await this.deps.idempotency.find<{ ran: true }>(
@@ -136,7 +145,33 @@ export class SupportTestConsoleService {
         sentAt: now,
       },
     ];
-    const context = await this.deps.context.build(scope, command.customerId, { transcript });
+    const previewArticles =
+      command.draftIds === undefined || command.draftIds.length === 0
+        ? undefined
+        : await this.deps.knowledge?.reviewedDrafts(scope, actor, command.draftIds);
+    if (
+      (command.draftIds?.length ?? 0) > 0 &&
+      (previewArticles === undefined ||
+        previewArticles.some(
+          (article) =>
+            article.portableMetadata?.automation === 'OPERATOR_ONLY' ||
+            portableKnowledgeSensitive(article, article.portableMetadata) ||
+            !permitsPortableAutomaticReply(
+              [article.title, article.body, ...article.tags].join('\n'),
+            ),
+        ))
+    ) {
+      throw errors.conflict(
+        SUPPORT_KNOWLEDGE_ERROR_CODES.NOT_IN_STATE,
+        'The selected drafts cannot be sent to a provider.',
+      );
+    }
+    const context = await this.deps.context.build(scope, command.customerId, {
+      ...(command.platform === undefined
+        ? { transcript }
+        : { query: `${command.question}\n${command.platform}` }),
+      ...(previewArticles === undefined ? {} : { previewArticles }),
+    });
     if (command.customerId !== null && !context.linked) {
       throw errors.notFound('users.not_found', 'No such customer.');
     }
@@ -161,6 +196,7 @@ export class SupportTestConsoleService {
     }
 
     const result = await this.decide(scope, command.question, transcript, config, context, mode);
+    const elapsedMs = Math.max(0, this.deps.clock.now().getTime() - now.getTime());
 
     await this.deps.uow.run(scope, async (tx) => {
       await this.deps.audit.record(
@@ -182,7 +218,7 @@ export class SupportTestConsoleService {
         tx,
       );
     });
-    return result;
+    return { ...result, elapsedMs };
   }
 
   private async decide(

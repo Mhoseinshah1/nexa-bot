@@ -994,8 +994,17 @@ export async function telegramExistingCustomEmoji(
   request: Omit<TelegramSendRequest, 'body' | 'method'>,
   ids: readonly string[],
 ): Promise<ReadonlySet<string> | null> {
+  const found = await telegramCustomEmojiStickerFiles(request, ids);
+  return found === null ? null : new Set(found.keys());
+}
+
+/** Thumbnail IDs stay on the server. An animated sticker may still have a static thumbnail. */
+export async function telegramCustomEmojiStickerFiles(
+  request: Omit<TelegramSendRequest, 'body' | 'method'>,
+  ids: readonly string[],
+): Promise<ReadonlyMap<string, string | null> | null> {
   const unique = [...new Set(ids)];
-  const seen = new Set<string>();
+  const seen = new Map<string, string | null>();
   // Telegram accepts at most 200 IDs per lookup.
   for (let offset = 0; offset < unique.length; offset += 200) {
     const batch = unique.slice(offset, offset + 200);
@@ -1009,7 +1018,21 @@ export async function telegramExistingCustomEmoji(
       if (typeof entry !== 'object' || entry === null) return null;
       const id = (entry as Record<string, unknown>)['custom_emoji_id'];
       if (typeof id !== 'string' || !batch.includes(id)) return null;
-      seen.add(id);
+      const thumbnail = (entry as Record<string, unknown>)['thumbnail'];
+      const pic = thumbnail as
+        { file_id?: unknown; width?: unknown; height?: unknown } | null | undefined;
+      seen.set(
+        id,
+        typeof pic?.file_id === 'string' &&
+          typeof pic.width === 'number' &&
+          pic.width > 0 &&
+          pic.width <= 256 &&
+          typeof pic.height === 'number' &&
+          pic.height > 0 &&
+          pic.height <= 256
+          ? pic.file_id
+          : null,
+      );
     }
   }
   return seen;

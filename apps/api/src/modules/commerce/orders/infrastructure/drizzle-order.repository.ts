@@ -1,12 +1,14 @@
 import {
   and,
   asc,
+  desc,
   eq,
   getTableColumns,
   inArray,
   isNotNull,
   isNull,
   lte,
+  ne,
   or,
   sql,
   type SQL,
@@ -208,11 +210,30 @@ export class DrizzleOrderRepository implements OrderRepository {
       (search.text?.kind === 'TEXT'
         ? await this.productIdsTitled(scope, search.text.folded, tx)
         : []);
-    const rows = await this.listStatement(scope, search, limit, cursor, tx, productIds);
+    const regular = this.listStatement(scope, search, limit, cursor, tx, productIds);
+    const rows =
+      search.chronology === undefined
+        ? await regular
+        : (
+            await Promise.all([
+              regular,
+              this.listStatement(scope, search, limit, cursor, tx, productIds, true),
+            ])
+          )
+            .flat()
+            .sort((a, b) => {
+              const left = `${a.createdAtText}|${a.id}`;
+              const right = `${b.createdAtText}|${b.id}`;
+              const order = left < right ? -1 : left > right ? 1 : 0;
+              return search.chronology === 'newest' ? -order : order;
+            });
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
     return {
-      items: page.map(toRecord),
+      items: page.map((row) => ({
+        ...toRecord(row),
+        ...(search.chronology === undefined ? {} : { occurredAt: row.occurredAt }),
+      })),
       nextCursor:
         rows.length > limit && last !== undefined
           ? { createdAt: last.createdAtText, id: last.id as OrderId }
@@ -262,23 +283,40 @@ export class DrizzleOrderRepository implements OrderRepository {
     cursor: OrderCursor | null,
     tx?: unknown,
     productIds: readonly string[] = [],
+    adopted = false,
   ) {
     const tenantId = requireTenantId(scope);
     const conditions = this.searchConditions(tenantId, search, productIds);
+    const newest = search.chronology === 'newest';
+    if (search.chronology !== undefined)
+      conditions.push(
+        adopted ? sql`${orders.origin} = 'LEGACY_ADOPTION'` : ne(orders.origin, 'LEGACY_ADOPTION'),
+      );
+    const occurred = adopted
+      ? sql`CASE WHEN ${orders.settledAt} < ${orders.createdAt} THEN ${orders.settledAt} END`
+      : orders.createdAt;
+    // Unknowns sort at the end in both directions. The sentinel is only a cursor key.
+    const ordering = adopted
+      ? sql`COALESCE(${occurred}, ${newest ? '0001-01-01' : '9999-12-31T23:59:59.999999Z'}::timestamptz)`
+      : orders.createdAt;
+    const direction = newest ? desc : asc;
     if (cursor !== null) {
       conditions.push(
-        sql`(${orders.createdAt}, ${orders.id}) > (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`,
+        sql`(${ordering}, ${orders.id}) ${sql.raw(newest ? '<' : '>')} (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`,
       );
     }
 
     return this.exec(tx)
       .select({
         ...getTableColumns(orders),
-        createdAtText: sql<string>`to_char(${orders.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+        createdAtText: sql<string>`to_char(${ordering} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+        occurredAt: sql<
+          string | null
+        >`to_char(${occurred} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       })
       .from(orders)
       .where(and(...conditions))
-      .orderBy(asc(orders.createdAt), asc(orders.id))
+      .orderBy(direction(ordering), direction(orders.id))
       .limit(limit + 1);
   }
 

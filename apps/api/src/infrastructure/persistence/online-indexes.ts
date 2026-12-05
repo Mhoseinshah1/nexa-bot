@@ -47,6 +47,17 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
       'ON "panels" USING btree ("tenant_id","created_at","id") WHERE status <> \'ARCHIVED\'',
   },
   {
+    // Admin chronology probes the small adoption subset separately from the native keyset.
+    name: 'orders_tenant_adoption_chronology_idx',
+    definition: 'ON "orders" USING btree ("tenant_id") WHERE origin = \'LEGACY_ADOPTION\'',
+  },
+  {
+    // Only the MIRZA services without an explicit historical start need the order lookup.
+    name: 'services_tenant_imported_chronology_idx',
+    definition:
+      'ON "services" USING btree ("tenant_id") WHERE (source = \'MIRZA\') AND (original_started_at IS NULL)',
+  },
+  {
     name: 'services_absolute_usage_remaining_idx',
     definition:
       'ON "services" USING btree ("tenant_id", "absolute_usage_setting_updated_at", ' +
