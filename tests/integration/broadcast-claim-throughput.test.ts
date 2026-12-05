@@ -7,11 +7,15 @@ import {
   BROADCAST_LEASE_MS,
   BROADCAST_RETRY_FLOOR_MS,
   BROADCAST_SENDS_PER_SECOND,
+  CUSTOMER_NOTIFICATION_SWEEP_LIMIT,
   SESSION_COOKIE_NAME,
   TELEGRAM_SECRET_TOKEN_HEADER,
+  money,
   type ActorContext,
   type Clock,
   type TenantContext,
+  type UserId,
+  type BotInstanceId,
 } from '@nexa/contracts';
 import { BroadcastDispatcher } from '../../apps/api/src/modules/commerce/broadcasts/application/broadcast-dispatcher';
 import { BROADCAST_INTERVAL_MS } from '../../apps/api/src/modules/commerce/broadcasts/application/broadcast-loop';
@@ -41,6 +45,8 @@ import {
   type TestContext,
 } from './harness';
 import { AudienceFixtures } from './audience-fixtures';
+import { CustomerNotificationService } from '../../apps/api/src/modules/commerce/messaging/application/customer-notification.service';
+import { DrizzleCustomerNotificationRepository } from '../../apps/api/src/modules/commerce/messaging/infrastructure/drizzle-customer-notification.repository';
 
 /**
  * FIX-13 (batch 2026-10-10): the broadcast dispatcher's discovery and claim, rewritten to be
@@ -270,6 +276,7 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
 
   async function benchmarkPreparation(recover: boolean) {
     await customers(SEED_IDS.tenantA, SEED_IDS.botA1, 69, 200_000);
+    const idleNotifications = recover ? null : await notificationLatencySample();
     const broadcasts = ctx.container.broadcasts;
     const draft = await broadcasts.create(tenantA, owner, {
       idempotencyKey: idem(),
@@ -388,6 +395,10 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
     const activity = concurrentActivity().catch((error: unknown) => {
       trafficFailure = error;
     });
+    const notificationLoad = notificationLatencySample().then(
+      (sample) => ({ sample }),
+      (error: unknown) => ({ error }),
+    );
     try {
       // A fresh worker/repository resumes the durable chunks on the next transaction.
       for (let batch = 0; batch <= 200; batch += 1) {
@@ -458,6 +469,8 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
       newcomer: recover,
     });
     if (trafficFailure !== undefined) throw trafficFailure;
+    const notificationsUnderLoad = await notificationLoad;
+    if ('error' in notificationsUnderLoad) throw notificationsUnderLoad.error;
     expect(traffic.length).toBeGreaterThan(0);
     // Measure wall time separately from the transaction-size invariant so host
     // scheduling and storage delays stay visible in the report.
@@ -474,9 +487,93 @@ describe('broadcast claim and discovery, driven from SENDING broadcasts (FIX-13)
         verificationMs: Math.round(durations.at(-1) ?? 0),
         maxConcurrentMs: Math.round(Math.max(...traffic)),
         concurrentSamples: traffic.length,
+        idleNotifications,
+        concurrentNotifications: notificationsUnderLoad.sample,
         nodePeakRssKiB: process.resourceUsage().maxRSS,
       })}\n`,
     );
+  }
+
+  async function notificationLatencySample() {
+    const seed = await db().execute<{ id: UserId }>(sql`
+      SELECT id FROM customers WHERE tenant_id = ${tenantA.tenantId}::uuid
+        AND telegram_user_id = '69000000'
+    `);
+    const customer = seed.rows[0];
+    if (customer === undefined) throw new Error('Missing notification benchmark customer');
+    const notices = new DrizzleCustomerNotificationRepository(db());
+    const durations: number[] = [];
+    const queueWait: number[] = [];
+    const lane = new CustomerNotificationService({
+      notifications: notices,
+      contacts: { contactFor: async () => ({ kind: 'CONTACT', contact: { chatId: '69000000' } }) },
+      subjects: { stillHolds: async () => true },
+      orderEnds: {
+        screenFor: async () => ({
+          state: 'EXPIRED',
+          screen: {
+            values: { productName: 'Fixture', total: money(100_000n, 'IRT') },
+            reorder: { kind: 'CATALOGUE' },
+          },
+        }),
+      },
+      messenger: {
+        send: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          return { outcome: 'DELIVERED' };
+        },
+        acknowledge: async () => undefined,
+        sendFile: async () => ({ outcome: 'REFUSED' }),
+      },
+      reminderSnapshots: { snapshotOf: async () => null },
+      refundFigures: { refundedForOrder: async () => null },
+      paymentCredits: { creditedForPayment: async () => null },
+      rejectionReasons: { rejectionReasonFor: async () => null },
+      uow: ctx.container.uow,
+      clock: ctx.container.clock,
+      scopeIsActive: async () => true,
+      logger: {
+        info: (entry, message) => {
+          if (
+            message === 'customer notification latency' &&
+            typeof entry.totalMs === 'number' &&
+            typeof entry.queuedMs === 'number'
+          ) {
+            durations.push(entry.totalMs);
+            queueWait.push(entry.queuedMs);
+          }
+        },
+        error: () => undefined,
+      },
+    });
+    await ctx.container.uow.run(tenantA, async (tx) => {
+      for (let index = 0; index < 20; index += 1) {
+        await notices.enqueue(
+          tenantA,
+          {
+            id: ctx.container.ids.uuid(),
+            customerId: customer.id,
+            botInstanceId: SEED_IDS.botA1 as BotInstanceId,
+            kind: 'ORDER_EXPIRED',
+            subjectId: ctx.container.ids.uuid(),
+          },
+          ctx.container.clock.now(),
+          tx,
+        );
+      }
+    });
+    await lane.deliverDue(tenantA, CUSTOMER_NOTIFICATION_SWEEP_LIMIT);
+    expect(durations).toHaveLength(20);
+    const percentiles = (values: number[]) => {
+      const sorted = [...values].sort((a, b) => a - b);
+      const at = (p: number) => sorted[Math.ceil(sorted.length * p) - 1];
+      return { p50: at(0.5), p95: at(0.95), p99: at(0.99) };
+    };
+    return {
+      samples: durations.length,
+      elapsedMs: percentiles(durations),
+      queuedMs: percentiles(queueWait),
+    };
   }
 
   it('cancels a partially prepared audience without dispatching', async () => {

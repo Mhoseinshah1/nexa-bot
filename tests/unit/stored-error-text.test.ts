@@ -122,6 +122,22 @@ describe('a 500 response body', () => {
 
   it('still logs the failure for the operator', () => {
     const { logged } = run(internal);
-    expect(logged).toHaveLength(1);
+    expect(logged).toEqual([
+      {
+        correlationId: 'unknown',
+        method: 'POST',
+        route: '/api/x',
+        kind: 'application.unexpected',
+        status: 500,
+      },
+    ]);
+  });
+
+  it('classifies a wrapped deadlock while omitting its SQL and credentials', () => {
+    const cause = Object.assign(new Error(TRANSPORT_TEXT), { code: '40P01' });
+    const { logged } = run(new Error('SELECT private_subscription_link', { cause }));
+    expect(logged[0]).toMatchObject({ kind: 'database.deadlock' });
+    expect(JSON.stringify(logged)).not.toContain('private_subscription_link');
+    expect(JSON.stringify(logged)).not.toContain(FAKE_TOKEN);
   });
 });

@@ -375,6 +375,52 @@ describe('notification state machine invariants', () => {
     expect(stopped).toBe(true);
   }, 60_000);
 
+  it('keeps a long, progressing batch healthy and still detects a stuck send', async () => {
+    await raiseOnly('watchdog-first');
+    await raiseOnly('watchdog-second');
+    let time = ctx.container.clock.now().getTime();
+    const dispatcher = new NotificationDispatcher(
+      ctx.container.notificationRepository,
+      transport,
+      ctx.container.templateResolver,
+      ctx.container.settingsResolver,
+      { now: () => new Date(time) },
+      ctx.container.ids,
+      ctx.container.logger,
+      ctx.container.opsLogWriter,
+      {
+        pollIntervalMs: 60_000,
+        batchSize: 10,
+        leaseMs: 600_000,
+        baseBackoffMs: 1_000,
+        maxBackoffMs: 60_000,
+      },
+    );
+    dispatcher.setRateLimitScope(tenantA);
+    dispatcher.start();
+    const first = transport.holdNextSend();
+    const tick = dispatcher.tick();
+    try {
+      await first.entered;
+      time += 120_000;
+      const second = transport.holdNextSend();
+      first.release();
+      try {
+        await second.entered;
+        time += 120_000;
+        expect(dispatcher.isFresh(time)).toBe(true);
+        time += 60_001;
+        expect(dispatcher.isFresh(time)).toBe(false);
+      } finally {
+        second.release();
+      }
+      expect((await tick).sent).toBe(2);
+    } finally {
+      first.release();
+      await dispatcher.stop();
+    }
+  });
+
   it('does not send when the tenant stops while the message is being rendered', async () => {
     const intent = await begin('render-window');
 
