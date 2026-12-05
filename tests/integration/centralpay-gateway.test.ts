@@ -26,6 +26,8 @@ import {
 } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-adapter';
 import { TonPaysTelegramAdapter } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-telegram-adapter';
 import {
+  GATEWAY_CREATE_BATCH,
+  GATEWAY_INQUIRY_BATCH,
   GatewayPaymentService,
   gatewayReturnUrl,
   type GatewayPaymentServiceDeps,
@@ -39,6 +41,7 @@ import {
   tenantA,
   type TestContext,
 } from './harness';
+import { FakeTonPaysTelegram } from './tonpays-telegram-fixture';
 
 /**
  * CentralPay, end to end against a real database (`docs/centralpay-gateway-audit.md`).
@@ -555,10 +558,8 @@ describe('CentralPay, through the one settlement path', () => {
       expect(await ledger()).toHaveLength(1);
     });
 
-    it('does not let the Telegram TonPays call budget block another provider’s creation or inquiry', async () => {
+    it('services another provider past full TonPays Telegram create and inquiry batches', async () => {
       await enableCentralPay();
-      const awaitingInquiry = await createdAttempt();
-      fake.pay(awaitingInquiry.orderId);
       await ctx.container.paymentGateways.configure(tenantA, owner, {
         idempotencyKey: key(),
         provider: 'TONPAYS_TELEGRAM',
@@ -574,26 +575,45 @@ describe('CentralPay, through the one settlement path', () => {
         provider: 'TONPAYS_TELEGRAM',
         status: 'ACTIVE',
       });
-      const attemptKey = key();
-      const held = await ctx.container.payments.requestGatewayTopup(
-        tenantA,
-        systemActor(attemptKey),
-        maryam,
-        {
-          idempotencyKey: attemptKey,
-          amount: money(TOPUP_TOMAN, 'IRT'),
-          provider: 'TONPAYS_TELEGRAM',
-        },
-      );
-      const newAttempt = await topup(350_000n);
-      let heldProviderCalls = 0;
-      const mixed = laneWith(fake, {
-        tonpaysTelegram: new TonPaysTelegramAdapter({
-          fetch: () => {
-            heldProviderCalls += 1;
-            return Promise.reject(new Error('test transport must not be called'));
+      const requestTonPays = (amount: bigint) => {
+        const attemptKey = key();
+        return ctx.container.payments.requestGatewayTopup(
+          { tenantId: tenantA.tenantId, botInstanceId: BOT_A },
+          systemActor(attemptKey),
+          maryam,
+          {
+            idempotencyKey: attemptKey,
+            amount: money(amount, 'IRT'),
+            provider: 'TONPAYS_TELEGRAM',
           },
-        }),
+        );
+      };
+      const olderInvoices = GATEWAY_INQUIRY_BATCH + 1;
+      for (let index = 0; index < olderInvoices; index += 1) {
+        await requestTonPays(TOPUP_TOMAN + BigInt(index) * 1_000n);
+      }
+      const tonPaysFake = new FakeTonPaysTelegram();
+      const tonpaysTelegram = new TonPaysTelegramAdapter({ fetch: tonPaysFake.fetch });
+      const setup = laneWith(fake, { tonpaysTelegram });
+      for (let sent = 0; sent < olderInvoices; sent += GATEWAY_CREATE_BATCH) {
+        await setup.runOnce(tenantA);
+      }
+      expect(tonPaysFake.creates).toHaveLength(olderInvoices);
+
+      offsetMs += 30_000;
+      const awaitingInquiry = await topup();
+      await setup.runOnce(tenantA);
+      const awaitingInvoice = await invoiceOf(awaitingInquiry.payment.id);
+      expect(awaitingInvoice.creation_state).toBe('CREATED');
+      fake.pay(awaitingInvoice.provider_order_id);
+      const held = await requestTonPays(200_000n);
+      for (let index = 0; index < GATEWAY_CREATE_BATCH; index += 1) {
+        await requestTonPays(210_000n + BigInt(index) * 1_000n);
+      }
+      const newAttempt = await topup(350_000n);
+      const previousChecks = tonPaysFake.checks.length;
+      const mixed = laneWith(fake, {
+        tonpaysTelegram,
         budget: { take: async (_scope, provider) => provider !== 'TONPAYS_TELEGRAM' },
       });
 
@@ -602,9 +622,10 @@ describe('CentralPay, through the one settlement path', () => {
       expect(report).toMatchObject({ budgetExhausted: true, created: 1, settled: 1 });
       expect((await invoiceOf(newAttempt.payment.id)).creation_state).toBe('CREATED');
       expect((await paymentOf(held.payment.id)).state).toBe('PENDING');
-      expect(heldProviderCalls).toBe(0);
+      expect(tonPaysFake.creates).toHaveLength(olderInvoices);
+      expect(tonPaysFake.checks).toHaveLength(previousChecks);
       expect((await ledger()).map((entry) => entry.payment_id)).toEqual([
-        awaitingInquiry.paymentId,
+        awaitingInquiry.payment.id,
       ]);
     });
 

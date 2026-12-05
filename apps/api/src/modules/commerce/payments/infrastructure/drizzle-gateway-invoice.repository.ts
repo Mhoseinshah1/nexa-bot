@@ -1,5 +1,5 @@
 import type { TetraPayEvidence } from '@nexa/contracts';
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { STARS_REFUNDED_STATUS } from '../domain/telegram-stars.js';
 import type {
   FxBaseAsset,
@@ -540,6 +540,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     leaseMs: number,
     limit: number,
     tx?: unknown,
+    excludeProvider?: PaymentGatewayProvider,
   ): Promise<readonly ClaimedGatewayInvoice[]> {
     const tenantId = requireTenantId(scope);
     const leaseUntil = new Date(now.getTime() + leaseMs);
@@ -548,6 +549,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       // Only providers this binary has a descriptor for (Codex review of #141): after a
       // rollback, a newer provider's row must not stall the whole lane on every pass.
       inArray(gatewayInvoices.provider, [...PAYMENT_GATEWAY_PROVIDERS]),
+      excludeProvider === undefined ? undefined : ne(gatewayInvoices.provider, excludeProvider),
       eq(gatewayInvoices.creationState, 'CREATING'),
       or(
         isNull(gatewayInvoices.creationClaimedUntil),
@@ -941,10 +943,14 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     leaseMs: number,
     limit: number,
     tx?: unknown,
+    excludeProvider?: PaymentGatewayProvider,
   ): Promise<readonly ClaimedGatewayInvoice[]> {
     const tenantId = requireTenantId(scope);
     const leaseUntil = new Date(now.getTime() + leaseMs);
-    const claimable = this.inquiryClaimable(tenantId, now);
+    const claimable = and(
+      this.inquiryClaimable(tenantId, now),
+      excludeProvider === undefined ? undefined : ne(gatewayInvoices.provider, excludeProvider),
+    );
     const due = this.exec(tx)
       .select({ paymentId: gatewayInvoices.paymentId })
       .from(gatewayInvoices)

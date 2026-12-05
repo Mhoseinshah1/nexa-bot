@@ -820,6 +820,7 @@ export interface GatewayInvoiceRepository {
     leaseMs: number,
     limit: number,
     tx?: unknown,
+    excludeProvider?: PaymentGatewayProvider,
   ): Promise<readonly ClaimedGatewayInvoice[]>;
 
   /** Stamps `creation_sent_at` BEFORE the call, conditional on it being unset. */
@@ -905,6 +906,7 @@ export interface GatewayInvoiceRepository {
     leaseMs: number,
     limit: number,
     tx?: unknown,
+    excludeProvider?: PaymentGatewayProvider,
   ): Promise<readonly ClaimedGatewayInvoice[]>;
 
   /**

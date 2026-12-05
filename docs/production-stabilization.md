@@ -140,9 +140,11 @@ provider or through the existing reconciliation workflow before taking financial
 A lost create can be missing a provider invoice ID. A lost cancel brings forward inquiry
 on the existing invoice. The worker does not automatically re-send a write whose result it
 lost. The call budget is per tenant and provider. Traffic to other providers can proceed
-when a provider reaches its cap. Provider requests within a gateway pass still run in
-bounded serial batches, so a series of network timeouts can lengthen the pass. Use the
-provider's logs and route health to diagnose the timeout before declaring an outage.
+when a provider reaches its cap. A full single-provider batch reserves a turn for a
+different provider when one is due. Provider requests within a gateway pass still run
+in bounded serial batches, so a series of network timeouts can lengthen the pass.
+Use the provider's logs and route health to diagnose the timeout before declaring an
+outage.
 
 ## Credentials that may have appeared in logs
 

@@ -901,6 +901,45 @@ export class GatewayPaymentService {
     return report;
   }
 
+  /** Give a second provider a turn before one provider's full queue consumes the batch. */
+  private async claimProviderBatch(
+    scope: TenantContext,
+    lane: 'CREATION' | 'INQUIRY',
+    now: Date,
+    limit: number,
+  ): Promise<readonly ClaimedGatewayInvoice[]> {
+    const leaseMs = this.leaseMs();
+    return this.deps.uow.run(scope, async (tx) => {
+      const claim = (size: number, excludeProvider?: PaymentGatewayProvider) =>
+        lane === 'CREATION'
+          ? this.deps.invoices.claimCreating(scope, now, leaseMs, size, tx, excludeProvider)
+          : this.deps.invoices.claimInquiries(scope, now, leaseMs, size, tx, excludeProvider);
+      const batch = await claim(limit);
+      const first = batch[0];
+      if (first === undefined) return batch;
+      const provider = first.invoice.provider;
+      const other = batch.find((row) => row.invoice.provider !== provider);
+      if (other !== undefined) return [other, ...batch.filter((row) => row !== other)];
+      const last = batch.at(-1);
+      if (batch.length < limit || last === undefined) return batch;
+
+      // Probe for a single alternative only when the ordinary batch is full and homogeneous.
+      // Hand back the displaced row within the same tenant transaction. The batch cap and
+      // lease fence stay intact, and no transport call occurs before the claim commits.
+      const [alternate] = await claim(1, provider);
+      if (alternate === undefined) return batch;
+      await this.deps.invoices.releaseClaims(
+        scope,
+        lane,
+        [last.invoice.paymentId],
+        new Date(now.getTime() + leaseMs),
+        now,
+        tx,
+      );
+      return [alternate, ...batch.slice(0, -1)];
+    });
+  }
+
   /** The create queue (§5.2): one claim, then each row on its own. */
   private async runCreations(
     scope: TenantContext,
@@ -910,9 +949,7 @@ export class GatewayPaymentService {
   ): Promise<void> {
     const now = this.deps.clock.now();
     const creationLease = new Date(now.getTime() + this.leaseMs());
-    const creating = await this.deps.uow.run(scope, (tx) =>
-      this.deps.invoices.claimCreating(scope, now, this.leaseMs(), GATEWAY_CREATE_BATCH, tx),
-    );
+    const creating = await this.claimProviderBatch(scope, 'CREATION', now, GATEWAY_CREATE_BATCH);
     for (const [index, claimed] of creating.entries()) {
       const { provider } = claimed.invoice;
       if (budgetExhausted.has(provider)) continue;
@@ -1021,15 +1058,7 @@ export class GatewayPaymentService {
               tx,
             );
           })
-        : await this.deps.uow.run(scope, (tx) =>
-            this.deps.invoices.claimInquiries(
-              scope,
-              inquiryNow,
-              this.leaseMs(),
-              GATEWAY_INQUIRY_BATCH,
-              tx,
-            ),
-          );
+        : await this.claimProviderBatch(scope, 'INQUIRY', inquiryNow, GATEWAY_INQUIRY_BATCH);
     /*
      * FIX-06: `HINTED` keeps only the rows a hint brought forward; both phases skip a row the
      * pass already asked (one whose processing threw while a webhook kept it due, say — it is
