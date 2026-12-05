@@ -13,7 +13,7 @@ import {
   type TemplateKey,
   type TenantContext,
 } from '@nexa/contracts';
-import { CATALOGUE_FA } from '@nexa/i18n';
+import { CATALOGUE_FA, RLM } from '@nexa/i18n';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
 import { APPEARANCE_DECORATION_FAILED_CODE } from '../../apps/api/src/modules/commerce/messaging/infrastructure/telegram-customer-messenger';
@@ -370,7 +370,7 @@ describe('the customer reply keyboard on the wire (round T, T2)', () => {
     expect((await say(BOT_A2)).statusCode).toBe(201);
     expect((await say(BOT_B1)).statusCode).toBe(201);
     const [welcome, returning, fallback, otherTenant] = sends().map(({ body }) => body);
-    const firstPrefix = '💬 سلام Ali ';
+    const firstPrefix = `${RLM}💬 سلام Ali `;
     const returnPrefix = 'خوش برگشتی Ali ';
     const entity = (offset: number) => ({
       type: 'custom_emoji',
