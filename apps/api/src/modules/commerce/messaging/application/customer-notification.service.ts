@@ -838,7 +838,6 @@ export class CustomerNotificationService {
     let claimed = 0;
     const counts: Record<string, number> = {};
     const deliver = async (rows: readonly CustomerNotificationRecord[]) => {
-      claimed += rows.length;
       for (const row of rows) {
         const outcome = await this.deliverOne(scope, row, quiet);
         counts[outcome] = (counts[outcome] ?? 0) + 1;
@@ -847,36 +846,55 @@ export class CustomerNotificationService {
     const rate = this.deps.reminderRate;
     if (rate === undefined) {
       const leaseUntil = new Date(now.getTime() + NOTIFICATION_LEASE_MS);
-      await deliver(await this.deps.notifications.claimDue(scope, now, leaseUntil, limit));
+      const rows = await this.deps.notifications.claimDue(scope, now, leaseUntil, limit);
+      claimed = rows.length;
+      await deliver(rows);
     } else {
-      // Recheck the immediate queue between short runs of reminders. A transaction that
-      // commits after a reminder claim otherwise waits behind the entire serial batch.
-      const reminderChunkSize = 8;
-      do {
+      const deliverImmediate = async () => {
         const immediateAt = this.deps.clock.now();
-        await deliver(
-          await this.deps.uow.run(scope, (tx) =>
-            this.deps.notifications.claimDue(
-              scope,
-              immediateAt,
-              new Date(immediateAt.getTime() + NOTIFICATION_LEASE_MS),
-              limit - claimed,
-              tx,
-              'IMMEDIATE',
-            ),
+        const rows = await this.deps.uow.run(scope, (tx) =>
+          this.deps.notifications.claimDue(
+            scope,
+            immediateAt,
+            new Date(immediateAt.getTime() + NOTIFICATION_LEASE_MS),
+            limit - claimed,
+            tx,
+            'IMMEDIATE',
           ),
         );
+        claimed += rows.length;
+        await deliver(rows);
+      };
+      const claimReminders = (allowance: number) => {
         const reminderAt = this.deps.clock.now();
-        const reminders = await this.claimWithinReminderCeiling(
+        return this.claimWithinReminderCeiling(
           scope,
           rate,
           reminderAt,
           new Date(reminderAt.getTime() + NOTIFICATION_LEASE_MS),
-          Math.min(reminderChunkSize, limit - claimed),
+          allowance,
         );
-        await deliver(reminders);
-        if (reminders.length < reminderChunkSize) break;
-      } while (claimed < limit);
+      };
+      await deliverImmediate();
+      // Reserve room inside the existing pass cap for outcomes arriving during reminder
+      // sends. Claim reminders together so a large due queue is not repeatedly sorted.
+      const chunk = 8;
+      const capacity = limit - claimed;
+      const reminderLimit = capacity > chunk ? capacity - chunk : capacity;
+      const reminders = await claimReminders(reminderLimit);
+      claimed += reminders.length;
+      for (let offset = 0; offset < reminders.length; offset += chunk) {
+        if (offset > 0 && claimed < limit) await deliverImmediate();
+        await deliver(reminders.slice(offset, offset + chunk));
+      }
+      if (reminderLimit < capacity && reminders.length === reminderLimit && claimed < limit) {
+        await deliverImmediate();
+        if (claimed < limit) {
+          const tail = await claimReminders(limit - claimed);
+          claimed += tail.length;
+          await deliver(tail);
+        }
+      }
     }
     return {
       ...empty,

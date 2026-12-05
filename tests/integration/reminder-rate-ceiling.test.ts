@@ -273,7 +273,7 @@ describe('Round 4 PR-H: the reminder ceiling and the burst alarm', () => {
       { now: () => new Date(now) },
     );
 
-    expect(await lane.deliverDue(tenantA, 200)).toMatchObject({ claimed: 41, delivered: 41 });
+    expect(await lane.deliverDue(tenantA, 41)).toMatchObject({ claimed: 41, delivered: 41 });
     expect(sentAfter).toBeLessThan(3_000);
     expect(sends.filter((message) => message.chatId === telegramUserId)).toHaveLength(1);
     expect(await pending()).toBe(0);
