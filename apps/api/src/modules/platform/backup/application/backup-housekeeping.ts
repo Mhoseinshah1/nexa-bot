@@ -183,8 +183,13 @@ export class BackupHousekeeping {
   private async tick(): Promise<void> {
     if (this.running) return;
     this.running = true;
+    const startedAt = this.deps.clock.now().getTime();
     try {
-      await this.pass();
+      const report = await this.pass();
+      this.deps.logger.info(
+        { ...report, elapsedMs: Math.max(0, this.deps.clock.now().getTime() - startedAt) },
+        'backup housekeeping pass finished',
+      );
     } catch (error) {
       this.deps.logger.error(
         { err: error instanceof Error ? error.message : String(error) },

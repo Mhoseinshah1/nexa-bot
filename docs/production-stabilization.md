@@ -89,6 +89,61 @@ backoff and maximum quote age still apply. The currency and amount on an issued 
 snapshotted, so continue provider inquiry and pending-payment reconciliation during a quote
 outage. See the [FX provider audit](fx-audit.md#8-round-8-2026-10-24-tabdeal-bitpin-ramzinex-wallex-on-hectorwebv1markets).
 
+## Worker watchdog and periodic work
+
+The watchdog's `notification-dispatcher` name refers to operations-group messages.
+Customer notification latency comes from a different queue. Its queued duration measures
+from row creation through the start of handling, so also check the attempt and any deferral.
+Repeated watchdog lines count health samples. Check the restart count and worker uptime
+before drawing conclusions about the number or duration of incidents.
+
+The default operations poll interval is 2 seconds, with a 6-second progress window. An
+active Telegram HTTP request can legitimately wait up to the configured send timeout
+(10 seconds by default). The dispatcher uses the request's deadline while it is on the
+wire. A hung request becomes stale when the deadline and ordinary progress window expire.
+Claiming, looking up a token, rendering and recording the outcome remain under the ordinary
+watchdog. The existing liveness allowance still applies.
+
+Service reminders and backup housekeeping both run on 15-minute cadences. Compare the
+UTC timestamps and `elapsedMs` fields of `service reminder sweep completed` and
+`backup housekeeping pass finished` with watchdog samples and customer notification
+latency. The reminder aggregate also records completed tenants and the number of raised
+reminders, including passes that raised none. Scheduled backups can add separate file I/O.
+
+Capture a short sequence of read-only cgroup v2 samples around a recurrence, using the
+worker's actual cgroup. Compare deltas in `memory.events` and the file/anon,
+`pgscan_direct` and `workingset_refault_file` fields in `memory.stat`. Compare those
+with `memory.current`, `memory.pressure`, `io.stat`, host availability and the timed
+worker log lines. A rise in `memory.events:max` records limit encounters. Reclaim counters,
+pressure and the workload timeline help establish whether those encounters coincide with
+queue delays. Healthy host memory can coexist with reclaim in a capped container.
+
+## Telegram recipient and channel failures
+
+Explicit private-chat refusals such as `bot was blocked by the user` remain terminal for
+that send and count as recipient failures. They leave the customer account and the bot's
+send-health condition alone. Ambiguous Telegram authorization errors and revoked tokens
+still appear in the bot's health conditions. Check the sanitized error code and whether an
+authorized test recipient can receive a message.
+
+Give the receiving bot administrator access to each required channel and verify its
+configured channel ID or handle. An unavailable or malformed membership lookup follows
+the existing fail-open policy for that channel. A valid reply from all required channels
+or removal of the last required channel can resolve the alert. Cached membership may
+still authorize a customer during a transient outage.
+
+## TonPays Telegram timeouts
+
+The default request timeout is 15 seconds. A timeout on invoice creation or cancellation
+leaves the outcome unknown. Review the attempt and its provider order reference with the
+provider or through the existing reconciliation workflow before taking financial action.
+A lost create can be missing a provider invoice ID. A lost cancel brings forward inquiry
+on the existing invoice. The worker does not automatically re-send a write whose result it
+lost. The call budget is per tenant and provider. Traffic to other providers can proceed
+when a provider reaches its cap. Provider requests within a gateway pass still run in
+bounded serial batches, so a series of network timeouts can lengthen the pass. Use the
+provider's logs and route health to diagnose the timeout before declaring an outage.
+
 ## Credentials that may have appeared in logs
 
 Limit access to affected Caddy/container logs and exports. Preserve the incident evidence under

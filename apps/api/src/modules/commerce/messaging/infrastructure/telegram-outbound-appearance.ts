@@ -52,6 +52,7 @@ export class TelegramOutboundAppearance {
     decoration: AppearanceDecoration,
     request: (text: DecoratedText, useCustomEmoji: boolean) => TelegramRequest,
     hasButtonIcons = false,
+    send = telegramSend,
   ): Promise<TelegramSendOutcome> {
     const decorated = decorateAppearance(text, format, decoration);
     return this.deliver(
@@ -61,6 +62,7 @@ export class TelegramOutboundAppearance {
       request,
       () => decorateAppearance(text, format, NO_DECORATION),
       hasButtonIcons,
+      send,
     );
   }
 
@@ -88,8 +90,9 @@ export class TelegramOutboundAppearance {
     request: (text: DecoratedText, useCustomEmoji: boolean) => TelegramRequest,
     plain: () => DecoratedText,
     hasButtonIcons: boolean,
+    send = telegramSend,
   ): Promise<TelegramSendOutcome> {
-    const first = await telegramSend(request(decorated, true));
+    const first = await send(request(decorated, true));
     if (
       (decorated.decorated === 0 && !hasButtonIcons) ||
       first.outcome !== 'FAILED_PERMANENT' ||
@@ -99,7 +102,7 @@ export class TelegramOutboundAppearance {
     )
       return first;
 
-    const result = await telegramSend(request(plain(), false));
+    const result = await send(request(plain(), false));
     // A refusal can concern one custom ID. Preserve the bot's other working configuration.
     this.logger.warn(
       {

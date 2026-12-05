@@ -503,7 +503,11 @@ export interface TransportFailureSignals {
  */
 export interface NotificationTransport {
   readonly kind: NotificationTransportKind;
-  send(message: OutboundMessage): Promise<TransportResult>;
+  send(
+    message: OutboundMessage,
+    /** Observe one network request, excluding token lookup, rendering and database work. */
+    onNetworkWait?: (timeoutMs: number) => () => void,
+  ): Promise<TransportResult>;
 }
 
 // ---------------------------------------------------------------------------

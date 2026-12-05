@@ -247,8 +247,12 @@ describe('every lane keeps the three apart', () => {
     const limited = await transport.send(message);
     expect(limited).toMatchObject({ rateLimited: true });
     expect(limited).not.toHaveProperty('retryAfterMs');
+    const endWait = vi.fn();
+    const beginWait = vi.fn(() => endWait);
     stubFetch(['HANG']);
-    expect(await transport.send(message)).not.toHaveProperty('rateLimited');
+    expect(await transport.send(message, beginWait)).not.toHaveProperty('rateLimited');
+    expect(beginWait).toHaveBeenCalledExactlyOnceWith(50);
+    expect(endWait).toHaveBeenCalledTimes(1);
   });
 
   it('business: the CONNECTION’s bot sends, and a 2xx it cannot read is UNKNOWN', async () => {
@@ -400,7 +404,7 @@ describe('the customer messenger never sends one message twice', () => {
     expect(events.map((event) => event.code)).toContain(APPEARANCE_DECORATION_FAILED_CODE);
   });
 
-  it('a revoked token is recorded as TOKEN_REJECTED, any other refusal as REFUSED', async () => {
+  it('keeps token rejection and ambiguous authorization failures visible', async () => {
     const revoked = messenger(false);
     stubFetch([{ status: 401, body: { ok: false, error_code: 401, description: 'Unauthorized' } }]);
     expect(await revoked.send()).toEqual({ outcome: 'REFUSED' });
@@ -426,7 +430,7 @@ describe('the customer messenger never sends one message twice', () => {
     stubFetch([
       {
         status: 403,
-        body: { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' },
+        body: { ok: false, error_code: 403, description: 'Forbidden' },
       },
     ]);
     expect(await refused.send()).toEqual({ outcome: 'REFUSED' });
@@ -434,6 +438,41 @@ describe('the customer messenger never sends one message twice', () => {
       dedupeKey: `telegram.customer_send_failed:${BOT}`,
       context: { reason: 'REFUSED' },
     });
+  });
+
+  it.each([
+    [403, 'Forbidden: bot was blocked by the user'],
+    [403, 'Forbidden: user is deactivated'],
+    [403, "Forbidden: bot can't initiate conversation with a user"],
+    [400, 'Bad Request: chat not found'],
+  ])(
+    'returns a terminal recipient refusal without a bot-wide alert or a plain resend (%s %s)',
+    async (status, description) => {
+      const { send, events } = messenger(true);
+      const seen = stubFetch([
+        { status, body: { ok: false, error_code: status, description } },
+        { status: 200, body: { ok: true, result: { message_id: 1 } } },
+      ]);
+      expect(await send()).toEqual({ outcome: 'REFUSED', reason: 'RECIPIENT_UNAVAILABLE' });
+      expect(seen).toHaveLength(1);
+      expect(await send()).toMatchObject({ outcome: 'DELIVERED' });
+      expect(events).toEqual([]);
+    },
+  );
+
+  it('preserves an existing systemic alert until an actual delivery succeeds', async () => {
+    const { send, events } = messenger(false, true);
+    stubFetch([
+      {
+        status: 403,
+        body: { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' },
+      },
+      { status: 200, body: { ok: true, result: { message_id: 1 } } },
+    ]);
+    expect(await send()).toEqual({ outcome: 'REFUSED', reason: 'RECIPIENT_UNAVAILABLE' });
+    expect(events).toEqual([]);
+    expect(await send()).toMatchObject({ outcome: 'DELIVERED' });
+    expect(events.map((event) => event.code)).toContain('telegram.customer_send_ok');
   });
 });
 

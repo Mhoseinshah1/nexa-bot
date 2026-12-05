@@ -421,6 +421,54 @@ describe('notification state machine invariants', () => {
     }
   });
 
+  it('uses the single Telegram request deadline when it exceeds the normal progress window', async () => {
+    await raiseOnly('watchdog-telegram-timeout');
+    let time = ctx.container.clock.now().getTime();
+    const held = transport.holdNextSend();
+    const dispatcher = new NotificationDispatcher(
+      ctx.container.notificationRepository,
+      {
+        kind: transport.kind,
+        async send(message, onNetworkWait) {
+          const done = onNetworkWait?.(10_000);
+          try {
+            return await transport.send(message);
+          } finally {
+            done?.();
+          }
+        },
+      },
+      ctx.container.templateResolver,
+      ctx.container.settingsResolver,
+      { now: () => new Date(time) },
+      ctx.container.ids,
+      ctx.container.logger,
+      ctx.container.opsLogWriter,
+      {
+        pollIntervalMs: 2_000,
+        batchSize: 10,
+        leaseMs: 60_000,
+        baseBackoffMs: 1_000,
+        maxBackoffMs: 60_000,
+      },
+    );
+    dispatcher.setRateLimitScope(tenantA);
+    dispatcher.start();
+    const tick = dispatcher.tick();
+    try {
+      await held.entered;
+      time += 9_000;
+      expect(dispatcher.isFresh(time)).toBe(true);
+      time += 1_001;
+      expect(dispatcher.isFresh(time)).toBe(false);
+    } finally {
+      held.release();
+      await tick;
+      await dispatcher.stop();
+    }
+    expect((await tick).sent).toBe(1);
+  });
+
   it('does not send when the tenant stops while the message is being rendered', async () => {
     const intent = await begin('render-window');
 
