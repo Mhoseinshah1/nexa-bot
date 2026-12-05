@@ -117,14 +117,15 @@ export class AppearanceService {
     const bot = (await this.deps.repository.listBots(scope)).find(
       ({ status }) => status === 'ACTIVE',
     );
-    const fetch = this.deps.probe.loadEmojiPreviews?.bind(this.deps.probe);
-    if (ids.length === 0 || bot === undefined || fetch === undefined) return { previews: [] };
+    const loadPreviews = this.deps.probe.loadEmojiPreviews?.bind(this.deps.probe);
+    if (ids.length === 0 || bot === undefined || loadPreviews === undefined)
+      return { previews: [] };
     const keyOf = (id: string) => `${scope.tenantId}|${bot.id}|${id}`;
     const now = this.deps.clock.now().getTime();
     const missing = ids.filter((id) => (this.previews.get(keyOf(id))?.expiresAt ?? 0) <= now);
     if (missing.length > 0 && this.previewBatches < 2) {
       this.previewBatches += 1;
-      const batch = fetch(scope, bot.id, missing)
+      const batch = loadPreviews(scope, bot.id, missing)
         .catch(() => [])
         .finally(() => {
           this.previewBatches -= 1;

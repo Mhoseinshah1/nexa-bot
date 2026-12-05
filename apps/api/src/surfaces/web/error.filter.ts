@@ -13,29 +13,12 @@ import {
 import { recordQuietly } from '../../modules/platform/opslog/application/error-events.js';
 import { CONTAINER, type Container } from '../../container.js';
 import { currentCorrelationId } from '../../infrastructure/logging/logger.js';
-import { databaseErrorCode } from '../../infrastructure/persistence/sqlstate.js';
-
-const DATABASE_FAILURES = new Map([
-  ['40001', 'database.serialization_failure'],
-  ['40P01', 'database.deadlock'],
-  ['53300', 'database.connections_exhausted'],
-  ['55P03', 'database.lock_unavailable'],
-  ['57014', 'database.query_cancelled'],
-  ['57P01', 'database.shutdown'],
-  ['57P03', 'database.not_ready'],
-]);
+import { databaseFailureKind } from '../../infrastructure/logging/database-failure.js';
 
 function failureKind(exception: unknown): string {
-  const code = databaseErrorCode(exception);
-  if (code !== undefined) {
-    const known = DATABASE_FAILURES.get(code);
-    if (known !== undefined) return known;
-    if (/^08[0-9A-Z]{3}$/u.test(code)) return 'database.connection_failed';
-    if (/^23[0-9A-Z]{3}$/u.test(code)) return 'database.constraint_violation';
-  }
   if (isNexaError(exception)) return `domain.${exception.kind.toLowerCase()}`;
   if (exception instanceof HttpException) return 'http.framework';
-  return 'application.unexpected';
+  return databaseFailureKind(exception) ?? 'application.unexpected';
 }
 
 /**
@@ -83,8 +66,7 @@ export class DomainErrorFilter implements ExceptionFilter {
   /**
    * One row per route and failure name per aggregation window: a broken endpoint hit a
    * thousand times is one message with a counter. The ROUTE PATTERN (`/api/payments/:id`),
-   * never the URL — a URL carries ids and, on the webhook paths, tenant ids — and the
-   * failure's NAME, never its message, which is for the process log alone.
+   * route pattern and bounded classification safe for operations telemetry.
    */
   private async reportUnhandled({
     route,

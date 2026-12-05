@@ -6,9 +6,11 @@ import {
   type PortableKnowledgeRow,
 } from '@nexa/contracts';
 import {
+  exportedKnowledgeReference,
   knowledgeFingerprint,
   permitsPortableAutomaticReply,
   portableKnowledgeSensitive,
+  sensitiveKnowledgeReference,
 } from '../domain/portable-knowledge.js';
 import type { KnowledgeArticleRecord } from '../infrastructure/drizzle-support-knowledge.repository.js';
 import { findDuplicate, normalizeTitle } from '../domain/dedupe.js';
@@ -36,7 +38,25 @@ export function prepareKnowledgeImport(
       };
     }
     const entry: PortableKnowledgeRow = parsed.data;
-    if (portableKnowledgeSensitive(entry.content, entry.metadata)) {
+    const unicodeFields = [
+      entry.content.title,
+      entry.content.body,
+      ...entry.content.tags,
+      entry.metadata?.app,
+      ...(entry.metadata?.errorSignatures ?? []),
+      ...(entry.metadata?.aliases ?? []),
+    ];
+    if (
+      unicodeFields.some(
+        (value) => value !== undefined && (value.includes('\0') || /[\uD800-\uDFFF]/u.test(value)),
+      )
+    ) {
+      return { row, status: 'INVALID' as const, fields: ['unicode'] };
+    }
+    if (
+      sensitiveKnowledgeReference(entry.externalId) ||
+      portableKnowledgeSensitive(entry.content, entry.metadata)
+    ) {
       return { row, status: 'INVALID' as const, fields: ['privacy'] };
     }
     const metadata = reviewedMetadata(entry);
@@ -50,7 +70,10 @@ export function prepareKnowledgeImport(
   });
 
   const existingById = new Map(
-    existing.map((article) => [article.externalRef ?? article.id, article]),
+    existing.map((article) => [
+      article.externalRef ?? exportedKnowledgeReference(article.id),
+      article,
+    ]),
   );
   const knownContent = new Set(existing.map(knowledgeFingerprint));
   const knownTitles = existing.map(({ title }) => ({ normalizedTitle: normalizeTitle(title) }));

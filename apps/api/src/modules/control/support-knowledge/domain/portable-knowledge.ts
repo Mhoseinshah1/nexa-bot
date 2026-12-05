@@ -19,13 +19,19 @@ function withoutPublicDocumentation(text: string): string {
     try {
       const url = new URL(candidate);
       const prefix = PUBLIC_DOCS.get(url.hostname);
+      const path = decodeURIComponent(url.pathname);
       return prefix !== undefined &&
         url.protocol === 'https:' &&
         url.username === '' &&
         url.password === '' &&
         url.port === '' &&
-        url.search === '' &&
-        url.pathname.startsWith(prefix)
+        !/[?#]/u.test(candidate) &&
+        path.startsWith(prefix) &&
+        /^[\p{L}\p{M}\d/_.-]+$/u.test(path) &&
+        !/(?:^|[/_.-])(?:private|api.?key|auth|token|key|secrets?|sub|subs|subscription|invite)(?:[/_.-]|$)/iu.test(
+          path,
+        ) &&
+        detectSensitive(path.replaceAll('/', ' ')).length === 0
         ? ''
         : candidate;
     } catch {
@@ -48,7 +54,26 @@ export function portableKnowledgeSensitive(
   ]
     .filter((part) => part !== undefined)
     .join('\n');
-  return detectSensitive(withoutPublicDocumentation(text)).length > 0;
+  return (
+    detectSensitive(withoutPublicDocumentation(text)).length > 0 ||
+    [metadata?.reference, ...(metadata?.related ?? [])].some(
+      (reference) => reference !== undefined && sensitiveKnowledgeReference(reference),
+    )
+  );
+}
+
+export function sensitiveKnowledgeReference(reference: string): boolean {
+  // Legacy external keys include a dated knowledge-package identifier, e.g. zed-kb-20261205-win-01.
+  const identifier = reference.replace(
+    /(^|-)kb-(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?=-[a-z])/giu,
+    '$1kb',
+  );
+  return /^\d{5,}$/u.test(identifier) || detectSensitive(identifier).length > 0;
+}
+
+export function exportedKnowledgeReference(articleId: string): string {
+  const hash = createHash('sha256').update(articleId).digest('hex').slice(0, 24);
+  return `nexa-${hash.replace(/\d/gu, (digit) => String.fromCharCode(103 + Number(digit)))}`;
 }
 
 export function normalizeKnowledgeText(text: string): string {

@@ -40,8 +40,10 @@ import type { ScopeActivityReader } from '../../../platform/system/application/r
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { detectSensitive, scrubSensitive } from '../domain/scrubber.js';
 import {
+  exportedKnowledgeReference,
   permitsPortableAutomaticReply,
   portableKnowledgeSensitive,
+  sensitiveKnowledgeReference,
 } from '../domain/portable-knowledge.js';
 import { prepareKnowledgeImport } from './portable-knowledge-import.js';
 import {
@@ -317,10 +319,11 @@ export class SupportKnowledgeService {
         .filter(
           (row) =>
             row.portableReplacement === undefined &&
+            (row.externalRef === undefined || !sensitiveKnowledgeReference(row.externalRef)) &&
             !portableKnowledgeSensitive(row, row.portableMetadata),
         )
         .map((row) => ({
-          externalId: row.externalRef ?? row.id,
+          externalId: row.externalRef ?? exportedKnowledgeReference(row.id),
           content: {
             title: row.title,
             body: row.body,

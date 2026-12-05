@@ -186,10 +186,11 @@ database in place. The v1.2.4 reader can reject broadcasts containing the new
 style or direct fallback fields. Use default styles and omit the direct fallback
 during a rollback window where old Admin must read those drafts. If the
 fields are already persisted, restore Admin access with a forward upgrade.
-The additive knowledge columns are compatible with v1.2.4 writes. The database
-keeps restricted or replacement drafts disabled. Review and apply imported
-replacements after returning to the newer version. Keep both HTTPS health
-checks in the rollback verification.
+The additive columns preserve v1.2.4 writes for regular articles. During a rollback,
+pause edits, enablement and publication for imported articles and replacement
+drafts. The database rejects older commands that would bypass their restrictions.
+Resume their review and publication after returning to the newer version. Keep both
+HTTPS health checks in the rollback verification.
 
 The [Mini App redesign](roadmap/mini-app-redesign.md) and
 [digital-products commerce](roadmap/digital-products.md) remain roadmap items.

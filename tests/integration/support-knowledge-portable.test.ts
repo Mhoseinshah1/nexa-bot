@@ -98,6 +98,45 @@ describe('portable support knowledge', () => {
     });
   });
 
+  it('rejects private links, identifiers and invalid Unicode without aborting selected valid rows', async () => {
+    const content = row.content;
+    const document = {
+      version: 1,
+      articles: [
+        {
+          externalId: 'zed-kb-20261205-win-01',
+          content: {
+            ...content,
+            body: 'راهنمای https://support.apple.com/guide/iphone/ را ببینید. ⚡️',
+          },
+        },
+        {
+          externalId: 'WIN-02',
+          content: { ...content, body: 'https://support.apple.com/guide/iphone/#credential' },
+        },
+        {
+          externalId: 'WIN-03',
+          content: { ...content, body: 'https://support.apple.com/private/access' },
+        },
+        { externalId: '01900000-0000-7000-8000-000000000001', content },
+        { externalId: 'WIN-05', content, metadata: { related: ['ghp_syntheticcredential'] } },
+        { externalId: 'WIN-06', content: { ...content, body: 'متن\0معیوب' } },
+        { externalId: 'WIN-07', content, metadata: { aliases: ['invalid\ud800'] } },
+      ],
+    };
+    const result = await service().importDrafts(tenantA, owner, {
+      document,
+      rows: [0, 1, 2, 3, 4, 5, 6],
+      idempotencyKey: 'privacy-and-unicode',
+    });
+    expect(result.rows.map(({ status, fields }) => ({ status, fields }))).toEqual([
+      { status: 'IMPORTED', fields: undefined },
+      ...Array.from({ length: 4 }, () => ({ status: 'INVALID', fields: ['privacy'] })),
+      ...Array.from({ length: 2 }, () => ({ status: 'INVALID', fields: ['unicode'] })),
+    ]);
+    expect((await service().exportArticles(tenantA, owner, {})).articles).toHaveLength(1);
+  });
+
   it('round-trips approved knowledge as a draft and enforces review policies immediately', async () => {
     const document = {
       version: 1,

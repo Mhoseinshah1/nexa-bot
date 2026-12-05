@@ -46,7 +46,7 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
     // Only the MIRZA services without an explicit historical start need the order lookup.
     name: 'services_tenant_imported_chronology_idx',
     definition:
-      'ON "services" USING btree ("tenant_id") WHERE source = \'MIRZA\' AND original_started_at IS NULL',
+      'ON "services" USING btree ("tenant_id") WHERE (source = \'MIRZA\') AND (original_started_at IS NULL)',
   },
   {
     // The panel pagination keyset: `(tenant_id, created_at, id)` filtered to
