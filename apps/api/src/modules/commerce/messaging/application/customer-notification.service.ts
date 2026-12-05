@@ -835,26 +835,53 @@ export class CustomerNotificationService {
       );
     }
 
-    const leaseUntil = new Date(now.getTime() + NOTIFICATION_LEASE_MS);
-    const claimed =
-      this.deps.reminderRate === undefined
-        ? await this.deps.notifications.claimDue(scope, now, leaseUntil, limit)
-        : await this.claimWithinReminderCeiling(
-            scope,
-            this.deps.reminderRate,
-            now,
-            leaseUntil,
-            limit,
-          );
-
-    const report = { ...empty, claimed: claimed.length, quietReleased };
+    let claimed = 0;
     const counts: Record<string, number> = {};
-    for (const row of claimed) {
-      const outcome = await this.deliverOne(scope, row, quiet);
-      counts[outcome] = (counts[outcome] ?? 0) + 1;
+    const deliver = async (rows: readonly CustomerNotificationRecord[]) => {
+      claimed += rows.length;
+      for (const row of rows) {
+        const outcome = await this.deliverOne(scope, row, quiet);
+        counts[outcome] = (counts[outcome] ?? 0) + 1;
+      }
+    };
+    const rate = this.deps.reminderRate;
+    if (rate === undefined) {
+      const leaseUntil = new Date(now.getTime() + NOTIFICATION_LEASE_MS);
+      await deliver(await this.deps.notifications.claimDue(scope, now, leaseUntil, limit));
+    } else {
+      // Recheck the immediate queue between short runs of reminders. A transaction that
+      // commits after a reminder claim otherwise waits behind the entire serial batch.
+      const reminderChunkSize = 8;
+      do {
+        const immediateAt = this.deps.clock.now();
+        await deliver(
+          await this.deps.uow.run(scope, (tx) =>
+            this.deps.notifications.claimDue(
+              scope,
+              immediateAt,
+              new Date(immediateAt.getTime() + NOTIFICATION_LEASE_MS),
+              limit - claimed,
+              tx,
+              'IMMEDIATE',
+            ),
+          ),
+        );
+        const reminderAt = this.deps.clock.now();
+        const reminders = await this.claimWithinReminderCeiling(
+          scope,
+          rate,
+          reminderAt,
+          new Date(reminderAt.getTime() + NOTIFICATION_LEASE_MS),
+          Math.min(reminderChunkSize, limit - claimed),
+        );
+        await deliver(reminders);
+        if (reminders.length < reminderChunkSize) break;
+      } while (claimed < limit);
     }
     return {
-      ...report,
+      ...empty,
+      claimed,
+      quietReleased,
       delivered: counts.delivered ?? 0,
       pending: counts.pending ?? 0,
       failed: counts.failed ?? 0,
@@ -874,12 +901,8 @@ export class CustomerNotificationService {
   /**
    * Round 4 PR-H: the claim, with the reminders bounded by `reminders.max_per_minute`.
    *
-   * ONE transaction, holding the tenant's rate-window row for its length: the immediate
-   * kinds are claimed first and in full — a reply or a payment outcome never waits on the
-   * ceiling — then at most what the minute leaves of the reminders, and the counts are
-   * written back before the lock is released. Two replicas are serialised by the row, so
-   * they share the ceiling. Nothing is sent in here: the transaction commits, and the
-   * batch it returns is sent afterwards exactly as before.
+   * Only reminder claims and accounting share the window transaction. Immediate
+   * sends complete before taking this row lock. Replicas still share one ceiling.
    *
    * The burst alarm is decided in the same transaction, from the reminders RAISED this hour
    * (the producers' counter) — a reminder quiet hours held overnight was counted the night it
@@ -895,14 +918,6 @@ export class CustomerNotificationService {
     limit: number,
   ): Promise<readonly CustomerNotificationRecord[]> {
     return this.deps.uow.run(scope, async (tx) => {
-      const immediate = await this.deps.notifications.claimDue(
-        scope,
-        now,
-        leaseUntil,
-        limit,
-        tx,
-        'IMMEDIATE',
-      );
       const limits = await rate.limits(scope, tx);
       const window = rollReminderWindow(await rate.windows.lock(scope, now, tx), now);
       /*
@@ -919,7 +934,7 @@ export class CustomerNotificationService {
         if (!flags.has(flag)) flags.set(flag, await rate.isEnabled(scope, flag, tx));
         if (flags.get(flag) === false) held.push(kind);
       }
-      const allowance = reminderAllowance(window, limits.perMinute, limit - immediate.length);
+      const allowance = reminderAllowance(window, limits.perMinute, limit);
       const reminders =
         allowance === 0
           ? []
@@ -969,7 +984,7 @@ export class CustomerNotificationService {
         now,
         tx,
       );
-      return [...immediate, ...reminders];
+      return reminders;
     });
   }
 

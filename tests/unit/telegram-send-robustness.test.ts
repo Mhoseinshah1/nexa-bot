@@ -461,6 +461,21 @@ describe('the customer messenger never sends one message twice', () => {
     },
   );
 
+  it.each([
+    'Forbidden: bot is not a member of the channel chat',
+    'Forbidden: not enough rights to send messages to the chat',
+  ])('keeps Telegram permission errors visible to operators (%s)', async (description) => {
+    const { send, events } = messenger(false);
+    stubFetch([{ status: 403, body: { ok: false, error_code: 403, description } }]);
+    expect(await send()).toEqual({ outcome: 'REFUSED' });
+    expect(events).toEqual([
+      expect.objectContaining({
+        code: CUSTOMER_SEND_FAILED_CODE,
+        context: expect.objectContaining({ reason: 'REFUSED', errorCode: 'telegram.rejected.403' }),
+      }),
+    ]);
+  });
+
   it('preserves an existing systemic alert until an actual delivery succeeds', async () => {
     const { send, events } = messenger(false, true);
     stubFetch([

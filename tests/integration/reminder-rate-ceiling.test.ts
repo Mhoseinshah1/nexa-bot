@@ -4,6 +4,7 @@ import {
   REMINDER_BURST_CLEARED_CODE,
   REMINDER_BURST_CODE,
   featureFlagDefinition,
+  money,
   settingDefinition,
   type BotInstanceId,
   type Clock,
@@ -84,6 +85,8 @@ describe('Round 4 PR-H: the reminder ceiling and the burst alarm', () => {
   function dispatcher(
     ms: number,
     windows: ReminderRateWindowStore = new DrizzleReminderRateWindowStore(),
+    onSend?: (message: CustomerMessage) => Promise<void>,
+    clock = at(ms),
   ): CustomerNotificationService {
     const db = ctx.container.database.db;
     const people = new DrizzleCustomerRepository(db);
@@ -102,16 +105,26 @@ describe('Round 4 PR-H: the reminder ceiling and the burst alarm', () => {
         },
       },
       subjects: new DrizzleNotificationSubjectReader(db),
+      orderEnds: {
+        screenFor: async () => ({
+          state: 'CANCELLED',
+          screen: {
+            values: { productName: 'Plan', total: money(250_000n, 'IRT') },
+            reorder: { kind: 'CATALOGUE' },
+          },
+        }),
+      },
       messenger: {
         send: async (_scope, message) => {
           sends.push(message);
+          await onSend?.(message);
           return { outcome: 'DELIVERED' };
         },
         acknowledge: async () => undefined,
         sendFile: async () => ({ outcome: 'REFUSED' }),
       },
       uow: ctx.container.uow,
-      clock: at(ms),
+      clock,
       scopeIsActive: async () => true,
       reminderRate: {
         windows,
@@ -223,6 +236,49 @@ describe('Round 4 PR-H: the reminder ceiling and the burst alarm', () => {
     expect(rows.map((row) => row.kind)).toEqual(['SERVICE_EXPIRY_FIRST']);
   });
 
+  it('sends an order outcome arriving mid-batch within one short reminder chunk', async () => {
+    limits = { perMinute: 40, burstPerHour: 0 };
+    await raiseReminders(40);
+    const telegramUserId = '95999998';
+    const customer = await fx.customer({ telegramUserId });
+    const orderId = await fx.order({ customerId: customer, panelId: panel });
+    const repo = new DrizzleCustomerNotificationRepository(ctx.container.database.db);
+    let now = base;
+    let enqueuedAt = 0;
+    let sentAfter = Number.POSITIVE_INFINITY;
+    const lane = dispatcher(
+      base,
+      undefined,
+      async (message) => {
+        if (message.chatId === telegramUserId) sentAfter = now - enqueuedAt;
+        if (sends.length === 1) {
+          enqueuedAt = now;
+          await ctx.container.uow.run(tenantA, (tx) =>
+            repo.enqueue(
+              tenantA,
+              {
+                id: ctx.container.ids.uuid(),
+                customerId: customer as UserId,
+                botInstanceId: BOT_A,
+                kind: 'ORDER_CANCELLED',
+                subjectId: orderId,
+              },
+              new Date(now),
+              tx,
+            ),
+          );
+        }
+        now += 300;
+      },
+      { now: () => new Date(now) },
+    );
+
+    expect(await lane.deliverDue(tenantA, 200)).toMatchObject({ claimed: 41, delivered: 41 });
+    expect(sentAfter).toBeLessThan(3_000);
+    expect(sends.filter((message) => message.chatId === telegramUserId)).toHaveLength(1);
+    expect(await pending()).toBe(0);
+  });
+
   it('two dispatchers at once share one ceiling: the second waits on the first one’s row', async () => {
     // The window row exists already (an earlier, empty pass), so the first-ever insert cannot
     // be what serialises them — only the row lock can.
@@ -266,6 +322,36 @@ describe('Round 4 PR-H: the reminder ceiling and the burst alarm', () => {
     const [ra, rb] = await Promise.all([a, b]);
     expect(ra.claimed + rb.claimed).toBe(5);
     expect(sends).toHaveLength(5);
+  });
+
+  it('delivers an already queued order outcome before waiting on reminder accounting', async () => {
+    const telegramUserId = '95999997';
+    const customer = await fx.customer({ telegramUserId });
+    const orderId = await fx.order({ customerId: customer, panelId: panel });
+    const repo = new DrizzleCustomerNotificationRepository(ctx.container.database.db);
+    await ctx.container.uow.run(tenantA, (tx) =>
+      repo.enqueue(
+        tenantA,
+        {
+          id: ctx.container.ids.uuid(),
+          customerId: customer as UserId,
+          botInstanceId: BOT_A,
+          kind: 'ORDER_CANCELLED',
+          subjectId: orderId,
+        },
+        new Date(base),
+        tx,
+      ),
+    );
+    const real = new DrizzleReminderRateWindowStore();
+    const lane = dispatcher(base, {
+      lock: (scope, now, tx) => {
+        expect(sends.map((message) => message.chatId)).toEqual([telegramUserId]);
+        return real.lock(scope, now, tx);
+      },
+      save: (scope, window, now, tx) => real.save(scope, window, now, tx),
+    });
+    expect(await lane.deliverDue(tenantA, 200)).toMatchObject({ claimed: 1, delivered: 1 });
   });
 
   it('opens one burst condition for the ERRORS topic, keeps it while the hour stays high, and closes it once an hour ends quiet', async () => {

@@ -97,6 +97,12 @@ from row creation through the start of handling, so also check the attempt and a
 Repeated watchdog lines count health samples. Check the restart count and worker uptime
 before drawing conclusions about the number or duration of incidents.
 
+The customer queue polls every two seconds. It sends due transactional messages before
+locking the reminder rate window and checks their queue again between groups of at most
+eight reminders. This preserves the existing per-tenant reminder ceiling and bounds the
+number of reminder sends ahead of a newly queued transactional message. PostgreSQL lock
+and query waits and Telegram timeouts can still extend the actual time between checks.
+
 The default operations poll interval is 2 seconds, with a 6-second progress window. An
 active Telegram HTTP request can legitimately wait up to the configured send timeout
 (10 seconds by default). The dispatcher uses the request's deadline while it is on the
