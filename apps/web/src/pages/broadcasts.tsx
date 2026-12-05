@@ -437,8 +437,10 @@ export interface ComposerButton {
   appearanceSlot?: AppearanceSlot | undefined;
   customEmojiId?: string | undefined;
   customEmojiFallback?: string | undefined;
-  style?: InlineButtonStyle | undefined;
+  colour?: InlineButtonStyle | undefined;
 }
+
+const BROADCAST_STYLE_FIELD = 'style' satisfies keyof BroadcastButton;
 
 /** A composer button as the API takes it. */
 export function wireButton(button: ComposerButton): BroadcastButton {
@@ -449,7 +451,9 @@ export function wireButton(button: ComposerButton): BroadcastButton {
     ...(button.customEmojiId?.trim() && button.customEmojiFallback?.trim()
       ? { customEmojiFallback: button.customEmojiFallback.trim() }
       : {}),
-    ...(button.style === undefined || button.style === 'default' ? {} : { style: button.style }),
+    ...(button.colour === undefined || button.colour === 'default'
+      ? {}
+      : { [BROADCAST_STYLE_FIELD]: button.colour }),
   };
   return button.kind === 'ACTION'
     ? { ...visual, action: button.action }
@@ -462,7 +466,7 @@ function composerButton(button: BroadcastButton): ComposerButton {
     appearanceSlot: button.appearanceSlot,
     customEmojiId: button.customEmojiId,
     customEmojiFallback: button.customEmojiFallback,
-    style: button.style,
+    colour: button[BROADCAST_STYLE_FIELD],
   };
   return isBroadcastActionButton(button)
     ? { ...visual, kind: 'ACTION', url: 'https://', action: button.action }
@@ -705,7 +709,7 @@ function Composer({
         className="bc-inline-button"
         key={index}
         data-in-bubble={inBubble ? 'true' : 'false'}
-        data-button-style={button.style}
+        data-button-style={button.colour}
       >
         {broadcastButtonFallbackLabel(wireButton(button))}
       </div>
@@ -716,15 +720,17 @@ function Composer({
   const [textEmojiFallback, setTextEmojiFallback] = useState('');
   const textEmoji = parseCustomEmojiMarkerBody(`${textEmojiId.trim()}:${textEmojiFallback.trim()}`);
   const bodyRef = useRef<HTMLTextAreaElement | null>(null);
+  const [pasteTooLong, setPasteTooLong] = useState(false);
   const insertBodyText = (text: string) => {
     const area = bodyRef.current;
     const at = area?.selectionStart ?? state.body.length;
     const end = area?.selectionEnd ?? at;
     const next = `${state.body.slice(0, at)}${text}${state.body.slice(end)}`;
     if (next.length > max) {
-      toast({ tone: 'danger', message: t('web.bc_paste_too_long') });
+      setPasteTooLong(true);
       return;
     }
+    setPasteTooLong(false);
     set({ body: next });
     requestAnimationFrame(() => {
       area?.focus();
@@ -921,7 +927,10 @@ function Composer({
                     dir="auto"
                     value={state.body}
                     maxLength={max}
-                    onChange={(event) => set({ body: event.target.value })}
+                    onChange={(event) => {
+                      setPasteTooLong(false);
+                      set({ body: event.target.value });
+                    }}
                     onPaste={(event) => {
                       const clipboard = event.clipboardData.getData('text/plain');
                       const normalized = normalizePastedTelegramEmoji(clipboard);
@@ -932,6 +941,11 @@ function Composer({
                     }}
                   />
                 </Field>
+                {pasteTooLong && (
+                  <Banner tone="warn" role="alert">
+                    {t('web.bc_paste_too_long')}
+                  </Banner>
+                )}
                 <EmojiLibraryPicker
                   entries={emojiLibrary}
                   onSelect={(entry) => insertBodyText(customEmojiMarker(entry.id, entry.fallback))}
@@ -1192,14 +1206,14 @@ function Composer({
                 <Field label={t('web.bb_style_title')} htmlFor={`bc-btn-style-${String(index)}`}>
                   <select
                     id={`bc-btn-style-${String(index)}`}
-                    value={button.style ?? 'default'}
+                    value={button.colour ?? 'default'}
                     onChange={(event) => {
-                      const style = INLINE_BUTTON_STYLES.find(
+                      const colour = INLINE_BUTTON_STYLES.find(
                         (value) => value === event.target.value,
                       );
                       set({
                         buttons: state.buttons.map((item, at) =>
-                          at === index ? { ...item, style } : item,
+                          at === index ? { ...item, colour } : item,
                         ),
                       });
                     }}

@@ -19,7 +19,8 @@ import {
 import { formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
-import { Banner, Button, Drawer, Field } from '../ui/kit';
+import { FilePicker } from '../ui/file-picker';
+import { Banner, Button, Disclosure, Drawer, Field } from '../ui/kit';
 import { ErrorRef } from '../ui/technical-details';
 import { messageFor } from './settings';
 
@@ -169,10 +170,10 @@ export function SupportKnowledgeTransfer({
             </select>
           </Field>
           {exportRows !== undefined && exportRows.length > 0 && (
-            <details>
-              <summary>
-                {t('web.sk_export_select')} ({formatNumber(exportIds.length)})
-              </summary>
+            <Disclosure
+              summary={`${t('web.sk_export_select')} (${formatNumber(exportIds.length)})`}
+              size="sm"
+            >
               <p className="muted small">{t('web.sk_export_select_hint')}</p>
               <ul>
                 {exportRows.map(({ id, title }) => (
@@ -195,7 +196,7 @@ export function SupportKnowledgeTransfer({
                   </li>
                 ))}
               </ul>
-            </details>
+            </Disclosure>
           )}
           <Button type="button" disabled={busy} onClick={() => exportJson.mutate()}>
             {t('web.sk_export_json')}
@@ -204,13 +205,11 @@ export function SupportKnowledgeTransfer({
       ) : (
         <div className="stack-sm">
           <Field label={t('web.sk_import_file')} htmlFor="kb-json-file">
-            <input
+            <FilePicker
               id="kb-json-file"
-              type="file"
               accept=".json,application/json"
               disabled={busy}
-              onChange={(event) => {
-                const file = event.target.files?.[0];
+              onFiles={([file]) => {
                 if (file === undefined) return;
                 updateText('');
                 if (file.size > SUPPORT_KNOWLEDGE_PACKAGE_BYTES) {

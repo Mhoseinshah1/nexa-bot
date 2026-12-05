@@ -591,6 +591,7 @@ export function SupportKnowledgePage({
             >
               <input
                 type="search"
+                dir="rtl"
                 aria-label={t('web.sk_search')}
                 maxLength={120}
                 value={searchText}

@@ -11,7 +11,7 @@ import {
 import { fetchEmojiPreviews, fetchSettings, saveSetting } from '../api/client';
 import { t } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
-import { Banner, Button, Card, ErrorRef, Field, Ltr, StateSwitch } from '../ui/kit';
+import { Banner, Button, Card, Disclosure, ErrorRef, Field, Ltr, StateSwitch } from '../ui/kit';
 import { useUnsavedChanges } from '../ui/unsaved';
 import { messageFor } from './settings';
 
@@ -57,10 +57,10 @@ export function EmojiLibraryPicker({
     `${name} ${fallback} ${id}`.toLocaleLowerCase('fa').includes(query),
   );
   return (
-    <details>
-      <summary>{t('web.emoji_library_title')}</summary>
+    <Disclosure summary={t('web.emoji_library_title')} size="sm">
       <input
         type="search"
+        dir="rtl"
         aria-label={t('web.emoji_library_search')}
         placeholder={t('web.emoji_library_search')}
         value={search}
@@ -101,7 +101,7 @@ export function EmojiLibraryPicker({
           <span className="muted small">{t('web.emoji_library_empty')}</span>
         )}
       </div>
-    </details>
+    </Disclosure>
   );
 }
 

@@ -5,7 +5,7 @@ import { controlSupportKnowledge } from '../api/client';
 import { formatNumber } from '../format';
 import { t } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
-import { Banner, Button, Drawer } from '../ui/kit';
+import { Banner, Button, Disclosure, Drawer } from '../ui/kit';
 import { ErrorRef } from '../ui/technical-details';
 import { messageFor } from './settings';
 
@@ -57,8 +57,7 @@ export function SupportKnowledgeReview({
             const checked = picked.some(({ id }) => id === article.id);
             return (
               <li key={article.id}>
-                <details>
-                  <summary>{article.title}</summary>
+                <Disclosure summary={article.title} size="sm">
                   <p className="support-answer">{article.body}</p>
                   <label className="checkbox">
                     <input
@@ -76,7 +75,7 @@ export function SupportKnowledgeReview({
                     />
                     {t('web.sk_draft_reviewed')}
                   </label>
-                </details>
+                </Disclosure>
               </li>
             );
           })}

@@ -235,11 +235,13 @@ describe('broadcast in the Web Admin', () => {
       action: 'CATALOG',
       appearanceSlot: 'link',
       customEmojiId: '1234567890123456789',
+      colour: 'success',
     });
     expect(broadcastMessageButtonSchema.parse(decorated)).toEqual({
       ...link,
       appearanceSlot: 'link',
       customEmojiId: '1234567890123456789',
+      style: 'success',
     });
   });
 
