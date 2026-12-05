@@ -98,6 +98,12 @@ describe('validateTemplateBody', () => {
     expect(
       validateTemplateBody(
         definition,
+        `${body}\n<pre><code class="language-x>y">${marker}</code></pre>`,
+      ),
+    ).toMatchObject([{ kind: 'UNKNOWN_ICON' }]);
+    expect(
+      validateTemplateBody(
+        definition,
         `${body}\n<a href="https://example.test/>${marker}">راهنما</a>`,
       ),
     ).toMatchObject([{ kind: 'UNKNOWN_ICON' }]);

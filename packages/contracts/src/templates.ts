@@ -15687,29 +15687,40 @@ export function overrideBodyForFormat(definition: TemplateDefinition, body: stri
 /** Direct emoji emit HTML tags. Find markers where Telegram permits no nested entity. */
 function htmlRestrictedEmojiMarkers(body: string): ReadonlySet<string> {
   const found = new Set<string>();
-  for (const match of body.matchAll(
-    /<(code|pre|tg-emoji)(?:\s[^<>]*)?>[\s\S]*?(?:<\/\1\s*>|$)/giu,
-  )) {
-    for (const marker of appearanceMarkersIn(match[0])) found.add(marker);
-  }
-  let start = -1;
+  const collect = (text: string) => {
+    for (const marker of appearanceMarkersIn(text)) found.add(marker);
+  };
+  const literalTags: string[] = [];
+  let tagStart = -1;
+  let textStart = 0;
   let quote: '"' | "'" | undefined;
   for (let at = 0; at < body.length; at += 1) {
     const character = body[at];
-    if (start === -1) {
-      if (character === '<') start = at;
+    if (tagStart === -1) {
+      if (character === '<') {
+        if (literalTags.length > 0) collect(body.slice(textStart, at));
+        tagStart = at;
+      }
     } else if (quote !== undefined) {
       if (character === quote) quote = undefined;
     } else if (character === '"' || character === "'") {
       quote = character;
     } else if (character === '>') {
-      for (const marker of appearanceMarkersIn(body.slice(start, at + 1))) found.add(marker);
-      start = -1;
+      const tag = body.slice(tagStart, at + 1);
+      collect(tag);
+      const literal = /^<(\/?)(code|pre|tg-emoji)(?=[\s/>])/iu.exec(tag);
+      const name = literal?.[2]?.toLowerCase();
+      if (name !== undefined) {
+        if (literal?.[1] === '/') {
+          if (literalTags.at(-1) === name) literalTags.pop();
+        } else if (!tag.endsWith('/>')) literalTags.push(name);
+      }
+      tagStart = -1;
+      textStart = at + 1;
     }
   }
-  if (start !== -1) {
-    for (const marker of appearanceMarkersIn(body.slice(start))) found.add(marker);
-  }
+  if (tagStart !== -1) collect(body.slice(tagStart));
+  else if (literalTags.length > 0) collect(body.slice(textStart));
   return found;
 }
 
