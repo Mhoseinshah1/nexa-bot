@@ -43,7 +43,8 @@ customer text and captions. This includes first and returning welcome messages,
 help, unknown-command and terms messages, transfer instructions, and connection-file
 captions. Open the emoji library to choose a saved tenant entry. The preview shows
 its Unicode fallback. Direct emoji in HTML belong in message text, outside tag
-attributes. Telegram text and keyboard permissions are evaluated independently.
+attributes and verbatim blocks. Telegram text and keyboard permissions are evaluated
+independently.
 
 ## Support knowledge packages
 
