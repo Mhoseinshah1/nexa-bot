@@ -116,6 +116,14 @@ UTC timestamps and `elapsedMs` fields of `service reminder sweep completed` and
 latency. The reminder aggregate also records completed tenants and the number of raised
 reminders, including passes that raised none. Scheduled backups can add separate file I/O.
 
+Run [the read-only contention sampler](diagnostics/worker-contention.sh) on the Nexa host
+using an account with Docker access. It collects one 16-minute window, grouping active
+PostgreSQL waits without including query text. The worker's contention logs show the peak
+number of pool waiters and longest checkout observed in each heartbeat window, alongside the
+end-to-end database heartbeat probe and event-loop timings. A long checkout includes connection setup when a new
+connection is needed. The sampler also captures cgroup reclaim and I/O counters so their deltas
+can be aligned with the warning timestamps.
+
 Capture a short sequence of read-only cgroup v2 samples around a recurrence, using the
 worker's actual cgroup. Compare deltas in `memory.events` and the file/anon,
 `pgscan_direct` and `workingset_refault_file` fields in `memory.stat`. Compare those
