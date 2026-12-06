@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { NexaError, PLATFORM_ERROR_CODES } from '@nexa/contracts';
 import { assertOutsideTransaction } from '../../../../infrastructure/transaction-boundary.js';
 
@@ -19,18 +19,19 @@ import { assertOutsideTransaction } from '../../../../infrastructure/transaction
  * status or signal are the tool's own.
  */
 
-export type ProbeRunner = (command: string, args: readonly string[]) => boolean;
+export type ProbeRunner = (command: string, args: readonly string[]) => boolean | Promise<boolean>;
 
 /** Runs `command args` once and reports whether it exited zero. Never throws. */
 export const spawnProbe: ProbeRunner = (command, args) => {
-  // A synchronous child inside a transaction would hold a pooled connection for its duration.
   assertOutsideTransaction(`The ${command} probe`);
-  try {
-    const result = spawnSync(command, [...args], { stdio: 'ignore', timeout: 5_000 });
-    return result.error === undefined && result.status === 0;
-  } catch {
-    return false;
-  }
+  return new Promise<boolean>((resolve) => {
+    execFile(
+      command,
+      [...args],
+      { timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 8_192 },
+      (error) => resolve(error === null),
+    );
+  });
 };
 
 /**
@@ -40,18 +41,20 @@ export const spawnProbe: ProbeRunner = (command, args) => {
  * seccomp profile that refuses the `ioprio_set` call, and a wrapper that fails would fail the
  * backup it was meant to be polite to. `true` is the probe's command.
  */
-export function resolveLowPriorityPrefix(probe: ProbeRunner = spawnProbe): readonly string[] {
+export async function resolveLowPriorityPrefix(
+  probe: ProbeRunner = spawnProbe,
+): Promise<readonly string[]> {
   const prefix: string[] = [];
-  if (probe('ionice', ['-c3', 'true'])) prefix.push('ionice', '-c3');
-  else if (probe('ionice', ['-c2', '-n7', 'true'])) prefix.push('ionice', '-c2', '-n7');
-  if (probe('nice', ['-n', '10', 'true'])) prefix.push('nice', '-n', '10');
+  if (await probe('ionice', ['-c3', 'true'])) prefix.push('ionice', '-c3');
+  else if (await probe('ionice', ['-c2', '-n7', 'true'])) prefix.push('ionice', '-c2', '-n7');
+  if (await probe('nice', ['-n', '10', 'true'])) prefix.push('nice', '-n', '10');
   return prefix;
 }
 
-let cachedPrefix: readonly string[] | null = null;
+let cachedPrefix: Promise<readonly string[]> | null = null;
 
 /** Detected once per process. */
-export function defaultLowPriorityPrefix(): readonly string[] {
+export function defaultLowPriorityPrefix(): Promise<readonly string[]> {
   cachedPrefix ??= resolveLowPriorityPrefix();
   return cachedPrefix;
 }
@@ -70,7 +73,7 @@ export interface WrappedCommand {
 export function wrapLowPriority(
   command: string,
   args: readonly string[],
-  prefix: readonly string[] = defaultLowPriorityPrefix(),
+  prefix: readonly string[],
 ): WrappedCommand {
   const [first, ...rest] = prefix;
   if (first === undefined) return { command, args };

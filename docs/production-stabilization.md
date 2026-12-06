@@ -135,6 +135,8 @@ its elapsed time and trigger so its interval can be matched against the sampler.
 The compression budget credits clean inactive file cache after reserving dirty and
 writeback pages. The original dump is unlinked after sealing, before the archive part
 scan. The encrypted archive still has to pass the real restore check before delivery.
+The first tool-priority capability probes run asynchronously, alongside the Worker's
+normal timers. Later tool invocations reuse the probe result.
 
 Capture a short sequence of read-only cgroup v2 samples around a recurrence, using the
 worker's actual cgroup. Compare deltas in `memory.events` and the file/anon,

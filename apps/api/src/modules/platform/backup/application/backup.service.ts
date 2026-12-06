@@ -487,14 +487,16 @@ export class BackupService {
     // How long each stage took (Round 5B): a lap closes the stage that just ended.
     const phaseDurationsMs: BackupPhaseDurationsMs = {};
     let lapStartedAt = startedAt.getTime();
-    const lap = (finished: BackupStage): void => {
+    const lap = (finished: BackupStage, completed = true): void => {
       const at = this.deps.clock.now().getTime();
       phaseDurationsMs[finished] = Math.max(0, at - lapStartedAt);
       lapStartedAt = at;
-      this.deps.logger.info(
-        { stage: finished, trigger, elapsedMs: phaseDurationsMs[finished] },
-        'backup stage completed',
-      );
+      if (completed) {
+        this.deps.logger.info(
+          { stage: finished, trigger, elapsedMs: phaseDurationsMs[finished] },
+          'backup stage completed',
+        );
+      }
     };
     /*
      * Created INSIDE the recorded region, because creating it can fail.
@@ -866,7 +868,7 @@ export class BackupService {
       discarded = true;
       if (leftovers.length > 0) await this.reportCleanup(id, 'FAILED', leftovers.length, quiet);
       // The stage that failed is timed up to the failure; stages after it are absent.
-      lap(stage);
+      lap(stage, false);
       await this.deps.runs.finish({
         id,
         leaseOwner: this.deps.leaseOwner,

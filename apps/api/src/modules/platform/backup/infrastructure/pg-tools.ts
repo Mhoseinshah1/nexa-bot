@@ -469,12 +469,12 @@ export class PostgresDatabaseTools implements DatabaseTools, RestoreEngine {
     return env;
   }
 
-  private lowPriority(): {
+  private async lowPriority(): Promise<{
     readonly prefix: readonly string[];
     readonly cpuLimit?: CpuLimitProvider;
-  } {
+  }> {
     return {
-      prefix: this.options.lowPriorityPrefix ?? defaultLowPriorityPrefix(),
+      prefix: this.options.lowPriorityPrefix ?? (await defaultLowPriorityPrefix()),
       ...(this.options.cpuLimit === undefined ? {} : { cpuLimit: this.options.cpuLimit }),
     };
   }
@@ -573,7 +573,7 @@ export class PostgresDatabaseTools implements DatabaseTools, RestoreEngine {
       // `PGAPPNAME` names the dump's session, so the watchdog can find it.
       { ...this.env(this.databaseName), PGAPPNAME: applicationName },
       timeoutMs,
-      this.lowPriority(),
+      await this.lowPriority(),
       {
         processGroup: true,
         beforeKill: async () => {
@@ -798,7 +798,7 @@ export class PostgresDatabaseTools implements DatabaseTools, RestoreEngine {
       ],
       verifying ? { ...env, PGOPTIONS: VERIFY_RESTORE_PGOPTIONS } : env,
       this.options.restoreTimeoutMs,
-      verifying ? this.lowPriority() : undefined,
+      verifying ? await this.lowPriority() : undefined,
     );
     if (killedBySignal(restore.code, restore.signal)) {
       throw toolOomKilled('pg_restore', restore.code, restore.signal);

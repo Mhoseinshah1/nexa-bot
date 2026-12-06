@@ -645,6 +645,20 @@ describe('the backup pipeline', () => {
     expect(h.state.plaintextRemovedBeforePlanning).toBe(true);
   });
 
+  it('does not log a failed stage as completed', async () => {
+    const info = vi.fn();
+    const h = harness({ logger: { info, warn() {}, error() {} } });
+    h.state.sealError = new Error('test seal failure');
+    const run = await completed(h);
+    expect(run.state).toBe('FAILED');
+    expect(run.stage).toBe('ENCRYPT');
+    expect(
+      info.mock.calls
+        .filter(([, message]) => message === 'backup stage completed')
+        .map(([context]) => context.stage),
+    ).toEqual(['DUMP', 'CHECKSUM']);
+  });
+
   it('deliver: false keeps a verified archive on the server and sends nothing (Mirza restore)', async () => {
     const h = harness();
     const outcome = await h.service.run('PRE_RESTORE', { deliver: false });

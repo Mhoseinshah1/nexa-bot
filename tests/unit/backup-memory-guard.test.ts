@@ -18,6 +18,7 @@ import {
 } from '../../apps/api/src/modules/platform/backup/infrastructure/seven-zip';
 import {
   resolveLowPriorityPrefix,
+  spawnProbe,
   wrapLowPriority,
   killedBySignal,
 } from '../../apps/api/src/modules/platform/backup/infrastructure/tool-process';
@@ -131,8 +132,8 @@ describe('the low-priority wrapper', () => {
     (command: string, args: readonly string[]) =>
       works(command, args);
 
-  it('is ionice idle class under nice 10 when both work', () => {
-    expect(resolveLowPriorityPrefix(probeOf(() => true))).toEqual([
+  it('is ionice idle class under nice 10 when both work', async () => {
+    expect(await resolveLowPriorityPrefix(probeOf(() => true))).toEqual([
       'ionice',
       '-c3',
       'nice',
@@ -141,20 +142,33 @@ describe('the low-priority wrapper', () => {
     ]);
   });
 
-  it('falls back to ionice best-effort 7 where idle is refused', () => {
-    const prefix = resolveLowPriorityPrefix(
+  it('falls back to ionice best-effort 7 where idle is refused', async () => {
+    const prefix = await resolveLowPriorityPrefix(
       probeOf((command, args) => !(command === 'ionice' && args[0] === '-c3')),
     );
     expect(prefix).toEqual(['ionice', '-c2', '-n7', 'nice', '-n', '10']);
   });
 
-  it('drops a wrapper that is missing, and runs unwrapped when both are', () => {
-    expect(resolveLowPriorityPrefix(probeOf((command) => command !== 'ionice'))).toEqual([
+  it('drops a wrapper that is missing, and runs unwrapped when both are', async () => {
+    expect(await resolveLowPriorityPrefix(probeOf((command) => command !== 'ionice'))).toEqual([
       'nice',
       '-n',
       '10',
     ]);
-    expect(resolveLowPriorityPrefix(probeOf(() => false))).toEqual([]);
+    expect(await resolveLowPriorityPrefix(probeOf(() => false))).toEqual([]);
+  });
+
+  it('allows the worker to service timers while a priority probe is running', async () => {
+    let completed = false;
+    const probe = Promise.resolve(
+      spawnProbe(process.execPath, ['-e', 'setTimeout(() => {}, 100)']),
+    ).then((result) => {
+      completed = true;
+      return result;
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(completed).toBe(false);
+    await expect(probe).resolves.toBe(true);
   });
 
   it('puts the prefix in front of the command and leaves it alone with none', () => {

@@ -79,8 +79,8 @@ export function parseInactiveFileBytes(stat: string): number {
 }
 
 function statBytes(stat: string, name: string): number | undefined {
-  const total = new RegExp(`^total_${name} (\\d+)$`, 'm').exec(stat);
-  const local = total ?? new RegExp(`^${name} (\\d+)$`, 'm').exec(stat);
+  const total = new RegExp(`^total_${name}[ \\t]+(\\d+)[ \\t]*$`, 'm').exec(stat);
+  const local = total ?? new RegExp(`^${name}[ \\t]+(\\d+)[ \\t]*$`, 'm').exec(stat);
   return local === null ? undefined : Number(local[1]);
 }
 
