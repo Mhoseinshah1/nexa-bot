@@ -341,11 +341,14 @@ describe('the emergency switch for automated customer messages (R5A-2 item 5)', 
       VALUES (${ticketOrder}, ${tenantA.tenantId}, ${customerA}, 'CANCELLED',
               ${productA}, ${panelA}, 'NEW_SERVICE', 'پلن', 30, ${ALLOWANCE}, 2, 250000, 1,
               250000, 0, 250000, 'IRT', '{"trace":[]}'::jsonb, now(), now())`);
+    // Use the lane's clock so a database timestamp with sub-millisecond precision
+    // cannot make the fixture future-due within the same application millisecond.
+    const dueAt = ctx.container.clock.now().toISOString();
     await ctx.container.database.db.execute(sql`
       INSERT INTO customer_notifications (id, tenant_id, customer_id, bot_instance_id, kind, subject_id, state,
                                           next_attempt_at, attempts, created_at)
       VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, ${customerA}, ${BOT_A}, 'ORDER_CANCELLED',
-              ${ticketOrder}, 'PENDING', now(), 0, now())`);
+              ${ticketOrder}, 'PENDING', ${dueAt}::timestamptz, 0, now())`);
     expect(await lane().deliverDue(tenantA, 50)).toMatchObject({ delivered: 1, superseded: 0 });
     expect(sends.map((one) => one.templateKey)).toHaveLength(1);
   });
