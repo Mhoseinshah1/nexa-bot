@@ -528,6 +528,8 @@ export interface ProviderUsage {
   readonly usedBytes: bigint;
   readonly totalBytes: bigint | null;
   readonly expiresAt: Date | null;
+  /** Fields absent from the source record. A normalized null can also mean explicitly unlimited. */
+  readonly omittedAllowanceFields?: readonly ('expiresAt' | 'totalBytes')[];
   /** Positive evidence of a manual disable, distinct from time or traffic exhaustion. */
   readonly disabled?: true;
   /**
