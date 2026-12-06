@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import {
   API_PREFIX,
   AUTH_ROUTES,
+  BROADCAST_MEDIA_MAX_BYTES,
   BROADCAST_ROUTES,
   BULK_OPERATION_ROUTES,
   SESSION_COOKIE_NAME,
@@ -149,6 +150,78 @@ describe('broadcast and mass-operation HTTP surface', () => {
     });
   });
 
+  it('rejects malformed or oversized media requests as client errors', async () => {
+    const created = await post(BROADCAST_ROUTES.create, owner, {
+      idempotencyKey: idem(),
+      title: 'Photo',
+      contentKind: 'PHOTO',
+      body: '',
+      audience: { version: 1 },
+    });
+    const { broadcast } = broadcastResponseSchema.parse(created.json());
+    const url = `${API_PREFIX}${BROADCAST_ROUTES.media(broadcast.id)}`;
+    const headers = { cookie: owner, origin: ORIGIN, 'content-type': 'application/json' };
+    const malformed = await inject({ method: 'POST', url, headers, payload: '{"mimeType":' });
+    const oversized = await inject({
+      method: 'POST',
+      url,
+      headers,
+      payload: JSON.stringify({ contentBase64: 'A'.repeat(2 * BROADCAST_MEDIA_MAX_BYTES) }),
+    });
+    expect([malformed.statusCode, oversized.statusCode]).toEqual([400, 413]);
+    for (const response of [malformed, oversized]) {
+      expect(response.json()).toMatchObject({
+        error: { kind: 'VALIDATION', correlationId: expect.any(String) },
+      });
+    }
+
+    const after = await get(`/broadcasts/${broadcast.id}`, owner);
+    expect(broadcastResponseSchema.parse(after.json()).broadcast).toMatchObject({
+      state: 'DRAFT',
+      version: broadcast.version,
+      media: null,
+    });
+  });
+
+  it('refuses invalid broadcast identifiers before PostgreSQL casts them', async () => {
+    const invalid = 'stale-draft';
+    const [details, history, preview, media, launch] = await Promise.all([
+      get(`/broadcasts/${invalid}`, owner),
+      get(`/broadcasts/${invalid}/history`, owner),
+      post(BROADCAST_ROUTES.preview(invalid), owner),
+      post(BROADCAST_ROUTES.media(invalid), owner, {
+        mimeType: 'image/png',
+        fileName: 'offer.png',
+        contentBase64: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString(
+          'base64',
+        ),
+      }),
+      post(BROADCAST_ROUTES.launch(invalid), owner, {
+        idempotencyKey: idem(),
+        mode: 'NOW',
+        scheduledAt: null,
+        expectedVersion: 1,
+        expectedDefinitionHash: 'a'.repeat(64),
+        expectedRecipients: 2,
+        expectedFingerprint: 'b'.repeat(64),
+        confirmed: true,
+        typedCount: null,
+      }),
+    ]);
+    for (const response of [details, history, preview, media, launch]) {
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({
+        error: {
+          code: 'request.invalid',
+          correlationId: expect.any(String),
+          details: { issues: [{ path: '' }] },
+        },
+      });
+    }
+
+    expect((await get(`/broadcasts/${invalid}`, '')).statusCode).toBe(401);
+  });
+
   it('composes, stages media, previews, launches and reports a broadcast', async () => {
     const created = await post(BROADCAST_ROUTES.create, owner, {
       idempotencyKey: idem(),
@@ -202,6 +275,11 @@ describe('broadcast and mass-operation HTTP surface', () => {
       (await get(`${BROADCAST_ROUTES.recipients(draft.id)}?state=PENDING`, observer)).json(),
     );
     expect(recipients.recipients).toHaveLength(2);
+    const invalidCursor = await get(
+      `${BROADCAST_ROUTES.recipients(draft.id)}?cursor=stale-recipient`,
+      observer,
+    );
+    expect(invalidCursor.statusCode).toBe(400);
 
     // A view-only role reads and cannot steer.
     expect((await post(BROADCAST_ROUTES.pause(draft.id), observer)).statusCode).toBe(403);

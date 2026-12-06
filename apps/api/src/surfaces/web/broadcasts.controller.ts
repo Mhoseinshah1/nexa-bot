@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import {
   API_PREFIX,
   BROADCAST_PAGE_DEFAULT,
@@ -27,6 +28,8 @@ import { authenticateAdmin, type adminActor } from './authenticated-request.js';
 import { singleValued } from './query.js';
 import { decodeKeysetCursor, encodeKeysetCursor } from './keyset-cursor.js';
 import type { BroadcastRecord } from '../../modules/commerce/broadcasts/application/ports.js';
+
+const broadcastIdSchema = z.guid();
 
 const EMPTY_COUNTS: BroadcastCounts = {
   total: 0,
@@ -101,18 +104,21 @@ export class BroadcastsController {
   }
 
   @Get(':id')
-  async one(@Req() request: FastifyRequest, @Param('id') id: string): Promise<BroadcastResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+  async one(
+    @Req() request: FastifyRequest,
+    @Param('id') rawId: string,
+  ): Promise<BroadcastResponse> {
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     return this.respond(scope, actor, await this.container.broadcasts.get(scope, actor, id));
   }
 
   @Post(':id/draft')
   async update(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
     @Body() body: unknown,
   ): Promise<BroadcastResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     const command = updateBroadcastRequestSchema.parse(body);
     const record = await this.container.broadcasts.update(scope, actor, id, {
       expectedVersion: command.expectedVersion,
@@ -131,10 +137,10 @@ export class BroadcastsController {
   @Post(':id/media')
   async media(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
     @Body() body: unknown,
   ): Promise<BroadcastResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     const command = uploadBroadcastMediaRequestSchema.parse(body);
     return this.respond(
       scope,
@@ -146,9 +152,9 @@ export class BroadcastsController {
   @Post(':id/media/remove')
   async removeMedia(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
   ): Promise<BroadcastResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     return this.respond(
       scope,
       actor,
@@ -160,28 +166,28 @@ export class BroadcastsController {
   @Post(':id/preview')
   async preview(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
   ): Promise<AudiencePreviewResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     return { preview: await this.container.broadcasts.preview(scope, actor, id) };
   }
 
   @Post(':id/test')
   async test(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
   ): Promise<BroadcastTestResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     return { outcome: await this.container.broadcasts.test(scope, actor, id) };
   }
 
   @Post(':id/launch')
   async launch(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
     @Body() body: unknown,
   ): Promise<BroadcastResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     const command = launchBroadcastRequestSchema.parse(body);
     const record = await this.container.broadcasts.launch(scope, actor, id, {
       idempotencyKey: command.idempotencyKey,
@@ -197,36 +203,39 @@ export class BroadcastsController {
   }
 
   @Post(':id/pause')
-  async pause(@Req() request: FastifyRequest, @Param('id') id: string): Promise<BroadcastResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+  async pause(
+    @Req() request: FastifyRequest,
+    @Param('id') rawId: string,
+  ): Promise<BroadcastResponse> {
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     return this.respond(scope, actor, await this.container.broadcasts.pause(scope, actor, id));
   }
 
   @Post(':id/resume')
   async resume(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
   ): Promise<BroadcastResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     return this.respond(scope, actor, await this.container.broadcasts.resume(scope, actor, id));
   }
 
   @Post(':id/cancel')
   async cancel(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
   ): Promise<BroadcastResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     return this.respond(scope, actor, await this.container.broadcasts.cancel(scope, actor, id));
   }
 
   @Post(':id/clear-preparation')
   async clearPreparation(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
     @Body() body: unknown,
   ): Promise<BroadcastResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     return this.respond(
       scope,
       actor,
@@ -242,9 +251,9 @@ export class BroadcastsController {
   @Post(':id/retry-failed')
   async retryFailed(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
   ): Promise<BroadcastResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     return this.respond(
       scope,
       actor,
@@ -255,16 +264,16 @@ export class BroadcastsController {
   @Get(':id/recipients')
   async recipients(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
     @Query() raw: Record<string, unknown>,
   ): Promise<BroadcastRecipientListResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     const query = broadcastRecipientListQuerySchema.parse(singleValued(raw));
     const limit = query.limit ?? BROADCAST_PAGE_DEFAULT;
     const rows = await this.container.broadcasts.recipients(scope, actor, id, {
       state: query.state ?? null,
       limit: limit + 1,
-      after: query.cursor ?? null,
+      after: query.cursor === undefined ? null : broadcastIdSchema.parse(query.cursor),
     });
     const page = rows.slice(0, limit);
     return {
@@ -288,9 +297,9 @@ export class BroadcastsController {
   @Get(':id/failures')
   async failures(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
   ): Promise<BroadcastFailureReasonsResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     return { reasons: [...(await this.container.broadcasts.failureReasons(scope, actor, id))] };
   }
 
@@ -298,9 +307,9 @@ export class BroadcastsController {
   @Get(':id/bots')
   async bots(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
   ): Promise<BroadcastBotDeliveryResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     const rows = await this.container.broadcasts.botDelivery(scope, actor, id);
     return {
       bots: rows.map((row) => ({
@@ -318,9 +327,9 @@ export class BroadcastsController {
   @Get(':id/history')
   async history(
     @Req() request: FastifyRequest,
-    @Param('id') id: string,
+    @Param('id') rawId: string,
   ): Promise<BroadcastHistoryResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor, id } = await this.authenticateBroadcastRequest(request, rawId);
     const { entries, truncated } = await this.container.broadcasts.history(scope, actor, id);
     return {
       truncated,
@@ -336,6 +345,11 @@ export class BroadcastsController {
         toState: row.toState,
       })),
     };
+  }
+
+  private async authenticateBroadcastRequest(request: FastifyRequest, rawId: string) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return { scope, actor, id: broadcastIdSchema.parse(rawId) };
   }
 
   private async respond(
