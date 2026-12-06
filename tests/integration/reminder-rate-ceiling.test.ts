@@ -87,6 +87,7 @@ describe('Round 4 PR-H: the reminder ceiling and the burst alarm', () => {
     windows: ReminderRateWindowStore = new DrizzleReminderRateWindowStore(),
     onSend?: (message: CustomerMessage) => Promise<void>,
     clock = at(ms),
+    useReminderRate = true,
   ): CustomerNotificationService {
     const db = ctx.container.database.db;
     const people = new DrizzleCustomerRepository(db);
@@ -126,13 +127,17 @@ describe('Round 4 PR-H: the reminder ceiling and the burst alarm', () => {
       uow: ctx.container.uow,
       clock,
       scopeIsActive: async () => true,
-      reminderRate: {
-        windows,
-        limits: async () => limits,
-        opsLog: ctx.container.opsLog,
-        raises: new DrizzleReminderRaiseCounter(),
-        isEnabled: async (_scope, key) => flagsOff.has(key) === false,
-      },
+      ...(useReminderRate
+        ? {
+            reminderRate: {
+              windows,
+              limits: async () => limits,
+              opsLog: ctx.container.opsLog,
+              raises: new DrizzleReminderRaiseCounter(),
+              isEnabled: async (_scope, key) => flagsOff.has(key) === false,
+            },
+          }
+        : {}),
       logger: { info: () => {}, error: () => {} },
     });
   }
@@ -377,6 +382,68 @@ describe('Round 4 PR-H: the reminder ceiling and the burst alarm', () => {
       spy.mockRestore();
     }
   });
+
+  it.each([false, true])(
+    'measures transactional latency during reminders (priority checks: %s)',
+    async (priorityChecks) => {
+      limits = { perMinute: 40, burstPerHour: 0 };
+      await raiseReminders(40);
+      const chatId = '95999996';
+      const customer = await fx.customer({ telegramUserId: chatId });
+      const repo = new DrizzleCustomerNotificationRepository(ctx.container.database.db);
+      const queued: number[] = [];
+      const waits: number[] = [];
+      let reminders = 0;
+      const lane = dispatcher(
+        base,
+        undefined,
+        async (message) => {
+          if (message.chatId === chatId) {
+            waits.push(Date.now() - queued[waits.length]!);
+          } else if (++reminders % 2 === 1) {
+            const now = new Date();
+            await ctx.container.uow.run(tenantA, (tx) =>
+              repo.enqueue(
+                tenantA,
+                {
+                  id: ctx.container.ids.uuid(),
+                  customerId: customer as UserId,
+                  botInstanceId: BOT_A,
+                  kind: 'ORDER_CANCELLED',
+                  subjectId: ctx.container.ids.uuid(),
+                },
+                now,
+                tx,
+              ),
+            );
+            queued.push(now.getTime());
+          }
+          await new Promise((resolve) => setTimeout(resolve, 120));
+        },
+        { now: () => new Date() },
+        priorityChecks,
+      );
+      await lane.deliverDue(tenantA, 200);
+      // An arrival in the final group is serviced by the next pass.
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      await lane.deliverDue(tenantA, 200);
+      expect(waits).toHaveLength(20);
+      expect(sends).toHaveLength(60);
+      expect(await pending()).toBe(0);
+      waits.sort((a, b) => a - b);
+      const at = (p: number) => waits[Math.ceil(p * waits.length) - 1];
+      process.stdout.write(
+        `reminder dispatch benchmark ${JSON.stringify({
+          priorityChecks,
+          samples: waits.length,
+          p50: at(0.5),
+          p95: at(0.95),
+          p99: at(0.99),
+        })}\n`,
+      );
+    },
+    60_000,
+  );
 
   it('opens one burst condition for the ERRORS topic, keeps it while the hour stays high, and closes it once an hour ends quiet', async () => {
     limits = { perMinute: 5, burstPerHour: 3 };
