@@ -59,6 +59,38 @@ describe('the cores the container is allowed', () => {
 
 describe('the memory the container may still use', () => {
   const MIB = 1024 * 1024;
+  it('charges dirty and writeback cache against the Worker memory limit', async () => {
+    const sample = files({
+      '/sys/fs/cgroup/memory.max': '809500672',
+      '/sys/fs/cgroup/memory.current': String(760 * MIB),
+      '/sys/fs/cgroup/memory.stat': [
+        `inactive_file ${240 * MIB}`,
+        `file_dirty ${124 * MIB}`,
+        `file_writeback ${24 * MIB}`,
+      ].join('\n'),
+    });
+    // At this limit the old calculation credited 252 MiB. Only 104 MiB is
+    // available after reserving the pages that still need I/O.
+    expect(await readCgroupAvailableMb(sample)).toBe(104);
+  });
+
+  it('uses hierarchical file counters on cgroup v1 and clamps the clean credit at zero', async () => {
+    expect(
+      await readCgroupAvailableMb(
+        files({
+          '/sys/fs/cgroup/memory/memory.limit_in_bytes': String(800 * MIB),
+          '/sys/fs/cgroup/memory/memory.usage_in_bytes': String(750 * MIB),
+          '/sys/fs/cgroup/memory/memory.stat': [
+            `inactive_file ${10 * MIB}`,
+            `total_inactive_file ${100 * MIB}`,
+            'dirty 0',
+            `total_dirty ${80 * MIB}`,
+            `total_writeback ${24 * MIB}`,
+          ].join('\n'),
+        }),
+      ),
+    ).toBe(50);
+  });
   it('is the limit less the non-reclaimable usage, and null with no limit', async () => {
     expect(parseCgroupBytes('max\n')).toBeNull();
     expect(parseCgroupBytes('9223372036854771712')).toBeNull();

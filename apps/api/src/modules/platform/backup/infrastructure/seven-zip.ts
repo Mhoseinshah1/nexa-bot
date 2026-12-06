@@ -19,7 +19,12 @@ import {
   type SevenZipLevel,
 } from './seven-zip-levels.js';
 import { resolveCpuLimit, startCpuThrottle, type CpuLimitProvider } from './cpu-quota.js';
-import { killedBySignal, toolOomKilled, wrapLowPriority } from './tool-process.js';
+import {
+  defaultLowPriorityPrefix,
+  killedBySignal,
+  toolOomKilled,
+  wrapLowPriority,
+} from './tool-process.js';
 import {
   KEY_BUNDLE_ENTRY,
   KEY_BUNDLE_MAX_BYTES,
@@ -161,8 +166,9 @@ async function run7z(input: {
 }): Promise<ChildResult> {
   assertOutsideTransaction('The 7-Zip subprocess');
   const cpuPercent = await resolveCpuLimit(input.cpuLimit, BACKUP_CPU_LIMIT_DEFAULT);
+  const prefix = input.lowPriorityPrefix ?? (await defaultLowPriorityPrefix());
   return new Promise((resolve, reject) => {
-    const wrapped = wrapLowPriority(input.binary, input.args, input.lowPriorityPrefix);
+    const wrapped = wrapLowPriority(input.binary, input.args, prefix);
     const child = spawn(wrapped.command, [...wrapped.args], {
       cwd: input.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],

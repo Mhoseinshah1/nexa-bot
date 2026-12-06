@@ -152,7 +152,11 @@ async function run(
    * observes the tool's state at the timeout, before the kill (bounded; its answer lands in the
    * error's `details.atTimeout`).
    */
-  watch?: { readonly processGroup?: boolean; readonly beforeKill?: () => Promise<unknown> },
+  watch?: {
+    readonly processGroup?: boolean;
+    readonly beforeKill?: () => Promise<unknown>;
+    readonly shutdownSignal?: AbortSignal | undefined;
+  },
 ): Promise<RunResult> {
   // `pg_dump` and `pg_restore` open their OWN connections to the database, and
   // a dump runs for as long as the database is large. Inside a transaction that
@@ -165,6 +169,8 @@ async function run(
       ? CPU_QUOTA_UNLIMITED
       : await resolveCpuLimit(lowPriority.cpuLimit, BACKUP_CPU_LIMIT_DEFAULT);
 
+  // Shutdown may have removed the workspace while we were resolving tool priorities.
+  watch?.shutdownSignal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const wrapped =
       lowPriority === undefined
@@ -469,12 +475,12 @@ export class PostgresDatabaseTools implements DatabaseTools, RestoreEngine {
     return env;
   }
 
-  private lowPriority(): {
+  private async lowPriority(): Promise<{
     readonly prefix: readonly string[];
     readonly cpuLimit?: CpuLimitProvider;
-  } {
+  }> {
     return {
-      prefix: this.options.lowPriorityPrefix ?? defaultLowPriorityPrefix(),
+      prefix: this.options.lowPriorityPrefix ?? (await defaultLowPriorityPrefix()),
       ...(this.options.cpuLimit === undefined ? {} : { cpuLimit: this.options.cpuLimit }),
     };
   }
@@ -543,7 +549,7 @@ export class PostgresDatabaseTools implements DatabaseTools, RestoreEngine {
    */
   async dump(
     destination: string,
-    options: { readonly uncompressed?: boolean } = {},
+    options: { readonly uncompressed?: boolean; readonly shutdownSignal?: AbortSignal } = {},
   ): Promise<DumpOutcome> {
     const databaseBytes = await this.databaseBytes();
     const timeoutMs = dumpTimeoutFor({ databaseBytes, capMs: this.options.dumpTimeoutMs });
@@ -573,9 +579,10 @@ export class PostgresDatabaseTools implements DatabaseTools, RestoreEngine {
       // `PGAPPNAME` names the dump's session, so the watchdog can find it.
       { ...this.env(this.databaseName), PGAPPNAME: applicationName },
       timeoutMs,
-      this.lowPriority(),
+      await this.lowPriority(),
       {
         processGroup: true,
+        shutdownSignal: options.shutdownSignal,
         beforeKill: async () => {
           sessions = await this.psqlJson(dumpSessionSql(applicationName), parseDumpSessions);
           return sessions;
@@ -798,7 +805,7 @@ export class PostgresDatabaseTools implements DatabaseTools, RestoreEngine {
       ],
       verifying ? { ...env, PGOPTIONS: VERIFY_RESTORE_PGOPTIONS } : env,
       this.options.restoreTimeoutMs,
-      verifying ? this.lowPriority() : undefined,
+      verifying ? await this.lowPriority() : undefined,
     );
     if (killedBySignal(restore.code, restore.signal)) {
       throw toolOomKilled('pg_restore', restore.code, restore.signal);

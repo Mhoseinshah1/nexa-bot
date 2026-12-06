@@ -172,6 +172,7 @@ export class NotificationDispatcher {
    * nothing being wrong.
    */
   private readonly progress: LoopProgress;
+  private networkWaitUntil: number | null = null;
   /** The tick currently running, so `stop` can wait for it. */
   private inFlight: Promise<unknown> | null = null;
   private windowStartedAt = 0;
@@ -311,7 +312,10 @@ export class NotificationDispatcher {
 
   /** Whether a pass or an individual delivery has made progress recently enough. */
   isFresh(nowMs: number): boolean {
-    return this.progress.isFresh(nowMs);
+    return (
+      this.progress.isFresh(nowMs) ||
+      (this.networkWaitUntil !== null && nowMs <= this.networkWaitUntil)
+    );
   }
 
   start(): void {
@@ -1045,14 +1049,33 @@ export class NotificationDispatcher {
     buttons: OutboundMessage['buttons'],
   ): Promise<TransportResult> {
     try {
-      const result = await this.transport.send({
-        destination,
-        text,
-        html,
-        tenantId: intent.tenantId,
-        ...(botInstanceId !== undefined ? { botInstanceId } : {}),
-        ...(buttons !== undefined && buttons.length > 0 ? { buttons } : {}),
-      });
+      const result = await this.transport.send(
+        {
+          destination,
+          text,
+          html,
+          tenantId: intent.tenantId,
+          ...(botInstanceId !== undefined ? { botInstanceId } : {}),
+          ...(buttons !== undefined && buttons.length > 0 ? { buttons } : {}),
+        },
+        (timeoutMs) => {
+          const now = this.clock.now().getTime();
+          if (this.running && this.progress.isFresh(now)) {
+            this.networkWaitUntil = now + timeoutMs;
+          }
+          return () => {
+            const endedAt = this.clock.now().getTime();
+            if (
+              this.running &&
+              this.networkWaitUntil !== null &&
+              endedAt <= this.networkWaitUntil
+            ) {
+              this.progress.record(endedAt);
+            }
+            this.networkWaitUntil = null;
+          };
+        },
+      );
       if (result.outcome === 'FAILED_RETRYABLE' && result.rateLimited === true) {
         // Nothing more leaves this process until Telegram's wait is over — or, when it named
         // none, until the current window closes. See `pausedUntil`.

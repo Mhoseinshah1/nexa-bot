@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { isNexaError } from '@nexa/contracts';
 import {
   loopStallReporterFor,
@@ -55,6 +56,24 @@ async function main(): Promise<void> {
   // work.
   // FIX-05: a stalled loop is also an operational condition, opened and closed here.
   const loopStalls = loopStallReporterFor(container, 'worker');
+  const eventLoopDelay = monitorEventLoopDelay({ resolution: 20 });
+  eventLoopDelay.enable();
+  let observedSince = performance.now();
+  const takePressure = (probeStarted: number) => {
+    const now = performance.now();
+    const pool = container.database.pool;
+    const sample = {
+      windowMs: Math.round(now - observedSince),
+      databaseProbeMs: Math.round(now - probeStarted),
+      eventLoopMaxMs: Math.round(eventLoopDelay.max / 1e6),
+      pool: container.database.checkoutPressure?.take(
+        Math.max(0, pool.waitingCount - pool.idleCount),
+      ),
+    };
+    observedSince = now;
+    eventLoopDelay.reset();
+    return sample;
+  };
   // Phase 6A PR-2: set once every loop below has been started (`workerHealthVerdict`).
   let loopsStarted = false;
   const heartbeat = startHeartbeat({
@@ -66,12 +85,23 @@ async function main(): Promise<void> {
     now: () => container.clock.now().getTime(),
     logger: container.logger,
     check: async () => {
+      const probeStarted = performance.now();
       try {
         await container.database.withClient((client) => client.query('SELECT 1'), {
           deadlineAt: Date.now() + config.WORKER_HEARTBEAT_INTERVAL_MS,
         });
       } catch {
+        container.logger.warn(takePressure(probeStarted), 'worker database heartbeat probe failed');
         return false;
+      }
+      const pressure = takePressure(probeStarted);
+      if (
+        pressure.databaseProbeMs >= 250 ||
+        pressure.eventLoopMaxMs >= 100 ||
+        (pressure.pool?.maxCheckoutMs ?? 0) >= 250 ||
+        (pressure.pool?.checkoutFailures ?? 0) > 0
+      ) {
+        container.logger.warn(pressure, 'worker resource contention');
       }
       // "The process exists" is not the claim this file is making, and until
       // now it very nearly was: a database round trip plus the backup
@@ -243,7 +273,7 @@ async function main(): Promise<void> {
       if (stalled.length > 0) {
         // Named, because "the worker is unhealthy" sends an operator looking at
         // the whole process when one loop is the answer.
-        container.logger.error({ stalled }, 'worker loops have stopped making progress');
+        container.logger.error({ stalled, pressure }, 'worker loops have stopped making progress');
         // R12 F2 (Codex P1 on #359): unhealthy, as before — but the liveness watchdog
         // exits the worker only when a loop has made no progress for its window PLUS
         // HEARTBEAT_LIVENESS_ALLOWANCE_MS. A loop tick progresses only when it completes,
@@ -266,6 +296,7 @@ async function main(): Promise<void> {
     exit: (code) => process.exit(code),
     close: async () => {
       heartbeat.stop();
+      eventLoopDelay.disable();
       // A clean stop is an operator's, not a crash: it must not count towards a storm.
       await restartWatch.stop();
       await container.shutdown();

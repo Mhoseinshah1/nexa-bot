@@ -3,6 +3,7 @@ import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { bindCheckoutsToScope, type ScopeEnforcement } from './database-scope.js';
 import { applyPgTypeParsers } from './pg-type-parsers.js';
 import { schema } from './schema.js';
+import { CheckoutPressure } from './checkout-pressure.js';
 
 export type Database = NodePgDatabase<typeof schema>;
 
@@ -38,6 +39,7 @@ export interface ClientOptions {
 export interface DatabaseHandle {
   readonly db: Database;
   readonly pool: Pool;
+  readonly checkoutPressure?: CheckoutPressure;
   withClient<T>(fn: (client: PoolClient) => Promise<T>, options?: ClientOptions): Promise<T>;
   /**
    * `withClient`, with the checkout wrapped as a query builder.
@@ -136,6 +138,7 @@ export interface PoolOptions {
    * the five-second bound.
    */
   readonly connectionTimeoutMs?: number;
+  readonly measureCheckout?: boolean;
 }
 
 export function createDatabase(
@@ -231,12 +234,15 @@ export function createDatabase(
   });
   // Every checkout — a transaction's, a bare-pool statement's, `withClient`'s — is bound
   // to the scope in force when it is asked for (`database-scope.ts`, ADR-0037).
-  const scoped = bindCheckoutsToScope(pool);
+  const checkoutPressure =
+    poolOptions.measureCheckout === true ? new CheckoutPressure() : undefined;
+  const scoped = bindCheckoutsToScope(pool, checkoutPressure);
   const db = drizzle(pool, { schema });
 
   return {
     db,
     pool,
+    ...(checkoutPressure === undefined ? {} : { checkoutPressure }),
     async withClient(fn, options) {
       const client = await pool.connect();
       const deadline = options?.deadlineAt;

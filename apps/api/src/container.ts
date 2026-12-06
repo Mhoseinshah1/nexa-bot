@@ -2244,7 +2244,7 @@ export function createContainer(
     config.DATABASE_POOL_MAX,
     databaseProfile.timeouts,
     onPoolError,
-    databaseProfile.pool,
+    { ...databaseProfile.pool, measureCheckout: role === 'worker' },
   );
   /*
    * The import roles' LEASE connection: the executor's heartbeat and release, on a pool the

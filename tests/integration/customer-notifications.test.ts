@@ -526,6 +526,21 @@ describe('the customer notification lane', () => {
     expect(sends).toHaveLength(1);
   });
 
+  it('records an unavailable recipient on the first attempt and leaves future notifications eligible', async () => {
+    const id = await customer(tenantA, '5095');
+    await enqueue(tenantA, id, 'SERVICE_ACTION_FAILED', ctx.container.ids.uuid());
+    outcomes = [{ outcome: 'REFUSED', reason: 'RECIPIENT_UNAVAILABLE' }];
+    expect((await sweep(lane())).failed).toBe(1);
+    expect(await rows(tenantA)).toEqual([
+      expect.objectContaining({ state: 'FAILED', attempts: 1, next_attempt_at: null }),
+    ]);
+    expect((await sweep(lane())).claimed).toBe(0);
+
+    await enqueue(tenantA, id, 'SERVICE_ACTION_FAILED', ctx.container.ids.uuid());
+    expect((await sweep(lane())).delivered).toBe(1);
+    expect(sends).toHaveLength(2);
+  });
+
   it('supersedes a notification whose fact stopped being true, without sending it', async () => {
     /*
      * ADR 0030 §3. `SERVICE_PROVISION_DELAYED` is the one kind with a precondition, and

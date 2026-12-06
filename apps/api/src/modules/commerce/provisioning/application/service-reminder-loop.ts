@@ -146,6 +146,10 @@ export class ServiceReminderLoop {
   async tick(): Promise<void> {
     if (this.running) return;
     this.running = true;
+    const startedAt = this.options.now();
+    let tenants = 0;
+    let expiry = 0;
+    let usage = 0;
     try {
       /*
        * Once per tenant (Phase 6A PR-6), each its own sweep in its own scope.
@@ -157,6 +161,9 @@ export class ServiceReminderLoop {
        */
       await forEachLoopTenant(this.options.scope, async (scope) => {
         const report = await this.sweep.runOnce(scope);
+        tenants += 1;
+        expiry += report.expiry;
+        usage += report.usage;
         if (report.expiry > 0 || report.usage > 0) {
           this.options.logger.info(
             { tenantId: scope.tenantId, ...report },
@@ -164,14 +171,22 @@ export class ServiceReminderLoop {
           );
         }
       });
-      this.progress.record(this.options.now());
+      const finishedAt = this.options.now();
+      this.progress.record(finishedAt);
+      this.options.logger.info(
+        { elapsedMs: Math.max(0, finishedAt - startedAt), tenants, expiry, usage },
+        'service reminder sweep completed',
+      );
     } catch (error: unknown) {
       /*
        * Swallowed so one bad pass does not kill the worker, and NOT recorded as
        * progress so readiness goes stale if every pass keeps failing. Those two
        * together are what make the heartbeat honest.
        */
-      this.options.logger.error({ error }, 'service reminder sweep failed');
+      this.options.logger.error(
+        { error, elapsedMs: Math.max(0, this.options.now() - startedAt), tenants },
+        'service reminder sweep failed',
+      );
     } finally {
       this.running = false;
     }

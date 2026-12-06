@@ -430,12 +430,8 @@ export interface CustomerSendResult {
   readonly outcome: CustomerSendOutcome;
   readonly retryAfterMs?: number;
   /**
-   * Why the MESSENGER refused, when it did so without asking Telegram.
-   *
-   * Present only with `REFUSED`, and only for a refusal decided here. A caller that
-   * arranged a caption Telegram would not take is told so before a request is spent,
-   * and can choose another arrangement — the file bare and the text beside it — rather
-   * than reading a 400 that names neither the field nor the bound.
+   * Present only with `REFUSED`. A local formatting limit can be corrected before
+   * sending. `RECIPIENT_UNAVAILABLE` is a definite Telegram rejection of this recipient.
    */
   readonly reason?: CustomerSendRefusal;
   /**
@@ -466,14 +462,10 @@ export interface CustomerMessageRef {
 }
 
 /**
- * The one local refusal today: an HTML caption over `TELEGRAM_CAPTION_MAX`.
- *
- * A plain-text caption is cut with a visible ellipsis instead (`boundCaption`), which
- * the receipt review relies on; an HTML one cannot be cut without risking a split tag,
- * and Telegram's answer to that is the same 400 as to a long one — so it is refused
- * whole, and the caller decides what to send instead.
+ * Reasons callers can act on. Recipient unavailability applies to this send only.
  */
-export type CustomerSendRefusal = 'CAPTION_OVER_BOUND' | 'NOT_EDITABLE' | 'TEXT_OVER_BOUND';
+export type CustomerSendRefusal =
+  'CAPTION_OVER_BOUND' | 'NOT_EDITABLE' | 'TEXT_OVER_BOUND' | 'RECIPIENT_UNAVAILABLE';
 
 /**
  * R3: one message a customer already has, rewritten in place — the service card after a

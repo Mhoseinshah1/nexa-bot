@@ -119,7 +119,10 @@ describe('a message over the Telegram bound', () => {
     respondWith([
       { status: 400, body: { ok: false, description: 'chat not found', error_code: 400 } },
     ]);
-    expect(await messenger.send(scope, message)).toEqual({ outcome: 'REFUSED' });
+    expect(await messenger.send(scope, message)).toEqual({
+      outcome: 'REFUSED',
+      reason: 'RECIPIENT_UNAVAILABLE',
+    });
     expect(calls).toHaveLength(1);
   });
 

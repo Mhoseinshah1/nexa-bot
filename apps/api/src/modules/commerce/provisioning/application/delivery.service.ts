@@ -710,7 +710,12 @@ export class DeliveryService {
           values: {},
         },
       });
-      if (sent.outcome !== 'DELIVERED' && sent.outcome !== 'REFUSED') return sent;
+      if (
+        sent.reason === 'RECIPIENT_UNAVAILABLE' ||
+        (sent.outcome !== 'DELIVERED' && sent.outcome !== 'REFUSED')
+      ) {
+        return sent;
+      }
     }
     return null;
   }
@@ -1176,7 +1181,12 @@ export class DeliveryService {
       ...photo,
       caption: { templateKey: 'bot.service.delivered_qr_caption', values: {} },
     });
-    if (qr.outcome !== 'DELIVERED' && qr.outcome !== 'REFUSED') return qr;
+    if (
+      qr.reason === 'RECIPIENT_UNAVAILABLE' ||
+      (qr.outcome !== 'DELIVERED' && qr.outcome !== 'REFUSED')
+    ) {
+      return qr;
+    }
     return this.deps.messenger.send(scope, card);
   }
 
@@ -1283,7 +1293,7 @@ export class DeliveryService {
         const sentTo = { chatId: card.chatId, botInstanceId: card.botInstanceId };
         const cardPhoto =
           mode === 'CARD_TEXT' ? null : await this.qrPhoto(scope, card, qr[0]?.text ?? sentUrl);
-        let overBound = false;
+        let photoResult: CustomerSendResult | null = null;
         if (cardPhoto !== null) {
           const single = await this.deps.messenger.sendFile(scope, {
             ...cardPhoto,
@@ -1301,17 +1311,24 @@ export class DeliveryService {
           }
           if (single.outcome === 'DELIVERED') await this.removeSupersededCard(scope, card);
           if (single.outcome !== 'REFUSED') return { result: single, sentTo };
-          overBound = single.reason === 'CAPTION_OVER_BOUND';
+          photoResult = single;
         }
-        const edited = await edit.call(this.deps.messenger, scope, {
-          chatId: card.chatId,
-          messageId: card.messageId,
-          botInstanceId: card.botInstanceId,
-          templateKey: rotatedKey,
-          values,
-          buttons: onCard,
-        });
-        if (overBound && cardPhoto !== null && edited.outcome === 'DELIVERED') {
+        const edited =
+          photoResult?.reason === 'RECIPIENT_UNAVAILABLE'
+            ? photoResult
+            : await edit.call(this.deps.messenger, scope, {
+                chatId: card.chatId,
+                messageId: card.messageId,
+                botInstanceId: card.botInstanceId,
+                templateKey: rotatedKey,
+                values,
+                buttons: onCard,
+              });
+        if (
+          photoResult?.reason === 'CAPTION_OVER_BOUND' &&
+          cardPhoto !== null &&
+          edited.outcome === 'DELIVERED'
+        ) {
           await this.deps.messenger
             .sendFile(scope, {
               ...cardPhoto,
@@ -1328,7 +1345,14 @@ export class DeliveryService {
           );
           return { result: edited };
         }
-        if (edited.outcome !== 'REFUSED') return { result: edited, sentTo };
+        if (
+          edited.outcome !== 'REFUSED' ||
+          (edited.reason === 'RECIPIENT_UNAVAILABLE' &&
+            sentTo.chatId === chatId &&
+            sentTo.botInstanceId === botInstanceId)
+        ) {
+          return { result: edited, sentTo };
+        }
       }
     }
     const text = {
@@ -1452,7 +1476,7 @@ export class DeliveryService {
         await this.removeSupersededCard(scope, card);
         return single;
       }
-      if (single.outcome !== 'REFUSED') return single;
+      if (single.outcome !== 'REFUSED' || single.reason === 'RECIPIENT_UNAVAILABLE') return single;
       const view = await this.linkViewOnCard(scope, service, card, sentUrl);
       if (single.reason === 'CAPTION_OVER_BOUND' && view.outcome === 'DELIVERED') {
         // The QR beneath the text view, best effort: the link is shown and recorded already.
@@ -1488,7 +1512,7 @@ export class DeliveryService {
         ...view,
         messageId: card.messageId,
       });
-      if (edited.outcome !== 'REFUSED') return edited;
+      if (edited.outcome !== 'REFUSED' || edited.reason === 'RECIPIENT_UNAVAILABLE') return edited;
     }
     return this.deps.messenger.send(scope, view);
   }

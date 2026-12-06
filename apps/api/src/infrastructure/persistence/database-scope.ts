@@ -1,8 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { performance } from 'node:perf_hooks';
 import { isSystemContext, systemContext, type ScopeContext } from '@nexa/contracts';
 import { sql, type SQL } from 'drizzle-orm';
 import type { Pool, PoolClient } from 'pg';
 import { SYSTEM_ROLE } from './row-level-security.js';
+import type { CheckoutPressure } from './checkout-pressure.js';
 
 /**
  * Which scope a database checkout runs for (ADR-0037).
@@ -103,7 +105,10 @@ interface Enforcement {
  * caller's first statement and outside any transaction, so a rollback cannot undo it.
  * A checkout whose scope could not be applied is DESTROYED, not returned to the pool.
  */
-export function bindCheckoutsToScope(pool: Pool): { enforcement(): Promise<ScopeEnforcement> } {
+export function bindCheckoutsToScope(
+  pool: Pool,
+  pressure?: CheckoutPressure,
+): { enforcement(): Promise<ScopeEnforcement> } {
   let enforcement: Promise<Enforcement> | undefined;
   const applied = new WeakMap<PoolClient, string>();
   const rawConnect = pool.connect.bind(pool) as () => Promise<PoolClient>;
@@ -119,8 +124,25 @@ export function bindCheckoutsToScope(pool: Pool): { enforcement(): Promise<Scope
     };
   };
 
+  const acquire =
+    pressure === undefined
+      ? rawConnect
+      : async (): Promise<PoolClient> => {
+          const started = performance.now();
+          let failed = true;
+          try {
+            const pending = rawConnect();
+            // pg-pool briefly queues an idle-client borrow before its next-tick handoff.
+            pressure.queued(Math.max(0, pool.waitingCount - pool.idleCount));
+            const client = await pending;
+            failed = false;
+            return client;
+          } finally {
+            pressure.completed(performance.now() - started, failed);
+          }
+        };
   const checkout = async (scope: ScopeContext | undefined): Promise<PoolClient> => {
-    const client = await rawConnect();
+    const client = await acquire();
     try {
       enforcement ??= detect(client);
       const resolved = await enforcement.catch((error: unknown) => {

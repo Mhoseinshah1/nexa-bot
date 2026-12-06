@@ -89,6 +89,91 @@ backoff and maximum quote age still apply. The currency and amount on an issued 
 snapshotted, so continue provider inquiry and pending-payment reconciliation during a quote
 outage. See the [FX provider audit](fx-audit.md#8-round-8-2026-10-24-tabdeal-bitpin-ramzinex-wallex-on-hectorwebv1markets).
 
+## Worker watchdog and periodic work
+
+The watchdog's `notification-dispatcher` name refers to operations-group messages.
+Customer notification latency comes from a different queue. Its queued duration measures
+from row creation through the start of handling, so also check the attempt and any deferral.
+Repeated watchdog lines count health samples. Check the restart count and worker uptime
+before drawing conclusions about the number or duration of incidents.
+
+The customer queue polls every two seconds. It sends due transactional messages before
+locking the reminder rate window. It reserves room within the pass limit for newly due
+transactional work and checks for it between groups of up to eight reminder sends while
+capacity remains. The per-tenant reminder ceiling still applies. PostgreSQL lock and
+query waits and Telegram timeouts can extend the actual time between checks.
+
+The default operations poll interval is 2 seconds, with a 6-second progress window. An
+active Telegram HTTP request can legitimately wait up to the configured send timeout
+(10 seconds by default). The dispatcher uses the request's deadline while it is on the
+wire. A hung request becomes stale when the deadline and ordinary progress window expire.
+Claiming, looking up a token, rendering and recording the outcome remain under the ordinary
+watchdog. The existing liveness allowance still applies.
+
+Service reminders and backup housekeeping both run on 15-minute cadences. Compare the
+UTC timestamps and `elapsedMs` fields of `service reminder sweep completed` and
+`backup housekeeping pass finished` with watchdog samples and customer notification
+latency. The reminder aggregate also records completed tenants and the number of raised
+reminders, including passes that raised none. Scheduled backups can add separate file I/O.
+
+Run [the read-only contention sampler](diagnostics/worker-contention.sh) on the Nexa host
+using an account with Docker access. It collects one 16-minute window, grouping active
+PostgreSQL waits without including query text. The worker's contention logs show the peak
+number of pool waiters and longest checkout observed in each heartbeat window, alongside the
+end-to-end database heartbeat probe and event-loop timings. A long checkout includes connection setup when a new
+connection is needed. The sampler also captures cgroup reclaim and I/O counters so their deltas
+can be aligned with the warning timestamps.
+
+On the Worker, an installation backup writes a dump, reads it for its checksum and seal,
+then scans the sealed archive for part hashes. Verification writes an extracted dump and
+reads it through `pg_restore`. The scratch PostgreSQL server has its own memory limit when
+`backup-verify` is configured, while the client tools and workspace I/O still run in the
+Worker. Hosted archives and exports can also write to the backup volume. Housekeeping
+normally scans metadata and unlinks files. Each completed installation backup stage logs
+its elapsed time and trigger so its interval can be matched against the sampler.
+
+The compression budget credits clean inactive file cache after reserving dirty and
+writeback pages. The original dump is unlinked after sealing, before the archive part
+scan. The encrypted archive still has to pass the real restore check before delivery.
+The first tool-priority capability probes run asynchronously, alongside the Worker's
+normal timers. Later tool invocations reuse the probe result.
+
+Capture a short sequence of read-only cgroup v2 samples around a recurrence, using the
+worker's actual cgroup. Compare deltas in `memory.events` and the file/anon,
+`pgscan_direct` and `workingset_refault_file` fields in `memory.stat`. Compare those
+with `memory.current`, `memory.pressure`, `io.stat`, host availability and the timed
+worker log lines. A rise in `memory.events:max` records limit encounters. Reclaim counters,
+pressure and the workload timeline help establish whether those encounters coincide with
+queue delays. Healthy host memory can coexist with reclaim in a capped container.
+
+## Telegram recipient and channel failures
+
+Explicit private-chat refusals such as `bot was blocked by the user` remain terminal for
+that send and count as recipient failures. They leave the customer account and the bot's
+send-health condition alone. Ambiguous Telegram authorization errors and revoked tokens
+still appear in the bot's health conditions. Check the sanitized error code and whether an
+authorized test recipient can receive a message.
+
+Give the receiving bot administrator access to each required channel and verify its
+configured channel ID or handle. An unavailable or malformed membership lookup follows
+the existing fail-open policy for that channel. A valid reply from all required channels
+or removal of the last required channel can resolve the alert. Cached membership may
+still authorize a customer during a transient outage.
+
+## TonPays Telegram timeouts
+
+The default request timeout is 15 seconds. A timeout on invoice creation or cancellation
+leaves the outcome unknown. Review the attempt and its provider order reference with the
+provider or through the existing reconciliation workflow before taking financial action.
+A lost create can be missing a provider invoice ID. A lost cancel brings forward inquiry
+on the existing invoice. The worker does not automatically re-send a write whose result it
+lost. The call budget is per tenant and provider. Traffic to other providers can proceed
+when a provider reaches its cap. A full single-provider batch reserves a turn for a
+different provider when one is due. Provider requests within a gateway pass still run
+in bounded serial batches, so a series of network timeouts can lengthen the pass.
+Use the provider's logs and route health to diagnose the timeout before declaring an
+outage.
+
 ## Credentials that may have appeared in logs
 
 Limit access to affected Caddy/container logs and exports. Preserve the incident evidence under

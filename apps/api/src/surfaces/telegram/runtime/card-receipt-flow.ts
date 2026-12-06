@@ -1215,6 +1215,7 @@ export async function settleReceiptPrompt(
   actor: ActorContext,
   target: TelegramWizardRecord,
   prompt: { readonly customerId: string; readonly paymentId: string },
+  canContactRecipient: boolean,
 ): Promise<void> {
   const state = rt.deps.messageState;
   if (state === undefined) return;
@@ -1228,7 +1229,7 @@ export async function settleReceiptPrompt(
   );
   if (!filed) return;
   const moved = await state.moveAll(scope, actor, where, ['RECEIPT_WAIT'], 'RECEIPT_REVIEW');
-  if (moved.length === 0) return;
+  if (moved.length === 0 || !canContactRecipient) return;
   const values = await receiptInvoiceFinalValues(
     rt,
     scope,

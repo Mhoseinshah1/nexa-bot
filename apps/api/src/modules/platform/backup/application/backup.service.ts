@@ -327,6 +327,7 @@ export class BackupService {
   private leaseRunId: string | null = null;
   /** The workspace of the run this process is executing, for `discardInFlightPlaintext`. */
   private activeWorkspace: BackupWorkspace | null = null;
+  private readonly shutdown = new AbortController();
 
   constructor(private readonly deps: BackupServiceDeps) {}
 
@@ -346,6 +347,7 @@ export class BackupService {
    * never a false verification. Returns what could not be removed.
    */
   async discardInFlightPlaintext(): Promise<readonly string[]> {
+    this.shutdown.abort();
     const workspace = this.activeWorkspace;
     if (workspace === null) return [];
     return workspace.discardPlaintext();
@@ -487,10 +489,16 @@ export class BackupService {
     // How long each stage took (Round 5B): a lap closes the stage that just ended.
     const phaseDurationsMs: BackupPhaseDurationsMs = {};
     let lapStartedAt = startedAt.getTime();
-    const lap = (finished: BackupStage): void => {
+    const lap = (finished: BackupStage, completed = true): void => {
       const at = this.deps.clock.now().getTime();
       phaseDurationsMs[finished] = Math.max(0, at - lapStartedAt);
       lapStartedAt = at;
+      if (completed) {
+        this.deps.logger.info(
+          { stage: finished, trigger, elapsedMs: phaseDurationsMs[finished] },
+          'backup stage completed',
+        );
+      }
     };
     /*
      * Created INSIDE the recorded region, because creating it can fail.
@@ -560,6 +568,7 @@ export class BackupService {
       await this.assertDiskRoom();
       const dump = await this.deps.tools.dump(workspace.dumpPath, {
         uncompressed: plannedFormat === 'SEVEN_ZIP',
+        shutdownSignal: this.shutdown.signal,
       });
       lap('DUMP');
 
@@ -574,7 +583,6 @@ export class BackupService {
       const digest = await this.deps.archiver.checksum(workspace.dumpPath);
       checksum = digest.checksum;
       dumpBytes = BigInt(digest.bytes);
-      lap('CHECKSUM');
       if (digest.bytes === 0) {
         // pg_dump can exit zero having written nothing if its output was
         // redirected somewhere unwritable in an unusual way. An empty dump
@@ -586,6 +594,7 @@ export class BackupService {
           message: 'The dump is empty. A zero-byte archive restores cleanly and holds nothing.',
         });
       }
+      lap('CHECKSUM');
 
       const manifest: BackupManifest = {
         manifestVersion: 1,
@@ -629,6 +638,10 @@ export class BackupService {
       archiveFormat = sealed.format ?? 'NXB';
       archiveSealId = sealed.passwordId ?? null;
       const archivePath = sealed.archivePath ?? workspace.archivePath;
+      // The archive is sealed and subsequent steps only read it. Drop the original
+      // dump before hashing the archive so the full part scan can reuse that cache.
+      // Cleanup failures still surface with the rest of the leftovers at CLEANUP.
+      const sealedLeft = await workspace.discardPlaintext();
       // The parts: ranges of THIS file, each with its own SHA-256, planned before the
       // verification so that a failure to read the archive fails the run, not the delivery.
       const parts = await this.deps.parts.plan({
@@ -636,11 +649,6 @@ export class BackupService {
         filename: archiveFilename(id, startedAt, archiveFormat),
       });
       partCount = parts.length;
-      // The sealed archive holds the dump now and the checksum was taken before it, so
-      // the plaintext dump goes BEFORE the verification decrypts a second copy: an
-      // uncompressed (E4) dump is the database's size, and two at once is the disk's
-      // worst moment. What could not be removed is reported with the rest at CLEANUP.
-      const sealedLeft = await workspace.discardPlaintext();
       lap('ENCRYPT');
 
       // ---- VERIFY_RESTORE --------------------------------------------------
@@ -863,7 +871,7 @@ export class BackupService {
       discarded = true;
       if (leftovers.length > 0) await this.reportCleanup(id, 'FAILED', leftovers.length, quiet);
       // The stage that failed is timed up to the failure; stages after it are absent.
-      lap(stage);
+      lap(stage, false);
       await this.deps.runs.finish({
         id,
         leaseOwner: this.deps.leaseOwner,

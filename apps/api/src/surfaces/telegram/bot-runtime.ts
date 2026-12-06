@@ -889,7 +889,7 @@ export class BotRuntime {
             },
           });
         }
-        if (led.outcome === 'REFUSED') {
+        if (led.outcome === 'REFUSED' && led.reason !== 'RECIPIENT_UNAVAILABLE') {
           led = await this.deps.messenger.send(scope, {
             chatId,
             templateKey: lead.caption.key,
@@ -984,7 +984,13 @@ export class BotRuntime {
         source: { kind: 'FILE_ID', fileId: reply.media.fileId },
       });
     }
-    if (reply.media !== undefined && sent.outcome === 'REFUSED') sent = await asText();
+    if (
+      reply.media !== undefined &&
+      sent.outcome === 'REFUSED' &&
+      (sent.reason !== 'RECIPIENT_UNAVAILABLE' || reply.media.botInstanceId !== input.botInstanceId)
+    ) {
+      sent = await asText();
+    }
     /*
      * R2: a new message that IS a wizard screen or a review message is recorded against its
      * Telegram id, so the next tap on it — or the decision taken on it — edits it in place.
@@ -2947,17 +2953,17 @@ export class BotRuntime {
       },
       !typed && origin !== null && origin.media,
     );
-    if (edited.outcome === 'REFUSED' && reply.editOnly === true) {
-      await this.deps.messenger
-        .clearButtons?.(scope, {
-          chatId: target.chatId,
-          messageId: target.messageId,
-          botInstanceId: target.botInstanceId,
-        })
-        .catch(() => undefined);
-      return edited.outcome;
-    }
-    if (edited.outcome === 'REFUSED') {
+    if (edited.outcome === 'REFUSED' && edited.reason !== 'RECIPIENT_UNAVAILABLE') {
+      if (reply.editOnly === true) {
+        await this.deps.messenger
+          .clearButtons?.(scope, {
+            chatId: target.chatId,
+            messageId: target.messageId,
+            botInstanceId: target.botInstanceId,
+          })
+          .catch(() => undefined);
+        return edited.outcome;
+      }
       edited = await this.deps.messenger.send(scope, {
         chatId: target.chatId,
         templateKey: reply.key,
@@ -2996,8 +3002,17 @@ export class BotRuntime {
      * of this turn and the worker moves the mark first edits the message into the invoice or
      * the attempt's end, so neither waits for a status-check tap.
      */
-    if (prompt !== null)
-      await cardReceiptFlow.settleReceiptPrompt(this, scope, actor, target, prompt);
+    const canContactRecipient = edited.reason !== 'RECIPIENT_UNAVAILABLE';
+    if (prompt !== null) {
+      await cardReceiptFlow.settleReceiptPrompt(
+        this,
+        scope,
+        actor,
+        target,
+        prompt,
+        canContactRecipient,
+      );
+    }
     if (loading && directive.paymentId != null) {
       await state.moveAll(
         scope,
@@ -3006,7 +3021,7 @@ export class BotRuntime {
         ['INVOICE_LOADING'],
         'INVOICE_PENDING',
       );
-      await this.deps.invoiceScreens?.refresh(scope, directive.paymentId);
+      if (canContactRecipient) await this.deps.invoiceScreens?.refresh(scope, directive.paymentId);
     }
     return edited.outcome;
   }
@@ -3133,7 +3148,7 @@ export class BotRuntime {
         : {}),
       ...(reply.buttons.length === 0 ? {} : { buttons: reply.buttons }),
     });
-    if (sent.outcome !== 'REFUSED') return sent;
+    if (sent.outcome !== 'REFUSED' || sent.reason === 'RECIPIENT_UNAVAILABLE') return sent;
     /*
      * Over the caption bound the file goes bare and the words follow as their own text; any
      * other refusal sends the words alone. A bare file's own outcome is decorative here.
@@ -3178,7 +3193,11 @@ export class BotRuntime {
       values: reply.values,
       buttons: reply.buttons,
     });
-    return edited.outcome === 'REFUSED' && reply.editOnly !== true ? asText() : edited;
+    return edited.outcome === 'REFUSED' &&
+      edited.reason !== 'RECIPIENT_UNAVAILABLE' &&
+      reply.editOnly !== true
+      ? asText()
+      : edited;
   }
 }
 

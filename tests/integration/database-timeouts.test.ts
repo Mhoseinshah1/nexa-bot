@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { createTestContext, type TestContext } from './harness';
+import { createDatabase } from '../../apps/api/src/infrastructure/persistence/database';
 
 /**
  * This branch made the tenant row the serialization boundary for every
@@ -25,6 +26,41 @@ describe('database connections wait under a bound', () => {
 
   afterAll(async () => {
     await ctx.close();
+  });
+
+  it('retains a pool queue peak after it drains and reports failed checkouts', async () => {
+    const handle = createDatabase(ctx.container.config.DATABASE_URL, 1, undefined, undefined, {
+      measureCheckout: true,
+      connectionTimeoutMs: 1_000,
+    });
+    const pressure = handle.checkoutPressure!;
+    const held = await handle.pool.connect();
+    try {
+      pressure.take(handle.pool.waitingCount);
+      const rejected = handle.pool.connect().then(
+        (client) => {
+          client.release();
+          return false;
+        },
+        () => true,
+      );
+      expect(await rejected).toBe(true);
+      expect(handle.pool.waitingCount).toBe(0);
+      expect(pressure.take(handle.pool.waitingCount)).toMatchObject({
+        peakWaiting: 1,
+        checkoutFailures: 1,
+        checkouts: 1,
+      });
+      expect(pressure.take(0)).toEqual({
+        peakWaiting: 0,
+        checkoutFailures: 0,
+        checkouts: 0,
+        maxCheckoutMs: 0,
+      });
+    } finally {
+      held.release();
+      await handle.close();
+    }
   });
 
   it('applies the configured timeouts to every pooled connection', async () => {
