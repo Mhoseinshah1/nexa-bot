@@ -59,7 +59,10 @@ export interface DatabaseTools {
    * Custom-format dump of the whole database to `destination`. `uncompressed` (E4) when
    * the archive itself compresses — the 7-Zip container.
    */
-  dump(destination: string, options?: { readonly uncompressed?: boolean }): Promise<DumpOutcome>;
+  dump(
+    destination: string,
+    options?: { readonly uncompressed?: boolean; readonly shutdownSignal?: AbortSignal },
+  ): Promise<DumpOutcome>;
   /**
    * Creates an EMPTY scratch database, restores `dumpPath` into it, checks that
    * something arrived, and drops it. Never touches the live database.

@@ -327,6 +327,7 @@ export class BackupService {
   private leaseRunId: string | null = null;
   /** The workspace of the run this process is executing, for `discardInFlightPlaintext`. */
   private activeWorkspace: BackupWorkspace | null = null;
+  private readonly shutdown = new AbortController();
 
   constructor(private readonly deps: BackupServiceDeps) {}
 
@@ -346,6 +347,7 @@ export class BackupService {
    * never a false verification. Returns what could not be removed.
    */
   async discardInFlightPlaintext(): Promise<readonly string[]> {
+    this.shutdown.abort();
     const workspace = this.activeWorkspace;
     if (workspace === null) return [];
     return workspace.discardPlaintext();
@@ -566,6 +568,7 @@ export class BackupService {
       await this.assertDiskRoom();
       const dump = await this.deps.tools.dump(workspace.dumpPath, {
         uncompressed: plannedFormat === 'SEVEN_ZIP',
+        shutdownSignal: this.shutdown.signal,
       });
       lap('DUMP');
 
@@ -580,7 +583,6 @@ export class BackupService {
       const digest = await this.deps.archiver.checksum(workspace.dumpPath);
       checksum = digest.checksum;
       dumpBytes = BigInt(digest.bytes);
-      lap('CHECKSUM');
       if (digest.bytes === 0) {
         // pg_dump can exit zero having written nothing if its output was
         // redirected somewhere unwritable in an unusual way. An empty dump
@@ -592,6 +594,7 @@ export class BackupService {
           message: 'The dump is empty. A zero-byte archive restores cleanly and holds nothing.',
         });
       }
+      lap('CHECKSUM');
 
       const manifest: BackupManifest = {
         manifestVersion: 1,

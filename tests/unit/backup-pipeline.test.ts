@@ -800,13 +800,18 @@ describe('the backup pipeline', () => {
   });
 
   it('fails a zero-byte dump rather than encrypting and delivering it', async () => {
-    const h = harness();
+    const info = vi.fn();
+    const h = harness({ logger: { info, warn() {}, error() {} } });
     h.state.dumpBytes = 0;
 
     const run = await completed(h);
     expect(run.state).toBe('FAILED');
     expect(run.stage).toBe('CHECKSUM');
     expect(h.state.deliveredDocument).toBeNull();
+    expect(info).not.toHaveBeenCalledWith(
+      expect.objectContaining({ stage: 'CHECKSUM' }),
+      'backup stage completed',
+    );
   });
 
   it('removes the plaintext dump before delivery, and everything on failure', async () => {

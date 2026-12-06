@@ -326,7 +326,7 @@ describe('the PostgreSQL tools under a low-priority wrapper', () => {
     return path;
   }
 
-  async function tools(pgDump = 'exit 0') {
+  async function tools(pgDump = 'exit 0', cpuLimit?: () => Promise<number>) {
     await script('psql', 'echo 0');
     await script(
       'pg_restore',
@@ -348,6 +348,7 @@ describe('the PostgreSQL tools under a low-priority wrapper', () => {
       binDir: dir,
       migratorEntrypoint: '/nonexistent',
       lowPriorityPrefix: [wrapper, 'low-priority'],
+      cpuLimit,
     });
   }
 
@@ -413,6 +414,19 @@ describe('the PostgreSQL tools under a low-priority wrapper', () => {
     const wrapped = (await readFile(join(dir, 'wrapped.log'), 'utf8')).split('\n');
     expect(wrapped[0]).toBe('low-priority');
     expect(wrapped[1]).toBe(join(dir, 'pg_dump'));
+  });
+
+  it('does not open a new dump after shutdown during priority resolution', async () => {
+    const shutdown = new AbortController();
+    const dumper = await tools('exit 0', async () => {
+      shutdown.abort();
+      return 100;
+    });
+
+    await expect(
+      dumper.dump('/tmp/out.dump', { shutdownSignal: shutdown.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(stat(join(dir, 'dump.log'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('records a pg_dump the kernel killed as an out-of-memory failure', async () => {
