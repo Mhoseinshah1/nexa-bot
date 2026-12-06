@@ -1332,16 +1332,17 @@ export class ProvisionerService {
 
     if (!created.ok) {
       /*
-       * WP15 G7: a 409 is the NAME taken, and that is a refusal — unless this service has
-       * durable provenance from an EARLIER create the panel accepted, in which case the
-       * name is very probably held by our own account and a READ must decide. Refunding
-       * then would give money back for an account the customer is holding.
+       * The status alone does not say what conflicted or whose account exists. If an
+       * earlier create for this service was accepted, a read must settle that earlier
+       * outcome before a refusal can lead to a refund (WP15 G7).
        */
-      const conflictOnOwnName =
+      const conflictAfterAcceptedCreate =
         created.failure === 'PROVIDER_REFUSED' &&
         created.status === 409 &&
         (await this.deps.operations.hasCreateProvenance(scope, service.id));
-      const outcome = conflictOnOwnName ? 'UNKNOWN' : outcomeFor(created.failure, operation.type);
+      const outcome = conflictAfterAcceptedCreate
+        ? 'UNKNOWN'
+        : outcomeFor(created.failure, operation.type);
       await this.persistFailure(
         scope,
         operation,
@@ -3273,23 +3274,22 @@ export class ProvisionerService {
       if (!looked.ok) {
         return again(failureNote(looked.failure, looked.status, looked.detail));
       }
-      // A record without its figures is an incomplete answer, not a verdict (G5).
-      if (looked.found && looked.usage === null) {
-        return again('the account answered without usage');
-      }
-      // These add-ons buy finite targets. A missing or unlimited read-back cannot
-      // settle a lost write on an account that previously had a finite entitlement.
-      if (
-        looked.found &&
-        looked.usage !== null &&
-        ((operation.type === 'ADD_TIME' &&
+      if (looked.found) {
+        const usage = looked.usage;
+        if (usage === null) return again('the account answered without usage');
+        const timeIncomplete =
           target.expiresAt !== null &&
-          looked.usage.expiresAt === null) ||
-          (operation.type === 'ADD_TRAFFIC' &&
-            (target.trafficLimitBytes ?? 0n) > 0n &&
-            looked.usage.totalBytes === null))
-      ) {
-        return again('the account answered without the finite add-on target');
+          (usage.omittedAllowanceFields?.includes('expiresAt') === true ||
+            (operation.type === 'ADD_TIME' && usage.expiresAt === null));
+        const trafficIncomplete =
+          target.trafficLimitBytes !== null &&
+          (usage.omittedAllowanceFields?.includes('totalBytes') === true ||
+            (operation.type === 'ADD_TRAFFIC' &&
+              target.trafficLimitBytes > 0n &&
+              usage.totalBytes === null));
+        if (timeIncomplete || trafficIncomplete) {
+          return again('the account answered without the allowance figures needed to verify');
+        }
       }
       found = {
         found: looked.found,

@@ -1224,6 +1224,22 @@ describe('RickPanel numeric fields are normalised once, at the adapter', () => {
       detail: 'VALUE_MALFORMED',
     });
   });
+
+  it('requires an unlimited traffic echo to be explicit', async () => {
+    users.set(REF.username, userRecord(REF.username));
+    const plan = { expiresAt: new Date('2028-01-01T00:00:00.000Z'), trafficLimitBytes: 0n };
+    shapeRecord = (held) => ({ ...held, data_limit: undefined });
+    expect(await adapter().applyAllowance(target(), http(), REF, plan)).toMatchObject({
+      ok: false,
+      failure: 'MALFORMED_RESPONSE',
+    });
+
+    shapeRecord = (held) => ({ ...held, data_limit: null });
+    expect(await adapter().applyAllowance(target(), http(), REF, plan)).toMatchObject({
+      ok: true,
+      found: true,
+    });
+  });
 });
 
 describe('RickPanel create provenance (WP15 G7)', () => {

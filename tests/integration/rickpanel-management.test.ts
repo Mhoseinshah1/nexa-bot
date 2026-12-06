@@ -1068,6 +1068,36 @@ describe('RickPanel service management through the application layer', () => {
     expect(panel.putCalls(), 'and the write was never replayed').toBe(1);
   });
 
+  it('waits for complete finite renewal evidence before refunding or recording success', async () => {
+    const { service } = await fundedRenewal('renew-partial-lookup');
+    panel.lostPutAnswers = 1;
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect((await operationOf(service.id, 'RENEW'))?.state).toBe('UNKNOWN');
+
+    panel.userReadExtras['expire'] = undefined;
+    panel.userReadExtras['data_limit'] = 1;
+    await makeVerificationDue();
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect((await operationOf(service.id, 'RENEW'))?.state).toBe('UNKNOWN');
+    expect(await refunds()).toHaveLength(0);
+
+    delete panel.userReadExtras['expire'];
+    panel.userReadExtras['data_limit'] = undefined;
+    await makeVerificationDue();
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect((await operationOf(service.id, 'RENEW'))?.state).toBe('UNKNOWN');
+    expect(await refunds()).toHaveLength(0);
+
+    panel.userReadExtras['expire'] = null;
+    panel.userReadExtras['data_limit'] = '0';
+    await makeVerificationDue();
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect((await operationOf(service.id, 'RENEW'))?.state).toBe('SUCCEEDED');
+    expect(await refunds()).toHaveLength(0);
+    expect(panel.putCalls()).toBe(1);
+    expectAgreement(await reload(service.id));
+  });
+
   it('stops after a bounded number of reads, refunds nothing, and tells an operator (WP15 G2)', async () => {
     const { service } = await fundedRenewal('renew-unreadable');
     panel.unappliedPutFailures = 1;
