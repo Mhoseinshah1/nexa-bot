@@ -302,6 +302,7 @@ interface Harness {
     openedChecksum: string | null;
     sealFails: boolean;
     plaintextRemoved: boolean;
+    plaintextRemovedBeforePlanning: boolean;
     everythingRemoved: boolean;
     deliveredDocument: { caption: string; filename: string } | null;
     /** Every document sent, in order, with its range (E4). */
@@ -389,6 +390,7 @@ function harness(
     openedChecksum: null,
     sealFails: false,
     plaintextRemoved: false,
+    plaintextRemovedBeforePlanning: false,
     everythingRemoved: false,
     deliveredDocument: null,
     documents: [],
@@ -593,6 +595,7 @@ function harness(
     // The planner's arithmetic, without a file: ranges of `archiveBytes` at `partBytes`.
     parts: {
       async plan(input) {
+        state.plaintextRemovedBeforePlanning = state.plaintextRemoved;
         const count = Math.max(1, Math.ceil(state.archiveBytes / state.partBytes));
         return Array.from({ length: count }, (_, index) => {
           const start = index * state.partBytes;
@@ -639,6 +642,7 @@ describe('the backup pipeline', () => {
     expect(run.verifiedAt).not.toBeNull();
     expect(run.deliveryState).toBe('SUCCEEDED');
     expect(run.cleanupOk).toBe(true);
+    expect(h.state.plaintextRemovedBeforePlanning).toBe(true);
   });
 
   it('deliver: false keeps a verified archive on the server and sends nothing (Mirza restore)', async () => {

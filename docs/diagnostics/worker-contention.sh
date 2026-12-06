@@ -46,11 +46,11 @@ docker logs --since "$started" "$worker" 2>&1 | jq -Rc '
   select(.msg as $msg | [
     "worker loops have stopped making progress", "worker resource contention",
     "worker database heartbeat probe failed", "service reminder sweep completed",
-    "backup housekeeping pass finished", "customer notification latency",
+    "backup housekeeping pass finished", "backup stage completed", "customer notification latency",
     "customer notification waited longer than expected"
   ] | index($msg)) |
   {time,msg,stalled,pressure,windowMs,databaseProbeMs,eventLoopMaxMs,pool,elapsedMs,
-   tenants,expiry,usage,queuedMs,totalMs,sendMs,kind,outcome} |
+   tenants,expiry,usage,queuedMs,totalMs,sendMs,kind,outcome,stage,trigger} |
   with_entries(select(.value != null))
 '
 if (( pg_status || cgroup_status )); then

@@ -491,6 +491,10 @@ export class BackupService {
       const at = this.deps.clock.now().getTime();
       phaseDurationsMs[finished] = Math.max(0, at - lapStartedAt);
       lapStartedAt = at;
+      this.deps.logger.info(
+        { stage: finished, trigger, elapsedMs: phaseDurationsMs[finished] },
+        'backup stage completed',
+      );
     };
     /*
      * Created INSIDE the recorded region, because creating it can fail.
@@ -629,6 +633,10 @@ export class BackupService {
       archiveFormat = sealed.format ?? 'NXB';
       archiveSealId = sealed.passwordId ?? null;
       const archivePath = sealed.archivePath ?? workspace.archivePath;
+      // The archive is sealed and subsequent steps only read it. Drop the original
+      // dump before hashing the archive so the full part scan can reuse that cache.
+      // Cleanup failures still surface with the rest of the leftovers at CLEANUP.
+      const sealedLeft = await workspace.discardPlaintext();
       // The parts: ranges of THIS file, each with its own SHA-256, planned before the
       // verification so that a failure to read the archive fails the run, not the delivery.
       const parts = await this.deps.parts.plan({
@@ -636,11 +644,6 @@ export class BackupService {
         filename: archiveFilename(id, startedAt, archiveFormat),
       });
       partCount = parts.length;
-      // The sealed archive holds the dump now and the checksum was taken before it, so
-      // the plaintext dump goes BEFORE the verification decrypts a second copy: an
-      // uncompressed (E4) dump is the database's size, and two at once is the disk's
-      // worst moment. What could not be removed is reported with the rest at CLEANUP.
-      const sealedLeft = await workspace.discardPlaintext();
       lap('ENCRYPT');
 
       // ---- VERIFY_RESTORE --------------------------------------------------

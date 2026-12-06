@@ -75,15 +75,30 @@ export function parseCgroupBytes(text: string): number | null {
 
 /** Reclaimable page cache from a `memory.stat` (`inactive_file` v2, `total_inactive_file` v1). */
 export function parseInactiveFileBytes(stat: string): number {
-  const match = /^(?:total_)?inactive_file\s+(\d+)\s*$/m.exec(stat);
-  return match === null ? 0 : Number(match[1]);
+  return statBytes(stat, 'inactive_file') ?? 0;
+}
+
+function statBytes(stat: string, name: string): number | undefined {
+  const total = new RegExp(`^total_${name} (\\d+)$`, 'm').exec(stat);
+  const local = total ?? new RegExp(`^${name} (\\d+)$`, 'm').exec(stat);
+  return local === null ? undefined : Number(local[1]);
+}
+
+function reclaimableFileBytes(stat: string): number {
+  // Dirty and writeback counters cover both active and inactive pages. Charge both
+  // conservatively: neither can be reclaimed as clean cache while I/O is outstanding.
+  return Math.max(
+    0,
+    parseInactiveFileBytes(stat) -
+      (statBytes(stat, 'file_dirty') ?? statBytes(stat, 'dirty') ?? 0) -
+      (statBytes(stat, 'file_writeback') ?? statBytes(stat, 'writeback') ?? 0),
+  );
 }
 
 /**
  * Memory the container may still allocate, MiB: its limit less what it holds that is NOT
- * reclaimable (the dump just written sits in the page cache and is counted in the usage; the
- * kernel drops it before it kills anything, as `docker stats` also assumes). Null when there
- * is no limit or it cannot be read.
+ * readily reclaimable. Only clean inactive file cache is credited to the compression
+ * budget. Null when there is no limit or it cannot be read.
  */
 export async function readCgroupAvailableMb(
   read: TextReader = defaultReader,
@@ -104,7 +119,7 @@ export async function readCgroupAvailableMb(
     const usageText = await read(usagePath);
     const usage = usageText === null ? 0 : (parseCgroupBytes(usageText) ?? 0);
     const statText = await read(statPath);
-    const reclaimable = statText === null ? 0 : parseInactiveFileBytes(statText);
+    const reclaimable = statText === null ? 0 : reclaimableFileBytes(statText);
     return Math.max(0, Math.floor((limit - Math.max(0, usage - reclaimable)) / (1024 * 1024)));
   }
   return null;

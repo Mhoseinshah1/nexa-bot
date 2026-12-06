@@ -124,6 +124,18 @@ end-to-end database heartbeat probe and event-loop timings. A long checkout incl
 connection is needed. The sampler also captures cgroup reclaim and I/O counters so their deltas
 can be aligned with the warning timestamps.
 
+On the Worker, an installation backup writes a dump, reads it for its checksum and seal,
+then scans the sealed archive for part hashes. Verification writes an extracted dump and
+reads it through `pg_restore`. The scratch PostgreSQL server has its own memory limit when
+`backup-verify` is configured, while the client tools and workspace I/O still run in the
+Worker. Hosted archives and exports can also write to the backup volume. Housekeeping
+normally scans metadata and unlinks files. Each completed installation backup stage logs
+its elapsed time and trigger so its interval can be matched against the sampler.
+
+The compression budget credits clean inactive file cache after reserving dirty and
+writeback pages. The original dump is unlinked after sealing, before the archive part
+scan. The encrypted archive still has to pass the real restore check before delivery.
+
 Capture a short sequence of read-only cgroup v2 samples around a recurrence, using the
 worker's actual cgroup. Compare deltas in `memory.events` and the file/anon,
 `pgscan_direct` and `workingset_refault_file` fields in `memory.stat`. Compare those
