@@ -403,7 +403,18 @@ export class BotRuntime {
       this.deps.menuRoutes === undefined
     )
       return this.deps.mainMenu;
-    const tenantRoutes = await this.deps.menuRoutes.routesFor(scope, text.trim());
+    let tenantRoutes: MainMenuRoutes;
+    try {
+      tenantRoutes = await this.deps.menuRoutes.routesFor(scope, text.trim());
+    } catch (error: unknown) {
+      this.deps.logger?.error(
+        { tenantId: scope.tenantId, error: error instanceof Error ? error.name : 'unknown' },
+        'Telegram menu route lookup failed',
+      );
+      // Without history even a shipped label can be ambiguous. Let the existing
+      // text handlers handle their open prompts without resolving any menu label.
+      return new Map<string, string>();
+    }
     const merged = new Map(this.deps.mainMenu);
     for (const [label, value] of tenantRoutes) {
       const shared = merged.get(label);
