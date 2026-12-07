@@ -40,7 +40,11 @@ import { checkUrl, type UrlPolicyOptions } from '../../../../infrastructure/net/
 import { decideOperability } from './panel-operability.js';
 import { OPERATION_LEGAL_FROM, providerRefFor, usageSyncCall } from './provision-executor.js';
 import type { ServiceRecord, ServiceRepository } from './ports.js';
-import { closePanelAccountMissing, type ServiceConditionReader } from './panel-account-recovery.js';
+import {
+  closePanelAccountMissing,
+  closeUsageSyncFailure,
+  type ServiceConditionReader,
+} from './panel-account-recovery.js';
 import { CUSTOMER_ROTATION_PERMISSION, type ProvisioningService } from './provisioning.service.js';
 
 /**
@@ -653,6 +657,7 @@ export class ServiceRefreshService {
           { usedBytes: usage.usedBytes, at: now },
           tx,
         );
+        await closeUsageSyncFailure(this.deps, scope, service, tx);
       }
       // R4 A2: found — back in the customer's list, whatever state the service is in now.
       await this.deps.rows.clearMissingOnPanel(scope, service.id, tx);

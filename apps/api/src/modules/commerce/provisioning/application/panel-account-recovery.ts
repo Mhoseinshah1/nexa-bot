@@ -1,7 +1,10 @@
 import {
   SERVICE_PANEL_ACCOUNT_FOUND_CODE,
   SERVICE_PANEL_ACCOUNT_MISSING_CODE,
+  USAGE_SYNC_FAILED_CODE,
+  USAGE_SYNC_RESTORED_CODE,
   servicePanelAccountMissingKey,
+  usageSyncConditionKey,
   type OperationalEventRecorder,
   type TenantContext,
 } from '@nexa/contracts';
@@ -51,4 +54,27 @@ export async function closePanelAccountMissing(
     tx,
   );
   return true;
+}
+
+/** Call after recording fresh panel usage so cached reads cannot keep this alert open. */
+export async function closeUsageSyncFailure(
+  deps: PanelAccountRecoveryDeps,
+  scope: TenantContext,
+  service: { readonly id: string; readonly panelId: string },
+  tx: TransactionScope,
+): Promise<void> {
+  const dedupeKey = usageSyncConditionKey(service.id);
+  if (!(await deps.conditions.conditionIsOpen(scope, dedupeKey, tx))) return;
+  await deps.opsEvents.record(
+    scope,
+    {
+      code: USAGE_SYNC_RESTORED_CODE,
+      severity: 'INFO',
+      message: 'The panel reported usage for this service again.',
+      context: { serviceId: service.id, panelId: service.panelId },
+      recoversCode: USAGE_SYNC_FAILED_CODE,
+      recoversDedupeKey: dedupeKey,
+    },
+    tx,
+  );
 }

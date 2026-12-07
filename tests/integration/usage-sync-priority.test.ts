@@ -9,6 +9,11 @@ import {
 import { startFakeRickpanel, type FakeRickpanel } from '../support/fake-rickpanel';
 import { AudienceFixtures } from './audience-fixtures';
 import {
+  USAGE_SYNC_FAILED_CODE,
+  USAGE_SYNC_RESTORED_CODE,
+  usageSyncConditionKey,
+} from '@nexa/contracts';
+import {
   adminActorFor,
   createAdmin,
   createTestContext,
@@ -173,6 +178,80 @@ describe('Migration P1: usage sync eligibility and queue protection', () => {
       const service = await services.findById(tenantA, (await serviceIdOf(name)).id);
       expect(service?.usageSyncedAt, `${name} was synced`).not.toBeNull();
     }
+  });
+
+  it('deduplicates failed usage reads and recovers only the service with fresh panel usage', async () => {
+    const [username, otherUsername] = await seedFleet(ctx, tenantA.tenantId, panelId, {
+      count: 2,
+      prefix: 'unavailable-usage',
+      createdBefore: FIVE_YEARS_AGO,
+    });
+    const { id } = await serviceIdOf(username!);
+    const { id: otherId } = await serviceIdOf(otherUsername!);
+    const paidKey = `provisioning.stalled:${id}`;
+    await ctx.container.opsLog.record(tenantA, {
+      code: 'provisioning.stalled',
+      severity: 'ERROR',
+      message: 'A paid service could not be created on its panel.',
+      context: { serviceId: id, operationType: 'PROVISION', panelId },
+      dedupeKey: paidKey,
+    });
+    const key = usageSyncConditionKey(id);
+    const h = harnessFor(ctx, tenantA, new Date());
+    const sweep = async () => {
+      const now = h.clock.now();
+      await planBacklogAt(h, now);
+      await setBucket(ctx, tenantA.tenantId, 100, now);
+      await h.loop.tick();
+    };
+    const events = (dedupeKey: string) =>
+      ctx.container.database.withClient(async (client) => {
+        const { rows } = await client.query(
+          'SELECT code, occurrence_count, context FROM operational_events WHERE tenant_id = $1 AND dedupe_key = $2',
+          [tenantA.tenantId, dedupeKey],
+        );
+        return rows;
+      });
+
+    await sweep();
+    expect(await events(key)).toMatchObject([
+      {
+        code: USAGE_SYNC_FAILED_CODE,
+        occurrence_count: 1,
+        context: { operationType: 'SYNC_USAGE', failureKind: 'PROVIDER_ERROR', httpStatus: 404 },
+      },
+    ]);
+    expect(await ctx.container.opsLog.conditionIsOpen(tenantB, key)).toBe(false);
+    expect(await services.findById(tenantA, id)).toMatchObject({
+      usageSyncedAt: null,
+      state: 'ACTIVE',
+    });
+
+    h.clock.advanceMs(5 * 3_600_000);
+    await sweep();
+    expect(await events(key)).toMatchObject([{ occurrence_count: 2 }]);
+    expect(await events(paidKey)).toMatchObject([{ occurrence_count: 1 }]);
+
+    h.clock.advanceMs(5 * 3_600_000);
+    seedPanelUser(panel, username!, 1248);
+    await sweep();
+    expect(await ctx.container.opsLog.conditionIsOpen(tenantA, key)).toBe(false);
+    expect(await ctx.container.opsLog.conditionIsOpen(tenantA, paidKey)).toBe(true);
+    expect(
+      await ctx.container.opsLog.conditionIsOpen(tenantA, usageSyncConditionKey(otherId)),
+    ).toBe(true);
+    expect(await services.findById(tenantA, id)).toMatchObject({
+      trafficUsedBytes: 1248n,
+      state: 'ACTIVE',
+    });
+    expect(mutatingRequests(panel)).toEqual([]);
+    await ctx.container.database.withClient(async (client) => {
+      const { rowCount } = await client.query(
+        "SELECT id FROM operational_events WHERE tenant_id = $1 AND code = $2 AND context ->> 'serviceId' = $3",
+        [tenantA.tenantId, USAGE_SYNC_RESTORED_CODE, id],
+      );
+      expect(rowCount).toBe(1);
+    });
   });
 
   it('a service read within the cadence is not listed again, whatever became of the read', async () => {
