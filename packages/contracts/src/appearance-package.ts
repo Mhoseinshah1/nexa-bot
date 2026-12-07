@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import {
   APPEARANCE_SLOTS,
+  buttonEmojiCleanupSchema,
   customEmojiIdSchema,
   customEmojiLibrarySchema,
   isAppearanceSlot,
   parseCustomEmojiMarkerBody,
+  portableEmojiLibrarySchema,
 } from './appearance.js';
 import { anyExplicitMainMenuSchema } from './bot-menu-builder.js';
 import {
@@ -15,7 +17,7 @@ import {
   inlineButtonStylesSchema,
 } from './inline-buttons.js';
 import { paymentMethodAppearancesSchema } from './payment-method-appearance.js';
-import { templateAllowsDirectCustomEmoji } from './templates.js';
+import { TEMPLATE_BODY_MAX_LENGTH, templateAllowsDirectCustomEmoji } from './templates.js';
 
 export const appearancePackageSettings = {
   'bot.button_emoji_appearance': buttonEmojiAppearanceSchema,
@@ -28,8 +30,20 @@ export const appearancePackageSettings = {
 } as const;
 export type AppearancePackageSetting = keyof typeof appearancePackageSettings;
 
+// A complete backup can contain more data than a single emoji-library import.
+export const APPEARANCE_BACKUP_JSON_MAX_BYTES = 4 * 1024 * 1024;
+// The smallest supported marker, {icon:1:x}, takes ten UTF-16 units.
+export const APPEARANCE_BACKUP_MAX_MESSAGE_MARKERS = Math.floor(TEMPLATE_BODY_MAX_LENGTH / 10);
+const fingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/u);
+
+const portableBaseAdjustmentSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('LEADING_SEPARATOR') }),
+  z.strictObject({ kind: z.literal('EDGE_EMOJI'), cleanup: buttonEmojiCleanupSchema }),
+]);
+export type AppearanceBaseAdjustment = z.infer<typeof portableBaseAdjustmentSchema>;
+
 const portableMarkerSchema = z.strictObject({
-  offset: z.number().int().min(0).max(4096),
+  offset: z.number().int().min(0).max(TEMPLATE_BODY_MAX_LENGTH),
   marker: z
     .string()
     .max(80)
@@ -37,13 +51,20 @@ const portableMarkerSchema = z.strictObject({
 });
 export const appearanceMessagePatchSchema = z.strictObject({
   key: z.string().max(150).refine(templateAllowsDirectCustomEmoji),
-  baseSha256: z.string().regex(/^[0-9a-f]{64}$/u),
+  baseSha256: fingerprintSchema,
   markers: z
     .array(portableMarkerSchema)
-    .max(64)
+    .max(APPEARANCE_BACKUP_MAX_MESSAGE_MARKERS)
     .refine((items) =>
       items.every((item, index) => index === 0 || item.offset >= (items[index - 1]?.offset ?? 0)),
     ),
+  // Exact alternate bases for the bounded appearance-only edits made by the bulk editor.
+  compatibleBases: z
+    .array(
+      z.strictObject({ baseSha256: fingerprintSchema, adjustment: portableBaseAdjustmentSchema }),
+    )
+    .max(5)
+    .optional(),
 });
 export type AppearanceMessagePatch = z.infer<typeof appearanceMessagePatchSchema>;
 
@@ -51,7 +72,12 @@ export type AppearanceMessagePatch = z.infer<typeof appearanceMessagePatchSchema
 export const appearancePackageSchema = z.strictObject({
   format: z.literal('nexa.appearance'),
   version: z.literal(1),
-  settings: z.strictObject(appearancePackageSettings).partial(),
+  settings: z
+    .strictObject({
+      ...appearancePackageSettings,
+      'bot.custom_emoji_library': portableEmojiLibrarySchema,
+    })
+    .partial(),
   slots: z
     .array(
       z.strictObject({

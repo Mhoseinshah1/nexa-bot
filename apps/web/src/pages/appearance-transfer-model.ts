@@ -1,18 +1,29 @@
 import {
+  APPEARANCE_BACKUP_JSON_MAX_BYTES,
+  APPEARANCE_BACKUP_MAX_MESSAGE_MARKERS,
   APPEARANCE_MARKER_EXPRESSION_SOURCE,
+  APPEARANCE_SLOT_FALLBACKS,
   appearancePackageSchema,
   appearancePackageSettings,
   appearancePlainText,
   buttonEmojiAppearanceSchema,
+  decorativeButtonEmojiSchema,
   DEFAULT_BUTTON_EMOJI_APPEARANCE,
+  DEFAULT_EXPLICIT_MAIN_MENU,
+  explicitFromLegacy,
   explicitMainMenusEqual,
+  isAppearanceSlot,
   isCustomMenuRef,
   isTemplateKey,
+  mainMenuLayoutSchema,
   normalizeExplicitMainMenu,
+  parseCustomEmojiMarkerBody,
+  removeDecorativeButtonEmoji,
   templateAllowsDirectCustomEmoji,
   templateDefinition,
   validateTemplateBody,
   type AppearanceMessagePatch,
+  type AppearanceBaseAdjustment,
   type AppearancePackage,
   type AppearancePackageSetting,
   type AppearanceSlotView,
@@ -75,13 +86,92 @@ async function digest(text: string): Promise<string> {
   return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function adjustMessageBase(base: string, adjustment: AppearanceBaseAdjustment): string {
+  return adjustment.kind === 'LEADING_SEPARATOR'
+    ? ` ${base}`
+    : removeDecorativeButtonEmoji(base, adjustment.cleanup);
+}
+
+function isMarkerAtAdjustedEdge(
+  markers: AppearanceMessagePatch['markers'],
+  adjusted: string,
+  adjustment: AppearanceBaseAdjustment,
+): boolean {
+  return adjustment.kind === 'LEADING_SEPARATOR' || adjustment.cleanup.edge === 'START'
+    ? markers[0]?.offset === 0
+    : markers.at(-1)?.offset === adjusted.length;
+}
+
+async function compatibleMessageBases(
+  template: TemplateViewResponse,
+  base: string,
+  markers: AppearanceMessagePatch['markers'],
+) {
+  const candidates = new Map<string, AppearanceBaseAdjustment>();
+  const offer = (plain: string, adjustment: AppearanceBaseAdjustment) => {
+    if (
+      plain !== base &&
+      isMarkerAtAdjustedEdge(markers, base, adjustment) &&
+      adjustMessageBase(plain, adjustment) === base
+    )
+      candidates.set(plain, adjustment);
+  };
+  // A bulk insertion prepends one ASCII separator. Reproducing it still requires the
+  // target's entire untouched plain body to match the separately exported fingerprint.
+  if (base.startsWith(' ')) offer(base.slice(1), { kind: 'LEADING_SEPARATOR' });
+  const ordinaryDefault = appearancePlainText(template.defaultBody);
+  for (const edge of ['START', 'END'] as const) {
+    const marker = edge === 'START' ? markers[0] : markers.at(-1);
+    if (marker === undefined) continue;
+    const { marker: name } = marker;
+    const fallback = isAppearanceSlot(name)
+      ? APPEARANCE_SLOT_FALLBACKS[name]
+      : parseCustomEmojiMarkerBody(name)?.fallback;
+    const transfer = decorativeButtonEmojiSchema.safeParse(fallback);
+    if (transfer.success) {
+      const emoji = transfer.data;
+      offer(edge === 'START' ? emoji + base : base + emoji, {
+        kind: 'EDGE_EMOJI',
+        cleanup: { emoji, edge },
+      });
+    }
+    // When cleanup replaced the default's edge emoji with a different fallback, the
+    // only additional acceptable target is that exact original body. Export the one
+    // glyph to remove and a fingerprint, never the default text itself.
+    const taken = ordinaryDefault.length - base.length;
+    if (taken <= 0) continue;
+    const original = decorativeButtonEmojiSchema.safeParse(
+      edge === 'START' ? ordinaryDefault.slice(0, taken) : ordinaryDefault.slice(-taken),
+    );
+    if (original.success) {
+      offer(ordinaryDefault, { kind: 'EDGE_EMOJI', cleanup: { emoji: original.data, edge } });
+    }
+  }
+  return Promise.all(
+    [...candidates].map(async ([plain, adjustment]) => ({
+      baseSha256: await digest(plain),
+      adjustment,
+    })),
+  );
+}
+
 export async function exportMessagePatch(
   template: TemplateViewResponse,
 ): Promise<AppearanceMessagePatch | null> {
   if (!templateAllowsDirectCustomEmoji(template.key) || template.overrideSuppressed) return null;
   const { base, markers } = messageMarkers(template.body);
-  if (markers.length === 0 || markers.length > 64) return null;
-  return { key: template.key, baseSha256: await digest(base), markers };
+  if (markers.length === 0) return null;
+  if (markers.length > APPEARANCE_BACKUP_MAX_MESSAGE_MARKERS) throw new RangeError();
+  const [baseSha256, compatibleBases] = await Promise.all([
+    digest(base),
+    compatibleMessageBases(template, base, markers),
+  ]);
+  return {
+    key: template.key,
+    baseSha256,
+    markers,
+    ...(compatibleBases.length === 0 ? {} : { compatibleBases }),
+  };
 }
 
 function validMessageChange(template: TemplateViewResponse, body: string): AppearanceChange {
@@ -119,8 +209,19 @@ async function restoreMessage(
   patch: AppearanceMessagePatch,
 ): Promise<AppearanceChange> {
   if (template === undefined) return { id: patch.key, issue: 'missing' };
-  const { base } = messageMarkers(template.body);
-  if ((await digest(base)) !== patch.baseSha256) return { id: patch.key, issue: 'conflict' };
+  let { base } = messageMarkers(template.body);
+  const baseSha256 = await digest(base);
+  if (baseSha256 !== patch.baseSha256) {
+    const match = patch.compatibleBases?.find((candidate) => candidate.baseSha256 === baseSha256);
+    if (match === undefined) return { id: patch.key, issue: 'conflict' };
+    const adjusted = adjustMessageBase(base, match.adjustment);
+    if (
+      !isMarkerAtAdjustedEdge(patch.markers, adjusted, match.adjustment) ||
+      (await digest(adjusted)) !== patch.baseSha256
+    )
+      return { id: patch.key, issue: 'conflict' };
+    base = adjusted;
+  }
   let start = 0;
   let body = '';
   for (const { offset, marker } of patch.markers) {
@@ -148,6 +249,31 @@ export function currentEmojiAppearance(settings: readonly SettingRow[]) {
   return value.success ? value.data : DEFAULT_BUTTON_EMOJI_APPEARANCE;
 }
 
+function currentMenuForBackup(source: AppearanceTransferSource): AppearancePackage['main'] {
+  const menu = source.menu;
+  if (menu === undefined) return undefined;
+  if (menu.source === 'EXPLICIT' && menu.published?.layout != null) return menu.published.layout;
+  if (menu.draft.version === null) return menu.draft.layout;
+  if (menu.settingVersion === null) return DEFAULT_EXPLICIT_MAIN_MENU;
+  const row = source.settings.find(({ key }) => key === 'bot.main_menu');
+  if (row === undefined || row.version !== menu.settingVersion || row.storedValueInvalid)
+    throw new Error('The active main-menu layout could not be read at the requested version.');
+  return explicitFromLegacy(mainMenuLayoutSchema.parse(row.value));
+}
+
+function assertAppearanceBackupSize(text: string): void {
+  if (
+    text.length > APPEARANCE_BACKUP_JSON_MAX_BYTES ||
+    new TextEncoder().encode(text).byteLength > APPEARANCE_BACKUP_JSON_MAX_BYTES
+  )
+    throw new RangeError();
+}
+
+export function parseAppearanceBackup(text: string): AppearancePackage {
+  assertAppearanceBackupSize(text);
+  return appearancePackageSchema.parse(JSON.parse(text));
+}
+
 export async function exportAppearance(
   source: AppearanceTransferSource,
 ): Promise<AppearancePackage> {
@@ -163,10 +289,7 @@ export async function exportAppearance(
   const messages = (await Promise.all(source.templates.map(exportMessagePatch))).filter(
     (patch) => patch !== null,
   );
-  const main =
-    source.menu?.published?.layout ??
-    (source.menu?.draft.version === null ? source.menu.draft.layout : undefined);
-  return appearancePackageSchema.parse({
+  const document = appearancePackageSchema.parse({
     format: 'nexa.appearance',
     version: 1,
     settings,
@@ -177,9 +300,11 @@ export async function exportAppearance(
         customEmojiId,
         enabled,
       })),
-    main,
+    main: currentMenuForBackup(source),
     messages,
   });
+  assertAppearanceBackupSize(JSON.stringify(document));
+  return document;
 }
 
 export function reviewAppearanceSetting(

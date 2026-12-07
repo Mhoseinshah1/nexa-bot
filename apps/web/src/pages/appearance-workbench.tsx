@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  APPEARANCE_JSON_MAX_BYTES,
-  appearancePackageSchema,
+  APPEARANCE_BACKUP_JSON_MAX_BYTES,
   isAppearanceSlot,
   type DirectButtonIcon,
 } from '@nexa/contracts';
@@ -30,6 +29,7 @@ import {
 import { bulkAppearanceTargets, reviewBulkAppearance } from './appearance-bulk';
 import {
   exportAppearance,
+  parseAppearanceBackup,
   previewAppearanceRestore,
   writeAppearance,
   type AppearanceChange,
@@ -166,8 +166,7 @@ export function AppearanceWorkbench({
   });
   const read = useMutation({
     mutationFn: async (text: string) => {
-      if (new Blob([text]).size > APPEARANCE_JSON_MAX_BYTES) throw new RangeError();
-      const pack = appearancePackageSchema.parse(JSON.parse(text));
+      const pack = parseAppearanceBackup(text);
       setPreview({ changes: await previewAppearanceRestore(source, pack), targets: [] });
     },
     onError: () => setError(true),
@@ -239,8 +238,8 @@ export function AppearanceWorkbench({
                 onFiles={([file]) => {
                   if (file === undefined) return;
                   setReview(null);
-                  setError(file.size > APPEARANCE_JSON_MAX_BYTES);
-                  if (file.size <= APPEARANCE_JSON_MAX_BYTES) {
+                  setError(file.size > APPEARANCE_BACKUP_JSON_MAX_BYTES);
+                  if (file.size <= APPEARANCE_BACKUP_JSON_MAX_BYTES) {
                     void file.text().then(
                       (text) => {
                         setJson(text);
@@ -255,7 +254,7 @@ export function AppearanceWorkbench({
                 dir="ltr"
                 aria-label={t('web.sk_import_json')}
                 placeholder={t('web.appearance_workbench_paste')}
-                maxLength={APPEARANCE_JSON_MAX_BYTES}
+                maxLength={APPEARANCE_BACKUP_JSON_MAX_BYTES}
                 disabled={!ready || busy}
                 value={json}
                 onChange={(event) => {
