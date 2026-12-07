@@ -751,16 +751,24 @@ describe('creator panel «میزبانی‌ها» (phase 6A PR-3)', () => {
       const preservedCategories = await db
         .select()
         .from(productCategories)
-        .where(eq(productCategories.tenantId, b));
-      const credentials = await db.select().from(paymentGatewayCredentials);
+        .where(eq(productCategories.tenantId, b))
+        .orderBy(productCategories.id);
+      // Compare full snapshots in primary-key order. The repair can change which
+      // scan PostgreSQL chooses even when all configured values stay identical.
+      const credentials = await db
+        .select()
+        .from(paymentGatewayCredentials)
+        .orderBy(paymentGatewayCredentials.id);
       const primaryRoutes = await db
         .select()
         .from(paymentGateways)
-        .where(eq(paymentGateways.tenantId, tenantA.tenantId));
+        .where(eq(paymentGateways.tenantId, tenantA.tenantId))
+        .orderBy(paymentGateways.provider);
       const primaryCategories = await db
         .select()
         .from(productCategories)
-        .where(eq(productCategories.tenantId, tenantA.tenantId));
+        .where(eq(productCategories.tenantId, tenantA.tenantId))
+        .orderBy(productCategories.id);
       const migration = readFileSync('apps/api/drizzle/0347_hosted_tenant_defaults.sql', 'utf8');
       const apply = () =>
         api.container.database.db.transaction(async (tx) => {
@@ -808,27 +816,47 @@ describe('creator panel «میزبانی‌ها» (phase 6A PR-3)', () => {
       expect(routesB).toHaveLength(PAYMENT_GATEWAY_PROVIDERS.length);
       for (const row of preservedRoutes) expect(routesB).toContainEqual(row);
       expect(
-        await db.select().from(productCategories).where(eq(productCategories.tenantId, b)),
+        await db
+          .select()
+          .from(productCategories)
+          .where(eq(productCategories.tenantId, b))
+          .orderBy(productCategories.id),
       ).toEqual(preservedCategories);
-      expect(await db.select().from(paymentGatewayCredentials)).toEqual(credentials);
+      expect(
+        await db.select().from(paymentGatewayCredentials).orderBy(paymentGatewayCredentials.id),
+      ).toEqual(credentials);
       expect(
         await db
           .select()
           .from(paymentGateways)
-          .where(eq(paymentGateways.tenantId, tenantA.tenantId)),
+          .where(eq(paymentGateways.tenantId, tenantA.tenantId))
+          .orderBy(paymentGateways.provider),
       ).toEqual(primaryRoutes);
       expect(
         await db
           .select()
           .from(productCategories)
-          .where(eq(productCategories.tenantId, tenantA.tenantId)),
+          .where(eq(productCategories.tenantId, tenantA.tenantId))
+          .orderBy(productCategories.id),
       ).toEqual(primaryCategories);
-      const allRoutes = await db.select().from(paymentGateways);
-      const allCategories = await db.select().from(productCategories);
+      const allRoutes = await db
+        .select()
+        .from(paymentGateways)
+        .orderBy(paymentGateways.tenantId, paymentGateways.provider);
+      const allCategories = await db.select().from(productCategories).orderBy(productCategories.id);
       await apply();
-      expect(await db.select().from(paymentGateways)).toEqual(allRoutes);
-      expect(await db.select().from(productCategories)).toEqual(allCategories);
-      expect(await db.select().from(paymentGatewayCredentials)).toEqual(credentials);
+      expect(
+        await db
+          .select()
+          .from(paymentGateways)
+          .orderBy(paymentGateways.tenantId, paymentGateways.provider),
+      ).toEqual(allRoutes);
+      expect(await db.select().from(productCategories).orderBy(productCategories.id)).toEqual(
+        allCategories,
+      );
+      expect(
+        await db.select().from(paymentGatewayCredentials).orderBy(paymentGatewayCredentials.id),
+      ).toEqual(credentials);
     });
 
     it('does not duplicate a first custom category committing concurrently with the backfill', async () => {
