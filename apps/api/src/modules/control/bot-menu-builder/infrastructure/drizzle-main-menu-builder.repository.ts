@@ -179,22 +179,24 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
       WHERE ${candidate ?? null}::text IS NULL OR strpos(btrim(labels.label), ${candidate ?? ''}) > 0
         OR strpos(${candidate ?? ''}, btrim(labels.label)) > 0
       UNION ALL
-      (SELECT NULL, snapshot::text, NULL, created_at, NULL
+      (SELECT revision::text, snapshot::text, NULL, created_at, NULL
        FROM main_menu_revisions WHERE tenant_id = ${tenantId}
        ORDER BY revision DESC LIMIT 8)
     `),
     );
     const labels: MainMenuRouteHistory['labels'][number][] = [];
-    const layouts: MainMenuRouteHistory['layouts'][number][] = [];
+    const layouts: (MainMenuRouteHistory['layouts'][number] & { revision: number })[] = [];
     for (const row of result.rows) {
-      if (row.key === null) {
+      if (row.custom === null) {
         if (row.since !== null && row.label !== null)
           layouts.push({
             snapshot: JSON.parse(row.label) as unknown,
             createdAt: new Date(row.since),
+            revision: Number(row.key),
           });
         continue;
       }
+      if (row.key === null) continue;
       const builtIn = targets.get(row.key);
       const target = row.custom === true ? customMenuRouteValue(row.key) : builtIn?.target;
       const label = row.label ?? builtIn?.defaultLabel;
@@ -206,7 +208,7 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
           until: row.until === null ? null : new Date(row.until),
         });
     }
-    return { labels, layouts };
+    return { labels, layouts: layouts.sort((a, b) => b.revision - a.revision) };
   }
 
   async findLayout(

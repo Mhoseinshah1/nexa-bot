@@ -238,7 +238,10 @@ export const buttonEmojiCleanupSchema = z.strictObject({
   edge: z.enum(['START', 'END']),
 });
 export type ButtonEmojiCleanup = z.infer<typeof buttonEmojiCleanupSchema>;
-const labelGraphemes = new Intl.Segmenter('fa', { granularity: 'grapheme' });
+const labelGraphemes =
+  typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter('fa', { granularity: 'grapheme' })
+    : undefined;
 
 /** Match only the selected emoji, at the selected edge, without stripping the label. */
 export function removeDecorativeButtonEmoji(label: string, cleanup: ButtonEmojiCleanup): string {
@@ -250,10 +253,21 @@ export function removeDecorativeButtonEmoji(label: string, cleanup: ButtonEmojiC
         ? label.slice(0, -emoji.length)
         : label;
   if (remaining === label || remaining.trim() === '') return label;
-  const grapheme = labelGraphemes
-    .segment(label)
-    .containing(edge === 'START' ? 0 : label.length - 1);
-  return grapheme?.segment === emoji ? remaining : label;
+  if (labelGraphemes !== undefined) {
+    const grapheme = labelGraphemes
+      .segment(label)
+      .containing(edge === 'START' ? 0 : label.length - 1);
+    return grapheme?.segment === emoji ? remaining : label;
+  }
+  // Older WebViews lack Segmenter. Leave the label intact when the selected emoji
+  // could participate in a joined, extended or regional-indicator sequence.
+  const flag = /\p{Regional_Indicator}/u.test(emoji);
+  const connected =
+    edge === 'START'
+      ? /^[\u200D\p{Grapheme_Extend}\p{Emoji_Modifier}\p{Spacing_Mark}]/u.test(remaining) ||
+        (flag && /^\p{Regional_Indicator}/u.test(remaining))
+      : remaining.endsWith('\u200D') || (flag && /\p{Regional_Indicator}$/u.test(remaining));
+  return connected ? label : remaining;
 }
 
 export const directButtonIconSchema = z.strictObject({
