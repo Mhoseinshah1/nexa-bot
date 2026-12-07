@@ -1414,12 +1414,12 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
    * the command literally the same path rather than two that agree today.
    */
   const trimmed = text.trim();
+  // An old keyboard and a current label can name different actions.
+  if (!trimmed.startsWith('/') && menu.get(trimmed) === '') return UNSUPPORTED;
   /*
    * R10 D2: an owner-defined button. The label map's VALUE is `mb:<id>` and that is all that
    * routes it: the typed text is looked up as a LABEL and never read as a value, so a customer
    * who types `mb:<id>` themselves reaches nothing (and a slash command is never a label).
-   * A registry label wins a collision before this is reached, because `routesFor` never maps
-   * a label that is already a registry one to a custom value.
    */
   const customId = trimmed.startsWith('/') ? null : customMenuIdOfRoute(menu.get(trimmed));
   if (customId !== null) {

@@ -5,6 +5,8 @@ import {
   CUSTOM_EMOJI_ID_PATTERN,
   appearanceMarker,
   appearanceMarkersIn,
+  parsePastedEmojiLibrary,
+  removeDecorativeButtonEmoji,
   money,
   templateDefinition,
   validateTemplateBody,
@@ -32,6 +34,34 @@ const decoration = (slots: Partial<Record<AppearanceSlot, string>>) => ({
 });
 
 describe('the slot catalogue', () => {
+  it('deduplicates pasted IDs as strings and removes only a complete chosen edge grapheme', () => {
+    const pasted = `![🚀](tg://emoji?id=${ID})`;
+    expect(parsePastedEmojiLibrary(`${pasted}\n${pasted}`)).toEqual([
+      { id: ID, name: '🚀', fallback: '🚀' },
+    ]);
+    expect(parsePastedEmojiLibrary(`${pasted} ![⚡](tg://emoji?id=x)`)).toBeNull();
+    expect(removeDecorativeButtonEmoji('🚀رده‌بندی ۱! 🚨', { emoji: '🚀', edge: 'START' })).toBe(
+      'رده‌بندی ۱! 🚨',
+    );
+    expect(removeDecorativeButtonEmoji('👍🏼 سرویس', { emoji: '👍', edge: 'START' })).toBe(
+      '👍🏼 سرویس',
+    );
+    expect(removeDecorativeButtonEmoji('🚀', { emoji: '🚀', edge: 'END' })).toBe('🚀');
+  });
+
+  it('forms entities only from operator text even when an interpolated value completes a marker', () => {
+    const trusted = '5368324170671202287';
+    const rendered = renderTemplateBody(
+      templateDefinition('bot.start.welcome'),
+      `🧪 آزمایش‌ {icon:${trusted}:⚡} {firstName} {icon:${ID}:{username}}`,
+      { firstName: `{icon:${ID}:🔥}`, username: '🧊' },
+    );
+    const result = decorateAppearance(rendered, 'PLAIN_TEXT', { ...NO_DECORATION, eligible: true });
+    expect(result.text).toBe('🧪 آزمایش‌ ⚡ 🔥 🧊');
+    expect(result.entities).toEqual([
+      { type: 'custom_emoji', offset: '🧪 آزمایش‌ '.length, length: 1, custom_emoji_id: trusted },
+    ]);
+  });
   it('gives every slot one emoji as its fallback, and a marker the placeholder syntax cannot read', () => {
     for (const slot of APPEARANCE_SLOTS) {
       const fallback = APPEARANCE_SLOT_FALLBACKS[slot];

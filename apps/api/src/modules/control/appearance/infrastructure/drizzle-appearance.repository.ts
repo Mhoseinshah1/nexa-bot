@@ -283,6 +283,7 @@ export class DrizzleAppearanceRepository implements AppearanceRepository {
 
 /** How long one bot's decoration is reused before the rows are read again. */
 export const APPEARANCE_CACHE_TTL_MS = 30_000;
+const APPEARANCE_CACHE_MAX = 512;
 
 interface CacheEntry {
   readonly decoration: AppearanceDecoration;
@@ -300,6 +301,7 @@ interface CacheEntry {
  */
 export class CachedAppearanceReader implements AppearanceReader {
   private readonly cache = new Map<string, CacheEntry>();
+  private readonly pending = new Map<string, Promise<AppearanceDecoration>>();
 
   constructor(
     private readonly repository: Pick<
@@ -307,6 +309,9 @@ export class CachedAppearanceReader implements AppearanceReader {
       'listSlots' | 'listBots' | 'recordTest' | 'recordKeyboardEligibility'
     >,
     private readonly clock: Clock,
+    private readonly modeFor?: (
+      scope: TenantContext,
+    ) => Promise<import('@nexa/contracts').ButtonEmojiAppearance>,
   ) {}
 
   async decorationFor(
@@ -317,20 +322,47 @@ export class CachedAppearanceReader implements AppearanceReader {
     const now = this.clock.now().getTime();
     const cached = this.cache.get(key);
     if (cached !== undefined && now < cached.staleAt) return cached.decoration;
+    const pending = this.pending.get(key);
+    if (pending !== undefined) return pending;
 
-    const bots = await this.repository.listBots(scope);
+    const read = this.readDecoration(scope, botInstanceId);
+    if (this.pending.size === APPEARANCE_CACHE_MAX) return read;
+    this.pending.set(key, read);
+    try {
+      const decoration = await read;
+      if (this.pending.get(key) === read) {
+        this.cache.delete(key);
+        if (this.cache.size === APPEARANCE_CACHE_MAX) {
+          const oldest = this.cache.keys().next().value;
+          if (oldest !== undefined) this.cache.delete(oldest);
+        }
+        this.cache.set(key, { decoration, staleAt: now + APPEARANCE_CACHE_TTL_MS });
+      }
+      return decoration;
+    } finally {
+      if (this.pending.get(key) === read) this.pending.delete(key);
+    }
+  }
+
+  private async readDecoration(
+    scope: TenantContext,
+    botInstanceId: BotInstanceId,
+  ): Promise<AppearanceDecoration> {
+    const [bots, buttonEmoji] = await Promise.all([
+      this.repository.listBots(scope),
+      this.modeFor?.(scope),
+    ]);
     const bot = bots.find((one) => one.id === botInstanceId);
-    const textEligible = isCustomEmojiEligible(bot);
-    const keyboardEligible = isKeyboardEmojiEligible(bot);
+    const textEligible = buttonEmoji?.text !== false && isCustomEmojiEligible(bot);
+    const keyboardEligible = buttonEmoji?.keyboard !== false && isKeyboardEmojiEligible(bot);
     const configured =
       textEligible || keyboardEligible ? await this.configuredDecoration(scope) : NO_DECORATION;
     const textDecoration = textEligible ? configured : NO_DECORATION;
-    const decoration =
+    const surfaces =
       textEligible === keyboardEligible
         ? textDecoration
         : { ...textDecoration, keyboard: keyboardEligible ? configured : NO_DECORATION };
-    this.cache.set(key, { decoration, staleAt: now + APPEARANCE_CACHE_TTL_MS });
-    return decoration;
+    return buttonEmoji === undefined ? surfaces : { ...surfaces, buttonEmoji };
   }
 
   async configuredDecoration(scope: TenantContext): Promise<AppearanceDecoration> {
@@ -360,12 +392,16 @@ export class CachedAppearanceReader implements AppearanceReader {
       });
     }
     this.cache.delete(`${scope.tenantId}:${botInstanceId}`);
+    this.pending.delete(`${scope.tenantId}:${botInstanceId}`);
   }
 
   /** A saved slot or a recorded test reaches this process's messages at once, not in 30 s. */
   forget(scope: TenantContext): void {
     for (const key of this.cache.keys()) {
       if (key.startsWith(`${scope.tenantId}:`)) this.cache.delete(key);
+    }
+    for (const key of this.pending.keys()) {
+      if (key.startsWith(`${scope.tenantId}:`)) this.pending.delete(key);
     }
   }
 }

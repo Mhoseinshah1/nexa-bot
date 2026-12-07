@@ -371,7 +371,7 @@ describe('a tap on an owner-defined main-menu button', () => {
     expect(sent.some((one) => one.url.includes('/sendPhoto'))).toBe(false);
   });
 
-  it('lets a registry label win over a custom label added later with the same name', async () => {
+  it('does not execute either action when a registry label and custom label match', async () => {
     // The owner renames a registry button onto a custom label afterwards: the registry wins.
     await ctx.container.templatesService.set(tenantA, owner, {
       idempotencyKey: key(),
@@ -381,7 +381,8 @@ describe('a tap on an owner-defined main-menu button', () => {
       expectedRevision: null,
     });
     const turn = await say('قوانین ما');
-    expect(turn.intent).toBe('HELP');
+    expect(turn.intent).toBe('UNSUPPORTED');
+    expect((await say('/help')).intent).toBe('HELP');
   });
 
   it('writes no order, wallet, payment or notification row, and no second customer, for a tap', async () => {

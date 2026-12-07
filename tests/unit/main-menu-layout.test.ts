@@ -427,9 +427,9 @@ describe('MainMenuLayout — the keyboard and the route table from one object', 
     expect([...routes.values()]).not.toContain('/wallet');
   });
 
-  it('gives a label two buttons share to the first declared one', async () => {
+  it('does not execute either action when two buttons share a label', async () => {
     const layout = layoutWith({ labels: { 'bot.menu.wallet': CATALOGUE_FA['bot.menu.catalog'] } });
-    expect((await layout.routesFor(scope)).get(CATALOGUE_FA['bot.menu.catalog'])).toBe('/catalog');
+    expect((await layout.routesFor(scope)).get(CATALOGUE_FA['bot.menu.catalog'])).toBe('');
   });
 });
 

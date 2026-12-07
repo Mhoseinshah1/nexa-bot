@@ -67,17 +67,15 @@ export class CustomMenuButtonRuntime {
   }
 
   /**
-   * Every label that may still be tapped, ACTIVE buttons first, so a label an archived button
-   * once held and a live one holds now routes to the live one. Archived buttons stay routable
-   * on purpose: a keyboard already in a chat is answered "unavailable", not "unknown".
+   * Include the archived rows so an old label is never mistaken for a different action.
    */
   async routeLabels(
     scope: ScopeContext,
-  ): Promise<readonly { readonly id: string; readonly label: string }[]> {
+  ): Promise<readonly { readonly id: string; readonly label: string; readonly since: Date }[]> {
     const all = await this.deps.repository.list(scope);
     return [...all]
       .sort((a, b) => Number(a.archivedAt !== null) - Number(b.archivedAt !== null))
-      .map((one) => ({ id: one.id, label: one.label }));
+      .map((one) => ({ id: one.id, label: one.label, since: one.createdAt }));
   }
 
   /**

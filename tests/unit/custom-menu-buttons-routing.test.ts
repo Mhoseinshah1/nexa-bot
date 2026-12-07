@@ -93,8 +93,8 @@ describe('BotRuntime.menuFor with an owner-defined label', () => {
         [CATALOGUE_FA['bot.menu.catalog'], customMenuRouteValue(ID)],
       ]),
     ).menuFor(scope as never, message(admin));
-    expect(routes.get(admin)).toBe('/admin');
-    expect(routes.get(CATALOGUE_FA['bot.menu.catalog'])).toBe('/catalog');
+    expect(routes.get(admin)).toBe('');
+    expect(routes.get(CATALOGUE_FA['bot.menu.catalog'])).toBe('');
   });
 
   it('still lets a RENAMED registry button win over the shared default (R1)', async () => {

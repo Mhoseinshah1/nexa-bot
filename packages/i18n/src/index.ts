@@ -1,4 +1,6 @@
 import {
+  APPEARANCE_MARKER_EXPRESSION_SOURCE,
+  appearancePlainText,
   CURRENCY_EXPONENT,
   UNLIMITED_DURATION_DAYS,
   UNLIMITED_TRAFFIC_BYTES,
@@ -482,6 +484,28 @@ export function renderTemplateBody(
   options: RenderOptions = {},
 ): string {
   const mark = options.markInstants === true && instantMarksAreFree(body, values);
+  // The broadcast wrapper receives a body that has already gone through this renderer.
+  const carriesRenderedBroadcast = definition.key === 'bot.broadcast.message';
+  const trusted: string[] = [];
+  let markerFence = '\u{100000}';
+  if (!carriesRenderedBroadcast && body.includes('{icon:')) {
+    const textValues = Object.values(values).filter(
+      (value): value is string => typeof value === 'string',
+    );
+    const occupied = new Set(
+      [body, ...textValues].flatMap((value) => value.match(/[\u{100000}-\u{10FFFD}]/gu) ?? []),
+    );
+    let fence = 0x100000;
+    while (occupied.has(markerFence) && fence < 0x10fffd) {
+      markerFence = String.fromCodePoint(++fence);
+    }
+    body = occupied.has(markerFence)
+      ? appearancePlainText(body)
+      : body.replace(new RegExp(APPEARANCE_MARKER_EXPRESSION_SOURCE, 'g'), (marker) => {
+          const index = trusted.push(marker) - 1;
+          return `${markerFence}:${String(index)}:\uE101`;
+        });
+  }
   const declared = new Map<string, PlaceholderDefinition>(
     definition.placeholders.map((p) => [p.token, p]),
   );
@@ -560,7 +584,18 @@ export function renderTemplateBody(
    * leaves its separators at the end instead; they go too.
    */
   const joined = rendered.join('\n');
-  const finished = dropped ? joined.replace(/\n{3,}/g, '\n\n').replace(/\n+$/u, '') : joined;
+  const compact = dropped ? joined.replace(/\n{3,}/g, '\n\n').replace(/\n+$/u, '') : joined;
+  const safe =
+    carriesRenderedBroadcast || !compact.includes('{icon:')
+      ? compact
+      : appearancePlainText(compact);
+  const finished =
+    trusted.length === 0
+      ? safe
+      : safe.replace(
+          new RegExp(`${markerFence}:(\\d+):\uE101`, 'g'),
+          (match, index: string) => trusted[Number(index)] ?? match,
+        );
   // B2: Persian text only, one place, after every value is in.
   return locale === 'fa' && options.rtlMarks === true
     ? applyRtlMarks(

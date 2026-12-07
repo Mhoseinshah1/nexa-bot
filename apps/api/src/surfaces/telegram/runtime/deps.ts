@@ -516,7 +516,9 @@ export interface BotRuntimeDeps {
    * the rename still routes under the old one. Optional so a stand-in without it routes
    * exactly as before.
    */
-  readonly menuRoutes?: { routesFor(scope: TenantContext): Promise<ReadonlyMap<string, string>> };
+  readonly menuRoutes?: {
+    routesFor(scope: TenantContext, candidate?: string): Promise<ReadonlyMap<string, string>>;
+  };
   readonly queueRateLimitedFact: (
     scope: TenantContext,
     customerId: UserId,

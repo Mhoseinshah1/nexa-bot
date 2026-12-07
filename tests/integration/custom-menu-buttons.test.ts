@@ -14,6 +14,7 @@ import {
   CUSTOM_MENU_STORAGE_MAX_BYTES,
   PLATFORM_ERROR_CODES,
   customMenuRefOf,
+  customMenuRouteValue,
   defaultMainMenuButtonConfig,
   explicitMainMenuSchema,
   isNexaError,
@@ -802,6 +803,37 @@ describe('custom main-menu buttons (R10 D2)', () => {
       });
       const view = await builder().view(tenantA, owner);
       expect(view.items.find((one) => one.id === 'help')?.duplicateLabel).toBe(true);
+      expect((await container.mainMenu.routesFor(tenantA)).get('دکمهٔ من')).toBe('');
+    });
+
+    it('routes old template and custom labels to the same action and scopes history to the tenant', async () => {
+      const saved = await container.templatesService.set(tenantA, owner, {
+        idempotencyKey: key(),
+        key: 'bot.menu.wallet',
+        body: '🚀 موجودی پیشین',
+        expectedVersion: null,
+        expectedRevision: null,
+      });
+      await container.templatesService.set(tenantA, owner, {
+        idempotencyKey: key(),
+        key: 'bot.menu.wallet',
+        body: 'کیف‌پول جدید',
+        expectedVersion: saved.template.version,
+        expectedRevision: saved.template.revision,
+      });
+      const custom = await createText('اطلاعیه پیشین');
+      await service().update(tenantA, owner, custom.button.id, {
+        idempotencyKey: key(),
+        expectedVersion: 1,
+        label: 'اطلاعیه تازه',
+      });
+      const routes = await container.mainMenu.routesFor(tenantA);
+      expect(routes.get('🚀 موجودی پیشین')).toBe('/wallet');
+      expect(routes.get('اطلاعیه پیشین')).toBe(customMenuRouteValue(custom.button.id));
+      expect(routes.get('اطلاعیه تازه')).toBe(customMenuRouteValue(custom.button.id));
+      const other = await container.mainMenu.routesFor(tenantB);
+      expect(other.has('🚀 موجودی پیشین')).toBe(false);
+      expect(other.has('اطلاعیه پیشین')).toBe(false);
     });
   });
 

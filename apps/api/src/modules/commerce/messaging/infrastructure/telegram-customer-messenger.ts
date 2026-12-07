@@ -17,13 +17,16 @@ import {
   APPEARANCE_SLOTS,
   APPEARANCE_PREVIEW_MAX_BYTES,
   appearanceMarker,
+  buttonEmojiLabel,
   customEmojiMarker,
   categoryButtonIconOf,
   categoryButtonStyleOf,
   categoryButtonText,
   categoryIconOf,
+  inlineButtonAllowsEmojiCleanup,
   inlineButtonIconOf,
   inlineButtonStyleOf,
+  isCaptchaAnswerButton,
   CUSTOMER_NOTIFICATION_TEMPLATES,
   MESSAGING_ERROR_CODES,
   type AppearanceTestErrorCode,
@@ -257,12 +260,23 @@ export function replyKeyboardFor(
   rows: readonly (readonly MainMenuKeyboardButton[])[],
   decoration: AppearanceDecoration,
 ): TelegramReplyKeyboardButton[][] {
-  const icons = keyboardAppearance(decoration).customEmoji;
+  const keyboard = keyboardAppearance(decoration);
+  const icons = keyboard.customEmoji;
   return rows.map((row) =>
     row.map((button) => {
-      const icon = button.iconSlot === null ? undefined : icons.get(button.iconSlot);
+      const icon =
+        button.directIcon === undefined
+          ? button.iconSlot === null
+            ? undefined
+            : icons.get(button.iconSlot)
+          : mayCarryCustomEmoji(keyboard)
+            ? button.directIcon.id
+            : undefined;
       return {
-        text: button.text,
+        text:
+          button.directIcon === undefined
+            ? button.text
+            : buttonEmojiLabel(button.text, button.directIcon, icon !== undefined),
         ...(button.style === 'default' ? {} : { style: button.style }),
         ...(icon === undefined ? {} : { iconCustomEmojiId: icon }),
       };
@@ -308,6 +322,7 @@ type IconSource =
       readonly keys: readonly string[];
       /** Phase 2 Item 2: the categories whose OWN `before` (`bot.category_icons`) was drawn. */
       readonly categories: readonly string[];
+      readonly reply?: true;
     };
 
 /**
@@ -687,7 +702,9 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       phoneRows ?? (iconKeyboard === undefined ? undefined : withAdminRow(iconKeyboard));
     const plainKeyboard =
       phoneRows ??
-      (iconKeyboard === undefined ? undefined : withAdminRow(withoutKeyboardIcons(iconKeyboard)));
+      (customerRows === undefined
+        ? undefined
+        : withAdminRow(replyKeyboardFor(customerRows, NO_DECORATION)));
     /*
      * Only a keyboard that REACHES the wire counts: `textMessageBody` gives inline buttons
      * precedence and drops the reply keyboard, so with inline buttons no icon is sent, and
@@ -698,6 +715,15 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       buttons.length === 0 &&
       (keyboard?.some((row) => row.some((button) => button.iconCustomEmojiId !== undefined)) ??
         false);
+    const rawReply =
+      keyboardHasIcon &&
+      customerRows?.some((row, at) =>
+        row.some(
+          (button, index) =>
+            button.directIcon !== undefined &&
+            iconKeyboard?.[at]?.[index]?.iconCustomEmojiId === button.directIcon.id,
+        ),
+      ) === true;
     // Phase 2 Item 3: an inline keyboard (which wins the reply_markup) carrying an icon.
     const inlineHasIcon = buttonsHaveIcons(buttons);
     /*
@@ -728,11 +754,11 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
      * all — tags and entities alike (Codex, PR #121, findings 1 and 2).
      */
     const format = templateDefinition(message.templateKey).format;
-    const { masked, restore } = maskAppearanceMarkers(text);
-    const parts =
-      masked.length <= TELEGRAM_MESSAGE_MAX
-        ? [masked]
-        : splitMessageBody(masked, TELEGRAM_MESSAGE_MAX);
+    const { masked, restore, extraUnits } = maskAppearanceMarkers(text);
+    // A masked marker is two units and a valid fallback at most four. Reserve the exact
+    // excess when small; a half-sized masked part also bounds any number of long fallbacks.
+    const partLimit = Math.max(TELEGRAM_MESSAGE_MAX / 2, TELEGRAM_MESSAGE_MAX - extraUnits);
+    const parts = masked.length <= partLimit ? [masked] : splitMessageBody(masked, partLimit);
     const sequence = parts.length === 0 ? [masked] : parts;
     let worst: ClassifiedOutcome = { sent: { outcome: 'DELIVERED' }, errorCode: null };
     // R2: the id of the part that carries the keyboard, so a later turn can edit it.
@@ -773,7 +799,9 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         !last || decorationRefused
           ? false
           : keyboardHasIcon
-            ? { kind: 'SLOT' }
+            ? rawReply
+              ? { kind: 'RAW', reply: true, keys: [], categories: [] }
+              : { kind: 'SLOT' }
             : inlineHasIcon
               ? rawIconSource(message.buttons ?? [], buttons, this.categoryIconsDrawn.get(buttons))
               : false;
@@ -1513,19 +1541,35 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     const ownIconCategories: string[] = [];
     for (const button of buttons) {
       const category = categoryOf(button);
+      const captchaAnswer = isCaptchaAnswerButton(button.inline);
+      const registered =
+        button.inline === undefined || captchaAnswer
+          ? undefined
+          : decoration.buttonEmoji?.inline[button.inline];
+      const override =
+        category === undefined
+          ? registered
+          : (decoration.buttonEmoji?.categories[category] ??
+            (categoryIconOf(category, categoryIcons).before === null ? registered : undefined));
       const method =
         'paymentMethod' in button && button.paymentMethod !== undefined
           ? paymentMethods[button.paymentMethod]
           : undefined;
       // R11 A9 + hotfix: a personally discounted line shows ONE price, isolated, and the percent.
       const discount = 'data' in button ? button.personalDiscount : undefined;
+      const answer =
+        captchaAnswer && button.label.kind === 'TEMPLATE'
+          ? (button.label.values?.answer ?? button.label.values?.emoji)
+          : undefined;
       const rendered =
-        discount === undefined
-          ? await this.labelText(scope, button.label)
-          : `${await this.labelText(scope, button.label, true)} ${await this.personalDiscountButtonSuffix(
-              scope,
-              discount.percent,
-            )}`;
+        typeof answer === 'number' || typeof answer === 'string'
+          ? String(answer)
+          : discount === undefined
+            ? await this.labelText(scope, button.label)
+            : `${await this.labelText(scope, button.label, true)} ${await this.personalDiscountButtonSuffix(
+                scope,
+                discount.percent,
+              )}`;
       const label =
         'data' in button && button.serviceNote !== undefined
           ? `${rendered} | \u2068${button.serviceNote}\u2069`
@@ -1547,23 +1591,31 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
             (category !== undefined
               ? categoryButtonStyleOf(category, colors, styles)
               : inlineButtonStyleOf(button.inline, styles)));
-      const style = method?.buttonStyle ?? inheritedStyle;
+      const style = captchaAnswer ? 'default' : (method?.buttonStyle ?? inheritedStyle);
       /*
        * Item 2: a category button's icon is its own `before` first, then the generic category
        * button's (Item 3) — and, like every icon, only from a bot that may carry custom emoji.
        */
-      const icon =
-        !iconsAllowed || button.inline === undefined
+      const inheritedIcon =
+        !iconsAllowed || button.inline === undefined || captchaAnswer
           ? null
           : method?.customEmojiId !== undefined
             ? method.customEmojiId
             : category !== undefined
               ? categoryButtonIconOf(category, categoryIcons, icons)
               : inlineButtonIconOf(button.inline, icons);
+      const explicitMethod = method?.customEmojiId !== undefined;
+      const customIcon = !explicitMethod && override?.mode === 'CUSTOM' ? override.icon : undefined;
+      const icon =
+        explicitMethod || override === undefined
+          ? inheritedIcon
+          : iconsAllowed
+            ? (customIcon?.id ?? null)
+            : null;
       if (
         icon !== null &&
         category !== undefined &&
-        categoryIconOf(category, categoryIcons).before !== null
+        (customIcon !== undefined || categoryIconOf(category, categoryIcons).before !== null)
       ) {
         ownIconCategories.push(category);
       }
@@ -1573,13 +1625,34 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         button.inline === undefined && button.label.kind === 'TEMPLATE'
           ? leadingAppearance(ordinaryText, buttonDecoration)
           : null;
-      const text = semantic?.remaining ?? ordinaryText;
+      const cleanupAllowed =
+        category !== undefined || inlineButtonAllowsEmojiCleanup(button.inline);
+      const ending = category === undefined ? null : categoryIconOf(category, categoryIcons).after;
+      const fallbackText =
+        customIcon === undefined
+          ? ordinaryText
+          : categoryButtonText(buttonEmojiLabel(label, customIcon, false), ending);
+      const text =
+        semantic?.remaining ??
+        (customIcon === undefined
+          ? ordinaryText
+          : icon === null
+            ? fallbackText
+            : categoryButtonText(
+                buttonEmojiLabel(
+                  label,
+                  cleanupAllowed ? customIcon : { fallback: customIcon.fallback },
+                  true,
+                ),
+                ending,
+              ));
       const styled = {
         ...(style === 'default' ? {} : { style }),
         ...(icon === null ? {} : { iconCustomEmojiId: icon }),
         ...(icon !== null && typeof method?.customEmojiId === 'string'
           ? { keepIconInRichMessage: true as const }
           : {}),
+        ...(icon !== null && customIcon !== undefined ? { fallbackText } : {}),
         ...(semantic === null
           ? {}
           : {
@@ -2168,7 +2241,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
             ? 'Telegram refused a message decorated with custom emoji and accepted it undecorated; ' +
               'the affected custom emoji surface is off until this bot passes an eligibility test.'
             : iconed !== false && iconed.kind === 'RAW'
-              ? 'Telegram refused a message whose inline buttons carried premium icons and accepted ' +
+              ? 'Telegram refused a message whose buttons carried premium icons and accepted ' +
                 'it without them; check the custom emoji ids of those buttons. This bot\u2019s ' +
                 'eligibility is unchanged: an icon id typed by an operator proves nothing about it.' +
                 (iconed.categories.length > 0
@@ -2188,7 +2261,11 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
                   keyboardIcons: true,
                   iconSource: iconed.kind,
                   eligibilityChanged: denied,
-                  ...(iconed.kind === 'RAW' ? { inlineButtons: [...iconed.keys] } : {}),
+                  ...(iconed.kind === 'RAW'
+                    ? iconed.reply === true
+                      ? { replyKeyboard: true }
+                      : { inlineButtons: [...iconed.keys] }
+                    : {}),
                   // Phase 2 Item 2: which categories' own `before` ids to check.
                   ...(iconed.kind === 'RAW' && iconed.categories.length > 0
                     ? { categories: [...iconed.categories] }

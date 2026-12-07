@@ -1,17 +1,21 @@
 import {
   DEFAULT_EXPLICIT_MAIN_MENU,
   MAIN_MENU_BUTTONS,
+  buttonEmojiLabel,
+  customMenuIdOfRef,
   customMenuRouteValue,
   customerRowsOf,
   isCustomMenuRef,
   legacyProjectionOf,
   mainMenuButton,
+  parseExplicitMainMenu,
   packMainMenuRows,
   resolveMainMenuLayout,
   type AppearanceSlot,
   type BotMenuButton,
   type AnyExplicitMainMenu,
   type CustomMenuRef,
+  type DirectButtonIcon,
   type CustomMenuVisibleById,
   type FeatureFlagKey,
   type MainMenuButtonId,
@@ -81,6 +85,7 @@ export interface MainMenuKeyboardButton {
   readonly text: string;
   readonly style: MainMenuButtonStyle;
   readonly iconSlot: AppearanceSlot | null;
+  readonly directIcon?: DirectButtonIcon;
 }
 
 /**
@@ -95,6 +100,19 @@ export interface MainMenuReadOptions {
    * and the bot filter is then ignored; the feature flag and the archive never are.
    */
   readonly botInstanceId?: string;
+}
+
+export interface MainMenuRouteHistory {
+  readonly labels: readonly {
+    readonly label: string;
+    readonly target: string;
+    readonly since: Date | null;
+    readonly until: Date | null;
+  }[];
+  readonly layouts: readonly {
+    readonly snapshot: unknown;
+    readonly createdAt: Date;
+  }[];
 }
 
 export interface MainMenuDeps {
@@ -133,12 +151,13 @@ export interface MainMenuDeps {
     ): Promise<ReadonlyMap<CustomMenuRef, string>>;
     routeLabels(
       scope: ScopeContext,
-    ): Promise<readonly { readonly id: string; readonly label: string }[]>;
+    ): Promise<readonly { readonly id: string; readonly label: string; readonly since?: Date }[]>;
   };
   /** The tenant's own rendering — the resolver every customer message goes through. */
   readonly templates: {
     render(scope: ScopeContext, key: TemplateKey, values: TemplateValues): Promise<string>;
   };
+  readonly historyFor?: (scope: ScopeContext, candidate?: string) => Promise<MainMenuRouteHistory>;
 }
 
 /** One resolved item and the keyboard's decision about it. */
@@ -165,7 +184,7 @@ export interface DescribedMainMenuItem {
  *   trial, labelled by the tenant's own templates, two to a row — or, once the tenant has
  *   published a layout in the button builder (round T), in the operator's own rows, with
  *   styles and icon slots (`keyboardFor`). The runtime reads only what was PUBLISHED.
- * - `routesFor` is what the runtime matches a tap against: EVERY declared button's label
+ * - `routesFor` is what the runtime matches a tap against: every declared button's label
  *   as the tenant renders it now, whatever is switched on — so a keyboard already sitting
  *   in a chat still routes after a button is hidden, and a renamed button routes under
  *   its new name. The shared default labels stay in the runtime's static table beside it,
@@ -335,6 +354,7 @@ export class MainMenuLayout {
                 : await label(mainMenuButton(one.button)),
               style: one.style,
               iconSlot: one.iconSlot,
+              ...(one.directIcon === undefined ? {} : { directIcon: one.directIcon }),
             })),
           ),
         ),
@@ -364,36 +384,105 @@ export class MainMenuLayout {
     return (await this.keyboardFor(scope, options)).map((row) => row.map((button) => button.text));
   }
 
-  /** Every declared button's CURRENT label, and the slash command it stands for. */
-  async routesFor(scope: ScopeContext): Promise<ReadonlyMap<string, string>> {
+  /** Current and historical labels for the published keyboard. Ambiguous text routes nowhere. */
+  async routesFor(scope: ScopeContext, candidate?: string): Promise<ReadonlyMap<string, string>> {
     // Rendered together: one round of lookups for the whole table, not eight in a row.
-    const labels = await Promise.all(
-      MAIN_MENU_BUTTONS.map(async (button) =>
-        (await this.deps.templates.render(scope, button.label, {})).trim(),
+    const [labels, snapshot, history, customs] = await Promise.all([
+      Promise.all(
+        MAIN_MENU_BUTTONS.map(async (button) =>
+          (await this.deps.templates.render(scope, button.label, {})).trim(),
+        ),
       ),
-    );
+      this.deps.historyFor === undefined ? this.snapshotFor(scope) : null,
+      this.deps.historyFor?.(scope, candidate) ?? { labels: [], layouts: [] },
+      this.deps.customButtons?.routeLabels(scope) ?? [],
+    ]);
+    const { labels: previousLabels, layouts: previousLayouts } = history;
     const routes = new Map<string, string>();
+    const add = (raw: string, value: string) => {
+      const label = raw.trim();
+      if (label === '' || label.startsWith('/') || (candidate !== undefined && label !== candidate))
+        return;
+      const prior = routes.get(label);
+      routes.set(label, prior === undefined || prior === value ? value : '');
+    };
+    type Period = { since: Date | null; until: Date | null };
+    const icons = new Map<string, (Period & { icon: DirectButtonIcon })[]>();
+    const rememberIcon = (value: string, icon: DirectButtonIcon | undefined, period: Period) => {
+      if (icon === undefined) return;
+      const known = icons.get(value);
+      if (known === undefined) icons.set(value, [{ ...period, icon }]);
+      else known.push({ ...period, icon });
+    };
+    const addVariants = (label: string, value: string, period: Period) => {
+      add(label, value);
+      if (label === '') return;
+      for (const { icon, since, until } of icons.get(value) ?? []) {
+        if (
+          (since !== null && period.until !== null && since >= period.until) ||
+          (until !== null && period.since !== null && until <= period.since)
+        )
+          continue;
+        add(buttonEmojiLabel(label, icon, true), value);
+        add(buttonEmojiLabel(label, icon, false), value);
+      }
+    };
+    const layouts = previousLayouts.flatMap(({ snapshot: raw, createdAt }, index) => {
+      const parsed = parseExplicitMainMenu(raw);
+      return parsed.success
+        ? [
+            {
+              layout: parsed.data,
+              since: createdAt,
+              until: previousLayouts[index - 1]?.createdAt ?? null,
+            },
+          ]
+        : [];
+    });
+    if (previousLayouts.length === 0 && snapshot?.source.kind === 'EXPLICIT') {
+      layouts.push({ layout: snapshot.source.layout, since: new Date(0), until: null });
+    }
+    for (const { layout, since, until } of layouts) {
+      for (const entry of layout.buttons) {
+        rememberIcon(`/${mainMenuButton(entry.button).command}`, entry.directIcon, {
+          since,
+          until,
+        });
+      }
+      if (layout.v === 2) {
+        for (const entry of layout.customButtons) {
+          const id = customMenuIdOfRef(entry.ref);
+          if (id !== null)
+            rememberIcon(customMenuRouteValue(id), entry.directIcon, { since, until });
+        }
+      }
+    }
     MAIN_MENU_BUTTONS.forEach((button, index) => {
-      const label = labels[index] ?? '';
-      // The first button to claim a label keeps it: two buttons an operator gave one name
-      // cannot both be reached by it, and the earlier-declared one is the stable answer.
-      // A label that reads as a slash command routes nothing: `intentOf` parses it as
-      // the command it spells, and a button must not take `/start` away from `/start`.
-      if (label === '' || label.startsWith('/')) return;
-      if (!routes.has(label)) routes.set(label, `/${button.command}`);
+      const target = `/${button.command}`;
+      const currentLabel = labels[index] ?? '';
+      const since = previousLabels.reduce<Date | null>((latest, item) => {
+        if (item.target !== target) return latest;
+        const boundary = item.until ?? (item.label.trim() === currentLabel ? item.since : null);
+        return boundary !== null && (latest === null || boundary > latest) ? boundary : latest;
+      }, null);
+      addVariants(currentLabel, target, { since, until: null });
     });
     /*
-     * R10 D2: the owner's labels, AFTER the registry's, so a registry label always wins a
-     * collision. The VALUE is `mb:<id>`, never a slash command: the runtime tests the map's
-     * value, so typed text that merely reads `mb:<id>` routes nothing. Archived buttons are
-     * routed too (active ones first): a keyboard already in a chat is answered "unavailable".
+     * The value for a custom label is `mb:<id>`. Archived buttons still resolve to their own
+     * action, where the normal availability check explains why they can no longer be opened.
      */
-    if (this.deps.customButtons !== undefined) {
-      for (const custom of await this.deps.customButtons.routeLabels(scope)) {
-        const label = custom.label.trim();
-        if (label === '' || label.startsWith('/') || routes.has(label)) continue;
-        routes.set(label, customMenuRouteValue(custom.id));
-      }
+    for (const button of customs) {
+      const target = customMenuRouteValue(button.id);
+      const renamed = previousLabels.find(
+        (route) => route.target === target && route.until === null && route.label === button.label,
+      );
+      addVariants(button.label, target, {
+        since: renamed?.since ?? button.since ?? null,
+        until: null,
+      });
+    }
+    for (const route of previousLabels) {
+      addVariants(route.label, route.target, route);
     }
     return routes;
   }

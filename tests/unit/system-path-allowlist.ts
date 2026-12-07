@@ -10,6 +10,9 @@
  * sweep over every tenant), or give it a scope parameter instead.
  */
 export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
+  // Hosted renames by an entered installation owner are stored in the installation's audit log.
+  // This projection matches the tenant-owned button and effective audit tenant, and returns labels.
+  'reason: historical menu label projection',
   'DrizzleBackupPasswordStore.all',
   'DrizzleBackupPasswordStore.currentDecrypted',
   'DrizzleBackupRunRepository.active',

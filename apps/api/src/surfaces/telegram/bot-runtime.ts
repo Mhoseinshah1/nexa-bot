@@ -1,6 +1,5 @@
 import {
   COMMERCE_ERROR_CODES,
-  customMenuIdOfRoute,
   isNexaError,
   SERVICE_NOTE_CLEAR_TOKEN,
   SERVICE_NOTE_MAX_LENGTH,
@@ -392,24 +391,23 @@ export class BotRuntime {
   constructor(readonly deps: BotRuntimeDeps) {}
 
   /**
-   * The route table for this update (R1): the shared defaults, then this tenant's current
-   * labels over them. Read only for a TEXT message — a keyboard tap is text, and nothing
+   * The route table for this update includes the shared defaults and this tenant's labels.
+   * Read only for a TEXT message — a keyboard tap is text, and nothing
    * else consults the table, so a callback or a file pays for no template rendering.
    */
   async menuFor(scope: TenantContext, update: unknown): Promise<MainMenuRoutes> {
     const text = (update as { message?: { text?: unknown } } | null)?.message?.text;
-    if (typeof text !== 'string' || this.deps.menuRoutes === undefined) return this.deps.mainMenu;
-    const tenantRoutes = await this.deps.menuRoutes.routesFor(scope);
-    const merged = new Map([...this.deps.mainMenu, ...tenantRoutes]);
-    /*
-     * R10 D2: an owner's label never takes over a label the shared table already routes (a
-     * button's older default label, the management panel's): the tenant's routes are laid
-     * over the shared ones so a RENAMED registry button wins, but a custom value (`mb:<id>`)
-     * does not.
-     */
+    if (
+      typeof text !== 'string' ||
+      text.trimStart().startsWith('/') ||
+      this.deps.menuRoutes === undefined
+    )
+      return this.deps.mainMenu;
+    const tenantRoutes = await this.deps.menuRoutes.routesFor(scope, text.trim());
+    const merged = new Map(this.deps.mainMenu);
     for (const [label, value] of tenantRoutes) {
-      const shared = this.deps.mainMenu.get(label);
-      if (shared !== undefined && customMenuIdOfRoute(value) !== null) merged.set(label, shared);
+      const shared = merged.get(label);
+      merged.set(label, shared === undefined || shared === value ? value : '');
     }
     return merged;
   }

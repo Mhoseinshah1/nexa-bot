@@ -234,6 +234,34 @@ describe('the reply-keyboard descriptor (send-message.ts)', () => {
 });
 
 describe('the customer keyboard as the messenger draws it', () => {
+  it('uses a direct icon ahead of its slot, then restores the exact ordinary label on refusal', async () => {
+    const { appearance } = reader([eligibleBot], { wallet: SUPPORT_ICON });
+    const { calls, respondWith, send } = harness(
+      [
+        [
+          {
+            text: '🚀کیف‌پول!',
+            style: 'primary',
+            iconSlot: 'wallet',
+            directIcon: { id: ICON, fallback: '🚀', cleanup: { emoji: '🚀', edge: 'START' } },
+          },
+        ],
+      ],
+      { appearance },
+    );
+    respondWith([DENIAL, OK]);
+    await send(eligibleBot);
+    expect(keyboardOf(calls[0])).toEqual([
+      [
+        {
+          text: 'کیف‌پول!',
+          style: 'primary',
+          icon_custom_emoji_id: ICON,
+        },
+      ],
+    ]);
+    expect(keyboardOf(calls[1])).toEqual([[{ text: '🚀کیف‌پول!', style: 'primary' }]]);
+  });
   it('R-1/R-2 styles every button and icons only the slot this ELIGIBLE bot resolves', async () => {
     const { appearance } = reader([eligibleBot], { wallet: ICON, support: SUPPORT_ICON });
     const { calls, respondWith, send } = harness(EXPLICIT, { appearance });

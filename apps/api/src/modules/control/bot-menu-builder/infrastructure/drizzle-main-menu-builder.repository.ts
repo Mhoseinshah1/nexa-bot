@@ -1,6 +1,13 @@
 import { and, desc, eq, lt, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import type { ScopeContext } from '@nexa/contracts';
+import {
+  CUSTOM_MENU_BUTTON_AUDIT_ENTITY,
+  CUSTOM_MENU_BUTTON_AUDIT_ACTIONS,
+  MAIN_MENU_BUTTONS,
+  customMenuRouteValue,
+  isSystemContext,
+  type ScopeContext,
+} from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
   admins,
@@ -18,7 +25,11 @@ import type {
   StoredMainMenuLayout,
   StoredMainMenuRevision,
 } from '../application/ports.js';
-import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import type { MainMenuRouteHistory } from '../../../commerce/messaging/application/main-menu.js';
+import {
+  ScopeBound,
+  withSystemScope,
+} from '../../../../infrastructure/persistence/database-scope.js';
 
 function executorOf(db: Database, tx?: unknown): Executor {
   return (tx as TransactionScope | undefined)?.tx ?? db;
@@ -94,6 +105,98 @@ function encode(value: unknown): SQL {
 @ScopeBound()
 export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderRepository {
   constructor(private readonly db: Database) {}
+
+  async recentRouteHistory(scope: ScopeContext, candidate?: string): Promise<MainMenuRouteHistory> {
+    if (isSystemContext(scope)) return { labels: [], layouts: [] };
+    const tenantId = requireTenantId(scope);
+    const targets = new Map<string, string>(
+      MAIN_MENU_BUTTONS.map((button) => [button.label, `/${button.command}`]),
+    );
+    const keys = sql.join(
+      [...targets.keys()].map((key) => sql`${key}::text`),
+      sql`, `,
+    );
+    // Impersonation audit records sit in the installation's audit log even when the renamed
+    // button belongs to a hosted tenant. Project only labels from proven tenant-owned buttons.
+    const result = await withSystemScope('historical menu label projection', () =>
+      this.db.execute<{
+        key: string | null;
+        label: string;
+        custom: boolean | null;
+        since: string | null;
+        until: string | null;
+      }>(sql`
+      SELECT key, revision.body AS label, false AS custom,
+        revision.created_at AS since, revision.until
+      FROM unnest(ARRAY[${keys}]) AS k(key)
+      CROSS JOIN LATERAL (
+        SELECT body, created_at, lead(created_at) OVER (ORDER BY revision) AS until FROM (
+          SELECT body, revision, created_at FROM template_revisions
+          WHERE tenant_id = ${tenantId} AND template_key = k.key AND locale = 'fa'
+          ORDER BY revision DESC LIMIT 8
+        ) AS latest
+      ) AS revision
+      WHERE revision.body IS NOT NULL
+      UNION ALL
+      SELECT button.id::text, labels.label, true, labels.since, labels.until
+      FROM (
+        SELECT id, created_at FROM custom_menu_buttons
+        WHERE tenant_id = ${tenantId} AND version > 1
+        ORDER BY created_at DESC, id DESC LIMIT 128
+      ) AS button
+      CROSS JOIN LATERAL (
+        WITH changes AS (
+          SELECT
+            previous_label, next_label, occurred_at,
+            lag(occurred_at, 1, button.created_at) OVER (ORDER BY occurred_at, id) AS prior_change,
+            row_number() OVER (ORDER BY occurred_at DESC, id DESC) AS position
+          FROM (
+            SELECT audit.id, audit.occurred_at,
+              audit.before ->> 'label' AS previous_label, audit.after ->> 'label' AS next_label
+            FROM audit_logs AS audit
+            WHERE entity_type = ${CUSTOM_MENU_BUTTON_AUDIT_ENTITY} AND entity_id = button.id::text
+              AND COALESCE(acted_in_tenant_id, tenant_id) = ${tenantId}
+              AND action = ${CUSTOM_MENU_BUTTON_AUDIT_ACTIONS.UPDATED}
+              AND result = 'SUCCESS' AND audit.before ->> 'label' <> audit.after ->> 'label'
+            ORDER BY occurred_at DESC, id DESC LIMIT 9
+          ) AS recent_changes
+        )
+        SELECT previous_label AS label, prior_change AS since, occurred_at AS until
+        FROM changes WHERE position <= 8
+        UNION ALL
+        SELECT next_label AS label, occurred_at AS since, NULL AS until
+        FROM changes WHERE position = 1
+      ) AS labels
+      WHERE ${candidate ?? null}::text IS NULL OR strpos(btrim(labels.label), ${candidate ?? ''}) > 0
+        OR strpos(${candidate ?? ''}, btrim(labels.label)) > 0
+      UNION ALL
+      (SELECT NULL, snapshot::text, NULL, created_at, NULL
+       FROM main_menu_revisions WHERE tenant_id = ${tenantId}
+       ORDER BY revision DESC LIMIT 8)
+    `),
+    );
+    const labels: MainMenuRouteHistory['labels'][number][] = [];
+    const layouts: MainMenuRouteHistory['layouts'][number][] = [];
+    for (const row of result.rows) {
+      if (row.key === null) {
+        if (row.since !== null)
+          layouts.push({
+            snapshot: JSON.parse(row.label) as unknown,
+            createdAt: new Date(row.since),
+          });
+        continue;
+      }
+      const target = row.custom === true ? customMenuRouteValue(row.key) : targets.get(row.key);
+      if (target !== undefined)
+        labels.push({
+          label: row.label,
+          target,
+          since: row.since === null ? null : new Date(row.since),
+          until: row.until === null ? null : new Date(row.until),
+        });
+    }
+    return { labels, layouts };
+  }
 
   async findLayout(
     scope: ScopeContext,
