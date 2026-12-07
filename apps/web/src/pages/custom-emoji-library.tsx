@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CUSTOM_EMOJI_LIBRARY_SETTING_KEY,
-  APPEARANCE_JSON_MAX_BYTES,
+  CUSTOM_EMOJI_LIBRARY_LIMIT,
+  CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES,
   APPEARANCE_PREVIEW_BATCH,
   customEmojiLibraryEntrySchema,
   customEmojiLibrarySchema,
@@ -24,7 +25,7 @@ import { EmojiLibraryUsage } from './emoji-library-usage';
 const EMPTY_ENTRY: CustomEmojiLibraryEntry = { id: '', name: '', fallback: '' };
 
 export function downloadAppearanceJson(name: string, value: unknown): void {
-  const blob = new Blob([JSON.stringify(value, null, 2)], {
+  const blob = new Blob([JSON.stringify(value)], {
     type: 'application/json;charset=utf-8',
   });
   const url = URL.createObjectURL(blob);
@@ -39,9 +40,18 @@ function libraryRow(settings: SettingListResponse | undefined) {
   return settings?.settings.find(({ key }) => key === CUSTOM_EMOJI_LIBRARY_SETTING_KEY);
 }
 
+// All pickers on a page share the query snapshot. Release the parsed copy with that
+// snapshot, including on tenant change, rather than revalidating 500 rows per keystroke.
+const parsedLibraries = new WeakMap<object, readonly CustomEmojiLibraryEntry[]>();
 export function emojiLibraryEntries(settings: SettingListResponse | undefined) {
-  const parsed = customEmojiLibrarySchema.safeParse(libraryRow(settings)?.value);
-  return parsed.success ? parsed.data : [];
+  const value = libraryRow(settings)?.value;
+  if (!Array.isArray(value)) return [];
+  const cached = parsedLibraries.get(value);
+  if (cached !== undefined) return cached;
+  const parsed = customEmojiLibrarySchema.safeParse(value);
+  const entries = parsed.success ? parsed.data : [];
+  parsedLibraries.set(value, entries);
+  return entries;
 }
 
 export function EmojiLibraryOptions({
@@ -70,20 +80,26 @@ export function EmojiLibraryPicker({
   readonly onOpen?: () => void;
 }) {
   const [search, setSearch] = useState('');
+  const [open, setOpen] = useState(false);
   const preview = useMutation({ mutationFn: fetchEmojiPreviews });
   if (entries.length === 0 && onOpen === undefined) return null;
   const query = search.trim().toLocaleLowerCase('fa');
-  const matches = entries.filter(({ id, name, fallback, category, tags }) =>
-    `${name} ${fallback} ${id} ${category ?? ''} ${tags?.join(' ') ?? ''}`
-      .toLocaleLowerCase('fa')
-      .includes(query),
-  );
+  const matches = open
+    ? entries
+        .filter(({ id, name, fallback, category, tags }) =>
+          `${name} ${fallback} ${id} ${category ?? ''} ${tags?.join(' ') ?? ''}`
+            .toLocaleLowerCase('fa')
+            .includes(query),
+        )
+        .slice(0, 12)
+    : [];
   return (
     <Disclosure
       summary={t('web.emoji_library_title')}
       size="sm"
-      onToggle={(open) => {
-        if (open) onOpen?.();
+      onToggle={(expanded) => {
+        setOpen(expanded);
+        if (expanded) onOpen?.();
       }}
     >
       <input
@@ -110,7 +126,7 @@ export function EmojiLibraryPicker({
         </Button>
       )}
       <div className="bc-chips">
-        {matches.slice(0, 12).map((entry) => {
+        {matches.map((entry) => {
           const thumbnail = preview.data?.previews.find(({ id }) => id === entry.id);
           return (
             <Button type="button" size="sm" key={entry.id} onClick={() => onSelect(entry)}>
@@ -155,6 +171,7 @@ export function CustomEmojiLibrary({
     duplicates: number;
   } | null>(null);
   const [badBatch, setBadBatch] = useState(false);
+  const [exportBlocked, setExportBlocked] = useState(false);
   const setEntry = (next: CustomEmojiLibraryEntry) => {
     if (!Object.values(draft).some(Boolean)) setBasis(row?.version ?? null);
     setDraft(next);
@@ -168,12 +185,10 @@ export function CustomEmojiLibrary({
       ? { tags: draft.tags.filter((tag) => tag.trim() !== '') }
       : {}),
   });
-  const proposed = entry.success
-    ? customEmojiLibrarySchema.safeParse([
-        ...entries.filter(({ id }) => id !== entry.data.id),
-        entry.data,
-      ])
-    : null;
+  const canSaveEntry =
+    entry.success &&
+    !row?.storedValueInvalid &&
+    (entries.length < CUSTOM_EMOJI_LIBRARY_LIMIT || entries.some(({ id }) => id === entry.data.id));
   const client = useQueryClient();
   const submission = useSubmissionKey();
   useUnsavedChanges(
@@ -201,7 +216,7 @@ export function CustomEmojiLibrary({
     setReview(null);
     setBadBatch(false);
     let imported: CustomEmojiLibraryEntry[] | null = null;
-    if (new Blob([text]).size <= APPEARANCE_JSON_MAX_BYTES) {
+    if (new Blob([text]).size <= CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES) {
       try {
         const parsed = customEmojiLibraryPackageSchema.safeParse(JSON.parse(text));
         if (parsed.success) imported = parsed.data.entries;
@@ -209,13 +224,13 @@ export function CustomEmojiLibrary({
         imported = parsePastedEmojiLibrary(text);
       }
     }
-    if (imported === null || row === undefined) {
+    if (imported === null || row === undefined || row.storedValueInvalid) {
       setBadBatch(true);
       return;
     }
     const existing = new Set(entries.map(({ id }) => id));
     const fresh = imported.filter(({ id }) => !existing.has(id));
-    if (entries.length + fresh.length > 100) {
+    if (entries.length + fresh.length > CUSTOM_EMOJI_LIBRARY_LIMIT) {
       setBadBatch(true);
       return;
     }
@@ -251,8 +266,11 @@ export function CustomEmojiLibrary({
             className="form-grid"
             onSubmit={(event) => {
               event.preventDefault();
-              if (proposed?.success && !save.isPending) {
-                save.mutate({ value: proposed.data, expectedVersion: basis });
+              if (canSaveEntry && entry.success && !save.isPending) {
+                save.mutate({
+                  value: [...entries.filter(({ id }) => id !== entry.data.id), entry.data],
+                  expectedVersion: basis,
+                });
               }
             }}
           >
@@ -310,14 +328,14 @@ export function CustomEmojiLibrary({
                 }
               />
             </Field>
-            <Button type="submit" disabled={!proposed?.success || save.isPending}>
+            <Button type="submit" disabled={!canSaveEntry || save.isPending}>
               {t('web.emoji_library_save')}
             </Button>
             {entries.some(({ id }) => id === draft.id.trim()) && (
               <Button
                 type="button"
                 variant="ghost"
-                disabled={save.isPending}
+                disabled={row.storedValueInvalid || save.isPending}
                 onClick={() =>
                   save.mutate(
                     {
@@ -340,17 +358,20 @@ export function CustomEmojiLibrary({
           <Button
             type="button"
             size="sm"
-            onClick={() =>
-              downloadAppearanceJson('nexa-emoji-library.json', {
+            onClick={() => {
+              const pack = customEmojiLibraryPackageSchema.safeParse({
                 format: 'nexa.emoji-library',
                 version: 1,
                 entries,
-              })
-            }
+              });
+              setExportBlocked(!pack.success);
+              if (pack.success) downloadAppearanceJson('nexa-emoji-library.json', pack.data);
+            }}
           >
             {t('web.sk_export_json')}
           </Button>
         )}
+        {exportBlocked && <Banner tone="warn">{t('web.emoji_library_export_private')}</Banner>}
         {draft.id !== '' && (
           <EmojiLibraryUsage
             id={draft.id}
@@ -364,7 +385,7 @@ export function CustomEmojiLibrary({
               dir="ltr"
               aria-label={t('web.appearance_emoji_batch')}
               placeholder={t('web.appearance_emoji_batch_paste')}
-              maxLength={APPEARANCE_JSON_MAX_BYTES}
+              maxLength={CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES}
               value={batch}
               onChange={(event) => {
                 setBatch(event.target.value);
@@ -378,7 +399,7 @@ export function CustomEmojiLibrary({
               onFiles={([file]) => {
                 if (file === undefined) return;
                 setReview(null);
-                if (file.size > APPEARANCE_JSON_MAX_BYTES) setBadBatch(true);
+                if (file.size > CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES) setBadBatch(true);
                 else
                   void file.text().then(
                     (text) => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { APPEARANCE_SLOTS, APPEARANCE_SLOT_FALLBACKS } from '@nexa/contracts';
 import { AppearancePage } from '../../apps/web/src/pages/appearance';
+import { CustomEmojiLibrary } from '../../apps/web/src/pages/custom-emoji-library';
 import { NAV, resolve } from '../../apps/web/src/app';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { renderPage, setting, stubApi } from './harness';
@@ -39,6 +40,48 @@ const view = (overrides: Record<string, unknown> = {}) => ({
 const route = (body = view()) => ({ url: '/appearance', body });
 
 describe('the appearance page', () => {
+  it('can select the 500th library entry and fetches only requested visible thumbnails', async () => {
+    const entries = Array.from({ length: 500 }, (_, i) => ({
+      id: String(1000 + i),
+      name: `مورد ${i + 1}`,
+      fallback: '⚡',
+    }));
+    const api = stubApi([
+      {
+        url: '/settings',
+        body: {
+          settings: [setting({ key: 'bot.custom_emoji_library', version: 3, value: entries })],
+        },
+      },
+      { url: '/appearance/emoji-previews', body: { previews: [] } },
+    ]);
+    renderPage(<CustomEmojiLibrary mayEdit />);
+    const disclosure = await screen.findByText(t('web.emoji_library_title'), {
+      selector: 'summary',
+    });
+    const details = disclosure.closest('details');
+    expect(details).not.toBeNull();
+    details!.open = true;
+    fireEvent(details!, new Event('toggle'));
+    const search = await screen.findByRole('searchbox');
+    expect(api.calls.filter(({ method }) => method === 'POST')).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: t('web.emoji_library_load_images') }));
+    await waitFor(() =>
+      expect(api.calls.find(({ method }) => method === 'POST')?.body).toEqual({
+        ids: entries.slice(0, 8).map(({ id }) => id),
+      }),
+    );
+    fireEvent.change(search, { target: { value: '1499' } });
+    fireEvent.click(await screen.findByRole('button', { name: /مورد 500/u }));
+    expect(screen.getByLabelText(t('web.bc_custom_emoji_id'))).toHaveValue('1499');
+    expect(api.calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: t('web.emoji_library_save') })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText(t('web.bc_custom_emoji_id')), {
+      target: { value: '1500' },
+    });
+    expect(screen.getByRole('button', { name: t('web.emoji_library_save') })).toBeDisabled();
+  });
+
   it('saves a named custom emoji at the version read from the tenant settings', async () => {
     const key = 'bot.custom_emoji_library';
     const old = { id: '123', name: 'جشن', fallback: '🎉' };

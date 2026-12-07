@@ -173,7 +173,7 @@ describe('Telegram outbound appearance', () => {
   });
 
   it('splits extra configured stickers into the Telegram lookup limit', async () => {
-    const ids = Array.from({ length: 201 }, (_, index) => String(10_000 + index));
+    const ids = Array.from({ length: 500 }, (_, index) => String(10_000 + index));
     const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_input, request) => {
       const body = JSON.parse(String(request?.body)) as { custom_emoji_ids: string[] };
       return new Response(
@@ -187,7 +187,7 @@ describe('Telegram outbound appearance', () => {
     const base = { token: 'TOKEN', timeoutMs: 1000, apiBaseUrl: 'https://telegram.example.test' };
     expect(await telegramExistingCustomEmoji(base, [ids[0]!, ...ids])).toEqual(new Set(ids));
     const bodies = fetch.mock.calls.map(([, request]) => JSON.parse(String(request?.body)));
-    expect(bodies.map(({ custom_emoji_ids }) => custom_emoji_ids.length)).toEqual([200, 1]);
+    expect(bodies.map(({ custom_emoji_ids }) => custom_emoji_ids.length)).toEqual([200, 200, 100]);
   });
 
   it('restores a replaced Unicode prefix without changing style, callback or row', () => {

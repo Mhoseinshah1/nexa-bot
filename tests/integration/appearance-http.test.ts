@@ -488,12 +488,23 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
 
   it('proxies only this tenant’s saved thumbnails and reuses a bounded cached response', async () => {
     const cookie = await cookieFor('owner', 'the-owners-real-password');
+    const entries = [
+      ...Array.from({ length: 499 }, (_, i) => ({ id: String(i), name: 'قدیمی', fallback: '⚡' })),
+      { id: ID, name: 'نمونه', fallback: '⚡️' },
+    ];
     const saved = await post(CONTROL_ROUTES.setting('bot.custom_emoji_library'), cookie, {
       expectedVersion: null,
       idempotencyKey: 'appearance-thumb-settings',
-      value: [{ id: ID, name: 'نمونه', fallback: '⚡️' }],
+      value: entries,
     });
     expect(saved.statusCode).toBeLessThan(300);
+    expect(calls).toEqual([]);
+    const overCapacity = await post(CONTROL_ROUTES.setting('bot.custom_emoji_library'), cookie, {
+      expectedVersion: 1,
+      idempotencyKey: 'appearance-thumb-over-capacity',
+      value: [...entries, { id: '499', name: 'اضافی', fallback: '⚡' }],
+    });
+    expect(overCapacity.statusCode).toBe(400);
     serveThumbnail = true;
     const request = { ids: [ID, '4996984691283199142'] };
     const first = await post(APPEARANCE_ROUTES.previews, cookie, request);
@@ -517,6 +528,7 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
       'getFile',
       'test-preview.png',
     ]);
+    expect(calls[0]?.body).toEqual({ custom_emoji_ids: [ID] });
   });
 
   it('validates payment icon ids and makes them available to the keyboard probe', async () => {

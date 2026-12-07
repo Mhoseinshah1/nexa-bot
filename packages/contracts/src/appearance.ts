@@ -309,22 +309,34 @@ export const customEmojiLibraryEntrySchema = z
   })
   .strict();
 
+export const CUSTOM_EMOJI_LIBRARY_LIMIT = 500;
+// Includes a full compact library with all bounded metadata, even JSON-escaped text.
+export const CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES = 1024 * 1024;
 export const customEmojiLibrarySchema = z
   .array(customEmojiLibraryEntrySchema)
-  .max(100)
+  .max(CUSTOM_EMOJI_LIBRARY_LIMIT)
   .refine((entries) => new Set(entries.map(({ id }) => id)).size === entries.length);
 export type CustomEmojiLibraryEntry = z.infer<typeof customEmojiLibraryEntrySchema>;
 export const CUSTOM_EMOJI_LIBRARY_SETTING_KEY = 'bot.custom_emoji_library';
+// Existing labels remain readable in settings. A portable appearance file must not carry
+// a subscription URL, connection string or recognizable credential pasted into a label.
+const unsafePortableLabel =
+  /[a-z][a-z0-9+.-]*:\/\/|\bt\.me\/[+]|\d{5,}:[\w-]{20,}|\b(?:bearer\s+|(?:api[_-]?key|password|token|secret)\s*[:=]\s*)\S+/iu;
+export const portableEmojiLibrarySchema = customEmojiLibrarySchema.refine((entries) =>
+  entries.every(({ name, category, tags }) =>
+    [name, category ?? '', ...(tags ?? [])].every((label) => !unsafePortableLabel.test(label)),
+  ),
+);
 export const customEmojiLibraryPackageSchema = z.strictObject({
   format: z.literal('nexa.emoji-library'),
   version: z.literal(1),
-  entries: customEmojiLibrarySchema,
+  entries: portableEmojiLibrarySchema,
 });
 export const APPEARANCE_JSON_MAX_BYTES = 512 * 1024;
 
 /** A batch paste contains only Telegram expressions or internal markers and whitespace. */
 export function parsePastedEmojiLibrary(text: string): CustomEmojiLibraryEntry[] | null {
-  if (text.length > APPEARANCE_JSON_MAX_BYTES) return null;
+  if (text.length > CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES) return null;
   const normalized = normalizePastedTelegramEmoji(text);
   const expression = new RegExp(APPEARANCE_MARKER_EXPRESSION_SOURCE, 'g');
   if (normalized.replace(expression, '').trim() !== '') return null;
@@ -333,7 +345,7 @@ export function parsePastedEmojiLibrary(text: string): CustomEmojiLibraryEntry[]
     const parsed = parseCustomEmojiMarkerBody(match[1] ?? '');
     if (parsed === null) return null;
     if (!entries.has(parsed.id)) entries.set(parsed.id, { ...parsed, name: parsed.fallback });
-    if (entries.size > 100) return null;
+    if (entries.size > CUSTOM_EMOJI_LIBRARY_LIMIT) return null;
   }
   return entries.size === 0 ? null : [...entries.values()];
 }

@@ -3,6 +3,9 @@ import {
   APPEARANCE_SLOTS,
   APPEARANCE_SLOT_FALLBACKS,
   CUSTOM_EMOJI_ID_PATTERN,
+  CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES,
+  customEmojiLibrarySchema,
+  customEmojiLibraryPackageSchema,
   appearanceMarker,
   appearanceMarkersIn,
   parsePastedEmojiLibrary,
@@ -34,6 +37,48 @@ const decoration = (slots: Partial<Record<AppearanceSlot, string>>) => ({
 });
 
 describe('the slot catalogue', () => {
+  it('round-trips 500 opaque IDs within the file bound and rejects a 501st unique ID', () => {
+    const entries = Array.from({ length: 500 }, (_, i) => ({
+      id: String(i).padStart(32, '0'),
+      name: '\u0001'.repeat(64),
+      category: '\u0001'.repeat(32),
+      tags: Array.from({ length: 8 }, () => '\u0001'.repeat(24)),
+      fallback: '⚡',
+    }));
+    const document = { format: 'nexa.emoji-library', version: 1, entries };
+    const json = JSON.stringify(document);
+    expect(Buffer.byteLength(json)).toBeLessThan(CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES);
+    expect(customEmojiLibraryPackageSchema.parse(JSON.parse(json))).toEqual(document);
+    const paste = entries.map(({ id }) => `![⚡](tg://emoji?id=${id})`).join('\n');
+    expect(parsePastedEmojiLibrary(paste)?.map(({ id }) => id)).toEqual(
+      entries.map(({ id }) => id),
+    );
+    expect(parsePastedEmojiLibrary(paste + '\n![⚡](tg://emoji?id=500)')).toBeNull();
+    expect(
+      customEmojiLibrarySchema.safeParse([...entries, { ...entries[0], id: '500' }]).success,
+    ).toBe(false);
+    expect(customEmojiLibrarySchema.safeParse([entries[0], entries[0]]).success).toBe(false);
+  });
+
+  it.each([
+    { name: '123456789:' + 'A'.repeat(35) },
+    { category: 'https://private.example/test' },
+    { tags: ['password=synthetic'] },
+  ])(
+    'keeps old library metadata readable and excludes recognizable secrets from portable files',
+    (field) => {
+      const entries = [{ name: 'نمونه', id: ID, fallback: '⚡', ...field }];
+      expect(customEmojiLibrarySchema.safeParse(entries).success).toBe(true);
+      expect(
+        customEmojiLibraryPackageSchema.safeParse({
+          format: 'nexa.emoji-library',
+          version: 1,
+          entries,
+        }).success,
+      ).toBe(false);
+    },
+  );
+
   it('deduplicates pasted IDs as strings and removes only a complete chosen edge grapheme', () => {
     const pasted = `![🚀](tg://emoji?id=${ID})`;
     expect(parsePastedEmojiLibrary(`${pasted}\n${pasted}`)).toEqual([
