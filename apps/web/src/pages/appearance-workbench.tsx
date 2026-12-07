@@ -1,0 +1,449 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  APPEARANCE_JSON_MAX_BYTES,
+  appearancePackageSchema,
+  type DirectButtonIcon,
+} from '@nexa/contracts';
+import {
+  ApiError,
+  fetchAppearance,
+  fetchBotMenuBuilder,
+  fetchProductCategories,
+  fetchSettings,
+  fetchTemplates,
+} from '../api/client';
+import { t } from '../i18n/web.fa';
+import {
+  Banner,
+  Button,
+  Card,
+  ConfirmDialog,
+  Disclosure,
+  ErrorRef,
+  Ltr,
+  useUnsavedChanges,
+} from '../ui/kit';
+import { bulkAppearanceTargets, reviewBulkAppearance } from './appearance-bulk';
+import {
+  exportAppearance,
+  previewAppearanceRestore,
+  writeAppearance,
+  type AppearanceChange,
+  type AppearanceTransferSource,
+} from './appearance-transfer-model';
+import { ButtonEmojiFields } from './button-emoji-fields';
+import { downloadAppearanceJson } from './custom-emoji-library';
+import { messageFor } from './settings';
+
+const GROUPS = {
+  main: 'web.appearance_workbench_main',
+  inline: 'web.ib_title',
+  category: 'web.ci_title',
+  payment: 'web.payment_appearance_title',
+  message: 'web.appearance_workbench_messages',
+} as const;
+const ISSUES = {
+  missing: 'web.appearance_workbench_missing',
+  conflict: 'web.appearance_workbench_conflict',
+  invalid: 'web.appearance_emoji_invalid',
+  unchanged: 'web.appearance_workbench_unchanged',
+} as const;
+
+type PreviewTarget = ReturnType<typeof reviewBulkAppearance>['perTarget'][number];
+interface Review {
+  readonly changes: readonly AppearanceChange[];
+  readonly targets: readonly PreviewTarget[];
+}
+
+export function AppearanceWorkbench({
+  mode,
+  mayEdit,
+  mayViewCategories,
+  mayViewTemplates,
+  mayEditTemplates,
+}: {
+  readonly mode: 'bulk' | 'backup';
+  readonly mayEdit: boolean;
+  readonly mayViewCategories: boolean;
+  readonly mayViewTemplates: boolean;
+  readonly mayEditTemplates: boolean;
+}) {
+  const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
+  const slots = useQuery({ queryKey: ['appearance'], queryFn: fetchAppearance });
+  const menu = useQuery({ queryKey: ['bot-menu-builder'], queryFn: fetchBotMenuBuilder });
+  const categories = useQuery({
+    queryKey: ['product-categories'],
+    queryFn: fetchProductCategories,
+    enabled: mayViewCategories,
+  });
+  const templates = useQuery({
+    queryKey: ['templates'],
+    queryFn: fetchTemplates,
+    enabled: mayViewTemplates,
+  });
+  const client = useQueryClient();
+  const [json, setJson] = useState('');
+  const [review, setReview] = useState<Review | null>(null);
+  const [sections, setSections] = useState<readonly string[]>([]);
+  const [writeKeys, setWriteKeys] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [confirmed, setConfirmed] = useState(false);
+  const [icon, setIcon] = useState<DirectButtonIcon>();
+  const [group, setGroup] = useState<keyof typeof GROUPS>('main');
+  const [filter, setFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [targets, setTargets] = useState<readonly string[]>([]);
+  const [larger, setLarger] = useState(false);
+  const [error, setError] = useState(false);
+  const [results, setResults] = useState<
+    Readonly<Record<string, { ok: true } | { ok: false; error: unknown }>>
+  >({});
+  const ready =
+    settings.isSuccess &&
+    slots.isSuccess &&
+    menu.isSuccess &&
+    (!mayViewCategories || categories.isSuccess) &&
+    (!mayViewTemplates || templates.isSuccess);
+  const queryError =
+    settings.error ?? slots.error ?? menu.error ?? categories.error ?? templates.error;
+  const source: AppearanceTransferSource = {
+    settings: settings.data?.settings ?? [],
+    slots: slots.data?.slots ?? [],
+    menu: menu.data,
+    categoryIds: new Set(categories.data?.categories.map(({ id }) => id)),
+    templates: templates.data?.templates ?? [],
+  };
+  const canWrite = (change: AppearanceChange) =>
+    change.write?.kind === 'message' ? mayEditTemplates : mayEdit && change.write !== undefined;
+  const setPreview = (value: Review) => {
+    setReview(value);
+    setSections(value.changes.filter(canWrite).map(({ id }) => id));
+    setWriteKeys(
+      new Map(value.changes.filter(canWrite).map(({ id }) => [id, crypto.randomUUID()])),
+    );
+    setResults({});
+  };
+  const commit = useMutation({
+    mutationFn: async (input: {
+      changes: readonly AppearanceChange[];
+      keys: ReadonlyMap<string, string>;
+    }) => {
+      for (const change of input.changes) {
+        if (change.write === undefined) continue;
+        const key = input.keys.get(change.id);
+        if (key === undefined) continue;
+        try {
+          await writeAppearance(change.write, key);
+          setResults((before) => ({ ...before, [change.id]: { ok: true } }));
+          setSections((before) => before.filter((id) => id !== change.id));
+        } catch (cause) {
+          setResults((before) => ({ ...before, [change.id]: { ok: false, error: cause } }));
+          if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) break;
+        }
+      }
+    },
+    onSettled: async () => {
+      setConfirmed(false);
+      await Promise.all(
+        ['settings', 'appearance', 'bot-menu-builder', 'templates'].map((key) =>
+          client.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    },
+  });
+  const read = useMutation({
+    mutationFn: async (text: string) => {
+      if (new Blob([text]).size > APPEARANCE_JSON_MAX_BYTES) throw new RangeError();
+      const pack = appearancePackageSchema.parse(JSON.parse(text));
+      setPreview({ changes: await previewAppearanceRestore(source, pack), targets: [] });
+    },
+    onError: () => setError(true),
+  });
+  const download = useMutation({
+    mutationFn: async () => {
+      const data = await exportAppearance(source);
+      downloadAppearanceJson('nexa-appearance.json', data);
+    },
+    onError: () => setError(true),
+  });
+  const busy = commit.isPending || read.isPending || download.isPending;
+  const chosen =
+    review?.changes.filter((change) => sections.includes(change.id) && canWrite(change)) ?? [];
+  useUnsavedChanges(
+    busy || (review !== null && chosen.length > 0) || (json !== '' && review === null),
+  );
+  const toggle = (id: string, ids: readonly string[], checked: boolean) =>
+    checked ? [...ids, id] : ids.filter((entry) => entry !== id);
+  const available =
+    mode === 'bulk' && ready
+      ? bulkAppearanceTargets(source, categories.data?.categories ?? [])
+      : [];
+  const matches = available.filter(
+    ({ target, label, id, hasIcon, hasEmoji }) =>
+      target.kind === group &&
+      `${label} ${id}`.toLocaleLowerCase('fa').includes(search.trim().toLocaleLowerCase('fa')) &&
+      (filter === '' ||
+        (filter === 'set' && hasIcon) ||
+        (filter === 'plain' && !hasIcon) ||
+        (filter === 'emoji' && hasEmoji)),
+  );
+  const visible = matches.slice(0, larger ? matches.length : 20);
+  return (
+    <Card
+      title={t(
+        mode === 'bulk' ? 'web.appearance_workbench_bulk' : 'web.appearance_workbench_backup',
+      )}
+    >
+      {queryError !== null && (
+        <Banner tone="danger">
+          {messageFor(queryError)} <ErrorRef error={queryError} />
+        </Banner>
+      )}
+      {!ready && queryError === null && (
+        <p role="status">{t('web.appearance_workbench_loading')}</p>
+      )}
+      {error && <Banner tone="warn">{t('web.appearance_emoji_import_error')}</Banner>}
+      {mode === 'backup' ? (
+        <div className="stack">
+          <p className="muted small">{t('web.appearance_workbench_backup_note')}</p>
+          <Button
+            type="button"
+            disabled={!ready || busy}
+            onClick={() => {
+              setError(false);
+              download.mutate();
+            }}
+          >
+            {t('web.sk_export_json')}
+          </Button>
+          {(mayEdit || mayEditTemplates) && (
+            <>
+              <input
+                type="file"
+                accept=".json,application/json"
+                aria-label={t('web.sk_import_json')}
+                disabled={!ready || busy}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file === undefined) return;
+                  setReview(null);
+                  setError(file.size > APPEARANCE_JSON_MAX_BYTES);
+                  if (file.size <= APPEARANCE_JSON_MAX_BYTES) {
+                    void file.text().then(
+                      (text) => {
+                        setJson(text);
+                        read.mutate(text);
+                      },
+                      () => setError(true),
+                    );
+                  }
+                  event.target.value = '';
+                }}
+              />
+              <textarea
+                dir="ltr"
+                aria-label={t('web.sk_import_json')}
+                maxLength={APPEARANCE_JSON_MAX_BYTES}
+                disabled={!ready || busy}
+                value={json}
+                onChange={(event) => {
+                  setJson(event.target.value);
+                  setReview(null);
+                }}
+              />
+              <Button
+                type="button"
+                disabled={!ready || busy || json.trim() === ''}
+                onClick={() => {
+                  setError(false);
+                  setReview(null);
+                  read.mutate(json);
+                }}
+              >
+                {t('web.appearance_workbench_review')}
+              </Button>
+            </>
+          )}
+        </div>
+      ) : (
+        <div className="stack">
+          <div className="bc-chips">
+            <select
+              aria-label={t('web.appearance_workbench_group')}
+              value={group}
+              onChange={(event) => {
+                const next = Object.keys(GROUPS).find((key) => key === event.target.value) as
+                  keyof typeof GROUPS | undefined;
+                if (next !== undefined) {
+                  setGroup(next);
+                  setLarger(false);
+                }
+              }}
+            >
+              {Object.entries(GROUPS).map(([key, title]) => (
+                <option key={key} value={key}>
+                  {t(title)}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label={t('web.appearance_workbench_filter')}
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            >
+              <option value="">{t('web.appearance_workbench_all')}</option>
+              <option value="set">{t('web.appearance_workbench_configured')}</option>
+              <option value="plain">{t('web.appearance_workbench_unconfigured')}</option>
+              <option value="emoji">{t('web.appearance_cleanup_emoji')}</option>
+            </select>
+            <input
+              type="search"
+              aria-label={t('web.emoji_library_search')}
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setLarger(false);
+              }}
+            />
+          </div>
+          <ul className="stack">
+            {visible.map(({ id, label, target }) => (
+              <li key={id}>
+                <label className="radio">
+                  <input
+                    type="checkbox"
+                    checked={targets.includes(id)}
+                    disabled={
+                      busy ||
+                      (targets.length >= 60 && !targets.includes(id)) ||
+                      (target.kind === 'message' ? !mayEditTemplates : !mayEdit)
+                    }
+                    onChange={(event) => {
+                      setTargets(toggle(id, targets, event.target.checked));
+                      setReview(null);
+                    }}
+                  />
+                  <span>
+                    {label.slice(0, 100)} {label.length > 100 && <Ltr>{id}</Ltr>}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          {matches.length > visible.length && (
+            <Button type="button" size="sm" onClick={() => setLarger(true)}>
+              {t('web.appearance_workbench_all')}
+            </Button>
+          )}
+          <ButtonEmojiFields
+            key={JSON.stringify(icon)}
+            value={icon}
+            label={t('web.appearance_workbench_bulk')}
+            editable={!busy && (mayEdit || mayEditTemplates)}
+            allowCleanup
+            onChange={(next) => {
+              setIcon(next);
+              setReview(null);
+            }}
+          />
+          <Button
+            type="button"
+            disabled={!ready || busy || icon === undefined || targets.length === 0}
+            onClick={() => {
+              if (icon === undefined) return;
+              const result = reviewBulkAppearance(
+                source,
+                available.filter(({ id }) => targets.includes(id)),
+                icon,
+              );
+              setPreview({ changes: result.changes, targets: result.perTarget });
+            }}
+          >
+            {t('web.appearance_workbench_review')} ({targets.length})
+          </Button>
+        </div>
+      )}
+      {review !== null && (
+        <div className="stack">
+          {review.targets.map((target) => (
+            <Disclosure key={target.id} size="sm" summary={target.before}>
+              <div>
+                {target.before} → {target.after}
+              </div>
+              <div>
+                {t('web.appearance_ordinary_preview')} · {target.ordinary}
+              </div>
+              {target.duplicate && <p className="small">{t('web.bb_icon_label_has_emoji')}</p>}
+              <Result result={results[target.section]} />
+            </Disclosure>
+          ))}
+          {review.changes.map((change) => (
+            <div key={change.id}>
+              <label className="radio">
+                <input
+                  type="checkbox"
+                  checked={sections.includes(change.id)}
+                  disabled={busy || !canWrite(change) || results[change.id]?.ok === true}
+                  onChange={(event) =>
+                    setSections(toggle(change.id, sections, event.target.checked))
+                  }
+                />
+                <Ltr>{change.id}</Ltr>
+                {change.issue !== undefined && <span>{t(ISSUES[change.issue])}</span>}
+              </label>
+              {change.after !== undefined && (
+                <Disclosure size="sm" summary={t('web.appearance_workbench_review')}>
+                  <div className="scroll">
+                    <pre>{change.before}</pre>
+                    <pre>{change.after}</pre>
+                  </div>
+                  {change.ordinary !== undefined && <pre>{change.ordinary}</pre>}
+                </Disclosure>
+              )}
+              <Result result={results[change.id]} />
+            </div>
+          ))}
+          <p className="muted small">{t('web.appearance_workbench_main_note')}</p>
+          <Button
+            type="button"
+            disabled={busy || chosen.length === 0}
+            onClick={() => setConfirmed(true)}
+          >
+            {t('web.appearance_workbench_apply')} ({chosen.length})
+          </Button>
+          {confirmed && (
+            <ConfirmDialog
+              title={t('web.appearance_workbench_apply')}
+              question={t('web.appearance_workbench_confirm')}
+              confirmLabel={t('web.appearance_workbench_apply')}
+              cancelLabel={t('web.close')}
+              confirmDisabled={commit.isPending}
+              onCancel={() => {
+                if (!commit.isPending) setConfirmed(false);
+              }}
+              onConfirm={() => {
+                if (!commit.isPending && chosen.length > 0)
+                  commit.mutate({ changes: chosen, keys: writeKeys });
+              }}
+            />
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function Result({
+  result,
+}: {
+  readonly result?: { ok: true } | { ok: false; error: unknown } | undefined;
+}) {
+  if (result === undefined) return null;
+  return result.ok ? (
+    <p role="status">{t('web.appearance_override_saved')}</p>
+  ) : (
+    <p role="alert">
+      {messageFor(result.error)} <ErrorRef error={result.error} />
+    </p>
+  );
+}

@@ -1,0 +1,80 @@
+# Telegram appearance
+
+The Web Admin uses the existing tenant settings, permissions, audit trail and revision
+history for Telegram appearance. Preview labels and icons approximate the Telegram client.
+Use **ظاهر ربات** to verify text and keyboard eligibility for each bot. The test goes to the
+signed-in administrator’s linked Telegram chat through the selected bot.
+
+## Editing
+
+- **دکمه‌های ربات** holds the reply-menu draft, layout history and inline registry. Set a
+  direct icon with a Telegram ID and an ordinary emoji, or use a built-in button’s semantic
+  appearance slot. Paste expressions such as
+  `![👋](tg://emoji?id=5343984088493599366)` or choose a saved library emoji. Saving a menu
+  draft and publishing its keyboard are separate actions.
+- Inline buttons can inherit configured appearance, hide the premium icon, or specify an
+  independent icon and fallback. These options preserve callback payloads, links, copy values
+  and data-driven text. CAPTCHA answer buttons use their original answer values.
+- Category appearance uses the existing category identity. For a decorative edge emoji, choose
+  the exact character and its position, then compare both previews. The rendered label changes;
+  the stored category name and its associations are preserved.
+- The payment method page edits each provider and wallet independently. The payment list
+  previews a blue/green preset in configured gateway order with the wallet first. Existing
+  styles are preserved by default. Applying the preset updates only button style fields.
+- The **متن‌های ربات** editor accepts direct markers in eligible messages and captions.
+  Existing semantic markers such as `{icon:payment}` remain supported. Runtime values passed
+  through the template renderer cannot create custom emoji entities.
+- The Appearance page can switch text and keyboards independently to ordinary mode.
+  Saved IDs, styles and explicit hidden choices are retained. Across worker processes the
+  appearance cache refreshes within 30 seconds; changes in the saving process apply on its
+  next lookup. Bot eligibility still governs premium mode.
+
+Historical reply labels are compared with the shipped defaults and recorded tenant revisions.
+The history lookup uses up to eight recent revisions per built-in label and published layout,
+and up to eight recent renames for each of the 128 most recently created custom buttons. Older
+labels may require a fresh keyboard from `/start`. If one label maps to multiple actions, it
+executes neither action. Slash commands and inline callbacks are independent of these labels.
+
+## Library, bulk changes and backups
+
+Keep IDs as decimal strings. The library stores up to 100 unique IDs. It accepts a pasted list
+of Telegram expressions or a JSON document with `format: "nexa.emoji-library"`,
+`version: 1` and an `entries` array. Each entry has `id`, `name` and `fallback`, with optional
+`category` and `tags`. Batch imports preserve existing entries with the same ID. Removing a
+library entry preserves IDs already configured in buttons and messages. Open **کاربردهای ایموجی
+انتخاب‌شده** to check visible slots, menu heads, settings and messages. Use the bot eligibility
+panel to verify an ID with Telegram.
+
+The bulk editor previews exact changes for selected items. Choose an exact edge emoji to
+remove it from a supported label in premium mode. Inspect both previews and confirm the selected
+changes. Items sharing the same settings row are committed together against its reviewed
+version. Message changes retain individual template versions and revisions. Use the results
+to retry a failed write or refresh the preview after a concurrent edit.
+
+The appearance backup format is `format: "nexa.appearance"`, `version: 1`. It includes an
+allowlisted `settings` object, `slots`, an optional `main` layout and `messages`. Message items
+store a template key, the SHA-256 of the UTF-8 marker-free body and marker positions measured in
+UTF-16 code units. Export excludes message bodies, custom actions, credentials and customer
+records. A body with a different fingerprint requires review in the template editor.
+
+Imports are limited to 512 KiB. Restore previews bind stable menu references and category IDs
+against the current tenant. Missing references, edited base text, invalid settings and existing
+unpublished menu drafts require review. Selected changes pass through the same save endpoints
+used by the individual editors. Main-menu changes save a draft with a separate publication step.
+Keep appearance backups private because operator-authored library labels may contain internal
+terminology.
+
+## Upgrade and rollback
+
+Phase 2 adds no database migration. Existing layouts, settings, templates and drafts retain their
+current behavior until the newer fields are used. Standard deployment and database backup
+procedures still apply. Verify a welcome message, a wallet button, a catalog category and a
+custom-menu route through an eligible and an ineligible bot.
+
+When temporarily rolling back to v1.3.2, a published menu snapshot with direct icon fields is
+unreadable to that version. It uses the legacy `bot.main_menu` projection, where styles and
+custom rows are unavailable. Older releases also cannot parse library entries carrying category
+or tag metadata and may show their default empty library. Preserve the newer settings and
+revisions during rollback. Rolling forward restores their use. If the older version must keep
+the explicit menu, publish a compatible layout without the new fields before rolling back and
+retain a Phase 2 appearance export for forward recovery.

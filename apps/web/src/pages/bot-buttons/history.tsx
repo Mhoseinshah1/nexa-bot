@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
+  buttonEmojiLabel,
   isCustomMenuRef,
   type AnyExplicitMainMenu,
   type CustomMenuButtonView,
@@ -29,11 +30,14 @@ function arrangedRows(
       const label = isCustomMenuRef(id)
         ? labelOf(id, undefined, customs.get(id))
         : labelOf(id, items.get(id));
+      const displayed =
+        config.directIcon === undefined ? label : buttonEmojiLabel(label, config.directIcon, true);
       return {
         key: id,
-        label: config.enabled ? label : `${label} (${t('web.bb_state_off')})`,
+        label: config.enabled ? displayed : `${displayed} (${t('web.bb_state_off')})`,
         look: lookOf(config),
-        iconSlot: config.iconSlot,
+        iconSlot: config.directIcon === undefined ? config.iconSlot : null,
+        iconFallback: config.directIcon?.fallback,
       };
     }),
   );

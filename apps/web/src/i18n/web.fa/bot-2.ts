@@ -4,6 +4,54 @@
  * One slice of `WEB_FA`; `../web.fa.ts` merges every slice and is what pages import.
  */
 export const WEB_FA_BOT_2 = {
+  'web.appearance_direct_button_icon': 'ایموجی اختصاصی دکمه',
+  'web.appearance_mode_title': 'حالت نمایش ایموجی',
+  'web.appearance_mode_hint':
+    'تغییر حالت برای ربات‌های این حساب ذخیره می‌شود. رنگ‌ها و ایموجی‌های انتخاب‌شده حفظ می‌شوند.',
+  'web.appearance_mode_text': 'ایموجی پریمیوم در متن پیام',
+  'web.appearance_mode_keyboard': 'ایموجی پریمیوم روی دکمه‌ها',
+  'web.appearance_override_saved': 'ظاهر ذخیره شد.',
+  'web.appearance_skipped': 'ردشده',
+  'web.appearance_workbench_main': 'منوی اصلی',
+  'web.appearance_workbench_messages': 'متن پیام‌ها',
+  'web.appearance_workbench_bulk': 'ویرایش گروهی',
+  'web.appearance_workbench_backup': 'پشتیبان ظاهر',
+  'web.appearance_workbench_group': 'گروه دکمه یا پیام',
+  'web.appearance_workbench_filter': 'فیلتر ظاهر',
+  'web.appearance_workbench_all': 'نمایش همه',
+  'web.appearance_workbench_configured': 'دارای ایموجی پریمیوم',
+  'web.appearance_workbench_unconfigured': 'بدون ایموجی پریمیوم',
+  'web.appearance_workbench_review': 'پیش‌نمایش تغییرات',
+  'web.appearance_workbench_apply': 'ذخیره تغییرات انتخاب‌شده',
+  'web.appearance_workbench_confirm': 'تغییرات انتخاب‌شده را ذخیره می‌کنید؟',
+  'web.appearance_workbench_missing': 'هدف در این حساب پیدا نشد یا قابل دسترسی نیست.',
+  'web.appearance_workbench_conflict': 'نسخه یا متن پایه متفاوت است یا پیش‌نویس باز وجود دارد.',
+  'web.appearance_workbench_unchanged': 'بدون تغییر',
+  'web.appearance_workbench_loading': 'در حال خواندن تنظیمات ظاهر…',
+  'web.appearance_workbench_backup_note':
+    'این فایل شامل چیدمان و تنظیمات ظاهری است. تغییرات ایموجی متن فقط روی نسخه‌ای با همان متن پایه قابل بازیابی است.',
+  'web.appearance_workbench_main_note':
+    'تغییر منوی اصلی در پیش‌نویس ذخیره می‌شود. انتشار آن در ویرایشگر منو انجام می‌شود.',
+  'web.payment_appearance_preset': 'رنگ‌بندی آبی و سبز روش‌های پرداخت',
+  'web.payment_appearance_preset_replace': 'رنگ‌های اختصاصی موجود هم جایگزین شوند.',
+  'web.appearance_direct_apply': 'اعمال روی دکمه',
+  'web.appearance_direct_inherit': 'حذف ایموجی اختصاصی',
+  'web.appearance_cleanup_emoji': 'ایموجی تزئینی قابل جایگزینی',
+  'web.appearance_cleanup_start': 'ابتدای متن',
+  'web.appearance_cleanup_end': 'انتهای متن',
+  'web.appearance_premium_preview': 'پیش‌نمایش تقریبی پریمیوم',
+  'web.appearance_ordinary_preview': 'پیش‌نمایش حالت معمولی',
+  'web.appearance_emoji_invalid': 'شناسه یا ایموجی جایگزین معتبر نیست.',
+  'web.appearance_emoji_category': 'گروه ایموجی',
+  'web.appearance_emoji_tags': 'برچسب‌ها (جداشده با ویرگول)',
+  'web.appearance_emoji_batch': 'ورود گروهی ایموجی',
+  'web.appearance_emoji_import_error':
+    'ورودی نامعتبر است یا تعداد ایموجی‌ها از ظرفیت کتابخانه بیشتر است.',
+  'web.appearance_emoji_import_preview': 'ایموجی‌های جدید برای افزودن به کتابخانه',
+  'web.appearance_emoji_usage': 'کاربردهای ایموجی انتخاب‌شده',
+  'web.appearance_emoji_no_usage': 'این شناسه در تنظیمات ظاهری در دسترس پیدا نشد.',
+  'web.appearance_emoji_remove_note':
+    'با حذف از کتابخانه، شناسه‌های استفاده‌شده در دکمه‌ها و پیام‌ها حفظ می‌شوند.',
   'web.ib_icons_failed_styles_saved':
     'رنگ‌ها ذخیره شد، اما آیکون‌ها ذخیره نشد. دوباره «ذخیره» را بزنید؛ فقط آیکون‌ها فرستاده می‌شوند.',
   'web.ib_icon_mark_title':

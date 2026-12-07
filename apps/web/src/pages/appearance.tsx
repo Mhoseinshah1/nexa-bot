@@ -25,6 +25,8 @@ import { APPEARANCE_SLOT_LABEL as SLOT_LABEL } from '../appearance-labels';
 import { messageFor } from './settings';
 import { CategoryColorsSection } from './category-colors';
 import { CustomEmojiLibrary } from './custom-emoji-library';
+import { AppearanceModeCard } from './button-emoji-appearance';
+import { AppearanceWorkbench } from './appearance-workbench';
 import { QrTemplateSection } from './qr-template';
 import {
   Badge,
@@ -133,17 +135,21 @@ function draftState(slot: AppearanceSlotView, draft: SlotDraft) {
   return { trimmed, valid, dirty, previewCustom: draft.enabled && trimmed !== '' && valid };
 }
 
-type AppearanceTab = 'slots' | 'colors' | 'qr';
+type AppearanceTab = 'slots' | 'colors' | 'qr' | 'bulk' | 'backup';
 
 export function AppearancePage({
   denied,
   mayEdit,
   mayViewCategories = false,
+  mayViewTemplates = false,
+  mayEditTemplates = false,
 }: {
   denied: boolean;
   mayEdit: boolean;
   /** `catalog.view`: the category list the colour section draws. */
   mayViewCategories?: boolean;
+  mayViewTemplates?: boolean;
+  mayEditTemplates?: boolean;
 }) {
   const appearance = useQuery({
     queryKey: ['appearance'],
@@ -152,6 +158,7 @@ export function AppearancePage({
   });
   const view = appearance.data;
   const [tab, setTab] = useState<AppearanceTab>('slots');
+  const [workbenches, setWorkbenches] = useState<ReadonlySet<AppearanceTab>>(() => new Set());
   const [drafts, setDrafts] = useState<Readonly<Record<string, SlotDraft>>>({});
   /*
    * The slot sheet's key lives here, with the drafts, because the sheet unmounts on close: a
@@ -190,7 +197,11 @@ export function AppearancePage({
       </Disclosure>
       <Tabs
         value={tab}
-        onChange={setTab}
+        onChange={(next) => {
+          setTab(next);
+          if (next === 'bulk' || next === 'backup')
+            setWorkbenches((before) => new Set([...before, next]));
+        }}
         panelId="appearance-panel"
         items={[
           {
@@ -200,6 +211,8 @@ export function AppearancePage({
           },
           { id: 'colors', label: t('web.cc_title') },
           { id: 'qr', label: t('web.qrt_title') },
+          { id: 'bulk', label: t('web.appearance_workbench_bulk') },
+          { id: 'backup', label: t('web.appearance_workbench_backup') },
         ]}
       />
       {/*
@@ -275,7 +288,8 @@ export function AppearancePage({
               </div>
             )}
           </StateSwitch>
-          <CustomEmojiLibrary mayEdit={mayEdit} />
+          <AppearanceModeCard mayEdit={mayEdit} />
+          <CustomEmojiLibrary mayEdit={mayEdit} mayViewTemplates={mayViewTemplates} />
         </div>
         {/* UX Batch 01, item 2: its own reads, so an appearance failure does not hide it. */}
         <div hidden={tab !== 'colors'}>
@@ -289,6 +303,20 @@ export function AppearancePage({
         <div hidden={tab !== 'qr'}>
           <QrTemplateSection mayEdit={mayEdit} />
         </div>
+        {(['bulk', 'backup'] as const).map(
+          (mode) =>
+            workbenches.has(mode) && (
+              <div key={mode} hidden={tab !== mode}>
+                <AppearanceWorkbench
+                  mode={mode}
+                  mayEdit={mayEdit}
+                  mayViewCategories={mayViewCategories}
+                  mayViewTemplates={mayViewTemplates}
+                  mayEditTemplates={mayEditTemplates}
+                />
+              </div>
+            ),
+        )}
       </TabPanel>
 
       {opened !== undefined && (

@@ -1431,6 +1431,8 @@ export function resolve(
           denied={!may('settings.view')}
           mayEdit={may('settings.edit')}
           mayViewCategories={may('catalog.view')}
+          mayViewTemplates={may('templates.view')}
+          mayEditTemplates={may('templates.edit')}
         />
       ),
       crumbs: [{ label: t('web.nav_appearance') }],

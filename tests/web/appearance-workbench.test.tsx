@@ -1,0 +1,165 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { webcrypto } from 'node:crypto';
+import {
+  appearancePackageSchema,
+  BOT_MENU_BUILDER_ROUTES,
+  DEFAULT_BUTTON_EMOJI_APPEARANCE,
+  templateViewSchema,
+} from '@nexa/contracts';
+import { AppearanceWorkbench } from '../../apps/web/src/pages/appearance-workbench';
+import {
+  exportAppearance,
+  previewAppearanceRestore,
+} from '../../apps/web/src/pages/appearance-transfer-model';
+import { alternatingPaymentStyles } from '../../apps/web/src/pages/payment-appearance-preset';
+import { t } from '../../apps/web/src/i18n/web.fa';
+import { builderView, draftView } from './bot-buttons-builder-fixture';
+import { renderPage, setting, stubApi } from './harness';
+
+const ID = '5368324170671202286';
+
+describe('appearance transfer', () => {
+  it('exports only marker placements and refuses to restore against changed text, foreign categories or open drafts', async () => {
+    vi.stubGlobal('crypto', webcrypto);
+    const body = `سلام‌ شما {icon:${ID}:⚡} خدمت خصوصی https://private.example/path`;
+    const template = templateViewSchema.parse({
+      key: 'bot.start.welcome',
+      locale: 'fa',
+      description: 'welcome',
+      format: 'PLAIN_TEXT',
+      placeholders: [],
+      maxLength: 4096,
+      body,
+      defaultBody: body,
+      overrideBody: body,
+      source: 'TENANT',
+      overrideSuppressed: false,
+      version: 3,
+      revision: 4,
+      updatedAt: null,
+      updatedByAdminId: null,
+    });
+    const menu = builderView();
+    const source = {
+      menu,
+      categoryIds: new Set<string>(),
+      slots: [],
+      templates: [template],
+      settings: [
+        setting({
+          key: 'bot.category_icons',
+          version: 2,
+          value: {
+            '01900000-0000-7000-8000-00000000a001': { before: ID },
+          },
+        }),
+        setting({ key: 'commerce.unrelated', version: 1, value: { secret: 'private' } }),
+      ],
+    };
+    const exported = appearancePackageSchema.parse(
+      JSON.parse(JSON.stringify(await exportAppearance(source))),
+    );
+    expect(JSON.stringify(exported)).not.toContain('private');
+    expect(exported.messages).toEqual([
+      {
+        key: template.key,
+        baseSha256: expect.any(String),
+        markers: [{ offset: 'سلام‌ شما '.length, marker: `${ID}:⚡` }],
+      },
+    ]);
+    const target = {
+      ...source,
+      templates: [
+        { ...template, version: 5, revision: 9, body: body.replace(`{icon:${ID}:⚡}`, '') },
+      ],
+    };
+    const changes = await previewAppearanceRestore(target, exported);
+    expect(changes).toContainEqual({ id: 'bot.category_icons', issue: 'missing' });
+    expect(changes.find(({ id }) => id === template.key)?.write).toMatchObject({
+      kind: 'message',
+      command: { body, expectedVersion: 5, expectedRevision: 9 },
+    });
+    const altered = {
+      ...target,
+      menu: builderView({ draft: draftView({ version: 2 }) }),
+      templates: [{ ...template, body: 'متن متفاوت' }],
+    };
+    expect(await previewAppearanceRestore(altered, exported)).toEqual(
+      expect.arrayContaining([
+        { id: 'main-menu', issue: 'conflict' },
+        { id: template.key, issue: 'conflict' },
+      ]),
+    );
+  });
+
+  it('previews a settings restore and writes only after the operator confirms', async () => {
+    const key = 'bot.button_emoji_appearance';
+    const before = setting({ key, version: 7, value: DEFAULT_BUTTON_EMOJI_APPEARANCE });
+    const after = { ...DEFAULT_BUTTON_EMOJI_APPEARANCE, keyboard: false };
+    const api = stubApi([
+      { url: '/appearance', body: { slots: [], bots: [], operatorTelegramBound: false } },
+      { url: BOT_MENU_BUILDER_ROUTES.view, body: builderView() },
+      { url: '/settings', body: { settings: [before] } },
+      {
+        url: `/settings/${key}`,
+        method: 'POST',
+        body: { changed: true, setting: { ...before, version: 8, value: after } },
+      },
+    ]);
+    renderPage(
+      <AppearanceWorkbench
+        mode="backup"
+        mayEdit
+        mayViewCategories={false}
+        mayViewTemplates={false}
+        mayEditTemplates={false}
+      />,
+    );
+    const paste = screen.getByRole('textbox', { name: t('web.sk_import_json') });
+    await waitFor(() => expect(paste).toBeEnabled());
+    fireEvent.change(paste, {
+      target: {
+        value: JSON.stringify({
+          format: 'nexa.appearance',
+          version: 1,
+          settings: { [key]: after },
+          slots: [],
+          messages: [],
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: t('web.appearance_workbench_review') }));
+    await screen.findByText(key);
+    expect(api.calls.filter(({ method }) => method === 'POST')).toEqual([]);
+    fireEvent.click(
+      screen.getByRole('button', { name: new RegExp(t('web.appearance_workbench_apply')) }),
+    );
+    const confirm = screen.getByRole('alertdialog');
+    expect(api.calls.filter(({ method }) => method === 'POST')).toEqual([]);
+    fireEvent.click(
+      within(confirm).getByRole('button', { name: t('web.appearance_workbench_apply') }),
+    );
+    await waitFor(() =>
+      expect(api.calls.find(({ method }) => method === 'POST')?.body).toMatchObject({
+        value: after,
+        expectedVersion: 7,
+        idempotencyKey: expect.any(String),
+      }),
+    );
+  });
+
+  it('uses the given payment order and retains provider-specific overrides unless explicitly replacing colors', () => {
+    const methods = ['WALLET', 'RIALIT', 'TONPAYS'] as const;
+    const current = { RIALIT: { buttonStyle: 'danger', customEmojiId: ID } } as const;
+    expect(alternatingPaymentStyles(methods, current, false)).toEqual({
+      WALLET: { buttonStyle: 'primary' },
+      RIALIT: current.RIALIT,
+      TONPAYS: { buttonStyle: 'primary' },
+    });
+    expect(alternatingPaymentStyles(methods, current, true).RIALIT).toEqual({
+      buttonStyle: 'success',
+      customEmojiId: ID,
+    });
+  });
+});
