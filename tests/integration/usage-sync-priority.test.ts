@@ -10,6 +10,7 @@ import { startFakeRickpanel, type FakeRickpanel } from '../support/fake-rickpane
 import { AudienceFixtures } from './audience-fixtures';
 import { DrizzleOperationalConditionReader } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-event.reader';
 import {
+  OPERATION_MAX_ATTEMPTS,
   USAGE_SYNC_FAILED_CODE,
   USAGE_SYNC_RESTORED_CODE,
   usageSyncConditionKey,
@@ -200,11 +201,16 @@ describe('Migration P1: usage sync eligibility and queue protection', () => {
     const key = usageSyncConditionKey(id);
     const conditions = new DrizzleOperationalConditionReader(ctx.container.database.db);
     const h = harnessFor(ctx, tenantA, new Date());
-    const sweep = async () => {
+    const tick = async () => {
       const now = h.clock.now();
-      await planBacklogAt(h, now);
       await setBucket(ctx, tenantA.tenantId, 100, now);
       await h.loop.tick();
+    };
+    const finishRetries = async (attemptsAlreadySpent: number) => {
+      for (let attempt = attemptsAlreadySpent; attempt < OPERATION_MAX_ATTEMPTS; attempt += 1) {
+        await tick();
+        h.clock.advanceMs(10 * 60_000);
+      }
     };
     const events = (dedupeKey: string) =>
       ctx.container.database.withClient(async (client) => {
@@ -215,12 +221,23 @@ describe('Migration P1: usage sync eligibility and queue protection', () => {
         return rows;
       });
 
-    await sweep();
+    await tick();
+    expect(await events(key)).toEqual([]);
+    expect(await operationsOf(ctx, tenantA.tenantId)).toMatchObject([
+      { type: 'SYNC_USAGE', state: 'PLANNED', attempts: 1 },
+      { type: 'SYNC_USAGE', state: 'PLANNED', attempts: 1 },
+    ]);
+    h.clock.advanceMs(10 * 60_000);
+    await finishRetries(1);
     expect(await events(key)).toMatchObject([
       {
         code: USAGE_SYNC_FAILED_CODE,
         occurrence_count: 1,
-        context: { operationType: 'SYNC_USAGE', failureKind: 'PROVIDER_ERROR', httpStatus: 404 },
+        context: {
+          operationType: 'SYNC_USAGE',
+          failureKind: 'PROVIDER_ERROR',
+          reason: 'ATTEMPTS_SPENT',
+        },
       },
     ]);
     expect(await conditions.conditionIsOpen(tenantB, key)).toBe(false);
@@ -230,13 +247,13 @@ describe('Migration P1: usage sync eligibility and queue protection', () => {
     });
 
     h.clock.advanceMs(5 * 3_600_000);
-    await sweep();
+    await finishRetries(0);
     expect(await events(key)).toMatchObject([{ occurrence_count: 2 }]);
     expect(await events(paidKey)).toMatchObject([{ occurrence_count: 1 }]);
 
     h.clock.advanceMs(5 * 3_600_000);
     seedPanelUser(panel, username!, 1248);
-    await sweep();
+    await tick();
     expect(await conditions.conditionIsOpen(tenantA, key)).toBe(false);
     expect(await conditions.conditionIsOpen(tenantA, paidKey)).toBe(true);
     expect(await conditions.conditionIsOpen(tenantA, usageSyncConditionKey(otherId))).toBe(true);
