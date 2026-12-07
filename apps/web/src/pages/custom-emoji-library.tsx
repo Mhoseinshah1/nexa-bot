@@ -363,6 +363,7 @@ export function CustomEmojiLibrary({
             <textarea
               dir="ltr"
               aria-label={t('web.appearance_emoji_batch')}
+              placeholder={t('web.appearance_emoji_batch_paste')}
               maxLength={APPEARANCE_JSON_MAX_BYTES}
               value={batch}
               onChange={(event) => {

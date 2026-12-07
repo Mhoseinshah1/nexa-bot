@@ -1649,7 +1649,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       const styled = {
         ...(style === 'default' ? {} : { style }),
         ...(icon === null ? {} : { iconCustomEmojiId: icon }),
-        ...(icon !== null && typeof method?.customEmojiId === 'string'
+        ...(icon !== null && (customIcon !== undefined || typeof method?.customEmojiId === 'string')
           ? { keepIconInRichMessage: true as const }
           : {}),
         ...(icon !== null && customIcon !== undefined ? { fallbackText } : {}),
@@ -1975,8 +1975,10 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     // R5C-2 B2: a table only when «نمایش پلن‌ها به‌صورت جدول» is on; off is the plain list.
     const table =
       mode.planTable === true ? await this.planTable(scope, message.buttons ?? []) : null;
+    const premiumKeyboard =
+      mode.premiumEmoji && mayCarryCustomEmoji(keyboardAppearance(decoration));
     const layout = richButtonLayout(
-      premium ? labelled : withoutButtonIcons(labelled, { keepExplicitPaymentIcons: true }),
+      premiumKeyboard ? labelled : withoutButtonIcons(labelled, { keepExplicitIcons: true }),
     );
     return {
       blocks: [...text, ...(table === null ? [] : [table]), ...layout.blocks],

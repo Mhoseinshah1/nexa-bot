@@ -16,6 +16,8 @@ export const WEB_FA_BOT_2 = {
   'web.appearance_workbench_messages': 'متن پیام‌ها',
   'web.appearance_workbench_bulk': 'ویرایش گروهی',
   'web.appearance_workbench_backup': 'پشتیبان ظاهر',
+  'web.appearance_workbench_paste': 'متن JSON را اینجا جای‌گذاری کنید.',
+  'web.appearance_emoji_batch_paste': 'عبارت‌های تلگرام یا JSON را جای‌گذاری کنید.',
   'web.appearance_workbench_group': 'گروه دکمه یا پیام',
   'web.appearance_workbench_filter': 'فیلتر ظاهر',
   'web.appearance_workbench_all': 'نمایش همه',

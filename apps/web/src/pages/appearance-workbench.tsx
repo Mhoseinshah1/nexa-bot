@@ -254,6 +254,7 @@ export function AppearanceWorkbench({
               <textarea
                 dir="ltr"
                 aria-label={t('web.sk_import_json')}
+                placeholder={t('web.appearance_workbench_paste')}
                 maxLength={APPEARANCE_JSON_MAX_BYTES}
                 disabled={!ready || busy}
                 value={json}

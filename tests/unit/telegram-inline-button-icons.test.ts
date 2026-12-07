@@ -85,6 +85,7 @@ function harness(
     readonly noIconReader?: boolean;
     readonly buttonEmoji?: ButtonEmojiAppearance;
     readonly categories?: CategoryIcons;
+    readonly rich?: { readonly premiumEmoji: boolean; readonly keyboardOnly?: boolean };
   } = {},
 ) {
   const calls: { url: string; body: Record<string, unknown> }[] = [];
@@ -99,7 +100,15 @@ function harness(
     'https://telegram.invalid',
     1000,
     undefined,
-    appearance,
+    options.rich?.keyboardOnly === true
+      ? {
+          ...appearance,
+          decorationFor: async (scope, botId) => {
+            const keyboard = await appearance.decorationFor(scope, botId);
+            return { ...keyboard, eligible: false, keyboard };
+          },
+        }
+      : appearance,
     {
       stylesFor: async () => options.styles ?? {},
       ...(options.categories === undefined
@@ -114,6 +123,16 @@ function harness(
             },
           }),
     },
+    undefined,
+    options.rich === undefined
+      ? undefined
+      : {
+          modeFor: async () => ({
+            enabled: true,
+            premiumEmoji: options.rich?.premiumEmoji === true,
+          }),
+          now: () => new Date(),
+        },
   );
   const respondWith = (answers: readonly Answer[]) =>
     vi.stubGlobal(
@@ -224,6 +243,34 @@ it('keeps individual category icons, never decorates answers, and uses the selec
     { text: '👋', callback_data: 'answer' },
   ]);
 });
+
+it.each([true, false])(
+  'keeps a custom keyboard override on rich messages with text premium setting %s',
+  async (premiumEmoji) => {
+    const { messenger, calls, respondWith } = harness({
+      rich: { premiumEmoji, keyboardOnly: true },
+      buttonEmoji: {
+        ...DEFAULT_BUTTON_EMOJI_APPEARANCE,
+        text: false,
+        inline: {
+          'payment.sent': { mode: 'CUSTOM', icon: { id: ICON, fallback: '⚡' } },
+        },
+      },
+    });
+    respondWith([OK]);
+    await send(messenger, eligibleBot, [{ ...inlineLabel('payment.sent'), data: 'paid' }]);
+    expect(calls[0]?.url).toMatch(/\/sendRichMessage$/u);
+    expect(keyboardOf(calls[0]?.body)).toEqual([
+      [
+        {
+          text: 'label:bot.payment.sent_button',
+          callback_data: 'paid',
+          icon_custom_emoji_id: ICON,
+        },
+      ],
+    ]);
+  },
+);
 
 describe('the inline-button icon descriptor (send-message.ts)', () => {
   it('writes icon_custom_emoji_id beside an unaltered text and route, for every route kind', () => {
