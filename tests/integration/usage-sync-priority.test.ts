@@ -8,6 +8,7 @@ import {
 } from '../../apps/api/src/modules/commerce/provisioning/application/provisioning.service';
 import { startFakeRickpanel, type FakeRickpanel } from '../support/fake-rickpanel';
 import { AudienceFixtures } from './audience-fixtures';
+import { DrizzleOperationalConditionReader } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-event.reader';
 import {
   USAGE_SYNC_FAILED_CODE,
   USAGE_SYNC_RESTORED_CODE,
@@ -197,6 +198,7 @@ describe('Migration P1: usage sync eligibility and queue protection', () => {
       dedupeKey: paidKey,
     });
     const key = usageSyncConditionKey(id);
+    const conditions = new DrizzleOperationalConditionReader(ctx.container.database.db);
     const h = harnessFor(ctx, tenantA, new Date());
     const sweep = async () => {
       const now = h.clock.now();
@@ -221,7 +223,7 @@ describe('Migration P1: usage sync eligibility and queue protection', () => {
         context: { operationType: 'SYNC_USAGE', failureKind: 'PROVIDER_ERROR', httpStatus: 404 },
       },
     ]);
-    expect(await ctx.container.opsLog.conditionIsOpen(tenantB, key)).toBe(false);
+    expect(await conditions.conditionIsOpen(tenantB, key)).toBe(false);
     expect(await services.findById(tenantA, id)).toMatchObject({
       usageSyncedAt: null,
       state: 'ACTIVE',
@@ -235,11 +237,9 @@ describe('Migration P1: usage sync eligibility and queue protection', () => {
     h.clock.advanceMs(5 * 3_600_000);
     seedPanelUser(panel, username!, 1248);
     await sweep();
-    expect(await ctx.container.opsLog.conditionIsOpen(tenantA, key)).toBe(false);
-    expect(await ctx.container.opsLog.conditionIsOpen(tenantA, paidKey)).toBe(true);
-    expect(
-      await ctx.container.opsLog.conditionIsOpen(tenantA, usageSyncConditionKey(otherId)),
-    ).toBe(true);
+    expect(await conditions.conditionIsOpen(tenantA, key)).toBe(false);
+    expect(await conditions.conditionIsOpen(tenantA, paidKey)).toBe(true);
+    expect(await conditions.conditionIsOpen(tenantA, usageSyncConditionKey(otherId))).toBe(true);
     expect(await services.findById(tenantA, id)).toMatchObject({
       trafficUsedBytes: 1248n,
       state: 'ACTIVE',
