@@ -143,6 +143,7 @@ export const OPERATIONAL_EVENT_LABELS_FA: Readonly<Record<string, string>> = {
   'provisioning.stalled': 'ساخت سرویس متوقف مانده است',
   'provisioning.usage_sync_failed': 'دریافت مصرف سرویس ناموفق بود',
   'provisioning.usage_sync_restored': 'دریافت مصرف سرویس برقرار شد',
+  'provisioning.legacy_usage_sync_restored': 'هشدار قدیمی دریافت مصرف سرویس برطرف شد',
   'provisioning.authentication_deferred': 'تأخیر در احراز هویت پنل',
   'recovery.run_failed': 'بازیابی شکست خورد',
   'recovery.run_ok': 'بازیابی دوباره موفق شد',

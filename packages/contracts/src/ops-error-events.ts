@@ -300,9 +300,17 @@ export const SERVICE_PANEL_ACCOUNT_MISSING_CODE = 'service.panel_account_missing
 export const SERVICE_PANEL_ACCOUNT_FOUND_CODE = 'service.panel_account_found';
 export const RICKPANEL_RESTRICTION_LOCK_LOST_CODE = 'panel.rickpanel_restriction_lock_lost';
 
+/** The original per-service paid provisioning condition. */
+export const PROVISIONING_STALLED_CODE = 'provisioning.stalled';
 /** One usage-read condition per service, recovered by a fresh successful usage read. */
 export const USAGE_SYNC_FAILED_CODE = 'provisioning.usage_sync_failed';
 export const USAGE_SYNC_RESTORED_CODE = 'provisioning.usage_sync_restored';
+export const LEGACY_USAGE_SYNC_RESTORED_CODE = 'provisioning.legacy_usage_sync_restored';
+
+/** Persistent condition identity used by both older and current provisioning releases. */
+export function provisioningConditionKey(serviceId: string): string {
+  return `${PROVISIONING_STALLED_CODE}:${serviceId}`;
+}
 
 export function usageSyncConditionKey(serviceId: string): string {
   return `${USAGE_SYNC_FAILED_CODE}:${serviceId}`;
@@ -553,10 +561,11 @@ export const OPS_ERROR_EVENTS: readonly OpsErrorEventDefinition[] = [
   fact('order.refunded_undeliverable', 'WALLET', 'PER_SUBJECT'),
 
   // --- Delivery: provisioning, panels -----------------------------------------------------
-  failure('provisioning.stalled', 'DELIVERY', 'CONDITION'),
-  recovery('provisioning.delivered', 'DELIVERY', 'provisioning.stalled'),
+  failure(PROVISIONING_STALLED_CODE, 'DELIVERY', 'CONDITION'),
+  recovery('provisioning.delivered', 'DELIVERY', PROVISIONING_STALLED_CODE),
   failure(USAGE_SYNC_FAILED_CODE, 'DELIVERY', 'CONDITION'),
   recovery(USAGE_SYNC_RESTORED_CODE, 'DELIVERY', USAGE_SYNC_FAILED_CODE),
+  recovery(LEGACY_USAGE_SYNC_RESTORED_CODE, 'DELIVERY', PROVISIONING_STALLED_CODE),
   failure('provisioning.authentication_deferred', 'DELIVERY', 'WINDOW'),
   failure(SERVICE_PANEL_ACCOUNT_MISSING_CODE, 'DELIVERY', 'CONDITION'),
   recovery(SERVICE_PANEL_ACCOUNT_FOUND_CODE, 'DELIVERY', SERVICE_PANEL_ACCOUNT_MISSING_CODE),
