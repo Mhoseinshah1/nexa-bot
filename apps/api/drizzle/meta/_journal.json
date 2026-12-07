@@ -2577,6 +2577,13 @@
       "when": 1796472292417,
       "tag": "0367_support_knowledge_replacement",
       "breakpoints": true
+    },
+    {
+      "idx": 368,
+      "version": "7",
+      "when": 1796678145030,
+      "tag": "0368_acknowledge_payment_screen_edits",
+      "breakpoints": true
     }
   ]
 }

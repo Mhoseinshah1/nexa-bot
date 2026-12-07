@@ -964,8 +964,10 @@ export class BotRuntime {
       reply.edit === true && reply.media === undefined && (reply.lead ?? []).length === 0
         ? cardMessageOf(input.update, input.botInstanceId)
         : null;
+    const navigationEdit =
+      editTarget === null ? null : await state?.claimNavigationEdit(scope, actor, editTarget);
     let sent =
-      editTarget !== null
+      editTarget !== null && navigationEdit !== 'BUSY'
         ? await this.editOrSend(scope, editTarget, reply, asText)
         : reply.editOnly === true
           ? { outcome: 'REFUSED' as const, reason: 'NOT_EDITABLE' as const }
@@ -995,6 +997,9 @@ export class BotRuntime {
                   ...(reply.media.captionWhole === true ? { captionWhole: true as const } : {}),
                   ...(reply.buttons.length === 0 ? {} : { buttons: reply.buttons }),
                 });
+    if (navigationEdit != null && navigationEdit !== 'BUSY' && sent.outcome !== 'UNKNOWN') {
+      await state?.release(scope, actor, navigationEdit).catch(() => false);
+    }
     /*
      * A4: a whole-or-nothing caption over the bound — a long tutorial guide. The file goes
      * bare, decorative again, so its own outcome is ignored; the reply then goes as text below.
@@ -2953,6 +2958,10 @@ export class BotRuntime {
       directive?.receiptPrompt !== undefined && directive.paymentId != null
         ? { customerId: directive.receiptPrompt.customerId, paymentId: directive.paymentId }
         : null;
+    const walletReceipt =
+      directive?.step === 'CLOSED' &&
+      (reply.key === 'bot.service.renew_paid' || reply.key === 'bot.service.addon_paid');
+    const holdWalletEdit = walletReceipt && target.acknowledgedEditVersion === target.version - 1;
     const landed = await state.land(scope, actor, target, {
       kind:
         directive === undefined || directive.anchor?.anyKind === true
@@ -2964,7 +2973,7 @@ export class BotRuntime {
       updateKey: input.idempotencyKey,
       // The loading screen is landed at INVOICE_LOADING and HELD until it is marked below; the
       // receipt prompt is held until it is on the message (Codex 4170910529).
-      ...(loading || prompt !== null ? { hold: true } : {}),
+      ...(loading || prompt !== null || holdWalletEdit ? { hold: true } : {}),
     });
     if (!landed) return 'NOT_ATTEMPTED';
     let edited = await editSent(
@@ -2980,6 +2989,24 @@ export class BotRuntime {
       },
       !typed && origin !== null && origin.media,
     );
+    // Only the original edit's acknowledgement proves this message finished writing.
+    // The fallback send, loading and receipt-prompt paths have their own lifecycle.
+    const acknowledgedLanding = directive?.step !== 'CLOSED' || walletReceipt;
+    if (edited.outcome === 'DELIVERED' && !loading && prompt === null && acknowledgedLanding) {
+      await state.acknowledgeEdit(scope, actor, target).catch((error: unknown) => {
+        this.deps.logger?.error(
+          { error: error instanceof Error ? error.name : 'unknown' },
+          'Telegram wizard edit acknowledgement could not be recorded',
+        );
+      });
+    }
+    if (holdWalletEdit && (edited.outcome === 'REFUSED' || edited.outcome === 'RATE_LIMITED')) {
+      // These responses prove this edit did not land. Keep the age guard until a
+      // confirmed generation exists, but do not carry the unresolved writer hold.
+      await state
+        .release(scope, actor, { ...target, version: target.version + 1 })
+        .catch(() => false);
+    }
     if (edited.outcome === 'REFUSED' && edited.reason !== 'RECIPIENT_UNAVAILABLE') {
       if (reply.editOnly === true) {
         await this.deps.messenger

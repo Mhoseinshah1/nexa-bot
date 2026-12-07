@@ -294,6 +294,7 @@ export const customerNotifications = pgTable(
     attempts: integer('attempts').notNull().default(0),
     /** When the dispatcher may next try. Null means now. */
     nextAttemptAt: timestamptz('next_attempt_at'),
+    screenSettlingMs: bigint('screen_settling_ms', { mode: 'number' }).notNull().default(0),
     /**
      * When a send was handed to Telegram with no outcome recorded yet.
      *

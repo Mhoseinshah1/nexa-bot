@@ -107,4 +107,65 @@ describe('the wizard state writes are conditional', () => {
     expect(landed).toBe(false);
     expect((await repo.findWizard(tenantA, REF))?.step).toBe('NOTICE');
   });
+  it('only credits the edit acknowledgement for the exact landed generation', async () => {
+    const ref = { ...REF, messageId: 9002 };
+    const id = ctx.container.ids.uuid();
+    await repo.adoptWizard(
+      tenantA,
+      {
+        id,
+        ref,
+        kind: 'ORDER',
+        step: 'PREINVOICE',
+        subjectId: null,
+        paymentId: null,
+        acknowledgedSend: true,
+      },
+      t0,
+      auto,
+    );
+    const take = (key: string, time: Date) =>
+      repo.claimWizard(
+        tenantA,
+        {
+          ref,
+          kind: 'ORDER',
+          from: ['PREINVOICE'],
+          updateKey: key,
+        },
+        time,
+        lease(time),
+        auto,
+      );
+    const first = (await take('wallet', t0))!;
+    const landed = {
+      kind: 'ORDER',
+      step: 'CLOSED',
+      subjectId: ctx.container.ids.uuid(),
+      paymentId: null,
+      updateKey: 'wallet',
+    } as const;
+    expect(await repo.landWizard(tenantA, id, first.version, landed, t0, null, auto)).toBe(true);
+    // Both a process that died before reaching Telegram and one that lost its
+    // acknowledgement leave the version uncertified.
+    const unacknowledged = (await repo.findWizard(tenantA, ref))!;
+    expect(unacknowledged.acknowledgedEditVersion).toBe(0);
+    expect(unacknowledged.version).toBe(2);
+
+    const replay = (await take('wallet', t0))!;
+    await repo.acknowledgeWizardEdit(tenantA, first, auto);
+    expect((await repo.findWizard(tenantA, ref))?.acknowledgedEditVersion).toBe(0);
+    expect(await repo.landWizard(tenantA, id, replay.version, landed, t0, null, auto)).toBe(true);
+    await repo.acknowledgeWizardEdit(tenantA, replay, auto);
+    const interrupted = (await repo.findWizard(tenantA, ref))!;
+    expect(interrupted.acknowledgedEditVersion).toBe(0);
+
+    const selector = { id, outcomeVersion: interrupted.version, outcomeHoldUntil: lease(t0) };
+    const [a, b] = await Promise.all([
+      repo.moveWizards(tenantA, selector, ['CLOSED'], 'CLOSED', t0, auto),
+      repo.moveWizards(tenantA, selector, ['CLOSED'], 'CLOSED', t0, auto),
+    ]);
+    expect(a.length + b.length).toBe(1);
+    expect(await take('wallet', lease(t0))).toBeNull();
+  });
 });

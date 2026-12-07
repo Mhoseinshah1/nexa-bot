@@ -1728,10 +1728,13 @@ export class CustomerNotificationService {
         );
         if (ready?.kind === 'WAIT') {
           const at = this.deps.clock.now();
-          await this.deps.uow.run(scope, async (tx) =>
-            this.deps.notifications.deferUntil(scope, row.id, ready.until, at, tx),
+          const deferred = await this.deps.uow.run(scope, async (tx) =>
+            this.deps.notifications.deferUntil(scope, row.id, ready.until, at, tx, {
+              lease: row.nextAttemptAt,
+              stamp: null,
+            }),
           );
-          return 'screenSettling';
+          return deferred ? 'screenSettling' : 'lost';
         }
       }
 
@@ -1743,7 +1746,13 @@ export class CustomerNotificationService {
        */
       const sendStartedAt = this.deps.clock.now();
       const started = await this.deps.uow.run(scope, async (tx) =>
-        this.deps.notifications.markSendStarted(scope, row.id, sendStartedAt, tx),
+        this.deps.notifications.markSendStarted(
+          scope,
+          row.id,
+          sendStartedAt,
+          tx,
+          row.nextAttemptAt,
+        ),
       );
       if (!started) return 'lost';
 
@@ -1793,10 +1802,13 @@ export class CustomerNotificationService {
       if (answer !== null && 'kind' in answer) {
         const until = answer.until;
         const at = this.deps.clock.now();
-        await this.deps.uow.run(scope, async (tx) =>
-          this.deps.notifications.deferUntil(scope, row.id, until, at, tx),
+        const deferred = await this.deps.uow.run(scope, async (tx) =>
+          this.deps.notifications.deferUntil(scope, row.id, until, at, tx, {
+            lease: row.nextAttemptAt,
+            stamp: sendStartedAt,
+          }),
         );
-        return 'screenSettling';
+        return deferred ? 'screenSettling' : 'lost';
       }
       if (
         (gatewayTerminal || gatewayOrderExpiry) &&
@@ -2043,9 +2055,12 @@ export class CustomerNotificationService {
   ): void {
     try {
       const latency = notificationLatency(row.createdAt, sendStartedAt, callStartedAt, outcomeAt);
+      const screenSettlingMs = Math.min(row.screenSettlingMs ?? 0, latency.queuedMs);
       const context = {
         notificationId: row.id,
         kind: row.kind,
+        screenSettlingMs,
+        queueExcludingScreenSettlingMs: latency.queuedMs - screenSettlingMs,
         subjectId: row.subjectId,
         attemptsBefore: row.attempts,
         outcome: result.outcome,

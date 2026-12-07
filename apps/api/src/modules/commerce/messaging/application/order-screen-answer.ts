@@ -29,10 +29,10 @@ import type { TelegramWizardRecord } from './telegram-message-state.js';
  * the screen first and edits it afterwards, and the gateway worker moves the invoice and then
  * edits it. If the lane's edit landed in between, that late edit would bury the result under
  * «پرداخت انجام شد…» and the notice would be lost on a message recorded DELIVERED. So the lane
- * answers on the message only once it has been left alone for `settleMs` — the messenger's own
- * request timeout, the longest any such edit can still be in flight — and while a turn holds
- * it (`busy_until`). Until then the row is put back, with no attempt spent and no stamp, like
- * a quiet-hours hold.
+ * can immediately take over a closed generation only when the complete chain of
+ * Telegram writes is acknowledged and it wins the conditional move. Otherwise it
+ * keeps the settling window from the last screen change. An active lease is honored
+ * in both cases. The queue spends no attempt while the screen settles.
  *
  * ## Which message, and which not
  *
@@ -105,7 +105,10 @@ export function orderScreenReadiness(
     latest.busyUntil !== null && latest.busyUntil.getTime() > now.getTime()
       ? latest.busyUntil.getTime()
       : 0;
-  const settled = latest.updatedAt.getTime() + Math.max(0, settleMs);
+  const settled =
+    latest.step === 'CLOSED' && latest.acknowledgedEditVersion === latest.version
+      ? 0
+      : latest.updatedAt.getTime() + Math.max(0, settleMs);
   const until = Math.max(held, settled);
   if (until > now.getTime()) return { kind: 'WAIT', until: new Date(until) };
   return { kind: 'READY', wizard: latest };

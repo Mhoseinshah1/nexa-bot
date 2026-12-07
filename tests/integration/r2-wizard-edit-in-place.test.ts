@@ -73,7 +73,8 @@ describe('the wizard is one message, edited in place', () => {
   /** Messages Telegram will no longer edit: an edit of one is refused with a 400. */
   const uneditable = new Set<number>();
   /** FIX-08: messages whose edit Telegram answers with a 429, or with a 500 (unknown). */
-  const editAnswers = new Map<number, 'RATE_LIMITED' | 'SERVER_ERROR'>();
+  const editAnswers = new Map<number, 'RATE_LIMITED' | 'SERVER_ERROR' | 'TIMEOUT'>();
+  const delayedEdits = new Map<number, (proceed: () => void) => void>();
   /** Codex review of #257: messages whose keyboard Telegram refuses to clear (a 400). */
   const unclearable = new Set<number>();
   const rejectIcons = new Set<number>();
@@ -83,7 +84,7 @@ describe('the wizard is one message, edited in place', () => {
     telegram = createServer((request, response) => {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
-      request.on('end', () => {
+      request.on('end', async () => {
         let body: Record<string, unknown>;
         try {
           body = bodyWithoutRtlMarks(
@@ -108,10 +109,18 @@ describe('the wizard is one message, edited in place', () => {
           );
           return;
         }
+        if (method === 'editMessageText') {
+          const delayed = delayedEdits.get(Number(body['message_id']));
+          if (delayed !== undefined) {
+            delayedEdits.delete(Number(body['message_id']));
+            await new Promise<void>((proceed) => delayed(proceed));
+          }
+        }
         const forced = editAnswers.get(Number(body['message_id']));
         if (method === 'editMessageText' && forced !== undefined) {
           // FIX-08: a 429 (declined, nothing applied) or a 500 (Telegram may have applied it).
           calls.push({ method, body, sentId: null });
+          if (forced === 'TIMEOUT') return;
           const status = forced === 'RATE_LIMITED' ? 429 : 500;
           response.writeHead(status, { 'content-type': 'application/json' });
           response.end(
@@ -1094,14 +1103,7 @@ describe('the wizard is one message, edited in place', () => {
     expect(told.map((row) => row.kind)).toContain('SERVICE_RENEWED');
     expect(told.map((row) => row.kind)).not.toContain('SERVICE_ACTION_SUCCEEDED');
 
-    // The customer's own tap edited that message moments ago: the result waits for it to
-    // settle, with nothing sent, nothing stamped and no attempt spent.
-    calls = [];
-    await ctx.container.customerNotificationLoop.tick();
-    expect(methods()).toEqual([]);
-    expect(await notice('SERVICE_RENEWED')).toEqual({ state: 'PENDING', attempts: 0 });
-
-    await settleScreens();
+    // The wallet edit was acknowledged on this version, so the first sweep can answer.
     calls = [];
     await ctx.container.customerNotificationLoop.tick();
     expect(methods(), 'one edit, and no new message').toEqual(['editMessageText']);
@@ -1135,6 +1137,115 @@ describe('the wizard is one message, edited in place', () => {
     await ctx.container.customerNotificationLoop.tick();
     expect(methods()).toEqual([]);
   });
+
+  it.each(['ADD_TRAFFIC', 'ADD_TIME'] as const)(
+    'delivers an acknowledged %s receipt on the first sweep',
+    async (kind) => {
+      const service = await activeService('acknowledged-addon');
+      const addonId = await addon(kind, 'acknowledged-addon');
+      // A stale card is answered with a fresh quote. The actual send acknowledgement
+      // starts a known writer history, unlike a quote edited onto an adopted message.
+      const prior = await renewalQuote(service.id, 842);
+      await ctx.container.database.db.execute(sql`
+        UPDATE telegram_wizards SET step = 'CLOSED'
+        WHERE tenant_id = ${tenantA.tenantId} AND message_id = ${prior.quoteId}`);
+      await tapOn(
+        prior.quoteId,
+        `${kind === 'ADD_TIME' ? 'b' : 'a'}:${encodeIdPair(service.id, addonId)}`,
+      );
+      const quote = calls.find((call) => call.method === 'sendMessage');
+      const pay = buttonsOf(quote).find((data) => data.startsWith('w:'));
+      expect(pay).toBeDefined();
+      expect(quote?.sentId).toBeDefined();
+      await tapOn(quote!.sentId!, pay!);
+      await ctx.container.provisionerLoop.tick();
+      calls = [];
+      await ctx.container.customerNotificationLoop.tick();
+      expect(methods()).toEqual(['editMessageText']);
+      expect(edited(quote!.sentId!)).toHaveLength(1);
+      expect(
+        await notice(kind === 'ADD_TRAFFIC' ? 'SERVICE_TRAFFIC_ADDED' : 'SERVICE_TIME_ADDED'),
+      ).toEqual({ state: 'DELIVERED', attempts: 1 });
+    },
+  );
+
+  it('waits for the in-flight wallet edit, then takes over on the next sweep', async () => {
+    const service = await activeService('delayed-writer');
+    const { quoteId, pay } = await renewalQuote(service.id, 844);
+    const reached = new Promise<() => void>((resolve) => delayedEdits.set(quoteId, resolve));
+    const paid = tapOn(quoteId, pay);
+    const proceed = await reached;
+    try {
+      await ctx.container.provisionerLoop.tick();
+      await ctx.container.customerNotificationLoop.tick();
+      expect(await notice('SERVICE_RENEWED')).toEqual({ state: 'PENDING', attempts: 0 });
+      expect(edited(quoteId)).toHaveLength(0);
+    } finally {
+      proceed();
+      await paid;
+    }
+    calls = [];
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+    await ctx.container.customerNotificationLoop.tick();
+    expect(methods()).toEqual(['editMessageText']);
+    expect(await notice('SERVICE_RENEWED')).toEqual({ state: 'DELIVERED', attempts: 1 });
+  }, 30_000);
+
+  async function expireScreenGuard(quoteId: number): Promise<void> {
+    await ctx.container.database.db.execute(sql`
+      UPDATE telegram_wizards SET updated_at = updated_at - interval '12 seconds'
+       WHERE tenant_id = ${tenantA.tenantId} AND message_id = ${quoteId}`);
+    await ctx.container.database.db.execute(sql`
+      UPDATE customer_notifications SET next_attempt_at = now() - interval '1 second'
+       WHERE tenant_id = ${tenantA.tenantId} AND state = 'PENDING'`);
+  }
+
+  it('keeps the result on a separate message if a wallet writer outlives the guard', async () => {
+    const service = await activeService('long-wallet-writer');
+    const { quoteId, pay } = await renewalQuote(service.id, 846);
+    const reached = new Promise<() => void>((resolve) => delayedEdits.set(quoteId, resolve));
+    const paid = tapOn(quoteId, pay);
+    const proceed = await reached;
+    try {
+      await ctx.container.provisionerLoop.tick();
+      await ctx.container.customerNotificationLoop.tick();
+      expect(await notice('SERVICE_RENEWED')).toEqual({ state: 'PENDING', attempts: 0 });
+      await expireScreenGuard(quoteId);
+      calls = [];
+      await ctx.container.customerNotificationLoop.tick();
+      expect(methods()).toEqual(['sendMessage']);
+      expect(calls[0]?.body['text']).toContain(renewedText);
+    } finally {
+      proceed();
+      await paid;
+    }
+    expect(await notice('SERVICE_RENEWED')).toEqual({ state: 'DELIVERED', attempts: 1 });
+    expect(edited(quoteId)).toHaveLength(1);
+    expect(edited(quoteId)[0]?.body['text']).not.toContain(renewedText);
+  }, 30_000);
+
+  it('keeps waiting after an uncertain earlier payment edit and never replays over the receipt', async () => {
+    const service = await activeService('uncertain-writer');
+    const { quoteId, pay } = await renewalQuote(service.id, 845);
+    editAnswers.set(quoteId, 'TIMEOUT');
+    await tapOn(quoteId, pay);
+    editAnswers.delete(quoteId);
+    await ctx.container.provisionerLoop.tick();
+    calls = [];
+    await ctx.container.customerNotificationLoop.tick();
+    expect(methods()).toEqual([]);
+    expect(await notice('SERVICE_RENEWED')).toEqual({ state: 'PENDING', attempts: 0 });
+    const [hold] = await rows<{ held: number }>(sql`
+      SELECT screen_settling_ms AS held FROM customer_notifications WHERE kind = 'SERVICE_RENEWED'`);
+    expect(Number(hold?.held)).toBeGreaterThan(0);
+    await expireScreenGuard(quoteId);
+    await ctx.container.customerNotificationLoop.tick();
+    expect(methods()).toEqual(['sendMessage']);
+    expect(edited(quoteId)).toHaveLength(0);
+    expect(await notice('SERVICE_RENEWED')).toEqual({ state: 'DELIVERED', attempts: 1 });
+    await tapOn(quoteId, pay);
+    expect(edited(quoteId)).toHaveLength(0);
+  }, 30_000);
 
   it('renders the unlimited purchased renewal traffic in the successful receipt', async () => {
     const service = await activeService('renew-unlimited', 0n);

@@ -80,6 +80,8 @@ export const telegramWizards = pgTable(
     subjectId: uuid('subject_id'),
     paymentId: uuid('payment_id'),
     busyUntil: timestamptz('busy_until'),
+    /** The exact generation whose Telegram write completed on a proven writer lineage. */
+    acknowledgedEditVersion: integer('acknowledged_edit_version'),
     /**
      * The Telegram update whose turn put this screen on the message. A REDELIVERY of that
      * same update — Telegram did not see our 200, perhaps after the edit never went out —
