@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type {
@@ -11,6 +12,7 @@ import type {
 import { DrizzleCustomerNotificationRepository } from '../../apps/api/src/modules/commerce/messaging/infrastructure/drizzle-customer-notification.repository';
 import {
   CustomerNotificationService,
+  type CustomerNotificationDeps,
   type QuietHoursReader,
 } from '../../apps/api/src/modules/commerce/messaging/application/customer-notification.service';
 import type {
@@ -24,6 +26,10 @@ import { DrizzleNotificationSubjectReader } from '../../apps/api/src/modules/com
 import { DrizzleCustomerReminderFactsReader } from '../../apps/api/src/modules/commerce/messaging/infrastructure/drizzle-customer-reminder-facts.reader';
 import { DrizzleServiceReminderSnapshotReader } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service-reminder.repository';
 import { SettingsQuietHoursReader } from '../../apps/api/src/modules/commerce/messaging/infrastructure/settings-quiet-hours.reader';
+import {
+  DrizzleReminderRaiseCounter,
+  DrizzleReminderRateWindowStore,
+} from '../../apps/api/src/modules/commerce/messaging/infrastructure/drizzle-reminder-rate-window.store';
 import { CachedTenantPresentationReader } from '../../apps/api/src/modules/control/templates/infrastructure/cached-tenant-presentation.reader';
 import { QuietHoursGuard } from '../../apps/api/src/modules/control/settings/application/quiet-hours.guard';
 import { DrizzleQuietHoursLock } from '../../apps/api/src/modules/control/settings/infrastructure/drizzle-quiet-hours.lock';
@@ -277,6 +283,7 @@ describe('quiet hours for customer reminders (HF-A9)', () => {
   function dispatcher(
     clock: Clock,
     quietHours: QuietHoursReader = ctx.container.reminderQuietHours,
+    reminderRate?: CustomerNotificationDeps['reminderRate'],
   ): CustomerNotificationService {
     const db = ctx.container.database.db;
     const people = new DrizzleCustomerRepository(db);
@@ -307,6 +314,7 @@ describe('quiet hours for customer reminders (HF-A9)', () => {
         sendFile: async () => ({ outcome: 'REFUSED' }),
       },
       quietHours,
+      ...(reminderRate === undefined ? {} : { reminderRate }),
       uow: ctx.container.uow,
       clock,
       scopeIsActive: async () => true,
@@ -717,6 +725,64 @@ describe('quiet hours for customer reminders (HF-A9)', () => {
     const states = new Map((await notifications()).map((row) => [row.kind, row.state]));
     expect(states.get('ORDER_CANCELLED')).toBe('DELIVERED');
     expect(states.get('SERVICE_EXPIRY_FIRST')).toBe('PENDING');
+  });
+
+  it('delivers an order outcome before bounded quiet-hold maintenance with a locked reminder', async () => {
+    await quietAroundNow();
+    for (const days of [2.5, 2.6, 2.7]) await service(days);
+    await servicePass();
+    expect(await deliver()).toMatchObject({ quietHours: 3 });
+    const [locked] = await notifications();
+    expect(locked).toBeDefined();
+    await setFlag('reminder_quiet_hours', false);
+    expect(await enqueueNow('ORDER_CANCELLED', await order('CANCELLED', null))).toBe(true);
+
+    const lane = dispatcher(
+      ctx.container.clock,
+      {
+        scheduleFor: (scope) => {
+          expect(sends.map((message) => message.templateKey)).toEqual([
+            'bot.order.cancelled_screen',
+          ]);
+          return ctx.container.reminderQuietHours.scheduleFor(scope);
+        },
+      },
+      {
+        windows: new DrizzleReminderRateWindowStore(),
+        limits: async () => ({ perMinute: 60, burstPerHour: 0 }),
+        opsLog: ctx.container.opsLog,
+        raises: new DrizzleReminderRaiseCounter(),
+        isEnabled: async () => true,
+      },
+    );
+    let pass: ReturnType<typeof lane.deliverDue> | undefined;
+    const deadline = new AbortController();
+    try {
+      await ctx.container.database.withClient(async (client) => {
+        await client.query('BEGIN');
+        try {
+          await client.query('SELECT id FROM customer_notifications WHERE id = $1 FOR UPDATE', [
+            locked!.id,
+          ]);
+          pass = lane.deliverDue(tenantA, 1);
+          await expect(
+            Promise.race([pass, delay(2_000, 'blocked', { signal: deadline.signal })]),
+          ).resolves.toMatchObject({ delivered: 1, quietReleased: 1 });
+        } finally {
+          await client.query('ROLLBACK');
+        }
+      });
+    } finally {
+      deadline.abort();
+      await pass;
+    }
+
+    const after = await notifications();
+    expect(after.find((row) => row.id === locked!.id)).toEqual(locked);
+    expect(
+      after.filter((row) => row.state === 'PENDING' && row.nextAttemptAt === null),
+    ).toHaveLength(1);
+    expect(await deliver()).toMatchObject({ delivered: 3, quietReleased: 2 });
   });
 
   it('holds nothing while quiet hours are off, which is the default', async () => {

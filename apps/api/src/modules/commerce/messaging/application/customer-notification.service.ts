@@ -811,13 +811,6 @@ export class CustomerNotificationService {
     }
 
     /*
-     * The quiet window, once per pass and BEFORE the claim (HF-A9). A read that throws
-     * fails the pass before any row is leased, so nothing is held behind a lease for it.
-     */
-    const quiet =
-      this.deps.quietHours === undefined ? null : await this.deps.quietHours.scheduleFor(scope);
-
-    /*
      * Holds an earlier pass made, brought forward to what the schedule says NOW (Codex
      * review of PR #107). A hold stores the window's end as it was then; an operator who
      * shortens the window at 01:00, or switches quiet hours off, must not leave reminders
@@ -828,16 +821,30 @@ export class CustomerNotificationService {
      * the reader has nothing it could have held.
      */
     let quietReleased = 0;
-    if (this.deps.quietHours !== undefined) {
-      const releaseAt = quiet === null ? null : quiet.quietUntil(now);
+    const prepareReminders = async () => {
+      if (this.deps.quietHours === undefined) return null;
+      const quiet = await this.deps.quietHours.scheduleFor(scope);
+      const maintenanceAt = this.deps.clock.now();
+      const releaseAt = quiet?.quietUntil(maintenanceAt) ?? null;
       quietReleased = await this.deps.uow.run(scope, async (tx) =>
-        this.deps.notifications.releaseQuietHolds(scope, QUIET_KINDS, releaseAt, now, tx),
+        this.deps.notifications.releaseQuietHolds(
+          scope,
+          QUIET_KINDS,
+          releaseAt,
+          maintenanceAt,
+          limit,
+          tx,
+        ),
       );
-    }
+      return quiet;
+    };
 
     let claimed = 0;
     const counts: Record<string, number> = {};
-    const deliver = async (rows: readonly CustomerNotificationRecord[]) => {
+    const deliver = async (
+      rows: readonly CustomerNotificationRecord[],
+      quiet: QuietHoursSchedule | null = null,
+    ) => {
       for (const row of rows) {
         const outcome = await this.deliverOne(scope, row, quiet);
         counts[outcome] = (counts[outcome] ?? 0) + 1;
@@ -845,10 +852,11 @@ export class CustomerNotificationService {
     };
     const rate = this.deps.reminderRate;
     if (rate === undefined) {
+      const quiet = await prepareReminders();
       const leaseUntil = new Date(now.getTime() + NOTIFICATION_LEASE_MS);
       const rows = await this.deps.notifications.claimDue(scope, now, leaseUntil, limit);
       claimed = rows.length;
-      await deliver(rows);
+      await deliver(rows, quiet);
     } else {
       const claimImmediate = () => {
         const immediateAt = this.deps.clock.now();
@@ -876,6 +884,9 @@ export class CustomerNotificationService {
       const immediate = await claimImmediate();
       claimed += immediate.length;
       await deliver(immediate);
+      // Quiet-hour policy belongs to reminders. Settle the immediate batch first and
+      // read the schedule before claiming any reminder leases.
+      const quiet = await prepareReminders();
       // Reserve room inside the existing pass cap for outcomes arriving during reminder
       // sends. Claim reminders together so a large due queue is not repeatedly sorted.
       const chunk = 8;
@@ -899,7 +910,7 @@ export class CustomerNotificationService {
           claimed += arrived.length;
           await deliver(arrived);
         }
-        await deliver(reminders.slice(offset, offset + chunk));
+        await deliver(reminders.slice(offset, offset + chunk), quiet);
       }
       if (
         !priorityProbeFailed &&
@@ -913,7 +924,7 @@ export class CustomerNotificationService {
         if (claimed < limit) {
           const tail = await claimReminders(limit - claimed);
           claimed += tail.length;
-          await deliver(tail);
+          await deliver(tail, quiet);
         }
       }
     }
