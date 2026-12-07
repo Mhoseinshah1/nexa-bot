@@ -157,3 +157,59 @@ it('stops draft usage navigation after the server revokes access', async () => {
   expect(screen.queryByRole('link', { name: /محتوای محافظت‌شده/ })).toBeNull();
   expect(screen.queryByRole('button', { name: t('web.appearance_usage_first') })).toBeNull();
 });
+
+it('does not show previously loaded draft titles after an unsuccessful recheck', async () => {
+  const id = '5368324170671202286';
+  const draft = '01900000-0000-7000-8000-000000000001';
+  const usageUrl = `${BROADCAST_ROUTES.emojiUsage}?id=${id}`;
+  const base = [
+    { url: '/appearance', body: { operatorTelegramBound: false, slots: [], bots: [] } },
+    { url: BOT_MENU_BUILDER_ROUTES.view, body: builderView() },
+  ];
+  stubApi([
+    ...base,
+    {
+      url: usageUrl,
+      body: {
+        drafts: [{ id: draft, title: 'محتوای محافظت‌شده', body: 'CAPTION', buttons: [] }],
+        next: null,
+      },
+    },
+  ]);
+  renderPage(
+    <EmojiLibraryUsage
+      id={id}
+      settings={undefined}
+      mayViewBroadcasts
+      mayViewTemplates={false}
+      mayViewCategories={false}
+    />,
+  );
+  const details = screen.getByText(t('web.appearance_emoji_usage')).closest('details');
+  expect(details).not.toBeNull();
+  details!.open = true;
+  fireEvent(details!, new Event('toggle'));
+  expect(await screen.findByRole('link', { name: /محتوای محافظت‌شده/ })).toBeVisible();
+
+  details!.open = false;
+  fireEvent(details!, new Event('toggle'));
+  stubApi([
+    ...base,
+    {
+      url: usageUrl,
+      status: 503,
+      body: {
+        error: {
+          kind: 'upstream_unavailable',
+          code: 'unavailable',
+          message: 'Unavailable',
+          correlationId: 'test',
+        },
+      },
+    },
+  ]);
+  details!.open = true;
+  fireEvent(details!, new Event('toggle'));
+  await screen.findByText(t('web.appearance_workbench_missing'));
+  expect(screen.queryByRole('link', { name: /محتوای محافظت‌شده/ })).toBeNull();
+});

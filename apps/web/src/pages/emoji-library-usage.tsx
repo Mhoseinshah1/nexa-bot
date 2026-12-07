@@ -16,7 +16,7 @@ import {
   fetchTemplates,
 } from '../api/client';
 import { t } from '../i18n/web.fa';
-import { mayRequest, queryState } from '../view-state';
+import { mayRequest, queryState, staleAfterError } from '../view-state';
 import { APPEARANCE_SLOT_LABEL } from '../appearance-labels';
 import { useLinkHandler } from '../router';
 import { Button, Disclosure, Ltr } from '../ui/kit';
@@ -60,7 +60,9 @@ export function EmojiLibraryUsage({
     gcTime: 0,
   });
   const draftState = queryState(drafts);
-  const draftPage = draftState === 'ready' && !drafts.isFetching ? drafts.data : undefined;
+  const draftStale = staleAfterError(drafts);
+  const draftPage =
+    draftState === 'ready' && !drafts.isFetching && !draftStale ? drafts.data : undefined;
   const rows = settings?.settings ?? [];
   const valueOf = (key: string) => rows.find((row) => row.key === key)?.value;
   const appearance =
@@ -205,7 +207,7 @@ export function EmojiLibraryUsage({
               {(draftState === 'loading' || drafts.isFetching) && (
                 <p role="status">{t('web.appearance_workbench_loading')}</p>
               )}
-              {draftState === 'error' && (
+              {(draftState === 'error' || draftStale) && (
                 <p role="status">{t('web.appearance_workbench_missing')}</p>
               )}
               {draftPage?.drafts.length === 0 && (
