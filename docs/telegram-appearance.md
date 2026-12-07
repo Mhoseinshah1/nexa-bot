@@ -80,9 +80,9 @@ terminology.
 
 ## Upgrade and rollback
 
-Phase 2 adds two online indexes and requires no new database tables or columns. Existing layouts,
-settings, templates and drafts retain their
-current behavior until the newer fields are used. Standard deployment and database backup
+Phase 2 builds three indexes concurrently during migration. Two support historical reply labels,
+and one supports saved broadcast draft usage. Existing layouts, settings, templates and drafts
+retain their current behavior until the newer fields are used. Standard deployment and database backup
 procedures still apply. Verify a welcome message, a wallet button, a catalog category and a
 custom-menu route through an eligible and an ineligible bot.
 
@@ -121,7 +121,7 @@ A button or text icon Telegram explicitly refuses can be retried once with ordin
 glyphs. A timeout is reported as uncertain. Telegram clients control the final layout,
 animation and available styles.
 
-The draft-usage lookup adds one concurrent, nonunique index. It can remain during rollback.
+All three nonunique indexes can remain in place during rollback.
 The selected payment method IDs and styles keep their existing storage format. Its new ordinary
 fallback lives with Phase 2 appearance settings and applies only while the matching method
 and ID are active. v1.3.2 still reads the payment IDs and styles on rollback.
