@@ -5,6 +5,7 @@ import {
   PAYMENT_GATEWAY_PROVIDERS,
   appearanceMarkersIn,
   buttonEmojiLabel,
+  categoryButtonText,
   customEmojiMarker,
   inlineButtonAllowsEmojiCleanup,
   isCaptchaAnswerButton,
@@ -46,6 +47,9 @@ export interface BulkAppearanceTarget {
   readonly hasIcon: boolean;
   readonly hasEmoji: boolean;
   readonly ids: readonly string[];
+  readonly current?: DirectButtonIcon;
+  readonly categoryEnding?: string;
+  readonly categoryUpdatedAt?: string;
 }
 
 export function bulkAppearanceTargets(
@@ -58,9 +62,15 @@ export function bulkAppearanceTargets(
     label: string,
     target: Target,
     ids: readonly (string | null | undefined)[],
-    hasIcon = false,
+    extra: {
+      readonly hasIcon?: boolean;
+      readonly current?: DirectButtonIcon | undefined;
+      readonly categoryEnding?: string | undefined;
+      readonly categoryUpdatedAt?: string;
+    } = {},
   ) {
     const emojiIds = ids.filter((value) => typeof value === 'string');
+    const { hasIcon = false, current, categoryEnding, categoryUpdatedAt } = extra;
     result.push({
       id,
       label,
@@ -68,13 +78,16 @@ export function bulkAppearanceTargets(
       ids: emojiIds,
       hasIcon: emojiIds.length > 0 || hasIcon,
       hasEmoji: /\p{Extended_Pictographic}/u.test(label),
+      ...(current === undefined ? {} : { current }),
+      ...(categoryEnding === undefined ? {} : { categoryEnding }),
+      ...(categoryUpdatedAt === undefined ? {} : { categoryUpdatedAt }),
     });
   }
   const configured = currentEmojiAppearance(source.settings);
   const setting = (key: string) => source.settings.find((row) => row.key === key)?.value;
   const legacyInline = setting('bot.inline_button_icons') as Record<string, string> | undefined;
   const legacyCategories = setting('bot.category_icons') as
-    Record<string, { before?: string }> | undefined;
+    Record<string, { before?: string; after?: string }> | undefined;
   const paymentResult = paymentMethodAppearancesSchema.safeParse(
     setting('bot.payment_method_appearance'),
   );
@@ -82,8 +95,13 @@ export function bulkAppearanceTargets(
   const layout = source.menu?.draft.layout;
   if (layout !== undefined) {
     const labels = new Map(source.menu?.items.map((item) => [item.id, item.label]));
-    const customLabels = new Map(source.menu?.customButtons.map((item) => [item.ref, item.label]));
+    const customLabels = new Map(
+      source.menu?.customButtons
+        .filter(({ archivedAt }) => archivedAt === null)
+        .map((item) => [item.ref, item.label]),
+    );
     for (const ref of new Set([...MAIN_MENU_BUTTONS.map(({ id }) => id), ...layout.rows.flat()])) {
+      if (isCustomMenuRef(ref) && !customLabels.has(ref)) continue;
       const { directIcon, iconSlot } = configOf(layout, ref);
       const slot = source.slots.find((item) => item.slot === iconSlot && item.enabled);
       add(
@@ -91,6 +109,7 @@ export function bulkAppearanceTargets(
         (isCustomMenuRef(ref) ? customLabels.get(ref) : labels.get(ref)) ?? ref,
         { kind: 'main', ref },
         [directIcon?.id ?? slot?.customEmojiId],
+        { current: directIcon },
       );
     }
   }
@@ -103,21 +122,31 @@ export function bulkAppearanceTargets(
       (label === null ? undefined : templates.get(label)?.body) ?? t(INLINE_BUTTON_NAME[key]),
       { kind: 'inline', key },
       [own === undefined ? legacyInline?.[key] : own.mode === 'CUSTOM' ? own.icon.id : null],
+      { current: own?.mode === 'CUSTOM' ? own.icon : undefined },
     );
   }
+  const genericCategoryIcon = configured.inline['catalog.category'];
   for (const category of categories) {
     const own = configured.categories[category.id];
+    const legacy = legacyCategories?.[category.id];
+    const inheritedOverride = legacy?.before ? undefined : genericCategoryIcon;
+    const effective = own ?? inheritedOverride;
     add(
       `category:${category.id}`,
       category.emoji === null ? category.name : `${category.emoji} ${category.name}`,
       { kind: 'category', category: category.id },
       [
-        own === undefined
-          ? legacyCategories?.[category.id]?.before
-          : own.mode === 'CUSTOM'
-            ? own.icon.id
+        effective === undefined
+          ? legacy?.before || legacyInline?.['catalog.category']
+          : effective.mode === 'CUSTOM'
+            ? effective.icon.id
             : null,
       ],
+      {
+        current: own?.mode === 'CUSTOM' ? own.icon : undefined,
+        categoryEnding: legacy?.after || undefined,
+        categoryUpdatedAt: category.updatedAt,
+      },
     );
   }
   for (const method of [...PAYMENT_GATEWAY_PROVIDERS, 'WALLET'] as const) {
@@ -145,11 +174,20 @@ export function bulkAppearanceTargets(
             parseCustomEmojiMarkerBody(marker)?.id ??
             source.slots.find((slot) => slot.slot === marker && slot.enabled)?.customEmojiId,
         ),
-        markers.length > 0,
+        { hasIcon: markers.length > 0 },
       );
     }
   }
   return result;
+}
+
+function sameDirectIcon(current: DirectButtonIcon | undefined, next: DirectButtonIcon) {
+  return (
+    current?.id === next.id &&
+    current.fallback === next.fallback &&
+    current.cleanup?.edge === next.cleanup?.edge &&
+    current.cleanup?.emoji === next.cleanup?.emoji
+  );
 }
 
 export function reviewBulkAppearance(
@@ -172,29 +210,41 @@ export function reviewBulkAppearance(
   const marker = customEmojiMarker(icon.id, icon.fallback);
   const changes = [];
   const perTarget = [];
-  for (const { id, label, target } of targets) {
+  for (const { id, label, target, ids, current, categoryEnding, categoryUpdatedAt } of targets) {
     const cleanupAllowed =
       target.kind === 'main' ||
       target.kind === 'category' ||
       (target.kind === 'inline' && inlineButtonAllowsEmojiCleanup(target.key));
     const configuredIcon = cleanupAllowed ? icon : { id: icon.id, fallback: icon.fallback };
     const afterLabel = buttonEmojiLabel(label, configuredIcon, true);
+    const unchanged =
+      target.kind === 'payment'
+        ? payments[target.method]?.customEmojiId === icon.id
+        : sameDirectIcon(current, configuredIcon);
     switch (target.kind) {
       case 'main':
-        if (main !== undefined) main = setDirectIcon(main, target.ref, configuredIcon);
-        touchedMain = true;
+        if (!unchanged && main !== undefined) {
+          main = setDirectIcon(main, target.ref, configuredIcon);
+          touchedMain = true;
+        }
         break;
       case 'inline':
-        inline[target.key] = { mode: 'CUSTOM', icon: configuredIcon };
-        touchedButtons = true;
+        if (!unchanged) {
+          inline[target.key] = { mode: 'CUSTOM', icon: configuredIcon };
+          touchedButtons = true;
+        }
         break;
       case 'category':
-        categories[target.category] = { mode: 'CUSTOM', icon: configuredIcon };
-        touchedButtons = true;
+        if (!unchanged) {
+          categories[target.category] = { mode: 'CUSTOM', icon: configuredIcon };
+          touchedButtons = true;
+        }
         break;
       case 'payment':
-        payments[target.method] = { ...payments[target.method], customEmojiId: icon.id };
-        touchedPayments = true;
+        if (!unchanged) {
+          payments[target.method] = { ...payments[target.method], customEmojiId: icon.id };
+          touchedPayments = true;
+        }
         break;
       case 'message': {
         const alreadyUsesIcon = appearanceMarkersIn(label).some((entry) =>
@@ -220,18 +270,30 @@ export function reviewBulkAppearance(
         continue;
       }
     }
+    const beforeLabel =
+      current === undefined || !cleanupAllowed ? label : buttonEmojiLabel(label, current, true);
+    const withEnding = (text: string) => categoryButtonText(text, categoryEnding ?? null);
     perTarget.push({
       id,
+      label,
+      categoryEnding,
+      categoryUpdatedAt,
       section:
         target.kind === 'main'
           ? 'main-menu'
           : target.kind === 'payment'
             ? 'bot.payment_method_appearance'
             : 'bot.button_emoji_appearance',
-      before: label,
-      after: `${icon.fallback} ${afterLabel}`,
-      ordinary: target.kind === 'payment' ? label : buttonEmojiLabel(label, configuredIcon, false),
+      before: withEnding(beforeLabel),
+      beforeIcon: ids[0],
+      after: withEnding(afterLabel),
+      afterIcon: icon.id,
+      ordinary: withEnding(
+        target.kind === 'payment' ? label : buttonEmojiLabel(label, configuredIcon, false),
+      ),
+      sample: target.kind === 'payment' || target.kind === 'inline',
       duplicate: afterLabel.includes(icon.fallback),
+      unchanged,
     });
   }
   if (touchedButtons)

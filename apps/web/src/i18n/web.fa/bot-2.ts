@@ -30,6 +30,10 @@ export const WEB_FA_BOT_2 = {
   'web.appearance_workbench_confirm': 'تغییرات انتخاب‌شده را ذخیره می‌کنید؟',
   'web.appearance_workbench_missing': 'هدف در این حساب پیدا نشد یا قابل دسترسی نیست.',
   'web.appearance_workbench_conflict': 'نسخه یا متن پایه متفاوت است یا پیش‌نویس باز وجود دارد.',
+  'web.appearance_workbench_bulk_stale':
+    'تنظیمات یا هدف‌ها پس از پیش‌نمایش تغییر کردند. پیش‌نمایش تازه بگیرید.',
+  'web.appearance_workbench_sample_labels':
+    'این برچسب نمونه است. تلگرام متن نهایی را با مقادیر همان پیام نمایش می‌دهد.',
   'web.appearance_workbench_unchanged': 'بدون تغییر',
   'web.appearance_workbench_loading': 'در حال خواندن تنظیمات ظاهر…',
   'web.appearance_workbench_backup_note':

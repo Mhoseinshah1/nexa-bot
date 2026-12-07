@@ -24,6 +24,7 @@ import {
   ConfirmDialog,
   Disclosure,
   ErrorRef,
+  Ltr,
   useUnsavedChanges,
 } from '../ui/kit';
 import { bulkAppearanceTargets, reviewBulkAppearance } from './appearance-bulk';
@@ -65,6 +66,42 @@ type PreviewTarget = ReturnType<typeof reviewBulkAppearance>['perTarget'][number
 interface Review {
   readonly changes: readonly AppearanceChange[];
   readonly targets: readonly PreviewTarget[];
+}
+
+function reviewedWriteIsCurrent(change: AppearanceChange, source: AppearanceTransferSource) {
+  const write = change.write;
+  if (write === undefined) return false;
+  switch (write.kind) {
+    case 'setting':
+      return source.settings.some(
+        (row) =>
+          row.key === write.key && row.version === write.expectedVersion && !row.storedValueInvalid,
+      );
+    case 'main': {
+      const draft = source.menu?.draft;
+      return (
+        draft !== undefined &&
+        draft.version === write.command.expectedDraftVersion &&
+        draft.legacyBaselineVersion === write.command.legacyBaselineVersion &&
+        !draft.storedValueInvalid &&
+        !draft.legacyChangedSinceDraft &&
+        (draft.version === null || !draft.differsFromPublished)
+      );
+    }
+    case 'message':
+      return source.templates.some(
+        (template) =>
+          template.key === write.command.key &&
+          template.version === write.command.expectedVersion &&
+          template.revision === write.command.expectedRevision &&
+          !template.overrideSuppressed,
+      );
+    case 'slot':
+      return source.slots.some(
+        (slot) =>
+          slot.slot === write.command.slot && slot.version === write.command.expectedVersion,
+      );
+  }
 }
 
 export function AppearanceWorkbench({
@@ -129,6 +166,7 @@ export function AppearanceWorkbench({
   const canWrite = (change: AppearanceChange) =>
     change.write?.kind === 'message' ? mayEditTemplates : mayEdit && change.write !== undefined;
   const setPreview = (value: Review) => {
+    setConfirmed(false);
     setReview(value);
     setSections(value.changes.filter(canWrite).map(({ id }) => id));
     setWriteKeys(
@@ -188,8 +226,37 @@ export function AppearanceWorkbench({
     checked ? [...ids, id] : ids.filter((entry) => entry !== id);
   const available =
     mode === 'bulk' && ready
-      ? bulkAppearanceTargets(source, categories.data?.categories ?? [])
+      ? bulkAppearanceTargets(source, mayViewCategories ? (categories.data?.categories ?? []) : [])
       : [];
+  // An unanswered write may have moved the reviewed version itself. Retrying retains its
+  // payload and idempotency key, so the server can return the original result.
+  const canRetry = (id: string) => {
+    const result = results[id];
+    return (
+      result?.ok === false && (!(result.error instanceof ApiError) || result.error.status >= 500)
+    );
+  };
+  const reviewedIdMissing = mode === 'bulk' && icon !== undefined && missingIds.includes(icon.id);
+  const bulkStale =
+    mode === 'bulk' &&
+    ready &&
+    review !== null &&
+    (chosen.some((change) => !canRetry(change.id) && !reviewedWriteIsCurrent(change, source)) ||
+      review.targets.some(
+        (target) =>
+          !target.unchanged &&
+          !canRetry(target.section) &&
+          sections.includes(target.section) &&
+          !available.some(
+            ({ id, label, ids, categoryEnding, categoryUpdatedAt }) =>
+              id === target.id &&
+              label === target.label &&
+              ids[0] === target.beforeIcon &&
+              categoryEnding === target.categoryEnding &&
+              categoryUpdatedAt === target.categoryUpdatedAt,
+          ),
+      ));
+  const canApply = ready && !reviewedIdMissing && !bulkStale && chosen.length > 0;
   const matches = available.filter(
     ({ target, label, id, hasIcon, hasEmoji, ids }) =>
       target.kind === group &&
@@ -355,6 +422,7 @@ export function AppearanceWorkbench({
             label={t('web.appearance_workbench_bulk')}
             editable={!busy && (mayEdit || mayEditTemplates)}
             allowCleanup
+            onEdit={() => setReview(null)}
             onChange={(next) => {
               setIcon(next);
               setReview(null);
@@ -379,7 +447,14 @@ export function AppearanceWorkbench({
                 available.filter(({ id }) => targets.includes(id)),
                 icon,
               );
-              setPreview({ changes: result.changes, targets: result.perTarget });
+              const missing = targets.filter((id) => !available.some((target) => target.id === id));
+              setPreview({
+                changes: [
+                  ...result.changes,
+                  ...missing.map((id) => ({ id, issue: 'missing' as const })),
+                ],
+                targets: result.perTarget,
+              });
             }}
           >
             {t('web.appearance_workbench_review')} ({targets.length})
@@ -388,16 +463,32 @@ export function AppearanceWorkbench({
       )}
       {review !== null && (
         <div className="stack">
+          {bulkStale && <Banner tone="warn">{t('web.appearance_workbench_bulk_stale')}</Banner>}
           {review.targets.map((target) => (
-            <Disclosure key={target.id} size="sm" summary={target.before}>
+            <Disclosure key={target.id} size="sm" summary={target.label}>
+              {target.sample && (
+                <p className="muted small">{t('web.appearance_workbench_sample_labels')}</p>
+              )}
               <div>
-                {target.before} → {target.after}
+                {target.before}
+                {target.beforeIcon !== undefined && (
+                  <>
+                    {' '}
+                    · <Ltr>{target.beforeIcon}</Ltr>
+                  </>
+                )}
+                {' → '}
+                {target.after} · <Ltr>{target.afterIcon}</Ltr>
               </div>
               <div>
                 {t('web.appearance_ordinary_preview')} · {target.ordinary}
               </div>
               {target.duplicate && <p className="small">{t('web.bb_icon_label_has_emoji')}</p>}
-              <Result result={results[target.section]} />
+              {target.unchanged ? (
+                <p>{t(ISSUES.unchanged)}</p>
+              ) : (
+                <Result result={results[target.section]} />
+              )}
             </Disclosure>
           ))}
           {review.changes.map((change) => (
@@ -427,11 +518,7 @@ export function AppearanceWorkbench({
             </div>
           ))}
           <p className="muted small">{t('web.appearance_workbench_main_note')}</p>
-          <Button
-            type="button"
-            disabled={busy || chosen.length === 0}
-            onClick={() => setConfirmed(true)}
-          >
+          <Button type="button" disabled={busy || !canApply} onClick={() => setConfirmed(true)}>
             {t('web.appearance_workbench_apply')} ({chosen.length})
           </Button>
           {confirmed && (
@@ -440,12 +527,12 @@ export function AppearanceWorkbench({
               question={t('web.appearance_workbench_confirm')}
               confirmLabel={t('web.appearance_workbench_apply')}
               cancelLabel={t('web.close')}
-              confirmDisabled={commit.isPending}
+              confirmDisabled={commit.isPending || !canApply}
               onCancel={() => {
                 if (!commit.isPending) setConfirmed(false);
               }}
               onConfirm={() => {
-                if (!commit.isPending && chosen.length > 0)
+                if (!commit.isPending && canApply)
                   commit.mutate({ changes: chosen, keys: writeKeys });
               }}
             />
