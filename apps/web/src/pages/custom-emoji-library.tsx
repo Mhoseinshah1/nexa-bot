@@ -245,6 +245,7 @@ export function CustomEmojiLibrary({
     <Card title={t('web.emoji_library_title')} hint={t('web.emoji_library_hint')}>
       <StateSwitch query={settings}>
         <EmojiLibraryOptions id="appearance-custom-emoji-library" entries={entries} />
+        {row?.storedValueInvalid && <Banner tone="warn">{t('web.stored_value_invalid')}</Banner>}
         {save.isError && (
           <Banner tone="danger">
             {messageFor(save.error)} <ErrorRef error={save.error} />
@@ -358,6 +359,7 @@ export function CustomEmojiLibrary({
           <Button
             type="button"
             size="sm"
+            disabled={row.storedValueInvalid}
             onClick={() => {
               const pack = customEmojiLibraryPackageSchema.safeParse({
                 format: 'nexa.emoji-library',

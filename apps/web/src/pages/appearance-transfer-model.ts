@@ -279,11 +279,11 @@ export async function exportAppearance(
 ): Promise<AppearancePackage> {
   const settings = Object.fromEntries(
     source.settings.flatMap((row) => {
-      if (!Object.hasOwn(appearancePackageSettings, row.key) || row.storedValueInvalid) return [];
-      const parsed = appearancePackageSettings[row.key as AppearancePackageSetting].safeParse(
-        row.value,
-      );
-      return parsed.success ? [[row.key, parsed.data]] : [];
+      if (!Object.hasOwn(appearancePackageSettings, row.key)) return [];
+      if (row.storedValueInvalid) throw new Error('Unreadable stored appearance setting.');
+      return [
+        [row.key, appearancePackageSettings[row.key as AppearancePackageSetting].parse(row.value)],
+      ];
     }),
   );
   const messages = (await Promise.all(source.templates.map(exportMessagePatch))).filter(

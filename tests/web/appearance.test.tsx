@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { APPEARANCE_SLOTS, APPEARANCE_SLOT_FALLBACKS } from '@nexa/contracts';
 import { AppearancePage } from '../../apps/web/src/pages/appearance';
 import { CustomEmojiLibrary } from '../../apps/web/src/pages/custom-emoji-library';
+import { AppearanceModeCard } from '../../apps/web/src/pages/button-emoji-appearance';
 import { NAV, resolve } from '../../apps/web/src/app';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { renderPage, setting, stubApi } from './harness';
@@ -40,6 +41,29 @@ const view = (overrides: Record<string, unknown> = {}) => ({
 const route = (body = view()) => ({ url: '/appearance', body });
 
 describe('the appearance page', () => {
+  it('protects stored overrides when the server could only present the fallback default', async () => {
+    const api = stubApi([
+      {
+        url: '/settings',
+        body: {
+          settings: [
+            setting({
+              key: 'bot.button_emoji_appearance',
+              value: { text: true, keyboard: true, inline: {}, categories: {} },
+              version: 8,
+              storedValueInvalid: true,
+            }),
+          ],
+        },
+      },
+    ]);
+    renderPage(<AppearanceModeCard mayEdit />);
+    expect(await screen.findByText(t('web.stored_value_invalid'))).toBeInTheDocument();
+    const keyboard = screen.getByRole('checkbox', { name: t('web.appearance_mode_keyboard') });
+    expect(keyboard).toBeDisabled();
+    fireEvent.click(keyboard);
+    expect(api.calls.filter(({ method }) => method === 'POST')).toEqual([]);
+  });
   it('can select the 500th library entry and fetches only requested visible thumbnails', async () => {
     const entries = Array.from({ length: 500 }, (_, i) => ({
       id: String(1000 + i),

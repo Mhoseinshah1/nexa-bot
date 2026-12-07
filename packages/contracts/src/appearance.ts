@@ -332,8 +332,6 @@ export const customEmojiLibraryPackageSchema = z.strictObject({
   version: z.literal(1),
   entries: portableEmojiLibrarySchema,
 });
-export const APPEARANCE_JSON_MAX_BYTES = 512 * 1024;
-
 /** A batch paste contains only Telegram expressions or internal markers and whitespace. */
 export function parsePastedEmojiLibrary(text: string): CustomEmojiLibraryEntry[] | null {
   if (text.length > CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES) return null;

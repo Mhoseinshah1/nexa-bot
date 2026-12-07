@@ -50,6 +50,22 @@ function message(body: string, defaultBody: string) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('portable appearance backup round trips', () => {
+  it('refuses to serialize a default substituted for an unreadable stored setting', async () => {
+    const source = {
+      ...EMPTY,
+      settings: settingListResponseSchema.parse({
+        settings: [
+          setting({
+            key: 'bot.custom_emoji_library',
+            value: [],
+            storedValueInvalid: true,
+            version: 2,
+          }),
+        ],
+      }).settings,
+    };
+    await expect(exportAppearance(source)).rejects.toThrow('Unreadable stored appearance setting');
+  });
   it.each([
     ['  سلام‌ شما', `${MARKER}   سلام‌ شما`],
     ['🚀 سلام‌ شما', `${MARKER} سلام‌ شما`],

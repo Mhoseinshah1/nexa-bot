@@ -49,7 +49,8 @@ function useButtonEmojiAppearance(enabled = true) {
   return {
     settings,
     value: value.success ? value.data : DEFAULT_BUTTON_EMOJI_APPEARANCE,
-    editable: row !== undefined && !save.isPending && value.success,
+    editable: row !== undefined && !row.storedValueInvalid && !save.isPending && value.success,
+    storedValueInvalid: row?.storedValueInvalid === true,
     save: (
       next: ButtonEmojiAppearance,
       expectedVersion = row?.version ?? null,
@@ -70,6 +71,7 @@ export function AppearanceModeCard({ mayEdit }: { readonly mayEdit: boolean }) {
   return (
     <Card title={t('web.appearance_mode_title')} hint={t('web.appearance_mode_hint')}>
       <StateSwitch query={current.settings}>
+        {current.storedValueInvalid && <Banner tone="warn">{t('web.stored_value_invalid')}</Banner>}
         {(['text', 'keyboard'] as const).map((surface) => (
           <label key={surface} className="radio">
             <input
@@ -144,6 +146,7 @@ export function ButtonEmojiOverrideEditor({
   };
   return (
     <div className="stack">
+      {current.storedValueInvalid && <Banner tone="warn">{t('web.stored_value_invalid')}</Banner>}
       {stale && (
         <Banner tone="warn">
           {t('web.changed_elsewhere')}{' '}
