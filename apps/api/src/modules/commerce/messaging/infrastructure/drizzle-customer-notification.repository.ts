@@ -378,20 +378,40 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
   }
 
   /**
-   * See the port. A conditional UPDATE naming every predicate that makes a row a quiet-hours
-   * hold, so a replica claiming the row at the same moment (which rewrites both columns)
-   * leaves it out when this statement re-checks it behind the row lock.
+   * See the port. Bound the work and skip rows being changed by another transaction,
+   * so one locked hold cannot delay unrelated deliveries in this pass.
    */
   async releaseQuietHolds(
     scope: TenantContext,
     kinds: readonly CustomerNotificationKind[],
     releaseAt: Date | null,
     now: Date,
+    limit: number,
     tx: TransactionScope,
   ): Promise<number> {
-    if (kinds.length === 0) return 0;
+    if (kinds.length === 0 || limit <= 0) return 0;
     const tenantId = requireTenantId(scope);
-    const rows = await this.exec(tx)
+    const db = this.exec(tx);
+    const held = db.$with('quiet_holds').as(
+      db
+        .select({ id: customerNotifications.id })
+        .from(customerNotifications)
+        .where(
+          and(
+            eq(customerNotifications.tenantId, tenantId),
+            eq(customerNotifications.state, 'PENDING'),
+            isNull(customerNotifications.sendStartedAt),
+            inArray(customerNotifications.kind, [...kinds]),
+            // The mark: only `holdUntil` leaves these two equal on a waiting row.
+            sql`${customerNotifications.updatedAt} = ${customerNotifications.nextAttemptAt}`,
+            sql`${customerNotifications.nextAttemptAt} > ${releaseAt ?? now}`,
+          ),
+        )
+        .limit(limit)
+        .for('update', { skipLocked: true }),
+    );
+    const rows = await db
+      .with(held)
       .update(customerNotifications)
       .set(
         releaseAt === null
@@ -401,12 +421,7 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
       .where(
         and(
           eq(customerNotifications.tenantId, tenantId),
-          eq(customerNotifications.state, 'PENDING'),
-          isNull(customerNotifications.sendStartedAt),
-          inArray(customerNotifications.kind, [...kinds]),
-          // The mark: only `holdUntil` leaves these two equal on a waiting row.
-          sql`${customerNotifications.updatedAt} = ${customerNotifications.nextAttemptAt}`,
-          sql`${customerNotifications.nextAttemptAt} > ${releaseAt ?? now}`,
+          inArray(customerNotifications.id, db.select({ id: held.id }).from(held)),
         ),
       )
       .returning({ id: customerNotifications.id });

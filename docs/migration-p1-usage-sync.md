@@ -182,10 +182,10 @@ bucket must not fall below the sweep floor except by paid/interactive spends.
 
 - Rows planned before migration 0189, or by an older replica during the rolling update, carry
   `background = false` and run at interactive priority until drained (at most one sweep page per window).
-- A NON-retryable `SYNC_USAGE` failure still records `provisioning.stalled` with the create's sentence ("A
-  paid service could not be created on its panel.") — pre-existing, and an operational-event code is
-  schema (CLAUDE.md), so it is not changed here. At migration scale, accounts missing on the panel would
-  each open one such condition (deduped per service). Flagged for the P5/P6 owner.
+- Terminal `SYNC_USAGE` failures now open a separate, per-service usage condition.
+  At migration scale, each service with a failing read can have an open condition.
+  See [usage-sync diagnostics](production-stabilization.md#repeated-usage-sync-failures)
+  for interpreting old and new alerts.
 - Operability ignores health by design, so reads against a panel that is down still spend tokens (above
   the floor) until they retire.
 - One provisioner replica's ceiling is 2 ops/s (`DRAIN_LIMIT` / tick); it is shared by paid and sweep work.

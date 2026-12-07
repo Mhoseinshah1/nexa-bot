@@ -19,8 +19,12 @@ import {
   SAFE_TO_REPLAY_FAILURE_KINDS,
   SERVICE_MACHINE,
   PROVIDER_FAILURE_RETRYABLE,
+  PROVISIONING_STALLED_CODE,
+  USAGE_SYNC_FAILED_CODE,
   USAGE_SYNC_PLAN_LIMIT,
   systemJobActor,
+  provisioningConditionKey,
+  usageSyncConditionKey,
   type ActorContext,
   type Clock,
   type CorrelationId,
@@ -105,7 +109,11 @@ import {
   type ExecutionRefusal,
   type ExecutionResult,
 } from './provision-executor.js';
-import { closePanelAccountMissing, type ServiceConditionReader } from './panel-account-recovery.js';
+import {
+  closePanelAccountMissing,
+  closeUsageSyncFailure,
+  type ServiceConditionReader,
+} from './panel-account-recovery.js';
 import { completedAddon, isIndependentAddon } from '../domain/service-addons.js';
 import type {
   OperationRecord,
@@ -145,7 +153,7 @@ class ProviderAuthenticationBeforeDispatch extends Error {
  * can never rewrite a row's code: splitting or renaming one later strands every row
  * still open under it, unresolvable, for ever.
  */
-export const PROVISIONING_STALLED_CODE = 'provisioning.stalled';
+export { PROVISIONING_STALLED_CODE };
 
 /**
  * The context value on a `provisioning.stalled` row that says the refund is written in
@@ -164,11 +172,6 @@ export const REFUND_ANSWERS = 'REFUND';
  * `panel.health.restored` is the same shape for the same reason.
  */
 export const PROVISIONING_DELIVERED_CODE = 'provisioning.delivered';
-
-/** The dedupe key: one condition per SERVICE. The format IS the identity. */
-export function provisioningConditionKey(serviceId: string): string {
-  return `${PROVISIONING_STALLED_CODE}:${serviceId}`;
-}
 
 /**
  * Which refusals are DETERMINISTIC — the same answer on the next attempt, and on
@@ -1666,6 +1669,10 @@ export class ProvisionerService {
     await this.deps.uow.run(scope, async (tx) => {
       const retired = await this.deps.operations.retireExhausted(scope, now, LEASE_SWEEP_LIMIT, tx);
       for (const operation of retired) {
+        if (operation.type === 'SYNC_USAGE') {
+          await this.reportUsageSyncFailure(scope, operation, 'ATTEMPTS_SPENT', tx);
+          continue;
+        }
         /*
          * A paid CREATE that is spent is refunded, like every other definitive end.
          *
@@ -2181,33 +2188,55 @@ export class ProvisionerService {
     const serviceId = service.id;
 
     if (!read.ok) {
-      /*
-       * `FAILED`, never `UNKNOWN`. `failureOutcome(kind, false)` would say the same;
-       * it is passed explicitly here so that a future change to `isMutatingOperation`
-       * cannot silently make a read reconcilable.
-       */
-      await this.persistFailure(
-        scope,
-        operation,
-        service,
-        'FAILED',
-        read.failure,
-        read.status,
-        now,
-      );
-      return this.attempted(operation, serviceId, 'FAILED', read.failure);
+      // A read can be retried under the existing backoff. It cannot leave a
+      // commercial write in doubt or justify a refund.
+      const retryableKind = PROVIDER_FAILURE_RETRYABLE[read.failure];
+      const retryable = retryableKind && !exhausted(operation.attempts);
+      const finished = await this.deps.uow.run(scope, async (tx) => {
+        const moved = await this.deps.operations.transition(
+          scope,
+          operation.id,
+          'IN_FLIGHT',
+          retryable ? 'PLANNED' : 'FAILED',
+          {
+            expectedClaim: operation,
+            failureKind: read.failure,
+            failureMessage: failureNote(read.failure, read.status),
+            nextAttemptAt: retryable
+              ? new Date(now.getTime() + backoffMs(operation.attempts))
+              : null,
+          },
+          now,
+          tx,
+        );
+        if (moved && !retryable) {
+          await this.reportUsageSyncFailure(
+            scope,
+            operation,
+            retryableKind ? 'ATTEMPTS_SPENT' : 'NON_RETRYABLE',
+            tx,
+            read.failure,
+            read.status,
+          );
+        }
+        return moved;
+      });
+      return finished
+        ? this.attempted(operation, serviceId, 'FAILED', read.failure)
+        : this.refused(operation, 'LEASE_LOST');
     }
 
-    await this.deps.uow.run(scope, async (tx) => {
-      await this.deps.operations.transition(
+    const finished = await this.deps.uow.run(scope, async (tx) => {
+      const moved = await this.deps.operations.transition(
         scope,
         operation.id,
         'IN_FLIGHT',
         'SUCCEEDED',
-        {},
+        { expectedClaim: operation, failureKind: null, failureMessage: null, nextAttemptAt: null },
         now,
         tx,
       );
+      if (!moved) return false;
       const recorded = await this.deps.services.recordUsage(
         scope,
         serviceId,
@@ -2227,6 +2256,12 @@ export class ProvisionerService {
           { usedBytes: read.usage.usedBytes, at: now },
           tx,
         );
+        await closeUsageSyncFailure(
+          { conditions: this.deps.conditions, opsEvents: this.deps.opsLog },
+          scope,
+          service,
+          tx,
+        );
       }
       // The panel answered with this account's usage: a missing-account condition about
       // it is over (Codex on #291 — otherwise the card's cache would hide it for ever).
@@ -2236,18 +2271,41 @@ export class ProvisionerService {
         service,
         tx,
       );
+      return true;
     });
 
-    /*
-     * No audit record and no operational event.
-     *
-     * An audit row is a MUTATION record with a before and an after, and this changed
-     * nothing an operator decided; `docs/conventions.md` keeps the two apart precisely
-     * so an audit trail does not become the activity feed `/admin/logs` was. The
-     * operation row itself carries who ran it, when, and what it found, and the
-     * service row carries the figure — which is the whole of what happened.
-     */
-    return this.attempted(operation, serviceId, 'SUCCEEDED', null);
+    return finished
+      ? this.attempted(operation, serviceId, 'SUCCEEDED', null)
+      : this.refused(operation, 'LEASE_LOST');
+  }
+
+  private reportUsageSyncFailure(
+    scope: TenantContext,
+    operation: Pick<OperationRecord, 'serviceId' | 'panelId'>,
+    reason: string,
+    tx: TransactionScope,
+    failureKind?: ProviderFailureKind,
+    status?: number | null,
+  ) {
+    const { serviceId, panelId } = operation;
+    return this.deps.opsLog.record(
+      scope,
+      {
+        code: USAGE_SYNC_FAILED_CODE,
+        severity: 'ERROR',
+        message: 'The panel could not report usage for this service.',
+        context: {
+          serviceId,
+          panelId,
+          operationType: 'SYNC_USAGE',
+          reason,
+          ...(failureKind === undefined ? {} : { failureKind }),
+          ...(status == null ? {} : { httpStatus: status }),
+        },
+        dedupeKey: usageSyncConditionKey(serviceId),
+      },
+      tx,
+    );
   }
 
   /**
@@ -2963,19 +3021,20 @@ export class ProvisionerService {
       );
       if (!applied) return;
 
+      let usageRecorded = false;
       if (usage !== null && to === 'ACTIVE') {
         const observedUsedBytes = addon?.usedBytes ?? usage.usedBytes;
         const usedBytes =
           trialConversionOrderId !== undefined && observedUsedBytes < service.trafficUsedBytes
             ? service.trafficUsedBytes
             : observedUsedBytes;
-        const recorded = await this.deps.services.recordUsage(
+        usageRecorded = await this.deps.services.recordUsage(
           scope,
           serviceId,
           { usedBytes, syncedAt: now, lastSeen: usage.lastSeen },
           tx,
         );
-        if (recorded) {
+        if (usageRecorded) {
           await this.deps.usageSnapshots.record(scope, serviceId, { usedBytes, at: now }, tx);
         }
       }
@@ -3038,6 +3097,14 @@ export class ProvisionerService {
           aggregateId: serviceId,
           payload: { customerId: service.customerId, from, to },
         });
+      }
+      if (usageRecorded) {
+        await closeUsageSyncFailure(
+          { conditions: this.deps.conditions, opsEvents: this.deps.opsLog },
+          scope,
+          service,
+          tx,
+        );
       }
     });
   }
@@ -4193,6 +4260,7 @@ export class ProvisionerService {
     now: Date,
   ): Promise<void> {
     const permanent = refusalIsPermanent(reason) || exhausted(operation.attempts);
+    const guardClaim = operation.type === 'SYNC_USAGE' || isIndependentAddon(operation.type);
     const actor = this.actor();
     await this.deps.uow.run(scope, async (tx) => {
       const moved = await this.deps.operations.transition(
@@ -4201,15 +4269,17 @@ export class ProvisionerService {
         'IN_FLIGHT',
         permanent ? 'FAILED' : 'PLANNED',
         {
-          ...(isIndependentAddon(operation.type) ? { expectedClaim: operation } : {}),
+          ...(guardClaim ? { expectedClaim: operation } : {}),
           failureMessage: reason,
           nextAttemptAt: permanent ? null : new Date(now.getTime() + backoffMs(operation.attempts)),
         },
         now,
         tx,
       );
-      if (!moved && isIndependentAddon(operation.type)) return;
-      if (permanent) {
+      if (!moved && guardClaim) return;
+      if (permanent && operation.type === 'SYNC_USAGE') {
+        await this.reportUsageSyncFailure(scope, operation, reason, tx);
+      } else if (permanent) {
         const refundFollows =
           (await this.refundTarget(
             scope,

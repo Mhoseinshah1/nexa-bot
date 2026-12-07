@@ -1,7 +1,9 @@
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import {
   MANAGEMENT_EVENT_CODES,
   MANAGEMENT_CONDITION_FAILURE_CODES,
+  PROVISIONING_STALLED_CODE,
+  provisioningConditionKey,
   type OperationalSeverity,
   type ScopeContext,
 } from '@nexa/contracts';
@@ -232,6 +234,34 @@ export class DrizzleOperationalConditionReader implements OperationalConditionRe
       )
       .limit(1);
     return rows.length > 0;
+  }
+
+  /**
+   * Legacy reports share a key and retain only their latest context. A single
+   * occurrence lets us attribute the entire condition to a usage read. Lock
+   * that row through recovery and leave concurrent or ambiguous reports alone.
+   */
+  async lockSingleLegacyUsageFailure(
+    scope: ScopeContext,
+    serviceId: string,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const rows = await tx.tx
+      .select({ id: operationalEvents.id })
+      .from(operationalEvents)
+      .where(
+        and(
+          eq(operationalEvents.dedupeScope, scopeRef(scope, 'OPSLOG')),
+          eq(operationalEvents.dedupeKey, provisioningConditionKey(serviceId)),
+          eq(operationalEvents.code, PROVISIONING_STALLED_CODE),
+          isNull(operationalEvents.resolvedAt),
+          eq(operationalEvents.occurrenceCount, 1),
+          sql`${operationalEvents.context}->>'operationType' = 'SYNC_USAGE'`,
+        ),
+      )
+      .limit(1)
+      .for('update', { skipLocked: true });
+    return rows.length === 1;
   }
 
   async openConditions(

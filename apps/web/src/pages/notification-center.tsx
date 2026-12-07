@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { OPS_LOG_WORDS_FA } from '@nexa/i18n';
+import { OPS_LOG_WORDS_FA, operationalEventLabelFa } from '@nexa/i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { pollUnlessFinal } from '../polling';
 import { keepPageWhileTurning } from '../ui/paging';
 import {
   NOTIFICATION_SUMMARY_REFRESH_MS,
+  USAGE_SYNC_FAILED_CODE,
   visibleNotificationCategories,
   type InboxLink,
   type InboxNotification,
@@ -152,6 +153,9 @@ export function titleOf(
       operationType
     ];
     if (named !== undefined) return named;
+  }
+  if (code === USAGE_SYNC_FAILED_CODE) {
+    return operationalEventLabelFa(code) ?? t(CATEGORY_LABELS[category]);
   }
   const exact = TITLES[code];
   if (exact !== undefined) return t(exact);

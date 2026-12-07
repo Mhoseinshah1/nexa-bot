@@ -864,13 +864,15 @@ export interface CustomerNotificationRepository {
    * - otherwise (still inside a shorter window): re-held to `releaseAt`, the mark kept.
    *
    * A retry backoff, a 429's `retry_after`, a blocked customer's pause and an unsupported
-   * kind's put-back carry no mark and are never touched. Returns how many rows moved.
+   * kind's put-back carry no mark and are never touched. Updates at most `limit` unlocked
+   * rows per pass. Locked holds can be brought forward on a later pass.
    */
   releaseQuietHolds(
     scope: TenantContext,
     kinds: readonly CustomerNotificationKind[],
     releaseAt: Date | null,
     now: Date,
+    limit: number,
     tx: TransactionScope,
   ): Promise<number>;
 

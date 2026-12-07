@@ -6,7 +6,9 @@ import {
   EMPTY_PRODUCT_DISPLAY,
   NexaError,
   PANEL_UNHEALTHY_AFTER_FAILURES,
+  USAGE_SYNC_FAILED_CODE,
   money,
+  usageSyncConditionKey,
   type ActorContext,
   type BotInstanceId,
   type CorrelationId,
@@ -19,6 +21,7 @@ import {
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
 import { DrizzleOperationRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-operation.repository';
+import { DrizzleOperationalConditionReader } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-event.reader';
 import { marzbanOnlineAt, startFakeMarzban, type FakeMarzban } from '../support/fake-marzban';
 import { CANARY, startFake3xUi } from '../support/fake-3xui';
 import {
@@ -1477,6 +1480,14 @@ describe('a customer looks after the services they bought', () => {
     it('found: the fresh figure, with no «last updated» line', async () => {
       const service = await activeService('live-found');
       await stale(service.id);
+      const dedupeKey = usageSyncConditionKey(service.id);
+      await ctx.container.opsLog.record(tenantA, {
+        code: USAGE_SYNC_FAILED_CODE,
+        severity: 'ERROR',
+        message: 'A scheduled usage read failed.',
+        context: { serviceId: service.id },
+        dedupeKey,
+      });
       usedOnPanel(service.username, 5_368_709_120);
       sent = [];
       expect((await handle(tap(`s:${service.id}`))).replyKey).toBe('bot.service.card');
@@ -1485,6 +1496,8 @@ describe('a customer looks after the services they bought', () => {
       expect(buttonsOf(lastMarkup()), 'the link stays on a found card').toContain(
         `r:${service.id}`,
       );
+      const conditions = new DrizzleOperationalConditionReader(ctx.container.database.db);
+      expect(await conditions.conditionIsOpen(tenantA, dedupeKey)).toBe(false);
     });
 
     it('missing: the panel says twice the account is gone — told so, nothing changed, an operator told', async () => {

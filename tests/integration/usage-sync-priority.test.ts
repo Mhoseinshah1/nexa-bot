@@ -8,6 +8,16 @@ import {
 } from '../../apps/api/src/modules/commerce/provisioning/application/provisioning.service';
 import { startFakeRickpanel, type FakeRickpanel } from '../support/fake-rickpanel';
 import { AudienceFixtures } from './audience-fixtures';
+import { DrizzleOperationalConditionReader } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-event.reader';
+import {
+  LEGACY_USAGE_SYNC_RESTORED_CODE,
+  OPERATION_MAX_ATTEMPTS,
+  PROVISIONING_STALLED_CODE,
+  USAGE_SYNC_FAILED_CODE,
+  USAGE_SYNC_RESTORED_CODE,
+  provisioningConditionKey,
+  usageSyncConditionKey,
+} from '@nexa/contracts';
 import {
   adminActorFor,
   createAdmin,
@@ -173,6 +183,131 @@ describe('Migration P1: usage sync eligibility and queue protection', () => {
       const service = await services.findById(tenantA, (await serviceIdOf(name)).id);
       expect(service?.usageSyncedAt, `${name} was synced`).not.toBeNull();
     }
+  });
+
+  it('deduplicates failed usage reads and recovers only the service with fresh panel usage', async () => {
+    const [username, otherUsername] = await seedFleet(ctx, tenantA.tenantId, panelId, {
+      count: 2,
+      prefix: 'unavailable-usage',
+      createdBefore: FIVE_YEARS_AGO,
+    });
+    const { id } = await serviceIdOf(username!);
+    const { id: otherId } = await serviceIdOf(otherUsername!);
+    const paidKey = `provisioning.stalled:${id}`;
+    await ctx.container.opsLog.record(tenantA, {
+      code: 'provisioning.stalled',
+      severity: 'ERROR',
+      message: 'A paid service could not be created on its panel.',
+      context: { serviceId: id, operationType: 'PROVISION', panelId },
+      dedupeKey: paidKey,
+    });
+    const key = usageSyncConditionKey(id);
+    const conditions = new DrizzleOperationalConditionReader(ctx.container.database.db);
+    const h = harnessFor(ctx, tenantA, new Date());
+    const tick = async () => {
+      const now = h.clock.now();
+      await setBucket(ctx, tenantA.tenantId, 100, now);
+      await h.loop.tick();
+    };
+    const finishRetries = async (attemptsAlreadySpent: number) => {
+      for (let attempt = attemptsAlreadySpent; attempt < OPERATION_MAX_ATTEMPTS; attempt += 1) {
+        await tick();
+        h.clock.advanceMs(10 * 60_000);
+      }
+    };
+    const events = (dedupeKey: string) =>
+      ctx.container.database.withClient(async (client) => {
+        const { rows } = await client.query(
+          'SELECT code, occurrence_count, context FROM operational_events WHERE tenant_id = $1 AND dedupe_key = $2',
+          [tenantA.tenantId, dedupeKey],
+        );
+        return rows;
+      });
+
+    await tick();
+    expect(await events(key)).toEqual([]);
+    expect(await operationsOf(ctx, tenantA.tenantId)).toMatchObject([
+      { type: 'SYNC_USAGE', state: 'PLANNED', attempts: 1 },
+      { type: 'SYNC_USAGE', state: 'PLANNED', attempts: 1 },
+    ]);
+    h.clock.advanceMs(10 * 60_000);
+    await finishRetries(1);
+    expect(await events(key)).toMatchObject([
+      {
+        code: USAGE_SYNC_FAILED_CODE,
+        occurrence_count: 1,
+        context: {
+          operationType: 'SYNC_USAGE',
+          failureKind: 'PROVIDER_ERROR',
+          reason: 'ATTEMPTS_SPENT',
+        },
+      },
+    ]);
+    expect(await conditions.conditionIsOpen(tenantB, key)).toBe(false);
+    expect(await services.findById(tenantA, id)).toMatchObject({
+      usageSyncedAt: null,
+      state: 'ACTIVE',
+    });
+
+    h.clock.advanceMs(5 * 3_600_000);
+    await finishRetries(0);
+    expect(await events(key)).toMatchObject([{ occurrence_count: 2 }]);
+    expect(await events(paidKey)).toMatchObject([{ occurrence_count: 1 }]);
+
+    h.clock.advanceMs(5 * 3_600_000);
+    seedPanelUser(panel, username!, 1248);
+    await tick();
+    expect(await conditions.conditionIsOpen(tenantA, key)).toBe(false);
+    expect(await conditions.conditionIsOpen(tenantA, paidKey)).toBe(true);
+    expect(await conditions.conditionIsOpen(tenantA, usageSyncConditionKey(otherId))).toBe(true);
+    expect(await services.findById(tenantA, id)).toMatchObject({
+      trafficUsedBytes: 1248n,
+      state: 'ACTIVE',
+    });
+    expect(mutatingRequests(panel)).toEqual([]);
+    await ctx.container.database.withClient(async (client) => {
+      const { rowCount } = await client.query(
+        "SELECT id FROM operational_events WHERE tenant_id = $1 AND code = $2 AND context ->> 'serviceId' = $3",
+        [tenantA.tenantId, USAGE_SYNC_RESTORED_CODE, id],
+      );
+      expect(rowCount).toBe(1);
+    });
+  });
+
+  it('reconciles an attributable historical usage alert and preserves paid and mixed conditions', async () => {
+    const [usageName, paidName, mixedName] = await fleet(3, 'legacy-alert');
+    const usage = await serviceIdOf(usageName!);
+    const paid = await serviceIdOf(paidName!);
+    const mixed = await serviceIdOf(mixedName!);
+    const legacy = (serviceId: string, operationType: 'PROVISION' | 'SYNC_USAGE') =>
+      ctx.container.opsLog.record(tenantA, {
+        code: PROVISIONING_STALLED_CODE,
+        severity: 'ERROR',
+        message: 'A paid service could not be created on its panel.',
+        context: { panelId, serviceId, operationType },
+        dedupeKey: provisioningConditionKey(serviceId),
+      });
+    await legacy(usage.id, 'SYNC_USAGE');
+    await legacy(paid.id, 'PROVISION');
+    await legacy(mixed.id, 'PROVISION');
+    await legacy(mixed.id, 'SYNC_USAGE');
+
+    await harnessFor(ctx, tenantA, new Date()).loop.tick();
+    const conditions = new DrizzleOperationalConditionReader(ctx.container.database.db);
+    expect(await conditions.conditionIsOpen(tenantA, provisioningConditionKey(usage.id))).toBe(
+      false,
+    );
+    expect(await conditions.conditionIsOpen(tenantA, provisioningConditionKey(paid.id))).toBe(true);
+    expect(await conditions.conditionIsOpen(tenantA, provisioningConditionKey(mixed.id))).toBe(
+      true,
+    );
+    await ctx.container.database.withClient(async (client) => {
+      const { rows } = await client.query(
+        "SELECT context ->> 'serviceId' AS service FROM operational_events WHERE tenant_id = $1 AND code = $2",
+        [tenantA.tenantId, LEGACY_USAGE_SYNC_RESTORED_CODE],
+      );
+      expect(rows).toEqual([{ service: usage.id }]);
+    });
   });
 
   it('a service read within the cadence is not listed again, whatever became of the read', async () => {

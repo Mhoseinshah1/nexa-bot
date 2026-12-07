@@ -95,6 +95,11 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
     'سرویس روی پنل ساخته شد یا پس از نتیجهٔ نامعلوم روی پنل پیدا و پذیرفته شد.',
   'provisioning.stalled':
     'ساخت یا تغییر سرویس پرداخت‌شده روی پنل انجام نشد یا نتیجهٔ آن معلوم نیست.',
+  'provisioning.usage_sync_failed':
+    'مصرف سرویس از پنل دریافت نشد. علت ثبت‌شده و اتصال یا دسترسی پنل را بررسی کنید.',
+  'provisioning.usage_sync_restored': 'پنل دوباره مصرف این سرویس را گزارش کرد.',
+  'provisioning.legacy_usage_sync_restored':
+    'مصرف تازهٔ سرویس دریافت شد و هشدار قدیمی مربوط به همین خواندن بسته شد.',
   'provisioning.authentication_deferred':
     'اجرای عملیات پیش از تغییر حساب به تعویق افتاد. دسترسی Redis، اتصال و اعتبارنامهٔ پنل و وضعیت مستأجر را بررسی کنید.',
   'payments.receipt_push_failed': 'رسید به مدیر در تلگرام فرستاده نشد؛ هنوز در صف بررسی است.',

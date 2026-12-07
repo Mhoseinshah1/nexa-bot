@@ -9,14 +9,27 @@ worker="$("${compose[@]}" ps -q worker)"
 [[ -n "$worker" && "$worker" != *$'\n'* ]] || { echo 'Expected one running worker' >&2; exit 1; }
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
+worker_state() {
+  docker inspect --format 'worker running={{.State.Running}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} started={{.State.StartedAt}}' "$worker"
+}
+worker_state
 docker exec "$worker" sh -ec '
   cgroup=/sys/fs/cgroup
   test -r "$cgroup/memory.events"
   for i in $(seq 1 192); do
     printf "cgroup %s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    cat "$cgroup/memory.current" "$cgroup/memory.events"
-    awk "\$1 ~ /^(anon|file|shmem|file_dirty|file_writeback|pgscan_direct|workingset_refault_file)$/" "$cgroup/memory.stat"
+    printf "memory.current %s\n" "$(cat "$cgroup/memory.current")"
+    printf "memory.max %s\n" "$(cat "$cgroup/memory.max")"
+    cat "$cgroup/memory.events"
+    awk "\$1 ~ /^(anon|file|inactive_file|active_file|shmem|file_dirty|file_writeback|pgscan_direct|pgsteal_direct|workingset_refault_file)$/" "$cgroup/memory.stat"
     cat "$cgroup/memory.pressure" "$cgroup/io.stat"
+    for path in /proc/[0-9]*/comm; do
+      if IFS= read -r process 2>/dev/null <"$path"; then
+        case "$process" in
+          pg_dump|pg_restore|7z|7za|7zz|7zG) printf "backup_tool %s\n" "$process" ;;
+        esac
+      fi
+    done
     sleep 5
   done
 ' &
@@ -41,6 +54,7 @@ SQL
 
 wait "$cgroup_pid" || cgroup_status=$?
 trap - EXIT
+worker_state
 docker logs --since "$started" "$worker" 2>&1 | jq -Rc '
   fromjson? |
   select(.msg as $msg | [

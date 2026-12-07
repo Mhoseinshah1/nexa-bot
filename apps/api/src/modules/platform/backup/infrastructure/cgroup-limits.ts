@@ -66,7 +66,7 @@ export async function readAllowedCores(
 /** A byte figure from a cgroup file: `max` and the v1 "no limit" sentinel are null. */
 export function parseCgroupBytes(text: string): number | null {
   const value = text.trim();
-  if (value === 'max') return null;
+  if (!/^\d+$/.test(value)) return null;
   const bytes = Number(value);
   // v1 reports an unlimited cgroup as a page-rounded 2^63-1.
   if (!Number.isFinite(bytes) || bytes < 0 || bytes >= 2 ** 60) return null;
@@ -98,7 +98,8 @@ function reclaimableFileBytes(stat: string): number {
 /**
  * Memory the container may still allocate, MiB: its limit less what it holds that is NOT
  * readily reclaimable. Only clean inactive file cache is credited to the compression
- * budget. Null when there is no limit or it cannot be read.
+ * budget. Null when there is no readable limit. A readable limit with no valid
+ * usage sample gives zero available headroom.
  */
 export async function readCgroupAvailableMb(
   read: TextReader = defaultReader,
@@ -117,7 +118,8 @@ export async function readCgroupAvailableMb(
     const limit = parseCgroupBytes(limitText);
     if (limit === null) return null;
     const usageText = await read(usagePath);
-    const usage = usageText === null ? 0 : (parseCgroupBytes(usageText) ?? 0);
+    const usage = usageText === null ? null : parseCgroupBytes(usageText);
+    if (usage === null) return 0;
     const statText = await read(statPath);
     const reclaimable = statText === null ? 0 : reclaimableFileBytes(statText);
     return Math.max(0, Math.floor((limit - Math.max(0, usage - reclaimable)) / (1024 * 1024)));
