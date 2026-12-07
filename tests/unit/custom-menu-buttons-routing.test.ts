@@ -133,6 +133,11 @@ describe('BotRuntime.menuFor with an owner-defined label', () => {
     const callback = { callback_query: { id: 'test', data: WALLET_OPEN_CALLBACK_DATA } };
 
     expect(
+      await runtime.menuFor(scope as TenantContext, {
+        message: { text: 'group traffic', chat: { type: 'supergroup' } },
+      }),
+    ).toBe(shared);
+    expect(
       intentOf(oldButton, await runtime.menuFor(scope as TenantContext, oldButton)).intent,
     ).toBe(FREE_TEXT);
     expect(

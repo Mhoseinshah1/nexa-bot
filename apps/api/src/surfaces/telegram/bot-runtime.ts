@@ -400,6 +400,7 @@ export class BotRuntime {
     if (
       typeof text !== 'string' ||
       text.trimStart().startsWith('/') ||
+      isGroupChatUpdate(update) ||
       this.deps.menuRoutes === undefined
     )
       return this.deps.mainMenu;
