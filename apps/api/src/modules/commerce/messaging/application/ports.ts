@@ -686,6 +686,7 @@ export interface AppearanceProbeMessage {
  * half is `CustomerNotificationEnqueue`; everything else here belongs to the dispatcher.
  */
 export interface CustomerNotificationRecord {
+  readonly screenSettlingMs?: number;
   readonly id: string;
   readonly tenantId: string;
   readonly customerId: UserId;
@@ -777,6 +778,7 @@ export interface CustomerNotificationRepository {
     id: string,
     now: Date,
     tx: TransactionScope,
+    lease: Date | null,
   ): Promise<boolean>;
 
   /**
@@ -836,6 +838,7 @@ export interface CustomerNotificationRepository {
     retryAt: Date,
     now: Date,
     tx: TransactionScope,
+    settling?: { readonly lease: Date | null; readonly stamp: Date | null },
   ): Promise<boolean>;
 
   /**

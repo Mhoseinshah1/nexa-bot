@@ -52,6 +52,22 @@ describe('when an order outcome may be edited onto its payment message (FIX-08)'
     });
   });
 
+  it('answers immediately only on the current acknowledged closed generation', () => {
+    const latest = wizard({ updatedAt: NOW, acknowledgedEditVersion: 3 });
+    expect(orderScreenReadiness(latest, destination, NOW, SETTLE).kind).toBe('READY');
+    expect(orderScreenReadiness({ ...latest, version: 4 }, destination, NOW, SETTLE).kind).toBe(
+      'WAIT',
+    );
+    expect(
+      orderScreenReadiness(
+        { ...latest, busyUntil: new Date(NOW.getTime() + 1) },
+        destination,
+        NOW,
+        SETTLE,
+      ).kind,
+    ).toBe('WAIT');
+  });
+
   it('waits while another writer may still be editing it — and says until when', () => {
     const touched = new Date(NOW.getTime() - 1_000);
     expect(orderScreenReadiness(wizard({ updatedAt: touched }), destination, NOW, SETTLE)).toEqual({

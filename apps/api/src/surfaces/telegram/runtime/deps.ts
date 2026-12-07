@@ -632,6 +632,8 @@ export interface BotRuntimeDeps {
     MessageStatePort,
     | 'claim'
     | 'claimLatest'
+    | 'claimNavigationEdit'
+    | 'acknowledgeEdit'
     | 'land'
     | 'release'
     | 'move'

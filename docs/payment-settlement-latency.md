@@ -137,6 +137,33 @@ SELECT p.reference,
  WHERE p.tenant_id = $1 AND p.id = $2;
 ```
 
+### Acknowledged payment-screen edits
+
+Wallet renewal and add-on outcomes can edit the payment message on the next sweep
+when the exact closed wizard generation acknowledges the Telegram write. A fresh
+quote sent and acknowledged by Telegram can establish this history. A screen adopted
+from an existing message, including the usual in-place add-on path from a service
+card, retains the original request timeout plus two-second settling window.
+
+A tracked wallet writer keeps its hold until Telegram definitively answers. The
+dispatcher checks that the acknowledgement still belongs to the generation it
+takes over. If the settling window expires while that writer is still uncertain,
+the dispatcher sends the outcome on its own message. A late edit can then affect
+only the earlier payment screen. Unconfirmed outcome sends retain the existing
+durable send stamp and recovery rules.
+
+`screenSettlingMs` logs the part of `queuedMs` assigned by the dispatcher to explicit
+screen-settling deferrals. `queueExcludingScreenSettlingMs` is the remaining queue
+time, including polling after a deferral expires. The raw queue and total durations
+continue to include the full customer wait and drive the existing slow-send warning.
+
+Migration 0368 adds a nullable wizard acknowledgement version and a zero-default
+notification delay counter. Existing rows start without writer evidence. Keep API
+and Worker switches coordinated during rollout and rollback. Drain older
+write-serving replicas before allowing new writers to handle callbacks or dispatch
+outcomes. v1.4.1 can use the expanded schema and applies its original settling rule.
+Keep the additive migration in place when rolling back binaries.
+
 ## 6. What stays external, and is reported rather than hidden
 
 - **The provider's confirmation time.** Without a webhook, an approval is seen at the next

@@ -43,6 +43,7 @@ export interface TelegramWizardRecord extends TelegramMessageRef {
   readonly subjectId: string | null;
   readonly paymentId: string | null;
   readonly busyUntil: Date | null;
+  readonly acknowledgedEditVersion?: number | null;
   readonly lastUpdateKey: string | null;
   readonly updatedAt: Date;
 }
@@ -78,6 +79,9 @@ export interface WizardSelector {
   readonly paymentId?: string;
   readonly subjectId?: string;
   readonly id?: string;
+  /** Outcome takeover is tied to the exact generation that passed readiness. */
+  readonly outcomeVersion?: number;
+  readonly outcomeHoldUntil?: Date;
 }
 
 /**
@@ -97,6 +101,7 @@ export interface TelegramMessageStateRepository {
       readonly step: TelegramWizardStep;
       readonly subjectId: string | null;
       readonly paymentId: string | null;
+      readonly acknowledgedSend?: true;
     },
     now: Date,
     tx: TransactionScope,
@@ -118,6 +123,7 @@ export interface TelegramMessageStateRepository {
     where: {
       readonly ref?: TelegramMessageRef;
       readonly id?: string;
+      readonly version?: number;
       readonly kind: TelegramWizardKind | null;
       readonly from: readonly TelegramWizardStep[];
       /** The claiming update: a redelivery of the one that landed the screen passes too. */
@@ -141,6 +147,12 @@ export interface TelegramMessageStateRepository {
     busyUntil: Date | null,
     tx: TransactionScope,
   ): Promise<boolean>;
+
+  acknowledgeWizardEdit(
+    scope: TenantContext,
+    claim: TelegramWizardRecord,
+    tx: TransactionScope,
+  ): Promise<void>;
 
   /** Gives a claim back unchanged. */
   releaseWizard(
@@ -537,6 +549,40 @@ export class TelegramMessageStateService {
     );
   }
 
+  /**
+   * Only a confirmed edit can extend the chain from a freshly sent message. An
+   * adopted screen, a superseded generation, or an earlier uncertain edit breaks it.
+   */
+  async acknowledgeEdit(scope: TenantContext, actor: ActorContext, claim: TelegramWizardRecord) {
+    if (claim.acknowledgedEditVersion !== claim.version - 1) return;
+    await this.write(scope, actor, claim.id, undefined, (tx) =>
+      this.deps.repository.acknowledgeWizardEdit(scope, claim, tx),
+    );
+  }
+
+  /** Fence a navigation edit on a message whose wizard can prove earlier writes. */
+  async claimNavigationEdit(scope: TenantContext, actor: ActorContext, ref: TelegramMessageRef) {
+    const current = await this.deps.repository.findWizard(scope, ref);
+    if (current?.kind !== 'ORDER' || current.acknowledgedEditVersion == null) return null;
+    // An outcome may have reached Telegram even after its lease expires. Keep
+    // navigation on a new message until that writer releases its own generation.
+    if (current.step === 'CLOSED' && current.busyUntil !== null) return 'BUSY';
+    return this.write<TelegramWizardRecord | 'BUSY'>(
+      scope,
+      actor,
+      current.id,
+      'BUSY',
+      async (tx, now) =>
+        (await this.deps.repository.claimWizard(
+          scope,
+          { id: current.id, version: current.version, kind: current.kind, from: [current.step] },
+          now,
+          new Date(now.getTime() + WIZARD_CLAIM_LEASE_MS),
+          tx,
+        )) ?? 'BUSY',
+    );
+  }
+
   /** Gives a claim back: the reply went out as its own message, or not at all. */
   release(
     scope: TenantContext,
@@ -585,6 +631,9 @@ export class TelegramMessageStateService {
           step: input.landing.step,
           subjectId: input.landing.subjectId,
           paymentId: input.landing.paymentId,
+          ...(input.landing.kind === 'ORDER' && input.landing.step === 'PREINVOICE'
+            ? { acknowledgedSend: true }
+            : {}),
         },
         now,
         tx,

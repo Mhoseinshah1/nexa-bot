@@ -15,6 +15,7 @@ import type {
   CustomerSendResult,
   GatewayTerminalEdit,
 } from '../../modules/commerce/messaging/application/ports.js';
+import { CUSTOMER_NOTIFICATION_INTERVAL_MS } from '../../modules/commerce/messaging/application/customer-notification-loop.js';
 import {
   orderScreenReadiness,
   type OrderScreenReadiness,
@@ -69,7 +70,7 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
     private readonly deps: {
       readonly state: Pick<
         TelegramMessageStateService,
-        'moveAll' | 'moveBack' | 'latestForSubject' | 'register'
+        'moveAll' | 'moveBack' | 'latestForSubject' | 'register' | 'release'
       >;
       readonly payments: {
         findById(scope: TenantContext, id: PaymentId): Promise<PaymentRecord | null>;
@@ -280,7 +281,43 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
     steps?: readonly TelegramWizardStep[],
   ): Promise<OrderScreenReadiness> {
     const latest = await this.deps.state.latestForSubject(scope, orderId);
-    return orderScreenReadiness(latest, destination, this.deps.clock.now(), settleMs, steps);
+    const now = this.deps.clock.now();
+    const pendingWalletEdit =
+      latest?.step === 'CLOSED' &&
+      latest.acknowledgedEditVersion === latest.version - 2 &&
+      latest.busyUntil !== null &&
+      latest.lastUpdateKey !== null;
+    const ready = orderScreenReadiness(
+      pendingWalletEdit ? { ...latest, busyUntil: null } : latest,
+      destination,
+      now,
+      settleMs,
+      steps,
+    );
+    if (
+      ready.kind === 'READY' &&
+      (pendingWalletEdit ||
+        (latest?.step === 'CLOSED' &&
+          latest.acknowledgedEditVersion != null &&
+          latest.lastUpdateKey === null &&
+          latest.busyUntil !== null))
+    ) {
+      // The guard elapsed but an issued edit was never acknowledged. Keep any
+      // later outcome on a separate message so the earlier edit cannot bury it.
+      return { kind: 'NONE' };
+    }
+    if (ready.kind === 'WAIT' && pendingWalletEdit) {
+      // A claim and landing advanced the last acknowledged generation. Recheck
+      // after one dispatcher interval so an acknowledgement racing this sweep
+      // can make it eligible. Readiness still enforces the full uncertainty guard.
+      return {
+        kind: 'WAIT',
+        until: new Date(
+          Math.min(ready.until.getTime(), now.getTime() + CUSTOMER_NOTIFICATION_INTERVAL_MS),
+        ),
+      };
+    }
+    return ready;
   }
 
   /**
@@ -320,14 +357,27 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
     const ready = await this.orderReadiness(scope, orderId, destination, settleMs, steps);
     if (ready.kind === 'WAIT') return ready;
     if (ready.kind !== 'READY') return null;
+    const now = this.deps.clock.now();
     const [taken] = await this.deps.state.moveAll(
       scope,
       this.deps.actor(),
-      { subjectId: orderId, id: ready.wizard.id },
+      {
+        subjectId: orderId,
+        id: ready.wizard.id,
+        outcomeVersion: ready.wizard.version,
+        outcomeHoldUntil: new Date(now.getTime() + settleMs),
+      },
       [ready.wizard.step],
       'CLOSED',
     );
-    if (taken === undefined) return null;
+    if (taken === undefined) {
+      const current = await this.orderReadiness(scope, orderId, destination, settleMs, steps);
+      if (current.kind === 'NONE') return null;
+      if (current.kind === 'WAIT') return current;
+      // The generation changed, even if the competing writer has already finished.
+      // Let the next sweep take a fresh snapshot instead of sending a second message.
+      return { kind: 'WAIT', until: this.deps.clock.now() };
+    }
     const edited = await editSent(
       this.deps.messenger,
       scope,
@@ -361,6 +411,11 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
       await this.closeOrder(scope, orderId);
     } catch {
       // A screen left open keeps buttons every one of which re-checks the order on a tap.
+    }
+    if (edited.outcome !== 'UNKNOWN') {
+      // A completed or definite refused write can release the exact takeover lease.
+      // An unknown write or a crashed worker leaves the conservative deadline in force.
+      await this.deps.state.release(scope, this.deps.actor(), taken).catch(() => false);
     }
     return edited.outcome === 'REFUSED' ? null : edited;
   }

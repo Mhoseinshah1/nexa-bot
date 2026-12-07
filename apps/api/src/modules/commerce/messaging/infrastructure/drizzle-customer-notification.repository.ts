@@ -41,6 +41,7 @@ function toRecord(row: Row): CustomerNotificationRecord {
     state: row.state as CustomerNotificationState,
     attempts: row.attempts,
     nextAttemptAt: row.nextAttemptAt,
+    screenSettlingMs: row.screenSettlingMs,
     sendStartedAt: row.sendStartedAt,
     resolvedAt: row.resolvedAt,
     createdAt: row.createdAt,
@@ -224,6 +225,7 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
     id: string,
     now: Date,
     tx: TransactionScope,
+    lease: Date | null,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
@@ -235,6 +237,9 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
           eq(customerNotifications.id, id),
           eq(customerNotifications.state, 'PENDING'),
           isNull(customerNotifications.sendStartedAt),
+          lease === null
+            ? isNull(customerNotifications.nextAttemptAt)
+            : eq(customerNotifications.nextAttemptAt, lease),
         ),
       )
       .returning({ id: customerNotifications.id });
@@ -339,16 +344,36 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
     retryAt: Date,
     now: Date,
     tx: TransactionScope,
+    settling?: { readonly lease: Date | null; readonly stamp: Date | null },
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
       .update(customerNotifications)
-      .set({ nextAttemptAt: retryAt, sendStartedAt: null, updatedAt: now })
+      .set({
+        nextAttemptAt: retryAt,
+        sendStartedAt: null,
+        updatedAt: now,
+        ...(settling !== undefined
+          ? {
+              screenSettlingMs: sql`${customerNotifications.screenSettlingMs} + ${Math.max(0, retryAt.getTime() - now.getTime())}`,
+            }
+          : {}),
+      })
       .where(
         and(
           eq(customerNotifications.tenantId, tenantId),
           eq(customerNotifications.id, id),
           eq(customerNotifications.state, 'PENDING'),
+          settling === undefined
+            ? undefined
+            : and(
+                settling.lease === null
+                  ? isNull(customerNotifications.nextAttemptAt)
+                  : eq(customerNotifications.nextAttemptAt, settling.lease),
+                settling.stamp === null
+                  ? isNull(customerNotifications.sendStartedAt)
+                  : eq(customerNotifications.sendStartedAt, settling.stamp),
+              ),
         ),
       )
       .returning({ id: customerNotifications.id });

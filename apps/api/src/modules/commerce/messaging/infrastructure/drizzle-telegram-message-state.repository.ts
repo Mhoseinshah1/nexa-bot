@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import {
   OPERATION_STATES,
   OPERATION_TERMINAL_STATES,
@@ -48,6 +48,7 @@ function wizardOf(row: WizardRow): TelegramWizardRecord {
     subjectId: row.subjectId,
     paymentId: row.paymentId,
     busyUntil: row.busyUntil,
+    acknowledgedEditVersion: row.acknowledgedEditVersion,
     lastUpdateKey: row.lastUpdateKey,
     updatedAt: row.updatedAt,
   };
@@ -146,6 +147,7 @@ export class DrizzleTelegramMessageStateRepository implements TelegramMessageSta
       readonly step: TelegramWizardStep;
       readonly subjectId: string | null;
       readonly paymentId: string | null;
+      readonly acknowledgedSend?: true;
     },
     now: Date,
     tx: TransactionScope,
@@ -161,6 +163,7 @@ export class DrizzleTelegramMessageStateRepository implements TelegramMessageSta
         kind: row.kind,
         step: row.step,
         version: 0,
+        acknowledgedEditVersion: row.acknowledgedSend === true ? 0 : null,
         subjectId: row.subjectId,
         paymentId: row.paymentId,
         createdAt: now,
@@ -187,6 +190,7 @@ export class DrizzleTelegramMessageStateRepository implements TelegramMessageSta
     where: {
       readonly ref?: TelegramMessageRef;
       readonly id?: string;
+      readonly version?: number;
       readonly kind: TelegramWizardKind | null;
       readonly from: readonly TelegramWizardStep[];
       readonly updateKey?: string;
@@ -218,6 +222,7 @@ export class DrizzleTelegramMessageStateRepository implements TelegramMessageSta
       .where(
         and(
           target,
+          where.version === undefined ? undefined : eq(telegramWizards.version, where.version),
           where.updateKey === undefined
             ? inArray(telegramWizards.step, [...where.from])
             : or(
@@ -225,6 +230,13 @@ export class DrizzleTelegramMessageStateRepository implements TelegramMessageSta
                 eq(telegramWizards.lastUpdateKey, where.updateKey),
               ),
           where.kind === null ? undefined : eq(telegramWizards.kind, where.kind),
+          // A closed tracked write keeps its Telegram message reserved even after
+          // its lease expires. Replaying a callback may never steal that message.
+          or(
+            ne(telegramWizards.step, 'CLOSED'),
+            isNull(telegramWizards.acknowledgedEditVersion),
+            isNull(telegramWizards.busyUntil),
+          ),
           or(isNull(telegramWizards.busyUntil), lte(telegramWizards.busyUntil, now)),
         ),
       )
@@ -262,6 +274,24 @@ export class DrizzleTelegramMessageStateRepository implements TelegramMessageSta
       )
       .returning({ id: telegramWizards.id });
     return rows.length > 0;
+  }
+
+  async acknowledgeWizardEdit(
+    scope: TenantContext,
+    claim: TelegramWizardRecord,
+    tx: TransactionScope,
+  ): Promise<void> {
+    await this.exec(tx)
+      .update(telegramWizards)
+      .set({ acknowledgedEditVersion: claim.version + 1, busyUntil: null })
+      .where(
+        and(
+          this.wizardAt(requireTenantId(scope), claim),
+          eq(telegramWizards.id, claim.id),
+          eq(telegramWizards.version, claim.version + 1),
+          eq(telegramWizards.acknowledgedEditVersion, claim.version - 1),
+        ),
+      );
   }
 
   async releaseWizard(
@@ -320,7 +350,7 @@ export class DrizzleTelegramMessageStateRepository implements TelegramMessageSta
     if (taken.length > 0) return false;
     const rows = await this.exec(tx)
       .update(telegramWizards)
-      .set({ messageId, updatedAt: now })
+      .set({ messageId, updatedAt: now, acknowledgedEditVersion: null })
       .where(and(eq(telegramWizards.tenantId, tenantId), eq(telegramWizards.id, id)))
       .returning({ id: telegramWizards.id });
     if (rows.length === 0) return false;
@@ -431,8 +461,9 @@ export class DrizzleTelegramMessageStateRepository implements TelegramMessageSta
       .update(telegramWizards)
       .set({
         step: to,
+        ...(where.outcomeVersion === undefined ? {} : { lastUpdateKey: null }),
         version: sql`${telegramWizards.version} + 1`,
-        busyUntil: null,
+        busyUntil: where.outcomeHoldUntil ?? null,
         updatedAt: now,
       })
       .where(
@@ -446,6 +477,12 @@ export class DrizzleTelegramMessageStateRepository implements TelegramMessageSta
             : eq(telegramWizards.subjectId, where.subjectId),
           where.id === undefined ? undefined : eq(telegramWizards.id, where.id),
           inArray(telegramWizards.step, [...from]),
+          where.outcomeVersion === undefined
+            ? undefined
+            : and(
+                eq(telegramWizards.version, where.outcomeVersion),
+                or(isNull(telegramWizards.busyUntil), lte(telegramWizards.busyUntil, now)),
+              ),
         ),
       )
       .returning();

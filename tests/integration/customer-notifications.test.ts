@@ -290,6 +290,44 @@ describe('the customer notification lane', () => {
     expect(claimed.map((row) => row.id)).toEqual([c, a, b]);
   });
 
+  it('does not let an expired dispatcher reclaim or defer another replica’s stamped send', async () => {
+    const customerId = await customer(tenantA, '5091');
+    const id = ctx.container.ids.uuid();
+    await enqueue(tenantA, customerId, 'PAYMENT_REJECTED', ctx.container.ids.uuid(), id);
+    const now = ctx.container.clock.now();
+    const at = (ms: number) => new Date(now.getTime() + ms);
+    const [first] = await repo.claimDue(tenantA, now, at(100), 1);
+    const [second] = await repo.claimDue(tenantA, at(101), at(1000), 1);
+    await ctx.container.uow.run(tenantA, async (tx) => {
+      expect(await repo.markSendStarted(tenantA, id, at(102), tx, first!.nextAttemptAt)).toBe(
+        false,
+      );
+      expect(await repo.markSendStarted(tenantA, id, at(103), tx, second!.nextAttemptAt)).toBe(
+        true,
+      );
+      expect(
+        await repo.deferUntil(tenantA, id, at(1500), at(104), tx, {
+          lease: first!.nextAttemptAt,
+          stamp: null,
+        }),
+      ).toBe(false);
+      expect(
+        await repo.deferUntil(tenantA, id, at(1500), at(105), tx, {
+          lease: second!.nextAttemptAt,
+          stamp: at(102),
+        }),
+      ).toBe(false);
+      expect(
+        await repo.deferUntil(tenantA, id, at(1500), at(106), tx, {
+          lease: second!.nextAttemptAt,
+          stamp: at(103),
+        }),
+      ).toBe(true);
+    });
+    const [deferred] = await repo.claimDue(tenantA, at(1500), at(2500), 1);
+    expect(deferred).toMatchObject({ id, screenSettlingMs: 1394 });
+  });
+
   it('delivers a queued notification and resolves it exactly once', async () => {
     const id = await customer(tenantA, '5003');
     await enqueue(tenantA, id, 'PAYMENT_REJECTED', ctx.container.ids.uuid());

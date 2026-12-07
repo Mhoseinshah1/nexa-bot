@@ -971,12 +971,18 @@ export async function showWorking(
   if (edit === undefined) return;
   const working = await serviceDetail(rt, scope, actor, customer, serviceId, { working: true });
   if (working.key === null || working.key === 'bot.service.not_found') return;
-  await edit.call(rt.deps.messenger, scope, {
+  const state = rt.deps.messageState;
+  const claim = await state?.claimNavigationEdit(scope, actor, card);
+  if (claim === 'BUSY') return;
+  const result = await edit.call(rt.deps.messenger, scope, {
     ...card,
     templateKey: working.key,
     values: working.values,
     buttons: working.buttons,
   });
+  if (claim != null && result.outcome !== 'UNKNOWN') {
+    await state?.release(scope, actor, claim).catch(() => false);
+  }
 }
 
 /**
