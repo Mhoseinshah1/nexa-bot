@@ -2,7 +2,7 @@ import { webcrypto } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   APPEARANCE_BACKUP_JSON_MAX_BYTES,
-  APPEARANCE_JSON_MAX_BYTES,
+  CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES,
   customEmojiMarker,
   explicitFromLegacy,
   settingListResponseSchema,
@@ -106,7 +106,9 @@ describe('portable appearance backup round trips', () => {
     expect(exported.messages[0]?.markers).toHaveLength(100);
 
     const body = JSON.stringify(exported);
-    expect(parseAppearanceBackup(body.padEnd(APPEARANCE_JSON_MAX_BYTES + 1))).toEqual(exported);
+    expect(parseAppearanceBackup(body.padEnd(CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES + 1))).toEqual(
+      exported,
+    );
     expect(() => parseAppearanceBackup(body.padEnd(APPEARANCE_BACKUP_JSON_MAX_BYTES + 1))).toThrow(
       RangeError,
     );
