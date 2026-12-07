@@ -54,8 +54,8 @@ import { ButtonEmojiFields } from './button-emoji-fields';
 import { downloadAppearanceJson } from './custom-emoji-library';
 import { messageFor } from './settings';
 
-function styleLabel(style: InlineButtonStyle) {
-  return t(`web.bb_style_${style}`);
+function styleLabel(look: InlineButtonStyle) {
+  return t(`web.bb_style_${look}`);
 }
 const GROUPS = {
   main: 'web.appearance_workbench_main',
@@ -803,7 +803,7 @@ function ScopedAppearanceWorkbench({
                                   customEmojiId: target.afterIcon,
                                   ...(target.afterStyle === undefined
                                     ? {}
-                                    : { style: target.afterStyle }),
+                                    : { buttonStyle: target.afterStyle }),
                                 },
                               ],
                             ],

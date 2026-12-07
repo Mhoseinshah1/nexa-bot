@@ -6,6 +6,7 @@ import {
   type AppearanceTestOutcome,
 } from '@nexa/contracts';
 import { deliverAppearancePreview, fetchAppearance, fetchSession } from '../api/client';
+import { queryState } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
 import { Banner, Button, Disclosure, ErrorRef } from '../ui/kit';
 import { useSubmissionKey } from '../submission-key';
@@ -59,7 +60,9 @@ function Deliver({
   const candidate = appearanceDeliveryPreviewSchema.safeParse(
     selectedPreview.kind === 'template' ? { ...selectedPreview, caption } : selectedPreview,
   );
-  const active = bots.data?.bots.filter(({ status }) => status === 'ACTIVE') ?? [];
+  const botState = queryState(bots);
+  const active =
+    botState === 'ready' ? (bots.data?.bots.filter(({ status }) => status === 'ACTIVE') ?? []) : [];
   const allowed =
     candidate.success &&
     bots.data?.operatorTelegramBound === true &&
@@ -69,8 +72,8 @@ function Deliver({
       {open && (
         <div className="stack">
           <p className="muted small">{t('web.appearance_usage_test_note')}</p>
-          {bots.isError && <ErrorRef error={bots.error} />}
-          {bots.isPending && <p role="status">{t('web.appearance_workbench_loading')}</p>}
+          {botState === 'error' && <ErrorRef error={bots.error} />}
+          {botState === 'loading' && <p role="status">{t('web.appearance_workbench_loading')}</p>}
           {bots.data?.operatorTelegramBound === false && (
             <Banner tone="warn">{t('web.appearance_usage_link_chat')}</Banner>
           )}

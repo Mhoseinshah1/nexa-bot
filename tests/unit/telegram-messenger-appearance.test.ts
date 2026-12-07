@@ -112,7 +112,7 @@ it('retries a definite test icon refusal with ordinary labels and no eligibility
     ordinary: false,
     preview: {
       kind: 'inline',
-      rows: [[{ premium: 'خرید', ordinary: '⚡ خرید', customEmojiId: ID, style: 'success' }]],
+      rows: [[{ premium: 'خرید', ordinary: '⚡ خرید', customEmojiId: ID, buttonStyle: 'success' }]],
     },
   });
   expect(result).toEqual({ outcome: 'SENT', ordinary: true });

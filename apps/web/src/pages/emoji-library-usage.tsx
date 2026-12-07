@@ -16,6 +16,7 @@ import {
   fetchTemplates,
 } from '../api/client';
 import { t } from '../i18n/web.fa';
+import { queryState } from '../view-state';
 import { APPEARANCE_SLOT_LABEL } from '../appearance-labels';
 import { useLinkHandler } from '../router';
 import { Button, Disclosure, Ltr } from '../ui/kit';
@@ -54,6 +55,8 @@ export function EmojiLibraryUsage({
     queryFn: () => fetchBroadcastEmojiUsage(id, after),
     enabled: enabled && mayViewBroadcasts,
   });
+  const draftState = queryState(drafts);
+  const draftPage = draftState === 'ready' ? drafts.data : undefined;
   const rows = settings?.settings ?? [];
   const valueOf = (key: string) => rows.find((row) => row.key === key)?.value;
   const appearance =
@@ -74,6 +77,12 @@ export function EmojiLibraryUsage({
     queryFn: fetchProductCategories,
     enabled: categoryIds.size > 0,
   });
+  const slotState = queryState(slots);
+  const menuState = queryState(menu);
+  const templateState = mayViewTemplates ? queryState(templates) : 'ready';
+  const categoryState = categoryIds.size > 0 ? queryState(categories) : 'ready';
+  const states = [slotState, menuState, templateState, categoryState];
+  const menuData = menuState === 'ready' ? menu.data : undefined;
   const targets = new Map<string, { label: string; href: string }>();
   const matchingSlots = new Set<string>();
   const addTarget = (target: string, label = target, href = targetLink(target)) =>
@@ -83,7 +92,7 @@ export function EmojiLibraryUsage({
       (marker) => parseCustomEmojiMarkerBody(marker)?.id === id || matchingSlots.has(marker),
     );
   if (enabled) {
-    for (const slot of slots.data?.slots ?? []) {
+    for (const slot of slotState === 'ready' ? (slots.data?.slots ?? []) : []) {
       if (slot.customEmojiId !== id) continue;
       matchingSlots.add(slot.slot);
       addTarget(
@@ -93,8 +102,8 @@ export function EmojiLibraryUsage({
       );
     }
     for (const [head, layout] of [
-      ['draft', menu.data?.draft.layout],
-      ['published', menu.data?.published?.layout],
+      ['draft', menuData?.draft.layout],
+      ['published', menuData?.published?.layout],
     ] as const) {
       if (layout == null) continue;
       for (const button of layout.buttons) {
@@ -105,7 +114,7 @@ export function EmojiLibraryUsage({
         )
           addTarget(
             `${head}:${button.button}`,
-            `${t(head === 'draft' ? 'web.bc_state_draft' : 'web.appearance_usage_published')} · ${menu.data?.items.find((item) => item.id === button.button)?.label ?? button.button}`,
+            `${t(head === 'draft' ? 'web.bc_state_draft' : 'web.appearance_usage_published')} · ${menuData?.items.find((item) => item.id === button.button)?.label ?? button.button}`,
             head === 'published' ? '/bot-buttons?published=1' : targetLink(`main:${button.button}`),
           );
       }
@@ -114,7 +123,7 @@ export function EmojiLibraryUsage({
           if (button.directIcon?.id === id)
             addTarget(
               `${head}:${button.ref}`,
-              `${t(head === 'draft' ? 'web.bc_state_draft' : 'web.appearance_usage_published')} · ${menu.data?.customButtons.find((item) => item.ref === button.ref)?.label ?? t('web.bb_custom_badge')}`,
+              `${t(head === 'draft' ? 'web.bc_state_draft' : 'web.appearance_usage_published')} · ${menuData?.customButtons.find((item) => item.ref === button.ref)?.label ?? t('web.bb_custom_badge')}`,
               head === 'published' ? '/bot-buttons?published=1' : targetLink(`main:${button.ref}`),
             );
         }
@@ -136,12 +145,12 @@ export function EmojiLibraryUsage({
     )) {
       if (value?.customEmojiId === id) addTarget(`payment:${key}`);
     }
-    if (mayViewCategories) {
+    if (mayViewCategories && categoryState === 'ready') {
       for (const category of categories.data?.categories ?? []) {
         if (categoryIds.has(category.id)) addTarget(`category:${category.id}`, category.name);
       }
     }
-    if (mayViewTemplates) {
+    if (mayViewTemplates && templateState === 'ready') {
       for (const template of templates.data?.templates ?? []) {
         if (usesMarker(template.overrideBody ?? template.body))
           addTarget(
@@ -153,16 +162,8 @@ export function EmojiLibraryUsage({
     }
   }
   const visible = [...targets.values()].slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  const pending =
-    slots.isPending ||
-    menu.isPending ||
-    (mayViewTemplates && templates.isPending) ||
-    (categoryIds.size > 0 && categories.isPending);
-  const failed =
-    slots.isError ||
-    menu.isError ||
-    (mayViewTemplates && templates.isError) ||
-    (categoryIds.size > 0 && categories.isError);
+  const pending = states.includes('loading');
+  const failed = states.includes('error');
   const reset = (expanded: boolean) => {
     setOpen(expanded);
     setPage(0);
@@ -198,13 +199,17 @@ export function EmojiLibraryUsage({
           {mayViewBroadcasts && customEmojiIdSchema.safeParse(id).success && (
             <>
               <h4>{t('web.bc_state_draft')}</h4>
-              {drafts.isPending && <p role="status">{t('web.appearance_workbench_loading')}</p>}
-              {drafts.isError && <p role="status">{t('web.appearance_workbench_missing')}</p>}
-              {drafts.isSuccess && drafts.data.drafts.length === 0 && (
+              {draftState === 'loading' && (
+                <p role="status">{t('web.appearance_workbench_loading')}</p>
+              )}
+              {draftState === 'error' && (
+                <p role="status">{t('web.appearance_workbench_missing')}</p>
+              )}
+              {draftPage?.drafts.length === 0 && (
                 <p>{t('web.appearance_usage_empty_draft_page')}</p>
               )}
               <ul>
-                {drafts.data?.drafts.flatMap((draft) =>
+                {draftPage?.drafts.flatMap((draft) =>
                   [
                     ...(draft.body === null
                       ? []
@@ -236,11 +241,11 @@ export function EmojiLibraryUsage({
                   {t('web.appearance_usage_first')}
                 </Button>
               )}
-              {drafts.data?.next && (
+              {draftPage?.next && (
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => setAfter(drafts.data.next ?? undefined)}
+                  onClick={() => setAfter(draftPage.next ?? undefined)}
                 >
                   {t('web.appearance_usage_more')}
                 </Button>

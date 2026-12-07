@@ -283,7 +283,12 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
         headers: chosenHeaders,
         payload,
       });
-    const label = { premium: 'خرید', ordinary: '⚡ خرید', customEmojiId: ID, style: 'primary' };
+    const label = {
+      premium: 'خرید',
+      ordinary: '⚡ خرید',
+      customEmojiId: ID,
+      buttonStyle: 'primary',
+    };
     const inline = { kind: 'inline', rows: [[label]] };
     const request = {
       idempotencyKey: 'appearance-draft-inline-1',

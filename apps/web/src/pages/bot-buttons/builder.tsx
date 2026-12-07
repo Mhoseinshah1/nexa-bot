@@ -539,7 +539,7 @@ export function MenuBuilder({
         return {
           premium: item.directIcon ? buttonEmojiLabel(label, item.directIcon, true) : label,
           ordinary: item.directIcon ? buttonEmojiLabel(label, item.directIcon, false) : label,
-          style: lookOf(item),
+          buttonStyle: lookOf(item),
           ...(id == null ? {} : { customEmojiId: id }),
         };
       }),

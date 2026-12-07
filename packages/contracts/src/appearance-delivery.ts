@@ -11,7 +11,7 @@ const button = z.strictObject({
   premium: label,
   ordinary: label,
   customEmojiId: customEmojiIdSchema.optional(),
-  style: z.enum(INLINE_BUTTON_STYLES).optional(),
+  buttonStyle: z.enum(INLINE_BUTTON_STYLES).optional(),
 });
 
 export const appearanceDeliveryPreviewSchema = z.discriminatedUnion('kind', [

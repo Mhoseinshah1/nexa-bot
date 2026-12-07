@@ -1936,9 +1936,9 @@ ${rendered}`;
           const id = !fallback && keyboardEligible ? button.customEmojiId : undefined;
           return {
             text: id === undefined ? button.ordinary : button.premium,
-            ...(button.style === undefined || button.style === 'default'
+            ...(button.buttonStyle === undefined || button.buttonStyle === 'default'
               ? {}
-              : { style: button.style }),
+              : { style: button.buttonStyle }),
             ...(id === undefined ? {} : { iconCustomEmojiId: id }),
           };
         }),
