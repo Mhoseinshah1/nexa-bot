@@ -54,18 +54,23 @@ export interface AppearanceChange {
   readonly issue?: 'missing' | 'conflict' | 'invalid' | 'unchanged';
 }
 
-export function writeAppearance(change: AppearanceWrite, idempotencyKey: string): Promise<unknown> {
+export function writeAppearance(
+  change: AppearanceWrite,
+  idempotencyKey: string,
+  appearanceReviewSession: string,
+): Promise<unknown> {
+  const preconditions = { idempotencyKey, appearanceReviewSession };
   switch (change.kind) {
     case 'setting': {
       const { kind: _, ...command } = change;
-      return saveSetting({ ...command, idempotencyKey });
+      return saveSetting({ ...command, ...preconditions });
     }
     case 'slot':
-      return saveAppearanceSlot({ ...change.command, idempotencyKey });
+      return saveAppearanceSlot({ ...change.command, ...preconditions });
     case 'main':
-      return saveBotMenuDraft({ ...change.command, idempotencyKey });
+      return saveBotMenuDraft({ ...change.command, ...preconditions });
     case 'message':
-      return saveTemplate({ ...change.command, idempotencyKey });
+      return saveTemplate({ ...change.command, ...preconditions });
   }
 }
 

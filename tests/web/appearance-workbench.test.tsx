@@ -4,9 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import {
   appearancePackageSchema,
+  APPEARANCE_REVIEW_SESSION_HEADER,
   BOT_MENU_BUILDER_ROUTES,
   DEFAULT_BUTTON_EMOJI_APPEARANCE,
-  sessionResponseSchema,
+  CONTROL_ERROR_CODES,
   settingListResponseSchema,
   templateViewSchema,
 } from '@nexa/contracts';
@@ -18,7 +19,7 @@ import {
 import { alternatingPaymentStyles } from '../../apps/web/src/pages/payment-appearance-preset';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { builderView, draftView } from './bot-buttons-builder-fixture';
-import { renderPage, setting, stubApi } from './harness';
+import { appearanceReviewSessionFixture, renderPage, setting, stubApi } from './harness';
 
 const ID = '5368324170671202286';
 
@@ -98,65 +99,80 @@ describe('appearance transfer', () => {
     );
   });
 
-  it('previews a settings restore and writes only after the operator confirms', async () => {
-    const key = 'bot.button_emoji_appearance';
-    const before = setting({ key, version: 7, value: DEFAULT_BUTTON_EMOJI_APPEARANCE });
-    const after = { ...DEFAULT_BUTTON_EMOJI_APPEARANCE, keyboard: false };
-    const api = stubApi([
-      { url: '/appearance', body: { slots: [], bots: [], operatorTelegramBound: false } },
-      { url: BOT_MENU_BUILDER_ROUTES.view, body: builderView() },
-      { url: '/settings', body: { settings: [before] } },
-      {
-        url: `/settings/${key}`,
-        method: 'POST',
-        body: { changed: true, setting: { ...before, version: 8, value: after } },
-      },
-    ]);
-    renderPage(
-      <AppearanceWorkbench
-        mode="backup"
-        mayEdit
-        mayViewCategories={false}
-        mayViewTemplates={false}
-        mayEditTemplates={false}
-      />,
-    );
-    const paste = () => screen.getByRole('textbox', { name: t('web.sk_import_json') });
-    await waitFor(() => expect(paste()).toBeEnabled());
-    fireEvent.change(paste(), {
-      target: {
-        value: JSON.stringify({
-          format: 'nexa.appearance',
-          version: 1,
-          settings: { [key]: after },
-          slots: [],
-          messages: [],
+  it.each([true, false])(
+    'requires a confirmed settings review with a session fingerprint (%s)',
+    async (bound) => {
+      const key = 'bot.button_emoji_appearance';
+      const before = setting({ key, version: 7, value: DEFAULT_BUTTON_EMOJI_APPEARANCE });
+      const after = { ...DEFAULT_BUTTON_EMOJI_APPEARANCE, keyboard: false };
+      const api = stubApi([
+        { url: '/appearance', body: { slots: [], bots: [], operatorTelegramBound: false } },
+        { url: BOT_MENU_BUILDER_ROUTES.view, body: builderView() },
+        { url: '/settings', body: { settings: [before] } },
+        {
+          url: `/settings/${key}`,
+          method: 'POST',
+          body: { changed: true, setting: { ...before, version: 8, value: after } },
+        },
+      ]);
+      renderPage(
+        <AppearanceWorkbench
+          mode="backup"
+          mayEdit
+          mayViewCategories={false}
+          mayViewTemplates={false}
+          mayEditTemplates={false}
+        />,
+        bound ? appearanceReviewSessionFixture() : undefined,
+      );
+      const paste = screen.getByRole('textbox', { name: t('web.sk_import_json') });
+      await waitFor(() => expect(paste).toBeEnabled());
+      fireEvent.change(paste, {
+        target: {
+          value: JSON.stringify({
+            format: 'nexa.appearance',
+            version: 1,
+            settings: { [key]: after },
+            slots: [],
+            messages: [],
+          }),
+        },
+      });
+      fireEvent.click(screen.getByRole('button', { name: t('web.appearance_workbench_review') }));
+      await screen.findByText(t('web.appearance_mode_title'));
+      expect(api.calls.filter(({ method }) => method === 'POST')).toEqual([]);
+      if (!bound) {
+        expect(screen.getByText(t('web.appearance_workbench_session_unavailable'))).toBeVisible();
+        expect(
+          screen.getByRole('button', { name: new RegExp(t('web.appearance_workbench_apply')) }),
+        ).toBeDisabled();
+        return;
+      }
+      fireEvent.click(
+        screen.getByRole('button', { name: new RegExp(t('web.appearance_workbench_apply')) }),
+      );
+      const confirm = screen.getByRole('alertdialog');
+      expect(api.calls.filter(({ method }) => method === 'POST')).toEqual([]);
+      fireEvent.click(
+        within(confirm).getByRole('button', { name: t('web.appearance_workbench_apply') }),
+      );
+      await waitFor(() =>
+        expect(api.calls.find(({ method }) => method === 'POST')?.body).toMatchObject({
+          value: after,
+          expectedVersion: 7,
+          idempotencyKey: expect.any(String),
         }),
-      },
-    });
-    fireEvent.click(screen.getByRole('button', { name: t('web.appearance_workbench_review') }));
-    await screen.findByText(t('web.appearance_mode_title'));
-    expect(api.calls.filter(({ method }) => method === 'POST')).toEqual([]);
-    fireEvent.click(
-      screen.getByRole('button', { name: new RegExp(t('web.appearance_workbench_apply')) }),
-    );
-    const confirm = screen.getByRole('alertdialog');
-    expect(api.calls.filter(({ method }) => method === 'POST')).toEqual([]);
-    fireEvent.click(
-      within(confirm).getByRole('button', { name: t('web.appearance_workbench_apply') }),
-    );
-    await waitFor(() =>
-      expect(api.calls.find(({ method }) => method === 'POST')?.body).toMatchObject({
-        value: after,
-        expectedVersion: 7,
-        idempotencyKey: expect.any(String),
-      }),
-    );
-  });
+      );
+    },
+  );
 
   it.each([
     { name: 'stops further restore writes after unmount', boundary: 'unmount' },
     { name: 'stops further restore writes after session replacement', boundary: 'replacement' },
+    {
+      name: 'stops further restore writes when the server refuses a replaced cookie',
+      boundary: 'refusal',
+    },
     { name: 'retries an unanswered restore write with the same key', boundary: 'same session' },
   ])('$name', async ({ boundary }) => {
     const key = 'bot.button_emoji_appearance';
@@ -188,12 +204,28 @@ describe('appearance transfer', () => {
     });
     const respond = globalThis.fetch;
     let firstWrite = true;
+    const reviewHeaders: (string | null)[] = [];
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST')
+        reviewHeaders.push(new Headers(init.headers).get(APPEARANCE_REVIEW_SESSION_HEADER));
       const response = await respond(input, init);
       if (firstWrite && init?.method === 'POST' && String(input).endsWith(`/settings/${key}`)) {
         firstWrite = false;
         await held;
         if (boundary === 'same session') return new Response(null, { status: 503 });
+        if (boundary === 'refusal') {
+          return Response.json(
+            {
+              error: {
+                kind: 'permission_denied',
+                code: CONTROL_ERROR_CODES.APPEARANCE_REVIEW_SESSION_CHANGED,
+                message: 'Session changed.',
+                correlationId: 'test',
+              },
+            },
+            { status: 403 },
+          );
+        }
       }
       return response;
     });
@@ -211,25 +243,11 @@ describe('appearance transfer', () => {
         />
       );
     }
-    const page = renderPage(<Workbench />);
-    const session = sessionResponseSchema.parse({
-      admin: {
-        id: 'admin-a',
-        username: 'admin',
-        displayName: 'مدیر',
-        status: 'ACTIVE',
-        telegramUserId: null,
-        roleKeys: [],
-        createdAt: '2026-01-01T00:00:00Z',
-        lastLoginAt: null,
-      },
-      permissions: ['settings.view', 'settings.edit'],
-      expiresAt: '2026-12-10T00:00:00Z',
-    });
-    queries?.setQueryData(['session'], session);
-    const paste = () => screen.getByRole('textbox', { name: t('web.sk_import_json') });
-    await waitFor(() => expect(paste()).toBeEnabled());
-    fireEvent.change(paste(), {
+    const session = appearanceReviewSessionFixture();
+    const page = renderPage(<Workbench />, session);
+    const paste = screen.getByRole('textbox', { name: t('web.sk_import_json') });
+    await waitFor(() => expect(paste).toBeEnabled());
+    fireEvent.change(paste, {
       target: {
         value: JSON.stringify({
           format: 'nexa.appearance',
@@ -262,7 +280,7 @@ describe('appearance transfer', () => {
 
     if (boundary === 'unmount') page.unmount();
     if (boundary === 'replacement') {
-      queries?.setQueryData(['session'], { ...session, expiresAt: '2026-12-11T00:00:00Z' });
+      queries?.setQueryData(['session'], { ...session, appearanceReviewSession: 'b'.repeat(64) });
       await waitFor(() =>
         expect(screen.getByRole('textbox', { name: t('web.sk_import_json') })).toHaveValue(''),
       );
@@ -273,6 +291,11 @@ describe('appearance transfer', () => {
     releaseResponse();
 
     await waitFor(() => expect(queries?.isMutating()).toBe(0));
+    if (boundary === 'refusal') {
+      expect(
+        await screen.findByText(t('web.err_control_appearance_review_session_changed')),
+      ).toBeVisible();
+    }
     if (boundary === 'same session') {
       expect(writes()).toHaveLength(2);
       expect(writes()[1]?.url).toMatch(`/settings/${otherKey}`);
@@ -282,6 +305,7 @@ describe('appearance transfer', () => {
     } else {
       expect(writes()).toEqual([submitted]);
     }
+    expect(reviewHeaders).toEqual(writes().map(() => session.appearanceReviewSession));
   });
 
   it('uses the given payment order and retains provider-specific overrides unless explicitly replacing colors', () => {

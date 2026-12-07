@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   APPEARANCE_BACKUP_JSON_MAX_BYTES,
+  CONTROL_ERROR_CODES,
   isAppearanceSlot,
   type DirectButtonIcon,
   type SessionResponse,
@@ -72,6 +73,7 @@ interface Review {
 interface ReviewScope {
   readonly lifetime: number;
   readonly session: string;
+  readonly reviewSession: string | undefined;
 }
 
 function reviewedWriteIsCurrent(change: AppearanceChange, source: AppearanceTransferSource) {
@@ -124,6 +126,7 @@ function appearanceSessionKey(session: SessionResponse | null | undefined): stri
     session?.admin.id,
     session?.expiresAt,
     session?.impersonation?.ownerUsername,
+    session?.appearanceReviewSession,
   ]);
 }
 
@@ -174,6 +177,8 @@ function ScopedAppearanceWorkbench({
   const currentScope = (): ReviewScope => ({
     lifetime: reviewLifetime.current,
     session: sessionScope(),
+    reviewSession: client.getQueryData<SessionResponse | null>(['session'])
+      ?.appearanceReviewSession,
   });
   const scopeIsCurrent = (scope: ReviewScope) =>
     scope.lifetime === reviewLifetime.current && scope.session === sessionScope();
@@ -227,6 +232,8 @@ function ScopedAppearanceWorkbench({
       keys: ReadonlyMap<string, string>;
       scope: ReviewScope;
     }) => {
+      const { reviewSession } = input.scope;
+      if (reviewSession === undefined) return;
       for (const change of input.changes) {
         // Each request uses the current session cookie. Let the submitted write settle,
         // but never send another section after the workbench or its session changes.
@@ -235,20 +242,28 @@ function ScopedAppearanceWorkbench({
         const key = input.keys.get(change.id);
         if (key === undefined) continue;
         try {
-          await writeAppearance(change.write, key);
+          await writeAppearance(change.write, key, reviewSession);
           if (!scopeIsCurrent(input.scope)) return;
           setResults((before) => ({ ...before, [change.id]: { ok: true } }));
           setSections((before) => before.filter((id) => id !== change.id));
         } catch (cause) {
           if (!scopeIsCurrent(input.scope)) return;
           setResults((before) => ({ ...before, [change.id]: { ok: false, error: cause } }));
+          if (
+            cause instanceof ApiError &&
+            cause.code === CONTROL_ERROR_CODES.APPEARANCE_REVIEW_SESSION_CHANGED
+          ) {
+            await client.invalidateQueries({ queryKey: ['session'] });
+            return 'session-changed' as const;
+          }
           if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) break;
         }
       }
     },
-    onSettled: async (_result, _error, input) => {
+    onSettled: async (result, _error, input) => {
       if (input.scope.session !== sessionScope()) return;
       if (input.scope.lifetime === reviewLifetime.current) setConfirmed(false);
+      if (result === 'session-changed') return;
       await Promise.all(
         ['settings', 'appearance', 'bot-menu-builder', 'templates'].map((key) =>
           client.invalidateQueries({ queryKey: [key] }),
@@ -316,6 +331,7 @@ function ScopedAppearanceWorkbench({
   const canApply =
     ready &&
     review !== null &&
+    review.scope.reviewSession !== undefined &&
     scopeIsCurrent(review.scope) &&
     !reviewedIdMissing &&
     !bulkStale &&
@@ -584,6 +600,9 @@ function ScopedAppearanceWorkbench({
               <Result result={results[change.id]} />
             </div>
           ))}
+          {review.scope.reviewSession === undefined && chosen.length > 0 && (
+            <Banner tone="warn">{t('web.appearance_workbench_session_unavailable')}</Banner>
+          )}
           <p className="muted small">{t('web.appearance_workbench_main_note')}</p>
           <Button type="button" disabled={busy || !canApply} onClick={() => setConfirmed(true)}>
             {t('web.appearance_workbench_apply')} ({chosen.length})

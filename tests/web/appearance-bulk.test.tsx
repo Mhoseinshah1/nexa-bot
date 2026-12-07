@@ -14,7 +14,7 @@ import {
 } from '../../apps/web/src/pages/appearance-bulk';
 import { AppearanceWorkbench } from '../../apps/web/src/pages/appearance-workbench';
 import { builderView, draftView } from './bot-buttons-builder-fixture';
-import { renderPage, setting, stubApi } from './harness';
+import { appearanceReviewSessionFixture, renderPage, setting, stubApi } from './harness';
 
 const ID = '5368324170671202286';
 const OLD_ID = '4996984691283199142';
@@ -163,7 +163,7 @@ describe('bulk appearance review', () => {
         />
       );
     }
-    const rendered = renderPage(<Workbench missingIds={[]} />);
+    const rendered = renderPage(<Workbench missingIds={[]} />, appearanceReviewSessionFixture());
     fireEvent.click(await screen.findByRole('checkbox', { name: label }));
     fireEvent.click(screen.getByText(t('web.appearance_direct_button_icon')));
     fireEvent.change(screen.getByLabelText(t('web.bc_custom_emoji_id')), {
