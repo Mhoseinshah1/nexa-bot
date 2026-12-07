@@ -59,6 +59,16 @@ describe('the cores the container is allowed', () => {
 
 describe('the memory the container may still use', () => {
   const MIB = 1024 * 1024;
+  it.each([undefined, '', 'not a memory counter'])(
+    'does not budget an empty cgroup when its limit is known but its usage is %s',
+    async (usage) => {
+      const sample = files({
+        '/sys/fs/cgroup/memory.max': '809500672',
+        ...(usage === undefined ? {} : { '/sys/fs/cgroup/memory.current': usage }),
+      });
+      expect(await readCgroupAvailableMb(sample)).toBe(0);
+    },
+  );
   it('charges dirty and writeback cache against the Worker memory limit', async () => {
     const sample = files({
       '/sys/fs/cgroup/memory.max': '809500672',

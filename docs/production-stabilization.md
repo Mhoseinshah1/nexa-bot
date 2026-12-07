@@ -98,7 +98,9 @@ Repeated watchdog lines count health samples. Check the restart count and worker
 before drawing conclusions about the number or duration of incidents.
 
 The customer queue polls every two seconds. It sends due transactional messages before
-locking the reminder rate window. It reserves room within the pass limit for newly due
+loading quiet hours, advancing existing holds or locking the reminder rate window. Each
+pass advances at most one batch of holds and skips locked holds for a later pass. It
+reserves room within the pass limit for newly due
 transactional work and checks for it between groups of up to eight reminder sends while
 capacity remains. The per-tenant reminder ceiling still applies. PostgreSQL lock and
 query waits and Telegram timeouts can extend the actual time between checks.
@@ -123,6 +125,8 @@ number of pool waiters and longest checkout observed in each heartbeat window, a
 end-to-end database heartbeat probe and event-loop timings. A long checkout includes connection setup when a new
 connection is needed. The sampler also captures cgroup reclaim and I/O counters so their deltas
 can be aligned with the warning timestamps.
+The same window records active backup tool names from the Worker's process table without
+arguments, the actual cgroup limit, active and inactive file cache and restart/OOM status.
 
 On the Worker, an installation backup writes a dump, reads it for its checksum and seal,
 then scans the sealed archive for part hashes. Verification writes an extracted dump and
@@ -135,6 +139,9 @@ its elapsed time and trigger so its interval can be matched against the sampler.
 The compression budget credits clean inactive file cache after reserving dirty and
 writeback pages. The original dump is unlinked after sealing, before the archive part
 scan. The encrypted archive still has to pass the real restore check before delivery.
+If the Worker can read a finite memory limit but cannot read its current usage, the
+compression check budgets no additional headroom. It cannot safely size 7-Zip from the
+host's available memory in that case.
 The first tool-priority capability probes run asynchronously, alongside the Worker's
 normal timers. Later tool invocations reuse the probe result.
 
@@ -145,6 +152,28 @@ with `memory.current`, `memory.pressure`, `io.stat`, host availability and the t
 worker log lines. A rise in `memory.events:max` records limit encounters. Reclaim counters,
 pressure and the workload timeline help establish whether those encounters coincide with
 queue delays. Healthy host memory can coexist with reclaim in a capped container.
+
+## Repeated usage-sync failures
+
+The provisioner reports terminal `SYNC_USAGE` refusals or failures under
+`provisioning.usage_sync_failed`. Check the reported failure kind and HTTP status.
+Repeated terminal failures for the same service update one condition. A successful read
+that records fresh usage resolves that service's condition, including live refresh.
+An HTTP refusal or a timeout on a read cannot establish that the account is missing or
+that a paid operation failed.
+
+Earlier releases could record these reads as `provisioning.stalled`. Check the operation
+type and the paid operation's own evidence when reviewing these older rows. Existing
+paid conditions are preserved. Gather a redacted breakdown of the provisioner's actual
+read results over a short window when the failure recurs:
+
+```bash
+sudo docker compose --env-file /etc/nexa/deploy.env -f /opt/nexa/deploy/compose.yml \
+  logs --no-log-prefix --since 1h provisioner |
+  jq -rR 'fromjson? | select(.operationType == "SYNC_USAGE") |
+    [.msg, .outcome, .failureKind, .reason] | @tsv' |
+  sort | uniq -c
+```
 
 ## Telegram recipient and channel failures
 
