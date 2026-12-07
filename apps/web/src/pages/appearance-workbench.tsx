@@ -259,6 +259,7 @@ function ScopedAppearanceWorkbench({
           if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) break;
         }
       }
+      return undefined;
     },
     onSettled: async (result, _error, input) => {
       if (input.scope.session !== sessionScope()) return;
