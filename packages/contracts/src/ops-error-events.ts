@@ -300,6 +300,14 @@ export const SERVICE_PANEL_ACCOUNT_MISSING_CODE = 'service.panel_account_missing
 export const SERVICE_PANEL_ACCOUNT_FOUND_CODE = 'service.panel_account_found';
 export const RICKPANEL_RESTRICTION_LOCK_LOST_CODE = 'panel.rickpanel_restriction_lock_lost';
 
+/** One usage-read condition per service, recovered by a fresh successful usage read. */
+export const USAGE_SYNC_FAILED_CODE = 'provisioning.usage_sync_failed';
+export const USAGE_SYNC_RESTORED_CODE = 'provisioning.usage_sync_restored';
+
+export function usageSyncConditionKey(serviceId: string): string {
+  return `${USAGE_SYNC_FAILED_CODE}:${serviceId}`;
+}
+
 /** The dedupe key of one service's `SERVICE_PANEL_ACCOUNT_MISSING_CODE` condition. */
 export function servicePanelAccountMissingKey(serviceId: string): string {
   return `${SERVICE_PANEL_ACCOUNT_MISSING_CODE}:${serviceId}`;
@@ -547,6 +555,8 @@ export const OPS_ERROR_EVENTS: readonly OpsErrorEventDefinition[] = [
   // --- Delivery: provisioning, panels -----------------------------------------------------
   failure('provisioning.stalled', 'DELIVERY', 'CONDITION'),
   recovery('provisioning.delivered', 'DELIVERY', 'provisioning.stalled'),
+  failure(USAGE_SYNC_FAILED_CODE, 'DELIVERY', 'CONDITION'),
+  recovery(USAGE_SYNC_RESTORED_CODE, 'DELIVERY', USAGE_SYNC_FAILED_CODE),
   failure('provisioning.authentication_deferred', 'DELIVERY', 'WINDOW'),
   failure(SERVICE_PANEL_ACCOUNT_MISSING_CODE, 'DELIVERY', 'CONDITION'),
   recovery(SERVICE_PANEL_ACCOUNT_FOUND_CODE, 'DELIVERY', SERVICE_PANEL_ACCOUNT_MISSING_CODE),

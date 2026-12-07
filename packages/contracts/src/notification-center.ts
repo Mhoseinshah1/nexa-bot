@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { PermissionKey } from './permissions.js';
 import { OPERATIONAL_SEVERITIES, type OperationalSeverity } from './ports.js';
 import { OPERATION_TYPES } from './provisioning.js';
+import { USAGE_SYNC_FAILED_CODE } from './ops-error-events.js';
 
 /**
  * Phase B3 — the Web Admin Notification Center (`docs/notification-center.md`).
@@ -262,6 +263,7 @@ export const NOTIFICATION_RULES: readonly NotificationRule[] = [
   },
   // --- provisioning that did not happen --------------------------------------------------
   { code: 'provisioning.stalled', category: 'PROVISIONING', link: 'SERVICE', minSeverity: 'WARN' },
+  { code: USAGE_SYNC_FAILED_CODE, category: 'PROVISIONING', link: 'SERVICE', minSeverity: 'WARN' },
   {
     code: 'provisioning.authentication_deferred',
     category: 'PANELS',
