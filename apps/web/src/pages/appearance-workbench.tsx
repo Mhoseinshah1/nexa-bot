@@ -11,6 +11,7 @@ import {
   fetchAppearance,
   fetchBotMenuBuilder,
   fetchProductCategories,
+  fetchSession,
   fetchSettings,
   fetchTemplates,
 } from '../api/client';
@@ -109,21 +110,44 @@ function reviewedWriteIsCurrent(change: AppearanceChange, source: AppearanceTran
   }
 }
 
-export function AppearanceWorkbench({
-  mode,
-  mayEdit,
-  mayViewCategories,
-  mayViewTemplates,
-  mayEditTemplates,
-  missingIds = [],
-}: {
+interface WorkbenchProps {
   readonly mode: 'bulk' | 'backup';
   readonly mayEdit: boolean;
   readonly mayViewCategories: boolean;
   readonly mayViewTemplates: boolean;
   readonly mayEditTemplates: boolean;
   readonly missingIds?: readonly string[];
-}) {
+}
+
+function appearanceSessionKey(session: SessionResponse | null | undefined): string {
+  return JSON.stringify([
+    session?.admin.id,
+    session?.expiresAt,
+    session?.impersonation?.ownerUsername,
+  ]);
+}
+
+export function AppearanceWorkbench(props: WorkbenchProps) {
+  const session = useQuery({ queryKey: ['session'], queryFn: fetchSession, enabled: false });
+  const key = [
+    appearanceSessionKey(session.data),
+    props.mode,
+    props.mayEdit,
+    props.mayViewCategories,
+    props.mayViewTemplates,
+    props.mayEditTemplates,
+  ].join('|');
+  return <ScopedAppearanceWorkbench key={key} {...props} />;
+}
+
+function ScopedAppearanceWorkbench({
+  mode,
+  mayEdit,
+  mayViewCategories,
+  mayViewTemplates,
+  mayEditTemplates,
+  missingIds = [],
+}: WorkbenchProps) {
   const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
   const slots = useQuery({ queryKey: ['appearance'], queryFn: fetchAppearance });
   const menu = useQuery({ queryKey: ['bot-menu-builder'], queryFn: fetchBotMenuBuilder });
@@ -143,16 +167,10 @@ export function AppearanceWorkbench({
     () => () => {
       reviewLifetime.current += 1;
     },
-    [mode, mayEdit, mayViewCategories, mayViewTemplates, mayEditTemplates],
+    [],
   );
-  const sessionScope = () => {
-    const session = client.getQueryData<SessionResponse | null>(['session']);
-    return JSON.stringify([
-      session?.admin.id,
-      session?.expiresAt,
-      session?.impersonation?.ownerUsername,
-    ]);
-  };
+  const sessionScope = () =>
+    appearanceSessionKey(client.getQueryData<SessionResponse | null>(['session']));
   const currentScope = (): ReviewScope => ({
     lifetime: reviewLifetime.current,
     session: sessionScope(),
@@ -249,8 +267,9 @@ export function AppearanceWorkbench({
   });
   const download = useMutation({
     mutationFn: async () => {
+      const scope = currentScope();
       const data = await exportAppearance(source);
-      downloadAppearanceJson('nexa-appearance.json', data);
+      if (scopeIsCurrent(scope)) downloadAppearanceJson('nexa-appearance.json', data);
     },
     onError: () => setError(true),
   });

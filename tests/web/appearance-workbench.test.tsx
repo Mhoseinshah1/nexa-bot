@@ -121,9 +121,9 @@ describe('appearance transfer', () => {
         mayEditTemplates={false}
       />,
     );
-    const paste = screen.getByRole('textbox', { name: t('web.sk_import_json') });
-    await waitFor(() => expect(paste).toBeEnabled());
-    fireEvent.change(paste, {
+    const paste = () => screen.getByRole('textbox', { name: t('web.sk_import_json') });
+    await waitFor(() => expect(paste()).toBeEnabled());
+    fireEvent.change(paste(), {
       target: {
         value: JSON.stringify({
           format: 'nexa.appearance',
@@ -227,9 +227,9 @@ describe('appearance transfer', () => {
       expiresAt: '2026-12-10T00:00:00Z',
     });
     queries?.setQueryData(['session'], session);
-    const paste = screen.getByRole('textbox', { name: t('web.sk_import_json') });
-    await waitFor(() => expect(paste).toBeEnabled());
-    fireEvent.change(paste, {
+    const paste = () => screen.getByRole('textbox', { name: t('web.sk_import_json') });
+    await waitFor(() => expect(paste()).toBeEnabled());
+    fireEvent.change(paste(), {
       target: {
         value: JSON.stringify({
           format: 'nexa.appearance',
@@ -261,8 +261,15 @@ describe('appearance transfer', () => {
     expect(queries?.isMutating()).toBe(1);
 
     if (boundary === 'unmount') page.unmount();
-    if (boundary === 'replacement')
+    if (boundary === 'replacement') {
       queries?.setQueryData(['session'], { ...session, expiresAt: '2026-12-11T00:00:00Z' });
+      await waitFor(() =>
+        expect(screen.getByRole('textbox', { name: t('web.sk_import_json') })).toHaveValue(''),
+      );
+      expect(
+        screen.queryByRole('button', { name: new RegExp(t('web.appearance_workbench_apply')) }),
+      ).toBeNull();
+    }
     releaseResponse();
 
     await waitFor(() => expect(queries?.isMutating()).toBe(0));
