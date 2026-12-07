@@ -160,11 +160,13 @@ export function AppearanceWorkbench({
     settings: settings.data?.settings ?? [],
     slots: slots.data?.slots ?? [],
     menu: menu.data,
-    categoryIds: new Set(categories.data?.categories.map(({ id }) => id)),
-    templates: templates.data?.templates ?? [],
+    categoryIds: new Set(mayViewCategories ? categories.data?.categories.map(({ id }) => id) : []),
+    templates: mayViewTemplates ? (templates.data?.templates ?? []) : [],
   };
   const canWrite = (change: AppearanceChange) =>
-    change.write?.kind === 'message' ? mayEditTemplates : mayEdit && change.write !== undefined;
+    change.write?.kind === 'message'
+      ? mayViewTemplates && mayEditTemplates
+      : mayEdit && change.write !== undefined;
   const setPreview = (value: Review) => {
     setConfirmed(false);
     setReview(value);

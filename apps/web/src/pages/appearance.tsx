@@ -321,6 +321,7 @@ export function AppearancePage({
             workbenches.has(mode) && (
               <div key={mode} hidden={tab !== mode}>
                 <AppearanceWorkbench
+                  key={[mayEdit, mayViewCategories, mayViewTemplates, mayEditTemplates].join('-')}
                   mode={mode}
                   mayEdit={mayEdit}
                   mayViewCategories={mayViewCategories}

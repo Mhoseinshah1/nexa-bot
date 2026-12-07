@@ -37,19 +37,23 @@ executes neither action. Slash commands and inline callbacks are independent of 
 
 ## Library, bulk changes and backups
 
-Keep IDs as decimal strings. The library stores up to 100 unique IDs. It accepts a pasted list
+Keep IDs as decimal strings. The library stores up to 500 unique IDs. It accepts a pasted list
 of Telegram expressions or a JSON document with `format: "nexa.emoji-library"`,
 `version: 1` and an `entries` array. Each entry has `id`, `name` and `fallback`, with optional
 `category` and `tags`. Batch imports preserve existing entries with the same ID. Removing a
 library entry preserves IDs already configured in buttons and messages. Open **کاربردهای ایموجی
 انتخاب‌شده** to check visible slots, menu heads, settings and messages. Use the bot eligibility
-panel to verify an ID with Telegram.
+panel to verify IDs with Telegram. Searching the picker makes no sticker requests.
+Loading thumbnails requests up to eight visible IDs. The server allows two concurrent
+batches and caches up to 64 thumbnails for five minutes. Standalone library imports accept
+up to 1 MiB. Portable files reject recognizable links and credentials in library metadata.
 
 The bulk editor previews exact changes for selected items. Choose an exact edge emoji to
 remove it from a supported label in premium mode. Inspect both previews and confirm the selected
 changes. Items sharing the same settings row are committed together against its reviewed
 version. Message changes retain individual template versions and revisions. Use the results
-to retry a failed write or refresh the preview after a concurrent edit. The missing-ID filter
+to retry a failed write or refresh the preview after a concurrent edit. Dynamic Telegram
+labels are identified as samples. The missing-ID filter
 uses the latest explicit Telegram lookup performed on the Appearance page.
 
 The appearance backup format is `format: "nexa.appearance"`, `version: 1`. It includes an
@@ -58,7 +62,9 @@ store a template key, the SHA-256 of the UTF-8 marker-free body and marker posit
 UTF-16 code units. Export excludes message bodies, custom actions, credentials and customer
 records. A body with a different fingerprint requires review in the template editor.
 
-Imports are limited to 512 KiB. Restore previews bind stable menu references and category IDs
+Appearance backups have a 4 MiB UTF-8 limit at both export and import. A bulk-inserted
+leading separator or a supported edge-emoji replacement can be restored against a matching
+plain body using its exact fingerprint. Restore previews bind stable menu references and category IDs
 against the current tenant. Missing references, edited base text, invalid settings and existing
 unpublished menu drafts require review. Selected changes pass through the same save endpoints
 used by the individual editors. Main-menu changes save a draft with a separate publication step.
@@ -75,7 +81,7 @@ custom-menu route through an eligible and an ineligible bot.
 When temporarily rolling back to v1.3.2, a published menu snapshot with direct icon fields is
 unreadable to that version. It uses the legacy `bot.main_menu` projection, where styles and
 custom rows are unavailable. Older releases also cannot parse library entries carrying category
-or tag metadata and may show their default empty library. Preserve the newer settings and
+or tag metadata, or more than 100 entries, and may show their default empty library. Preserve the newer settings and
 revisions during rollback. Rolling forward restores their use. If the older version must keep
 the explicit menu, publish a compatible layout without the new fields before rolling back and
 retain a Phase 2 appearance export for forward recovery.

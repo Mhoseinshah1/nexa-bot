@@ -59,7 +59,7 @@ export function EmojiLibraryUsage({
       )
         targets.add(row.key);
     }
-    for (const template of templates.data?.templates ?? []) {
+    for (const template of mayViewTemplates ? (templates.data?.templates ?? []) : []) {
       if (
         appearanceMarkersIn(template.overrideBody ?? template.body).some(
           (marker) => parseCustomEmojiMarkerBody(marker)?.id === id,

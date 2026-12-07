@@ -21,6 +21,51 @@ const OLD_ID = '4996984691283199142';
 const BUTTON_SETTING = 'bot.button_emoji_appearance';
 
 describe('bulk appearance review', () => {
+  it('does not expose a previously loaded template when view permission is removed', async () => {
+    const body = 'تنها برای ویرایشگر متن';
+    const template = templateViewSchema.parse({
+      key: 'bot.start.welcome',
+      locale: 'fa',
+      description: 'welcome',
+      format: 'PLAIN_TEXT',
+      placeholders: [],
+      maxLength: 4096,
+      body,
+      defaultBody: body,
+      overrideBody: null,
+      source: 'DEFAULT',
+      overrideSuppressed: false,
+      version: null,
+      revision: null,
+      updatedAt: null,
+      updatedByAdminId: null,
+    });
+    const api = stubApi([
+      { url: '/appearance', body: { slots: [], bots: [], operatorTelegramBound: false } },
+      { url: BOT_MENU_BUILDER_ROUTES.view, body: builderView() },
+      { url: '/settings', body: { settings: [] } },
+      { url: '/templates', body: { templates: [template] } },
+    ]);
+    function workbench(allowed: boolean) {
+      return (
+        <AppearanceWorkbench
+          mode="bulk"
+          mayEdit
+          mayEditTemplates={allowed}
+          mayViewTemplates={allowed}
+          mayViewCategories={false}
+        />
+      );
+    }
+    const page = renderPage(workbench(true));
+    fireEvent.change(screen.getByLabelText(t('web.appearance_workbench_group')), {
+      target: { value: 'message' },
+    });
+    expect(await screen.findByRole('checkbox', { name: body })).toBeVisible();
+    page.rerender(workbench(false));
+    expect(screen.queryByRole('checkbox', { name: body })).toBeNull();
+    expect(api.calls.filter(({ method }) => method === 'POST')).toEqual([]);
+  });
   it('previews the stored treatment and keeps unchanged buttons out of the shared write result', () => {
     const cleanup = { emoji: '🚀', edge: 'START' } as const;
     const next = { id: ID, fallback: '⚡', cleanup };
