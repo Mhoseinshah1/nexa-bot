@@ -5,6 +5,7 @@ import {
   isAppearanceSlot,
   parseCustomEmojiMarkerBody,
   type AppearanceSlot,
+  type ButtonEmojiAppearance,
   type TemplateFormat,
 } from '@nexa/contracts';
 
@@ -68,7 +69,7 @@ export interface AppearanceDecoration {
    * `mayCarryCustomEmoji`: a decoration with any slot was only ever built for such a bot.
    */
   readonly eligible?: boolean;
-  readonly buttonEmoji?: import('@nexa/contracts').ButtonEmojiAppearance;
+  readonly buttonEmoji?: ButtonEmojiAppearance;
 }
 
 export const NO_DECORATION: AppearanceDecoration = { customEmoji: new Map(), eligible: false };

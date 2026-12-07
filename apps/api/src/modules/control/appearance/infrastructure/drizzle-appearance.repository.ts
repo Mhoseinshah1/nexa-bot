@@ -7,6 +7,7 @@ import {
   type AppearanceTestOutcome,
   type BotInstanceId,
   type BotInstanceStatus,
+  type ButtonEmojiAppearance,
   type Clock,
   type ScopeContext,
   type TenantContext,
@@ -309,9 +310,7 @@ export class CachedAppearanceReader implements AppearanceReader {
       'listSlots' | 'listBots' | 'recordTest' | 'recordKeyboardEligibility'
     >,
     private readonly clock: Clock,
-    private readonly modeFor?: (
-      scope: TenantContext,
-    ) => Promise<import('@nexa/contracts').ButtonEmojiAppearance>,
+    private readonly modeFor?: (scope: TenantContext) => Promise<ButtonEmojiAppearance>,
   ) {}
 
   async decorationFor(

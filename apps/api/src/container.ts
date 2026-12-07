@@ -748,6 +748,7 @@ import type { FxSourceAdapter } from './modules/commerce/fx/application/ports.js
 import type {
   CategoryColors,
   CategoryIcons,
+  ButtonEmojiAppearance,
   FxSource,
   InlineButtonIcons,
   InlineButtonStyles,
@@ -6886,10 +6887,7 @@ export function createContainer(
         settingsResolver.valueOf<InlineButtonIcons>(scope, 'bot.inline_button_icons'),
         settingsResolver.valueOf<CategoryIcons>(scope, 'bot.category_icons'),
         settingsResolver.valueOf<PaymentMethodAppearances>(scope, 'bot.payment_method_appearance'),
-        settingsResolver.valueOf<import('@nexa/contracts').ButtonEmojiAppearance>(
-          scope,
-          'bot.button_emoji_appearance',
-        ),
+        settingsResolver.valueOf<ButtonEmojiAppearance>(scope, 'bot.button_emoji_appearance'),
         mainMenuSource.snapshotFor(scope),
       ]);
       const layout = published.source.kind === 'EXPLICIT' ? published.source.layout : undefined;
