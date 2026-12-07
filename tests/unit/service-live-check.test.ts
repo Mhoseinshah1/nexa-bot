@@ -184,7 +184,10 @@ function harness(
         return {} as never;
       }),
     },
-    conditions: { conditionIsOpen: vi.fn(async (_s, key: string) => openConditions.has(key)) },
+    conditions: {
+      conditionIsOpen: vi.fn(async (_s, key: string) => openConditions.has(key)),
+      lockSingleLegacyUsageFailure: async () => false,
+    },
     ...(options.timeoutMs === undefined ? {} : { liveCheckTimeoutMs: options.timeoutMs }),
     ...options.overrides,
   };

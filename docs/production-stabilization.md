@@ -162,10 +162,11 @@ that records fresh usage resolves that service's condition, including live refre
 An HTTP refusal or a timeout on a read cannot establish that the account is missing or
 that a paid operation failed.
 
-Earlier releases could record these reads as `provisioning.stalled`. Check the operation
-type and the paid operation's own evidence when reviewing these older rows. Existing
-paid conditions are preserved. Gather a redacted breakdown of the provisioner's actual
-read results over a short window when the failure recurs:
+Earlier releases could record these reads as `provisioning.stalled`. A fresh result also
+closes a legacy row with a single occurrence explicitly attributed to `SYNC_USAGE`.
+Rows with several occurrences keep only the latest context. They remain open for
+review alongside the associated operations, as do genuine paid conditions. Gather a
+redacted breakdown of the provisioner's actual read results when the failure recurs:
 
 ```bash
 sudo docker compose --env-file /etc/nexa/deploy.env -f /opt/nexa/deploy/compose.yml \

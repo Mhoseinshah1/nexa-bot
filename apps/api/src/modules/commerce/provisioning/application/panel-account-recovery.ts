@@ -1,9 +1,12 @@
 import {
+  LEGACY_USAGE_SYNC_RESTORED_CODE,
+  PROVISIONING_STALLED_CODE,
   SERVICE_PANEL_ACCOUNT_FOUND_CODE,
   SERVICE_PANEL_ACCOUNT_MISSING_CODE,
   USAGE_SYNC_FAILED_CODE,
   USAGE_SYNC_RESTORED_CODE,
   servicePanelAccountMissingKey,
+  provisioningConditionKey,
   usageSyncConditionKey,
   type OperationalEventRecorder,
   type TenantContext,
@@ -13,6 +16,11 @@ import type { TransactionScope } from '../../../../infrastructure/persistence/un
 /** Which of one subject's conditions is open — the opslog's condition reader. */
 export interface ServiceConditionReader {
   conditionIsOpen(scope: TenantContext, dedupeKey: string, tx?: TransactionScope): Promise<boolean>;
+  lockSingleLegacyUsageFailure(
+    scope: TenantContext,
+    serviceId: string,
+    tx: TransactionScope,
+  ): Promise<boolean>;
 }
 
 export interface PanelAccountRecoveryDeps {
@@ -64,17 +72,33 @@ export async function closeUsageSyncFailure(
   tx: TransactionScope,
 ): Promise<void> {
   const dedupeKey = usageSyncConditionKey(service.id);
-  if (!(await deps.conditions.conditionIsOpen(scope, dedupeKey, tx))) return;
-  await deps.opsEvents.record(
-    scope,
-    {
-      code: USAGE_SYNC_RESTORED_CODE,
-      severity: 'INFO',
-      message: 'The panel reported usage for this service again.',
-      context: { serviceId: service.id, panelId: service.panelId },
-      recoversCode: USAGE_SYNC_FAILED_CODE,
-      recoversDedupeKey: dedupeKey,
-    },
-    tx,
-  );
+  const context = { serviceId: service.id, panelId: service.panelId };
+  if (await deps.conditions.conditionIsOpen(scope, dedupeKey, tx)) {
+    await deps.opsEvents.record(
+      scope,
+      {
+        code: USAGE_SYNC_RESTORED_CODE,
+        severity: 'INFO',
+        message: 'The panel reported usage for this service again.',
+        context,
+        recoversCode: USAGE_SYNC_FAILED_CODE,
+        recoversDedupeKey: dedupeKey,
+      },
+      tx,
+    );
+  }
+  if (await deps.conditions.lockSingleLegacyUsageFailure(scope, service.id, tx)) {
+    await deps.opsEvents.record(
+      scope,
+      {
+        code: LEGACY_USAGE_SYNC_RESTORED_CODE,
+        severity: 'INFO',
+        message: 'A fresh usage result resolved this service’s historical usage-read alert.',
+        context,
+        recoversCode: PROVISIONING_STALLED_CODE,
+        recoversDedupeKey: provisioningConditionKey(service.id),
+      },
+      tx,
+    );
+  }
 }

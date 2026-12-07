@@ -19,9 +19,11 @@ import {
   SAFE_TO_REPLAY_FAILURE_KINDS,
   SERVICE_MACHINE,
   PROVIDER_FAILURE_RETRYABLE,
+  PROVISIONING_STALLED_CODE,
   USAGE_SYNC_FAILED_CODE,
   USAGE_SYNC_PLAN_LIMIT,
   systemJobActor,
+  provisioningConditionKey,
   usageSyncConditionKey,
   type ActorContext,
   type Clock,
@@ -151,7 +153,7 @@ class ProviderAuthenticationBeforeDispatch extends Error {
  * can never rewrite a row's code: splitting or renaming one later strands every row
  * still open under it, unresolvable, for ever.
  */
-export const PROVISIONING_STALLED_CODE = 'provisioning.stalled';
+export { PROVISIONING_STALLED_CODE };
 
 /**
  * The context value on a `provisioning.stalled` row that says the refund is written in
@@ -170,11 +172,6 @@ export const REFUND_ANSWERS = 'REFUND';
  * `panel.health.restored` is the same shape for the same reason.
  */
 export const PROVISIONING_DELIVERED_CODE = 'provisioning.delivered';
-
-/** The dedupe key: one condition per SERVICE. The format IS the identity. */
-export function provisioningConditionKey(serviceId: string): string {
-  return `${PROVISIONING_STALLED_CODE}:${serviceId}`;
-}
 
 /**
  * Which refusals are DETERMINISTIC — the same answer on the next attempt, and on
@@ -3024,26 +3021,21 @@ export class ProvisionerService {
       );
       if (!applied) return;
 
+      let usageRecorded = false;
       if (usage !== null && to === 'ACTIVE') {
         const observedUsedBytes = addon?.usedBytes ?? usage.usedBytes;
         const usedBytes =
           trialConversionOrderId !== undefined && observedUsedBytes < service.trafficUsedBytes
             ? service.trafficUsedBytes
             : observedUsedBytes;
-        const recorded = await this.deps.services.recordUsage(
+        usageRecorded = await this.deps.services.recordUsage(
           scope,
           serviceId,
           { usedBytes, syncedAt: now, lastSeen: usage.lastSeen },
           tx,
         );
-        if (recorded) {
+        if (usageRecorded) {
           await this.deps.usageSnapshots.record(scope, serviceId, { usedBytes, at: now }, tx);
-          await closeUsageSyncFailure(
-            { conditions: this.deps.conditions, opsEvents: this.deps.opsLog },
-            scope,
-            service,
-            tx,
-          );
         }
       }
       if (isAddon || (usage !== null && to === 'ACTIVE')) {
@@ -3105,6 +3097,14 @@ export class ProvisionerService {
           aggregateId: serviceId,
           payload: { customerId: service.customerId, from, to },
         });
+      }
+      if (usageRecorded) {
+        await closeUsageSyncFailure(
+          { conditions: this.deps.conditions, opsEvents: this.deps.opsLog },
+          scope,
+          service,
+          tx,
+        );
       }
     });
   }

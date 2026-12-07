@@ -10,9 +10,12 @@ import { startFakeRickpanel, type FakeRickpanel } from '../support/fake-rickpane
 import { AudienceFixtures } from './audience-fixtures';
 import { DrizzleOperationalConditionReader } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-event.reader';
 import {
+  LEGACY_USAGE_SYNC_RESTORED_CODE,
   OPERATION_MAX_ATTEMPTS,
+  PROVISIONING_STALLED_CODE,
   USAGE_SYNC_FAILED_CODE,
   USAGE_SYNC_RESTORED_CODE,
+  provisioningConditionKey,
   usageSyncConditionKey,
 } from '@nexa/contracts';
 import {
@@ -268,6 +271,42 @@ describe('Migration P1: usage sync eligibility and queue protection', () => {
         [tenantA.tenantId, USAGE_SYNC_RESTORED_CODE, id],
       );
       expect(rowCount).toBe(1);
+    });
+  });
+
+  it('reconciles an attributable historical usage alert and preserves paid and mixed conditions', async () => {
+    const [usageName, paidName, mixedName] = await fleet(3, 'legacy-alert');
+    const usage = await serviceIdOf(usageName!);
+    const paid = await serviceIdOf(paidName!);
+    const mixed = await serviceIdOf(mixedName!);
+    const legacy = (serviceId: string, operationType: 'PROVISION' | 'SYNC_USAGE') =>
+      ctx.container.opsLog.record(tenantA, {
+        code: PROVISIONING_STALLED_CODE,
+        severity: 'ERROR',
+        message: 'A paid service could not be created on its panel.',
+        context: { panelId, serviceId, operationType },
+        dedupeKey: provisioningConditionKey(serviceId),
+      });
+    await legacy(usage.id, 'SYNC_USAGE');
+    await legacy(paid.id, 'PROVISION');
+    await legacy(mixed.id, 'PROVISION');
+    await legacy(mixed.id, 'SYNC_USAGE');
+
+    await harnessFor(ctx, tenantA, new Date()).loop.tick();
+    const conditions = new DrizzleOperationalConditionReader(ctx.container.database.db);
+    expect(await conditions.conditionIsOpen(tenantA, provisioningConditionKey(usage.id))).toBe(
+      false,
+    );
+    expect(await conditions.conditionIsOpen(tenantA, provisioningConditionKey(paid.id))).toBe(true);
+    expect(await conditions.conditionIsOpen(tenantA, provisioningConditionKey(mixed.id))).toBe(
+      true,
+    );
+    await ctx.container.database.withClient(async (client) => {
+      const { rows } = await client.query(
+        "SELECT context ->> 'serviceId' AS service FROM operational_events WHERE tenant_id = $1 AND code = $2",
+        [tenantA.tenantId, LEGACY_USAGE_SYNC_RESTORED_CODE],
+      );
+      expect(rows).toEqual([{ service: usage.id }]);
     });
   });
 
