@@ -16,7 +16,7 @@ import {
   fetchTemplates,
 } from '../api/client';
 import { t } from '../i18n/web.fa';
-import { queryState } from '../view-state';
+import { mayRequest, queryState } from '../view-state';
 import { APPEARANCE_SLOT_LABEL } from '../appearance-labels';
 import { useLinkHandler } from '../router';
 import { Button, Disclosure, Ltr } from '../ui/kit';
@@ -54,9 +54,13 @@ export function EmojiLibraryUsage({
     queryKey: ['broadcast-emoji-usage', id, after],
     queryFn: () => fetchBroadcastEmojiUsage(id, after),
     enabled: enabled && mayViewBroadcasts,
+    // Check access again on returning to a page. An unused page should not keep
+    // broadcast titles or button labels in the browser's query cache.
+    staleTime: 0,
+    gcTime: 0,
   });
   const draftState = queryState(drafts);
-  const draftPage = draftState === 'ready' ? drafts.data : undefined;
+  const draftPage = draftState === 'ready' && !drafts.isFetching ? drafts.data : undefined;
   const rows = settings?.settings ?? [];
   const valueOf = (key: string) => rows.find((row) => row.key === key)?.value;
   const appearance =
@@ -167,7 +171,6 @@ export function EmojiLibraryUsage({
   const reset = (expanded: boolean) => {
     setOpen(expanded);
     setPage(0);
-    setAfter(undefined);
   };
   return (
     <Disclosure size="sm" summary={t('web.appearance_emoji_usage')} onToggle={reset}>
@@ -199,7 +202,7 @@ export function EmojiLibraryUsage({
           {mayViewBroadcasts && customEmojiIdSchema.safeParse(id).success && (
             <>
               <h4>{t('web.bc_state_draft')}</h4>
-              {draftState === 'loading' && (
+              {(draftState === 'loading' || drafts.isFetching) && (
                 <p role="status">{t('web.appearance_workbench_loading')}</p>
               )}
               {draftState === 'error' && (
@@ -236,7 +239,7 @@ export function EmojiLibraryUsage({
                   )),
                 )}
               </ul>
-              {after !== undefined && (
+              {after !== undefined && mayRequest(drafts, !enabled || !mayViewBroadcasts) && (
                 <Button type="button" size="sm" onClick={() => setAfter(undefined)}>
                   {t('web.appearance_usage_first')}
                 </Button>

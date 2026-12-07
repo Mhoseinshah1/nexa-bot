@@ -110,3 +110,50 @@ it('links a specific configured button and follows an empty draft page to a save
   expect(items[1]).toHaveTextContent('2 · ادامه');
   expect(api.calls.every(({ method }) => method === 'GET')).toBe(true);
 });
+
+it('stops draft usage navigation after the server revokes access', async () => {
+  const id = '5368324170671202286';
+  const cursor = '01900000-0000-7000-8000-000000000001';
+  const usageUrl = `${BROADCAST_ROUTES.emojiUsage}?id=${id}`;
+  stubApi([
+    { url: '/appearance', body: { operatorTelegramBound: false, slots: [], bots: [] } },
+    { url: BOT_MENU_BUILDER_ROUTES.view, body: builderView() },
+    {
+      url: usageUrl,
+      body: {
+        drafts: [{ id: cursor, title: 'محتوای محافظت‌شده', body: 'CAPTION', buttons: [] }],
+        next: cursor,
+      },
+    },
+    {
+      url: `${usageUrl}&after=${cursor}`,
+      status: 403,
+      body: {
+        error: {
+          kind: 'permission_denied',
+          code: 'access.denied',
+          message: 'Denied',
+          correlationId: 'test',
+        },
+      },
+    },
+  ]);
+  renderPage(
+    <EmojiLibraryUsage
+      id={id}
+      settings={undefined}
+      mayViewBroadcasts
+      mayViewTemplates={false}
+      mayViewCategories={false}
+    />,
+  );
+  const details = screen.getByText(t('web.appearance_emoji_usage')).closest('details');
+  expect(details).not.toBeNull();
+  details!.open = true;
+  fireEvent(details!, new Event('toggle'));
+  expect(await screen.findByRole('link', { name: /محتوای محافظت‌شده/ })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: t('web.appearance_usage_more') }));
+  await screen.findByText(t('web.appearance_workbench_missing'));
+  expect(screen.queryByRole('link', { name: /محتوای محافظت‌شده/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: t('web.appearance_usage_first') })).toBeNull();
+});
