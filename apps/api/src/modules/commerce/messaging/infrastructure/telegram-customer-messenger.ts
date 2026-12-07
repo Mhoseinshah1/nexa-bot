@@ -8,6 +8,11 @@ import type {
 } from '@nexa/contracts';
 import {
   ADMIN_MENU_BUTTON,
+  APPEARANCE_TEST_REPLY_PREFIX,
+  isTemplateKey,
+  overrideBodyForFormat,
+  type AppearanceDeliveryPreview,
+  type AppearanceDeliveryResponse,
   MAIN_MENU_BUTTONS,
   errors,
   isMoneyValue,
@@ -38,7 +43,12 @@ import {
   type PaymentMethodAppearances,
 } from '@nexa/contracts';
 import { telegramFetchFile } from '../../../../infrastructure/telegram/fetch-file.js';
-import { CATALOGUE_FA, formatMoney, formatMoneyIsolated } from '@nexa/i18n';
+import {
+  CATALOGUE_FA,
+  formatMoney,
+  formatMoneyIsolated,
+  renderAppearancePreview,
+} from '@nexa/i18n';
 import {
   buttonsHaveIcons,
   withoutButtonIcons,
@@ -1605,7 +1615,16 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
               ? categoryButtonIconOf(category, categoryIcons, icons)
               : inlineButtonIconOf(button.inline, icons);
       const explicitMethod = method?.customEmojiId !== undefined;
-      const customIcon = !explicitMethod && override?.mode === 'CUSTOM' ? override.icon : undefined;
+      const paymentFallback =
+        'paymentMethod' in button && button.paymentMethod !== undefined
+          ? decoration.buttonEmoji?.paymentFallbacks?.[button.paymentMethod]
+          : undefined;
+      const customIcon =
+        paymentFallback !== undefined && paymentFallback.id === method?.customEmojiId
+          ? paymentFallback
+          : !explicitMethod && override?.mode === 'CUSTOM'
+            ? override.icon
+            : undefined;
       const icon =
         explicitMethod || override === undefined
           ? inheritedIcon
@@ -1845,6 +1864,140 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       }),
     );
     return entries.filter((entry) => entry !== null);
+  }
+
+  async sendPreview(
+    scope: TenantContext,
+    input: Pick<AppearanceProbeMessage, 'botInstanceId' | 'chatId'> & {
+      readonly preview: AppearanceDeliveryPreview;
+      readonly ordinary: boolean;
+    },
+  ): Promise<AppearanceDeliveryResponse> {
+    const { botInstanceId, chatId, preview } = input;
+    const token = await this.bots.tokenForBotInstance(scope, botInstanceId);
+    if (token === null) return { outcome: 'REJECTED', ordinary: true };
+    const decoration = input.ordinary
+      ? NO_DECORATION
+      : await this.decorationFor(scope, botInstanceId);
+    const keyboardEligible = mayCarryCustomEmoji(keyboardAppearance(decoration));
+    const keyboard = preview.kind === 'template' ? [] : preview.rows;
+    const notice = '🧪 پیش‌نمایش ظاهر ربات';
+    const definition =
+      preview.kind === 'template' && isTemplateKey(preview.key)
+        ? templateDefinition(preview.key)
+        : undefined;
+    const format = definition?.format ?? 'PLAIN_TEXT';
+    const caption = preview.kind === 'template' && preview.caption === true;
+    const html = format === 'TELEGRAM_HTML';
+    const rendered =
+      preview.kind === 'template' && definition !== undefined
+        ? renderAppearancePreview(definition, overrideBodyForFormat(definition, preview.body))
+        : '';
+    const body = caption
+      ? rendered
+      : rendered === ''
+        ? notice
+        : `${notice}
+
+${rendered}`;
+    const plain = decorateAppearance(body, format, NO_DECORATION);
+    const premium = decorateAppearance(body, format, decoration);
+    const limit = caption ? TELEGRAM_CAPTION_MAX : TELEGRAM_MESSAGE_MAX;
+    // HTML has a bounded input, and Telegram applies its limit after parsing tags
+    // and entities. Checking raw HTML length would drop valid custom emoji.
+    const ordinaryKeyboard =
+      !keyboardEligible ||
+      !keyboard.some((row) => row.some((button) => button.customEmojiId !== undefined));
+    let ordinary = premium.decorated === 0 && ordinaryKeyboard;
+    if (plain.text.trim() === '' || (!html && plain.text.length > limit))
+      return { outcome: 'REJECTED', ordinary: true };
+
+    const request = (fallback: boolean): TelegramRequest => {
+      const content = fallback ? plain : premium;
+      const base = { token, apiBaseUrl: this.apiBaseUrl, timeoutMs: this.timeoutMs };
+      if (caption) {
+        return {
+          ...base,
+          method: 'sendDocument',
+          multipart: fileUploadBody({
+            chatId,
+            kind: 'DOCUMENT',
+            bytes: new TextEncoder().encode(notice),
+            fileName: 'appearance-preview.txt',
+            mimeType: 'text/plain',
+            caption: content.text,
+            html,
+            captionEntities: content.entities,
+          }),
+        };
+      }
+      const rows = keyboard.map((row) =>
+        row.map((button) => {
+          const id = !fallback && keyboardEligible ? button.customEmojiId : undefined;
+          return {
+            text: id === undefined ? button.ordinary : button.premium,
+            ...(button.style === undefined || button.style === 'default'
+              ? {}
+              : { style: button.style }),
+            ...(id === undefined ? {} : { iconCustomEmojiId: id }),
+          };
+        }),
+      );
+      return {
+        ...base,
+        method: 'sendMessage',
+        body: textMessageBody({
+          chatId,
+          text: content.text,
+          html,
+          entities: content.entities,
+          ...(preview.kind === 'reply'
+            ? {
+                keyboard: rows.map((row) =>
+                  row.map((button) => ({
+                    ...button,
+                    text: `${APPEARANCE_TEST_REPLY_PREFIX}${button.text}`,
+                  })),
+                ),
+                persistentKeyboard: false,
+              }
+            : preview.kind === 'inline'
+              ? {
+                  buttons: rows.flatMap((row, index) =>
+                    row.map((button) => ({
+                      ...button,
+                      row: index,
+                      copyText: notice,
+                    })),
+                  ),
+                }
+              : {}),
+        }),
+      };
+    };
+    let result = await telegramSend(request(ordinary));
+    if (
+      !ordinary &&
+      result.outcome === 'FAILED_PERMANENT' &&
+      result.errorCode === 'telegram.rejected.400' &&
+      (isCustomEmojiDenial(result.errorMessage) ||
+        /BUTTON_TYPE_INVALID|entit(?:y|ies)/iu.test(result.errorMessage))
+    ) {
+      ordinary = true;
+      result = await telegramSend(request(true));
+    }
+    const { sent } = this.classify(result);
+    return {
+      ordinary,
+      outcome:
+        sent.outcome === 'DELIVERED'
+          ? 'SENT'
+          : sent.outcome === 'RATE_LIMITED'
+            ? 'RATE_LIMITED'
+            : sent.outcome === 'UNKNOWN'
+              ? 'UNREACHABLE'
+              : 'REJECTED',
+    };
   }
 
   async sendKeyboardProbe(

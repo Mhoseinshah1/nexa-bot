@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { APPEARANCE_TEST_REPLY_PREFIX } from '@nexa/contracts';
+import { BotRuntime } from '../../apps/api/src/surfaces/telegram/bot-runtime';
 import type { AppearanceSlot, BotInstanceId, TenantContext } from '@nexa/contracts';
 import { TELEGRAM_MESSAGE_MAX } from '../../apps/api/src/modules/commerce/messaging/application/message-split';
 import type { AppearanceReader } from '../../apps/api/src/modules/commerce/messaging/application/ports';
@@ -86,6 +88,45 @@ function harness(
     );
   return { messenger, calls, events, respondWith };
 }
+
+it('ignores a native test keyboard tap before any customer or wizard lookup', async () => {
+  const runtime = new BotRuntime({} as never);
+  await expect(
+    runtime.handle(scope, {} as never, {
+      idempotencyKey: 'appearance-inert-tap',
+      telegramUserId: '42',
+      botInstanceId: botA,
+      from: null,
+      update: { message: { text: `${APPEARANCE_TEST_REPLY_PREFIX}خرید` } },
+    }),
+  ).resolves.toMatchObject({ customerId: null, orderId: null, sent: 'NOT_ATTEMPTED' });
+});
+
+it('retries a definite test icon refusal with ordinary labels and no eligibility or outage writes', async () => {
+  const { appearance, refused } = reader([botA], { payment: ID });
+  const { messenger, calls, events, respondWith } = harness({}, appearance);
+  respondWith([BAD, OK]);
+  const result = await messenger.sendPreview(scope, {
+    botInstanceId: botA,
+    chatId: '42',
+    ordinary: false,
+    preview: {
+      kind: 'inline',
+      rows: [[{ premium: 'خرید', ordinary: '⚡ خرید', customEmojiId: ID, style: 'success' }]],
+    },
+  });
+  expect(result).toEqual({ outcome: 'SENT', ordinary: true });
+  expect(calls.map(({ body }) => body.reply_markup)).toEqual([
+    {
+      inline_keyboard: [
+        [expect.objectContaining({ text: 'خرید', icon_custom_emoji_id: ID, style: 'success' })],
+      ],
+    },
+    { inline_keyboard: [[expect.objectContaining({ text: '⚡ خرید', style: 'success' })]] },
+  ]);
+  expect(refused).toEqual([]);
+  expect(events).toEqual([]);
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();

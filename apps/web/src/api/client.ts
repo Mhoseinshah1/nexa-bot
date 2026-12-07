@@ -1,4 +1,7 @@
 import {
+  broadcastEmojiUsageResponseSchema,
+  appearanceDeliveryResponseSchema,
+  type AppearanceDeliveryPreview,
   APPEARANCE_REVIEW_SESSION_HEADER,
   resellerAddonPriceRowsSchema,
   resellerAddonPriceResultSchema,
@@ -4570,6 +4573,22 @@ export function requeueOpsGroup(idempotencyKey: string): Promise<OpsGroupRequeue
 export function fetchAppearance(): Promise<AppearanceResponse> {
   return authedGet(APPEARANCE_ROUTES.view, appearanceResponseSchema);
 }
+export function deliverAppearancePreview(input: {
+  botInstanceId: string;
+  idempotencyKey: string;
+  ordinary: boolean;
+  preview: AppearanceDeliveryPreview;
+  appearanceReviewSession: string;
+}) {
+  const { appearanceReviewSession, ...body } = input;
+  return post(
+    APPEARANCE_ROUTES.deliverPreview,
+    body,
+    appearanceDeliveryResponseSchema,
+    appearanceReviewHeaders(appearanceReviewSession),
+  );
+}
+
 export function fetchEmojiPreviews(ids: readonly string[]) {
   return post(APPEARANCE_ROUTES.previews, { ids }, appearancePreviewResponseSchema);
 }
@@ -5335,6 +5354,13 @@ export function fetchBroadcasts(
   query: { cursor?: string; limit?: number } = {},
 ): Promise<BroadcastListResponse> {
   return authedGet(paged(BROADCAST_ROUTES.list, query), broadcastListResponseSchema);
+}
+
+export function fetchBroadcastEmojiUsage(id: string, after?: string) {
+  return authedGet(
+    paged(BROADCAST_ROUTES.emojiUsage, { id, after }),
+    broadcastEmojiUsageResponseSchema,
+  );
 }
 
 export function fetchBroadcast(id: string): Promise<BroadcastResponse> {

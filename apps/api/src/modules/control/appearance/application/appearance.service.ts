@@ -7,6 +7,12 @@ import {
   CONTROL_ERROR_CODES,
   PLATFORM_ERROR_CODES,
   appearanceTestRequestSchema,
+  appearanceDeliveryRequestSchema,
+  isTemplateKey,
+  templateDefinition,
+  templateAllowsDirectCustomEmoji,
+  validateTemplateBody,
+  type AppearanceDeliveryResponse,
   asId,
   errors,
   isAppearanceSlot,
@@ -151,6 +157,15 @@ export class AppearanceService {
       }),
     );
     return { previews: previews.filter((preview) => preview !== null) };
+  }
+
+  async emojiUsageSlots(scope: TenantContext, actor: ActorContext, id: string) {
+    await this.deps.guard.check(scope, actor, APPEARANCE_VIEW_PERMISSION);
+    return new Set<string>(
+      (await this.deps.repository.listSlots(scope))
+        .filter((slot) => slot.customEmojiId === id)
+        .map((slot) => slot.slot),
+    );
   }
 
   async view(scope: TenantContext, actor: ActorContext): Promise<AppearanceResponse> {
@@ -369,6 +384,140 @@ export class AppearanceService {
    * of its own — two presses of one button must not send two messages, and a claim whose
    * sender died answers "in flight" for that key; a new press is a new key.
    */
+  async deliverPreview(
+    scope: TenantContext,
+    actor: ActorContext,
+    body: unknown,
+  ): Promise<AppearanceDeliveryResponse> {
+    const target = {
+      action: 'appearance.preview_delivery',
+      entityType: 'BotInstance',
+      entityId: null,
+    };
+    await this.authorize(scope, actor, APPEARANCE_EDIT_PERMISSION, target);
+    const command = appearanceDeliveryRequestSchema.parse(body);
+    if (command.preview.kind === 'template') {
+      await this.authorize(scope, actor, 'templates.view', target);
+      const { key, body: draft } = command.preview;
+      if (
+        !isTemplateKey(key) ||
+        !templateAllowsDirectCustomEmoji(key) ||
+        /<\/?tg-emoji\b/iu.test(draft) ||
+        validateTemplateBody(templateDefinition(key), draft).length > 0
+      ) {
+        throw errors.preconditionFailed(
+          APPEARANCE_ERROR_CODES.NOTHING_TO_TEST,
+          'Select a valid customer-facing appearance template.',
+        );
+      }
+    }
+    const chatId = await this.operatorTelegramId(scope, actor);
+    if (chatId === null)
+      throw errors.preconditionFailed(
+        APPEARANCE_ERROR_CODES.ADMIN_NOT_BOUND,
+        'Link your Telegram test chat first.',
+      );
+    const { botInstanceId: rawBot, idempotencyKey, preview, ordinary } = command;
+    const botInstanceId = asId<'BotInstanceId'>(rawBot);
+    const hash = hashRequest({
+      action: target.action,
+      actor: actor.id,
+      chatId,
+      botInstanceId,
+      preview,
+      ordinary,
+    });
+    const keyHash = hashRequest(idempotencyKey);
+    const claimKey = `appearance-preview:claim:${keyHash}`;
+    const resultKey = `appearance-preview:result:${keyHash}`;
+    const readClaimedResult = async () => {
+      const claimed = await this.findReplay<{ claimed: true }>(scope, actor, claimKey, hash);
+      if (claimed === null) return null;
+      const result = await this.findReplay<AppearanceDeliveryResponse>(
+        scope,
+        actor,
+        resultKey,
+        hash,
+      );
+      if (result === null) throw this.testInFlight(idempotencyKey);
+      return result;
+    };
+    const replay = await readClaimedResult();
+    if (replay !== null) return replay;
+    const bot = (await this.deps.repository.listBots(scope)).find(
+      (candidate) => candidate.id === botInstanceId,
+    );
+    if (bot?.status !== 'ACTIVE')
+      throw errors.preconditionFailed(
+        APPEARANCE_ERROR_CODES.BOT_NOT_ACTIVE,
+        'Select an active bot of this tenant.',
+      );
+    const claimed = await runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      APPEARANCE_EDIT_PERMISSION,
+      { ...target, entityId: rawBot },
+      async (tx) => {
+        await this.assertScopeActive(scope, tx);
+        if (preview.kind === 'template')
+          await this.deps.guard.check(scope, actor, 'templates.view', tx);
+        if ((await this.operatorTelegramId(scope, actor, tx)) !== chatId)
+          throw errors.preconditionFailed(
+            APPEARANCE_ERROR_CODES.ADMIN_NOT_BOUND,
+            'The linked Telegram chat changed. Select the preview again.',
+          );
+        return this.deps.idempotency.remember(
+          scope,
+          actor.surface,
+          claimKey,
+          hash,
+          { claimed: true },
+          tx,
+        );
+      },
+    ).catch(async (error: unknown) => {
+      if (preview.kind === 'template')
+        await recordMutationDenial(
+          this.mutationDeps(),
+          scope,
+          actor,
+          'templates.view',
+          target,
+          error,
+        );
+      throw error;
+    });
+    if (!claimed) {
+      const result = await readClaimedResult();
+      if (result !== null) return result;
+      throw this.testInFlight(idempotencyKey);
+    }
+    const answer = (await this.deps.probe.sendPreview?.(scope, {
+      botInstanceId,
+      chatId,
+      preview,
+      ordinary,
+    })) ?? { outcome: 'UNREACHABLE' as const, ordinary: true };
+    await this.deps.uow.run(scope, async (tx) => {
+      await this.remember(scope, actor, resultKey, hash, answer, tx);
+      await this.deps.audit.record(
+        scope,
+        actor,
+        {
+          action: target.action,
+          entityType: target.entityType,
+          entityId: rawBot,
+          before: null,
+          after: { kind: preview.kind, ...answer },
+          result: answer.outcome === 'SENT' ? 'SUCCESS' : 'FAILED',
+        },
+        tx,
+      );
+    });
+    return answer;
+  }
+
   async sendTest(
     scope: TenantContext,
     actor: ActorContext,
@@ -637,9 +786,10 @@ export class AppearanceService {
   private async operatorTelegramId(
     scope: TenantContext,
     actor: ActorContext,
+    tx?: TransactionScope,
   ): Promise<string | null> {
     if (actor.type !== 'WEB_ADMIN' || actor.id === null) return null;
-    return this.deps.admins.telegramUserIdOf(scope, actor.id);
+    return this.deps.admins.telegramUserIdOf(scope, actor.id, tx);
   }
 
   private testInFlight(key: string) {

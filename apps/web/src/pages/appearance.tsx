@@ -4,6 +4,7 @@ import {
   APPEARANCE_ERROR_CODES,
   CUSTOM_EMOJI_ID_PATTERN,
   appearanceMarker,
+  isAppearanceSlot,
   type AppearanceBotView,
   type AppearanceSlot,
   type AppearanceSlotView,
@@ -143,6 +144,9 @@ export function AppearancePage({
   mayViewCategories = false,
   mayViewTemplates = false,
   mayEditTemplates = false,
+  mayViewBroadcasts = false,
+  initialSlot = null,
+  initialTarget = null,
 }: {
   denied: boolean;
   mayEdit: boolean;
@@ -150,6 +154,9 @@ export function AppearancePage({
   mayViewCategories?: boolean;
   mayViewTemplates?: boolean;
   mayEditTemplates?: boolean;
+  mayViewBroadcasts?: boolean;
+  initialSlot?: string | null;
+  initialTarget?: string | null;
 }) {
   const appearance = useQuery({
     queryKey: ['appearance'],
@@ -157,9 +164,11 @@ export function AppearancePage({
     enabled: !denied,
   });
   const view = appearance.data;
-  const [tab, setTab] = useState<AppearanceTab>('slots');
+  const [tab, setTab] = useState<AppearanceTab>(initialTarget ? 'bulk' : 'slots');
   const [missingIds, setMissingIds] = useState<readonly string[]>([]);
-  const [workbenches, setWorkbenches] = useState<ReadonlySet<AppearanceTab>>(() => new Set());
+  const [workbenches, setWorkbenches] = useState<ReadonlySet<AppearanceTab>>(
+    () => new Set(initialTarget ? ['bulk'] : []),
+  );
   const [drafts, setDrafts] = useState<Readonly<Record<string, SlotDraft>>>({});
   /*
    * The slot sheet's key lives here, with the drafts, because the sheet unmounts on close: a
@@ -168,7 +177,9 @@ export function AppearancePage({
    * slot is part of every key's payload, so one key never stands for two slots.
    */
   const slotSubmission = useSubmissionKey();
-  const [open, setOpen] = useState<AppearanceSlot | null>(null);
+  const [open, setOpen] = useState<AppearanceSlot | null>(
+    initialSlot !== null && isAppearanceSlot(initialSlot) ? initialSlot : null,
+  );
 
   const slots = view?.slots ?? [];
   const { rows: pageSlots, pager: slotPager } = usePagedRows(slots);
@@ -302,7 +313,12 @@ export function AppearancePage({
             )}
           </StateSwitch>
           <AppearanceModeCard mayEdit={mayEdit} />
-          <CustomEmojiLibrary mayEdit={mayEdit} mayViewTemplates={mayViewTemplates} />
+          <CustomEmojiLibrary
+            mayEdit={mayEdit}
+            mayViewTemplates={mayViewTemplates}
+            mayViewBroadcasts={mayViewBroadcasts}
+            mayViewCategories={mayViewCategories}
+          />
         </div>
         {/* UX Batch 01, item 2: its own reads, so an appearance failure does not hide it. */}
         <div hidden={tab !== 'colors'}>
@@ -322,6 +338,7 @@ export function AppearancePage({
               <div key={mode} hidden={tab !== mode}>
                 <AppearanceWorkbench
                   mode={mode}
+                  {...(initialTarget === null ? {} : { initialTarget })}
                   mayEdit={mayEdit}
                   mayViewCategories={mayViewCategories}
                   mayViewTemplates={mayViewTemplates}

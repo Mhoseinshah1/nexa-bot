@@ -1,9 +1,15 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   APPEARANCE_BACKUP_JSON_MAX_BYTES,
   CONTROL_ERROR_CODES,
   isAppearanceSlot,
+  inlineButtonAllowsEmojiCleanup,
+  INLINE_BUTTON_STYLES,
+  parsePastedEmojiLibrary,
+  CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES,
+  type CustomEmojiLibraryEntry,
+  type InlineButtonStyle,
   type DirectButtonIcon,
   type SessionResponse,
 } from '@nexa/contracts';
@@ -30,7 +36,11 @@ import {
   Ltr,
   useUnsavedChanges,
 } from '../ui/kit';
-import { bulkAppearanceTargets, reviewBulkAppearance } from './appearance-bulk';
+import {
+  bulkAppearanceTargets,
+  reviewBulkAppearance,
+  type BulkAppearanceMapping,
+} from './appearance-bulk';
 import {
   exportAppearance,
   parseAppearanceBackup,
@@ -39,10 +49,14 @@ import {
   type AppearanceChange,
   type AppearanceTransferSource,
 } from './appearance-transfer-model';
+import { AppearanceTestDelivery } from './appearance-test-delivery';
 import { ButtonEmojiFields } from './button-emoji-fields';
 import { downloadAppearanceJson } from './custom-emoji-library';
 import { messageFor } from './settings';
 
+function styleLabel(style: InlineButtonStyle) {
+  return t(`web.bb_style_${style}`);
+}
 const GROUPS = {
   main: 'web.appearance_workbench_main',
   inline: 'web.ib_title',
@@ -119,6 +133,7 @@ interface WorkbenchProps {
   readonly mayViewTemplates: boolean;
   readonly mayEditTemplates: boolean;
   readonly missingIds?: readonly string[];
+  readonly initialTarget?: string;
 }
 
 function appearanceSessionKey(session: SessionResponse | null | undefined): string {
@@ -150,6 +165,7 @@ function ScopedAppearanceWorkbench({
   mayViewTemplates,
   mayEditTemplates,
   missingIds = [],
+  initialTarget,
 }: WorkbenchProps) {
   const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
   const slots = useQuery({ queryKey: ['appearance'], queryFn: fetchAppearance });
@@ -188,10 +204,20 @@ function ScopedAppearanceWorkbench({
   const [writeKeys, setWriteKeys] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [confirmed, setConfirmed] = useState(false);
   const [icon, setIcon] = useState<DirectButtonIcon>();
-  const [group, setGroup] = useState<keyof typeof GROUPS>('main');
+  const [assignments, setAssignments] = useState<
+    ReadonlyMap<string, Partial<BulkAppearanceMapping>>
+  >(() => new Map());
+  const [paste, setPaste] = useState('');
+  const [pasted, setPasted] = useState<readonly CustomEmojiLibraryEntry[]>([]);
+  const [pasteInvalid, setPasteInvalid] = useState(false);
+  const [editingMapping, setEditingMapping] = useState<string>();
+  const initialGroup = initialTarget?.split(':')[0] ?? '';
+  const [group, setGroup] = useState<keyof typeof GROUPS>(
+    Object.hasOwn(GROUPS, initialGroup) ? (initialGroup as keyof typeof GROUPS) : 'main',
+  );
   const [filter, setFilter] = useState('');
-  const [search, setSearch] = useState('');
-  const [targets, setTargets] = useState<readonly string[]>([]);
+  const [search, setSearch] = useState(initialTarget ?? '');
+  const [targets, setTargets] = useState<readonly string[]>(initialTarget ? [initialTarget] : []);
   const [larger, setLarger] = useState(false);
   const [error, setError] = useState(false);
   const [results, setResults] = useState<
@@ -205,13 +231,26 @@ function ScopedAppearanceWorkbench({
     (!mayViewTemplates || templates.isSuccess);
   const queryError =
     settings.error ?? slots.error ?? menu.error ?? categories.error ?? templates.error;
-  const source: AppearanceTransferSource = {
-    settings: settings.data?.settings ?? [],
-    slots: slots.data?.slots ?? [],
-    menu: menu.data,
-    categoryIds: new Set(mayViewCategories ? categories.data?.categories.map(({ id }) => id) : []),
-    templates: mayViewTemplates ? (templates.data?.templates ?? []) : [],
-  };
+  const source = useMemo<AppearanceTransferSource>(
+    () => ({
+      settings: settings.data?.settings ?? [],
+      slots: slots.data?.slots ?? [],
+      menu: menu.data,
+      categoryIds: new Set(
+        mayViewCategories ? categories.data?.categories.map(({ id }) => id) : [],
+      ),
+      templates: mayViewTemplates ? (templates.data?.templates ?? []) : [],
+    }),
+    [
+      settings.data,
+      slots.data,
+      menu.data,
+      categories.data,
+      templates.data,
+      mayViewCategories,
+      mayViewTemplates,
+    ],
+  );
   const canWrite = (change: AppearanceChange) =>
     change.write?.kind === 'message'
       ? mayViewTemplates && mayEditTemplates
@@ -293,14 +332,23 @@ function ScopedAppearanceWorkbench({
   const chosen =
     review?.changes.filter((change) => sections.includes(change.id) && canWrite(change)) ?? [];
   useUnsavedChanges(
-    busy || (review !== null && chosen.length > 0) || (json !== '' && review === null),
+    busy ||
+      (review !== null && chosen.length > 0) ||
+      (json !== '' && review === null) ||
+      (mode === 'bulk' && (assignments.size > 0 || paste !== '') && review === null),
   );
   const toggle = (id: string, ids: readonly string[], checked: boolean) =>
     checked ? [...ids, id] : ids.filter((entry) => entry !== id);
-  const available =
-    mode === 'bulk' && ready
-      ? bulkAppearanceTargets(source, mayViewCategories ? (categories.data?.categories ?? []) : [])
-      : [];
+  const available = useMemo(
+    () =>
+      mode === 'bulk' && ready
+        ? bulkAppearanceTargets(
+            source,
+            mayViewCategories ? (categories.data?.categories ?? []) : [],
+          )
+        : [],
+    [mode, ready, source, mayViewCategories, categories.data],
+  );
   // An unanswered write may have moved the reviewed version itself. Retrying retains its
   // payload and idempotency key, so the server can return the original result.
   const canRetry = (id: string) => {
@@ -309,7 +357,24 @@ function ScopedAppearanceWorkbench({
       result?.ok === false && (!(result.error instanceof ApiError) || result.error.status >= 500)
     );
   };
-  const reviewedIdMissing = mode === 'bulk' && icon !== undefined && missingIds.includes(icon.id);
+  const reviewedIdMissing =
+    mode === 'bulk' &&
+    (review?.targets.some(
+      (target) =>
+        target.sections.some((section) => sections.includes(section)) &&
+        missingIds.includes(target.afterIcon),
+    ) ??
+      false);
+  const setMapping = (id: string, value: Partial<BulkAppearanceMapping>) => {
+    setAssignments((before) => new Map(before).set(id, value));
+    setReview(null);
+  };
+  const effective = new Map<string, BulkAppearanceMapping>();
+  for (const id of targets) {
+    const assignment = assignments.get(id);
+    const chosenIcon = assignment?.icon ?? icon;
+    if (chosenIcon !== undefined) effective.set(id, { ...assignment, icon: chosenIcon });
+  }
   const bulkStale =
     mode === 'bulk' &&
     ready &&
@@ -318,17 +383,23 @@ function ScopedAppearanceWorkbench({
       review.targets.some(
         (target) =>
           !target.unchanged &&
-          !canRetry(target.section) &&
-          sections.includes(target.section) &&
+          target.sections.some((section) => sections.includes(section) && !canRetry(section)) &&
           !available.some(
-            ({ id, label, ids, categoryEnding, categoryUpdatedAt }) =>
+            ({ id, label, ids, currentStyle, categoryEnding, categoryUpdatedAt }) =>
               id === target.id &&
               label === target.label &&
               ids[0] === target.beforeIcon &&
+              currentStyle === target.beforeStyle &&
               categoryEnding === target.categoryEnding &&
               categoryUpdatedAt === target.categoryUpdatedAt,
           ),
       ));
+  const incompleteBulk =
+    mode === 'bulk' &&
+    review !== null &&
+    review.targets.some(({ sections: needed }) =>
+      needed.some((id) => !review.changes.some((change) => change.id === id && canWrite(change))),
+    );
   const canApply =
     ready &&
     review !== null &&
@@ -336,6 +407,7 @@ function ScopedAppearanceWorkbench({
     scopeIsCurrent(review.scope) &&
     !reviewedIdMissing &&
     !bulkStale &&
+    !incompleteBulk &&
     chosen.length > 0;
   const matches = available.filter(
     ({ target, label, id, hasIcon, hasEmoji, ids }) =>
@@ -462,7 +534,7 @@ function ScopedAppearanceWorkbench({
             <input
               type="search"
               dir="rtl"
-              aria-label={t('web.emoji_library_search')}
+              aria-label={t('web.appearance_usage_search_targets')}
               value={search}
               onChange={(event) => {
                 setSearch(event.target.value);
@@ -512,24 +584,150 @@ function ScopedAppearanceWorkbench({
               setReview(null);
             }}
           />
-          {icon !== undefined && missingIds.includes(icon.id) && (
-            <Banner tone="warn">{t('web.appearance_emoji_missing_buttons')}</Banner>
-          )}
+          <Disclosure size="sm" summary={t('web.appearance_emoji_batch')}>
+            <textarea
+              dir="ltr"
+              maxLength={CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES}
+              aria-label={t('web.appearance_emoji_batch')}
+              value={paste}
+              onChange={(event) => {
+                setPaste(event.target.value);
+                setPasteInvalid(false);
+              }}
+            />
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy || paste.trim() === ''}
+              onClick={() => {
+                const entries = parsePastedEmojiLibrary(paste);
+                setPasteInvalid(entries === null);
+                if (entries !== null) {
+                  setPasted(entries);
+                  setPaste('');
+                }
+              }}
+            >
+              {t('web.appearance_usage_load_mappings')}
+            </Button>
+            {pasteInvalid && <Banner tone="warn">{t('web.appearance_emoji_invalid')}</Banner>}
+          </Disclosure>
+          {available
+            .filter(({ id }) => targets.includes(id))
+            .map(({ id, label, target }) => {
+              const assignment = assignments.get(id);
+              const mapping = effective.get(id);
+              return (
+                <div key={id} className="stack">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-expanded={editingMapping === id}
+                    onClick={() => setEditingMapping(editingMapping === id ? undefined : id)}
+                  >
+                    {t('web.appearance_usage_assign_mapping')} · {label.slice(0, 100)}
+                  </Button>
+                  {editingMapping === id && (
+                    <>
+                      {pasted.length > 0 && (
+                        <select
+                          aria-label={t('web.appearance_usage_assign_mapping')}
+                          disabled={busy}
+                          value={
+                            pasted.some(({ id }) => id === assignment?.icon?.id)
+                              ? (assignment?.icon?.id ?? '')
+                              : ''
+                          }
+                          onChange={(event) => {
+                            const entry = pasted.find(({ id }) => id === event.target.value);
+                            setMapping(id, {
+                              ...(assignment?.buttonStyle === undefined
+                                ? {}
+                                : { buttonStyle: assignment.buttonStyle }),
+                              ...(entry === undefined
+                                ? {}
+                                : { icon: { id: entry.id, fallback: entry.fallback } }),
+                            });
+                          }}
+                        >
+                          <option value="">{t('web.appearance_usage_shared_mapping')}</option>
+                          {pasted.map(({ id, fallback }) => (
+                            <option key={id} value={id}>
+                              {fallback} · {id}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <ButtonEmojiFields
+                        key={JSON.stringify(assignment?.icon)}
+                        value={assignment?.icon}
+                        label={label}
+                        editable={!busy}
+                        allowCleanup={
+                          target.kind !== 'payment' &&
+                          (target.kind !== 'inline' || inlineButtonAllowsEmojiCleanup(target.key))
+                        }
+                        onEdit={() => setReview(null)}
+                        onChange={(next) =>
+                          setMapping(id, {
+                            ...(assignment?.buttonStyle === undefined
+                              ? {}
+                              : { buttonStyle: assignment.buttonStyle }),
+                            ...(next === undefined ? {} : { icon: next }),
+                          })
+                        }
+                      />
+                      {target.kind !== 'message' && (
+                        <select
+                          aria-label={t('web.bb_style_title')}
+                          disabled={busy}
+                          value={assignment?.buttonStyle ?? ''}
+                          onChange={(event) => {
+                            const buttonStyle = INLINE_BUTTON_STYLES.find(
+                              (value) => value === event.target.value,
+                            );
+                            setMapping(id, {
+                              ...(assignment?.icon === undefined ? {} : { icon: assignment.icon }),
+                              ...(buttonStyle === undefined ? {} : { buttonStyle }),
+                            });
+                          }}
+                        >
+                          <option value="">{t('web.appearance_usage_keep_style')}</option>
+                          {INLINE_BUTTON_STYLES.map((value) => (
+                            <option key={value} value={value}>
+                              {styleLabel(value)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </>
+                  )}
+                  {mapping !== undefined && (
+                    <p>
+                      <Ltr>{mapping.icon.id}</Ltr> · {mapping.icon.fallback}
+                    </p>
+                  )}
+                  {mapping !== undefined && missingIds.includes(mapping.icon.id) && (
+                    <Banner tone="warn">{t('web.appearance_emoji_missing_buttons')}</Banner>
+                  )}
+                </div>
+              );
+            })}
           <Button
             type="button"
             disabled={
               !ready ||
               busy ||
-              icon === undefined ||
-              missingIds.includes(icon.id) ||
+              [...effective.values()].some(({ icon: item }) => missingIds.includes(item.id)) ||
+              effective.size !== targets.length ||
               targets.length === 0
             }
             onClick={() => {
-              if (icon === undefined) return;
               const result = reviewBulkAppearance(
                 source,
                 available.filter(({ id }) => targets.includes(id)),
-                icon,
+                effective,
               );
               const missing = targets.filter((id) => !available.some((target) => target.id === id));
               setPreview({
@@ -548,6 +746,9 @@ function ScopedAppearanceWorkbench({
       {review !== null && (
         <div className="stack">
           {bulkStale && <Banner tone="warn">{t('web.appearance_workbench_bulk_stale')}</Banner>}
+          {incompleteBulk && (
+            <Banner tone="warn">{t('web.appearance_usage_incomplete_batch')}</Banner>
+          )}
           {review.targets.map((target) => (
             <Disclosure key={target.id} size="sm" summary={target.label}>
               {target.sample && (
@@ -564,28 +765,67 @@ function ScopedAppearanceWorkbench({
                 {' → '}
                 {target.after} · <Ltr>{target.afterIcon}</Ltr>
               </div>
+              {target.beforeStyle !== undefined && target.afterStyle !== undefined && (
+                <p>
+                  {styleLabel(target.beforeStyle)} → {styleLabel(target.afterStyle)}
+                </p>
+              )}
               <div>
                 {t('web.appearance_ordinary_preview')} · {target.ordinary}
               </div>
+              {mayEdit &&
+                !bulkStale &&
+                !missingIds.includes(target.afterIcon) &&
+                target.sections.every(
+                  (section) => review.changes.find(({ id }) => id === section)?.write !== undefined,
+                ) && (
+                  <AppearanceTestDelivery
+                    preview={
+                      target.preview.kind === 'template'
+                        ? target.preview
+                        : {
+                            kind: target.preview.kind,
+                            rows: [
+                              [
+                                {
+                                  premium: target.after,
+                                  ordinary: target.ordinary,
+                                  customEmojiId: target.afterIcon,
+                                  ...(target.afterStyle === undefined
+                                    ? {}
+                                    : { style: target.afterStyle }),
+                                },
+                              ],
+                            ],
+                          }
+                    }
+                  />
+                )}
               {target.duplicate && <p className="small">{t('web.bb_icon_label_has_emoji')}</p>}
               {target.unchanged ? (
                 <p>{t(ISSUES.unchanged)}</p>
               ) : (
-                <Result result={results[target.section]} />
+                target.sections.map((section) => (
+                  <div key={section}>
+                    <span>{changeTitle(section)}</span> <Result result={results[section]} />
+                  </div>
+                ))
               )}
             </Disclosure>
           ))}
           {review.changes.map((change) => (
             <div key={change.id}>
               <label className="radio">
-                <input
-                  type="checkbox"
-                  checked={sections.includes(change.id)}
-                  disabled={busy || !canWrite(change) || results[change.id]?.ok === true}
-                  onChange={(event) =>
-                    setSections(toggle(change.id, sections, event.target.checked))
-                  }
-                />
+                {mode === 'backup' && (
+                  <input
+                    type="checkbox"
+                    checked={sections.includes(change.id)}
+                    disabled={busy || !canWrite(change) || results[change.id]?.ok === true}
+                    onChange={(event) =>
+                      setSections(toggle(change.id, sections, event.target.checked))
+                    }
+                  />
+                )}
                 <span>{changeTitle(change.id)}</span>
                 {change.issue !== undefined && <span>{t(ISSUES[change.issue])}</span>}
               </label>

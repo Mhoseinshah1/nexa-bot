@@ -1,4 +1,5 @@
 import {
+  APPEARANCE_TEST_REPLY_PREFIX,
   COMMERCE_ERROR_CODES,
   isNexaError,
   SERVICE_NOTE_CLEAR_TOKEN,
@@ -440,6 +441,17 @@ export class BotRuntime {
       readonly from: unknown;
     },
   ): Promise<BotTurnResult> {
+    const text = (input.update as { message?: { text?: unknown } } | null)?.message?.text;
+    if (typeof text === 'string' && text.startsWith(APPEARANCE_TEST_REPLY_PREFIX)) {
+      return {
+        intent: 'UNSUPPORTED',
+        arrival: null,
+        customerId: null,
+        replyKey: null,
+        orderId: null,
+        sent: 'NOT_ATTEMPTED',
+      };
+    }
     const command = intentOf(input.update, await this.menuFor(scope, input.update));
     const { intent } = command;
 

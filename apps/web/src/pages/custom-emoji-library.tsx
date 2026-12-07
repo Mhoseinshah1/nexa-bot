@@ -155,9 +155,13 @@ export function EmojiLibraryPicker({
 export function CustomEmojiLibrary({
   mayEdit,
   mayViewTemplates = false,
+  mayViewBroadcasts = false,
+  mayViewCategories = false,
 }: {
   readonly mayEdit: boolean;
   readonly mayViewTemplates?: boolean;
+  readonly mayViewBroadcasts?: boolean;
+  readonly mayViewCategories?: boolean;
 }) {
   const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
   const row = libraryRow(settings.data);
@@ -376,6 +380,9 @@ export function CustomEmojiLibrary({
         {exportBlocked && <Banner tone="warn">{t('web.emoji_library_export_private')}</Banner>}
         {draft.id !== '' && (
           <EmojiLibraryUsage
+            key={draft.id}
+            mayViewBroadcasts={mayViewBroadcasts}
+            mayViewCategories={mayViewCategories}
             id={draft.id}
             settings={settings.data}
             mayViewTemplates={mayViewTemplates}

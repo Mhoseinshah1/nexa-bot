@@ -52,6 +52,10 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
       'ON "panels" USING btree ("tenant_id","created_at","id") WHERE status <> \'ARCHIVED\'',
   },
   {
+    name: 'broadcasts_draft_emoji_usage_idx',
+    definition: 'ON "broadcasts" USING btree ("tenant_id","id") WHERE state = \'DRAFT\'',
+  },
+  {
     // The reply routing tombstone lookup is by tenant plus candidate text, regardless
     // of the age of a revision. The index contains only built-in menu label templates.
     name: 'template_revisions_menu_label_lookup_idx',

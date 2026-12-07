@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
 import {
+  BROADCAST_EMOJI_USAGE_PAGE,
+  appearanceMarkersIn,
+  type BroadcastEmojiUsageResponse,
   AUDIENCE_ERROR_CODES,
   BROADCAST_BODY_DEFINITION,
   BROADCAST_CAPTION_MAX_LENGTH,
@@ -221,6 +224,53 @@ export class BroadcastService {
   async get(scope: TenantContext, actor: ActorContext, id: string): Promise<BroadcastRecord> {
     await this.deps.guard.check(scope, actor, BROADCAST_VIEW);
     return this.require(scope, id);
+  }
+
+  async draftEmojiUsage(
+    scope: TenantContext,
+    actor: ActorContext,
+    id: string,
+    after: string | null,
+    slotsFor: () => Promise<ReadonlySet<string>>,
+  ): Promise<BroadcastEmojiUsageResponse> {
+    await this.deps.guard.check(scope, actor, BROADCAST_VIEW);
+    const slots = await slotsFor();
+    const rows = await this.deps.repository.draftEmojiPage(
+      scope,
+      after,
+      BROADCAST_EMOJI_USAGE_PAGE + 1,
+    );
+    const page = rows.slice(0, BROADCAST_EMOJI_USAGE_PAGE);
+    return {
+      drafts: page.flatMap((draft) => {
+        const usesBody =
+          !isSourcedBroadcastKind(draft.contentKind) &&
+          appearanceMarkersIn(draft.body).some(
+            (marker) => parseCustomEmojiMarkerBody(marker)?.id === id || slots.has(marker),
+          );
+        const buttons = draft.buttons.flatMap((button, index) =>
+          button.customEmojiId === id ||
+          (button.appearanceSlot !== undefined && slots.has(button.appearanceSlot))
+            ? [{ index: index + 1, label: button.label }]
+            : [],
+        );
+        return usesBody || buttons.length > 0
+          ? [
+              {
+                id: draft.id,
+                title: draft.title,
+                body: usesBody
+                  ? draft.contentKind === 'TEXT'
+                    ? ('TEXT' as const)
+                    : ('CAPTION' as const)
+                  : null,
+                buttons,
+              },
+            ]
+          : [];
+      }),
+      next: rows.length > page.length ? (page.at(-1)?.id ?? null) : null,
+    };
   }
 
   async list(

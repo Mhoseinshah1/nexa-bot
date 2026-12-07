@@ -7,6 +7,11 @@ import {
   APPEARANCE_REVIEW_SESSION_HEADER,
   APPEARANCE_ROUTES,
   APPEARANCE_SLOTS,
+  APPEARANCE_TEST_REPLY_PREFIX,
+  BROADCAST_ROUTES,
+  BROADCAST_EMOJI_USAGE_PAGE,
+  appearanceDeliveryResponseSchema,
+  broadcastEmojiUsageResponseSchema,
   AUTH_ROUTES,
   BOT_MENU_BUILDER_ROUTES,
   CONTROL_ERROR_CODES,
@@ -143,7 +148,15 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
         const raw = Buffer.concat(chunks).toString('utf8');
-        answer(request, response, raw === '' ? {} : (JSON.parse(raw) as Record<string, unknown>));
+        answer(
+          request,
+          response,
+          raw === ''
+            ? {}
+            : request.headers['content-type']?.startsWith('multipart/form-data')
+              ? { multipart: raw }
+              : (JSON.parse(raw) as Record<string, unknown>),
+        );
       });
     });
     await new Promise<void>((resolve) => telegram.listen(0, '127.0.0.1', resolve));
@@ -253,6 +266,186 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
         }),
     };
   }
+
+  it('delivers selected unsaved appearances to the linked administrator without changing settings or eligibility', async () => {
+    const cookie = await cookieFor('owner', 'the-owners-real-password');
+    const before = await view(cookie);
+    const session = sessionResponseSchema.parse((await get(AUTH_ROUTES.session, cookie)).json());
+    const headers = {
+      origin: ORIGIN,
+      cookie,
+      [APPEARANCE_REVIEW_SESSION_HEADER]: session.appearanceReviewSession,
+    };
+    const send = (payload: unknown, chosenHeaders = headers) =>
+      inject({
+        method: 'POST',
+        url: `${API_PREFIX}${APPEARANCE_ROUTES.deliverPreview}`,
+        headers: chosenHeaders,
+        payload,
+      });
+    const label = { premium: 'خرید', ordinary: '⚡ خرید', customEmojiId: ID, style: 'primary' };
+    const inline = { kind: 'inline', rows: [[label]] };
+    const request = {
+      idempotencyKey: 'appearance-draft-inline-1',
+      botInstanceId: BOT_A1,
+      ordinary: false,
+      preview: inline,
+    };
+    const replacement = await cookieFor('owner', 'the-owners-real-password');
+    expect((await send(request, { ...headers, cookie: replacement })).statusCode).toBe(403);
+    expect((await send({ ...request, botInstanceId: BOT_B1 })).statusCode).toBe(412);
+    expect((await send({ ...request, chatId: '900' })).statusCode).toBe(400);
+    expect(calls).toEqual([]);
+
+    await api.container.database.db.execute(sql`
+      UPDATE bot_instances SET keyboard_emoji_eligible = true WHERE id = ${BOT_A1}
+    `);
+    const first = await send(request);
+    expect(appearanceDeliveryResponseSchema.parse(first.json())).toEqual({
+      outcome: 'SENT',
+      ordinary: false,
+    });
+    expect(calls[0]?.body).toMatchObject({
+      chat_id: OPERATOR_TELEGRAM_ID,
+      reply_markup: {
+        inline_keyboard: [
+          [
+            {
+              text: 'خرید',
+              icon_custom_emoji_id: ID,
+              style: 'primary',
+              copy_text: { text: expect.any(String) },
+            },
+          ],
+        ],
+      },
+    });
+    expect(JSON.stringify(calls[0])).not.toContain('callback_data');
+    expect((await send(request)).json()).toEqual(first.json());
+    expect((await send({ ...request, ordinary: true })).statusCode).toBe(409);
+    expect(calls).toHaveLength(1);
+
+    const reply = await send({
+      ...request,
+      idempotencyKey: 'appearance-draft-reply-1',
+      ordinary: true,
+      preview: { ...inline, kind: 'reply' },
+    });
+    expect(appearanceDeliveryResponseSchema.parse(reply.json())).toMatchObject({
+      outcome: 'SENT',
+      ordinary: true,
+    });
+    expect(calls[1]?.body).toMatchObject({
+      reply_markup: {
+        is_persistent: false,
+        keyboard: [
+          [
+            {
+              text: `${APPEARANCE_TEST_REPLY_PREFIX}⚡ خرید`,
+              style: 'primary',
+            },
+          ],
+        ],
+      },
+    });
+    expect(JSON.stringify(calls[1])).not.toContain('icon_custom_emoji_id');
+
+    const template = {
+      kind: 'template',
+      key: 'bot.start.welcome',
+      body: `🎁 {firstName} {icon:${ID}:⚡}`,
+    };
+    const welcome = await send({
+      ...request,
+      idempotencyKey: 'appearance-draft-welcome-1',
+      preview: template,
+    });
+    expect(appearanceDeliveryResponseSchema.parse(welcome.json())).toEqual({
+      outcome: 'SENT',
+      ordinary: true,
+    });
+    expect(calls[2]?.body.text).toContain('🎁 نمونه ⚡');
+    expect(calls[2]?.body).not.toHaveProperty('entities');
+    const caption = await send({
+      ...request,
+      idempotencyKey: 'appearance-draft-caption-1',
+      preview: { ...template, caption: true },
+    });
+    expect(appearanceDeliveryResponseSchema.parse(caption.json())).toEqual({
+      outcome: 'SENT',
+      ordinary: true,
+    });
+    expect(calls[3]?.method).toBe('sendDocument');
+    expect(calls[3]?.body.multipart).toContain('appearance-preview.txt');
+    expect(calls[3]?.body.multipart).toContain('🎁 نمونه ⚡');
+    const after = await view(cookie);
+    expect(after.slots).toEqual(before.slots);
+    expect(after.bots.find(({ id }) => id === BOT_A1)).toMatchObject({
+      customEmojiTest: null,
+      keyboardEmojiEligible: true,
+    });
+  });
+
+  it('finds specific saved draft caption and button references after a full empty page with tenant isolation', async () => {
+    const cookie = await cookieFor('owner', 'the-owners-real-password');
+    await save(cookie, 'payment', { customEmojiId: ID, enabled: true, expectedVersion: null });
+    const payload = {
+      idempotencyKey: 'appearance-usage-draft-local-1',
+      title: 'Visible draft',
+      contentKind: 'PHOTO',
+      body: `{icon:${ID}:⚡}`,
+      buttons: [
+        {
+          label: 'Stored slot',
+          action: 'CATALOG',
+          appearanceSlot: 'payment',
+          customEmojiId: '4996984691283199142',
+        },
+        { label: 'Stored id', url: 'https://example.test', customEmojiId: ID },
+      ],
+      audience: { version: 1 },
+    } as const;
+    const created = await post(BROADCAST_ROUTES.create, cookie, payload);
+    expect(created.statusCode).toBe(201);
+    const draftId = created.json().broadcast.id as string;
+    await api.container.broadcasts.create(tenantB, adminActorFor(ownerB), {
+      ...payload,
+      idempotencyKey: 'appearance-usage-draft-foreign-1',
+      title: 'Other tenant',
+    });
+    await api.container.database.db.execute(sql`
+      INSERT INTO broadcasts (id, tenant_id, title, state, content_kind, body, buttons,
+        audience_definition, audience_hash, version, created_at, updated_at)
+      SELECT ('00000000-0000-7000-8000-' || lpad(serial::text, 12, '0'))::uuid,
+        tenant_id, 'Other draft', 'DRAFT', 'TEXT', 'Nothing to match', '[]'::jsonb,
+        audience_definition, audience_hash, 1, now(), now()
+      FROM broadcasts CROSS JOIN generate_series(1, ${BROADCAST_EMOJI_USAGE_PAGE}) AS serial
+      WHERE id = ${draftId}
+    `);
+    const url = `${BROADCAST_ROUTES.emojiUsage}?id=${ID}`;
+    const first = broadcastEmojiUsageResponseSchema.parse((await get(url, cookie)).json());
+    expect(first).toMatchObject({ drafts: [], next: expect.any(String) });
+    expect(
+      broadcastEmojiUsageResponseSchema.parse(
+        (await get(`${url}&after=${first.next}`, cookie)).json(),
+      ),
+    ).toEqual({
+      drafts: [
+        {
+          id: draftId,
+          title: payload.title,
+          body: 'CAPTION',
+          buttons: [
+            { index: 1, label: 'Stored slot' },
+            { index: 2, label: 'Stored id' },
+          ],
+        },
+      ],
+      next: null,
+    });
+    expect((await get(`${BROADCAST_ROUTES.emojiUsage}?id=foo`, cookie)).statusCode).toBe(400);
+    expect(calls).toEqual([]);
+  });
 
   it('refuses all four appearance workbench writes when a different cookie replaces the reviewed session', async () => {
     const cookie = await cookieFor('owner', 'the-owners-real-password');

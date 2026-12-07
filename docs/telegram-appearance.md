@@ -93,3 +93,35 @@ or tag metadata, or more than 100 entries, and may show their default empty libr
 revisions during rollback. Rolling forward restores their use. If the older version must keep
 the explicit menu, publish a compatible layout without the new fields before rolling back and
 retain a Phase 2 appearance export for forward recovery.
+
+## Find usages and test a draft
+
+Open **کاربردهای ایموجی انتخاب‌شده** to find the individual slot, draft or published menu
+button, inline button, payment method, category, template, or saved broadcast text,
+caption or button. Links open the relevant editor or the published menu view. Broadcasts
+require both appearance and broadcast read access. Browse the next page even when the
+current one has no matches. Each request examines at most 81 draft rows through a
+tenant-and-ID partial index. It reads no audience, recipient, media or customer records.
+
+In the bulk editor, choose up to 60 targets. Assign a shared emoji or give each target
+its own ID and fallback. Paste up to 500 Telegram emoji expressions and select one for
+each target. Each button can keep its current style or use a Telegram-native style.
+Review both rendering modes and confirm the batch. A target that changes two settings
+shows each result. A concurrent change can reject one setting even after another has
+committed. Review the refreshed settings before retrying a conflict.
+
+Use **آزمون این پیش‌نمایش در تلگرام** in the menu builder, the template editor or a reviewed
+bulk target. Choose an active bot of the current tenant. The API resolves your linked
+administrator chat, uses synthetic placeholder values and leaves drafts and live
+appearance unchanged. A caption uses a synthetic text attachment. Inline test buttons
+copy a fixed test label. Native reply buttons must send text back to Telegram, so a
+reserved test command makes these taps inert. Use /start to bring back the normal reply
+keyboard. The bot applies its independently verified text and keyboard capabilities.
+A button or text icon Telegram explicitly refuses can be retried once with ordinary
+glyphs. A timeout is reported as uncertain. Telegram clients control the final layout,
+animation and available styles.
+
+The draft-usage lookup adds one concurrent, nonunique index. It can remain during rollback.
+The selected payment method IDs and styles keep their existing storage format. Its new ordinary
+fallback lives with Phase 2 appearance settings and applies only while the matching method
+and ID are active. v1.3.2 still reads the payment IDs and styles on rollback.

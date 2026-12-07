@@ -56,6 +56,12 @@ export class AppearanceController {
     return this.container.appearance.resetSlot(scope, actor, slot, body);
   }
 
+  @Post(APPEARANCE_ROUTES.deliverPreview)
+  async deliverPreview(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAppearanceWrite(this.container, request);
+    return this.container.appearance.deliverPreview(scope, actor, body);
+  }
+
   /** A POST because it sends to Telegram and records what happened. */
   @Post(APPEARANCE_ROUTES.test)
   async test(

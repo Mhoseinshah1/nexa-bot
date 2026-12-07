@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import {
@@ -139,6 +139,113 @@ describe('bulk appearance review', () => {
     ]);
     const unchangedOnly = targets.filter(({ id }) => id === 'inline:wallet.open');
     expect(reviewBulkAppearance(source, unchangedOnly, next).changes).toEqual([]);
+  });
+
+  it('assigns two pasted emoji and different styles without changing the unselected inline button', async () => {
+    const menu = builderView();
+    const settings = [
+      setting({ key: BUTTON_SETTING, value: DEFAULT_BUTTON_EMOJI_APPEARANCE, version: 5 }),
+      setting({ key: 'bot.inline_buttons', value: { 'wallet.history': 'danger' }, version: 7 }),
+    ];
+    const api = stubApi([
+      { url: '/appearance', body: { slots: [], bots: [], operatorTelegramBound: false } },
+      { url: BOT_MENU_BUILDER_ROUTES.view, body: menu },
+      { url: '/settings', body: { settings } },
+      ...settings.map((row) => ({
+        url: `/settings/${row.key}`,
+        method: 'POST',
+        body: { changed: true, setting: row },
+      })),
+    ]);
+    renderPage(
+      <AppearanceWorkbench
+        mode="bulk"
+        mayEdit
+        mayEditTemplates={false}
+        mayViewCategories={false}
+        mayViewTemplates={false}
+      />,
+      appearanceReviewSessionFixture(),
+    );
+    fireEvent.change(screen.getByLabelText(t('web.appearance_workbench_group')), {
+      target: { value: 'inline' },
+    });
+    const search = screen.getByRole('searchbox', {
+      name: t('web.appearance_usage_search_targets'),
+    });
+    const selectTarget = async (id: string) => {
+      fireEvent.change(search, { target: { value: id } });
+      const row = await screen.findByRole('checkbox');
+      const label = row.closest('label')?.textContent ?? '';
+      fireEvent.click(row);
+      return label;
+    };
+    const wallet = await selectTarget('inline:wallet.open');
+    const catalog = await selectTarget('inline:catalog.open');
+    const disclosure = screen.getByText(t('web.appearance_emoji_batch')).closest('details');
+    expect(disclosure).not.toBeNull();
+    disclosure!.open = true;
+    fireEvent(disclosure!, new Event('toggle'));
+    fireEvent.change(screen.getByRole('textbox', { name: t('web.appearance_emoji_batch') }), {
+      target: {
+        value: `![⚡](tg://emoji?id=${ID})
+![🚀](tg://emoji?id=${OLD_ID})`,
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: t('web.appearance_usage_load_mappings') }));
+    const assign = (label: string, id: string, style: string) => {
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: `${t('web.appearance_usage_assign_mapping')} · ${label}`,
+        }),
+      );
+      fireEvent.change(screen.getByLabelText(t('web.appearance_usage_assign_mapping')), {
+        target: { value: id },
+      });
+      fireEvent.change(screen.getByLabelText(t('web.bb_style_title')), {
+        target: { value: style },
+      });
+    };
+    assign(wallet, ID, 'primary');
+    assign(catalog, OLD_ID, 'success');
+    fireEvent.click(
+      screen.getByRole('button', { name: new RegExp(t('web.appearance_workbench_review')) }),
+    );
+    expect(api.calls.filter(({ method }) => method === 'POST')).toEqual([]);
+    fireEvent.click(
+      screen.getByRole('button', { name: new RegExp(t('web.appearance_workbench_apply')) }),
+    );
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: t('web.appearance_workbench_apply'),
+      }),
+    );
+    await waitFor(() =>
+      expect(api.calls.filter(({ method }) => method === 'POST')).toHaveLength(2),
+    );
+    const writes = api.calls.filter(({ method }) => method === 'POST');
+    expect(writes.map(({ body }) => body)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          expectedVersion: 7,
+          value: {
+            'wallet.history': 'danger',
+            'wallet.open': 'primary',
+            'catalog.open': 'success',
+          },
+        }),
+        expect.objectContaining({
+          expectedVersion: 5,
+          value: {
+            ...DEFAULT_BUTTON_EMOJI_APPEARANCE,
+            inline: {
+              'wallet.open': { mode: 'CUSTOM', icon: { id: ID, fallback: '⚡' } },
+              'catalog.open': { mode: 'CUSTOM', icon: { id: OLD_ID, fallback: '🚀' } },
+            },
+          },
+        }),
+      ]),
+    );
   });
 
   it('blocks an open confirmation when eligibility or the reviewed revision changes', async () => {

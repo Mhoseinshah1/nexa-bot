@@ -6912,8 +6912,8 @@ export function createContainer(
       ];
     },
     admins: {
-      telegramUserIdOf: async (scope, adminId) =>
-        (await admins.findById(scope, adminId as AdminId))?.telegramUserId ?? null,
+      telegramUserIdOf: async (scope, adminId, tx) =>
+        (await admins.findById(scope, adminId as AdminId, tx))?.telegramUserId ?? null,
     },
     guard,
     uow,

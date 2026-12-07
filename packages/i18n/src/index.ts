@@ -446,6 +446,29 @@ export function closeGaps(line: string): string {
     .trim();
 }
 
+/** Render editor previews without resolving a customer, service, order or payment. */
+export function renderAppearancePreview(definition: TemplateDefinition, body: string): string {
+  const values: Record<string, TemplateValue> = {};
+  for (const { token, type } of definition.placeholders) {
+    switch (type) {
+      case 'STRING':
+        values[token] = 'نمونه';
+        break;
+      case 'MONEY':
+        values[token] = money(1250000n, 'IRR');
+        break;
+      case 'TIME':
+      case 'DATE':
+      case 'DATETIME':
+        values[token] = new Date('2026-01-15T12:00:00Z');
+        break;
+      default:
+        values[token] = 30;
+    }
+  }
+  return renderTemplateBody(definition, body, values);
+}
+
 /**
  * Renders one body against one key's declaration.
  *

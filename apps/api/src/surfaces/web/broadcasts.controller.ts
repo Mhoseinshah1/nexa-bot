@@ -4,6 +4,8 @@ import { z } from 'zod';
 import {
   API_PREFIX,
   BROADCAST_PAGE_DEFAULT,
+  BROADCAST_ROUTES,
+  broadcastEmojiUsageQuerySchema,
   broadcastListQuerySchema,
   broadcastRecipientListQuerySchema,
   createBroadcastRequestSchema,
@@ -52,6 +54,15 @@ const EMPTY_COUNTS: BroadcastCounts = {
 @Controller(`${API_PREFIX}/broadcasts`)
 export class BroadcastsController {
   constructor(@Inject(CONTAINER) private readonly container: Container) {}
+
+  @Get(BROADCAST_ROUTES.emojiUsage.slice('/broadcasts'.length))
+  async emojiUsage(@Req() request: FastifyRequest, @Query() raw: Record<string, unknown>) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { id, after } = broadcastEmojiUsageQuerySchema.parse(singleValued(raw));
+    return this.container.broadcasts.draftEmojiUsage(scope, actor, id, after ?? null, () =>
+      this.container.appearance.emojiUsageSlots(scope, actor, id),
+    );
+  }
 
   @Get()
   async list(
