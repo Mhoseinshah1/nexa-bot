@@ -10,6 +10,7 @@ import {
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
+import { authenticateAppearanceWrite } from './appearance-review-session.js';
 
 /**
  * «ظاهر ربات» over HTTP (Premium UI), at `/appearance`.
@@ -41,7 +42,7 @@ export class AppearanceController {
     @Param('slot') slot: string,
     @Body() body: unknown,
   ): Promise<AppearanceSlotMutationResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor } = await authenticateAppearanceWrite(this.container, request);
     return this.container.appearance.saveSlot(scope, actor, slot, body);
   }
 

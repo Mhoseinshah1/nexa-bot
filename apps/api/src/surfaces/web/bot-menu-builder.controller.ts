@@ -9,6 +9,7 @@ import {
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
+import { authenticateAppearanceWrite } from './appearance-review-session.js';
 
 /**
  * Round T — the button builder at `/bot-menu/builder` (`docs/round-t-button-builder-audit.md`
@@ -36,7 +37,7 @@ export class BotMenuBuilderController {
     @Req() request: FastifyRequest,
     @Body() body: unknown,
   ): Promise<MainMenuBuilderMutationResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor } = await authenticateAppearanceWrite(this.container, request);
     return this.container.botMenuBuilder.saveDraft(scope, actor, body);
   }
 

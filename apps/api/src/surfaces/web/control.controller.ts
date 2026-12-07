@@ -31,6 +31,7 @@ import { CONTAINER, type Container } from '../../container.js';
 import { singleValued } from './query.js';
 import { ReadinessProbe } from './readiness.probe.js';
 import { authenticateAdmin } from './authenticated-request.js';
+import { authenticateAppearanceWrite } from './appearance-review-session.js';
 import type { ResolvedSetting } from '../../modules/control/settings/application/settings-resolver.js';
 import type { ResolvedFeatureFlag } from '../../modules/control/features/application/feature-flags.service.js';
 import type { TemplateView } from '../../modules/control/templates/application/template-management.service.js';
@@ -107,7 +108,7 @@ export class ControlController {
     @Param('key') key: string,
     @Body() body: unknown,
   ): Promise<SettingWriteResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor } = await authenticateAppearanceWrite(this.container, request);
     const result = await this.container.settingsService.set(scope, actor, {
       ...(body as Record<string, unknown>),
       key,
@@ -184,7 +185,7 @@ export class ControlController {
     @Param('key') key: string,
     @Body() body: unknown,
   ): Promise<TemplateWriteResponse> {
-    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { scope, actor } = await authenticateAppearanceWrite(this.container, request);
     const result = await this.container.templatesService.set(scope, actor, {
       ...(body as Record<string, unknown>),
       key,

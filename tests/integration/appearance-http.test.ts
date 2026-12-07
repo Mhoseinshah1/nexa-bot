@@ -4,15 +4,20 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   API_PREFIX,
   APPEARANCE_ERROR_CODES,
+  APPEARANCE_REVIEW_SESSION_HEADER,
   APPEARANCE_ROUTES,
   APPEARANCE_SLOTS,
   AUTH_ROUTES,
+  BOT_MENU_BUILDER_ROUTES,
   CONTROL_ERROR_CODES,
   CONTROL_ROUTES,
+  DEFAULT_EXPLICIT_MAIN_MENU,
   SESSION_COOKIE_NAME,
   appearanceResponseSchema,
   appearanceSlotMutationResponseSchema,
   appearanceTestResponseSchema,
+  botMenuBuilderResponseSchema,
+  sessionResponseSchema,
   type BotInstanceId,
   type TenantContext,
 } from '@nexa/contracts';
@@ -248,6 +253,74 @@ describe('the bot appearance over HTTP and the messenger (Premium UI)', () => {
         }),
     };
   }
+
+  it('refuses all four appearance workbench writes when a different cookie replaces the reviewed session', async () => {
+    const cookie = await cookieFor('owner', 'the-owners-real-password');
+    // Same actor, tenant and permissions. Only the authenticated session changed.
+    const replacement = await cookieFor('owner', 'the-owners-real-password');
+    const session = sessionResponseSchema.parse((await get(AUTH_ROUTES.session, cookie)).json());
+    const next = sessionResponseSchema.parse((await get(AUTH_ROUTES.session, replacement)).json());
+    expect(next.admin.id).toBe(session.admin.id);
+    expect(next.appearanceReviewSession).toMatch(/^[0-9a-f]{64}$/u);
+    expect(session.appearanceReviewSession).toMatch(/^[0-9a-f]{64}$/u);
+    expect(next.appearanceReviewSession).not.toBe(session.appearanceReviewSession);
+    const { draft } = botMenuBuilderResponseSchema.parse(
+      (await get(BOT_MENU_BUILDER_ROUTES.view, cookie)).json(),
+    );
+
+    const writes = [
+      {
+        method: 'POST',
+        path: APPEARANCE_ROUTES.slot('payment'),
+        body: { customEmojiId: ID, enabled: true, expectedVersion: null },
+      },
+      {
+        method: 'POST',
+        path: CONTROL_ROUTES.setting('bot.inline_buttons'),
+        body: { value: { 'wallet.open': 'primary' }, expectedVersion: null },
+      },
+      {
+        method: 'PUT',
+        path: BOT_MENU_BUILDER_ROUTES.draft,
+        body: {
+          layout: {
+            ...DEFAULT_EXPLICIT_MAIN_MENU,
+            buttons: DEFAULT_EXPLICIT_MAIN_MENU.buttons.map((button) =>
+              button.button === 'wallet' ? { ...button, style: 'danger' } : button,
+            ),
+          },
+          expectedDraftVersion: draft.version,
+          legacyBaselineVersion: draft.legacyBaselineVersion,
+        },
+      },
+      {
+        method: 'POST',
+        path: CONTROL_ROUTES.template('bot.order.settled'),
+        body: { body: 'پرداخت شما تأیید شد.', expectedVersion: null, expectedRevision: null },
+      },
+    ];
+    for (const [index, { method, path, body }] of writes.entries()) {
+      const request = (sessionCookie: string) =>
+        inject({
+          method,
+          url: `${API_PREFIX}${path}`,
+          headers: {
+            origin: ORIGIN,
+            cookie: sessionCookie,
+            [APPEARANCE_REVIEW_SESSION_HEADER]: session.appearanceReviewSession,
+          },
+          payload: { ...body, idempotencyKey: `appearance-reviewed-session-${index}` },
+        });
+      const refused = await request(replacement);
+      expect(refused.statusCode, path).toBe(403);
+      expect(refused.json()).toMatchObject({
+        error: { code: CONTROL_ERROR_CODES.APPEARANCE_REVIEW_SESSION_CHANGED },
+      });
+      const saved = await request(cookie);
+      expect(saved.statusCode, `${path} ${saved.body}`).toBeLessThan(300);
+      expect(saved.json()).toMatchObject({ changed: true });
+    }
+  });
 
   it('lists every slot as the catalogue fallback, saves one against its version, refuses a stale save, and resets it', async () => {
     const owner = await cookieFor('owner', 'the-owners-real-password');

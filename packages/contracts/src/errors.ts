@@ -562,6 +562,7 @@ export const CONTROL_ERROR_CODES = {
   UNKNOWN_KEY: 'control.unknown_key',
   INVALID_VALUE: 'control.invalid_value',
   VERSION_CONFLICT: 'control.version_conflict',
+  APPEARANCE_REVIEW_SESSION_CHANGED: 'control.appearance_review_session_changed',
   /** A template body that would ship a broken message to customers. */
   TEMPLATE_INVALID: 'control.template_invalid',
   /** A revert with nothing to revert: this tenant has no override of the key. */
