@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   APPEARANCE_BACKUP_JSON_MAX_BYTES,
   isAppearanceSlot,
   type DirectButtonIcon,
+  type SessionResponse,
 } from '@nexa/contracts';
 import {
   ApiError,
@@ -66,6 +67,10 @@ type PreviewTarget = ReturnType<typeof reviewBulkAppearance>['perTarget'][number
 interface Review {
   readonly changes: readonly AppearanceChange[];
   readonly targets: readonly PreviewTarget[];
+}
+interface ReviewScope {
+  readonly lifetime: number;
+  readonly session: string;
 }
 
 function reviewedWriteIsCurrent(change: AppearanceChange, source: AppearanceTransferSource) {
@@ -133,8 +138,29 @@ export function AppearanceWorkbench({
     enabled: mayViewTemplates,
   });
   const client = useQueryClient();
+  const reviewLifetime = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      reviewLifetime.current += 1;
+    },
+    [mode, mayEdit, mayViewCategories, mayViewTemplates, mayEditTemplates],
+  );
+  const sessionScope = () => {
+    const session = client.getQueryData<SessionResponse | null>(['session']);
+    return JSON.stringify([
+      session?.admin.id,
+      session?.expiresAt,
+      session?.impersonation?.ownerUsername,
+    ]);
+  };
+  const currentScope = (): ReviewScope => ({
+    lifetime: reviewLifetime.current,
+    session: sessionScope(),
+  });
+  const scopeIsCurrent = (scope: ReviewScope) =>
+    scope.lifetime === reviewLifetime.current && scope.session === sessionScope();
   const [json, setJson] = useState('');
-  const [review, setReview] = useState<Review | null>(null);
+  const [review, setReview] = useState<(Review & { scope: ReviewScope }) | null>(null);
   const [sections, setSections] = useState<readonly string[]>([]);
   const [writeKeys, setWriteKeys] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [confirmed, setConfirmed] = useState(false);
@@ -167,9 +193,10 @@ export function AppearanceWorkbench({
     change.write?.kind === 'message'
       ? mayViewTemplates && mayEditTemplates
       : mayEdit && change.write !== undefined;
-  const setPreview = (value: Review) => {
+  const setPreview = (value: Review, scope = currentScope()) => {
+    if (!scopeIsCurrent(scope)) return;
     setConfirmed(false);
-    setReview(value);
+    setReview({ ...value, scope });
     setSections(value.changes.filter(canWrite).map(({ id }) => id));
     setWriteKeys(
       new Map(value.changes.filter(canWrite).map(({ id }) => [id, crypto.randomUUID()])),
@@ -180,23 +207,30 @@ export function AppearanceWorkbench({
     mutationFn: async (input: {
       changes: readonly AppearanceChange[];
       keys: ReadonlyMap<string, string>;
+      scope: ReviewScope;
     }) => {
       for (const change of input.changes) {
+        // Each request uses the current session cookie. Let the submitted write settle,
+        // but never send another section after the workbench or its session changes.
+        if (!scopeIsCurrent(input.scope)) return;
         if (change.write === undefined) continue;
         const key = input.keys.get(change.id);
         if (key === undefined) continue;
         try {
           await writeAppearance(change.write, key);
+          if (!scopeIsCurrent(input.scope)) return;
           setResults((before) => ({ ...before, [change.id]: { ok: true } }));
           setSections((before) => before.filter((id) => id !== change.id));
         } catch (cause) {
+          if (!scopeIsCurrent(input.scope)) return;
           setResults((before) => ({ ...before, [change.id]: { ok: false, error: cause } }));
           if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) break;
         }
       }
     },
-    onSettled: async () => {
-      setConfirmed(false);
+    onSettled: async (_result, _error, input) => {
+      if (input.scope.session !== sessionScope()) return;
+      if (input.scope.lifetime === reviewLifetime.current) setConfirmed(false);
       await Promise.all(
         ['settings', 'appearance', 'bot-menu-builder', 'templates'].map((key) =>
           client.invalidateQueries({ queryKey: [key] }),
@@ -205,11 +239,13 @@ export function AppearanceWorkbench({
     },
   });
   const read = useMutation({
-    mutationFn: async (text: string) => {
+    mutationFn: async ({ text, scope }: { text: string; scope: ReviewScope }) => {
       const pack = parseAppearanceBackup(text);
-      setPreview({ changes: await previewAppearanceRestore(source, pack), targets: [] });
+      setPreview({ changes: await previewAppearanceRestore(source, pack), targets: [] }, scope);
     },
-    onError: () => setError(true),
+    onError: (_error, { scope }) => {
+      if (scopeIsCurrent(scope)) setError(true);
+    },
   });
   const download = useMutation({
     mutationFn: async () => {
@@ -258,7 +294,13 @@ export function AppearanceWorkbench({
               categoryUpdatedAt === target.categoryUpdatedAt,
           ),
       ));
-  const canApply = ready && !reviewedIdMissing && !bulkStale && chosen.length > 0;
+  const canApply =
+    ready &&
+    review !== null &&
+    scopeIsCurrent(review.scope) &&
+    !reviewedIdMissing &&
+    !bulkStale &&
+    chosen.length > 0;
   const matches = available.filter(
     ({ target, label, id, hasIcon, hasEmoji, ids }) =>
       target.kind === group &&
@@ -309,12 +351,16 @@ export function AppearanceWorkbench({
                   setReview(null);
                   setError(file.size > APPEARANCE_BACKUP_JSON_MAX_BYTES);
                   if (file.size <= APPEARANCE_BACKUP_JSON_MAX_BYTES) {
+                    const scope = currentScope();
                     void file.text().then(
                       (text) => {
+                        if (!scopeIsCurrent(scope)) return;
                         setJson(text);
-                        read.mutate(text);
+                        read.mutate({ text, scope });
                       },
-                      () => setError(true),
+                      () => {
+                        if (scopeIsCurrent(scope)) setError(true);
+                      },
                     );
                   }
                 }}
@@ -337,7 +383,7 @@ export function AppearanceWorkbench({
                 onClick={() => {
                   setError(false);
                   setReview(null);
-                  read.mutate(json);
+                  read.mutate({ text: json, scope: currentScope() });
                 }}
               >
                 {t('web.appearance_workbench_review')}
@@ -534,8 +580,8 @@ export function AppearanceWorkbench({
                 if (!commit.isPending) setConfirmed(false);
               }}
               onConfirm={() => {
-                if (!commit.isPending && canApply)
-                  commit.mutate({ changes: chosen, keys: writeKeys });
+                if (!commit.isPending && canApply && scopeIsCurrent(review.scope))
+                  commit.mutate({ changes: chosen, keys: writeKeys, scope: review.scope });
               }}
             />
           )}

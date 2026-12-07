@@ -1,10 +1,12 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import {
   appearancePackageSchema,
   BOT_MENU_BUILDER_ROUTES,
   DEFAULT_BUTTON_EMOJI_APPEARANCE,
+  sessionResponseSchema,
   settingListResponseSchema,
   templateViewSchema,
 } from '@nexa/contracts';
@@ -150,6 +152,129 @@ describe('appearance transfer', () => {
         idempotencyKey: expect.any(String),
       }),
     );
+  });
+
+  it.each([
+    { name: 'stops further restore writes after unmount', boundary: 'unmount' },
+    { name: 'stops further restore writes after session replacement', boundary: 'replacement' },
+    { name: 'retries an unanswered restore write with the same key', boundary: 'same session' },
+  ])('$name', async ({ boundary }) => {
+    const key = 'bot.button_emoji_appearance';
+    const otherKey = 'bot.inline_buttons';
+    const before = setting({ key, version: 7, value: DEFAULT_BUTTON_EMOJI_APPEARANCE });
+    const other = setting({ key: otherKey, version: 7, value: {} });
+    const after = { ...DEFAULT_BUTTON_EMOJI_APPEARANCE, keyboard: false };
+    const api = stubApi([
+      { url: '/appearance', body: { slots: [], bots: [], operatorTelegramBound: false } },
+      { url: BOT_MENU_BUILDER_ROUTES.view, body: builderView() },
+      { url: '/settings', body: { settings: [before, other] } },
+      {
+        url: `/settings/${key}`,
+        method: 'POST',
+        body: { changed: true, setting: { ...before, version: 8, value: after } },
+      },
+      {
+        url: `/settings/${otherKey}`,
+        method: 'POST',
+        body: {
+          changed: true,
+          setting: { ...other, version: 8, value: { 'wallet.open': 'primary' } },
+        },
+      },
+    ]);
+    let releaseResponse = () => {};
+    const held = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+    const respond = globalThis.fetch;
+    let firstWrite = true;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await respond(input, init);
+      if (firstWrite && init?.method === 'POST' && String(input).endsWith(`/settings/${key}`)) {
+        firstWrite = false;
+        await held;
+        if (boundary === 'same session') return new Response(null, { status: 503 });
+      }
+      return response;
+    });
+
+    let queries: QueryClient | undefined;
+    function Workbench() {
+      queries = useQueryClient();
+      return (
+        <AppearanceWorkbench
+          mode="backup"
+          mayEdit
+          mayViewCategories={false}
+          mayViewTemplates={false}
+          mayEditTemplates={false}
+        />
+      );
+    }
+    const page = renderPage(<Workbench />);
+    const session = sessionResponseSchema.parse({
+      admin: {
+        id: 'admin-a',
+        username: 'admin',
+        displayName: 'مدیر',
+        status: 'ACTIVE',
+        telegramUserId: null,
+        roleKeys: [],
+        createdAt: '2026-01-01T00:00:00Z',
+        lastLoginAt: null,
+      },
+      permissions: ['settings.view', 'settings.edit'],
+      expiresAt: '2026-12-10T00:00:00Z',
+    });
+    queries?.setQueryData(['session'], session);
+    const paste = screen.getByRole('textbox', { name: t('web.sk_import_json') });
+    await waitFor(() => expect(paste).toBeEnabled());
+    fireEvent.change(paste, {
+      target: {
+        value: JSON.stringify({
+          format: 'nexa.appearance',
+          version: 1,
+          settings: { [key]: after, [otherKey]: { 'wallet.open': 'primary' } },
+          slots: [],
+          messages: [],
+        }),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: t('web.appearance_workbench_review') }));
+    const confirm = async (count: number) => {
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name: `${t('web.appearance_workbench_apply')} (${count})`,
+        }),
+      );
+      fireEvent.click(
+        within(screen.getByRole('alertdialog')).getByRole('button', {
+          name: t('web.appearance_workbench_apply'),
+        }),
+      );
+    };
+    await confirm(2);
+    const writes = () => api.calls.filter(({ method }) => method === 'POST');
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    const submitted = writes()[0];
+    expect(submitted?.url).toMatch(`/settings/${key}`);
+    expect(queries?.isMutating()).toBe(1);
+
+    if (boundary === 'unmount') page.unmount();
+    if (boundary === 'replacement')
+      queries?.setQueryData(['session'], { ...session, expiresAt: '2026-12-11T00:00:00Z' });
+    releaseResponse();
+
+    await waitFor(() => expect(queries?.isMutating()).toBe(0));
+    if (boundary === 'same session') {
+      expect(writes()).toHaveLength(2);
+      expect(writes()[1]?.url).toMatch(`/settings/${otherKey}`);
+      await confirm(1);
+      await waitFor(() => expect(writes()).toHaveLength(3));
+      expect(writes()[2]).toEqual(submitted);
+    } else {
+      expect(writes()).toEqual([submitted]);
+    }
   });
 
   it('uses the given payment order and retains provider-specific overrides unless explicitly replacing colors', () => {
