@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   APPEARANCE_JSON_MAX_BYTES,
   appearancePackageSchema,
+  isAppearanceSlot,
   type DirectButtonIcon,
 } from '@nexa/contracts';
 import {
@@ -13,7 +14,10 @@ import {
   fetchSettings,
   fetchTemplates,
 } from '../api/client';
+import { APPEARANCE_SLOT_LABEL } from '../appearance-labels';
 import { t } from '../i18n/web.fa';
+import { settingPresentation } from '../settings-presentation';
+import { FilePicker } from '../ui/file-picker';
 import {
   Banner,
   Button,
@@ -21,7 +25,6 @@ import {
   ConfirmDialog,
   Disclosure,
   ErrorRef,
-  Ltr,
   useUnsavedChanges,
 } from '../ui/kit';
 import { bulkAppearanceTargets, reviewBulkAppearance } from './appearance-bulk';
@@ -50,6 +53,14 @@ const ISSUES = {
   unchanged: 'web.appearance_workbench_unchanged',
 } as const;
 
+function changeTitle(value: string): string {
+  if (value === 'main-menu') return t(GROUPS.main);
+  const slot = value.startsWith('slot:') ? value.slice(5) : '';
+  if (isAppearanceSlot(slot)) return t(APPEARANCE_SLOT_LABEL[slot]);
+  const setting = settingPresentation(value);
+  return setting === null ? value : t(setting.title);
+}
+
 type PreviewTarget = ReturnType<typeof reviewBulkAppearance>['perTarget'][number];
 interface Review {
   readonly changes: readonly AppearanceChange[];
@@ -62,12 +73,14 @@ export function AppearanceWorkbench({
   mayViewCategories,
   mayViewTemplates,
   mayEditTemplates,
+  missingIds = [],
 }: {
   readonly mode: 'bulk' | 'backup';
   readonly mayEdit: boolean;
   readonly mayViewCategories: boolean;
   readonly mayViewTemplates: boolean;
   readonly mayEditTemplates: boolean;
+  readonly missingIds?: readonly string[];
 }) {
   const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
   const slots = useQuery({ queryKey: ['appearance'], queryFn: fetchAppearance });
@@ -179,13 +192,14 @@ export function AppearanceWorkbench({
       ? bulkAppearanceTargets(source, categories.data?.categories ?? [])
       : [];
   const matches = available.filter(
-    ({ target, label, id, hasIcon, hasEmoji }) =>
+    ({ target, label, id, hasIcon, hasEmoji, ids }) =>
       target.kind === group &&
       `${label} ${id}`.toLocaleLowerCase('fa').includes(search.trim().toLocaleLowerCase('fa')) &&
       (filter === '' ||
         (filter === 'set' && hasIcon) ||
         (filter === 'plain' && !hasIcon) ||
-        (filter === 'emoji' && hasEmoji)),
+        (filter === 'emoji' && hasEmoji) ||
+        (filter === 'missing' && ids.some((id) => missingIds.includes(id)))),
   );
   const visible = matches.slice(0, larger ? matches.length : 20);
   return (
@@ -218,13 +232,11 @@ export function AppearanceWorkbench({
           </Button>
           {(mayEdit || mayEditTemplates) && (
             <>
-              <input
-                type="file"
+              <FilePicker
                 accept=".json,application/json"
-                aria-label={t('web.sk_import_json')}
+                label={t('web.sk_import_json')}
                 disabled={!ready || busy}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
+                onFiles={([file]) => {
                   if (file === undefined) return;
                   setReview(null);
                   setError(file.size > APPEARANCE_JSON_MAX_BYTES);
@@ -237,7 +249,6 @@ export function AppearanceWorkbench({
                       () => setError(true),
                     );
                   }
-                  event.target.value = '';
                 }}
               />
               <textarea
@@ -295,9 +306,11 @@ export function AppearanceWorkbench({
               <option value="set">{t('web.appearance_workbench_configured')}</option>
               <option value="plain">{t('web.appearance_workbench_unconfigured')}</option>
               <option value="emoji">{t('web.appearance_cleanup_emoji')}</option>
+              <option value="missing">{t('web.appearance_emoji_missing_buttons')}</option>
             </select>
             <input
               type="search"
+              dir="rtl"
               aria-label={t('web.emoji_library_search')}
               value={search}
               onChange={(event) => {
@@ -306,6 +319,9 @@ export function AppearanceWorkbench({
               }}
             />
           </div>
+          {filter === 'missing' && (
+            <p className="muted small">{t('web.appearance_workbench_missing_hint')}</p>
+          )}
           <ul className="stack">
             {visible.map(({ id, label, target }) => (
               <li key={id}>
@@ -323,9 +339,7 @@ export function AppearanceWorkbench({
                       setReview(null);
                     }}
                   />
-                  <span>
-                    {label.slice(0, 100)} {label.length > 100 && <Ltr>{id}</Ltr>}
-                  </span>
+                  <span>{label.slice(0, 100)}</span>
                 </label>
               </li>
             ))}
@@ -346,9 +360,18 @@ export function AppearanceWorkbench({
               setReview(null);
             }}
           />
+          {icon !== undefined && missingIds.includes(icon.id) && (
+            <Banner tone="warn">{t('web.appearance_emoji_missing_buttons')}</Banner>
+          )}
           <Button
             type="button"
-            disabled={!ready || busy || icon === undefined || targets.length === 0}
+            disabled={
+              !ready ||
+              busy ||
+              icon === undefined ||
+              missingIds.includes(icon.id) ||
+              targets.length === 0
+            }
             onClick={() => {
               if (icon === undefined) return;
               const result = reviewBulkAppearance(
@@ -388,7 +411,7 @@ export function AppearanceWorkbench({
                     setSections(toggle(change.id, sections, event.target.checked))
                   }
                 />
-                <Ltr>{change.id}</Ltr>
+                <span>{changeTitle(change.id)}</span>
                 {change.issue !== undefined && <span>{t(ISSUES[change.issue])}</span>}
               </label>
               {change.after !== undefined && (

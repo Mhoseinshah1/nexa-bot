@@ -807,6 +807,36 @@ describe('custom main-menu buttons (R10 D2)', () => {
     });
 
     it('routes old template and custom labels to the same action and scopes history to the tenant', async () => {
+      const view = await builder().view(tenantA, owner);
+      const layout = view.draft.layout;
+      const draft = await builder().saveDraft(tenantA, owner, {
+        idempotencyKey: key(),
+        expectedDraftVersion: view.draft.version,
+        legacyBaselineVersion: view.draft.legacyBaselineVersion,
+        layout: {
+          ...layout,
+          buttons: layout.buttons.map((button) =>
+            button.button === 'wallet'
+              ? {
+                  ...button,
+                  directIcon: {
+                    id: '5368324170671202286',
+                    fallback: '⚡',
+                    cleanup: { emoji: '🏦', edge: 'START' },
+                  },
+                }
+              : button,
+          ),
+        },
+      });
+      await builder().publish(tenantA, owner, {
+        idempotencyKey: key(),
+        expectedDraftVersion: draft.head.draft.version,
+        expectedPublishedRevision: null,
+      });
+      expect(
+        (await container.mainMenu.routesFor(tenantA, 'کیف پول + شارژ')).get('کیف پول + شارژ'),
+      ).toBe('/wallet');
       const saved = await container.templatesService.set(tenantA, owner, {
         idempotencyKey: key(),
         key: 'bot.menu.wallet',
@@ -828,6 +858,7 @@ describe('custom main-menu buttons (R10 D2)', () => {
         label: 'اطلاعیه تازه',
       });
       const routes = await container.mainMenu.routesFor(tenantA);
+      expect(routes.get('کیف پول + شارژ')).toBe('/wallet');
       expect(routes.get('🚀 موجودی پیشین')).toBe('/wallet');
       expect(routes.get('اطلاعیه پیشین')).toBe(customMenuRouteValue(custom.button.id));
       expect(routes.get('اطلاعیه تازه')).toBe(customMenuRouteValue(custom.button.id));

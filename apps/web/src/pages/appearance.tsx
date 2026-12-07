@@ -158,6 +158,7 @@ export function AppearancePage({
   });
   const view = appearance.data;
   const [tab, setTab] = useState<AppearanceTab>('slots');
+  const [missingIds, setMissingIds] = useState<readonly string[]>([]);
   const [workbenches, setWorkbenches] = useState<ReadonlySet<AppearanceTab>>(() => new Set());
   const [drafts, setDrafts] = useState<Readonly<Record<string, SlotDraft>>>({});
   /*
@@ -284,6 +285,18 @@ export function AppearancePage({
                   }
                   hasKeyboardEmojiIds={view.hasKeyboardEmojiIds === true}
                   mayEdit={mayEdit}
+                  onIdCheck={(result) => {
+                    if (result?.status !== 'CHECKED') return;
+                    const missingSlots = new Set(result.missingSlots);
+                    setMissingIds([
+                      ...(result.missingButtonIds ?? []),
+                      ...view.slots.flatMap((slot) =>
+                        slot.customEmojiId !== null && missingSlots.has(slot.slot)
+                          ? [slot.customEmojiId]
+                          : [],
+                      ),
+                    ]);
+                  }}
                 />
               </div>
             )}
@@ -313,6 +326,7 @@ export function AppearancePage({
                   mayViewCategories={mayViewCategories}
                   mayViewTemplates={mayViewTemplates}
                   mayEditTemplates={mayEditTemplates}
+                  missingIds={missingIds}
                 />
               </div>
             ),
@@ -585,6 +599,7 @@ function TestCard({
   configured,
   hasKeyboardEmojiIds,
   mayEdit,
+  onIdCheck,
 }: {
   bots: readonly AppearanceBotView[];
   operatorTelegramBound: boolean;
@@ -592,6 +607,7 @@ function TestCard({
   configured: boolean;
   hasKeyboardEmojiIds: boolean;
   mayEdit: boolean;
+  onIdCheck: (result: AppearanceTestResponse['emojiIdCheck']) => void;
 }) {
   const client = useQueryClient();
   const notify = useToast();
@@ -620,6 +636,7 @@ function TestCard({
       }),
     onSuccess: async (result) => {
       submission.settle();
+      onIdCheck(result.emojiIdCheck);
       if (result.emojiIdCheck?.keyboardIdsOnly === true) return;
       if (result.keyboardProbe !== undefined) {
         if (result.keyboardProbe === 'VERIFIED') {

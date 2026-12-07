@@ -15426,6 +15426,50 @@ export type TemplateKey = (typeof TEMPLATES)[number]['key'];
 
 export const TEMPLATE_KEYS: readonly TemplateKey[] = TEMPLATES.map((t) => t.key as TemplateKey);
 
+// These fields carry rendered fragments or the operator's catalog text. Runtime values
+// outside this list cannot introduce appearance markers into a composed template.
+const TRUSTED_APPEARANCE_VALUES = new Map<string, ReadonlySet<string>>([
+  ['bot.broadcast.message', new Set(['message'])],
+  ['bot.service.delivery_tutorial', new Set(['text'])],
+  ['bot.faq.item', new Set(['question', 'answer'])],
+  ['bot.faq.page', new Set(['content'])],
+  ['bot.terms.required', new Set(['title', 'body'])],
+  ['bot.terms.updated', new Set(['title', 'body'])],
+  [
+    'bot.order.preinvoice',
+    new Set([
+      'description',
+      'discountLine',
+      'cashbackLine',
+      'locationsBlock',
+      'featuresBlock',
+      'customBlock',
+      'devicesBlock',
+      'locationChangeBlock',
+    ]),
+  ],
+  ['bot.wallet.summary', new Set(['phoneState', 'customerGroup'])],
+  ['bot.wallet.history', new Set(['lines'])],
+  ['bot.service.status_with_notice', new Set(['status', 'notice'])],
+  [
+    'bot.service.card',
+    new Set([
+      'status',
+      'usedTraffic',
+      'remainingTraffic',
+      'noExpiry',
+      'lastSeen',
+      'rotateHint',
+      'locationRemaining',
+    ]),
+  ],
+  ['bot.service.location_choice', new Set(['locationRemaining'])],
+]);
+
+export function templateValueAllowsAppearance(key: string, token: string): boolean {
+  return TRUSTED_APPEARANCE_VALUES.get(key)?.has(token) === true;
+}
+
 // Full customer messages sent through the shared Telegram appearance renderer.
 // Button labels, invoice fields and fragments assembled into a different template retain
 // their existing rules.
@@ -15440,6 +15484,7 @@ const CUSTOMER_DIRECT_EMOJI_TEMPLATES = new Set<TemplateKey>([
   'bot.blocked_with_reason',
   'bot.account.unblocked',
   'bot.order.summary',
+  'bot.order.preinvoice',
   'bot.order.summary_discounted',
   'bot.order.summary_cashback',
   'bot.order.summary_discounted_cashback',
@@ -15451,6 +15496,7 @@ const CUSTOMER_DIRECT_EMOJI_TEMPLATES = new Set<TemplateKey>([
   'bot.order.refunded_to_wallet',
   'bot.order.pending_reminder',
   'bot.wallet.balance',
+  'bot.wallet.summary',
   'bot.wallet.history',
   'bot.wallet.low_balance',
   'bot.wallet.topup_credited',
@@ -15475,6 +15521,7 @@ const CUSTOMER_DIRECT_EMOJI_TEMPLATES = new Set<TemplateKey>([
   'bot.payment.expired',
   'bot.payment.fx_unavailable',
   'bot.service.detail',
+  'bot.service.card',
   'bot.service.list_empty',
   'bot.service.not_found',
   'bot.service.delivered_files_only',

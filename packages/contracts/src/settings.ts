@@ -2182,7 +2182,7 @@ export const SETTINGS = [
     schema: buttonEmojiAppearanceSchema,
     defaultValue: DEFAULT_BUTTON_EMOJI_APPEARANCE,
     configures: null,
-    zeroMeaning: 'LITERAL',
+    zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     consumer: 'ACTIVE',

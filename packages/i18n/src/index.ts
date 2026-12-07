@@ -10,6 +10,7 @@ import {
   type Calendar,
   placeholderTokensIn,
   templateDefinition,
+  templateValueAllowsAppearance,
   TEMPLATE_KEYS,
   type Money,
   type PlaceholderDefinition,
@@ -484,11 +485,18 @@ export function renderTemplateBody(
   options: RenderOptions = {},
 ): string {
   const mark = options.markInstants === true && instantMarksAreFree(body, values);
-  // The broadcast wrapper receives a body that has already gone through this renderer.
-  const carriesRenderedBroadcast = definition.key === 'bot.broadcast.message';
   const trusted: string[] = [];
   let markerFence = '\u{100000}';
-  if (!carriesRenderedBroadcast && body.includes('{icon:')) {
+  const canCarryMarkers =
+    body.includes('{icon:') ||
+    Object.entries(values).some(
+      ([token, value]) =>
+        typeof value === 'string' &&
+        value.includes('{icon:') &&
+        templateValueAllowsAppearance(definition.key, token),
+    );
+  let canPreserve = false;
+  if (canCarryMarkers) {
     const textValues = Object.values(values).filter(
       (value): value is string => typeof value === 'string',
     );
@@ -499,13 +507,16 @@ export function renderTemplateBody(
     while (occupied.has(markerFence) && fence < 0x10fffd) {
       markerFence = String.fromCodePoint(++fence);
     }
-    body = occupied.has(markerFence)
-      ? appearancePlainText(body)
-      : body.replace(new RegExp(APPEARANCE_MARKER_EXPRESSION_SOURCE, 'g'), (marker) => {
+    canPreserve = !occupied.has(markerFence);
+  }
+  const preserve = (text: string): string =>
+    canPreserve
+      ? text.replace(new RegExp(APPEARANCE_MARKER_EXPRESSION_SOURCE, 'g'), (marker) => {
           const index = trusted.push(marker) - 1;
           return `${markerFence}:${String(index)}:\uE101`;
-        });
-  }
+        })
+      : text;
+  if (body.includes('{icon:')) body = preserve(body);
   const declared = new Map<string, PlaceholderDefinition>(
     definition.placeholders.map((p) => [p.token, p]),
   );
@@ -559,11 +570,17 @@ export function renderTemplateBody(
             )} ${DEBT_WORD[locale]}`
           : renderValue(value, locale, placeholder.type, presentation, persian),
       );
+      const displayed =
+        placeholder.untrusted !== true &&
+        shown.includes('{icon:') &&
+        templateValueAllowsAppearance(definition.key, token)
+          ? preserve(shown)
+          : shown;
       return mark &&
         value instanceof Date &&
         (placeholder.type === 'DATETIME' || placeholder.type === 'DATE')
-        ? markInstant(value, shown)
-        : shown;
+        ? markInstant(value, displayed)
+        : displayed;
     });
     if (tokens.some((token) => collapses(token) && absentOptional(token))) {
       const closed = closeGaps(text);
@@ -585,10 +602,7 @@ export function renderTemplateBody(
    */
   const joined = rendered.join('\n');
   const compact = dropped ? joined.replace(/\n{3,}/g, '\n\n').replace(/\n+$/u, '') : joined;
-  const safe =
-    carriesRenderedBroadcast || !compact.includes('{icon:')
-      ? compact
-      : appearancePlainText(compact);
+  const safe = compact.includes('{icon:') ? appearancePlainText(compact) : compact;
   const finished =
     trusted.length === 0
       ? safe

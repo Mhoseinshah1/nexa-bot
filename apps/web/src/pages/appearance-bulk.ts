@@ -9,6 +9,7 @@ import {
   inlineButtonAllowsEmojiCleanup,
   isCaptchaAnswerButton,
   isCustomMenuRef,
+  parseCustomEmojiMarkerBody,
   paymentMethodAppearancesSchema,
   removeDecorativeButtonEmoji,
   templateAllowsDirectCustomEmoji,
@@ -44,6 +45,7 @@ export interface BulkAppearanceTarget {
   readonly target: Target;
   readonly hasIcon: boolean;
   readonly hasEmoji: boolean;
+  readonly ids: readonly string[];
 }
 
 export function bulkAppearanceTargets(
@@ -51,8 +53,22 @@ export function bulkAppearanceTargets(
   categories: readonly ProductCategoryListingResponse[],
 ) {
   const result: BulkAppearanceTarget[] = [];
-  function add(id: string, label: string, target: Target, hasIcon: boolean) {
-    result.push({ id, label, target, hasIcon, hasEmoji: /\p{Extended_Pictographic}/u.test(label) });
+  function add(
+    id: string,
+    label: string,
+    target: Target,
+    ids: readonly (string | null | undefined)[],
+    hasIcon = false,
+  ) {
+    const emojiIds = ids.filter((value) => typeof value === 'string');
+    result.push({
+      id,
+      label,
+      target,
+      ids: emojiIds,
+      hasIcon: emojiIds.length > 0 || hasIcon,
+      hasEmoji: /\p{Extended_Pictographic}/u.test(label),
+    });
   }
   const configured = currentEmojiAppearance(source.settings);
   const setting = (key: string) => source.settings.find((row) => row.key === key)?.value;
@@ -69,11 +85,12 @@ export function bulkAppearanceTargets(
     const customLabels = new Map(source.menu?.customButtons.map((item) => [item.ref, item.label]));
     for (const ref of new Set([...MAIN_MENU_BUTTONS.map(({ id }) => id), ...layout.rows.flat()])) {
       const { directIcon, iconSlot } = configOf(layout, ref);
+      const slot = source.slots.find((item) => item.slot === iconSlot && item.enabled);
       add(
         `main:${ref}`,
         (isCustomMenuRef(ref) ? customLabels.get(ref) : labels.get(ref)) ?? ref,
         { kind: 'main', ref },
-        directIcon !== undefined || iconSlot !== null,
+        [directIcon?.id ?? slot?.customEmojiId],
       );
     }
   }
@@ -85,7 +102,7 @@ export function bulkAppearanceTargets(
       `inline:${key}`,
       (label === null ? undefined : templates.get(label)?.body) ?? t(INLINE_BUTTON_NAME[key]),
       { kind: 'inline', key },
-      own === undefined ? legacyInline?.[key] !== undefined : own.mode === 'CUSTOM',
+      [own === undefined ? legacyInline?.[key] : own.mode === 'CUSTOM' ? own.icon.id : null],
     );
   }
   for (const category of categories) {
@@ -94,9 +111,13 @@ export function bulkAppearanceTargets(
       `category:${category.id}`,
       category.emoji === null ? category.name : `${category.emoji} ${category.name}`,
       { kind: 'category', category: category.id },
-      own === undefined
-        ? legacyCategories?.[category.id]?.before !== undefined
-        : own.mode === 'CUSTOM',
+      [
+        own === undefined
+          ? legacyCategories?.[category.id]?.before
+          : own.mode === 'CUSTOM'
+            ? own.icon.id
+            : null,
+      ],
     );
   }
   for (const method of [...PAYMENT_GATEWAY_PROVIDERS, 'WALLET'] as const) {
@@ -105,18 +126,26 @@ export function bulkAppearanceTargets(
       `payment:${method}`,
       t(method === 'WALLET' ? 'web.payment_method_wallet' : PROVIDER_LABELS[method]),
       { kind: 'payment', method },
-      own === undefined
-        ? legacyInline?.[method === 'WALLET' ? 'payment.wallet' : 'payment.route'] !== undefined
-        : own !== null,
+      [
+        own === undefined
+          ? legacyInline?.[method === 'WALLET' ? 'payment.wallet' : 'payment.route']
+          : own,
+      ],
     );
   }
   for (const template of source.templates) {
     if (templateAllowsDirectCustomEmoji(template.key)) {
+      const markers = appearanceMarkersIn(template.body);
       add(
         template.key,
         template.body,
         { kind: 'message', template },
-        appearanceMarkersIn(template.body).length > 0,
+        markers.map(
+          (marker) =>
+            parseCustomEmojiMarkerBody(marker)?.id ??
+            source.slots.find((slot) => slot.slot === marker && slot.enabled)?.customEmojiId,
+        ),
+        markers.length > 0,
       );
     }
   }

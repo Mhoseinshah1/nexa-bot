@@ -8,6 +8,7 @@ import {
   isSystemContext,
   type ScopeContext,
 } from '@nexa/contracts';
+import { CATALOGUE_FA } from '@nexa/i18n';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
   admins,
@@ -109,8 +110,14 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
   async recentRouteHistory(scope: ScopeContext, candidate?: string): Promise<MainMenuRouteHistory> {
     if (isSystemContext(scope)) return { labels: [], layouts: [] };
     const tenantId = requireTenantId(scope);
-    const targets = new Map<string, string>(
-      MAIN_MENU_BUTTONS.map((button) => [button.label, `/${button.command}`]),
+    const targets = new Map(
+      MAIN_MENU_BUTTONS.map((button) => [
+        String(button.label),
+        {
+          target: `/${button.command}`,
+          defaultLabel: CATALOGUE_FA[button.label],
+        },
+      ]),
     );
     const keys = sql.join(
       [...targets.keys()].map((key) => sql`${key}::text`),
@@ -121,7 +128,7 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
     const result = await withSystemScope('historical menu label projection', () =>
       this.db.execute<{
         key: string | null;
-        label: string;
+        label: string | null;
         custom: boolean | null;
         since: string | null;
         until: string | null;
@@ -130,13 +137,15 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
         revision.created_at AS since, revision.until
       FROM unnest(ARRAY[${keys}]) AS k(key)
       CROSS JOIN LATERAL (
-        SELECT body, created_at, lead(created_at) OVER (ORDER BY revision) AS until FROM (
+        WITH latest AS (
           SELECT body, revision, created_at FROM template_revisions
           WHERE tenant_id = ${tenantId} AND template_key = k.key AND locale = 'fa'
           ORDER BY revision DESC LIMIT 8
-        ) AS latest
+        )
+        SELECT body, created_at, lead(created_at) OVER (ORDER BY revision) AS until FROM latest
+        UNION ALL
+        SELECT NULL, NULL, created_at FROM latest WHERE revision = 1 AND body IS NOT NULL
       ) AS revision
-      WHERE revision.body IS NOT NULL
       UNION ALL
       SELECT button.id::text, labels.label, true, labels.since, labels.until
       FROM (
@@ -179,17 +188,19 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
     const layouts: MainMenuRouteHistory['layouts'][number][] = [];
     for (const row of result.rows) {
       if (row.key === null) {
-        if (row.since !== null)
+        if (row.since !== null && row.label !== null)
           layouts.push({
             snapshot: JSON.parse(row.label) as unknown,
             createdAt: new Date(row.since),
           });
         continue;
       }
-      const target = row.custom === true ? customMenuRouteValue(row.key) : targets.get(row.key);
-      if (target !== undefined)
+      const builtIn = targets.get(row.key);
+      const target = row.custom === true ? customMenuRouteValue(row.key) : builtIn?.target;
+      const label = row.label ?? builtIn?.defaultLabel;
+      if (target !== undefined && label !== undefined)
         labels.push({
-          label: row.label,
+          label,
           target,
           since: row.since === null ? null : new Date(row.since),
           until: row.until === null ? null : new Date(row.until),

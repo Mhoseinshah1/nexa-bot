@@ -21,6 +21,8 @@ export const WEB_FA_BOT_2 = {
   'web.appearance_workbench_all': 'نمایش همه',
   'web.appearance_workbench_configured': 'دارای ایموجی پریمیوم',
   'web.appearance_workbench_unconfigured': 'بدون ایموجی پریمیوم',
+  'web.appearance_workbench_missing_hint':
+    'این فیلتر نتیجه آخرین بررسی شناسه‌ها در همین صفحه را نشان می‌دهد.',
   'web.appearance_workbench_review': 'پیش‌نمایش تغییرات',
   'web.appearance_workbench_apply': 'ذخیره تغییرات انتخاب‌شده',
   'web.appearance_workbench_confirm': 'تغییرات انتخاب‌شده را ذخیره می‌کنید؟',

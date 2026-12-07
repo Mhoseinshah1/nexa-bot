@@ -49,7 +49,8 @@ The bulk editor previews exact changes for selected items. Choose an exact edge 
 remove it from a supported label in premium mode. Inspect both previews and confirm the selected
 changes. Items sharing the same settings row are committed together against its reviewed
 version. Message changes retain individual template versions and revisions. Use the results
-to retry a failed write or refresh the preview after a concurrent edit.
+to retry a failed write or refresh the preview after a concurrent edit. The missing-ID filter
+uses the latest explicit Telegram lookup performed on the Appearance page.
 
 The appearance backup format is `format: "nexa.appearance"`, `version: 1`. It includes an
 allowlisted `settings` object, `slots`, an optional `main` layout and `messages`. Message items

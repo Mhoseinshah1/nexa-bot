@@ -15,6 +15,7 @@ import {
 import { fetchEmojiPreviews, fetchSettings, saveSetting } from '../api/client';
 import { t } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
+import { FilePicker } from '../ui/file-picker';
 import { Banner, Button, Card, Disclosure, ErrorRef, Field, Ltr, StateSwitch } from '../ui/kit';
 import { useUnsavedChanges } from '../ui/unsaved';
 import { messageFor } from './settings';
@@ -369,12 +370,11 @@ export function CustomEmojiLibrary({
                 setReview(null);
               }}
             />
-            <input
-              type="file"
+            <FilePicker
               accept=".json,application/json"
-              aria-label={t('web.sk_import_json')}
-              onChange={(event) => {
-                const file = event.target.files?.[0];
+              label={t('web.sk_import_json')}
+              disabled={save.isPending}
+              onFiles={([file]) => {
                 if (file === undefined) return;
                 setReview(null);
                 if (file.size > APPEARANCE_JSON_MAX_BYTES) setBadBatch(true);
@@ -386,7 +386,6 @@ export function CustomEmojiLibrary({
                     },
                     () => setBadBatch(true),
                   );
-                event.target.value = '';
               }}
             />
             <Button
@@ -405,9 +404,9 @@ export function CustomEmojiLibrary({
                   {t('web.appearance_skipped')}: {review.duplicates}
                 </p>
                 <ul>
-                  {review.value.map((item) => (
-                    <li key={item.id}>
-                      {item.fallback} {item.name} <Ltr>{item.id}</Ltr>
+                  {review.value.map(({ id: emojiId, fallback, name }) => (
+                    <li key={emojiId}>
+                      {fallback} {name} <Ltr>{emojiId}</Ltr>
                     </li>
                   ))}
                 </ul>

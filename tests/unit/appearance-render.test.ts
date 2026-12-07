@@ -62,6 +62,27 @@ describe('the slot catalogue', () => {
       { type: 'custom_emoji', offset: '🧪 آزمایش‌ '.length, length: 1, custom_emoji_id: trusted },
     ]);
   });
+  it('preserves trusted product and service fragments while neutralizing customer values in the same message', () => {
+    const marker = `{icon:${ID}:⚡}`;
+    const notice = renderTemplateBody(
+      templateDefinition('bot.service.status_with_notice'),
+      '{status} {notice}',
+      { status: marker, notice: 'در حال بررسی' },
+    );
+    const card = renderTemplateBody(templateDefinition('bot.service.card'), '{status} {note}', {
+      status: notice,
+      note: `{icon:123:🚀}`,
+    });
+    const order = renderTemplateBody(templateDefinition('bot.order.preinvoice'), '{description}', {
+      description: `${marker} سرویس آزمایشی`,
+    });
+    expect(card).toBe(`${marker} در حال بررسی 🚀`);
+    expect(order).toBe(`${marker} سرویس آزمایشی`);
+    expect(
+      decorateAppearance(card, 'PLAIN_TEXT', { ...NO_DECORATION, eligible: true }).entities,
+    ).toEqual([{ type: 'custom_emoji', offset: 0, length: 1, custom_emoji_id: ID }]);
+  });
+
   it('gives every slot one emoji as its fallback, and a marker the placeholder syntax cannot read', () => {
     for (const slot of APPEARANCE_SLOTS) {
       const fallback = APPEARANCE_SLOT_FALLBACKS[slot];

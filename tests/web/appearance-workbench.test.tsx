@@ -5,6 +5,7 @@ import {
   appearancePackageSchema,
   BOT_MENU_BUILDER_ROUTES,
   DEFAULT_BUTTON_EMOJI_APPEARANCE,
+  settingListResponseSchema,
   templateViewSchema,
 } from '@nexa/contracts';
 import { AppearanceWorkbench } from '../../apps/web/src/pages/appearance-workbench';
@@ -46,16 +47,18 @@ describe('appearance transfer', () => {
       categoryIds: new Set<string>(),
       slots: [],
       templates: [template],
-      settings: [
-        setting({
-          key: 'bot.category_icons',
-          version: 2,
-          value: {
-            '01900000-0000-7000-8000-00000000a001': { before: ID },
-          },
-        }),
-        setting({ key: 'commerce.unrelated', version: 1, value: { secret: 'private' } }),
-      ],
+      settings: settingListResponseSchema.parse({
+        settings: [
+          setting({
+            key: 'bot.category_icons',
+            version: 2,
+            value: {
+              '01900000-0000-7000-8000-00000000a001': { before: ID },
+            },
+          }),
+          setting({ key: 'commerce.unrelated', version: 1, value: { secret: 'private' } }),
+        ],
+      }).settings,
     };
     const exported = appearancePackageSchema.parse(
       JSON.parse(JSON.stringify(await exportAppearance(source))),
@@ -130,7 +133,7 @@ describe('appearance transfer', () => {
       },
     });
     fireEvent.click(screen.getByRole('button', { name: t('web.appearance_workbench_review') }));
-    await screen.findByText(key);
+    await screen.findByText(t('web.appearance_mode_title'));
     expect(api.calls.filter(({ method }) => method === 'POST')).toEqual([]);
     fireEvent.click(
       screen.getByRole('button', { name: new RegExp(t('web.appearance_workbench_apply')) }),
