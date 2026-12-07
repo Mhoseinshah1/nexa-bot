@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { customEmojiIdSchema } from './appearance.js';
+import { customEmojiIdSchema, directButtonIconSchema } from './appearance.js';
 import { MAIN_MENU_BUTTON_STYLES, type MainMenuButtonStyle } from './bot-menu-builder.js';
 import type { TemplateKey } from './templates.js';
 
@@ -634,6 +634,50 @@ export const categoryIconsSchema = z
     message: `at most ${String(CATEGORY_COLORS_MAX)} categories carry their own icons`,
   });
 export type CategoryIcons = Readonly<Record<string, CategoryIcon>>;
+
+export const buttonEmojiOverrideSchema = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('HIDDEN') }),
+  z.strictObject({ mode: z.literal('CUSTOM'), icon: directButtonIconSchema }),
+]);
+export type ButtonEmojiOverride = z.infer<typeof buttonEmojiOverrideSchema>;
+
+export const BUTTON_EMOJI_APPEARANCE_SETTING_KEY = 'bot.button_emoji_appearance';
+export const buttonEmojiAppearanceSchema = z.strictObject({
+  text: z.boolean(),
+  keyboard: z.boolean(),
+  inline: z.partialRecord(z.enum(INLINE_BUTTON_KEYS), buttonEmojiOverrideSchema),
+  categories: z
+    .record(z.string().regex(CATEGORY_COLOR_KEY_PATTERN), buttonEmojiOverrideSchema)
+    .refine((value) => Object.keys(value).length <= CATEGORY_COLORS_MAX),
+});
+export type ButtonEmojiAppearance = z.infer<typeof buttonEmojiAppearanceSchema>;
+export const DEFAULT_BUTTON_EMOJI_APPEARANCE: ButtonEmojiAppearance = {
+  text: true,
+  keyboard: true,
+  inline: {},
+  categories: {},
+};
+
+/** Leave both forms of CAPTCHA answer in their original text and uniform appearance. */
+export function isCaptchaAnswerButton(key: InlineButtonKey | undefined): boolean {
+  return key === 'captcha.option' || key === 'captcha.emoji_option';
+}
+
+const INLINE_CLEANUP_KEYS = new Set<InlineButtonKey>([
+  'main_menu',
+  'list.close',
+  'wallet.open',
+  'wallet.history',
+  'catalog.open',
+  'catalog.back_to_categories',
+  'catalog.back_to_servers',
+  'order.main_menu',
+]);
+
+/** Navigation labels whose leading or trailing characters cannot signify a changing status. */
+export function inlineButtonAllowsEmojiCleanup(key: InlineButtonKey | undefined): boolean {
+  return key !== undefined && INLINE_CLEANUP_KEYS.has(key);
+}
 
 /** One category's own decorations, each null when absent. */
 export function categoryIconOf(
