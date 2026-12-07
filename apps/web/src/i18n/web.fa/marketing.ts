@@ -567,7 +567,9 @@ export const WEB_FA_MARKETING = {
   'web.bc_apply_first_emoji': 'اعمال نشانهٔ دکمهٔ اول به همه',
   'web.emoji_library_title': 'کتابخانهٔ ایموجی سفارشی',
   'web.emoji_library_hint':
-    'شناسه و ایموجی جایگزین را برای استفاده در پیام‌ها و دکمه‌ها ذخیره کنید.',
+    'تا 500 شناسه و ایموجی جایگزین را برای استفاده در پیام‌ها و دکمه‌ها ذخیره کنید.',
+  'web.emoji_library_export_private':
+    'فایل ساخته نشد. پیوند یا مشخصات محرمانه را از نام، گروه یا برچسب ایموجی حذف کنید.',
   'web.emoji_library_name': 'نام در کتابخانه',
   'web.emoji_library_save': 'ذخیره در کتابخانه',
   'web.emoji_library_remove': 'حذف از کتابخانه',

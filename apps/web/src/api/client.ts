@@ -1,4 +1,11 @@
-import { resellerAddonPriceRowsSchema, resellerAddonPriceResultSchema } from '@nexa/contracts';
+import {
+  broadcastEmojiUsageResponseSchema,
+  appearanceDeliveryResponseSchema,
+  type AppearanceDeliveryPreview,
+  APPEARANCE_REVIEW_SESSION_HEADER,
+  resellerAddonPriceRowsSchema,
+  resellerAddonPriceResultSchema,
+} from '@nexa/contracts';
 import {
   HOSTED_BACKUP_ROUTES,
   type HostedBackupResponse,
@@ -900,11 +907,12 @@ async function post<T>(
   path: string,
   body: unknown,
   schema: { parse: (v: unknown) => T },
+  extraHeaders?: Readonly<Record<string, string>>,
 ): Promise<T> {
   const response = await fetch(`${API_PREFIX}${path}`, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    headers: { 'content-type': 'application/json', accept: 'application/json', ...extraHeaders },
     body: JSON.stringify(body),
   });
 
@@ -922,11 +930,12 @@ async function put<T>(
   path: string,
   body: unknown,
   schema: { parse: (v: unknown) => T },
+  extraHeaders?: Readonly<Record<string, string>>,
 ): Promise<T> {
   const response = await fetch(`${API_PREFIX}${path}`, {
     method: 'PUT',
     credentials: 'same-origin',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    headers: { 'content-type': 'application/json', accept: 'application/json', ...extraHeaders },
     body: JSON.stringify(body),
   });
 
@@ -1318,14 +1327,31 @@ export function fetchSettings(): Promise<SettingListResponse> {
   return authedGet(CONTROL_ROUTES.settings, settingListResponseSchema);
 }
 
-export function saveSetting(input: {
-  key: string;
-  value: unknown;
-  expectedVersion: number | null;
-  idempotencyKey: string;
-}): Promise<SettingWriteResponse> {
-  const { key, ...body } = input;
-  return post(CONTROL_ROUTES.setting(key), body, settingWriteResponseSchema);
+interface AppearanceWritePrecondition {
+  readonly appearanceReviewSession?: string;
+}
+
+function appearanceReviewHeaders(reviewSession: string | undefined) {
+  return reviewSession === undefined
+    ? undefined
+    : { [APPEARANCE_REVIEW_SESSION_HEADER]: reviewSession };
+}
+
+export function saveSetting(
+  input: {
+    key: string;
+    value: unknown;
+    expectedVersion: number | null;
+    idempotencyKey: string;
+  } & AppearanceWritePrecondition,
+): Promise<SettingWriteResponse> {
+  const { key, appearanceReviewSession, ...body } = input;
+  return post(
+    CONTROL_ROUTES.setting(key),
+    body,
+    settingWriteResponseSchema,
+    appearanceReviewHeaders(appearanceReviewSession),
+  );
 }
 
 /**
@@ -1362,15 +1388,22 @@ export function fetchTemplateRevisions(key: string): Promise<TemplateRevisionLis
   return authedGet(CONTROL_ROUTES.templateRevisions(key), templateRevisionListResponseSchema);
 }
 
-export function saveTemplate(input: {
-  key: string;
-  body: string;
-  expectedVersion: number | null;
-  expectedRevision: number | null;
-  idempotencyKey: string;
-}): Promise<TemplateWriteResponse> {
-  const { key, ...rest } = input;
-  return post(CONTROL_ROUTES.template(key), rest, templateWriteResponseSchema);
+export function saveTemplate(
+  input: {
+    key: string;
+    body: string;
+    expectedVersion: number | null;
+    expectedRevision: number | null;
+    idempotencyKey: string;
+  } & AppearanceWritePrecondition,
+): Promise<TemplateWriteResponse> {
+  const { key, appearanceReviewSession, ...rest } = input;
+  return post(
+    CONTROL_ROUTES.template(key),
+    rest,
+    templateWriteResponseSchema,
+    appearanceReviewHeaders(appearanceReviewSession),
+  );
 }
 
 export function revertTemplate(input: {
@@ -4405,9 +4438,15 @@ export function fetchBotMenuBuilder(): Promise<BotMenuBuilderResponse> {
  * version the page seeded this draft from; the first save stores it.
  */
 export function saveBotMenuDraft(
-  input: SaveMainMenuDraftRequest,
+  input: SaveMainMenuDraftRequest & AppearanceWritePrecondition,
 ): Promise<MainMenuBuilderMutationResponse> {
-  return put(BOT_MENU_BUILDER_ROUTES.draft, input, mainMenuBuilderMutationResponseSchema);
+  const { appearanceReviewSession, ...body } = input;
+  return put(
+    BOT_MENU_BUILDER_ROUTES.draft,
+    body,
+    mainMenuBuilderMutationResponseSchema,
+    appearanceReviewHeaders(appearanceReviewSession),
+  );
 }
 
 /**
@@ -4534,20 +4573,43 @@ export function requeueOpsGroup(idempotencyKey: string): Promise<OpsGroupRequeue
 export function fetchAppearance(): Promise<AppearanceResponse> {
   return authedGet(APPEARANCE_ROUTES.view, appearanceResponseSchema);
 }
+export function deliverAppearancePreview(input: {
+  botInstanceId: string;
+  idempotencyKey: string;
+  ordinary: boolean;
+  preview: AppearanceDeliveryPreview;
+  appearanceReviewSession: string;
+}) {
+  const { appearanceReviewSession, ...body } = input;
+  return post(
+    APPEARANCE_ROUTES.deliverPreview,
+    body,
+    appearanceDeliveryResponseSchema,
+    appearanceReviewHeaders(appearanceReviewSession),
+  );
+}
+
 export function fetchEmojiPreviews(ids: readonly string[]) {
   return post(APPEARANCE_ROUTES.previews, { ids }, appearancePreviewResponseSchema);
 }
 
 /** Set one slot's custom emoji id and switch, against the version it was read at. */
-export function saveAppearanceSlot(input: {
-  slot: string;
-  idempotencyKey: string;
-  customEmojiId: string | null;
-  enabled: boolean;
-  expectedVersion: number | null;
-}): Promise<AppearanceSlotMutationResponse> {
-  const { slot, ...body } = input;
-  return post(APPEARANCE_ROUTES.slot(slot), body, appearanceSlotMutationResponseSchema);
+export function saveAppearanceSlot(
+  input: {
+    slot: string;
+    idempotencyKey: string;
+    customEmojiId: string | null;
+    enabled: boolean;
+    expectedVersion: number | null;
+  } & AppearanceWritePrecondition,
+): Promise<AppearanceSlotMutationResponse> {
+  const { slot, appearanceReviewSession, ...body } = input;
+  return post(
+    APPEARANCE_ROUTES.slot(slot),
+    body,
+    appearanceSlotMutationResponseSchema,
+    appearanceReviewHeaders(appearanceReviewSession),
+  );
 }
 
 /** Put one slot back to the catalogue's fallback emoji. */
@@ -5292,6 +5354,13 @@ export function fetchBroadcasts(
   query: { cursor?: string; limit?: number } = {},
 ): Promise<BroadcastListResponse> {
   return authedGet(paged(BROADCAST_ROUTES.list, query), broadcastListResponseSchema);
+}
+
+export function fetchBroadcastEmojiUsage(id: string, after?: string) {
+  return authedGet(
+    paged(BROADCAST_ROUTES.emojiUsage, { id, after }),
+    broadcastEmojiUsageResponseSchema,
+  );
 }
 
 export function fetchBroadcast(id: string): Promise<BroadcastResponse> {

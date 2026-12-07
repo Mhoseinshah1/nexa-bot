@@ -689,6 +689,8 @@ export const WEB_FA_ERRORS = {
   'web.err_control_client_app_video_telegram_unlinked':
     'حساب تلگرام شما وصل نیست؛ ارسال ویدیو ممکن نیست.',
   'web.err_control_invalid_value': 'این مقدار پذیرفته نشد. مقدار را بررسی کنید.',
+  'web.err_control_appearance_review_session_changed':
+    'نشست مدیر تغییر کرده است. پیش از ذخیره، پیش‌نمایش تازه بگیرید.',
   'web.err_control_main_menu_revision_not_found': 'نسخهٔ منو پیدا نشد.',
   'web.err_control_notification_not_found': 'اعلان پیدا نشد.',
   'web.err_control_notification_record_orphaned': 'سابقهٔ این اعلان ناقص است. صفحه را تازه کنید.',

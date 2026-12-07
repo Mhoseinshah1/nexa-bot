@@ -21,8 +21,10 @@ import {
 import { fetchSettings, saveSetting } from '../api/client';
 import { t } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
+import { ButtonEmojiOverrideEditor } from './button-emoji-appearance';
 import {
   Badge,
+  Disclosure,
   Banner,
   Button,
   Card,
@@ -119,6 +121,7 @@ export function CategoryIconsSection({
   /** The page's own read of the catalogue (`/product-categories`). */
   categories: readonly ProductCategoryListingResponse[];
 }) {
+  const [editingAppearance, setEditingAppearance] = useState<string | null>(null);
   const client = useQueryClient();
   const notify = useToast();
   const submission = useSubmissionKey();
@@ -317,6 +320,24 @@ export function CategoryIconsSection({
                     </div>
                     {field(category, 'before', name)}
                     {field(category, 'after', name)}
+                    <Disclosure
+                      size="sm"
+                      summary={t('web.appearance_direct_button_icon')}
+                      onToggle={(open) =>
+                        setEditingAppearance((before) =>
+                          open ? category.id : before === category.id ? null : before,
+                        )
+                      }
+                    >
+                      {editingAppearance === category.id && (
+                        <ButtonEmojiOverrideEditor
+                          target={{ category: category.id }}
+                          label={name}
+                          mayEdit={mayEdit}
+                          allowCleanup
+                        />
+                      )}
+                    </Disclosure>
                   </li>
                 );
               })}

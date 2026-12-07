@@ -4,6 +4,7 @@ import {
   APPEARANCE_ERROR_CODES,
   CUSTOM_EMOJI_ID_PATTERN,
   appearanceMarker,
+  isAppearanceSlot,
   type AppearanceBotView,
   type AppearanceSlot,
   type AppearanceSlotView,
@@ -25,6 +26,8 @@ import { APPEARANCE_SLOT_LABEL as SLOT_LABEL } from '../appearance-labels';
 import { messageFor } from './settings';
 import { CategoryColorsSection } from './category-colors';
 import { CustomEmojiLibrary } from './custom-emoji-library';
+import { AppearanceModeCard } from './button-emoji-appearance';
+import { AppearanceWorkbench } from './appearance-workbench';
 import { QrTemplateSection } from './qr-template';
 import {
   Badge,
@@ -133,17 +136,27 @@ function draftState(slot: AppearanceSlotView, draft: SlotDraft) {
   return { trimmed, valid, dirty, previewCustom: draft.enabled && trimmed !== '' && valid };
 }
 
-type AppearanceTab = 'slots' | 'colors' | 'qr';
+type AppearanceTab = 'slots' | 'colors' | 'qr' | 'bulk' | 'backup';
 
 export function AppearancePage({
   denied,
   mayEdit,
   mayViewCategories = false,
+  mayViewTemplates = false,
+  mayEditTemplates = false,
+  mayViewBroadcasts = false,
+  initialSlot = null,
+  initialTarget = null,
 }: {
   denied: boolean;
   mayEdit: boolean;
   /** `catalog.view`: the category list the colour section draws. */
   mayViewCategories?: boolean;
+  mayViewTemplates?: boolean;
+  mayEditTemplates?: boolean;
+  mayViewBroadcasts?: boolean;
+  initialSlot?: string | null;
+  initialTarget?: string | null;
 }) {
   const appearance = useQuery({
     queryKey: ['appearance'],
@@ -151,7 +164,11 @@ export function AppearancePage({
     enabled: !denied,
   });
   const view = appearance.data;
-  const [tab, setTab] = useState<AppearanceTab>('slots');
+  const [tab, setTab] = useState<AppearanceTab>(initialTarget ? 'bulk' : 'slots');
+  const [missingIds, setMissingIds] = useState<readonly string[]>([]);
+  const [workbenches, setWorkbenches] = useState<ReadonlySet<AppearanceTab>>(
+    () => new Set(initialTarget ? ['bulk'] : []),
+  );
   const [drafts, setDrafts] = useState<Readonly<Record<string, SlotDraft>>>({});
   /*
    * The slot sheet's key lives here, with the drafts, because the sheet unmounts on close: a
@@ -160,7 +177,9 @@ export function AppearancePage({
    * slot is part of every key's payload, so one key never stands for two slots.
    */
   const slotSubmission = useSubmissionKey();
-  const [open, setOpen] = useState<AppearanceSlot | null>(null);
+  const [open, setOpen] = useState<AppearanceSlot | null>(
+    initialSlot !== null && isAppearanceSlot(initialSlot) ? initialSlot : null,
+  );
 
   const slots = view?.slots ?? [];
   const { rows: pageSlots, pager: slotPager } = usePagedRows(slots);
@@ -190,7 +209,11 @@ export function AppearancePage({
       </Disclosure>
       <Tabs
         value={tab}
-        onChange={setTab}
+        onChange={(next) => {
+          setTab(next);
+          if (next === 'bulk' || next === 'backup')
+            setWorkbenches((before) => new Set([...before, next]));
+        }}
         panelId="appearance-panel"
         items={[
           {
@@ -200,6 +223,8 @@ export function AppearancePage({
           },
           { id: 'colors', label: t('web.cc_title') },
           { id: 'qr', label: t('web.qrt_title') },
+          { id: 'bulk', label: t('web.appearance_workbench_bulk') },
+          { id: 'backup', label: t('web.appearance_workbench_backup') },
         ]}
       />
       {/*
@@ -271,11 +296,29 @@ export function AppearancePage({
                   }
                   hasKeyboardEmojiIds={view.hasKeyboardEmojiIds === true}
                   mayEdit={mayEdit}
+                  onIdCheck={(result) => {
+                    if (result?.status !== 'CHECKED') return;
+                    const missingSlots = new Set(result.missingSlots);
+                    setMissingIds([
+                      ...(result.missingButtonIds ?? []),
+                      ...view.slots.flatMap((slot) =>
+                        slot.customEmojiId !== null && missingSlots.has(slot.slot)
+                          ? [slot.customEmojiId]
+                          : [],
+                      ),
+                    ]);
+                  }}
                 />
               </div>
             )}
           </StateSwitch>
-          <CustomEmojiLibrary mayEdit={mayEdit} />
+          <AppearanceModeCard mayEdit={mayEdit} />
+          <CustomEmojiLibrary
+            mayEdit={mayEdit}
+            mayViewTemplates={mayViewTemplates}
+            mayViewBroadcasts={mayViewBroadcasts}
+            mayViewCategories={mayViewCategories}
+          />
         </div>
         {/* UX Batch 01, item 2: its own reads, so an appearance failure does not hide it. */}
         <div hidden={tab !== 'colors'}>
@@ -289,6 +332,22 @@ export function AppearancePage({
         <div hidden={tab !== 'qr'}>
           <QrTemplateSection mayEdit={mayEdit} />
         </div>
+        {(['bulk', 'backup'] as const).map(
+          (mode) =>
+            workbenches.has(mode) && (
+              <div key={mode} hidden={tab !== mode}>
+                <AppearanceWorkbench
+                  mode={mode}
+                  {...(initialTarget === null ? {} : { initialTarget })}
+                  mayEdit={mayEdit}
+                  mayViewCategories={mayViewCategories}
+                  mayViewTemplates={mayViewTemplates}
+                  mayEditTemplates={mayEditTemplates}
+                  missingIds={missingIds}
+                />
+              </div>
+            ),
+        )}
       </TabPanel>
 
       {opened !== undefined && (
@@ -557,6 +616,7 @@ function TestCard({
   configured,
   hasKeyboardEmojiIds,
   mayEdit,
+  onIdCheck,
 }: {
   bots: readonly AppearanceBotView[];
   operatorTelegramBound: boolean;
@@ -564,6 +624,7 @@ function TestCard({
   configured: boolean;
   hasKeyboardEmojiIds: boolean;
   mayEdit: boolean;
+  onIdCheck: (result: AppearanceTestResponse['emojiIdCheck']) => void;
 }) {
   const client = useQueryClient();
   const notify = useToast();
@@ -592,6 +653,7 @@ function TestCard({
       }),
     onSuccess: async (result) => {
       submission.settle();
+      onIdCheck(result.emojiIdCheck);
       if (result.emojiIdCheck?.keyboardIdsOnly === true) return;
       if (result.keyboardProbe !== undefined) {
         if (result.keyboardProbe === 'VERIFIED') {

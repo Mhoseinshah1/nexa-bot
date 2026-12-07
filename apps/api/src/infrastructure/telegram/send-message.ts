@@ -397,7 +397,7 @@ export type TelegramButton = {
    * that sends an iconed keyboard owns the one icon-less retry (`withoutButtonIcons`).
    */
   readonly iconCustomEmojiId?: string;
-  /** Keep an explicit payment icon when rich-message body emoji are disabled. */
+  /** Keep the button's independent icon when rich-message body emoji are disabled. */
   readonly keepIconInRichMessage?: true;
 } & (
   | {
@@ -488,12 +488,12 @@ export function buttonsHaveIcons(buttons: readonly TelegramButton[]): boolean {
  */
 export function withoutButtonIcons(
   buttons: readonly TelegramButton[],
-  options?: { readonly keepExplicitPaymentIcons: true },
+  options?: { readonly keepExplicitIcons: true },
 ): TelegramButton[] {
   return buttons.map((button) => {
     if (
       button.iconCustomEmojiId === undefined ||
-      (options?.keepExplicitPaymentIcons === true && button.keepIconInRichMessage === true)
+      (options?.keepExplicitIcons === true && button.keepIconInRichMessage === true)
     )
       return button;
     const { iconCustomEmojiId: _dropped, fallbackText, ...rest } = button;

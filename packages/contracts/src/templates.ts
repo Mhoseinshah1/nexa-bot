@@ -15426,7 +15426,157 @@ export type TemplateKey = (typeof TEMPLATES)[number]['key'];
 
 export const TEMPLATE_KEYS: readonly TemplateKey[] = TEMPLATES.map((t) => t.key as TemplateKey);
 
-const TEMPLATE_BY_KEY = new Map<string, TemplateDefinition>(TEMPLATES.map((t) => [t.key, t]));
+// These fields carry rendered fragments or the operator's catalog text. Runtime values
+// outside this list cannot introduce appearance markers into a composed template.
+const TRUSTED_APPEARANCE_VALUES = new Map<string, ReadonlySet<string>>([
+  ['bot.broadcast.message', new Set(['message'])],
+  ['bot.service.delivery_tutorial', new Set(['text'])],
+  ['bot.faq.item', new Set(['question', 'answer'])],
+  ['bot.faq.page', new Set(['content'])],
+  ['bot.terms.required', new Set(['title', 'body'])],
+  ['bot.terms.updated', new Set(['title', 'body'])],
+  [
+    'bot.order.preinvoice',
+    new Set([
+      'description',
+      'discountLine',
+      'cashbackLine',
+      'locationsBlock',
+      'featuresBlock',
+      'customBlock',
+      'devicesBlock',
+      'locationChangeBlock',
+    ]),
+  ],
+  ['bot.wallet.summary', new Set(['phoneState', 'customerGroup'])],
+  ['bot.wallet.history', new Set(['lines'])],
+  ['bot.service.status_with_notice', new Set(['status', 'notice'])],
+  [
+    'bot.service.card',
+    new Set([
+      'status',
+      'usedTraffic',
+      'remainingTraffic',
+      'noExpiry',
+      'lastSeen',
+      'rotateHint',
+      'locationRemaining',
+    ]),
+  ],
+  ['bot.service.location_choice', new Set(['locationRemaining'])],
+]);
+
+export function templateValueAllowsAppearance(key: string, token: string): boolean {
+  return TRUSTED_APPEARANCE_VALUES.get(key)?.has(token) === true;
+}
+
+// Full customer messages sent through the shared Telegram appearance renderer.
+// Button labels, invoice fields and fragments assembled into a different template retain
+// their existing rules.
+const CUSTOMER_DIRECT_EMOJI_TEMPLATES = new Set<TemplateKey>([
+  'bot.channels.join_required',
+  'bot.channels.still_missing',
+  'bot.terms.required',
+  'bot.terms.updated',
+  'bot.terms.accepted',
+  'bot.blocked',
+  'bot.blocked_spam',
+  'bot.blocked_with_reason',
+  'bot.account.unblocked',
+  'bot.order.summary',
+  'bot.order.preinvoice',
+  'bot.order.summary_discounted',
+  'bot.order.summary_cashback',
+  'bot.order.summary_discounted_cashback',
+  'bot.order.awaiting_payment',
+  'bot.order.unavailable',
+  'bot.order.expired_screen',
+  'bot.order.cancelled_screen',
+  'bot.order.settled',
+  'bot.order.refunded_to_wallet',
+  'bot.order.pending_reminder',
+  'bot.wallet.balance',
+  'bot.wallet.summary',
+  'bot.wallet.history',
+  'bot.wallet.low_balance',
+  'bot.wallet.topup_credited',
+  'bot.wallet.topup_gift_credited',
+  'bot.wallet.referral_commission_credited',
+  'bot.payment.receipt_credited_to_wallet',
+  'bot.payment.gateway_late_credited',
+  'bot.payment.manual_instructions',
+  'bot.payment.transfer_instructions',
+  'bot.payment.gateway_choose',
+  'bot.payment.gateway_invoice',
+  'bot.payment.gateway_card_invoice',
+  'bot.payment.gateway_invoice_order_fee',
+  'bot.payment.gateway_invoice_topup_fee',
+  'bot.payment.gateway_confirmed',
+  'bot.payment.gateway_failed',
+  'bot.payment.gateway_unavailable',
+  'bot.payment.gateway_unknown',
+  'bot.payment.gateway_late_credited_screen',
+  'bot.payment.pending_reminder',
+  'bot.payment.rejected',
+  'bot.payment.expired',
+  'bot.payment.fx_unavailable',
+  'bot.service.detail',
+  'bot.service.card',
+  'bot.service.list_empty',
+  'bot.service.not_found',
+  'bot.service.delivered_files_only',
+  'bot.service.provisioning',
+  'bot.service.provision_delayed',
+  'bot.service.expiry_first',
+  'bot.service.expiry_second',
+  'bot.service.expired',
+  'bot.service.usage_first',
+  'bot.service.usage_second',
+  'bot.service.usage_final',
+  'bot.service.expiry_early',
+  'bot.service.expiry_day',
+  'bot.service.auto_renew_funds_short',
+  'bot.service.auto_delete_warning',
+  'bot.service.auto_renew_price_changed',
+  'bot.service.action_succeeded',
+  'bot.service.action_failed',
+  'bot.service.renewed',
+  'bot.service.addon_traffic_added',
+  'bot.service.addon_time_added',
+  'bot.service.addon_paid',
+  'bot.service.renew_paid',
+  'bot.service.action_unavailable',
+  'bot.referral.invite',
+  'bot.referral.unconfigured',
+  'bot.service.delivered',
+  'bot.service.delivered_qr_caption',
+  'bot.service.link_qr_caption',
+  'bot.service.delivery_tutorial',
+  'bot.service.file_caption',
+  'bot.service.connection_file_caption',
+  'bot.service.connection_files_caption',
+  'bot.service.qr_caption_sublink',
+  'bot.service.qr_caption_singbox',
+  'bot.support.contact',
+  'bot.support.unconfigured',
+  'bot.support.handoff_notice',
+  'bot.ticket.created',
+  'bot.ticket.reply_sent',
+  'bot.ticket.closed',
+  'bot.ticket.support_replied',
+  'bot.ticket.ai_replied',
+  'bot.ticket.support_attachment',
+]);
+const TEMPLATE_BY_KEY = new Map<string, TemplateDefinition>();
+for (const item of TEMPLATES) {
+  const definition: TemplateDefinition = item;
+  TEMPLATE_BY_KEY.set(
+    item.key,
+    CUSTOMER_DIRECT_EMOJI_TEMPLATES.has(item.key)
+      ? { ...definition, allowsDirectCustomEmoji: true }
+      : definition,
+  );
+}
 
 export function templateDefinition(key: TemplateKey): TemplateDefinition {
   const found = TEMPLATE_BY_KEY.get(key);

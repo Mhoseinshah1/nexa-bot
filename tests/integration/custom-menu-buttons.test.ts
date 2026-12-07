@@ -14,6 +14,7 @@ import {
   CUSTOM_MENU_STORAGE_MAX_BYTES,
   PLATFORM_ERROR_CODES,
   customMenuRefOf,
+  customMenuRouteValue,
   defaultMainMenuButtonConfig,
   explicitMainMenuSchema,
   isNexaError,
@@ -26,6 +27,7 @@ import {
 import { CATALOGUE_FA } from '@nexa/i18n';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
+import { DrizzleMainMenuBuilderRepository } from '../../apps/api/src/modules/control/bot-menu-builder/infrastructure/drizzle-main-menu-builder.repository';
 import type { Container } from '../../apps/api/src/container';
 import { frozenLayoutSchema } from '../support/frozen-main-menu-schema';
 import {
@@ -790,6 +792,163 @@ describe('custom main-menu buttons (R10 D2)', () => {
   });
 
   describe('the registry label that a custom label shadows', () => {
+    it('never sends a reused label to another action after nine custom renames', async () => {
+      const old = 'گزارش پیشین';
+      const source = await createText(old);
+      const target = await createText('اطلاعیه نو');
+      const view = await builder().view(tenantA, owner);
+      const refs = [source.button.ref, target.button.ref];
+      const stored = await builder().saveDraft(tenantA, owner, {
+        idempotencyKey: key(),
+        expectedDraftVersion: view.draft.version,
+        legacyBaselineVersion: view.draft.legacyBaselineVersion,
+        layout: {
+          v: 2,
+          rows: [['catalog', 'services'], refs],
+          buttons: view.draft.layout.buttons,
+          customButtons: refs.map((ref) => ({ ref, enabled: true, style: 'default' })),
+        },
+      });
+      await builder().publish(tenantA, owner, {
+        idempotencyKey: key(),
+        expectedDraftVersion: stored.head.draft.version,
+        expectedPublishedRevision: null,
+      });
+      let renamed = source.button;
+      for (let index = 1; index <= 9; index++) {
+        const change = await service().update(tenantA, owner, renamed.id, {
+          idempotencyKey: key(),
+          expectedVersion: renamed.version,
+          label: `گزارش ${String(index)}`,
+        });
+        renamed = change.button;
+      }
+      const foreign = await createText(old, {}, ownerB, tenantB);
+      // An expired alias on its own is unknown. Reuse by another actual route is ambiguous.
+      expect((await container.mainMenu.routesFor(tenantA, old)).has(old)).toBe(false);
+      await service().update(tenantA, owner, target.button.id, {
+        idempotencyKey: key(),
+        expectedVersion: target.button.version,
+        label: old,
+      });
+      expect((await container.mainMenu.routesFor(tenantA, old)).get(old)).toBe('');
+      expect((await container.mainMenu.routesFor(tenantB, old)).get(old)).toBe(
+        customMenuRouteValue(foreign.button.id),
+      );
+      const typed = 'متن عادی مشتری';
+      expect((await container.mainMenu.routesFor(tenantA, typed)).has(typed)).toBe(false);
+    });
+
+    it('vetoes old ordinary and cleaned labels after their icon layout leaves the window', async () => {
+      const rawLabel = '🚀کرایه‌ماهیانه';
+      const ordinary = `1️⃣ ${rawLabel}`;
+      const premium = 'کرایه‌ماهیانه';
+      const view = await builder().view(tenantA, owner);
+      await container.templatesService.set(tenantA, owner, {
+        idempotencyKey: key(),
+        key: 'bot.menu.wallet',
+        body: rawLabel,
+        expectedVersion: null,
+        expectedRevision: null,
+      });
+      const oldLayout = {
+        ...view.draft.layout,
+        buttons: view.draft.layout.buttons.map((button) =>
+          button.button === 'wallet'
+            ? {
+                ...button,
+                directIcon: {
+                  id: '5368324170671202286',
+                  fallback: '1️⃣',
+                  cleanup: { emoji: '🚀', edge: 'START' },
+                },
+              }
+            : button,
+        ),
+      };
+      await db().execute(sql`
+        INSERT INTO main_menu_revisions (id, tenant_id, revision, snapshot, created_at)
+        SELECT gen_random_uuid(), ${tenantA.tenantId}, n,
+          CASE WHEN n = 1 THEN ${JSON.stringify(oldLayout)}::jsonb
+            ELSE ${JSON.stringify(view.draft.layout)}::jsonb END,
+          template.created_at + n * interval '1 millisecond'
+        FROM generate_series(1, 10) AS revision(n)
+        CROSS JOIN template_revisions AS template
+        WHERE template.tenant_id = ${tenantA.tenantId} AND template.template_key = 'bot.menu.wallet'
+      `);
+      await createText(ordinary);
+      await createText(premium);
+      expect((await container.mainMenu.routesFor(tenantA, ordinary)).get(ordinary)).toBe('');
+      expect((await container.mainMenu.routesFor(tenantA, premium)).get(premium)).toBe('');
+      expect((await container.mainMenu.routesFor(tenantA, rawLabel)).get(rawLabel)).toBe('/wallet');
+    });
+
+    it('does not impose hypothetical old icon aliases on buttons created after the retained layouts', async () => {
+      const layout = (await builder().view(tenantA, owner)).draft.layout;
+      await db().execute(sql`
+        INSERT INTO main_menu_revisions (id, tenant_id, revision, snapshot, created_at)
+        SELECT gen_random_uuid(), ${tenantA.tenantId}, n, ${JSON.stringify(layout)}::jsonb,
+          now() - interval '1 minute' + n * interval '1 millisecond'
+        FROM generate_series(1, 10) AS revision(n)
+      `);
+      await createText('اطلاعیه امروز');
+      const current = await createText('🔔 اطلاعیه امروز');
+      expect(
+        (await container.mainMenu.routesFor(tenantA, '🔔 اطلاعیه امروز')).get('🔔 اطلاعیه امروز'),
+      ).toBe(customMenuRouteValue(current.button.id));
+    });
+
+    it('uses the actual fallback when only the template label history is incomplete', async () => {
+      const old = 'پیگیری پیشین';
+      for (let revision = 1; revision <= 10; revision++) {
+        await container.templatesService.set(tenantA, owner, {
+          idempotencyKey: key(),
+          key: 'bot.menu.wallet',
+          body: revision === 1 ? old : `پیگیری ${String(revision)}`,
+          expectedVersion: revision === 1 ? null : revision - 1,
+          expectedRevision: revision === 1 ? null : revision - 1,
+        });
+      }
+      const layout = (await builder().view(tenantA, owner)).draft.layout;
+      const snapshot = {
+        ...layout,
+        buttons: layout.buttons.map((button) =>
+          button.button === 'wallet'
+            ? { ...button, directIcon: { id: '5368324170671202286', fallback: '⭐' } }
+            : button,
+        ),
+      };
+      await db().execute(sql`
+        INSERT INTO main_menu_revisions (id, tenant_id, revision, snapshot, created_at)
+        SELECT gen_random_uuid(), ${tenantA.tenantId}, 1, ${JSON.stringify(snapshot)}::jsonb, created_at
+        FROM template_revisions
+        WHERE tenant_id = ${tenantA.tenantId} AND template_key = 'bot.menu.wallet' AND revision = 1
+      `);
+      await createText(old);
+      const used = `⭐ ${old}`;
+      await createText(used);
+      const unrelated = `🔔 ${old}`;
+      const available = await createText(unrelated);
+      expect((await container.mainMenu.routesFor(tenantA, old)).get(old)).toBe('');
+      expect((await container.mainMenu.routesFor(tenantA, used)).get(used)).toBe('');
+      expect((await container.mainMenu.routesFor(tenantA, unrelated)).get(unrelated)).toBe(
+        customMenuRouteValue(available.button.id),
+      );
+    });
+
+    it('pairs the newest eight numeric layout revisions across a digit boundary', async () => {
+      await db().execute(sql`
+        INSERT INTO main_menu_revisions (id, tenant_id, revision, snapshot)
+        SELECT gen_random_uuid(), ${tenantA.tenantId}, n, jsonb_build_object('sample', n)
+        FROM generate_series(1, 21) AS revision(n)
+      `);
+      const history = new DrizzleMainMenuBuilderRepository(db());
+      expect(
+        (await history.recentRouteHistory(tenantA)).layouts.map(({ snapshot }) => snapshot),
+      ).toEqual([21, 20, 19, 18, 17, 16, 15, 14].map((sample) => ({ sample })));
+      expect((await history.recentRouteHistory(tenantB)).layouts).toEqual([]);
+    });
+
     it('flags a registry button whose label an active custom button also carries', async () => {
       await createText('دکمهٔ من');
       // The owner renames a registry button onto the custom label afterwards.
@@ -802,6 +961,68 @@ describe('custom main-menu buttons (R10 D2)', () => {
       });
       const view = await builder().view(tenantA, owner);
       expect(view.items.find((one) => one.id === 'help')?.duplicateLabel).toBe(true);
+      expect((await container.mainMenu.routesFor(tenantA)).get('دکمهٔ من')).toBe('');
+    });
+
+    it('routes old template and custom labels to the same action and scopes history to the tenant', async () => {
+      const view = await builder().view(tenantA, owner);
+      const layout = view.draft.layout;
+      const draft = await builder().saveDraft(tenantA, owner, {
+        idempotencyKey: key(),
+        expectedDraftVersion: view.draft.version,
+        legacyBaselineVersion: view.draft.legacyBaselineVersion,
+        layout: {
+          ...layout,
+          buttons: layout.buttons.map((button) =>
+            button.button === 'wallet'
+              ? {
+                  ...button,
+                  directIcon: {
+                    id: '5368324170671202286',
+                    fallback: '⚡',
+                    cleanup: { emoji: '🏦', edge: 'START' },
+                  },
+                }
+              : button,
+          ),
+        },
+      });
+      await builder().publish(tenantA, owner, {
+        idempotencyKey: key(),
+        expectedDraftVersion: draft.head.draft.version,
+        expectedPublishedRevision: null,
+      });
+      expect(
+        (await container.mainMenu.routesFor(tenantA, 'کیف پول + شارژ')).get('کیف پول + شارژ'),
+      ).toBe('/wallet');
+      const saved = await container.templatesService.set(tenantA, owner, {
+        idempotencyKey: key(),
+        key: 'bot.menu.wallet',
+        body: '🚀 موجودی پیشین',
+        expectedVersion: null,
+        expectedRevision: null,
+      });
+      await container.templatesService.set(tenantA, owner, {
+        idempotencyKey: key(),
+        key: 'bot.menu.wallet',
+        body: 'کیف‌پول جدید',
+        expectedVersion: saved.template.version,
+        expectedRevision: saved.template.revision,
+      });
+      const custom = await createText('اطلاعیه پیشین');
+      await service().update(tenantA, owner, custom.button.id, {
+        idempotencyKey: key(),
+        expectedVersion: 1,
+        label: 'اطلاعیه تازه',
+      });
+      const routes = await container.mainMenu.routesFor(tenantA);
+      expect(routes.get('کیف پول + شارژ')).toBe('/wallet');
+      expect(routes.get('🚀 موجودی پیشین')).toBe('/wallet');
+      expect(routes.get('اطلاعیه پیشین')).toBe(customMenuRouteValue(custom.button.id));
+      expect(routes.get('اطلاعیه تازه')).toBe(customMenuRouteValue(custom.button.id));
+      const other = await container.mainMenu.routesFor(tenantB);
+      expect(other.has('🚀 موجودی پیشین')).toBe(false);
+      expect(other.has('اطلاعیه پیشین')).toBe(false);
     });
   });
 

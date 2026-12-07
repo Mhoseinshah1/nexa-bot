@@ -28,6 +28,7 @@ import {
   readChallengeToken,
   requireSessionToken,
 } from './authenticated-request.js';
+import { appearanceReviewSession } from './appearance-review-session.js';
 import type { LoginResult } from '../../modules/platform/identity/application/authentication.service.js';
 import { withoutForeignHostingPermission } from '../../modules/platform/hosting/application/hosting-owner-guard.js';
 import { withoutInstallationDataExport } from '../../modules/platform/data-export/application/shown-permissions.js';
@@ -196,6 +197,7 @@ export class AuthController {
       // an authorization decision: every endpoint re-checks server-side.
       permissions: this.shownPermissions(described),
       expiresAt: described.session.expiresAt.toISOString(),
+      appearanceReviewSession: appearanceReviewSession(described.session.id),
       // Phase 6B: the banner «در حال مشاهده به‌عنوان میزبان» and «خروج».
       impersonation:
         described.impersonation === null

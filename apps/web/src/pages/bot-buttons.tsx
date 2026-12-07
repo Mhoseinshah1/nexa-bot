@@ -100,11 +100,13 @@ export function BotButtonsPage({
   denied,
   mayViewTemplates,
   mayEditTemplates,
+  showPublished = false,
 }: {
   mayEdit: boolean;
   denied: boolean;
   mayViewTemplates: boolean;
   mayEditTemplates: boolean;
+  showPublished?: boolean;
 }) {
   const client = useQueryClient();
   const builder = useQuery({
@@ -214,6 +216,7 @@ export function BotButtonsPage({
           <StateSwitch query={builder} denied={denied} isEmpty={false}>
             {builder.data !== undefined && (
               <MenuBuilder
+                showPublished={showPublished}
                 view={builder.data}
                 mayEdit={mayEdit}
                 mayViewTemplates={mayViewTemplates}

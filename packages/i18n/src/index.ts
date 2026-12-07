@@ -1,4 +1,6 @@
 import {
+  APPEARANCE_MARKER_EXPRESSION_SOURCE,
+  appearancePlainText,
   CURRENCY_EXPONENT,
   UNLIMITED_DURATION_DAYS,
   UNLIMITED_TRAFFIC_BYTES,
@@ -8,6 +10,7 @@ import {
   type Calendar,
   placeholderTokensIn,
   templateDefinition,
+  templateValueAllowsAppearance,
   TEMPLATE_KEYS,
   type Money,
   type PlaceholderDefinition,
@@ -443,6 +446,29 @@ export function closeGaps(line: string): string {
     .trim();
 }
 
+/** Render editor previews without resolving a customer, service, order or payment. */
+export function renderAppearancePreview(definition: TemplateDefinition, body: string): string {
+  const values: Record<string, TemplateValue> = {};
+  for (const { token, type } of definition.placeholders) {
+    switch (type) {
+      case 'STRING':
+        values[token] = 'نمونه';
+        break;
+      case 'MONEY':
+        values[token] = money(1250000n, 'IRR');
+        break;
+      case 'TIME':
+      case 'DATE':
+      case 'DATETIME':
+        values[token] = new Date('2026-01-15T12:00:00Z');
+        break;
+      default:
+        values[token] = 30;
+    }
+  }
+  return renderTemplateBody(definition, body, values);
+}
+
 /**
  * Renders one body against one key's declaration.
  *
@@ -482,6 +508,38 @@ export function renderTemplateBody(
   options: RenderOptions = {},
 ): string {
   const mark = options.markInstants === true && instantMarksAreFree(body, values);
+  const trusted: string[] = [];
+  let markerFence = '\u{100000}';
+  const canCarryMarkers =
+    body.includes('{icon:') ||
+    Object.entries(values).some(
+      ([token, value]) =>
+        typeof value === 'string' &&
+        value.includes('{icon:') &&
+        templateValueAllowsAppearance(definition.key, token),
+    );
+  let canPreserve = false;
+  if (canCarryMarkers) {
+    const textValues = Object.values(values).filter(
+      (value): value is string => typeof value === 'string',
+    );
+    const occupied = new Set(
+      [body, ...textValues].flatMap((value) => value.match(/[\u{100000}-\u{10FFFD}]/gu) ?? []),
+    );
+    let fence = 0x100000;
+    while (occupied.has(markerFence) && fence < 0x10fffd) {
+      markerFence = String.fromCodePoint(++fence);
+    }
+    canPreserve = !occupied.has(markerFence);
+  }
+  const preserve = (text: string): string =>
+    canPreserve
+      ? text.replace(new RegExp(APPEARANCE_MARKER_EXPRESSION_SOURCE, 'g'), (marker) => {
+          const index = trusted.push(marker) - 1;
+          return `${markerFence}:${String(index)}:\uE101`;
+        })
+      : text;
+  if (body.includes('{icon:')) body = preserve(body);
   const declared = new Map<string, PlaceholderDefinition>(
     definition.placeholders.map((p) => [p.token, p]),
   );
@@ -535,11 +593,17 @@ export function renderTemplateBody(
             )} ${DEBT_WORD[locale]}`
           : renderValue(value, locale, placeholder.type, presentation, persian),
       );
+      const displayed =
+        placeholder.untrusted !== true &&
+        shown.includes('{icon:') &&
+        templateValueAllowsAppearance(definition.key, token)
+          ? preserve(shown)
+          : shown;
       return mark &&
         value instanceof Date &&
         (placeholder.type === 'DATETIME' || placeholder.type === 'DATE')
-        ? markInstant(value, shown)
-        : shown;
+        ? markInstant(value, displayed)
+        : displayed;
     });
     if (tokens.some((token) => collapses(token) && absentOptional(token))) {
       const closed = closeGaps(text);
@@ -560,7 +624,15 @@ export function renderTemplateBody(
    * leaves its separators at the end instead; they go too.
    */
   const joined = rendered.join('\n');
-  const finished = dropped ? joined.replace(/\n{3,}/g, '\n\n').replace(/\n+$/u, '') : joined;
+  const compact = dropped ? joined.replace(/\n{3,}/g, '\n\n').replace(/\n+$/u, '') : joined;
+  const safe = compact.includes('{icon:') ? appearancePlainText(compact) : compact;
+  const finished =
+    trusted.length === 0
+      ? safe
+      : safe.replace(
+          new RegExp(`${markerFence}:(\\d+):\uE101`, 'g'),
+          (match, index: string) => trusted[Number(index)] ?? match,
+        );
   // B2: Persian text only, one place, after every value is in.
   return locale === 'fa' && options.rtlMarks === true
     ? applyRtlMarks(

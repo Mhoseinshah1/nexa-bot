@@ -748,6 +748,7 @@ import type { FxSourceAdapter } from './modules/commerce/fx/application/ports.js
 import type {
   CategoryColors,
   CategoryIcons,
+  ButtonEmojiAppearance,
   FxSource,
   InlineButtonIcons,
   InlineButtonStyles,
@@ -5471,6 +5472,11 @@ export function createContainer(
         tx,
       );
     },
+    (scope, key) => {
+      if (key === 'bot.button_emoji_appearance' && !isSystemContext(scope)) {
+        appearanceReader.forget(scope);
+      }
+    },
   );
 
   /**
@@ -6688,6 +6694,10 @@ export function createContainer(
     settings: settingsResolver,
     features: featureFlagResolver,
     templates: templateResolver,
+    historyFor: (scope, candidate) =>
+      mainMenuBuilderRepository.recentRouteHistory(scope, candidate),
+    hasConflictingLabelOwner: (scope, ownership) =>
+      mainMenuBuilderRepository.hasConflictingLabelOwner(scope, ownership),
     miniAppShortcutFor: async (scope, id) => {
       if (isSystemContext(scope)) return null;
       const botId = id as BotInstanceId;
@@ -6724,7 +6734,9 @@ export function createContainer(
    * test (`AppearanceService.invalidate`).
    */
   const appearanceRepository = new DrizzleAppearanceRepository(database.db);
-  const appearanceReader = new CachedAppearanceReader(appearanceRepository, clock);
+  const appearanceReader = new CachedAppearanceReader(appearanceRepository, clock, (scope) =>
+    settingsResolver.valueOf(scope, 'bot.button_emoji_appearance'),
+  );
   /*
    * Round P: the Web Admin's view of the whole menu — the items with the keyboard's own
    * decision about each, the desired command list, and every bot's sync state — and the
@@ -6873,12 +6885,23 @@ export function createContainer(
     libraryEmoji: (scope) =>
       settingsResolver.valueOf<CustomEmojiLibraryEntry[]>(scope, CUSTOM_EMOJI_LIBRARY_SETTING_KEY),
     buttonEmojiIds: async (scope) => {
-      const [inline, categories, paymentMethods] = await Promise.all([
+      const [inline, categories, paymentMethods, overrides, published] = await Promise.all([
         settingsResolver.valueOf<InlineButtonIcons>(scope, 'bot.inline_button_icons'),
         settingsResolver.valueOf<CategoryIcons>(scope, 'bot.category_icons'),
         settingsResolver.valueOf<PaymentMethodAppearances>(scope, 'bot.payment_method_appearance'),
+        settingsResolver.valueOf<ButtonEmojiAppearance>(scope, 'bot.button_emoji_appearance'),
+        mainMenuSource.snapshotFor(scope),
       ]);
+      const layout = published.source.kind === 'EXPLICIT' ? published.source.layout : undefined;
+      const menu =
+        layout === undefined
+          ? []
+          : [...layout.buttons, ...(layout.v === 2 ? layout.customButtons : [])];
       return [
+        ...menu.flatMap(({ directIcon }) => (directIcon === undefined ? [] : [directIcon.id])),
+        ...[...Object.values(overrides.inline), ...Object.values(overrides.categories)].flatMap(
+          (override) => (override?.mode === 'CUSTOM' ? [override.icon.id] : []),
+        ),
         ...Object.values(paymentMethods).flatMap(({ customEmojiId }) =>
           typeof customEmojiId === 'string' ? [customEmojiId] : [],
         ),
@@ -6889,8 +6912,8 @@ export function createContainer(
       ];
     },
     admins: {
-      telegramUserIdOf: async (scope, adminId) =>
-        (await admins.findById(scope, adminId as AdminId))?.telegramUserId ?? null,
+      telegramUserIdOf: async (scope, adminId, tx) =>
+        (await admins.findById(scope, adminId as AdminId, tx))?.telegramUserId ?? null,
     },
     guard,
     uow,

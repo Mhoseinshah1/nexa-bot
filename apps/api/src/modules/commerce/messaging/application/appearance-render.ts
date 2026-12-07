@@ -5,6 +5,7 @@ import {
   isAppearanceSlot,
   parseCustomEmojiMarkerBody,
   type AppearanceSlot,
+  type ButtonEmojiAppearance,
   type TemplateFormat,
 } from '@nexa/contracts';
 
@@ -68,6 +69,7 @@ export interface AppearanceDecoration {
    * `mayCarryCustomEmoji`: a decoration with any slot was only ever built for such a bot.
    */
   readonly eligible?: boolean;
+  readonly buttonEmoji?: ButtonEmojiAppearance;
 }
 
 export const NO_DECORATION: AppearanceDecoration = { customEmoji: new Map(), eligible: false };
@@ -208,33 +210,44 @@ export function entitiesWithin(
  * less than the visible text Telegram counts (Codex, PR #121, finding 2).
  *
  * Each stand-in is one code point of the supplementary private-use plane, two UTF-16 code
- * units: `splitMessageBody` never cuts inside a surrogate pair, and every fallback emoji is
- * at most two units, so a masked part within the bound is a rendered part within it. The
+ * units. `splitMessageBody` never cuts inside a surrogate pair. Longer fallbacks reserve
+ * their extra visible units separately. The
  * HTML tags a decoration writes are NOT counted — Telegram's limit is "characters after
  * entities parsing" — and cannot be cut, because the part is decorated only after it is
  * cut (`restore`, then `decorateAppearance`).
  *
- * A body a customer typed cannot contain these code points by accident: they are unassigned
- * private use, and a message that did carry one would only have that marker restored in
- * its place — the same literal text, never a different customer's.
+ * A literal private-use character already in the body is never assigned to a marker.
  */
 export function maskAppearanceMarkers(rendered: string): {
   readonly masked: string;
+  readonly extraUnits: number;
   /** The markers of one masked part put back, in the order they were masked. */
   readonly restore: (part: string) => string;
 } {
-  const markers: string[] = [];
-  const masked = rendered.replace(new RegExp(APPEARANCE_MARKER_EXPRESSION_SOURCE, 'g'), (match) => {
-    markers.push(match);
-    return String.fromCodePoint(MASK_BASE + markers.length - 1);
-  });
+  if (!rendered.includes('{icon:'))
+    return { masked: rendered, extraUnits: 0, restore: (part) => part };
+  const occupied = new Set(rendered.match(MASK) ?? []);
+  const markers = new Map<string, string>();
+  let next = MASK_BASE;
+  let extraUnits = 0;
+  const masked = rendered.replace(
+    new RegExp(APPEARANCE_MARKER_EXPRESSION_SOURCE, 'g'),
+    (match, name: string) => {
+      const fallback = isAppearanceSlot(name)
+        ? APPEARANCE_SLOT_FALLBACKS[name]
+        : parseCustomEmojiMarkerBody(name)?.fallback;
+      if (fallback === undefined) return match;
+      let stand = String.fromCodePoint(next++);
+      while (occupied.has(stand)) stand = String.fromCodePoint(next++);
+      extraUnits += Math.max(0, fallback.length - stand.length);
+      markers.set(stand, match);
+      return stand;
+    },
+  );
   return {
     masked,
-    restore: (part) =>
-      part.replace(
-        MASK,
-        (stand) => markers[(stand.codePointAt(0) ?? MASK_BASE) - MASK_BASE] ?? stand,
-      ),
+    extraUnits,
+    restore: (part) => part.replace(MASK, (stand) => markers.get(stand) ?? stand),
   };
 }
 

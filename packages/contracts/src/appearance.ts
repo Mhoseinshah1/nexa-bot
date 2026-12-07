@@ -225,10 +225,83 @@ export function normalizePastedTelegramEmoji(text: string): string {
   );
 }
 
+/** An exact decorative emoji at the edge of a label. */
+export const decorativeButtonEmojiSchema = z
+  .string()
+  .max(24)
+  .regex(
+    /^(?:[0-9#*]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)$/u,
+  );
+
+export const buttonEmojiCleanupSchema = z.strictObject({
+  emoji: decorativeButtonEmojiSchema,
+  edge: z.enum(['START', 'END']),
+});
+export type ButtonEmojiCleanup = z.infer<typeof buttonEmojiCleanupSchema>;
+const labelGraphemes =
+  typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter('fa', { granularity: 'grapheme' })
+    : undefined;
+
+/** Match only the selected emoji, at the selected edge, without stripping the label. */
+export function removeDecorativeButtonEmoji(label: string, cleanup: ButtonEmojiCleanup): string {
+  const { emoji, edge } = cleanup;
+  const remaining =
+    edge === 'START' && label.startsWith(emoji)
+      ? label.slice(emoji.length)
+      : edge === 'END' && label.endsWith(emoji)
+        ? label.slice(0, -emoji.length)
+        : label;
+  if (remaining === label || remaining.trim() === '') return label;
+  if (labelGraphemes !== undefined) {
+    const grapheme = labelGraphemes
+      .segment(label)
+      .containing(edge === 'START' ? 0 : label.length - 1);
+    return grapheme?.segment === emoji ? remaining : label;
+  }
+  // Older WebViews lack Segmenter. Leave the label intact when the selected emoji
+  // could participate in a joined, extended or regional-indicator sequence.
+  const flag = /\p{Regional_Indicator}/u.test(emoji);
+  const connected =
+    edge === 'START'
+      ? /^[\u200D\p{Grapheme_Extend}\p{Emoji_Modifier}\p{Spacing_Mark}]/u.test(remaining) ||
+        (flag && /^\p{Regional_Indicator}/u.test(remaining))
+      : remaining.endsWith('\u200D') || (flag && /\p{Regional_Indicator}$/u.test(remaining));
+  return connected ? label : remaining;
+}
+
+export const directButtonIconSchema = z.strictObject({
+  id: customEmojiIdSchema,
+  fallback: decorativeButtonEmojiSchema,
+  cleanup: buttonEmojiCleanupSchema.optional(),
+});
+export type DirectButtonIcon = z.infer<typeof directButtonIconSchema>;
+
+export function buttonEmojiLabel(
+  label: string,
+  appearance: Pick<DirectButtonIcon, 'fallback' | 'cleanup'>,
+  premium: boolean,
+): string {
+  if (premium)
+    return appearance.cleanup === undefined
+      ? label
+      : removeDecorativeButtonEmoji(label, appearance.cleanup);
+  return label.includes(appearance.fallback) ? label : `${appearance.fallback} ${label}`;
+}
+
+export function parsePastedButtonEmoji(
+  text: string,
+): Pick<DirectButtonIcon, 'id' | 'fallback'> | null {
+  const marker = /^\{icon:([^{}]+)\}$/u.exec(normalizePastedTelegramEmoji(text.trim()));
+  return marker === null ? null : parseCustomEmojiMarkerBody(marker[1] ?? '');
+}
+
 export const customEmojiLibraryEntrySchema = z
   .object({
     id: customEmojiIdSchema,
     name: z.string().trim().min(1).max(64),
+    category: z.string().trim().min(1).max(32).optional(),
+    tags: z.array(z.string().trim().min(1).max(24)).max(8).optional(),
     fallback: z
       .string()
       .trim()
@@ -236,12 +309,44 @@ export const customEmojiLibraryEntrySchema = z
   })
   .strict();
 
+export const CUSTOM_EMOJI_LIBRARY_LIMIT = 500;
+// Includes a full compact library with all bounded metadata, even JSON-escaped text.
+export const CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES = 1024 * 1024;
 export const customEmojiLibrarySchema = z
   .array(customEmojiLibraryEntrySchema)
-  .max(100)
+  .max(CUSTOM_EMOJI_LIBRARY_LIMIT)
   .refine((entries) => new Set(entries.map(({ id }) => id)).size === entries.length);
 export type CustomEmojiLibraryEntry = z.infer<typeof customEmojiLibraryEntrySchema>;
 export const CUSTOM_EMOJI_LIBRARY_SETTING_KEY = 'bot.custom_emoji_library';
+// Existing labels remain readable in settings. A portable appearance file must not carry
+// a subscription URL, connection string or recognizable credential pasted into a label.
+const unsafePortableLabel =
+  /[a-z][a-z0-9+.-]*:\/\/|\bt\.me\/[+]|\d{5,}:[\w-]{20,}|\b(?:bearer\s+|(?:api[_-]?key|password|token|secret)\s*[:=]\s*)\S+/iu;
+export const portableEmojiLibrarySchema = customEmojiLibrarySchema.refine((entries) =>
+  entries.every(({ name, category, tags }) =>
+    [name, category ?? '', ...(tags ?? [])].every((label) => !unsafePortableLabel.test(label)),
+  ),
+);
+export const customEmojiLibraryPackageSchema = z.strictObject({
+  format: z.literal('nexa.emoji-library'),
+  version: z.literal(1),
+  entries: portableEmojiLibrarySchema,
+});
+/** A batch paste contains only Telegram expressions or internal markers and whitespace. */
+export function parsePastedEmojiLibrary(text: string): CustomEmojiLibraryEntry[] | null {
+  if (text.length > CUSTOM_EMOJI_LIBRARY_JSON_MAX_BYTES) return null;
+  const normalized = normalizePastedTelegramEmoji(text);
+  const expression = new RegExp(APPEARANCE_MARKER_EXPRESSION_SOURCE, 'g');
+  if (normalized.replace(expression, '').trim() !== '') return null;
+  const entries = new Map<string, CustomEmojiLibraryEntry>();
+  for (const match of normalized.matchAll(expression)) {
+    const parsed = parseCustomEmojiMarkerBody(match[1] ?? '');
+    if (parsed === null) return null;
+    if (!entries.has(parsed.id)) entries.set(parsed.id, { ...parsed, name: parsed.fallback });
+    if (entries.size > CUSTOM_EMOJI_LIBRARY_LIMIT) return null;
+  }
+  return entries.size === 0 ? null : [...entries.values()];
+}
 
 /** The part of a Telegram `MessageEntity` a capture reads. Offsets are UTF-16 code units. */
 export interface CapturedEntity {
@@ -536,6 +641,7 @@ export const APPEARANCE_ROUTES = {
   slot: (slot: string) => `/appearance/slots/${encodeURIComponent(slot)}`,
   slotReset: (slot: string) => `/appearance/slots/${encodeURIComponent(slot)}/reset`,
   test: '/appearance/test',
+  deliverPreview: '/appearance/test-preview',
   previews: '/appearance/emoji-previews',
 } as const;
 

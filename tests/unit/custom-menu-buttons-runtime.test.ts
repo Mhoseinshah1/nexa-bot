@@ -209,7 +209,7 @@ describe('the route table', () => {
     expect(routes.get(CATALOGUE_FA['bot.menu.catalog'])).toBe('/catalog');
   });
 
-  it('lets a registry label win a collision, and routes an archived label to nothing the live one holds', async () => {
+  it('blocks labels shared across custom, registry or archived buttons', async () => {
     const catalogLabel = CATALOGUE_FA['bot.menu.catalog'];
     const { menu } = world({
       buttons: [
@@ -220,9 +220,8 @@ describe('the route table', () => {
       flags: ON,
     });
     const routes = await menu.routesFor(scope);
-    expect(routes.get(catalogLabel)).toBe('/catalog');
-    // The live button holding a label an archived one once held wins it.
-    expect(routes.get('قدیمی')).toBe(customMenuRouteValue('01900000-0000-7000-8000-00000000c003'));
+    expect(routes.get(catalogLabel)).toBe('');
+    expect(routes.get('قدیمی')).toBe('');
   });
 
   it('still routes an ARCHIVED button, so a stale keyboard is answered "unavailable"', async () => {

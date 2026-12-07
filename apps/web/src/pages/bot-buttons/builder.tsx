@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  buttonEmojiLabel,
   customerRowsOf,
   explicitMainMenusEqual,
   isCustomMenuRef,
   parseExplicitMainMenu,
+  type AppearanceDeliveryPreview,
   type AnyExplicitMainMenu,
   type BotMenuBuilderResponse,
   type CustomMenuButtonView,
@@ -32,6 +34,7 @@ import {
   ButtonGroup,
   Card,
   ConfirmDialog,
+  Disclosure,
   Ltr,
   Modal,
   Radio,
@@ -44,6 +47,7 @@ import { Icon } from '../../ui/icons';
 import { ErrorReport } from '../settings';
 import { useReportDirty } from '../ops-b-layout';
 import { TelegramPhone } from '../telegram-phone';
+import { AppearanceTestDelivery } from '../appearance-test-delivery';
 import { MenuPreview } from './menu-preview';
 import {
   fill,
@@ -61,7 +65,6 @@ import {
   diffLayouts,
   gateAnswersOf,
   lookOf,
-  positionOf,
   rowLooksCramped,
   withDroppedRows,
   withoutUnusableCustom,
@@ -188,18 +191,20 @@ export function MenuBuilder({
   mayViewTemplates,
   onEditLabel,
   refetch,
+  showPublished = false,
 }: {
   view: BotMenuBuilderResponse;
   mayEdit: boolean;
   mayViewTemplates: boolean;
   onEditLabel: (id: MainMenuButtonId) => void;
   refetch: () => Promise<BuilderRead>;
+  showPublished?: boolean;
 }) {
   const client = useQueryClient();
   const toast = useToast();
   const [seed, setSeed] = useState<Seed>(() => seedOf(view.draft, view.customButtons));
   const [selected, setSelected] = useState<MainMenuRowItem | null>(null);
-  const [mode, setMode] = useState<Mode>('edit');
+  const [mode, setMode] = useState<Mode>(showPublished ? 'live' : 'edit');
   const [announcement, setAnnouncement] = useState('');
   const [conflict, setConflict] = useState<'save' | 'publish' | 'reset' | 'restore' | null>(null);
   const [asking, setAsking] = useState<
@@ -489,18 +494,23 @@ export function MenuBuilder({
   // --- previews ---------------------------------------------------------------------
 
   const gates = gateAnswersOf(view.items);
-  const toPreview = (rows: ReturnType<typeof customerRowsOf>): PreviewKey[][] =>
+  const toPreview = (rows: ReturnType<typeof customerRowsOf>, premium: boolean): PreviewKey[][] =>
     rows.map((row) =>
-      row.map((one) => ({
-        key: one.button,
-        label: labelOf(
+      row.map((one) => {
+        const label = labelOf(
           one.button,
           isCustomMenuRef(one.button) ? undefined : items.get(one.button),
           customs.get(one.button),
-        ),
-        look: lookOf(one),
-        iconSlot: one.iconSlot,
-      })),
+        );
+        return {
+          key: one.button,
+          label:
+            one.directIcon === undefined ? label : buttonEmojiLabel(label, one.directIcon, premium),
+          look: lookOf(one),
+          iconSlot: premium && one.directIcon === undefined ? one.iconSlot : null,
+          iconFallback: premium ? one.directIcon?.fallback : undefined,
+        };
+      }),
     );
   const bot =
     view.iconEligibility.find((one) => one.status === 'ACTIVE') ?? view.iconEligibility[0];
@@ -510,7 +520,32 @@ export function MenuBuilder({
     view.customMenuEnabled,
     bot?.botInstanceId ?? null,
   );
-  const customerRows = toPreview(customerRowsOf(layout, gates, customVisible));
+  const draftRows = customerRowsOf(layout, gates, customVisible);
+  const deliveryForBot = (botId: string): AppearanceDeliveryPreview => ({
+    kind: 'reply',
+    rows: customerRowsOf(
+      layout,
+      gates,
+      customVisibleOf(view.customButtons, view.customMenuEnabled, botId),
+    ).map((row) =>
+      row.map((item) => {
+        const label = labelOf(
+          item.button,
+          isCustomMenuRef(item.button) ? undefined : items.get(item.button),
+          customs.get(item.button),
+        );
+        const slot = appearance.data?.slots.find((entry) => entry.slot === item.iconSlot);
+        const id = item.directIcon?.id ?? (slot?.enabled ? slot.customEmojiId : null);
+        return {
+          premium: item.directIcon ? buttonEmojiLabel(label, item.directIcon, true) : label,
+          ordinary: item.directIcon ? buttonEmojiLabel(label, item.directIcon, false) : label,
+          buttonStyle: lookOf(item),
+          ...(id == null ? {} : { customEmojiId: id }),
+        };
+      }),
+    ),
+  });
+  const customerRows = toPreview(draftRows, bot?.eligible === true);
   // The live keyboard: the server's rendered labels, row by row. While an explicit layout
   // is what customers get, each key's style is that PUBLISHED layout's, drawn by
   // the same rule with the server's gate answers — used only when it lines up key for key
@@ -528,9 +563,16 @@ export function MenuBuilder({
       const drawn = aligned ? publishedRows[at]?.[index] : undefined;
       return {
         key: `${String(at)}-${String(index)}`,
-        label,
+        label:
+          drawn?.directIcon === undefined
+            ? label
+            : buttonEmojiLabel(label, drawn.directIcon, bot?.eligible === true),
         look: drawn === undefined ? 'default' : lookOf(drawn),
-        iconSlot: drawn?.iconSlot ?? null,
+        iconSlot:
+          drawn?.directIcon === undefined && bot?.eligible === true
+            ? (drawn?.iconSlot ?? null)
+            : null,
+        iconFallback: bot?.eligible === true ? drawn?.directIcon?.fallback : undefined,
       };
     }),
   );
@@ -539,8 +581,8 @@ export function MenuBuilder({
   const crampedRows = layout.rows
     .map((row, at) => (rowLooksCramped(row, wide) ? at + 1 : null))
     .filter((n): n is number => n !== null);
-  const usesIcons = layout.buttons.some(
-    (config) => config.iconSlot !== null && positionOf(layout, config.button) !== null,
+  const usesIcons = draftRows.some((row) =>
+    row.some((config) => config.iconSlot !== null || config.directIcon !== undefined),
   );
   const phoneTitle =
     bot === undefined ? (
@@ -715,6 +757,25 @@ export function MenuBuilder({
               <p className="muted small">{t('web.bb_mode_edit_note')}</p>
               <p className="muted small">{t('web.bb_pool_hint')}</p>
               <MenuPreview title={phoneTitle} rows={customerRows} />
+              {mayEdit && draftRows.length > 0 && (
+                <AppearanceTestDelivery
+                  preview={deliveryForBot(bot?.botInstanceId ?? '')}
+                  previewForBot={deliveryForBot}
+                />
+              )}
+              {usesIcons && (
+                <Disclosure size="sm" summary={t('web.appearance_premium_preview')}>
+                  <PreviewKeyboard
+                    rows={toPreview(draftRows, true)}
+                    label={t('web.appearance_premium_preview')}
+                  />
+                  <p className="small">{t('web.appearance_ordinary_preview')}</p>
+                  <PreviewKeyboard
+                    rows={toPreview(draftRows, false)}
+                    label={t('web.appearance_ordinary_preview')}
+                  />
+                </Disclosure>
+              )}
             </>
           )}
           {mode !== 'edit' && (

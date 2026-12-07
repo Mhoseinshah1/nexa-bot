@@ -296,89 +296,31 @@ describe('the online index build', () => {
    * did cover.
    */
   it('has an index in the database matching every declared definition', async () => {
-    for (const index of ONLINE_INDEXES) {
-      const actual = await definitionOf(index.name);
-      expect(actual, `${index.name} is missing`).not.toBe('');
-
-      // The declared text is everything after `CREATE INDEX CONCURRENTLY <name>`,
-      // so normalising whitespace and quoting is enough to compare the shape.
-      // PostgreSQL re-renders a predicate — parenthesised, with an explicit
-      // `::text` cast — so the comparison is of shape, not of spelling.
-      //
-      // Applied to BOTH sides. An earlier version collapsed `, ` to `,` on the
-      // built text only, so a declaration written with the natural space after
-      // each comma — semantically identical, and what a maintainer adding the
-      // third index would write — failed on an index that was correct.
-      //
-      // Only WRAPPING parentheses are stripped from the predicate — however many
-      // layers of them PostgreSQL adds — and never an inner one. Stripping every
-      // paren made `(a AND b) OR c` and `a AND (b OR c)` normalise equal, which
-      // would let a compound predicate drift from its declaration unnoticed:
-      // the exact hazard this assertion exists for.
-      const normalise = (text: string) =>
-        text
-          .replace(/"/g, '')
-          .replace(/'/g, '')
-          .replace(/::text/g, '')
-          .replace(/,\s+/g, ',')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .toLowerCase();
-      // Strips the wrapping pair PostgreSQL adds, and ONLY a genuinely wrapping
-      // pair. `(a) and (b)` starts and ends with a parenthesis without being
-      // wrapped in one, and slicing it blind yields `a) and (b` — a false
-      // FAILURE on an index that is correct, whose only escape is to add a
-      // cosmetic paren to the declaration.
-      // Known limitation, stated rather than papered over: `normalise` strips
-      // quotes before this runs, so a parenthesis inside a string literal —
-      // `WHERE kind <> 'a)b'` — is indistinguishable from a structural one here
-      // and would make this assertion fail on a correct index. No declared
-      // predicate contains one, and a loud failure with both strings printed is
-      // a far better outcome than the silent pass the blind slice below used to
-      // risk.
-      const unwrap = (text: string): string => {
-        const trimmed = text.trim();
-        if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return trimmed;
-        let depth = 0;
-        for (let i = 0; i < trimmed.length; i += 1) {
-          if (trimmed[i] === '(') depth += 1;
-          else if (trimmed[i] === ')') {
-            depth -= 1;
-            // The opener closed before the end, so it wrapped only a prefix:
-            // `(a) and (b)` is not a parenthesised expression.
-            if (depth === 0 && i < trimmed.length - 1) return trimmed;
-          }
+    // Ask PostgreSQL to canonicalize the declaration itself. For expression indexes it
+    // expands Unicode literals, rewrites IN to ANY and inserts casts and parentheses.
+    // Comparing its two full definitions also checks the method, key order, collation,
+    // uniqueness and the exact predicate. Only the intentionally different name varies.
+    await ctx.container.database.withClient(async (client) => {
+      const reference = 'expected_online_index_shape';
+      for (const index of ONLINE_INDEXES) {
+        await client.query('BEGIN');
+        try {
+          await client.query(
+            `CREATE ${index.unique ? 'UNIQUE ' : ''}INDEX "${reference}" ${index.definition}`,
+          );
+          const { rows } = await client.query<{ actual: string | null; expected: string }>(
+            'SELECT pg_get_indexdef(to_regclass($1)) AS actual, pg_get_indexdef(to_regclass($2)) AS expected',
+            [index.name, reference],
+          );
+          expect(rows[0]?.expected, reference).toBeTypeOf('string');
+          expect(rows[0]?.actual, index.name).toBe(
+            rows[0]?.expected.replace(` INDEX ${reference} ON `, ` INDEX ${index.name} ON `),
+          );
+        } finally {
+          await client.query('ROLLBACK');
         }
-        // Unbalanced. Slicing anyway is what the previous version did, and it is
-        // how `(a) and (b)` became `a) and (b` — so leave it alone and let the
-        // comparison fail with something a reader can act on.
-        return depth === 0 ? unwrap(trimmed.slice(1, -1)) : trimmed;
-      };
-      const shapeOf = (text: string) => {
-        const split = / where (.*)$/.exec(text);
-        return split === null
-          ? { columns: text, predicate: null }
-          : { columns: text.slice(0, split.index), predicate: unwrap(split[1] ?? '') };
-      };
-      const declared = normalise(index.definition);
-      // `indexdef` is a full statement; the declaration is everything from `ON`
-      // onwards. Strip the prefix and the schema qualification so what remains
-      // is the same clause in the same order: method, columns, predicate.
-      // PR-C: a declared UNIQUE index must be built unique, and only a declared one.
-      expect(normalise(actual).startsWith('create unique index'), `${index.name} uniqueness`).toBe(
-        index.unique === true,
-      );
-      const built = normalise(actual)
-        .replace(new RegExp(`^create (?:unique )?index ${index.name} `), '')
-        .replace(/public\./g, '');
-
-      // The two halves separately, so a failure names WHICH one moved rather
-      // than printing two long strings side by side. Column order is half the
-      // point: a keyset index whose leading column is not the one every query
-      // filters on serves nothing.
-      expect(shapeOf(built).columns, `${index.name} columns`).toBe(shapeOf(declared).columns);
-      expect(shapeOf(built).predicate, `${index.name} predicate`).toBe(shapeOf(declared).predicate);
-    }
+      }
+    });
 
     // And the two panel indexes are complementary rather than duplicates: one
     // serves the working fleet, the other the archive.

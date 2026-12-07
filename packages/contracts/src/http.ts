@@ -676,10 +676,17 @@ export const loginResponseSchema = z.object({
 });
 export type LoginResponse = z.infer<typeof loginResponseSchema>;
 
+/** An optional precondition on appearance workbench writes, never an authentication credential. */
+export const APPEARANCE_REVIEW_SESSION_HEADER = 'x-nexa-appearance-review-session';
+
 export const sessionResponseSchema = z.object({
   admin: adminSummarySchema,
   permissions: z.array(z.string()),
   expiresAt: z.string(),
+  appearanceReviewSession: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .optional(),
   /**
    * Phase 6B «ورود به پنل»: set when this session is the installation owner's, entered into a
    * hosted tenant (the banner «در حال مشاهده به‌عنوان میزبان» and «خروج»). Null otherwise.

@@ -73,6 +73,8 @@ export * from './service-card-layout.js';
 export * from './bot-management.js';
 // Premium UI: appearance slots and custom emoji.
 export * from './appearance.js';
+export * from './appearance-delivery.js';
+export * from './appearance-package.js';
 export * from './payment.js';
 export * from './payment-accounts.js';
 export * from './payment-method-appearance.js';

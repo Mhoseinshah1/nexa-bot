@@ -19,12 +19,14 @@ import { APPEARANCE_SLOT_LABEL } from '../../appearance-labels';
 import { t, type WebKey } from '../../i18n/web.fa';
 import { Badge, Banner, Disclosure, Ltr, Switch } from '../../ui/kit';
 import { Icon } from '../../ui/icons';
+import { ButtonEmojiFields } from '../button-emoji-fields';
 import { fill, labelOf } from './canvas';
 import {
   configOf,
   lookOf,
   positionOf,
   setEnabled,
+  setDirectIcon,
   setIconSlot,
   setStyle,
   startsWithEmoji,
@@ -159,9 +161,23 @@ export function Inspector({
             <p className="muted small">{t('web.bb_style_hint')}</p>
           </fieldset>
 
-          {/* Restored by the owner's 2026-10-05 master prompt (Item 3): optional; no icon is the
-          default (`web.bb_icon_none`), and removing it is choosing no icon again. A custom
-          button (R10 D2) has no icon control: none is offered for it. */}
+          <ButtonEmojiFields
+            key={`${id}:${JSON.stringify(config.directIcon)}`}
+            value={config.directIcon}
+            label={label}
+            editable={editable && !unplacedCustom}
+            allowCleanup
+            onChange={(value) =>
+              onChange(
+                (current) => setDirectIcon(current, id, value),
+                fill(t('web.bb_announce_icon'), {
+                  label,
+                  icon: value?.fallback ?? t('web.bb_icon_none'),
+                }),
+              )
+            }
+          />
+          {/* Registry buttons can also inherit appearance from an existing semantic slot. */}
           {!isCustom && (
             <div className="bb-field" data-testid="bb-icon">
               <label htmlFor={`${base}-icon`}>{t('web.bb_icon_title')}</label>

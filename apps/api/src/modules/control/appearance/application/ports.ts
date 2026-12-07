@@ -1,5 +1,7 @@
 import type {
   AppearanceEmojiPreview,
+  AppearanceDeliveryPreview,
+  AppearanceDeliveryResponse,
   AppearanceSlot,
   AppearanceTestErrorCode,
   AppearanceTestOutcome,
@@ -129,6 +131,13 @@ export interface AppearanceRepository {
 
 /** The one send the service makes: the messenger's probe, behind a port it cannot widen. */
 export interface AppearanceProbeSender {
+  sendPreview?(
+    scope: TenantContext,
+    input: Pick<AppearanceProbeMessage, 'botInstanceId' | 'chatId'> & {
+      readonly preview: AppearanceDeliveryPreview;
+      readonly ordinary: boolean;
+    },
+  ): Promise<AppearanceDeliveryResponse>;
   loadEmojiPreviews?(
     scope: TenantContext,
     botInstanceId: BotInstanceId,
@@ -154,5 +163,5 @@ export type AppearanceKeyboardProbeResult = 'VERIFIED' | 'UNCONFIRMED' | 'REJECT
 
 /** The signed-in administrator's Telegram binding (HB-3), and nothing else about them. */
 export interface AppearanceAdminReader {
-  telegramUserIdOf(scope: ScopeContext, adminId: string): Promise<string | null>;
+  telegramUserIdOf(scope: ScopeContext, adminId: string, tx?: unknown): Promise<string | null>;
 }

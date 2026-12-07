@@ -163,6 +163,9 @@ import { qrTemplateSettingSchema } from './delivery-qr.js';
 import { DEFAULT_MAIN_MENU_LAYOUT, mainMenuLayoutSchema } from './bot-commands.js';
 import { serviceCardLayoutSchema } from './service-card-layout.js';
 import {
+  BUTTON_EMOJI_APPEARANCE_SETTING_KEY,
+  buttonEmojiAppearanceSchema,
+  DEFAULT_BUTTON_EMOJI_APPEARANCE,
   categoryColorsSchema,
   categoryIconsSchema,
   inlineButtonIconsSchema,
@@ -2168,6 +2171,18 @@ export const SETTINGS = [
     configures: null,
     // Empty is not "no buttons": every button is then drawn without an icon.
     zeroMeaning: 'LITERAL',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    consumer: 'ACTIVE',
+  },
+  {
+    key: BUTTON_EMOJI_APPEARANCE_SETTING_KEY,
+    description:
+      'Independent premium text and keyboard modes plus explicit inline and category emoji overrides.',
+    schema: buttonEmojiAppearanceSchema,
+    defaultValue: DEFAULT_BUTTON_EMOJI_APPEARANCE,
+    configures: null,
+    zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     consumer: 'ACTIVE',

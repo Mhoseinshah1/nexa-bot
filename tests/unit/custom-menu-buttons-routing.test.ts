@@ -1,7 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CATALOGUE_FA } from '@nexa/i18n';
-import { customMenuRouteValue } from '@nexa/contracts';
+import {
+  customMenuRouteValue,
+  systemJobActor,
+  type BotInstanceId,
+  type CorrelationId,
+  type TenantContext,
+} from '@nexa/contracts';
 import { BotRuntime } from '../../apps/api/src/surfaces/telegram/bot-runtime';
+import { WALLET_OPEN_CALLBACK_DATA } from '../../apps/api/src/surfaces/telegram/runtime/callbacks';
 import { intentOf } from '../../apps/api/src/surfaces/telegram/runtime/intent-of';
 import { BOT_INTENTS } from '../../apps/api/src/surfaces/telegram/runtime/intents';
 
@@ -93,8 +100,8 @@ describe('BotRuntime.menuFor with an owner-defined label', () => {
         [CATALOGUE_FA['bot.menu.catalog'], customMenuRouteValue(ID)],
       ]),
     ).menuFor(scope as never, message(admin));
-    expect(routes.get(admin)).toBe('/admin');
-    expect(routes.get(CATALOGUE_FA['bot.menu.catalog'])).toBe('/catalog');
+    expect(routes.get(admin)).toBe('');
+    expect(routes.get(CATALOGUE_FA['bot.menu.catalog'])).toBe('');
   });
 
   it('still lets a RENAMED registry button win over the shared default (R1)', async () => {
@@ -111,5 +118,86 @@ describe('BotRuntime.menuFor with an owner-defined label', () => {
       { callback_query: { id: 'x', data: 'y' } },
     );
     expect(routes).toBe(shared);
+  });
+
+  it('does not guess which action an old label meant when the history read fails', async () => {
+    const routesFor = vi.fn().mockRejectedValue(new Error('history query failed'));
+    const error = vi.fn();
+    const runtime = new BotRuntime({
+      mainMenu: shared,
+      menuRoutes: { routesFor },
+      logger: { error },
+    } as never);
+    const oldButton = message(CATALOGUE_FA['bot.menu.catalog']);
+    const canonical = message('/catalog');
+    const callback = { callback_query: { id: 'test', data: WALLET_OPEN_CALLBACK_DATA } };
+
+    expect(
+      await runtime.menuFor(scope as TenantContext, {
+        message: { text: 'group traffic', chat: { type: 'supergroup' } },
+      }),
+    ).toBe(shared);
+    expect(
+      intentOf(oldButton, await runtime.menuFor(scope as TenantContext, oldButton)).intent,
+    ).toBe(FREE_TEXT);
+    expect(
+      intentOf(canonical, await runtime.menuFor(scope as TenantContext, canonical)).intent,
+    ).toBe('CATALOG');
+    expect(intentOf(callback, await runtime.menuFor(scope as TenantContext, callback)).intent).toBe(
+      'WALLET',
+    );
+    expect(routesFor).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(
+      { tenantId: scope.tenantId, error: 'Error' },
+      'Telegram menu route lookup failed',
+    );
+  });
+
+  it('still passes the typed amount to the existing top-up wizard when the history read fails', async () => {
+    const readText = vi.fn().mockResolvedValue({
+      outcome: 'READ',
+      capture: { purpose: 'TOPUP_AMOUNT', id: 'capture-1' },
+    });
+    const recordAmountText = vi.fn().mockResolvedValue({ outcome: 'INVALID' });
+    const runtime = new BotRuntime({
+      mainMenu: shared,
+      menuRoutes: { routesFor: vi.fn().mockRejectedValue(new Error('history query failed')) },
+      customers: {
+        resolveFromUpdate: async () => ({
+          arrival: 'RETURNING',
+          customer: { id: 'customer-1', blockReason: null },
+        }),
+      },
+      captures: { readText },
+      topup: { recordAmountText },
+    } as never);
+    const tenant = scope as TenantContext;
+    const actor = systemJobActor('history-fallback', 'correlation' as CorrelationId);
+    const text = ' ۲۵۰۰۰۰ ';
+    const botInstanceId = ID as BotInstanceId;
+
+    const result = await runtime.handle(tenant, actor, {
+      botInstanceId,
+      from: { id: 42, is_bot: false, first_name: 'Test' },
+      idempotencyKey: 'topup-history-fallback',
+      telegramUserId: '42',
+      update: message(text),
+    });
+
+    expect(readText).toHaveBeenCalledWith(tenant, actor, {
+      idempotencyKey: 'topup-history-fallback:capture-text',
+      botInstanceId,
+      customerId: 'customer-1',
+      text,
+    });
+    expect(recordAmountText).toHaveBeenCalledWith(tenant, {
+      captureId: 'capture-1',
+      customerId: 'customer-1',
+      text,
+    });
+    expect(result).toMatchObject({
+      intent: FREE_TEXT,
+      replyKey: 'bot.wallet.topup_amount_invalid',
+    });
   });
 });

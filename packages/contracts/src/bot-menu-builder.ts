@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { APPEARANCE_SLOTS, type AppearanceSlot } from './appearance.js';
+import {
+  APPEARANCE_SLOTS,
+  directButtonIconSchema,
+  type AppearanceSlot,
+  type DirectButtonIcon,
+} from './appearance.js';
 import {
   MAIN_MENU_BUTTON_IDS,
   MAIN_MENU_TARGETS,
@@ -138,6 +143,7 @@ export const mainMenuButtonConfigSchema = z
      * is never altered — the tap is routed by that text.
      */
     iconSlot: z.enum(APPEARANCE_SLOTS).nullable(),
+    directIcon: directButtonIconSchema.optional(),
     /**
      * Round P's slot for the screen the item opens; null is the button's default. No runtime
      * consumer and no control since the owner's 2026-10-02 order: round-tripped unchanged.
@@ -210,12 +216,13 @@ export const EXPLICIT_MAIN_MENU_VERSION_V2 = 2;
 /** What a row of a `v: 2` layout holds: a registry id, or a custom button's reference. */
 export type MainMenuRowItem = MainMenuButtonId | CustomMenuRef;
 
-/** One custom button's place in a layout: its switch and its style. No icon (not offered). */
+/** One custom button's place in a layout. Its actions stay in the custom button record. */
 export const customMenuButtonConfigSchema = z
   .object({
     ref: customMenuRefSchema,
     enabled: z.boolean(),
     style: z.enum(MAIN_MENU_BUTTON_STYLES),
+    directIcon: directButtonIconSchema.optional(),
   })
   .strict();
 export type CustomMenuButtonConfig = z.infer<typeof customMenuButtonConfigSchema>;
@@ -377,6 +384,7 @@ export function normalizeExplicitMainMenu(layout: AnyExplicitMainMenu): AnyExpli
       enabled: config.enabled,
       style: config.style,
       iconSlot: config.iconSlot,
+      ...(config.directIcon === undefined ? {} : { directIcon: config.directIcon }),
       appearanceSlot: slot === null || slot === mainMenuButton(id).appearanceSlot ? null : slot,
     };
   });
@@ -397,7 +405,12 @@ export function normalizeExplicitMainMenu(layout: AnyExplicitMainMenu): AnyExpli
     buttons,
     customButtons: customRefs.map((ref) => {
       const config = customById.get(ref) ?? defaultCustomMenuButtonConfig(ref);
-      return { ref, enabled: config.enabled, style: config.style };
+      return {
+        ref,
+        enabled: config.enabled,
+        style: config.style,
+        ...(config.directIcon === undefined ? {} : { directIcon: config.directIcon }),
+      };
     }),
   };
 }
@@ -431,6 +444,7 @@ export interface CustomerMainMenuButton<Item extends MainMenuRowItem = MainMenuR
   readonly style: MainMenuButtonStyle;
   /** The icon's appearance SLOT; resolved to a custom emoji per sending bot by the runtime. */
   readonly iconSlot: AppearanceSlot | null;
+  readonly directIcon?: DirectButtonIcon;
 }
 
 /**
@@ -475,13 +489,23 @@ export function customerRowsOf(
       if (isCustomMenuRef(id)) {
         const custom = customById.get(id);
         if (custom === undefined || !custom.enabled || customVisibleById[id] !== true) continue;
-        drawn.push({ button: id, style: custom.style, iconSlot: null });
+        drawn.push({
+          button: id,
+          style: custom.style,
+          iconSlot: null,
+          ...(custom.directIcon === undefined ? {} : { directIcon: custom.directIcon }),
+        });
         continue;
       }
       const config = byId.get(id);
       if (config === undefined || !config.enabled) continue;
       if (mainMenuButtonIsGated(mainMenuButton(id)) && gateOpenById[id] !== true) continue;
-      drawn.push({ button: id, style: config.style, iconSlot: config.iconSlot });
+      drawn.push({
+        button: id,
+        style: config.style,
+        iconSlot: config.iconSlot,
+        ...(config.directIcon === undefined ? {} : { directIcon: config.directIcon }),
+      });
     }
     if (drawn.length > 0) rows.push(drawn);
   }

@@ -2,7 +2,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within, type RenderResult } from '@testing-library/react';
 import { vi } from 'vitest';
 import type { ReactElement, ReactNode } from 'react';
-import { CAPABILITY_REGISTRY_ROWS } from '@nexa/contracts';
+import {
+  CAPABILITY_REGISTRY_ROWS,
+  sessionResponseSchema,
+  type SessionResponse,
+} from '@nexa/contracts';
 import { ToastProvider } from '../../apps/web/src/ui/kit';
 import { NAV } from '../../apps/web/src/nav';
 import { t } from '../../apps/web/src/i18n/web.fa';
@@ -90,13 +94,14 @@ export function stubApi(routes: readonly Route[]): Api {
  * `retry: false` because a test that retries a deliberate failure spends its
  * timeout proving the retry works rather than the thing under test.
  */
-export function renderPage(element: ReactElement): RenderResult {
+export function renderPage(element: ReactElement, session?: SessionResponse): RenderResult {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
       mutations: { retry: false },
     },
   });
+  if (session !== undefined) client.setQueryData(['session'], session);
   const wrap = (node: ReactNode) => (
     <QueryClientProvider client={client}>
       <ToastProvider>{node}</ToastProvider>
@@ -117,6 +122,24 @@ export function renderPage(element: ReactElement): RenderResult {
 // ---------------------------------------------------------------------------
 // Fixtures, shaped exactly as the server's schemas describe them
 // ---------------------------------------------------------------------------
+
+export function appearanceReviewSessionFixture(): SessionResponse {
+  return sessionResponseSchema.parse({
+    admin: {
+      id: 'admin-a',
+      username: 'admin',
+      displayName: 'مدیر',
+      status: 'ACTIVE',
+      telegramUserId: null,
+      roleKeys: [],
+      createdAt: '2026-01-01T00:00:00Z',
+      lastLoginAt: null,
+    },
+    permissions: ['settings.view', 'settings.edit'],
+    expiresAt: '2026-12-10T00:00:00Z',
+    appearanceReviewSession: 'a'.repeat(64),
+  });
+}
 
 /**
  * One customer, exactly as `customerSummarySchema` describes it.

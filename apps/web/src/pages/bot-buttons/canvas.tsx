@@ -70,6 +70,7 @@ export interface PreviewKey {
   readonly label: string;
   readonly look: MainMenuButtonStyle;
   readonly iconSlot: AppearanceSlot | null;
+  readonly iconFallback?: string | undefined;
 }
 
 /** A read-only keyboard: the customer preview, the live keyboard, a revision, a diff. */
@@ -100,6 +101,9 @@ export function PreviewKeyboard({
               data-key={one.key}
               data-look={one.look}
             >
+              {one.iconFallback !== undefined && (
+                <span aria-hidden="true">{one.iconFallback} </span>
+              )}
               {one.iconSlot !== null && <IconMark slot={one.iconSlot} />}
               {one.label}
             </span>

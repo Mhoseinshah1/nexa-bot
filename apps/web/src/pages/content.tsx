@@ -1,4 +1,5 @@
 import { memo, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { AppearanceTestDelivery } from './appearance-test-delivery';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CONTROL_ERROR_CODES,
@@ -159,10 +160,12 @@ export function ContentPage({
   mayEdit,
   denied,
   mayViewAppearance = false,
+  initialTemplate = null,
 }: {
   mayEdit: boolean;
   denied: boolean;
   mayViewAppearance?: boolean;
+  initialTemplate?: string | null;
 }) {
   const templates = useQuery({
     queryKey: ['templates'],
@@ -171,7 +174,7 @@ export function ContentPage({
   });
   const rows = useMemo(() => templates.data?.templates ?? [], [templates.data]);
 
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialTemplate ?? '');
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [groupId, setGroupId] = useState('');
   const [source, setSource] = useState<SourceFilter>('all');
@@ -278,7 +281,7 @@ export function ContentPage({
    * falls back to the first template still listed, so the editor never shows a template
    * the list does not.
    */
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(initialTemplate);
   const ordered = useMemo(() => sections.flatMap((section) => section.templates), [sections]);
   const firstVisible = ordered.find((template) => visible.has(template.key))?.key ?? null;
   const selected = chosen !== null && visible.has(chosen) ? chosen : firstVisible;
@@ -327,7 +330,7 @@ export function ContentPage({
    * sheet closing exactly as it survives the filters hiding it.
    */
   const narrow = useNarrowScreen(980);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(initialTemplate !== null);
   const sheet = narrow && sheetOpen;
   const editorRef = useRef<HTMLDivElement>(null);
   useFocusTrap(editorRef, sheet, () => setSheetOpen(false));
@@ -1051,6 +1054,16 @@ export const TemplateCard = memo(function TemplateCard({
           <Banner tone="warn" role="alert">
             {t('web.template_issue_too_long')}
           </Banner>
+        )}
+        {canInsertEmoji && mayViewAppearance && mayEdit && (
+          <AppearanceTestDelivery
+            preview={{
+              kind: 'template',
+              key: template.key,
+              body: draft,
+              caption: template.key.endsWith('_caption'),
+            }}
+          />
         )}
         {canInsertEmoji && mayViewAppearance && (
           <EmojiLibraryPicker

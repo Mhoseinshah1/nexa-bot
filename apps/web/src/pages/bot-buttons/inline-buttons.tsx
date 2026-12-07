@@ -2,23 +2,30 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CUSTOM_EMOJI_ID_PATTERN,
+  buttonEmojiLabel,
   INLINE_BUTTONS,
   INLINE_BUTTON_GROUPS,
   INLINE_BUTTON_STYLES,
   inlineButtonIconOf,
+  inlineButtonAllowsEmojiCleanup,
   inlineButtonIconsSchema,
   inlineButtonStyleOf,
   inlineButtonStylesSchema,
+  isCaptchaAnswerButton,
+  parsePastedButtonEmoji,
   suggestedInlineButtonStyles,
   type InlineButtonGroup,
   type InlineButtonIcons,
   type InlineButtonKey,
   type InlineButtonStyle,
+  type ButtonEmojiOverride,
   type InlineButtonStyles,
   type TemplateViewResponse,
 } from '@nexa/contracts';
 import { fetchFeatureFlags, fetchSettings, saveSetting } from '../../api/client';
 import { EmojiLibraryOptions, emojiLibraryEntries } from '../custom-emoji-library';
+import { ButtonEmojiOverrideEditor } from '../button-emoji-appearance';
+import { currentEmojiAppearance } from '../appearance-transfer-model';
 import { t, type WebKey } from '../../i18n/web.fa';
 import { useSubmissionKey } from '../../submission-key';
 import {
@@ -96,13 +103,6 @@ const STYLE_NAME: Readonly<Record<InlineButtonStyle, WebKey>> = {
 };
 
 /** The Persian name of each registry button: where the customer meets it. */
-const RESTRICTION_APPEARANCE = new Set<InlineButtonKey>([
-  'service.blocks',
-  'service.blocks_save',
-  'service.blocks_cancel',
-  'service.blocks_back',
-]);
-
 export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   main_menu: 'web.ib_button_main_menu',
   'list.close': 'web.ib_button_list_close',
@@ -385,6 +385,22 @@ export function InlineButtonsSection({
   const [open, setOpen] = useState<InlineButtonKey | null>(null);
   const current = draft?.styles ?? stored;
   const currentIcons = draft?.icons ?? storedIcons;
+  const emojiAppearance = currentEmojiAppearance(settings.data?.settings ?? []);
+  const overrides = emojiAppearance.inline;
+  const previewIconOf = (key: InlineButtonKey, legacy: string | null) => {
+    const row = overrides[key];
+    if (!emojiAppearance.keyboard || isCaptchaAnswerButton(key)) return null;
+    return row === undefined ? legacy : row.mode === 'CUSTOM' ? row.icon.id : null;
+  };
+  const previewLabelOf = (key: InlineButtonKey, text: string) => {
+    const row = overrides[key];
+    if (row?.mode !== 'CUSTOM' || isCaptchaAnswerButton(key)) return text;
+    return buttonEmojiLabel(
+      text,
+      inlineButtonAllowsEmojiCleanup(key) ? row.icon : { fallback: row.icon.fallback },
+      emojiAppearance.keyboard,
+    );
+  };
   const badIcons = invalidIcons(currentIcons);
   /*
    * A stored value this release cannot read (Codex 4170910512) is shown as the defaults, and
@@ -401,7 +417,10 @@ export function InlineButtonsSection({
     ((setting !== undefined && setting.version !== draft.basisVersion) ||
       (iconSetting !== undefined && iconSetting.version !== draft.iconsBasisVersion));
   const overridden = Object.keys(canonicalStyles(current)).length;
-  const iconCount = Object.keys(canonicalIcons(currentIcons)).length;
+  const validIcons = canonicalIcons(currentIcons);
+  const iconCount = INLINE_BUTTONS.filter(
+    ({ key }) => previewIconOf(key, inlineButtonIconOf(key, validIcons)) !== null,
+  ).length;
   const basisVersion = setting?.version ?? null;
   const iconsBasisVersion = iconSetting?.version ?? null;
   const editBoth = (styles: InlineButtonStyles, icons: InlineButtonIcons) =>
@@ -642,7 +661,7 @@ export function InlineButtonsSection({
                 {shown.map((entry) => {
                   const style = inlineButtonStyleOf(entry.key, current);
                   const typedIcon = currentIcons[entry.key] ?? '';
-                  const icon = inlineButtonIconOf(entry.key, canonicalIcons(currentIcons));
+                  const icon = previewIconOf(entry.key, inlineButtonIconOf(entry.key, validIcons));
                   const iconBad = badIcons.includes(entry.key);
                   const template = templateOf(entry.label);
                   const name = t(INLINE_BUTTON_NAME[entry.key]);
@@ -679,7 +698,7 @@ export function InlineButtonsSection({
                               ✦
                             </span>
                           )}
-                          {template?.body ?? name}
+                          {previewLabelOf(entry.key, template?.body ?? name)}
                         </span>
                       </td>
                       <td>
@@ -742,7 +761,12 @@ export function InlineButtonsSection({
             name={t(INLINE_BUTTON_NAME[openEntry.key])}
             look={inlineButtonStyleOf(openEntry.key, current)}
             typedIcon={currentIcons[openEntry.key] ?? ''}
-            icon={inlineButtonIconOf(openEntry.key, canonicalIcons(currentIcons))}
+            icon={previewIconOf(openEntry.key, inlineButtonIconOf(openEntry.key, validIcons))}
+            emojiOverride={overrides[openEntry.key]}
+            previewLabel={previewLabelOf(
+              openEntry.key,
+              templateOf(openEntry.label)?.body ?? t(INLINE_BUTTON_NAME[openEntry.key]),
+            )}
             iconBad={badIcons.includes(openEntry.key)}
             hasLibraryEmoji={emojiLibrary.length > 0}
             template={templateOf(openEntry.label)}
@@ -752,8 +776,7 @@ export function InlineButtonsSection({
             busy={save.isPending}
             onLook={(look) => edit({ ...current, [openEntry.key]: look })}
             onIcon={(icon) => editIcon(openEntry.key, icon)}
-            {...(RESTRICTION_APPEARANCE.has(openEntry.key) &&
-            (current[openEntry.key] !== undefined || currentIcons[openEntry.key] !== undefined)
+            {...(current[openEntry.key] !== undefined || currentIcons[openEntry.key] !== undefined
               ? { onResetAppearance: () => resetButtonAppearance(openEntry.key) }
               : {})}
             onLabelChanged={onLabelChanged}
@@ -779,6 +802,8 @@ function InlineButtonSheet({
   typedIcon,
   icon,
   iconBad,
+  emojiOverride,
+  previewLabel,
   hasLibraryEmoji,
   template,
   mayEdit,
@@ -798,6 +823,8 @@ function InlineButtonSheet({
   typedIcon: string;
   icon: string | null;
   iconBad: boolean;
+  emojiOverride: ButtonEmojiOverride | undefined;
+  previewLabel: string;
   hasLibraryEmoji: boolean;
   template: TemplateViewResponse | undefined;
   mayEdit: boolean;
@@ -811,6 +838,7 @@ function InlineButtonSheet({
   foot: ReactNode;
   onClose: () => void;
 }) {
+  const protectedAnswer = isCaptchaAnswerButton(entry.key);
   return (
     <Drawer
       open
@@ -829,7 +857,7 @@ function InlineButtonSheet({
                 ✦
               </span>
             )}
-            {template?.body ?? name}
+            {previewLabel}
           </span>
           {entry.action !== 'CALLBACK' && (
             <Badge tone="neutral">
@@ -838,7 +866,7 @@ function InlineButtonSheet({
           )}
         </div>
 
-        <fieldset className="bx-fieldset">
+        <fieldset className="bx-fieldset" disabled={protectedAnswer}>
           <legend>{t('web.ib_style')}</legend>
           <div className="bx-sty" role="radiogroup" aria-label={`${t('web.ib_style')} — ${name}`}>
             {INLINE_BUTTON_STYLES.map((option) => (
@@ -858,45 +886,57 @@ function InlineButtonSheet({
           </div>
         </fieldset>
 
-        <div className="ib-icon">
-          <label className="small" htmlFor={`ib-icon-${entry.key}`}>
-            {t('web.ib_icon')} <span className="muted small">{t('web.bb_optional')}</span>
-          </label>
-          <input
-            id={`ib-icon-${entry.key}`}
-            type="text"
-            inputMode="numeric"
-            list={hasLibraryEmoji ? 'inline-button-emoji-library' : undefined}
-            dir="ltr"
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={64}
-            className="input sm mono"
-            value={typedIcon}
-            placeholder={t('web.ib_icon_placeholder')}
-            disabled={!mayEdit || busy}
-            aria-invalid={iconBad}
-            aria-label={`${t('web.ib_icon')} — ${name}`}
-            onChange={(event) => onIcon(event.target.value)}
+        {!protectedAnswer && emojiOverride === undefined && (
+          <div className="ib-icon">
+            <label className="small" htmlFor={`ib-icon-${entry.key}`}>
+              {t('web.ib_icon')} <span className="muted small">{t('web.bb_optional')}</span>
+            </label>
+            <input
+              id={`ib-icon-${entry.key}`}
+              type="text"
+              inputMode="numeric"
+              list={hasLibraryEmoji ? 'inline-button-emoji-library' : undefined}
+              dir="ltr"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={64}
+              className="input sm mono"
+              value={typedIcon}
+              placeholder={t('web.ib_icon_placeholder')}
+              disabled={!mayEdit || busy}
+              aria-invalid={iconBad}
+              aria-label={`${t('web.ib_icon')} — ${name}`}
+              onChange={(event) =>
+                onIcon(parsePastedButtonEmoji(event.target.value)?.id ?? event.target.value)
+              }
+            />
+            {typedIcon !== '' && mayEdit && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                aria-label={`${t('web.ib_icon_remove')} — ${name}`}
+                onClick={() => onIcon('')}
+              >
+                {t('web.ib_icon_remove')}
+              </Button>
+            )}
+            {typedIcon === '' && <span className="muted small">{t('web.ib_icon_none')}</span>}
+            {iconBad && (
+              <span className="small ib-icon-error" role="alert">
+                {t('web.ib_icon_invalid')}
+              </span>
+            )}
+          </div>
+        )}
+        {!protectedAnswer && (
+          <ButtonEmojiOverrideEditor
+            target={{ inline: entry.key }}
+            label={template?.body ?? name}
+            mayEdit={mayEdit}
+            allowCleanup={inlineButtonAllowsEmojiCleanup(entry.key)}
           />
-          {typedIcon !== '' && mayEdit && (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              aria-label={`${t('web.ib_icon_remove')} — ${name}`}
-              onClick={() => onIcon('')}
-            >
-              {t('web.ib_icon_remove')}
-            </Button>
-          )}
-          {typedIcon === '' && <span className="muted small">{t('web.ib_icon_none')}</span>}
-          {iconBad && (
-            <span className="small ib-icon-error" role="alert">
-              {t('web.ib_icon_invalid')}
-            </span>
-          )}
-        </div>
+        )}
 
         {mayEdit && onResetAppearance !== undefined && (
           <div>
@@ -907,7 +947,7 @@ function InlineButtonSheet({
         )}
 
         <h3 className="bx-h3">{t('web.ib_edit_label')}</h3>
-        {entry.label === null ? (
+        {entry.label === null || protectedAnswer ? (
           <p className="muted small ib-note">{t('web.ib_data_label')}</p>
         ) : !mayViewTemplates ? (
           <p className="muted small">{t('web.ib_labels_denied')}</p>

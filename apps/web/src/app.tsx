@@ -1323,6 +1323,8 @@ export function resolve(
     return {
       element: (
         <BotButtonsPage
+          key={route.query.get('published') ?? ''}
+          showPublished={route.query.get('published') === '1'}
           mayEdit={may('settings.edit')}
           denied={!may('settings.view')}
           mayViewTemplates={may('templates.view')}
@@ -1338,6 +1340,8 @@ export function resolve(
     return {
       element: (
         <ContentPage
+          key={route.query.get('template') ?? ''}
+          initialTemplate={route.query.get('template')}
           mayEdit={may('templates.edit')}
           denied={!may('templates.view')}
           mayViewAppearance={may('settings.view')}
@@ -1428,9 +1432,15 @@ export function resolve(
     return {
       element: (
         <AppearancePage
+          key={`${route.query.get('slot') ?? ''}|${route.query.get('target') ?? ''}`}
+          initialSlot={route.query.get('slot')}
+          initialTarget={route.query.get('target')}
+          mayViewBroadcasts={may('broadcasts.view')}
           denied={!may('settings.view')}
           mayEdit={may('settings.edit')}
           mayViewCategories={may('catalog.view')}
+          mayViewTemplates={may('templates.view')}
+          mayEditTemplates={may('templates.edit')}
         />
       ),
       crumbs: [{ label: t('web.nav_appearance') }],

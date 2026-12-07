@@ -20,6 +20,7 @@ import {
 import { setQueries, setQuery, useLinkHandler, type Route } from '../router';
 import { ChipGroup } from './commerce-parts';
 import { PaymentGatewaysPage } from './payment-gateways';
+import { PaymentAppearancePreset } from './payment-appearance-preset';
 import {
   Badge,
   Banner,
@@ -466,14 +467,31 @@ export function PaymentGatewaysTabbedPage({
   );
   if (tab === 'config') {
     return (
-      <PaymentGatewaysPage
-        denied={denied}
-        mayEdit={mayEdit}
-        maySettingsEdit={maySettingsEdit}
-        tabs={tabs}
-        listActions={walletLink}
-        panel={{ id: 'gateways-panel', labelledBy: 'gateways-panel-tab-config' }}
-      />
+      <>
+        <PaymentGatewaysPage
+          denied={denied}
+          mayEdit={mayEdit}
+          maySettingsEdit={maySettingsEdit}
+          tabs={tabs}
+          listActions={walletLink}
+          panel={{ id: 'gateways-panel', labelledBy: 'gateways-panel-tab-config' }}
+        />
+        {maySettingsEdit && !denied && (
+          <PaymentAppearancePreset
+            names={
+              {
+                ...Object.fromEntries(
+                  PAYMENT_GATEWAY_PROVIDERS.map((provider) => [
+                    provider,
+                    t(PROVIDER_LABELS[provider]),
+                  ]),
+                ),
+                WALLET: t('web.payment_method_wallet'),
+              } as Record<(typeof PAYMENT_GATEWAY_PROVIDERS)[number] | 'WALLET', string>
+            }
+          />
+        )}
+      </>
     );
   }
   // The same head as the configuration tab, so the tab strip does not move between them.

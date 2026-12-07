@@ -13,6 +13,7 @@ import {
   type CustomMenuRef,
   type CustomMenuVisibleById,
   type CustomerMainMenuButton,
+  type DirectButtonIcon,
   type MainMenuButtonConfig,
   type MainMenuButtonId,
   type MainMenuButtonStyle,
@@ -32,7 +33,10 @@ type ExplicitMainMenu = AnyExplicitMainMenu;
 type ItemId = MainMenuRowItem;
 
 /** What a placed or pooled item carries that the editor changes: switch, style, icon. */
-export type ItemConfig = Pick<MainMenuButtonConfig, 'enabled' | 'style' | 'iconSlot'>;
+export type ItemConfig = Pick<
+  MainMenuButtonConfig,
+  'enabled' | 'style' | 'iconSlot' | 'directIcon'
+>;
 
 /**
  * Round T — the builder's EDITING model: pure functions over an `ExplicitMainMenu`.
@@ -69,9 +73,8 @@ export function configOf(layout: ExplicitMainMenu, id: ItemId): ItemConfig {
     const stored =
       layout.v === 2 ? layout.customButtons.find((config) => config.ref === id) : undefined;
     // Destructured: the web's CSP scan refuses an object literal spelling `style:` (see `lookOf`).
-    // A custom button never carries an icon.
-    const { enabled, style } = stored ?? defaultCustomMenuButtonConfig(id);
-    return { enabled, style, iconSlot: null };
+    const { enabled, style, directIcon } = stored ?? defaultCustomMenuButtonConfig(id);
+    return { enabled, style, iconSlot: null, directIcon };
   }
   return layout.buttons.find((config) => config.button === id) ?? defaultMainMenuButtonConfig(id);
 }
@@ -102,8 +105,8 @@ function withRows(layout: ExplicitMainMenu, rows: ItemId[][]): ExplicitMainMenu 
     rows: kept,
     buttons,
     customButtons: refs.map((ref) => {
-      const { enabled, style } = configOf(layout, ref);
-      return { ref, enabled, style };
+      const { enabled, style, directIcon } = configOf(layout, ref);
+      return { ref, enabled, style, directIcon };
     }),
   };
 }
@@ -184,6 +187,13 @@ export function setIconSlot(
   return withConfig(layout, id, { iconSlot });
 }
 
+export function setDirectIcon(
+  layout: ExplicitMainMenu,
+  id: ItemId,
+  directIcon: DirectButtonIcon | undefined,
+): ExplicitMainMenu {
+  return withConfig(layout, id, { directIcon });
+}
 /**
  * The Available pool: declared buttons in no row, then (R10 D2) the owner's ACTIVE custom
  * buttons in no row, in the order the server listed them. An archived button is not offered.
@@ -299,7 +309,11 @@ export function diffLayouts(
     const cb = configOf(to, id);
     if (ca.enabled !== cb.enabled) changes.push(cb.enabled ? 'enabled' : 'disabled');
     if (lookOf(ca) !== lookOf(cb)) changes.push('look');
-    if (ca.iconSlot !== cb.iconSlot) changes.push('icon');
+    if (
+      ca.iconSlot !== cb.iconSlot ||
+      JSON.stringify(ca.directIcon) !== JSON.stringify(cb.directIcon)
+    )
+      changes.push('icon');
     if (changes.length > 0) out.push({ id, changes });
   }
   return out;

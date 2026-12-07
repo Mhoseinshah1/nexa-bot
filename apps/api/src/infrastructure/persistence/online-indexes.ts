@@ -1,5 +1,10 @@
 import type { PoolClient } from 'pg';
 import type { DatabaseHandle } from './database.js';
+import {
+  MENU_CUSTOM_LABEL_HISTORY_PREDICATE,
+  MENU_TEMPLATE_HISTORY_PREDICATE,
+  menuLabelIndexKey,
+} from './menu-label-lookup.js';
 
 /**
  * Indexes built OUTSIDE the migrator, concurrently.
@@ -45,6 +50,26 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
     name: 'panels_tenant_created_page_idx',
     definition:
       'ON "panels" USING btree ("tenant_id","created_at","id") WHERE status <> \'ARCHIVED\'',
+  },
+  {
+    name: 'broadcasts_draft_emoji_usage_idx',
+    definition: 'ON "broadcasts" USING btree ("tenant_id","id") WHERE state = \'DRAFT\'',
+  },
+  {
+    // The reply routing tombstone lookup is by tenant plus candidate text, regardless
+    // of the age of a revision. The index contains only built-in menu label templates.
+    name: 'template_revisions_menu_label_lookup_idx',
+    definition:
+      `ON "template_revisions" ("tenant_id", (${menuLabelIndexKey('"body"')}), "template_key") ` +
+      `WHERE ${MENU_TEMPLATE_HISTORY_PREDICATE}`,
+  },
+  {
+    // Owner-entered hosted edits are audited to the installation with acted_in_tenant_id.
+    // Only successful custom button renames enter this partial expression index.
+    name: 'audit_logs_menu_label_lookup_idx',
+    definition:
+      `ON "audit_logs" ((coalesce("acted_in_tenant_id", "tenant_id")), (${menuLabelIndexKey('"before" ->> \'label\'')}), "entity_id") ` +
+      `WHERE ${MENU_CUSTOM_LABEL_HISTORY_PREDICATE}`,
   },
   {
     // Admin chronology probes the small adoption subset separately from the native keyset.

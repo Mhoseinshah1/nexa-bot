@@ -2,10 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   AppearanceSlot,
   BotInstanceId,
+  ButtonEmojiAppearance,
+  CategoryIcons,
   InlineButtonIcons,
   InlineButtonStyles,
   TenantContext,
 } from '@nexa/contracts';
+import { DEFAULT_BUTTON_EMOJI_APPEARANCE } from '@nexa/contracts';
 import type { AppearanceReader } from '../../apps/api/src/modules/commerce/messaging/application/ports';
 import type { CustomerButton } from '../../apps/api/src/modules/commerce/messaging/application/ports';
 import {
@@ -57,13 +60,15 @@ const GENERIC = {
 type Answer = { status: number; body: unknown } | 'TIMEOUT' | 'GARBLED';
 
 /** A reader that decorates only `eligible` bots, with NO slot configured: an icon is not a slot. */
-function reader(eligible: readonly BotInstanceId[]) {
+function reader(eligible: readonly BotInstanceId[], buttonEmoji?: ButtonEmojiAppearance) {
   const refused: BotInstanceId[] = [];
   const appearance: AppearanceReader = {
-    decorationFor: async (_scope, botInstanceId) =>
-      eligible.includes(botInstanceId)
+    decorationFor: async (_scope, botInstanceId) => ({
+      ...(eligible.includes(botInstanceId)
         ? { customEmoji: new Map<AppearanceSlot, string>(), eligible: true }
-        : NO_DECORATION,
+        : NO_DECORATION),
+      ...(buttonEmoji === undefined ? {} : { buttonEmoji }),
+    }),
     configuredDecoration: async () => ({ customEmoji: new Map(), eligible: true }),
     recordRuntimeRefusal: async (_scope, botInstanceId) => {
       refused.push(botInstanceId);
@@ -78,12 +83,15 @@ function harness(
     readonly styles?: InlineButtonStyles;
     readonly eligible?: readonly BotInstanceId[];
     readonly noIconReader?: boolean;
+    readonly buttonEmoji?: ButtonEmojiAppearance;
+    readonly categories?: CategoryIcons;
+    readonly rich?: { readonly premiumEmoji: boolean; readonly keyboardOnly?: boolean };
   } = {},
 ) {
   const calls: { url: string; body: Record<string, unknown> }[] = [];
   const events: { code: string; context?: Record<string, unknown> }[] = [];
   let iconReads = 0;
-  const { appearance, refused } = reader(options.eligible ?? [eligibleBot]);
+  const { appearance, refused } = reader(options.eligible ?? [eligibleBot], options.buttonEmoji);
   const messenger = new TelegramCustomerMessenger(
     { render: async (_scope: unknown, key: string) => `label:${key}` } as never,
     { tokenForBotInstance: async () => 'test-token' } as never,
@@ -92,9 +100,20 @@ function harness(
     'https://telegram.invalid',
     1000,
     undefined,
-    appearance,
+    options.rich?.keyboardOnly === true
+      ? {
+          ...appearance,
+          decorationFor: async (scope, botId) => {
+            const keyboard = await appearance.decorationFor(scope, botId);
+            return { ...keyboard, eligible: false, keyboard };
+          },
+        }
+      : appearance,
     {
       stylesFor: async () => options.styles ?? {},
+      ...(options.categories === undefined
+        ? {}
+        : { categoryIconsFor: async () => options.categories ?? {} }),
       ...(options.noIconReader === true
         ? {}
         : {
@@ -104,6 +123,16 @@ function harness(
             },
           }),
     },
+    undefined,
+    options.rich === undefined
+      ? undefined
+      : {
+          modeFor: async () => ({
+            enabled: true,
+            premiumEmoji: options.rich?.premiumEmoji === true,
+          }),
+          now: () => new Date(),
+        },
   );
   const respondWith = (answers: readonly Answer[]) =>
     vi.stubGlobal(
@@ -166,6 +195,82 @@ const send = (
     values: { minutes: 5 },
     buttons,
   });
+
+it('keeps individual category icons, never decorates answers, and uses the selected fallback on another bot', async () => {
+  const category = '01900000-0000-7000-8000-00000000a001';
+  const next = '01900000-0000-7000-8000-00000000a002';
+  const { messenger, calls, respondWith } = harness({
+    icons: { 'captcha.emoji_option': ICON },
+    styles: { 'captcha.emoji_option': 'primary' },
+    categories: { [category]: { before: OTHER_ICON } },
+    buttonEmoji: {
+      ...DEFAULT_BUTTON_EMOJI_APPEARANCE,
+      inline: {
+        'catalog.category': { mode: 'CUSTOM', icon: { id: ICON, fallback: '⚡' } },
+      },
+      categories: {
+        [next]: {
+          mode: 'CUSTOM',
+          icon: { id: ICON, fallback: '🚀', cleanup: { emoji: '🚀', edge: 'START' } },
+        },
+      },
+    },
+  });
+  respondWith([OK]);
+  const buttons: CustomerButton[] = [
+    {
+      ...inlineDataLabel('catalog.category', { kind: 'TEXT', text: 'موجود' }),
+      data: 'c:1',
+      category,
+    },
+    {
+      ...inlineDataLabel('catalog.category', { kind: 'TEXT', text: '🚀تازه‌!' }),
+      data: 'c:2',
+      category: next,
+    },
+    { ...inlineLabel('captcha.emoji_option', { emoji: '👋' }), data: 'answer' },
+  ];
+  await send(messenger, eligibleBot, buttons);
+  await send(messenger, untestedBot, buttons);
+  expect(keyboardOf(calls[0]?.body)?.flat()).toEqual([
+    { text: 'موجود', callback_data: 'c:1', icon_custom_emoji_id: OTHER_ICON },
+    { text: 'تازه‌!', callback_data: 'c:2', icon_custom_emoji_id: ICON },
+    { text: '👋', callback_data: 'answer' },
+  ]);
+  expect(keyboardOf(calls[1]?.body)?.flat()).toEqual([
+    { text: 'موجود', callback_data: 'c:1' },
+    { text: '🚀تازه‌!', callback_data: 'c:2' },
+    { text: '👋', callback_data: 'answer' },
+  ]);
+});
+
+it.each([true, false])(
+  'keeps a custom keyboard override on rich messages with text premium setting %s',
+  async (premiumEmoji) => {
+    const { messenger, calls, respondWith } = harness({
+      rich: { premiumEmoji, keyboardOnly: true },
+      buttonEmoji: {
+        ...DEFAULT_BUTTON_EMOJI_APPEARANCE,
+        text: false,
+        inline: {
+          'payment.sent': { mode: 'CUSTOM', icon: { id: ICON, fallback: '⚡' } },
+        },
+      },
+    });
+    respondWith([OK]);
+    await send(messenger, eligibleBot, [{ ...inlineLabel('payment.sent'), data: 'paid' }]);
+    expect(calls[0]?.url).toMatch(/\/sendRichMessage$/u);
+    expect(keyboardOf(calls[0]?.body)).toEqual([
+      [
+        {
+          text: 'label:bot.payment.sent_button',
+          callback_data: 'paid',
+          icon_custom_emoji_id: ICON,
+        },
+      ],
+    ]);
+  },
+);
 
 describe('the inline-button icon descriptor (send-message.ts)', () => {
   it('writes icon_custom_emoji_id beside an unaltered text and route, for every route kind', () => {

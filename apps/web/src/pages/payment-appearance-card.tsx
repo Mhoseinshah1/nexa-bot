@@ -8,6 +8,7 @@ import {
   inlineButtonStyleOf,
   inlineButtonStylesSchema,
   paymentMethodAppearancesSchema,
+  parsePastedButtonEmoji,
   type InlineButtonStyle,
   type PaymentMethodAppearances,
   type PaymentMethodIdentity,
@@ -19,7 +20,12 @@ import { useSubmissionKey } from '../submission-key';
 import { Banner, Card, ErrorRef, Field, Input, Select, StateSwitch } from '../ui/kit';
 import { useUnsavedChanges } from '../ui/unsaved';
 import { asciiDigits } from './bot-buttons/inline-buttons';
-import { EmojiLibraryOptions, emojiLibraryEntries } from './custom-emoji-library';
+import {
+  EmojiLibraryOptions,
+  EmojiLibraryPicker,
+  emojiLibraryEntries,
+} from './custom-emoji-library';
+import { currentEmojiAppearance } from './appearance-transfer-model';
 
 const settingKey = 'bot.payment_method_appearance';
 const styleNames = {
@@ -108,12 +114,15 @@ export function PaymentAppearanceCard({
   const sharedIcons = inlineButtonIconsSchema.safeParse(
     rows.find(({ key }) => key === 'bot.inline_button_icons')?.value,
   );
+  const sharedOverride = currentEmojiAppearance(rows).inline[sharedKey];
   const previewStyle =
     current.buttonStyle ||
     inlineButtonStyleOf(sharedKey, sharedStyles.success ? sharedStyles.data : {});
   const previewIcon =
     current.iconMode === 'inherit'
-      ? inlineButtonIconOf(sharedKey, sharedIcons.success ? sharedIcons.data : {}) !== null
+      ? sharedOverride === undefined
+        ? inlineButtonIconOf(sharedKey, sharedIcons.success ? sharedIcons.data : {}) !== null
+        : sharedOverride.mode === 'CUSTOM'
       : current.iconMode === 'custom' && iconValid;
   const editable = mayEdit && row !== undefined && !save.isPending;
 
@@ -198,9 +207,19 @@ export function PaymentAppearanceCard({
                 list={emojiLibrary.length > 0 ? `payment-emoji-library-${method}` : undefined}
                 value={current.icon}
                 disabled={!editable}
-                onChange={(event) => edit({ icon: asciiDigits(event.target.value).trim() })}
+                onChange={(event) =>
+                  edit({
+                    icon:
+                      parsePastedButtonEmoji(event.target.value)?.id ??
+                      asciiDigits(event.target.value).trim(),
+                  })
+                }
               />
               <EmojiLibraryOptions id={`payment-emoji-library-${method}`} entries={emojiLibrary} />
+              <EmojiLibraryPicker
+                entries={emojiLibrary}
+                onSelect={(entry) => edit({ icon: entry.id })}
+              />
             </Field>
           )}
           {row?.storedValueInvalid === true && (

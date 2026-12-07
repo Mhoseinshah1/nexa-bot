@@ -210,6 +210,7 @@ export class SettingsService {
      * the automated rows still queued are resolved there and then, not released afterwards.
      */
     private readonly onNoticePauseReleased?: NoticePauseReleasedHook,
+    private readonly onCommitted?: (scope: ScopeContext, key: SettingKey) => void,
   ) {}
 
   /**
@@ -529,6 +530,7 @@ export class SettingsService {
       throw error;
     }
 
+    if (result.changed) this.onCommitted?.(scope, key);
     return { ...result, replayed: false };
   }
 
