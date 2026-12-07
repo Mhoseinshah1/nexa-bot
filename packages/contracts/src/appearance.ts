@@ -641,6 +641,7 @@ export const APPEARANCE_ROUTES = {
   slot: (slot: string) => `/appearance/slots/${encodeURIComponent(slot)}`,
   slotReset: (slot: string) => `/appearance/slots/${encodeURIComponent(slot)}/reset`,
   test: '/appearance/test',
+  deliverPreview: '/appearance/test-preview',
   previews: '/appearance/emoji-previews',
 } as const;
 

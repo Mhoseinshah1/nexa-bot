@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { customEmojiIdSchema, directButtonIconSchema } from './appearance.js';
 import { MAIN_MENU_BUTTON_STYLES, type MainMenuButtonStyle } from './bot-menu-builder.js';
+import { PAYMENT_GATEWAY_PROVIDERS } from './payment-gateways.js';
 import type { TemplateKey } from './templates.js';
 
 /**
@@ -646,6 +647,13 @@ export const buttonEmojiAppearanceSchema = z.strictObject({
   text: z.boolean(),
   keyboard: z.boolean(),
   inline: z.partialRecord(z.enum(INLINE_BUTTON_KEYS), buttonEmojiOverrideSchema),
+  // Bound to both method and ID. A later per-method ID edit leaves its old fallback inert.
+  paymentFallbacks: z
+    .partialRecord(
+      z.enum([...PAYMENT_GATEWAY_PROVIDERS, 'WALLET']),
+      directButtonIconSchema.omit({ cleanup: true }),
+    )
+    .optional(),
   categories: z
     .record(z.string().regex(CATEGORY_COLOR_KEY_PATTERN), buttonEmojiOverrideSchema)
     .refine((value) => Object.keys(value).length <= CATEGORY_COLORS_MAX),

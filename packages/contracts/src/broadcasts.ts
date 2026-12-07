@@ -919,7 +919,30 @@ export const broadcastHistoryResponseSchema = z.object({
 export type BroadcastHistoryResponse = z.infer<typeof broadcastHistoryResponseSchema>;
 
 /** Paths under `API_PREFIX`. */
+export const BROADCAST_EMOJI_USAGE_PAGE = 80;
+export const broadcastEmojiUsageQuerySchema = z.strictObject({
+  id: customEmojiIdSchema,
+  after: z.guid().optional(),
+});
+export const broadcastEmojiUsageResponseSchema = z.object({
+  drafts: z
+    .array(
+      z.object({
+        id: z.guid(),
+        title: z.string(),
+        body: z.enum(['TEXT', 'CAPTION']).nullable(),
+        buttons: z
+          .array(z.object({ index: z.number().int().positive(), label: z.string() }))
+          .max(BROADCAST_BUTTONS_MAX),
+      }),
+    )
+    .max(BROADCAST_EMOJI_USAGE_PAGE),
+  next: z.guid().nullable(),
+});
+export type BroadcastEmojiUsageResponse = z.infer<typeof broadcastEmojiUsageResponseSchema>;
+
 export const BROADCAST_ROUTES = {
+  emojiUsage: '/broadcasts/draft-emoji-usage',
   list: '/broadcasts',
   create: '/broadcasts',
   one: (id: string) => `/broadcasts/${id}`,
