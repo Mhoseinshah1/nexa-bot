@@ -5,12 +5,14 @@ import {
   customMenuIdOfRef,
   customMenuRouteValue,
   customerRowsOf,
+  decorativeButtonEmojiSchema,
   isCustomMenuRef,
   legacyProjectionOf,
   mainMenuButton,
   parseExplicitMainMenu,
   packMainMenuRows,
   resolveMainMenuLayout,
+  removeDecorativeButtonEmoji,
   type AppearanceSlot,
   type BotMenuButton,
   type AnyExplicitMainMenu,
@@ -108,11 +110,56 @@ export interface MainMenuRouteHistory {
     readonly target: string;
     readonly since: Date | null;
     readonly until: Date | null;
+    readonly templateRevision?: number;
   }[];
   readonly layouts: readonly {
     readonly snapshot: unknown;
     readonly createdAt: Date;
+    readonly revision?: number;
   }[];
+}
+
+export interface MainMenuLabelOwnership {
+  readonly candidate: string;
+  readonly target: string;
+  readonly ordinaryPrefix: { readonly emoji: string; readonly label: string } | null;
+  readonly knownIcons: readonly {
+    readonly target: string;
+    readonly icon: DirectButtonIcon;
+    readonly since: Date | null;
+    readonly until: Date | null;
+  }[];
+  readonly unknownLayoutBefore: Date | null;
+}
+
+const menuLabelGraphemes = new Intl.Segmenter('fa', { granularity: 'grapheme' });
+
+function ordinaryPrefixOf(label: string): MainMenuLabelOwnership['ordinaryPrefix'] {
+  const first = menuLabelGraphemes.segment(label).containing(0)?.segment;
+  const icon = decorativeButtonEmojiSchema.safeParse(first);
+  if (!icon.success || label[icon.data.length] !== ' ') return null;
+  const underlying = label.slice(icon.data.length + 1).trim();
+  return underlying === '' ? null : { emoji: icon.data, label: underlying };
+}
+
+function couldHaveRendered(label: string, ownership: MainMenuLabelOwnership): boolean {
+  const raw = label.trim();
+  const { candidate, ordinaryPrefix } = ownership;
+  if (raw === candidate) return true;
+  if (ordinaryPrefix?.label === raw && !raw.includes(ordinaryPrefix.emoji)) return true;
+  if (!raw.startsWith(candidate) && !raw.endsWith(candidate)) return false;
+  const segments = menuLabelGraphemes.segment(raw);
+  for (const edge of ['START', 'END'] as const) {
+    const emoji = decorativeButtonEmojiSchema.safeParse(
+      segments.containing(edge === 'START' ? 0 : raw.length - 1)?.segment,
+    );
+    if (
+      emoji.success &&
+      removeDecorativeButtonEmoji(raw, { emoji: emoji.data, edge }).trim() === candidate
+    )
+      return true;
+  }
+  return false;
 }
 
 export interface MainMenuDeps {
@@ -149,15 +196,24 @@ export interface MainMenuDeps {
       scope: ScopeContext,
       botInstanceId: string | null,
     ): Promise<ReadonlyMap<CustomMenuRef, string>>;
-    routeLabels(
-      scope: ScopeContext,
-    ): Promise<readonly { readonly id: string; readonly label: string; readonly since?: Date }[]>;
+    routeLabels(scope: ScopeContext): Promise<
+      readonly {
+        readonly id: string;
+        readonly label: string;
+        readonly since?: Date;
+        readonly version?: number;
+      }[]
+    >;
   };
   /** The tenant's own rendering — the resolver every customer message goes through. */
   readonly templates: {
     render(scope: ScopeContext, key: TemplateKey, values: TemplateValues): Promise<string>;
   };
   readonly historyFor?: (scope: ScopeContext, candidate?: string) => Promise<MainMenuRouteHistory>;
+  readonly hasConflictingLabelOwner?: (
+    scope: ScopeContext,
+    ownership: MainMenuLabelOwnership,
+  ) => Promise<boolean>;
 }
 
 /** One resolved item and the keyboard's decision about it. */
@@ -385,7 +441,11 @@ export class MainMenuLayout {
   }
 
   /** Current and historical labels for the published keyboard. Ambiguous text routes nowhere. */
-  async routesFor(scope: ScopeContext, candidate?: string): Promise<ReadonlyMap<string, string>> {
+  async routesFor(
+    scope: ScopeContext,
+    candidate?: string,
+    sharedTarget?: string,
+  ): Promise<ReadonlyMap<string, string>> {
     // Rendered together: one round of lookups for the whole table, not eight in a row.
     const [labels, snapshot, history, customs] = await Promise.all([
       Promise.all(
@@ -399,6 +459,7 @@ export class MainMenuLayout {
     ]);
     const { labels: previousLabels, layouts: previousLayouts } = history;
     const routes = new Map<string, string>();
+    const currentLabels: { label: string; target: string; since: Date | null }[] = [];
     const add = (raw: string, value: string) => {
       const label = raw.trim();
       if (label === '' || label.startsWith('/') || (candidate !== undefined && label !== candidate))
@@ -465,6 +526,7 @@ export class MainMenuLayout {
         const boundary = item.until ?? (item.label.trim() === currentLabel ? item.since : null);
         return boundary !== null && (latest === null || boundary > latest) ? boundary : latest;
       }, null);
+      currentLabels.push({ label: currentLabel, target, since });
       addVariants(currentLabel, target, { since, until: null });
     });
     /*
@@ -476,14 +538,53 @@ export class MainMenuLayout {
       const renamed = previousLabels.find(
         (route) => route.target === target && route.until === null && route.label === button.label,
       );
+      const since = renamed?.since ?? button.since ?? null;
+      currentLabels.push({ label: button.label, target, since });
       addVariants(button.label, target, {
-        since: renamed?.since ?? button.since ?? null,
+        since,
         until: null,
       });
     }
     for (const route of previousLabels) {
       addVariants(route.label, route.target, route);
     }
+    if (candidate === undefined || this.deps.hasConflictingLabelOwner === undefined) return routes;
+    const current = routes.get(candidate);
+    // The surface already refuses disagreement with the shared defaults.
+    if (current !== undefined && sharedTarget !== undefined && current !== sharedTarget)
+      return routes;
+    const target = current ?? sharedTarget;
+    if (target === undefined || target === '') return routes;
+    const oldestLayout = previousLayouts.at(-1);
+    const unknownLayoutBefore =
+      previousLayouts.length >= 8 && (oldestLayout?.revision ?? 2) > 1
+        ? (oldestLayout?.createdAt ?? null)
+        : null;
+    const ownership = {
+      candidate,
+      target,
+      ordinaryPrefix: ordinaryPrefixOf(candidate),
+      knownIcons: [...icons].flatMap(([target, configs]) =>
+        configs.map((config) => ({ target, ...config })),
+      ),
+      unknownLayoutBefore,
+    };
+    const labelsMayBeIncomplete =
+      previousLabels.some((item) => (item.templateRevision ?? 0) > 8) ||
+      customs.some((item) => (item.version ?? 0) > 9) ||
+      customs.length > 128;
+    if (unknownLayoutBefore === null && !labelsMayBeIncomplete) return routes;
+    if (
+      (unknownLayoutBefore !== null &&
+        currentLabels.some(
+          (item) =>
+            item.target !== target &&
+            (item.since === null || item.since < unknownLayoutBefore) &&
+            couldHaveRendered(item.label, ownership),
+        )) ||
+      (await this.deps.hasConflictingLabelOwner(scope, ownership))
+    )
+      routes.set(candidate, '');
     return routes;
   }
 }

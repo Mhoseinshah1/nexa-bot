@@ -406,7 +406,12 @@ export class BotRuntime {
       return this.deps.mainMenu;
     let tenantRoutes: MainMenuRoutes;
     try {
-      tenantRoutes = await this.deps.menuRoutes.routesFor(scope, text.trim());
+      const candidate = text.trim();
+      tenantRoutes = await this.deps.menuRoutes.routesFor(
+        scope,
+        candidate,
+        this.deps.mainMenu.get(candidate),
+      );
     } catch (error: unknown) {
       this.deps.logger?.error(
         { tenantId: scope.tenantId, error: error instanceof Error ? error.name : 'unknown' },

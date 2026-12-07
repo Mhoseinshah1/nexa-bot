@@ -4,6 +4,7 @@ import {
   CUSTOM_MENU_BUTTON_AUDIT_ENTITY,
   CUSTOM_MENU_BUTTON_AUDIT_ACTIONS,
   MAIN_MENU_BUTTONS,
+  customMenuIdOfRoute,
   customMenuRouteValue,
   isSystemContext,
   type ScopeContext,
@@ -31,6 +32,14 @@ import {
   ScopeBound,
   withSystemScope,
 } from '../../../../infrastructure/persistence/database-scope.js';
+import {
+  MENU_CUSTOM_LABEL_HISTORY_PREDICATE,
+  MENU_TEMPLATE_HISTORY_PREDICATE,
+  menuLabelCore,
+  menuLabelIndexKey,
+  trimMenuLabel,
+} from '../../../../infrastructure/persistence/menu-label-lookup.js';
+import type { MainMenuLabelOwnership } from '../../../commerce/messaging/application/main-menu.js';
 
 function executorOf(db: Database, tx?: unknown): Executor {
   return (tx as TransactionScope | undefined)?.tx ?? db;
@@ -132,9 +141,10 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
         custom: boolean | null;
         since: string | null;
         until: string | null;
+        template_revision: number | null;
       }>(sql`
       SELECT key, revision.body AS label, false AS custom,
-        revision.created_at AS since, revision.until
+        revision.created_at AS since, revision.until, revision.revision AS template_revision
       FROM unnest(ARRAY[${keys}]) AS k(key)
       CROSS JOIN LATERAL (
         WITH latest AS (
@@ -142,12 +152,12 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
           WHERE tenant_id = ${tenantId} AND template_key = k.key AND locale = 'fa'
           ORDER BY revision DESC LIMIT 8
         )
-        SELECT body, created_at, lead(created_at) OVER (ORDER BY revision) AS until FROM latest
+        SELECT body, created_at, lead(created_at) OVER (ORDER BY revision) AS until, revision FROM latest
         UNION ALL
-        SELECT NULL, NULL, created_at FROM latest WHERE revision = 1 AND body IS NOT NULL
+        SELECT NULL, NULL, created_at, 0 FROM latest WHERE revision = 1 AND body IS NOT NULL
       ) AS revision
       UNION ALL
-      SELECT button.id::text, labels.label, true, labels.since, labels.until
+      SELECT button.id::text, labels.label, true, labels.since, labels.until, NULL
       FROM (
         SELECT id, created_at FROM custom_menu_buttons
         WHERE tenant_id = ${tenantId} AND version > 1
@@ -179,7 +189,7 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
       WHERE ${candidate ?? null}::text IS NULL OR strpos(btrim(labels.label), ${candidate ?? ''}) > 0
         OR strpos(${candidate ?? ''}, btrim(labels.label)) > 0
       UNION ALL
-      (SELECT history.revision::text, history.snapshot::text, NULL, history.created_at, NULL
+      (SELECT history.revision::text, history.snapshot::text, NULL, history.created_at, NULL, NULL
        FROM main_menu_revisions AS history WHERE history.tenant_id = ${tenantId}
        ORDER BY history.revision DESC LIMIT 8)
     `),
@@ -206,9 +216,136 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
           target,
           since: row.since === null ? null : new Date(row.since),
           until: row.until === null ? null : new Date(row.until),
+          ...(row.template_revision === null ? {} : { templateRevision: row.template_revision }),
         });
     }
     return { labels, layouts: layouts.sort((a, b) => b.revision - a.revision) };
+  }
+
+  /**
+   * An age-independent veto for an otherwise routable label. This never selects a
+   * target, reads old layout snapshots or returns historical rows. The live keyboard
+   * carries text, so a prior owner must be treated as ambiguous even after its
+   * alias has left the recent rendering window.
+   */
+  async hasConflictingLabelOwner(
+    scope: ScopeContext,
+    ownership: MainMenuLabelOwnership,
+  ): Promise<boolean> {
+    if (isSystemContext(scope)) return false;
+    const tenantId = requireTenantId(scope);
+    const builtIns = MAIN_MENU_BUTTONS.filter(
+      (button) => `/${button.command}` !== ownership.target,
+    );
+    const definitions = sql.join(
+      builtIns.map(
+        (button) => sql`
+      (${button.label}::text, ${CATALOGUE_FA[button.label]}::text, ${`/${button.command}`}::text)
+    `,
+      ),
+      sql`, `,
+    );
+    const candidate = ownership.candidate;
+    const ordinary = ownership.ordinaryPrefix;
+    const raw = sql`candidate.input`;
+    const labelKey = (expression: string) => sql.raw(menuLabelIndexKey(expression));
+    const knownIcons = ownership.knownIcons.map(({ target, icon, since, until }) => ({
+      target,
+      fallback: icon.fallback,
+      edge: icon.cleanup?.edge,
+      emoji: icon.cleanup?.emoji,
+      since: since?.toISOString(),
+      until: until?.toISOString(),
+    }));
+    const matches = (expression: string, target: SQL, since: SQL, until: SQL): SQL => {
+      const trimmed = trimMenuLabel(expression);
+      const label = sql.raw(trimmed);
+      const fringeOf = (edge: 'left' | 'right'): string =>
+        `${edge}(${trimmed}, char_length(${trimmed}) - char_length(candidate.input))`;
+      const fringeMatches = (edge: 'left' | 'right', constraint: SQL): SQL => {
+        const remaining = edge === 'left' ? 'right' : 'left';
+        return sql`
+          char_length(${label}) > char_length(${raw})
+          AND ${sql.raw(`${remaining}(${trimmed}, char_length(candidate.input))`)} = ${raw}
+          AND ${constraint}
+        `;
+      };
+      const possibleFringe = (edge: 'left' | 'right'): SQL => {
+        const fringe = fringeOf(edge);
+        const fragment = sql.raw(trimMenuLabel(fringe));
+        return fringeMatches(
+          edge,
+          sql`
+          char_length(${fragment}) BETWEEN 1 AND 24
+          AND ${sql.raw(menuLabelCore(fringe))} = ''
+          AND ${fragment} COLLATE "C" ~ ${sql.raw(String.raw`U&'[\00A9\00AE\203C-\3299\+01F000-\+01FFFD]'`)}
+        `,
+        );
+      };
+      const prefixMatch = sql`${label} = ${ordinary?.label ?? null} AND strpos(${label}, ${ordinary?.emoji ?? ''}) = 0`;
+      return sql`
+        ${label} = ${raw}
+        OR (candidate.unknown_layout_before IS NOT NULL AND
+          (${since} IS NULL OR ${since} < candidate.unknown_layout_before) AND (
+          (${prefixMatch}) OR (${possibleFringe('left')}) OR (${possibleFringe('right')})
+        )) OR EXISTS (
+          SELECT 1 FROM known_icons AS icon
+          WHERE icon.target = ${target}
+          AND (${since} IS NULL OR icon.until IS NULL OR ${since} < icon.until)
+          AND (${until} IS NULL OR icon.since IS NULL OR icon.since < ${until})
+          AND (
+            (icon.fallback = ${ordinary?.emoji ?? null} AND ${prefixMatch})
+            OR (icon.edge = 'START' AND ${fringeMatches('left', sql`${sql.raw(trimMenuLabel(fringeOf('left')))} = icon.emoji`)})
+            OR (icon.edge = 'END' AND ${fringeMatches('right', sql`${sql.raw(trimMenuLabel(fringeOf('right')))} = icon.emoji`)})
+          )
+        )
+      `;
+    };
+    const result = await withSystemScope('historical menu label projection', () =>
+      this.db.execute<{ conflict: boolean }>(sql`
+        WITH candidate AS (
+          SELECT ${candidate}::text AS input, ${ownership.unknownLayoutBefore?.toISOString() ?? null}::timestamptz AS unknown_layout_before
+        ), definitions (template_key, default_label, target) AS (VALUES ${definitions}),
+        known_icons AS (
+          SELECT * FROM jsonb_to_recordset(${JSON.stringify(knownIcons)}::jsonb)
+            AS icon(target text, fallback text, edge text, emoji text, since timestamptz, until timestamptz)
+        )
+        SELECT (
+          EXISTS (
+            SELECT 1 FROM candidate, definitions
+            WHERE ${labelKey('definitions.default_label')} = ${labelKey('candidate.input')}
+              AND (${matches('definitions.default_label', sql`definitions.target`, sql`NULL::timestamptz`, sql`NULL::timestamptz`)})
+          ) OR EXISTS (
+            SELECT 1 FROM candidate, template_revisions AS history
+            JOIN definitions ON definitions.template_key = history.template_key
+            WHERE history.tenant_id = ${tenantId}
+              AND ${sql.raw(MENU_TEMPLATE_HISTORY_PREDICATE.replace('"template_key"', 'history.template_key'))}
+              AND ${labelKey('history.body')} = ${labelKey('candidate.input')}
+              AND (${matches(
+                'history.body',
+                sql`definitions.target`,
+                sql`history.created_at`,
+                sql`
+                (SELECT next.created_at FROM template_revisions AS next
+                 WHERE next.tenant_id = history.tenant_id AND next.template_key = history.template_key
+                   AND next.locale = history.locale AND next.revision > history.revision
+                 ORDER BY next.revision LIMIT 1)
+              `,
+              )})
+          ) OR EXISTS (
+            SELECT 1 FROM candidate, audit_logs AS history
+            JOIN custom_menu_buttons AS button ON button.id::text = history.entity_id
+            WHERE coalesce(history.acted_in_tenant_id, history.tenant_id) = ${tenantId}
+              AND button.tenant_id = ${tenantId}
+              AND ${sql.raw(MENU_CUSTOM_LABEL_HISTORY_PREDICATE)}
+              AND history.entity_id <> ${customMenuIdOfRoute(ownership.target) ?? ''}
+              AND ${labelKey(`history."before" ->> 'label'`)} = ${labelKey('candidate.input')}
+              AND (${matches(`history."before" ->> 'label'`, sql`'mb:' || history.entity_id`, sql`button.created_at`, sql`history.occurred_at`)})
+          )
+        ) AS conflict
+      `),
+    );
+    return result.rows[0]?.conflict === true;
   }
 
   async findLayout(

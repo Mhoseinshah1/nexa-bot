@@ -517,7 +517,11 @@ export interface BotRuntimeDeps {
    * exactly as before.
    */
   readonly menuRoutes?: {
-    routesFor(scope: TenantContext, candidate?: string): Promise<ReadonlyMap<string, string>>;
+    routesFor(
+      scope: TenantContext,
+      candidate?: string,
+      sharedTarget?: string,
+    ): Promise<ReadonlyMap<string, string>>;
   };
   readonly queueRateLimitedFact: (
     scope: TenantContext,

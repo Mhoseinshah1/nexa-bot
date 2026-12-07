@@ -792,6 +792,150 @@ describe('custom main-menu buttons (R10 D2)', () => {
   });
 
   describe('the registry label that a custom label shadows', () => {
+    it('never sends a reused label to another action after nine custom renames', async () => {
+      const old = 'گزارش پیشین';
+      const source = await createText(old);
+      const target = await createText('اطلاعیه نو');
+      const view = await builder().view(tenantA, owner);
+      const refs = [source.button.ref, target.button.ref];
+      const stored = await builder().saveDraft(tenantA, owner, {
+        idempotencyKey: key(),
+        expectedDraftVersion: view.draft.version,
+        legacyBaselineVersion: view.draft.legacyBaselineVersion,
+        layout: {
+          v: 2,
+          rows: [['catalog', 'services'], refs],
+          buttons: view.draft.layout.buttons,
+          customButtons: refs.map((ref) => ({ ref, enabled: true, style: 'default' })),
+        },
+      });
+      await builder().publish(tenantA, owner, {
+        idempotencyKey: key(),
+        expectedDraftVersion: stored.head.draft.version,
+        expectedPublishedRevision: null,
+      });
+      let renamed = source.button;
+      for (let index = 1; index <= 9; index++) {
+        const change = await service().update(tenantA, owner, renamed.id, {
+          idempotencyKey: key(),
+          expectedVersion: renamed.version,
+          label: `گزارش ${String(index)}`,
+        });
+        renamed = change.button;
+      }
+      const foreign = await createText(old, {}, ownerB, tenantB);
+      // An expired alias on its own is unknown. Reuse by another actual route is ambiguous.
+      expect((await container.mainMenu.routesFor(tenantA, old)).has(old)).toBe(false);
+      await service().update(tenantA, owner, target.button.id, {
+        idempotencyKey: key(),
+        expectedVersion: target.button.version,
+        label: old,
+      });
+      expect((await container.mainMenu.routesFor(tenantA, old)).get(old)).toBe('');
+      expect((await container.mainMenu.routesFor(tenantB, old)).get(old)).toBe(
+        customMenuRouteValue(foreign.button.id),
+      );
+      const typed = 'متن عادی مشتری';
+      expect((await container.mainMenu.routesFor(tenantA, typed)).has(typed)).toBe(false);
+    });
+
+    it('vetoes old ordinary and cleaned labels after their icon layout leaves the window', async () => {
+      const rawLabel = '🚀کرایه‌ماهیانه';
+      const ordinary = `1️⃣ ${rawLabel}`;
+      const premium = 'کرایه‌ماهیانه';
+      const view = await builder().view(tenantA, owner);
+      await container.templatesService.set(tenantA, owner, {
+        idempotencyKey: key(),
+        key: 'bot.menu.wallet',
+        body: rawLabel,
+        expectedVersion: null,
+        expectedRevision: null,
+      });
+      const oldLayout = {
+        ...view.draft.layout,
+        buttons: view.draft.layout.buttons.map((button) =>
+          button.button === 'wallet'
+            ? {
+                ...button,
+                directIcon: {
+                  id: '5368324170671202286',
+                  fallback: '1️⃣',
+                  cleanup: { emoji: '🚀', edge: 'START' },
+                },
+              }
+            : button,
+        ),
+      };
+      await db().execute(sql`
+        INSERT INTO main_menu_revisions (id, tenant_id, revision, snapshot, created_at)
+        SELECT gen_random_uuid(), ${tenantA.tenantId}, n,
+          CASE WHEN n = 1 THEN ${JSON.stringify(oldLayout)}::jsonb
+            ELSE ${JSON.stringify(view.draft.layout)}::jsonb END,
+          template.created_at + n * interval '1 millisecond'
+        FROM generate_series(1, 10) AS revision(n)
+        CROSS JOIN template_revisions AS template
+        WHERE template.tenant_id = ${tenantA.tenantId} AND template.template_key = 'bot.menu.wallet'
+      `);
+      await createText(ordinary);
+      await createText(premium);
+      expect((await container.mainMenu.routesFor(tenantA, ordinary)).get(ordinary)).toBe('');
+      expect((await container.mainMenu.routesFor(tenantA, premium)).get(premium)).toBe('');
+      expect((await container.mainMenu.routesFor(tenantA, rawLabel)).get(rawLabel)).toBe('/wallet');
+    });
+
+    it('does not impose hypothetical old icon aliases on buttons created after the retained layouts', async () => {
+      const layout = (await builder().view(tenantA, owner)).draft.layout;
+      await db().execute(sql`
+        INSERT INTO main_menu_revisions (id, tenant_id, revision, snapshot, created_at)
+        SELECT gen_random_uuid(), ${tenantA.tenantId}, n, ${JSON.stringify(layout)}::jsonb,
+          now() - interval '1 minute' + n * interval '1 millisecond'
+        FROM generate_series(1, 10) AS revision(n)
+      `);
+      await createText('اطلاعیه امروز');
+      const current = await createText('🔔 اطلاعیه امروز');
+      expect(
+        (await container.mainMenu.routesFor(tenantA, '🔔 اطلاعیه امروز')).get('🔔 اطلاعیه امروز'),
+      ).toBe(customMenuRouteValue(current.button.id));
+    });
+
+    it('uses the actual fallback when only the template label history is incomplete', async () => {
+      const old = 'پیگیری پیشین';
+      for (let revision = 1; revision <= 10; revision++) {
+        await container.templatesService.set(tenantA, owner, {
+          idempotencyKey: key(),
+          key: 'bot.menu.wallet',
+          body: revision === 1 ? old : `پیگیری ${String(revision)}`,
+          expectedVersion: revision === 1 ? null : revision - 1,
+          expectedRevision: revision === 1 ? null : revision - 1,
+        });
+      }
+      const layout = (await builder().view(tenantA, owner)).draft.layout;
+      const snapshot = {
+        ...layout,
+        buttons: layout.buttons.map((button) =>
+          button.button === 'wallet'
+            ? { ...button, directIcon: { id: '5368324170671202286', fallback: '⭐' } }
+            : button,
+        ),
+      };
+      await db().execute(sql`
+        INSERT INTO main_menu_revisions (id, tenant_id, revision, snapshot, created_at)
+        SELECT gen_random_uuid(), ${tenantA.tenantId}, 1, ${JSON.stringify(snapshot)}::jsonb, created_at
+        FROM template_revisions
+        WHERE tenant_id = ${tenantA.tenantId} AND template_key = 'bot.menu.wallet' AND revision = 1
+      `);
+      await createText(old);
+      const used = `⭐ ${old}`;
+      await createText(used);
+      const unrelated = `🔔 ${old}`;
+      const available = await createText(unrelated);
+      expect((await container.mainMenu.routesFor(tenantA, old)).get(old)).toBe('');
+      expect((await container.mainMenu.routesFor(tenantA, used)).get(used)).toBe('');
+      expect((await container.mainMenu.routesFor(tenantA, unrelated)).get(unrelated)).toBe(
+        customMenuRouteValue(available.button.id),
+      );
+    });
+
     it('pairs the newest eight numeric layout revisions across a digit boundary', async () => {
       await db().execute(sql`
         INSERT INTO main_menu_revisions (id, tenant_id, revision, snapshot)

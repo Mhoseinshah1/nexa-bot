@@ -6696,6 +6696,8 @@ export function createContainer(
     templates: templateResolver,
     historyFor: (scope, candidate) =>
       mainMenuBuilderRepository.recentRouteHistory(scope, candidate),
+    hasConflictingLabelOwner: (scope, ownership) =>
+      mainMenuBuilderRepository.hasConflictingLabelOwner(scope, ownership),
     miniAppShortcutFor: async (scope, id) => {
       if (isSystemContext(scope)) return null;
       const botId = id as BotInstanceId;

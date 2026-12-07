@@ -69,13 +69,18 @@ export class CustomMenuButtonRuntime {
   /**
    * Include the archived rows so an old label is never mistaken for a different action.
    */
-  async routeLabels(
-    scope: ScopeContext,
-  ): Promise<readonly { readonly id: string; readonly label: string; readonly since: Date }[]> {
+  async routeLabels(scope: ScopeContext): Promise<
+    readonly {
+      readonly id: string;
+      readonly label: string;
+      readonly since: Date;
+      readonly version: number;
+    }[]
+  > {
     const all = await this.deps.repository.list(scope);
     return [...all]
       .sort((a, b) => Number(a.archivedAt !== null) - Number(b.archivedAt !== null))
-      .map((one) => ({ id: one.id, label: one.label, since: one.createdAt }));
+      .map((one) => ({ id: one.id, label: one.label, since: one.createdAt, version: one.version }));
   }
 
   /**

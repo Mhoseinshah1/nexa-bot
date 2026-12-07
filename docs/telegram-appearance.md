@@ -32,8 +32,15 @@ signed-in administrator’s linked Telegram chat through the selected bot.
 Historical reply labels are compared with the shipped defaults and recorded tenant revisions.
 The history lookup uses up to eight recent revisions per built-in label and published layout,
 and up to eight recent renames for each of the 128 most recently created custom buttons. Older
-labels may require a fresh keyboard from `/start`. If one label maps to multiple actions, it
-executes neither action. Slash commands and inline callbacks are independent of these labels.
+labels may require a fresh keyboard from `/start`. When older revisions can be missing and a
+label otherwise matches, the route checks historical tenant ownership through indexed label
+lookups. If old icon configurations are unavailable, it also rejects possible historical matches
+that differ only by a decorative edge replacement. A recognized collision executes neither
+action. Slash commands and inline callbacks are independent of these labels.
+
+The two historical label lookup indexes build concurrently during migration. The template index
+predicate names the registered main-menu labels. When that registry changes, update the index
+name and definition together so installations rebuild the predicate for the new keys.
 
 ## Library, bulk changes and backups
 
@@ -73,7 +80,8 @@ terminology.
 
 ## Upgrade and rollback
 
-Phase 2 adds no database migration. Existing layouts, settings, templates and drafts retain their
+Phase 2 adds two online indexes and requires no new database tables or columns. Existing layouts,
+settings, templates and drafts retain their
 current behavior until the newer fields are used. Standard deployment and database backup
 procedures still apply. Verify a welcome message, a wallet button, a catalog category and a
 custom-menu route through an eligible and an ineligible bot.
