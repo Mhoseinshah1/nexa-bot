@@ -179,9 +179,9 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
       WHERE ${candidate ?? null}::text IS NULL OR strpos(btrim(labels.label), ${candidate ?? ''}) > 0
         OR strpos(${candidate ?? ''}, btrim(labels.label)) > 0
       UNION ALL
-      (SELECT revision::text, snapshot::text, NULL, created_at, NULL
-       FROM main_menu_revisions WHERE tenant_id = ${tenantId}
-       ORDER BY revision DESC LIMIT 8)
+      (SELECT history.revision::text, history.snapshot::text, NULL, history.created_at, NULL
+       FROM main_menu_revisions AS history WHERE history.tenant_id = ${tenantId}
+       ORDER BY history.revision DESC LIMIT 8)
     `),
     );
     const labels: MainMenuRouteHistory['labels'][number][] = [];

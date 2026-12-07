@@ -27,6 +27,7 @@ import {
 import { CATALOGUE_FA } from '@nexa/i18n';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
+import { DrizzleMainMenuBuilderRepository } from '../../apps/api/src/modules/control/bot-menu-builder/infrastructure/drizzle-main-menu-builder.repository';
 import type { Container } from '../../apps/api/src/container';
 import { frozenLayoutSchema } from '../support/frozen-main-menu-schema';
 import {
@@ -791,6 +792,19 @@ describe('custom main-menu buttons (R10 D2)', () => {
   });
 
   describe('the registry label that a custom label shadows', () => {
+    it('pairs the newest eight numeric layout revisions across a digit boundary', async () => {
+      await db().execute(sql`
+        INSERT INTO main_menu_revisions (id, tenant_id, revision, snapshot)
+        SELECT gen_random_uuid(), ${tenantA.tenantId}, n, jsonb_build_object('sample', n)
+        FROM generate_series(1, 21) AS revision(n)
+      `);
+      const history = new DrizzleMainMenuBuilderRepository(db());
+      expect(
+        (await history.recentRouteHistory(tenantA)).layouts.map(({ snapshot }) => snapshot),
+      ).toEqual([21, 20, 19, 18, 17, 16, 15, 14].map((sample) => ({ sample })));
+      expect((await history.recentRouteHistory(tenantB)).layouts).toEqual([]);
+    });
+
     it('flags a registry button whose label an active custom button also carries', async () => {
       await createText('دکمهٔ من');
       // The owner renames a registry button onto the custom label afterwards.
