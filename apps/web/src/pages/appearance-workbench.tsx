@@ -216,7 +216,8 @@ function ScopedAppearanceWorkbench({
     Object.hasOwn(GROUPS, initialGroup) ? (initialGroup as keyof typeof GROUPS) : 'main',
   );
   const [filter, setFilter] = useState('');
-  const [search, setSearch] = useState(initialTarget ?? '');
+  const [search, setSearch] = useState('');
+  const [focusedTarget, setFocusedTarget] = useState(initialTarget);
   const [targets, setTargets] = useState<readonly string[]>(initialTarget ? [initialTarget] : []);
   const [larger, setLarger] = useState(false);
   const [error, setError] = useState(false);
@@ -412,6 +413,7 @@ function ScopedAppearanceWorkbench({
   const matches = available.filter(
     ({ target, label, id, hasIcon, hasEmoji, ids }) =>
       target.kind === group &&
+      (focusedTarget === undefined || focusedTarget === id) &&
       `${label} ${id}`.toLocaleLowerCase('fa').includes(search.trim().toLocaleLowerCase('fa')) &&
       (filter === '' ||
         (filter === 'set' && hasIcon) ||
@@ -510,6 +512,7 @@ function ScopedAppearanceWorkbench({
                   keyof typeof GROUPS | undefined;
                 if (next !== undefined) {
                   setGroup(next);
+                  setFocusedTarget(undefined);
                   setLarger(false);
                 }
               }}
@@ -537,11 +540,17 @@ function ScopedAppearanceWorkbench({
               aria-label={t('web.appearance_usage_search_targets')}
               value={search}
               onChange={(event) => {
+                setFocusedTarget(undefined);
                 setSearch(event.target.value);
                 setLarger(false);
               }}
             />
           </div>
+          {focusedTarget !== undefined && (
+            <Button type="button" size="sm" onClick={() => setFocusedTarget(undefined)}>
+              {t('web.appearance_workbench_all')}
+            </Button>
+          )}
           {filter === 'missing' && (
             <p className="muted small">{t('web.appearance_workbench_missing_hint')}</p>
           )}
@@ -617,6 +626,7 @@ function ScopedAppearanceWorkbench({
             .map(({ id, label, target }) => {
               const assignment = assignments.get(id);
               const mapping = effective.get(id);
+              const emojiId = mapping?.icon.id;
               return (
                 <div key={id} className="stack">
                   <Button
@@ -705,7 +715,7 @@ function ScopedAppearanceWorkbench({
                   )}
                   {mapping !== undefined && (
                     <p>
-                      <Ltr>{mapping.icon.id}</Ltr> · {mapping.icon.fallback}
+                      <Ltr>{emojiId}</Ltr> · {mapping.icon.fallback}
                     </p>
                   )}
                   {mapping !== undefined && missingIds.includes(mapping.icon.id) && (

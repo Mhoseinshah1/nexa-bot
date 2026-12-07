@@ -12,9 +12,11 @@ import {
   fetchAppearance,
   fetchBotMenuBuilder,
   fetchBroadcastEmojiUsage,
+  fetchProductCategories,
   fetchTemplates,
 } from '../api/client';
 import { t } from '../i18n/web.fa';
+import { APPEARANCE_SLOT_LABEL } from '../appearance-labels';
 import { useLinkHandler } from '../router';
 import { Button, Disclosure, Ltr } from '../ui/kit';
 import { currentEmojiAppearance } from './appearance-transfer-model';
@@ -52,6 +54,26 @@ export function EmojiLibraryUsage({
     queryFn: () => fetchBroadcastEmojiUsage(id, after),
     enabled: enabled && mayViewBroadcasts,
   });
+  const rows = settings?.settings ?? [];
+  const valueOf = (key: string) => rows.find((row) => row.key === key)?.value;
+  const appearance =
+    rows.length > 0 ? currentEmojiAppearance(rows) : DEFAULT_BUTTON_EMOJI_APPEARANCE;
+  const categoryIds = new Set<string>();
+  if (enabled && mayViewCategories) {
+    for (const [key, value] of Object.entries(appearance.categories)) {
+      if (value?.mode === 'CUSTOM' && value.icon.id === id) categoryIds.add(key);
+    }
+    for (const [key, value] of Object.entries(
+      (valueOf('bot.category_icons') ?? {}) as Record<string, { before?: string }>,
+    )) {
+      if (value?.before === id) categoryIds.add(key);
+    }
+  }
+  const categories = useQuery({
+    queryKey: ['product-categories'],
+    queryFn: fetchProductCategories,
+    enabled: categoryIds.size > 0,
+  });
   const targets = new Map<string, { label: string; href: string }>();
   const matchingSlots = new Set<string>();
   const addTarget = (target: string, label = target, href = targetLink(target)) =>
@@ -66,7 +88,7 @@ export function EmojiLibraryUsage({
       matchingSlots.add(slot.slot);
       addTarget(
         `slot:${slot.slot}`,
-        slot.slot,
+        t(APPEARANCE_SLOT_LABEL[slot.slot]),
         `/appearance?slot=${encodeURIComponent(slot.slot)}`,
       );
     }
@@ -83,7 +105,7 @@ export function EmojiLibraryUsage({
         )
           addTarget(
             `${head}:${button.button}`,
-            `${head} · ${menu.data?.items.find((item) => item.id === button.button)?.label ?? button.button}`,
+            `${t(head === 'draft' ? 'web.bc_state_draft' : 'web.appearance_usage_published')} · ${menu.data?.items.find((item) => item.id === button.button)?.label ?? button.button}`,
             head === 'published' ? '/bot-buttons?published=1' : targetLink(`main:${button.button}`),
           );
       }
@@ -92,16 +114,12 @@ export function EmojiLibraryUsage({
           if (button.directIcon?.id === id)
             addTarget(
               `${head}:${button.ref}`,
-              `${head} · ${menu.data?.customButtons.find((item) => item.ref === button.ref)?.label ?? button.ref}`,
+              `${t(head === 'draft' ? 'web.bc_state_draft' : 'web.appearance_usage_published')} · ${menu.data?.customButtons.find((item) => item.ref === button.ref)?.label ?? t('web.bb_custom_badge')}`,
               head === 'published' ? '/bot-buttons?published=1' : targetLink(`main:${button.ref}`),
             );
         }
       }
     }
-    const rows = settings?.settings ?? [];
-    const valueOf = (key: string) => rows.find((row) => row.key === key)?.value;
-    const appearance =
-      rows.length > 0 ? currentEmojiAppearance(rows) : DEFAULT_BUTTON_EMOJI_APPEARANCE;
     for (const [key, value] of Object.entries(appearance.inline)) {
       if (value?.mode === 'CUSTOM' && value.icon.id === id) addTarget(`inline:${key}`);
     }
@@ -119,13 +137,8 @@ export function EmojiLibraryUsage({
       if (value?.customEmojiId === id) addTarget(`payment:${key}`);
     }
     if (mayViewCategories) {
-      for (const [key, value] of Object.entries(appearance.categories)) {
-        if (value?.mode === 'CUSTOM' && value.icon.id === id) addTarget(`category:${key}`);
-      }
-      for (const [key, value] of Object.entries(
-        (valueOf('bot.category_icons') ?? {}) as Record<string, { before?: string }>,
-      )) {
-        if (value?.before === id) addTarget(`category:${key}`);
+      for (const category of categories.data?.categories ?? []) {
+        if (categoryIds.has(category.id)) addTarget(`category:${category.id}`, category.name);
       }
     }
     if (mayViewTemplates) {
@@ -140,8 +153,16 @@ export function EmojiLibraryUsage({
     }
   }
   const visible = [...targets.values()].slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  const pending = slots.isPending || menu.isPending || (mayViewTemplates && templates.isPending);
-  const failed = slots.isError || menu.isError || (mayViewTemplates && templates.isError);
+  const pending =
+    slots.isPending ||
+    menu.isPending ||
+    (mayViewTemplates && templates.isPending) ||
+    (categoryIds.size > 0 && categories.isPending);
+  const failed =
+    slots.isError ||
+    menu.isError ||
+    (mayViewTemplates && templates.isError) ||
+    (categoryIds.size > 0 && categories.isError);
   const reset = (expanded: boolean) => {
     setOpen(expanded);
     setPage(0);

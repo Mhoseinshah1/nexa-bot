@@ -16,6 +16,7 @@ export const WEB_FA_BOT_2 = {
   'web.appearance_usage_empty_draft_page': 'این صفحه از پیش‌نویس‌ها موردی ندارد.',
   'web.appearance_usage_more': 'صفحهٔ بعد',
   'web.appearance_usage_search_targets': 'جست‌وجو در مقصدهای ظاهر',
+  'web.appearance_usage_published': 'منتشرشده',
   'web.appearance_usage_first': 'صفحهٔ اول',
   'web.appearance_usage_message': 'متن پیام',
   'web.appearance_usage_caption': 'زیرنویس فایل',
