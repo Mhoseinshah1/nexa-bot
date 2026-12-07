@@ -137,6 +137,23 @@ describe('readLastSeen — the `online_at` of a Marzban-shaped record', () => {
         usedBytes: 1024n,
         totalBytes: null,
         expiresAt: null,
+        omittedAllowanceFields: ['totalBytes', 'expiresAt'],
+        lastSeen: { kind: 'UNSUPPORTED' },
+      },
+    });
+  });
+
+  it('distinguishes omitted allowance fields from explicitly unlimited values', () => {
+    const read = readRecordUsage(
+      record({ used_traffic: 1024, data_limit: '0', expire: null }),
+      MARZBAN_USAGE,
+    );
+    expect(read).toEqual({
+      ok: true,
+      usage: {
+        usedBytes: 1024n,
+        totalBytes: null,
+        expiresAt: null,
         lastSeen: { kind: 'UNSUPPORTED' },
       },
     });

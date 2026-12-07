@@ -60,8 +60,9 @@ export function readProviderNumber(value: unknown, max: bigint = SAFE_MAX): Prov
  * `used_traffic` ABSENT is `USAGE_FIELD_MISSING`, never zero: zero bytes used is what a
  * brand-new account looks like, so inventing it would hide a divergence, and the caller
  * reports "the record is there, its usage figure is not" — a different fact from "the
- * account is not there". `data_limit` and `expire` absent or zero are "no limit", as the
- * panels themselves fold them. `expire` is epoch SECONDS.
+ * account is not there". `data_limit` and `expire` absent or zero normalize to no limit.
+ * Preserve omitted keys separately for paid settlement, where omission is not evidence
+ * of an unlimited allowance. `expire` is epoch SECONDS.
  *
  * `online_at` is read by `readLastSeen` ONLY when the caller says its provider's spelling
  * of it is evidenced (`lastSeen: 'ONLINE_AT'`); otherwise the record's `online_at` is not
@@ -102,6 +103,9 @@ export function readRecordUsage(
   if (limit.kind === 'MALFORMED' || expire.kind === 'MALFORMED') {
     return { ok: false, detail: 'VALUE_MALFORMED' };
   }
+  const omittedAllowanceFields: ('expiresAt' | 'totalBytes')[] = [];
+  if (!Object.hasOwn(record, 'data_limit')) omittedAllowanceFields.push('totalBytes');
+  if (!Object.hasOwn(record, 'expire')) omittedAllowanceFields.push('expiresAt');
   return {
     ok: true,
     usage: {
@@ -112,6 +116,7 @@ export function readRecordUsage(
       totalBytes: limit.kind === 'VALUE' && limit.value > 0n ? limit.value : null,
       expiresAt:
         expire.kind === 'VALUE' && expire.value > 0n ? new Date(Number(expire.value) * 1000) : null,
+      ...(omittedAllowanceFields.length === 0 ? {} : { omittedAllowanceFields }),
       lastSeen: options.lastSeen === 'ONLINE_AT' ? readLastSeen(record) : { kind: 'UNSUPPORTED' },
     },
   };
@@ -191,9 +196,9 @@ function parseIsoDateTime(value: string): Date | null {
  * Did a Marzban-shaped record come back carrying what an allowance plan asked for?
  *
  * `MALFORMED` when a field the plan set cannot be read at all — a different answer from
- * `DIFFERENT`, which is a readable value that is not the target. Both sentinels fold as
- * the panel folds them: absent and zero are both "no limit". A field the plan did not set
- * is not checked, because the adapter did not send it.
+ * `DIFFERENT`, which is a readable value that is not the target. An explicit null or
+ * zero means no limit. An omitted field cannot confirm the write. Only fields sent in
+ * the plan are checked.
  */
 export function planApplied(
   record: Readonly<Record<string, unknown>>,
@@ -201,13 +206,13 @@ export function planApplied(
 ): 'APPLIED' | 'DIFFERENT' | 'MALFORMED' {
   if (plan.expiresAt !== null) {
     const got = readProviderNumber(record['expire'], MAX_EPOCH_SECONDS);
-    if (got.kind === 'MALFORMED') return 'MALFORMED';
+    if (!Object.hasOwn(record, 'expire') || got.kind === 'MALFORMED') return 'MALFORMED';
     const wanted = BigInt(Math.floor(plan.expiresAt.getTime() / 1000));
     if ((got.kind === 'VALUE' ? got.value : 0n) !== wanted) return 'DIFFERENT';
   }
   if (plan.trafficLimitBytes !== null) {
     const got = readProviderNumber(record['data_limit']);
-    if (got.kind === 'MALFORMED') return 'MALFORMED';
+    if (!Object.hasOwn(record, 'data_limit') || got.kind === 'MALFORMED') return 'MALFORMED';
     if ((got.kind === 'VALUE' ? got.value : 0n) !== plan.trafficLimitBytes) return 'DIFFERENT';
   }
   return 'APPLIED';
