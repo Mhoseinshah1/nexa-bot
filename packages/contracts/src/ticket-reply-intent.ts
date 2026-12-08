@@ -3,7 +3,7 @@ import type { UserId } from './ids.js';
 import type { TenantContext } from './tenant.js';
 import type { TicketId } from './tickets.js';
 
-export const TICKET_REPLY_LEXICON_VERSION = 1;
+export const TICKET_REPLY_LEXICON_VERSION = 2;
 
 export type TicketReplyIntent =
   'ACKNOWLEDGEMENT' | 'CONFIRMED_RESOLUTION' | 'ACTIONABLE' | 'UNCERTAIN';
@@ -21,26 +21,30 @@ const acknowledgementPhrases = [
   'عالی بودید',
   'عالی بود',
   'خیلی خوب',
+  'دستتون درد نکنه',
+  'ممنون ازتون',
+  'خیلی لطف کردین',
+  'خدا قوت',
+  'اوکیه دمت گرم',
   'دمتون گرم',
+  'دمت گرم',
   'خدا خیرتون بده',
   'لطف کردید',
   'thank you',
 ];
+// Generic arrival words need conversation evidence. Recognize an explicit subject here.
 const outcomes = [
   'حل شد',
+  'الان درست شد',
   'درست شد',
   'وصل شد',
   'سرویس رسید',
-  'رسید',
-  'اومد',
   'فعال شد',
   'کار کرد',
   'اوکی شد',
   'hal shod',
   'dorost shod',
   'vasl shod',
-  'resid',
-  'oomad',
   'fixed',
   'solved',
   'works now',
