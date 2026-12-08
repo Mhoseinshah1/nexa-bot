@@ -456,16 +456,17 @@ const HUMAN_REQUEST_NEGATION =
 export function autoHumanRequestGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
   const requestsHuman = customerTexts.some((text) => {
     if (text === null) return false;
-    // Split before folding so a separate line starts its own request.
-    return text.split(/[.!?؟؛،,;\r\n]+/u).some((part) => {
-      const clause = foldCustomerText(part);
-      return HUMAN_REQUEST_TERMS.some((term) =>
-        Array.from(clause.matchAll(term)).some(
-          ({ index }) =>
-            !HUMAN_REQUEST_NEGATION.test(clause.slice(Math.max(0, index - 100), index)),
-        ),
-      );
-    });
+    // Line wraps are whitespace, including inside the request itself.
+    return foldCustomerText(text)
+      .split(/[.!?؟؛،,;]+/u)
+      .some((clause) => {
+        return HUMAN_REQUEST_TERMS.some((term) =>
+          Array.from(clause.matchAll(term)).some(
+            ({ index }) =>
+              !HUMAN_REQUEST_NEGATION.test(clause.slice(Math.max(0, index - 100), index)),
+          ),
+        );
+      });
   });
   return requestsHuman ? fail('human_requested', 'HUMAN_REQUESTED') : PASS;
 }

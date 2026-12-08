@@ -658,6 +658,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     'پرداخت کردم ولی سرویس نیومد، لطفاً به کارشناس وصلم کنید',
     'پرداخت کردم ولی سرویس نیومد پشتیبان انسانی می‌خوام',
     'پرداخت کردم و سرویس نیومد\nپشتیبان انسانی می‌خوام',
+    'پرداخت کردم ولی سرویس نیومد\nلطفا به کارشناس\nوصلم کنید',
   ])(
     'honors an explicit human request before automated payment investigation (%s)',
     async (text) => {
