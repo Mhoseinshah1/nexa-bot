@@ -67,3 +67,18 @@ All are in `docs/open-questions.md` under OQ-TB. None blocks a review. The ones 
 | Learning               | OQ-TB-50 … -57                    | decisions recorded (FAQ live beside knowledge, no ranking, no digest, thresholds are constants).                                   |
 | Knowledge build        | OQ-TB-60 … -65                    | decisions recorded (no price, no RETIRE proposal, source bounds).                                                                  |
 | TB10                   | OQ-TB-70 … -76                    | ops-group SUPPORT topic, handoff digest, analytics permission, wait semantics, window by creation, presets only, acceptance unrun. |
+
+## Support AI roadmap timing (J0)
+
+First-claim timing is recorded in the existing conditional job claim. It remains unchanged on
+reclaim. An already-attempted job from before the migration keeps an unknown first-claim time.
+The ticket job stamps `decided_at` when its transaction records a decision. Business jobs already
+record this in `ready_at`; use that source for assist and automatic decisions.
+
+Delivery timing comes from the existing transport records. For Business, join the job's
+`sent_outbound_id` within the same tenant and conversation. For ticket replies, join the same
+tenant's `TICKET_REPLY` notification on `reply_message_id`. In both cases use `resolved_at`
+only in state `DELIVERED`. A tenant may have no notification
+for a visible ticket reply. These timestamps measure accepted sends and give no evidence of reads.
+Use the enqueued `created_at`, scheduled `due_at` and existing run latency to keep settle, queue,
+provider, and delivery time distinct. Keep unknown measurements out of percentile denominators.

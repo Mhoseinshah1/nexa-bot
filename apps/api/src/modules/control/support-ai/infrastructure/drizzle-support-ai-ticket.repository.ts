@@ -358,6 +358,7 @@ export class DrizzleSupportAiTicketRepository {
       .set({
         claimedUntil: leaseUntil,
         attempts: sql`${supportAiTicketJobs.attempts} + 1`,
+        firstClaimedAt: sql`case when ${supportAiTicketJobs.attempts} = 0 then ${now} else ${supportAiTicketJobs.firstClaimedAt} end`,
         updatedAt: now,
       })
       .where(
@@ -410,6 +411,7 @@ export class DrizzleSupportAiTicketRepository {
         state: 'DONE',
         outcome: result.outcome,
         decision: decision?.decision ?? null,
+        decidedAt: decision === null ? null : result.now,
         topic: decision?.topic ?? null,
         confidence: decision?.confidence ?? null,
         provider: result.provider ?? null,

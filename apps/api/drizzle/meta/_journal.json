@@ -2584,6 +2584,13 @@
       "when": 1796678145030,
       "tag": "0368_acknowledge_payment_screen_edits",
       "breakpoints": true
+    },
+    {
+      "idx": 369,
+      "version": "7",
+      "when": 1796733099355,
+      "tag": "0369_support_ai_job_timing",
+      "breakpoints": true
     }
   ]
 }
