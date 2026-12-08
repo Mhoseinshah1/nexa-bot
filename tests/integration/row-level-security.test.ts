@@ -46,6 +46,7 @@ const TABLES_WITHOUT_TENANT = [
   'installation_keys',
   'process_runs',
   'processed_messages',
+  'support_ai_model_prices', // Installation-owned rates, readable by both app roles.
   'tenants',
 ];
 
