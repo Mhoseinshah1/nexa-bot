@@ -154,6 +154,13 @@ type ArticleRow = typeof supportKnowledgeArticles.$inferSelect;
 type CandidateRow = typeof supportLearningCandidates.$inferSelect;
 type JobRow = typeof supportLearningJobs.$inferSelect;
 
+function permitsContext(row: ArticleRow): boolean {
+  if (!permitsPortableAutomaticReply([row.title, row.body, ...row.tags].join('\n'))) return false;
+  if (row.portableMetadata === null) return true;
+  const parsed = portableKnowledgeMetadataSchema.safeParse(row.portableMetadata);
+  return parsed.success && parsed.data.automation === 'AUTOMATIC';
+}
+
 /*
  * Casts rather than re-validation: every enum column below is pinned by a CHECK built from its
  * contract enum, and the database is the boundary that guarantees it.
@@ -270,17 +277,29 @@ export class DrizzleSupportKnowledgeRepository {
       )
       .orderBy(desc(supportKnowledgeArticles.updatedAt), asc(supportKnowledgeArticles.id))
       .limit(limit);
-    return rows
-      .filter((row) => {
-        if (row.portableMetadata === null) return true;
-        const parsed = portableKnowledgeMetadataSchema.safeParse(row.portableMetadata);
-        return (
-          parsed.success &&
-          parsed.data.automation === 'AUTOMATIC' &&
-          permitsPortableAutomaticReply([row.title, row.body, ...row.tags].join('\n'))
-        );
-      })
-      .map(article);
+    return rows.filter(permitsContext).map(article);
+  }
+
+  async activeVersionsForContext(
+    scope: ScopeContext,
+    ids: readonly string[],
+    tx?: unknown,
+  ): Promise<ReadonlyMap<string, number>> {
+    if (ids.length === 0) return new Map();
+    const query = exec(this.db, tx)
+      .select()
+      .from(supportKnowledgeArticles)
+      .where(
+        and(
+          eq(supportKnowledgeArticles.tenantId, requireTenantId(scope)),
+          eq(supportKnowledgeArticles.state, 'APPROVED'),
+          eq(supportKnowledgeArticles.enabled, true),
+          inArray(supportKnowledgeArticles.id, ids),
+        ),
+      )
+      .orderBy(asc(supportKnowledgeArticles.id));
+    const rows = tx === undefined ? await query : await query.for('share');
+    return new Map(rows.filter(permitsContext).map(({ id, version }) => [id, version]));
   }
 
   async listArticles(
