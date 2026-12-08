@@ -33,6 +33,7 @@ import {
 import { SupportAiCredentialAlert } from './credential-alert.js';
 import { base64ByteLength } from '../domain/vision.js';
 import type { DecisionValidationFailure } from '../domain/decision.js';
+import type { ProviderMoneyFormatter } from '../domain/provider-egress.js';
 import type {
   DrizzleSupportAiConfigRepository,
   DrizzleSupportAiCredentialStore,
@@ -64,6 +65,7 @@ export interface SupportAiChainDeps {
   readonly opsLog: OperationalEventRecorder;
   readonly clock: Clock;
   readonly ids: IdGenerator;
+  readonly formatMoney?: ProviderMoneyFormatter;
   /** Wall time for latency; injectable so a test is not timing-dependent. */
   readonly nowMs?: () => number;
 }
@@ -288,12 +290,13 @@ export class SupportAiChain {
         sight.seen.length > 0 && input.vision !== undefined
           ? input.vision.render(new Set(sight.seen))
           : input.request.messages;
-      const attempt = prepareProviderAttempt(adapter, credential, {
-        ...input.request,
-        messages,
-        model: step.model,
-        timeoutMs: config.timeoutMs,
-      });
+      const attempt = prepareProviderAttempt(
+        adapter,
+        credential,
+        { ...input.request, messages, model: step.model, timeoutMs: config.timeoutMs },
+        'text',
+        this.deps.formatMoney,
+      );
       if (attempt === null) {
         return {
           outcome: PROVIDER_EGRESS_BLOCKED,
