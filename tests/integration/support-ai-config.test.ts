@@ -44,7 +44,8 @@ import {
  * constraints, and the credential alert's transitions.
  */
 
-const KEY = 'sk-live-super-secret-value-123';
+// Synthetic fixture consumed only by the stub adapter in this test suite.
+const KEY = 'nexa-test-fixture-provider-key';
 
 class ScriptedAdapter implements SupportAiAdapter {
   readonly capabilities = {
