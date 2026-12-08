@@ -406,10 +406,11 @@ describe('hotfix v0.8.2-e: one service log per purchase and per service action, 
     route: string,
     params: Record<string, string> = {},
     payload?: unknown,
+    query = '',
   ) =>
     inject({
       method,
-      url: `${MINIAPP_API_PREFIX}${miniAppPath(route, params)}`,
+      url: `${MINIAPP_API_PREFIX}${miniAppPath(route, params)}${query}`,
       headers: {
         authorization: `Bearer ${token}`,
         ...(method === 'GET' ? {} : { 'idempotency-key': key() }),
@@ -711,12 +712,16 @@ describe('hotfix v0.8.2-e: one service log per purchase and per service action, 
         } else {
           const serviceId = await importedService(customerId);
           from = opsTexts().length;
-          const offer = miniAppServiceOfferSchema.parse(
-            JSON.parse(
-              (await call(token, 'GET', MINIAPP_ROUTES.serviceOffer, { serviceId, kind: action }))
-                .body,
-            ),
+          const options = await call(
+            token,
+            'GET',
+            MINIAPP_ROUTES.serviceOffer,
+            { serviceId, kind: action },
+            undefined,
+            action === 'RENEW' ? `?browse=1&categoryId=${SEED_IDS.categoryA}` : '',
           );
+          expect(options.statusCode, options.body).toBe(200);
+          const offer = miniAppServiceOfferSchema.parse(options.json());
           const option = offer.options[0];
           expect(option, `the Mini App offers a ${action}`).toBeDefined();
           const quote = await call(

@@ -62,6 +62,7 @@ import type { TransactionScope } from '../../../../infrastructure/persistence/un
 import type {
   CatalogueAudience,
   ProductCategoryRecord,
+  ProductCategoryRepository,
   ProductRecord,
   ProductRepository,
   RenewalPlanFilters,
@@ -150,39 +151,16 @@ export const AUTO_RENEW_COMMERCIAL_AUTHORITY: CommercialAuthority = {
 /** How many add-ons of one kind a customer is offered at once. */
 export const ADDON_OFFER_LIMIT = 10;
 
-/** How many of its panel's current plans an imported service's renewal offers at once. */
+/** Page size for renewal categories and plans. */
 export const RENEWAL_PLAN_LIMIT = 10;
 
-/**
- * Owner rule 2026-10-18: a service the one-time Mirza import attached renews from the CURRENT
- * sellable plans of its own panel — whatever product its adoption order names for navigation
- * (a hidden legacy shape, a product nobody mapped, one since deleted). No per-product decision
- * stands between an imported customer and their renewal. Every other service renews its own
- * product, exactly as before.
- */
+/** Imported services require explicit plan consent for automatic renewal. */
 export function renewsFromPanelPlans(service: Pick<ServiceRecord, 'source'>): boolean {
   return service.source === 'MIRZA';
 }
 
-function selectsPanelRenewalPlan(service: ServiceRecord): boolean {
+function requiresExplicitRenewalPlan(service: ServiceRecord): boolean {
   return renewsFromPanelPlans(service) || service.isTrial || service.trialConversionOrderId != null;
-}
-
-/**
- * The refusals that mean "not offerable", as opposed to "this installation is broken".
- *
- * Exactly the codes `renewableProduct` and `assertSalesCurrency` raise. Anything else
- * — a dead repository, an unreadable settings row, a bug — is an OUTAGE, and an outage
- * that renders as a missing button is an outage nobody is told about. `availableFor`
- * used to catch everything, which made those two indistinguishable on a 200.
- */
-const OFFER_REFUSALS: readonly string[] = [
-  COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
-  COMMERCE_ERROR_CODES.PRODUCT_CURRENCY_UNSUPPORTED,
-];
-
-function isOfferRefusal(error: unknown): boolean {
-  return isNexaError(error) && OFFER_REFUSALS.includes(error.code);
 }
 
 /**
@@ -266,12 +244,8 @@ export type Listed<T> = T & { readonly personalDiscount: ListedPersonalDiscount 
 
 export interface CommercialOffer {
   readonly kind: CommercialKind;
-  /** The renewal's product, when this is a renewal of the service's own product. */
-  readonly product: Listed<ProductRecord> | null;
   /**
-   * An imported service's renewal (`renewsFromPanelPlans`): its panel's current sellable plans
-   * the customer chooses from — possibly none, which the surface says in a sentence. Absent
-   * for every other offer.
+   * The current sellable plans on the service's panel for this renewal offer.
    */
   readonly plans?: readonly Listed<ProductRecord>[];
   readonly renewalBrowse?: RenewalBrowseSelection & {
@@ -310,6 +284,7 @@ export interface CommercialActionServiceDeps {
   readonly services: ServiceRepository;
   readonly operations: Pick<OperationRepository, 'terminationUndecided'>;
   readonly products: ProductRepository;
+  readonly categories: ProductCategoryRepository;
   readonly addons: ServiceAddonRepository;
   readonly orders: OrderRepository;
   readonly actions: CommercialActionRepository;
@@ -413,20 +388,14 @@ export class CommercialActionService {
     await this.assertPanelCanPerform(scope, service, kind);
 
     if (kind === 'RENEW') {
-      if (selectsPanelRenewalPlan(service)) {
-        if (browse !== undefined) return this.browsePanelRenewal(scope, service, browse);
-        // An empty list is an answer, not a refusal: the surface says no plan is available.
-        const plans = await this.listedRenewals(
-          scope,
-          service,
-          await this.panelRenewalPlans(scope, service),
-        );
-        return { kind, product: null, plans, addons: [], devices: null };
-      }
-      const [product] = await this.listedRenewals(scope, service, [
-        await this.renewableProduct(scope, service),
-      ]);
-      return { kind, product: product ?? null, addons: [], devices: null };
+      if (browse !== undefined) return this.browsePanelRenewal(scope, service, browse);
+      // The reseller auto-renew consent screen consumes a bounded list.
+      const plans = await this.listedRenewals(
+        scope,
+        service,
+        await this.panelRenewalPlans(scope, service),
+      );
+      return { kind, plans, addons: [], devices: null };
     }
 
     if (kind === 'ADD_DEVICES') {
@@ -439,7 +408,6 @@ export class CommercialActionService {
       }
       return {
         kind,
-        product: null,
         addons: [{ ...devices.addon, personalDiscount: null }],
         devices,
       };
@@ -458,7 +426,7 @@ export class CommercialActionService {
       const shown = (await this.deps.features.isEnabled(scope, 'location_remaining_display'))
         ? locations
         : { ...locations, remaining: null };
-      return { kind, product: null, addons: [], devices: null, locations: shown };
+      return { kind, addons: [], devices: null, locations: shown };
     }
 
     await this.assertResellerAddonEntitlement(scope, service, kind);
@@ -476,7 +444,6 @@ export class CommercialActionService {
     }
     return {
       kind,
-      product: null,
       addons: await this.listedAddons(scope, service, kind, offerable),
       devices: null,
     };
@@ -504,7 +471,7 @@ export class CommercialActionService {
     await this.deps.guard.check(scope, actor, COMMERCIAL_ACTION_PERMISSION);
     const available: CommercialKind[] = [];
     // A custom service has nothing to renew from and no add-on path (Package D §9).
-    if (service.productId === null && !selectsPanelRenewalPlan(service)) return available;
+    if (service.productId === null && !requiresExplicitRenewalPlan(service)) return available;
     // WP-A8: the panel's policy, read once for every kind below.
     const policy = await this.deps.panelPolicy.forPanel(scope, service.panelId);
     for (const kind of COMMERCIAL_ORDER_PURPOSES as readonly CommercialKind[]) {
@@ -520,51 +487,17 @@ export class CommercialActionService {
       const operable = await this.deps.panels.operability(scope, service.panelId, kind);
       if (!operable.ok) continue;
       if (!commercialPolicyAllows(policy, kind)) continue;
-      if (kind === 'RENEW' && selectsPanelRenewalPlan(service)) {
-        /*
-         * Owner rule 2026-10-18: an imported service's renewal is offered whenever the
-         * service, its panel and the panel's policy allow one — the screen it opens lists the
-         * panel's current plans, or says in a sentence that none is available right now.
-         * Every plan is re-decided by the draft that a tap on it opens.
-         */
-        if (
-          !service.isTrial ||
-          (await this.listedRenewals(scope, service, await this.panelRenewalPlans(scope, service)))
-            .length > 0
-        ) {
-          available.push(kind);
-        }
-        continue;
-      }
       if (kind === 'RENEW') {
-        /*
-         * The product must still be sellable, in the tenant's own currency.
-         *
-         * Caught rather than re-implemented: `renewableProduct` is the one place those
-         * three conditions live, and a second copy here is a second thing to keep in
-         * step. A refusal means "not offerable", which is exactly what this asks.
-         *
-         * Only a BUSINESS refusal, by code. A bare `catch` here treated a dead product
-         * repository or an unreadable settings row exactly like a withdrawn plan: the
-         * button quietly vanished, the request answered 200, and an outage was
-         * indistinguishable from a configuration choice. Everything else rethrows and
-         * reaches the runtime's error path, which is what the panel and add-on branches
-         * beside it already do by not catching at all.
-         */
-        let renewable: ProductRecord;
-        try {
-          renewable = await this.renewableProduct(scope, service);
-        } catch (error: unknown) {
-          if (!isOfferRefusal(error)) throw error;
-          continue;
+        // Imported and converted services keep the existing empty-catalogue screen.
+        if (!service.isTrial && requiresExplicitRenewalPlan(service)) {
+          available.push(kind);
+        } else {
+          const offer = await this.browsePanelRenewal(scope, service, {
+            categoryId: null,
+            page: 0,
+          });
+          if (offer.renewalBrowse?.categories.length) available.push(kind);
         }
-        /*
-         * Round 4 PR-G (Codex on #297): the SAME offered-price decision `offer` lists with,
-         * so a price-table tier that cannot buy this renewal is not shown a button whose
-         * tap is only "unavailable".
-         */
-        if ((await this.offeredRenewals(scope, service, [renewable])).length === 0) continue;
-        available.push(kind);
         continue;
       }
       /*
@@ -671,10 +604,10 @@ export class CommercialActionService {
        */
       readonly locationId?: string;
       /**
-       * `RENEW` of an imported service only (`renewsFromPanelPlans`): the plan of its panel the
-       * customer tapped. Re-decided here against the panel's current plans; never a price.
+       * The panel plan selected for renewal. Interactive requests must name one.
+       * Internal current-plan callers omit the field.
        */
-      readonly productId?: string;
+      readonly productId?: string | null;
       readonly idempotencyKey: string;
     },
     authority: CommercialAuthority = CUSTOMER_COMMERCIAL_AUTHORITY,
@@ -693,7 +626,7 @@ export class CommercialActionService {
       ...(input.kind === 'ADD_DEVICES' ? { quantity } : {}),
       // And only a location change names a location.
       ...(input.kind === 'CHANGE_LOCATION' ? { locationId } : {}),
-      // And only an imported service's renewal names a plan.
+      // Explicit renewals name the selected plan.
       ...(planId === null ? {} : { productId: planId }),
     });
     const denial = {
@@ -710,6 +643,12 @@ export class CommercialActionService {
      * here uses since the Codex review of 4B found the one that did not.
      */
     await this.authorize(scope, actor, denial);
+    if (input.kind === 'RENEW' && input.productId === null) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
+        'Choose a plan to renew this service.',
+      );
+    }
 
     const replay = await this.deps.idempotency.find<{ orderId: string }>(
       scope,
@@ -766,7 +705,14 @@ export class CommercialActionService {
 
         const priced =
           input.kind === 'RENEW'
-            ? await this.quoteRenewal(scope, service, planId, now, tx)
+            ? await this.quoteRenewal(
+                scope,
+                service,
+                planId,
+                now,
+                tx,
+                authority.namespace !== 'SCHEDULER',
+              )
             : input.kind === 'ADD_DEVICES'
               ? await this.quoteDevices(scope, service, addonId, quantity, now, tx)
               : input.kind === 'CHANGE_LOCATION'
@@ -1049,7 +995,10 @@ export class CommercialActionService {
         }
         await this.assertPanelCanPerform(scope, service, action.kind, tx);
         await this.assertStillOffered(scope, action, tx);
-        if (action.kind === 'RENEW' && selectsPanelRenewalPlan(service)) {
+        if (
+          action.kind === 'RENEW' &&
+          (before.line.category !== null || requiresExplicitRenewalPlan(service))
+        ) {
           await this.assertStillPanelPlan(scope, service, action, tx);
         }
         await this.assertWithinPanelCap(scope, service, action, tx);
@@ -1134,34 +1083,19 @@ export class CommercialActionService {
     );
   }
 
-  /**
-   * What renewing this service of its own product would cost right now, without writing
-   * anything (Round 10, D1): the same eligibility `draft` decides — ownership, a product to
-   * renew, the lifecycle, the panel's capability and policy, a reseller tier that grants it —
-   * and the same `quoteRenewal` (`PricingService.price`), inside one read transaction.
-   *
-   * An imported service is refused (`renewsFromPanelPlans`): its renewal is a panel plan the
-   * customer chooses, and nothing here may choose one for them. The figure is a courtesy for
-   * the automatic-renewal consent and pre-check; `draft` quotes again and that quote is the
-   * order's.
-   */
+  /** Read the renewal price for a named plan or existing current-plan consent. */
   async renewalQuote(
     scope: TenantContext,
     actor: ActorContext,
     customerId: UserId,
     serviceId: string,
-    /**
-     * PR-5 (OQ-R10-D1-01): an IMPORTED service's plan to renew into, as the RENEW draft names
-     * it. Re-decided against the panel's current plans and the reseller's entitlement; absent,
-     * an imported service is refused as before.
-     */
     planId: string | null = null,
   ): Promise<{ readonly total: Money; readonly productId: ProductId }> {
     await this.deps.guard.check(scope, actor, COMMERCIAL_ACTION_PERMISSION);
     const now = this.deps.clock.now();
     return this.deps.uow.run(scope, async (tx) => {
       const service = await this.ownedService(scope, customerId, serviceId, tx);
-      if (selectsPanelRenewalPlan(service) && planId === null) {
+      if (requiresExplicitRenewalPlan(service) && planId === null) {
         throw errors.conflict(
           COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
           'This service renews from a plan the customer chooses.',
@@ -1169,13 +1103,7 @@ export class CommercialActionService {
       }
       this.assertLifecycleAllows('RENEW', service);
       await this.assertPanelCanPerform(scope, service, 'RENEW', tx);
-      const priced = await this.quoteRenewal(
-        scope,
-        service,
-        selectsPanelRenewalPlan(service) ? planId : null,
-        now,
-        tx,
-      );
+      const priced = await this.quoteRenewal(scope, service, planId, now, tx);
       const standing = await this.deps.resellers.standing(scope, customerId, tx);
       if (standing !== null) {
         await this.deps.resellers.assertEntitled(
@@ -1278,10 +1206,12 @@ export class CommercialActionService {
     planId: string | null,
     now: Date,
     tx: TransactionScope,
+    snapshotCategory = false,
   ): Promise<PricedAction> {
-    const product = selectsPanelRenewalPlan(service)
+    const fromCatalogue = requiresExplicitRenewalPlan(service) || planId !== null;
+    const product = fromCatalogue
       ? await this.chosenPanelPlan(scope, service, planId, tx)
-      : await this.ownProductRenewal(scope, service, planId, tx);
+      : await this.renewableProduct(scope, service, tx);
     const price = product.price;
     if (price === null) {
       throw errors.conflict(
@@ -1319,6 +1249,20 @@ export class CommercialActionService {
       },
       tx,
     );
+    const category =
+      snapshotCategory && fromCatalogue && product.categoryId !== null
+        ? await this.deps.categories.findForShare(scope, product.categoryId, tx)
+        : null;
+    if (
+      snapshotCategory &&
+      fromCatalogue &&
+      (category === null || category.status !== 'ACTIVE' || category.visibility !== 'VISIBLE')
+    ) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
+        'That plan cannot renew this service right now.',
+      );
+    }
     return {
       productId: product.id,
       addonId: null,
@@ -1332,22 +1276,10 @@ export class CommercialActionService {
         productId: product.id,
         panelId: service.panelId,
         title: product.title,
-        /*
-         * NO category, and that is a statement rather than an omission.
-         *
-         * A renewal, an added allowance and an added month are not bought FROM a
-         * category — the customer named a service they already own, and no category
-         * browse happened. Snapshotting the product's category as it reads today would
-         * record a fact about the catalogue now as though it were a fact about this
-         * purchase, which is the same fabrication the owner's instruction forbids for
-         * pre-WP5 orders.
-         *
-         * So the column stays null, and a surface renders it exactly as it renders an
-         * old order's: no category recorded. The two causes are deliberately
-         * indistinguishable, because the honest answer to both is the same one, and a
-         * code that told them apart would be a distinction nobody can act on.
-         */
-        category: null,
+        category:
+          category === null
+            ? null
+            : { categoryId: category.id, name: category.name, emoji: category.emoji },
         specification: product.specification,
         unitPrice: price,
         quantity: MAX_ORDER_QUANTITY,
@@ -1829,7 +1761,7 @@ export class CommercialActionService {
    */
   private assertLifecycleAllows(kind: CommercialKind, service: ServiceRecord): void {
     const conversionKind = kind === 'RENEW' || isIndependentAddon(kind);
-    if (!conversionKind || !selectsPanelRenewalPlan(service)) assertExtendable(service);
+    if (!conversionKind || !requiresExplicitRenewalPlan(service)) assertExtendable(service);
     if (service.isTrial && (!conversionKind || service.missingOnPanelAt != null)) {
       throw errors.conflict(
         COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
@@ -1953,22 +1885,6 @@ export class CommercialActionService {
         );
       }
     }
-  }
-
-  /** A renewal of the service's OWN product: no plan may be named for it. */
-  private async ownProductRenewal(
-    scope: TenantContext,
-    service: ServiceRecord,
-    planId: string | null,
-    tx: TransactionScope,
-  ): Promise<ProductRecord> {
-    if (planId !== null) {
-      throw errors.validation(
-        COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
-        'This service renews its own plan.',
-      );
-    }
-    return this.renewableProduct(scope, service, tx);
   }
 
   /**
@@ -2105,7 +2021,7 @@ export class CommercialActionService {
   }
 
   /**
-   * Owner rule 2026-10-18 — the CURRENT sellable plans of an imported service's panel, as
+   * The current sellable plans of the service's panel, as
    * this customer may buy them: the customer catalogue's own predicate
    * (`listCustomerVisibleProducts` — live, listed, priced, categorised, on THIS panel), in the
    * tenant's currency, the same shape as the service (a time-limited service renews from a
@@ -2166,17 +2082,41 @@ export class CommercialActionService {
     browse: RenewalBrowseSelection,
   ): Promise<CommercialOffer> {
     const filters = await this.renewalPlanFilters(scope, service);
-    const offer = { kind: 'RENEW', product: null, addons: [], devices: null } as const;
+    const offer = { kind: 'RENEW', addons: [], devices: null } as const;
     const renewalBrowse = { ...browse, categories: [], hasMore: false };
     if (filters === null) return { ...offer, plans: [], renewalBrowse };
     const offset = browse.page * RENEWAL_PLAN_LIMIT;
     if (browse.categoryId === null) {
-      const categories = await this.deps.products.listRenewalCategories(
-        scope,
-        filters,
-        RENEWAL_PLAN_LIMIT,
-        offset,
-      );
+      const categories = service.isTrial
+        ? await this.eligibleTrialPage(offset, async (start, limit) => {
+            const page = await this.deps.products.listRenewalCategories(
+              scope,
+              filters,
+              limit,
+              start,
+            );
+            const matches = await Promise.all(
+              page.items.map(async (category) => {
+                const plans = await this.eligibleTrialPage(
+                  0,
+                  async (start, limit) =>
+                    this.trialRenewalBatch(scope, service, filters, category.id, start, limit),
+                  1,
+                );
+                return plans.items.length > 0;
+              }),
+            );
+            return {
+              items: page.items.filter((_, index) => matches[index]),
+              hasMore: page.hasMore,
+            };
+          })
+        : await this.deps.products.listRenewalCategories(
+            scope,
+            filters,
+            RENEWAL_PLAN_LIMIT,
+            offset,
+          );
       return {
         ...offer,
         plans: [],
@@ -2187,9 +2127,20 @@ export class CommercialActionService {
         },
       };
     }
+    const categoryId = browse.categoryId;
+    if (service.isTrial) {
+      const plans = await this.eligibleTrialPage(offset, (start, limit) =>
+        this.trialRenewalBatch(scope, service, filters, categoryId, start, limit),
+      );
+      return {
+        ...offer,
+        plans: plans.items,
+        renewalBrowse: { ...renewalBrowse, hasMore: plans.hasMore },
+      };
+    }
     const plans = await this.deps.products.listRenewalPlans(scope, {
       ...filters,
-      categoryId: browse.categoryId,
+      categoryId,
       offset,
       limit: RENEWAL_PLAN_LIMIT + 1,
     });
@@ -2200,8 +2151,46 @@ export class CommercialActionService {
     };
   }
 
+  private async trialRenewalBatch(
+    scope: TenantContext,
+    service: ServiceRecord,
+    filters: RenewalPlanFilters,
+    categoryId: string,
+    offset: number,
+    limit: number,
+  ) {
+    const products = await this.deps.products.listRenewalPlans(scope, {
+      ...filters,
+      categoryId,
+      offset,
+      limit: limit + 1,
+    });
+    return {
+      items: await this.listedRenewals(scope, service, products.slice(0, limit)),
+      hasMore: products.length > limit,
+    };
+  }
+
+  /** Trial conversion eligibility depends on the actual quote, so filter before paging. */
+  private async eligibleTrialPage<T>(
+    offset: number,
+    load: (offset: number, limit: number) => Promise<{ items: readonly T[]; hasMore: boolean }>,
+    size = RENEWAL_PLAN_LIMIT,
+  ): Promise<{ items: readonly T[]; hasMore: boolean }> {
+    const items: T[] = [];
+    let remainingOffset = offset;
+    let hasMore = true;
+    for (let start = 0; hasMore && items.length <= size; start += RENEWAL_PLAN_LIMIT) {
+      const page = await load(start, RENEWAL_PLAN_LIMIT);
+      items.push(...page.items.slice(remainingOffset));
+      remainingOffset = Math.max(0, remainingOffset - page.items.length);
+      hasMore = page.hasMore;
+    }
+    return { items: items.slice(0, size), hasMore: items.length > size };
+  }
+
   /**
-   * The plan an imported service's renewal names, re-decided by `panelRenewalPlans` — the SAME
+   * The selected renewal plan, re-decided by `panelRenewalPlans` — the SAME
    * predicate the offer lists with — or refused. Used by the draft and, again, by the
    * confirmation.
    */
@@ -2220,7 +2209,7 @@ export class CommercialActionService {
   }
 
   /**
-   * At confirmation, an imported service's renewal plan must STILL be one its panel offers it —
+   * At confirmation, the selected renewal plan must still be one its panel offers —
    * the whole predicate again (listed, priced in the tenant's currency, the service's shape,
    * its category, the buyer's audience and entitlement, on this panel), not a part of it
    * (Codex on #292). Never re-priced: the order keeps the amount quoted.

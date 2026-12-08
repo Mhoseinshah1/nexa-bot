@@ -364,6 +364,7 @@ function OfferPicker({ serviceId, kind }: { serviceId: string; kind: MiniAppServ
   const refresh = useRefreshPanelData();
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [page, setPage] = useState(0);
+  const [categoryPage, setCategoryPage] = useState(0);
   const offer = useQuery({
     queryKey: ['reseller', 'offer', serviceId, kind, categoryId, page],
     queryFn: () => fetchOffer(serviceId, kind, kind === 'RENEW' ? { categoryId, page } : undefined),
@@ -385,10 +386,11 @@ function OfferPicker({ serviceId, kind }: { serviceId: string; kind: MiniAppServ
     offer,
     options.length === 0 && (browse?.categories.length ?? 0) === 0,
   );
-  const changePage = (categoryId: string | null, page: number) => {
+  const changePage = (nextCategory: string | null, nextPage: number) => {
+    if (categoryId === null && nextCategory !== null) setCategoryPage(page);
     setPicked(null);
-    setCategoryId(categoryId);
-    setPage(page);
+    setCategoryId(nextCategory);
+    setPage(nextPage);
   };
   const chosen = picked === null ? undefined : options[picked];
   const pay = useMutation({
@@ -467,7 +469,7 @@ function OfferPicker({ serviceId, kind }: { serviceId: string; kind: MiniAppServ
               type="button"
               className="btn"
               disabled={pay.isPending}
-              onClick={() => changePage(null, 0)}
+              onClick={() => changePage(null, categoryPage)}
             >
               {t('web.rp_renew_categories')}
             </button>

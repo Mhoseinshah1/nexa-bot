@@ -1,3 +1,4 @@
+import { encodeIdPair } from '../../apps/api/src/surfaces/telegram/bot-runtime';
 import { createHmac } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { sql } from 'drizzle-orm';
@@ -943,14 +944,14 @@ describe('one checkout: the bot and the mini app, for the same cart', () => {
     expect.soft(miniServiceId).not.toBe('');
 
     // The renewal quote on each path.
-    pin('renew.preinvoice', await tap(`nr:${botService?.id ?? ''}`));
+    pin('renew.preinvoice', await tap(`rq:${encodeIdPair(botService?.id ?? '', small)}`));
     const botRenew = await botOrder(botId, 'RENEW');
     const quoted = await call(
       mini.token,
       'POST',
       MINIAPP_ROUTES.serviceQuote,
       { serviceId: miniServiceId },
-      { kind: 'RENEW' },
+      { kind: 'RENEW', planId: small },
     );
     expect.soft(quoted.statusCode, quoted.body).toBe(201);
     const miniRenew = miniAppOrderSchema.parse(JSON.parse(quoted.body));
@@ -1047,14 +1048,14 @@ describe('one checkout: the bot and the mini app, for the same cart', () => {
         JSON.parse((await call(mini.token, 'GET', MINIAPP_ROUTES.services)).body),
       ).items[0]?.id ?? '';
 
-    await tap(`nr:${botService?.id ?? ''}`);
+    await tap(`rq:${encodeIdPair(botService?.id ?? '', small)}`);
     const botRenew = await botOrder(botId, 'RENEW');
     const quoted = await call(
       mini.token,
       'POST',
       MINIAPP_ROUTES.serviceQuote,
       { serviceId: miniServiceId },
-      { kind: 'RENEW' },
+      { kind: 'RENEW', planId: small },
     );
     const miniRenew = miniAppOrderSchema.parse(JSON.parse(quoted.body));
 
@@ -1353,7 +1354,7 @@ function expectedViews(): Record<string, View> {
       buttons: [],
     },
     'renew.preinvoice': {
-      intent: 'SERVICE_RENEW_QUOTE',
+      intent: 'SERVICE_RENEW_PLAN',
       key: 'bot.order.preinvoice',
       text: '🧾 پیش\u200cفاکتور\n🔖 کد سفارش: <code>\n\n📦 سرویس: پلن پایه\n👤 نام کاربری: <username>\n📅 مدت: 30 روز\n💵 مبلغ سفارش: 250,000 تومان\n\n💰 موجودی کیف پول: 0 تومان\n\n🛒 سفارش شما آماده پرداخت است؛ روش پرداخت را با دکمه\u200cهای زیر انتخاب کنید. اگر روشی کارمزد داشته باشد، کارمزد و مبلغ قابل پرداخت در فاکتور همان روش جداگانه نمایش داده می\u200cشود.',
       buttons: [

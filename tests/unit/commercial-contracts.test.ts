@@ -298,19 +298,7 @@ describe('the machine the renewal finally uses', () => {
   });
 });
 
-/**
- * `availableFor` must tell an OUTAGE apart from a withdrawn plan.
- *
- * A unit test with a fault-injected repository, because the integration suite has no way
- * to make a real one throw: every failure it can produce is a business refusal, which is
- * exactly the half that must be swallowed. F4F-38 measured the gap — the narrowed catch
- * survived the whole suite — and this is what kills it.
- *
- * The deps are the five members this path touches. Cast rather than faked in full: a
- * complete double would be forty members of which thirty-five are never called, and the
- * cast is where a future dependency on this path shows up as a crash in this test rather
- * than as a silent pass.
- */
+/** Renewal visibility follows the eligible catalogue and propagates infrastructure failures. */
 describe('availableFor separates an outage from a refusal', () => {
   const scope = { tenantId: '01900000-0000-7000-8000-000000000001' } as never;
   const actor = { kind: 'SYSTEM_JOB' } as never;
@@ -325,13 +313,14 @@ describe('availableFor separates an outage from a refusal', () => {
     deviceLimit: null,
   } as never;
 
-  function serviceWith(findById: () => Promise<unknown>): CommercialActionService {
+  function serviceWith(listRenewalCategories: () => Promise<unknown>): CommercialActionService {
     return new CommercialActionService({
       guard: { check: async () => undefined },
       panels: { operability: async () => ({ ok: true, reason: null }) },
       // WP-A8: no stored panel policy — the default, which restricts nothing.
       panelPolicy: { forPanel: async () => ({ readable: true, policy: DEFAULT_PANEL_POLICY }) },
-      products: { findById },
+      products: { listRenewalCategories },
+      resellers: { standing: async () => null },
       addons: { listOfferable: async () => ({ items: [], hasMore: false }) },
       settings: { valueOf: async () => 'IRT' },
       // WP-A6: no configured location, so a move is not offered.
@@ -348,10 +337,8 @@ describe('availableFor separates an outage from a refusal', () => {
     );
   });
 
-  it('still swallows the business refusal, which is what the catch is for', async () => {
-    // A withdrawn plan: `renewableProduct` raises SERVICE_ACTION_UNAVAILABLE, and a
-    // renewal simply is not offered. No throw, no button.
-    const withdrawn = serviceWith(async () => null);
+  it('does not show renewal without an eligible category', async () => {
+    const withdrawn = serviceWith(async () => ({ items: [], hasMore: false }));
     await expect(withdrawn.availableFor(scope, actor, service)).resolves.not.toContain('RENEW');
   });
 });

@@ -557,7 +557,7 @@ describe('reseller tier fixed price per product (Round 4 PR-G)', () => {
         serviceId,
         'RENEW',
       );
-      expect(offer.product?.price, 'the renewal button shows the tier price').toEqual(
+      expect(offer.plans?.[0]?.price, 'the renewal button shows the tier price').toEqual(
         money(70_000n, 'IRT'),
       );
 
@@ -608,7 +608,7 @@ describe('reseller tier fixed price per product (Round 4 PR-G)', () => {
         serviceId,
         'RENEW',
       );
-      expect(offer.product).toBeNull();
+      expect(offer.plans).toEqual([]);
       await expect(renew(serviceId)).rejects.toMatchObject({
         code: COMMERCE_ERROR_CODES.RESELLER_NOT_ENTITLED,
         details: { reason: 'TIER_PRICE_MISSING' },

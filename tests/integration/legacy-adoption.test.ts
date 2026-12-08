@@ -1431,7 +1431,7 @@ describe('Migration P6: legacy service adoption', () => {
       o.serviceId,
       'RENEW',
     );
-    expect(empty).toMatchObject({ product: null, plans: [] });
+    expect(empty).toMatchObject({ plans: [] });
     const plan = await publicProduct(250_000n, undefined, tenantA, renewPanel);
     const offered = await ctx.container.commercialActions.offer(
       tenantA,

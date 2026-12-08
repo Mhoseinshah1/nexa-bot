@@ -1988,25 +1988,12 @@ export class BotRuntime {
         ),
       );
     }
-    if (command.intent === 'SERVICE_RENEW_QUOTE' && command.targetId !== null) {
-      // The quote opens the payment wizard, which is its own message (R2).
-      return serviceActionsFlow.commercialQuote(
-        this,
-        scope,
-        actor,
-        customer,
-        command.targetId,
-        'RENEW',
-        null,
-        input,
-      );
-    }
     if (
       command.intent === 'SERVICE_RENEW_PLAN' &&
       command.targetId !== null &&
       command.secondaryId != null
     ) {
-      // An imported service's chosen plan; the draft re-decides it against the panel's plans.
+      // The draft re-checks the selected plan against the panel catalogue.
       return serviceActionsFlow.commercialQuote(
         this,
         scope,
@@ -2304,15 +2291,22 @@ export class BotRuntime {
       );
     }
     if (
-      (command.intent === 'SERVICE_RENEW' || command.intent === 'SERVICE_RENEW_BROWSE') &&
+      (command.intent === 'SERVICE_RENEW' ||
+        command.intent === 'SERVICE_RENEW_BROWSE' ||
+        command.intent === 'SERVICE_RENEW_QUOTE') &&
       command.targetId !== null
     ) {
       return inCard(
         command.targetId,
-        await serviceActionsFlow.renewMenu(this, scope, actor, customer, command.targetId, {
-          categoryId: command.secondaryId ?? null,
-          page: command.page ?? 0,
-        }),
+        await serviceActionsFlow.renewMenu(
+          this,
+          scope,
+          actor,
+          customer,
+          command.targetId,
+          { categoryId: command.secondaryId ?? null, page: command.page ?? 0 },
+          command.renewalCategoryPage,
+        ),
       );
     }
     if (command.intent === 'SERVICE_ADD_TRAFFIC' && command.targetId !== null) {

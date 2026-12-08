@@ -681,14 +681,23 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
       );
     }
     if (data.startsWith(SERVICE_RENEW_BROWSE_CALLBACK_PREFIX)) {
-      const [target, rawPage, ...rest] = data
+      const [target, rawPage, rawCategoryPage, ...rest] = data
         .slice(SERVICE_RENEW_BROWSE_CALLBACK_PREFIX.length)
         .split('.');
       const page = rawPage === undefined ? null : parseCatalogPage(rawPage);
       const pair = target === undefined ? null : decodeIdPair(target);
       const service = uuidV7Schema.safeParse(pair?.first ?? target);
       const category = uuidV7Schema.nullable().safeParse(pair?.second ?? null);
-      if (rest.length > 0 || page === null || !service.success || !category.success) {
+      const renewalCategoryPage =
+        rawCategoryPage === undefined ? 0 : parseCatalogPage(rawCategoryPage);
+      if (
+        rest.length > 0 ||
+        page === null ||
+        renewalCategoryPage === null ||
+        !service.success ||
+        !category.success ||
+        (rawCategoryPage !== undefined && category.data === null)
+      ) {
         return { intent: 'UNSUPPORTED', targetId: null, callbackQueryId: id };
       }
       return {
@@ -696,6 +705,7 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
         targetId: service.data,
         secondaryId: category.data,
         page,
+        renewalCategoryPage,
         callbackQueryId: id,
       };
     }

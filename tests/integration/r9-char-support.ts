@@ -63,7 +63,7 @@ export const maskIds = (value: string): string => value.replace(UUID, '<id>');
 
 /** `encodeIdPair` packs two uuids into 43 base64url characters; their value is per run. */
 export const maskPairs = (value: string): string =>
-  value.replace(/^([a-z]{1,2}:)[A-Za-z0-9_-]{43}$/, '$1<pair>');
+  value.replace(/^([a-z]{1,2}:)[A-Za-z0-9_-]{43}(?=\.|$)/, '$1<pair>');
 
 export interface CharRig {
   readonly sent: Sent[];

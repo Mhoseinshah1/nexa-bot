@@ -3954,6 +3954,7 @@ export function createContainer(
     services: serviceRepository,
     operations: operationRepository,
     products: productRepository,
+    categories: productCategoryRepository,
     addons: serviceAddonRepository,
     orders: orderRepository,
     actions: commercialActionRepository,
