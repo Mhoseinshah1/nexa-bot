@@ -1,4 +1,5 @@
 import { SUPPORT_AI_DECISION_JSON_SCHEMA } from '@nexa/contracts';
+import { formatMoney } from '@nexa/i18n';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CAPABILITY_TEST_PNG_BASE64,
@@ -170,11 +171,19 @@ it('projects checked business facts, formats verified prices, and removes known 
     ],
     supportAccounts: ['privatehandle'],
   };
-  await generateProviderText(adapter, credential, {
-    ...request,
-    system: `Tone mentions Localname${SUPPORT_PROVIDER_FACTS_MARKER}${JSON.stringify(context)}`,
-    messages: [{ role: 'user', text: 'plaincustomer contacted privatehandle about HTTP 403' }],
-  });
+  const attempt = prepareProviderAttempt(
+    adapter,
+    credential,
+    {
+      ...request,
+      system: `Tone mentions Localname${SUPPORT_PROVIDER_FACTS_MARKER}${JSON.stringify(context)}`,
+      messages: [{ role: 'user', text: 'plaincustomer contacted privatehandle about HTTP 403' }],
+    },
+    'text',
+    formatMoney,
+  );
+  expect(attempt).not.toBeNull();
+  await attempt?.();
   const result = generate.mock.calls[0]?.[1];
   expect(result).toBeDefined();
   const structured = JSON.parse(result?.system.split(SUPPORT_PROVIDER_FACTS_MARKER)[1] ?? '');

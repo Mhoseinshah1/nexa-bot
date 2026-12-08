@@ -1,6 +1,12 @@
-import { money, supportContextMoneySchema, supportContextPayloadSchema } from '@nexa/contracts';
-import { formatMoney } from '@nexa/i18n';
+import {
+  money,
+  supportContextMoneySchema,
+  supportContextPayloadSchema,
+  type Money,
+} from '@nexa/contracts';
 import { scrubSensitive } from '../../support-knowledge/domain/scrubber.js';
+
+export type ProviderMoneyFormatter = (value: Money) => string;
 
 const MAX_PROVIDER_TEXT_CHARS = 96 * 1024;
 const MAX_PROVIDER_MESSAGES = 64;
@@ -13,6 +19,7 @@ export function minimiseProviderText(
     readonly messages: readonly { readonly role: 'user' | 'assistant'; readonly text: string }[];
   },
   credentialValues: readonly string[] = [],
+  formatMoney?: ProviderMoneyFormatter,
 ): {
   readonly system: string;
   readonly messages: readonly { readonly role: 'user' | 'assistant'; readonly text: string }[];
@@ -25,7 +32,7 @@ export function minimiseProviderText(
     return null;
   }
 
-  const projection = minimiseSystemText(input.system, credentialValues);
+  const projection = minimiseSystemText(input.system, credentialValues, formatMoney);
   if (projection === null) return null;
   return {
     system: projection.system,
@@ -39,6 +46,7 @@ export function minimiseProviderText(
 function minimiseSystemText(
   system: string,
   initialKnown: readonly string[],
+  formatMoney?: ProviderMoneyFormatter,
 ): { readonly system: string; readonly known: readonly string[] } | null {
   const offset = system.lastIndexOf(SUPPORT_PROVIDER_FACTS_MARKER);
   if (offset === -1)
@@ -85,13 +93,13 @@ function minimiseSystemText(
       if (safeAmounts.has(value as object)) {
         const amount = supportContextMoneySchema.parse(value);
         if (amount.amountMinor.length > 12) return null;
-        const formatted = formatMoney(money(BigInt(amount.amountMinor), amount.currency));
+        const formatted = formatMoney?.(money(BigInt(amount.amountMinor), amount.currency));
         if (
-          providerTextContainsKnownValue(formatted, initialKnown) ||
+          (formatted !== undefined && providerTextContainsKnownValue(formatted, initialKnown)) ||
           providerTextContainsKnownValue(amount.amountMinor, initialKnown)
         )
           return null;
-        return { ...amount, formatted };
+        return { amountMinor: amount.amountMinor, currency: amount.currency, formatted };
       }
       if (typeof value === 'string') {
         if (context.success && key === 'alias' && /^[SOPCK][1-9][0-9]?$/u.test(value)) return value;

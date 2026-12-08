@@ -9,6 +9,7 @@ import {
   minimiseProviderText,
   providerTextContainsKnownValue,
   screenProviderText,
+  type ProviderMoneyFormatter,
 } from '../domain/provider-egress.js';
 import type { SupportAiAdapter, SupportAiCredential, SupportAiRequest } from './ports.js';
 
@@ -35,6 +36,7 @@ export function prepareProviderAttempt(
   credential: SupportAiCredential,
   request: SupportAiRequest,
   kind: 'text' | 'synthetic-capability' = 'text',
+  formatMoney?: ProviderMoneyFormatter,
 ): (() => Promise<SupportAiOutcome>) | null {
   const knownSchema =
     (request.schemaName === 'support_decision' &&
@@ -60,7 +62,7 @@ export function prepareProviderAttempt(
     media[0]?.mediaType === 'image/png' &&
     media[0].base64 === CAPABILITY_TEST_PNG_BASE64;
   if (media.length !== 0 && !synthetic) return null;
-  const text = minimiseProviderText(request, known);
+  const text = minimiseProviderText(request, known, formatMoney);
   if (text === null) return null;
   const outbound: SupportAiRequest = {
     ...text,
