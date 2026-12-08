@@ -26,7 +26,6 @@ import {
   SERVICE_LOCATION_TARGET_CALLBACK_PREFIX,
   SERVICE_LOCATION_CONFIRM_CALLBACK_PREFIX,
   SERVICE_ROTATE_CALLBACK_PREFIX,
-  SERVICE_RENEW_QUOTE_CALLBACK_PREFIX,
   SERVICE_RENEW_PLAN_CALLBACK_PREFIX,
   SERVICE_RENEW_BROWSE_CALLBACK_PREFIX,
 } from './callbacks.js';
@@ -611,97 +610,67 @@ export async function renewMenu(
   customer: CustomerRecord,
   serviceId: string,
   browse: RenewalBrowseSelection = { categoryId: null, page: 0 },
+  categoryPage = 0,
 ): Promise<PendingReply> {
   const service = await ownedService(rt, scope, customer, serviceId);
   if (service === null) {
     return { key: 'bot.service.not_found', values: {}, buttons: [], orderId: null };
   }
-  const offered = await rt.deps.commercial.availableFor(scope, actor, service);
   const buttons: CustomerButton[] = [];
-  // Owner rule 2026-10-18: an imported service renews from its panel's current plans.
-  let panelPlans: number | null = null;
-  if (offered.includes('RENEW')) {
-    const renewal = await renewalOfferOrNull(rt, scope, actor, customer, service.id, browse);
-    const catalog = renewal?.renewalBrowse;
-    const browseTap = (categoryId: string | null, page: number) => {
-      const ref = categoryId === null ? service.id : encodeIdPair(service.id, categoryId);
-      return `${SERVICE_RENEW_BROWSE_CALLBACK_PREFIX}${ref}.${String(page)}`;
-    };
-    for (const category of catalog?.categories ?? []) {
-      buttons.push({
-        ...inlineDataLabel('catalog.category', {
-          kind: 'TEXT',
-          text: category.emoji === null ? category.name : `${category.emoji} ${category.name}`,
-        }),
-        category: category.id,
-        data: browseTap(category.id, 0),
-      });
-    }
-    const product = renewal?.product ?? null;
-    // R11 A9: each line at the price its quote charges when the personal discount wins it.
-    if (product !== null && product.price !== null) {
-      buttons.push({
-        ...inlineLabel('service.renew_option', {
-          title: product.title,
-          price: listedPrice({ ...product, price: product.price }),
-        }),
-        data: `${SERVICE_RENEW_QUOTE_CALLBACK_PREFIX}${service.id}`,
-        ...personalDiscountOf(product),
-      });
-    }
-    if (renewal?.plans !== undefined) {
-      panelPlans = catalog?.categories.length ?? 0;
-      for (const plan of renewal.plans) {
-        if (plan.price === null) continue;
-        panelPlans += 1;
-        buttons.push({
-          ...inlineLabel('service.renew_option', {
-            title: plan.title,
-            price: listedPrice({ ...plan, price: plan.price }),
-          }),
-          data: `${SERVICE_RENEW_PLAN_CALLBACK_PREFIX}${encodeIdPair(service.id, plan.id)}`,
-          ...personalDiscountOf(plan),
-        });
-      }
-    }
-    if (catalog !== undefined) {
-      if (browse.page > 0)
-        buttons.push({
-          ...inlineLabel('catalog.previous_page'),
-          data: browseTap(browse.categoryId, browse.page - 1),
-        });
-      if (catalog.hasMore && browse.page < RENEWAL_BROWSE_MAX_PAGE)
-        buttons.push({
-          ...inlineLabel('catalog.next_page'),
-          data: browseTap(browse.categoryId, browse.page + 1),
-        });
-      if (browse.categoryId !== null)
-        buttons.push({
-          ...inlineLabel('catalog.back_to_categories'),
-          data: browseTap(null, 0),
-        });
-    }
+  const renewal = await renewalOfferOrNull(rt, scope, actor, customer, service.id, browse);
+  const catalog = renewal?.renewalBrowse;
+  const browseTap = (categoryId: string | null, page: number) => {
+    const ref = categoryId === null ? service.id : encodeIdPair(service.id, categoryId);
+    const origin = browse.categoryId === null ? browse.page : categoryPage;
+    const suffix = categoryId !== null && origin > 0 ? `.${String(origin)}` : '';
+    return `${SERVICE_RENEW_BROWSE_CALLBACK_PREFIX}${ref}.${String(page)}${suffix}`;
+  };
+  for (const category of catalog?.categories ?? []) {
+    buttons.push({
+      ...inlineDataLabel('catalog.category', {
+        kind: 'TEXT',
+        text: category.emoji === null ? category.name : `${category.emoji} ${category.name}`,
+      }),
+      category: category.id,
+      data: browseTap(category.id, 0),
+    });
   }
-  if (buttons.length === 0) {
-    return {
-      // An imported service whose panel sells no plan right now is told exactly that, in
-      // a sentence — never an error (owner rule 2026-10-18).
-      key: panelPlans === 0 ? 'bot.service.renew_no_plan' : 'bot.service.renew_unavailable',
-      values: {},
-      buttons: [backToServiceButton(service.id)],
-      orderId: null,
-    };
+  for (const plan of renewal?.plans ?? []) {
+    if (plan.price === null) continue;
+    buttons.push({
+      ...inlineLabel('service.renew_option', {
+        title: plan.title,
+        price: listedPrice({ ...plan, price: plan.price }),
+      }),
+      data: `${SERVICE_RENEW_PLAN_CALLBACK_PREFIX}${encodeIdPair(service.id, plan.id)}`,
+      ...personalDiscountOf(plan),
+    });
+  }
+  const key =
+    renewal === null
+      ? 'bot.service.renew_unavailable'
+      : buttons.length === 0
+        ? 'bot.service.renew_no_plan'
+        : 'bot.service.renew_choose';
+  if (catalog !== undefined) {
+    if (browse.page > 0)
+      buttons.push({
+        ...inlineLabel('catalog.previous_page'),
+        data: browseTap(browse.categoryId, browse.page - 1),
+      });
+    if (catalog.hasMore && browse.page < RENEWAL_BROWSE_MAX_PAGE)
+      buttons.push({
+        ...inlineLabel('catalog.next_page'),
+        data: browseTap(browse.categoryId, browse.page + 1),
+      });
+    if (browse.categoryId !== null)
+      buttons.push({
+        ...inlineLabel('catalog.back_to_categories'),
+        data: browseTap(null, categoryPage),
+      });
   }
   buttons.push(backToServiceButton(service.id));
-  return {
-    key:
-      panelPlans === 0 && (browse.categoryId !== null || browse.page > 0)
-        ? 'bot.service.renew_no_plan'
-        : 'bot.service.renew_choose',
-    values: {},
-    buttons,
-    orderId: null,
-  };
+  return { key, values: {}, buttons, orderId: null };
 }
 
 /** `commercial.offer`, with "nothing offered" as null rather than a throw: the menu decides. */

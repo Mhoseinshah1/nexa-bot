@@ -1,3 +1,4 @@
+import { encodeIdPair } from '../../apps/api/src/surfaces/telegram/bot-runtime';
 import { createHmac, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { sql } from 'drizzle-orm';
@@ -309,10 +310,11 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
     path: string,
     params: Record<string, string>,
     schema: { parse(value: unknown): T },
+    query = '',
   ): Promise<T> {
     const response = await inject({
       method: 'GET',
-      url: `${MINIAPP_API_PREFIX}${miniAppPath(path, params)}`,
+      url: `${MINIAPP_API_PREFIX}${miniAppPath(path, params)}${query}`,
       headers: { authorization: `Bearer ${token}` },
     });
     expect(response.statusCode, response.body).toBe(200);
@@ -391,11 +393,15 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
 
   /** The renewal menu, the mini app's renewal offer, and the renewal's draft. */
   async function renewal(): Promise<Line> {
-    const bot = await botButton(`n:${serviceId}`, `nr:${serviceId}`);
+    const bot = await botButton(
+      `rj:${encodeIdPair(serviceId, SEED_IDS.categoryA)}.0`,
+      `rq:${encodeIdPair(serviceId, renewalProduct)}`,
+    );
     const offer = await miniGet(
       MINIAPP_ROUTES.serviceOffer,
       { serviceId, kind: 'RENEW' },
       miniAppServiceOfferSchema,
+      `?browse=1&categoryId=${SEED_IDS.categoryA}`,
     );
     const [option] = offer.options;
     if (option === undefined) throw new Error('no renewal offered');
@@ -403,7 +409,7 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
       viaBot,
       customerActor(key()),
       customer,
-      { serviceId, kind: 'RENEW', idempotencyKey: key() },
+      { serviceId, kind: 'RENEW', productId: renewalProduct, idempotencyKey: key() },
     );
     return { bot, mini: fromOffer(option), invoice: order.totals.total };
   }
@@ -654,6 +660,7 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
         MINIAPP_ROUTES.serviceOffer,
         { serviceId: id, kind },
         miniAppServiceOfferSchema,
+        kind === 'RENEW' ? `?browse=1&categoryId=${SEED_IDS.categoryA}` : '',
       );
       const option = offer.options.find((one) => (one.planId ?? one.addonId) === lookup);
       expect(option?.personalDiscount?.price.amountMinor ?? option?.price.amountMinor).toBe(

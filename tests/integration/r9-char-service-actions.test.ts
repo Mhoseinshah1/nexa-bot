@@ -252,19 +252,13 @@ function expectedViews(): Record<string, View> {
       intent: 'SERVICE_RENEW',
       key: 'bot.service.renew_choose',
       text: 'یکی از گزینه\u200cهای تمدید را انتخاب کنید:',
-      buttons: [
-        [['🔄 تمدید پلن ماهانه — 250,000 تومان', 'nr:<id>']],
-        [['🔙 بازگشت به مشخصات سرویس', 'sv:<id>']],
-      ],
+      buttons: [[['عمومی', 'rj:<pair>.0']], [['🔙 بازگشت به مشخصات سرویس', 'sv:<id>']]],
     },
     'renew.menu_with_addons_configured': {
       intent: 'SERVICE_RENEW',
       key: 'bot.service.renew_choose',
       text: 'یکی از گزینه\u200cهای تمدید را انتخاب کنید:',
-      buttons: [
-        [['🔄 تمدید پلن ماهانه — 250,000 تومان', 'nr:<id>']],
-        [['🔙 بازگشت به مشخصات سرویس', 'sv:<id>']],
-      ],
+      buttons: [[['عمومی', 'rj:<pair>.0']], [['🔙 بازگشت به مشخصات سرویس', 'sv:<id>']]],
     },
     'traffic.choice': {
       intent: 'SERVICE_ADD_TRAFFIC',

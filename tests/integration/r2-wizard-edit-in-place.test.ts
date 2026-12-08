@@ -16,7 +16,10 @@ import {
 } from '@nexa/contracts';
 import { CATALOGUE_FA } from '@nexa/i18n';
 import { appearanceFallbackText as plain } from '../../apps/api/src/modules/commerce/messaging/application/appearance-render';
-import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
+import {
+  DrizzleProductCategoryRepository,
+  DrizzleProductRepository,
+} from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
 import { encodeIdPair } from '../../apps/api/src/surfaces/telegram/bot-runtime';
 import { startFakeMarzban, type FakeMarzban } from '../support/fake-marzban';
@@ -233,7 +236,11 @@ describe('the wizard is one message, edited in place', () => {
   // Fixtures
   // -------------------------------------------------------------------------------------
 
-  async function product(key: string, trafficBytes = 53_687_091_200n): Promise<ProductId> {
+  async function product(
+    key: string,
+    trafficBytes = 53_687_091_200n,
+    categoryId = SEED_IDS.categoryA as ProductCategoryId,
+  ): Promise<ProductId> {
     const row = await products.create(tenantA, {
       id: ctx.container.ids.uuid() as ProductId,
       draft: {
@@ -242,7 +249,7 @@ describe('the wizard is one message, edited in place', () => {
         audience: 'EVERYONE',
         sortOrder: 10,
         panelId: panelId as PanelId,
-        categoryId: SEED_IDS.categoryA as ProductCategoryId,
+        categoryId,
         specification: { durationDays: 30, trafficBytes, deviceLimit: null },
         price: money(250_000n, 'IRT'),
         display: EMPTY_PRODUCT_DISPLAY,
@@ -1072,7 +1079,13 @@ describe('the wizard is one message, edited in place', () => {
     serviceId: string,
     messageId: number,
   ): Promise<{ quoteId: number; pay: string }> {
-    await tapOn(messageId, `nr:${serviceId}`);
+    await tapOn(messageId, `n:${serviceId}`);
+    const category = calls.flatMap(buttonsOf).find((data) => data.startsWith('rj:'));
+    if (category === undefined) throw new Error('no renewal category');
+    await tapOn(messageId, category);
+    const plan = calls.flatMap(buttonsOf).find((data) => data.startsWith('rq:'));
+    if (plan === undefined) throw new Error('no renewal plan');
+    await tapOn(messageId, plan);
     const quote = calls.find((call) => call.method === 'sendMessage');
     const quoteId = quote?.sentId;
     if (quoteId === null || quoteId === undefined) throw new Error('no renewal quote');
@@ -1624,6 +1637,44 @@ describe('the wizard is one message, edited in place', () => {
     expect(buttons).toContain(`h:${service.id}`);
   });
 
+  it('paginates native renewal categories and plans and goes back to the same category page', async () => {
+    const service = await activeService('renew-paging');
+    const categories = new DrizzleProductCategoryRepository(ctx.container.database.db);
+    let lastCategory = SEED_IDS.categoryA as ProductCategoryId;
+    for (let index = 1; index <= 10; index += 1) {
+      const row = await categories.create(tenantA, {
+        id: ctx.container.ids.uuid() as ProductCategoryId,
+        draft: { name: `دسته ${String(index)}`, description: null, emoji: null, sortOrder: index },
+        now: ctx.container.clock.now(),
+      });
+      lastCategory = row.id;
+      await product(`paging-${String(index)}`, undefined, row.id);
+    }
+    for (let index = 1; index <= 10; index += 1) {
+      await product(`extra-${String(index)}`, undefined, lastCategory);
+    }
+    const message = 825;
+    const menu = async (data: string) => {
+      await tapOn(message, data);
+      return calls.flatMap(buttonsOf);
+    };
+    const nextCategories = `rj:${service.id}.1`;
+    const category = `rj:${encodeIdPair(service.id, lastCategory)}`;
+    const first = await menu(`nr:${service.id}`);
+    expect(first).toContain(nextCategories);
+    expect(first.filter((data) => data.startsWith('rq:'))).toHaveLength(0);
+    expect(await menu(nextCategories)).toContain(`${category}.0.1`);
+    const firstPlans = await menu(`${category}.0.1`);
+    expect(firstPlans.filter((data) => data.startsWith('rq:'))).toHaveLength(10);
+    expect(firstPlans).toContain(`${category}.1.1`);
+    const lastPlans = await menu(`${category}.1.1`);
+    expect(lastPlans.filter((data) => data.startsWith('rq:'))).toHaveLength(1);
+    expect(lastPlans).toContain(`${category}.0.1`);
+    expect(lastPlans).toContain(nextCategories);
+    expect(await menu(nextCategories)).toContain(`${category}.0.1`);
+    expect(await draftOrders()).toHaveLength(1);
+  });
+
   it('keeps add-on packages in their own menus even with the legacy renewal flag enabled', async () => {
     const service = await activeService('renew-separated');
     const timeId = await addon('ADD_TIME', 'renew-separated-time');
@@ -1644,7 +1695,7 @@ describe('the wizard is one message, edited in place', () => {
 
     const renewal = await open(810, 'n');
     expect(renewal.text).toBe('یکی از گزینه‌های تمدید را انتخاب کنید:');
-    expect(renewal.buttons.some((data) => data.startsWith('nr:'))).toBe(true);
+    expect(renewal.buttons.some((data) => data.startsWith('rj:'))).toBe(true);
     expect(renewal.buttons).not.toEqual(expect.arrayContaining([time]));
     expect(renewal.buttons).not.toEqual(expect.arrayContaining([traffic]));
     expect((await open(811, 'h')).buttons).toContain(time);

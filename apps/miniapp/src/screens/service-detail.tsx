@@ -300,10 +300,12 @@ function Offer({ serviceId, kind }: { serviceId: string; kind: MiniAppServiceAct
   const { api, navigate } = useApp();
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [page, setPage] = useState(0);
+  const [categoryPage, setCategoryPage] = useState(0);
   const selectCategory = (categoryId: string | null) => {
     setError(null);
     setCategoryId(categoryId);
-    setPage(0);
+    if (categoryId !== null) setCategoryPage(page);
+    setPage(categoryId === null ? categoryPage : 0);
   };
   const query =
     kind === 'RENEW'

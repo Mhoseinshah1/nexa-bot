@@ -468,11 +468,9 @@ export const SERVICE_FILES_CALLBACK_PREFIX = 'sf:';
 
 export const SERVICE_BLOCKS_CALLBACK_PREFIX = 'sb:';
 export const SERVICE_NOTE_CALLBACK_PREFIX = 'nt:';
+/** Before category browsing, this callback quoted the original plan. It now opens the catalogue. */
 export const SERVICE_RENEW_QUOTE_CALLBACK_PREFIX = 'nr:';
-/**
- * `rq:<service id, plan id>` (an id pair, `encodeIdPair`) — owner rule 2026-10-18: an imported
- * service renewed from one of its panel's current plans, the one the customer tapped.
- */
+/** `rq:<service id, plan id>` selects a renewal plan from the service's panel. */
 export const SERVICE_RENEW_PLAN_CALLBACK_PREFIX = 'rq:';
 export const SERVICE_RENEW_BROWSE_CALLBACK_PREFIX = 'rj:';
 export const REFERRAL_GIFT_CALLBACK_DATA = 'rg:';

@@ -1,3 +1,4 @@
+import { encodeIdPair } from '../../apps/api/src/surfaces/telegram/bot-runtime';
 import { createHmac } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,7 +37,10 @@ import {
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { MINIAPP_DOCUMENT_CSP } from '../../apps/api/src/surfaces/miniapp/static.controller';
-import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
+import {
+  DrizzleProductCategoryRepository,
+  DrizzleProductRepository,
+} from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
 import { startFakeRickpanel } from '../support/fake-rickpanel';
 import { startFakeMarzban, type FakeMarzban } from '../support/fake-marzban';
@@ -240,10 +244,11 @@ describe('the mini-app surface', () => {
     route: string,
     params: Record<string, string> = {},
     payload?: unknown,
+    query = '',
   ) =>
     inject({
       method,
-      url: `${MINIAPP_API_PREFIX}${miniAppPath(route, params)}`,
+      url: `${MINIAPP_API_PREFIX}${miniAppPath(route, params)}${query}`,
       headers: {
         authorization: `Bearer ${token}`,
         ...(method === 'GET' ? {} : { 'idempotency-key': key() }),
@@ -287,7 +292,13 @@ describe('the mini-app surface', () => {
     return id;
   }
 
-  async function product(panelId: string, price = 250_000n): Promise<ProductId> {
+  async function product(
+    panelId: string,
+    price = 250_000n,
+    categoryId = SEED_IDS.categoryA as ProductCategoryId,
+    trafficBytes = 50n * GIB,
+    durationDays = 30,
+  ): Promise<ProductId> {
     const products = new DrizzleProductRepository(ctx.container.database.db);
     const created = await products.create(tenantA, {
       id: ctx.container.ids.uuid() as ProductId,
@@ -297,8 +308,8 @@ describe('the mini-app surface', () => {
         audience: 'EVERYONE',
         sortOrder: 10,
         panelId: panelId as PanelId,
-        categoryId: SEED_IDS.categoryA as ProductCategoryId,
-        specification: { durationDays: 30, trafficBytes: 50n * GIB, deviceLimit: null },
+        categoryId,
+        specification: { durationDays, trafficBytes, deviceLimit: null },
         price: money(price, 'IRT'),
         display: EMPTY_PRODUCT_DISPLAY,
       },
@@ -867,7 +878,14 @@ describe('the mini-app surface', () => {
 
     it('buys and renews through the mini app exactly as through the bot', async () => {
       const panelId = await marzbanPanel();
-      const productId = await product(panelId);
+      const productId = await product(panelId, 250_000n, undefined, 30n * GIB);
+      const categoriesRepo = new DrizzleProductCategoryRepository(ctx.container.database.db);
+      const category = await categoriesRepo.create(tenantA, {
+        id: ctx.container.ids.uuid() as ProductCategoryId,
+        draft: { name: 'بلندمدت', emoji: '🌙', sortOrder: 20, description: null },
+        now: ctx.container.clock.now(),
+      });
+      const alternate = await product(panelId, 375_000n, category.id, 70n * GIB, 60);
       const services = new DrizzleServiceRepository(ctx.container.database.db);
       // An operations destination, so the purchase and renewal log lines are queued.
       await setFlag('ops_notifications', true);
@@ -902,7 +920,12 @@ describe('the mini-app surface', () => {
       await ctx.container.botRuntime.handle(
         tenantA,
         systemActor('bot'),
-        tap(`nr:${botService?.id ?? ''}`),
+        tap(`rj:${encodeIdPair(botService?.id ?? '', category.id)}.0`),
+      );
+      await ctx.container.botRuntime.handle(
+        tenantA,
+        systemActor('bot'),
+        tap(`rq:${encodeIdPair(botService?.id ?? '', alternate)}`),
       );
       const botRenewId = (
         await ctx.container.database.db.execute<{ id: string }>(
@@ -972,19 +995,48 @@ describe('the mini-app surface', () => {
       expect(qr.statusCode).toBe(200);
       expect(qr.headers['content-type']).toBe('image/png');
 
-      const offer = miniAppServiceOfferSchema.parse(
+      const categoryPage = miniAppServiceOfferSchema.parse(
         JSON.parse(
           (await call(token, 'GET', MINIAPP_ROUTES.serviceOffer, { serviceId, kind: 'RENEW' }))
             .body,
         ),
       );
-      expect(offer.options[0]?.price).toEqual({ amountMinor: '250000', currency: 'IRT' });
-      const quote = await call(
+      expect(categoryPage.options).toEqual([]);
+      expect(categoryPage.renewalBrowse?.categories).toEqual([
+        { id: SEED_IDS.categoryA, name: 'عمومی', emoji: null },
+        { id: category.id, name: 'بلندمدت', emoji: '🌙' },
+      ]);
+      const offer = miniAppServiceOfferSchema.parse(
+        JSON.parse(
+          (
+            await call(
+              token,
+              'GET',
+              MINIAPP_ROUTES.serviceOffer,
+              { serviceId, kind: 'RENEW' },
+              undefined,
+              `?browse=1&categoryId=${category.id}`,
+            )
+          ).body,
+        ),
+      );
+      expect(offer.options).toMatchObject([
+        { planId: alternate, price: { amountMinor: '375000', currency: 'IRT' } },
+      ]);
+      const withoutPlan = await call(
         token,
         'POST',
         MINIAPP_ROUTES.serviceQuote,
         { serviceId },
         { kind: 'RENEW' },
+      );
+      expect(withoutPlan.statusCode).toBe(409);
+      const quote = await call(
+        token,
+        'POST',
+        MINIAPP_ROUTES.serviceQuote,
+        { serviceId },
+        { kind: 'RENEW', planId: alternate },
       );
       expect(quote.statusCode, quote.body).toBe(201);
       const renewal = miniAppOrderSchema.parse(JSON.parse(quote.body));
@@ -1002,7 +1054,7 @@ describe('the mini-app surface', () => {
       const receipt = (await paymentStatus()).renewal;
       expect(receipt).toEqual({
         state: 'SUCCEEDED',
-        purchasedTrafficBytes: String(50n * GIB),
+        purchasedTrafficBytes: String(70n * GIB),
       });
       const miniLog = await opsLogSince(miniMarker);
       const miniCodes = await opsCodesSince(miniMarker);
@@ -1015,7 +1067,7 @@ describe('the mini-app surface', () => {
       expect(await ledgerOf(miniCustomer)).toEqual(await ledgerOf(botCustomer));
       expect(await ledgerOf(miniCustomer)).toEqual([
         { direction: 'DEBIT', reason: 'PURCHASE', amount: '250000' },
-        { direction: 'DEBIT', reason: 'PURCHASE', amount: '250000' },
+        { direction: 'DEBIT', reason: 'PURCHASE', amount: '375000' },
       ]);
       expect(miniCodes).toEqual(botCodes);
       expect(miniLog, 'the same operations-log lines').toEqual(botLog);
@@ -1023,7 +1075,16 @@ describe('the mini-app surface', () => {
       const miniService = await services.findById(tenantA, serviceId);
       expect(miniService?.state).toBe('ACTIVE');
       expect(miniService?.trafficLimitBytes).toBe(100n * GIB);
-      expect(miniService?.expiresAt?.getTime()).toBeGreaterThan(Date.now() + 55 * 86_400_000);
+      expect(miniService?.expiresAt?.getTime()).toBe(
+        Date.parse(detail.expiresAt ?? '') + 60 * 86_400_000,
+      );
+      expect(miniService?.providerUsername).toBe(detail.username);
+      expect(miniService?.subscriptionUrl).toBe(detail.subscriptionUrl);
+      expect((await services.findById(tenantA, botService?.id ?? ''))?.trafficLimitBytes).toBe(
+        100n * GIB,
+      );
+      expect(panel?.users.size).toBe(2);
+      expect(panel?.users.get(detail.username)?.dataLimit).toBe(Number(100n * GIB));
 
       // --- and the mini app is recorded as the source of every one of its rows ------------
       expect((await ordersOf(miniCustomer)).map((row) => row.source_surface)).toEqual([

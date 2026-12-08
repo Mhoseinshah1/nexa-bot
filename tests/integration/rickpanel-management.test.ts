@@ -260,6 +260,7 @@ describe('RickPanel service management through the application layer', () => {
     kind: 'RENEW' | 'ADD_TRAFFIC' | 'ADD_TIME',
     addonId: string | null,
     key: string,
+    productId?: ProductId,
   ): Promise<OrderId> {
     const { order } = await ctx.container.commercialActions.draft(
       tenantA,
@@ -269,6 +270,7 @@ describe('RickPanel service management through the application layer', () => {
         serviceId,
         kind,
         ...(addonId === null ? {} : { addonId }),
+        ...(productId === undefined ? {} : { productId }),
         idempotencyKey: `act-${key}-quote`,
       },
     );
@@ -373,6 +375,22 @@ describe('RickPanel service management through the application layer', () => {
               ),
             };
       const actor = systemActor('trial-conversion');
+      if (kind === 'RENEW') {
+        const categories = await c.commercialActions.offer(
+          tenantA,
+          actor,
+          customerId,
+          trial.id,
+          'RENEW',
+          {
+            categoryId: null,
+            page: 0,
+          },
+        );
+        expect(categories.renewalBrowse?.categories.map(({ id }) => id)).toEqual([
+          SEED_IDS.categoryA,
+        ]);
+      }
       const available = await c.commercialActions.availableFor(tenantA, actor, expired);
       expect(available).toContain(kind);
       const { order } = await c.commercialActions.draft(tenantA, actor, customerId, {
@@ -435,6 +453,37 @@ describe('RickPanel service management through the application layer', () => {
       if (kind === 'ADD_TRAFFIC') expect(converted.expiresAt).toEqual(expired.expiresAt);
       expect(await debits()).toHaveLength(1);
       expect(await refunds()).toHaveLength(0);
+      if (kind === 'RENEW') {
+        const nextPlan = await paidProduct();
+        const offer = await c.commercialActions.offer(
+          tenantA,
+          actor,
+          customerId,
+          converted.id,
+          'RENEW',
+          {
+            categoryId: SEED_IDS.categoryA,
+            page: 0,
+          },
+        );
+        expect(offer.plans?.map(({ id }) => id)).toContain(nextPlan);
+        await buy(converted.id, 'RENEW', null, 'renew-converted', nextPlan);
+        await c.provisionerLoop.tick();
+        const renewed = await reload(trial.id);
+        expect(renewed).toMatchObject({
+          trialConversionOrderId: order.id,
+          orderId: trial.orderId,
+          providerUsername: trial.providerUsername,
+          providerClientId: trial.providerClientId,
+          subscriptionUrl: trial.subscriptionUrl,
+          trafficLimitBytes: converted.trafficLimitBytes + 53_687_091_200n,
+          state: 'ACTIVE',
+        });
+        expectAgreement(renewed);
+        expect(panel.putCalls() - attempts).toBe(2);
+        expect(await debits()).toHaveLength(2);
+        expect(await refunds()).toHaveLength(0);
+      }
       expect(
         await c.trials.claim(tenantA, actor, customerId, {
           panelId,

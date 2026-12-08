@@ -541,10 +541,18 @@ describe('the reseller web panel — services and connection files (PR-4)', () =
     await bridgePanel(true);
     const service = await delivered(reseller);
     const cookie = await signedIn();
+    const offer = await call(
+      cookie,
+      'GET',
+      `/services/${service.id}/offer/RENEW?browse=1&categoryId=${SEED_IDS.categoryA}`,
+    );
+    expect(offer.statusCode, offer.body).toBe(200);
+    const options = (offer.json() as { options: { planId: string }[] }).options;
+    expect(options).toHaveLength(1);
     const quote = await call(cookie, 'POST', `/services/${service.id}/quote`, {
       kind: 'RENEW',
       addonId: null,
-      planId: null,
+      planId: options[0]?.planId,
     });
     expect(quote.statusCode, quote.body).toBe(200);
     const order = quote.json() as { id: string; total: { amountMinor: string } };

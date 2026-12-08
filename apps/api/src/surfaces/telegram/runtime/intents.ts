@@ -672,6 +672,7 @@ export interface BotCommand {
    * that, and a page number makes no claim of stability it could break.
    */
   readonly page?: number;
+  readonly renewalCategoryPage?: number;
   /** Telegram's id for the tapped button, so the spinner can be stopped. */
   readonly callbackQueryId: string | null;
   /**

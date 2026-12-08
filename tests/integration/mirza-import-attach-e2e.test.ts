@@ -353,7 +353,6 @@ describe('the one-time Mirza import attaches every on-panel service (owner rule 
       service.id,
       'RENEW',
     );
-    expect(offer.product).toBeNull();
     const plans = offer.plans ?? [];
     // rp1's one sellable plan (the rig's «پلن ۳۰»), and not the hidden product the adoption
     // order names for navigation.

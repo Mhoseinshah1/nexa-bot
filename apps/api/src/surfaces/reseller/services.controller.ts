@@ -243,21 +243,12 @@ export class ResellerServicesController {
       context.customer.id,
       service.id,
       action,
-      browse?.browse === '1'
+      browse !== undefined
         ? { categoryId: browse.categoryId ?? null, page: browse.page }
         : undefined,
     );
     const options: MiniAppServiceOffer['options'][number][] = [];
     if (action === 'RENEW') {
-      if (offer.product !== null && offer.product.price !== null) {
-        options.push({
-          addonId: null,
-          planId: null,
-          title: offer.product.title,
-          price: wire(offer.product.price),
-          personalDiscount: listedPersonalDiscountWire(offer.product.personalDiscount),
-        });
-      }
       for (const plan of offer.plans ?? []) {
         if (plan.price === null) continue;
         options.push({
@@ -318,7 +309,7 @@ export class ResellerServicesController {
         serviceId: service.id,
         kind: input.kind,
         ...(input.addonId === null ? {} : { addonId: input.addonId }),
-        ...(input.planId === null ? {} : { productId: input.planId }),
+        ...(input.kind === 'RENEW' ? { productId: input.planId } : {}),
         idempotencyKey: `${resellerKey(request, context, 'quote')}:${input.kind.toLowerCase()}`,
       },
     );
