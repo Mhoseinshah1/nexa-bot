@@ -1,0 +1,2 @@
+ALTER TABLE "support_ai_model_prices" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE POLICY "support_ai_model_prices_read" ON "support_ai_model_prices" AS PERMISSIVE FOR SELECT TO public USING (true);
