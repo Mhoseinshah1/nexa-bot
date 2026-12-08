@@ -208,5 +208,5 @@ function screenWithKnownValues(text: string, known: readonly RegExp[]) {
   let stripped = normalized.replace(jwt, '[REDACTED:SECRET]');
   for (const matcher of known) stripped = stripped.replace(matcher, '[REDACTED:SECRET]');
   const screened = scrubSensitive(stripped);
-  return { text: screened.text, detected: screened.kinds.length > 0 || stripped !== normalized };
+  return { ...screened, detected: screened.kinds.length > 0 || stripped !== normalized };
 }

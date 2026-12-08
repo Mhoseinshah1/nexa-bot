@@ -29,6 +29,7 @@ import {
   tenantB,
   type TestContext,
 } from './harness';
+import { AudienceFixtures } from './audience-fixtures';
 
 /**
  * TB8 — controlled learning against a real database (program §29, §38; ADR-0035).
@@ -61,7 +62,10 @@ describe('controlled learning (TB8)', () => {
   let support: ActorContext;
   let ownerB: ActorContext;
   let next: SupportAiOutcome;
-  let requests: (Omit<SupportAiRequest, 'model' | 'timeoutMs'> & { operation: string })[];
+  let requests: (Omit<SupportAiRequest, 'model' | 'timeoutMs'> & {
+    operation: string;
+    protectedValues?: () => readonly string[];
+  })[];
   let learning: SupportLearningService;
   let makeLearning: (repository: DrizzleSupportKnowledgeRepository) => SupportLearningService;
   /** Runs inside the provider call, between the claim and the result's transaction. */
@@ -210,9 +214,16 @@ describe('controlled learning (TB8)', () => {
       new SupportLearningService({
         repository,
         configs: new DrizzleSupportAiConfigRepository(c.database.db),
+        privacy: c.supportContext,
         chain: {
           generate: async (_scope, input) => {
-            requests.push({ ...input.request, operation: input.operation });
+            requests.push({
+              ...input.request,
+              operation: input.operation,
+              ...(input.protectedValues === undefined
+                ? {}
+                : { protectedValues: input.protectedValues }),
+            });
             if (onGenerate !== null) await onGenerate();
             return {
               outcome: next,
@@ -451,6 +462,25 @@ describe('controlled learning (TB8)', () => {
     );
     expect(job.rows).toEqual([{ outcome: 'auto_rejected' }]);
     expect(await knowledgeInContext(tenantA as never)).toEqual([]);
+  });
+
+  it('passes scoped known values only to the egress guard and rejects them in a proposed lesson', async () => {
+    const secret = 'fixtureaccount72';
+    const fixtures = new AudienceFixtures(ctx, tenantA.tenantId);
+    const customer = await fixtures.customer({ telegramUserId: '7000001' });
+    await ctx.container.database.db.execute(
+      sql`UPDATE customers SET last_name = ${secret} WHERE id = ${customer}`,
+    );
+    next = {
+      ...next,
+      output: { ...lesson, body: 'هشدار: fixture . account–۷۲' },
+    } as SupportAiOutcome;
+
+    const { candidate } = await pendingCandidate();
+    expect(requests[0]?.protectedValues?.()).toContain(secret);
+    expect(JSON.stringify(requests[0])).not.toContain(secret);
+    expect(candidate).toMatchObject({ state: 'REJECTED', rejectReason: 'SENSITIVE_CONTENT' });
+    expect(JSON.stringify(candidate)).not.toMatch(/fixtureaccount|fixture \. account/u);
   });
 
   it('AI OFF: a handback enqueues nothing, a proposal is refused, and a queued job extracts nothing', async () => {

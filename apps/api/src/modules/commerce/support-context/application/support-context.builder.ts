@@ -284,18 +284,23 @@ export class SupportContextBuilder {
         catalogue: catalogue.plans.map((plan) => plan.productId),
       },
       selected.available,
-      [
-        customer.phoneNumber,
-        customer.lastName,
-        ...(payments.protectedValues?.() ?? []),
-        ...services.flatMap((service) => [
-          service.subscriptionUrl,
-          service.subscriptionRef,
-          service.providerClientId,
-          service.providerUserId,
-        ]),
-      ].filter((value): value is string => typeof value === 'string' && value.trim() !== ''),
+      redactionValues(customer, services, payments.protectedValues?.()),
     );
+  }
+
+  /** Learning needs the scoped redaction inputs without loading knowledge or pricing. */
+  async protectedValuesForCustomer(
+    scope: TenantContext,
+    customerId: string,
+  ): Promise<readonly string[]> {
+    const userId = customerId as UserId;
+    const [customer, services, payments] = await Promise.all([
+      this.deps.customers.findById(scope, userId),
+      this.deps.services.supportServicesForCustomer(scope, userId, SUPPORT_CONTEXT_LIMITS.services),
+      this.deps.reader.recentPayments(scope, userId, SUPPORT_CONTEXT_LIMITS.payments),
+    ]);
+    if (customer === null) return [];
+    return redactionValues(customer, services, payments.protectedValues?.());
   }
 
   /** Phase 4 PR-2: the live catalogue, or an empty one without a reader. */
@@ -349,6 +354,27 @@ export class SupportContextBuilder {
       },
     };
   }
+}
+
+function redactionValues(
+  customer: CustomerRecord,
+  services: readonly ServiceRecord[],
+  paymentValues: readonly string[] = [],
+): readonly string[] {
+  return [
+    customer.phoneNumber,
+    customer.username,
+    customer.firstName,
+    customer.lastName,
+    ...paymentValues,
+    ...services.flatMap((service) => [
+      service.providerUsername,
+      service.subscriptionUrl,
+      service.subscriptionRef,
+      service.providerClientId,
+      service.providerUserId,
+    ]),
+  ].filter((value): value is string => typeof value === 'string' && value.trim() !== '');
 }
 
 function survivingReferences(

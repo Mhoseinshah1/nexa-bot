@@ -5,6 +5,7 @@ import {
   SUPPORT_LEARNING_MAX_JOBS_PER_HOUR,
   SUPPORT_LEARNING_TEXT_RETENTION_DAYS,
   errors,
+  isSystemContext,
   supportLearningExtractionSchema,
   supportLearningProposeRequestSchema,
   type ActorContext,
@@ -40,10 +41,11 @@ import type {
   HandbackLearningTrigger,
 } from '../../../commerce/business-chats/application/ports.js';
 import type { SupportAiChain } from '../../support-ai/application/support-ai-chain.js';
+import { screenProviderText } from '../../support-ai/domain/provider-egress.js';
+import type { SupportContextBuilder } from '../../../commerce/support-context/application/support-context.builder.js';
 import type { DrizzleSupportAiConfigRepository } from '../../support-ai/infrastructure/drizzle-support-ai.repository.js';
 import { findDuplicate, normalizeTitle, titleKeys } from '../domain/dedupe.js';
 import { learningSystemPrompt, learningUserMessage } from '../domain/learning-prompt.js';
-import { scrubSensitive } from '../domain/scrubber.js';
 import { normalizePersian } from '../../../commerce/support-context/domain/persian-text.js';
 import { SUPPORT_KNOWLEDGE_REVIEW_PERMISSION } from './support-knowledge.service.js';
 import { readSupportTranscript } from '../../support-ai/application/support-transcript.js';
@@ -71,6 +73,7 @@ export interface SupportLearningServiceDeps {
   readonly repository: DrizzleSupportKnowledgeRepository;
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
   readonly chain: Pick<SupportAiChain, 'generate'>;
+  readonly privacy: Pick<SupportContextBuilder, 'protectedValuesForCustomer'>;
   readonly conversations: Pick<BusinessConversationRepository, 'findById'>;
   /** The transcript, and (D8) a message the owner typed, proposed as a source. */
   readonly messages: Pick<BusinessMessageRepository, 'recent' | 'findById'>;
@@ -545,6 +548,9 @@ export class SupportLearningService implements HandbackLearningTrigger {
    * the outcome recorded, or `gone` when the job was resolved elsewhere meanwhile.
    */
   async produce(scope: ScopeContext, job: LearningJobRecord): Promise<LearningRunResult> {
+    if (isSystemContext(scope)) {
+      throw errors.internal('support_ai.scope', 'Support learning needs a tenant scope.');
+    }
     const { config } = await this.deps.configs.get(scope);
     if (config.mode === 'OFF') return this.finish(scope, job.id, 'DONE', 'dropped_mode');
 
@@ -562,6 +568,12 @@ export class SupportLearningService implements HandbackLearningTrigger {
       this.deps.scopeActivity.scopeIsActive(scope, tx),
     );
     if (!active) return 'inactive';
+    const conversation = await this.deps.conversations.findById(scope, job.conversationId);
+    if (conversation === null) return this.finish(scope, job.id, 'DONE', 'dropped_source');
+    const protectedValues =
+      conversation.customerId === null
+        ? []
+        : await this.deps.privacy.protectedValuesForCustomer(scope, conversation.customerId);
     const transcript = await readSupportTranscript(this.deps, scope, job.conversationId);
     const message = learningUserMessage({
       transcript: transcript.map((line) => ({
@@ -571,6 +583,7 @@ export class SupportLearningService implements HandbackLearningTrigger {
       reply: reply.text,
     });
     const result = await this.deps.chain.generate(scope, {
+      protectedValues: () => protectedValues,
       operation: 'LEARNING_EXTRACT',
       conversationId: job.conversationId,
       request: {
@@ -593,10 +606,11 @@ export class SupportLearningService implements HandbackLearningTrigger {
     if (proposal.proposal === 'NONE') return this.finish(scope, job.id, 'DONE', 'declined');
 
     // The second scrub: over everything the model wrote, the rationale included.
-    const title = scrubSensitive(proposal.title.trim());
-    const bodyText = scrubSensitive(proposal.body.trim());
-    const rationale = scrubSensitive(proposal.rationale.trim());
-    const tags = proposal.tags.map((tag) => scrubSensitive(tag.trim()));
+    const redact = (value: string) => screenProviderText(value.trim(), protectedValues);
+    const title = redact(proposal.title);
+    const bodyText = redact(proposal.body);
+    const rationale = redact(proposal.rationale);
+    const tags = proposal.tags.map(redact);
     const kinds = [
       ...new Set([
         ...title.kinds,

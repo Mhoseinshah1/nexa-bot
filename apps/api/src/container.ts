@@ -8273,6 +8273,7 @@ export function createContainer(
     repository: supportKnowledgeRepository,
     configs: supportAiConfigs,
     chain: supportAiChain,
+    privacy: supportContext,
     conversations: businessConversationRepository,
     messages: businessMessageRepository,
     outbound: businessOutboundRepository,
