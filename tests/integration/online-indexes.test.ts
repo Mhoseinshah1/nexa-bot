@@ -20,6 +20,12 @@ import { createTestContext, tenantA, tenantB, testConfig, type TestContext } fro
  * PostgreSQL. There is nothing to test about this in the abstract: the whole
  * question is what locks the server takes.
  */
+function panelPageIndex() {
+  const index = ONLINE_INDEXES.find(({ name }) => name === 'panels_tenant_created_page_idx');
+  if (index === undefined) throw new Error('Missing panels pagination index definition');
+  return index;
+}
+
 describe('the online index build', () => {
   let ctx: TestContext;
 
@@ -345,7 +351,7 @@ describe('the online index build', () => {
     // name exists, `indisvalid` is false, the planner ignores it — and
     // `CREATE INDEX CONCURRENTLY IF NOT EXISTS` sees the name and does nothing.
     // Without recovery the installation keeps the broken index for ever.
-    const index = ONLINE_INDEXES[0]!;
+    const index = panelPageIndex();
     const expected = await definitionOf(index.name);
     await bulkPanels(3);
     await ctx.container.database.withClient(async (client) => {
@@ -373,7 +379,7 @@ describe('the online index build', () => {
     // resolves at statement start, so both builders proceed and the loser gets
     // a duplicate name — reported, before this, as a failed migration run on a
     // database whose migrations had all applied.
-    const index = ONLINE_INDEXES[0]!;
+    const index = panelPageIndex();
     await bulkPanels(2_000);
     await ctx.container.database.withClient((client) => client.query(`DROP INDEX "${index.name}"`));
 
@@ -411,7 +417,7 @@ describe('the online index build', () => {
     // Deterministic rather than timed: an open write transaction is what the
     // builder meets, and the assertion is about lock compatibility, not about
     // whether a race was won.
-    const index = ONLINE_INDEXES[0]!;
+    const index = panelPageIndex();
     await bulkPanels(200);
     await ctx.container.database.withClient((client) => client.query(`DROP INDEX "${index.name}"`));
 
