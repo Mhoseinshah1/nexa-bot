@@ -2619,6 +2619,20 @@
       "when": 1796768659050,
       "tag": "0373_support_price_rollback_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 374,
+      "version": "7",
+      "when": 1796768957299,
+      "tag": "0374_support_ai_capacity_slots",
+      "breakpoints": true
+    },
+    {
+      "idx": 375,
+      "version": "7",
+      "when": 1796769075108,
+      "tag": "0375_support_slots_rollback_policy",
+      "breakpoints": true
     }
   ]
 }

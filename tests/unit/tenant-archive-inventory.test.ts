@@ -111,10 +111,13 @@ describe('the tenant archive inventory', () => {
       'process_runs',
       'processed_messages',
       'support_ai_model_prices',
+      'support_ai_slots',
     ]);
     // The owner sets shared rates. Tenant archives carry calculated usage estimates,
     // with no foreign key that requires these rates to exist on a restore target.
     expect(tenantArchiveClassOf('support_ai_model_prices')).toBe('INSTALLATION');
+    // Lease tokens and holders describe this installation's live workers only.
+    expect(tenantArchiveClassOf('support_ai_slots')).toBe('INSTALLATION');
   });
 
   it('keeps the foreign-key graph among TENANT tables acyclic apart from self-references', () => {
