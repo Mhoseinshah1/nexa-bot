@@ -12,8 +12,10 @@ import type { TransactionScope } from '../../../../infrastructure/persistence/un
 import {
   PAYMENT_CHECK_SUMMARY_WORDS,
   deepLinkUrl,
+  paymentReferencesFrom,
   type ActionPlan,
   type PaymentCheckFact,
+  type PaymentReferenceSelection,
 } from '../domain/actions.js';
 import type { SupportAiToolReader } from './support-ai-tools.js';
 
@@ -115,6 +117,7 @@ export class SupportToolPreparer {
     customerId: string | null,
     plan: Exclude<ActionPlan, { kind: 'none' } | { kind: 'refused' }>,
     botUsername: string | null,
+    customerText: string | null = null,
   ): Promise<PreparedTool | null> {
     const reader = this.deps.reader;
     if (reader === undefined) return null;
@@ -161,11 +164,14 @@ export class SupportToolPreparer {
       }
       case 'payment_status': {
         if (customerId === null) return null;
-        const payments = await reader.paymentsForCheck(scope, customerId, this.checkSince());
+        const selection = paymentReferencesFrom(customerText);
+        const payments = await this.paymentsForSelection(scope, customerId, selection);
         const extra =
-          payments.length === 0
-            ? await this.render(scope, keys.paymentStatusNone)
-            : await this.paymentLines(scope, payments);
+          selection.supplied && payments.length !== 1
+            ? await this.render(scope, keys.paymentNotFound)
+            : payments.length === 0
+              ? await this.render(scope, keys.paymentStatusNone)
+              : await this.paymentLines(scope, payments);
         if (extra === null) return null;
         // Server facts (codes, amounts): never the model's words, so not the validator's.
         return {
@@ -220,6 +226,23 @@ export class SupportToolPreparer {
         };
       }
     }
+  }
+
+  /** A supplied reference never falls back to another payment or to a recent list. */
+  async paymentsForSelection(
+    scope: ScopeContext,
+    customerId: string,
+    selection: PaymentReferenceSelection,
+    tx?: TransactionScope,
+  ): Promise<readonly PaymentCheckFact[]> {
+    const reader = this.deps.reader;
+    if (reader === undefined) return [];
+    if (!selection.supplied) {
+      return reader.paymentsForCheck(scope, customerId, this.checkSince(), tx);
+    }
+    const [code] = selection.codes;
+    if (selection.codes.length !== 1 || code === undefined) return [];
+    return reader.paymentsForCheck(scope, customerId, { code }, tx);
   }
 
   /** Render the scoped estimate locally from the recorded acknowledgement. */

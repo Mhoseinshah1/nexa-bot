@@ -250,7 +250,7 @@ export type PaymentCheckBranch =
   | { readonly kind: 'NEEDS_REFERENCE' }
   | { readonly kind: 'NOT_FOUND' };
 
-interface PaymentReferenceSelection {
+export interface PaymentReferenceSelection {
   readonly supplied: boolean;
   readonly codes: readonly string[];
 }
@@ -307,7 +307,7 @@ export const PAYMENT_CHECK_SUMMARY_WORDS = {
   title: 'بررسی پیش از ارجاع («پرداخت کردم ولی نرسید»)',
   customer: 'مشتری',
   unlinked: 'مشتری به حسابی در ربات وصل نیست',
-  payments: 'پرداخت‌های دو هفتهٔ اخیر',
+  payments: 'پرداخت‌های بررسی‌شده',
   none: 'هیچ پرداختی پیدا نشد',
   told: 'به مشتری گفته شد',
   noCode: 'بدون کد',

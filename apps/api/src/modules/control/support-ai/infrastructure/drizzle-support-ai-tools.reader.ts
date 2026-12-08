@@ -39,6 +39,7 @@ import { underReviewCondition } from '../../../commerce/support-context/infrastr
 import type { ProductRepository } from '../../../commerce/catalog/application/ports.js';
 import type { PaymentCheckFact } from '../domain/actions.js';
 import type {
+  PaymentCheckLookup,
   SupportAiToolReader,
   SupportAiToolSettings,
 } from '../application/support-ai-tools.js';
@@ -134,7 +135,7 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
   async paymentsForCheck(
     scope: ScopeContext,
     customerId: string,
-    since: Date,
+    lookup: PaymentCheckLookup,
     tx?: unknown,
   ): Promise<readonly PaymentCheckFact[]> {
     const tenantId = requireTenantId(scope);
@@ -177,11 +178,11 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         and(
           eq(payments.tenantId, tenantId),
           eq(payments.customerId, customerId),
-          gte(payments.createdAt, since),
+          lookup instanceof Date ? gte(payments.createdAt, lookup) : eq(payments.code, lookup.code),
         ),
       )
       .orderBy(desc(payments.createdAt), desc(payments.id))
-      .limit(CHECK_PAYMENTS);
+      .limit(lookup instanceof Date ? CHECK_PAYMENTS : 2);
     // Read the customer's own service for the settled order regardless of provisioning outcome.
     const orderIds = rows
       .filter((row) => row.state === 'CONFIRMED' && row.orderId !== null)

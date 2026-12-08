@@ -840,7 +840,13 @@ export class SupportAutoReplyService {
           tool =
             plan.kind === 'refused'
               ? null
-              : await this.prepareTool(scope, conversation.customerId, plan, botUsername);
+              : await this.prepareTool(
+                  scope,
+                  conversation.customerId,
+                  plan,
+                  botUsername,
+                  trigger?.text,
+                );
           if (tool === null) {
             if (attempt === 0) {
               regenerateNote = TOOL_SCOPE_REGENERATE_NOTE;
@@ -1397,8 +1403,9 @@ export class SupportAutoReplyService {
     customerId: string | null,
     plan: Exclude<ActionPlan, { kind: 'none' } | { kind: 'refused' }>,
     botUsername: string | null,
+    customerText?: string | null,
   ): Promise<PreparedTool | null> {
-    return this.preparer.prepare(scope, customerId, plan, botUsername);
+    return this.preparer.prepare(scope, customerId, plan, botUsername, customerText);
   }
 
   /** Where the payments a check reads begin: `SUPPORT_AI_PAYMENT_CHECK_WINDOW_DAYS` back. */
@@ -1737,10 +1744,10 @@ export class SupportAutoReplyService {
         botLink === null ? null : await this.button(scope, keys.buttonOpenBot, { url: botLink });
       return handOffTold(body, open === null ? null : [[open]], []);
     }
-    const payments = await this.deps.tools.reader.paymentsForCheck(
+    const payments = await this.preparer.paymentsForSelection(
       scope,
       conversation.customerId,
-      this.checkSince(),
+      selection,
     );
     const branch = paymentCheckBranch(payments, selection);
     switch (branch.kind) {
@@ -1899,7 +1906,7 @@ export class SupportAutoReplyService {
         customerId !== null &&
         (await reader.lockPaymentForDelivery(scope, customerId, delivery.paymentId, tx))
           ? paymentCheckBranch(
-              await reader.paymentsForCheck(scope, customerId, this.checkSince(), tx),
+              await this.preparer.paymentsForSelection(scope, customerId, delivery.selection, tx),
               delivery.selection,
             )
           : null;

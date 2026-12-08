@@ -791,6 +791,23 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(calls).toBe(0);
   });
 
+  it('resolves an explicit owned code outside the recent list and rechecks it before enqueue', async () => {
+    const service = await liveService();
+    const older = await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+    await db().execute(sql`
+      UPDATE payments SET created_at = NOW() - INTERVAL '30 days' WHERE id = ${older}
+    `);
+    await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
+
+    const id = await turn('پرداخت کردم ولی سرویس نیومد، کد پیگیری DKV23456');
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
+    expect(transport.sent.at(-1)?.text).toContain(service.url);
+    expect(transport.sent.at(-1)?.text).not.toContain('RVW23456');
+    expect(calls).toBe(0);
+  });
+
   it('reports a recorded failure instead of treating it as a missing payment', async () => {
     await payment({ state: 'FAILED', code: 'FVD23456' });
     const id = await turn('پرداخت کردم ولی سرویس نیومد، کد پیگیری FVD23456');
@@ -1181,6 +1198,29 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).toContain('STA23456');
     expect(transport.sent[0]?.text).toContain('در حال بررسی');
     expect(transport.sent[0]?.text).not.toMatch(/برمی‌گرد|بازگشت وجه|عودت/u);
+  });
+
+  it('reports only the explicitly referenced payment on a read-only status request', async () => {
+    const selected = await payment({ state: 'FAILED', code: 'FVD23456' });
+    await db().execute(sql`
+      UPDATE payments SET created_at = NOW() - INTERVAL '30 days' WHERE id = ${selected}
+    `);
+    await payment({ state: 'PENDING', code: 'STA23456', signalled: true });
+    const status = {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+
+    const id = await turn('وضعیت پرداخت با کد پیگیری FVD23456 چیست؟', status);
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent']);
+    expect(transport.sent[0]?.text).toContain('FVD23456');
+    expect(transport.sent[0]?.text).toContain('ناموفق');
+    expect(transport.sent[0]?.text).not.toContain('STA23456');
   });
 
   it('tools off: the same payment-status question hands off as before', async () => {

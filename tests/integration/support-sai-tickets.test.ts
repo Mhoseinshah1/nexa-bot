@@ -1087,6 +1087,34 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(await aiMessages(ticketId)).toHaveLength(1);
   });
 
+  it('reports the explicitly referenced owned payment in a ticket', async () => {
+    await enable();
+    await db().execute(sql`
+      INSERT INTO payments
+        (id, tenant_id, customer_id, method, state, amount, currency, reference, code, created_at, resolved_at)
+      VALUES
+        (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId}, 'MANUAL_TRANSFER', 'FAILED',
+          250000, 'IRT', 'ticket-older-payment', 'DKV23456', NOW() - INTERVAL '30 days', NOW() - INTERVAL '29 days'),
+        (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId}, 'MANUAL_TRANSFER', 'PENDING',
+          250000, 'IRT', 'ticket-recent-payment', 'RVW23456', NOW(), NULL)
+    `);
+    const status = {
+      ...answer,
+      topic: 'PAYMENT_STATUS',
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+
+    const ticketId = await run('وضعیت پرداخت با کد پیگیری DKV23456 چیست؟', status);
+
+    expect(await jobs(ticketId)).toMatchObject([
+      { outcome: 'sent', tool_action: 'PAYMENT_STATUS' },
+    ]);
+    const [message] = await aiMessages(ticketId);
+    expect(message?.body).toContain('DKV23456');
+    expect(message?.body).not.toContain('RVW23456');
+  });
+
   it('with the tools off the same answer is a hard handoff, as before', async () => {
     await enable();
     tools = { actions: false, label: false, feedback: false };

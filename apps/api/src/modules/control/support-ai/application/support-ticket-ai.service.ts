@@ -395,7 +395,7 @@ export class SupportTicketAiService {
           tool =
             plan.kind === 'refused'
               ? null
-              : await this.prepareTool(scope, ticket.customerId, plan, botUsername);
+              : await this.prepareTool(scope, ticket.customerId, plan, botUsername, triggerText);
           if (tool === null) {
             if (attempt === 0) {
               regenerateNote = TOOL_SCOPE_REGENERATE_NOTE;
@@ -567,8 +567,15 @@ export class SupportTicketAiService {
     customerId: string,
     plan: Exclude<ActionPlan, { kind: 'none' } | { kind: 'refused' }>,
     botUsername: string | null,
+    customerText: string | null,
   ): Promise<PreparedTool | null> {
-    const prepared = await this.preparer.prepare(scope, customerId, plan, botUsername);
+    const prepared = await this.preparer.prepare(
+      scope,
+      customerId,
+      plan,
+      botUsername,
+      customerText,
+    );
     if (prepared === null || prepared.button === null) return prepared;
     const url = prepared.button.url;
     if (url === null) return null;
