@@ -9436,6 +9436,76 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.support.ai_payment_provisioning_pending',
+    description: 'Confirmed payment with an owned service explicitly waiting for provisioning.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_payment_provisioning_unreconciled',
+    description:
+      'Confirmed payment with an owned service whose provisioning outcome requires reconciliation.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_payment_purchase_details',
+    description:
+      'The locally recorded terms of the purchased service, from the owned order snapshot.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'plan',
+        type: 'STRING',
+        description: 'The order line title.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'traffic',
+        type: 'STRING',
+        description: 'The purchased traffic allowance.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'validity',
+        type: 'STRING',
+        description: 'The purchased duration.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.support.ai_payment_refund_status',
+    description: 'A recorded refund amount grouped by state and currency for an owned payment.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'state',
+        type: 'STRING',
+        description: 'The recorded refund state in Persian.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'amount',
+        type: 'STRING',
+        description: 'The formatted sum for this state and currency.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.support.ai_payment_refund_review',
+    description:
+      'The order or payment has recorded refund activity and support is checking its effect on service delivery.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.support.ai_payment_status_line',
     description:
       'Phase 4 PR-3: one of the customer’s own latest payments, as the support AI reports it (payment_status): tracking code, amount, state and route, never a promise.',
