@@ -77,7 +77,7 @@ function replyIntent(input: {
   let positiveCount = 0;
   let words = '';
   for (const { segment } of graphemes.segment(text)) {
-    if (positiveEmoji.has(segment.replace(/[\uFE0E\uFE0F\u{1F3FB}-\u{1F3FF}]/gu, ''))) {
+    if (positiveEmoji.has(segment.replace(/\uFE0E|\uFE0F|\p{Emoji_Modifier}/gu, ''))) {
       positiveCount++;
       words += ' ';
     } else {
