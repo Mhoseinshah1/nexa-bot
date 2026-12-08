@@ -1,3 +1,4 @@
+import { TICKET_REPLY_INTENTS } from './ticket-reply-intent.js';
 import { z } from 'zod';
 import { uuidV7Schema, type Branded } from './ids.js';
 import { DEFAULT_RECORD_SOURCE, recordSourceSchema } from './record-source.js';
@@ -164,6 +165,14 @@ export const TICKET_SYSTEM_EVENTS = [
   'ESCALATED_FROM_BUSINESS_CHAT',
 ] as const;
 export type TicketSystemEvent = (typeof TICKET_SYSTEM_EVENTS)[number];
+
+/** Persisted readers and constraints accept these before any writer is introduced. */
+export const TICKET_PERSISTED_SYSTEM_EVENTS = [
+  ...TICKET_SYSTEM_EVENTS,
+  'AUTO_CLOSED',
+  'REOPENED_BY_CUSTOMER',
+] as const;
+export const TICKET_RESOLUTION_SIGNALS = ['POSITIVE_FEEDBACK', 'CUSTOMER_CONFIRMED'] as const;
 
 // --- Text ------------------------------------------------------------------------------
 
@@ -707,7 +716,12 @@ export const ticketMessageViewSchema = z.object({
   authorAdminId: z.string().nullable(),
   authorAdminUsername: z.string().nullable(),
   body: z.string().nullable(),
-  systemEvent: z.enum(TICKET_SYSTEM_EVENTS).nullable(),
+  systemEvent: z
+    .string()
+    .regex(/^[A-Z][A-Z0-9_]{0,63}$/u)
+    .nullable(),
+  replyIntent: z.enum(TICKET_REPLY_INTENTS).nullable().optional(),
+  intentVersion: z.number().int().positive().nullable().optional(),
   attachment: ticketAttachmentViewSchema.nullable(),
   delivery: z.enum(CUSTOMER_NOTIFICATION_STATES).nullable(),
   /**
