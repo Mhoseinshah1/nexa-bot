@@ -18,27 +18,40 @@ const clear: TicketFinancialEvidenceSnapshot = {
 };
 
 describe('ticket reply intent', () => {
-  it.each(['واقعاً عالی بود 💕', 'مَـرررسی', 'مرسي', 'دمتون گرم', 'mrc', '🙏🏽', '❤️❤️❤️'])(
-    'classifies courtesy %s as feedback only',
-    (text) => {
-      expect(classifyTicketReply({ text, hasAttachment: false })).toEqual({
-        intent: 'ACKNOWLEDGEMENT',
-        lexiconVersion: TICKET_REPLY_LEXICON_VERSION,
-      });
-    },
-  );
+  it.each([
+    'واقعاً عالی بود 💕',
+    'مَـرررسی',
+    'مرسي',
+    'دمتون گرم',
+    'mrc',
+    '🙏🏽',
+    '❤️❤️❤️',
+    'دستتون درد نکنه',
+    'ممنون ازتون',
+    'خیلی لطف کردین',
+    'خدا قوت',
+    'اوکیه دمت گرم',
+  ])('classifies courtesy %s as feedback only', (text) => {
+    expect(classifyTicketReply({ text, hasAttachment: false })).toEqual({
+      intent: 'ACKNOWLEDGEMENT',
+      lexiconVersion: TICKET_REPLY_LEXICON_VERSION,
+    });
+  });
 
-  it.each(['حل شد ممنون', 'سرویس رسید', 'وصل شد', 'dorost shod mersi', 'works now'])(
-    'recognizes an explicit outcome in %s',
-    (text) => {
-      expect(classifyTicketReply({ text, hasAttachment: false }).intent).toBe(
-        'CONFIRMED_RESOLUTION',
-      );
-    },
-  );
+  it.each([
+    'حل شد ممنون',
+    'سرویس رسید',
+    'وصل شد',
+    'dorost shod mersi',
+    'works now',
+    'الان درست شد',
+  ])('recognizes an explicit outcome in %s', (text) => {
+    expect(classifyTicketReply({ text, hasAttachment: false }).intent).toBe('CONFIRMED_RESOLUTION');
+  });
 
   it.each([
     'مرسی ولی هنوز وصل نمیشه',
+    'مرسی بازم قطع میشه',
     'mamnoon vali link kar nemikone',
     'باز قطع شد',
     'ممنون، برای آیفون چیکار کنم؟',
@@ -54,6 +67,11 @@ describe('ticket reply intent', () => {
     null,
     ' ',
     'واقعاً بود',
+    'رسید',
+    'رسید ممنون',
+    'اومد',
+    'resid',
+    'oomad mersi',
     'عالیه واقعاً 😂 دو روزه منتظرم',
     'مرسی از این همه سرعت!!!',
     'mersi vaghean 🙄',
