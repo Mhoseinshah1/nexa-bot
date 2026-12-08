@@ -230,6 +230,37 @@ export const supportAiProviderCredentials = pgTable(
   ],
 );
 
+/** System-only assistant capacity. No transcript, customer identifier or provider secret is stored. */
+export const supportAiSlots = pgTable(
+  'support_ai_slots',
+  {
+    scopeKind: text('scope_kind').notNull(),
+    scopeKey: text('scope_key').notNull(),
+    slot: integer('slot').notNull(),
+    holder: uuid('holder'),
+    jobId: uuid('job_id'),
+    claimToken: uuid('claim_token'),
+    leaseUntil: timestamptz('lease_until'),
+    lastDispatchAt: timestamptz('last_dispatch_at'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scopeKind, table.scopeKey, table.slot] }),
+    check(
+      'support_ai_slots_scope_check',
+      sql`
+      (scope_kind = 'INSTALLATION' AND scope_key = 'installation')
+      OR (scope_kind = 'TENANT' AND scope_key ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+      OR (scope_kind = 'PROVIDER' AND scope_key ~ '^[0-9a-f]{64}$')
+    `,
+    ),
+    check('support_ai_slots_slot_check', sql`slot BETWEEN 1 AND 32`),
+    check(
+      'support_ai_slots_lease_shape_check',
+      sql`num_nonnulls(holder, job_id, claim_token, lease_until) IN (0, 4)`,
+    ),
+  ],
+);
+
 /** Installation-wide, append-only estimate rates. Values are USD micros. */
 export const supportAiModelPrices = pgTable(
   'support_ai_model_prices',

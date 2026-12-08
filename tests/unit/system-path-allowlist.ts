@@ -10,6 +10,15 @@
  * sweep over every tenant), or give it a scope parameter instead.
  */
 export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
+  // Shared worker capacity must be coordinated across tenants and processes. These
+  // methods touch only support_ai_slots. Acquire selects by scope kind and key;
+  // renew and release also require the exact slot, holder, job and claim token.
+  'DrizzleSupportAiSlotRepository.acquire',
+  'DrizzleSupportAiSlotRepository.release',
+  'DrizzleSupportAiSlotRepository.renew',
+  'reason: acquire assistant capacity for a job attempt',
+  'reason: release the current assistant capacity claim',
+  'reason: renew the current assistant capacity claim',
   // Hosted renames by an entered installation owner are stored in the installation's audit log.
   // This projection matches the tenant-owned button and effective audit tenant, and returns labels.
   'reason: historical menu label projection',

@@ -39,6 +39,7 @@ export const INSTALLATION_TABLES: Readonly<Record<string, string>> = {
   installation_keys: 'key management (no tenant)',
   process_runs: 'process state (no tenant)',
   support_ai_model_prices: 'installation-owned rates; tenant estimates retain their provenance',
+  support_ai_slots: 'live assistant leases are never copied to a tenant archive',
   hosted_bots: "the owner's register; carried as host facts",
   hosted_bot_activations: "the owner's register; carried as host facts",
   hosted_bot_activation_links: 'one-time links the owner issued; an unused one must not travel',
