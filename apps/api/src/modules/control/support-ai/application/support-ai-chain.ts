@@ -294,7 +294,7 @@ export class SupportAiChain {
         adapter,
         credential,
         { ...input.request, messages, model: step.model, timeoutMs: config.timeoutMs },
-        'text',
+        'runtime',
         this.deps.formatMoney,
       );
       if (attempt === null) {

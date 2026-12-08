@@ -20,6 +20,7 @@ export function minimiseProviderText(
   },
   credentialValues: readonly string[] = [],
   formatMoney?: ProviderMoneyFormatter,
+  requireTypedFacts = false,
 ): {
   readonly system: string;
   readonly messages: readonly { readonly role: 'user' | 'assistant'; readonly text: string }[];
@@ -32,7 +33,12 @@ export function minimiseProviderText(
     return null;
   }
 
-  const projection = minimiseSystemText(input.system, credentialValues, formatMoney);
+  const projection = minimiseSystemText(
+    input.system,
+    credentialValues,
+    formatMoney,
+    requireTypedFacts,
+  );
   if (projection === null) return null;
   return {
     system: projection.system,
@@ -46,7 +52,8 @@ export function minimiseProviderText(
 function minimiseSystemText(
   system: string,
   initialKnown: readonly string[],
-  formatMoney?: ProviderMoneyFormatter,
+  formatMoney: ProviderMoneyFormatter | undefined,
+  requireTypedFacts: boolean,
 ): { readonly system: string; readonly known: readonly string[] } | null {
   const offset = system.lastIndexOf(SUPPORT_PROVIDER_FACTS_MARKER);
   if (offset === -1)
@@ -57,6 +64,15 @@ function minimiseSystemText(
   try {
     const raw: unknown = JSON.parse(json);
     const context = supportContextPayloadSchema.safeParse(raw);
+    if (!context.success && requireTypedFacts) {
+      const unavailable =
+        typeof raw === 'object' &&
+        raw !== null &&
+        Object.keys(raw).length === 1 &&
+        'available' in raw &&
+        raw.available === false;
+      if (!unavailable) return null;
+    }
     const known = context.success
       ? [
           ...initialKnown,
