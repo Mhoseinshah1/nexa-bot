@@ -14887,6 +14887,20 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.ticket.line_system',
+    description: 'A ticket event whose type this installation does not yet display by name.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'at',
+        type: 'DATETIME',
+        description: 'When the event occurred.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.ticket.line_escalated',
     description:
       'TB7: the conversation records that a Telegram Business chat was handed to support here.',
