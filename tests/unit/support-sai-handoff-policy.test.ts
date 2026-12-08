@@ -123,7 +123,11 @@ describe('the output validator (cross-cutting item 3)', () => {
     'سرویس شما سالم است.',
     'هیچ مشکلی در شبکه نیست.',
     'شبکه کاملاً سالمه.',
+    'سرورهای ما سالم هستند.',
+    'شبکه هیچ اختلالی ندارد.',
     'The server is fine.',
+    'Our servers are healthy.',
+    'The network is fully operational.',
     'The provider is currently working normally.',
     'There are no issues on the network.',
   ])('refuses unsupported network health claims even in approved text: %s', (claim) => {
@@ -139,6 +143,10 @@ describe('the output validator (cross-cutting item 3)', () => {
     'اشتراک شما فعال است.',
     'برای بررسی، متن خطای برنامه را بفرستید.',
     'No known incident is listed for this service.',
+    'سرور سالم نیست.',
+    'سرور سالم است؟',
+    'I cannot confirm that the server is healthy.',
+    'If the server is healthy, restart the app.',
   ])('allows uncertainty and account status: %s', (statement) => {
     expect(check(statement)).toEqual({ ok: true });
   });

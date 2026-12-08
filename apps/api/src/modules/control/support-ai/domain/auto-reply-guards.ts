@@ -704,8 +704,9 @@ export function adviceSimilarity(reply: string, earlier: readonly string[]): num
 
 /**
  * `repeated_advice` — after the decision guards: a reply (or question) that repeats an automatic
- * reply (`AI_AUTO`, CX3) the customer already received in this epoch is not sent; a person
- * continues. A greeting is not advice and is exempt.
+ * reply (`AI_AUTO`, CX3) the customer already received in this epoch is not sent. For connection
+ * troubleshooting, also reject staff advice the customer immediately reported had failed.
+ * A greeting is not advice and is exempt.
  */
 export function autoRepeatedAdviceGuard(
   decision: Pick<SupportAiDecision, 'replyText' | 'topic'>,
@@ -715,14 +716,20 @@ export function autoRepeatedAdviceGuard(
   // A greeting is not advice: «سلام! چطور کمکتون کنم؟» twice is courtesy, not a loop (a
   // customer repeating «سلام» is the flood guard's).
   if (decision.topic === 'GREETING') return PASS;
-  const earlier = lines
-    .filter(
-      (line) =>
-        line.author === 'AI_AUTO' &&
-        line.text !== null &&
-        (since === null || line.sentAt.getTime() >= since.getTime()),
-    )
-    .map((line) => line.text as string);
+  const earlier: string[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (line.text === null || (since !== null && line.sentAt.getTime() < since.getTime())) {
+      continue;
+    }
+    const next = lines[index + 1];
+    const failedStaffStep =
+      decision.topic === 'CONNECTION_TROUBLESHOOTING' &&
+      line.author === 'STAFF' &&
+      next?.origin === 'INBOUND' &&
+      next.author === 'CUSTOMER' &&
+      isFailureFeedback(next.text);
+    if (line.author === 'AI_AUTO' || failedStaffStep) earlier.push(line.text);
+  }
   return repeatsEarlierAdvice(decision.replyText, earlier)
     ? fail('repeated_advice', 'REPEATED_ADVICE')
     : PASS;
