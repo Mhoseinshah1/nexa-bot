@@ -11,6 +11,7 @@ import {
   index,
   integer,
   jsonb,
+  pgPolicy,
   pgTable,
   primaryKey,
   text,
@@ -267,6 +268,9 @@ export const supportAiModelPrices = pgTable(
     }),
   },
   (table) => [
+    // Older migration runners grant table-level writes to app roles. The rate registry
+    // still permits those roles only to read, even after those grants are restored.
+    pgPolicy('support_ai_model_prices_read', { for: 'select', using: sql`true` }),
     uniqueIndex('support_ai_model_prices_effective_idx').on(
       table.provider,
       table.model,
@@ -297,7 +301,7 @@ export const supportAiModelPrices = pgTable(
     `,
     ),
   ],
-);
+).enableRLS();
 
 /**
  * TB4 — one provider call (ADR-0034 §9). Telemetry only: provider, model, position in the

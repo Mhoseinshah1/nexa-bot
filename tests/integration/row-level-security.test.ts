@@ -88,6 +88,39 @@ describe('row-level security', () => {
   const app = (): DatabaseHandle => ctx.applicationDatabase;
 
   describe('the catalogue', () => {
+    it('keeps rate changes owner-only after the previous migrator grants table writes', async () => {
+      await owner().withClient(async (client) => {
+        await client.query('BEGIN');
+        try {
+          // Also exercised on recovery: the previous migrator did not know to revoke this grant.
+          await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON support_ai_model_prices
+                              TO nexa_app, nexa_system`);
+          const insertRate = `INSERT INTO support_ai_model_prices
+            (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+            VALUES (gen_random_uuid(), 'OPENAI', $1, '2001-01-01', 1000000, 1000000)`;
+          await client.query(insertRate, ['rollback-read-fixture']);
+          for (const role of ['nexa_app', 'nexa_system'] as const) {
+            await client.query(`SET LOCAL ROLE ${role}`);
+            const rate = await client.query(`SELECT model FROM support_ai_model_prices
+                                               WHERE model = 'rollback-read-fixture'`);
+            expect(rate.rows).toEqual([{ model: 'rollback-read-fixture' }]);
+            const updated = await client.query(`UPDATE support_ai_model_prices
+               SET input_micros_per_million = 1 WHERE model = 'rollback-read-fixture'`);
+            expect(updated.rowCount).toBe(0);
+            const deleted = await client.query(`DELETE FROM support_ai_model_prices
+                                                WHERE model = 'rollback-read-fixture'`);
+            expect(deleted.rowCount).toBe(0);
+            await client.query('SAVEPOINT unprivileged_insert');
+            await expect(client.query(insertRate, [role])).rejects.toMatchObject({ code: '42501' });
+            await client.query('ROLLBACK TO SAVEPOINT unprivileged_insert');
+            await client.query('RESET ROLE');
+          }
+        } finally {
+          await client.query('ROLLBACK');
+        }
+      });
+    });
+
     it('secures EVERY table with a tenant_id column, and only with the one policy', async () => {
       const problems = await owner().withClient(insecureTenantTables);
       expect(problems).toEqual([]);

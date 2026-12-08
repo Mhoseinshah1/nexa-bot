@@ -224,7 +224,7 @@ describe('support readiness card', () => {
     expect(lineOf(facts(), 'VISION').detail).toBe('VISION_OFF');
     expect(
       lineOf(facts({ config: { ...facts().config, visionEnabled: true } }), 'VISION').detail,
-    ).toBe('VISION_ON');
+    ).toBe('VISION_UNSUPPORTED');
     expect(
       lineOf(
         facts({

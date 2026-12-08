@@ -2612,6 +2612,13 @@
       "when": 1796751703662,
       "tag": "0372_support_ai_model_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 373,
+      "version": "7",
+      "when": 1796768659050,
+      "tag": "0373_support_price_rollback_policy",
+      "breakpoints": true
     }
   ]
 }
