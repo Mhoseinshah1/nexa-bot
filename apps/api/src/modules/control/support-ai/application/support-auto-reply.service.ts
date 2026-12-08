@@ -12,6 +12,7 @@ import {
   SUPPORT_AI_TEMPLATE_KEYS,
   SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS,
   BUSINESS_ESCALATION_SUMMARY_MAX,
+  publicCodeFromSearch,
   supportAiCallbackData,
   type BusinessHandoffReason,
   type BusinessOutboundButton,
@@ -72,6 +73,7 @@ import {
   composeAiMessage,
   composeButtons,
   paymentCheckBranch,
+  paymentReferencesFrom,
   paymentCheckSummary,
   planAction,
   toolCallLimitReached,
@@ -463,7 +465,7 @@ export class SupportAutoReplyService {
     const money = autoMoneyGuard(moneyWindow);
     if (tools.actions && this.deps.tools !== undefined) {
       // Phase 4 PR-3 — a check-before-handoff waiting on this customer: the ONE question was
-      // asked (any answer goes to a person, with it), or the delivered service's link was sent
+      // asked (a standalone tracking code selects a scoped record), or the service link was sent
       // (a thanks or a 👍 closes the matter; anything else goes to a person). Hard either way.
       const pending = context.linked
         ? await this.deps.tools.jobs.pendingPaymentCheck(scope, {
@@ -485,6 +487,26 @@ export class SupportAutoReplyService {
         ) {
           return this.closeAcknowledged(scope, job);
         }
+        // Only a standalone reference answers the pending selection. A mixed message,
+        // unsupported attachment or financial dispute still goes to a person.
+        const selectedPayment =
+          pending.outcome === 'sent_payment_ask' &&
+          trigger?.kind === 'TEXT' &&
+          moneyMatterOf(moneyWindow) !== 'DISPUTE'
+            ? publicCodeFromSearch(trigger.text ?? '')
+            : null;
+        if (selectedPayment !== null) {
+          return this.paymentCheck(
+            scope,
+            job,
+            conversation,
+            context.linked,
+            botLink,
+            tools,
+            { supplied: true, codes: [selectedPayment] },
+            false,
+          );
+        }
         // Review of PR #369: decided BEFORE the unsupported-content reply — a receipt sent as a
         // PDF, a voice note or a file in answer to the ONE question goes to a person with the
         // payment summary, never «please type», and the pending check is not lost.
@@ -497,7 +519,15 @@ export class SupportAutoReplyService {
       }
       // «Paid but not received»: still a HARD handoff — but the AI looks first.
       if (!money.pass && moneyMatterOf(moneyWindow) === 'PAID_NOT_RECEIVED') {
-        return this.paymentCheck(scope, job, conversation, context.linked, botLink, tools);
+        return this.paymentCheck(
+          scope,
+          job,
+          conversation,
+          context.linked,
+          botLink,
+          tools,
+          paymentReferencesFrom(trigger?.text ?? null),
+        );
       }
     }
     if (!money.pass) return this.handOff(scope, job, money, null, null);
@@ -1644,12 +1674,13 @@ export class SupportAutoReplyService {
    * and answers from facts in ONE message —
    *
    *  - not linked: the bot link, and a hard handoff;
-   *  - a payment under review or waiting for the gateway: «ثبت شده و در حال بررسی است» with its
+   *  - a payment with review evidence: «ثبت شده و در حال بررسی است» with its
    *    tracking code, no outcome promised, and a hard handoff;
+   *  - another recorded state: say that state and preserve the handoff;
    *  - confirmed, but no delivered service to give: said so, and a hard handoff;
    *  - confirmed and delivered: that service's link (or files button) with «مشکل حل شد؟» — no
    *    handoff yet; a thanks or 👍 closes it, anything else hands off, hard;
-   *  - nothing matching: ONE question for the receipt, the code or the amount and time; the next
+   *  - missing or ambiguous: ONE question for the code or the amount and time; the next
    *    message hands off, hard, with it.
    *
    * The handoff note always carries the Persian summary. Never a promise that money comes back,
@@ -1662,6 +1693,8 @@ export class SupportAutoReplyService {
     linked: boolean,
     botLink: string | null,
     tools: { readonly actions: boolean; readonly label: boolean; readonly feedback: boolean },
+    selection: ReturnType<typeof paymentReferencesFrom>,
+    canClarify = true,
   ): Promise<AutoJobResult> {
     const keys = SUPPORT_AI_TEMPLATE_KEYS;
     const used = await this.deps.tools?.jobs.toolCallCount(scope, {
@@ -1709,7 +1742,7 @@ export class SupportAutoReplyService {
       conversation.customerId,
       this.checkSince(),
     );
-    const branch = paymentCheckBranch(payments);
+    const branch = paymentCheckBranch(payments, selection);
     switch (branch.kind) {
       case 'UNDER_REVIEW': {
         const body = await this.render(scope, keys.paymentUnderReview, {
@@ -1725,7 +1758,18 @@ export class SupportAutoReplyService {
         });
         return handOffTold(body, null, payments);
       }
+      case 'RECORDED_STATUS': {
+        const body = await this.render(scope, keys.paymentStatusLine, {
+          code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
+          amount: branch.payment.amount,
+          route: branch.payment.route,
+          state: branch.payment.stateLabel,
+        });
+        return handOffTold(body, null, payments);
+      }
+      case 'NEEDS_REFERENCE':
       case 'NOT_FOUND': {
+        if (!canClarify) return handOffTold(null, null, payments);
         const body = await this.render(scope, keys.paymentNotFound);
         const message =
           body === null

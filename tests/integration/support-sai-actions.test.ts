@@ -681,6 +681,46 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).not.toMatch(/برمی‌گرد|بازگشت وجه|عودت|رایگان/u);
   });
 
+  it('does not guess which owned payment or service was meant when several match', async () => {
+    const service = await liveService();
+    await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+    await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
+    const id = await turn('پرداخت کردم ولی سرویس نیومد');
+    expect(await outcomes(id)).toEqual(['sent_payment_ask']);
+    await deliver();
+    const text = transport.sent.map((message) => message.text).join('\n');
+    expect(text).toContain('کد پیگیری');
+    expect(text).not.toContain('RVW23456');
+    expect(text).not.toContain(service.url);
+    expect(calls).toBe(0);
+  });
+
+  it('re-reads the exact owned payment selected in response to the clarification', async () => {
+    const service = await liveService();
+    await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+    await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
+    const id = await turn('پرداخت کردم ولی سرویس نیومد');
+    await deliver();
+    await turn('DKV23456');
+    await deliver();
+    expect(await outcomes(id)).toEqual(['sent_payment_ask', 'sent_payment_delivered']);
+    expect(transport.sent.at(-1)?.text).toContain(service.url);
+    expect(transport.sent.at(-1)?.text).not.toContain('RVW23456');
+    expect(calls).toBe(0);
+  });
+
+  it('reports a recorded failure instead of treating it as a missing payment', async () => {
+    await payment({ state: 'FAILED', code: 'FVD23456' });
+    const id = await turn('پرداخت کردم ولی سرویس نیومد، کد پیگیری FVD23456');
+    expect(await outcomes(id)).toEqual(['handoff_payment_checked']);
+    await deliver();
+    const text = transport.sent.map((message) => message.text).join('\n');
+    expect(text).toContain('FVD23456');
+    expect(text).toContain('ناموفق');
+    expect(text).not.toContain('در حال بررسی است');
+    expect(calls).toBe(0);
+  });
+
   it('confirmed without a delivered service: told once, then a HARD handoff', async () => {
     const orderId = await fixtures.order({ customerId, panelId });
     await payment({ state: 'CONFIRMED', orderId, code: 'PND23456' });
@@ -745,11 +785,13 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   it('someone else’s payment: its code in the message reads nothing — the check sees only this customer', async () => {
     const stranger = await fixtures.customer({ telegramUserId: STRANGER });
     await payment({ owner: stranger, state: 'PENDING', code: 'XTH23456', signalled: true });
+    await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
     const id = await turn('پرداخت کردم با کد XTH23456 ولی نیومد، مال برادرمه');
     expect(await outcomes(id)).toEqual(['sent_payment_ask']);
     await deliver();
     const told = transport.sent.map((m) => m.text).join('\n');
     expect(told).not.toContain('در حال بررسی است');
+    expect(told).not.toContain('RVW23456');
     expect(told).not.toMatch(/XTH23456.*(در حال|تأیید)/u);
     await turn('کدش XTH23456 بود');
     expect((await lastEscalation(id))?.summary).not.toContain('XTH23456');

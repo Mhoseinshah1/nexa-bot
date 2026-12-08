@@ -23,7 +23,11 @@ import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
-import { payments, services } from '../../../../infrastructure/persistence/schema.js';
+import {
+  paymentGateways,
+  payments,
+  services,
+} from '../../../../infrastructure/persistence/schema.js';
 import { underReviewCondition } from '../../../commerce/support-context/infrastructure/drizzle-support-context.reader.js';
 import type { ProductRepository } from '../../../commerce/catalog/application/ports.js';
 import type { PaymentCheckFact } from '../domain/actions.js';
@@ -109,11 +113,19 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         currency: payments.currency,
         method: payments.method,
         gatewayProvider: payments.gatewayProvider,
+        gatewayDisplayName: paymentGateways.displayName,
         state: payments.state,
         createdAt: payments.createdAt,
         underReview: sql<boolean>`${underReviewCondition()}`,
       })
       .from(payments)
+      .leftJoin(
+        paymentGateways,
+        and(
+          eq(paymentGateways.tenantId, payments.tenantId),
+          eq(paymentGateways.provider, payments.gatewayProvider),
+        ),
+      )
       .where(
         and(
           eq(payments.tenantId, tenantId),
@@ -149,17 +161,21 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
     return rows.map((row) => {
       const state = row.state as PaymentState;
       const underReview = row.underReview === true;
-      const service = delivered.find((candidate) => candidate.orderId === row.orderId);
+      const servicesForOrder = delivered.filter((candidate) => candidate.orderId === row.orderId);
+      const service = servicesForOrder.length === 1 ? servicesForOrder[0] : undefined;
       return {
         code: row.code,
         amount: formatMoney(money(row.amount, row.currency as CurrencyCode)),
-        route: PAYMENT_METHOD_NAMES_FA[row.method as PaymentMethod] ?? row.method,
+        route:
+          row.gatewayDisplayName?.trim() ||
+          (PAYMENT_METHOD_NAMES_FA[row.method as PaymentMethod] ?? row.method),
         gateway: row.gatewayProvider,
         state,
         underReview,
-        stateLabel: underReview
-          ? SUPPORT_PAYMENT_UNDER_REVIEW_FA
-          : SUPPORT_PAYMENT_STATE_LABELS_FA[state],
+        stateLabel:
+          underReview && state !== 'UNKNOWN'
+            ? SUPPORT_PAYMENT_UNDER_REVIEW_FA
+            : SUPPORT_PAYMENT_STATE_LABELS_FA[state],
         createdAt: row.createdAt,
         delivered:
           state === 'CONFIRMED' && service !== undefined

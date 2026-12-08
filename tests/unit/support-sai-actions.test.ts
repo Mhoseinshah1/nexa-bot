@@ -13,6 +13,7 @@ import {
   composeButtons,
   deepLinkUrl,
   paymentCheckBranch,
+  paymentReferencesFrom,
   paymentCheckSummary,
   planAction,
   toolCallLimitReached,
@@ -365,23 +366,54 @@ describe('check-before-handoff', () => {
   it('decides each branch from this customer’s facts', () => {
     expect(paymentCheckBranch([])).toEqual({ kind: 'NOT_FOUND' });
     expect(paymentCheckBranch([fact({ state: 'FAILED', stateLabel: 'ناموفق' })])).toEqual({
-      kind: 'NOT_FOUND',
+      kind: 'RECORDED_STATUS',
+      payment: fact({ state: 'FAILED', stateLabel: 'ناموفق' }),
     });
-    expect(paymentCheckBranch([fact({ state: 'PENDING' })]).kind).toBe('UNDER_REVIEW');
-    expect(paymentCheckBranch([fact({ state: 'UNKNOWN' })]).kind).toBe('UNDER_REVIEW');
+    expect(paymentCheckBranch([fact({ state: 'PENDING' })]).kind).toBe('RECORDED_STATUS');
+    expect(paymentCheckBranch([fact({ state: 'UNKNOWN', underReview: true })]).kind).toBe(
+      'RECORDED_STATUS',
+    );
     expect(paymentCheckBranch([fact({ underReview: true })]).kind).toBe('UNDER_REVIEW');
     expect(paymentCheckBranch([fact({})]).kind).toBe('SETTLED_PENDING');
     expect(paymentCheckBranch([fact({ delivered: service })])).toMatchObject({
       kind: 'SETTLED_DELIVERED',
       service,
     });
-    // An open payment decides before a confirmed one, whatever their order.
+  });
+
+  it('requires an exact owned reference to disambiguate payment and service records', () => {
+    const settled = fact({ delivered: service });
+    const open = fact({ code: 'RVP23456', state: 'PENDING' });
+    expect(paymentCheckBranch([settled, open])).toEqual({ kind: 'NEEDS_REFERENCE' });
+    expect(paymentCheckBranch([open, settled])).toEqual({ kind: 'NEEDS_REFERENCE' });
     expect(
-      paymentCheckBranch([
-        fact({ delivered: service }),
-        fact({ code: 'OPN23456', state: 'PENDING' }),
-      ]),
-    ).toMatchObject({ kind: 'UNDER_REVIEW', payment: { code: 'OPN23456' } });
+      paymentCheckBranch([open, settled], { supplied: true, codes: ['ABC23456'] }),
+    ).toMatchObject({
+      kind: 'SETTLED_DELIVERED',
+    });
+    expect(paymentCheckBranch([settled], { supplied: true, codes: ['XTH23456'] })).toEqual({
+      kind: 'NOT_FOUND',
+    });
+    expect(
+      paymentCheckBranch([settled], { supplied: true, codes: ['ABC23456', 'XTH23456'] }),
+    ).toEqual({
+      kind: 'NEEDS_REFERENCE',
+    });
+    expect(paymentReferencesFrom('پرداخت کردم، کد پیگیری #abc23456')).toEqual({
+      supplied: true,
+      codes: ['ABC23456'],
+    });
+    expect(paymentReferencesFrom('پرداخت کردم، 250000 تومان')).toEqual({
+      supplied: false,
+      codes: [],
+    });
+    expect(paymentReferencesFrom('کد RVP23456 یا کد ABC23456')).toEqual({
+      supplied: true,
+      codes: ['RVP23456', 'ABC23456'],
+    });
+    expect(paymentCheckBranch([settled], paymentReferencesFrom('کد پیگیری ABC00111'))).toEqual({
+      kind: 'NOT_FOUND',
+    });
   });
 
   it('the summary names the customer, every payment, and what the customer was told — bounded', () => {

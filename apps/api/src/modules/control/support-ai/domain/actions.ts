@@ -1,5 +1,6 @@
 import {
   BUSINESS_MESSAGE_TEXT_MAX,
+  publicCodeFromSearch,
   type SUPPORT_AI_SERVICE_ACTION_KINDS,
   SUPPORT_AI_TOOL_CALL_LIMIT,
   supportAiStartPayload,
@@ -233,26 +234,52 @@ export type PaymentCheckBranch =
     }
   /** Confirmed, but no delivered service to give (pending, a renewal, a top-up): hard handoff. */
   | { readonly kind: 'SETTLED_PENDING'; readonly payment: PaymentCheckFact }
-  /** Nothing matching: ask ONCE for the receipt, the code or the amount and time. */
+  | { readonly kind: 'RECORDED_STATUS'; readonly payment: PaymentCheckFact }
+  | { readonly kind: 'NEEDS_REFERENCE' }
   | { readonly kind: 'NOT_FOUND' };
 
-/**
- * Which branch the facts are in. `payments` are THIS customer's (the reader's WHERE), newest
- * first, already bounded to the check's window. A payment still open (under review, PENDING,
- * UNKNOWN) decides first — it is the one the customer most likely means and the one whose
- * outcome nobody may promise; then the newest CONFIRMED one. Failed, cancelled and expired
- * payments match nothing the customer could be owed a service for.
- */
-export function paymentCheckBranch(payments: readonly PaymentCheckFact[]): PaymentCheckBranch {
-  const open = payments.find(
-    (payment) => payment.underReview || payment.state === 'PENDING' || payment.state === 'UNKNOWN',
-  );
-  if (open !== undefined) return { kind: 'UNDER_REVIEW', payment: open };
-  const confirmed = payments.find((payment) => payment.state === 'CONFIRMED');
-  if (confirmed === undefined) return { kind: 'NOT_FOUND' };
-  return confirmed.delivered === null
-    ? { kind: 'SETTLED_PENDING', payment: confirmed }
-    : { kind: 'SETTLED_DELIVERED', payment: confirmed, service: confirmed.delivered };
+interface PaymentReferenceSelection {
+  readonly supplied: boolean;
+  readonly codes: readonly string[];
+}
+
+/** Labelled tracking codes or an exact standalone reply. No fuzzy code correction. */
+export function paymentReferencesFrom(text: string | null): PaymentReferenceSelection {
+  const normalized = text?.normalize('NFKC').trim().toUpperCase() ?? '';
+  const standalone = publicCodeFromSearch(normalized);
+  if (standalone !== null) return { supplied: true, codes: [standalone] };
+  const codes = new Set<string>();
+  let supplied = false;
+  for (const match of normalized.matchAll(
+    /(?:کد(?:\s+پیگیری)?|TRACKING CODE)\s*[:：]?\s*(#?[A-Z0-9]+)/gu,
+  )) {
+    supplied = true;
+    const code = publicCodeFromSearch(match[1] ?? '');
+    if (code === null) return { supplied: true, codes: [] };
+    codes.add(code);
+  }
+  return { supplied, codes: [...codes] };
+}
+
+/** Select from scoped records only. Ambiguity never authorizes a particular service link. */
+export function paymentCheckBranch(
+  payments: readonly PaymentCheckFact[],
+  selection: PaymentReferenceSelection = { supplied: false, codes: [] },
+): PaymentCheckBranch {
+  if (selection.codes.length > 1) return { kind: 'NEEDS_REFERENCE' };
+  const [reference] = selection.codes;
+  if (selection.supplied && reference === undefined) return { kind: 'NOT_FOUND' };
+  const matches =
+    reference === undefined ? payments : payments.filter((payment) => payment.code === reference);
+  if (matches.length > 1) return { kind: 'NEEDS_REFERENCE' };
+  const [payment] = matches;
+  if (payment === undefined) return { kind: 'NOT_FOUND' };
+  if (payment.state === 'UNKNOWN') return { kind: 'RECORDED_STATUS', payment };
+  if (payment.underReview) return { kind: 'UNDER_REVIEW', payment };
+  if (payment.state !== 'CONFIRMED') return { kind: 'RECORDED_STATUS', payment };
+  return payment.delivered === null
+    ? { kind: 'SETTLED_PENDING', payment }
+    : { kind: 'SETTLED_DELIVERED', payment, service: payment.delivered };
 }
 
 /** The Persian words of the handoff summary a person reads (operator text, never a customer's). */
@@ -264,7 +291,7 @@ export const PAYMENT_CHECK_SUMMARY_WORDS = {
   none: 'هیچ پرداختی پیدا نشد',
   told: 'به مشتری گفته شد',
   noCode: 'بدون کد',
-  afterAsk: 'مشتری پس از درخواست رسید یا کد پیگیری پاسخ داد؛ پاسخ او در همین گفتگو است',
+  afterAsk: 'مشتری پس از درخواست کد پیگیری یا زمان و مبلغ پاسخ داد؛ پاسخ او در همین گفتگو است',
   afterLink: 'لینک سرویس فرستاده شد ولی مشتری حل شدن مشکل را تأیید نکرد',
 } as const;
 
