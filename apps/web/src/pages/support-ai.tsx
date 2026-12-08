@@ -78,7 +78,7 @@ import {
 import { ErrorRef } from '../ui/technical-details';
 import { ReadinessCard } from './support-ai-readiness';
 import {
-  geminiUsageEstimate,
+  supportUsageEstimate,
   SUPPORT_AI_KNOWN_MODELS,
   SUPPORT_AI_OTHER_MODEL,
 } from './support-ai-models';
@@ -1498,7 +1498,22 @@ function UsageCard() {
     {
       key: 'cost',
       header: t('web.sai_cost_estimate'),
-      render: (row) => <Ltr>{geminiUsageEstimate(row) ?? '—'}</Ltr>,
+      render: (row) => {
+        const estimate = supportUsageEstimate(row.estimatedCostMicros);
+        if (estimate === null) return '—';
+        return (
+          <>
+            <Ltr>{estimate}</Ltr>
+            {row.pricedCalls !== undefined && row.pricedCalls < row.calls && (
+              <span className="muted">
+                {' '}
+                · {t('web.sai_cost_partial')} <Num value={row.pricedCalls} /> /{' '}
+                <Num value={row.calls} />
+              </span>
+            )}
+          </>
+        );
+      },
     },
     {
       key: 'latency',

@@ -24,21 +24,9 @@ export const SUPPORT_AI_KNOWN_MODELS: Readonly<Record<SupportAiProvider, readonl
  */
 export const SUPPORT_AI_OTHER_MODEL = '__other__';
 
-// Standard paid text/image rates per million tokens from Google's Gemini API pricing.
-const GEMINI_STANDARD_RATES = new Map<string, readonly [input: number, output: number]>([
-  ['gemini-3.5-flash-lite', [0.3, 2.5]],
-  ['gemini-3.1-flash-lite', [0.25, 1.5]],
-  ['gemini-2.5-flash-lite', [0.1, 0.4]],
-]);
-
-export function geminiUsageEstimate(row: {
-  provider: string;
-  model: string;
-  inputTokens: number;
-  outputTokens: number;
-}): string | null {
-  const rates = row.provider === 'GOOGLE' ? GEMINI_STANDARD_RATES.get(row.model) : undefined;
-  if (rates === undefined || row.inputTokens === 0 || row.outputTokens === 0) return null;
-  const usd = (row.inputTokens * rates[0] + row.outputTokens * rates[1]) / 1_000_000;
-  return usd < 0.000001 ? '< $0.000001' : `$${usd.toFixed(6)}`;
+/** Render whole USD micros without converting to floating point. */
+export function supportUsageEstimate(micros: string | null | undefined): string | null {
+  if (micros == null) return null;
+  const digits = micros.padStart(7, '0');
+  return `$${digits.slice(0, -6)}.${digits.slice(-6)}`;
 }

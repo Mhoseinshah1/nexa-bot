@@ -45,7 +45,27 @@ export type SupportAiOutcomeKind = (typeof SUPPORT_AI_OUTCOMES)[number];
 export interface SupportAiUsage {
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;
+  /** A subset of input for OpenAI and Gemini, a separate billed component for Anthropic. */
+  readonly cachedInputTokens?: number;
+  readonly cacheAccounting?: 'INPUT_SUBSET' | 'SEPARATE_INPUT';
+  readonly cacheWriteInputTokens?: number;
+  readonly cacheWriteFiveMinuteTokens?: number;
+  readonly cacheWriteOneHourTokens?: number;
+  /** Included in outputTokens if separately reported. */
+  readonly reasoningOutputTokens?: number;
 }
+
+export const SUPPORT_AI_USAGE_SOURCES = ['REPORTED', 'ESTIMATED', 'UNKNOWN'] as const;
+export const SUPPORT_AI_USAGE_CHANNELS = [
+  'CHAT',
+  'TICKET',
+  'CONSOLE',
+  'LEARNING',
+  'PROBE',
+] as const;
+export type SupportAiUsageChannel = (typeof SUPPORT_AI_USAGE_CHANNELS)[number];
+export const SUPPORT_AI_USAGE_ROUTES = ['PRIMARY', 'FALLBACK', 'PROBE'] as const;
+export const SUPPORT_AI_CACHE_ACCOUNTING = ['INPUT_SUBSET', 'SEPARATE_INPUT'] as const;
 
 /**
  * WHY one provider call (or the decision it produced) failed — the operator's diagnosis, a
@@ -857,6 +877,13 @@ export const supportAiUsageResponseSchema = z.object({
       inputTokens: z.number().int(),
       outputTokens: z.number().int(),
       avgLatencyMs: z.number().int(),
+      /** NEXA's estimate for priced calls only, in whole USD micros. */
+      estimatedCostMicros: z
+        .string()
+        .regex(/^[0-9]+$/u)
+        .nullable()
+        .optional(),
+      pricedCalls: z.number().int().nonnegative().optional(),
     }),
   ),
 });
