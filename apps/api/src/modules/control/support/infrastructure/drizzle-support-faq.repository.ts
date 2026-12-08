@@ -1,4 +1,4 @@
-import { and, asc, count, eq, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
 import type { ScopeContext, SupportFaqInput, SupportFaqStatus } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
@@ -90,6 +90,27 @@ export class DrizzleSupportFaqRepository implements SupportFaqRepository {
       .limit(1);
     const row = rows[0];
     return row === undefined ? null : toRecord(row);
+  }
+
+  async activeVersionsForContext(
+    scope: ScopeContext,
+    ids: readonly string[],
+    tx?: unknown,
+  ): Promise<ReadonlyMap<string, number>> {
+    if (ids.length === 0) return new Map();
+    const query = this.exec(tx)
+      .select({ id: supportFaqs.id, version: supportFaqs.version })
+      .from(supportFaqs)
+      .where(
+        and(
+          eq(supportFaqs.tenantId, requireTenantId(scope)),
+          eq(supportFaqs.status, 'ACTIVE'),
+          inArray(supportFaqs.id, ids),
+        ),
+      )
+      .orderBy(asc(supportFaqs.id));
+    const rows = tx === undefined ? await query : await query.for('share');
+    return new Map(rows.map(({ id, version }) => [id, version]));
   }
 
   async insert(

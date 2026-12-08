@@ -109,6 +109,7 @@ export interface SupportContextSource {
      * `knowledgeRefs` alias in these (hotfix 2026-10-06).
      */
     readonly knowledgeAliases?: ReadonlyMap<string, string>;
+    readonly knowledgeStillCurrent?: (tx?: TransactionScope) => Promise<boolean>;
     /** Phase 4 PR-1: the service aliases (`S…`) whose service is UNRECONCILED. */
     readonly unreconciledAliases?: ReadonlySet<string>;
     readonly linked: boolean;

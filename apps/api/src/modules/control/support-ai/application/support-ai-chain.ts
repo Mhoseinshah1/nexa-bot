@@ -226,6 +226,8 @@ export class SupportAiChain {
       readonly request: Omit<SupportAiRequest, 'model' | 'timeoutMs'>;
       /** TB6: the image variant, when the conversation has processed images. */
       readonly vision?: SupportAiVisionVariant;
+      /** Local fact authorizer, called for each potential outbound request. */
+      readonly knowledgeStillCurrent?: () => Promise<boolean>;
       /**
        * The caller's parse of an answer (`parseSupportDecision`), run on an `OK` so the RUN
        * records an answer that is not a decision as what it is — `INVALID_OUTPUT` with the
@@ -300,6 +302,16 @@ export class SupportAiChain {
       if (attempt === null) {
         return {
           outcome: PROVIDER_EGRESS_BLOCKED,
+          step: null,
+          attempts,
+          exhausted: 'LOCAL_EGRESS_REFUSED',
+          imagesSent: 0,
+          sight: NO_SIGHT,
+        };
+      }
+      if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent())) {
+        return {
+          outcome: { outcome: 'TEMPORARY', code: 'support_ai.knowledge_changed' },
           step: null,
           attempts,
           exhausted: 'LOCAL_EGRESS_REFUSED',

@@ -133,6 +133,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
   let flags: AutoContextFlags;
   /** The knowledge aliases (`K…`) the scripted context carries, as the real source builds them. */
   let knowledgeAliases: Map<string, string>;
+  let knowledgeStillCurrent: ((tx?: unknown) => Promise<boolean>) | undefined;
   let offset: number;
   // TB6: what the image source returns, whether a configured step can see, and whether the
   // step that answered was actually given the images.
@@ -331,6 +332,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     };
     offset = 0;
     knowledgeAliases = new Map([['K1', 'خطای اتصال در Sing-box']]);
+    knowledgeStillCurrent = undefined;
     flags = {
       identityLinked: true,
       customerBlocked: false,
@@ -390,6 +392,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
             ...(priced === null ? {} : { priceFamily: priced.priceFamily }),
             aliases: new Map([['S1', 'سرویس user123']]),
             knowledgeAliases,
+            ...(knowledgeStillCurrent === undefined ? {} : { knowledgeStillCurrent }),
             linked: flags.identityLinked,
             flags,
             unreconciledAliases,
@@ -1082,6 +1085,46 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       { state: 'SENT', outcome: 'sent' },
     ]);
     expect(await failureClassOf(first.conversationId)).toBeNull();
+  });
+
+  it('hands off without enqueueing an answer when its approved article is withdrawn during generation', async () => {
+    const knowledge = ctx.container.supportKnowledge;
+    const article = await knowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('fresh-article'),
+      content: {
+        title: 'خطای اتصال در Sing-box',
+        body: grounded.replyText,
+        category: 'CONNECTION',
+        tags: ['Sing-box'],
+      },
+      publish: true,
+    });
+    const snapshot = await ctx.container.supportContext.build(tenantA, null, {
+      query: 'خطای اتصال در Sing-box',
+    });
+    expect(snapshot.payload.knowledge[0]).toMatchObject({ question: article.title });
+    knowledgeStillCurrent = snapshot.knowledgeStillCurrent;
+    await expect(knowledgeStillCurrent?.()).resolves.toBe(true);
+    duringCall = async () => {
+      await knowledge.retireArticle(tenantA, owner, article.id, {
+        idempotencyKey: key('retire-in-flight-article'),
+        expectedVersion: article.version,
+      });
+    };
+    next = {
+      outcome: 'OK',
+      output: { ...grounded, knowledgeRefs: ['K1'] },
+      usage: { inputTokens: 1, outputTokens: 1 },
+      model: 'gpt-5.5',
+    };
+    const first = await record(message());
+    await tick();
+    expect(calls).toBe(1);
+    expect(await autoJobs(first.conversationId)).toMatchObject([
+      { outcome: 'guard_grounding', handoff_reason: 'INSUFFICIENT_GROUNDING' },
+    ]);
+    expect(await autoRows(first.conversationId)).toEqual([]);
+    expect(transport.sent).toEqual([]);
   });
 
   // Agent audit D6: a connection without the reply right never gets a transcript sent to a

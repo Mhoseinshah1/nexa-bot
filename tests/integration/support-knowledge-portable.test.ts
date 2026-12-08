@@ -142,6 +142,30 @@ describe('portable support knowledge', () => {
     expect((await service().exportArticles(tenantA, owner, {})).articles).toHaveLength(1);
   });
 
+  it('keeps an approved legacy operator marker out of automatic retrieval', async () => {
+    const restricted = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'legacy-operator-marker',
+      content: { ...row.content, body: 'فقط\u200cبرای اپراتور: تنظیمات این خطا را بررسی کنید.' },
+      publish: true,
+    });
+    const safe = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'legacy-approved-safe',
+      content: row.content,
+      publish: true,
+    });
+    expect(restricted).toMatchObject({ state: 'APPROVED' });
+    expect(restricted.portableMetadata).toBeUndefined();
+    const preview = await service().previewMatches(tenantA, owner, {
+      question: 'Windows Element not found',
+    });
+    expect(preview.matches.map((match) => match.reference)).toEqual([safe.id]);
+    const listed = await service().listArticles(tenantA, owner, {});
+    expect(listed.find((article) => article.id === restricted.id)).toMatchObject({
+      body: restricted.body,
+      state: 'APPROVED',
+    });
+  });
+
   it('round-trips approved knowledge as a draft and enforces review policies immediately', async () => {
     const document = {
       version: 1,
@@ -199,6 +223,13 @@ describe('portable support knowledge', () => {
     ).toMatchObject({ matches: [] });
     const exported = await service().exportArticles(tenantA, owner, { state: 'APPROVED' });
     expect(exported.articles).toHaveLength(2);
+    const snapshot = await context.container.supportContext.build(tenantA, null, {
+      query: 'Windows Element not found',
+    });
+    expect(snapshot.payload.knowledge).toEqual([
+      expect.objectContaining({ source: 'KNOWLEDGE', question: row.content.title }),
+    ]);
+    await expect(snapshot.knowledgeStillCurrent?.()).resolves.toBe(true);
     await service().importDrafts(tenantB, ownerB, {
       document: exported,
       rows: [0, 1],
@@ -213,6 +244,7 @@ describe('portable support knowledge', () => {
       expectedVersion: approved.version,
       enabled: false,
     });
+    await expect(snapshot.knowledgeStillCurrent?.()).resolves.toBe(false);
     expect(
       await service().previewMatches(tenantA, owner, { question: 'Windows Element not found' }),
     ).toMatchObject({ matches: [] });
