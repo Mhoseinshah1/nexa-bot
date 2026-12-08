@@ -26,6 +26,14 @@ export interface SupportAiToolReader {
     readonly filesOnly: boolean;
   } | null>;
 
+  /** Serialize final support-link enqueue with refund writers on this owned payment. */
+  lockPaymentForDelivery(
+    scope: ScopeContext,
+    customerId: string,
+    paymentId: string,
+    tx: unknown,
+  ): Promise<boolean>;
+
   /** THIS customer's payments created at or after `since`, newest first, at most five. */
   paymentsForCheck(
     scope: ScopeContext,

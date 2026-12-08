@@ -350,6 +350,7 @@ describe('check-before-handoff', () => {
   });
 
   const fact = (overrides: Partial<PaymentCheckFact>): PaymentCheckFact => ({
+    paymentId: '00000000-0000-4000-8000-000000000001',
     code: 'ABC23456',
     amount: '250,000 تومان',
     route: 'کارت به کارت',

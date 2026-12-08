@@ -1855,16 +1855,10 @@ export class SupportAutoReplyService {
         // model text, so nothing for the output validator to judge. The link is re-read in the
         // enqueue's transaction.
         return this.inJobTransaction(scope, job, undefined, (tx, now) =>
-          this.enqueuePaymentMessage(
-            scope,
-            job,
-            message,
-            'sent_payment_delivered',
-            tool,
-            now,
-            tx,
+          this.enqueuePaymentMessage(scope, job, message, 'sent_payment_delivered', tool, now, tx, {
             selection,
-          ),
+            paymentId: branch.payment.paymentId,
+          }),
         );
       }
     }
@@ -1883,7 +1877,10 @@ export class SupportAutoReplyService {
     tool: PreparedTool | null,
     now: Date,
     tx: TransactionScope,
-    selection?: ReturnType<typeof paymentReferencesFrom>,
+    delivery?: {
+      readonly paymentId: string;
+      readonly selection: ReturnType<typeof paymentReferencesFrom>;
+    },
   ): Promise<AutoJobResult> {
     const { config } = await this.deps.configs.get(scope, tx);
     if (config.mode !== 'AUTO_REPLY_SAFE') return this.finish(scope, job, 'dropped_mode', now, tx);
@@ -1895,15 +1892,20 @@ export class SupportAutoReplyService {
       return this.finish(scope, job, 'dropped_state', now, tx);
     if (tool?.linkSent != null) {
       const reader = this.deps.tools?.reader;
+      const customerId = conversation.customerId;
       const payment =
-        selection === undefined || reader === undefined || conversation.customerId === null
-          ? null
-          : paymentCheckBranch(
-              await reader.paymentsForCheck(scope, conversation.customerId, this.checkSince(), tx),
-              selection,
-            );
+        delivery !== undefined &&
+        reader !== undefined &&
+        customerId !== null &&
+        (await reader.lockPaymentForDelivery(scope, customerId, delivery.paymentId, tx))
+          ? paymentCheckBranch(
+              await reader.paymentsForCheck(scope, customerId, this.checkSince(), tx),
+              delivery.selection,
+            )
+          : null;
       if (
         payment?.kind !== 'SETTLED_DELIVERED' ||
+        payment.payment.paymentId !== delivery?.paymentId ||
         payment.service.serviceId !== tool.linkSent.serviceId ||
         payment.service.username !== tool.linkSent.username ||
         !(await this.linkStillTrue(scope, conversation, tool.linkSent, tx))

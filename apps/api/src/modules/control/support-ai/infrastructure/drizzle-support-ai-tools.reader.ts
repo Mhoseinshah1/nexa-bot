@@ -107,6 +107,30 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
     };
   }
 
+  async lockPaymentForDelivery(
+    scope: ScopeContext,
+    customerId: string,
+    paymentId: string,
+    tx: unknown,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const transaction = (tx as TransactionScope | undefined)?.tx;
+    if (transaction === undefined) return false;
+    const [row] = await transaction
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.tenantId, tenantId),
+          eq(payments.customerId, customerId),
+          eq(payments.id, paymentId),
+        ),
+      )
+      // Conflicts with the refund writers' NO KEY UPDATE, and permits FK checks.
+      .for('share');
+    return row !== undefined;
+  }
+
   async paymentsForCheck(
     scope: ScopeContext,
     customerId: string,
@@ -226,6 +250,7 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         row.orderState === 'REFUNDED' ||
         matchingRefunds.some((refund) => refund.state !== 'FAILED');
       return {
+        paymentId: row.id,
         code: row.code,
         amount: formatMoney(money(row.amount, row.currency as CurrencyCode)),
         route:

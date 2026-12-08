@@ -202,6 +202,8 @@ export function composeButtons(parts: {
 
 /** One of THIS customer's recent payments, as the check reads it (already in Persian). */
 export interface PaymentCheckFact {
+  /** Internal row identity for the final scoped lock. Never rendered or sent to a provider. */
+  readonly paymentId: string;
   /** The tracking code the customer quotes; null for a row from before codes existed. */
   readonly code: string | null;
   /** The amount through the one money formatter. */

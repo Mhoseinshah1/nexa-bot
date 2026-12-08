@@ -876,6 +876,36 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(calls).toBe(0);
   });
 
+  it('serializes enqueue with the payment lock used by refund writers', async () => {
+    const service = await liveService();
+    const paymentId = await payment({
+      state: 'CONFIRMED',
+      orderId: service.orderId,
+      code: 'DKV23456',
+    });
+    let checked = false;
+    beforeFilesOnly = async () => {
+      // The first lookup prepares the link. The second runs after the enqueue re-read.
+      beforeFilesOnly = async () => {
+        await expect(
+          db().transaction(async (writer) => {
+            await writer.execute(sql`
+            SELECT id FROM payments WHERE tenant_id = ${SEED_IDS.tenantA}
+              AND id = ${paymentId} FOR NO KEY UPDATE NOWAIT
+          `);
+          }),
+        ).rejects.toMatchObject({ cause: { code: '55P03' } });
+        checked = true;
+      };
+    };
+    const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+    expect(checked).toBe(true);
+    expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
+    await deliver();
+    expect(transport.sent[0]?.text).toContain(service.url);
+    expect(calls).toBe(0);
+  });
+
   it('confirmed and delivered: the service’s link with «مشکل حل شد؟»; a thanks closes it, no handoff', async () => {
     const service = await liveService();
     await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
