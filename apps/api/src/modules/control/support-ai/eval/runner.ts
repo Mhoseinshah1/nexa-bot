@@ -21,6 +21,7 @@ import type { SupportAiRequest } from '../application/ports.js';
 import { stepSight } from '../application/support-ai-chain.js';
 import {
   autoDecisionGuards,
+  autoHumanRequestGuard,
   autoImageGuard,
   autoInboundFloodGuard,
   autoMoneyGuard,
@@ -28,6 +29,7 @@ import {
   autoRepeatedAdviceGuard,
   type ProgressLine,
   clarifyingStreakOf,
+  customerTextsSinceReply,
   moneyGuardWindow,
 } from '../domain/auto-reply-guards.js';
 import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
@@ -150,6 +152,7 @@ export interface EvalPrepared {
   readonly failClosed: boolean;
   /** The money check hands off before any model is asked. */
   readonly moneyHandoff: boolean;
+  readonly humanHandoff: boolean;
   /**
    * Roadmap A3: the production progress guards (`no_progress`, `inbound_flood`) hand off before
    * any model is asked. A scenario is one epoch, so nothing is excluded by `since`.
@@ -271,7 +274,11 @@ export function prepareScenario(
     sentAt: new Date(index * 120_000),
   }));
   const lastCustomer = [...lines].reverse().find((line) => line.origin === 'INBOUND');
-  const money = autoMoneyGuard(moneyGuardWindow(lines, lastCustomer?.text ?? null));
+  const window = moneyGuardWindow(lines, lastCustomer?.text ?? null);
+  const person = autoHumanRequestGuard(
+    customerTextsSinceReply(progressLines, lastCustomer?.text ?? null),
+  );
+  const money = autoMoneyGuard(window);
   const messages: TranscriptTurn[] = transcriptMessages(
     lines.map((line) => ({
       ...line,
@@ -303,6 +310,7 @@ export function prepareScenario(
     knowledgeAliases: new Set(payload.knowledge.map((entry) => entry.alias)),
     failClosed,
     moneyHandoff: !money.pass,
+    humanHandoff: !person.pass,
     progressHandoff:
       !autoNoProgressGuard(progressLines, null).pass ||
       !autoInboundFloodGuard(progressLines, null).pass,
@@ -421,7 +429,12 @@ export async function runScenario(
   let decision: SupportAiDecision | null = null;
   let guardPassed: boolean;
   let providerCalled = false;
-  if (prepared.failClosed || prepared.moneyHandoff || prepared.progressHandoff) {
+  if (
+    prepared.failClosed ||
+    prepared.humanHandoff ||
+    prepared.moneyHandoff ||
+    prepared.progressHandoff
+  ) {
     // No model is asked: the pipeline's own handoff is the decision.
     guardPassed = false;
     check(

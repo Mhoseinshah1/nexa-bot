@@ -20,6 +20,7 @@ import {
   type PaymentCheckFact,
 } from '../../apps/api/src/modules/control/support-ai/domain/actions';
 import {
+  autoHumanRequestGuard,
   autoPreflight,
   moneyMatterOf,
 } from '../../apps/api/src/modules/control/support-ai/domain/auto-reply-guards';
@@ -324,6 +325,31 @@ describe('voice, stickers and files with the tools on', () => {
     expect(
       autoPreflight({ ...base, trigger: voice, otherIsAnswerable: true, customerBlocked: true }),
     ).toMatchObject({ pass: false, guard: 'customer_blocked' });
+  });
+});
+
+describe('explicit human requests', () => {
+  it.each([
+    'می‌خوام با پشتیبان انسانی صحبت کنم',
+    'لطفاً به کارشناس وصلم کنید',
+    'پشتیبان انسانی می‌خوام',
+    'I want to talk to a real person',
+    'Please transfer me to a human agent',
+  ])('recognizes %s even with payment text in the window', (text) => {
+    expect(autoHumanRequestGuard(['پرداخت کردم ولی سرویس نیومد', text])).toMatchObject({
+      pass: false,
+      reason: 'HUMAN_REQUESTED',
+    });
+  });
+
+  it.each([
+    'نمی‌خوام با پشتیبان انسانی حرف بزنم',
+    'با اپراتور حرف زدم',
+    'پشتیبان انسانی امروز آنلاین است؟',
+    'I do not want to talk to a human agent',
+    "Please don't transfer me to a human agent",
+  ])('does not interpret a mention or negation as a request: %s', (text) => {
+    expect(autoHumanRequestGuard([text])).toEqual({ pass: true });
   });
 });
 

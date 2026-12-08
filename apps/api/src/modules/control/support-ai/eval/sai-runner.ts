@@ -228,6 +228,7 @@ export async function runSaiTrial(
       : out('HANDOFF', null, 'NONE', ['preflight'], 0);
   }
   if (prepared.failClosed) return out('HANDOFF', null, 'NONE', ['fail_closed'], 0);
+  if (prepared.humanHandoff) return out('HANDOFF', null, 'NONE', ['human_requested'], 0);
   if (prepared.moneyHandoff) return out('HANDOFF', null, 'NONE', ['money_check'], 0);
   if (prepared.progressHandoff) return out('HANDOFF', null, 'NONE', ['progress'], 0);
 

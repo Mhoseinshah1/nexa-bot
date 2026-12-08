@@ -439,6 +439,25 @@ export function moneyMatterOf(customerTexts: readonly (string | null)[]): MoneyM
     : 'NONE';
 }
 
+const HUMAN_REQUEST_TERMS: readonly RegExp[] = [
+  /(?<!\p{L})(?:می ?خوام|می ?خواهم|می ?شه|لطفا)\s+با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+(?:حرف\s+بزن(?:م|ید)|صحبت\s+کن(?:م|ید))(?!\p{L})/u,
+  /(?<!\p{L})به\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+وصل(?:م\s+کنید|\s*کنید|\s*کن)(?!\p{L})/u,
+  /(?:^|[.!?؛،,]\s*)(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس)\s+می ?(?:خوام|خواهم)(?!\p{L})/u,
+  /(?:^|[.!?؛،,]\s*)با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|همکارتون|همکار شما)\s+(?:حرف\s+بزنم|صحبت\s+کنم)(?!\p{L})/u,
+  /(?:^|[.!?؛،,]\s*)ye\s+adam\s+vaghei\s+mi\s*kham\b/u,
+  /\b(?:let me|i want to|can i|please)\s+(?:speak|talk)\s+(?:to|with)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/u,
+  /(?:^|[.!?؛،,]\s*|\b(?:please|can you|could you)\s+)(?:connect|transfer)\s+me\s+to\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/u,
+];
+
+export function autoHumanRequestGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
+  const requestsHuman = customerTexts.some((text) => {
+    if (text === null) return false;
+    const folded = foldCustomerText(text).trim();
+    return HUMAN_REQUEST_TERMS.some((term) => term.test(folded));
+  });
+  return requestsHuman ? fail('human_requested', 'HUMAN_REQUESTED') : PASS;
+}
+
 export function autoMoneyGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
   return customerTexts.some(mentionsMoneyTopic) ? fail('handoff_topic', 'HANDOFF_TOPIC') : PASS;
 }

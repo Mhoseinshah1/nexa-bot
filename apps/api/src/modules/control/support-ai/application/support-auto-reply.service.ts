@@ -47,6 +47,7 @@ import {
   autoDecisionGuards,
   autoImageGuard,
   autoInboundFloodGuard,
+  autoHumanRequestGuard,
   autoMoneyGuard,
   autoNoActionVerdict,
   autoNoProgressGuard,
@@ -460,6 +461,8 @@ export class SupportAutoReplyService {
     const customerTexts = customerTextsSinceReply(transcript, trigger?.text ?? null);
     // Phase 4 PR-1: the trigger and the customer's previous two lines only.
     const moneyWindow = moneyGuardWindow(transcript, trigger?.text ?? null);
+    const person = autoHumanRequestGuard(customerTexts);
+    if (!person.pass) return this.handOff(scope, job, person, null, null);
     const money = autoMoneyGuard(moneyWindow);
     if (tools.actions && this.deps.tools !== undefined) {
       // Phase 4 PR-3 — a check-before-handoff waiting on this customer: the ONE question was
