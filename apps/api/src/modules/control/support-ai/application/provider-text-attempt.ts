@@ -44,11 +44,12 @@ export function prepareProviderAttempt(
       request.jsonSchema === SUPPORT_AI_DECISION_JSON_SCHEMA) ||
     (request.schemaName === 'support_learning_candidate' &&
       request.jsonSchema === SUPPORT_LEARNING_EXTRACTION_JSON_SCHEMA);
-  const known = [credential.apiKey, ...protectedValues];
+  const credentials = [credential.apiKey];
+  const known = [...credentials, ...protectedValues];
   if (
     !knownSchema ||
     !providerModelIsSafe(request.model) ||
-    providerTextContainsKnownValue(request.model, known)
+    providerTextContainsKnownValue(request.model, credentials)
   )
     return null;
 
@@ -63,7 +64,13 @@ export function prepareProviderAttempt(
     media[0]?.mediaType === 'image/png' &&
     media[0].base64 === CAPABILITY_TEST_PNG_BASE64;
   if (media.length !== 0 && !synthetic) return null;
-  const text = minimiseProviderText(request, known, formatMoney, kind !== 'text');
+  const text = minimiseProviderText(
+    request,
+    credentials,
+    formatMoney,
+    kind !== 'text',
+    protectedValues,
+  );
   if (text === null) return null;
   const outbound: SupportAiRequest = {
     ...text,

@@ -21,6 +21,7 @@ export function minimiseProviderText(
   credentialValues: readonly string[] = [],
   formatMoney?: ProviderMoneyFormatter,
   requireTypedFacts = false,
+  protectedValues: readonly string[] = [],
 ): {
   readonly system: string;
   readonly messages: readonly { readonly role: 'user' | 'assistant'; readonly text: string }[];
@@ -38,6 +39,7 @@ export function minimiseProviderText(
     credentialValues,
     formatMoney,
     requireTypedFacts,
+    protectedValues,
   );
   if (projection === null) return null;
   return {
@@ -54,11 +56,14 @@ function minimiseSystemText(
   initialKnown: readonly string[],
   formatMoney: ProviderMoneyFormatter | undefined,
   requireTypedFacts: boolean,
+  protectedValues: readonly string[],
 ): { readonly system: string; readonly known: readonly RegExp[] } | null {
   const offset = system.lastIndexOf(SUPPORT_PROVIDER_FACTS_MARKER);
   const credentials = knownValueMatchers(initialKnown);
+  const scopedValues = knownValueMatchers(protectedValues);
+  const locallyKnown = [...credentials, ...scopedValues];
   if (offset === -1)
-    return { system: screenWithKnownValues(system, credentials).text, known: credentials };
+    return { system: screenWithKnownValues(system, locallyKnown).text, known: locallyKnown };
 
   const prefix = system.slice(0, offset);
   const json = system.slice(offset + SUPPORT_PROVIDER_FACTS_MARKER.length);
@@ -76,7 +81,7 @@ function minimiseSystemText(
     }
     const known = context.success
       ? [
-          ...credentials,
+          ...locallyKnown,
           ...knownValueMatchers(
             [
               context.data.customer?.username,
@@ -89,9 +94,9 @@ function minimiseSystemText(
             ].filter((value): value is string => typeof value === 'string'),
           ),
         ]
-      : credentials;
+      : locallyKnown;
     const safeAmounts = new Set<object>();
-    const credentialCheck = knownValueMatchers(initialKnown, true);
+    const amountCheck = [...knownValueMatchers(initialKnown, true), ...scopedValues];
     if (context.success) {
       const { customer, services, orders, payments, catalogue, addons } = context.data;
       if (customer !== null) {
@@ -120,8 +125,8 @@ function minimiseSystemText(
         if (amount.amountMinor.length > 12) return null;
         const formatted = formatMoney?.(money(BigInt(amount.amountMinor), amount.currency));
         if (
-          (formatted !== undefined && matchesKnownValue(formatted, credentialCheck)) ||
-          matchesKnownValue(amount.amountMinor, credentialCheck)
+          (formatted !== undefined && matchesKnownValue(formatted, amountCheck)) ||
+          matchesKnownValue(amount.amountMinor, amountCheck)
         )
           return null;
         return { amountMinor: amount.amountMinor, currency: amount.currency, formatted };

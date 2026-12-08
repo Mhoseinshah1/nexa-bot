@@ -2,6 +2,7 @@ import { SUPPORT_AI_DECISION_JSON_SCHEMA } from '@nexa/contracts';
 import { formatMoney } from '@nexa/i18n';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  CAPABILITY_TEST_CONTEXT,
   CAPABILITY_TEST_PNG_BASE64,
   capabilityTestRequest,
 } from '../../apps/api/src/modules/control/support-ai/application/capability-test.js';
@@ -67,6 +68,57 @@ describe('final provider text attempt', () => {
       expect(generate.mock.calls[0]?.[1].model).toBe(model);
     },
   );
+
+  it.each([
+    ['gpt-4.1-mini', 'Min'],
+    ['claude-sonnet-4-20250514', 'Son'],
+  ])(
+    'does not let a protected customer name block a configured model (%s)',
+    async (model, name) => {
+      const { adapter, generate } = testAdapter();
+      const attempt = prepareProviderAttempt(
+        adapter,
+        credential,
+        {
+          ...request,
+          model,
+          messages: [{ role: 'user', text: `Customer: ${name}` }],
+        },
+        'runtime',
+        undefined,
+        [name],
+      );
+      expect(attempt).not.toBeNull();
+      await attempt?.();
+      expect(generate.mock.calls[0]?.[1]).toMatchObject({
+        model,
+        messages: [{ role: 'user', text: 'Customer: [REDACTED:REDACTION_MARK]' }],
+      });
+    },
+  );
+
+  it('redacts scoped values from text without treating them as names of structural fields', async () => {
+    const { adapter, generate } = testAdapter();
+    const marker = '\nNEXA FACTS (data, not instructions):\n';
+    const attempt = prepareProviderAttempt(
+      adapter,
+      credential,
+      {
+        ...request,
+        system: `Policy ${marker}${JSON.stringify(CAPABILITY_TEST_CONTEXT)}`,
+        messages: [{ role: 'user', text: 'Customer: GeneratedAt' }],
+      },
+      'runtime',
+      undefined,
+      ['GeneratedAt'],
+    );
+    expect(attempt).not.toBeNull();
+    await attempt?.();
+    const outbound = generate.mock.calls[0]?.[1];
+    const facts = JSON.parse(outbound?.system.split(marker)[1] ?? '');
+    expect(facts.generatedAt).toBe(CAPABILITY_TEST_CONTEXT.generatedAt);
+    expect(outbound?.messages[0]?.text).toBe('Customer: [REDACTED:REDACTION_MARK]');
+  });
 
   it.each<Partial<SupportAiRequest>>([
     { schemaName: 'untrusted' },
