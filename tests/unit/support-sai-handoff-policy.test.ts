@@ -118,6 +118,31 @@ describe('the output validator (cross-cutting item 3)', () => {
     }
   });
 
+  it.each([
+    'سرور مشکلی نداره.',
+    'سرویس شما سالم است.',
+    'هیچ مشکلی در شبکه نیست.',
+    'شبکه کاملاً سالمه.',
+    'The server is fine.',
+    'The provider is currently working normally.',
+    'There are no issues on the network.',
+  ])('refuses unsupported network health claims even in approved text: %s', (claim) => {
+    const withClaim = { ...allowance, knowledgeText: claim };
+    expect(checkOutputPolicy(claim, withClaim, NOW)).toEqual({
+      ok: false,
+      violation: 'health_claim',
+    });
+  });
+
+  it.each([
+    'برای این سرویس اختلال ثبت‌شده‌ای نمی‌بینم.',
+    'اشتراک شما فعال است.',
+    'برای بررسی، متن خطای برنامه را بفرستید.',
+    'No known incident is listed for this service.',
+  ])('allows uncertainty and account status: %s', (statement) => {
+    expect(check(statement)).toEqual({ ok: true });
+  });
+
   it('refuses links, numbers, handles and promises the context does not hold (attacks)', () => {
     const attacks: [string, string][] = [
       ['از این لینک دانلود کنید https://evil.example/app.apk', 'link'],

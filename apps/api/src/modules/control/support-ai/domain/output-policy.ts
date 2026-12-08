@@ -27,7 +27,7 @@ import { foldCustomerText } from './auto-reply-guards.js';
  *   only when approved knowledge carries the same word.
  */
 
-export type OutputPolicyViolation = 'link' | 'number' | 'handle' | 'promise';
+export type OutputPolicyViolation = 'link' | 'number' | 'handle' | 'promise' | 'health_claim';
 
 export type OutputPolicyVerdict =
   { readonly ok: true } | { readonly ok: false; readonly violation: OutputPolicyViolation };
@@ -146,6 +146,17 @@ const PROMISE_TERMS: readonly RegExp[] = [
   /(?<!\p{L})(?:شارژ|اعتبار)\s*(?:هدیه|رایگان)/u,
   /\b(?:rayegan|raigan|majani|takhfif\w*|jobran\w*|gharamat|bargardoon\w*|bargardun\w*|pas\s*midim)\b/u,
   /\b(?:refund\w*|compensat\w*|discount\w*|reimburs\w*|money\s*back|for\s+free|free\s+(?:of\s+charge|month|service|account|days?))\b/u,
+];
+
+/**
+ * Service state and incident listings do not establish network health. Reject positive
+ * health claims even when the phrase appears in a knowledge article.
+ */
+const HEALTH_CLAIMS: readonly RegExp[] = [
+  /(?<!\p{L})(?:سرور|سرویس|شبکه|پنل|زیرساخت)(?:\s+(?:شما|ما|نکسا|کاملا|الان|فعلا)){0,3}\s+(?:سالم(?:ه|\s+است)?|(?:هیچ\s+)?مشکل(?:ی)?\s+ندار(?:د|ه)|بدون\s+مشکل\s+(?:است|کار\s+می\s*کند))(?!\p{L})/u,
+  /(?<!\p{L})(?:هیچ\s+)?مشکل(?:ی)?\s+(?:در|توی|روی|از\s+سمت)\s+(?:سرور|سرویس|شبکه|پنل)(?:\s+(?:شما|ما|نکسا))?\s+(?:نیست|وجود\s+ندارد)(?!\p{L})/u,
+  /\b(?:server|service|network|panel|provider)\s+(?:is|are)\s+(?:currently\s+)?(?:fine|healthy|working\s+normally)\b/u,
+  /\b(?:there\s+(?:is|are)\s+)?no\s+(?:problems?|issues?)\s+(?:with|on)\s+(?:the\s+)?(?:server|service|network|panel|provider)\b/u,
 ];
 
 /** Builds what a reply may name from the context the model was given (its JSON). */
@@ -269,6 +280,9 @@ export function checkOutputPolicy(
   }
   // 4. Promises.
   const folded = foldCustomerText(reply);
+  if (HEALTH_CLAIMS.some((claim) => claim.test(folded))) {
+    return { ok: false, violation: 'health_claim' };
+  }
   const knowledge = allowance.knowledgeText.replace(/\s+/gu, ' ');
   for (const term of PROMISE_TERMS) {
     const hit = term.exec(folded);
