@@ -46,6 +46,7 @@ import type { SupportContextBuilder } from '../../../commerce/support-context/ap
 import type { DrizzleSupportAiConfigRepository } from '../../support-ai/infrastructure/drizzle-support-ai.repository.js';
 import { findDuplicate, normalizeTitle, titleKeys } from '../domain/dedupe.js';
 import { learningSystemPrompt, learningUserMessage } from '../domain/learning-prompt.js';
+import { scrubSensitive } from '../domain/scrubber.js';
 import { normalizePersian } from '../../../commerce/support-context/domain/persian-text.js';
 import { SUPPORT_KNOWLEDGE_REVIEW_PERMISSION } from './support-knowledge.service.js';
 import { readSupportTranscript } from '../../support-ai/application/support-transcript.js';
@@ -606,7 +607,12 @@ export class SupportLearningService implements HandbackLearningTrigger {
     if (proposal.proposal === 'NONE') return this.finish(scope, job.id, 'DONE', 'declined');
 
     // The second scrub: over everything the model wrote, the rationale included.
-    const redact = (value: string) => screenProviderText(value.trim(), protectedValues);
+    const redact = (value: string) => {
+      const text = value.trim();
+      const screened = screenProviderText(text, protectedValues);
+      // Provider normalization is for detection. Keep the approved Persian rendering intact.
+      return screened.detected ? screened : scrubSensitive(text);
+    };
     const title = redact(proposal.title);
     const bodyText = redact(proposal.body);
     const rationale = redact(proposal.rationale);
