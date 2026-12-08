@@ -8236,6 +8236,7 @@ export function createContainer(
     opsLog,
     clock,
     ids,
+    formatMoney: (value) => supportFactFormatter.money(value),
   });
 
   /*
