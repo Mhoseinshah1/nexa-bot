@@ -27,7 +27,6 @@ import type {
   SupportContextReader,
   SupportIncidentFact,
   SupportOrderFact,
-  SupportPaymentFact,
   SupportServiceCardFact,
 } from '../application/ports.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
