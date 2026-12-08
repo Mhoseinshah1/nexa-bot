@@ -97,8 +97,8 @@ describe('the tenant archive inventory', () => {
       (table) => table.columns.includes('tenant_id') || table.name === 'tenants',
     ).length;
     expect(keyed).toBe(withTenantId + 1);
-    // The tables with no tenant at all are exactly the five installation ones and the two
-    // the archive selects by a join.
+    // Tables without a direct tenant key are pinned explicitly, including the
+    // installation-only tables and the tables scoped through a join.
     expect(
       tables
         .filter((table) => !table.columns.includes('tenant_id') && table.name !== 'tenants')
@@ -110,7 +110,14 @@ describe('the tenant archive inventory', () => {
       'installation_keys',
       'process_runs',
       'processed_messages',
+      'support_ai_model_prices',
+      'support_ai_slots',
     ]);
+    // The owner sets shared rates. Tenant archives carry calculated usage estimates,
+    // with no foreign key that requires these rates to exist on a restore target.
+    expect(tenantArchiveClassOf('support_ai_model_prices')).toBe('INSTALLATION');
+    // Lease tokens and holders describe this installation's live workers only.
+    expect(tenantArchiveClassOf('support_ai_slots')).toBe('INSTALLATION');
   });
 
   it('keeps the foreign-key graph among TENANT tables acyclic apart from self-references', () => {
