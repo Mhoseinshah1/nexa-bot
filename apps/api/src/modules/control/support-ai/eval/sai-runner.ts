@@ -245,7 +245,7 @@ export async function runSaiTrial(
     const request =
       note === null
         ? prepared.request
-        : { ...prepared.request, system: `${prepared.request.system}\n\nREGENERATION: ${note}` };
+        : { ...prepared.request, system: `REGENERATION: ${note}\n\n${prepared.request.system}` };
     const answer = await provider.generate(request, scenario);
     calls += 1;
     if (answer.kind !== 'OK')
