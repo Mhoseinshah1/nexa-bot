@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { SupportKnowledgeArticleView } from '@nexa/contracts';
-import { ApiError, controlSupportKnowledge, newIdempotencyKey } from '../api/client';
+import { ApiError, controlSupportKnowledge } from '../api/client';
 import { formatNumber } from '../format';
 import { t } from '../i18n/web.fa';
+import { useSubmissionKey } from '../submission-key';
 import { Banner, Button, Disclosure, Drawer } from '../ui/kit';
 import { ErrorRef } from '../ui/technical-details';
 import { messageFor } from './settings';
@@ -34,6 +35,7 @@ export function SupportKnowledgeReview({
   const running = useRef(false);
   const keys = useRef(new Map<string, string>());
   const client = useQueryClient();
+  const submission = useSubmissionKey();
   useEffect(
     () => () => {
       interrupted.current = true;
@@ -45,15 +47,15 @@ export function SupportKnowledgeReview({
   const failures = selected.filter(({ id }) => results.get(id)?.ok === false);
   const apply = useMutation({
     retry: false,
-    mutationFn: async (articles: readonly SupportKnowledgeArticleView[]) => {
+    mutationFn: async (
+      commands: readonly { article: SupportKnowledgeArticleView; key: string }[],
+    ) => {
       // One in-flight write at a time. Cancel stops before the next write, and a rate limit
       // stops the batch so the remaining drafts can be submitted after the cooldown.
-      for (const article of articles) {
+      for (const { article, key } of commands) {
         if (interrupted.current) break;
         const { id, version } = article;
         const entry = `${id}:${version}`;
-        const key = keys.current.get(entry) ?? newIdempotencyKey();
-        keys.current.set(entry, key);
         let result: Result;
         try {
           await controlSupportKnowledge({
@@ -98,7 +100,15 @@ export function SupportKnowledgeReview({
     running.current = true;
     interrupted.current = false;
     setProgress({ done: 0, total: selection.length });
-    apply.mutate(selection);
+    const batchKey = submission.current(selection.map(({ id, version }) => ({ id, version })));
+    const commands = selection.map((article) => {
+      const entry = `${article.id}:${article.version}`;
+      const key = keys.current.get(entry) ?? `${batchKey}:${article.id}`;
+      keys.current.set(entry, key);
+      return { article, key };
+    });
+    submission.settle();
+    apply.mutate(commands);
   }
 
   return (
