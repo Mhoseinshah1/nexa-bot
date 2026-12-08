@@ -13,7 +13,10 @@ export function providerModelIsSafe(model: string): boolean {
   if (model.length > SUPPORT_AI_LIMITS.modelIdChars || !/^[A-Za-z0-9._:/-]+$/u.test(model)) {
     return false;
   }
-  return minimiseProviderText({ system: model, messages: [] })?.system === model;
+  // Published IDs may end with a dated revision. Keep the date on the request but check
+  // the rest of the routing value for secret-like shapes.
+  const family = model.replace(/-(?:20\d{2}-[01]\d-[0-3]\d|20\d{2}[01]\d[0-3]\d)$/u, '');
+  return family !== '' && minimiseProviderText({ system: family, messages: [] })?.system === family;
 }
 
 /** Final boundary for callers that send text only. Refuses an unrecognised schema or media. */

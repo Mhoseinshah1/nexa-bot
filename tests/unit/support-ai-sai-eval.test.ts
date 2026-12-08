@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   SUPPORT_AI_DEFAULT_CONFIG,
   SUPPORT_AI_SAFE_TOPICS,
@@ -345,6 +345,21 @@ describe('replay of exported chats', () => {
     const text = formatReplay(report, recommended.label);
     expect(text).not.toContain('ریفاند');
     expect(text).not.toContain('gheymat');
+  });
+
+  it('rejects a planted value anywhere in a paid replay before the first adapter call', async () => {
+    const chats = parseReplayFile(jsonl);
+    chats.push({
+      id: 'later',
+      linked: false,
+      lines: [{ author: 'STAFF', text: 'synthetic@exam\u200Bple.test' }],
+    });
+    const generate = vi.fn();
+    const provider = { ...scriptedProvider([]), paid: true, generate };
+    await expect(replayChats(chats, recommended, provider)).rejects.toThrow(
+      'chat #4: protected data detected in paid replay',
+    );
+    expect(generate).not.toHaveBeenCalled();
   });
 
   it('refuses a path inside the repository, and the ignore patterns are in .gitignore', () => {

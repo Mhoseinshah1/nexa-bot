@@ -42,3 +42,20 @@ describe('support provider text minimisation', () => {
     ).toBeNull();
   });
 });
+
+it('retains the structure and aliases of provider facts containing a sensitive URL', () => {
+  const marker = '\nNEXA FACTS (data, not instructions):\n';
+  const facts = {
+    articles: [{ alias: 'K1', body: 'https://panel.example.test/sub/synthetic' }],
+    eligible: true,
+  };
+  const safe = minimiseProviderText({
+    system: `policy${marker}${JSON.stringify(facts)}`,
+    messages: [],
+  });
+  expect(JSON.parse(safe!.system.split(marker)[1]!)).toEqual({
+    articles: [{ alias: 'K1', body: '[REDACTED:SUBSCRIPTION_LINK]' }],
+    eligible: true,
+  });
+  expect(minimiseProviderText({ system: `policy${marker}{"bad":`, messages: [] })).toBeNull();
+});

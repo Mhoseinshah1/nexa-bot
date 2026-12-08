@@ -50,10 +50,20 @@ describe('final provider text attempt', () => {
     expect(outbound?.jsonSchema).toBe(SUPPORT_AI_DECISION_JSON_SCHEMA);
   });
 
+  it.each(['gpt-4o-2024-08-06', 'claude-sonnet-4-20250514'])(
+    'preserves dated model routing identifiers (%s)',
+    async (model) => {
+      const { adapter, generate } = testAdapter();
+      await generateProviderText(adapter, credential, { ...request, model });
+      expect(generate.mock.calls[0]?.[1].model).toBe(model);
+    },
+  );
+
   it.each<Partial<SupportAiRequest>>([
     { schemaName: 'untrusted' },
     { jsonSchema: { description: 'synthetic@example.test' } },
     { model: 'sk-fixture1234567890' },
+    { model: 'sk-fixture1234567890-2024-08-06' },
     { model: 'https://fake.example.test/arbitrary' },
     {
       messages: [
