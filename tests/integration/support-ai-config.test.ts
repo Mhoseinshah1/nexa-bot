@@ -92,7 +92,7 @@ const DECISION = {
   summary: 'مشتری نمی‌تواند وصل شود.',
   intent: 'رفع مشکل اتصال',
 };
-const decided = (output: unknown = DECISION): SupportAiOutcome => ({
+const decided = (output: unknown = DECISION): Extract<SupportAiOutcome, { outcome: 'OK' }> => ({
   outcome: 'OK',
   output,
   usage: { inputTokens: 900, outputTokens: 120 },
