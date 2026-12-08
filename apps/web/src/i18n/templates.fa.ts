@@ -291,6 +291,8 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   botLink: 'لینک شروع ربات',
   // Phase 4 PR-3: the customer's own subscription link the support AI sends.
   link: 'لینک اشتراک',
+  plan: 'نام طرح خریداری‌شده',
+  validity: 'مدت اعتبار خرید',
   // Track 3 §2: a panel's connection-file caption variables.
   volume_total: 'حجم کل',
   volume_used: 'حجم مصرف‌شده',
