@@ -11,7 +11,6 @@ const constraints = [
   ['support_ai_runs', 'support_ai_runs_channel_check'],
   ['support_ai_runs', 'support_ai_runs_route_check'],
   ['support_ai_runs', 'support_ai_runs_usage_detail_nonnegative_check'],
-  ['support_ai_runs', 'support_ai_runs_price_id_support_ai_model_prices_id_fk'],
   ['support_ai_runs', 'support_ai_runs_cost_shape_check'],
 ] as const;
 

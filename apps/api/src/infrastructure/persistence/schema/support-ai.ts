@@ -331,7 +331,8 @@ export const supportAiRuns = pgTable(
     channel: text('channel'),
     route: text('route'),
     estimatedCostMicros: bigint('est_cost_micros', { mode: 'bigint' }),
-    priceId: uuid('price_id').references(() => supportAiModelPrices.id),
+    // Historical estimate provenance travels with tenant archives, while rates stay installation-wide.
+    priceId: uuid('price_id'),
     outcome: text('outcome').notNull(),
     failureCode: text('failure_code'),
     /**

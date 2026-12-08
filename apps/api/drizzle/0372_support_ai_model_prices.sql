@@ -42,7 +42,6 @@ CREATE TABLE "support_ai_model_prices" (
 ALTER TABLE "support_ai_runs" ADD COLUMN "est_cost_micros" bigint;--> statement-breakpoint
 ALTER TABLE "support_ai_runs" ADD COLUMN "price_id" uuid;--> statement-breakpoint
 CREATE UNIQUE INDEX "support_ai_model_prices_effective_idx" ON "support_ai_model_prices" USING btree ("provider","model","effective_from" DESC NULLS LAST);--> statement-breakpoint
-ALTER TABLE "support_ai_runs" ADD CONSTRAINT "support_ai_runs_price_id_support_ai_model_prices_id_fk" FOREIGN KEY ("price_id") REFERENCES "public"."support_ai_model_prices"("id") ON DELETE no action ON UPDATE no action NOT VALID;--> statement-breakpoint
 ALTER TABLE "support_ai_runs" ADD CONSTRAINT "support_ai_runs_cost_shape_check" CHECK (est_cost_micros IS NULL OR (price_id IS NOT NULL AND est_cost_micros >= 0)) NOT VALID;
 --> statement-breakpoint
 -- Application roles may estimate from the registry. Only the installation database owner may edit it.
