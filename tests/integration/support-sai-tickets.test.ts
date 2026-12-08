@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_SAFE_TOPICS,
+  TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   isNexaError,
   systemJobActor,
   type ActorContext,
@@ -1113,6 +1114,40 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     const [message] = await aiMessages(ticketId);
     expect(message?.body).toContain('DKV23456');
     expect(message?.body).not.toContain('RVW23456');
+  });
+
+  it('holds a ticket for staff when its explicitly selected TonPays review is overdue', async () => {
+    await enable();
+    await setSetting(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 30);
+    const started = new Date(Date.now() - 31 * 60_000);
+    const until = new Date(started.getTime() + 86_400_000);
+    await db().execute(sql`
+      INSERT INTO payments
+        (id, tenant_id, customer_id, method, state, amount, currency, reference, code,
+          gateway_provider, expires_at, provider_review_started_at, provider_review_until)
+      VALUES
+        (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId}, 'GATEWAY', 'PENDING',
+          250000, 'IRT', 'ticket-review', 'TNP23456', 'TONPAYS_TELEGRAM',
+          NOW() + INTERVAL '1 hour', ${started}, ${until})
+    `);
+    const status = {
+      ...answer,
+      topic: 'PAYMENT_STATUS',
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+
+    const ticketId = await run('وضعیت پرداخت با کد پیگیری TNP23456 چیست؟', status);
+
+    expect(await jobs(ticketId)).toMatchObject([
+      {
+        outcome: 'guard_handoff_topic',
+        handoff_reason: 'HANDOFF_TOPIC',
+        tool_action: 'PAYMENT_STATUS',
+      },
+    ]);
+    expect(await hold(ticketId)).toMatchObject({ state: 'HANDOFF_REQUIRED', handoff_kind: 'HARD' });
+    expect(await aiMessages(ticketId)).toEqual([]);
   });
 
   it('with the tools off the same answer is a hard handoff, as before', async () => {

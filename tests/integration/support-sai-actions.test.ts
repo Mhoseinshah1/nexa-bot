@@ -1223,6 +1223,54 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).not.toContain('STA23456');
   });
 
+  it('uses the changed TonPays estimate for ordinary status and hands off an overdue review once', async () => {
+    const estimateKey = TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY;
+    const setEstimate = async (value: number) => {
+      const current = await ctx.container.settingsService.get(tenantA, owner, estimateKey);
+      await ctx.container.settingsService.set(tenantA, owner, {
+        key: estimateKey,
+        value,
+        expectedVersion: current.version,
+        idempotencyKey: key('review-estimate'),
+      });
+    };
+    await setEstimate(30);
+    await payment({
+      state: 'PENDING',
+      code: 'TNP23456',
+      gateway: 'TONPAYS_TELEGRAM',
+      receiptAgeMinutes: 12,
+    });
+    const status = {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+    const id = await turn('وضعیت پرداخت با کد پیگیری TNP23456 چیست؟', status);
+    await deliver();
+    expect(await outcomes(id)).toEqual(['sent']);
+    expect(transport.sent[0]?.text).toContain('۳۰');
+    await setEstimate(5);
+
+    await turn('لطفاً وضعیت پرداخت با کد پیگیری TNP23456 را بررسی کنید', {
+      ...status,
+      replyText: 'نتیجهٔ پیگیری:',
+    });
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent', 'handoff_payment_checked']);
+    expect(await conversation(id)).toMatchObject({
+      state: 'HANDOFF_REQUIRED',
+      handoffKind: 'HARD',
+    });
+    expect((await lastEscalation(id))?.summary).toContain('5 min');
+    expect(transport.sent).toHaveLength(2);
+    expect(transport.sent[1]?.text).toContain('گذشته');
+    expect(transport.sent[1]?.text).not.toContain('نتیجهٔ پیگیری:');
+  });
+
   it('tools off: the same payment-status question hands off as before', async () => {
     tools = { actions: false, label: false, feedback: true };
     const id = await turn('وضعیت پرداخت من چیه؟', {

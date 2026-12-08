@@ -1127,7 +1127,7 @@ export class SupportAutoReplyService {
           serviceLabels: extra.citedLabels,
         },
       );
-      const { verdict: preflight } = await this.preflight(
+      const { verdict: preflight, trigger } = await this.preflight(
         scope,
         job,
         job.conversationId,
@@ -1136,6 +1136,7 @@ export class SupportAutoReplyService {
         now,
         tx,
       );
+      const tools = await this.toolSettings(scope, tx);
       const recheck: AutoVerdict = !preflight.pass
         ? preflight
         : autoDecisionGuards({
@@ -1143,7 +1144,7 @@ export class SupportAutoReplyService {
             config,
             flags,
             // Phase 4 PR-3: the switch as it is NOW, read in this transaction.
-            actionsEnabled: (await this.toolSettings(scope, tx)).actions,
+            actionsEnabled: tools.actions,
             ...grounding,
             clarifyingStreak: await this.deps.jobs.clarifyingStreak(
               scope,
@@ -1221,17 +1222,77 @@ export class SupportAutoReplyService {
           extra.tool === undefined ? {} : { toolAction: extra.tool.toolAction },
         );
       }
+      let message = extra.message;
+      if (extra.tool?.toolAction === 'PAYMENT_STATUS') {
+        const customerId = conversation?.customerId ?? null;
+        const fresh =
+          customerId === extra.tool.paymentStatus?.customerId
+            ? await this.preparer.preparePaymentStatus(scope, customerId, trigger?.text ?? null, tx)
+            : null;
+        if (fresh === null) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+            decision,
+            produced,
+            now,
+            tx,
+            null,
+            { toolAction: 'PAYMENT_STATUS' },
+          );
+        }
+        const paymentStatus = fresh.paymentStatus;
+        if (
+          paymentStatus?.overdueSummary != null &&
+          paymentStatus.paymentId === extra.tool.paymentStatus?.paymentId &&
+          fresh.extra !== null
+        ) {
+          return this.handOffChecked(
+            scope,
+            job,
+            PAYMENT_CHECKED,
+            decision,
+            produced,
+            now,
+            tx,
+            null,
+            {
+              summary: paymentStatus.overdueSummary.slice(0, BUSINESS_ESCALATION_SUMMARY_MAX),
+              kind: 'HARD',
+              toolAction: 'PAYMENT_STATUS',
+              notice: { body: fresh.extra, buttons: null },
+            },
+          );
+        }
+        const refreshed = await this.composeMessage(scope, tools, {
+          reply: decision.replyText,
+          extra: fresh.extra,
+          actionButton: null,
+          feedback: tools.feedback && decision.decision === 'REPLY',
+        });
+        if (refreshed === 'TOO_LONG') {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('reply_bounds', 'REPLY_OUT_OF_BOUNDS'),
+            decision,
+            produced,
+            now,
+            tx,
+          );
+        }
+        message = refreshed ?? undefined;
+      }
       const queued = await this.deps.control.enqueueAutoSend(
         scope,
         {
           conversationId: job.conversationId,
           controlEpoch: job.controlEpoch ?? -1,
-          text: extra.message?.text ?? decision.replyText.trim(),
+          text: message?.text ?? decision.replyText.trim(),
           idempotencyKey: `support-ai:auto:${job.id}`,
           now,
-          ...(extra.message === undefined
-            ? {}
-            : { id: extra.message.rowId, buttons: extra.message.buttons }),
+          ...(message === undefined ? {} : { id: message.rowId, buttons: message.buttons }),
         },
         tx,
       );

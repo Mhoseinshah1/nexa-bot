@@ -24,6 +24,12 @@ export interface PreparedTool {
   readonly toolAction: Exclude<SupportAiActionKind, 'NONE'>;
   /** Server text placed under the model's reply (a link, payment lines); never the model's. */
   readonly extra: string | null;
+  /** Server-side evidence retained for the final transactional status read. */
+  readonly paymentStatus?: {
+    readonly customerId: string;
+    readonly paymentId: string | null;
+    readonly overdueSummary: string | null;
+  };
   /** Whether `extra` goes through the output validator with the reply (a subscription link). */
   readonly validated: boolean;
   /** The links the validator may let through for THIS reply: the customer's own link only. */
@@ -162,27 +168,8 @@ export class SupportToolPreparer {
           linkSent: { serviceId: plan.serviceId, username: subscription.username, link: null },
         };
       }
-      case 'payment_status': {
-        if (customerId === null) return null;
-        const selection = paymentReferencesFrom(customerText);
-        const payments = await this.paymentsForSelection(scope, customerId, selection);
-        const extra =
-          selection.supplied && payments.length !== 1
-            ? await this.render(scope, keys.paymentNotFound)
-            : payments.length === 0
-              ? await this.render(scope, keys.paymentStatusNone)
-              : await this.paymentLines(scope, payments);
-        if (extra === null) return null;
-        // Server facts (codes, amounts): never the model's words, so not the validator's.
-        return {
-          toolAction: 'PAYMENT_STATUS',
-          extra,
-          validated: false,
-          allowLinks: [],
-          button: null,
-          linkSent: null,
-        };
-      }
+      case 'payment_status':
+        return this.preparePaymentStatus(scope, customerId, customerText);
       case 'deep_link': {
         if (botUsername === null) return null;
         let flow = plan.flow;
@@ -228,6 +215,45 @@ export class SupportToolPreparer {
     }
   }
 
+  async preparePaymentStatus(
+    scope: ScopeContext,
+    customerId: string | null,
+    customerText: string | null,
+    tx?: TransactionScope,
+  ): Promise<PreparedTool | null> {
+    if (customerId === null || this.deps.reader === undefined) return null;
+    const selection = paymentReferencesFrom(customerText);
+    const payments = await this.paymentsForSelection(scope, customerId, selection, tx);
+    const keys = SUPPORT_AI_TEMPLATE_KEYS;
+    const extra =
+      selection.supplied && payments.length !== 1
+        ? await this.render(scope, keys.paymentNotFound, {}, tx)
+        : payments.length === 0
+          ? await this.render(scope, keys.paymentStatusNone, {}, tx)
+          : await this.paymentLines(scope, payments, tx);
+    if (extra === null) return null;
+    const selected = payments.length === 1 ? payments[0] : undefined;
+    const estimate = selected?.reviewEstimate;
+    const waitedMs = this.reviewWaitMs(estimate?.startedAt);
+    const overdue =
+      estimate !== undefined && waitedMs !== null && waitedMs > estimate.minutes * 60_000;
+    return {
+      toolAction: 'PAYMENT_STATUS',
+      extra,
+      paymentStatus: {
+        customerId,
+        paymentId: selected?.paymentId ?? null,
+        overdueSummary: overdue
+          ? `${estimate.startedAt.toISOString()} · ${estimate.minutes} min · ${extra}`
+          : null,
+      },
+      validated: false,
+      allowLinks: [],
+      button: null,
+      linkSent: null,
+    };
+  }
+
   /** A supplied reference never falls back to another payment or to a recent list. */
   async paymentsForSelection(
     scope: ScopeContext,
@@ -245,27 +271,48 @@ export class SupportToolPreparer {
     return reader.paymentsForCheck(scope, customerId, { code }, tx);
   }
 
+  private reviewWaitMs(startedAt: Date | undefined): number | null {
+    if (startedAt === undefined) return null;
+    const elapsed = this.deps.clock.now().getTime() - startedAt.getTime();
+    return Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null;
+  }
+
   /** Render the scoped estimate locally from the recorded acknowledgement. */
   async paymentReviewGuidance(
     scope: ScopeContext,
     payment: PaymentCheckFact,
+    tx?: TransactionScope,
   ): Promise<string | null> {
     const estimate = payment.reviewEstimate;
     if (estimate === undefined) return null;
-    const elapsed = this.deps.clock.now().getTime() - estimate.startedAt.getTime();
-    if (!Number.isFinite(elapsed) || elapsed < 0) return null;
+    const elapsed = this.reviewWaitMs(estimate.startedAt);
+    if (elapsed === null) return null;
     if (elapsed > estimate.minutes * 60_000) {
-      return this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentReviewExceeded);
+      return this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentReviewExceeded, {}, tx);
     }
-    return this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentReviewEstimate, {
-      minutes: new Intl.NumberFormat('fa-IR').format(estimate.minutes),
-    });
+    return this.render(
+      scope,
+      SUPPORT_AI_TEMPLATE_KEYS.paymentReviewEstimate,
+      {
+        minutes: new Intl.NumberFormat('fa-IR').format(estimate.minutes),
+      },
+      tx,
+    );
   }
 
-  async paymentRefundLines(scope: ScopeContext, payment: PaymentCheckFact): Promise<string[]> {
+  async paymentRefundLines(
+    scope: ScopeContext,
+    payment: PaymentCheckFact,
+    tx?: TransactionScope,
+  ): Promise<string[]> {
     const lines: string[] = [];
     for (const refund of payment.refunds ?? []) {
-      const line = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentRefundStatus, refund);
+      const line = await this.render(
+        scope,
+        SUPPORT_AI_TEMPLATE_KEYS.paymentRefundStatus,
+        refund,
+        tx,
+      );
       if (line !== null) lines.push(line);
     }
     return lines;
@@ -275,20 +322,26 @@ export class SupportToolPreparer {
   private async paymentLines(
     scope: ScopeContext,
     payments: readonly PaymentCheckFact[],
+    tx?: TransactionScope,
   ): Promise<string | null> {
     const lines: string[] = [];
     for (const payment of payments) {
-      const line = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentStatusLine, {
-        code: payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
-        amount: payment.amount,
-        state: payment.stateLabel,
-        route: payment.route,
-      });
+      const line = await this.render(
+        scope,
+        SUPPORT_AI_TEMPLATE_KEYS.paymentStatusLine,
+        {
+          code: payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
+          amount: payment.amount,
+          state: payment.stateLabel,
+          route: payment.route,
+        },
+        tx,
+      );
       if (line === null) return null;
       lines.push(line);
-      const guidance = await this.paymentReviewGuidance(scope, payment);
+      const guidance = await this.paymentReviewGuidance(scope, payment, tx);
       if (guidance !== null) lines.push(guidance);
-      lines.push(...(await this.paymentRefundLines(scope, payment)));
+      lines.push(...(await this.paymentRefundLines(scope, payment, tx)));
     }
     return lines.join('\n');
   }

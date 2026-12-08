@@ -5,6 +5,7 @@ import {
   SUPPORT_AI_LINK_SENT_CODE,
   SUPPORT_AI_REFUSAL_LIMIT,
   SUPPORT_AI_SUSPICIOUS_PROBING_CODE,
+  SUPPORT_AI_SUMMARY_MAX_CHARS,
   SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS,
   SUPPORT_AI_AUTO_WINDOW,
   TICKET_MESSAGE_MAX_LENGTH,
@@ -704,12 +705,67 @@ export class SupportTicketAiService {
           { toolAction: tool?.toolAction ?? null },
         );
       }
+      let currentBody = body;
+      if (tool?.toolAction === 'PAYMENT_STATUS') {
+        const fresh =
+          ticket.customerId === tool.paymentStatus?.customerId
+            ? await this.preparer.preparePaymentStatus(
+                scope,
+                ticket.customerId,
+                trigger?.body ?? null,
+                tx,
+              )
+            : null;
+        if (fresh === null) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+            decision,
+            produced,
+            now,
+            tx,
+            { toolAction: 'PAYMENT_STATUS' },
+          );
+        }
+        const paymentStatus = fresh.paymentStatus;
+        if (
+          paymentStatus?.overdueSummary != null &&
+          paymentStatus.paymentId === tool.paymentStatus?.paymentId
+        ) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('handoff_topic', 'HANDOFF_TOPIC'),
+            {
+              ...decision,
+              summary: paymentStatus.overdueSummary.slice(0, SUPPORT_AI_SUMMARY_MAX_CHARS),
+            },
+            produced,
+            now,
+            tx,
+            { toolAction: 'PAYMENT_STATUS' },
+          );
+        }
+        currentBody = bodyOf(decision.replyText, fresh);
+        if (Array.from(currentBody).length > TICKET_MESSAGE_MAX_LENGTH) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('reply_bounds', 'REPLY_OUT_OF_BOUNDS'),
+            decision,
+            produced,
+            now,
+            tx,
+          );
+        }
+      }
       const posted = await this.deps.ticketService.postAiReply(
         scope as TenantContext,
         {
           ticketId: ticket.id,
           customerId: ticket.customerId,
-          body,
+          body: currentBody,
           jobId: job.id,
           now,
         },
