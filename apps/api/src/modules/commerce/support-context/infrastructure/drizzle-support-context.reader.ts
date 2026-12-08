@@ -60,8 +60,8 @@ export function underReviewCondition(): SQL {
 /**
  * TB3's customer-scoped reads, in PostgreSQL. One statement each; the tenant AND the
  * customer in every WHERE; newest first; bounded. Each SELECT names its columns, so a
- * column the payload does not carry is never even fetched — a payment's `reference`,
- * `external_reference` and notes, an order's quote and discount code.
+ * Payment references are kept in a memory-only reader for provider egress redaction.
+ * Notes, order quotes and discount codes are never fetched here.
  */
 @ScopeBound()
 export class DrizzleSupportContextReader implements SupportContextReader {
@@ -196,13 +196,16 @@ export class DrizzleSupportContextReader implements SupportContextReader {
     customerId: UserId,
     limit: number,
     reviewSince?: Date,
-  ): Promise<{ readonly items: readonly SupportPaymentFact[]; readonly anyUnderReview: boolean }> {
+  ): ReturnType<SupportContextReader['recentPayments']> {
     const tenantId = requireTenantId(scope);
     const underReview = underReviewCondition();
     const owned = and(eq(payments.tenantId, tenantId), eq(payments.customerId, customerId));
     const recent = this.db
       .select({
         id: payments.id,
+        code: payments.code,
+        reference: payments.reference,
+        externalReference: payments.externalReference,
         amountMinor: payments.amount,
         currency: payments.currency,
         method: payments.method,
@@ -234,6 +237,9 @@ export class DrizzleSupportContextReader implements SupportContextReader {
       )
       .limit(1);
     const [rows, anyRows] = await Promise.all([recent, flagged]);
+    const privateReferences = rows.flatMap(({ code, reference, externalReference }) =>
+      [code, reference, externalReference].filter((value): value is string => value !== null),
+    );
     return {
       items: rows.map((row) => ({
         id: row.id,
@@ -247,6 +253,7 @@ export class DrizzleSupportContextReader implements SupportContextReader {
         confirmedAt: row.confirmedAt,
       })),
       anyUnderReview: anyRows.length > 0,
+      ...(privateReferences.length === 0 ? {} : { protectedValues: () => privateReferences }),
     };
   }
 

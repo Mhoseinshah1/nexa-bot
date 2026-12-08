@@ -287,6 +287,7 @@ export class SupportContextBuilder {
       [
         customer.phoneNumber,
         customer.lastName,
+        ...(payments.protectedValues?.() ?? []),
         ...services.flatMap((service) => [
           service.subscriptionUrl,
           service.subscriptionRef,

@@ -288,13 +288,17 @@ describe('TB3 — support context', () => {
     const other = await customer('900002');
     const mine = await liveService(me, panel);
     const theirs = await liveService(other, panel);
-    await payment(me, { state: 'CONFIRMED', minutesAgo: 10 });
-    await payment(other, { state: 'UNKNOWN', method: 'GATEWAY' });
+    const myPayment = await payment(me, { state: 'CONFIRMED', minutesAgo: 10 });
+    const otherPayment = await payment(other, { state: 'UNKNOWN', method: 'GATEWAY' });
     // Tenant B: a customer with the SAME Telegram id, and their rows.
     const panelB = await fxB.panel('b-panel');
     const meInB = await customer('900001', { tenant: 'B' });
     await liveService(meInB, panelB, { tenant: 'B' });
-    await payment(meInB, { tenant: tenantB, state: 'UNKNOWN', method: 'GATEWAY' });
+    const otherTenantPayment = await payment(meInB, {
+      tenant: tenantB,
+      state: 'UNKNOWN',
+      method: 'GATEWAY',
+    });
 
     const built = await ctx.container.supportContext.build(tenantA, me);
     const { payload } = built;
@@ -326,14 +330,26 @@ describe('TB3 — support context', () => {
     const [providerIds] = await rows<{ provider_client_id: string; subscription_ref: string }>(
       sql`SELECT provider_client_id, subscription_ref FROM services WHERE id = ${mine}`,
     );
-    expect(built.protectedValues?.()).toEqual(
+    const paymentIds = await rows<{ id: string; reference: string; code: string }>(
+      sql`SELECT id, reference, code FROM payments WHERE id IN (${myPayment}, ${otherPayment}, ${otherTenantPayment})`,
+    );
+    const mineProtected = paymentIds.find(({ id }) => id === myPayment);
+    const protectedValues = built.protectedValues?.();
+    expect(protectedValues).toEqual(
       expect.arrayContaining([
         PHONE,
         SUB_URL,
+        mineProtected?.reference,
+        mineProtected?.code,
+        EXT_REF,
         providerIds?.provider_client_id,
         providerIds?.subscription_ref,
       ]),
     );
+    for (const payment of paymentIds.filter(({ id }) => id !== myPayment)) {
+      expect(protectedValues).not.toContain(payment.reference);
+      expect(protectedValues).not.toContain(payment.code);
+    }
     expect(JSON.stringify(built)).not.toContain(SUB_URL);
     const json = JSON.stringify(payload);
     for (const secret of [
