@@ -14,6 +14,7 @@ import {
 import { SupportAssistService } from '../../apps/api/src/modules/control/support-ai/application/support-assist.service';
 import { AssistantLoop } from '../../apps/api/src/modules/control/support-ai/application/assistant-loop';
 import { SupportAiChain } from '../../apps/api/src/modules/control/support-ai/application/support-ai-chain';
+import { CAPABILITY_TEST_CONTEXT } from '../../apps/api/src/modules/control/support-ai/application/capability-test';
 import type {
   SupportAiAdapter,
   SupportAiRequest,
@@ -304,7 +305,11 @@ describe('Vision in Assist Mode (TB6)', () => {
       images,
       context: {
         build: async () => ({
-          json: '{"services":[]}',
+          json: JSON.stringify({
+            ...CAPABILITY_TEST_CONTEXT,
+            knowledge: [],
+            flags: { ...CAPABILITY_TEST_CONTEXT.flags, identityLinked: true },
+          }),
           aliases: new Map(),
           linked: true,
           flags: {
