@@ -9416,6 +9416,26 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.support.ai_payment_review_estimate',
+    description: 'Owner-configured TonPays Telegram receipt review estimate, without a guarantee.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'minutes',
+        type: 'STRING',
+        description: 'The estimated number of minutes after the provider acknowledged the receipt.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.support.ai_payment_review_exceeded',
+    description: 'A TonPays Telegram receipt is still pending past its configured review estimate.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.support.ai_payment_status_line',
     description:
       'Phase 4 PR-3: one of the customer’s own latest payments, as the support AI reports it (payment_status): tracking code, amount, state and route, never a promise.',
@@ -9476,6 +9496,13 @@ export const TEMPLATES = [
         type: 'STRING',
         description: 'The amount, formatted.',
         required: true,
+        repeatable: false,
+      },
+      {
+        token: 'route',
+        type: 'STRING',
+        description: 'The locally recorded display name for this payment route.',
+        required: false,
         repeatable: false,
       },
     ],

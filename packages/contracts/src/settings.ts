@@ -530,12 +530,16 @@ export const BULK_READ_PER_CALL_DEFAULT = 500;
 export const BULK_READ_PER_WINDOW_DEFAULT = 2_000;
 export const BULK_READ_WINDOW_MINUTES_DEFAULT = 10;
 
+export const TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY =
+  'payment.tonpays_telegram.support_review_minutes';
+
 /**
  * Settings whose edit is a security decision, not configuration: writing one also requires
  * `settings.destructive` (CRITICAL), which the owner role holds and an operator with only
  * `settings.edit` does not. A key here is one that widens what the installation will reach.
  */
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
+  TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   OUTBOUND_PRIVATE_TARGETS_SETTING_KEY,
   // NEXA v096 PR-1: how far an import may depart from the plan the owner approved.
   LEGACY_IMPORT_DEMOTION_CAP_SETTING_KEYS.minServices,
@@ -1605,6 +1609,20 @@ export const SETTINGS = [
     schema: z.number().int().min(TONPAYS_CALLS_PER_MINUTE_MIN).max(TONPAYS_CALLS_PER_MINUTE_MAX),
     defaultValue: TONPAYS_TELEGRAM_CALLS_PER_MINUTE_DEFAULT,
     zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
+    description:
+      'Owner-configured support estimate for TonPays Telegram card-to-card receipt review. ' +
+      'A value from 1 to 30 is an approximate number of minutes after provider acknowledgement. ' +
+      'Zero leaves the estimate unset. Does not change payment deadlines or provider processing.',
+    schema: z.number().int().min(0).max(30),
+    defaultValue: 0,
+    zeroMeaning: 'DISABLES',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     configures: null,

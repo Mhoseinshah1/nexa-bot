@@ -1441,6 +1441,8 @@ export const SUPPORT_AI_PAYMENT_CHECK_WINDOW_DAYS = 14;
 export const SUPPORT_AI_TEMPLATE_KEYS = {
   subscriptionLink: 'bot.support.ai_subscription_link',
   filesInBot: 'bot.support.ai_files_in_bot',
+  paymentReviewEstimate: 'bot.support.ai_payment_review_estimate',
+  paymentReviewExceeded: 'bot.support.ai_payment_review_exceeded',
   paymentStatusLine: 'bot.support.ai_payment_status_line',
   paymentStatusNone: 'bot.support.ai_payment_status_none',
   paymentUnderReview: 'bot.support.ai_payment_under_review',
