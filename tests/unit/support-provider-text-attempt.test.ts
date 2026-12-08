@@ -199,7 +199,7 @@ it('projects checked business facts, formats verified prices, and removes known 
     ],
     supportAccounts: ['privatehandle'],
   };
-  const attempt = prepareProviderAttempt(
+  await generateProviderText(
     adapter,
     credential,
     {
@@ -207,11 +207,8 @@ it('projects checked business facts, formats verified prices, and removes known 
       system: `Tone mentions Localname${SUPPORT_PROVIDER_FACTS_MARKER}${JSON.stringify(context)}`,
       messages: [{ role: 'user', text: 'plaincustomer contacted privatehandle about HTTP 403' }],
     },
-    'text',
     formatMoney,
   );
-  expect(attempt).not.toBeNull();
-  await attempt?.();
   const result = generate.mock.calls[0]?.[1];
   expect(result).toBeDefined();
   const structured = JSON.parse(result?.system.split(SUPPORT_PROVIDER_FACTS_MARKER)[1] ?? '');

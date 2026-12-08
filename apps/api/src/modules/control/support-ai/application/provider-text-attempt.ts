@@ -86,8 +86,9 @@ export async function generateProviderText(
   adapter: SupportAiAdapter,
   credential: SupportAiCredential,
   request: SupportAiRequest,
+  formatMoney?: ProviderMoneyFormatter,
 ): Promise<SupportAiOutcome> {
-  const attempt = prepareProviderAttempt(adapter, credential, request);
+  const attempt = prepareProviderAttempt(adapter, credential, request, 'text', formatMoney);
   return attempt === null ? PROVIDER_EGRESS_BLOCKED : attempt();
 }
 
