@@ -650,6 +650,7 @@ export class SupportAiConfigService {
         model,
         () => adapter.generate(credential, capabilityTestRequest(config, model, true)),
         strict,
+        1,
       );
       answers.push(seen.outcome);
       const view = checkView('VISION', seen);
@@ -721,6 +722,7 @@ export class SupportAiConfigService {
     model: string,
     call: () => Promise<SupportAiOutcome>,
     validate?: (output: unknown) => DecisionParse,
+    imageCount = 0,
   ): Promise<{
     readonly outcome: SupportAiOutcome;
     readonly invalid: DecisionValidationFailure | null;
@@ -758,6 +760,10 @@ export class SupportAiConfigService {
       latencyMs,
       inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null,
+      usageDetail: usage,
+      imageCount,
+      callStartedAt: new Date(started),
+      channel: 'PROBE',
       outcome: recorded.outcome,
       failureCode:
         recorded.outcome === 'OK' || recorded.outcome === 'TIMEOUT' ? null : recorded.code,

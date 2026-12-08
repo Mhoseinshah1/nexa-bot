@@ -5,6 +5,7 @@ import type {
   SupportAiRequest,
 } from '../../modules/control/support-ai/application/ports.js';
 import {
+  providerTokenCount,
   aiHttpRequest,
   failureDetail,
   nonJsonSuccess,
@@ -275,16 +276,30 @@ function statusOutcome(
   };
 }
 
-function usageOf(raw: unknown): {
-  readonly inputTokens: number | null;
-  readonly outputTokens: number | null;
-} {
+function usageOf(raw: unknown) {
   const usage = (raw ?? {}) as Record<string, unknown>;
-  const pick = (value: unknown) =>
-    typeof value === 'number' && Number.isFinite(value) ? value : null;
+  const input = (usage.prompt_tokens_details ?? usage.input_tokens_details) as
+    { readonly cached_tokens?: unknown } | undefined;
+  const output = (usage.completion_tokens_details ?? usage.output_tokens_details) as
+    { readonly reasoning_tokens?: unknown } | undefined;
+  const inputTokens = providerTokenCount(usage.prompt_tokens ?? usage.input_tokens);
+  const outputTokens = providerTokenCount(usage.completion_tokens ?? usage.output_tokens);
+  const cached = providerTokenCount(input?.cached_tokens);
+  const reasoning = providerTokenCount(output?.reasoning_tokens);
   return {
-    inputTokens: pick(usage.prompt_tokens ?? usage.input_tokens),
-    outputTokens: pick(usage.completion_tokens ?? usage.output_tokens),
+    inputTokens,
+    outputTokens,
+    ...(cached === null || inputTokens === null || cached > inputTokens
+      ? {}
+      : {
+          cachedInputTokens: cached,
+          cacheAccounting: 'INPUT_SUBSET' as const,
+        }),
+    ...(reasoning === null || outputTokens === null || reasoning > outputTokens
+      ? {}
+      : {
+          reasoningOutputTokens: reasoning,
+        }),
   };
 }
 

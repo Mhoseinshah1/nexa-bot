@@ -2598,6 +2598,20 @@
       "when": 1796750593720,
       "tag": "0370_ticket_reply_intent_shadow",
       "breakpoints": true
+    },
+    {
+      "idx": 371,
+      "version": "7",
+      "when": 1796750992297,
+      "tag": "0371_support_ai_provider_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 372,
+      "version": "7",
+      "when": 1796751703662,
+      "tag": "0372_support_ai_model_prices",
+      "breakpoints": true
     }
   ]
 }

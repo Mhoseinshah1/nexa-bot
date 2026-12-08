@@ -25,6 +25,10 @@ import {
   SUPPORT_AI_MODES,
   SUPPORT_AI_FAILURE_CLASSES,
   SUPPORT_AI_OPERATIONS,
+  SUPPORT_AI_CACHE_ACCOUNTING,
+  SUPPORT_AI_USAGE_CHANNELS,
+  SUPPORT_AI_USAGE_ROUTES,
+  SUPPORT_AI_USAGE_SOURCES,
   SUPPORT_AI_OUTCOMES,
   SUPPORT_AI_PROVIDERS,
   SUPPORT_AI_CONFIDENCES,
@@ -226,6 +230,75 @@ export const supportAiProviderCredentials = pgTable(
   ],
 );
 
+/** Installation-wide, append-only estimate rates. Values are USD micros. */
+export const supportAiModelPrices = pgTable(
+  'support_ai_model_prices',
+  {
+    id: uuid('id').primaryKey(),
+    provider: text('provider').notNull(),
+    model: text('model').notNull(),
+    effectiveFrom: timestamptz('effective_from').notNull(),
+    inputMicrosPerMillion: bigint('input_micros_per_million', { mode: 'bigint' }).notNull(),
+    outputMicrosPerMillion: bigint('output_micros_per_million', { mode: 'bigint' }).notNull(),
+    cachedInputMicrosPerMillion: bigint('cached_input_micros_per_million', { mode: 'bigint' }),
+    cacheWriteMicrosPerMillion: bigint('cache_write_micros_per_million', { mode: 'bigint' }),
+    cacheWriteFiveMinuteMicrosPerMillion: bigint('cache_write_5m_micros_per_million', {
+      mode: 'bigint',
+    }),
+    cacheWriteOneHourMicrosPerMillion: bigint('cache_write_1h_micros_per_million', {
+      mode: 'bigint',
+    }),
+    imageInputTokens: integer('image_input_tokens'),
+    audioMicrosPerMinute: bigint('audio_micros_per_minute', { mode: 'bigint' }),
+    longPromptThreshold: integer('long_prompt_threshold'),
+    longInputMicrosPerMillion: bigint('long_input_micros_per_million', { mode: 'bigint' }),
+    longOutputMicrosPerMillion: bigint('long_output_micros_per_million', { mode: 'bigint' }),
+    longCachedInputMicrosPerMillion: bigint('long_cached_input_micros_per_million', {
+      mode: 'bigint',
+    }),
+    longCacheWriteMicrosPerMillion: bigint('long_cache_write_micros_per_million', {
+      mode: 'bigint',
+    }),
+    longCacheWriteFiveMinuteMicrosPerMillion: bigint('long_cache_write_5m_micros_per_million', {
+      mode: 'bigint',
+    }),
+    longCacheWriteOneHourMicrosPerMillion: bigint('long_cache_write_1h_micros_per_million', {
+      mode: 'bigint',
+    }),
+  },
+  (table) => [
+    uniqueIndex('support_ai_model_prices_effective_idx').on(
+      table.provider,
+      table.model,
+      table.effectiveFrom.desc(),
+    ),
+    check('support_ai_model_prices_provider_check', enumCheck('provider', SUPPORT_AI_PROVIDERS)),
+    check('support_ai_model_prices_model_check', sql`length(model) BETWEEN 1 AND 128`),
+    check(
+      'support_ai_model_prices_long_input_check',
+      sql`
+      (long_prompt_threshold IS NULL AND num_nonnulls(long_input_micros_per_million,
+        long_output_micros_per_million, long_cached_input_micros_per_million,
+        long_cache_write_micros_per_million, long_cache_write_5m_micros_per_million,
+        long_cache_write_1h_micros_per_million) = 0)
+      OR (long_prompt_threshold IS NOT NULL AND long_prompt_threshold > 0
+        AND long_input_micros_per_million IS NOT NULL AND long_output_micros_per_million IS NOT NULL)
+    `,
+    ),
+    check(
+      'support_ai_model_prices_nonnegative_check',
+      sql`
+      LEAST(input_micros_per_million, output_micros_per_million, cached_input_micros_per_million,
+        cache_write_micros_per_million, cache_write_5m_micros_per_million,
+        cache_write_1h_micros_per_million, image_input_tokens, audio_micros_per_minute,
+        long_input_micros_per_million, long_output_micros_per_million,
+        long_cached_input_micros_per_million, long_cache_write_micros_per_million,
+        long_cache_write_5m_micros_per_million, long_cache_write_1h_micros_per_million) >= 0
+    `,
+    ),
+  ],
+);
+
 /**
  * TB4 — one provider call (ADR-0034 §9). Telemetry only: provider, model, position in the
  * fallback chain, latency, tokens, outcome. NEVER a prompt and never a response — those are a
@@ -246,6 +319,19 @@ export const supportAiRuns = pgTable(
     latencyMs: integer('latency_ms').notNull(),
     inputTokens: integer('input_tokens'),
     outputTokens: integer('output_tokens'),
+    cachedInputTokens: integer('cached_input_tokens'),
+    cacheWriteTokens: integer('cache_write_tokens'),
+    cacheWriteFiveMinuteTokens: integer('cache_write_five_minute_tokens'),
+    cacheWriteOneHourTokens: integer('cache_write_one_hour_tokens'),
+    reasoningOutputTokens: integer('reasoning_output_tokens'),
+    cacheAccounting: text('cache_accounting'),
+    imageCount: integer('image_count'),
+    audioMs: integer('audio_ms'),
+    usageSource: text('usage_source'),
+    channel: text('channel'),
+    route: text('route'),
+    estimatedCostMicros: bigint('est_cost_micros', { mode: 'bigint' }),
+    priceId: uuid('price_id').references(() => supportAiModelPrices.id),
     outcome: text('outcome').notNull(),
     failureCode: text('failure_code'),
     /**
@@ -303,6 +389,32 @@ export const supportAiRuns = pgTable(
       foreignColumns: [businessConversations.tenantId, businessConversations.id],
       name: 'support_ai_runs_conversation_fk',
     }),
+    check(
+      'support_ai_runs_cache_accounting_check',
+      nullableEnumCheck('cache_accounting', SUPPORT_AI_CACHE_ACCOUNTING),
+    ),
+    check(
+      'support_ai_runs_usage_source_check',
+      nullableEnumCheck('usage_source', SUPPORT_AI_USAGE_SOURCES),
+    ),
+    check('support_ai_runs_channel_check', nullableEnumCheck('channel', SUPPORT_AI_USAGE_CHANNELS)),
+    check('support_ai_runs_route_check', nullableEnumCheck('route', SUPPORT_AI_USAGE_ROUTES)),
+    check(
+      'support_ai_runs_usage_detail_nonnegative_check',
+      sql`
+      (cached_input_tokens IS NULL OR cached_input_tokens >= 0)
+      AND (cache_write_tokens IS NULL OR cache_write_tokens >= 0)
+      AND (cache_write_five_minute_tokens IS NULL OR cache_write_five_minute_tokens >= 0)
+      AND (cache_write_one_hour_tokens IS NULL OR cache_write_one_hour_tokens >= 0)
+      AND (reasoning_output_tokens IS NULL OR reasoning_output_tokens >= 0)
+      AND (image_count IS NULL OR image_count >= 0)
+      AND (audio_ms IS NULL OR audio_ms >= 0)
+    `,
+    ),
+    check(
+      'support_ai_runs_cost_shape_check',
+      sql`est_cost_micros IS NULL OR (price_id IS NOT NULL AND est_cost_micros >= 0)`,
+    ),
     check('support_ai_runs_operation_check', enumCheck('operation', SUPPORT_AI_OPERATIONS)),
     check('support_ai_runs_provider_check', enumCheck('provider', SUPPORT_AI_PROVIDERS)),
     check('support_ai_runs_outcome_check', enumCheck('outcome', SUPPORT_AI_OUTCOMES)),
