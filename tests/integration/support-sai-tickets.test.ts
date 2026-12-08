@@ -1116,7 +1116,10 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(message?.body).not.toContain('RVW23456');
   });
 
-  it('holds a ticket for staff when its explicitly selected TonPays review is overdue', async () => {
+  it.each([
+    { topic: 'PAYMENT_STATUS', decision: 'REPLY' },
+    { topic: 'OTHER', decision: 'ASK_CLARIFYING_QUESTION' },
+  ])('hard-holds an overdue TonPays ticket after a $topic decision', async (classification) => {
     await enable();
     await setSetting(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 30);
     const started = new Date(Date.now() - 31 * 60_000);
@@ -1132,7 +1135,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     `);
     const status = {
       ...answer,
-      topic: 'PAYMENT_STATUS',
+      ...classification,
       replyText: 'وضعیت ثبت‌شده:',
       action: { kind: 'PAYMENT_STATUS', target: '' },
     };

@@ -744,7 +744,7 @@ export class SupportTicketAiService {
             produced,
             now,
             tx,
-            { toolAction: 'PAYMENT_STATUS' },
+            { toolAction: 'PAYMENT_STATUS', kind: 'HARD' },
           );
         }
         currentBody = bodyOf(decision.replyText, fresh);
@@ -944,7 +944,11 @@ export class SupportTicketAiService {
     produced: { readonly provider: SupportAiProvider; readonly model: string } | null,
     now: Date,
     tx: TransactionScope,
-    extra: { readonly toolAction?: PreparedTool['toolAction'] | null } = {},
+    extra: {
+      readonly toolAction?: PreparedTool['toolAction'] | null;
+      /** Server-authorized escalation can require a staff hold regardless of model topic. */
+      readonly kind?: 'HARD';
+    } = {},
     failureClass: SupportAiFailureClass | null = null,
   ): Promise<TicketAiJobResult> {
     // Under the ticket's row lock, as the reply path: closed, moved on (a hold at another epoch),
@@ -952,7 +956,7 @@ export class SupportTicketAiService {
     // decision is stale and writes no hold — a stale HARD handoff must not silence the ticket.
     const stale = await this.stillOurs(scope, job, tx);
     if (stale !== null) return this.finish(scope, job, stale, now, tx);
-    const kind = businessHandoffKindOf(failed.reason, decision?.topic ?? null);
+    const kind = extra.kind ?? businessHandoffKindOf(failed.reason, decision?.topic ?? null);
     const ok = await this.deps.tickets.finish(
       scope,
       job.id,
