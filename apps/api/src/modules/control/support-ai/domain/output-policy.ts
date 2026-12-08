@@ -159,10 +159,13 @@ const HEALTH_CLAIMS: readonly RegExp[] = [
   /^(?:there\s+(?:is|are)\s+)?no\s+(?:problems?|issues?|outages?)\s+(?:with|on)\s+(?:the\s+)?(?:servers?|services?|networks?|panels?|providers?)\b/u,
 ];
 
+const HEALTH_ASSERTION_INTRO =
+  /^(?:(?:سلام|درود|بله|طبق\s+بررسی|تایید\s+می\s*کنم\s+که|yes|hello|hi|i\s+can\s+confirm(?:\s+that)?)\s+){1,2}/u;
+
 function assertsNetworkHealth(reply: string): boolean {
   const clauses = reply.match(/[^.!؟?،؛;\n]+[؟?]?/gu) ?? [];
   return clauses.some((clause) => {
-    const statement = foldCustomerText(clause.trim());
+    const statement = foldCustomerText(clause.trim()).replace(HEALTH_ASSERTION_INTRO, '');
     return !/[؟?]$/u.test(statement) && HEALTH_CLAIMS.some((claim) => claim.test(statement));
   });
 }

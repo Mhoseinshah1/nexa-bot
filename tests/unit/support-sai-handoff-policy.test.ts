@@ -120,12 +120,14 @@ describe('the output validator (cross-cutting item 3)', () => {
 
   it.each([
     'سرور مشکلی نداره.',
+    'سلام سرور مشکلی نداره.',
     'سرویس شما سالم است.',
     'هیچ مشکلی در شبکه نیست.',
     'شبکه کاملاً سالمه.',
     'سرورهای ما سالم هستند.',
     'شبکه هیچ اختلالی ندارد.',
     'The server is fine.',
+    'I can confirm the server is healthy.',
     'Our servers are healthy.',
     'The network is fully operational.',
     'The provider is currently working normally.',
@@ -144,6 +146,7 @@ describe('the output validator (cross-cutting item 3)', () => {
     'برای بررسی، متن خطای برنامه را بفرستید.',
     'No known incident is listed for this service.',
     'سرور سالم نیست.',
+    'سلام اگر سرور سالم است برنامه را دوباره باز کنید.',
     'سرور سالم است؟',
     'I cannot confirm that the server is healthy.',
     'If the server is healthy, restart the app.',
