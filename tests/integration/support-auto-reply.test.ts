@@ -1371,6 +1371,18 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       });
       // One job at a time, under its lease: a second claim finds nothing.
       expect(await assist.claimNext(scopeA, due, lease, BOTH)).toBeNull();
+      const retryAt = new Date(lease.getTime() + 1);
+      expect(
+        await assist.claimNext(scopeA, retryAt, new Date(retryAt.getTime() + 60_000), BOTH),
+      ).toMatchObject({ attempts: 2 });
+      expect(
+        (
+          await db().execute(sql`
+          SELECT first_claimed_at = ${due.toISOString()}::timestamptz AS original
+          FROM support_ai_jobs WHERE id = ${claimed!.id}
+        `)
+        ).rows,
+      ).toEqual([{ original: true }]);
     });
 
     it("a stopped tenant's AUTO job is not claimed", async () => {

@@ -980,6 +980,7 @@ export class DrizzleSupportAiJobRepository {
       .set({
         claimedUntil: leaseUntil,
         attempts: sql`${supportAiJobs.attempts} + 1`,
+        firstClaimedAt: sql`case when ${supportAiJobs.attempts} = 0 then ${now} else ${supportAiJobs.firstClaimedAt} end`,
         updatedAt: now,
       })
       .where(

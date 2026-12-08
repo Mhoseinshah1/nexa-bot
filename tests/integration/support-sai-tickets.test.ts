@@ -477,6 +477,22 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(sentText[0]).toContain(answer.replyText);
     expect(sentText[0]).not.toContain('پاسخ پشتیبانی به تیکت');
     expect(await aiMessages(ticketId)).toHaveLength(1);
+    // The test loop advances its claim clock to pass the settle delay. The service clock
+    // still records the actual decision transaction, so compare that stamp to updated_at.
+    expect(
+      (
+        await db().execute(sql`
+        SELECT
+          j.first_claimed_at IS NOT NULL AND j.first_claimed_at >= j.due_at AS claimed_when_due,
+          j.decided_at IS NOT NULL AND j.decided_at = j.updated_at AS decision_recorded,
+          n.state = 'DELIVERED' AND n.resolved_at IS NOT NULL AS accepted_by_telegram
+        FROM support_ai_ticket_jobs j
+        JOIN customer_notifications n ON n.tenant_id = j.tenant_id
+          AND n.subject_id = j.reply_message_id AND n.kind = 'TICKET_REPLY'
+        WHERE j.ticket_id = ${ticketId}
+      `)
+      ).rows,
+    ).toEqual([{ claimed_when_due: true, decision_recorded: true, accepted_by_telegram: true }]);
   });
 
   it('the customer gets nothing before the job is due (the settle delay)', async () => {

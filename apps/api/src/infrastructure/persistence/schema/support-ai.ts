@@ -385,6 +385,8 @@ export const supportAiJobs = pgTable(
     controlEpoch: integer('control_epoch'),
     /** TB7: not claimed before this instant (the settle delay). Null: due at once (ASSIST). */
     dueAt: timestamptz('due_at'),
+    /** First successful claim; null for jobs already claimed before timing was recorded. */
+    firstClaimedAt: timestamptz('first_claimed_at'),
     /** TB7: what became of an automatic job (`SUPPORT_AI_AUTO_OUTCOMES`). */
     outcome: text('outcome'),
     handoffReason: text('handoff_reason'),
@@ -541,6 +543,10 @@ export const supportAiTicketJobs = pgTable(
     claimedUntil: timestamptz('claimed_until'),
     /** Not claimed before this instant (the settle delay). */
     dueAt: timestamptz('due_at').notNull(),
+    /** First successful claim; null for jobs already claimed before timing was recorded. */
+    firstClaimedAt: timestamptz('first_claimed_at'),
+    /** The transaction that recorded the decision, independent of Telegram acceptance. */
+    decidedAt: timestamptz('decided_at'),
     /** What became of it (`SUPPORT_AI_AUTO_OUTCOMES`, the Business jobs' closed set). */
     outcome: text('outcome'),
     decision: text('decision'),
