@@ -3476,6 +3476,26 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'دریافت فایل‌ها در ربات',
     'برای سرویسی روی پنل «فقط فایل»: به‌جای لینک، مشتری با دکمه‌ای به سرویسش در ربات فرستاده می‌شود تا فایل‌ها را بگیرد.',
   ],
+  'bot.support.ai_payment_provisioning_pending': [
+    'در صف آماده‌سازی',
+    'پرداخت تأیید شده و سرویس در صف آماده‌سازی است.',
+  ],
+  'bot.support.ai_payment_provisioning_unreconciled': [
+    'نتیجهٔ آماده‌سازی نامشخص',
+    'این سرویس به تطبیق نتیجهٔ آماده‌سازی نیاز دارد.',
+  ],
+  'bot.support.ai_payment_purchase_details': [
+    'مشخصات خرید ثبت‌شده',
+    'نام، حجم و مدت ثبت‌شده در سفارش سرویس.',
+  ],
+  'bot.support.ai_payment_refund_status': [
+    'وضعیت بازپرداخت',
+    'مبلغ و وضعیت بازپرداخت ثبت‌شده برای پرداخت مشتری.',
+  ],
+  'bot.support.ai_payment_refund_review': [
+    'بررسی اثر بازپرداخت',
+    'وضعیت سرویس به بررسی پشتیبان نیاز دارد.',
+  ],
   'bot.support.ai_payment_status_line': [
     'یک خط وضعیت پرداخت',
     'هر پرداخت اخیر مشتری که هوش مصنوعی گزارش می‌کند: کد پیگیری، مبلغ، روش و وضعیت؛ بدون هیچ وعده‌ای.',

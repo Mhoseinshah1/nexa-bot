@@ -1762,7 +1762,19 @@ export class SupportAutoReplyService {
           code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
           amount: branch.payment.amount,
         });
-        return handOffTold(body, null, payments);
+        const payment = branch.payment;
+        const key =
+          payment.refundReview === true
+            ? keys.paymentRefundReview
+            : payment.provisioningState === 'PENDING_PROVISION'
+              ? keys.paymentProvisioningPending
+              : payment.provisioningState === 'UNRECONCILED'
+                ? keys.paymentProvisioningUnreconciled
+                : null;
+        const reason = key === null ? null : await this.render(scope, key);
+        const refunds = await this.preparer.paymentRefundLines(scope, payment);
+        const facts = [body, ...refunds, reason].filter((line) => line !== null);
+        return handOffTold(facts.length === 0 ? null : facts.join('\n'), null, payments);
       }
       case 'RECORDED_STATUS': {
         const body = await this.render(scope, keys.paymentStatusLine, {
@@ -1815,12 +1827,22 @@ export class SupportAutoReplyService {
           });
           return handOffTold(body, null, payments);
         }
+        const purchase = branch.payment.purchase;
+        const details =
+          purchase === undefined ||
+          !checkOutputPolicy(
+            purchase.plan,
+            outputPolicyAllowanceFromContext(null),
+            this.deps.clock.now(),
+          ).ok
+            ? null
+            : await this.render(scope, keys.paymentPurchaseDetails, purchase);
         // The owner's rule: «مشکل حل شد؟» always follows the delivered link here.
         const message = await this.composeMessage(
           scope,
           { ...tools, feedback: true },
           {
-            reply: intro,
+            reply: details === null ? intro : `${intro}\n${details}`,
             extra: tool.extra,
             actionButton: tool.button,
             feedback: true,
@@ -1833,7 +1855,16 @@ export class SupportAutoReplyService {
         // model text, so nothing for the output validator to judge. The link is re-read in the
         // enqueue's transaction.
         return this.inJobTransaction(scope, job, undefined, (tx, now) =>
-          this.enqueuePaymentMessage(scope, job, message, 'sent_payment_delivered', tool, now, tx),
+          this.enqueuePaymentMessage(
+            scope,
+            job,
+            message,
+            'sent_payment_delivered',
+            tool,
+            now,
+            tx,
+            selection,
+          ),
         );
       }
     }
@@ -1852,6 +1883,7 @@ export class SupportAutoReplyService {
     tool: PreparedTool | null,
     now: Date,
     tx: TransactionScope,
+    selection?: ReturnType<typeof paymentReferencesFrom>,
   ): Promise<AutoJobResult> {
     const { config } = await this.deps.configs.get(scope, tx);
     if (config.mode !== 'AUTO_REPLY_SAFE') return this.finish(scope, job, 'dropped_mode', now, tx);
@@ -1861,14 +1893,26 @@ export class SupportAutoReplyService {
     }
     if (conversation.state !== 'AI_ACTIVE')
       return this.finish(scope, job, 'dropped_state', now, tx);
-    if (
-      tool?.linkSent != null &&
-      !(await this.linkStillTrue(scope, conversation, tool.linkSent, tx))
-    ) {
-      return this.handOffChecked(scope, job, PAYMENT_CHECKED, null, null, now, tx, null, {
-        kind: 'HARD',
-        toolAction: 'PAYMENT_STATUS',
-      });
+    if (tool?.linkSent != null) {
+      const reader = this.deps.tools?.reader;
+      const payment =
+        selection === undefined || reader === undefined || conversation.customerId === null
+          ? null
+          : paymentCheckBranch(
+              await reader.paymentsForCheck(scope, conversation.customerId, this.checkSince(), tx),
+              selection,
+            );
+      if (
+        payment?.kind !== 'SETTLED_DELIVERED' ||
+        payment.service.serviceId !== tool.linkSent.serviceId ||
+        payment.service.username !== tool.linkSent.username ||
+        !(await this.linkStillTrue(scope, conversation, tool.linkSent, tx))
+      ) {
+        return this.handOffChecked(scope, job, PAYMENT_CHECKED, null, null, now, tx, null, {
+          kind: 'HARD',
+          toolAction: 'PAYMENT_STATUS',
+        });
+      }
     }
     const result = await this.enqueueComposed(
       scope,

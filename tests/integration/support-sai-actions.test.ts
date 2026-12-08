@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
+  SUPPORT_AI_LINK_SENT_CODE,
   SUPPORT_AI_SAFE_TOPICS,
   SUPPORT_AI_TOOL_CALL_LIMIT,
   TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
@@ -114,6 +115,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   let fixtures: AudienceFixtures;
   let customerId: string;
   let panelId: string;
+  let beforeFilesOnly: (() => Promise<void>) | undefined;
   let offset: number;
   let messageSeq = 100;
   let keySeq = 0;
@@ -251,6 +253,13 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     return id;
   }
 
+  async function recordRefund(paymentId: string, orderId: string) {
+    await db().execute(sql`INSERT INTO refunds
+      (id, tenant_id, payment_id, customer_id, order_id, state, channel, amount, currency, reason)
+      VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${paymentId}, ${customerId},
+        ${orderId}, 'AWAITING_EXTERNAL', 'EXTERNAL_MANUAL', 7000, 'IRT', 'fixture')`);
+  }
+
   /** The context the stub source returns: the payload JSON the model reads, and the alias map. */
   function showServices(...services: { alias: string; id: string; username: string }[]) {
     references = {
@@ -299,6 +308,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     toasts = [];
     tools = { actions: true, label: false, feedback: true };
     trialEligible = true;
+    beforeFilesOnly = undefined;
     references = { services: new Map(), catalogue: new Map() };
     contextJson = '{"services":[]}';
     flags = {
@@ -362,11 +372,15 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
         reader: new DrizzleSupportAiToolReader({
           db: c.database.db,
           filesOnly: {
-            isFilesOnly: async (_scope, id) =>
-              (
-                (await db().execute(sql`SELECT files_only_delivery FROM panels WHERE id = ${id}`))
-                  .rows[0] as { files_only_delivery: boolean } | undefined
-              )?.files_only_delivery !== false,
+            isFilesOnly: async (_scope, id) => {
+              const hook = beforeFilesOnly;
+              beforeFilesOnly = undefined;
+              await hook?.();
+              const row = (
+                await db().execute(sql`SELECT files_only_delivery FROM panels WHERE id = ${id}`)
+              ).rows[0] as { files_only_delivery: boolean } | undefined;
+              return row?.files_only_delivery !== false;
+            },
           },
           trials: { eligibleForSupportOffer: async () => trialEligible },
           products: { findById: async () => null },
@@ -800,6 +814,68 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).toContain('تأیید شده');
   });
 
+  it.each([
+    { state: 'PENDING_PROVISION', expected: 'هنوز در صف آماده‌سازی است' },
+    { state: 'UNRECONCILED', expected: 'نتیجهٔ آماده‌سازی این سرویس هنوز مشخص نیست' },
+  ])('separates settled payment from $state', async ({ state, expected }) => {
+    const service = await liveService();
+    await db().execute(sql`UPDATE services SET state = ${state}, provisioned_at = NULL,
+      subscription_url = NULL, delivery_state = 'PENDING', delivered_at = NULL WHERE id = ${service.id}`);
+    await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'PRV23456' });
+    const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+    expect(await conversation(id)).toMatchObject({
+      state: 'HANDOFF_REQUIRED',
+      handoffKind: 'HARD',
+    });
+    expect((await lastEscalation(id))?.summary).toContain(expected);
+    await deliver();
+    expect(transport.sent[0]?.text).toContain('تأیید شده است');
+    expect(transport.sent[0]?.text).toContain(expected);
+    expect(transport.sent[0]?.text).not.toContain(service.url);
+    expect(calls).toBe(0);
+  });
+
+  it('reports the refund record and does not send the payment-linked service URL', async () => {
+    const service = await liveService();
+    const paymentId = await payment({
+      state: 'CONFIRMED',
+      orderId: service.orderId,
+      code: 'RFD23456',
+    });
+    await recordRefund(paymentId, service.orderId);
+    const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+    expect(await conversation(id)).toMatchObject({
+      state: 'HANDOFF_REQUIRED',
+      handoffKind: 'HARD',
+    });
+    await deliver();
+    expect(transport.sent).toHaveLength(1);
+    expect(transport.sent[0]?.text).toContain('در انتظار پردازش بیرون از نکسا');
+    expect(transport.sent[0]?.text).toContain('7,000');
+    expect(transport.sent[0]?.text).not.toContain(service.url);
+    expect(calls).toBe(0);
+  });
+
+  it('rechecks the payment link when a refund is recorded during preparation', async () => {
+    const service = await liveService();
+    const paymentId = await payment({
+      state: 'CONFIRMED',
+      orderId: service.orderId,
+      code: 'RFR23456',
+    });
+    beforeFilesOnly = () => recordRefund(paymentId, service.orderId);
+    const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+    expect(await conversation(id)).toMatchObject({
+      state: 'HANDOFF_REQUIRED',
+      handoffKind: 'HARD',
+    });
+    expect(await outcomes(id)).toEqual(['handoff_payment_checked']);
+    await deliver();
+    expect(transport.sent.every((message) => !message.text.includes(service.url))).toBe(true);
+    expect(await opsEvents(SUPPORT_AI_LINK_SENT_CODE)).toHaveLength(0);
+    expect(calls).toBe(0);
+  });
+
   it('confirmed and delivered: the service’s link with «مشکل حل شد؟»; a thanks closes it, no handoff', async () => {
     const service = await liveService();
     await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
@@ -811,6 +887,8 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     await deliver();
     expect(transport.sent[0]?.text).toContain('DKV23456');
     expect(transport.sent[0]?.text).toContain(service.url);
+    expect(transport.sent[0]?.text).toContain('مشخصات خرید ثبت‌شده: plan');
+    expect(transport.sent[0]?.text).toContain('30 روز');
     expect(transport.sent[0]?.text).toContain('مشکل حل شد؟');
     expect((await opsEvents('support.ai.subscription_link_sent'))[0]).toMatchObject({
       serviceUsername: service.username,

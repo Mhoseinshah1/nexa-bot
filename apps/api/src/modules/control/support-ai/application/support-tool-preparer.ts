@@ -239,6 +239,15 @@ export class SupportToolPreparer {
     });
   }
 
+  async paymentRefundLines(scope: ScopeContext, payment: PaymentCheckFact): Promise<string[]> {
+    const lines: string[] = [];
+    for (const refund of payment.refunds ?? []) {
+      const line = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentRefundStatus, refund);
+      if (line !== null) lines.push(line);
+    }
+    return lines;
+  }
+
   /** The customer's payments as status lines (`bot.support.ai_payment_status_line`). */
   private async paymentLines(
     scope: ScopeContext,
@@ -256,6 +265,7 @@ export class SupportToolPreparer {
       lines.push(line);
       const guidance = await this.paymentReviewGuidance(scope, payment);
       if (guidance !== null) lines.push(guidance);
+      lines.push(...(await this.paymentRefundLines(scope, payment)));
     }
     return lines.join('\n');
   }

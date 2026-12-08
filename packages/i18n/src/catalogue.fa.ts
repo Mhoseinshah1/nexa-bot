@@ -1330,6 +1330,13 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '{icon:link} لینک اشتراک سرویس {service}:\n{link}\n\nاین لینک را در برنامهٔ اتصال وارد کنید. لطفاً آن را در اختیار کس دیگری نگذارید.',
   'bot.support.ai_files_in_bot':
     'فایل‌های اتصال سرویس {service} فقط از داخل ربات دریافت می‌شوند. با دکمهٔ زیر سرویس را در ربات باز کنید و «فایل‌ها» را بزنید.',
+  'bot.support.ai_payment_provisioning_pending': 'سرویس این سفارش هنوز در صف آماده‌سازی است.',
+  'bot.support.ai_payment_provisioning_unreconciled':
+    'نتیجهٔ آماده‌سازی این سرویس هنوز مشخص نیست و به بررسی پشتیبانی نیاز دارد.',
+  'bot.support.ai_payment_purchase_details':
+    'مشخصات خرید ثبت‌شده: {plan}، حجم {traffic}، مدت {validity}.',
+  'bot.support.ai_payment_refund_status': 'بازپرداخت ثبت‌شده در نکسا: {amount} — {state}.',
+  'bot.support.ai_payment_refund_review': 'پشتیبانی اثر وضعیت بازپرداخت را بر سرویس بررسی می‌کند.',
   'bot.support.ai_payment_status_line': '• کد پیگیری {code} — {amount} — {route}: {state}',
   'bot.support.ai_payment_review_estimate':
     'زمان معمول بررسی رسید پس از ثبت آن در درگاه حدود {minutes} دقیقه است. این زمان تقریبی است و زمان تأیید پرداخت را تضمین نمی‌کند.',

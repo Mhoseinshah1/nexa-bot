@@ -217,6 +217,15 @@ export interface PaymentCheckFact {
   /** The state as the customer is told it (under review wins). */
   readonly stateLabel: string;
   readonly createdAt: Date;
+  readonly provisioningState?: 'PENDING_PROVISION' | 'UNRECONCILED';
+  readonly purchase?: {
+    readonly plan: string;
+    readonly traffic: string;
+    readonly validity: string;
+  };
+  /** An active or recorded refund prevents payment-based delivery of service details. */
+  readonly refundReview?: boolean;
+  readonly refunds?: readonly { readonly state: string; readonly amount: string }[];
   /**
    * For a CONFIRMED payment of a purchase: the service it delivered, when that service is live
    * with a subscription to give. Null otherwise (not delivered yet, a renewal, a top-up).
@@ -285,6 +294,7 @@ export function paymentCheckBranch(
   if (payment.state === 'UNKNOWN') return { kind: 'RECORDED_STATUS', payment };
   if (payment.underReview) return { kind: 'UNDER_REVIEW', payment };
   if (payment.state !== 'CONFIRMED') return { kind: 'RECORDED_STATUS', payment };
+  if (payment.refundReview === true) return { kind: 'SETTLED_PENDING', payment };
   return payment.delivered === null
     ? { kind: 'SETTLED_PENDING', payment }
     : { kind: 'SETTLED_DELIVERED', payment, service: payment.delivered };

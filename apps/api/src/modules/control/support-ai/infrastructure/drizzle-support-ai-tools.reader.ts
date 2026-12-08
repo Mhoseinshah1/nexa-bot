@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import {
   TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   errors,
@@ -7,6 +7,7 @@ import {
   type CurrencyCode,
   type PaymentMethod,
   type PaymentState,
+  type RefundState,
   type ProductId,
   type ScopeContext,
   type SettingKey,
@@ -17,7 +18,10 @@ import {
   PAYMENT_METHOD_NAMES_FA,
   SUPPORT_PAYMENT_STATE_LABELS_FA,
   SUPPORT_PAYMENT_UNDER_REVIEW_FA,
+  SUPPORT_REFUND_STATE_LABELS_FA,
+  formatDurationDays,
   formatMoney,
+  formatTrafficLimit,
 } from '@nexa/i18n';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
@@ -25,8 +29,10 @@ import {
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
+  orders,
   paymentGateways,
   payments,
+  refunds,
   services,
 } from '../../../../infrastructure/persistence/schema.js';
 import { underReviewCondition } from '../../../commerce/support-context/infrastructure/drizzle-support-context.reader.js';
@@ -121,6 +127,10 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         state: payments.state,
         createdAt: payments.createdAt,
         reviewStartedAt: payments.providerReviewStartedAt,
+        orderState: orders.state,
+        plan: orders.lineTitle,
+        traffic: orders.lineTrafficBytes,
+        duration: orders.lineDurationDays,
         underReview: sql<boolean>`${underReviewCondition()}`,
       })
       .from(payments)
@@ -129,6 +139,14 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         and(
           eq(paymentGateways.tenantId, payments.tenantId),
           eq(paymentGateways.provider, payments.gatewayProvider),
+        ),
+      )
+      .leftJoin(
+        orders,
+        and(
+          eq(orders.tenantId, payments.tenantId),
+          eq(orders.customerId, payments.customerId),
+          eq(orders.id, payments.orderId),
         ),
       )
       .where(
@@ -140,11 +158,11 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
       )
       .orderBy(desc(payments.createdAt), desc(payments.id))
       .limit(CHECK_PAYMENTS);
-    // The services a CONFIRMED purchase created: the customer's own, live, with a link to give.
+    // Read the customer's own service for the settled order regardless of provisioning outcome.
     const orderIds = rows
       .filter((row) => row.state === 'CONFIRMED' && row.orderId !== null)
       .map((row) => row.orderId as string);
-    const delivered =
+    const provisioned =
       orderIds.length === 0
         ? []
         : await this.executor(tx)
@@ -152,6 +170,8 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
               id: services.id,
               orderId: services.orderId,
               username: services.providerUsername,
+              state: services.state,
+              hasLink: sql<boolean>`${services.subscriptionUrl} IS NOT NULL`,
             })
             .from(services)
             .where(
@@ -159,10 +179,31 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
                 eq(services.tenantId, tenantId),
                 eq(services.customerId, customerId),
                 inArray(services.orderId, orderIds),
-                inArray(services.state, [...DELIVERABLE_STATES]),
-                isNotNull(services.subscriptionUrl),
               ),
             );
+    const paymentIds = rows.map((row) => row.id);
+    // Aggregate strictly within owned payments. References, transfer mechanisms and notes
+    // are intentionally absent from the projection.
+    const refundTotals =
+      paymentIds.length === 0
+        ? []
+        : await this.executor(tx)
+            .select({
+              paymentId: refunds.paymentId,
+              state: refunds.state,
+              currency: refunds.currency,
+              amount: sql<string>`sum(${refunds.amount})`,
+            })
+            .from(refunds)
+            .where(
+              and(
+                eq(refunds.tenantId, tenantId),
+                eq(refunds.customerId, customerId),
+                inArray(refunds.paymentId, paymentIds),
+              ),
+            )
+            .groupBy(refunds.paymentId, refunds.state, refunds.currency)
+            .orderBy(refunds.state, refunds.currency);
     const isTonPaysReceiptReview = (row: (typeof rows)[number]): boolean =>
       row.gatewayProvider === 'TONPAYS_TELEGRAM' &&
       row.state === 'PENDING' &&
@@ -178,8 +219,12 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
     return rows.map((row) => {
       const state = row.state as PaymentState;
       const underReview = row.underReview === true;
-      const servicesForOrder = delivered.filter((candidate) => candidate.orderId === row.orderId);
+      const servicesForOrder = provisioned.filter((candidate) => candidate.orderId === row.orderId);
       const service = servicesForOrder.length === 1 ? servicesForOrder[0] : undefined;
+      const matchingRefunds = refundTotals.filter((refund) => refund.paymentId === row.id);
+      const refundReview =
+        row.orderState === 'REFUNDED' ||
+        matchingRefunds.some((refund) => refund.state !== 'FAILED');
       return {
         code: row.code,
         amount: formatMoney(money(row.amount, row.currency as CurrencyCode)),
@@ -201,8 +246,30 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
             ? SUPPORT_PAYMENT_UNDER_REVIEW_FA
             : SUPPORT_PAYMENT_STATE_LABELS_FA[state],
         createdAt: row.createdAt,
+        refundReview,
+        refunds: matchingRefunds.map((refund) => ({
+          state: SUPPORT_REFUND_STATE_LABELS_FA[refund.state as RefundState],
+          amount: formatMoney(money(BigInt(refund.amount), refund.currency as CurrencyCode)),
+        })),
+        ...(service?.state === 'PENDING_PROVISION' || service?.state === 'UNRECONCILED'
+          ? { provisioningState: service.state }
+          : {}),
+        ...(row.plan !== null && row.traffic !== null && row.duration !== null
+          ? {
+              purchase: {
+                plan: row.plan,
+                traffic: formatTrafficLimit(row.traffic),
+                validity: formatDurationDays(row.duration),
+              },
+            }
+          : {}),
         delivered:
-          state === 'CONFIRMED' && service !== undefined
+          state === 'CONFIRMED' &&
+          row.orderState === 'PAID' &&
+          !refundReview &&
+          service !== undefined &&
+          service.hasLink &&
+          (DELIVERABLE_STATES as readonly string[]).includes(service.state)
             ? { serviceId: service.id, username: service.username }
             : null,
       };
