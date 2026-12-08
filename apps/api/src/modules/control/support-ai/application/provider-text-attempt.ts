@@ -35,7 +35,7 @@ export function prepareProviderAttempt(
   adapter: SupportAiAdapter,
   credential: SupportAiCredential,
   request: SupportAiRequest,
-  kind: 'text' | 'synthetic-capability' = 'text',
+  kind: 'text' | 'runtime' | 'synthetic-capability' = 'text',
   formatMoney?: ProviderMoneyFormatter,
 ): (() => Promise<SupportAiOutcome>) | null {
   const knownSchema =
@@ -62,7 +62,7 @@ export function prepareProviderAttempt(
     media[0]?.mediaType === 'image/png' &&
     media[0].base64 === CAPABILITY_TEST_PNG_BASE64;
   if (media.length !== 0 && !synthetic) return null;
-  const text = minimiseProviderText(request, known, formatMoney);
+  const text = minimiseProviderText(request, known, formatMoney, kind !== 'text');
   if (text === null) return null;
   const outbound: SupportAiRequest = {
     ...text,

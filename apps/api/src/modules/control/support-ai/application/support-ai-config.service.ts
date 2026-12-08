@@ -601,6 +601,7 @@ export class SupportAiConfigService {
       adapter,
       credential,
       capabilityTestRequest(config, model, false),
+      'runtime',
     );
     const visionAttempt =
       config.visionEnabled && adapter.capabilities.vision
