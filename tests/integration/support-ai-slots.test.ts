@@ -86,4 +86,33 @@ describe('durable support assistant capacity', () => {
       ),
     ).rejects.toMatchObject({ cause: { code: '42501' } });
   });
+
+  it('keeps the previous migrator’s blanket grant confined to the system path', async () => {
+    expect(await first.acquire(scope, claimant(), 1, leaseMs)).not.toBeNull();
+    await context.container.database.withClient(async (client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON support_ai_slots TO nexa_app');
+        await client.query('SET LOCAL ROLE nexa_app');
+        expect((await client.query('SELECT slot FROM support_ai_slots')).rows).toEqual([]);
+        expect((await client.query('DELETE FROM support_ai_slots')).rowCount).toBe(0);
+
+        await client.query('SET LOCAL ROLE nexa_system');
+        await client.query(`SELECT set_config('app.system_reason', '', true)`);
+        await client.query('SAVEPOINT missing_system_reason');
+        await expect(client.query('SELECT slot FROM support_ai_slots')).rejects.toMatchObject({
+          code: '42501',
+        });
+        await client.query('ROLLBACK TO SAVEPOINT missing_system_reason');
+        await client.query(
+          `SELECT set_config('app.system_reason', 'lease rollback fixture', true)`,
+        );
+        expect((await client.query('SELECT slot FROM support_ai_slots')).rows).toEqual([
+          { slot: 1 },
+        ]);
+      } finally {
+        await client.query('ROLLBACK');
+      }
+    });
+  });
 });

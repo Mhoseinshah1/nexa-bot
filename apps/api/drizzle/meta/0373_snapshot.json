@@ -1,5 +1,5 @@
 {
-  "id": "69ac994d-51b8-483e-bdfc-ece5d2686773",
+  "id": "6fbfc560-d733-4281-b080-b6ff05776a9d",
   "prevId": "ad24a20f-72e7-4523-969f-8eff094a53a8",
   "version": "7",
   "dialect": "postgresql",
@@ -38591,7 +38591,17 @@
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
-      "policies": {},
+      "policies": {
+        "support_ai_model_prices_read": {
+          "name": "support_ai_model_prices_read",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "public"
+          ],
+          "using": "true"
+        }
+      },
       "checkConstraints": {
         "support_ai_model_prices_provider_check": {
           "name": "support_ai_model_prices_provider_check",
@@ -38610,7 +38620,7 @@
           "value": "\n      LEAST(input_micros_per_million, output_micros_per_million, cached_input_micros_per_million,\n        cache_write_micros_per_million, cache_write_5m_micros_per_million,\n        cache_write_1h_micros_per_million, image_input_tokens, audio_micros_per_minute,\n        long_input_micros_per_million, long_output_micros_per_million,\n        long_cached_input_micros_per_million, long_cache_write_micros_per_million,\n        long_cache_write_5m_micros_per_million, long_cache_write_1h_micros_per_million) >= 0\n    "
         }
       },
-      "isRLSEnabled": false
+      "isRLSEnabled": true
     },
     "public.support_ai_provider_credentials": {
       "name": "support_ai_provider_credentials",
@@ -39161,89 +39171,6 @@
         "support_ai_runs_model_check": {
           "name": "support_ai_runs_model_check",
           "value": "length(model) BETWEEN 1 AND 128"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.support_ai_slots": {
-      "name": "support_ai_slots",
-      "schema": "",
-      "columns": {
-        "scope_kind": {
-          "name": "scope_kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scope_key": {
-          "name": "scope_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "slot": {
-          "name": "slot",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "holder": {
-          "name": "holder",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "job_id": {
-          "name": "job_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "claim_token": {
-          "name": "claim_token",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "lease_until": {
-          "name": "lease_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_dispatch_at": {
-          "name": "last_dispatch_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "support_ai_slots_scope_kind_scope_key_slot_pk": {
-          "name": "support_ai_slots_scope_kind_scope_key_slot_pk",
-          "columns": [
-            "scope_kind",
-            "scope_key",
-            "slot"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "support_ai_slots_scope_check": {
-          "name": "support_ai_slots_scope_check",
-          "value": "\n      (scope_kind = 'INSTALLATION' AND scope_key = 'installation')\n      OR (scope_kind = 'TENANT' AND scope_key ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')\n      OR (scope_kind = 'PROVIDER' AND scope_key ~ '^[0-9a-f]{64}$')\n    "
-        },
-        "support_ai_slots_slot_check": {
-          "name": "support_ai_slots_slot_check",
-          "value": "slot BETWEEN 1 AND 32"
-        },
-        "support_ai_slots_lease_shape_check": {
-          "name": "support_ai_slots_lease_shape_check",
-          "value": "num_nonnulls(holder, job_id, claim_token, lease_until) IN (0, 4)"
         }
       },
       "isRLSEnabled": false

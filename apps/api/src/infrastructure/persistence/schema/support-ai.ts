@@ -11,6 +11,7 @@ import {
   index,
   integer,
   jsonb,
+  pgPolicy,
   pgTable,
   primaryKey,
   text,
@@ -244,6 +245,10 @@ export const supportAiSlots = pgTable(
     lastDispatchAt: timestamptz('last_dispatch_at'),
   },
   (table) => [
+    pgPolicy('support_ai_slots_system_path', {
+      using: sql`(SELECT nexa_rls_system_path())`,
+      withCheck: sql`(SELECT nexa_rls_system_path())`,
+    }),
     primaryKey({ columns: [table.scopeKind, table.scopeKey, table.slot] }),
     check(
       'support_ai_slots_scope_check',
@@ -259,7 +264,7 @@ export const supportAiSlots = pgTable(
       sql`num_nonnulls(holder, job_id, claim_token, lease_until) IN (0, 4)`,
     ),
   ],
-);
+).enableRLS();
 
 /** Installation-wide, append-only estimate rates. Values are USD micros. */
 export const supportAiModelPrices = pgTable(
@@ -298,6 +303,9 @@ export const supportAiModelPrices = pgTable(
     }),
   },
   (table) => [
+    // Older migration runners grant table-level writes to app roles. The rate registry
+    // still permits those roles only to read, even after those grants are restored.
+    pgPolicy('support_ai_model_prices_read', { for: 'select', using: sql`true` }),
     uniqueIndex('support_ai_model_prices_effective_idx').on(
       table.provider,
       table.model,
@@ -328,7 +336,7 @@ export const supportAiModelPrices = pgTable(
     `,
     ),
   ],
-);
+).enableRLS();
 
 /**
  * TB4 — one provider call (ADR-0034 §9). Telemetry only: provider, model, position in the
