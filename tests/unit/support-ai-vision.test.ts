@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+  SUPPORT_AI_DECISION_JSON_SCHEMA,
   SUPPORT_AI_DEFAULT_CONFIG,
   SUPPORT_AI_VISION_MAX_BYTES,
   SUPPORT_AI_VISION_MAX_IMAGES,
@@ -552,13 +553,13 @@ function variant(
 const request = {
   system: 's',
   messages: textOnly,
-  jsonSchema: {},
-  schemaName: 'x',
+  jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
+  schemaName: 'support_decision',
   maxOutputTokens: 10,
 };
 
-describe('images go only to a step that can see them', () => {
-  it('a vision step receives the image variant', async () => {
+describe('vision capability and the customer-media hold', () => {
+  it('a vision step receives text only when the older customer image is optional', async () => {
     const vision = recordingAdapter('OPENAI', { vision: true });
     const { chain } = visionChain([vision.adapter]);
     const result = await chain.generate(scope, {
@@ -567,8 +568,9 @@ describe('images go only to a step that can see them', () => {
       request,
       vision: variant(images()),
     });
-    expect(result.imagesSent).toBe(1);
-    expect(vision.seen[0]?.messages[0]?.images).toHaveLength(1);
+    expect(result.imagesSent).toBe(0);
+    expect(vision.seen[0]?.messages).toEqual(textOnly);
+    expect(JSON.stringify(vision.seen[0])).not.toContain(b64(JPEG));
   });
 
   it('a step without vision receives the text-only request, the image marked unseen', async () => {
@@ -670,7 +672,7 @@ describe('images go only to a step that can see them', () => {
    * blinds it to the latest image. Before, an oversized older image made the step "unable to
    * see" the whole variant, so a required latest image that fitted handed off.
    */
-  it('an older image that does not fit a step is dropped for that step; the latest one still goes', async () => {
+  it('keeps the adapter size decision distinct from the runtime hold for the required image', async () => {
     const big = new Uint8Array(JPEG.byteLength * 4);
     big.set(JPEG);
     const list = [images(1, big)[0]!, { ...images(2)[1]! }];
@@ -685,14 +687,12 @@ describe('images go only to a step that can see them', () => {
       request,
       vision: variant(list, 'm2'),
     });
-    expect(result.exhausted).toBeNull();
-    expect(result.imagesSent).toBe(1);
-    expect(result.sight.seen).toEqual(['m2']);
-    expect([...result.sight.unseen]).toEqual([['m1', 'NO_VISION_CAPABILITY']]);
-    expect(vision.seen[0]?.messages[0]?.images).toEqual([list[1]!.image]);
-    expect(vision.seen[0]?.messages[0]?.text).toBe(
-      `${SUPPORT_AI_IMAGE_UNSEEN_MARKER}\n${SUPPORT_AI_IMAGE_ATTACHED_MARKER}\nاین خطا`,
-    );
+    const capabilities = stepSight({ visionEnabled: true }, vision.adapter, list);
+    expect(capabilities.seen).toEqual(['m2']);
+    expect([...capabilities.unseen]).toEqual([['m1', 'NO_VISION_CAPABILITY']]);
+    expect(result.exhausted).toBe('NO_VISION_STEP');
+    expect(result.imagesSent).toBe(0);
+    expect(vision.seen).toHaveLength(0);
   });
 
   it('a required latest image that does not fit is still never answered blind', async () => {
@@ -728,7 +728,7 @@ describe('images go only to a step that can see them', () => {
     expect(opsLog.record).not.toHaveBeenCalled();
   });
 
-  it('a required image skips the blind primary and goes to the vision fallback', async () => {
+  it('a required customer image reaches neither the blind primary nor the vision fallback', async () => {
     const blind = recordingAdapter('ZAI', { vision: false });
     const vision = recordingAdapter('ANTHROPIC', { vision: true });
     const { chain } = visionChain([blind.adapter, vision.adapter]);
@@ -739,8 +739,10 @@ describe('images go only to a step that can see them', () => {
       vision: variant(images(), 'm1'),
     });
     expect(blind.seen).toHaveLength(0);
-    expect(result.step?.provider).toBe('ANTHROPIC');
-    expect(result.imagesSent).toBe(1);
+    expect(vision.seen).toHaveLength(0);
+    expect(result.step).toBeNull();
+    expect(result.exhausted).toBe('NO_VISION_STEP');
+    expect(result.imagesSent).toBe(0);
   });
 });
 

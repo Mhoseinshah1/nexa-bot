@@ -789,6 +789,7 @@ export const API_LOCAL_ERROR_TEXT = {
   'support_ai.credential_missing': 'web.sai_fault_credential_missing',
   'support_ai.draft_not_found': 'web.assist_fault_not_found',
   'support_ai.draft_not_ready': 'web.assist_fault_not_ready',
+  'support_ai.egress_blocked': 'web.sai_fault_egress_blocked',
   'support_ai.off': 'web.assist_fault_off',
   'support_ai.region_not_applicable': 'web.sai_fault_region',
   'support_ai.test_too_soon': 'web.sai_fault_test_too_soon',
