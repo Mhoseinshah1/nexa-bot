@@ -249,16 +249,23 @@ export function paymentReferencesFrom(text: string | null): PaymentReferenceSele
   const standalone = publicCodeFromSearch(normalized);
   if (standalone !== null) return { supplied: true, codes: [standalone] };
   const codes = new Set<string>();
-  let supplied = false;
+  let firstLabel: number | undefined;
   for (const match of normalized.matchAll(
     /(?:کد(?:\s+پیگیری)?|TRACKING CODE)\s*[:：]?\s*(#?[A-Z0-9]+)/gu,
   )) {
-    supplied = true;
+    firstLabel ??= match.index;
     const code = publicCodeFromSearch(match[1] ?? '');
     if (code === null) return { supplied: true, codes: [] };
     codes.add(code);
   }
-  return { supplied, codes: [...codes] };
+  if (firstLabel === undefined) return { supplied: false, codes: [] };
+  // One label can introduce a list. A second code after it makes this ambiguous
+  // even when the customer did not repeat the label for that code.
+  for (const token of normalized.slice(firstLabel).matchAll(/[A-Z0-9]+/gu)) {
+    const code = publicCodeFromSearch(token[0]);
+    if (code !== null) codes.add(code);
+  }
+  return { supplied: true, codes: [...codes] };
 }
 
 /** Select from scoped records only. Ambiguity never authorizes a particular service link. */

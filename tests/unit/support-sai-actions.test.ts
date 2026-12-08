@@ -407,6 +407,10 @@ describe('check-before-handoff', () => {
       supplied: false,
       codes: [],
     });
+    expect(paymentReferencesFrom('پرداخت کردم، کد پیگیری DKV23456 یا RVW23456')).toEqual({
+      supplied: true,
+      codes: ['DKV23456', 'RVW23456'],
+    });
     expect(paymentReferencesFrom('کد RVP23456 یا کد ABC23456')).toEqual({
       supplied: true,
       codes: ['RVP23456', 'ABC23456'],

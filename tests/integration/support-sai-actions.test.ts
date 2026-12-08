@@ -685,7 +685,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     const service = await liveService();
     await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
     await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
-    const id = await turn('پرداخت کردم ولی سرویس نیومد');
+    const id = await turn('پرداخت کردم ولی سرویس نیومد، کد پیگیری DKV23456 یا RVW23456');
     expect(await outcomes(id)).toEqual(['sent_payment_ask']);
     await deliver();
     const text = transport.sent.map((message) => message.text).join('\n');
