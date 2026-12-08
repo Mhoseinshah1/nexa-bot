@@ -1331,9 +1331,13 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.support.ai_files_in_bot':
     'فایل‌های اتصال سرویس {service} فقط از داخل ربات دریافت می‌شوند. با دکمهٔ زیر سرویس را در ربات باز کنید و «فایل‌ها» را بزنید.',
   'bot.support.ai_payment_status_line': '• کد پیگیری {code} — {amount} — {route}: {state}',
+  'bot.support.ai_payment_review_estimate':
+    'زمان معمول بررسی رسید پس از ثبت آن در درگاه حدود {minutes} دقیقه است. این زمان تقریبی است و زمان تأیید پرداخت را تضمین نمی‌کند.',
+  'bot.support.ai_payment_review_exceeded':
+    'زمان تقریبی بررسی رسید گذشته و وضعیت پرداخت هنوز در انتظار بررسی است.',
   'bot.support.ai_payment_status_none': 'در دو هفتهٔ گذشته پرداختی برای حساب شما ثبت نشده است.',
   'bot.support.ai_payment_under_review':
-    'پرداخت شما با کد پیگیری {code} به مبلغ {amount} ثبت شده و در حال بررسی است. نتیجهٔ بررسی را همکاران پشتیبانی در همین گفتگو اطلاع می‌دهند؛ نیازی به ارسال دوبارهٔ پیام نیست.',
+    'پرداخت شما با کد پیگیری {code} به مبلغ {amount} در مسیر {route} ثبت شده و در حال بررسی است. نتیجهٔ بررسی را همکاران پشتیبانی در همین گفتگو اطلاع می‌دهند؛ نیازی به ارسال دوبارهٔ پیام نیست.',
   'bot.support.ai_payment_delivered':
     'پرداخت شما با کد پیگیری {code} تأیید شده و سرویس {service} برایتان ساخته شده است. اطلاعات اتصال آن در ادامه است:',
   'bot.support.ai_payment_settled_pending':

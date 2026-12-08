@@ -1748,8 +1748,14 @@ export class SupportAutoReplyService {
         const body = await this.render(scope, keys.paymentUnderReview, {
           code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
           amount: branch.payment.amount,
+          route: branch.payment.route,
         });
-        return handOffTold(body, null, payments);
+        const guidance = await this.preparer.paymentReviewGuidance(scope, branch.payment);
+        return handOffTold(
+          body === null || guidance === null ? body : `${body}\n${guidance}`,
+          null,
+          payments,
+        );
       }
       case 'SETTLED_PENDING': {
         const body = await this.render(scope, keys.paymentSettledPending, {

@@ -222,6 +222,23 @@ export class SupportToolPreparer {
     }
   }
 
+  /** Render the scoped estimate locally from the recorded acknowledgement. */
+  async paymentReviewGuidance(
+    scope: ScopeContext,
+    payment: PaymentCheckFact,
+  ): Promise<string | null> {
+    const estimate = payment.reviewEstimate;
+    if (estimate === undefined) return null;
+    const elapsed = this.deps.clock.now().getTime() - estimate.startedAt.getTime();
+    if (!Number.isFinite(elapsed) || elapsed < 0) return null;
+    if (elapsed > estimate.minutes * 60_000) {
+      return this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentReviewExceeded);
+    }
+    return this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentReviewEstimate, {
+      minutes: new Intl.NumberFormat('fa-IR').format(estimate.minutes),
+    });
+  }
+
   /** The customer's payments as status lines (`bot.support.ai_payment_status_line`). */
   private async paymentLines(
     scope: ScopeContext,
@@ -237,6 +254,8 @@ export class SupportToolPreparer {
       });
       if (line === null) return null;
       lines.push(line);
+      const guidance = await this.paymentReviewGuidance(scope, payment);
+      if (guidance !== null) lines.push(guidance);
     }
     return lines.join('\n');
   }

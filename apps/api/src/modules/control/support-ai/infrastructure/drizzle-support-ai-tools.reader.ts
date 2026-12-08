@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
 import {
+  TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   errors,
   isSystemContext,
   money,
@@ -59,6 +60,9 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         eligibleForSupportOffer(scope: TenantContext, customerId: UserId): Promise<boolean>;
       };
       readonly products: Pick<ProductRepository, 'findById'>;
+      readonly settings: {
+        valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown): Promise<T>;
+      };
     },
   ) {}
 
@@ -116,6 +120,7 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         gatewayDisplayName: paymentGateways.displayName,
         state: payments.state,
         createdAt: payments.createdAt,
+        reviewStartedAt: payments.providerReviewStartedAt,
         underReview: sql<boolean>`${underReviewCondition()}`,
       })
       .from(payments)
@@ -158,6 +163,18 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
                 isNotNull(services.subscriptionUrl),
               ),
             );
+    const isTonPaysReceiptReview = (row: (typeof rows)[number]): boolean =>
+      row.gatewayProvider === 'TONPAYS_TELEGRAM' &&
+      row.state === 'PENDING' &&
+      row.underReview === true &&
+      row.reviewStartedAt !== null;
+    const estimateMinutes = rows.some(isTonPaysReceiptReview)
+      ? await this.deps.settings.valueOf<number>(
+          scope,
+          TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
+          tx,
+        )
+      : 0;
     return rows.map((row) => {
       const state = row.state as PaymentState;
       const underReview = row.underReview === true;
@@ -172,6 +189,13 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         gateway: row.gatewayProvider,
         state,
         underReview,
+        ...(row.reviewStartedAt !== null &&
+        isTonPaysReceiptReview(row) &&
+        Number.isInteger(estimateMinutes) &&
+        estimateMinutes >= 1 &&
+        estimateMinutes <= 30
+          ? { reviewEstimate: { startedAt: row.reviewStartedAt, minutes: estimateMinutes } }
+          : {}),
         stateLabel:
           underReview && state !== 'UNKNOWN'
             ? SUPPORT_PAYMENT_UNDER_REVIEW_FA

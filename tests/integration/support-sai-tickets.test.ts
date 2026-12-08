@@ -352,6 +352,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
           },
           trials: { eligibleForSupportOffer: async () => true },
           products: { findById: async () => null },
+          settings: c.settingsResolver,
         }),
         settings: { read: async () => tools },
       },

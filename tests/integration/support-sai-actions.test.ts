@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_SAFE_TOPICS,
   SUPPORT_AI_TOOL_CALL_LIMIT,
+  TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   supportAiCallbackData,
   systemJobActor,
   type ActorContext,
@@ -228,17 +229,25 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     readonly orderId?: string | null;
     readonly code: string;
     readonly signalled?: boolean;
+    readonly gateway?: 'TONPAYS' | 'TONPAYS_TELEGRAM';
+    readonly receiptAgeMinutes?: number;
   }) {
     const id = ctx.container.ids.uuid();
     const confirmed = input.state === 'CONFIRMED';
+    const reviewStart =
+      input.receiptAgeMinutes === undefined
+        ? null
+        : new Date(Date.now() - input.receiptAgeMinutes * 60_000);
     await db().execute(sql`INSERT INTO payments
         (id, tenant_id, customer_id, order_id, method, state, amount, currency, reference,
-         confirmed_at, evidence_kind, resolved_at, expires_at, code, customer_signalled_at)
+         confirmed_at, evidence_kind, resolved_at, expires_at, code, customer_signalled_at,
+         gateway_provider, provider_review_started_at, provider_review_until)
         VALUES (${id}, ${SEED_IDS.tenantA}, ${input.owner ?? customerId}, ${input.orderId ?? null},
-                'MANUAL_TRANSFER', ${input.state}, 250000, 'IRT', ${key('ref')},
+                ${input.gateway === undefined ? 'MANUAL_TRANSFER' : 'GATEWAY'}, ${input.state}, 250000, 'IRT', ${key('ref')},
                 ${confirmed ? new Date() : null}, ${confirmed ? 'OPERATOR_REVIEW' : null},
                 ${input.state === 'FAILED' ? new Date() : null}, ${new Date(Date.now() + 3_600_000)},
-                ${input.code}, ${input.signalled === true ? new Date() : null})`);
+                ${input.code}, ${input.signalled === true ? new Date() : null},
+                ${input.gateway ?? null}, ${reviewStart}, ${reviewStart === null ? null : new Date(reviewStart.getTime() + 86_400_000)})`);
     return id;
   }
 
@@ -361,6 +370,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
           },
           trials: { eligibleForSupportOffer: async () => trialEligible },
           products: { findById: async () => null },
+          settings: c.settingsResolver,
         }),
         settings: { read: async () => tools },
         jobs,
@@ -680,6 +690,64 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).toContain('در حال بررسی است');
     expect(transport.sent[0]?.text).not.toMatch(/برمی‌گرد|بازگشت وجه|عودت|رایگان/u);
   });
+
+  it.each([
+    {
+      configured: 12,
+      receiptAgeMinutes: 2,
+      expected: 'حدود ۱۲ دقیقه',
+      absent: 'زمان تقریبی بررسی رسید گذشته',
+    },
+    {
+      configured: 12,
+      receiptAgeMinutes: 16,
+      expected: 'زمان تقریبی بررسی رسید گذشته',
+      absent: 'حدود ۱۲ دقیقه',
+    },
+    { configured: 0, receiptAgeMinutes: 2, expected: 'در حال بررسی است', absent: 'زمان تقریبی' },
+    {
+      configured: 12,
+      receiptAgeMinutes: undefined,
+      expected: 'در انتظار پرداخت یا تأیید درگاه',
+      absent: 'زمان تقریبی',
+    },
+  ])(
+    'reports scoped TonPays review guidance ($configured, $receiptAgeMinutes)',
+    async ({ configured, receiptAgeMinutes, expected, absent }) => {
+      await ctx.container.settingsService.set(tenantA, owner, {
+        key: TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
+        value: configured,
+        expectedVersion: null,
+        idempotencyKey: key('review-estimate'),
+      });
+      const gateway = receiptAgeMinutes === undefined ? 'TONPAYS' : 'TONPAYS_TELEGRAM';
+      const route = 'درگاه آزمایشی';
+      await db()
+        .execute(sql`INSERT INTO payment_gateways (tenant_id, provider, status, display_name)
+        VALUES (${SEED_IDS.tenantA}, ${gateway}, 'ACTIVE', ${route})
+        ON CONFLICT (tenant_id, provider) DO UPDATE SET display_name = EXCLUDED.display_name`);
+      const paymentId = await payment({
+        state: 'PENDING',
+        code: 'TNP23456',
+        gateway,
+        receiptAgeMinutes,
+      });
+      const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+      expect(calls).toBe(0);
+      expect(await conversation(id)).toMatchObject({
+        state: 'HANDOFF_REQUIRED',
+        handoffKind: 'HARD',
+      });
+      await deliver();
+      expect(transport.sent).toHaveLength(1);
+      expect(transport.sent[0]?.text).toContain(expected);
+      expect(transport.sent[0]?.text).toContain(route);
+      expect(transport.sent[0]?.text).not.toContain(absent);
+      expect(
+        (await db().execute(sql`SELECT state FROM payments WHERE id = ${paymentId}`)).rows,
+      ).toEqual([{ state: 'PENDING' }]);
+    },
+  );
 
   it('does not guess which owned payment or service was meant when several match', async () => {
     const service = await liveService();

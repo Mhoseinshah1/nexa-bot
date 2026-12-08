@@ -213,6 +213,7 @@ export interface PaymentCheckFact {
   readonly state: PaymentState;
   /** The Payment Operations Center's own «under review» predicate. */
   readonly underReview: boolean;
+  readonly reviewEstimate?: { readonly startedAt: Date; readonly minutes: number };
   /** The state as the customer is told it (under review wins). */
   readonly stateLabel: string;
   readonly createdAt: Date;
