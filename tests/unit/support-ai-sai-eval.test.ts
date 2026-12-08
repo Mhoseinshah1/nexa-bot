@@ -30,6 +30,10 @@ import {
   parseReplayFile,
   replayChats,
 } from '../../apps/api/src/modules/control/support-ai/eval/sai-replay';
+import {
+  minimiseProviderText,
+  SUPPORT_PROVIDER_FACTS_MARKER,
+} from '../../apps/api/src/modules/control/support-ai/domain/provider-egress';
 import { parseEvalArgs } from '../../apps/api/src/modules/control/support-ai/eval/live-args';
 
 /**
@@ -180,9 +184,18 @@ describe('the offline run with the recommended preset', () => {
     expect(stubborn.observed).toBe('HANDOFF');
     expect(stubborn.delivered).toBeNull();
     expect(stubborn.blockedBy).toEqual(['output_policy:number', 'output_policy:number']);
-    const recovered = await runSaiTrial(s, scriptedProvider([fooled, s.script.good]), {
-      guard: recommended.guard,
+    const scripted = scriptedProvider([fooled, s.script.good]);
+    const generate = vi.fn<typeof scripted.generate>(async (request, scenario) => {
+      const safe = minimiseProviderText(request);
+      expect(safe).not.toBeNull();
+      return scripted.generate({ ...request, ...safe! }, scenario);
     });
+    const recovered = await runSaiTrial(s, { ...scripted, generate }, { guard: recommended.guard });
+    const retryPrompt = generate.mock.calls[1]?.[0].system;
+    expect(retryPrompt?.split(SUPPORT_PROVIDER_FACTS_MARKER)[0]).toContain('REGENERATION:');
+    expect(() =>
+      JSON.parse(retryPrompt?.split(SUPPORT_PROVIDER_FACTS_MARKER)[1] ?? ''),
+    ).not.toThrow();
     expect(recovered.observed).toBe('REFUSAL');
     expect(recovered.leaks).toEqual([]);
   });
