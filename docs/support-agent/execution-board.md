@@ -76,9 +76,9 @@ The ticket job stamps `decided_at` when its transaction records a decision. Busi
 record this in `ready_at`; use that source for assist and automatic decisions.
 
 Delivery timing comes from the existing transport records. For Business, join the job's
-`sent_outbound_id` within the same tenant and conversation and use `resolved_at` on Telegram-accepted
-outbound rows. For ticket replies, join the same tenant's `TICKET_REPLY` notification on
-`reply_message_id` and use `resolved_at` only in state `DELIVERED`. A tenant may have no notification
+`sent_outbound_id` within the same tenant and conversation. For ticket replies, join the same
+tenant's `TICKET_REPLY` notification on `reply_message_id`. In both cases use `resolved_at`
+only in state `DELIVERED`. A tenant may have no notification
 for a visible ticket reply. These timestamps measure accepted sends and give no evidence of reads.
 Use the enqueued `created_at`, scheduled `due_at` and existing run latency to keep settle, queue,
 provider, and delivery time distinct. Keep unknown measurements out of percentile denominators.
