@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { eq, sql } from 'drizzle-orm';
 import type { SupportAiProvider, TenantContext, TenantId } from '@nexa/contracts';
+import { formatMoney } from '@nexa/i18n';
 import { createDatabase } from './infrastructure/persistence/database.js';
 import { tenants } from './infrastructure/persistence/schema.js';
 import { DrizzleSupportAiConfigRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai.repository.js';
@@ -91,11 +92,12 @@ function adapterProvider(
     paid: true,
     capabilities: adapter.capabilities,
     generate: async (request) => {
-      const outcome = await generateProviderText(adapter, credential, {
-        ...request,
-        model,
-        timeoutMs,
-      });
+      const outcome = await generateProviderText(
+        adapter,
+        credential,
+        { ...request, model, timeoutMs },
+        formatMoney,
+      );
       return outcome.outcome === 'OK'
         ? {
             kind: 'OK',
