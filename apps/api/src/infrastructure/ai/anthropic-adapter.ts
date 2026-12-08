@@ -9,6 +9,7 @@ import type {
   SupportAiRequest,
 } from '../../modules/control/support-ai/application/ports.js';
 import {
+  providerTokenCount,
   aiHttpRequest,
   failureDetail,
   nonJsonSuccess,
@@ -186,12 +187,34 @@ export function readMessage(result: AiHttpResult, nowMs: number): SupportAiOutco
   };
 }
 
-function usageOf(raw: unknown): {
-  readonly inputTokens: number | null;
-  readonly outputTokens: number | null;
-} {
+function usageOf(raw: unknown) {
   const usage = (raw ?? {}) as Record<string, unknown>;
-  const pick = (value: unknown) =>
-    typeof value === 'number' && Number.isFinite(value) ? value : null;
-  return { inputTokens: pick(usage.input_tokens), outputTokens: pick(usage.output_tokens) };
+  const tier = usage.cache_creation as
+    | {
+        readonly ephemeral_5m_input_tokens?: unknown;
+        readonly ephemeral_1h_input_tokens?: unknown;
+      }
+    | undefined;
+  const cached = providerTokenCount(usage.cache_read_input_tokens);
+  const written = providerTokenCount(usage.cache_creation_input_tokens);
+  const fiveMinutes = providerTokenCount(tier?.ephemeral_5m_input_tokens);
+  const oneHour = providerTokenCount(tier?.ephemeral_1h_input_tokens);
+  const reconciledTiers =
+    written !== null &&
+    fiveMinutes !== null &&
+    oneHour !== null &&
+    fiveMinutes + oneHour === written;
+  return {
+    inputTokens: providerTokenCount(usage.input_tokens),
+    outputTokens: providerTokenCount(usage.output_tokens),
+    ...(cached === null && written === null ? {} : { cacheAccounting: 'SEPARATE_INPUT' as const }),
+    ...(cached === null ? {} : { cachedInputTokens: cached }),
+    ...(written === null ? {} : { cacheWriteInputTokens: written }),
+    ...(reconciledTiers
+      ? {
+          cacheWriteFiveMinuteTokens: fiveMinutes,
+          cacheWriteOneHourTokens: oneHour,
+        }
+      : {}),
+  };
 }
