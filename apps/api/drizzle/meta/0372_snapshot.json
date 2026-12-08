@@ -39063,19 +39063,6 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "support_ai_runs_price_id_support_ai_model_prices_id_fk": {
-          "name": "support_ai_runs_price_id_support_ai_model_prices_id_fk",
-          "tableFrom": "support_ai_runs",
-          "tableTo": "support_ai_model_prices",
-          "columnsFrom": [
-            "price_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
         "support_ai_runs_job_fk": {
           "name": "support_ai_runs_job_fk",
           "tableFrom": "support_ai_runs",

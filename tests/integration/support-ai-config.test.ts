@@ -384,6 +384,16 @@ describe('the support AI configuration (TB4)', () => {
   });
 
   it('records a telemetry row for a connection test, with no prompt and no key', async () => {
+    const grants = await ctx.container.database.db.execute(sql`
+      SELECT role,
+             has_table_privilege(role, 'support_ai_model_prices', 'SELECT') AS read,
+             has_table_privilege(role, 'support_ai_model_prices', 'INSERT,UPDATE,DELETE') AS write
+      FROM (VALUES ('nexa_app'), ('nexa_system')) AS roles(role) ORDER BY role
+    `);
+    expect(grants.rows).toEqual([
+      { role: 'nexa_app', read: true, write: false },
+      { role: 'nexa_system', read: true, write: false },
+    ]);
     const currentPrice = '37ab1ee2-b61b-4ce7-b3bf-ddd24732f5ee';
     await ctx.container.database.db.execute(sql`
       INSERT INTO support_ai_model_prices (
