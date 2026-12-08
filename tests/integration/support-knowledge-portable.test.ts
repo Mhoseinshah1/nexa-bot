@@ -145,7 +145,7 @@ describe('portable support knowledge', () => {
   it('keeps an approved legacy operator marker out of automatic retrieval', async () => {
     const restricted = await service().createArticle(tenantA, owner, {
       idempotencyKey: 'legacy-operator-marker',
-      content: { ...row.content, body: 'فقط برای اپراتور: تنظیمات این خطا را بررسی کنید.' },
+      content: { ...row.content, body: 'فقط\u200cبرای اپراتور: تنظیمات این خطا را بررسی کنید.' },
       publish: true,
     });
     const safe = await service().createArticle(tenantA, owner, {
