@@ -1082,9 +1082,20 @@ describe('WP-A7 — support tickets', () => {
     const ticketId = await openThroughBot('متن خصوصی مشتری');
     await ctx.container.relay.processBatch();
     await handle(tap(`tkr:${ticketId}`));
-    await handle(text('متن خصوصی دوم'));
+    await handle(text('ممنون ازتون'));
     await ctx.container.relay.processBatch();
 
+    const intent = await rows<{
+      reply_intent: string;
+      intent_version: number;
+      alert_suppressed: boolean;
+    }>(sql`SELECT reply_intent, intent_version, alert_suppressed
+      FROM ticket_messages WHERE ticket_id = ${ticketId} AND sender_type = 'CUSTOMER'
+      ORDER BY seq`);
+    expect(intent).toEqual([
+      { reply_intent: 'UNCERTAIN', intent_version: 2, alert_suppressed: false },
+      { reply_intent: 'ACKNOWLEDGEMENT', intent_version: 2, alert_suppressed: false },
+    ]);
     const queued = await rows<{
       template_key: string;
       destination: { chatId?: string };
@@ -1098,7 +1109,24 @@ describe('WP-A7 — support tickets', () => {
     // message; the rest of a message is read in the Web Admin.
     const sent = JSON.stringify(queued);
     expect(sent).toContain('متن خصوصی مشتری');
-    expect(sent).toContain('متن خصوصی دوم');
+    expect(sent).toContain('ممنون ازتون');
+  });
+
+  it('reads a future system event and renders a generic Telegram label', async () => {
+    const ticketId = await openThroughBot('رویداد آزمایشی');
+    await ctx.container.database.db.execute(sql`
+      INSERT INTO ticket_messages (id, tenant_id, ticket_id, sender_type, system_event)
+      VALUES (gen_random_uuid(), ${tenantA.tenantId}, ${ticketId}, 'SYSTEM', 'AUTO_CLOSED')
+    `);
+    const web = await webAs(owner);
+    const detail = await web.controller.detail(web.request, ticketId);
+    expect(detail.messages.at(-1)).toMatchObject({
+      systemEvent: 'AUTO_CLOSED',
+      senderType: 'SYSTEM',
+      replyIntent: null,
+    });
+    expect((await handle(tap(`tkv:${ticketId}`))).replyKey).toBe('bot.ticket.view');
+    expect(JSON.stringify(lastSent())).toContain('رویداد تیکت');
   });
 
   it('serves an attachment’s bytes to support through the API, never its file id', async () => {
