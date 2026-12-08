@@ -25,9 +25,15 @@ import type {
   SupportAiMessage,
   SupportAiRequest,
 } from './ports.js';
+import {
+  prepareProviderAttempt,
+  PROVIDER_EGRESS_BLOCKED,
+  CUSTOMER_MEDIA_EGRESS_ENABLED,
+} from './provider-text-attempt.js';
 import { SupportAiCredentialAlert } from './credential-alert.js';
 import { base64ByteLength } from '../domain/vision.js';
 import type { DecisionValidationFailure } from '../domain/decision.js';
+import type { ProviderMoneyFormatter } from '../domain/provider-egress.js';
 import type {
   DrizzleSupportAiConfigRepository,
   DrizzleSupportAiCredentialStore,
@@ -59,6 +65,7 @@ export interface SupportAiChainDeps {
   readonly opsLog: OperationalEventRecorder;
   readonly clock: Clock;
   readonly ids: IdGenerator;
+  readonly formatMoney?: ProviderMoneyFormatter;
   /** Wall time for latency; injectable so a test is not timing-dependent. */
   readonly nowMs?: () => number;
 }
@@ -91,6 +98,7 @@ export interface SupportAiChainResult {
     | 'ALL_FAILED'
     /** TB6: an image was required and no usable step could see it; no step was called. */
     | 'NO_VISION_STEP'
+    | 'LOCAL_EGRESS_REFUSED'
     | null;
   /** TB6: images the step that produced `outcome` was given (0 when it was text-only). */
   readonly imagesSent: number;
@@ -238,6 +246,16 @@ export class SupportAiChain {
         sight: NO_SIGHT,
       };
     }
+    if (input.vision?.requiredId != null && !CUSTOMER_MEDIA_EGRESS_ENABLED) {
+      return {
+        outcome: { outcome: 'TEMPORARY', code: 'support_ai.no_vision_step' },
+        step: null,
+        attempts: 0,
+        exhausted: 'NO_VISION_STEP',
+        imagesSent: 0,
+        sight: NO_SIGHT,
+      };
+    }
     const steps = [config.primary, ...config.fallbacks];
     const states = new Map(
       (await this.deps.credentials.states(scope)).map((state) => [state.provider, state]),
@@ -253,7 +271,13 @@ export class SupportAiChain {
       if (adapter === undefined || state === undefined) continue;
       if (state.trippedUntil !== null && state.trippedUntil.getTime() > now.getTime()) continue;
       const sight =
-        input.vision === undefined ? NO_SIGHT : stepSight(config, adapter, input.vision.images);
+        input.vision === undefined
+          ? NO_SIGHT
+          : stepSight(
+              { visionEnabled: config.visionEnabled && CUSTOMER_MEDIA_EGRESS_ENABLED },
+              adapter,
+              input.vision.images,
+            );
       const required = input.vision?.requiredId ?? null;
       if (required !== null && !sight.seen.includes(required)) {
         // The customer's latest message is an image this step cannot see: never call it blind.
@@ -262,6 +286,27 @@ export class SupportAiChain {
       }
       const credential = await this.deps.credentials.read(scope, step.provider);
       if (credential === null) continue;
+      const messages =
+        sight.seen.length > 0 && input.vision !== undefined
+          ? input.vision.render(new Set(sight.seen))
+          : input.request.messages;
+      const attempt = prepareProviderAttempt(
+        adapter,
+        credential,
+        { ...input.request, messages, model: step.model, timeoutMs: config.timeoutMs },
+        'runtime',
+        this.deps.formatMoney,
+      );
+      if (attempt === null) {
+        return {
+          outcome: PROVIDER_EGRESS_BLOCKED,
+          step: null,
+          attempts,
+          exhausted: 'LOCAL_EGRESS_REFUSED',
+          imagesSent: 0,
+          sight: NO_SIGHT,
+        };
+      }
       // Half-open: exactly ONE caller probes a provider whose window has passed. The claim is a
       // conditional write, so every other caller — on this replica or another — skips it as
       // still tripped instead of sending its own request to a provider that was failing.
@@ -272,19 +317,10 @@ export class SupportAiChain {
         continue;
       }
 
-      const messages =
-        sight.seen.length > 0 && input.vision !== undefined
-          ? input.vision.render(new Set(sight.seen))
-          : input.request.messages;
-      const imagesSent = messages.reduce((sum, message) => sum + (message.images?.length ?? 0), 0);
+      const imagesSent = 0;
       attempts += 1;
       const started = this.wallMs();
-      const answer = await adapter.generate(credential, {
-        ...input.request,
-        messages,
-        model: step.model,
-        timeoutMs: config.timeoutMs,
-      });
+      const answer = await attempt();
       const invalid =
         answer.outcome === 'OK' && input.validate !== undefined
           ? input.validate(answer.output)
@@ -368,7 +404,8 @@ export class SupportAiChain {
    * declares it). False means no customer image is worth downloading for this tenant.
    */
   visionStepConfigured(config: SupportAiConfigInput): boolean {
-    if (!config.visionEnabled || config.primary === null) return false;
+    if (!CUSTOMER_MEDIA_EGRESS_ENABLED || !config.visionEnabled || config.primary === null)
+      return false;
     return [config.primary, ...config.fallbacks].some(
       (step) => this.deps.adapters.get(step.provider)?.capabilities.vision === true,
     );
