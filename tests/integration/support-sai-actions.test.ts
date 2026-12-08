@@ -680,9 +680,15 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   );
 
   it('continues normal troubleshooting when a customer declines a human transfer', async () => {
-    const id = await turn('نمی‌خوام به کارشناس وصلم کنید، فقط بگید چطور کانفیگ رو وارد کنم');
+    const id = await turn('نمی‌خوام به کارشناس وصلم کنید، فقط بگید چطور کانفیگ رو وارد کنم', {
+      ...reply,
+      decision: 'ASK_CLARIFYING_QUESTION',
+      topic: 'CONNECTION_TROUBLESHOOTING',
+      factRefs: [],
+      replyText: 'برای اتصال از کدام برنامه استفاده می‌کنید؟',
+    });
 
-    expect(await outcomes(id)).toEqual(['sent']);
+    expect(await outcomes(id)).toEqual(['sent_clarifying']);
     expect(await conversation(id)).toMatchObject({ state: 'AI_ACTIVE' });
     expect(calls).toBe(1);
   });
