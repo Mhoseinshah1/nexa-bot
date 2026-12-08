@@ -333,6 +333,10 @@ describe('explicit human requests', () => {
     'می‌خوام با پشتیبان انسانی صحبت کنم',
     'لطفاً به کارشناس وصلم کنید',
     'پشتیبان انسانی می‌خوام',
+    'پرداخت کردم ولی سرویس نیومد پشتیبان انسانی می‌خوام',
+    'پرداخت کردم و سرویس نیومد\nپشتیبان انسانی می‌خوام',
+    'نمی‌خوام خودکار جواب بدید پشتیبان انسانی می‌خوام',
+    'نمی‌خوام به کارشناس وصلم کنید اما پشتیبان انسانی می‌خوام',
     'I want to talk to a real person',
     'Please transfer me to a human agent',
   ])('recognizes %s even with payment text in the window', (text) => {
@@ -344,6 +348,9 @@ describe('explicit human requests', () => {
 
   it.each([
     'نمی‌خوام با پشتیبان انسانی حرف بزنم',
+    'نمی‌خوام به کارشناس وصلم کنید، فقط بگید چطور کانفیگ رو وارد کنم',
+    'اصلا نمی‌خواهم که به کارشناس وصلم کنید',
+    'I do not want you to transfer me to a human agent',
     'با اپراتور حرف زدم',
     'پشتیبان انسانی امروز آنلاین است؟',
     'I do not want to talk to a human agent',

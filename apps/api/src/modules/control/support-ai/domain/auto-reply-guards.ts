@@ -440,20 +440,32 @@ export function moneyMatterOf(customerTexts: readonly (string | null)[]): MoneyM
 }
 
 const HUMAN_REQUEST_TERMS: readonly RegExp[] = [
-  /(?<!\p{L})(?:می ?خوام|می ?خواهم|می ?شه|لطفا)\s+با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+(?:حرف\s+بزن(?:م|ید)|صحبت\s+کن(?:م|ید))(?!\p{L})/u,
-  /(?<!\p{L})به\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+وصل(?:م\s+کنید|\s*کنید|\s*کن)(?!\p{L})/u,
-  /(?:^|[.!?؛،,]\s*)(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس)\s+می ?(?:خوام|خواهم)(?!\p{L})/u,
-  /(?:^|[.!?؛،,]\s*)با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|همکارتون|همکار شما)\s+(?:حرف\s+بزنم|صحبت\s+کنم)(?!\p{L})/u,
-  /(?:^|[.!?؛،,]\s*)ye\s+adam\s+vaghei\s+mi\s*kham\b/u,
-  /\b(?:let me|i want to|can i|please)\s+(?:speak|talk)\s+(?:to|with)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/u,
-  /(?:^|[.!?؛،,]\s*|\b(?:please|can you|could you)\s+)(?:connect|transfer)\s+me\s+to\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/u,
+  /(?<!\p{L})(?:می ?خوام|می ?خواهم|می ?شه|لطفا)\s+با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+(?:حرف\s+بزن(?:م|ید)|صحبت\s+کن(?:م|ید))(?!\p{L})/gu,
+  /(?<!\p{L})به\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+وصل(?:م\s+کنید|\s*کنید|\s*کن)(?!\p{L})/gu,
+  /(?<!\p{L})(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس)\s+می ?(?:خوام|خواهم)(?!\p{L})/gu,
+  /(?<!\p{L})با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|همکارتون|همکار شما)\s+(?:حرف\s+بزنم|صحبت\s+کنم)(?!\p{L})/gu,
+  /\bye\s+adam\s+vaghei\s+mi\s*kham\b/gu,
+  /\b(?:let me|i want to|can i|please)\s+(?:speak|talk)\s+(?:to|with)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
+  /\b(?:connect|transfer)\s+me\s+to\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
 ];
+
+// Match the negation governing this request, without hiding an affirmative request elsewhere.
+const HUMAN_REQUEST_NEGATION =
+  /(?<!\p{L})(?:(?:نمی ?خوام|نمی ?خواهم|نگفتم|نمی ?گم|نمی ?شود)(?:\s+(?:که|اصلا|ابدا|لطفا|دیگه)){0,3}|nemi\s*kham|(?:do not|don['’]t)(?:\s+want(?:\s+you)?\s+to)?|never|no need to)\s*$/u;
 
 export function autoHumanRequestGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
   const requestsHuman = customerTexts.some((text) => {
     if (text === null) return false;
-    const folded = foldCustomerText(text).trim();
-    return HUMAN_REQUEST_TERMS.some((term) => term.test(folded));
+    // Split before folding so a separate line starts its own request.
+    return text.split(/[.!?؟؛،,;\r\n]+/u).some((part) => {
+      const clause = foldCustomerText(part);
+      return HUMAN_REQUEST_TERMS.some((term) =>
+        Array.from(clause.matchAll(term)).some(
+          ({ index }) =>
+            !HUMAN_REQUEST_NEGATION.test(clause.slice(Math.max(0, index - 100), index)),
+        ),
+      );
+    });
   });
   return requestsHuman ? fail('human_requested', 'HUMAN_REQUESTED') : PASS;
 }
