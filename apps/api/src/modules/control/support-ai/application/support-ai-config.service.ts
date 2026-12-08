@@ -46,6 +46,11 @@ import type {
 import type { SupportAiAdapter } from './ports.js';
 import { SupportAiCredentialAlert, credentialRejectedDedupeKey } from './credential-alert.js';
 import { SUPPORT_AI_UNAVAILABLE_DEDUPE_KEY } from './support-ai-chain.js';
+import {
+  prepareProviderAttempt,
+  prepareProviderConnectionTest,
+  providerModelIsSafe,
+} from './provider-text-attempt.js';
 import { capabilityTestRequest } from './capability-test.js';
 import {
   parseSupportDecision,
@@ -117,6 +122,7 @@ export const SUPPORT_AI_ERROR_CODES = {
   CREDENTIAL_MISSING: 'support_ai.credential_missing',
   UNKNOWN_PROVIDER: 'support_ai.unknown_provider',
   REGION_NOT_APPLICABLE: 'support_ai.region_not_applicable',
+  EGRESS_BLOCKED: 'support_ai.egress_blocked',
   TEST_TOO_SOON: 'support_ai.test_too_soon',
   /** Phase 4 PR-1: automatic replies with no topic would answer nothing — refused, not saved. */
   AUTO_TOPICS_REQUIRED: 'support_ai.auto_topics_required',
@@ -560,6 +566,12 @@ export class SupportAiConfigService {
     });
     const command = supportAiTestRequestSchema.parse(body);
     const model = command.model;
+    if (!providerModelIsSafe(model)) {
+      throw errors.validation(
+        SUPPORT_AI_ERROR_CODES.EGRESS_BLOCKED,
+        'Invalid provider routing value.',
+      );
+    }
     const requestHash = hashRequest({ command: 'support_ai.credential.test', provider, model });
     const replay = await this.deps.idempotency.find<SupportAiTestResponse>(
       scope,
@@ -576,6 +588,33 @@ export class SupportAiConfigService {
       throw errors.conflict(
         SUPPORT_AI_ERROR_CODES.CREDENTIAL_MISSING,
         'Set a key for this provider first.',
+      );
+    }
+    const { config } = await this.deps.configs.get(scope);
+    const accessAttempt = prepareProviderConnectionTest(
+      adapter,
+      credential,
+      model,
+      config.timeoutMs,
+    );
+    const generationAttempt = prepareProviderAttempt(
+      adapter,
+      credential,
+      capabilityTestRequest(config, model, false),
+    );
+    const visionAttempt =
+      config.visionEnabled && adapter.capabilities.vision
+        ? prepareProviderAttempt(
+            adapter,
+            credential,
+            capabilityTestRequest(config, model, true),
+            'synthetic-capability',
+          )
+        : null;
+    if (accessAttempt === null || generationAttempt === null) {
+      throw errors.validation(
+        SUPPORT_AI_ERROR_CODES.EGRESS_BLOCKED,
+        'Provider probe did not pass the privacy boundary.',
       );
     }
     // The cooldown: claimed in a transaction that re-reads scope activity, BEFORE any paid
@@ -597,15 +636,12 @@ export class SupportAiConfigService {
         );
       }
     });
-    const { config } = await this.deps.configs.get(scope);
     const started = this.deps.clock.now().getTime();
     const checks: SupportAiTestCheckView[] = [];
     const answers: SupportAiOutcome[] = [];
 
     // 1. Model access.
-    const access = await this.probe(scope, provider, model, () =>
-      adapter.testConnection(credential, model, config.timeoutMs),
-    );
+    const access = await this.probe(scope, provider, model, accessAttempt);
     answers.push(access.outcome);
     checks.push(checkView('MODEL_ACCESS', access));
 
@@ -619,13 +655,7 @@ export class SupportAiConfigService {
     if (access.outcome.outcome !== 'OK') {
       checks.push(notRun('STRUCTURED_GENERATION'), notRun('DECISION_SCHEMA'));
     } else {
-      const generation = await this.probe(
-        scope,
-        provider,
-        model,
-        () => adapter.generate(credential, capabilityTestRequest(config, model, false)),
-        strict,
-      );
+      const generation = await this.probe(scope, provider, model, generationAttempt, strict);
       answers.push(generation.outcome);
       checks.push(checkView('STRUCTURED_GENERATION', generation));
       if (generation.outcome.outcome !== 'OK') {
@@ -639,18 +669,12 @@ export class SupportAiConfigService {
     // 4. Vision, only when the tenant turned it on.
     if (!config.visionEnabled) {
       checks.push(notRun('VISION'));
-    } else if (!adapter.capabilities.vision) {
+    } else if (visionAttempt === null) {
       checks.push({ ...notRun('VISION'), result: 'UNSUPPORTED' });
     } else if (!decided) {
       checks.push(notRun('VISION'));
     } else {
-      const seen = await this.probe(
-        scope,
-        provider,
-        model,
-        () => adapter.generate(credential, capabilityTestRequest(config, model, true)),
-        strict,
-      );
+      const seen = await this.probe(scope, provider, model, visionAttempt, strict);
       answers.push(seen.outcome);
       const view = checkView('VISION', seen);
       checks.push(

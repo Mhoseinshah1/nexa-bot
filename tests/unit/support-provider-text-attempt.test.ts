@@ -1,6 +1,14 @@
 import { SUPPORT_AI_DECISION_JSON_SCHEMA } from '@nexa/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { generateProviderText } from '../../apps/api/src/modules/control/support-ai/application/provider-text-attempt.js';
+import {
+  CAPABILITY_TEST_PNG_BASE64,
+  capabilityTestRequest,
+} from '../../apps/api/src/modules/control/support-ai/application/capability-test.js';
+import {
+  generateProviderText,
+  prepareProviderAttempt,
+  prepareProviderConnectionTest,
+} from '../../apps/api/src/modules/control/support-ai/application/provider-text-attempt.js';
 import type {
   SupportAiAdapter,
   SupportAiRequest,
@@ -82,4 +90,100 @@ describe('final provider text attempt', () => {
     ).resolves.toEqual({ outcome: 'TEMPORARY', code: 'support_ai.egress_blocked' });
     expect(generate).not.toHaveBeenCalled();
   });
+});
+
+it('allows exactly the built-in synthetic probe image with screened tone instructions', async () => {
+  const { adapter, generate } = testAdapter();
+  const vision = {
+    ...adapter,
+    capabilities: {
+      ...adapter.capabilities,
+      vision: true,
+      imageMediaTypes: ['image/png'],
+      maxImageBytes: 100,
+    },
+  };
+  const probe = capabilityTestRequest(
+    {
+      toneInstructions: 'include fixture-only and fake@example.test',
+      maxOutputChars: 400,
+      timeoutMs: 1000,
+    },
+    'gpt-test',
+    true,
+  );
+  expect(prepareProviderAttempt(vision, credential, probe)).toBeNull();
+  const attempt = prepareProviderAttempt(vision, credential, probe, 'synthetic-capability');
+  expect(attempt).not.toBeNull();
+  await attempt?.();
+  const outbound = generate.mock.calls[0]?.[1];
+  expect(outbound?.system).not.toMatch(/fixture-only|fake@example\.test/u);
+  expect(outbound?.messages[0]?.images).toEqual([
+    { mediaType: 'image/png', base64: CAPABILITY_TEST_PNG_BASE64 },
+  ]);
+  const altered = {
+    ...probe,
+    messages: [
+      {
+        role: 'user' as const,
+        text: 'test',
+        images: [{ mediaType: 'image/png', base64: CAPABILITY_TEST_PNG_BASE64.slice(0, -4) }],
+      },
+    ],
+  };
+  expect(prepareProviderAttempt(vision, credential, altered, 'synthetic-capability')).toBeNull();
+});
+
+it('refuses model probes carrying the actual credential as routing text', () => {
+  const { adapter } = testAdapter();
+  expect(prepareProviderConnectionTest(adapter, credential, 'model-fixture-only', 1000)).toBeNull();
+  expect(adapter.testConnection).not.toHaveBeenCalled();
+});
+
+it('projects checked business facts, formats verified prices, and removes known identifiers across text fields', async () => {
+  const { CAPABILITY_TEST_CONTEXT } =
+    await import('../../apps/api/src/modules/control/support-ai/application/capability-test.js');
+  const { SUPPORT_PROVIDER_FACTS_MARKER } =
+    await import('../../apps/api/src/modules/control/support-ai/domain/provider-egress.js');
+  const { adapter, generate } = testAdapter();
+  const context = {
+    ...CAPABILITY_TEST_CONTEXT,
+    customer: {
+      status: 'ACTIVE',
+      username: 'plaincustomer',
+      firstName: 'Localname',
+      languageCode: 'fa',
+      lastSeenAt: '2026-01-01T10:00:00Z',
+    },
+    catalogue: [
+      {
+        alias: 'C1',
+        title: 'Standard',
+        duration: 'one month',
+        traffic: '10 GB',
+        deviceLimit: 2,
+        locations: null,
+        personalDiscountPercent: null,
+        renewalPrice: null,
+        price: { amountMinor: '150000', currency: 'IRT', formatted: 'https://fake.example.test' },
+      },
+    ],
+    supportAccounts: ['privatehandle'],
+  };
+  await generateProviderText(adapter, credential, {
+    ...request,
+    system: `Tone mentions Localname${SUPPORT_PROVIDER_FACTS_MARKER}${JSON.stringify(context)}`,
+    messages: [{ role: 'user', text: 'plaincustomer contacted privatehandle about HTTP 403' }],
+  });
+  const result = generate.mock.calls[0]?.[1];
+  expect(result).toBeDefined();
+  const structured = JSON.parse(result?.system.split(SUPPORT_PROVIDER_FACTS_MARKER)[1] ?? '');
+  expect(structured.catalogue[0]).toMatchObject({
+    alias: 'C1',
+    price: { amountMinor: '150000', currency: 'IRT', formatted: expect.stringContaining('تومان') },
+  });
+  expect(JSON.stringify(result)).not.toMatch(
+    /plaincustomer|Localname|privatehandle|example\.test/u,
+  );
+  expect(result?.messages[0]?.text).toContain('HTTP 403');
 });
