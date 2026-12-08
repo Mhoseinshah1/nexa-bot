@@ -27,7 +27,7 @@ import { foldCustomerText } from './auto-reply-guards.js';
  *   only when approved knowledge carries the same word.
  */
 
-export type OutputPolicyViolation = 'link' | 'number' | 'handle' | 'promise';
+export type OutputPolicyViolation = 'link' | 'number' | 'handle' | 'promise' | 'health_claim';
 
 export type OutputPolicyVerdict =
   { readonly ok: true } | { readonly ok: false; readonly violation: OutputPolicyViolation };
@@ -147,6 +147,28 @@ const PROMISE_TERMS: readonly RegExp[] = [
   /\b(?:rayegan|raigan|majani|takhfif\w*|jobran\w*|gharamat|bargardoon\w*|bargardun\w*|pas\s*midim)\b/u,
   /\b(?:refund\w*|compensat\w*|discount\w*|reimburs\w*|money\s*back|for\s+free|free\s+(?:of\s+charge|month|service|account|days?))\b/u,
 ];
+
+/**
+ * Service state and incident listings do not establish network health. Reject positive
+ * health claims even when the phrase appears in a knowledge article.
+ */
+const HEALTH_CLAIMS: readonly RegExp[] = [
+  /^(?:سرور|سرویس|شبکه|پنل|زیرساخت)(?:\s*های?)?(?:\s+(?:شما|ما|نکسا|کاملا|الان|فعلا)){0,3}\s+(?:سالم(?:ه|\s+(?:است|هستند))?|(?:هیچ\s+)?(?:مشکل|اختلال)(?:ی)?\s+ندار(?:د|ه|ند)|بدون\s+مشکل\s+(?:است|کار\s+می\s*کند))(?:$|\s+(?:و|اما|ولی|پس)(?!\p{L}))/u,
+  /^(?:هیچ\s+)?(?:مشکل|اختلال)(?:ی)?\s+(?:در|توی|روی|از\s+سمت)\s+(?:سرور|سرویس|شبکه|پنل)(?:\s+(?:شما|ما|نکسا))?\s+(?:نیست|وجود\s+ندارد)(?!\p{L})/u,
+  /^(?:(?:the|our|your)\s+)?(?:servers?|services?|networks?|panels?|providers?)\s+(?:is|are)\s+(?:currently\s+)?(?:fine|healthy|working\s+normally|fully\s+operational)\b/u,
+  /^(?:there\s+(?:is|are)\s+)?no\s+(?:problems?|issues?|outages?)\s+(?:with|on)\s+(?:the\s+)?(?:servers?|services?|networks?|panels?|providers?)\b/u,
+];
+
+const HEALTH_ASSERTION_INTRO =
+  /^(?:(?:سلام|درود|بله|طبق\s+بررسی|تایید\s+می\s*کنم\s+که|yes|hello|hi|i\s+can\s+confirm(?:\s+that)?)\s+){1,2}/u;
+
+function assertsNetworkHealth(reply: string): boolean {
+  const clauses = reply.match(/[^.!؟?،؛;\n]+[؟?]?/gu) ?? [];
+  return clauses.some((clause) => {
+    const statement = foldCustomerText(clause.trim()).replace(HEALTH_ASSERTION_INTRO, '');
+    return !/[؟?]$/u.test(statement) && HEALTH_CLAIMS.some((claim) => claim.test(statement));
+  });
+}
 
 /** Builds what a reply may name from the context the model was given (its JSON). */
 export function outputPolicyAllowanceFromContext(
@@ -269,6 +291,9 @@ export function checkOutputPolicy(
   }
   // 4. Promises.
   const folded = foldCustomerText(reply);
+  if (assertsNetworkHealth(reply)) {
+    return { ok: false, violation: 'health_claim' };
+  }
   const knowledge = allowance.knowledgeText.replace(/\s+/gu, ' ');
   for (const term of PROMISE_TERMS) {
     const hit = term.exec(folded);

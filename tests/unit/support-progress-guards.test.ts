@@ -325,7 +325,33 @@ describe('A3: repeated_advice', () => {
     expect(autoRepeatedAdviceGuard(reply(hello), [ai(hello)], null)).toMatchObject({ pass: false });
   });
 
-  it('CX3: only the AI’s automatic replies are compared — a person’s or a customer’s identical text is not', () => {
+  it('does not repeat staff advice immediately followed by customer failure feedback', () => {
+    const staff = { ...person(10), text: advice };
+    const failure = customer('کار نکرد', 20);
+    const lines = [staff, failure];
+    expect(autoRepeatedAdviceGuard(reply(advice), lines, at(0))).toMatchObject({
+      pass: false,
+      reason: 'REPEATED_ADVICE',
+    });
+    expect(autoRepeatedAdviceGuard(reply(advice), lines, at(15))).toEqual({ pass: true });
+    expect(autoRepeatedAdviceGuard(reply(advice, 'OTHER'), lines, at(0))).toEqual({ pass: true });
+    expect(
+      autoRepeatedAdviceGuard(
+        reply(advice),
+        [staff, customer('فروش هم دارید؟', 15), failure],
+        at(0),
+      ),
+    ).toEqual({ pass: true });
+    expect(
+      autoRepeatedAdviceGuard(
+        reply(advice),
+        [{ ...staff, author: 'UNATTRIBUTED' }, failure],
+        at(0),
+      ),
+    ).toEqual({ pass: true });
+  });
+
+  it('ignores advice from non-automatic authors without recorded failure', () => {
     for (const line of [
       customer(advice),
       echo('STAFF', advice),
