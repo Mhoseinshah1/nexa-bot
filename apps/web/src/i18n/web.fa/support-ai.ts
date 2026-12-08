@@ -442,7 +442,17 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sk_export_select_hint':
     'اگر مقاله‌ای انتخاب نشود، خروجی شامل همهٔ مقاله‌های وضعیت و دستهٔ انتخاب‌شده است.',
   'web.sk_review_selected_hint': 'تعداد پیش‌نویس‌های انتخاب‌شده',
-  'web.sk_draft_reviewed': 'این پیش‌نویس را بازبینی کردم',
+  'web.sk_review_scope': 'پیش‌نویس‌های موجود در کل نتیجهٔ فیلتر فعلی',
+  'web.sk_review_select_all': 'انتخاب همهٔ پیش‌نویس‌های این نتیجه',
+  'web.sk_review_clear': 'لغو انتخاب‌ها',
+  'web.sk_review_policy_unknown':
+    'سیاست استفادهٔ خودکار مشخص نیست. پیش از انتشار آن را بررسی کنید.',
+  'web.sk_review_changed':
+    'نسخهٔ بعضی مقاله‌ها تغییر کرده است. پیش از انتشار، نسخهٔ تازه را دوباره انتخاب و بازبینی کنید.',
+  'web.sk_review_retry_failed': 'تلاش دوباره فقط برای موارد ناموفق',
+  'web.sk_review_cancel_remaining': 'توقف بعد از درخواست جاری',
+  'web.sk_review_progress': 'تعداد درخواست‌های انجام‌شده',
+  'web.sk_draft_reviewed': 'این پیش‌نویس را برای انتشار انتخاب می‌کنم',
   'web.sk_review_confirm': 'انتشار همهٔ پیش‌نویس‌های انتخاب‌شده را تأیید می‌کنم.',
   'web.sk_publish_reviewed': 'انتشار پیش‌نویس‌های بازبینی‌شده',
   'web.sk_about_fold': 'دربارهٔ این فهرست',
