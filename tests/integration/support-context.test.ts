@@ -326,6 +326,15 @@ describe('TB3 — support context', () => {
     const [providerIds] = await rows<{ provider_client_id: string; subscription_ref: string }>(
       sql`SELECT provider_client_id, subscription_ref FROM services WHERE id = ${mine}`,
     );
+    expect(built.protectedValues?.()).toEqual(
+      expect.arrayContaining([
+        PHONE,
+        SUB_URL,
+        providerIds?.provider_client_id,
+        providerIds?.subscription_ref,
+      ]),
+    );
+    expect(JSON.stringify(built)).not.toContain(SUB_URL);
     const json = JSON.stringify(payload);
     for (const secret of [
       SUB_URL,
@@ -356,6 +365,7 @@ describe('TB3 — support context', () => {
     expect(built.payload.customer).toBeNull();
     expect(built.payload.services).toEqual([]);
     expect(built.payload.flags.identityLinked).toBe(false);
+    expect(built.protectedValues).toBeUndefined();
   });
 
   it('every reader puts the tenant in its WHERE: the right customer id under the wrong tenant reads nothing', async () => {

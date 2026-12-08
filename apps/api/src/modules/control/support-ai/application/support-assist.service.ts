@@ -100,6 +100,8 @@ export interface SupportContextSource {
     },
   ): Promise<{
     readonly json: string;
+    /** Live, tenant-scoped values for destructive redaction in the provider boundary. */
+    readonly protectedValues?: () => readonly string[];
     /** The FACT aliases (`S…`, `O…`, `P…`) — the only ones a fact ref may name. */
     readonly aliases: ReadonlyMap<string, string>;
     /**
@@ -494,6 +496,9 @@ export class SupportAssistService {
     const parse = (output: unknown) =>
       parseSupportDecision(output, { maxReplyChars: null, mode: 'ASSIST' });
     const result = await this.deps.chain.generate(scope, {
+      ...(context.protectedValues === undefined
+        ? {}
+        : { protectedValues: context.protectedValues }),
       operation: 'ASSIST_DRAFT',
       conversationId: conversation.id,
       jobId: job.id,

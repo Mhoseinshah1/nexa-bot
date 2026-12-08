@@ -53,7 +53,7 @@ export class TbSupportContextSource implements SupportContextSource {
       readonly transcript?: readonly SupportTranscriptLine[];
     } = {},
   ) {
-    const { payload, knowledgeAvailable, references } = await this.builder.build(
+    const { payload, knowledgeAvailable, references, protectedValues } = await this.builder.build(
       tenantOf(scope),
       customerId,
       {
@@ -77,6 +77,7 @@ export class TbSupportContextSource implements SupportContextSource {
     );
     return {
       json: JSON.stringify(payload),
+      ...(protectedValues === undefined ? {} : { protectedValues }),
       aliases,
       knowledgeAliases,
       unreconciledAliases: new Set(

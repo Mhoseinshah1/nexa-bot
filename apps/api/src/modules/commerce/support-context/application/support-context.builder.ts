@@ -93,6 +93,8 @@ export interface SupportContextBuilderDeps {
  */
 export interface SupportContextBuild {
   readonly payload: SupportContextPayload;
+  /** Existing scoped records give the paid boundary exact values to remove from free text. */
+  readonly protectedValues?: () => readonly string[];
   /**
    * D2 telemetry: how many knowledge entries (approved articles and live FAQ entries, a built
    * FAQ counted once) this tenant had to choose from. `payload.knowledge.length` is how many
@@ -282,6 +284,16 @@ export class SupportContextBuilder {
         catalogue: catalogue.plans.map((plan) => plan.productId),
       },
       selected.available,
+      [
+        customer.phoneNumber,
+        customer.lastName,
+        ...services.flatMap((service) => [
+          service.subscriptionUrl,
+          service.subscriptionRef,
+          service.providerClientId,
+          service.providerUserId,
+        ]),
+      ].filter((value): value is string => typeof value === 'string' && value.trim() !== ''),
     );
   }
 
@@ -316,6 +328,7 @@ export class SupportContextBuilder {
       readonly catalogue: readonly string[];
     },
     knowledgeAvailable: number,
+    protectedValues: readonly string[] = [],
   ): SupportContextBuild {
     // Strict: a key outside the allowlist, or a value outside its bound, fails HERE.
     const parsed = supportContextPayloadSchema.parse(fitPayload(payload));
@@ -326,6 +339,7 @@ export class SupportContextBuilder {
     return {
       payload: parsed,
       knowledgeAvailable,
+      ...(protectedValues.length === 0 ? {} : { protectedValues: () => protectedValues }),
       references: {
         services: survivingReferences('S', ids.services, parsed.services),
         orders: survivingReferences('O', ids.orders, parsed.orders),

@@ -37,13 +37,14 @@ export function prepareProviderAttempt(
   request: SupportAiRequest,
   kind: 'text' | 'runtime' | 'synthetic-capability' = 'text',
   formatMoney?: ProviderMoneyFormatter,
+  protectedValues: readonly string[] = [],
 ): (() => Promise<SupportAiOutcome>) | null {
   const knownSchema =
     (request.schemaName === 'support_decision' &&
       request.jsonSchema === SUPPORT_AI_DECISION_JSON_SCHEMA) ||
     (request.schemaName === 'support_learning_candidate' &&
       request.jsonSchema === SUPPORT_LEARNING_EXTRACTION_JSON_SCHEMA);
-  const known = [credential.apiKey];
+  const known = [credential.apiKey, ...protectedValues];
   if (
     !knownSchema ||
     !providerModelIsSafe(request.model) ||

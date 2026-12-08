@@ -529,6 +529,10 @@ describe('TB3 support context — the builder over fakes', () => {
     expect(built.payload.services.map((s) => s.alias)).toEqual(['S1', 'S2']);
     expect(built.references.services.get('S1')).toBe('svc-a');
     expect(built.references.services.get('S2')).toBe('svc-b');
+    expect(built.protectedValues?.()).toEqual(
+      expect.arrayContaining(['+989121234567', 'Secret-Lastname', 'ref-svc-a', 'client-svc-a']),
+    );
+    expect(JSON.stringify(built)).not.toContain('Secret-Lastname');
     expect(built.payload.flags).toEqual({
       hasUnderReviewPayment: true,
       // Phase 4 PR-1: the flag is the reader's RECENT unreconciled service (none here); the

@@ -27,7 +27,10 @@ import { foldCustomerText } from './auto-reply-guards.js';
  *   only when approved knowledge carries the same word.
  */
 
-export type OutputPolicyViolation = 'link' | 'number' | 'handle' | 'promise';
+export type OutputPolicyViolation = 'link' | 'number' | 'handle' | 'promise' | 'privacy_marker';
+
+const PRIVACY_MARKER =
+  /\[\s*(?:REDACTED(?:\s*:[A-Z_]{1,24})?|(?:CARD|PHONE|EMAIL|SUBLINK|CONFIG|SECRET|HOST)\s*_\s*K?\d{1,4})\s*\]/iu;
 
 export type OutputPolicyVerdict =
   { readonly ok: true } | { readonly ok: false; readonly violation: OutputPolicyViolation };
@@ -216,6 +219,9 @@ export function checkOutputPolicy(
   now: Date,
 ): OutputPolicyVerdict {
   const reply = normaliseForPolicy(raw);
+  if (PRIVACY_MARKER.test(reply.replace(/\p{Cf}/gu, ''))) {
+    return { ok: false, violation: 'privacy_marker' };
+  }
   let rest = reply;
   // 1. Links and emails.
   for (const match of reply.matchAll(LINK_PATTERN)) {

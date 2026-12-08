@@ -272,6 +272,9 @@ export class SupportTicketAiService {
     let regenerateNote: string | null = null;
     for (let attempt = 0; ; attempt += 1) {
       const result = await this.deps.chain.generate(scope, {
+        ...(context.protectedValues === undefined
+          ? {}
+          : { protectedValues: context.protectedValues }),
         operation: 'AUTO_DECISION',
         conversationId: null,
         jobId: null,

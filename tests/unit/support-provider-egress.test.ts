@@ -1,7 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { minimiseProviderText } from '../../apps/api/src/modules/control/support-ai/domain/provider-egress.js';
+import {
+  minimiseProviderText,
+  providerTextContainsKnownValue,
+} from '../../apps/api/src/modules/control/support-ai/domain/provider-egress.js';
 
 describe('support provider text minimisation', () => {
+  it('matches known values across Persian digits and common separators without opening adjacent words', () => {
+    const known = ['sample-account72', 'clienttoken81'];
+    const text = 'sample / account ـ۷۲ و client . token–۸۱ | v2rayNG HTTP 403 0x800704cf';
+    const result = minimiseProviderText(
+      {
+        system: text,
+        messages: [{ role: 'user', text }],
+      },
+      known,
+    );
+    for (const outbound of [result?.system, result?.messages[0]?.text]) {
+      expect(outbound).not.toContain('sample');
+      expect(outbound).not.toContain('token');
+      expect(outbound).toContain('v2rayNG HTTP 403 0x800704cf');
+    }
+    expect(providerTextContainsKnownValue('client . token–۸۱', known)).toBe(true);
+    expect(providerTextContainsKnownValue('Aclient . token–۸۱b', known)).toBe(false);
+    expect(providerTextContainsKnownValue('10050', ['005'])).toBe(true);
+  });
   it.each([
     '۶۰۳۷ ۹۹۷۵ ۱۲۳۴ ۵۶۷۸',
     '6037997512345678',
