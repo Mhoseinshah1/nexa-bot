@@ -744,7 +744,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
         state: 'PENDING',
         code: 'TNP23456',
         gateway,
-        receiptAgeMinutes,
+        ...(receiptAgeMinutes === undefined ? {} : { receiptAgeMinutes }),
       });
       const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
       expect(calls).toBe(0);
