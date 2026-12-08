@@ -142,6 +142,30 @@ describe('portable support knowledge', () => {
     expect((await service().exportArticles(tenantA, owner, {})).articles).toHaveLength(1);
   });
 
+  it('keeps an approved legacy operator marker out of automatic retrieval', async () => {
+    const restricted = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'legacy-operator-marker',
+      content: { ...row.content, body: 'فقط برای اپراتور: تنظیمات این خطا را بررسی کنید.' },
+      publish: true,
+    });
+    const safe = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'legacy-approved-safe',
+      content: row.content,
+      publish: true,
+    });
+    expect(restricted).toMatchObject({ state: 'APPROVED' });
+    expect(restricted.portableMetadata).toBeUndefined();
+    const preview = await service().previewMatches(tenantA, owner, {
+      question: 'Windows Element not found',
+    });
+    expect(preview.matches.map((match) => match.reference)).toEqual([safe.id]);
+    const listed = await service().listArticles(tenantA, owner, {});
+    expect(listed.find((article) => article.id === restricted.id)).toMatchObject({
+      body: restricted.body,
+      state: 'APPROVED',
+    });
+  });
+
   it('round-trips approved knowledge as a draft and enforces review policies immediately', async () => {
     const document = {
       version: 1,

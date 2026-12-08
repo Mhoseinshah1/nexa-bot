@@ -272,13 +272,12 @@ export class DrizzleSupportKnowledgeRepository {
       .limit(limit);
     return rows
       .filter((row) => {
+        if (!permitsPortableAutomaticReply([row.title, row.body, ...row.tags].join('\n'))) {
+          return false;
+        }
         if (row.portableMetadata === null) return true;
         const parsed = portableKnowledgeMetadataSchema.safeParse(row.portableMetadata);
-        return (
-          parsed.success &&
-          parsed.data.automation === 'AUTOMATIC' &&
-          permitsPortableAutomaticReply([row.title, row.body, ...row.tags].join('\n'))
-        );
+        return parsed.success && parsed.data.automation === 'AUTOMATIC';
       })
       .map(article);
   }

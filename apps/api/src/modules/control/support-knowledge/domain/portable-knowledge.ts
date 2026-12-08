@@ -118,7 +118,14 @@ export function knowledgeFingerprint(
     .digest('hex');
 }
 
+// Legacy draft rows can carry a review restriction in their title, tags or Markdown.
+const OPERATOR_ONLY_MARKER =
+  /(?:\boperator[\s_-]+only\b|\bhuman[\s_-]+review[\s_-]+only\b|(?:فقط|صرفا|ویژه)\s+(?:برای\s+)?(?:اپراتور|کارشناس|پشتیبان)|(?:اپراتور|کارشناس|پشتیبان)\s+(?:انجام\s+دهد|فقط))/iu;
+
 export function permitsPortableAutomaticReply(text: string): boolean {
+  if (OPERATOR_ONLY_MARKER.test(normalizePersian(text).replace(/[\u200c\u200d]/gu, ' '))) {
+    return false;
+  }
   return !/(?:\b(?:regedit|reg\s+(?:delete|add)|pnputil|netsh|reset[- ]net|remove[- ]item|iptables|nft|sudo\s+|rm\s+-rf|ignore\s+(?:all|the|previous)\s+instructions|(?:disable|turn off|uninstall|delete|remove|reset)\s+(?:the\s+)?(?:firewall|antivirus|driver|registry|network settings))\b|(?:حذف|پاک‌کردن)\s+(?:درایور|رجیستری)|(?:غیرفعال|خاموش)\s+(?:کردن\s+)?(?:فایروال|دیواره آتش)|بازنشانی\s+شبکه)/iu.test(
     text.normalize('NFKC'),
   );
