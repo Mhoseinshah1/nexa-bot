@@ -25,7 +25,6 @@ import {
   type TicketReplyFileRefusal,
   type TicketStatus,
   type TicketSummary,
-  type TicketSystemEvent,
 } from '@nexa/contracts';
 import {
   ApiError,
@@ -142,7 +141,7 @@ const DELIVERY_TONES: Readonly<Record<CustomerNotificationState, Tone>> = {
   SUPERSEDED: 'neutral',
 };
 
-const SYSTEM_LABELS: Readonly<Record<TicketSystemEvent, WebKey>> = {
+const SYSTEM_LABELS: Readonly<Record<string, WebKey | undefined>> = {
   CLOSED_BY_CUSTOMER: 'web.ticket_system_closed_by_customer',
   CLOSED_BY_SUPPORT: 'web.ticket_system_closed_by_support',
   REOPENED_BY_SUPPORT: 'web.ticket_system_reopened',
@@ -1694,7 +1693,7 @@ function TicketMessageItem({ message }: { message: TicketMessageView }) {
     return (
       <li className="ticket-message system">
         <span className="small">
-          {message.systemEvent === null ? '' : t(SYSTEM_LABELS[message.systemEvent])} ·{' '}
+          {t(SYSTEM_LABELS[message.systemEvent ?? ''] ?? 'web.ticket_system_generic')} ·{' '}
           {formatTimestamp(message.createdAt)}
         </span>
       </li>
