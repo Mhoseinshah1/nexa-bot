@@ -6,6 +6,8 @@ import {
   SUPPORT_AI_CREDENTIAL_ACCEPTED_CODE,
   SUPPORT_AI_CREDENTIAL_REJECTED_CODE,
   SUPPORT_AI_DEFAULT_CONFIG,
+  SUPPORT_AI_DECISION_JSON_SCHEMA,
+  SUPPORT_LEARNING_EXTRACTION_JSON_SCHEMA,
   SUPPORT_AI_UNAVAILABLE_CODE,
   supportAiConfigInputSchema,
   type SupportAiOutcome,
@@ -40,7 +42,7 @@ function adapter(
   outcomes: SupportAiOutcome[],
 ): SupportAiAdapter & { calls: number } {
   const queue = [...outcomes];
-  const fake = {
+  const fake: SupportAiAdapter & { calls: number } = {
     provider,
     capabilities: { structuredOutput: true, vision: false, maxImageBytes: 0, imageMediaTypes: [] },
     calls: 0,
@@ -162,13 +164,20 @@ function chainWith(options: {
     clock: { now: () => NOW },
     ids: { uuid: () => 'id' } as never,
   });
-  const generate = () =>
+  const generate = (input: Partial<Parameters<SupportAiChain['generate']>[1]> = {}) =>
     chain.generate(scope, {
       operation: 'ASSIST_DRAFT',
       conversationId: null,
       jobId: 'job-1',
-      request: { system: 's', messages: [], jsonSchema: {}, schemaName: 'x', maxOutputTokens: 10 },
+      request: {
+        system: 's',
+        messages: [],
+        jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
+        schemaName: 'support_decision',
+        maxOutputTokens: 10,
+      },
       ...(options.validate === undefined ? {} : { validate: options.validate }),
+      ...input,
     });
   const codes = () =>
     opsLog.record.mock.calls.map(
@@ -180,6 +189,73 @@ function chainWith(options: {
     );
   return { generate, opsLog, runs, results, codes, events, rejected, claims };
 }
+
+describe('final provider payload on runtime support paths', () => {
+  it.each(['ASSIST_DRAFT', 'AUTO_DECISION', 'TEST_CONSOLE', 'LEARNING_EXTRACT'] as const)(
+    'screens each %s adapter attempt, including fallback and separately assembled retries',
+    async (operation) => {
+      const primary = adapter('OPENAI', []);
+      const fallback = adapter('ANTHROPIC', []);
+      const first = vi.spyOn(primary, 'generate').mockResolvedValue({ outcome: 'TIMEOUT' });
+      const second = vi.spyOn(fallback, 'generate').mockResolvedValue(ok());
+      const { generate } = chainWith({ adapters: [primary, fallback] });
+      const learning = operation === 'LEARNING_EXTRACT';
+      for (const note of ['plain', 'regeneration synthetic@exam\u200Bple.test']) {
+        await expect(
+          generate({
+            operation,
+            request: {
+              system: `Policy ${note} tone: vless://tenant-fixture`,
+              messages: [{ role: 'user', text: 'HTTP 403 on v2rayNG; 6037 9975 1234 5678' }],
+              jsonSchema: learning
+                ? SUPPORT_LEARNING_EXTRACTION_JSON_SCHEMA
+                : SUPPORT_AI_DECISION_JSON_SCHEMA,
+              schemaName: learning ? 'support_learning_candidate' : 'support_decision',
+              maxOutputTokens: 10,
+            },
+          }),
+        ).resolves.toMatchObject({ attempts: 2, exhausted: null });
+      }
+      for (const mock of [first, second]) {
+        expect(mock).toHaveBeenCalledTimes(2);
+        for (const [, request] of mock.mock.calls) {
+          expect(JSON.stringify(request)).not.toMatch(/tenant-fixture|example\.test|6037 9975/u);
+          expect(request.messages[0]?.text).toContain('HTTP 403 on v2rayNG');
+        }
+      }
+    },
+  );
+
+  it('refuses arbitrary media without fallback, circuit claims or provider telemetry', async () => {
+    const primary = adapter('OPENAI', []);
+    const fallback = adapter('ANTHROPIC', []);
+    const { generate, claims, runs, codes } = chainWith({
+      adapters: [primary, fallback],
+      halfOpen: ['OPENAI'],
+    });
+    await expect(
+      generate({
+        request: {
+          system: 'policy',
+          messages: [
+            {
+              role: 'user',
+              text: 'image',
+              images: [{ mediaType: 'image/png', base64: 'malformed' }],
+            },
+          ],
+          jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
+          schemaName: 'support_decision',
+          maxOutputTokens: 10,
+        },
+      }),
+    ).resolves.toMatchObject({ attempts: 0, exhausted: 'LOCAL_EGRESS_REFUSED' });
+    expect(primary.calls + fallback.calls).toBe(0);
+    expect(claims).toEqual([]);
+    expect(runs.record).not.toHaveBeenCalled();
+    expect(codes()).toEqual([]);
+  });
+});
 
 describe('the support AI fallback chain', () => {
   it('answers from the primary and records one telemetry row', async () => {

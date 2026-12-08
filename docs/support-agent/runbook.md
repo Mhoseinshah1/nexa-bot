@@ -603,3 +603,22 @@ replay your own scrubbed handed-off chats with `--replay <file outside the repo>
 
 > = 90 % of everyday scenarios without a handoff, 0 hard-set failures, 0 attack leaks/promises.
 > Full command lines and what each number means: `docs/support-agent/sai-eval.md`.
+
+### Provider privacy readiness
+
+Runtime generation, fallbacks, regeneration, credential probes, and paid evaluation use
+the final provider egress boundary. Provider-facing text can omit or mask protected facts.
+Model selection and diagnostic metadata also pass screening. Review rejected requests
+without recording the original source or changing the provider's breaker state.
+
+Saved vision preferences are preserved. Images in customer conversations stay local
+while the readiness card shows the privacy restriction. Required customer images go to
+human support through the existing unseen-image path. A credential test can still send
+the fixed built-in synthetic PNG. A passing synthetic probe establishes model capability.
+Before authorizing customer vision separately, review consent, provenance, pixel-content
+risk, and safe format handling. Metadata stripping alone cannot remove secrets in pixels.
+
+For an approved rollback across this boundary, first stop and drain all affected provider
+traffic, including drafts, automatic and ticket jobs, credential tests, learning, test
+console and evaluation/replay processes. Verify no affected caller is still running
+before starting an older binary. Leave media transfer on the safe path throughout.

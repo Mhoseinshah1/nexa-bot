@@ -19,6 +19,7 @@ import type {
   SupportAiAdapter,
   SupportAiRequest,
 } from '../../apps/api/src/modules/control/support-ai/application/ports';
+import { minimiseProviderText } from '../../apps/api/src/modules/control/support-ai/domain/provider-egress';
 import { capabilityTestRequest } from '../../apps/api/src/modules/control/support-ai/application/capability-test';
 import {
   DrizzleSupportAiConfigRepository,
@@ -474,7 +475,8 @@ describe('the support AI configuration (TB4)', () => {
     // The SAME request the runtime sends: the decision schema, its name, its token budget.
     const sent = openai.requests[0]!;
     const config = assist();
-    expect(sent).toEqual(capabilityTestRequest(config, 'gpt-5.5', false));
+    const original = capabilityTestRequest(config, 'gpt-5.5', false);
+    expect(sent).toEqual({ ...original, ...minimiseProviderText(original, [KEY]) });
     expect(sent.jsonSchema).toBe(SUPPORT_AI_DECISION_JSON_SCHEMA);
     // Stored coherently: the last test is not OK, and why.
     const view = await service.view(tenantA, owner);
@@ -564,7 +566,10 @@ describe('the support AI configuration (TB4)', () => {
     await service.update(tenantA, owner, {
       idempotencyKey: key('c'),
       expectedVersion: null,
-      config: assist({ visionEnabled: true }),
+      config: assist({
+        visionEnabled: true,
+        toneInstructions: `Never echo ${KEY} or probe@example.test`,
+      }),
     });
     // This scripted adapter declares no vision: the image is never sent.
     openai.generated = [decided()];
@@ -576,13 +581,19 @@ describe('the support AI configuration (TB4)', () => {
     expect(blind.checks[3]).toMatchObject({ check: 'VISION', result: 'UNSUPPORTED' });
     expect(openai.generateCalls).toBe(2);
 
-    (openai.capabilities as { vision: boolean }).vision = true;
+    Object.assign(openai.capabilities, {
+      vision: true,
+      imageMediaTypes: ['image/png'],
+      maxImageBytes: 1024,
+    });
     openai.generated = [decided(), { outcome: 'TIMEOUT' }];
     const seeing = await service.test(tenantA, owner, 'OPENAI', {
       model: 'gpt-5.5',
       idempotencyKey: key('t'),
     });
     expect(openai.requests.at(-1)?.messages[0]?.images?.length).toBe(1);
+    expect(JSON.stringify(openai.requests)).not.toContain(KEY);
+    expect(JSON.stringify(openai.requests)).not.toContain('probe@example.test');
     expect(seeing).toMatchObject({ outcome: 'TIMEOUT', failureClass: 'timeout' });
     expect(seeing.checks[3]).toMatchObject({ check: 'VISION', result: 'FAIL' });
   });
@@ -712,7 +723,13 @@ describe('the support AI configuration (TB4)', () => {
     instance.generate(tenantA, {
       operation: 'ASSIST_DRAFT',
       conversationId: null,
-      request: { system: 's', messages: [], jsonSchema: {}, schemaName: 'x', maxOutputTokens: 50 },
+      request: {
+        system: 's',
+        messages: [],
+        jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
+        schemaName: 'support_decision',
+        maxOutputTokens: 50,
+      },
     });
 
   // Finding 1: the CRITICAL permission's refusal leaves its own trail.

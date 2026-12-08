@@ -145,13 +145,11 @@ export function supportReadiness(facts: SupportReadinessFacts): SupportReadiness
       : line('KNOWLEDGE', 'WARN', 'NO_KNOWLEDGE', { count: 0 }),
   );
 
-  // 8. Vision. Off is a choice (images go to a person), not a fault; on needs a model that sees.
+  // The provider may pass its synthetic capability test while customer media stays local.
   checks.push(
-    !facts.config.visionEnabled
-      ? line('VISION', 'OK', 'VISION_OFF')
-      : capabilities?.vision === true
-        ? line('VISION', 'OK', 'VISION_ON')
-        : line('VISION', 'WARN', 'VISION_UNSUPPORTED'),
+    facts.config.visionEnabled
+      ? line('VISION', 'WARN', 'VISION_UNSUPPORTED')
+      : line('VISION', 'OK', 'VISION_OFF'),
   );
 
   return { checks };
