@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { systemJobActor, type CorrelationId } from '@nexa/contracts';
+import { systemJobActor, type BotInstanceId, type CorrelationId } from '@nexa/contracts';
 import { DrizzleUnitOfWork } from '../../apps/api/src/infrastructure/persistence/unit-of-work';
 import { UNGATED } from '../../apps/api/src/infrastructure/persistence/write-gate';
 import {
@@ -173,7 +173,7 @@ describe('durable troubleshooting service selection', () => {
     const [category] = await c.ticketCategories.activeForCustomer(tenantA);
     const { ticket } = await c.tickets.openByCustomer(tenantA, system, {
       customerId: customerId as never,
-      botInstanceId: SEED_IDS.botA1,
+      botInstanceId: SEED_IDS.botA1 as BotInstanceId,
       categoryId: category!.id,
       text: 'روی ویندوز وصل نمیشه',
       file: null,
