@@ -1529,6 +1529,7 @@ export const SUPPORT_AI_PAYMENT_CHECK_WINDOW_DAYS = 14;
 export const SUPPORT_AI_TEMPLATE_KEYS = {
   subscriptionLink: 'bot.support.ai_subscription_link',
   filesInBot: 'bot.support.ai_files_in_bot',
+  chooseSubscription: 'bot.support.ai_choose_subscription',
   paymentReviewEstimate: 'bot.support.ai_payment_review_estimate',
   paymentReviewExceeded: 'bot.support.ai_payment_review_exceeded',
   paymentProvisioningPending: 'bot.support.ai_payment_provisioning_pending',
@@ -1592,6 +1593,8 @@ export const SUPPORT_AI_DEEP_LINK_FLOWS = {
   changeLocation: 'lc',
   /** The rotation's confirmation question (`SERVICE_ROTATE_ASK`) — the bot asks before acting. */
   rotate: 'ro',
+  /** The authenticated customer's own service list (`SERVICES`). */
+  services: 'ls',
   /** The service card (`SERVICE`), where «📄 فایل‌ها» sends a «فقط فایل» panel's files. */
   service: 'sv',
   /**
