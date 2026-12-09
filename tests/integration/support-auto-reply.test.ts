@@ -2014,6 +2014,32 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       }
     });
 
+    it('keeps Telegram backoff when an unstamped reply is edited more than once', async () => {
+      const input = message();
+      const first = await record(input);
+      await tick();
+      transport.next = [{ outcome: 'RATE_LIMITED', retryAfterMs: 60_000 }];
+      await deliver();
+      const deferral = await db().execute(sql`
+        SELECT extract(epoch FROM next_attempt_at)::text AS backoff FROM business_outbound_messages
+        WHERE conversation_id = ${first.conversationId} AND origin = 'AUTO'
+      `);
+      const backoff = Number(deferral.rows[0]?.['backoff']);
+      expect(backoff * 1_000).toBeGreaterThan(Date.now());
+      for (const edit of ['ویرایش اول توضیحات اتصال', 'ویرایش دوم توضیحات اتصال']) {
+        await recordEdit(input, edit);
+        const waiting = await db().execute(sql`
+          SELECT extract(epoch FROM due_at)::text AS due_at FROM support_ai_jobs
+          WHERE conversation_id = ${first.conversationId} AND kind = 'AUTO_DECISION' AND state = 'QUEUED'
+        `);
+        expect(waiting.rows).toHaveLength(1);
+        const dueAt = Number(waiting.rows[0]?.['due_at']);
+        expect(dueAt).toBeGreaterThanOrEqual(backoff);
+      }
+      await tick(0);
+      expect(calls).toBe(1);
+    });
+
     it('does not requeue an edit after Telegram has already accepted its reply', async () => {
       const input = message();
       const first = await record(input);
