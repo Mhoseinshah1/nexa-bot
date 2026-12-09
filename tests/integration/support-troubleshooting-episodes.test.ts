@@ -168,7 +168,8 @@ describe('durable troubleshooting service selection', () => {
     });
     await forcedFailure.observe(tenantA, input);
     expect(warnings).toEqual([{ code: 'support.troubleshooting_observation_failed' }]);
-    const shortLease = new Date(Date.now() + 2_000);
+    const shortLease = new Date(Date.now() + 3_000);
+    let wroteBeforeExpiry = false;
     await leaseAt(shortLease);
     const expiresWhileRecording = new SupportTroubleshootingObserver({
       repository: {
@@ -180,6 +181,7 @@ describe('durable troubleshooting service selection', () => {
         recordCustomerTurn: async (...args) => {
           const written = await repo.recordCustomerTurn(...args);
           expect(written).toBe(true);
+          wroteBeforeExpiry = true;
           await new Promise((resolve) =>
             setTimeout(resolve, Math.max(0, shortLease.getTime() - Date.now()) + 10),
           );
@@ -194,6 +196,7 @@ describe('durable troubleshooting service selection', () => {
       uow,
     });
     await expiresWhileRecording.observe(tenantA, { ...input, claimedUntil: shortLease });
+    expect(wroteBeforeExpiry).toBe(true);
     await leaseAt(lease);
     expect(
       (await db.execute(sql`SELECT evidence FROM support_troubleshooting_episodes`)).rows,
