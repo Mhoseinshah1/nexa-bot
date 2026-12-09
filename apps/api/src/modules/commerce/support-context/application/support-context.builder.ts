@@ -361,7 +361,7 @@ export class SupportContextBuilder {
   }
 }
 
-function boundedSupportAccounts(accounts: readonly string[]): readonly string[] {
+function boundedSupportAccounts(accounts: readonly string[]): string[] {
   return accounts.slice(0, 10).map((handle) => clip(handle, 64));
 }
 
