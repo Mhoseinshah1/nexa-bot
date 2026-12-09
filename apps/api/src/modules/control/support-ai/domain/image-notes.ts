@@ -41,7 +41,7 @@ const instruction =
 // The model can identify a displayed code or name an app from NEXA's approved list. It
 // cannot contribute arbitrary screen prose. Keep the accepted grammar positional and bounded.
 const observedError =
-  /^(?:(?:صفحه|پنجره) برنامه (?<app>[\p{L}\p{N} ._+\-]{1,40}) )?خطای (?<code>[1-5][0-9]{2}|0x[0-9a-f]{4,8}|NXDOMAIN)(?: را نشان می دهد)?[.!]?$/iu;
+  /^(?:(?:صفحه|پنجره) برنامه (?<app>[\p{L}\p{N} ._+-]{1,40}) )?خطای (?<code>[1-5][0-9]{2}|0x[0-9a-f]{4,8}|NXDOMAIN)(?: را نشان می دهد)?[.!]?$/iu;
 
 function renderObservation(text: string, approvedAppNames: readonly string[]): string | null {
   const observation = observedError.exec(text)?.groups;
