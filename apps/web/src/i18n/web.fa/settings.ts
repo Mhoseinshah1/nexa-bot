@@ -147,6 +147,9 @@ export const WEB_FA_SETTINGS = {
   'web.setting_support_ai_payment_dispatch_checks': 'بازبینی پرداخت پیش از ارسال پاسخ',
   'web.setting_support_ai_payment_dispatch_checks_desc':
     'وضعیت پرداخت و بازپرداخت را درست پیش از ارسال دوباره بررسی می‌کند. پس از نصب نسخهٔ سازگار و تأیید مالک فعال کنید.',
+  'web.setting_support_ai_service_dispatch_checks': 'بازبینی سرویس پیش از ارسال پاسخ',
+  'web.setting_support_ai_service_dispatch_checks_desc':
+    'انتخاب سرویس و ارسال پیوند را با بررسی مالکیت ممکن می‌کند. پس از نصب نسخهٔ سازگار و تأیید مالک فعال کنید.',
   'web.setting_support_budget_required': 'الزام سقف هزینهٔ هوش مصنوعی',
   'web.setting_support_budget_required_desc':
     'پیش از هر تماس با مدل، تعرفهٔ معتبر و ظرفیت باقی‌ماندهٔ بودجه بررسی می‌شود. در نصب اصلی، این محافظ برای همهٔ فروشگاه‌ها اعمال می‌شود.',

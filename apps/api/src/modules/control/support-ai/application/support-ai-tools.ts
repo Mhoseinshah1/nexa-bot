@@ -84,6 +84,8 @@ export interface SupportAiToolSettings {
     readonly paymentSelection?: boolean;
     /** Write and verify exact financial evidence only after the compatible reader release. */
     readonly paymentDispatchChecks?: boolean;
+    /** Write and send the guarded service proof only after its reader rollout. */
+    readonly serviceDispatchChecks?: boolean;
   }>;
 }
 

@@ -136,6 +136,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     feedback: boolean;
     followupInvite?: boolean;
     paymentDispatchChecks?: boolean;
+    serviceDispatchChecks?: boolean;
     paymentSelection?: boolean;
   };
   let trialEligible: boolean;
@@ -146,6 +147,8 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   let panelId: string;
   let beforeFilesOnly: (() => Promise<void>) | undefined;
   let disableActionsOnGeneration: boolean;
+  let useLiveToolSettings: boolean;
+  let beforeProviderAnswer: (() => Promise<void>) | undefined;
   let constrainedPool = false;
   let offset: number;
   let messageSeq = 100;
@@ -355,10 +358,18 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     scriptedBudgetLimit = false;
     offset = 0;
     toasts = [];
-    tools = { actions: true, label: false, feedback: true, paymentSelection: true };
+    tools = {
+      actions: true,
+      label: false,
+      feedback: true,
+      paymentSelection: true,
+      serviceDispatchChecks: true,
+    };
     trialEligible = true;
     beforeFilesOnly = undefined;
     disableActionsOnGeneration = false;
+    useLiveToolSettings = false;
+    beforeProviderAnswer = undefined;
     references = { services: new Map(), catalogue: new Map() };
     contextJson = '{"services":[]}';
     flags = {
@@ -399,6 +410,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
               sight: { seen: [], unseen: new Map() },
             };
           calls += 1;
+          await beforeProviderAnswer?.();
           if (disableActionsOnGeneration) tools = { ...tools, actions: false };
           const output = outputs[Math.min(calls - 1, outputs.length - 1)] ?? reply;
           const outcome: SupportAiOutcome = {
@@ -491,7 +503,12 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
           products: { findById: async () => null },
           settings: c.settingsResolver,
         }),
-        settings: { read: async () => tools },
+        settings: {
+          read: (scope, tx, lockActions) =>
+            useLiveToolSettings
+              ? new SettingsSupportAiToolSettings(c.settingsResolver).read(scope, tx, lockActions)
+              : Promise.resolve(tools),
+        },
         jobs,
       },
     });
@@ -950,6 +967,60 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(JSON.stringify(event)).not.toContain(service.url);
   });
 
+  async function setServiceDispatch(value: boolean) {
+    const c = ctx.container;
+    const settingKey = 'support.ai.service_dispatch_checks';
+    const current = await c.settingsService.get(tenantA, owner, settingKey);
+    await c.settingsService.set(tenantA, owner, {
+      key: settingKey,
+      value,
+      expectedVersion: current.version,
+      idempotencyKey: key('service-dispatch'),
+    });
+  }
+
+  it.each(['default', 'revoked during drafting'])(
+    'hands off without a service proof when the gate is %s',
+    async (scenario) => {
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      useLiveToolSettings = true;
+      const actions = 'support.ai.actions_enabled';
+      const current = await c.settingsService.get(tenantA, owner, actions);
+      await c.settingsService.set(tenantA, owner, {
+        key: actions,
+        value: true,
+        expectedVersion: current.version,
+        idempotencyKey: key('actions-on'),
+      });
+      expect(await c.settingsResolver.valueOf(scopeA, 'support.ai.service_dispatch_checks')).toBe(
+        false,
+      );
+      if (scenario === 'revoked during drafting') {
+        await setServiceDispatch(true);
+        beforeProviderAnswer = () => setServiceDispatch(false);
+      }
+      const service = await liveService();
+      showServices({ alias: 'S1', id: service.id, username: service.username });
+      const conversationId = await turn('لینکمو بفرست', link('S1'));
+      expect(await outcomes(conversationId)).toEqual(['guard_tool_scope']);
+      expect(
+        (
+          await db().execute(sql`
+        SELECT payment_dispatch_proof IS NULL AS legacy FROM support_ai_jobs
+        WHERE conversation_id = ${conversationId}
+      `)
+        ).rows,
+      ).toEqual([{ legacy: true }]);
+      await deliver();
+      expect(transport.sent).toHaveLength(1);
+      expect(transport.sent[0]?.buttons).toBeNull();
+      expect(transport.sent[0]?.text).toContain('پشتیبان');
+      expect(transport.sent[0]?.text).not.toContain(service.url);
+      expect(transport.sent[0]?.text).not.toContain(service.username);
+    },
+  );
+
   it.each([
     'unspecified',
     'named',
@@ -967,6 +1038,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       expectedVersion: current.version,
       idempotencyKey: key('actions'),
     });
+    await setServiceDispatch(true);
     const first = await liveService();
     const changing = scenario === 'added under settings lock';
     const unknown = scenario === 'unknown exact name on a single service';
@@ -1040,6 +1112,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     'missing',
     'revoked under panel lock',
     'customer blocked under actions lock',
+    'service gate revoked before dispatch',
   ])('checks the current service at the actual Business send stamp (%s)', async (change) => {
     const c = ctx.container;
     c.setInstallationTenant(tenantA.tenantId);
@@ -1051,12 +1124,14 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       expectedVersion: current.version,
       idempotencyKey: key('actions'),
     });
+    await setServiceDispatch(true);
     const service = await liveService();
     showServices({ alias: 'S1', id: service.id, username: service.username });
     const conversationId = await turn('لینکمو بفرست', link('S1'));
     expect(await autoJobs(conversationId)).toMatchObject([
       { state: 'SENT', tool_action: 'SEND_SUBSCRIPTION_LINK' },
     ]);
+    if (change === 'service gate revoked before dispatch') await setServiceDispatch(false);
     if (change === 'rotated') {
       await db().execute(sql`UPDATE services SET subscription_url = 'https://test.invalid/new-link'
           WHERE id = ${service.id}`);

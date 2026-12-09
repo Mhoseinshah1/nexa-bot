@@ -23,7 +23,10 @@ import type { AutoContextFlags } from '../../apps/api/src/modules/control/suppor
 import { DrizzleSupportAiConfigRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
 import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
 import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
-import { DrizzleSupportAiToolReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-tools.reader';
+import {
+  DrizzleSupportAiToolReader,
+  SettingsSupportAiToolSettings,
+} from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-tools.reader';
 import { DrizzleSupportContextReader } from '../../apps/api/src/modules/commerce/support-context/infrastructure/drizzle-support-context.reader';
 import { DrizzlePaymentRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-payment.repository';
 import type { ParsedBusinessMessage } from '../../apps/api/src/modules/commerce/business-chats/domain/telegram-business';
@@ -79,6 +82,8 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   let service: SupportTicketAiService;
   let outputs: Record<string, unknown>[];
   let disableActionsOnGeneration: boolean;
+  let useLiveToolSettings: boolean;
+  let beforeProviderAnswer: (() => Promise<void>) | undefined;
   let calls: number;
   let capacityUnavailable: boolean;
   let beforeCapacityRefusal: (() => Promise<void>) | undefined;
@@ -91,6 +96,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     feedback: boolean;
     followupInvite?: boolean;
     paymentDispatchChecks?: boolean;
+    serviceDispatchChecks?: boolean;
     paymentSelection?: boolean;
   };
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
@@ -298,6 +304,8 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     });
     outputs = [answer];
     disableActionsOnGeneration = false;
+    useLiveToolSettings = false;
+    beforeProviderAnswer = undefined;
     calls = 0;
     capacityUnavailable = false;
     beforeCapacityRefusal = undefined;
@@ -305,7 +313,13 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     offset = 0;
     builtFor = [];
     observeToolSettings = undefined;
-    tools = { actions: true, label: false, feedback: true, paymentSelection: true };
+    tools = {
+      actions: true,
+      label: false,
+      feedback: true,
+      paymentSelection: true,
+      serviceDispatchChecks: true,
+    };
     references = { services: new Map(), catalogue: new Map() };
     contextJson = '{"services":[]}';
     aliasLabels = new Map();
@@ -344,6 +358,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
             };
           }
           calls += 1;
+          await beforeProviderAnswer?.();
           if (disableActionsOnGeneration) tools = { ...tools, actions: false };
           const output = outputs[Math.min(calls - 1, outputs.length - 1)] ?? answer;
           const outcome: SupportAiOutcome = {
@@ -416,9 +431,11 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
           settings: c.settingsResolver,
         }),
         settings: {
-          read: async (_scope, tx) => {
+          read: async (scope, tx, lockActions) => {
             if (tx !== undefined) observeToolSettings?.();
-            return tools;
+            return useLiveToolSettings
+              ? new SettingsSupportAiToolSettings(c.settingsResolver).read(scope, tx, lockActions)
+              : tools;
           },
         },
       },
@@ -1343,6 +1360,35 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect((await aiMessages(ticketId))[0]?.body).not.toContain(own.url);
   });
 
+  it.each(['default', 'revoked during drafting'])(
+    'keeps service instructions out of Tickets when the gate is %s',
+    async (scenario) => {
+      await enable();
+      await setSetting('support.ai.actions_enabled', true);
+      useLiveToolSettings = true;
+      expect(
+        await ctx.container.settingsResolver.valueOf(tenantA, 'support.ai.service_dispatch_checks'),
+      ).toBe(false);
+      if (scenario === 'revoked during drafting') {
+        await setSetting('support.ai.service_dispatch_checks', true);
+        beforeProviderAnswer = () => setSetting('support.ai.service_dispatch_checks', false);
+      }
+      const own = await liveService();
+      showServices({ alias: 'S1', id: own.id, username: own.username });
+      const ticketId = await run('لینکمو بفرست', link('S1'));
+      expect(await outcomes(ticketId)).toEqual(['guard_tool_scope']);
+      expect(await aiMessages(ticketId)).toEqual([]);
+      expect(
+        (
+          await db().execute(sql`
+        SELECT payment_dispatch_proof IS NULL AS legacy FROM support_ai_ticket_jobs
+        WHERE ticket_id = ${ticketId}
+      `)
+        ).rows,
+      ).toEqual([{ legacy: true }]);
+    },
+  );
+
   it('sends an authenticated service card in the ticket and keeps the subscription credential outside the transcript', async () => {
     await enable();
     const own = await liveService();
@@ -1364,11 +1410,12 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(JSON.stringify(event?.context)).not.toContain(own.url);
   });
 
-  it.each(['unspecified', 'named', 'revoked before send'])(
+  it.each(['unspecified', 'named', 'revoked before send', 'service gate revoked'])(
     'routes Ticket link requests through verified ownership (%s)',
     async (scenario) => {
       await enable();
       await setSetting('support.ai.actions_enabled', true);
+      await setSetting('support.ai.service_dispatch_checks', true);
       const c = ctx.container;
       c.setInstallationTenant(tenantA.tenantId);
       const first = await liveService();
@@ -1393,13 +1440,16 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
         kind: named ? 'SUBSCRIPTION_SERVICE' : 'SUBSCRIPTION_OPTIONS',
       });
       if (scenario === 'revoked before send') await setSetting('support.ai.actions_enabled', false);
+      if (scenario === 'service gate revoked') {
+        await setSetting('support.ai.service_dispatch_checks', false);
+      }
       await db().execute(sql`
         UPDATE customer_notifications SET next_attempt_at = now() - interval '1 second'
         WHERE kind = 'TICKET_REPLY' AND subject_id = ${queued!.id}
       `);
       await c.customerNotificationLoop.tick();
       const sent = telegramSent.filter(({ url }) => url.endsWith('/sendMessage'));
-      expect(sent).toHaveLength(scenario === 'revoked before send' ? 0 : 1);
+      expect(sent).toHaveLength(scenario === 'unspecified' || scenario === 'named' ? 1 : 0);
       expect(JSON.stringify(sent)).not.toContain(first.url);
       expect(JSON.stringify(sent)).not.toContain(second.url);
     },
@@ -1422,6 +1472,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       expectedVersion: current.version,
       idempotencyKey: key('actions'),
     });
+    await setSetting('support.ai.service_dispatch_checks', true);
     const own = await liveService();
     showServices({ alias: 'S1', id: own.id, username: own.username });
     const ticketId = await run('لینکمو بفرست', link('S1'));

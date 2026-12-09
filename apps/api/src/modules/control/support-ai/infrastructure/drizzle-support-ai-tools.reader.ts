@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import {
+  SUPPORT_AI_SERVICE_DISPATCH_KEY,
   TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   errors,
   isSystemContext,
@@ -441,15 +442,23 @@ export class SettingsSupportAiToolSettings implements SupportAiToolSettings {
   ) {}
 
   async read(scope: ScopeContext, tx?: unknown, lockActions = false) {
-    const [actions, label, feedback, followupInvite, paymentSelection, paymentDispatchChecks] =
-      await Promise.all([
-        this.settings.valueOf<boolean>(scope, SUPPORT_AI_ACTIONS_ENABLED_KEY, tx, lockActions),
-        this.settings.valueOf<boolean>(scope, SUPPORT_AI_LABEL_ENABLED_KEY, tx),
-        this.settings.valueOf<boolean>(scope, SUPPORT_AI_FEEDBACK_ENABLED_KEY, tx),
-        this.settings.valueOf<boolean>(scope, 'support.ai.followup_invite_enabled', tx),
-        this.settings.valueOf<boolean>(scope, 'support.ai.payment_selection_enabled', tx),
-        this.settings.valueOf<boolean>(scope, 'support.ai.payment_dispatch_checks', tx),
-      ]);
+    const [
+      actions,
+      label,
+      feedback,
+      followupInvite,
+      paymentSelection,
+      paymentDispatchChecks,
+      serviceDispatchChecks,
+    ] = await Promise.all([
+      this.settings.valueOf<boolean>(scope, SUPPORT_AI_ACTIONS_ENABLED_KEY, tx, lockActions),
+      this.settings.valueOf<boolean>(scope, SUPPORT_AI_LABEL_ENABLED_KEY, tx),
+      this.settings.valueOf<boolean>(scope, SUPPORT_AI_FEEDBACK_ENABLED_KEY, tx),
+      this.settings.valueOf<boolean>(scope, 'support.ai.followup_invite_enabled', tx),
+      this.settings.valueOf<boolean>(scope, 'support.ai.payment_selection_enabled', tx),
+      this.settings.valueOf<boolean>(scope, 'support.ai.payment_dispatch_checks', tx),
+      this.settings.valueOf<boolean>(scope, SUPPORT_AI_SERVICE_DISPATCH_KEY, tx, lockActions),
+    ]);
     return {
       actions: actions === true,
       label: label === true,
@@ -459,6 +468,7 @@ export class SettingsSupportAiToolSettings implements SupportAiToolSettings {
         ? { paymentSelection: true }
         : {}),
       ...(paymentDispatchChecks === true ? { paymentDispatchChecks: true } : {}),
+      ...(serviceDispatchChecks === true ? { serviceDispatchChecks: true } : {}),
     };
   }
 }

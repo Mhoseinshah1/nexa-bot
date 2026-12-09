@@ -597,6 +597,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },
+  'support.ai.service_dispatch_checks': {
+    title: 'web.setting_support_ai_service_dispatch_checks',
+    description: 'web.setting_support_ai_service_dispatch_checks_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
   'support.ai.budget_required': {
     title: 'web.setting_support_budget_required',
     description: 'web.setting_support_budget_required_desc',

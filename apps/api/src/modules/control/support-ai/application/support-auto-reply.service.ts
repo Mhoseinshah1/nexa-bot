@@ -1318,6 +1318,11 @@ export class SupportAutoReplyService {
         });
         if (plan.kind !== 'none') {
           const toolAction = plan.kind === 'refused' ? plan.action : toolActionOf(plan);
+          if (toolAction === 'SEND_SUBSCRIPTION_LINK' && tools.serviceDispatchChecks !== true) {
+            return handOffAnswer(failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'), images, {
+              toolAction,
+            });
+          }
           const used = await this.deps.tools.jobs.toolCallCount(scope, {
             conversationId: conversation.id,
             epoch,
@@ -1829,6 +1834,22 @@ export class SupportAutoReplyService {
           tx,
         );
       }
+      if (extra.tool?.toolAction === 'SEND_SUBSCRIPTION_LINK') {
+        const currentTools = await this.toolSettings(scope, tx, true);
+        if (!currentTools.actions || currentTools.serviceDispatchChecks !== true) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+            null,
+            produced,
+            now,
+            tx,
+            null,
+            { toolAction: extra.tool.toolAction },
+          );
+        }
+      }
       let message = extra.message;
       let paymentChoice = null;
       let paymentDispatchProof: PaymentDispatchProof | null =
@@ -2167,12 +2188,13 @@ export class SupportAutoReplyService {
   private async toolSettings(
     scope: ScopeContext,
     tx?: unknown,
+    lockActions = false,
   ): ReturnType<SupportAiToolSettings['read']> {
     if (this.deps.tools === undefined) {
       // The label is the one switch that does not need the tools; without the wiring, none.
       return SUPPORT_AI_TOOLS_OFF;
     }
-    return this.deps.tools.settings.read(scope, tx);
+    return this.deps.tools.settings.read(scope, tx, lockActions);
   }
 
   /** A template rendered for the customer, or null when it cannot render (or is empty). */
@@ -3070,10 +3092,11 @@ export class SupportAutoReplyService {
       current === null ||
       !(await this.preparer.subscriptionStillCurrent(scope, current.customerId, proof, tx)) ||
       (await this.deps.configs.get(scope, tx, true)).config.mode !== 'AUTO_REPLY_SAFE' ||
-      (await this.deps.tools?.settings.read(scope, tx, true))?.actions !== true ||
       !(await this.deps.scopeActivity.scopeIsActive(scope, tx))
     )
       return false;
+    const tools = await this.toolSettings(scope, tx, true);
+    if (!tools.actions || tools.serviceDispatchChecks !== true) return false;
     const flags = await this.deps.facts.autoGuardFlags(
       scope,
       current.customerId,

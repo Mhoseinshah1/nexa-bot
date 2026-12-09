@@ -612,6 +612,17 @@ export class SupportTicketAiService {
         });
         if (plan.kind !== 'none') {
           const toolAction = plan.kind === 'refused' ? plan.action : toolActionOf(plan);
+          if (toolAction === 'SEND_SUBSCRIPTION_LINK' && tools.serviceDispatchChecks !== true) {
+            return this.handOff(
+              scope,
+              job,
+              failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+              null,
+              produced,
+              null,
+              { toolAction },
+            );
+          }
           if (toolCallLimitReached(toolCalls)) {
             return this.handOff(
               scope,
@@ -757,9 +768,10 @@ export class SupportTicketAiService {
   private async toolSettings(
     scope: ScopeContext,
     tx?: unknown,
+    lockActions = false,
   ): ReturnType<SupportAiToolSettings['read']> {
     if (this.deps.tools === undefined) return SUPPORT_AI_TOOLS_OFF;
-    return this.deps.tools.settings.read(scope, tx);
+    return this.deps.tools.settings.read(scope, tx, lockActions);
   }
 
   private async botLinkOf(scope: ScopeContext, botInstanceId: string): Promise<string | null> {
@@ -1014,6 +1026,21 @@ export class SupportTicketAiService {
           now,
           tx,
         );
+      }
+      if (tool?.toolAction === 'SEND_SUBSCRIPTION_LINK') {
+        const currentTools = await this.toolSettings(scope, tx, true);
+        if (!currentTools.actions || currentTools.serviceDispatchChecks !== true) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+            null,
+            produced,
+            now,
+            tx,
+            { toolAction: tool.toolAction },
+          );
+        }
       }
       let currentBody = body;
       let paymentChoice = null;
@@ -1484,10 +1511,11 @@ export class SupportTicketAiService {
       !(await this.preparer.subscriptionStillCurrent(scope, customerId, proof, tx)) ||
       (await this.deps.configs.get(scope, tx, true)).config.mode !== 'AUTO_REPLY_SAFE' ||
       !(await this.enabled(scope, tx, true)) ||
-      (await this.deps.tools?.settings.read(scope, tx, true))?.actions !== true ||
       !(await this.deps.scopeActivity.scopeIsActive(scope, tx))
     )
       return false;
+    const tools = await this.toolSettings(scope, tx, true);
+    if (!tools.actions || tools.serviceDispatchChecks !== true) return false;
     const flags = await this.deps.facts.autoGuardFlags(scope, customerId, tx, undefined, true);
     return (
       flags.identityLinked &&
