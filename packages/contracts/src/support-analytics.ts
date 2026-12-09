@@ -240,6 +240,14 @@ export type SupportAnalyticsQuery = z.infer<typeof supportAnalyticsQuerySchema>;
 
 const count = z.number().int().nonnegative();
 
+const supportLatencyDistributionSchema = z.object({
+  /** Jobs in the selected period, including jobs for which no observation exists. */
+  eligible: count,
+  measured: count,
+  p50Ms: count.nullable(),
+  p95Ms: count.nullable(),
+});
+
 export const supportAnalyticsResponseSchema = z.object({
   period: z.object({
     range: z.enum(REPORT_RANGES),
@@ -304,6 +312,13 @@ export const supportAnalyticsResponseSchema = z.object({
     /** A draft exists and nobody acted on it yet (`READY`), or it is still queued. */
     open: count,
   }),
+  /** Optional during rolling updates. Only Business automatic decisions are represented here. */
+  businessLatency: z
+    .object({
+      queue: supportLatencyDistributionSchema,
+      outbound: supportLatencyDistributionSchema,
+    })
+    .optional(),
   /**
    * `support_ai_runs` created in the window, by provider and outcome: one row per provider
    * CALL (a fallback is a second run). Latency percentiles are continuous (`percentile_cont`)
