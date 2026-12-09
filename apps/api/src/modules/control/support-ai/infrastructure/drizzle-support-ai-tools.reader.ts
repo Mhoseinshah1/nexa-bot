@@ -152,6 +152,7 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         state: payments.state,
         createdAt: payments.createdAt,
         reviewStartedAt: payments.providerReviewStartedAt,
+        reviewUntil: payments.providerReviewUntil,
         orderState: orders.state,
         plan: orders.lineTitle,
         traffic: orders.lineTrafficBytes,
@@ -260,6 +261,13 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         gateway: row.gatewayProvider,
         state,
         underReview,
+        ...(row.gatewayProvider === 'TONPAYS_TELEGRAM' &&
+        state === 'UNKNOWN' &&
+        row.reviewStartedAt !== null &&
+        row.reviewUntil !== null &&
+        row.reviewStartedAt < row.reviewUntil
+          ? { lapsedTonPaysReview: { startedAt: row.reviewStartedAt, until: row.reviewUntil } }
+          : {}),
         ...(row.reviewStartedAt !== null &&
         isTonPaysReceiptReview(row) &&
         Number.isInteger(estimateMinutes) &&

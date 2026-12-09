@@ -54,6 +54,7 @@ import {
   autoRepeatedAdviceGuard,
   customerTextsSinceReply,
   isClosingAcknowledgement,
+  isReadOnlyRefundQuestion,
   moneyGuardWindow,
   moneyMatterOf,
   type AutoContextFlags,
@@ -461,7 +462,8 @@ export class SupportAutoReplyService {
     const customerTexts = customerTextsSinceReply(transcript, trigger?.text ?? null);
     // Phase 4 PR-1: the trigger and the customer's previous two lines only.
     const moneyWindow = moneyGuardWindow(transcript, trigger?.text ?? null);
-    const money = autoMoneyGuard(moneyWindow);
+    const money = autoMoneyGuard(moneyWindow, tools.actions);
+    const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(trigger?.text ?? null);
     if (tools.actions && this.deps.tools !== undefined) {
       // Phase 4 PR-3 — a check-before-handoff waiting on this customer: the ONE question was
       // asked (a standalone tracking code selects a scoped record), or the service link was sent
@@ -656,6 +658,7 @@ export class SupportAutoReplyService {
             identityLinked: context.linked,
             regenerateNote,
             actionsEnabled: tools.actions,
+            readOnlyRefund,
           }),
           messages: turns,
           jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -722,6 +725,26 @@ export class SupportAutoReplyService {
         );
       }
       const decision = parsed.decision;
+      if (
+        readOnlyRefund &&
+        (decision.decision === 'NO_ACTION' ||
+          ((decision.decision === 'REPLY' || decision.decision === 'ASK_CLARIFYING_QUESTION') &&
+            (decision.topic !== 'PAYMENT_STATUS' || decision.action?.kind !== 'PAYMENT_STATUS')))
+      ) {
+        if (attempt === 0) {
+          regenerateNote =
+            'Use the read-only PAYMENT_STATUS tool for the requested recorded refund status.';
+          continue;
+        }
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('decision', 'DECISION_NOT_REPLY'),
+          decision,
+          produced,
+          images,
+        );
+      }
 
       // 5b. Roadmap A6 — «مرسی», «حل شد»: a NO_ACTION on an allowlisted, non-sensitive topic, when
       // every customer line it would answer only thanks or says it is solved, ends the job
@@ -1224,11 +1247,24 @@ export class SupportAutoReplyService {
       let message = extra.message;
       if (extra.tool?.toolAction === 'PAYMENT_STATUS') {
         const customerId = conversation?.customerId ?? null;
+        const money = autoMoneyGuard([trigger?.text ?? null], true);
+        if (!money.pass) {
+          return this.handOffChecked(scope, job, money, decision, produced, now, tx);
+        }
         const fresh =
           customerId === extra.tool.paymentStatus?.customerId
-            ? await this.preparer.preparePaymentStatus(scope, customerId, trigger?.text ?? null, tx)
+            ? await this.preparer.preparePaymentStatus(
+                scope,
+                customerId,
+                trigger?.text ?? null,
+                tx,
+                extra.tool.paymentStatus?.paymentId,
+              )
             : null;
-        if (fresh === null) {
+        if (
+          fresh === null ||
+          fresh.paymentStatus?.refundInquiry !== extra.tool.paymentStatus?.refundInquiry
+        ) {
           return this.handOffChecked(
             scope,
             job,
@@ -1265,10 +1301,17 @@ export class SupportAutoReplyService {
           );
         }
         const refreshed = await this.composeMessage(scope, tools, {
-          reply: decision.replyText,
+          reply:
+            paymentStatus?.selectionChanged || paymentStatus?.refundInquiry
+              ? ''
+              : decision.replyText,
           extra: fresh.extra,
           actionButton: null,
-          feedback: tools.feedback && decision.decision === 'REPLY',
+          feedback:
+            !paymentStatus?.selectionChanged &&
+            !paymentStatus?.refundInquiry &&
+            tools.feedback &&
+            decision.decision === 'REPLY',
         });
         if (refreshed === 'TOO_LONG') {
           return this.handOffChecked(

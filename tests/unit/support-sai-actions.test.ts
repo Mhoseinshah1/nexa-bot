@@ -22,6 +22,7 @@ import {
 } from '../../apps/api/src/modules/control/support-ai/domain/actions';
 import {
   autoPreflight,
+  autoMoneyGuard,
   moneyMatterOf,
 } from '../../apps/api/src/modules/control/support-ai/domain/auto-reply-guards';
 import {
@@ -329,6 +330,17 @@ describe('voice, stickers and files with the tools on', () => {
 });
 
 describe('check-before-handoff', () => {
+  it('allows only a read-only refund status with actions enabled and no other financial dispute', () => {
+    const status = 'وضعیت بازپرداخت با کد پیگیری پرداخت: ABC23456 چیست؟';
+    expect(autoMoneyGuard([status], true)).toEqual({ pass: true });
+    expect(autoMoneyGuard(['What is the status of my refund?'], true)).toEqual({ pass: true });
+    expect(autoMoneyGuard([status])).toMatchObject({ pass: false, reason: 'HANDOFF_TOPIC' });
+    expect(autoMoneyGuard([`${status} پولم را پس بدید`], true)).toMatchObject({ pass: false });
+    expect(autoMoneyGuard([status, 'از پرداخت شکایت دارم'], true)).toMatchObject({ pass: false });
+    expect(autoMoneyGuard(['باز‌پرداخت را همین الان انجام بدید'], true)).toMatchObject({
+      pass: false,
+    });
+  });
   it.each([
     ['«پرداخت کردم ولی نیومد»', 'PAID_NOT_RECEIVED'],
     ['پول کم شد ولی سرویس نیومد', 'PAID_NOT_RECEIVED'],

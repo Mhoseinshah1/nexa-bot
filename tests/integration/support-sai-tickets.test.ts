@@ -20,6 +20,7 @@ import { DrizzleSupportAiConfigRepository } from '../../apps/api/src/modules/con
 import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
 import { DrizzleSupportAiToolReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-tools.reader';
 import { DrizzleSupportContextReader } from '../../apps/api/src/modules/commerce/support-context/infrastructure/drizzle-support-context.reader';
+import { DrizzlePaymentRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-payment.repository';
 import type { ParsedBusinessMessage } from '../../apps/api/src/modules/commerce/business-chats/domain/telegram-business';
 import { AudienceFixtures } from './audience-fixtures';
 import {
@@ -1117,41 +1118,57 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   });
 
   it.each([
-    { topic: 'PAYMENT_STATUS', decision: 'REPLY' },
-    { topic: 'OTHER', decision: 'ASK_CLARIFYING_QUESTION' },
-  ])('hard-holds an overdue TonPays ticket after a $topic decision', async (classification) => {
-    await enable();
-    await setSetting(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 30);
-    const started = new Date(Date.now() - 31 * 60_000);
-    const until = new Date(started.getTime() + 86_400_000);
-    await db().execute(sql`
+    { topic: 'PAYMENT_STATUS', decision: 'REPLY', paymentState: 'PENDING' },
+    { topic: 'OTHER', decision: 'ASK_CLARIFYING_QUESTION', paymentState: 'PENDING' },
+    { topic: 'PAYMENT_STATUS', decision: 'REPLY', paymentState: 'UNKNOWN' },
+  ])(
+    'hard-holds a TonPays ticket in $paymentState after a $topic decision',
+    async ({ topic, decision, paymentState }) => {
+      await enable();
+      await setSetting(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 30);
+      const started = new Date(Date.now() - (paymentState === 'UNKNOWN' ? 25 * 60 : 31) * 60_000);
+      const until = new Date(started.getTime() + 86_400_000);
+      const paymentId = ctx.container.ids.uuid();
+      await db().execute(sql`
       INSERT INTO payments
         (id, tenant_id, customer_id, method, state, amount, currency, reference, code,
           gateway_provider, expires_at, provider_review_started_at, provider_review_until)
       VALUES
-        (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId}, 'GATEWAY', 'PENDING',
+        (${paymentId}, ${SEED_IDS.tenantA}, ${customerId}, 'GATEWAY', 'PENDING',
           250000, 'IRT', 'ticket-review', 'TNP23456', 'TONPAYS_TELEGRAM',
           NOW() + INTERVAL '1 hour', ${started}, ${until})
     `);
-    const status = {
-      ...answer,
-      ...classification,
-      replyText: 'وضعیت ثبت‌شده:',
-      action: { kind: 'PAYMENT_STATUS', target: '' },
-    };
+      if (paymentState === 'UNKNOWN') {
+        const repository = new DrizzlePaymentRepository(db());
+        const moved = await ctx.container.uow.run(tenantA, (tx) =>
+          repository.loseTrackOfReviewed(tenantA, new Date(), 10, tx),
+        );
+        expect(moved).toMatchObject([{ id: paymentId, state: 'UNKNOWN' }]);
+      }
+      const status = {
+        ...answer,
+        topic,
+        decision,
+        replyText: 'وضعیت ثبت‌شده:',
+        action: { kind: 'PAYMENT_STATUS', target: '' },
+      };
 
-    const ticketId = await run('وضعیت پرداخت با کد پیگیری TNP23456 چیست؟', status);
+      const ticketId = await run('وضعیت پرداخت با کد پیگیری TNP23456 چیست؟', status);
 
-    expect(await jobs(ticketId)).toMatchObject([
-      {
-        outcome: 'guard_handoff_topic',
-        handoff_reason: 'HANDOFF_TOPIC',
-        tool_action: 'PAYMENT_STATUS',
-      },
-    ]);
-    expect(await hold(ticketId)).toMatchObject({ state: 'HANDOFF_REQUIRED', handoff_kind: 'HARD' });
-    expect(await aiMessages(ticketId)).toEqual([]);
-  });
+      expect(await jobs(ticketId)).toMatchObject([
+        {
+          outcome: 'guard_handoff_topic',
+          handoff_reason: 'HANDOFF_TOPIC',
+          tool_action: 'PAYMENT_STATUS',
+        },
+      ]);
+      expect(await hold(ticketId)).toMatchObject({
+        state: 'HANDOFF_REQUIRED',
+        handoff_kind: 'HARD',
+      });
+      expect(await aiMessages(ticketId)).toEqual([]);
+    },
+  );
 
   it('does not fall back to recent payment facts for a malformed ticket reference', async () => {
     await enable();
@@ -1175,6 +1192,51 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     const [message] = await aiMessages(ticketId);
     expect(message?.body).toBeTruthy();
     expect(message?.body).not.toContain('RVW23456');
+  });
+
+  it('reports an exactly referenced refund and hides model commentary in a ticket', async () => {
+    await enable();
+    const orderId = await fixtures.order({ customerId, panelId });
+    const paymentId = ctx.container.ids.uuid();
+    await db().execute(sql`
+      INSERT INTO payments
+        (id, tenant_id, customer_id, order_id, method, state, amount, currency, reference, code,
+         confirmed_at, evidence_kind)
+      VALUES
+        (${paymentId}, ${SEED_IDS.tenantA}, ${customerId}, ${orderId}, 'MANUAL_TRANSFER',
+          'CONFIRMED', 250000, 'IRT', 'ticket-refund-payment', 'RFD23456', NOW(), 'OPERATOR_REVIEW')
+    `);
+    await db().execute(sql`
+      INSERT INTO refunds (id, tenant_id, payment_id, customer_id, order_id, state, channel, amount, currency, reason)
+      VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${paymentId}, ${customerId},
+        ${orderId}, 'AWAITING_EXTERNAL', 'EXTERNAL_MANUAL', 7000, 'IRT', 'fixture')
+    `);
+    const status = {
+      ...answer,
+      topic: 'PAYMENT_STATUS',
+      replyText: 'نتیجهٔ بررسی:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+    const ticketId = await run('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟', status);
+
+    expect(await jobs(ticketId)).toMatchObject([
+      { outcome: 'sent', tool_action: 'PAYMENT_STATUS' },
+    ]);
+    const [message] = await aiMessages(ticketId);
+    expect(message?.body).toContain('7,000');
+    expect(message?.body).toContain('در انتظار پردازش بیرون از نکسا');
+    expect(message?.body).not.toContain('نتیجهٔ بررسی:');
+  });
+
+  it('hard-hands off a mixed refund question in a ticket without using the model', async () => {
+    await enable();
+    const ticketId = await run(
+      'وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟ پولم را پس بدید.',
+    );
+    expect(await jobs(ticketId)).toMatchObject([{ outcome: 'guard_handoff_topic' }]);
+    expect(await hold(ticketId)).toMatchObject({ handoff_kind: 'HARD' });
+    expect(await aiMessages(ticketId)).toEqual([]);
+    expect(calls).toBe(0);
   });
 
   it('with the tools off the same answer is a hard handoff, as before', async () => {

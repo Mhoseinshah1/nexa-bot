@@ -17,6 +17,7 @@ import {
   type PaymentCheckFact,
   type PaymentReferenceSelection,
 } from '../domain/actions.js';
+import { isReadOnlyRefundQuestion } from '../domain/auto-reply-guards.js';
 import type { SupportAiToolReader } from './support-ai-tools.js';
 
 /** Phase 4 PR-3: what a tool adds to one reply, prepared before the enqueue. */
@@ -29,6 +30,8 @@ export interface PreparedTool {
     readonly customerId: string;
     readonly paymentId: string | null;
     readonly overdueSummary: string | null;
+    readonly selectionChanged: boolean;
+    readonly refundInquiry: boolean;
   };
   /** Whether `extra` goes through the output validator with the reply (a subscription link). */
   readonly validated: boolean;
@@ -220,32 +223,64 @@ export class SupportToolPreparer {
     customerId: string | null,
     customerText: string | null,
     tx?: TransactionScope,
+    expectedPaymentId?: string | null,
   ): Promise<PreparedTool | null> {
     if (customerId === null || this.deps.reader === undefined) return null;
     const selection = paymentReferencesFrom(customerText);
-    const payments = await this.paymentsForSelection(scope, customerId, selection, tx);
+    const readPayments = () => this.paymentsForSelection(scope, customerId, selection, tx);
+    let payments = await readPayments();
+    if (
+      tx !== undefined &&
+      expectedPaymentId != null &&
+      payments[0]?.paymentId === expectedPaymentId &&
+      payments.length === 1
+    ) {
+      payments = (await this.deps.reader.lockPaymentForDelivery(
+        scope,
+        customerId,
+        expectedPaymentId,
+        tx,
+      ))
+        ? await readPayments()
+        : [];
+    }
+    const selected = payments.length === 1 ? payments[0] : undefined;
+    const selectedId = selected?.paymentId ?? null;
+    const selectionChanged = expectedPaymentId !== undefined && expectedPaymentId !== selectedId;
     const keys = SUPPORT_AI_TEMPLATE_KEYS;
-    const extra =
-      selection.supplied && payments.length !== 1
+    const refundInquiry = isReadOnlyRefundQuestion(customerText);
+    let extra =
+      selectionChanged || ((selection.supplied || refundInquiry) && payments.length !== 1)
         ? await this.render(scope, keys.paymentNotFound, {}, tx)
         : payments.length === 0
           ? await this.render(scope, keys.paymentStatusNone, {}, tx)
           : await this.paymentLines(scope, payments, tx);
     if (extra === null) return null;
-    const selected = payments.length === 1 ? payments[0] : undefined;
+    if (refundInquiry && !selectionChanged && selected !== undefined && !selected.refunds?.length) {
+      const noRefund = await this.render(scope, keys.paymentRefundNone, {}, tx);
+      if (noRefund === null) return null;
+      extra = `${extra}\n${noRefund}`;
+    }
     const estimate = selected?.reviewEstimate;
     const waitedMs = this.reviewWaitMs(estimate?.startedAt);
-    const overdue =
-      estimate !== undefined && waitedMs !== null && waitedMs > estimate.minutes * 60_000;
+    const lapsed = selected?.lapsedTonPaysReview;
+    let overdueSummary: string | null = null;
+    if (!selectionChanged) {
+      if (estimate !== undefined && waitedMs !== null && waitedMs > estimate.minutes * 60_000) {
+        overdueSummary = `${estimate.startedAt.toISOString()} · ${estimate.minutes} min · ${extra}`;
+      } else if (lapsed !== undefined && lapsed.until <= this.deps.clock.now()) {
+        overdueSummary = `${lapsed.startedAt.toISOString()} · ${lapsed.until.toISOString()} · ${extra}`;
+      }
+    }
     return {
       toolAction: 'PAYMENT_STATUS',
       extra,
       paymentStatus: {
         customerId,
-        paymentId: selected?.paymentId ?? null,
-        overdueSummary: overdue
-          ? `${estimate.startedAt.toISOString()} · ${estimate.minutes} min · ${extra}`
-          : null,
+        paymentId: selectedId,
+        overdueSummary,
+        selectionChanged,
+        refundInquiry,
       },
       validated: false,
       allowLinks: [],

@@ -38,6 +38,7 @@ import {
   autoRepeatedAdviceGuard,
   clarifyingStreakOf,
   customerTextsSinceReply,
+  isReadOnlyRefundQuestion,
   moneyGuardWindow,
   otherStreakOf,
   type AutoContextFlags,
@@ -229,8 +230,9 @@ export class SupportTicketAiService {
     // 3. D9: money in what the customer wrote is a person's, whatever topic a model would pick.
     // (No check-before-handoff in tickets: a person already reads every ticket.)
     const customerTexts = customerTextsSinceReply(transcript, triggerText);
-    const money = autoMoneyGuard(moneyGuardWindow(transcript, triggerText));
+    const money = autoMoneyGuard(moneyGuardWindow(transcript, triggerText), tools.actions);
     if (!money.pass) return this.handOff(scope, job, money, null, null);
+    const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(triggerText);
     const since = await this.deps.tickets.epochStartedAt(scope, {
       ticketId: ticket.id,
       epoch: job.epoch,
@@ -288,6 +290,7 @@ export class SupportTicketAiService {
             identityLinked: context.linked,
             regenerateNote,
             actionsEnabled: tools.actions,
+            readOnlyRefund,
           }),
           messages: turns,
           jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -323,6 +326,25 @@ export class SupportTicketAiService {
         );
       }
       const decision = parsed.decision;
+      if (
+        readOnlyRefund &&
+        (decision.decision === 'NO_ACTION' ||
+          ((decision.decision === 'REPLY' || decision.decision === 'ASK_CLARIFYING_QUESTION') &&
+            (decision.topic !== 'PAYMENT_STATUS' || decision.action?.kind !== 'PAYMENT_STATUS')))
+      ) {
+        if (attempt === 0) {
+          regenerateNote =
+            'Use the read-only PAYMENT_STATUS tool for the requested recorded refund status.';
+          continue;
+        }
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('decision', 'DECISION_NOT_REPLY'),
+          decision,
+          produced,
+        );
+      }
       const unreconciledCited = decision.factRefs.some(
         (ref) => context.unreconciledAliases?.has(ref) === true,
       );
@@ -707,6 +729,12 @@ export class SupportTicketAiService {
       }
       let currentBody = body;
       if (tool?.toolAction === 'PAYMENT_STATUS') {
+        const money = autoMoneyGuard([trigger?.body ?? null], true);
+        if (!money.pass) {
+          return this.handOffChecked(scope, job, money, decision, produced, now, tx, {
+            kind: 'HARD',
+          });
+        }
         const fresh =
           ticket.customerId === tool.paymentStatus?.customerId
             ? await this.preparer.preparePaymentStatus(
@@ -714,9 +742,13 @@ export class SupportTicketAiService {
                 ticket.customerId,
                 trigger?.body ?? null,
                 tx,
+                tool.paymentStatus?.paymentId,
               )
             : null;
-        if (fresh === null) {
+        if (
+          fresh === null ||
+          fresh.paymentStatus?.refundInquiry !== tool.paymentStatus?.refundInquiry
+        ) {
           return this.handOffChecked(
             scope,
             job,
@@ -747,7 +779,10 @@ export class SupportTicketAiService {
             { toolAction: 'PAYMENT_STATUS', kind: 'HARD' },
           );
         }
-        currentBody = bodyOf(decision.replyText, fresh);
+        currentBody = bodyOf(
+          paymentStatus?.selectionChanged || paymentStatus?.refundInquiry ? '' : decision.replyText,
+          fresh,
+        );
         if (Array.from(currentBody).length > TICKET_MESSAGE_MAX_LENGTH) {
           return this.handOffChecked(
             scope,

@@ -340,7 +340,7 @@ export function clarifyingStreakOf(
  */
 const MONEY_DISPUTE_ONLY_TERMS: readonly RegExp[] = [
   // Money coming back: refund in every common spelling, «عودت», «استرداد», «برگشت وجه/پول».
-  /(?<!\p{L})(?:ری?فا?ند|ریفاند|عودت|استرداد|بازپرداخت)/u,
+  /(?<!\p{L})(?:ری?فا?ند|ریفاند|عودت|استرداد|باز\s*پرداخت)/u,
   /(?<!\p{L})(?:باز|بر)گشت\s*(?:وجه|هزینه|پول)/u,
   /(?<!\p{L})(?:پول|وجه|هزینه|مبلغ)\S{0,4}\s*(?:رو|را|و)?\s*(?:پس|برگرد|بر\s*گرد)/u,
   /(?<!\p{L})پس\S{0,3}\s*(?:بده|بدید|بدهید|بدین|بدن|بگیرم|بگیرید|میخوام|میدید|میدین)(?!\p{L})/u,
@@ -439,8 +439,27 @@ export function moneyMatterOf(customerTexts: readonly (string | null)[]): MoneyM
     : 'NONE';
 }
 
-export function autoMoneyGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
-  return customerTexts.some(mentionsMoneyTopic) ? fail('handoff_topic', 'HANDOFF_TOPIC') : PASS;
+const READ_ONLY_REFUND_QUESTIONS = [
+  /^(?:لطفا\s+)?(?:وضعیت|پیگیری)\s+(?:درخواست\s+)?(?:باز\s*پرداخت|استرداد|عودت(?:\s+وجه)?|ریفاند|برگشت\s+وجه)(?:\s+من)?(?:\s+(?:با\s+)?کد\s+پیگیری(?:\s+پرداخت)?\s*:?\s*#?[a-z0-9]{1,16})?(?:\s+(?:چیست|چیه|چطوره|را\s+بگویید))?[؟?!.]*$/u,
+  /^(?:please\s+)?(?:(?:what(?:['’]s|\s+is)\s+the\s+)?status\s+of\s+(?:my\s+|the\s+)?refund|(?:check\s+)?(?:my\s+)?refund\s+status)(?:\s+(?:(?:for|with)\s+)?tracking\s+code\s*:?\s*#?[a-z0-9]{1,16})?[?!.]*$/u,
+];
+
+/** Only a complete status question qualifies. Added requests and disputes are still guarded. */
+export function isReadOnlyRefundQuestion(text: string | null): boolean {
+  if (text === null) return false;
+  const folded = foldCustomerText(text).trim();
+  return READ_ONLY_REFUND_QUESTIONS.some((question) => question.test(folded));
+}
+
+export function autoMoneyGuard(
+  customerTexts: readonly (string | null)[],
+  allowReadOnlyRefund = false,
+): AutoVerdict {
+  return customerTexts.some(
+    (text) => mentionsMoneyTopic(text) && !(allowReadOnlyRefund && isReadOnlyRefundQuestion(text)),
+  )
+    ? fail('handoff_topic', 'HANDOFF_TOPIC')
+    : PASS;
 }
 
 /**

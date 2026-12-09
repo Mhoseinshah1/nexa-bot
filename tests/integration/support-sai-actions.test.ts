@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_LINK_SENT_CODE,
@@ -38,6 +38,7 @@ import {
   DrizzleBusinessOutboundRepository,
 } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/drizzle-business-conversation.repository';
 import { DrizzleSupportContextReader } from '../../apps/api/src/modules/commerce/support-context/infrastructure/drizzle-support-context.reader';
+import { DrizzlePaymentRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-payment.repository';
 import { AudienceFixtures } from './audience-fixtures';
 import {
   SEED_IDS,
@@ -1283,6 +1284,111 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent).toHaveLength(2);
     expect(transport.sent[1]?.text).toContain('گذشته');
     expect(transport.sent[1]?.text).not.toContain('نتیجهٔ پیگیری:');
+  });
+
+  it('hard-holds a TonPays review that the gateway sweep left unknown', async () => {
+    await db().execute(sql`
+      INSERT INTO payment_gateways (tenant_id, provider, status, display_name)
+      VALUES (${SEED_IDS.tenantA}, 'TONPAYS_TELEGRAM', 'ACTIVE', 'تومپی آزمایشی')
+      ON CONFLICT (tenant_id, provider) DO UPDATE SET display_name = EXCLUDED.display_name
+    `);
+    const id = await payment({
+      state: 'PENDING',
+      code: 'TNP23456',
+      gateway: 'TONPAYS_TELEGRAM',
+      receiptAgeMinutes: 25 * 60,
+    });
+    const repository = new DrizzlePaymentRepository(db());
+    const moved = await ctx.container.uow.run(tenantA, (tx) =>
+      repository.loseTrackOfReviewed(tenantA, new Date(), 10, tx),
+    );
+    expect(moved).toMatchObject([{ id, state: 'UNKNOWN' }]);
+    const conversationId = await turn('وضعیت پرداخت با کد پیگیری پرداخت: TNP23456 چیست؟', {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      replyText: 'نتیجهٔ پیگیری:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    await deliver();
+
+    expect(await outcomes(conversationId)).toEqual(['handoff_payment_checked']);
+    expect((await conversation(conversationId)).handoffKind).toBe('HARD');
+    const summary = (await lastEscalation(conversationId))?.summary;
+    expect(summary).toContain('TNP23456');
+    expect(summary).toMatch(/\d{4}-\d\d-\d\dT.* · \d{4}-\d\d-\d\dT/u);
+    expect(transport.sent[0]?.text).toContain('نامشخص');
+    expect(transport.sent[0]?.text).toContain('تومپی آزمایشی');
+    expect(transport.sent[0]?.text).not.toContain('زمان معمول بررسی');
+  });
+
+  it('requests selection when the owned payment target changes before an ordinary status reply', async () => {
+    const older = await payment({ state: 'FAILED', code: 'FVD23456' });
+    await payment({
+      state: 'PENDING',
+      code: 'TNP23456',
+      gateway: 'TONPAYS_TELEGRAM',
+      receiptAgeMinutes: 31,
+    });
+    const read = DrizzleSupportAiToolReader.prototype.paymentsForCheck;
+    const observe = vi
+      .spyOn(DrizzleSupportAiToolReader.prototype, 'paymentsForCheck')
+      .mockImplementationOnce(async function (this: DrizzleSupportAiToolReader, ...args) {
+        const snapshot = await read.apply(this, args);
+        expect(snapshot).toHaveLength(2);
+        await db().execute(sql`
+          UPDATE payments SET created_at = NOW() - INTERVAL '30 days' WHERE id = ${older}
+        `);
+        return snapshot;
+      });
+    try {
+      const id = await turn('وضعیت پرداخت من چیه؟', {
+        ...reply,
+        topic: 'PAYMENT_STATUS',
+        factRefs: [],
+        replyText: 'نتیجهٔ پیگیری:',
+        action: { kind: 'PAYMENT_STATUS', target: '' },
+      });
+      await deliver();
+      expect(await outcomes(id)).toEqual(['sent']);
+      const text = transport.sent[0]?.text;
+      expect(text).toContain('مبلغ و زمان تقریبی');
+      expect(text).not.toMatch(/FVD23456|TNP23456|نتیجهٔ پیگیری/u);
+    } finally {
+      observe.mockRestore();
+    }
+  });
+
+  it('reports the recorded refund on an exact Business status question without promising a return', async () => {
+    const service = await liveService();
+    const paymentId = await payment({
+      state: 'CONFIRMED',
+      orderId: service.orderId,
+      code: 'RFD23456',
+    });
+    await recordRefund(paymentId, service.orderId);
+    const id = await turn('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟', {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      replyText: 'نتیجهٔ بررسی:',
+      factRefs: [],
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent']);
+    const text = transport.sent[0]?.text;
+    expect(text).toContain('7,000');
+    expect(text).toContain('در انتظار پردازش بیرون از نکسا');
+    expect(text).not.toContain('نتیجهٔ بررسی:');
+    expect(text).not.toContain(service.url);
+  });
+
+  it('hard-hands off a mixed refund status and mutation request before any provider call', async () => {
+    const id = await turn('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟ پولم را پس بدید.');
+    expect(await outcomes(id)).toEqual(['guard_handoff_topic']);
+    expect((await conversation(id)).handoffKind).toBe('HARD');
+    expect(calls).toBe(0);
   });
 
   it('tools off: the same payment-status question hands off as before', async () => {
