@@ -395,13 +395,21 @@ export class DrizzleSupportAiJobRepository {
       readonly epoch: number;
       readonly telegramMessageId: number;
       readonly version: number;
+      readonly readyOutboundId: string | undefined;
     },
     tx: unknown,
   ): Promise<Date | null | undefined> {
     const job = supportAiJobs;
     const outbound = businessOutboundMessages;
+    // The dispatcher has already waited for this exact row to become due; the
+    // nextAttemptAt now recorded on it is the dispatch claim lease, not the backoff.
+    const retryAt =
+      input.readyOutboundId === undefined
+        ? outbound.nextAttemptAt
+        : sql<Date | null>`CASE WHEN ${outbound.id} = ${input.readyOutboundId}
+          THEN NULL ELSE ${outbound.nextAttemptAt} END`.mapWith(outbound.nextAttemptAt);
     const [row] = await exec(this.db, tx)
-      .select({ at: outbound.nextAttemptAt })
+      .select({ at: retryAt })
       .from(job)
       .innerJoin(
         outbound,
@@ -425,7 +433,7 @@ export class DrizzleSupportAiJobRepository {
           isNull(outbound.sendStartedAt),
         ),
       )
-      .orderBy(sql`${outbound.nextAttemptAt} DESC NULLS LAST`)
+      .orderBy(sql`${retryAt} DESC NULLS LAST`)
       .limit(1);
     return row?.at;
   }
