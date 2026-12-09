@@ -165,6 +165,7 @@ describe('AssistantLoop', () => {
             return !lost;
           },
           release: async () => {},
+          lockDispatch: async () => true,
         },
         { uuid: () => 'synthetic-slot-token', callbackRef: () => 'synthetic' },
         new Uint8Array(32),

@@ -11,12 +11,24 @@ import type {
   DrizzleSupportAiSlotRepository,
   SupportAiSlotClaim,
 } from '../infrastructure/drizzle-support-ai-slot.repository.js';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 
 const leaseMs = 30_000;
-const dispatchSignal = new AsyncLocalStorage<AbortSignal>();
+const dispatchLease = new AsyncLocalStorage<{
+  readonly signal: AbortSignal;
+  readonly lockForWrite: (tx: TransactionScope) => Promise<boolean>;
+}>();
 
 export function assistantDispatchEnded(): boolean {
-  return dispatchSignal.getStore()?.aborted === true;
+  return dispatchLease.getStore()?.signal.aborted === true;
+}
+
+export async function assistantDispatchCanWrite(tx: TransactionScope): Promise<boolean> {
+  const lease = dispatchLease.getStore();
+  return (
+    lease === undefined ||
+    (!lease.signal.aborted && (await lease.lockForWrite(tx)) && !lease.signal.aborted)
+  );
 }
 
 export type CapacityAttempt<T> =
@@ -33,7 +45,10 @@ export class SupportAiAttemptCapacity {
   private readonly holder: string;
 
   constructor(
-    private readonly slots: Pick<DrizzleSupportAiSlotRepository, 'acquire' | 'renew' | 'release'>,
+    private readonly slots: Pick<
+      DrizzleSupportAiSlotRepository,
+      'acquire' | 'renew' | 'release' | 'lockDispatch'
+    >,
     private readonly ids: IdGenerator,
     private readonly sharedInstallationKey: Uint8Array,
     private readonly assistantConcurrency = 1,
@@ -63,7 +78,7 @@ export class SupportAiAttemptCapacity {
       ],
       jobId,
       invoke,
-      dispatchSignal.getStore(),
+      dispatchLease.getStore()?.signal,
     );
   }
 
@@ -79,7 +94,23 @@ export class SupportAiAttemptCapacity {
         { kind: 'DISPATCH_TENANT', key: scope.tenantId, cap: 1 },
       ],
       null,
-      (stillHeld, signal) => dispatchSignal.run(signal, () => invoke(stillHeld)),
+      (stillHeld, signal, claims, abort) =>
+        dispatchLease.run(
+          {
+            signal,
+            lockForWrite: async (tx) => {
+              try {
+                const held = await this.slots.lockDispatch(scope, claims, tx);
+                if (!held) abort();
+                return held;
+              } catch (error) {
+                abort();
+                throw error;
+              }
+            },
+          },
+          () => invoke(stillHeld),
+        ),
       stop,
     );
   }
@@ -87,7 +118,12 @@ export class SupportAiAttemptCapacity {
   private async withLeases<T>(
     targets: readonly CapacityTarget[],
     jobId: string | null,
-    invoke: (stillHeld: () => Promise<boolean>, signal: AbortSignal) => Promise<T>,
+    invoke: (
+      stillHeld: () => Promise<boolean>,
+      signal: AbortSignal,
+      claims: readonly SupportAiSlotClaim[],
+      abort: () => void,
+    ) => Promise<T>,
     parent?: AbortSignal,
   ): Promise<CapacityAttempt<T>> {
     if (parent?.aborted === true) return { kind: 'LOST' };
@@ -127,10 +163,15 @@ export class SupportAiAttemptCapacity {
         });
       }, leaseMs / 3);
       heartbeat.unref();
-      const value = await invoke(async () => {
-        if (!lost()) await renew();
-        return !lost();
-      }, signal);
+      const value = await invoke(
+        async () => {
+          if (!lost()) await renew();
+          return !lost();
+        },
+        signal,
+        claims,
+        () => controller.abort(),
+      );
       clearInterval(heartbeat);
       await renewing;
       if (!lost()) await renew();

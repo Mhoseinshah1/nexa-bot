@@ -1,13 +1,16 @@
 import { sql } from 'drizzle-orm';
-import type { TenantContext, TenantId } from '@nexa/contracts';
+import { isSystemContext, type TenantContext, type TenantId } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
   ScopeBound,
   withSystemScope,
+  withSystemScopeIn,
 } from '../../../../infrastructure/persistence/database-scope.js';
 
 interface SlotScope {
-  readonly kind: 'INSTALLATION' | 'TENANT' | 'PROVIDER' | 'DISPATCH_INSTALLATION' | 'DISPATCH_TENANT';
+  readonly kind:
+    'INSTALLATION' | 'TENANT' | 'PROVIDER' | 'DISPATCH_INSTALLATION' | 'DISPATCH_TENANT';
   /** Installation constant, tenant UUID, or opaque provider credential fingerprint. */
   readonly key: string;
 }
@@ -146,6 +149,45 @@ export class DrizzleSupportAiSlotRepository {
       `),
     );
     return result.rows.length === 1;
+  }
+
+  /** Locks only this dispatch's two rows until the already-scoped result transaction commits. */
+  async lockDispatch(
+    scope: TenantContext,
+    claims: readonly SupportAiSlotClaim[],
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const [installation, tenant] = claims;
+    if (
+      isSystemContext(tx.scope) ||
+      tx.scope.tenantId !== scope.tenantId ||
+      (scope.botInstanceId !== null && tx.scope.botInstanceId !== scope.botInstanceId) ||
+      claims.length !== 2 ||
+      installation?.kind !== 'DISPATCH_INSTALLATION' ||
+      installation.key !== 'installation' ||
+      tenant?.kind !== 'DISPATCH_TENANT' ||
+      tenant.key !== scope.tenantId ||
+      tenant.slot !== 1 ||
+      tenant.holder !== installation.holder ||
+      tenant.jobId !== installation.jobId ||
+      tenant.claimToken !== installation.claimToken
+    )
+      return false;
+    const result = await withSystemScopeIn(
+      tx.tx,
+      'lock exact assistant dispatch ownership for a tenant result',
+      () =>
+        tx.tx.execute<{ held: boolean }>(sql`
+        WITH held AS MATERIALIZED (
+          SELECT lease_until FROM support_ai_slots
+          WHERE (${this.exactClaim(installation)}) OR (${this.exactClaim(tenant)})
+          ORDER BY scope_kind, scope_key, slot
+          FOR SHARE
+        )
+        SELECT count(*) = 2 AND bool_and(lease_until > clock_timestamp()) AS held FROM held
+      `),
+    );
+    return result.rows[0]?.held === true;
   }
 
   async release(claim: SupportAiSlotClaim): Promise<boolean> {

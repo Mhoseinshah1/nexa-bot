@@ -1,4 +1,7 @@
-import { assistantDispatchEnded } from './support-ai-attempt-capacity.js';
+import {
+  assistantDispatchCanWrite,
+  assistantDispatchEnded,
+} from './support-ai-attempt-capacity.js';
 import {
   SUPPORT_AI_DECISION_JSON_SCHEMA,
   SUPPORT_AI_DRAFT_RETENTION_DAYS,
@@ -767,7 +770,7 @@ export class SupportAssistService {
         if (expiresAt === null || expiresAt <= now) return 'GONE';
         if (!(await write(now, tx))) return 'GONE';
         if (images !== undefined) await images(now, tx);
-        if (assistantDispatchEnded()) throw new DispatchEnded();
+        if (!(await assistantDispatchCanWrite(tx))) throw new DispatchEnded();
         return to;
       })
       .catch((error: unknown) => {

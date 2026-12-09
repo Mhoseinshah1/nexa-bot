@@ -1,4 +1,7 @@
-import { assistantDispatchEnded } from '../../support-ai/application/support-ai-attempt-capacity.js';
+import {
+  assistantDispatchCanWrite,
+  assistantDispatchEnded,
+} from '../../support-ai/application/support-ai-attempt-capacity.js';
 import {
   SUPPORT_KNOWLEDGE_ERROR_CODES,
   SUPPORT_LEARNING_CONVERSATION_WINDOW_HOURS,
@@ -860,7 +863,7 @@ export class SupportLearningService implements HandbackLearningTrigger {
       tx,
     );
     // Someone else resolved it: roll back whatever this transaction wrote.
-    if (!ok || assistantDispatchEnded()) throw new JobGone();
+    if (!ok || !(await assistantDispatchCanWrite(tx))) throw new JobGone();
     return outcome;
   }
 
@@ -883,7 +886,7 @@ export class SupportLearningService implements HandbackLearningTrigger {
         { state, outcome, now: this.deps.clock.now() },
         tx,
       );
-      if (assistantDispatchEnded()) throw new JobGone();
+      if (!(await assistantDispatchCanWrite(tx))) throw new JobGone();
       return ok ? outcome : 'gone';
     });
   }

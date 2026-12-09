@@ -1,4 +1,7 @@
-import { assistantDispatchEnded } from './support-ai-attempt-capacity.js';
+import {
+  assistantDispatchCanWrite,
+  assistantDispatchEnded,
+} from './support-ai-attempt-capacity.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   paymentStatusProof,
@@ -3209,7 +3212,7 @@ export class SupportAutoReplyService {
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw new ScopeStopped();
         const result = await work(tx, now);
         if (images !== undefined) await images(now, tx);
-        if (assistantDispatchEnded()) throw new JobGone();
+        if (!(await assistantDispatchCanWrite(tx))) throw new JobGone();
         return result;
       });
     } catch (error) {
