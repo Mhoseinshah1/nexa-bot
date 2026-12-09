@@ -197,6 +197,8 @@ export function autoDecisionGuards(input: {
    * with the bot's top-up button. Off: both hand off as before.
    */
   readonly actionsEnabled?: boolean;
+  /** The server supplies the scoped payment text separately after these decision guards. */
+  readonly serverRenderedPayment?: boolean;
 }): AutoVerdict {
   const { decision, config, flags } = input;
   // The model itself asked for a person: never second-guessed into a reply.
@@ -246,12 +248,15 @@ export function autoDecisionGuards(input: {
     return fail('confidence', 'LOW_CONFIDENCE');
   }
   const reply = decision.replyText.trim();
+  const localPayment =
+    input.serverRenderedPayment === true && readOnly && decision.topic === 'PAYMENT_STATUS';
   // N7 (review of PR #228): a text of nothing but zero-width or invisible marks is empty too —
   // for a reply and a question alike. Judged here only; the trimmed original is what is sent.
   if (
-    reply.replace(INVISIBLE_MARKS, '').trim() === '' ||
-    reply.length > config.maxOutputChars ||
-    reply.length > BUSINESS_MESSAGE_TEXT_MAX
+    !localPayment &&
+    (reply.replace(INVISIBLE_MARKS, '').trim() === '' ||
+      reply.length > config.maxOutputChars ||
+      reply.length > BUSINESS_MESSAGE_TEXT_MAX)
   ) {
     return fail('reply_bounds', 'REPLY_OUT_OF_BOUNDS');
   }

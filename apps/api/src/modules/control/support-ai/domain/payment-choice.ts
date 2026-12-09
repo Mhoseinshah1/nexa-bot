@@ -16,10 +16,10 @@ const paymentChoiceSchema = z
 
 export type PaymentChoice = z.infer<typeof paymentChoiceSchema>;
 
-export function paymentChoiceDecision(text: string, needsReference: boolean): SupportAiDecision {
+export function paymentChoiceDecision(needsReference: boolean): SupportAiDecision {
   return {
     decision: needsReference ? 'ASK_CLARIFYING_QUESTION' : 'REPLY',
-    replyText: text,
+    replyText: '',
     topic: 'PAYMENT_STATUS',
     confidence: 'HIGH',
     factRefs: [],

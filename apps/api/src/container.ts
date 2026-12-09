@@ -8548,6 +8548,10 @@ export function createContainer(
     runs: supportAiRuns,
     configs: supportAiConfigs,
     chain: supportAiChain,
+    purgePaymentChoices: async (scope, now, tx) => {
+      await supportAiJobs.purgeExpiredPaymentChoices(scope, now, tx);
+      await supportAiTickets.purgeExpiredPaymentChoices(scope, now, tx);
+    },
     context: supportContextSource,
     /*
      * TB6: a customer's photo, by the token of the bot the conversation belongs to, through

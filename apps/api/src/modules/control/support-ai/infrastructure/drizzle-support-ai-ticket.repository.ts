@@ -1,4 +1,19 @@
-import { and, asc, desc, eq, gt, gte, isNull, lt, lte, notExists, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { currentPaymentChoice, type PaymentChoice } from '../domain/payment-choice.js';
 import {
@@ -318,7 +333,7 @@ export class DrizzleSupportAiTicketRepository {
     const db = this.exec(tx);
     const trigger = alias(ticketMessages, 'payment_choice_trigger');
     const [prior] = await db
-      .select({ id: ticketMessages.id })
+      .select({ id: ticketMessages.id, turnReceivedAt: trigger.createdAt })
       .from(ticketMessages)
       .innerJoin(
         trigger,
@@ -353,6 +368,7 @@ export class DrizzleSupportAiTicketRepository {
           eq(customerNotifications.subjectId, prior.id),
           eq(customerNotifications.kind, 'TICKET_REPLY'),
           eq(customerNotifications.state, 'DELIVERED'),
+          lt(customerNotifications.resolvedAt, prior.turnReceivedAt),
         ),
       )
       .where(
@@ -368,6 +384,28 @@ export class DrizzleSupportAiTicketRepository {
     return offer === undefined
       ? null
       : currentPaymentChoice(offer.choice, input.customerId, offer.resolvedAt, input.now);
+  }
+
+  async purgeExpiredPaymentChoices(scope: ScopeContext, now: Date, tx: unknown): Promise<void> {
+    const tenantId = requireTenantId(scope);
+    const db = this.exec(tx);
+    const due = db
+      .select({ id: supportAiTicketJobs.id })
+      .from(supportAiTicketJobs)
+      .where(
+        and(
+          eq(supportAiTicketJobs.tenantId, tenantId),
+          isNotNull(supportAiTicketJobs.paymentChoice),
+          sql`coalesce(${supportAiTicketJobs.paymentChoice}->>'expiresAt', '') <= ${now.toISOString()}`,
+        ),
+      )
+      .orderBy(asc(supportAiTicketJobs.updatedAt), asc(supportAiTicketJobs.id))
+      .limit(500)
+      .for('update', { skipLocked: true });
+    await db
+      .update(supportAiTicketJobs)
+      .set({ paymentChoice: null })
+      .where(and(eq(supportAiTicketJobs.tenantId, tenantId), inArray(supportAiTicketJobs.id, due)));
   }
 
   /** Inserts a job; false when this message already has one (a redelivery enqueues nothing). */
