@@ -2295,6 +2295,8 @@ export class SupportAutoReplyService {
       trigger.kind !== 'TEXT'
     )
       return false;
+    const body = await this.currentPaymentHandoffBody(scope, conversation, proof, trigger.text, tx);
+    if (body === null || row.body !== body) return false;
     const tools = await this.toolSettings(scope, tx);
     if (
       !tools.actions ||
@@ -2303,15 +2305,24 @@ export class SupportAutoReplyService {
     )
       return false;
     const flags = await this.deps.facts.autoGuardFlags(scope, proof.customerId, tx);
-    if (!flags.identityLinked || flags.customerBlocked) return false;
+    return flags.identityLinked && !flags.customerBlocked;
+  }
+
+  private async currentPaymentHandoffBody(
+    scope: ScopeContext,
+    conversation: BusinessConversationRecord,
+    proof: PaymentHandoffProof,
+    triggerText: string | null,
+    tx: TransactionScope,
+  ): Promise<string | null> {
     if (proof.kind === 'CHECKED_HANDOFF') {
       const reader = this.deps.tools?.reader;
       if (
         reader === undefined ||
         !(await reader.lockPaymentForDelivery(scope, proof.customerId, proof.paymentId, tx))
       )
-        return false;
-      const selection = paymentReferencesFrom(trigger.text);
+        return null;
+      const selection = paymentReferencesFrom(triggerText);
       const payments = await this.preparer.paymentsForSelection(
         scope,
         proof.customerId,
@@ -2319,7 +2330,7 @@ export class SupportAutoReplyService {
         tx,
       );
       const branch = paymentCheckBranch(payments, selection);
-      if (!('payment' in branch) || branch.payment.paymentId !== proof.paymentId) return false;
+      if (!('payment' in branch) || branch.payment.paymentId !== proof.paymentId) return null;
       if (branch.kind === 'SETTLED_DELIVERED') {
         const botLink = await this.botLinkOf(scope, conversation.botInstanceId, tx);
         const tool = await this.preparer.prepare(
@@ -2330,21 +2341,21 @@ export class SupportAutoReplyService {
           null,
           tx,
         );
-        if (tool !== null) return false;
+        if (tool !== null) return null;
       }
-      return row.body === (await this.paymentCheckNotice(scope, branch, tx));
+      return this.paymentCheckNotice(scope, branch, tx);
     }
-    const question = exactPaymentStatusClause(trigger.text);
-    if (question === null) return false;
+    const question = exactPaymentStatusClause(triggerText);
+    if (question === null) return null;
     const facts = await this.preparer.prepareOwnedStatusForHandoff(
       scope,
       proof.customerId,
       question,
       tx,
     );
-    if (facts === null || facts.paymentId !== proof.paymentId) return false;
+    if (facts === null || facts.paymentId !== proof.paymentId) return null;
     const note = await this.render(scope, BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY, {}, tx);
-    return note !== null && row.body === `${facts.body}\n${note}`;
+    return note === null ? null : `${facts.body}\n${note}`;
   }
 
   /**
