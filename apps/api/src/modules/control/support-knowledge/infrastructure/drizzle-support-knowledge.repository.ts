@@ -427,49 +427,43 @@ export class DrizzleSupportKnowledgeRepository {
     return rows.map(article);
   }
 
-  /** Read accepted staff evidence for local comparison. This result never leaves the server. */
+  /** Compare recent, deliberately submitted or handed-back staff replies locally. */
   async articleReviewSources(
     scope: ScopeContext,
-    articleIds: readonly string[],
     cutoff: Date,
-    minimum: number,
-  ): Promise<readonly { id: string; body: string; at: Date }[]> {
-    if (articleIds.length === 0) return [];
+  ): Promise<readonly { body: string; at: Date }[]> {
     const tenantId = requireTenantId(scope);
-    const ids = sql.join(
-      articleIds.map((id) => sql`${id}::uuid`),
-      sql`, `,
-    );
-    const result = await this.db.execute<{ id: string; body: string; seen: string }>(sql`
+    const since = cutoff.toISOString();
+    const result = await this.db.execute<{ body: string; seen: string }>(sql`
       WITH observed AS (
-        SELECT DISTINCT a.id, coalesce(outbound.id, message.id) AS source_id, outbound.id IS NOT NULL AS lane_source,
+        SELECT j.conversation_id, coalesce(outbound.telegram_message_id, message.telegram_message_id) AS telegram_id,
                coalesce(outbound.body, message.text) AS body,
-               coalesce(outbound.resolved_at, message.sent_at) AS seen
-        FROM support_knowledge_articles a
-        JOIN support_learning_candidates k ON k.tenant_id = a.tenant_id AND k.related_article_id = a.id
-          AND k.state = 'PENDING' AND k.contradiction_flag AND k.body IS NOT NULL
-        JOIN support_learning_jobs j ON j.tenant_id = k.tenant_id AND j.candidate_id = k.id
-          AND j.state = 'DONE' AND j.outcome IN ('candidate_created','merged')
+               coalesce(outbound.resolved_at, message.sent_at) AS seen,
+               outbound.id IS NOT NULL AS from_outbound
+        FROM support_learning_jobs j
         LEFT JOIN business_outbound_messages outbound ON outbound.tenant_id = j.tenant_id
           AND outbound.conversation_id = j.conversation_id AND outbound.id = j.source_outbound_id
           AND outbound.origin IN ('OPERATOR','ASSIST') AND outbound.state = 'DELIVERED'
-          AND outbound.body IS NOT NULL AND outbound.resolved_at >= ${cutoff.toISOString()}::timestamptz
+          AND outbound.body IS NOT NULL AND outbound.resolved_at >= ${since}::timestamptz
         LEFT JOIN business_messages message ON message.tenant_id = j.tenant_id
           AND message.conversation_id = j.conversation_id AND message.id = j.source_message_id
           AND message.origin = 'HUMAN' AND message.text IS NOT NULL AND message.deleted_at IS NULL
-          AND message.edited_at IS NULL AND message.sent_at >= ${cutoff.toISOString()}::timestamptz
-        WHERE a.tenant_id = ${tenantId}::uuid AND a.id IN (${ids}) AND a.state = 'APPROVED' AND a.enabled
-          AND j.updated_at >= ${cutoff.toISOString()}::timestamptz
-          AND coalesce(outbound.resolved_at, message.sent_at) >= a.updated_at
-      ), ranked AS (
-        SELECT id, body, seen,
-               count(*) OVER (PARTITION BY id) AS available,
-               row_number() OVER (PARTITION BY id ORDER BY seen DESC, lane_source, source_id) AS ordinal
+          AND message.edited_at IS NULL AND message.sent_at >= ${since}::timestamptz
+        LEFT JOIN business_messages echo ON echo.tenant_id = j.tenant_id
+          AND echo.conversation_id = j.conversation_id AND echo.telegram_message_id = outbound.telegram_message_id
+        WHERE j.tenant_id = ${tenantId}::uuid AND j.created_at >= ${since}::timestamptz
+          AND (outbound.telegram_message_id IS NOT NULL OR message.telegram_message_id IS NOT NULL)
+          AND echo.deleted_at IS NULL AND echo.edited_at IS NULL
+          AND echo.text_purged_at IS NULL
+      ), distinct_replies AS (
+        SELECT DISTINCT ON (conversation_id, telegram_id) conversation_id, telegram_id, body, seen
         FROM observed
+        ORDER BY conversation_id, telegram_id, from_outbound DESC, seen DESC
       )
-      SELECT id, body, seen::text FROM ranked WHERE available >= ${minimum} AND ordinal <= 30
+      SELECT body, seen::text FROM distinct_replies
+      ORDER BY seen DESC, conversation_id, telegram_id LIMIT 250
     `);
-    return result.rows.map(({ id, body, seen }) => ({ id, body, at: new Date(seen) }));
+    return result.rows.map(({ body, seen }) => ({ body, at: new Date(seen) }));
   }
 
   async findArticle(

@@ -154,30 +154,35 @@ export class SupportKnowledgeService {
       SUPPORT_KNOWLEDGE_REVIEW_SIGNAL_SETTING_KEY,
     );
     const cutoff = new Date(this.deps.clock.now().getTime() - 14 * 86_400_000);
-    const sources = await this.deps.repository.articleReviewSources(
-      scope,
-      approved.map(({ id }) => id),
-      cutoff,
-      threshold,
+    const sources = await this.deps.repository.articleReviewSources(scope, cutoff);
+    if (sources.length < threshold) return rows;
+    // Use the same article set regardless of the visible filters. Each accepted reply can
+    // corroborate at most one suggestion, even if several articles share an error or app.
+    const allApproved = (
+      await this.deps.repository.listArticles(
+        scope,
+        { state: 'APPROVED' },
+        SUPPORT_KNOWLEDGE_LIMITS.articles,
+      )
+    ).filter(({ enabled }) => enabled);
+    const technicalArticles = allApproved.filter(
+      ({ portableMetadata }) => portableMetadata?.steps?.length || portableMetadata?.app,
     );
-    const articles = new Map(approved.map((row) => [row.id, row]));
-    const apps = approved.flatMap((row) => {
-      const app = row.portableMetadata?.app;
-      return app === undefined ? [] : [app];
-    });
+    const apps = allApproved.flatMap(({ portableMetadata }) =>
+      portableMetadata?.app === undefined ? [] : [portableMetadata.app],
+    );
     const suggestions = new Map<string, { count: number; at: Date }>();
     for (const source of sources) {
-      const article = articles.get(source.id);
-      if (article === undefined || detectSensitive(source.body).length > 0) continue;
+      if (detectSensitive(source.body).length > 0) continue;
       const comparison = learningComparison(
-        { body: source.body, category: article.category },
-        [article],
+        { body: source.body, category: null },
+        technicalArticles.filter(({ updatedAt }) => updatedAt <= source.at),
         apps,
       );
       if (!comparison?.differentApp && !comparison?.differentSteps) continue;
-      const previous = suggestions.get(source.id);
+      const previous = suggestions.get(comparison.articleId);
       const at = previous !== undefined && previous.at > source.at ? previous.at : source.at;
-      suggestions.set(source.id, { count: (previous?.count ?? 0) + 1, at });
+      suggestions.set(comparison.articleId, { count: (previous?.count ?? 0) + 1, at });
     }
     return rows.map((row) => {
       const suggestion = suggestions.get(row.id);

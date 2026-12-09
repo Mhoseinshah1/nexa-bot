@@ -30,7 +30,7 @@ function numberedSteps(body: string): readonly string[] {
 
 /** Deterministic reviewer context. Has no effect on article publication or replacement. */
 export function learningComparison(
-  candidate: { readonly body: string; readonly category: SupportKnowledgeCategory },
+  candidate: { readonly body: string; readonly category: SupportKnowledgeCategory | null },
   approved: readonly ComparisonArticle[],
   additionalKnownApps: readonly string[] = [],
 ): SupportLearningComparison | null {
@@ -56,7 +56,8 @@ export function learningComparison(
   let best: { readonly result: SupportLearningComparison; readonly score: number } | null = null;
   for (const article of approved) {
     const sameError = matchingErrorSignature(article, candidate.body) !== undefined;
-    if (article.category !== candidate.category && !sameError) continue;
+    if (candidate.category !== null && article.category !== candidate.category && !sameError)
+      continue;
     const known = matchTerms(article.body);
     let shared = 0;
     for (const token of known) if (proposal.has(token)) shared += 1;

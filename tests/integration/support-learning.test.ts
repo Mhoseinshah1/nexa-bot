@@ -1139,13 +1139,11 @@ describe('controlled learning (TB8)', () => {
           idempotencyKey: key('enable-steps'),
           enabled: true,
         });
-    const { candidate } = await pendingCandidate(conflicting);
+    const first = await conversationWithReply(scopeA, BOT, support, '7000001', conflicting);
+    await handBack(scopeA, support, first.conversationId);
     const db = c.database.db;
-    await db.execute(
-      sql`UPDATE support_learning_candidates SET related_article_id = ${created.id}, contradiction_flag = true WHERE id = ${candidate.id}`,
-    );
-    async function read() {
-      return (await c.supportKnowledge.listArticles(tenantA, owner, {})).find(
+    async function read(q?: string) {
+      return (await c.supportKnowledge.listArticles(tenantA, owner, { q })).find(
         (entry) => entry.id === created.id,
       );
     }
@@ -1153,27 +1151,33 @@ describe('controlled learning (TB8)', () => {
     // Replayed work on the same Telegram source does not add a vote.
     await db.execute(sql`
       INSERT INTO support_learning_jobs
-        (id, tenant_id, conversation_id, source_outbound_id, trigger, idempotency_key, state, outcome, candidate_id)
+        (id, tenant_id, conversation_id, source_outbound_id, trigger, idempotency_key, state, outcome)
       SELECT ${c.ids.uuid()}, tenant_id, conversation_id, source_outbound_id, 'HANDBACK',
-             ${key('same-advice')}, 'DONE', 'merged', candidate_id
-      FROM support_learning_jobs WHERE candidate_id = ${candidate.id} LIMIT 1
+             ${key('same-advice')}, 'DONE', 'declined'
+      FROM support_learning_jobs WHERE source_outbound_id = ${first.outboundId}
     `);
-    for (const chat of ['7000081', '7000082', '7000083']) {
+    for (const [index, reply] of [
+      conflicting,
+      body,
+      `${conflicting} password is synthetic-test-value987`,
+      conflicting,
+    ].entries()) {
       const staff = await conversationWithReply(
         scopeA,
         BOT,
         support,
-        chat,
-        chat === '7000082' ? body : conflicting,
+        String(7000081 + index),
+        reply,
       );
-      await db.execute(sql`
-        INSERT INTO support_learning_jobs
-          (id, tenant_id, conversation_id, source_outbound_id, trigger, idempotency_key, state, outcome, candidate_id)
-        VALUES (${c.ids.uuid()}, ${tenantA.tenantId}, ${staff.conversationId}, ${staff.outboundId}, 'HANDBACK',
-          ${key('new-advice')}, 'DONE', 'merged', ${candidate.id})
-      `);
-      if (chat !== '7000083') expect((await read())?.reviewSuggestion).toBeUndefined();
+      await handBack(scopeA, support, staff.conversationId);
+      if (index < 3) expect((await read())?.reviewSuggestion).toBeUndefined();
     }
+    expect(requests).toEqual([]);
+    expect(await c.supportKnowledge.listCandidates(tenantA, owner, {})).toEqual([]);
+    expect((await read('راهنمای بررسی اتصال'))?.reviewSuggestion).toEqual(
+      (await read())?.reviewSuggestion,
+    );
+    expect(await c.supportKnowledge.listArticles(tenantB, ownerB, {})).toEqual([]);
     expect(await read()).toMatchObject({
       state: 'APPROVED',
       enabled: true,
