@@ -598,13 +598,15 @@ describe('TB10 — support polish against the database', () => {
       await timedJob(SEED_IDS.tenantA, a, start, 100, 'DELIVERED', 50);
       await timedJob(SEED_IDS.tenantA, a, inside, 300, 'DELIVERED', 150);
       await timedJob(SEED_IDS.tenantA, a, inside, -30, 'PENDING', 0);
+      // The job entered the cohort before the cutoff. Claim and delivered evidence arrived later.
+      await timedJob(SEED_IDS.tenantA, a, new Date(end.getTime() - 1), 200, 'DELIVERED', 100);
       await timedJob(SEED_IDS.tenantA, a, end, 800, 'DELIVERED', 800);
       await timedJob(SEED_IDS.tenantB, b, inside, 900, 'DELIVERED', 900);
 
       const reader = new DrizzleSupportAnalyticsReader(db);
       expect((await reader.read(tenantA, { start, end })).businessLatency).toEqual({
-        queue: { eligible: 3, measured: 2, p50Ms: 200, p95Ms: 290 },
-        outbound: { eligible: 3, measured: 2, p50Ms: 100, p95Ms: 145 },
+        queue: { eligible: 4, measured: 3, p50Ms: 200, p95Ms: 290 },
+        outbound: { eligible: 4, measured: 3, p50Ms: 100, p95Ms: 145 },
       });
     });
 

@@ -362,7 +362,7 @@ function BusinessLatencyCard({
     },
   ];
   return (
-    <Card title={t('web.sa_business_latency')}>
+    <Card title={t('web.sa_business_latency')} hint={t('web.sa_business_latency_hint')}>
       <DataTable
         caption={t('web.sa_business_latency')}
         columns={columns}
