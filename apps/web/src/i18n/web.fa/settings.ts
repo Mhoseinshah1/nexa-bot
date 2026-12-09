@@ -121,11 +121,15 @@ export const WEB_FA_SETTINGS = {
   'web.setting_support_ai_troubleshooting': 'ثبت نشانه‌های عیب‌یابی',
   'web.setting_support_ai_troubleshooting_desc':
     'در حالت ثبت آزمایشی، نشانه‌های ساختاریافته در پروندهٔ پشتیبانی ذخیره می‌شوند و پاسخ مشتری تغییر نمی‌کند.',
+  'web.setting_support_ai_diagnostic_dispatch': 'ارسال راهنمای مرحله‌ای اتصال',
+  'web.setting_support_ai_diagnostic_dispatch_desc':
+    'راهنمایی مرحله‌ای پس از کنترل سرویس در حالت روشن ممکن می‌شود. پس از نصب نسخهٔ سازگار و تأیید مالک فعال کنید.',
   'web.setting_support_ai_troubleshooting_usage_age': 'اعتبار زمانی مصرف سرویس در عیب‌یابی',
   'web.setting_support_ai_troubleshooting_usage_age_desc':
     'حداکثر سن آخرین مصرف ثبت‌شده، برحسب دقیقه. با مقدار صفر، تازگی مصرف نامشخص می‌ماند.',
   'web.setting_support_ai_troubleshooting_off': 'خاموش',
   'web.setting_support_ai_troubleshooting_shadow': 'ثبت آزمایشی',
+  'web.setting_support_ai_troubleshooting_on': 'راهنمایی مرحله‌ای پس از تأیید مالک',
   'web.setting_support_ai_resume_after_minutes': 'بازگشت خودکار به هوش مصنوعی (دقیقه)',
   'web.setting_support_ai_resume_after_minutes_desc':
     'اگر پس از ارجاع عادی یا پیام شما در گفتگو، این مدت کسی از پشتیبانی چیزی ننویسد، هوش مصنوعی دوباره پاسخ می‌دهد. ارجاع‌های حساس (بازپرداخت، اختلاف پرداخت، امنیت، درخواست پشتیبان انسانی) هرگز خودکار برنمی‌گردند. 0 یعنی هرگز.',

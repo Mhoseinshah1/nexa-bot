@@ -10,6 +10,8 @@ import {
   type Clock,
   type ScopeContext,
   type SupportAiActionKind,
+  type SupportAiDecision,
+  type SupportTroubleshootingReplyKind,
 } from '@nexa/contracts';
 import { appearanceFallbackText } from '../../../commerce/messaging/application/appearance-render.js';
 import type { TemplateResolver } from '../../templates/application/template-resolver.js';
@@ -97,6 +99,77 @@ export class SupportToolPreparer {
       readonly clock: Clock;
     },
   ) {}
+
+  async prepareTroubleshootingReply(
+    scope: ScopeContext,
+    kind: SupportTroubleshootingReplyKind,
+    botUsername: string | null,
+    ticket: boolean,
+  ): Promise<{
+    readonly decision: SupportAiDecision;
+    readonly button: BusinessOutboundButton | null;
+  } | null> {
+    const keys: Record<SupportTroubleshootingReplyKind, string> = {
+      CHOOSE_SERVICE: 'bot.support.ai_diagnostic_choose',
+      PLATFORM: 'bot.support.ai_diagnostic_platform',
+      APP: 'bot.support.ai_diagnostic_app',
+      SYMPTOM: 'bot.support.ai_diagnostic_symptom',
+      ERROR_TEXT: 'bot.support.ai_diagnostic_error',
+      EXPIRED: 'bot.support.ai_diagnostic_expired',
+      EXHAUSTED: 'bot.support.ai_diagnostic_exhausted',
+      PENDING: 'bot.support.ai_diagnostic_pending',
+      ACCOUNT_UNVERIFIED: 'bot.support.ai_diagnostic_account_unverified',
+    };
+    const text = await this.render(scope, keys[kind]);
+    if (text === null) return null;
+    const needsList = kind === 'CHOOSE_SERVICE' || kind === 'EXPIRED' || kind === 'EXHAUSTED';
+    const url =
+      needsList && botUsername !== null ? deepLinkUrl(botUsername, 'services', null) : null;
+    if (needsList && url === null) return null;
+    const openInBot =
+      ticket && url !== null
+        ? await this.render(scope, 'bot.ticket.ai_open_in_bot', { link: url })
+        : null;
+    if (ticket && url !== null && openInBot === null) return null;
+    const button =
+      !ticket && url !== null
+        ? await this.button(scope, SUPPORT_AI_TEMPLATE_KEYS.buttonOpenBot, { url })
+        : null;
+    if (!ticket && url !== null && button === null) return null;
+    const replyText =
+      openInBot === null
+        ? text
+        : `${text}
+
+${openInBot}`;
+    if (
+      !checkOutputPolicy(
+        replyText,
+        outputPolicyAllowanceFromContext(null, {
+          links: url === null ? [] : [url],
+        }),
+        this.deps.clock.now(),
+      ).ok
+    )
+      return null;
+    return {
+      button,
+      decision: {
+        decision:
+          kind === 'EXPIRED' || kind === 'EXHAUSTED' || kind === 'PENDING'
+            ? 'REPLY'
+            : 'ASK_CLARIFYING_QUESTION',
+        topic: 'CONNECTION_TROUBLESHOOTING',
+        replyText,
+        confidence: 'HIGH',
+        factRefs: [],
+        knowledgeRefs: [],
+        ticketAction: 'NONE',
+        summary: '',
+        intent: '',
+      },
+    };
+  }
 
   async prepareCustomerTool(
     scope: ScopeContext,

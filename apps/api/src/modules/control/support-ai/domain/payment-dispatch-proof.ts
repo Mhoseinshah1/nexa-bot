@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
-import { SUPPORT_AI_AUTO_STALE_SECONDS } from '@nexa/contracts';
+import {
+  SUPPORT_AI_AUTO_STALE_SECONDS,
+  SUPPORT_TROUBLESHOOTING_REPLY_KINDS,
+} from '@nexa/contracts';
 import { z } from 'zod';
 
 const localId = z.string().regex(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu);
@@ -20,6 +23,17 @@ const paymentDispatchProofSchema = z.discriminatedUnion('kind', [
     contentHash: z.string().regex(/^[a-f0-9]{64}$/u),
   }),
   z.strictObject({ ...owner, kind: z.literal('SUBSCRIPTION_OPTIONS') }),
+  z.strictObject({
+    ...owner,
+    kind: z.literal('TROUBLESHOOTING'),
+    episodeId: localId,
+    revision: z.number().int().positive(),
+    epoch: z.number().int().nonnegative(),
+    sourceMessageId: localId,
+    sourceVersion: z.number().int().positive().nullable(),
+    serviceId: localId.nullable(),
+    replyKind: z.enum(SUPPORT_TROUBLESHOOTING_REPLY_KINDS),
+  }),
   z.strictObject({ ...exactPaymentStatus, kind: z.literal('PAYMENT_STATUS') }),
   z.strictObject({ ...exactPaymentStatus, kind: z.literal('REFUND_STATUS') }),
   z.strictObject({ ...exactPayment, kind: z.literal('VERIFIED_HANDOFF') }),
@@ -55,6 +69,11 @@ export type PaymentHandoffProof = Extract<
 export type PaymentServiceProof = Extract<
   PaymentDispatchProof,
   { readonly kind: 'PAYMENT_SERVICE' }
+>;
+
+export type TroubleshootingDispatchProof = Extract<
+  PaymentDispatchProof,
+  { readonly kind: 'TROUBLESHOOTING' }
 >;
 
 export type SubscriptionServiceProof = Extract<

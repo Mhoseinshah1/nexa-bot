@@ -12,6 +12,7 @@ import {
   type PaymentServiceProof,
   type PaymentDispatchProof,
   type PaymentHandoffProof,
+  type TroubleshootingDispatchProof,
 } from '../domain/payment-dispatch-proof.js';
 import { randomInt } from 'node:crypto';
 import {
@@ -97,6 +98,8 @@ import {
   outputPolicyAllowanceFromContext,
   withoutUngroundedNetworkEvidence,
 } from '../domain/output-policy.js';
+import { privateTroubleshootingDesignations } from '../domain/troubleshooting.js';
+import { subscriptionRequestFrom } from '../domain/actions.js';
 import { TROUBLESHOOTING_TOPICS } from '../domain/knowledge-query.js';
 import {
   outboundImageSourceVersionsSchema,
@@ -431,7 +434,7 @@ export interface SupportAutoReplyServiceDeps {
   >;
   readonly troubleshooting?: Pick<
     SupportTroubleshootingObserver,
-    'observe' | 'matchesFailedAdvice'
+    'observe' | 'matchesFailedAdvice' | 'replyStillCurrent' | 'priorReplyMayHaveArrived'
   >;
   readonly jobs: Pick<
     DrizzleSupportAiJobRepository,
@@ -499,6 +502,7 @@ export interface SupportAutoReplyServiceDeps {
 
 /** Phase 4 PR-3: what a handoff carries beyond the verdict. */
 interface HandoffExtra {
+  readonly diagnosis?: TroubleshootingDispatchProof;
   readonly budgetHandoffReason?: SupportAiBudgetHandoffReason | null;
   readonly imageEvidenceStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
   readonly excludePriorDecision?: boolean;
@@ -803,27 +807,32 @@ export class SupportAutoReplyService {
     const newQuestion =
       trigger?.kind === 'TEXT' ? followUpQuestionOf(trigger.text, previousCustomer?.text) : null;
     const followUp = tools.followupInvite === true ? newQuestion : null;
+    let diagnosis: TroubleshootingDispatchProof | null = null;
     if (
       context.linked &&
       conversation.customerId !== null &&
       trigger?.kind === 'TEXT' &&
-      trigger.text !== null
+      trigger.text !== null &&
+      !asksPaymentStatus &&
+      subscriptionRequestFrom(trigger.text) === null
     ) {
-      await this.deps.troubleshooting?.observe(scope, {
-        thread: {
-          channel: 'BUSINESS',
-          threadId: conversation.id,
-          customerId: conversation.customerId,
-          epoch,
-        },
-        jobId: job.id,
-        messageId: trigger.id,
-        attempts: job.attempts,
-        claimedUntil: job.claimedUntil,
-        dispatchClaimToken: job.dispatchClaimToken,
-        ...(newQuestion === null ? {} : { newQuestion: true }),
-        business: { telegramId: trigger.telegramMessageId, version: trigger.contentVersion },
-      });
+      diagnosis =
+        (await this.deps.troubleshooting?.observe(scope, {
+          thread: {
+            channel: 'BUSINESS',
+            threadId: conversation.id,
+            customerId: conversation.customerId,
+            epoch,
+          },
+          jobId: job.id,
+          messageId: trigger.id,
+          attempts: job.attempts,
+          claimedUntil: job.claimedUntil,
+          dispatchClaimToken: job.dispatchClaimToken,
+          ...(newQuestion === null ? {} : { newQuestion: true }),
+          text: trigger.text,
+          business: { telegramId: trigger.telegramMessageId, version: trigger.contentVersion },
+        })) ?? null;
     }
     if (followUp === 'INVITE') {
       const text = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.followupInvite);
@@ -863,6 +872,72 @@ export class SupportAutoReplyService {
           link: null,
           citedLabels: [],
           followupInvite: true,
+          ...(message === null ? {} : { message }),
+        },
+      );
+    }
+    if (diagnosis !== null && tools.actions) {
+      if (diagnosis.replyKind === 'ACCOUNT_UNVERIFIED') {
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('account_review', 'ACCOUNT_UNDER_REVIEW'),
+          null,
+          null,
+          undefined,
+          null,
+          { diagnosis },
+        );
+      }
+      const prepared = await this.preparer.prepareTroubleshootingReply(
+        scope,
+        diagnosis.replyKind,
+        botUsernameOf(botLink),
+        false,
+      );
+      if (prepared === null) {
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+          null,
+          null,
+          undefined,
+          null,
+          { diagnosis },
+        );
+      }
+      const message = await this.composeMessage(scope, tools, {
+        reply: prepared.decision.replyText,
+        extra: null,
+        actionButton: prepared.button,
+        feedback: false,
+      });
+      if (message === 'TOO_LONG') {
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('reply_bounds', 'REPLY_OUT_OF_BOUNDS'),
+          null,
+          null,
+          undefined,
+          null,
+          { diagnosis },
+        );
+      }
+      return this.enqueue(
+        scope,
+        job,
+        prepared.decision,
+        null,
+        { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+        since,
+        undefined,
+        [],
+        {
+          link: null,
+          citedLabels: [],
+          diagnosis,
           ...(message === null ? {} : { message }),
         },
       );
@@ -1098,12 +1173,11 @@ export class SupportAutoReplyService {
         ...(context.priceFamily === undefined ? {} : { priceFamily: context.priceFamily }),
       });
     const botUsername = botUsernameOf(botLink);
+    const technicalNames = privateTroubleshootingDesignations(transcript);
     let regenerateNote: string | null = null;
     for (let attempt = 0; ; attempt += 1) {
       const result = await this.deps.chain.generate(scope, {
-        ...(context.protectedValues === undefined
-          ? {}
-          : { protectedValues: context.protectedValues }),
+        protectedValues: () => [...(context.protectedValues?.() ?? []), ...technicalNames],
         operation: 'AUTO_DECISION',
         conversationId: conversation.id,
         jobId: job.id,
@@ -1691,6 +1765,7 @@ export class SupportAutoReplyService {
       readonly message?: ComposedMessage;
       readonly tool?: PreparedTool;
       readonly followupInvite?: boolean;
+      readonly diagnosis?: TroubleshootingDispatchProof;
       readonly paymentChoiceSelection?: boolean;
       readonly knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
       readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
@@ -1731,6 +1806,31 @@ export class SupportAutoReplyService {
         tx,
       );
       const tools = await this.toolSettings(scope, tx);
+      if (
+        extra.diagnosis !== undefined &&
+        !(await this.troubleshootingStillCurrent(scope, job.conversationId, extra.diagnosis, tx))
+      )
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      if (
+        extra.diagnosis !== undefined &&
+        (await this.deps.troubleshooting?.priorReplyMayHaveArrived(
+          scope,
+          'BUSINESS',
+          job.conversationId,
+          extra.diagnosis,
+          tx,
+        )) === true
+      ) {
+        return this.handOffChecked(
+          scope,
+          job,
+          failVerdict('repeated_advice', 'REPEATED_ADVICE'),
+          null,
+          null,
+          now,
+          tx,
+        );
+      }
       if (extra.followupInvite === true) {
         if (tools.followupInvite !== true) return this.finish(scope, job, 'dropped_mode', now, tx);
         if (followUpQuestionOf(trigger?.text ?? null) !== 'INVITE') {
@@ -1871,6 +1971,7 @@ export class SupportAutoReplyService {
       let message = extra.message;
       let paymentChoice = null;
       let paymentDispatchProof: PaymentDispatchProof | null =
+        extra.diagnosis ??
         this.preparer.subscriptionDispatchProof(
           conversation?.customerId ?? null,
           extra.tool,
@@ -3099,6 +3200,59 @@ export class SupportAutoReplyService {
     );
   }
 
+  async troubleshootingStillCurrent(
+    scope: ScopeContext,
+    conversationId: string,
+    proof: TroubleshootingDispatchProof,
+    tx: TransactionScope,
+    options: { readonly forHandoff?: boolean; readonly finalSend?: boolean } = {},
+  ): Promise<boolean> {
+    const current = await this.deps.conversations.findById(scope, conversationId, tx);
+    if (current?.customerId !== proof.customerId || current.controlEpoch !== proof.epoch)
+      return false;
+    const tools = await this.toolSettings(scope, tx, true);
+    const { config } = await this.deps.configs.get(scope, tx, true);
+    if (
+      !tools.actions ||
+      config.mode !== 'AUTO_REPLY_SAFE' ||
+      !config.autoTopics.includes('CONNECTION_TROUBLESHOOTING')
+    )
+      return false;
+    const fresh = await this.deps.troubleshooting?.replyStillCurrent(
+      scope,
+      {
+        channel: 'BUSINESS',
+        threadId: conversationId,
+        customerId: proof.customerId,
+        epoch: proof.epoch,
+      },
+      proof,
+      tx,
+    );
+    if (fresh !== true) return false;
+    const flags = await this.deps.facts.autoGuardFlags(
+      scope,
+      proof.customerId,
+      tx,
+      undefined,
+      true,
+    );
+    return (
+      flags.identityLinked &&
+      !flags.customerBlocked &&
+      (options.forHandoff === true ||
+        (!flags.hasUnderReviewPayment && !flags.hasUnreconciledService)) &&
+      (options.finalSend !== true ||
+        (await this.deps.troubleshooting?.priorReplyMayHaveArrived(
+          scope,
+          'BUSINESS',
+          conversationId,
+          proof,
+          tx,
+        )) !== true)
+    );
+  }
+
   async subscriptionStillCurrent(
     scope: ScopeContext,
     conversationId: string,
@@ -3373,6 +3527,15 @@ export class SupportAutoReplyService {
     extra: HandoffExtra = {},
   ): Promise<AutoJobResult> {
     return this.inJobTransaction(scope, job, undefined, async (tx, now) => {
+      if (extra.diagnosis !== undefined) {
+        await this.deps.conversations.lockById(scope, job.conversationId, tx);
+        if (
+          !(await this.troubleshootingStillCurrent(scope, job.conversationId, extra.diagnosis, tx, {
+            forHandoff: true,
+          }))
+        )
+          return this.finish(scope, job, 'dropped_state', now, tx);
+      }
       if (extra.imageEvidenceStillCurrent !== undefined) {
         await this.deps.conversations.lockById(scope, job.conversationId, tx);
         if (!(await extra.imageEvidenceStillCurrent(tx))) {

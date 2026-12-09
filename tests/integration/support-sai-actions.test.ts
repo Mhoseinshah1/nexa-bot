@@ -976,6 +976,192 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     },
   );
 
+  async function enableLiveDiagnostics() {
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    for (const [settingKey, value] of [
+      ['support.ai.troubleshooting_usage_age_minutes', 60],
+      ['support.ai.actions_enabled', true],
+      ['support.ai.troubleshooting_state', 'ON'],
+      ['support.ai.troubleshooting_dispatch_checks', true],
+    ] as const) {
+      const current = await c.settingsService.get(tenantA, owner, settingKey);
+      await c.settingsService.set(tenantA, owner, {
+        key: settingKey,
+        value,
+        expectedVersion: current.version,
+        idempotencyKey: key('diagnostic-setting'),
+      });
+    }
+  }
+
+  it('selects a service for native Business troubleshooting before asking the model', async () => {
+    await enableLiveDiagnostics();
+    const c = ctx.container;
+    const selected = await liveService();
+    const another = await liveService();
+    await db().execute(
+      sql`UPDATE services SET expires_at = now() - interval '1 minute' WHERE id = ${selected.id}`,
+    );
+    const incoming = await record(message({ text: 'اندروید، بازم قطع میشه', sentAt: new Date() }));
+    const id = incoming.conversationId;
+    await tick();
+    expect(calls).toBe(0);
+    expect(await outcomes(id)).toEqual(['sent_clarifying']);
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 912,
+      sentAt: null,
+    });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send).toHaveBeenCalledOnce();
+      expect(JSON.stringify(send.mock.calls)).toContain('start=sai-ls');
+      expect(JSON.stringify(send.mock.calls)).not.toContain(selected.url);
+      expect(JSON.stringify(send.mock.calls)).not.toContain(another.url);
+    } finally {
+      send.mockRestore();
+    }
+    await record(message({ text: `نام سرویس ${selected.username}`, sentAt: new Date() }));
+    await tick();
+    expect(calls).toBe(0);
+    expect(await outcomes(id)).toEqual(['sent_clarifying', 'sent']);
+    const proof = await db().execute(sql`
+      SELECT payment_dispatch_proof AS p FROM support_ai_jobs
+      WHERE tenant_id = ${SEED_IDS.tenantA} AND conversation_id = ${id}
+      ORDER BY created_at, id
+    `);
+    expect(proof.rows).toEqual([
+      {
+        p: expect.objectContaining({
+          kind: 'TROUBLESHOOTING',
+          replyKind: 'CHOOSE_SERVICE',
+          serviceId: null,
+        }),
+      },
+      {
+        p: expect.objectContaining({
+          kind: 'TROUBLESHOOTING',
+          replyKind: 'EXPIRED',
+          serviceId: selected.id,
+        }),
+      },
+    ]);
+  });
+
+  it('does not repeat an accepted technical slot without a Telegram id when an AI label changes the delivered body', async () => {
+    await enableLiveDiagnostics();
+    tools = { ...tools, label: true };
+    const c = ctx.container;
+    const service = await liveService();
+    await db().execute(sql`UPDATE services SET usage_synced_at = now() WHERE id = ${service.id}`);
+    const first = await record(message({ text: 'اندروید، بازم قطع میشه', sentAt: new Date() }));
+    await tick();
+    expect(await outcomes(first.conversationId)).toEqual(['sent_clarifying']);
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: null,
+      sentAt: null,
+    });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send).toHaveBeenCalledOnce();
+      expect(JSON.stringify(send.mock.calls)).toContain('پاسخ هوش مصنوعی');
+      expect(JSON.stringify(send.mock.calls)).toContain('نام برنامه');
+    } finally {
+      send.mockRestore();
+    }
+    await record(message({ text: 'اینترنت همراه و مدام قطع میشه', sentAt: new Date() }));
+    await tick();
+    expect(calls).toBe(0);
+    expect(await outcomes(first.conversationId)).toEqual([
+      'sent_clarifying',
+      'guard_repeated_advice',
+    ]);
+  });
+
+  it('rechecks a same-slot send accepted after the replacement reached the queue', async () => {
+    await enableLiveDiagnostics();
+    const c = ctx.container;
+    const service = await liveService();
+    tools = { ...tools, label: true };
+    await db().execute(sql`UPDATE services SET usage_synced_at = now() WHERE id = ${service.id}`);
+    const first = await record(message({ text: 'اندروید، بازم قطع میشه', sentAt: new Date() }));
+    await tick();
+    let release = () => {};
+    const response = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockImplementation(async () => {
+      await response;
+      return { outcome: 'DELIVERED', messageId: null, sentAt: null };
+    });
+    const delivering = c.businessOutboundLoop.tick();
+    const observer = auto['deps'].troubleshooting!;
+    try {
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      // Model the enqueue reader seeing an earlier visibility snapshot. The
+      // independent native transport stamp must still catch the late success.
+      vi.spyOn(observer, 'priorReplyMayHaveArrived').mockResolvedValueOnce(false);
+      // A template edit may change the words of the same approved app question.
+      const preparer = auto['preparer'];
+      const prepare = preparer.prepareTroubleshootingReply.bind(preparer);
+      vi.spyOn(preparer, 'prepareTroubleshootingReply').mockImplementationOnce(async (...args) => {
+        const reply = await prepare(...args);
+        return reply === null
+          ? null
+          : {
+              ...reply,
+              decision: {
+                ...reply.decision,
+                replyText: 'برای بررسی، بگویید با چه نرم‌افزاری وصل هستید؟',
+              },
+            };
+      });
+      await record(message({ text: 'اینترنت همراه و مدام قطع میشه', sentAt: new Date() }));
+      await tick();
+      expect(await outcomes(first.conversationId)).toEqual(['sent_clarifying', 'sent_clarifying']);
+    } finally {
+      release();
+      await delivering;
+    }
+    await c.businessOutboundLoop.tick();
+    expect(send).toHaveBeenCalledOnce();
+    expect(
+      (
+        await db().execute(sql`
+      SELECT state, send_started_at IS NULL AS unstamped
+      FROM business_outbound_messages WHERE origin = 'AUTO' AND conversation_id = ${first.conversationId}
+      ORDER BY created_at, id
+    `)
+      ).rows,
+    ).toEqual([
+      { state: 'DELIVERED', unstamped: false },
+      { state: 'SUPERSEDED', unstamped: true },
+    ]);
+  });
+
+  it('keeps an explicit Link request on the original tool path while diagnostics are live', async () => {
+    await enableLiveDiagnostics();
+    const own = await liveService();
+    await db().execute(
+      sql`UPDATE services SET provider_username = 'android', usage_synced_at = now() WHERE id = ${own.id}`,
+    );
+    showServices({ alias: 'S1', id: own.id, username: 'android' });
+    const first = await record(message({ text: 'بازم قطع میشه', sentAt: new Date() }));
+    await tick();
+    expect(await outcomes(first.conversationId)).toEqual(['sent_clarifying']);
+    expect(calls).toBe(0);
+    outputs = [link('S1')];
+    await record(message({ text: 'لینک سرویس android رو بفرست', sentAt: new Date() }));
+    await tick();
+    expect(calls).toBe(1);
+    expect((await autoJobs(first.conversationId)).at(-1)).toMatchObject({
+      outcome: 'sent',
+      tool_action: 'SEND_SUBSCRIPTION_LINK',
+    });
+  });
+
   it('sends a linked customer their own link, logged by service username, with the human and 👍/👎 buttons bound to the row', async () => {
     const service = await liveService();
     showServices({ alias: 'S1', id: service.id, username: service.username });

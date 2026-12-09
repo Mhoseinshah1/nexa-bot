@@ -567,6 +567,7 @@ describe('durable troubleshooting service selection', () => {
     const forcedFailure = new SupportTroubleshootingObserver({
       repository: {
         lockShadowMode: repo.lockShadowMode.bind(repo),
+        closeForNewQuestion: repo.closeForNewQuestion.bind(repo),
         lockObservationJob: repo.lockObservationJob.bind(repo),
         observationLeaseIsLive: repo.observationLeaseIsLive.bind(repo),
         active: async () => {
@@ -590,6 +591,7 @@ describe('durable troubleshooting service selection', () => {
     const expiresWhileRecording = new SupportTroubleshootingObserver({
       repository: {
         lockShadowMode: repo.lockShadowMode.bind(repo),
+        closeForNewQuestion: repo.closeForNewQuestion.bind(repo),
         lockObservationJob: repo.lockObservationJob.bind(repo),
         observationLeaseIsLive: repo.observationLeaseIsLive.bind(repo),
         active: repo.active.bind(repo),

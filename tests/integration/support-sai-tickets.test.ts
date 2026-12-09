@@ -857,6 +857,61 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(routing.rows).toEqual([{ resolution_signal: null }]);
   });
 
+  it('asks only the next missing technical detail and revokes queued Ticket diagnostics', async () => {
+    await enable();
+    await setSetting('support.ai.actions_enabled', true);
+    await setSetting('support.ai.troubleshooting_state', 'ON');
+    await setSetting('support.ai.troubleshooting_dispatch_checks', true);
+    await setSetting('support.ai.troubleshooting_usage_age_minutes', 60);
+    const own = await liveService();
+    await db().execute(sql`UPDATE services SET usage_synced_at = now() WHERE id = ${own.id}`);
+    const ticketId = await run('اندروید، بازم قطع میشه');
+    expect(calls).toBe(0);
+    expect(await outcomes(ticketId)).toEqual(['sent_clarifying']);
+    const [queued] = await aiMessages(ticketId);
+    expect(queued?.body).toContain('نام برنامه');
+    expect(queued?.body).not.toContain('سیستم‌عامل');
+    await setSetting('support.ai.troubleshooting_dispatch_checks', false);
+    await db().execute(sql`
+      UPDATE customer_notifications SET next_attempt_at = now() - interval '1 second'
+      WHERE kind = 'TICKET_REPLY' AND subject_id = ${queued!.id}
+    `);
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    await c.customerNotificationLoop.tick();
+    expect(telegramSent.filter(({ url }) => url.endsWith('/sendMessage'))).toEqual([]);
+    expect(
+      (
+        await db().execute(sql`
+      SELECT state, send_started_at FROM customer_notifications WHERE kind = 'TICKET_REPLY' AND subject_id = ${queued!.id}
+    `)
+      ).rows,
+    ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+  });
+
+  it('does not place a diagnostic handoff after its owner gate is revoked', async () => {
+    await enable();
+    await setSetting('support.ai.troubleshooting_state', 'ON');
+    await setSetting('support.ai.troubleshooting_dispatch_checks', true);
+    const observer = service['deps'].troubleshooting!;
+    const original = observer.observe.bind(observer);
+    const spy = vi.spyOn(observer, 'observe').mockImplementation(async (...args) => {
+      const diagnosis = await original(...args);
+      expect(diagnosis?.replyKind).toBe('ACCOUNT_UNVERIFIED');
+      await setSetting('support.ai.troubleshooting_dispatch_checks', false);
+      return diagnosis;
+    });
+    try {
+      const ticketId = await run('اندروید، بازم قطع میشه');
+      expect(calls).toBe(0);
+      expect(await outcomes(ticketId)).toEqual(['dropped_state']);
+      expect(await aiMessages(ticketId)).toEqual([]);
+      expect((await hold(ticketId))?.state).not.toBe('HANDOFF_REQUIRED');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('retires troubleshooting state when a Ticket customer asks a genuinely new question', async () => {
     await enable();
     await setSetting('support.ai.troubleshooting_state', 'SHADOW');

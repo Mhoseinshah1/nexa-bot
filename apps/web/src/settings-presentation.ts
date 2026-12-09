@@ -576,8 +576,15 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
       options: options({
         OFF: 'web.setting_support_ai_troubleshooting_off',
         SHADOW: 'web.setting_support_ai_troubleshooting_shadow',
+        ON: 'web.setting_support_ai_troubleshooting_on',
       }),
     },
+  },
+  'support.ai.troubleshooting_dispatch_checks': {
+    title: 'web.setting_support_ai_diagnostic_dispatch',
+    description: 'web.setting_support_ai_diagnostic_dispatch_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },
   'support.ai.troubleshooting_usage_age_minutes': {
     title: 'web.setting_support_ai_troubleshooting_usage_age',

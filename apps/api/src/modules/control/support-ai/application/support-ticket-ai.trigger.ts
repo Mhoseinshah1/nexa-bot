@@ -52,6 +52,12 @@ export interface SupportTicketAiTriggerDeps {
     proof: SubscriptionServiceProof,
     tx: TransactionScope,
   ) => Promise<boolean>;
+  readonly troubleshootingStillCurrent?: (
+    scope: ScopeContext,
+    ticketId: string,
+    proof: import('../domain/payment-dispatch-proof.js').TroubleshootingDispatchProof,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
   readonly paymentStatusStillCurrent?: (
     scope: TenantContext,
     customerId: string,
@@ -163,6 +169,21 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
       hold?.state === 'HANDOFF_REQUIRED'
     )
       return false;
+    if (dispatch.kind === 'PRESENT' && dispatch.proof.kind === 'TROUBLESHOOTING') {
+      return (
+        key?.[1] === 'reply' &&
+        dispatch.proof.customerId === ticket.customerId &&
+        dispatch.proof.epoch === job.epoch &&
+        job.updatedAt > paymentDispatchProofCutoff(this.deps.clock.now()) &&
+        (await this.deps.troubleshootingStillCurrent?.(
+          scope,
+          ticket.id,
+          dispatch.proof,
+          tx as TransactionScope,
+        )) === true &&
+        job.updatedAt > paymentDispatchProofCutoff(this.deps.clock.now())
+      );
+    }
     if (job.toolAction === 'SEND_SUBSCRIPTION_LINK') {
       return (
         key?.[1] === 'reply' &&

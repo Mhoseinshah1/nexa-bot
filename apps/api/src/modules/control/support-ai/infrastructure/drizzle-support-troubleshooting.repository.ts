@@ -1,12 +1,29 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+  type SQLWrapper,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
   SUPPORT_AI_SESSION_INACTIVITY_SECONDS,
   SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+  SUPPORT_AI_TROUBLESHOOTING_DISPATCH_KEY,
   SUPPORT_KNOWLEDGE_LIMITS,
   supportTroubleshootingEvidenceSchema,
   type SupportTroubleshootingEvidence,
+  type SupportTroubleshootingReplyKind,
   type ServiceState,
   type TenantContext,
 } from '@nexa/contracts';
@@ -22,6 +39,7 @@ import {
   troubleshootingUsageIsFresh,
   withdrawnTroubleshootingService,
 } from '../domain/troubleshooting.js';
+import type { TroubleshootingDispatchProof } from '../domain/payment-dispatch-proof.js';
 import { serviceTitleSql } from '../../../commerce/provisioning/infrastructure/service-title-sql.js';
 import type { DrizzleSupportAiTicketRepository } from './drizzle-support-ai-ticket.repository.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
@@ -66,6 +84,7 @@ export interface TroubleshootingJobProof {
   readonly dispatchClaimToken?: string | null | undefined;
   readonly business?: { readonly telegramId: number; readonly version: number };
   readonly newQuestion?: true;
+  readonly text?: string;
 }
 
 const PAGE_SIZE = 5;
@@ -113,6 +132,190 @@ export class DrizzleSupportTroubleshootingRepository {
       return row !== undefined;
     }
     return this.ticketRepository.lockTroubleshootingThread(tenantId, thread, botInstanceId, tx);
+  }
+
+  /** Lock both owner controls. Staged SHADOW observations never become live replies. */
+  async lockLiveMode(
+    scope: TenantContext,
+    tx: TransactionScope,
+    lock = true,
+  ): Promise<Date | null> {
+    const query = tx.tx
+      .select({
+        key: settingValues.settingKey,
+        value: settingValues.value,
+        at: settingValues.updatedAt,
+      })
+      .from(settingValues)
+      .where(
+        and(
+          eq(settingValues.tenantId, requireTenantId(scope)),
+          inArray(settingValues.settingKey, [
+            SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+            SUPPORT_AI_TROUBLESHOOTING_DISPATCH_KEY,
+          ]),
+        ),
+      )
+      .orderBy(asc(settingValues.settingKey));
+    const rows = await (lock ? query.for('share') : query);
+    const mode = rows.find(({ key }) => key === SUPPORT_AI_TROUBLESHOOTING_STATE_KEY);
+    const gate = rows.find(({ key }) => key === SUPPORT_AI_TROUBLESHOOTING_DISPATCH_KEY);
+    return mode?.value === 'ON' && gate?.value === true
+      ? new Date(Math.max(mode.at.getTime(), gate.at.getTime()))
+      : null;
+  }
+
+  async currentReply(
+    scope: TenantContext,
+    thread: TroubleshootingThread,
+    episodeId: string,
+    liveSince: Date,
+    maximumUsageAgeMs: number,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<TroubleshootingDispatchProof | null> {
+    const tenantId = requireTenantId(scope);
+    const episode = await this.lockEpisode(scope, thread, episodeId, tx);
+    const source = episode?.evidence.customerTurn;
+    if (episode === null || source === undefined || episode.openedAt < liveSince) return null;
+    const turn = await currentTurn(tx, tenantId, thread, {
+      messageId: source.messageId,
+      ...(source.businessVersion === undefined ? {} : { businessVersion: source.businessVersion }),
+    });
+    if (turn?.text == null || turn.at < liveSince || turn.at > now) return null;
+    if (episode.evidence.symptom === undefined) return null;
+    const service = await this.selectedService(scope, thread, episodeId, tx);
+    const account =
+      service === null ? null : troubleshootingAccount({ ...service, now }, maximumUsageAgeMs);
+    let kind: SupportTroubleshootingReplyKind | null;
+    if (account === 'EXPIRED' || account === 'EXHAUSTED' || account === 'PENDING') {
+      kind = account;
+    } else if (account === null) {
+      const owned = await ownedServiceCandidates(tx, tenantId, thread.customerId);
+      kind = owned.length > 0 ? 'CHOOSE_SERVICE' : 'ACCOUNT_UNVERIFIED';
+    } else if (account !== 'CURRENT_ACCOUNT') {
+      kind = 'ACCOUNT_UNVERIFIED';
+    } else {
+      const next = nextTroubleshootingQuestion({
+        linked: true,
+        needsServiceChoice: false,
+        evidence: await this.currentQuestionEvidence(tx, tenantId, episode.evidence),
+        visionEnabled: false,
+      });
+      kind = next === 'LINK_ACCOUNT' || next === 'SCREENSHOT' ? null : next;
+    }
+    return kind === null
+      ? null
+      : {
+          version: 1,
+          kind: 'TROUBLESHOOTING',
+          episodeId,
+          revision: episode.version,
+          customerId: thread.customerId,
+          epoch: thread.epoch,
+          sourceMessageId: source.messageId,
+          sourceVersion: source.businessVersion ?? null,
+          replyKind: kind,
+          serviceId: service?.id ?? null,
+        };
+  }
+
+  private async currentQuestionEvidence(
+    tx: TransactionScope,
+    tenantId: string,
+    evidence: SupportTroubleshootingEvidence,
+  ): Promise<SupportTroubleshootingEvidence> {
+    const { clientAppId, errorReferences, ...observations } = evidence;
+    const c = clientApps;
+    const currentApp =
+      clientAppId === undefined
+        ? undefined
+        : (
+            await tx.tx
+              .select({ id: c.id })
+              .from(c)
+              .where(and(eq(c.tenantId, tenantId), eq(c.id, clientAppId), eq(c.status, 'ENABLED')))
+              .for('share')
+          )[0]?.id;
+    const article = supportKnowledgeArticles;
+    const references = errorReferences ?? [];
+    const currentRevisions =
+      references.length === 0
+        ? []
+        : await tx.tx
+            .select({
+              id: article.id,
+              revision: article.revision,
+              metadata: article.portableMetadata,
+            })
+            .from(article)
+            .where(
+              and(
+                eq(article.tenantId, tenantId),
+                eq(article.state, 'APPROVED'),
+                eq(article.enabled, true),
+                inArray(article.id, [...new Set(references.map(({ articleId }) => articleId))]),
+              ),
+            )
+            .orderBy(asc(article.id))
+            .for('share');
+    return {
+      ...observations,
+      ...(currentApp === undefined ? {} : { clientAppId: currentApp }),
+      errorReferences: references.filter((reference) =>
+        currentRevisions.some(
+          ({ id, revision, metadata }) =>
+            id === reference.articleId &&
+            revision === reference.revision &&
+            metadata?.automation === 'AUTOMATIC' &&
+            metadata.errorSignatures?.[reference.ordinal] !== undefined,
+        ),
+      ),
+    };
+  }
+
+  /** A stamped question may reach the customer even when its outcome is still uncertain. */
+  async priorReplyMayHaveArrived(
+    scope: TenantContext,
+    thread: TroubleshootingThread,
+    proof: TroubleshootingDispatchProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const sameSlot = (column: SQLWrapper) => sql`
+      ${column}->>'kind' = 'TROUBLESHOOTING'
+      AND ${column}->>'episodeId' = ${proof.episodeId}
+      AND ${column}->>'replyKind' = ${proof.replyKind}
+      AND ${column}->>'customerId' = ${thread.customerId}
+      AND (${column}->>'serviceId') IS NOT DISTINCT FROM ${proof.serviceId}::text
+    `;
+    const result = await tx.tx.execute<{ present: boolean }>(
+      thread.channel === 'BUSINESS'
+        ? sql`
+        SELECT EXISTS (
+          SELECT 1 FROM support_ai_jobs j
+          JOIN business_outbound_messages o ON o.tenant_id = j.tenant_id AND o.id = j.sent_outbound_id
+            AND o.conversation_id = j.conversation_id AND o.control_epoch = j.control_epoch
+          WHERE j.tenant_id = ${tenantId}::uuid AND j.conversation_id = ${thread.threadId}::uuid
+            AND j.control_epoch = ${thread.epoch} AND j.state = 'SENT' AND o.origin = 'AUTO'
+            AND o.state IN ('DELIVERED', 'PENDING', 'UNCONFIRMED') AND o.send_started_at IS NOT NULL AND ${sameSlot(sql`j.payment_dispatch_proof`)}
+        ) AS present
+      `
+        : sql`
+        SELECT EXISTS (
+          SELECT 1 FROM support_ai_ticket_jobs j
+          JOIN tickets t ON t.tenant_id = j.tenant_id AND t.id = j.ticket_id
+          JOIN customer_notifications n ON n.tenant_id = j.tenant_id AND n.subject_id = j.reply_message_id
+            AND n.bot_instance_id = t.bot_instance_id
+          WHERE j.tenant_id = ${tenantId}::uuid AND j.ticket_id = ${thread.threadId}::uuid
+            AND j.epoch = ${thread.epoch} AND j.state = 'DONE' AND j.outcome IN ('sent', 'sent_clarifying')
+            AND n.customer_id = ${thread.customerId}::uuid
+            AND n.kind = 'TICKET_REPLY' AND n.state IN ('DELIVERED', 'PENDING', 'UNCONFIRMED')
+            AND n.send_started_at IS NOT NULL AND ${sameSlot(sql`j.payment_dispatch_proof`)}
+        ) AS present
+      `,
+    );
+    return result.rows[0]?.present === true;
   }
 
   /** Disable and evidence writes serialize on the same owner setting row. */
@@ -307,7 +510,11 @@ export class DrizzleSupportTroubleshootingRepository {
     tx: TransactionScope,
     maximumUsageAgeMs?: number,
   ) {
-    if (!(await this.shadowModeIsActive(scope, tx, false))) return null;
+    if (
+      !(await this.shadowModeIsActive(scope, tx, false)) &&
+      (await this.lockLiveMode(scope, tx, false)) === null
+    )
+      return null;
     const tenantId = requireTenantId(scope);
     const episodes = supportTroubleshootingEpisodes;
     const c = businessConversations;
@@ -737,7 +944,18 @@ export class DrizzleSupportTroubleshootingRepository {
       named !== null
         ? explicitSelection?.id !== episode.selectedServiceId
         : withdrewCurrent || (episode.selectedServiceId !== null && previousSelection === null);
-    const previousEvidence = changedSelection ? {} : episode.evidence;
+    const firstSelection = explicitSelection !== null && episode.selectedServiceId === null;
+    const {
+      steps: _steps,
+      errorReferences: _errors,
+      evidenceAsked: _request,
+      ...deviceEvidence
+    } = episode.evidence;
+    const previousEvidence: SupportTroubleshootingEvidence = changedSelection
+      ? firstSelection
+        ? deviceEvidence
+        : {}
+      : episode.evidence;
     const apps = await tx.tx
       .select({ id: clientApps.id, displayName: clientApps.name })
       .from(clientApps)

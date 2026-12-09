@@ -53,6 +53,17 @@ export function namedTroubleshootingService(text: string): string | null {
     : null;
 }
 
+/** An explicit service designation is resolved locally, even when live diagnostics are off. */
+export function privateTroubleshootingDesignations(
+  transcript: readonly { readonly origin: string; readonly text: string | null }[],
+): string[] {
+  return transcript.flatMap(({ origin, text }) => {
+    if (origin !== 'INBOUND' || text === null) return [];
+    const name = namedTroubleshootingService(text) ?? withdrawnTroubleshootingService(text);
+    return name === null ? [] : [name];
+  });
+}
+
 export function withdrawnTroubleshootingService(text: string): string | null {
   if (text.length > 200) return null;
   const normalized = normalizePersian(text).replace(/\s+/gu, ' ').trim();

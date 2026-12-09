@@ -8569,6 +8569,8 @@ export function createContainer(
     clock,
     queuedKnowledgeStillCurrent: (scope, versions, tx) =>
       supportContext.queuedKnowledgeStillCurrent(scope, versions, tx),
+    troubleshootingStillCurrent: (scope, ticketId, proof, tx) =>
+      supportTicketAi.troubleshootingStillCurrent(scope, ticketId, proof, tx, { finalSend: true }),
     subscriptionStillCurrent: (scope, customerId, proof, tx) =>
       supportTicketAi.subscriptionStillCurrent(scope, customerId, proof, tx),
     paymentStatusStillCurrent: (scope, customerId, body, proof, choice, tx) =>
@@ -8734,6 +8736,20 @@ export function createContainer(
           job.paymentDispatchProof,
           job.paymentDispatchSqlNull,
         );
+        if (dispatch.kind === 'PRESENT' && dispatch.proof.kind === 'TROUBLESHOOTING') {
+          return (
+            (job.updatedAt > paymentDispatchProofCutoff(clock.now()) &&
+              (await supportAutoReply.troubleshootingStillCurrent(
+                scope,
+                row.conversationId,
+                dispatch.proof,
+                tx,
+                { finalSend: true },
+              )) &&
+              job.updatedAt > paymentDispatchProofCutoff(clock.now())) ||
+            financeRejected
+          );
+        }
         if (job.toolAction === 'SEND_SUBSCRIPTION_LINK') {
           return (
             (dispatch.kind === 'PRESENT' &&

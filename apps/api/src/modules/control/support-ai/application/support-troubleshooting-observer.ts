@@ -15,6 +15,11 @@ import {
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import { recordedTroubleshootingStepResult } from '../domain/troubleshooting.js';
+import type { TroubleshootingDispatchProof } from '../domain/payment-dispatch-proof.js';
+import {
+  namedTroubleshootingService,
+  observeTroubleshootingTurn,
+} from '../domain/troubleshooting.js';
 import type { SettingsResolver } from '../../settings/application/settings-resolver.js';
 import type {
   DrizzleSupportTroubleshootingRepository,
@@ -38,7 +43,15 @@ export class SupportTroubleshootingObserver {
         | 'lockObservationJob'
         | 'observationLeaseIsLive'
       > &
-        Partial<Pick<DrizzleSupportTroubleshootingRepository, 'matchesCurrentFailedAdvice'>>;
+        Partial<
+          Pick<
+            DrizzleSupportTroubleshootingRepository,
+            | 'matchesCurrentFailedAdvice'
+            | 'lockLiveMode'
+            | 'currentReply'
+            | 'priorReplyMayHaveArrived'
+          >
+        >;
       readonly settings: Pick<SettingsResolver, 'valueOf'>;
       readonly uow: UnitOfWork<TransactionScope>;
       readonly activity: ScopeActivityReader;
@@ -48,15 +61,19 @@ export class SupportTroubleshootingObserver {
     },
   ) {}
 
-  async observe(scope: ScopeContext, input: TroubleshootingJobProof): Promise<void> {
+  async observe(
+    scope: ScopeContext,
+    input: TroubleshootingJobProof,
+  ): Promise<TroubleshootingDispatchProof | null> {
     try {
-      await this.record(scope, input);
+      return await this.record(scope, input);
     } catch (error) {
-      if (error === expiredObservation) return;
+      if (error === expiredObservation) return null;
       this.deps.logger.warn(
         { code: 'support.troubleshooting_observation_failed' },
-        'support troubleshooting: shadow observation failed',
+        'support troubleshooting: observation failed',
       );
+      return null;
     }
   }
 
@@ -91,17 +108,79 @@ export class SupportTroubleshootingObserver {
     return tx === undefined ? this.deps.uow.run(scope, match) : match(tx);
   }
 
-  private async record(scope: ScopeContext, input: TroubleshootingJobProof): Promise<void> {
+  async priorReplyMayHaveArrived(
+    scope: ScopeContext,
+    channel: TroubleshootingThread['channel'],
+    threadId: string,
+    proof: TroubleshootingDispatchProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    return (
+      !isSystemContext(scope) &&
+      (await this.deps.repository.priorReplyMayHaveArrived?.(
+        scope,
+        { channel, threadId, customerId: proof.customerId, epoch: proof.epoch },
+        proof,
+        tx,
+      )) === true
+    );
+  }
+
+  async replyStillCurrent(
+    scope: ScopeContext,
+    thread: TroubleshootingThread,
+    proof: TroubleshootingDispatchProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    if (isSystemContext(scope) || !(await this.deps.activity.scopeIsActive(scope, tx)))
+      return false;
+    const liveSince = await this.deps.repository.lockLiveMode?.(scope, tx);
+    if (liveSince == null) return false;
+    const maximumUsageAge = await this.deps.settings.valueOf<number>(
+      scope,
+      SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
+      tx,
+    );
+    const current = await this.deps.repository.currentReply?.(
+      scope,
+      thread,
+      proof.episodeId,
+      liveSince,
+      maximumUsageAge * 60_000,
+      this.deps.clock.now(),
+      tx,
+    );
+    return (
+      current != null &&
+      current.revision === proof.revision &&
+      current.epoch === proof.epoch &&
+      current.customerId === proof.customerId &&
+      current.sourceMessageId === proof.sourceMessageId &&
+      current.sourceVersion === proof.sourceVersion &&
+      current.replyKind === proof.replyKind &&
+      current.serviceId === proof.serviceId
+    );
+  }
+
+  private async record(
+    scope: ScopeContext,
+    input: TroubleshootingJobProof,
+  ): Promise<TroubleshootingDispatchProof | null> {
     const { claimedUntil } = input;
-    if (claimedUntil == null || isSystemContext(scope) || !(await this.shadowEnabled(scope)))
-      return;
-    await this.deps.uow.run(scope, async (tx) => {
+    if (claimedUntil == null || isSystemContext(scope)) return null;
+    const mode = await this.deps.settings.valueOf<SupportAiTroubleshootingState>(
+      scope,
+      SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+    );
+    if (mode === 'OFF') return null;
+    return this.deps.uow.run(scope, async (tx) => {
+      if (!(await this.deps.activity.scopeIsActive(scope, tx))) return null;
+      const liveSince = mode === 'ON' ? await this.deps.repository.lockLiveMode?.(scope, tx) : null;
       if (
-        !(await this.deps.activity.scopeIsActive(scope, tx)) ||
-        !(await this.deps.repository.lockShadowMode(scope, tx))
+        mode === 'ON' ? liveSince == null : !(await this.deps.repository.lockShadowMode(scope, tx))
       )
-        return;
-      if (!(await this.deps.repository.lockObservationJob(scope, input, tx))) return;
+        return null;
+      if (!(await this.deps.repository.lockObservationJob(scope, input, tx))) return null;
       const now = this.deps.clock.now();
       let existing = await this.deps.repository.active(scope, input.thread, now, tx);
       const source = {
@@ -110,8 +189,9 @@ export class SupportTroubleshootingObserver {
       };
       if (
         existing !== null &&
-        input.newQuestion === true &&
-        existing.evidence.customerTurn?.messageId !== input.messageId
+        ((liveSince != null && existing.openedAt < liveSince) ||
+          (input.newQuestion === true &&
+            existing.evidence.customerTurn?.messageId !== input.messageId))
       ) {
         if (
           !(await this.deps.repository.closeForNewQuestion(
@@ -123,7 +203,7 @@ export class SupportTroubleshootingObserver {
             tx,
           ))
         )
-          return;
+          return null;
         existing = null;
       }
       const episode =
@@ -136,13 +216,14 @@ export class SupportTroubleshootingObserver {
           tx,
           source,
         ));
+      const maximumUsageAge = await this.deps.settings.valueOf<number>(
+        scope,
+        SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
+        tx,
+      );
+      let reply: TroubleshootingDispatchProof | null = null;
       if (episode !== null) {
-        const maximumUsageAgeMinutes = await this.deps.settings.valueOf<number>(
-          scope,
-          SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
-          tx,
-        );
-        await this.deps.repository.recordCustomerTurn(
+        const observed = await this.deps.repository.recordCustomerTurn(
           scope,
           input.thread,
           episode.id,
@@ -150,25 +231,57 @@ export class SupportTroubleshootingObserver {
           episode.version,
           now,
           tx,
-          maximumUsageAgeMinutes * 60_000,
+          maximumUsageAge * 60_000,
         );
+        if (observed && liveSince != null && input.text != null) {
+          const saved = await this.deps.repository.active(scope, input.thread, now, tx);
+          const collected = saved?.evidence;
+          const previous = episode.evidence;
+          const advanced =
+            collected !== undefined &&
+            (collected.clientAppId !== previous.clientAppId ||
+              collected.platform !== previous.platform ||
+              collected.network !== previous.network ||
+              collected.symptom !== previous.symptom ||
+              (collected.errorReferences?.length ?? 0) > (previous.errorReferences?.length ?? 0));
+          if (advanced || looksTechnical(input.text))
+            reply =
+              (await this.deps.repository.currentReply?.(
+                scope,
+                input.thread,
+                episode.id,
+                liveSince,
+                maximumUsageAge * 60_000,
+                now,
+                tx,
+              )) ?? null;
+        }
       }
-      // Roll back both episode creation and observations if any guarded write outlasted its lease.
       if (
         !(await assistantDispatchCanWrite(tx)) ||
         !(await this.deps.repository.observationLeaseIsLive(claimedUntil, tx)) ||
         assistantDispatchEnded()
       )
         throw expiredObservation;
+      return reply;
     });
   }
+}
 
-  private async shadowEnabled(scope: ScopeContext): Promise<boolean> {
-    return (
-      (await this.deps.settings.valueOf<SupportAiTroubleshootingState>(
-        scope,
-        SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
-      )) === 'SHADOW'
-    );
-  }
+function looksTechnical(text: string): boolean {
+  const observation = observeTroubleshootingTurn(
+    {},
+    {
+      latestCustomerText: text,
+      clientApps: [],
+      approvedArticles: [],
+    },
+  );
+  return (
+    observation.symptom !== undefined ||
+    observation.platform !== undefined ||
+    observation.network !== undefined ||
+    namedTroubleshootingService(text) !== null ||
+    recordedTroubleshootingStepResult(text) === 'FAILED'
+  );
 }
