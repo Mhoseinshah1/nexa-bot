@@ -161,11 +161,13 @@ export interface SupportContextBuild {
  * outside the allowlist fails the build rather than reaching a model.
  */
 export class SupportContextBuilder {
-  private readonly knowledgeCache = new SupportKnowledgeCache<
+  private readonly knowledgeCache: SupportKnowledgeCache<
     NonNullable<ReturnType<typeof prepareContextKnowledge>>
-  >();
+  >;
 
-  constructor(private readonly deps: SupportContextBuilderDeps) {}
+  constructor(private readonly deps: SupportContextBuilderDeps) {
+    this.knowledgeCache = new SupportKnowledgeCache(deps.clock);
+  }
 
   async build(
     scope: TenantContext,
@@ -347,6 +349,7 @@ export class SupportContextBuilder {
         preview === undefined ? articles : [...preview, ...articles],
         questions,
         query,
+        assist ? this.deps.clock.now() : undefined,
       );
     }
 
@@ -590,8 +593,9 @@ export function selectKnowledge(
   articles: readonly KnowledgeArticleFact[],
   faqRows: readonly SupportFaqFact[],
   query: KnowledgeQuery,
+  reviewAt?: Date,
 ) {
-  const candidates = knowledgeCandidates(articles, faqRows);
+  const candidates = knowledgeCandidates(articles, faqRows, reviewAt);
   const matched = selectRelevantKnowledge(candidates, query, SUPPORT_CONTEXT_LIMITS.knowledge);
   return knowledgeSelection(withRelatedKnowledge(candidates, matched, query), candidates.length);
 }
@@ -599,6 +603,7 @@ export function selectKnowledge(
 function knowledgeCandidates(
   articles: readonly KnowledgeArticleFact[],
   faqRows: readonly SupportFaqFact[],
+  reviewAt?: Date,
 ) {
   return [
     ...articles.map((row) => ({
@@ -611,7 +616,9 @@ function knowledgeCandidates(
         source: 'KNOWLEDGE',
         question: clip(row.title, 512),
         answer: clip(row.body, SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS),
-        ...(isKnowledgeReviewDue(row) ? { reviewDue: true as const } : {}),
+        ...(reviewAt !== undefined && isKnowledgeReviewDue(row, reviewAt)
+          ? { reviewDue: true as const }
+          : {}),
       } satisfies Omit<SupportContextKnowledge, 'alias'>,
       appId: row.sourceType === 'CLIENT_APP' ? row.sourceKey : null,
       version:
@@ -685,10 +692,11 @@ function knowledgeVersionKey(version: KnowledgeVersion): string {
   return `${version.source}:${version.id}:${version.version}`;
 }
 
-function isKnowledgeReviewDue(article: KnowledgeArticleFact): boolean {
+function isKnowledgeReviewDue(article: KnowledgeArticleFact, now: Date): boolean {
   return (
     article.reviewDueAt != null &&
-    (article.reviewedRevision !== article.revision || article.reviewDueAt.getTime() <= Date.now())
+    (article.reviewedRevision !== article.revision ||
+      article.reviewDueAt.getTime() <= now.getTime())
   );
 }
 

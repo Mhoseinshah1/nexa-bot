@@ -12,7 +12,9 @@ import {
 describe('bounded tenant knowledge index', () => {
   it('discards an in-flight generation for both callers and builds a new index', async () => {
     const tenant = 'synthetic-one' as TenantId;
-    const cache = new SupportKnowledgeCache<{ estimatedBytes: number; value: string }>();
+    const cache = new SupportKnowledgeCache<{ estimatedBytes: number; value: string }>({
+      now: () => new Date(0),
+    });
     let started!: () => void;
     const startedBuilding = new Promise<void>((resolve) => {
       started = resolve;
@@ -41,7 +43,7 @@ describe('bounded tenant knowledge index', () => {
   });
 
   it('evicts oldest tenant indexes and continues to treat oversized builds as bounded misses', async () => {
-    const cache = new SupportKnowledgeCache<{ estimatedBytes: number }>();
+    const cache = new SupportKnowledgeCache<{ estimatedBytes: number }>({ now: () => new Date(0) });
     const read = async () => 1n;
     const build = vi.fn(async () => ({ estimatedBytes: KNOWLEDGE_CACHE_TENANT_BYTES - 256 }));
     for (let index = 0; index < 30; index += 1) {
@@ -81,20 +83,18 @@ describe('bounded tenant knowledge index', () => {
   });
 
   it('rebuilds a cache entry at its earliest review deadline without a generation change', async () => {
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
-    const cache = new SupportKnowledgeCache<{ estimatedBytes: number; validUntil: number }>();
+    let now = 100;
+    const cache = new SupportKnowledgeCache<{ estimatedBytes: number; validUntil: number }>({
+      now: () => new Date(now),
+    });
     const original = { estimatedBytes: 128, validUntil: 101 };
     const refreshed = { estimatedBytes: 128, validUntil: 200 };
     const build = vi.fn().mockResolvedValueOnce(original).mockResolvedValueOnce(refreshed);
     const read = () => cache.read('synthetic-tenant' as TenantId, async () => 1n, build);
-    try {
-      await expect(read()).resolves.toBe(original);
-      await expect(read()).resolves.toBe(original);
-      clock.mockReturnValue(101);
-      await expect(read()).resolves.toBe(refreshed);
-      expect(build).toHaveBeenCalledTimes(2);
-    } finally {
-      clock.mockRestore();
-    }
+    await expect(read()).resolves.toBe(original);
+    await expect(read()).resolves.toBe(original);
+    now = 101;
+    await expect(read()).resolves.toBe(refreshed);
+    expect(build).toHaveBeenCalledTimes(2);
   });
 });

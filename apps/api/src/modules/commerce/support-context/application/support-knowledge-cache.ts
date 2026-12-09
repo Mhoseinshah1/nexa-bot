@@ -1,4 +1,4 @@
-import type { TenantId } from '@nexa/contracts';
+import type { Clock, TenantId } from '@nexa/contracts';
 
 export const KNOWLEDGE_CACHE_TENANT_BYTES = 4 * 1024 * 1024;
 const KNOWLEDGE_CACHE_PROCESS_BYTES = 32 * 1024 * 1024;
@@ -21,6 +21,8 @@ export class SupportKnowledgeCache<T extends KnowledgeSnapshot> {
   private readonly pending = new Map<TenantId, Promise<CacheEntry<T> | null>>();
   private bytes = 0;
 
+  constructor(private readonly clock: Clock) {}
+
   async read(
     tenant: TenantId,
     generationOf: () => Promise<bigint>,
@@ -32,7 +34,7 @@ export class SupportKnowledgeCache<T extends KnowledgeSnapshot> {
       this.entries.delete(tenant);
       if (
         cached.generation === generation &&
-        (cached.snapshot?.validUntil ?? Infinity) > Date.now()
+        (cached.snapshot?.validUntil ?? Infinity) > this.clock.now().getTime()
       ) {
         this.entries.set(tenant, cached);
         return cached.snapshot;
@@ -44,7 +46,7 @@ export class SupportKnowledgeCache<T extends KnowledgeSnapshot> {
     if (active !== undefined) {
       const finished = await active;
       return finished?.generation === generation &&
-        (finished.snapshot?.validUntil ?? Infinity) > Date.now()
+        (finished.snapshot?.validUntil ?? Infinity) > this.clock.now().getTime()
         ? finished.snapshot
         : null;
     }
