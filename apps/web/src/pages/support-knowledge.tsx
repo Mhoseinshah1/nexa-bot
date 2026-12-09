@@ -12,6 +12,7 @@ import {
   type KnowledgeAutomationPolicy,
   type SupportKnowledgeArticleState,
   type SupportKnowledgeArticleView,
+  type SupportKnowledgeEffectiveness,
   type SupportKnowledgeCategory,
   type SupportKnowledgeContent,
   type SupportKnowledgeSource,
@@ -28,12 +29,13 @@ import {
   fetchLearningComparison,
   fetchSupportKnowledge,
   fetchSupportKnowledgeRevisions,
+  fetchSupportKnowledgeEffectiveness,
   proposeAsKnowledge,
   rejectLearningCandidate,
   setSupportKnowledgeEnabled,
   updateSupportKnowledge,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatNumber, formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
 import { queryState, staleAfterError } from '../view-state';
@@ -60,6 +62,7 @@ import {
 } from '../ui/kit';
 import { Icon } from '../ui/icons';
 import { ErrorRef } from '../ui/technical-details';
+import { TICKET_OUTCOME_LABELS } from './support-ticket-outcome-labels';
 import { SupportKnowledgeTransfer } from './support-knowledge-transfer';
 import { SupportKnowledgeTest } from './support-knowledge-test';
 import { SupportKnowledgeReview } from './support-knowledge-review';
@@ -837,7 +840,14 @@ export function SupportKnowledgePage({
         onClose={() => setHistory(null)}
         title={t('web.sk_revisions')}
       >
-        {history !== null && <RevisionList article={history} />}
+        {history !== null && (
+          <>
+            {mayRunModel && history.state === 'APPROVED' && (
+              <ArticleEffectiveness article={history} />
+            )}
+            <RevisionList article={history} />
+          </>
+        )}
       </Drawer>
       {transfer !== null && (
         <SupportKnowledgeTransfer
@@ -863,6 +873,65 @@ export function SupportKnowledgePage({
         />
       )}
     </>
+  );
+}
+
+function ArticleEffectiveness({ article }: { article: SupportKnowledgeArticleView }) {
+  const effectiveness = useQuery({
+    queryKey: ['support-knowledge-effectiveness', article.id, article.version],
+    queryFn: () => fetchSupportKnowledgeEffectiveness(article.id),
+  });
+  const result = effectiveness.data;
+  if (result === null) return null;
+  type Window = SupportKnowledgeEffectiveness['before'];
+  const labels = result?.before.ticketOutcomes ?? [];
+  const metrics: { label: string; value: (window: Window) => string }[] = [
+    { label: t('web.sk_effectiveness_offers'), value: (w) => formatNumber(w.recordedOffers) },
+    {
+      label: t('web.sk_effectiveness_coverage'),
+      value: (w) => `${formatNumber(w.recordedRuns)} / ${formatNumber(w.eligibleRuns)}`,
+    },
+    { label: t('web.sk_effectiveness_citations'), value: (w) => formatNumber(w.acceptedCitations) },
+    {
+      label: t('web.sk_effectiveness_business_positive'),
+      value: (w) => formatNumber(w.businessPositive),
+    },
+    {
+      label: t('web.sk_effectiveness_business_negative'),
+      value: (w) => formatNumber(w.businessNegative),
+    },
+    ...labels.map(({ outcome }) => ({
+      label: t(TICKET_OUTCOME_LABELS[outcome]),
+      value: (w: Window) =>
+        formatNumber(w.ticketOutcomes.find((entry) => entry.outcome === outcome)?.count ?? 0),
+    })),
+  ];
+  return (
+    <StateSwitch query={effectiveness}>
+      {result !== undefined && (
+        <Card title={t('web.sk_effectiveness')} hint={t('web.sk_effectiveness_hint')}>
+          <p className="muted small">{formatTimestamp(result.revisionAt)}</p>
+          <DataTable
+            rows={metrics}
+            rowKey={(row) => row.label}
+            caption={t('web.sk_effectiveness')}
+            columns={[
+              { key: 'name', header: t('web.sk_effectiveness_metric'), render: (row) => row.label },
+              {
+                key: 'before',
+                header: t('web.sk_effectiveness_before'),
+                render: (row) => row.value(result.before),
+              },
+              {
+                key: 'after',
+                header: t('web.sk_effectiveness_after'),
+                render: (row) => row.value(result.after),
+              },
+            ]}
+          />
+        </Card>
+      )}
+    </StateSwitch>
   );
 }
 

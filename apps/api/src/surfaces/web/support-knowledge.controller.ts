@@ -99,6 +99,12 @@ export class SupportKnowledgeController {
     return articleView(await this.container.supportKnowledge.updateArticle(scope, actor, id, body));
   }
 
+  @Get(routePattern(SUPPORT_KNOWLEDGE_ROUTES.effectiveness, 'id'))
+  async effectiveness(@Req() request: FastifyRequest, @Param('id') id: string) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.supportKnowledge.articleEffectiveness(scope, actor, id);
+  }
+
   @Get(routePattern(SUPPORT_KNOWLEDGE_ROUTES.revisions, 'id'))
   async revisions(
     @Req() request: FastifyRequest,

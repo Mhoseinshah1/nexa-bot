@@ -30,6 +30,7 @@ import {
   type SupportAiOutcomeKind,
   type SupportAiProvider,
   type SupportAiProviderStep,
+  type SupportKnowledgeVersionRef,
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
@@ -632,6 +633,7 @@ export class DrizzleSupportAiRunRecorder {
       /** The AI job the call was for, when it was for one. */
       readonly jobId?: string | null;
       readonly ticketJobId?: string;
+      readonly knowledgeOffered?: readonly SupportKnowledgeVersionRef[];
       /** Why it failed (`supportAiFailureDetailOf`); null for `OK`. */
       readonly failure?: SupportAiFailureDetail | null;
       /** A decision that failed NEXA's schema: the zod issue's path and code, never a value. */
@@ -659,6 +661,7 @@ export class DrizzleSupportAiRunRecorder {
       conversationId: run.conversationId,
       jobId: run.jobId ?? null,
       ticketJobId: run.ticketJobId ?? null,
+      knowledgeOffered: run.knowledgeOffered ?? null,
       failureClass: failure?.failureClass ?? null,
       httpStatus: failure?.httpStatus ?? null,
       providerErrorCode: failure?.providerErrorCode?.slice(0, 64) ?? null,

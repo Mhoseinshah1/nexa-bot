@@ -15,6 +15,7 @@ import {
   type PaymentStatusDispatch,
   type PaymentReviewAtDispatch,
 } from '../domain/payment-dispatch-proof.js';
+import { citedKnowledgeVersions } from './knowledge-telemetry.js';
 import { privateTroubleshootingDesignations } from '../domain/troubleshooting.js';
 import { subscriptionRequestFrom } from '../domain/actions.js';
 import { TROUBLESHOOTING_TOPICS } from '../domain/knowledge-query.js';
@@ -524,6 +525,9 @@ export class SupportTicketAiService {
     for (let attempt = 0; ; attempt += 1) {
       const result = await this.deps.chain.generate(scope, {
         protectedValues: () => [...(context.protectedValues?.() ?? []), ...technicalNames],
+        ...(context.knowledgeVersions === undefined
+          ? {}
+          : { knowledgeVersions: context.knowledgeVersions }),
         operation: 'AUTO_DECISION',
         conversationId: null,
         ticketJobId: job.id,
@@ -772,6 +776,11 @@ export class SupportTicketAiService {
         false,
         context.knowledgeStillCurrent,
         context.knowledgeVersions,
+        false,
+        undefined,
+        tool?.serviceChoice === true || tool?.toolAction === 'PAYMENT_STATUS'
+          ? null
+          : citedKnowledgeVersions(decision.knowledgeRefs, context.knowledgeVersionsByAlias),
       );
     }
   }
@@ -976,6 +985,7 @@ export class SupportTicketAiService {
     knowledgeVersions?: readonly SupportKnowledgeVersionRef[],
     paymentChoiceSelection = false,
     diagnosis?: TroubleshootingDispatchProof,
+    knowledgeCited?: readonly SupportKnowledgeVersionRef[] | null,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
       const { config } = await this.deps.configs.get(scope, tx);
@@ -1286,6 +1296,7 @@ export class SupportTicketAiService {
           replyMessageId: posted.message.id,
           knowledgeVersions:
             tool?.toolAction === 'PAYMENT_STATUS' ? null : (knowledgeVersions ?? null),
+          knowledgeCited: knowledgeCited ?? null,
           paymentChoice,
           paymentDispatchProof,
           now,
@@ -1600,7 +1611,7 @@ export class SupportTicketAiService {
     ticketId: string,
     proof: TroubleshootingDispatchProof,
     tx: TransactionScope,
-    options: { readonly forHandoff?: boolean; readonly finalSend?: boolean } = {},
+    options: { readonly forHandoff?: boolean; readonly postedReplyId?: string } = {},
   ): Promise<boolean> {
     const tools = await this.toolSettings(scope, tx, true);
     const { config } = await this.deps.configs.get(scope, tx, true);
@@ -1616,6 +1627,7 @@ export class SupportTicketAiService {
       { channel: 'TICKET', threadId: ticketId, customerId: proof.customerId, epoch: proof.epoch },
       proof,
       tx,
+      options.postedReplyId,
     );
     if (fresh !== true) return false;
     const flags = await this.deps.facts.autoGuardFlags(
@@ -1630,7 +1642,7 @@ export class SupportTicketAiService {
       !flags.customerBlocked &&
       (options.forHandoff === true ||
         (!flags.hasUnderReviewPayment && !flags.hasUnreconciledService)) &&
-      (options.finalSend !== true ||
+      (options.postedReplyId === undefined ||
         (await this.deps.troubleshooting?.priorReplyMayHaveArrived(
           scope,
           'TICKET',

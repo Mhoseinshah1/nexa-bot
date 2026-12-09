@@ -397,7 +397,15 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
             ),
             ...(queuedKnowledge?.knowledgeVersions === undefined
               ? {}
-              : { knowledgeVersions: queuedKnowledge.knowledgeVersions }),
+              : {
+                  knowledgeVersions: queuedKnowledge.knowledgeVersions,
+                  knowledgeVersionsByAlias: new Map(
+                    queuedKnowledge.payload.knowledge.flatMap(({ alias }, index) => {
+                      const ref = queuedKnowledge?.knowledgeVersions?.[index];
+                      return ref === undefined ? [] : [[alias, ref] as const];
+                    }),
+                  ),
+                }),
             ...(queuedKnowledge?.knowledgeStillCurrent === undefined
               ? {}
               : { knowledgeStillCurrent: queuedKnowledge.knowledgeStillCurrent }),
@@ -889,6 +897,37 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
   });
 
+  it('remembers the technical slot after native Ticket delivery clears its send stamp', async () => {
+    await enable();
+    await setSetting('support.ai.actions_enabled', true);
+    await setSetting('support.ai.troubleshooting_state', 'ON');
+    await setSetting('support.ai.troubleshooting_dispatch_checks', true);
+    await setSetting('support.ai.troubleshooting_usage_age_minutes', 60);
+    const own = await liveService();
+    await db().execute(sql`UPDATE services SET usage_synced_at = now() WHERE id = ${own.id}`);
+    const ticketId = await run('اندروید، بازم قطع میشه');
+    const [queued] = await aiMessages(ticketId);
+    await db().execute(sql`
+      UPDATE customer_notifications SET next_attempt_at = now() - interval '1 second'
+      WHERE kind = 'TICKET_REPLY' AND subject_id = ${queued!.id}
+    `);
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    await c.customerNotificationLoop.tick();
+    expect(
+      (
+        await db().execute(sql`
+      SELECT state, send_started_at FROM customer_notifications WHERE kind = 'TICKET_REPLY' AND subject_id = ${queued!.id}
+    `)
+      ).rows,
+    ).toEqual([{ state: 'DELIVERED', send_started_at: null }]);
+    await write(ticketId, 'اینترنت همراه و مدام قطع میشه');
+    await tick();
+    expect(calls).toBe(0);
+    expect(await outcomes(ticketId)).toEqual(['sent_clarifying', 'guard_repeated_advice']);
+    expect(await aiMessages(ticketId)).toHaveLength(1);
+  });
+
   it('does not place a diagnostic handoff after its owner gate is revoked', async () => {
     await enable();
     await setSetting('support.ai.troubleshooting_state', 'ON');
@@ -935,8 +974,23 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     await enable();
     const c = ctx.container;
     const model = 'gpt-5.5';
-    const { payload } = await c.supportContext.build(tenantA, customerId);
-    contextJson = JSON.stringify(payload);
+    const article = await c.supportKnowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('synthetic-technical-article'),
+      content: {
+        title: 'اتصال برقرار نمی‌شود',
+        body: 'نوع اتصال و برنامه را بررسی کنید.',
+        category: 'CONNECTION',
+        tags: [],
+      },
+      publish: true,
+    });
+    queuedKnowledge = await c.supportContext.build(tenantA, customerId, {
+      query: 'اتصال برقرار نمی‌شود',
+    });
+    const offered =
+      queuedKnowledge.knowledgeVersions?.findIndex(({ id }) => id === article.id) ?? -1;
+    const alias = queuedKnowledge.payload.knowledge[offered]?.alias;
+    expect(alias).toBeTruthy();
     await c.supportAiConfig.setCredential(tenantA, owner, 'OPENAI', {
       idempotencyKey: key('synthetic-ticket-chain-key'),
       apiKey: 'synthetic-test-fixture-key',
@@ -949,7 +1003,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     const chain = c.supportAiChain;
     const primary = vi.spyOn(chain['deps'].adapters.get('OPENAI')!, 'generate').mockResolvedValue({
       outcome: 'OK',
-      output: answer,
+      output: { ...answer, knowledgeRefs: [alias] },
       usage: { inputTokens: 2, outputTokens: 3 },
       model,
     });
@@ -963,13 +1017,58 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       expect(
         (
           await db().execute(sql`
-        SELECT r.channel, r.est_cost_micros::text AS cost, r.job_id IS NULL AS business_job_absent
+        SELECT r.channel, r.est_cost_micros::text AS cost, r.job_id IS NULL AS business_job_absent, r.knowledge_offered, j.knowledge_cited
         FROM support_ai_runs r JOIN support_ai_ticket_jobs j
           ON j.tenant_id = r.tenant_id AND j.id = r.ticket_job_id
         WHERE j.tenant_id = ${SEED_IDS.tenantA} AND j.ticket_id = ${ticketId}
       `)
         ).rows,
-      ).toEqual([{ channel: 'TICKET', cost: '8', business_job_absent: true }]);
+      ).toEqual([
+        {
+          channel: 'TICKET',
+          cost: '8',
+          business_job_absent: true,
+          knowledge_offered: expect.arrayContaining([expect.objectContaining({ id: article.id })]),
+          knowledge_cited: [expect.objectContaining({ id: article.id })],
+        },
+      ]);
+      const effectiveness = () =>
+        c.supportKnowledge.articleEffectiveness(tenantA, owner, article.id);
+      expect((await effectiveness())?.after).toMatchObject({
+        recordedOffers: 1,
+        recordedRuns: 1,
+        eligibleRuns: 1,
+        acceptedCitations: 0,
+      });
+      const [reply] = await aiMessages(ticketId);
+      await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = now() - interval '1 second'
+        WHERE kind = 'TICKET_REPLY' AND subject_id = ${reply!.id}
+      `);
+      c.setInstallationTenant(tenantA.tenantId);
+      await c.customerNotificationLoop.tick();
+      expect((await effectiveness())?.after.acceptedCitations).toBe(1);
+      const ownerB = adminActorFor(
+        await createAdmin(c, tenantB, { username: 'knowledge-owner-b', roleKeys: ['owner'] }),
+      );
+      await expect(
+        c.supportKnowledge.articleEffectiveness(tenantB, ownerB, article.id),
+      ).resolves.toBeNull();
+      await c.supportKnowledge.updateArticle(tenantA, owner, article.id, {
+        idempotencyKey: key('revise-synthetic-technical-article'),
+        expectedVersion: article.version,
+        content: {
+          title: 'اتصال برقرار نمی‌شود',
+          body: 'نوع شبکه و نسخه برنامه را بررسی کنید.',
+          category: 'CONNECTION',
+          tags: [],
+        },
+      });
+      expect(await effectiveness()).toMatchObject({
+        revision: 2,
+        before: { recordedOffers: 1, recordedRuns: 1, eligibleRuns: 1, acceptedCitations: 1 },
+        after: { recordedOffers: 0, recordedRuns: 0, eligibleRuns: 0, acceptedCitations: 0 },
+      });
     } finally {
       native.generate = original;
       primary.mockRestore();

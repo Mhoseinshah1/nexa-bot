@@ -22,6 +22,7 @@ import {
   type SupportAiOutcome,
   type SupportAiProvider,
   type SupportAiProviderStep,
+  type SupportKnowledgeVersionRef,
 } from '@nexa/contracts';
 import type {
   SupportAiAdapter,
@@ -361,6 +362,7 @@ export class SupportAiChain {
       /** The AI job the call is for; its runs carry it, so a failed job can say why. */
       readonly jobId?: string | null;
       readonly ticketJobId?: string;
+      readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
       readonly request: Omit<SupportAiRequest, 'model' | 'timeoutMs'>;
       /** Server-owned redaction inputs, consumed locally on every outbound attempt. */
       readonly protectedValues?: () => readonly string[];
@@ -896,6 +898,7 @@ export class SupportAiChain {
       readonly conversationId: string | null;
       readonly jobId?: string | null;
       readonly ticketJobId?: string;
+      readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
     },
     step: SupportAiProviderStep,
     attemptIndex: number,
@@ -912,6 +915,13 @@ export class SupportAiChain {
       conversationId: input.conversationId,
       jobId: input.jobId ?? null,
       ...(input.ticketJobId === undefined ? {} : { ticketJobId: input.ticketJobId }),
+      ...(input.knowledgeVersions === undefined
+        ? {}
+        : {
+            knowledgeOffered: input.knowledgeVersions.filter(
+              ({ source }) => source === 'KNOWLEDGE',
+            ),
+          }),
       operation: input.operation,
       provider: step.provider,
       model: outcome.outcome === 'OK' ? outcome.model : step.model,

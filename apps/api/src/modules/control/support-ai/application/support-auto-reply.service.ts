@@ -156,7 +156,7 @@ import {
 import type { SupportImageSource } from './ports.js';
 import { SUPPORT_TRANSCRIPT_READ_LINES, readSupportTranscript } from './support-transcript.js';
 import type { SupportTroubleshootingObserver } from './support-troubleshooting-observer.js';
-import { withKnowledgeCounts } from './knowledge-telemetry.js';
+import { citedKnowledgeVersions, withKnowledgeCounts } from './knowledge-telemetry.js';
 import { SupportToolPreparer, type PreparedTool } from './support-tool-preparer.js';
 
 /** The key that makes an automatic job idempotent on its message (and content version). */
@@ -1178,6 +1178,9 @@ export class SupportAutoReplyService {
     for (let attempt = 0; ; attempt += 1) {
       const result = await this.deps.chain.generate(scope, {
         protectedValues: () => [...(context.protectedValues?.() ?? []), ...technicalNames],
+        ...(context.knowledgeVersions === undefined
+          ? {}
+          : { knowledgeVersions: context.knowledgeVersions }),
         operation: 'AUTO_DECISION',
         conversationId: conversation.id,
         jobId: job.id,
@@ -1545,6 +1548,10 @@ export class SupportAutoReplyService {
                   }
                 },
               }),
+          knowledgeCited:
+            tool?.serviceChoice === true || tool?.toolAction === 'PAYMENT_STATUS'
+              ? null
+              : citedKnowledgeVersions(decision.knowledgeRefs, context.knowledgeVersionsByAlias),
           ...(context.knowledgeVersions === undefined
             ? {}
             : { knowledgeVersions: context.knowledgeVersions }),
@@ -1769,6 +1776,7 @@ export class SupportAutoReplyService {
       readonly paymentChoiceSelection?: boolean;
       readonly knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
       readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
+      readonly knowledgeCited?: readonly SupportKnowledgeVersionRef[] | null;
       readonly recordViewedNotes?: ImageWrite;
       readonly imageEvidenceStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
       readonly imageSourceVersions?: OutboundImageSourceVersions;
@@ -2148,6 +2156,7 @@ export class SupportAutoReplyService {
           knowledgeLabels,
           knowledgeVersions:
             extra.tool?.toolAction === 'PAYMENT_STATUS' ? null : (extra.knowledgeVersions ?? null),
+          knowledgeCited: extra.knowledgeCited ?? null,
           ...(extra.imageSourceVersions === undefined
             ? {}
             : { imageSourceVersions: extra.imageSourceVersions }),

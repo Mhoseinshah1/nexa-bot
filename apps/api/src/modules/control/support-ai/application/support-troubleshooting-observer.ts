@@ -131,6 +131,7 @@ export class SupportTroubleshootingObserver {
     thread: TroubleshootingThread,
     proof: TroubleshootingDispatchProof,
     tx: TransactionScope,
+    postedReplyId?: string,
   ): Promise<boolean> {
     if (isSystemContext(scope) || !(await this.deps.activity.scopeIsActive(scope, tx)))
       return false;
@@ -149,6 +150,7 @@ export class SupportTroubleshootingObserver {
       maximumUsageAge * 60_000,
       this.deps.clock.now(),
       tx,
+      postedReplyId,
     );
     return (
       current != null &&

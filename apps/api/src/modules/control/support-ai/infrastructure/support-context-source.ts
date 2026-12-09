@@ -80,11 +80,18 @@ export class TbSupportContextSource implements SupportContextSource {
     const knowledgeAliases = new Map<string, string>(
       payload.knowledge.map((entry) => [entry.alias, entry.question]),
     );
+    const knowledgeVersionsByAlias = new Map(
+      payload.knowledge.flatMap(({ alias }, index) => {
+        const version = knowledgeVersions?.[index];
+        return version === undefined ? [] : [[alias, version] as const];
+      }),
+    );
     return {
       json: JSON.stringify(payload),
       ...(protectedValues === undefined ? {} : { protectedValues }),
       aliases,
       knowledgeAliases,
+      knowledgeVersionsByAlias,
       ...(payload.knowledge.some((entry) => entry.reviewDue === true)
         ? { includesReviewDueKnowledge: true }
         : {}),

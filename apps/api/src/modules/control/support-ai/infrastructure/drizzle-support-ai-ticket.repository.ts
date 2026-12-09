@@ -119,6 +119,7 @@ export interface SupportAiTicketJobResult {
   readonly toolAction?: Exclude<SupportAiActionKind, 'NONE'> | null;
   readonly replyMessageId?: string | null;
   readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
+  readonly knowledgeCited?: readonly SupportKnowledgeVersionRef[] | null;
   readonly paymentChoice?: PaymentChoice | null;
   readonly paymentDispatchProof?: PaymentDispatchProof | null;
   readonly now: Date;
@@ -797,6 +798,7 @@ export class DrizzleSupportAiTicketRepository {
         toolAction: result.toolAction ?? null,
         replyMessageId: result.replyMessageId ?? null,
         knowledgeVersions: result.knowledgeVersions ?? null,
+        knowledgeCited: result.knowledgeCited ?? null,
         paymentChoice: result.paymentChoice ?? null,
         paymentDispatchProof: result.paymentDispatchProof ?? null,
         updatedAt: result.now,
@@ -1021,6 +1023,7 @@ export async function readTicketCohort(
   tenantId: string,
   start: string,
   end: string,
+  articleId?: string,
 ): Promise<NonNullable<SupportAnalyticsFacts['ticketOutcomes']>> {
   const [snapshot] = (await q.execute(sql`SELECT transaction_timestamp() AS as_of`)).rows;
   if (typeof snapshot?.as_of !== 'string') throw new Error('Ticket outcome snapshot has no time.');
@@ -1044,6 +1047,20 @@ export async function readTicketCohort(
         WHERE tenant_id = ${tenantId}::uuid
           AND created_at >= ${start}::timestamptz AND created_at < ${end}::timestamptz
           AND created_at <= transaction_timestamp()
+          ${
+            articleId === undefined
+              ? sql``
+              : sql`AND EXISTS (
+            SELECT 1 FROM support_ai_ticket_jobs cited
+            JOIN customer_notifications n ON n.tenant_id = cited.tenant_id AND n.subject_id = cited.reply_message_id
+              AND n.bot_instance_id = tickets.bot_instance_id AND n.customer_id = tickets.customer_id
+            WHERE cited.tenant_id = tickets.tenant_id AND cited.ticket_id = tickets.id
+              AND cited.state = 'DONE' AND cited.decision = 'REPLY' AND cited.outcome = 'sent'
+              AND n.kind = 'TICKET_REPLY' AND n.state = 'DELIVERED'
+              AND n.resolved_at >= ${start}::timestamptz AND n.resolved_at < ${end}::timestamptz
+              AND cited.knowledge_cited @> jsonb_build_array(jsonb_build_object('source', 'KNOWLEDGE', 'id', ${articleId}::text))
+          )`
+          }
           ${cursor === null ? sql`` : sql`AND (created_at,id) > (${cursor.created_key}::timestamptz, ${cursor.id}::uuid)`}
         ORDER BY created_at, id
         LIMIT ${batchSize}

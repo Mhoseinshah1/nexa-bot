@@ -2829,6 +2829,13 @@
       "when": 1796835668375,
       "tag": "0403_support_ai_ticket_run_attribution",
       "breakpoints": true
+    },
+    {
+      "idx": 404,
+      "version": "7",
+      "when": 1796837696713,
+      "tag": "0404_support_ai_exact_knowledge_usage",
+      "breakpoints": true
     }
   ]
 }

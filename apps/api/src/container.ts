@@ -1053,6 +1053,7 @@ import { SupportAnalyticsService } from './modules/control/support-ai/applicatio
 import { SupportInsightsService } from './modules/control/support-ai/application/support-insights.service.js';
 import { SupportTestConsoleService } from './modules/control/support-ai/application/support-test-console.service.js';
 import { DrizzleSupportInsightsReader } from './modules/control/support-ai/infrastructure/drizzle-support-insights.reader.js';
+import { DrizzleSupportKnowledgeEffectivenessReader } from './modules/control/support-ai/infrastructure/drizzle-support-knowledge-effectiveness.reader.js';
 import { DrizzleSupportAnalyticsReader } from './modules/control/support-ai/infrastructure/drizzle-support-analytics.reader.js';
 import { SupportAiPricingService } from './modules/control/support-ai/application/support-ai-pricing.service.js';
 import { DrizzleSupportAiPriceRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-price.repository.js';
@@ -8372,6 +8373,7 @@ export function createContainer(
     ids,
   });
   const supportKnowledge = new SupportKnowledgeService({
+    effectiveness: new DrizzleSupportKnowledgeEffectivenessReader(database.db),
     repository: supportKnowledgeRepository,
     settings: settingsResolver,
     guard,
@@ -8569,8 +8571,10 @@ export function createContainer(
     clock,
     queuedKnowledgeStillCurrent: (scope, versions, tx) =>
       supportContext.queuedKnowledgeStillCurrent(scope, versions, tx),
-    troubleshootingStillCurrent: (scope, ticketId, proof, tx) =>
-      supportTicketAi.troubleshootingStillCurrent(scope, ticketId, proof, tx, { finalSend: true }),
+    troubleshootingStillCurrent: (scope, ticketId, replyId, proof, tx) =>
+      supportTicketAi.troubleshootingStillCurrent(scope, ticketId, proof, tx, {
+        postedReplyId: replyId,
+      }),
     subscriptionStillCurrent: (scope, customerId, proof, tx) =>
       supportTicketAi.subscriptionStillCurrent(scope, customerId, proof, tx),
     paymentStatusStillCurrent: (scope, customerId, body, proof, choice, tx) =>

@@ -1205,6 +1205,7 @@ export class DrizzleSupportAiJobRepository {
       /** A8 review N2: the titles the decision cited (`resolveKnowledgeLabels`), as Assist records. */
       readonly knowledgeLabels?: readonly string[];
       readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
+      readonly knowledgeCited?: readonly SupportKnowledgeVersionRef[] | null;
       readonly imageSourceVersions?: OutboundImageSourceVersions;
       readonly paymentChoice?: PaymentChoice | null;
       readonly paymentDispatchProof?: PaymentDispatchProof | null;
@@ -1244,6 +1245,7 @@ export class DrizzleSupportAiJobRepository {
         model: result.model?.slice(0, 128) ?? null,
         sentOutboundId: result.sentOutboundId ?? null,
         knowledgeVersions: result.knowledgeVersions ?? null,
+        knowledgeCited: result.knowledgeCited ?? null,
         imageSourceVersions: result.imageSourceVersions ?? null,
         paymentChoice: result.paymentChoice ?? null,
         paymentDispatchProof: result.paymentDispatchProof ?? null,

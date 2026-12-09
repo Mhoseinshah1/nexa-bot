@@ -173,15 +173,42 @@ export class DrizzleSupportTroubleshootingRepository {
     maximumUsageAgeMs: number,
     now: Date,
     tx: TransactionScope,
+    postedReplyId?: string,
   ): Promise<TroubleshootingDispatchProof | null> {
     const tenantId = requireTenantId(scope);
     const episode = await this.lockEpisode(scope, thread, episodeId, tx);
     const source = episode?.evidence.customerTurn;
     if (episode === null || source === undefined || episode.openedAt < liveSince) return null;
-    const turn = await currentTurn(tx, tenantId, thread, {
-      messageId: source.messageId,
-      ...(source.businessVersion === undefined ? {} : { businessVersion: source.businessVersion }),
-    });
+    if (postedReplyId !== undefined) {
+      if (thread.channel !== 'TICKET') return null;
+      const m = ticketMessages;
+      const [reply, trigger] = await tx.tx
+        .select({ id: m.id, sender: m.senderType })
+        .from(m)
+        .where(and(eq(m.tenantId, tenantId), eq(m.ticketId, thread.threadId)))
+        .orderBy(desc(m.seq))
+        .limit(2);
+      if (
+        reply?.id !== postedReplyId ||
+        reply.sender !== 'AI' ||
+        trigger?.id !== source.messageId ||
+        trigger.sender !== 'CUSTOMER'
+      )
+        return null;
+    }
+    const turn = await currentTurn(
+      tx,
+      tenantId,
+      thread,
+      {
+        messageId: source.messageId,
+        ...(source.businessVersion === undefined
+          ? {}
+          : { businessVersion: source.businessVersion }),
+      },
+      postedReplyId === undefined,
+      postedReplyId !== undefined,
+    );
     if (turn?.text == null || turn.at < liveSince || turn.at > now) return null;
     if (episode.evidence.symptom === undefined) return null;
     const service = await this.selectedService(scope, thread, episodeId, tx);
@@ -310,8 +337,9 @@ export class DrizzleSupportTroubleshootingRepository {
           WHERE j.tenant_id = ${tenantId}::uuid AND j.ticket_id = ${thread.threadId}::uuid
             AND j.epoch = ${thread.epoch} AND j.state = 'DONE' AND j.outcome IN ('sent', 'sent_clarifying')
             AND n.customer_id = ${thread.customerId}::uuid
-            AND n.kind = 'TICKET_REPLY' AND n.state IN ('DELIVERED', 'PENDING', 'UNCONFIRMED')
-            AND n.send_started_at IS NOT NULL AND ${sameSlot(sql`j.payment_dispatch_proof`)}
+            AND n.kind = 'TICKET_REPLY'
+            AND (n.state IN ('DELIVERED', 'UNCONFIRMED') OR (n.state = 'PENDING' AND n.send_started_at IS NOT NULL))
+            AND ${sameSlot(sql`j.payment_dispatch_proof`)}
         ) AS present
       `,
     );
@@ -1367,6 +1395,7 @@ async function currentTurn(
   thread: TroubleshootingThread,
   source: { readonly messageId: string; readonly businessVersion?: number },
   lockSource = true,
+  validatedTicketAdjacency = false,
 ): Promise<CustomerTurn | null> {
   if (thread.channel === 'BUSINESS') {
     const table = businessMessages;
@@ -1415,7 +1444,13 @@ async function currentTurn(
       seq: table.seq,
     })
     .from(table)
-    .where(and(eq(table.tenantId, tenantId), eq(table.ticketId, thread.threadId)))
+    .where(
+      and(
+        eq(table.tenantId, tenantId),
+        eq(table.ticketId, thread.threadId),
+        validatedTicketAdjacency ? eq(table.id, source.messageId) : undefined,
+      ),
+    )
     .orderBy(desc(table.seq))
     .limit(1);
   return line?.id === source.messageId && line.sender === 'CUSTOMER'

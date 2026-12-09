@@ -85,7 +85,20 @@ describe('the knowledge page', () => {
         title: 'پیش‌نویس',
       }),
     ],
+    mayRunModel = false,
   ) {
+    const revisionAt = '2026-10-02T09:00:00.000Z';
+    const empty = {
+      start: revisionAt,
+      end: revisionAt,
+      recordedOffers: 0,
+      recordedRuns: 0,
+      eligibleRuns: 0,
+      acceptedCitations: 0,
+      businessPositive: 0,
+      businessNegative: 0,
+      ticketOutcomes: [],
+    };
     const api = stubApi([
       { url: '/support-knowledge/articles', method: 'GET', body: { articles: rows } },
       { url: '/support-knowledge/articles', method: 'POST', body: article({ source: 'MANUAL' }) },
@@ -97,6 +110,22 @@ describe('the knowledge page', () => {
       { url: '/publish', method: 'POST', body: article() },
       { url: '/retire', method: 'POST', body: article({ state: 'RETIRED' }) },
       { url: '/enabled', method: 'POST', body: article({ enabled: false }) },
+      {
+        url: `/support-knowledge/articles/${ARTICLE_ID}/effectiveness`,
+        body: {
+          revision: 2,
+          revisionAt,
+          asOf: '2026-10-03T09:00:00.000Z',
+          before: {
+            ...empty,
+            start: '2026-09-02T09:00:00.000Z',
+            recordedOffers: 2,
+            recordedRuns: 3,
+            eligibleRuns: 7,
+          },
+          after: { ...empty, end: '2026-10-03T09:00:00.000Z', acceptedCitations: 1 },
+        },
+      },
       {
         url: `/support-knowledge/articles/${ARTICLE_ID}/revisions`,
         body: {
@@ -125,7 +154,9 @@ describe('the knowledge page', () => {
         },
       },
     ]);
-    renderPage(<SupportKnowledgePage denied={false} mayReview={mayReview} />);
+    renderPage(
+      <SupportKnowledgePage denied={false} mayReview={mayReview} mayRunModel={mayRunModel} />,
+    );
     return api;
   }
 
@@ -135,6 +166,16 @@ describe('the knowledge page', () => {
     expect(screen.getByText(t('web.sk_only_approved'))).toBeInTheDocument();
     expect(screen.getAllByText(t('web.sk_source_learned')).length).toBeGreaterThan(0);
     expect(screen.getAllByText(t('web.sk_state_draft')).length).toBeGreaterThan(0);
+  });
+
+  it('shows recorded coverage beside revision outcomes for a permitted operator', async () => {
+    page(false, [article()], true);
+    fireEvent.click(await screen.findByRole('button', { name: t('web.sk_revisions') }));
+    const report = await screen.findByRole('table', { name: t('web.sk_effectiveness') });
+    const coverage = within(report).getByText(t('web.sk_effectiveness_coverage')).closest('tr');
+    expect(coverage).toBeTruthy();
+    expect(coverage?.textContent).toContain('3 / 7');
+    expect(within(report).getByText(t('web.sk_effectiveness_citations'))).toBeVisible();
   });
 
   it('filters for approved articles due for review without changing the server query', async () => {

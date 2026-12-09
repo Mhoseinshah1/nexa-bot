@@ -8,7 +8,6 @@ import {
   type ReportRange,
   type SupportAiAutoOutcome,
   type SupportAnalyticsResponse,
-  type SupportTicketOutcomeClass,
 } from '@nexa/contracts';
 import {
   fetchSupportAnalytics,
@@ -35,6 +34,7 @@ import {
   StateSwitch,
   type Column,
 } from '../ui/kit';
+import { TICKET_OUTCOME_LABELS } from './support-ticket-outcome-labels';
 import { supportUsageEstimate } from './support-ai-models';
 import { BUSINESS_STATE_LABELS } from './business-chats';
 import { SAI_AUTO_TOPIC_LABELS } from './support-ai';
@@ -381,18 +381,6 @@ function AnalyticsBody({
     </div>
   );
 }
-
-const TICKET_OUTCOME_LABELS: Readonly<Record<SupportTicketOutcomeClass, WebKey>> = {
-  CONFIRMED_RESOLVED_AI: 'web.sa_ticket_outcomes_ai',
-  CONFIRMED_RESOLVED_HUMAN: 'web.sa_ticket_outcomes_human_confirmed',
-  POSITIVE_FEEDBACK_ONLY: 'web.sa_ticket_outcomes_feedback',
-  INFERRED_RESOLVED: 'web.sa_ticket_outcomes_inferred',
-  HUMAN_RESOLVED: 'web.sa_ticket_outcomes_human_closed',
-  UNRESOLVED: 'web.sa_ticket_outcomes_unresolved',
-  REOPENED: 'web.sa_ticket_outcomes_reopened',
-  NOT_YET_MATURE: 'web.sa_ticket_outcomes_maturing',
-  UNCLASSIFIED: 'web.sa_ticket_outcomes_unknown',
-};
 
 function TicketOutcomesCard({
   data,

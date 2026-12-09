@@ -24,6 +24,7 @@ import {
   type PortableKnowledgeImportResult,
   type ScopeContext,
   type SupportKnowledgeArticleState,
+  type SupportKnowledgeEffectiveness,
   type SupportKnowledgeBuildSourceType,
   type SupportKnowledgeContent,
   type SupportKnowledgeSource,
@@ -71,6 +72,9 @@ export const SUPPORT_KNOWLEDGE_LIST_LIMIT = 500;
 
 export interface SupportKnowledgeServiceDeps {
   readonly repository: DrizzleSupportKnowledgeRepository;
+  readonly effectiveness?: {
+    read(scope: ScopeContext, articleId: string): Promise<SupportKnowledgeEffectiveness | null>;
+  };
   readonly guard: PermissionGuard;
   readonly uow: UnitOfWork<TransactionScope>;
   readonly audit: AuditWriter;
@@ -216,6 +220,17 @@ export class SupportKnowledgeService {
             }),
       };
     });
+  }
+
+  async articleEffectiveness(
+    scope: ScopeContext,
+    actor: ActorContext,
+    articleId: string,
+  ): Promise<SupportKnowledgeEffectiveness | null> {
+    await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_VIEW_PERMISSION);
+    await this.deps.guard.check(scope, actor, 'support_ai.configure');
+    if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(articleId)) throw articleNotFound();
+    return (await this.deps.effectiveness?.read(scope, articleId)) ?? null;
   }
 
   async revisions(

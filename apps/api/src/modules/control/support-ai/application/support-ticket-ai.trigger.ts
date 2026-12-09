@@ -55,6 +55,7 @@ export interface SupportTicketAiTriggerDeps {
   readonly troubleshootingStillCurrent?: (
     scope: ScopeContext,
     ticketId: string,
+    replyId: string,
     proof: import('../domain/payment-dispatch-proof.js').TroubleshootingDispatchProof,
     tx: TransactionScope,
   ) => Promise<boolean>;
@@ -174,10 +175,12 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
         key?.[1] === 'reply' &&
         dispatch.proof.customerId === ticket.customerId &&
         dispatch.proof.epoch === job.epoch &&
+        dispatch.proof.sourceMessageId === job.triggerMessageId &&
         job.updatedAt > paymentDispatchProofCutoff(this.deps.clock.now()) &&
         (await this.deps.troubleshootingStillCurrent?.(
           scope,
           ticket.id,
+          message.id,
           dispatch.proof,
           tx as TransactionScope,
         )) === true &&

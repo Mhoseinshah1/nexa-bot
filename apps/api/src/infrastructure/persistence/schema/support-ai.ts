@@ -484,6 +484,8 @@ export const supportAiRuns = pgTable(
     jobId: uuid('job_id'),
     /** Exact native Ticket job, absent for historical unlinked calls. */
     ticketJobId: uuid('ticket_job_id'),
+    /** IDs and revisions offered in this actual provider call. No content or customer fields. */
+    knowledgeOffered: jsonb('knowledge_offered'),
     /**
      * Why the call failed (`SUPPORT_AI_FAILURE_CLASSES`), and its safe particulars: the HTTP
      * status, the provider's own error code, type and param as short tokens, and — for a
@@ -641,6 +643,8 @@ export const supportAiJobs = pgTable(
     model: text('model'),
     sentOutboundId: uuid('sent_outbound_id'),
     knowledgeVersions: jsonb('knowledge_versions'),
+    /** Exact scoped versions named by an accepted decision, never model-supplied IDs. */
+    knowledgeCited: jsonb('knowledge_cited'),
     /** Exact message versions needed by the last outbound authorization. */
     imageSourceVersions: jsonb('image_source_versions'),
     /** Local, short-lived proof of the offered payment rows. It carries no codes or amounts. */
@@ -848,6 +852,8 @@ export const supportAiTicketJobs = pgTable(
     /** The AI's message in the ticket (`ticket_messages.id`), when one was written. */
     replyMessageId: uuid('reply_message_id'),
     knowledgeVersions: jsonb('knowledge_versions'),
+    /** Exact scoped versions named by an accepted decision, never model-supplied IDs. */
+    knowledgeCited: jsonb('knowledge_cited'),
     /** Local, short-lived proof of the offered payment rows. It carries no codes or amounts. */
     paymentChoice: jsonb('payment_choice'),
     /** Optional versioned local proof for the final finance check before sending. */

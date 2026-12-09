@@ -712,6 +712,7 @@ import {
   type SupportAiUsageResponse,
   // TB8: support knowledge and the learning-candidate queue.
   SUPPORT_KNOWLEDGE_ROUTES,
+  supportKnowledgeEffectivenessSchema,
   SUPPORT_KNOWLEDGE_PORTABLE_ROUTES,
   portableKnowledgeImportResultSchema,
   portableKnowledgePackageSchema,
@@ -5173,6 +5174,13 @@ export function fetchSupportKnowledgeRevisions(
   return authedGet(
     SUPPORT_KNOWLEDGE_ROUTES.revisions(articleId),
     listOf('revisions', supportKnowledgeRevisionViewSchema),
+  );
+}
+
+export function fetchSupportKnowledgeEffectiveness(articleId: string) {
+  return authedGet(
+    SUPPORT_KNOWLEDGE_ROUTES.effectiveness(articleId),
+    supportKnowledgeEffectivenessSchema.nullable(),
   );
 }
 
