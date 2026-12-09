@@ -1402,7 +1402,16 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       replyText: 'بانک تأیید کرد و پول به حسابتان واریز شد. دوباره پرداخت کنید.',
       action: { kind: 'PAYMENT_STATUS', target: '' },
     };
-    const id = await turn('وضعیت پرداخت من چیه؟', status);
+    const id = await turn(
+      'وضعیت پرداخت من چیه؟',
+      {
+        ...status,
+        decision: 'ASK_CLARIFYING_QUESTION',
+        topic: 'OTHER',
+        action: { kind: 'NONE', target: '' },
+      },
+      status,
+    );
     expect(await autoJobs(id)).toMatchObject([
       { state: 'SENT', outcome: 'sent', tool_action: 'PAYMENT_STATUS' },
     ]);
@@ -1412,6 +1421,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).toContain('در حال بررسی');
     expect(transport.sent[0]?.text).not.toMatch(/برمی‌گرد|بازگشت وجه|عودت/u);
     expect(transport.sent[0]?.text).not.toMatch(/بانک تأیید کرد|دوباره پرداخت کنید/u);
+    expect(calls).toBe(2);
   });
 
   it('does not use a planned payment tool after actions are disabled during generation', async () => {

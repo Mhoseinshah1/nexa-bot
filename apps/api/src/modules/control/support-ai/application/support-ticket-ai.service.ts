@@ -40,6 +40,7 @@ import {
   clarifyingStreakOf,
   customerTextsSinceReply,
   isReadOnlyRefundQuestion,
+  isReadOnlyPaymentStatusQuestion,
   moneyGuardWindow,
   otherStreakOf,
   type AutoContextFlags,
@@ -237,6 +238,9 @@ export class SupportTicketAiService {
     const money = autoMoneyGuard(window, tools.actions);
     if (!money.pass) return this.handOff(scope, job, money, null, null);
     const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(triggerText);
+    const asksPaymentStatus = readOnlyRefund || isReadOnlyPaymentStatusQuestion(triggerText);
+    if (asksPaymentStatus && !tools.actions)
+      return this.handOff(scope, job, failVerdict('handoff_topic', 'HANDOFF_TOPIC'), null, null);
     const since = await this.deps.tickets.epochStartedAt(scope, {
       ticketId: ticket.id,
       epoch: job.epoch,
@@ -331,14 +335,15 @@ export class SupportTicketAiService {
       }
       const decision = parsed.decision;
       if (
-        readOnlyRefund &&
+        asksPaymentStatus &&
         (decision.decision === 'NO_ACTION' ||
           ((decision.decision === 'REPLY' || decision.decision === 'ASK_CLARIFYING_QUESTION') &&
-            (decision.topic !== 'PAYMENT_STATUS' || decision.action?.kind !== 'PAYMENT_STATUS')))
+            (decision.action?.kind !== 'PAYMENT_STATUS' ||
+              (readOnlyRefund && decision.topic !== 'PAYMENT_STATUS'))))
       ) {
         if (attempt === 0) {
           regenerateNote =
-            'Use the read-only PAYMENT_STATUS tool for the requested recorded refund status.';
+            'Use the read-only PAYMENT_STATUS tool for the requested recorded status.';
           continue;
         }
         return this.handOff(

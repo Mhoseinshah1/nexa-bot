@@ -58,6 +58,7 @@ import {
   customerTextsSinceReply,
   exactPaymentStatusClause,
   isClosingAcknowledgement,
+  isReadOnlyPaymentStatusQuestion,
   isReadOnlyRefundQuestion,
   moneyGuardWindow,
   moneyMatterOf,
@@ -487,6 +488,8 @@ export class SupportAutoReplyService {
     }
     const money = autoMoneyGuard(moneyWindow, tools.actions);
     const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(trigger?.text ?? null);
+    const asksPaymentStatus =
+      readOnlyRefund || isReadOnlyPaymentStatusQuestion(trigger?.text ?? null);
     if (!money.pass && tools.actions && context.linked && trigger?.kind === 'TEXT') {
       const statusQuestion = exactPaymentStatusClause(trigger.text);
       if (statusQuestion !== null && conversation.customerId !== null) {
@@ -549,6 +552,8 @@ export class SupportAutoReplyService {
       }
     }
     if (!money.pass) return this.handOff(scope, job, money, null, null);
+    if (asksPaymentStatus && !tools.actions)
+      return this.handOff(scope, job, failVerdict('handoff_topic', 'HANDOFF_TOPIC'), null, null);
     // 3d. Roadmap A3 — the progress guards, deterministic and before any provider cost, on the
     // transcript since the AI's part in this epoch began: three «نشد» in a row after its advice,
     // or a customer repeating one message or flooding the chat, go to a person.
@@ -743,14 +748,15 @@ export class SupportAutoReplyService {
       }
       const decision = parsed.decision;
       if (
-        readOnlyRefund &&
+        asksPaymentStatus &&
         (decision.decision === 'NO_ACTION' ||
           ((decision.decision === 'REPLY' || decision.decision === 'ASK_CLARIFYING_QUESTION') &&
-            (decision.topic !== 'PAYMENT_STATUS' || decision.action?.kind !== 'PAYMENT_STATUS')))
+            (decision.action?.kind !== 'PAYMENT_STATUS' ||
+              (readOnlyRefund && decision.topic !== 'PAYMENT_STATUS'))))
       ) {
         if (attempt === 0) {
           regenerateNote =
-            'Use the read-only PAYMENT_STATUS tool for the requested recorded refund status.';
+            'Use the read-only PAYMENT_STATUS tool for the requested recorded status.';
           continue;
         }
         return this.handOff(
@@ -1828,24 +1834,6 @@ export class SupportAutoReplyService {
     });
   }
 
-  /**
-   * Check-before-handoff («paid but not received», the owner's decision): before the HARD
-   * handoff, the AI reads this customer's payments (and the service a confirmed one delivered)
-   * and answers from facts in ONE message —
-   *
-   *  - not linked: the bot link, and a hard handoff;
-   *  - a payment with review evidence: «ثبت شده و در حال بررسی است» with its
-   *    tracking code, no outcome promised, and a hard handoff;
-   *  - another recorded state: say that state and preserve the handoff;
-   *  - confirmed, but no delivered service to give: said so, and a hard handoff;
-   *  - confirmed and delivered: that service's link (or files button) with «مشکل حل شد؟» — no
-   *    handoff yet; a thanks or 👍 closes it, anything else hands off, hard;
-   *  - missing or ambiguous: ONE question for the code or the amount and time; the next
-   *    message hands off, hard, with it.
-   *
-   * The handoff note always carries the Persian summary. Never a promise that money comes back,
-   * never a credit, a re-provisioning or a cancellation: the AI only reads.
-   */
   private async handOffMixedPayment(
     scope: ScopeContext,
     job: SupportAiJobRecord,
@@ -1902,6 +1890,24 @@ export class SupportAutoReplyService {
     });
   }
 
+  /**
+   * Check-before-handoff («paid but not received», the owner's decision): before the HARD
+   * handoff, the AI reads this customer's payments (and the service a confirmed one delivered)
+   * and answers from facts in ONE message —
+   *
+   *  - not linked: the bot link, and a hard handoff;
+   *  - a payment with review evidence: «ثبت شده و در حال بررسی است» with its
+   *    tracking code, no outcome promised, and a hard handoff;
+   *  - another recorded state: say that state and preserve the handoff;
+   *  - confirmed, but no delivered service to give: said so, and a hard handoff;
+   *  - confirmed and delivered: that service's link (or files button) with «مشکل حل شد؟» — no
+   *    handoff yet; a thanks or 👍 closes it, anything else hands off, hard;
+   *  - missing or ambiguous: ONE question for the code or the amount and time; the next
+   *    message hands off, hard, with it.
+   *
+   * The handoff note always carries the Persian summary. Never a promise that money comes back,
+   * never a credit, a re-provisioning or a cancellation: the AI only reads.
+   */
   private async paymentCheck(
     scope: ScopeContext,
     job: SupportAiJobRecord,
