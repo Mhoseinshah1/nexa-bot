@@ -5,7 +5,7 @@ import {
   type SupportAiProvider,
   type TenantContext,
 } from '@nexa/contracts';
-import { and, desc, eq, gt, gte, isNotNull, isNull, lt, lte, or } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   businessMessages,
@@ -125,10 +125,8 @@ export class DrizzleSupportAiImageNoteRepository {
       .onConflictDoUpdate({
         target: [table.tenantId, table.messageId],
         set: description,
-        setWhere: and(
-          eq(table.contentVersion, note.contentVersion),
-          or(isNull(table.controlEpoch), lt(table.controlEpoch, observed.controlEpoch)),
-        ),
+        setWhere: sql`${table.contentVersion} = ${note.contentVersion} AND
+          (${table.controlEpoch} IS NULL OR ${table.controlEpoch} < ${observed.controlEpoch})`,
       })
       .returning({ messageId: table.messageId });
     return stored.length === 1;
