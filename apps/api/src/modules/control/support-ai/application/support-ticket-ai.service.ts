@@ -275,6 +275,7 @@ export class SupportTicketAiService {
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
     if (
       tools.actions &&
+      tools.paymentSelection === true &&
       context.linked &&
       !newest.hasAttachment &&
       (asksForOlderPayments(triggerText) ||
@@ -295,6 +296,7 @@ export class SupportTicketAiService {
           undefined,
           undefined,
           choice,
+          true,
         );
         if (tool?.extra != null && tool.paymentStatus !== undefined) {
           return this.reply(
@@ -880,19 +882,21 @@ export class SupportTicketAiService {
             kind: 'HARD',
           });
         }
-        const choice = paymentChoiceSelection
-          ? await this.deps.tickets.pendingPaymentChoice(
-              scope,
-              {
-                ticketId: ticket.id,
-                triggerMessageId: job.triggerMessageId,
-                epoch: job.epoch,
-                customerId: ticket.customerId,
-                now,
-              },
-              tx,
-            )
-          : null;
+        const paymentSelection = tools.paymentSelection === true;
+        const choice =
+          paymentChoiceSelection && paymentSelection
+            ? await this.deps.tickets.pendingPaymentChoice(
+                scope,
+                {
+                  ticketId: ticket.id,
+                  triggerMessageId: job.triggerMessageId,
+                  epoch: job.epoch,
+                  customerId: ticket.customerId,
+                  now,
+                },
+                tx,
+              )
+            : null;
         const fresh =
           ticket.customerId === tool.paymentStatus?.customerId &&
           (!paymentChoiceSelection || choice !== null)
@@ -903,6 +907,7 @@ export class SupportTicketAiService {
                 tx,
                 tool.paymentStatus?.paymentId,
                 choice ?? undefined,
+                paymentSelection,
               )
             : null;
         if (

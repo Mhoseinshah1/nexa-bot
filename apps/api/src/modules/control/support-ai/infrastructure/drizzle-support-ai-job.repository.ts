@@ -592,6 +592,7 @@ export class DrizzleSupportAiJobRepository {
     readonly topic: string | null;
     readonly intent: string | null;
     readonly summary: string | null;
+    readonly paymentChoice: unknown;
     readonly paymentDispatchProof: unknown;
     readonly paymentDispatchSqlNull: boolean;
   } | null> {
@@ -603,6 +604,7 @@ export class DrizzleSupportAiJobRepository {
         topic: supportAiJobs.topic,
         intent: supportAiJobs.intent,
         summary: supportAiJobs.summary,
+        paymentChoice: supportAiJobs.paymentChoice,
         paymentDispatchProof: supportAiJobs.paymentDispatchProof,
         paymentDispatchSqlNull: sql<boolean>`${supportAiJobs.paymentDispatchProof} IS NULL`,
       })

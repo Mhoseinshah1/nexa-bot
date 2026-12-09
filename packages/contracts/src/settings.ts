@@ -539,6 +539,7 @@ export const TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY =
  * `settings.edit` does not. A key here is one that widens what the installation will reach.
  */
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
+  'support.ai.payment_selection_enabled',
   'tickets.intent_routing',
   'tickets.auto_close_enabled',
   'tickets.auto_close_hours',
@@ -570,6 +571,7 @@ export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
   'support.ai.tickets_enabled': 'support_ai.auto_reply',
   'support.ai.followup_invite_enabled': 'support_ai.auto_reply',
   'support.ai.ticket_payment_handoff_facts_enabled': 'support_ai.auto_reply',
+  'support.ai.payment_selection_enabled': 'support_ai.auto_reply',
 };
 
 export const SETTINGS = [
@@ -1329,6 +1331,18 @@ export const SETTINGS = [
       'default (the owner\u2019s decision).',
     schema: z.boolean(),
     defaultValue: true,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'support.ai.payment_selection_enabled',
+    description:
+      'Allow a customer to choose from a short list of their own payments after all readers support it. Off by default.',
+    schema: z.boolean(),
+    defaultValue: false,
     zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',

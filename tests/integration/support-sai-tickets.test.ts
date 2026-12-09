@@ -71,7 +71,13 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   let calls: number;
   let builtFor: (string | null)[];
   let flags: AutoContextFlags;
-  let tools: { actions: boolean; label: boolean; feedback: boolean; followupInvite?: boolean };
+  let tools: {
+    actions: boolean;
+    label: boolean;
+    feedback: boolean;
+    followupInvite?: boolean;
+    paymentSelection?: boolean;
+  };
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
   let contextJson: string;
   let aliasLabels: Map<string, string>;
@@ -280,7 +286,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     calls = 0;
     offset = 0;
     builtFor = [];
-    tools = { actions: true, label: false, feedback: true };
+    tools = { actions: true, label: false, feedback: true, paymentSelection: true };
     references = { services: new Map(), catalogue: new Map() };
     contextJson = '{"services":[]}';
     aliasLabels = new Map();

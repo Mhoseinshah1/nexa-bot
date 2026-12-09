@@ -615,6 +615,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },
+  'support.ai.payment_selection_enabled': {
+    title: 'web.setting_support_ai_payment_selection',
+    description: 'web.setting_support_ai_payment_selection_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
   'support.ai.ticket_payment_handoff_facts_enabled': {
     title: 'web.setting_support_ai_ticket_payment_handoff_facts',
     description: 'web.setting_support_ai_ticket_payment_handoff_facts_desc',

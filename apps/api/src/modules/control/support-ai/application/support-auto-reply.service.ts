@@ -694,6 +694,7 @@ export class SupportAutoReplyService {
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
     if (
       tools.actions &&
+      tools.paymentSelection === true &&
       context.linked &&
       conversation.customerId !== null &&
       trigger?.kind === 'TEXT' &&
@@ -715,6 +716,7 @@ export class SupportAutoReplyService {
           undefined,
           undefined,
           choice,
+          true,
         );
         if (tool?.extra != null && tool.paymentStatus !== undefined) {
           return this.enqueue(
@@ -1525,7 +1527,10 @@ export class SupportAutoReplyService {
         }
         const customerId = conversation?.customerId ?? null;
         const choice =
-          extra.paymentChoiceSelection === true && customerId !== null && trigger !== null
+          tools.paymentSelection === true &&
+          extra.paymentChoiceSelection === true &&
+          customerId !== null &&
+          trigger !== null
             ? await this.deps.jobs.pendingPaymentChoice(
                 scope,
                 {
@@ -1552,6 +1557,7 @@ export class SupportAutoReplyService {
                 tx,
                 extra.tool.paymentStatus?.paymentId,
                 choice ?? undefined,
+                tools.paymentSelection === true,
               )
             : null;
         if (

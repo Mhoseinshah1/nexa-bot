@@ -66,6 +66,7 @@ export interface SupportAiToolSettings {
     readonly feedback: boolean;
     /** A deterministic invitation on an existing eligible automatic support thread. */
     readonly followupInvite?: boolean;
+    readonly paymentSelection?: boolean;
   }>;
 }
 

@@ -110,7 +110,13 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   let outputs: Record<string, unknown>[];
   let calls: number;
   let flags: AutoContextFlags;
-  let tools: { actions: boolean; label: boolean; feedback: boolean; followupInvite?: boolean };
+  let tools: {
+    actions: boolean;
+    label: boolean;
+    feedback: boolean;
+    followupInvite?: boolean;
+    paymentSelection?: boolean;
+  };
   let trialEligible: boolean;
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
   let contextJson: string;
@@ -320,7 +326,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     calls = 0;
     offset = 0;
     toasts = [];
-    tools = { actions: true, label: false, feedback: true };
+    tools = { actions: true, label: false, feedback: true, paymentSelection: true };
     trialEligible = true;
     beforeFilesOnly = undefined;
     disableActionsOnGeneration = false;
@@ -1724,6 +1730,29 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     } finally {
       observe.mockRestore();
     }
+  });
+
+  it('keeps stateful payment choices off by default while requesting an exact reference', async () => {
+    const c = ctx.container;
+    expect(await c.settingsResolver.valueOf(tenantA, 'support.ai.payment_selection_enabled')).toBe(
+      false,
+    );
+    tools = { actions: true, label: false, feedback: true };
+    await payment({ state: 'FAILED', code: 'FVD23456' });
+    await payment({ state: 'PENDING', code: 'RVW23456' });
+    const id = await turn('وضعیت پرداخت من چیه؟', {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    await deliver();
+    expect(transport.sent[0]?.text).toContain('مبلغ و زمان تقریبی');
+    expect(transport.sent[0]?.text).not.toMatch(/FVD23456|RVW23456/u);
+    const choice = await db().execute(sql`
+      SELECT payment_choice FROM support_ai_jobs WHERE conversation_id = ${id}
+    `);
+    expect(choice.rows).toEqual([{ payment_choice: null }]);
   });
 
   it.each(['FVD23456', 'XTH23456'])(

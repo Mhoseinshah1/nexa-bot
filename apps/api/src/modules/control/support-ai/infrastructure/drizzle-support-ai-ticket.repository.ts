@@ -604,6 +604,7 @@ export class DrizzleSupportAiTicketRepository {
         provider: supportAiTicketJobs.provider,
         toolAction: supportAiTicketJobs.toolAction,
         triggerMessageId: supportAiTicketJobs.triggerMessageId,
+        paymentChoice: supportAiTicketJobs.paymentChoice,
         paymentDispatchProof: supportAiTicketJobs.paymentDispatchProof,
         paymentDispatchSqlNull: sql<boolean>`${supportAiTicketJobs.paymentDispatchProof} IS NULL`,
       })

@@ -249,9 +249,10 @@ export class SupportToolPreparer {
     tx?: TransactionScope,
     expectedPaymentId?: string | null,
     choice?: PaymentChoice,
+    allowSelection = false,
   ): Promise<PreparedTool | null> {
     if (customerId === null || this.deps.reader === undefined) return null;
-    if (choice !== undefined && choice.customerId !== customerId) return null;
+    if (choice !== undefined && (!allowSelection || choice.customerId !== customerId)) return null;
     if (
       choice === undefined &&
       paymentReferencesFrom(customerText, { referenceOnly: true }).codes.length > 0
@@ -304,11 +305,11 @@ export class SupportToolPreparer {
     const selectionChanged = expectedPaymentId !== undefined && expectedPaymentId !== selectedId;
     const keys = SUPPORT_AI_TEMPLATE_KEYS;
     const refundInquiry = choice?.refundInquiry ?? isReadOnlyRefundQuestion(customerText);
-    const listChoices =
-      !selectionChanged && (paging || (!selection.supplied && payments.length > 1));
+    const ambiguous = paging || (!selection.supplied && payments.length > 1);
+    const listChoices = allowSelection && !selectionChanged && ambiguous;
     const needsReference =
       selectionChanged ||
-      listChoices ||
+      ambiguous ||
       ((selection.supplied || refundInquiry) && payments.length !== 1);
     let extra = needsReference
       ? await this.paymentReferencePrompt(scope, listChoices ? payments : [], tx)

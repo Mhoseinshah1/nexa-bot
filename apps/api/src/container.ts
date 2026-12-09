@@ -8630,6 +8630,15 @@ export function createContainer(
         if (jobId === undefined)
           return !row.idempotencyKey.toLowerCase().startsWith('support-ai:auto');
         const job = await supportAiJobs.autoJobOfOutbound(scope, row.id, tx, jobId);
+        if (
+          job?.paymentChoice != null &&
+          !(await settingsResolver.valueOf<boolean>(
+            scope,
+            'support.ai.payment_selection_enabled',
+            tx,
+          ))
+        )
+          return false;
         return (
           job !== null &&
           readPaymentDispatchProof(job.paymentDispatchProof, job.paymentDispatchSqlNull).kind ===
