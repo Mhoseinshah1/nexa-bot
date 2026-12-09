@@ -367,6 +367,8 @@ describe('explicit human requests', () => {
     "Please don't transfer me to a human agent",
     'You should not transfer me to a human agent. Please explain the configuration.',
     'You should not\ntransfer me to a human agent.',
+    "You shouldn't\ntransfer me to a human agent.",
+    'You shouldn’t\ntransfer me to a human agent.',
     'The bot says it can connect me to a human agent, but how do I import a configuration?',
     'The manual says "please transfer me to a human agent" is how to reach a person. How do I configure this?',
     'لازم نیست به کارشناس وصلم کنید، فقط بگید چطور کانفیگ رو وارد کنم',

@@ -452,7 +452,7 @@ const HUMAN_REQUEST_TERMS: readonly RegExp[] = [
 
 // Match the negation governing this request, without hiding an affirmative request elsewhere.
 const HUMAN_REQUEST_NEGATION =
-  /(?<!\p{L})(?:(?:نمی ?خوام|نمی ?خواهم|نگفتم|نمی ?گم|نمی ?شود|لازم نیست|نیازی نیست|احتیاجی نیست)(?:\s+(?:که|اصلا|ابدا|لطفا|دیگه)){0,3}|nemi\s*kham|(?:do not|don['’]t)(?:\s+want(?:\s+you)?\s+to)?|(?:should|must|can|could|would)\s+not|never|no need to)\s*$/u;
+  /(?<!\p{L})(?:(?:نمی ?خوام|نمی ?خواهم|نگفتم|نمی ?گم|نمی ?شود|لازم\s+نیست|نیازی\s+نیست|احتیاجی\s+نیست)(?:\s+(?:که|اصلا|ابدا|لطفا|دیگه)){0,3}|nemi\s*kham|(?:do\s+not|don['’]t)(?:\s+want(?:\s+you)?\s+to)?|(?:should|must|can|could|would)\s+not|(?:should|must|could|would)n['’]t|can['’]t|never|no\s+need\s+to)\s*$/u;
 
 export function autoHumanRequestGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
   const requestsHuman = customerTexts.some((text) => {
