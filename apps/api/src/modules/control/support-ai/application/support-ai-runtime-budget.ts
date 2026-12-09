@@ -15,6 +15,7 @@ import type { DrizzleTenantRepository } from '../../../platform/tenancy/infrastr
 import type { SettingsResolver } from '../../settings/application/settings-resolver.js';
 import { supportAiBudgetDay } from './support-ai-budget.port.js';
 import type { SupportAiBudgetAttemptService } from './support-ai-budget-attempt.service.js';
+import type { ProviderAttemptCeiling, ProviderPriceRates } from '../domain/provider-cost.js';
 
 // The full context window is a conservative input bound for this pinned OpenAI
 // revision. Keep a margin over the documented 1,047,576 context tokens. Reserve
@@ -24,14 +25,37 @@ import type { SupportAiBudgetAttemptService } from './support-ai-budget-attempt.
 export const SUPPORT_AI_PRICE_LEAD_MS = 30_000;
 const maximumQuoteAgeMs = 5_000;
 
-export const SUPPORT_AI_STANDARD_OPENAI_MODEL = 'gpt-4.1-mini-2025-04-14';
-export const SUPPORT_AI_TECHNICAL_OPENAI_MODEL = 'gpt-4.1-2025-04-14';
-const permittedTextCeiling = {
-  kind: 'generation',
-  inputTokens: 1_100_000,
-  outputTokens: 32_768,
-  cacheWrite: 'NONE',
-} as const;
+export const SUPPORT_AI_STANDARD_OPENAI_MODEL = 'gpt-5.4-mini-2026-03-17';
+export const SUPPORT_AI_TECHNICAL_OPENAI_MODEL = 'gpt-5.4-2026-03-05';
+const legacyOpenAiModel = 'gpt-4.1-2025-04-14';
+const ceilingByModel = new Map<string, ProviderAttemptCeiling>([
+  [
+    legacyOpenAiModel,
+    { kind: 'generation', inputTokens: 1_100_000, outputTokens: 32_768, cacheWrite: 'NONE' },
+  ],
+  [
+    SUPPORT_AI_STANDARD_OPENAI_MODEL,
+    { kind: 'generation', inputTokens: 425_000, outputTokens: 128_000, cacheWrite: 'NONE' },
+  ],
+  [
+    SUPPORT_AI_TECHNICAL_OPENAI_MODEL,
+    { kind: 'generation', inputTokens: 1_100_000, outputTokens: 128_000, cacheWrite: 'NONE' },
+  ],
+]);
+
+/** GPT-5.4 charges a higher tier for the entire call above its documented input threshold. */
+function includesTechnicalLongPromptRate(rate: ProviderPriceRates): boolean {
+  const tier = rate.longPrompt;
+  return (
+    tier !== null &&
+    tier.thresholdTokens <= 272_000 &&
+    tier.rates.inputMicrosPerMillion >= rate.inputMicrosPerMillion * 2n &&
+    tier.rates.outputMicrosPerMillion * 2n >= rate.outputMicrosPerMillion * 3n &&
+    (tier.rates.cachedInputMicrosPerMillion === null ||
+      rate.cachedInputMicrosPerMillion === null ||
+      tier.rates.cachedInputMicrosPerMillion >= rate.cachedInputMicrosPerMillion * 2n)
+  );
+}
 
 /** Production and opt-in private installations only spend against locked current settings. */
 export class SupportAiRuntimeBudget {
@@ -89,12 +113,11 @@ export class SupportAiRuntimeBudget {
         ? ({ kind: 'COMPLETED', outcome: await invoke() } as const)
         : ({ kind: 'EXPIRED' } as const);
     }
+    const ceiling = step.provider === 'OPENAI' ? ceilingByModel.get(step.model) : undefined;
     if (
       installationId === null ||
-      step.provider !== 'OPENAI' ||
-      (step.model !== SUPPORT_AI_TECHNICAL_OPENAI_MODEL &&
-        step.model !== SUPPORT_AI_STANDARD_OPENAI_MODEL) ||
-      (technical && step.model !== SUPPORT_AI_TECHNICAL_OPENAI_MODEL) ||
+      ceiling === undefined ||
+      technical !== (step.model === SUPPORT_AI_TECHNICAL_OPENAI_MODEL) ||
       (mini && !newRouteEnabled)
     )
       return { kind: 'PRICE_MISSING' } as const;
@@ -108,7 +131,8 @@ export class SupportAiRuntimeBudget {
       tenant === null ||
       root.status !== 'ACTIVE' ||
       tenant.status !== 'ACTIVE' ||
-      price === null
+      price === null ||
+      (technical && !includesTechnicalLongPromptRate(price.rate))
     )
       return { kind: 'PRICE_MISSING' } as const;
     const installationLocalDay = supportAiBudgetDay(now, root.displayTimezone);
@@ -151,7 +175,7 @@ export class SupportAiRuntimeBudget {
           ...(technical ? { technical: true } : {}),
           installationLocalDay,
           tenantLocalDay,
-          ceiling: permittedTextCeiling,
+          ceiling,
           limitsFromInstallationTenant: installationId,
           initialCaps: {
             installationDay: 0n,

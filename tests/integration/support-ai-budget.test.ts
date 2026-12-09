@@ -6,7 +6,10 @@ import {
 } from '@nexa/contracts';
 import { supportAiBudgetDay } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget.port';
 import { SupportAiBudgetAttemptService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget-attempt.service';
-import { SupportAiRuntimeBudget } from '../../apps/api/src/modules/control/support-ai/application/support-ai-runtime-budget';
+import {
+  SUPPORT_AI_TECHNICAL_OPENAI_MODEL,
+  SupportAiRuntimeBudget,
+} from '../../apps/api/src/modules/control/support-ai/application/support-ai-runtime-budget';
 import { DrizzleSupportAiRunRecorder } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -196,13 +199,32 @@ describe('Support AI cost reservations', () => {
     expect(calls).toBe(1);
 
     await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.day, 10_000);
-    const technical = (invoke = completed, authorize = async () => true) =>
-      budget.run(tenantA, step, deadline(), authorize, invoke, {
+    const technicalStep = { provider: 'OPENAI', model: SUPPORT_AI_TECHNICAL_OPENAI_MODEL } as const;
+    const completeTechnical = async (): Promise<SupportAiOutcome> => ({
+      outcome: 'OK',
+      model: technicalStep.model,
+      output: {},
+      usage: { inputTokens: 0, outputTokens: 0 },
+    });
+    const technical = (invoke = completeTechnical, authorize = async () => true) =>
+      budget.run(tenantA, technicalStep, deadline(), authorize, invoke, {
         automatic: true,
         technical: true,
       });
     expect(await technical()).toEqual({ kind: 'PRICE_MISSING' });
     await configure(SUPPORT_AI_TECHNICAL_ROUTE_KEY, true);
+    await c.database.db.execute(sql`
+      INSERT INTO support_ai_model_prices
+        (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+      VALUES (${randomUUID()}, 'OPENAI', ${technicalStep.model}, '2026-04-01', 1000, 1000)
+    `);
+    expect(await technical()).toEqual({ kind: 'PRICE_MISSING' });
+    await c.database.db.execute(sql`
+      INSERT INTO support_ai_model_prices
+        (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million,
+         long_prompt_threshold, long_input_micros_per_million, long_output_micros_per_million)
+      VALUES (${randomUUID()}, 'OPENAI', ${technicalStep.model}, '2026-05-01', 1000, 1000, 272000, 2000, 1500)
+    `);
     expect(await technical()).toEqual({ kind: 'EXHAUSTED' });
     await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.technicalDay, 3_000);
     let signalStarted!: () => void;
@@ -216,7 +238,7 @@ describe('Support AI cost reservations', () => {
     const first = technical(async () => {
       signalStarted();
       await finished;
-      return completed();
+      return completeTechnical();
     });
     await Promise.race([
       started,
@@ -243,7 +265,7 @@ describe('Support AI cost reservations', () => {
       ).rows,
     ).toEqual([{ state: 'SETTLED' }]);
     await expect(
-      technical(completed, async () => {
+      technical(completeTechnical, async () => {
         await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.technicalDay, 0);
         return true;
       }),
