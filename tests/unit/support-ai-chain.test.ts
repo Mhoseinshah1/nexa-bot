@@ -222,7 +222,7 @@ describe('final provider payload on runtime support paths', () => {
     },
   );
 
-  it('rechecks the exact credential and job after a blocked capacity renewal', async () => {
+  it('blocks a credential rotated during a capacity renewal', async () => {
     const primary = adapter('OPENAI', [ok()]);
     const fallback = adapter('ANTHROPIC', [ok()]);
     let rotated = false;
@@ -247,7 +247,9 @@ describe('final provider payload on runtime support paths', () => {
       autoJobStop: 'GONE',
       attempts: 0,
     });
-    expect(checked).toHaveBeenCalledTimes(2);
+    // The initial job check runs. The rotated credential then closes the
+    // path without any subsequent provider authorization or fallback.
+    expect(checked).toHaveBeenCalledOnce();
     expect(primary.calls).toBe(0);
     expect(fallback.calls).toBe(0);
     expect(kit.runs.record).not.toHaveBeenCalled();
@@ -317,6 +319,33 @@ describe('final provider payload on runtime support paths', () => {
     expect(primary.calls).toBe(0);
     expect(runs.record).not.toHaveBeenCalled();
     expect(released).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks dispatch after the final credential read and before the provider call', async () => {
+    const primary = adapter('OPENAI', [ok()]);
+    let keyReads = 0;
+    const { generate, runs } = chainWith({
+      adapters: [primary],
+      credentialOverride: () => {
+        keyReads += 1;
+        return 'fixture-only-credential';
+      },
+      capacity: {
+        run: async (_scope, _provider, _key, _job, invoke) => ({
+          kind: 'COMPLETED',
+          value: await invoke(async () => true, new AbortController().signal),
+        }),
+      },
+    });
+    const recheckAutoJob = async () => (keyReads > 1 ? ('GONE' as const) : null);
+    expect(await generate({ operation: 'ASSIST_DRAFT', recheckAutoJob })).toMatchObject({
+      exhausted: 'AUTO_JOB_STOPPED',
+      autoJobStop: 'GONE',
+      attempts: 0,
+    });
+    expect(keyReads).toBe(2);
+    expect(primary.calls).toBe(0);
+    expect(runs.record).not.toHaveBeenCalled();
   });
 
   it('rechecks after claiming a half-open probe and releases an unused claim', async () => {

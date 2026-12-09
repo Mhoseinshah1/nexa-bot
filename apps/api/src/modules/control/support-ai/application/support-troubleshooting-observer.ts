@@ -1,4 +1,7 @@
-import { assistantDispatchCanWrite } from './support-ai-attempt-capacity.js';
+import {
+  assistantDispatchCanWrite,
+  assistantDispatchEnded,
+} from './support-ai-attempt-capacity.js';
 import {
   isSystemContext,
   SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
@@ -99,7 +102,8 @@ export class SupportTroubleshootingObserver {
       // Roll back both episode creation and observations if any guarded write outlasted its lease.
       if (
         !(await assistantDispatchCanWrite(tx)) ||
-        !(await this.deps.repository.observationLeaseIsLive(claimedUntil, tx))
+        !(await this.deps.repository.observationLeaseIsLive(claimedUntil, tx)) ||
+        assistantDispatchEnded()
       )
         throw expiredObservation;
     });

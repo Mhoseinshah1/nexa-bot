@@ -474,16 +474,6 @@ export class SupportAiChain {
       ): Promise<InvokedProvider> => {
         const authorize = async (): Promise<AttemptRefusal | null> => {
           if (!(await stillHeld())) return { refused: 'LOCAL_CAPACITY' } as const;
-          if (
-            this.deps.capacity !== undefined ||
-            this.deps.budget !== undefined ||
-            expected !== null
-          ) {
-            const stop = await input.recheckAutoJob?.();
-            if (stop != null) return { stop } as const;
-            if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent()))
-              return { stop: 'KNOWLEDGE_CHANGED' } as const;
-          }
           if (this.deps.capacity !== undefined || this.deps.budget !== undefined) {
             if ((await this.deps.scopeActivity?.scopeIsActive(scope)) === false)
               return { stop: 'INACTIVE' } as const;
@@ -496,6 +486,18 @@ export class SupportAiChain {
               current.keySetAt.getTime() !== credential.keySetAt.getTime()
             )
               return { stop: 'GONE' } as const;
+          }
+          // Read the latest job and durable dispatch after credential and
+          // config I/O, immediately before returning to the provider sink.
+          if (
+            this.deps.capacity !== undefined ||
+            this.deps.budget !== undefined ||
+            expected !== null
+          ) {
+            if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent()))
+              return { stop: 'KNOWLEDGE_CHANGED' } as const;
+            const stop = await input.recheckAutoJob?.();
+            if (stop != null) return { stop } as const;
           }
           if (signal?.aborted === true) return { refused: 'LOCAL_CAPACITY' } as const;
           if (!(timeoutRemaining() > 0)) return { refused: 'AUTO_DEADLINE' } as const;
