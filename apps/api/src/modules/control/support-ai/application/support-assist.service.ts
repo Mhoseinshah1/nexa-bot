@@ -44,7 +44,11 @@ import {
   type TranscriptLine,
 } from '../domain/prompt.js';
 import { planVision } from '../domain/vision.js';
-import { assertsNetworkHealth, containsProviderPrivacyMarker, type OutputPriceFamily } from '../domain/output-policy.js';
+import {
+  assertsNetworkHealth,
+  containsProviderPrivacyMarker,
+  type OutputPriceFamily,
+} from '../domain/output-policy.js';
 import type { SupportTranscriptLine } from '../domain/transcript.js';
 import {
   decisionOutputTokens,
@@ -243,6 +247,11 @@ export interface SupportAssistServiceDeps {
     cutoff: Date,
     tx: TransactionScope,
   ) => Promise<number>;
+  readonly purgePaymentChoices?: (
+    scope: ScopeContext,
+    now: Date,
+    tx: TransactionScope,
+  ) => Promise<void>;
 }
 
 /**
@@ -669,6 +678,7 @@ export class SupportAssistService {
       // A stopped tenant is a pass that did nothing (the TB2 lane's rule, retention included).
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 0;
       await this.deps.purgeTroubleshooting?.(scope, cutoff, tx);
+      await this.deps.purgePaymentChoices?.(scope, now, tx);
       return this.deps.jobs.purgeText(scope, cutoff, now, 500, tx);
     });
   }

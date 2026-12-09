@@ -304,7 +304,6 @@ export class SupportTicketAiService {
             job,
             ticket,
             paymentChoiceDecision(
-              tool.extra,
               tool.paymentStatus.needsReference && !asksForOlderPayments(triggerText),
             ),
             null,
@@ -852,6 +851,7 @@ export class SupportTicketAiService {
             config,
             flags,
             ...grounding,
+            serverRenderedPayment: paymentChoiceSelection,
             clarifyingStreak: clarifyingStreakOf(sentRows),
             otherStreak: otherStreakOf(sentRows),
             // The switch as it is NOW, read in this transaction.

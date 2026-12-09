@@ -663,6 +663,7 @@ export class DrizzleSupportAiJobRepository {
         choice: supportAiJobs.paymentChoice,
         delivery: businessOutboundMessages.state,
         resolvedAt: businessOutboundMessages.resolvedAt,
+        deliveredTelegramId: businessOutboundMessages.telegramMessageId,
         offeredAfter: supportAiJobs.triggerTelegramMessageId,
       })
       .from(supportAiJobs)
@@ -687,9 +688,28 @@ export class DrizzleSupportAiJobRepository {
       )
       .orderBy(desc(supportAiJobs.updatedAt), desc(supportAiJobs.id))
       .limit(1);
-    if (row?.delivery !== 'DELIVERED') return null;
+    if (
+      row?.delivery !== 'DELIVERED' ||
+      row.resolvedAt === null ||
+      row.deliveredTelegramId === null ||
+      row.deliveredTelegramId >= input.triggerTelegramId
+    )
+      return null;
     const choice = currentPaymentChoice(row.choice, input.customerId, row.resolvedAt, input.now);
     if (choice === null) return null;
+    const [trigger] = await exec(this.db, tx)
+      .select({ receivedAt: businessMessages.createdAt })
+      .from(businessMessages)
+      .where(
+        and(
+          eq(businessMessages.tenantId, tenantId),
+          eq(businessMessages.conversationId, input.conversationId),
+          eq(businessMessages.telegramMessageId, input.triggerTelegramId),
+          eq(businessMessages.origin, 'INBOUND'),
+        ),
+      )
+      .limit(1);
+    if (trigger === undefined || row.resolvedAt >= trigger.receivedAt) return null;
     const [prior] = await exec(this.db, tx)
       .select({ telegramId: businessMessages.telegramMessageId })
       .from(businessMessages)
@@ -1413,6 +1433,28 @@ export class DrizzleSupportAiJobRepository {
       )
       .returning({ id: supportAiJobs.id });
     return rows.length > 0;
+  }
+
+  async purgeExpiredPaymentChoices(scope: ScopeContext, now: Date, tx: unknown): Promise<void> {
+    const tenantId = requireTenantId(scope);
+    const db = exec(this.db, tx);
+    const due = db
+      .select({ id: supportAiJobs.id })
+      .from(supportAiJobs)
+      .where(
+        and(
+          eq(supportAiJobs.tenantId, tenantId),
+          isNotNull(supportAiJobs.paymentChoice),
+          sql`coalesce(${supportAiJobs.paymentChoice}->>'expiresAt', '') <= ${now.toISOString()}`,
+        ),
+      )
+      .orderBy(asc(supportAiJobs.updatedAt), asc(supportAiJobs.id))
+      .limit(500)
+      .for('update', { skipLocked: true });
+    await db
+      .update(supportAiJobs)
+      .set({ paymentChoice: null })
+      .where(and(eq(supportAiJobs.tenantId, tenantId), inArray(supportAiJobs.id, due)));
   }
 
   /** Purges the AI text of jobs older than `cutoff` (the transcript's retention). */
