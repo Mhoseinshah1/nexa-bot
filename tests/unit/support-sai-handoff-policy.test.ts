@@ -113,6 +113,11 @@ describe('the output validator (cross-cutting item 3)', () => {
     'آیا اتصال درست است، چون سرور مشکلی نداره؟',
     'Are you aware that the server is fine?',
     'The network seems fine.',
+    'سرور کاملاً سالم است.',
+    'وضعیت سرور عادی است.',
+    'The server is running normally.',
+    'اختلال شناخته‌شده‌ای گزارش نشده است.',
+    'There are no known problems with the server.',
     'The provider is currently operational. The service is fine, isn’t it?',
   ])('refuses unsupported network health assertions %s', (reply) => {
     expect(check(reply)).toEqual({ ok: false, violation: 'network_health' });
@@ -120,12 +125,11 @@ describe('the output validator (cross-cutting item 3)', () => {
 
   it.each([
     'سرویس شما فعال است.',
-    'اختلال شناخته‌شده‌ای گزارش نشده است.',
+    'اختلال شبکه گزارش شده است.',
     'آیا سرور سالم است؟',
     'سرور سالمه؟',
     'سرور سالم نیست.',
     'Is the server healthy?',
-    'There are no known problems with the server.',
   ])('preserves account facts, incident wording and actual questions %s', (reply) => {
     expect(check(reply)).toEqual({ ok: true });
   });
