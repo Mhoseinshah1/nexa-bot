@@ -20,6 +20,7 @@ import {
   routePattern,
   supportAiControlRequestSchema,
   supportAiDraftRequestSchema,
+  supportAiUsageQuerySchema,
   supportAnalyticsQuerySchema,
   type SupportAiConfigResponse,
   type SupportAiDraftView,
@@ -29,6 +30,8 @@ import {
   type SupportReadinessResponse,
   type SupportTestConsoleResponse,
   type SupportAiUsageResponse,
+  type SupportAiPriceView,
+  type SupportAiPricesResponse,
   type SupportAnalyticsResponse,
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
@@ -93,10 +96,31 @@ export class SupportAiController {
     return this.container.supportAiConfig.test(scope, actor, provider, body);
   }
 
-  @Get(SUPPORT_AI_ROUTES.usage)
-  async usage(@Req() request: FastifyRequest): Promise<SupportAiUsageResponse> {
+  @Get(SUPPORT_AI_ROUTES.prices)
+  async prices(@Req() request: FastifyRequest): Promise<SupportAiPricesResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
-    return this.container.supportAiConfig.usage(scope, actor);
+    return this.container.supportAiPricing.list(scope, actor);
+  }
+
+  @Put(SUPPORT_AI_ROUTES.prices)
+  async putPrice(
+    @Req() request: FastifyRequest,
+    @Body() body: unknown,
+  ): Promise<SupportAiPriceView> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.supportAiPricing.put(scope, actor, body);
+  }
+
+  @Get(SUPPORT_AI_ROUTES.usage)
+  async usage(
+    @Req() request: FastifyRequest,
+    @Query() query: unknown,
+  ): Promise<SupportAiUsageResponse> {
+    const input = supportAiUsageQuerySchema.parse(
+      singleValued((query ?? {}) as Record<string, unknown>),
+    );
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.supportAiConfig.usage(scope, actor, input);
   }
 
   /**

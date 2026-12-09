@@ -697,6 +697,11 @@ import {
   supportAiDraftViewSchema,
   supportAiTestResponseSchema,
   supportAiUsageResponseSchema,
+  supportAiPriceViewSchema,
+  supportAiPricesResponseSchema,
+  type SupportAiPricePut,
+  type SupportAiPriceView,
+  type SupportAiPricesResponse,
   supportAnalyticsResponseSchema,
   type SupportAnalyticsResponse,
   type SupportAiConfigResponse,
@@ -5053,9 +5058,17 @@ export function fetchSupportKnowledgeGaps(): Promise<SupportKnowledgeGapsRespons
   return authedGet(SUPPORT_AI_CONSOLE_ROUTES.knowledgeGaps, supportKnowledgeGapsResponseSchema);
 }
 
+export function fetchSupportAiPrices(): Promise<SupportAiPricesResponse> {
+  return authedGet(SUPPORT_AI_ROUTES.prices, supportAiPricesResponseSchema);
+}
+
+export function appendSupportAiPrice(command: SupportAiPricePut): Promise<SupportAiPriceView> {
+  return put(SUPPORT_AI_ROUTES.prices, command, supportAiPriceViewSchema);
+}
+
 /** Thirty days of telemetry, summarised. Never a prompt, never a response. */
 export function fetchSupportAiUsage(): Promise<SupportAiUsageResponse> {
-  return authedGet(SUPPORT_AI_ROUTES.usage, supportAiUsageResponseSchema);
+  return authedGet(`${SUPPORT_AI_ROUTES.usage}?breakdown=channel`, supportAiUsageResponseSchema);
 }
 
 /** TB10: support analytics over a report range, half-open. `support_ai.configure`. */

@@ -83,6 +83,7 @@ import {
   SUPPORT_AI_OTHER_MODEL,
 } from './support-ai-models';
 import { TestConsoleCard } from './support-ai-console';
+import { SupportAiPriceCard } from './support-ai-prices';
 
 /**
  * TB4 — the support AI's settings (ADR-0034 §8): the mode, the provider chain, the bounds,
@@ -224,10 +225,12 @@ function Dash() {
 export function SupportAiPage({
   denied,
   mayAutoReply,
+  mayManagePrices = false,
   maySearchCustomers = false,
 }: {
   denied: boolean;
   mayAutoReply: boolean;
+  mayManagePrices?: boolean;
   /** `users.view` and `users.search`: the test console may pick a real customer. */
   maySearchCustomers?: boolean;
 }) {
@@ -290,6 +293,14 @@ export function SupportAiPage({
                 },
                 // The usage table needs the width: a row of its own.
                 { key: 'usage', main: <UsageCard /> },
+                ...(mayManagePrices
+                  ? [
+                      {
+                        key: 'prices',
+                        main: <SupportAiPriceCard providerLabels={SUPPORT_AI_PROVIDER_LABELS} />,
+                      },
+                    ]
+                  : []),
               ]}
             />
             <Disclosure size="sm" summary={t('web.sai_about_fold')}>

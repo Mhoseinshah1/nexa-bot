@@ -20,6 +20,7 @@ import {
   type SupportAiConfigInput,
   type SupportAiConfigResponse,
   type SupportAiOutcome,
+  type SupportAiUsageQuery,
   type SupportAiProvider,
   type SupportAiTestCheck,
   type SupportAiTestCheckView,
@@ -812,10 +813,13 @@ export class SupportAiConfigService {
     return { outcome, invalid, latencyMs };
   }
 
-  async usage(scope: ScopeContext, actor: ActorContext, sinceDays = 30) {
+  async usage(scope: ScopeContext, actor: ActorContext, query: SupportAiUsageQuery = {}) {
     await this.deps.guard.check(scope, actor, SUPPORT_AI_CONFIGURE_PERMISSION);
-    const since = new Date(this.deps.clock.now().getTime() - sinceDays * 86_400_000);
-    return { since: since.toISOString(), rows: await this.deps.runs.usage(scope, since) };
+    const since = new Date(this.deps.clock.now().getTime() - 30 * 86_400_000);
+    return {
+      since: since.toISOString(),
+      rows: await this.deps.runs.usage(scope, since, query.breakdown === 'channel'),
+    };
   }
 
   private async closeRejection(

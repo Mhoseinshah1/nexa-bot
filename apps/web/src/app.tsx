@@ -776,6 +776,7 @@ export function resolve(
         <SupportAiPage
           denied={!may('support_ai.configure')}
           mayAutoReply={may('support_ai.auto_reply')}
+          mayManagePrices={may('hosting.manage')}
           maySearchCustomers={may('users.view') && may('users.search')}
         />
       ),

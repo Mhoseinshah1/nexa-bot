@@ -268,9 +268,12 @@ export const supportAiModelPrices = pgTable(
     }),
   },
   (table) => [
-    // Older migration runners grant table-level writes to app roles. The rate registry
-    // still permits those roles only to read, even after those grants are restored.
     pgPolicy('support_ai_model_prices_read', { for: 'select', using: sql`true` }),
+    pgPolicy('support_ai_model_prices_append', {
+      for: 'insert',
+      withCheck: sql`(SELECT nexa_rls_system_path())
+        AND (SELECT current_setting('app.system_reason', true)) = 'append reviewed support AI price version'`,
+    }),
     uniqueIndex('support_ai_model_prices_effective_idx').on(
       table.provider,
       table.model,
