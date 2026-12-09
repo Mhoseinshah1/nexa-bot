@@ -25,6 +25,7 @@ import {
   controlSupportKnowledge,
   createSupportKnowledge,
   fetchLearningCandidates,
+  fetchLearningComparison,
   fetchSupportKnowledge,
   fetchSupportKnowledgeRevisions,
   proposeAsKnowledge,
@@ -35,7 +36,7 @@ import {
 import { formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
-import { queryState } from '../view-state';
+import { queryState, staleAfterError } from '../view-state';
 import { messageFor } from './settings';
 import {
   Badge,
@@ -826,7 +827,23 @@ export function LearningCandidatesPage({
   });
   const rows = candidates.data ?? [];
   const paging = usePagedRows(rows, state);
-  const [editing, setEditing] = useState<SupportLearningCandidateView | null>(null);
+  const [review, setReview] = useState<{
+    candidate: SupportLearningCandidateView;
+    editable: boolean;
+  } | null>(null);
+  const editing = review?.candidate ?? null;
+  const editable = review?.editable ?? false;
+  const comparison = useQuery({
+    queryKey: ['learning-comparison', editing?.id, editing?.version],
+    queryFn: () => fetchLearningComparison(editing?.id ?? ''),
+    enabled: !denied && mayReview && editing !== null,
+    staleTime: 0,
+  });
+  const comparisonPending = editing !== null && (comparison.isPending || comparison.isFetching);
+  const comparisonState = queryState(comparison);
+  const comparisonData = comparisonState === 'ready' ? comparison.data : undefined;
+  const comparisonUnavailable =
+    editing !== null && (comparisonState === 'error' || staleAfterError(comparison));
   const [form, setForm] = useState<ContentForm>(EMPTY_CONTENT);
 
   const refresh = () => {
@@ -859,7 +876,7 @@ export function LearningCandidatesPage({
         tone: 'ok',
         message: t(command.decision === 'approve' ? 'web.sk_approved' : 'web.sk_rejected'),
       });
-      setEditing(null);
+      setReview(null);
       refresh();
     },
     onError: (error) => {
@@ -960,7 +977,7 @@ export function LearningCandidatesPage({
               type="button"
               className="btn primary sm"
               disabled={decide.isPending || row.body === null}
-              onClick={() => run(row, 'approve', null)}
+              onClick={() => setReview({ candidate: row, editable: false })}
             >
               {t('web.sk_approve')}
             </button>
@@ -969,7 +986,7 @@ export function LearningCandidatesPage({
               className="btn ghost sm"
               disabled={decide.isPending}
               onClick={() => {
-                setEditing(row);
+                setReview({ candidate: row, editable: true });
                 setForm(formOf(row));
               }}
             >
@@ -1052,18 +1069,43 @@ export function LearningCandidatesPage({
 
       <Drawer
         open={mayReview && editing !== null}
-        onClose={() => setEditing(null)}
-        title={t('web.sk_edit_approve')}
+        onClose={() => setReview(null)}
+        title={t(editable ? 'web.sk_edit_approve' : 'web.sk_approve')}
       >
-        <p className="muted small">{t('web.sk_edit_approve_hint')}</p>
+        {editable && <p className="muted small">{t('web.sk_edit_approve_hint')}</p>}
+        {comparisonPending && <p role="status">{t('web.sk_comparison_loading')}</p>}
+        {comparisonUnavailable && <Banner tone="warn">{t('web.sk_comparison_unavailable')}</Banner>}
+        {!editable && editing !== null && comparisonData == null && (
+          <Card title={editing.title ?? t('web.sk_cand_title')}>
+            <p dir="auto">{editing.body}</p>
+          </Card>
+        )}
+        {editing !== null && comparisonData != null && (
+          <div className="stack">
+            {comparisonData.differentApp && (
+              <Banner tone="warn">{t('web.sk_candidate_different_app')}</Banner>
+            )}
+            <div className="grid-2">
+              <Card title={editing.title ?? t('web.sk_cand_title')}>
+                <p dir="auto">{editing.body}</p>
+              </Card>
+              <Card title={t('web.sk_related_review_article')}>
+                <strong dir="auto">{comparisonData.title}</strong>
+                <p dir="auto">{comparisonData.body}</p>
+              </Card>
+            </div>
+          </div>
+        )}
         <form
           className="stack"
           onSubmit={(event) => {
             event.preventDefault();
-            if (editing !== null && editContent !== null) run(editing, 'approve', editContent);
+            if (editing === null || comparisonPending || decide.isPending) return;
+            if (editable && editContent === null) return;
+            run(editing, 'approve', editable ? editContent : null);
           }}
         >
-          <ContentFields idPrefix="cand" form={form} onChange={setForm} />
+          {editable && <ContentFields idPrefix="cand" form={form} onChange={setForm} />}
           {decide.error != null && (
             <Banner tone="danger" role="alert">
               {knowledgeFault(decide.error)}
@@ -1074,11 +1116,11 @@ export function LearningCandidatesPage({
             <button
               type="submit"
               className="btn primary"
-              disabled={decide.isPending || editContent === null}
+              disabled={decide.isPending || comparisonPending || (editable && editContent === null)}
             >
-              {t('web.sk_approve_edited')}
+              {t(editable ? 'web.sk_approve_edited' : 'web.sk_approve')}
             </button>
-            <button type="button" className="btn" onClick={() => setEditing(null)}>
+            <button type="button" className="btn" onClick={() => setReview(null)}>
               {t('web.sk_cancel')}
             </button>
           </div>

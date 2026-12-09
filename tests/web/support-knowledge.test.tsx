@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { onlineManager } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
   LearningCandidatesPage,
@@ -320,8 +321,13 @@ describe('the knowledge page', () => {
 });
 
 describe('the learning-candidate queue', () => {
-  function queue(mayReview = true, rows: unknown[] = [candidate()]) {
+  function queue(mayReview = true, rows: unknown[] = [candidate()], comparison: unknown = null) {
     const api = stubApi([
+      {
+        url: `/support-knowledge/candidates/${CANDIDATE_ID}/comparison`,
+        method: 'GET',
+        body: { comparison },
+      },
       { url: '/support-knowledge/candidates', method: 'GET', body: { candidates: rows } },
       {
         url: '/approve',
@@ -354,16 +360,52 @@ describe('the learning-candidate queue', () => {
     expect(calls(api, 'GET', 'state=PENDING')).toHaveLength(1);
   });
 
+  it('displays the related published body beside the proposal and leaves publishing to the reviewer', async () => {
+    const api = queue(true, [candidate()], {
+      articleId: ARTICLE_ID,
+      title: 'راهنمای فعلی',
+      body: 'متن تأییدشده برای این خطا',
+      differentApp: true,
+    });
+    expect(calls(api, 'GET', '/comparison')).toHaveLength(0);
+    await screen.findByText('پیشنهاد: اتصال در اندروید');
+    fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+    expect(await screen.findByText('متن تأییدشده برای این خطا')).toBeInTheDocument();
+    expect(screen.getByText(t('web.sk_candidate_different_app'))).toBeInTheDocument();
+    expect(calls(api, 'POST', '/approve')).toHaveLength(0);
+  });
+
   it('approve sends edit null and the version the reviewer read', async () => {
     const api = queue();
     await screen.findByText('پیشنهاد: اتصال در اندروید');
     fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+    expect(calls(api, 'POST', '/approve')).toHaveLength(0);
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', {
+      name: t('web.sk_approve'),
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     await waitFor(() => expect(calls(api, 'POST', '/approve')).toHaveLength(1));
     expect(calls(api, 'POST', '/approve')[0]!.body).toMatchObject({
       expectedVersion: 3,
       edit: null,
     });
     expect(calls(api, 'POST', '/approve')[0]!.url).toContain(CANDIDATE_ID);
+  });
+
+  it('cannot submit approval while the comparison request is paused offline', async () => {
+    const api = queue();
+    await screen.findByText('پیشنهاد: اتصال در اندروید');
+    onlineManager.setOnline(false);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+      expect(await screen.findByText(t('web.sk_comparison_loading'))).toBeInTheDocument();
+      const dialog = within(await screen.findByRole('dialog'));
+      expect(dialog.getByRole('button', { name: t('web.sk_approve') })).toBeDisabled();
+      expect(calls(api, 'POST', '/approve')).toHaveLength(0);
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it('edit then approve sends the EDITED text, not the proposal', async () => {
@@ -373,7 +415,9 @@ describe('the learning-candidate queue', () => {
     fireEvent.change(await screen.findByLabelText(t('web.sk_field_body')), {
       target: { value: 'متن بازبینی‌شده' },
     });
-    fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve_edited') }));
+    const confirm = screen.getByRole('button', { name: t('web.sk_approve_edited') });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     await waitFor(() => expect(calls(api, 'POST', '/approve')).toHaveLength(1));
     expect(calls(api, 'POST', '/approve')[0]!.body).toMatchObject({
       expectedVersion: 3,
@@ -417,6 +461,11 @@ describe('the learning-candidate queue', () => {
 
   it('the server’s sensitive-content refusal is shown as that', async () => {
     stubApi([
+      {
+        url: `/support-knowledge/candidates/${CANDIDATE_ID}/comparison`,
+        method: 'GET',
+        body: { comparison: null },
+      },
       { url: '/support-knowledge/candidates', method: 'GET', body: { candidates: [candidate()] } },
       {
         url: '/approve',
@@ -436,6 +485,11 @@ describe('the learning-candidate queue', () => {
     renderPage(<LearningCandidatesPage denied={false} mayReview />);
     await screen.findByText('پیشنهاد: اتصال در اندروید');
     fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', {
+      name: t('web.sk_approve'),
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     expect(await screen.findByText(t('web.sk_fault_sensitive'))).toBeInTheDocument();
   });
 

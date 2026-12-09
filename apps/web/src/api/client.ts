@@ -716,6 +716,7 @@ import {
   supportKnowledgeArticleViewSchema,
   supportKnowledgeRevisionViewSchema,
   supportLearningCandidateViewSchema,
+  supportLearningComparisonResultSchema,
   type SupportKnowledgeArticleState,
   type SupportKnowledgeArticleView,
   type SupportKnowledgeContent,
@@ -723,6 +724,7 @@ import {
   type SupportKnowledgeSource,
   type SupportLearningCandidateState,
   type SupportLearningCandidateView,
+  type SupportLearningComparison,
   // TB9: the knowledge build.
   SUPPORT_KNOWLEDGE_BUILD_ROUTES,
   supportKnowledgeBuildApplyResponseSchema,
@@ -5237,6 +5239,16 @@ export function fetchLearningCandidates(
     `${SUPPORT_KNOWLEDGE_ROUTES.candidates}${queryOf(filter)}`,
     listOf('candidates', supportLearningCandidateViewSchema),
   );
+}
+
+export async function fetchLearningComparison(
+  id: string,
+): Promise<SupportLearningComparison | null> {
+  const result = await authedGet(
+    SUPPORT_KNOWLEDGE_ROUTES.comparison(id),
+    supportLearningComparisonResultSchema,
+  );
+  return result.comparison;
 }
 
 /** Approve as proposed (`edit` null) or «edit then approve». `support_knowledge.review`. */
