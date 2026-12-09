@@ -10,13 +10,18 @@ describe('support provider text minimisation', () => {
     'Authorization: Basic c3ludGhldGljOmZpeHR1cmU=',
     'Basic c3ludGhldGljOmZpeHR1cmU=',
     `Basic ${Buffer.from('synthetic:fixtureA').toString('base64')}`,
+    `Basic ${Buffer.from('u:p').toString('base64')}`,
     'مصاحبه.ایران',
     'nexa.ایران',
     'https://مصاحبه.ایران:8443/sub/shortSyntheticFixture?key=sample#fragment',
     'مصاحبه.ایران/sub/shortSyntheticFixture',
     'https://synthetic:sample@مصاحبه.ایران/sub/shortSyntheticFixture',
     '//synthetic:sample@مصاحبه.ایران/sub/shortSyntheticFixture',
+    '(//synthetic:sample@مصاحبه.ایران/sub/shortSyntheticFixture)',
     'synthetic:sample@مصاحبه.ایران/sub/shortSyntheticFixture',
+    `https://synthetic:${'a'.repeat(200)}@مصاحبه.ایران/sub/shortSyntheticFixture`,
+    `//synthetic:${'a'.repeat(200)}@مصاحبه.ایران/sub/shortSyntheticFixture`,
+    `synthetic:${'a'.repeat(200)}@مصاحبه.ایران/sub/shortSyntheticFixture`,
     'Authorization: Bearer\r\n DryRunOnlyAbcDxyWzTest',
     'Authorization: Basic\n c3ludGhldGljOmZpeHR1cmU=',
   ])(
@@ -31,6 +36,11 @@ describe('support provider text minimisation', () => {
 
   it('keeps ordinary prose that uses the word basic', () => {
     const system = 'basic troubleshooting steps for openvpn';
+    expect(minimiseProviderText({ system, messages: [] })?.system).toBe(system);
+  });
+
+  it('preserves a delimiter run at the provider text limit', () => {
+    const system = '-'.repeat(96 * 1024);
     expect(minimiseProviderText({ system, messages: [] })?.system).toBe(system);
   });
 

@@ -158,11 +158,18 @@ function minimiseSystemText(
 const jwt = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/gu;
 const authorization =
   /\b(?:authorization[ \t]{0,4}:[ \t\r\n]{0,8}(?:basic|bearer)[ \t\r\n]{1,8}[A-Za-z0-9+/=._~%\-]+|bearer[ \t\r\n]{1,8}[A-Za-z0-9+/=._~%\-]{12,})(?![A-Za-z0-9+/=._~%\-])/giu;
-const standaloneBasic = /\bbasic[ \t\r\n]{1,8}([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9+/=])/giu;
-// Bare internationalised names are external addresses too. Ordinary Persian text and dotted
-// Latin app versions do not need to be removed by this rule.
-const internationalHost =
-  /(?<![\p{L}\p{N}-])(?:(?:[a-z][a-z0-9+.-]{0,20}:)?\/\/)?(?:[^\s/@<>"']{1,128}@)?(?=[\p{L}\p{N}.\u3002\uff61-]{0,253}[^\x00-\x7f.\u3002\uff61])(?:[\p{L}\p{N}][\p{L}\p{N}-]{0,62}[.\u3002\uff61]){1,8}[\p{L}]{2,63}(?![\p{L}\p{N}-])(?::[0-9]{1,5})?(?:[/?#][^\s<>"']*)?/giu;
+const standaloneBasic = /\bbasic[ \t\r\n]{1,8}([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])/giu;
+
+/** Read each locator once, including malformed or oversized userinfo and its full suffix. */
+function screenInternationalLocator(token: string): string {
+  const locator = token.replace(/^[([{«]+/u, '');
+  const authority =
+    locator.replace(/^(?:[a-z][a-z0-9+.-]{0,20}:)?\/\//iu, '').split(/[/?#]/u, 1)[0] ?? '';
+  const host = authority.slice(authority.lastIndexOf('@') + 1).replace(/[\u3002\uff61]/gu, '.');
+  const hasInternationalLabel =
+    /[^\x00-\x7f]/u.test(host) && /[\p{L}\p{N}][.-]*\.[\p{L}]{2}/u.test(host);
+  return hasInternationalLabel ? '[REDACTED:HOST]' : token;
+}
 
 function normalizeProviderText(text: string): string {
   return foldDigits(
@@ -223,7 +230,7 @@ function screenWithKnownValues(text: string, known: readonly RegExp[]) {
         ? '[REDACTED:SECRET]'
         : whole;
     })
-    .replace(internationalHost, '[REDACTED:HOST]');
+    .replace(/[^\s<>"']+/gu, screenInternationalLocator);
   for (const matcher of known) stripped = stripped.replace(matcher, '[REDACTED:SECRET]');
   const screened = scrubSensitive(stripped);
   return { text: screened.text, detected: screened.kinds.length > 0 || stripped !== normalized };
