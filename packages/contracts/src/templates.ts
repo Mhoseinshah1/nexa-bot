@@ -9612,6 +9612,27 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.support.ai_payment_provisioned_status',
+    description: 'The locally recorded paid and provisioned state of an owned service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'code',
+        type: 'STRING',
+        description: 'The payment’s tracking code.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'service',
+        type: 'STRING',
+        description: 'The provisioned service’s panel username.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.support.ai_payment_telegram_delivery_confirmed',
     description: 'Telegram delivery was recorded for this customer’s purchased service.',
     format: 'PLAIN_TEXT',

@@ -585,6 +585,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'integer' },
   },
+  'support.ai.payment_dispatch_checks': {
+    title: 'web.setting_support_ai_payment_dispatch_checks',
+    description: 'web.setting_support_ai_payment_dispatch_checks_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
   'support.ai.actions_enabled': {
     title: 'web.setting_support_ai_actions_enabled',
     description: 'web.setting_support_ai_actions_enabled_desc',

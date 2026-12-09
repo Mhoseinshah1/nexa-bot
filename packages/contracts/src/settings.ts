@@ -572,6 +572,7 @@ export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
   'support.ai.followup_invite_enabled': 'support_ai.auto_reply',
   'support.knowledge.cache_enabled': 'support_knowledge.review',
   'support.ai.ticket_payment_handoff_facts_enabled': 'support_ai.auto_reply',
+  'support.ai.payment_dispatch_checks': 'support_ai.auto_reply',
 };
 
 export const SETTINGS = [
@@ -1308,6 +1309,18 @@ export const SETTINGS = [
       'default (the owner\u2019s decision).',
     schema: z.boolean(),
     defaultValue: true,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'support.ai.payment_dispatch_checks',
+    description:
+      'Recheck the exact owned payment and refund facts before sending a queued support reply. Enable after the compatible Support AI reader release and owner acceptance.',
+    schema: z.boolean(),
+    defaultValue: false,
     zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
