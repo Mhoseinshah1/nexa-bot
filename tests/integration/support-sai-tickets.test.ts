@@ -1325,11 +1325,15 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(message?.body).not.toContain('RVW23456');
   });
 
-  it.each([false, true])(
-    'refuses a legacy ticket refund menu even when choice is preconfigured (early=%s)',
-    async (early) => {
+  it.each(['accepted', 'early', 'revoked after selection'])(
+    'uses a ticket refund choice only after its Telegram delivery (%s)',
+    async (scenario) => {
+      const early = scenario === 'early';
       await enable();
+      await setSetting('support.ai.actions_enabled', true);
+      await setSetting('support.ai.payment_dispatch_checks', true);
       await setSetting('support.ai.payment_selection_enabled', true);
+      tools = { ...tools, paymentDispatchChecks: true };
       const c = ctx.container;
       c.setInstallationTenant(tenantA.tenantId);
       await db().execute(sql`
@@ -1376,7 +1380,44 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       const callsBeforeSelection = calls;
       if (!early) await write(id, 'DKV23456');
       await tick();
-      expect(await aiMessages(id)).toHaveLength(1);
+      if (early) {
+        expect(await aiMessages(id)).toHaveLength(1);
+      } else {
+        expect(calls).toBe(callsBeforeSelection);
+        const second = (await aiMessages(id)).at(-1);
+        expect(second?.id).not.toBe(offer?.id);
+        expect(second?.body).toContain('DKV23456');
+        expect(second?.body).not.toMatch(/RVW23456|XTH23456|مبلغ و زمان تقریبی/u);
+        expect(second?.body).toContain('بازپرداخت');
+        if (scenario === 'revoked after selection') {
+          expect(
+            (
+              await db().execute(sql`
+            SELECT payment_dispatch_proof AS proof FROM support_ai_ticket_jobs
+            WHERE ticket_id = ${id} AND reply_message_id = ${second!.id}
+          `)
+            ).rows,
+          ).toEqual([
+            { proof: expect.objectContaining({ kind: 'REFUND_STATUS', choiceDerived: true }) },
+          ]);
+          await setSetting('support.ai.payment_selection_enabled', false);
+          await db().execute(sql`
+            UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+            WHERE kind = 'TICKET_REPLY' AND subject_id = ${second!.id}
+          `);
+          const beforeSend = telegramSent.length;
+          await c.customerNotificationLoop.tick();
+          expect(telegramSent).toHaveLength(beforeSend);
+          expect(
+            (
+              await db().execute(sql`
+            SELECT state, send_started_at FROM customer_notifications
+            WHERE kind = 'TICKET_REPLY' AND subject_id = ${second!.id}
+          `)
+            ).rows,
+          ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+        }
+      }
       await c.supportAssist.purgeExpired(tenantA, new Date(Date.now() + 11 * 60_000));
       expect(
         await count(

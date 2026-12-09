@@ -71,6 +71,7 @@ export function paymentStatusProof(
         readonly offer: { readonly customerId: string } | null;
       }
     | undefined,
+  choiceDerived = false,
 ): PaymentStatusProof | null {
   if (status === undefined) return null;
   if (status.offer?.customerId === status.customerId) {
@@ -82,7 +83,12 @@ export function paymentStatusProof(
     kind: status.refundInquiry ? 'REFUND_STATUS' : 'PAYMENT_STATUS',
     customerId: status.customerId,
     paymentId: status.paymentId,
+    ...(choiceDerived ? { choiceDerived: true } : {}),
   };
+}
+
+export function requiresPaymentSelection(proof: PaymentStatusProof): boolean {
+  return proof.kind === 'PAYMENT_OPTIONS' || proof.choiceDerived === true;
 }
 
 export function isPaymentStatusProof(proof: PaymentDispatchProof): proof is PaymentStatusProof {

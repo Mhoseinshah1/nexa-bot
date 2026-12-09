@@ -1,5 +1,6 @@
 import {
   paymentStatusProof,
+  requiresPaymentSelection,
   type PaymentStatusProof,
   type PaymentStatusDispatch,
   type PaymentReviewAtDispatch,
@@ -938,7 +939,7 @@ export class SupportTicketAiService {
         const paymentStatus = fresh.paymentStatus;
         paymentChoice = paymentStatus?.offer ?? null;
         if (dispatchChecks) {
-          paymentDispatchProof = paymentStatusProof(paymentStatus);
+          paymentDispatchProof = paymentStatusProof(paymentStatus, choice !== null);
         }
         if (
           paymentStatus?.overdueSummary != null &&
@@ -1287,6 +1288,7 @@ export class SupportTicketAiService {
     if (
       !tools.actions ||
       tools.paymentDispatchChecks !== true ||
+      (requiresPaymentSelection(proof) && tools.paymentSelection !== true) ||
       !(await this.enabled(scope, tx)) ||
       (await this.deps.configs.get(scope, tx)).config.mode !== 'AUTO_REPLY_SAFE'
     )
@@ -1365,7 +1367,7 @@ export class SupportTicketAiService {
       return null;
     const flags = await this.deps.facts.autoGuardFlags(scope, ticket.customerId, tx);
     if (!flags.identityLinked || flags.customerBlocked) return null;
-    const body = normalizeTicketText(`${facts}\n${note}`);
+    const body = normalizeTicketText(`${facts.body}\n${note}`);
     return body !== null && Array.from(body).length <= TICKET_MESSAGE_MAX_LENGTH ? body : null;
   }
 

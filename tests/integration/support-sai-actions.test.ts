@@ -1976,7 +1976,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     },
   );
 
-  it.each(['unchanged', 'expired', 'changed'])(
+  it.each(['unchanged', 'expired', 'changed', 'revoked after selection'])(
     'checks the queued Business payment menu before exposing any code (%s)',
     async (change) => {
       const c = ctx.container;
@@ -2031,7 +2031,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       });
       try {
         await c.businessOutboundLoop.tick();
-        if (change === 'unchanged') {
+        if (change === 'unchanged' || change === 'revoked after selection') {
           expect(send).toHaveBeenCalledOnce();
           expect(JSON.stringify(send.mock.calls)).toMatch(/FVD23456/u);
           expect(JSON.stringify(send.mock.calls)).toMatch(/TNP23456/u);
@@ -2042,12 +2042,75 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       } finally {
         send.mockRestore();
       }
+      const offered = change === 'unchanged' || change === 'revoked after selection';
       expect(
         (
           await db().execute(sql`SELECT state FROM business_outbound_messages
         WHERE conversation_id = ${id} AND origin = 'AUTO'`)
         ).rows,
-      ).toEqual([{ state: change === 'unchanged' ? 'DELIVERED' : 'SUPERSEDED' }]);
+      ).toEqual([{ state: offered ? 'DELIVERED' : 'SUPERSEDED' }]);
+      if (change === 'revoked after selection') {
+        messageSeq = Math.max(messageSeq, 912);
+        const beforeSelection = calls;
+        await turn('FVD23456');
+        expect(calls).toBe(beforeSelection);
+        expect(
+          (
+            await db().execute(sql`
+            SELECT payment_dispatch_proof AS proof FROM support_ai_jobs
+            WHERE conversation_id = ${id} AND kind = 'AUTO_DECISION'
+                ORDER BY created_at DESC LIMIT 1
+          `)
+          ).rows,
+        ).toEqual([
+          {
+            proof: {
+              version: 1,
+              kind: 'PAYMENT_STATUS',
+              customerId,
+              paymentId: first,
+              choiceDerived: true,
+            },
+          },
+        ]);
+        const settingKey = 'support.ai.payment_selection_enabled';
+        const current = await c.settingsService.get(tenantA, owner, settingKey);
+        await c.settingsService.set(tenantA, owner, {
+          key: settingKey,
+          value: false,
+          expectedVersion: current.version,
+          idempotencyKey: key('setting'),
+        });
+        const [queued] = (
+          await db().execute(sql`
+          UPDATE business_outbound_messages o SET next_attempt_at = '2000-01-01T00:00:00Z'::timestamptz
+          FROM support_ai_jobs j WHERE j.tenant_id = o.tenant_id AND j.sent_outbound_id = o.id
+            AND j.conversation_id = ${id} AND j.payment_dispatch_proof->>'choiceDerived' = 'true'
+            AND o.state = 'PENDING' RETURNING o.id
+        `)
+        ).rows;
+        expect(queued?.id).toBeTypeOf('string');
+        const revokedSend = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+          outcome: 'DELIVERED',
+          messageId: 913,
+          sentAt: null,
+        });
+        try {
+          await c.businessOutboundLoop.tick();
+          expect(revokedSend).not.toHaveBeenCalled();
+          expect(
+            (
+              await db().execute(sql`
+            SELECT state, failure_code, send_started_at, next_attempt_at
+            FROM business_outbound_messages WHERE id = ${queued!.id}
+          `)
+            ).rows,
+          ).toEqual([expect.objectContaining({ state: 'SUPERSEDED', send_started_at: null })]);
+        } finally {
+          revokedSend.mockRestore();
+        }
+        return;
+      }
       await c.supportAssist.purgeExpired(scopeA, new Date(Date.now() + 11 * 60_000));
       expect(
         (

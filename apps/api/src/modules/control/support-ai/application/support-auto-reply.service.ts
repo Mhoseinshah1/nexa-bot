@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
   paymentStatusProof,
+  requiresPaymentSelection,
   type PaymentStatusProof,
   type PaymentStatusDispatch,
   type PaymentServiceProof,
@@ -1592,7 +1593,7 @@ export class SupportAutoReplyService {
         const paymentStatus = fresh.paymentStatus;
         paymentChoice = paymentStatus?.offer ?? null;
         if (tools.paymentDispatchChecks === true) {
-          paymentDispatchProof = paymentStatusProof(paymentStatus);
+          paymentDispatchProof = paymentStatusProof(paymentStatus, choice !== null);
         }
         if (
           paymentStatus?.overdueSummary != null &&
@@ -1942,6 +1943,7 @@ export class SupportAutoReplyService {
     if (
       !tools.actions ||
       tools.paymentDispatchChecks !== true ||
+      (requiresPaymentSelection(proof) && tools.paymentSelection !== true) ||
       (await this.deps.configs.get(scope, tx)).config.mode !== 'AUTO_REPLY_SAFE'
     )
       return { kind: 'BLOCKED' };

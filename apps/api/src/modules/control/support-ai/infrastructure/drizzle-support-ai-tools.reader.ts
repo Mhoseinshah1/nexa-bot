@@ -384,11 +384,12 @@ export class SettingsSupportAiToolSettings implements SupportAiToolSettings {
   ) {}
 
   async read(scope: ScopeContext, tx?: unknown) {
-    const [actions, label, feedback, followupInvite, paymentDispatchChecks] = await Promise.all([
+    const [actions, label, feedback, followupInvite, paymentSelection, paymentDispatchChecks] = await Promise.all([
       this.settings.valueOf<boolean>(scope, SUPPORT_AI_ACTIONS_ENABLED_KEY, tx),
       this.settings.valueOf<boolean>(scope, SUPPORT_AI_LABEL_ENABLED_KEY, tx),
       this.settings.valueOf<boolean>(scope, SUPPORT_AI_FEEDBACK_ENABLED_KEY, tx),
       this.settings.valueOf<boolean>(scope, 'support.ai.followup_invite_enabled', tx),
+      this.settings.valueOf<boolean>(scope, 'support.ai.payment_selection_enabled', tx),
       this.settings.valueOf<boolean>(scope, 'support.ai.payment_dispatch_checks', tx),
     ]);
     return {
@@ -396,6 +397,9 @@ export class SettingsSupportAiToolSettings implements SupportAiToolSettings {
       label: label === true,
       feedback: feedback === true,
       ...(followupInvite === true ? { followupInvite: true } : {}),
+      ...(paymentSelection === true && paymentDispatchChecks === true
+        ? { paymentSelection: true }
+        : {}),
       ...(paymentDispatchChecks === true ? { paymentDispatchChecks: true } : {}),
     };
   }
