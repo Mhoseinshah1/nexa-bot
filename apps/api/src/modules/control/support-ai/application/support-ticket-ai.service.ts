@@ -220,16 +220,7 @@ export class SupportTicketAiService {
     if (job.claimedUntil == null) return;
     await this.deps.uow.run(scope, async (tx) => {
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return;
-      await this.deps.tickets.releaseLease(
-        scope,
-        job.id,
-        null,
-        this.deps.clock.now(),
-        tx,
-        job.attempts,
-        job.claimedUntil,
-        true,
-      );
+      await this.deps.tickets.releaseLease(scope, job, null, this.deps.clock.now(), tx, true);
     });
   }
 
@@ -424,6 +415,7 @@ export class SupportTicketAiService {
         messageId: job.triggerMessageId,
         attempts: job.attempts,
         claimedUntil: job.claimedUntil,
+        dispatchClaimToken: job.dispatchClaimToken,
       });
     }
 
@@ -708,12 +700,10 @@ export class SupportTicketAiService {
     return this.inJobTransaction(scope, async (tx, now) => {
       const released = await this.deps.tickets.releaseLease(
         scope,
-        job.id,
+        job,
         new Date(now.getTime() + SUPPORT_AI_JOB_RETRY_DELAY_MS),
         now,
         tx,
-        job.attempts,
-        job.claimedUntil ?? null,
       );
       if (!released) return 'GONE' as const;
       await this.deps.opsLog?.record(
@@ -1111,6 +1101,7 @@ export class SupportTicketAiService {
         {
           expectedAttempt: job.attempts,
           expectedClaimedUntil: job.claimedUntil,
+          expectedDispatchClaimToken: job.dispatchClaimToken,
           outcome,
           decision,
           provider: produced?.provider ?? null,
@@ -1239,6 +1230,7 @@ export class SupportTicketAiService {
       {
         expectedAttempt: job.attempts,
         expectedClaimedUntil: job.claimedUntil,
+        expectedDispatchClaimToken: job.dispatchClaimToken,
         outcome,
         decision: result?.decision ?? null,
         provider: result?.produced?.provider ?? null,
@@ -1333,6 +1325,7 @@ export class SupportTicketAiService {
       {
         expectedAttempt: job.attempts,
         expectedClaimedUntil: job.claimedUntil,
+        expectedDispatchClaimToken: job.dispatchClaimToken,
         outcome: failed.outcome,
         decision,
         provider: produced?.provider ?? null,
@@ -1530,16 +1523,7 @@ export class SupportTicketAiService {
       if ((await this.deps.tickets.lockAutoClaim(scope, job, tx)) === null) return 'GONE';
       const deferredAt = this.deps.clock.now();
       const retryAt = new Date(deferredAt.getTime() + randomInt(5_000, 15_001));
-      return (await this.deps.tickets.releaseLease(
-        scope,
-        job.id,
-        retryAt,
-        deferredAt,
-        tx,
-        job.attempts,
-        lease,
-        true,
-      ))
+      return (await this.deps.tickets.releaseLease(scope, job, retryAt, deferredAt, tx, true))
         ? 'DEFERRED'
         : 'GONE';
     });

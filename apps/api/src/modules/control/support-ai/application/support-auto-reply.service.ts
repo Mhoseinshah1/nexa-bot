@@ -838,6 +838,7 @@ export class SupportAutoReplyService {
         messageId: trigger.id,
         attempts: job.attempts,
         claimedUntil: job.claimedUntil,
+        dispatchClaimToken: job.dispatchClaimToken,
         business: { telegramId: trigger.telegramMessageId, version: trigger.contentVersion },
       });
     }
@@ -1396,12 +1397,10 @@ export class SupportAutoReplyService {
     return this.inJobTransaction(scope, job, undefined, async (tx, now) => {
       const released = await this.deps.jobs.releaseLease(
         scope,
-        job.id,
+        job,
         new Date(now.getTime() + SUPPORT_AI_JOB_RETRY_DELAY_MS),
         now,
         tx,
-        job.attempts,
-        job.claimedUntil ?? null,
       );
       if (!released) return 'GONE' as const;
       await this.deps.opsLog?.record(
@@ -1761,6 +1760,7 @@ export class SupportAutoReplyService {
         {
           expectedAttempt: job.attempts,
           expectedClaimedUntil: job.claimedUntil,
+          expectedDispatchClaimToken: job.dispatchClaimToken,
           state: 'SENT',
           outcome,
           decision,
@@ -1868,6 +1868,7 @@ export class SupportAutoReplyService {
       {
         expectedAttempt: job.attempts,
         expectedClaimedUntil: job.claimedUntil,
+        expectedDispatchClaimToken: job.dispatchClaimToken,
         state: 'SENT',
         outcome: 'sent_link',
         decision,
@@ -2202,6 +2203,7 @@ export class SupportAutoReplyService {
       {
         expectedAttempt: job.attempts,
         expectedClaimedUntil: job.claimedUntil,
+        expectedDispatchClaimToken: job.dispatchClaimToken,
         state: 'SENT',
         outcome,
         sentOutboundId: queued.row.id,
@@ -3055,6 +3057,7 @@ export class SupportAutoReplyService {
         {
           expectedAttempt: job.attempts,
           expectedClaimedUntil: job.claimedUntil,
+          expectedDispatchClaimToken: job.dispatchClaimToken,
           state: 'FAILED',
           outcome: failed.outcome,
           handoffReason: failed.reason,
@@ -3150,6 +3153,7 @@ export class SupportAutoReplyService {
       {
         expectedAttempt: job.attempts,
         expectedClaimedUntil: job.claimedUntil,
+        expectedDispatchClaimToken: job.dispatchClaimToken,
         state: 'DISCARDED',
         outcome,
         decision: result?.decision ?? null,
@@ -3184,16 +3188,7 @@ export class SupportAutoReplyService {
       if ((await this.deps.jobs.lockAutoClaim(scope, job, tx)) === null) return 'GONE';
       const deferredAt = this.deps.clock.now();
       const retryAt = new Date(deferredAt.getTime() + randomInt(5_000, 15_001));
-      return (await this.deps.jobs.releaseLease(
-        scope,
-        job.id,
-        retryAt,
-        deferredAt,
-        tx,
-        job.attempts,
-        lease,
-        true,
-      ))
+      return (await this.deps.jobs.releaseLease(scope, job, retryAt, deferredAt, tx, true))
         ? 'DEFERRED'
         : 'GONE';
     });

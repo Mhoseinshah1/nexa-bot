@@ -156,6 +156,7 @@ export interface LearningJobRecord {
   readonly outcome: SupportLearningJobOutcome | null;
   readonly attempts: number;
   readonly claimedUntil?: Date | null;
+  readonly dispatchClaimToken?: string | null;
   readonly candidateId: string | null;
   readonly createdAt: Date;
 }
@@ -261,6 +262,7 @@ function job(row: JobRow): LearningJobRecord {
     outcome: row.outcome as SupportLearningJobOutcome | null,
     attempts: row.attempts,
     claimedUntil: row.claimedUntil,
+    dispatchClaimToken: row.dispatchClaimToken,
     candidateId: row.candidateId,
     createdAt: row.createdAt,
   };
@@ -1147,6 +1149,7 @@ export class DrizzleSupportKnowledgeRepository {
           eq(supportLearningJobs.state, 'QUEUED'),
           eq(supportLearningJobs.attempts, job.attempts),
           eq(supportLearningJobs.claimedUntil, job.claimedUntil),
+          sql`${supportLearningJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${job.dispatchClaimToken ?? null}::uuid`,
           sql`${supportLearningJobs.attempts} > 0 AND ${supportLearningJobs.claimedUntil} > clock_timestamp()`,
         ),
       );
@@ -1164,6 +1167,7 @@ export class DrizzleSupportKnowledgeRepository {
           eq(supportLearningJobs.state, 'QUEUED'),
           eq(supportLearningJobs.attempts, job.attempts),
           eq(supportLearningJobs.claimedUntil, job.claimedUntil),
+          sql`${supportLearningJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${job.dispatchClaimToken ?? null}::uuid`,
         ),
       )
       .for('update');

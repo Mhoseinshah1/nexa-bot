@@ -318,100 +318,135 @@ describe('durable support assistant capacity', () => {
     }
   });
 
-  it('recovers Business and Learning claims whose shared dispatcher disappeared', async () => {
-    const c = context.container;
-    const db = c.database.db;
-    const asApp = context.applicationDatabase.db;
-    const ids = { uuid: randomUUID } as IdGenerator;
-    const [connectionId, conversationId, sourceId, businessId, learningId] = Array.from(
-      { length: 5 },
-      () => randomUUID(),
-    ) as [string, string, string, string, string];
-    await db.transaction(async (tx) => {
-      await tx.execute(sql`
+  it.each(['a crash', 'interrupted cleanup'] as const)(
+    'recovers Business and Learning claims after %s',
+    async (interruption) => {
+      const c = context.container;
+      const db = c.database.db;
+      const asApp = context.applicationDatabase.db;
+      const ids = { uuid: randomUUID } as IdGenerator;
+      const [connectionId, conversationId, sourceId, businessId, learningId] = Array.from(
+        { length: 5 },
+        () => randomUUID(),
+      ) as [string, string, string, string, string];
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`
         INSERT INTO telegram_business_connections (id, tenant_id, bot_instance_id,
           connection_id, owner_telegram_user_id, owner_user_chat_id, is_enabled, connected_at, last_confirmed_at)
         VALUES (${connectionId}, ${tenantA.tenantId}, ${SEED_IDS.botA1},
           ${connectionId}, '772000', '772000', true, now(), now())
       `);
-      await tx.execute(sql`
+        await tx.execute(sql`
         INSERT INTO business_conversations (id, tenant_id, bot_instance_id, owner_telegram_user_id,
           chat_id, connection_row_id, peer_telegram_user_id)
         VALUES (${conversationId}, ${tenantA.tenantId}, ${SEED_IDS.botA1},
           '772000', '772001', ${connectionId}, '772001')
       `);
-      await tx.execute(sql`
+        await tx.execute(sql`
         INSERT INTO business_messages (id, tenant_id, conversation_id, telegram_message_id,
           origin, kind, text, sent_at)
         VALUES (${sourceId}, ${tenantA.tenantId}, ${conversationId}, 1, 'HUMAN', 'TEXT', 'synthetic advice', now())
       `);
-      await tx.execute(sql`
+        await tx.execute(sql`
         INSERT INTO support_ai_jobs (id, tenant_id, conversation_id, kind, idempotency_key)
         VALUES (${businessId}, ${tenantA.tenantId}, ${conversationId}, 'ASSIST_DRAFT', 'business-crash')
       `);
-      await tx.execute(sql`
+        await tx.execute(sql`
         INSERT INTO support_learning_jobs (id, tenant_id, conversation_id, source_message_id, trigger, idempotency_key)
         VALUES (${learningId}, ${tenantA.tenantId}, ${conversationId}, ${sourceId}, 'HANDBACK', 'learning-crash')
       `);
-    });
-    const jobs = new DrizzleSupportAiJobRepository(asApp);
-    const learning = new DrizzleSupportKnowledgeRepository(asApp);
-    const workerOne = new SupportAiAttemptCapacity(first, ids, Buffer.alloc(32, 7));
-    const workerTwo = new SupportAiAttemptCapacity(second, ids, Buffer.alloc(32, 7));
-    const now = new Date();
-    const deadline = new Date(now.getTime() + 180_000);
-    const claim = (until: Date) =>
-      c.uow.run(tenantA, async (tx) => ({
-        business: await jobs.claimNext(tenantA, now, until, ['ASSIST_DRAFT'], tx),
-        learning: (await learning.claimDue(tenantA, now, until, 1, tx))[0] ?? null,
-      }));
-    let markClaimed!: () => void;
-    let resumeWorker!: () => void;
-    const claimed = new Promise<void>((resolve) => {
-      markClaimed = resolve;
-    });
-    const resume = new Promise<void>((resolve) => {
-      resumeWorker = resolve;
-    });
-    const earlier = workerOne.runDispatch(tenantA, async () => {
-      const owned = await claim(deadline);
-      expect(owned.business).toMatchObject({ id: businessId, attempts: 1 });
-      expect(owned.learning).toMatchObject({ id: learningId, attempts: 1 });
-      if (owned.business === null || owned.learning === null)
-        throw new Error('Expected both leases');
-      const { business, learning: lesson } = owned;
-      markClaimed();
-      await resume;
-      await c.uow.run(tenantA, async (tx) => {
-        expect(await jobs.lockDraftClaim(tenantA, business, tx)).toBeNull();
-        expect(await learning.lockLearningClaim(tenantA, lesson, tx)).toBeNull();
       });
-    });
-    try {
-      await Promise.race([
-        claimed,
-        earlier.then(() => {
-          throw new Error('Expected the original worker to enter dispatch');
-        }),
-      ]);
-      await db.execute(sql`
-        UPDATE support_ai_slots SET lease_until = clock_timestamp() - interval '1 second'
-        WHERE claim_token = (SELECT dispatch_claim_token FROM support_ai_jobs WHERE id = ${businessId})
-      `);
-      const replacement = vi.fn(async () => claim(new Date(deadline.getTime() + 1000)));
-      await workerTwo.runDispatch(tenantA, async () => {
-        expect(await replacement()).toMatchObject({
-          business: { id: businessId, attempts: 2 },
-          learning: { id: learningId, attempts: 2 },
+      const jobs = new DrizzleSupportAiJobRepository(asApp);
+      const learning = new DrizzleSupportKnowledgeRepository(asApp);
+      const workerOne = new SupportAiAttemptCapacity(first, ids, Buffer.alloc(32, 7));
+      const workerTwo = new SupportAiAttemptCapacity(second, ids, Buffer.alloc(32, 7));
+      const now = new Date();
+      const deadline = new Date(now.getTime() + 180_000);
+      const claim = (until: Date) =>
+        c.uow.run(tenantA, async (tx) => ({
+          business: await jobs.claimNext(tenantA, now, until, ['ASSIST_DRAFT'], tx),
+          learning: (await learning.claimDue(tenantA, now, until, 1, tx))[0] ?? null,
+        }));
+      let priorToken: string | null = null;
+      let markClaimed!: () => void;
+      let resumeWorker!: () => void;
+      const claimed = new Promise<void>((resolve) => {
+        markClaimed = resolve;
+      });
+      const resume = new Promise<void>((resolve) => {
+        resumeWorker = resolve;
+      });
+      const earlier = workerOne.runDispatch(tenantA, async () => {
+        const owned = await claim(deadline);
+        expect(owned.business).toMatchObject({ id: businessId, attempts: 1 });
+        expect(owned.learning).toMatchObject({ id: learningId, attempts: 1 });
+        if (owned.business === null || owned.learning === null)
+          throw new Error('Expected both leases');
+        const { business, learning: lesson } = owned;
+        priorToken = business.dispatchClaimToken ?? null;
+        expect(priorToken).toEqual(expect.any(String));
+        if (interruption === 'interrupted cleanup') {
+          await c.uow.run(tenantA, async (tx) => {
+            expect(await jobs.releaseLease(tenantA, business, null, now, tx, true)).toBe(true);
+            await learning.releaseInterruptedLearningClaim(tenantA, lesson, tx);
+          });
+        }
+        markClaimed();
+        await resume;
+        await c.uow.run(tenantA, async (tx) => {
+          expect(await jobs.lockDraftClaim(tenantA, business, tx)).toBeNull();
+          expect(await learning.lockLearningClaim(tenantA, lesson, tx)).toBeNull();
+          expect(await jobs.releaseLease(tenantA, business, null, now, tx, true)).toBe(false);
+          await learning.releaseInterruptedLearningClaim(tenantA, lesson, tx);
         });
-        expect(await claim(deadline)).toEqual({ business: null, learning: null });
       });
-      expect(replacement).toHaveBeenCalledOnce();
-    } finally {
-      resumeWorker();
-      await earlier;
-    }
-  });
+      try {
+        await Promise.race([
+          claimed,
+          earlier.then(() => {
+            throw new Error('Expected the original worker to enter dispatch');
+          }),
+        ]);
+        await db.execute(sql`
+        UPDATE support_ai_slots SET lease_until = clock_timestamp() - interval '1 second'
+        WHERE claim_token = ${priorToken}
+      `);
+        const expectedAttempts = interruption === 'interrupted cleanup' ? 1 : 2;
+        const replacement = vi.fn(() => claim(deadline));
+        await workerTwo.runDispatch(tenantA, async () => {
+          expect(await replacement()).toMatchObject({
+            business: { id: businessId, attempts: expectedAttempts },
+            learning: { id: learningId, attempts: expectedAttempts },
+          });
+          expect(await claim(deadline)).toEqual({ business: null, learning: null });
+        });
+        expect(replacement).toHaveBeenCalledOnce();
+        resumeWorker();
+        await earlier;
+        const { rows } = await db.execute(sql`
+        SELECT dispatch_claim_token, attempts, claimed_until > now() AS leased
+        FROM support_ai_jobs WHERE id = ${businessId}
+        UNION ALL
+        SELECT dispatch_claim_token, attempts, claimed_until > now() AS leased
+        FROM support_learning_jobs WHERE id = ${learningId}
+      `);
+        expect(rows).toHaveLength(2);
+        expect(rows).toEqual(
+          Array.from({ length: 2 }, () =>
+            expect.objectContaining({
+              dispatch_claim_token: expect.any(String),
+              attempts: expectedAttempts,
+              leased: true,
+            }),
+          ),
+        );
+        expect(rows.every((row) => row['dispatch_claim_token'] !== priorToken)).toBe(true);
+      } finally {
+        resumeWorker();
+        await earlier;
+      }
+    },
+  );
 
   it('lets only one overlapping claim acquire the installation slot', async () => {
     const claims = await Promise.all(

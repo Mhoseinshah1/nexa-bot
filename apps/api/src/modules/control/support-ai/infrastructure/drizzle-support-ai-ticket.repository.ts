@@ -62,6 +62,7 @@ export interface SupportAiTicketJobRecord {
   readonly epoch: number;
   readonly attempts: number;
   readonly claimedUntil?: Date | null;
+  readonly dispatchClaimToken?: string | null;
   readonly dueAt: Date;
   readonly createdAt: Date;
 }
@@ -100,6 +101,7 @@ export interface SupportAiTicketJobResult {
   /** Workers may finish only their own still-live claim. Enqueuers can supersede any claim. */
   readonly expectedAttempt?: number;
   readonly expectedClaimedUntil?: Date | null | undefined;
+  readonly expectedDispatchClaimToken?: string | null | undefined;
   readonly outcome: SupportAiAutoOutcome;
   readonly decision?: SupportAiDecision | null;
   readonly provider?: SupportAiProvider | null;
@@ -124,6 +126,7 @@ function toJob(row: JobRow): SupportAiTicketJobRecord {
     epoch: row.epoch,
     attempts: row.attempts,
     claimedUntil: row.claimedUntil,
+    dispatchClaimToken: row.dispatchClaimToken,
     dueAt: row.dueAt,
     createdAt: row.createdAt,
   };
@@ -172,6 +175,7 @@ export class DrizzleSupportAiTicketRepository {
       readonly messageId: string;
       readonly attempts: number;
       readonly claimedUntil: Date;
+      readonly dispatchClaimToken?: string | null | undefined;
     },
     tx: TransactionScope,
   ): Promise<boolean> {
@@ -189,6 +193,7 @@ export class DrizzleSupportAiTicketRepository {
           eq(table.state, 'QUEUED'),
           eq(table.attempts, proof.attempts),
           eq(table.claimedUntil, proof.claimedUntil),
+          sql`${table.dispatchClaimToken} IS NOT DISTINCT FROM ${proof.dispatchClaimToken ?? null}::uuid`,
         ),
       )
       .for('share');
@@ -522,6 +527,7 @@ export class DrizzleSupportAiTicketRepository {
           job.claimedUntil == null
             ? undefined
             : eq(supportAiTicketJobs.claimedUntil, job.claimedUntil),
+          sql`${supportAiTicketJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${job.dispatchClaimToken ?? null}::uuid`,
         ),
       )
       .for('update');
@@ -669,20 +675,20 @@ export class DrizzleSupportAiTicketRepository {
           ne(supportAiTicketJobs.state, 'QUEUED'),
           eq(supportAiTicketJobs.attempts, job.attempts),
           eq(supportAiTicketJobs.claimedUntil, job.claimedUntil),
+          sql`${supportAiTicketJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${job.dispatchClaimToken ?? null}::uuid`,
         ),
       );
   }
 
   async releaseLease(
     scope: ScopeContext,
-    id: string,
+    job: Pick<SupportAiTicketJobRecord, 'id' | 'attempts' | 'claimedUntil' | 'dispatchClaimToken'>,
     retryAt: Date | null,
     now: Date,
     tx: unknown,
-    expectedAttempt?: number,
-    expectedClaimedUntil?: Date | null,
     unusedAttempt = false,
   ): Promise<boolean> {
+    if (job.claimedUntil == null) return false;
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
       .update(supportAiTicketJobs)
@@ -695,17 +701,14 @@ export class DrizzleSupportAiTicketRepository {
       .where(
         and(
           eq(supportAiTicketJobs.tenantId, tenantId),
-          eq(supportAiTicketJobs.id, id),
+          eq(supportAiTicketJobs.id, job.id),
           eq(supportAiTicketJobs.state, 'QUEUED'),
-          expectedClaimedUntil == null
-            ? undefined
-            : eq(supportAiTicketJobs.claimedUntil, expectedClaimedUntil),
+          eq(supportAiTicketJobs.claimedUntil, job.claimedUntil),
+          sql`${supportAiTicketJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${job.dispatchClaimToken ?? null}::uuid`,
           unusedAttempt
             ? sql`${supportAiTicketJobs.attempts} > 0 AND ${supportAiTicketJobs.claimedUntil} > clock_timestamp()`
             : undefined,
-          expectedAttempt === undefined
-            ? undefined
-            : eq(supportAiTicketJobs.attempts, expectedAttempt),
+          eq(supportAiTicketJobs.attempts, job.attempts),
         ),
       )
       .returning({ id: supportAiTicketJobs.id });
@@ -754,6 +757,7 @@ export class DrizzleSupportAiTicketRepository {
             ? undefined
             : and(
                 eq(supportAiTicketJobs.attempts, result.expectedAttempt),
+                sql`${supportAiTicketJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${result.expectedDispatchClaimToken ?? null}::uuid`,
                 result.expectedClaimedUntil == null
                   ? undefined
                   : eq(supportAiTicketJobs.claimedUntil, result.expectedClaimedUntil),

@@ -317,16 +317,17 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
     expect(await foreignRows(forged, HOSTED_1)).toEqual(['customers']);
   });
 
-  it('retains tenant job rows without exporting live support payment claims', async () => {
+  it('retains tenant job rows without exporting live support payment or dispatch claims', async () => {
     const id = uuidv7Like();
     paymentProofJobId = id;
     const marker = JSON.stringify({ synthetic: 'archive-live-payment-claim' });
+    const dispatchToken = uuidv7Like();
     const seed = await owner.db.execute(sql`
       INSERT INTO support_ai_ticket_jobs (
         id, tenant_id, ticket_id, trigger_message_id, idempotency_key, due_at,
-        payment_choice, payment_dispatch_proof
+        payment_choice, payment_dispatch_proof, dispatch_claim_token
       )
-      SELECT ${id}, t.tenant_id, t.id, m.id, ${id}, now(), ${marker}::jsonb, ${marker}::jsonb
+      SELECT ${id}, t.tenant_id, t.id, m.id, ${id}, now(), ${marker}::jsonb, ${marker}::jsonb, ${dispatchToken}
       FROM tickets t
       JOIN ticket_messages m ON m.tenant_id = t.tenant_id AND m.ticket_id = t.id
       WHERE t.tenant_id = ${HOSTED_1}
@@ -356,17 +357,20 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
     if (table === undefined || row === undefined)
       throw new Error('Synthetic job was missing from the export.');
     expect(row[table.columns.indexOf('payment_choice')]).toBeNull();
+    expect(row[table.columns.indexOf('dispatch_claim_token')]).toBeNull();
     const projectedProof = row[table.columns.indexOf('payment_dispatch_proof')];
     expect(projectedProof).toBe('null');
     expect(readPaymentDispatchProof(JSON.parse(projectedProof!), false)).toEqual({
       kind: 'INVALID',
     });
     expect(parts.bytes).not.toContain('archive-live-payment-claim');
+    expect(parts.bytes).not.toContain(dispatchToken);
     const unchanged = await owner.db.execute(sql`
-      SELECT payment_choice::text AS proof
+      SELECT payment_choice::text AS proof, dispatch_claim_token
       FROM support_ai_ticket_jobs WHERE id = ${id}
     `);
     expect(unchanged.rows[0]?.['proof']).toContain('archive-live-payment-claim');
+    expect(unchanged.rows[0]?.['dispatch_claim_token']).toBe(dispatchToken);
   });
 
   it('refuses an export on a connection that bypasses row-level security', async () => {
@@ -720,11 +724,13 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       support_ai_ticket_jobs: archiveDigests.support_ai_ticket_jobs,
     });
     const proof = await target.owner.db.execute(sql`
-      SELECT payment_choice IS NULL AS "choiceCleared",
+      SELECT payment_choice IS NULL AS "choiceCleared", dispatch_claim_token IS NULL AS "dispatchCleared",
         payment_dispatch_proof IS NULL AS "sqlNull", payment_dispatch_proof::text AS "storedProof"
       FROM support_ai_ticket_jobs WHERE tenant_id = ${HOSTED_1} AND id = ${paymentProofJobId}
     `);
-    expect(proof.rows).toEqual([{ choiceCleared: true, sqlNull: false, storedProof: 'null' }]);
+    expect(proof.rows).toEqual([
+      { choiceCleared: true, dispatchCleared: true, sqlNull: false, storedProof: 'null' },
+    ]);
     expect(
       readPaymentDispatchProof(JSON.parse(String(proof.rows[0]?.['storedProof'])), false),
     ).toEqual({ kind: 'INVALID' });

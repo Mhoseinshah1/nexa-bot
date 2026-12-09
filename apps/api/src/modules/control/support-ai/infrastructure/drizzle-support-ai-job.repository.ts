@@ -69,6 +69,7 @@ export interface SupportAiJobRecord {
   readonly state: SupportAiJobState;
   readonly attempts: number;
   readonly claimedUntil?: Date | null;
+  readonly dispatchClaimToken?: string | null;
   readonly readyAt: Date | null;
   readonly failureCode: string | null;
   /** Why the AI produced nothing usable (`SUPPORT_AI_FAILURE_CLASSES`); null otherwise. */
@@ -123,6 +124,7 @@ function toRecord(row: Row): SupportAiJobRecord {
     state: row.state as SupportAiJobState,
     attempts: row.attempts,
     claimedUntil: row.claimedUntil,
+    dispatchClaimToken: row.dispatchClaimToken,
     readyAt: row.readyAt,
     failureCode: row.failureCode,
     failureClass: row.failureClass as SupportAiFailureClass | null,
@@ -265,6 +267,7 @@ export class DrizzleSupportAiJobRepository {
           eq(supportAiJobs.state, 'QUEUED'),
           eq(supportAiJobs.attempts, job.attempts),
           eq(supportAiJobs.claimedUntil, job.claimedUntil),
+          sql`${supportAiJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${job.dispatchClaimToken ?? null}::uuid`,
         ),
       )
       .for('update');
@@ -288,6 +291,7 @@ export class DrizzleSupportAiJobRepository {
           eq(supportAiJobs.state, 'QUEUED'),
           eq(supportAiJobs.attempts, job.attempts),
           job.claimedUntil == null ? undefined : eq(supportAiJobs.claimedUntil, job.claimedUntil),
+          sql`${supportAiJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${job.dispatchClaimToken ?? null}::uuid`,
         ),
       )
       .for('update');
@@ -964,14 +968,13 @@ export class DrizzleSupportAiJobRepository {
    */
   async releaseLease(
     scope: ScopeContext,
-    id: string,
+    job: Pick<SupportAiJobRecord, 'id' | 'attempts' | 'claimedUntil' | 'dispatchClaimToken'>,
     retryAt: Date | null,
     now: Date,
     tx: unknown,
-    expectedAttempt?: number,
-    expectedClaimedUntil?: Date | null,
     unusedAttempt = false,
   ): Promise<boolean> {
+    if (job.claimedUntil == null) return false;
     const tenantId = requireTenantId(scope);
     const rows = await exec(this.db, tx)
       .update(supportAiJobs)
@@ -984,15 +987,14 @@ export class DrizzleSupportAiJobRepository {
       .where(
         and(
           eq(supportAiJobs.tenantId, tenantId),
-          eq(supportAiJobs.id, id),
+          eq(supportAiJobs.id, job.id),
           eq(supportAiJobs.state, 'QUEUED'),
-          expectedClaimedUntil == null
-            ? undefined
-            : eq(supportAiJobs.claimedUntil, expectedClaimedUntil),
+          eq(supportAiJobs.claimedUntil, job.claimedUntil),
+          sql`${supportAiJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${job.dispatchClaimToken ?? null}::uuid`,
           unusedAttempt
             ? sql`${supportAiJobs.attempts} > 0 AND ${supportAiJobs.claimedUntil} > clock_timestamp()`
             : undefined,
-          expectedAttempt === undefined ? undefined : eq(supportAiJobs.attempts, expectedAttempt),
+          eq(supportAiJobs.attempts, job.attempts),
         ),
       )
       .returning({ id: supportAiJobs.id });
@@ -1183,6 +1185,7 @@ export class DrizzleSupportAiJobRepository {
       /** Workers may finish only their own still-live claim. Enqueuers can supersede any claim. */
       readonly expectedAttempt?: number;
       readonly expectedClaimedUntil?: Date | null | undefined;
+      readonly expectedDispatchClaimToken?: string | null | undefined;
       readonly state: 'SENT' | 'DISCARDED' | 'FAILED';
       readonly outcome: SupportAiAutoOutcome;
       readonly handoffReason?: BusinessHandoffReason | null;
@@ -1249,6 +1252,7 @@ export class DrizzleSupportAiJobRepository {
             ? undefined
             : and(
                 eq(supportAiJobs.attempts, result.expectedAttempt),
+                sql`${supportAiJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${result.expectedDispatchClaimToken ?? null}::uuid`,
                 result.expectedClaimedUntil == null
                   ? undefined
                   : eq(supportAiJobs.claimedUntil, result.expectedClaimedUntil),
@@ -1383,6 +1387,7 @@ export class DrizzleSupportAiJobRepository {
           ne(supportAiJobs.state, 'QUEUED'),
           eq(supportAiJobs.attempts, job.attempts),
           eq(supportAiJobs.claimedUntil, job.claimedUntil),
+          sql`${supportAiJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${job.dispatchClaimToken ?? null}::uuid`,
         ),
       );
   }
@@ -1408,7 +1413,13 @@ export class DrizzleSupportAiJobRepository {
     const tenantId = requireTenantId(scope);
     const rows = await exec(this.db, tx)
       .update(supportAiJobs)
-      .set({ state: 'FAILED', failureCode: 'job.unclaimed', claimedUntil: null, updatedAt: now })
+      .set({
+        state: 'FAILED',
+        failureCode: 'job.unclaimed',
+        claimedUntil: null,
+        dispatchClaimToken: null,
+        updatedAt: now,
+      })
       .where(
         and(
           eq(supportAiJobs.tenantId, tenantId),

@@ -57,6 +57,7 @@ export interface TroubleshootingJobProof {
   readonly messageId: string;
   readonly attempts: number;
   readonly claimedUntil: Date | null | undefined;
+  readonly dispatchClaimToken?: string | null | undefined;
   readonly business?: { readonly telegramId: number; readonly version: number };
 }
 
@@ -165,6 +166,7 @@ export class DrizzleSupportTroubleshootingRepository {
                 eq(supportAiJobs.state, 'QUEUED'),
                 eq(supportAiJobs.attempts, proof.attempts),
                 eq(supportAiJobs.claimedUntil, claimedUntil),
+                sql`${supportAiJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${proof.dispatchClaimToken ?? null}::uuid`,
               ),
             )
             .for('share');

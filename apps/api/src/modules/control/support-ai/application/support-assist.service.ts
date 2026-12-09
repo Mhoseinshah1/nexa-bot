@@ -689,16 +689,7 @@ export class SupportAssistService {
     if (job.claimedUntil == null) return;
     await this.deps.uow.run(scope, async (tx) => {
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return;
-      await this.deps.jobs.releaseLease(
-        scope,
-        job.id,
-        null,
-        this.deps.clock.now(),
-        tx,
-        job.attempts,
-        job.claimedUntil,
-        true,
-      );
+      await this.deps.jobs.releaseLease(scope, job, null, this.deps.clock.now(), tx, true);
     });
   }
 
