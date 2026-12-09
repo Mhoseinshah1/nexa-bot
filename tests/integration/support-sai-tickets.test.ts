@@ -1369,11 +1369,13 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(message?.body).not.toContain('RVW23456');
   });
 
-  it('resolves a bare code only from the delivered ticket refund choice without a model call', async () => {
-    await enable();
-    const c = ctx.container;
-    c.setInstallationTenant(tenantA.tenantId);
-    await db().execute(sql`
+  it.each([false, true])(
+    'uses a ticket refund choice only after its Telegram delivery (early=%s)',
+    async (early) => {
+      await enable();
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      await db().execute(sql`
       INSERT INTO payments
         (id, tenant_id, customer_id, method, state, amount, currency, reference, code, created_at, resolved_at)
       VALUES
@@ -1384,34 +1386,46 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
         (${c.ids.uuid()}, ${SEED_IDS.tenantA}, ${strangerId}, 'MANUAL_TRANSFER', 'PENDING',
           250000, 'IRT', 'ticket-choice-foreign', 'XTH23456', NOW(), NULL)
     `);
-    const status = {
-      ...answer,
-      topic: 'PAYMENT_STATUS',
-      replyText: 'وضعیت ثبت‌شده:',
-      action: { kind: 'PAYMENT_STATUS', target: '' },
-    };
-    const id = await run('وضعیت بازپرداخت من چیه؟', status);
-    const [offer] = await aiMessages(id);
-    expect(offer?.body).toContain('DKV23456');
-    expect(offer?.body).toContain('RVW23456');
-    expect(offer?.body).toContain('مبلغ و زمان تقریبی');
-    expect(offer?.body).not.toContain('XTH23456');
-    await db().execute(sql`
+      const status = {
+        ...answer,
+        topic: 'PAYMENT_STATUS',
+        replyText: 'وضعیت ثبت‌شده:',
+        action: { kind: 'PAYMENT_STATUS', target: '' },
+      };
+      const id = await run('وضعیت بازپرداخت من چیه؟', status);
+      const [offer] = await aiMessages(id);
+      expect(offer?.body).toContain('DKV23456');
+      expect(offer?.body).toContain('RVW23456');
+      expect(offer?.body).toContain('مبلغ و زمان تقریبی');
+      expect(offer?.body).not.toContain('XTH23456');
+      if (early) await write(id, 'DKV23456');
+      await db().execute(sql`
       UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
       WHERE kind = 'TICKET_REPLY' AND subject_id = ${offer!.id}
     `);
-    await c.customerNotificationLoop.tick();
-    expect(telegramSent.some(({ body }) => String(body.text).includes('DKV23456'))).toBe(true);
-    const callsBeforeSelection = calls;
-    await write(id, 'DKV23456');
-    await tick();
-    expect(calls).toBe(callsBeforeSelection);
-    const second = (await aiMessages(id)).at(-1);
-    expect(second?.id).not.toBe(offer?.id);
-    expect(second?.body).toContain('DKV23456');
-    expect(second?.body).not.toMatch(/RVW23456|XTH23456|مبلغ و زمان تقریبی/u);
-    expect(second?.body).toContain('بازپرداخت');
-  });
+      await c.customerNotificationLoop.tick();
+      expect(telegramSent.some(({ body }) => String(body.text).includes('DKV23456'))).toBe(true);
+      const callsBeforeSelection = calls;
+      if (!early) await write(id, 'DKV23456');
+      await tick();
+      if (early) {
+        expect(await aiMessages(id)).toHaveLength(1);
+      } else {
+        expect(calls).toBe(callsBeforeSelection);
+        const second = (await aiMessages(id)).at(-1);
+        expect(second?.id).not.toBe(offer?.id);
+        expect(second?.body).toContain('DKV23456');
+        expect(second?.body).not.toMatch(/RVW23456|XTH23456|مبلغ و زمان تقریبی/u);
+        expect(second?.body).toContain('بازپرداخت');
+      }
+      await c.supportAssist.purgeExpired(tenantA, new Date(Date.now() + 11 * 60_000));
+      expect(
+        await count(
+          sql`SELECT count(*)::int AS n FROM support_ai_ticket_jobs WHERE payment_choice IS NOT NULL`,
+        ),
+      ).toBe(0);
+    },
+  );
 
   it.each([
     { topic: 'PAYMENT_STATUS', decision: 'REPLY', paymentState: 'PENDING' },

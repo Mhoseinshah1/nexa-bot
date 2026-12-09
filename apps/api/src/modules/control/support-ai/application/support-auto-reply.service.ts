@@ -637,7 +637,6 @@ export class SupportAutoReplyService {
             scope,
             job,
             paymentChoiceDecision(
-              tool.extra,
               tool.paymentStatus.needsReference && !asksForOlderPayments(trigger.text),
             ),
             null,
@@ -1368,6 +1367,7 @@ export class SupportAutoReplyService {
             flags,
             // Phase 4 PR-3: the switch as it is NOW, read in this transaction.
             actionsEnabled: tools.actions,
+            serverRenderedPayment: extra.paymentChoiceSelection === true,
             ...grounding,
             clarifyingStreak: await this.deps.jobs.clarifyingStreak(
               scope,

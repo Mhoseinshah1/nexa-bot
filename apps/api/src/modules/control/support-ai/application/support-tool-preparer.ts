@@ -252,6 +252,11 @@ export class SupportToolPreparer {
   ): Promise<PreparedTool | null> {
     if (customerId === null || this.deps.reader === undefined) return null;
     if (choice !== undefined && choice.customerId !== customerId) return null;
+    if (
+      choice === undefined &&
+      paymentReferencesFrom(customerText, { referenceOnly: true }).codes.length > 0
+    )
+      return null;
     const paging = choice !== undefined && asksForOlderPayments(customerText);
     if (paging && choice.olderAfter == null) return null;
     const selection = paymentReferencesFrom(customerText, { referenceOnly: choice !== undefined });
