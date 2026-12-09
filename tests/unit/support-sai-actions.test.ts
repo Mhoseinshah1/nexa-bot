@@ -404,6 +404,29 @@ describe('check-before-handoff', () => {
       supplied: true,
       codes: ['ABC23456'],
     });
+    expect(paymentReferencesFrom('پرداخت کردم، کد پیگیری پرداخت: ABC23456')).toEqual({
+      supplied: true,
+      codes: ['ABC23456'],
+    });
+    expect(paymentReferencesFrom('کد پیگیری پرداخت: ABC23456', { referenceOnly: true })).toEqual({
+      supplied: true,
+      codes: ['ABC23456'],
+    });
+    expect(
+      paymentReferencesFrom('کد پیگیری پرداخت: ABC23456. شارژم کم شد', { referenceOnly: true }),
+    ).toEqual({ supplied: true, codes: [] });
+    expect(paymentReferencesFrom('پرداخت کردم، کد پیگیری پرداخت: ۱۲۳۴')).toEqual({
+      supplied: true,
+      codes: [],
+    });
+    expect(paymentReferencesFrom('پرداخت کردم، کد پیگیری پرداخت:')).toEqual({
+      supplied: true,
+      codes: [],
+    });
+    expect(paymentReferencesFrom('پرداخت کردم، کد پیگیری پرداخت: ABC23456-1')).toEqual({
+      supplied: true,
+      codes: [],
+    });
     expect(paymentReferencesFrom('پرداخت کردم، 250000 تومان')).toEqual({
       supplied: false,
       codes: [],

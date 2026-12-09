@@ -783,7 +783,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
     const id = await turn('پرداخت کردم ولی سرویس نیومد');
     await deliver();
-    await turn('DKV23456');
+    await turn('کد پیگیری پرداخت: DKV23456');
     await deliver();
     expect(await outcomes(id)).toEqual(['sent_payment_ask', 'sent_payment_delivered']);
     expect(transport.sent.at(-1)?.text).toContain(service.url);
@@ -799,7 +799,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     `);
     await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
 
-    const id = await turn('پرداخت کردم ولی سرویس نیومد، کد پیگیری DKV23456');
+    const id = await turn('پرداخت کردم ولی سرویس نیومد، کد پیگیری پرداخت: DKV23456');
     await deliver();
 
     expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
@@ -817,6 +817,20 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(text).toContain('FVD23456');
     expect(text).toContain('ناموفق');
     expect(text).not.toContain('در حال بررسی است');
+    expect(calls).toBe(0);
+  });
+
+  it('does not substitute another payment for a malformed explicit reference', async () => {
+    const service = await liveService();
+    await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+
+    const id = await turn('پرداخت کردم ولی سرویس نیومد، کد پیگیری پرداخت: ۱۲۳۴');
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent_payment_ask']);
+    const text = transport.sent.map((message) => message.text).join('\n');
+    expect(text).not.toContain('DKV23456');
+    expect(text).not.toContain(service.url);
     expect(calls).toBe(0);
   });
 
