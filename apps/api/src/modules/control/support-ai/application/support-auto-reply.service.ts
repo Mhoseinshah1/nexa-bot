@@ -138,6 +138,7 @@ export interface SupportAutoEnqueuerDeps {
     DrizzleSupportAiJobRepository,
     | 'insertAuto'
     | 'queuedAuto'
+    | 'hasUnstartedReplyForEdit'
     | 'finishAuto'
     | 'findByIdempotencyKey'
     | 'insertAutoDraft'
@@ -163,11 +164,9 @@ export interface SupportAutoEnqueuerDeps {
  *   conversation (a partial unique index is the backstop).
  * - **Idempotent on the message.** The job's key names the message and its content version; a
  *   redelivered message enqueues nothing.
- * - An edit re-enqueues ONLY while the conversation still has a pending job AND the edit is of
- *   that job's own trigger (the edit changes what is about to be answered). An edit of an
- *   already-answered message starts nothing, and an edit of an OLDER message while a job is
- *   pending leaves the job on its newer trigger — re-targeting it would answer the older
- *   message (substitute review of PR #202). The pending job reads the edited transcript anyway.
+ * - An edit replaces its pending job or a reply to the newest inbound that has not started
+ *   sending. Edits to older or already delivered messages start nothing. A pending job for
+ *   a newer message keeps its trigger and reads the edited transcript (review of PR #202).
  * - The settle delay (TB4 config, 3–30 s, default 6 s) is MITIGATION ONLY. The authority is
  *   the captured epoch, checked again before the provider call, when the lane row is enqueued,
  *   and at TB2's final send check.
@@ -242,7 +241,32 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
     const key = autoJobKey(conversation.id, input.telegramMessageId, input.contentVersion);
     if ((await this.deps.jobs.findByIdempotencyKey(scope, key, tx)) !== null) return;
     const pending = await this.deps.jobs.queuedAuto(scope, conversation.id, tx);
-    if (input.edited && pending === null) return;
+    if (input.edited && pending === null) {
+      const newest = (
+        await this.deps.dispatch?.messages.recent(
+          scope,
+          conversation.id,
+          SUPPORT_TRANSCRIPT_READ_LINES,
+          tx,
+        )
+      )?.findLast((message) => message.origin === 'INBOUND');
+      if (
+        newest?.telegramMessageId !== input.telegramMessageId ||
+        newest.contentVersion !== input.contentVersion ||
+        newest.deletedAt !== null ||
+        !(await this.deps.jobs.hasUnstartedReplyForEdit(
+          scope,
+          {
+            conversationId: conversation.id,
+            epoch: conversation.controlEpoch,
+            telegramMessageId: input.telegramMessageId,
+            version: input.contentVersion,
+          },
+          tx,
+        ))
+      )
+        return;
+    }
     if (
       input.edited &&
       pending !== null &&
