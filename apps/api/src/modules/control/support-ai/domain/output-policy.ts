@@ -32,6 +32,10 @@ export type OutputPolicyViolation = 'link' | 'number' | 'handle' | 'promise' | '
 const PRIVACY_MARKER =
   /\[\s*(?:REDACTED(?:\s*:[A-Z_]{1,24})?|(?:CARD|PHONE|EMAIL|SUBLINK|CONFIG|SECRET|HOST)\s*_\s*K?\d{1,4})\s*\]/iu;
 
+export function containsProviderPrivacyMarker(text: string): boolean {
+  return PRIVACY_MARKER.test(normaliseForPolicy(text).replace(/\p{Cf}/gu, ''));
+}
+
 export type OutputPolicyVerdict =
   { readonly ok: true } | { readonly ok: false; readonly violation: OutputPolicyViolation };
 
@@ -218,10 +222,10 @@ export function checkOutputPolicy(
   allowance: OutputPolicyAllowance,
   now: Date,
 ): OutputPolicyVerdict {
-  const reply = normaliseForPolicy(raw);
-  if (PRIVACY_MARKER.test(reply.replace(/\p{Cf}/gu, ''))) {
+  if (containsProviderPrivacyMarker(raw)) {
     return { ok: false, violation: 'privacy_marker' };
   }
+  const reply = normaliseForPolicy(raw);
   let rest = reply;
   // 1. Links and emails.
   for (const match of reply.matchAll(LINK_PATTERN)) {
