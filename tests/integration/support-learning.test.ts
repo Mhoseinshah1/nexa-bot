@@ -310,7 +310,6 @@ describe('controlled learning (TB8)', () => {
   });
 
   it('shows a related approved body only to the reviewer and keeps it independent of approval', async () => {
-    const { candidate } = await pendingCandidate();
     const knowledge = ctx.container.supportKnowledge;
     const article = await knowledge.createArticle(tenantA, owner, {
       idempotencyKey: key('comparison-approved'),
@@ -322,11 +321,17 @@ describe('controlled learning (TB8)', () => {
       publish: false,
       content: { title: 'پیش‌نویس خصوصی', body: lesson.body, category: 'APPS', tags: [] },
     });
+    const { candidate } = await pendingCandidate();
     await expectCode(
       knowledge.comparison(tenantA, support, candidate.id),
       'platform.permission_denied',
     );
     expect(await knowledge.comparison(tenantB, ownerB, candidate.id)).toBeNull();
+    expect(candidate).toMatchObject({
+      relatedArticleId: article.id,
+      contradictionFlag: false,
+      replacesArticleId: null,
+    });
     expect(await knowledge.comparison(tenantA, owner, candidate.id)).toMatchObject({
       articleId: article.id,
       differentApp: false,
@@ -488,6 +493,8 @@ describe('controlled learning (TB8)', () => {
       rejectReason: 'SENSITIVE_CONTENT',
       sensitiveKinds: ['CARD', 'USERNAME'],
       articleId: null,
+      relatedArticleId: null,
+      contradictionFlag: false,
     });
     const raw = await ctx.container.database.db.execute(
       sql`SELECT title, body, rationale, tags::text AS tags, source_refs::text AS refs FROM support_learning_candidates`,
@@ -963,6 +970,121 @@ describe('controlled learning (TB8)', () => {
     expect(all).toHaveLength(1);
     expect(all[0]).toMatchObject({ title: lesson.title, sourceCount: 2 });
   });
+
+  it('links a clean same-body lesson under a different title and keeps a sensitive one rejected', async () => {
+    const { candidate } = await pendingCandidate();
+    next = { ...next, output: { ...lesson, title: 'تنظیمات دستگاه مشتری' } } as SupportAiOutcome;
+    const clean = await conversationWithReply(
+      scopeA,
+      BOT,
+      support,
+      '7000018',
+      'پاسخ راهنما دوباره ارائه شد.',
+    );
+    await handBack(scopeA, support, clean.conversationId);
+    await loop.tick();
+    let all = await ctx.container.supportKnowledge.listCandidates(tenantA, owner, {});
+    expect(all).toMatchObject([{ id: candidate.id, state: 'PENDING', sourceCount: 2 }]);
+
+    next = {
+      ...next,
+      output: { ...lesson, body: `${lesson.body} password is synthetic-test-value987` },
+    } as SupportAiOutcome;
+    const sensitive = await conversationWithReply(
+      scopeA,
+      BOT,
+      support,
+      '7000019',
+      'یک پاسخ دیگر در گفت‌وگو.',
+    );
+    await handBack(scopeA, support, sensitive.conversationId);
+    await loop.tick();
+    all = await ctx.container.supportKnowledge.listCandidates(tenantA, owner, {});
+    expect(all).toHaveLength(2);
+    expect(all.find((entry) => entry.id === candidate.id)).toMatchObject({
+      state: 'PENDING',
+      sourceCount: 2,
+    });
+    expect(all.find((entry) => entry.state === 'REJECTED')).toMatchObject({
+      rejectReason: 'SENSITIVE_CONTENT',
+      sourceCount: 1,
+      relatedArticleId: null,
+    });
+  });
+
+  it('keeps distinct advice when similar instructions have opposite meaning', async () => {
+    const body =
+      'Do not enable automatic reconnect when the network changes. Check the connection.';
+    next = { ...next, output: { ...lesson, body } } as SupportAiOutcome;
+    const { candidate } = await pendingCandidate();
+    next = {
+      ...next,
+      output: {
+        ...lesson,
+        title: 'تنظیمات دستگاه مشتری',
+        body: body.replace('Do not enable', 'Enable'),
+      },
+    } as SupportAiOutcome;
+    const other = await conversationWithReply(scopeA, BOT, support, '7000098', 'راهنمای اتصال.');
+    await handBack(scopeA, support, other.conversationId);
+    await loop.tick();
+    const pending = await ctx.container.supportKnowledge.listCandidates(tenantA, owner, {
+      state: 'PENDING',
+    });
+    expect(pending).toHaveLength(2);
+    expect(pending.find((entry) => entry.id === candidate.id)).toMatchObject({ sourceCount: 1 });
+    expect(pending.find((entry) => entry.id !== candidate.id)).toMatchObject({ sourceCount: 1 });
+  });
+
+  it.each(['approve', 'purge'] as const)(
+    'keeps a fresh same-body source separate if the original changes after the read (%s)',
+    async (action) => {
+      const { candidate } = await pendingCandidate();
+      const knowledge = ctx.container.supportKnowledge;
+      let approvedArticleId: string | null = null;
+      class Racing extends DrizzleSupportKnowledgeRepository {
+        override async recentDedupeCandidates(
+          ...args: Parameters<DrizzleSupportKnowledgeRepository['recentDedupeCandidates']>
+        ) {
+          const rows = await super.recentDedupeCandidates(...args);
+          if (action === 'approve') {
+            const approved = await knowledge.approveCandidate(tenantA, owner, candidate.id, {
+              idempotencyKey: key('race-body-approve'),
+              expectedVersion: candidate.version,
+              edit: null,
+            });
+            approvedArticleId = approved.articleId;
+          } else {
+            await ctx.container.database.db.execute(
+              sql`UPDATE support_learning_candidates SET created_at = now() - interval '31 days'
+                  WHERE id = ${candidate.id}`,
+            );
+            expect(await learning.purge(tenantA, ctx.container.clock.now())).toBe(1);
+          }
+          return rows;
+        }
+      }
+      next = { ...next, output: { ...lesson, title: 'تنظیمات دستگاه مشتری' } } as SupportAiOutcome;
+      const other = await conversationWithReply(scopeA, BOT, support, '7000097', 'راهنمای اتصال.');
+      await handBack(scopeA, support, other.conversationId);
+      const now = ctx.container.clock.now();
+      expect(
+        await makeLearning(new Racing(ctx.container.database.db)).runDue(scopeA, {
+          now,
+          leaseUntil: new Date(now.getTime() + 60_000),
+          limit: 5,
+        }),
+      ).toEqual({ learning_candidate_created: 1 });
+      const all = await knowledge.listCandidates(tenantA, owner, {});
+      expect(all).toHaveLength(2);
+      expect(all.find((entry) => entry.id === candidate.id)).toMatchObject({ sourceCount: 1 });
+      expect(all.find((entry) => entry.id !== candidate.id)).toMatchObject({
+        sourceCount: 1,
+        replacesArticleId: null,
+        relatedArticleId: approvedArticleId,
+      });
+    },
+  );
 
   it('the retention purges the title, body, rationale and tags of candidates never approved', async () => {
     const { candidate } = await pendingCandidate();
@@ -1646,12 +1768,12 @@ describe('controlled learning (TB8)', () => {
   });
   it('review of PR #367: a candidate decided between the duplicate read and the merge is not merged into', async () => {
     const { candidate } = await pendingCandidate();
-    // The reviewer rejects it AFTER the learning pass read the titles, BEFORE it merges.
+    // The reviewer rejects it AFTER the learning pass read the candidates, BEFORE it merges.
     class Racing extends DrizzleSupportKnowledgeRepository {
-      override async recentTitles(
-        ...args: Parameters<DrizzleSupportKnowledgeRepository['recentTitles']>
+      override async recentDedupeCandidates(
+        ...args: Parameters<DrizzleSupportKnowledgeRepository['recentDedupeCandidates']>
       ) {
-        const rows = await super.recentTitles(...args);
+        const rows = await super.recentDedupeCandidates(...args);
         await ctx.container.supportKnowledge.rejectCandidate(tenantA, owner, candidate.id, {
           idempotencyKey: key('race-reject'),
           expectedVersion: candidate.version,
