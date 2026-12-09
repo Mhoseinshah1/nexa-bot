@@ -126,6 +126,16 @@ export interface SupportServiceCardFact {
  * are unreachable from here by construction.
  */
 export interface SupportKnowledgeReader {
+  generationForContext?(scope: TenantContext): Promise<bigint>;
+  activeForContextIds?(
+    scope: TenantContext,
+    ids: readonly string[],
+  ): Promise<readonly KnowledgeArticleFact[]>;
+  prefilterForContext?(
+    scope: TenantContext,
+    terms: readonly string[],
+    limit: number,
+  ): Promise<readonly KnowledgeArticleFact[]>;
   activeForContext(
     scope: TenantContext,
     limit: number,

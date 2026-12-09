@@ -8595,7 +8595,8 @@ export function createContainer(
         const jobId = row.idempotencyKey.match(
           /^support-ai:auto(?:-followup)?:([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/iu,
         )?.[1];
-        if (jobId === undefined) return true;
+        if (jobId === undefined)
+          return !row.idempotencyKey.toLowerCase().startsWith('support-ai:auto');
         const job = await supportAiJobs.autoJobOfOutbound(scope, row.id, tx, jobId);
         return (
           job !== null &&

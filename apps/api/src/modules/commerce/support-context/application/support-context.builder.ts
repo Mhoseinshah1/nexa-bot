@@ -50,9 +50,12 @@ import {
 import {
   selectRelevantKnowledge,
   knowledgePlatformCompatible,
+  prepareKnowledgeSnapshot,
+  safeKnowledgePrefilterTerms,
   weightedQueryTerms,
   type KnowledgeQuery,
 } from '../domain/knowledge-relevance.js';
+import { KNOWLEDGE_CACHE_TENANT_BYTES, SupportKnowledgeCache } from './support-knowledge-cache.js';
 import type { SupportCatalogue, SupportCatalogueReader } from './support-catalogue.js';
 import type {
   KnowledgeArticleFact,
@@ -71,6 +74,15 @@ export interface SupportContextBuilderDeps {
   /** B6: no longer read — client apps are not filtered by the customer's services. */
   readonly serviceFacts: Pick<ProvisionedServiceFacts, 'factsOf'>;
   readonly faqs: Pick<SupportFaqRepository, 'list'> & {
+    activeForContextIds?(
+      scope: TenantContext,
+      ids: readonly string[],
+    ): Promise<readonly SupportFaqFact[]>;
+    prefilterForContext?(
+      scope: TenantContext,
+      terms: readonly string[],
+      limit: number,
+    ): Promise<readonly SupportFaqFact[]>;
     activeVersionsForContext?(
       scope: TenantContext,
       ids: readonly string[],
@@ -148,6 +160,10 @@ export interface SupportContextBuild {
  * outside the allowlist fails the build rather than reaching a model.
  */
 export class SupportContextBuilder {
+  private readonly knowledgeCache = new SupportKnowledgeCache<
+    NonNullable<ReturnType<typeof prepareContextKnowledge>>
+  >();
+
   constructor(private readonly deps: SupportContextBuilderDeps) {}
 
   async build(
@@ -164,20 +180,12 @@ export class SupportContextBuilder {
     } = {},
   ): Promise<SupportContextBuild> {
     const now = this.deps.clock.now();
-    const [articles, faqRows, accounts, appRows, customer] = await Promise.all([
-      // Every approved article is a candidate (bounded by the per-tenant article limit): the
-      // relevant one is not necessarily among the most recently edited.
-      this.deps.knowledge.activeForContext(scope, SUPPORT_KNOWLEDGE_LIMITS.articles),
-      this.deps.faqs.list(scope, { status: 'ACTIVE' }),
+    const [selected, accounts, appRows, customer] = await Promise.all([
+      this.loadKnowledge(scope, options.query ?? '', options.previewArticles),
       this.deps.settings.valueOf<readonly string[]>(scope, 'support.accounts'),
       this.deps.clientApps.list(scope, { status: 'ENABLED' }),
       customerId === null ? null : this.deps.customers.findById(scope, customerId as UserId),
     ]);
-    const selected = selectKnowledge(
-      options.previewArticles === undefined ? articles : [...options.previewArticles, ...articles],
-      faqRows,
-      options.query ?? '',
-    );
     // By position, after the selection: `K1` is the most relevant entry the model reads. The
     // byte budget drops from the tail, so a surviving entry keeps its alias.
     const knowledge = selected.entries.map((entry, index): SupportContextKnowledge => ({
@@ -303,6 +311,83 @@ export class SupportContextBuilder {
     );
   }
 
+  private async loadKnowledge(
+    scope: TenantContext,
+    query: KnowledgeQuery,
+    preview: readonly KnowledgeArticleFact[] | undefined,
+  ) {
+    const { knowledge, faqs, settings } = this.deps;
+    if (
+      preview !== undefined ||
+      knowledge.generationForContext === undefined ||
+      knowledge.activeForContextIds === undefined ||
+      knowledge.prefilterForContext === undefined ||
+      faqs.activeForContextIds === undefined ||
+      faqs.prefilterForContext === undefined ||
+      !(await settings.valueOf<boolean>(scope, 'support.knowledge.cache_enabled'))
+    ) {
+      const [articles, questions] = await Promise.all([
+        knowledge.activeForContext(scope, SUPPORT_KNOWLEDGE_LIMITS.articles),
+        faqs.list(scope, { status: 'ACTIVE' }),
+      ]);
+      return selectKnowledge(
+        preview === undefined ? articles : [...preview, ...articles],
+        questions,
+        query,
+      );
+    }
+
+    const generationOf = knowledge.generationForContext.bind(knowledge);
+    const snapshot = await this.knowledgeCache.read(
+      scope.tenantId,
+      () => generationOf(scope),
+      async () => {
+        const [articles, questions] = await Promise.all([
+          knowledge.activeForContext(scope, SUPPORT_KNOWLEDGE_LIMITS.articles),
+          faqs.list(scope, { status: 'ACTIVE' }),
+        ]);
+        return prepareContextKnowledge(articles, questions);
+      },
+    );
+    if (snapshot === null) {
+      const terms = safeKnowledgePrefilterTerms(query);
+      const [articles, questions] = await Promise.all([
+        knowledge.prefilterForContext(scope, terms, 80),
+        faqs.prefilterForContext(scope, terms, 20),
+      ]);
+      return selectKnowledge(articles, questions, query);
+    }
+
+    const chosen = withRelatedKnowledge(
+      snapshot.entries,
+      snapshot.rank(query, SUPPORT_CONTEXT_LIMITS.knowledge),
+      query,
+    );
+    const versions = chosen.flatMap(({ version }) => (version === null ? [] : [version]));
+    const [articles, questions] = await Promise.all([
+      knowledge.activeForContextIds(
+        scope,
+        versions.filter((entry) => entry.source === 'KNOWLEDGE').map(({ id }) => id),
+      ),
+      faqs.activeForContextIds(
+        scope,
+        versions.filter((entry) => entry.source === 'FAQ').map(({ id }) => id),
+      ),
+    ]);
+    const fresh = new Map(
+      knowledgeCandidates(articles, questions).flatMap((candidate) =>
+        candidate.version === null
+          ? []
+          : [[knowledgeVersionKey(candidate.version), candidate] as const],
+      ),
+    );
+    const hydrated = versions.flatMap((version) => {
+      const row = fresh.get(knowledgeVersionKey(version));
+      return row === undefined ? [] : [row];
+    });
+    return knowledgeSelection(hydrated, snapshot.entries.length);
+  }
+
   /** Learning needs the scoped redaction inputs without loading knowledge or pricing. */
   async protectedValuesForCustomer(
     scope: TenantContext,
@@ -371,7 +456,8 @@ export class SupportContextBuilder {
       knowledgeAvailable,
       ...(protectedValues.length === 0 ? {} : { protectedValues: () => protectedValues }),
       ...(verifiedVersions.success ? { knowledgeVersions: verifiedVersions.data } : {}),
-      knowledgeStillCurrent: (tx) => this.knowledgeStillCurrent(scope, selectedVersions, tx),
+      knowledgeStillCurrent: async (tx) =>
+        verifiedVersions.success && this.knowledgeStillCurrent(scope, verifiedVersions.data, tx),
       references: {
         services: survivingReferences('S', ids.services, parsed.services),
         orders: survivingReferences('O', ids.orders, parsed.orders),
@@ -461,7 +547,12 @@ function survivingReferences(
   );
 }
 
-/** The candidates `selectKnowledge` reads: approved articles as the reader returns them. */
+interface SupportFaqFact {
+  readonly id: string;
+  readonly question: string;
+  readonly answer: string;
+  readonly version?: number;
+}
 
 /**
  * Phase 4 PR-2: answers are clipped to `SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS`; when nothing
@@ -480,20 +571,19 @@ function survivingReferences(
  */
 export function selectKnowledge(
   articles: readonly KnowledgeArticleFact[],
-  faqRows: readonly {
-    readonly id: string;
-    readonly question: string;
-    readonly answer: string;
-    readonly version?: number;
-  }[],
+  faqRows: readonly SupportFaqFact[],
   query: KnowledgeQuery,
-): {
-  readonly entries: Omit<SupportContextKnowledge, 'alias'>[];
-  readonly builtAppIds: ReadonlySet<string>;
-  readonly available: number;
-  readonly versions: readonly (KnowledgeVersion | null)[];
-} {
-  const candidates = [
+) {
+  const candidates = knowledgeCandidates(articles, faqRows);
+  const matched = selectRelevantKnowledge(candidates, query, SUPPORT_CONTEXT_LIMITS.knowledge);
+  return knowledgeSelection(withRelatedKnowledge(candidates, matched, query), candidates.length);
+}
+
+function knowledgeCandidates(
+  articles: readonly KnowledgeArticleFact[],
+  faqRows: readonly SupportFaqFact[],
+) {
+  return [
     ...articles.map((row) => ({
       title: row.title,
       body: row.body,
@@ -534,7 +624,39 @@ export function selectKnowledge(
             : ({ source: 'FAQ', id: row.id, version: row.version } satisfies KnowledgeVersion),
       })),
   ];
-  const matched = selectRelevantKnowledge(candidates, query, SUPPORT_CONTEXT_LIMITS.knowledge);
+}
+
+type KnowledgeCandidate = ReturnType<typeof knowledgeCandidates>[number];
+type KnowledgeCandidateMetadata = Pick<
+  KnowledgeCandidate,
+  'appId' | 'reference' | 'portableMetadata' | 'version'
+>;
+
+function prepareContextKnowledge(
+  articles: readonly KnowledgeArticleFact[],
+  faqRows: readonly SupportFaqFact[],
+) {
+  return prepareKnowledgeSnapshot(
+    knowledgeCandidates(articles, faqRows),
+    ({ appId, reference, portableMetadata, version }): KnowledgeCandidateMetadata => ({
+      appId,
+      reference,
+      portableMetadata,
+      version,
+    }),
+    KNOWLEDGE_CACHE_TENANT_BYTES,
+  );
+}
+
+function knowledgeVersionKey(version: KnowledgeVersion): string {
+  return `${version.source}:${version.id}:${version.version}`;
+}
+
+function withRelatedKnowledge<T extends KnowledgeCandidateMetadata>(
+  candidates: readonly T[],
+  matched: readonly T[],
+  query: KnowledgeQuery,
+): readonly T[] {
   /*
    * Phase 4 PR-2: when nothing scores above zero, the first few GENERAL entries (the reader's
    * order: approved articles newest first, then the FAQ) go instead of none — a client-app
@@ -568,13 +690,17 @@ export function selectKnowledge(
       }
     }
   }
+  return withRelated;
+}
+
+function knowledgeSelection(candidates: readonly KnowledgeCandidate[], available: number) {
   return {
-    entries: withRelated.map((candidate) => candidate.entry),
-    versions: withRelated.map((candidate) => candidate.version),
+    entries: candidates.map((candidate) => candidate.entry),
+    versions: candidates.map((candidate) => candidate.version),
     builtAppIds: new Set(
-      withRelated.flatMap((candidate) => (candidate.appId === null ? [] : [candidate.appId])),
+      candidates.flatMap((candidate) => (candidate.appId === null ? [] : [candidate.appId])),
     ),
-    available: candidates.length,
+    available,
   };
 }
 
