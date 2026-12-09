@@ -99,6 +99,7 @@ import {
   planAction,
   toolCallLimitReached,
   type ActionPlan,
+  type PaymentCheckBranch,
   type PaymentCheckFact,
 } from '../domain/actions.js';
 import { asksForOlderPayments, paymentChoiceDecision } from '../domain/payment-choice.js';
@@ -2361,15 +2362,6 @@ export class SupportAutoReplyService {
       trigger.kind !== 'TEXT'
     )
       return false;
-    const question = exactPaymentStatusClause(trigger.text);
-    if (question === null) return false;
-    const facts = await this.preparer.prepareOwnedStatusForHandoff(
-      scope,
-      proof.customerId,
-      question,
-      tx,
-    );
-    if (facts === null || facts.paymentId !== proof.paymentId) return false;
     const tools = await this.toolSettings(scope, tx);
     if (
       !tools.actions ||
@@ -2379,6 +2371,45 @@ export class SupportAutoReplyService {
       return false;
     const flags = await this.deps.facts.autoGuardFlags(scope, proof.customerId, tx);
     if (!flags.identityLinked || flags.customerBlocked) return false;
+    if (proof.kind === 'CHECKED_HANDOFF') {
+      const reader = this.deps.tools?.reader;
+      if (
+        reader === undefined ||
+        !(await reader.lockPaymentForDelivery(scope, proof.customerId, proof.paymentId, tx))
+      )
+        return false;
+      const selection = paymentReferencesFrom(trigger.text);
+      const payments = await this.preparer.paymentsForSelection(
+        scope,
+        proof.customerId,
+        selection,
+        tx,
+      );
+      const branch = paymentCheckBranch(payments, selection);
+      if (!('payment' in branch) || branch.payment.paymentId !== proof.paymentId) return false;
+      if (branch.kind === 'SETTLED_DELIVERED') {
+        const botLink = await this.botLinkOf(scope, conversation.botInstanceId, tx);
+        const tool = await this.preparer.prepare(
+          scope,
+          proof.customerId,
+          { kind: 'subscription_link', serviceId: branch.service.serviceId },
+          botUsernameOf(botLink),
+          null,
+          tx,
+        );
+        if (tool !== null) return false;
+      }
+      return row.body === (await this.paymentCheckNotice(scope, branch, tx));
+    }
+    const question = exactPaymentStatusClause(trigger.text);
+    if (question === null) return false;
+    const facts = await this.preparer.prepareOwnedStatusForHandoff(
+      scope,
+      proof.customerId,
+      question,
+      tx,
+    );
+    if (facts === null || facts.paymentId !== proof.paymentId) return false;
     const note = await this.render(scope, BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY, {}, tx);
     return note !== null && row.body === `${facts.body}\n${note}`;
   }
@@ -2459,7 +2490,12 @@ export class SupportAutoReplyService {
     conversation: BusinessConversationRecord,
     linked: boolean,
     botLink: string | null,
-    tools: { readonly actions: boolean; readonly label: boolean; readonly feedback: boolean },
+    tools: {
+      readonly actions: boolean;
+      readonly label: boolean;
+      readonly feedback: boolean;
+      readonly paymentDispatchChecks?: boolean;
+    },
     selection: ReturnType<typeof paymentReferencesFrom>,
     canClarify: boolean,
     now: Date,
@@ -2472,17 +2508,32 @@ export class SupportAutoReplyService {
       body: string | null,
       buttons: BusinessOutboundButtons | null,
       payments: readonly PaymentCheckFact[],
+      fact?: PaymentCheckFact,
     ): Promise<AutoJobResult> =>
       this.handOffChecked(scope, job, PAYMENT_CHECKED, null, null, now, tx, null, {
         summary: paymentCheckSummary({
           customerId: linked ? conversation.customerId : null,
           payments,
           told: body ?? '',
+          ...(body === null ? {} : { pendingNotice: true }),
           max: BUSINESS_ESCALATION_SUMMARY_MAX,
         }),
         kind: 'HARD',
         toolAction: 'PAYMENT_STATUS',
         ...(body === null ? {} : { notice: { body, buttons } }),
+        ...(body !== null &&
+        fact !== undefined &&
+        conversation.customerId !== null &&
+        tools.paymentDispatchChecks === true
+          ? {
+              paymentDispatchProof: {
+                version: 1,
+                kind: 'CHECKED_HANDOFF',
+                paymentId: fact.paymentId,
+                customerId: conversation.customerId,
+              },
+            }
+          : {}),
       });
 
     if (!linked || conversation.customerId === null || this.deps.tools === undefined) {
@@ -2523,47 +2574,15 @@ export class SupportAutoReplyService {
       }
     }
     switch (branch.kind) {
-      case 'UNDER_REVIEW': {
-        const body = await render(keys.paymentUnderReview, {
-          code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
-          amount: branch.payment.amount,
-          route: branch.payment.route,
-        });
-        const guidance = await this.preparer.paymentReviewGuidance(scope, branch.payment, tx);
+      case 'UNDER_REVIEW':
+      case 'SETTLED_PENDING':
+      case 'RECORDED_STATUS':
         return handOffTold(
-          body === null || guidance === null ? body : `${body}\n${guidance}`,
+          await this.paymentCheckNotice(scope, branch, tx),
           null,
           payments,
+          branch.payment,
         );
-      }
-      case 'SETTLED_PENDING': {
-        const body = await render(keys.paymentSettledPending, {
-          code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
-          amount: branch.payment.amount,
-        });
-        const payment = branch.payment;
-        const key =
-          payment.refundReview === true
-            ? keys.paymentRefundReview
-            : payment.provisioningState === 'PENDING_PROVISION'
-              ? keys.paymentProvisioningPending
-              : payment.provisioningState === 'UNRECONCILED'
-                ? keys.paymentProvisioningUnreconciled
-                : null;
-        const reason = key === null ? null : await render(key);
-        const refunds = await this.preparer.paymentRefundLines(scope, payment, tx);
-        const facts = [body, ...refunds, reason].filter((line) => line !== null);
-        return handOffTold(facts.length === 0 ? null : facts.join('\n'), null, payments);
-      }
-      case 'RECORDED_STATUS': {
-        const body = await render(keys.paymentStatusLine, {
-          code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
-          amount: branch.payment.amount,
-          route: branch.payment.route,
-          state: branch.payment.stateLabel,
-        });
-        return handOffTold(body, null, payments);
-      }
       case 'NEEDS_REFERENCE':
       case 'NOT_FOUND': {
         if (!canClarify) return handOffTold(null, null, payments);
@@ -2591,13 +2610,13 @@ export class SupportAutoReplyService {
             ? await this.composePaymentService(scope, tools, branch.payment, tool, tx)
             : null;
         if (message === 'TOO_LONG') return handOffTold(null, null, payments);
-        if (message === null) {
-          const body = await render(keys.paymentSettledPending, {
-            code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
-            amount: branch.payment.amount,
-          });
-          return handOffTold(body, null, payments);
-        }
+        if (message === null)
+          return handOffTold(
+            await this.paymentCheckNotice(scope, branch, tx),
+            null,
+            payments,
+            branch.payment,
+          );
         // Every word of this message is NEXA's (templates and this customer's own facts): no
         // model text, so nothing for the output validator to judge. The link is re-read in the
         // enqueue's transaction.
@@ -2615,6 +2634,51 @@ export class SupportAutoReplyService {
           },
         );
       }
+    }
+  }
+
+  private async paymentCheckNotice(
+    scope: ScopeContext,
+    branch: Extract<PaymentCheckBranch, { readonly payment: PaymentCheckFact }>,
+    tx: TransactionScope,
+  ): Promise<string | null> {
+    const keys = SUPPORT_AI_TEMPLATE_KEYS;
+    const render = (key: string, values: Readonly<Record<string, string>> = {}) =>
+      this.render(scope, key, values, tx);
+    const payment = branch.payment;
+    const values = {
+      code: payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
+      amount: payment.amount,
+    };
+    switch (branch.kind) {
+      case 'UNDER_REVIEW': {
+        const body = await render(keys.paymentUnderReview, { ...values, route: payment.route });
+        const guidance = await this.preparer.paymentReviewGuidance(scope, payment, tx);
+        return body === null || guidance === null ? body : `${body}\n${guidance}`;
+      }
+      case 'SETTLED_PENDING': {
+        const body = await render(keys.paymentSettledPending, values);
+        const key =
+          payment.refundReview === true
+            ? keys.paymentRefundReview
+            : payment.provisioningState === 'PENDING_PROVISION'
+              ? keys.paymentProvisioningPending
+              : payment.provisioningState === 'UNRECONCILED'
+                ? keys.paymentProvisioningUnreconciled
+                : null;
+        const reason = key === null ? null : await render(key);
+        const refunds = await this.preparer.paymentRefundLines(scope, payment, tx);
+        const facts = [body, ...refunds, reason].filter((line) => line !== null);
+        return facts.length === 0 ? null : facts.join('\n');
+      }
+      case 'RECORDED_STATUS':
+        return render(keys.paymentStatusLine, {
+          ...values,
+          route: payment.route,
+          state: payment.stateLabel,
+        });
+      case 'SETTLED_DELIVERED':
+        return render(keys.paymentSettledPending, values);
     }
   }
 

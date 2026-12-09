@@ -842,7 +842,8 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     const escalation = await lastEscalation(id);
     expect(escalation?.summary).toContain('RVW23456');
     expect(escalation?.summary).toContain('در حال بررسی');
-    expect(escalation?.summary).toContain('به مشتری گفته شد');
+    expect(escalation?.summary).toContain('پذیرش در تلگرام هنوز تأیید نشده است');
+    expect(escalation?.summary).not.toContain('به مشتری گفته شد');
     await deliver();
     expect(transport.sent).toHaveLength(1);
     expect(transport.sent[0]?.text).toContain('RVW23456');
@@ -1718,6 +1719,76 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     ).rows;
     expect(count).toEqual({ count: 1 });
   });
+
+  it.each([false, true])(
+    'revalidates paid-but-missing TonPays notices before sending (setting changed: %s)',
+    async (change) => {
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      async function set(settingKey: string, value: number | boolean) {
+        const current = await c.settingsService.get(tenantA, owner, settingKey);
+        await c.settingsService.set(tenantA, owner, {
+          key: settingKey,
+          value,
+          expectedVersion: current.version,
+          idempotencyKey: key('setting'),
+        });
+      }
+      await set('support.ai.actions_enabled', true);
+      await set('support.ai.payment_dispatch_checks', true);
+      await set(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 30);
+      tools = { actions: true, label: false, feedback: true, paymentDispatchChecks: true };
+      const paymentId = await payment({
+        state: 'PENDING',
+        code: 'TNP23456',
+        gateway: 'TONPAYS_TELEGRAM',
+        receiptAgeMinutes: 3,
+      });
+      const id = await turn('پرداخت کردم ولی سرویس نیومد، کد پیگیری TNP23456');
+      expect(await outcomes(id)).toEqual(['handoff_payment_checked']);
+      const proof = await db().execute(sql`
+        SELECT payment_dispatch_proof FROM support_ai_jobs WHERE conversation_id = ${id}
+      `);
+      expect(proof.rows).toEqual([
+        { payment_dispatch_proof: { version: 1, kind: 'CHECKED_HANDOFF', customerId, paymentId } },
+      ]);
+      if (change) await set(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 1);
+      const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+        outcome: 'DELIVERED',
+        messageId: 912,
+        sentAt: null,
+      });
+      try {
+        await c.businessOutboundLoop.tick();
+        if (change) {
+          expect(send).not.toHaveBeenCalled();
+        } else {
+          expect(send).toHaveBeenCalledTimes(1);
+          expect(JSON.stringify(send.mock.calls)).toContain('TNP23456');
+        }
+      } finally {
+        send.mockRestore();
+      }
+      const notice = await db().execute(sql`
+        SELECT state, failure_code, send_started_at FROM business_outbound_messages
+        WHERE conversation_id = ${id} AND origin = 'HANDOFF_NOTICE'
+      `);
+      expect(notice.rows).toEqual([
+        change
+          ? {
+              state: 'SUPERSEDED',
+              failure_code: 'support_ai.payment_proof_unverified',
+              send_started_at: null,
+            }
+          : { state: 'DELIVERED', failure_code: null, send_started_at: expect.any(String) },
+      ]);
+      expect(await conversation(id)).toMatchObject({
+        state: 'HANDOFF_REQUIRED',
+        handoffKind: 'HARD',
+      });
+      expect(calls).toBe(0);
+    },
+  );
 
   it('hard-holds a TonPays review that the gateway sweep left unknown', async () => {
     await db().execute(sql`

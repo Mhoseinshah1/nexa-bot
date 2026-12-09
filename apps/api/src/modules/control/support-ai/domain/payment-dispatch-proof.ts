@@ -9,6 +9,7 @@ const paymentDispatchProofSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...exactPayment, kind: z.literal('PAYMENT_STATUS') }),
   z.strictObject({ ...exactPayment, kind: z.literal('REFUND_STATUS') }),
   z.strictObject({ ...exactPayment, kind: z.literal('VERIFIED_HANDOFF') }),
+  z.strictObject({ ...exactPayment, kind: z.literal('CHECKED_HANDOFF') }),
   z.strictObject({
     ...exactPayment,
     kind: z.literal('PAYMENT_SERVICE'),
@@ -34,7 +35,7 @@ export type PaymentStatusProof =
 
 export type PaymentHandoffProof = Extract<
   PaymentDispatchProof,
-  { readonly kind: 'VERIFIED_HANDOFF' }
+  { readonly kind: 'VERIFIED_HANDOFF' | 'CHECKED_HANDOFF' }
 >;
 
 export type PaymentServiceProof = Extract<

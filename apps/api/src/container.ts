@@ -8680,8 +8680,10 @@ export function createContainer(
         if (proof.kind === 'LEGACY') return true;
         return (
           proof.kind === 'PRESENT' &&
-          proof.proof.kind === 'VERIFIED_HANDOFF' &&
-          dispatch.outcome === 'guard_handoff_topic' &&
+          ((proof.proof.kind === 'VERIFIED_HANDOFF' &&
+            dispatch.outcome === 'guard_handoff_topic') ||
+            (proof.proof.kind === 'CHECKED_HANDOFF' &&
+              dispatch.outcome === 'handoff_payment_checked')) &&
           dispatch.toolAction === 'PAYMENT_STATUS' &&
           dispatch.updatedAt > paymentDispatchProofCutoff(clock.now()) &&
           (await supportAutoReply.paymentHandoffStillCurrent(
