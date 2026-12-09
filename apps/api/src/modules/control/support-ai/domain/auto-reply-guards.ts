@@ -480,6 +480,43 @@ export function autoMoneyGuard(customerTexts: readonly (string | null)[]): AutoV
   return customerTexts.some(mentionsMoneyTopic) ? fail('handoff_topic', 'HANDOFF_TOPIC') : PASS;
 }
 
+const FOLLOWUP_ANNOUNCEMENT =
+  /^(?:(?:مرسی|ممنون|متشکرم|thanks|thank you)[،,!.\s]+)?(?:(?:یه|یک)\s+سوال\s+(?:دیگه|دیگر|جدید)(?:(?:\s+هم)?\s+(?:دارم|داشتم))?|i\s+(?:have|had)\s+(?:another|one more)\s+question)(?![\p{L}\p{N}])/u;
+
+/** Classify the newest turn, without changing the outcome of the previous question. */
+export function followUpQuestionOf(
+  text: string | null,
+  previousCustomerText: string | null = null,
+): 'INVITE' | 'STATED' | null {
+  if (text === null) return null;
+  const folded = foldCustomerText(text).trim();
+  const announcement = folded.match(FOLLOWUP_ANNOUNCEMENT)?.[0];
+  if (announcement === undefined) {
+    return previousCustomerText !== null &&
+      followUpQuestionOf(previousCustomerText) === 'INVITE' &&
+      !isClosingAcknowledgement(text)
+      ? 'STATED'
+      : null;
+  }
+  return /[\p{L}\p{N}]/u.test(folded.slice(announcement.length)) ? 'STATED' : 'INVITE';
+}
+
+export const SUPPORT_FOLLOWUP_INVITE_INTENT = 'سؤال بعدی';
+
+export function followUpInviteDecision(text: string): SupportAiDecision {
+  return {
+    decision: 'ASK_CLARIFYING_QUESTION',
+    replyText: text,
+    topic: 'GREETING',
+    confidence: 'HIGH',
+    factRefs: [],
+    knowledgeRefs: [],
+    ticketAction: 'NONE',
+    summary: 'در انتظار سؤال بعدی مشتری',
+    intent: SUPPORT_FOLLOWUP_INVITE_INTENT,
+  };
+}
+
 /**
  * Phase 4 PR-1 — the money guard's window: the trigger and at most the customer's previous TWO
  * lines, and only lines AFTER the business last spoke (review of PR #365: a refund a person

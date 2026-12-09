@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_SAFE_TOPICS,
@@ -68,7 +68,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   let calls: number;
   let builtFor: (string | null)[];
   let flags: AutoContextFlags;
-  let tools: { actions: boolean; label: boolean; feedback: boolean };
+  let tools: { actions: boolean; label: boolean; feedback: boolean; followupInvite?: boolean };
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
   let contextJson: string;
   let aliasLabels: Map<string, string>;
@@ -1100,6 +1100,165 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       { outcome: 'sent', tool_action: 'PAYMENT_STATUS' },
     ]);
     expect(await aiMessages(ticketId)).toHaveLength(1);
+  });
+
+  it('invites a bare ticket follow-up without a provider call or a hold', async () => {
+    await enable();
+    tools = { ...tools, followupInvite: true };
+    const ticketId = await run('یه سؤال دیگه دارم');
+
+    expect(await jobs(ticketId)).toMatchObject([{ outcome: 'sent_clarifying' }]);
+    expect((await aiMessages(ticketId))[0]?.body).toContain('سؤال بعدی‌تان را همین‌جا بپرسید');
+    expect(await hold(ticketId)).toBeUndefined();
+    expect(calls).toBe(0);
+  });
+
+  it.each([false, true])(
+    'leaves an assigned ticket to staff when assignment follows queueing: %s',
+    async (alreadyQueued) => {
+      if (alreadyQueued) await enable();
+      tools = { ...tools, followupInvite: true };
+      const ticketId = await open('یه سؤال دیگه دارم');
+      const assignee = await createAdmin(ctx.container, tenantA, {
+        username: 'assigned-support',
+        roleKeys: ['support'],
+      });
+      await ctx.container.tickets.assign(tenantA, owner, { ticketId, adminId: assignee.id });
+      if (!alreadyQueued) {
+        await enable();
+        await write(ticketId, 'یه سؤال دیگه دارم');
+      }
+      await tick();
+
+      expect(await jobs(ticketId)).toEqual(
+        alreadyQueued ? [expect.objectContaining({ outcome: 'dropped_state' })] : [],
+      );
+      expect(await aiMessages(ticketId)).toEqual([]);
+      expect(calls).toBe(0);
+    },
+  );
+
+  it('answers a stated ticket follow-up after a model attempts to discard it', async () => {
+    await enable();
+    tools = { ...tools, followupInvite: true };
+    const ticketId = await run(
+      'ممنون، یه سؤال دیگه دارم: چرا اتصال قطع می‌شود؟',
+      { ...answer, decision: 'NO_ACTION', replyText: '' },
+      answer,
+    );
+
+    expect(await jobs(ticketId)).toMatchObject([{ outcome: 'sent' }]);
+    expect((await aiMessages(ticketId))[0]?.body).toContain(answer.replyText);
+    expect(calls).toBe(2);
+  });
+
+  it('answers a distinct ticket question after inviting it instead of closing the exchange', async () => {
+    await enable();
+    tools = { ...tools, followupInvite: true };
+    const ticketId = await run('یه سؤال دیگه دارم');
+    outputs = [{ ...answer, decision: 'NO_ACTION', replyText: '' }, answer];
+    await write(ticketId, 'چرا برنامه خطای اتصال می‌دهد؟');
+    await tick();
+
+    expect(await jobs(ticketId)).toMatchObject([
+      { outcome: 'sent_clarifying' },
+      { outcome: 'sent' },
+    ]);
+    expect((await aiMessages(ticketId)).at(-1)?.body).toBe(answer.replyText);
+    expect(calls).toBe(2);
+  });
+
+  it.each(['invite', 'assignment during render', 'OFF'])(
+    'supersedes a queued AI ticket notice when ownership changes before its send stamp (%s)',
+    async (change) => {
+      await enable();
+      await setSetting('support.ai.followup_invite_enabled', true);
+      tools = { ...tools, followupInvite: true };
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      const ticketId = await run(
+        change === 'invite' ? 'یه سؤال دیگه دارم' : 'اتصال برقرار نمی‌شود',
+      );
+      const [reply] = await aiMessages(ticketId);
+      expect(reply).toBeDefined();
+      const assignee = await createAdmin(c, tenantA, {
+        username: 'assigned-support',
+        roleKeys: ['support'],
+      });
+      const assign = () => c.tickets.assign(tenantA, owner, { ticketId, adminId: assignee.id });
+      const facts = c.tickets.notificationFacts.bind(c.tickets);
+      const beforeStamp = vi.spyOn(c.tickets, 'notificationFacts');
+      if (change === 'assignment during render') {
+        beforeStamp.mockImplementationOnce(async (...args) => {
+          const loaded = await facts(...args);
+          await assign();
+          return loaded;
+        });
+      } else if (change === 'invite') {
+        await assign();
+      } else {
+        await configure({ mode: 'OFF' });
+      }
+      try {
+        await db().execute(sql`
+          UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+          WHERE state = 'PENDING' AND subject_id = ${reply!.id}
+        `);
+        await c.customerNotificationLoop.tick();
+        expect(telegramSent.filter((one) => one.url.endsWith('/sendMessage'))).toEqual([]);
+        const delivery = await db().execute(sql`
+          SELECT state, send_started_at FROM customer_notifications
+          WHERE kind = 'TICKET_REPLY' AND subject_id = ${reply!.id}
+        `);
+        expect(delivery.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+        expect(await aiMessages(ticketId)).toEqual([reply]);
+      } finally {
+        beforeStamp.mockRestore();
+      }
+    },
+  );
+
+  it('keeps the staff reply and supersedes the queued AI notice when staff reply before the stamp', async () => {
+    await enable();
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const ticketId = await run('اتصال برقرار نمی‌شود');
+    const [reply] = await aiMessages(ticketId);
+    expect(reply).toBeDefined();
+    const facts = c.tickets.notificationFacts.bind(c.tickets);
+    const staffText = 'همکار پشتیبانی بررسی می‌کند.';
+    const beforeStamp = vi.spyOn(c.tickets, 'notificationFacts');
+    beforeStamp.mockImplementationOnce(async (...args) => {
+      const loaded = await facts(...args);
+      await adminReplies(ticketId, staffText);
+      return loaded;
+    });
+    try {
+      await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+        WHERE state = 'PENDING' AND subject_id = ${reply!.id}
+      `);
+      await c.customerNotificationLoop.tick();
+      expect(telegramSent.filter((one) => one.url.endsWith('/sendMessage'))).toEqual([]);
+      const history = await messages(ticketId);
+      expect(history.map((message) => message.sender_type)).toEqual(['CUSTOMER', 'AI', 'ADMIN']);
+      const staff = history.at(-1)!;
+      await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+        WHERE state = 'PENDING' AND subject_id = ${staff.id}
+      `);
+      await c.customerNotificationLoop.tick();
+      const sent = telegramSent.filter((one) => one.url.endsWith('/sendMessage'));
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.body.text).toContain(staffText);
+      const delivery = await db().execute(sql`
+        SELECT state, send_started_at FROM customer_notifications
+        WHERE kind = 'TICKET_REPLY' AND subject_id = ${reply!.id}
+      `);
+      expect(delivery.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+    } finally {
+      beforeStamp.mockRestore();
+    }
   });
 
   it('with the tools off the same answer is a hard handoff, as before', async () => {

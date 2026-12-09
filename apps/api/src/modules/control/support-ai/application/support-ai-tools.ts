@@ -53,6 +53,8 @@ export interface SupportAiToolSettings {
     readonly label: boolean;
     /** `support.ai.feedback_enabled` (default on; read only with `actions`). */
     readonly feedback: boolean;
+    /** A deterministic invitation on an existing eligible automatic support thread. */
+    readonly followupInvite?: boolean;
   }>;
 }
 

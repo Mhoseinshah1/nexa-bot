@@ -54,6 +54,9 @@ import {
   autoPreflight,
   autoRepeatedAdviceGuard,
   customerTextsSinceReply,
+  followUpInviteDecision,
+  followUpQuestionOf,
+  SUPPORT_FOLLOWUP_INVITE_INTENT,
   isClosingAcknowledgement,
   moneyGuardWindow,
   moneyMatterOf,
@@ -132,8 +135,13 @@ export interface SupportAutoEnqueuerDeps {
     | 'insertAutoDraft'
     | 'discardOpen'
     | 'failUnclaimed'
+    | 'findById'
   >;
   readonly ids: IdGenerator;
+  readonly followup?: {
+    readonly messages: Pick<BusinessMessageRepository, 'recent'>;
+    readonly settings: SupportAiToolSettings;
+  };
 }
 
 /**
@@ -159,9 +167,40 @@ export interface SupportAutoEnqueuerDeps {
 export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeReader {
   constructor(private readonly deps: SupportAutoEnqueuerDeps) {}
 
-  async autoReplyEnabled(scope: ScopeContext, tx: unknown): Promise<boolean> {
+  async autoReplyEnabled(
+    scope: ScopeContext,
+    tx: unknown,
+    row?: Parameters<AutoReplyModeReader['autoReplyEnabled']>[2],
+  ): Promise<boolean> {
     const { config } = await this.deps.configs.get(scope, tx);
-    return config.mode === 'AUTO_REPLY_SAFE';
+    if (config.mode !== 'AUTO_REPLY_SAFE') return false;
+    if (row?.origin !== 'AUTO') return true;
+    const jobId = row.idempotencyKey.match(
+      /^support-ai:auto-followup:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
+    )?.[1];
+    if (jobId === undefined) return true;
+    const job = await this.deps.jobs.findById(scope, jobId, tx);
+    if (
+      job?.outcome !== 'sent_clarifying' ||
+      job.sentOutboundId !== row.id ||
+      job.conversationId !== row.conversationId ||
+      job.topic !== 'GREETING' ||
+      job.provider !== null ||
+      job.intent !== SUPPORT_FOLLOWUP_INVITE_INTENT
+    )
+      return false;
+    const check = this.deps.followup;
+    if (check === undefined || (await check.settings.read(scope, tx)).followupInvite !== true)
+      return false;
+    const newest = (
+      await check.messages.recent(scope, row.conversationId, SUPPORT_TRANSCRIPT_READ_LINES, tx)
+    ).findLast((message) => message.origin === 'INBOUND');
+    return (
+      newest !== undefined &&
+      newest.deletedAt === null &&
+      newest.telegramMessageId === job.triggerTelegramMessageId &&
+      newest.contentVersion === job.triggerContentVersion
+    );
   }
 
   async onInbound(
@@ -522,6 +561,58 @@ export class SupportAutoReplyService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
+    const previousCustomer = transcript.findLast(
+      (line) =>
+        line.origin === 'INBOUND' &&
+        line.id !== trigger?.id &&
+        line.sentAt >= new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
+    );
+    const followUp =
+      tools.followupInvite === true && trigger?.kind === 'TEXT'
+        ? followUpQuestionOf(trigger.text, previousCustomer?.text)
+        : null;
+    if (followUp === 'INVITE') {
+      const text = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.followupInvite);
+      if (text === null)
+        return this.handOff(scope, job, failVerdict('content', 'UNSUPPORTED_CONTENT'), null, null);
+      if (!checkOutputPolicy(text, outputPolicyAllowanceFromContext(null), now).ok) {
+        return this.handOff(scope, job, failVerdict('output_policy', 'OUTPUT_POLICY'), null, null);
+      }
+      const message = await this.composeMessage(scope, tools, {
+        reply: text,
+        extra: null,
+        actionButton: null,
+        feedback: false,
+      });
+      if (message === 'TOO_LONG') {
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('reply_bounds', 'REPLY_OUT_OF_BOUNDS'),
+          null,
+          null,
+        );
+      }
+      return this.enqueue(
+        scope,
+        job,
+        followUpInviteDecision(text),
+        null,
+        {
+          knownAliases: new Set(),
+          knownKnowledgeAliases: new Set(),
+        },
+        since,
+        undefined,
+        [],
+        {
+          link: null,
+          citedLabels: [],
+          followupInvite: true,
+          ...(message === null ? {} : { message }),
+        },
+      );
+    }
     // 4. TB6 — vision: the customer images the request may carry, fetched OUTSIDE any
     // transaction through the tenant-scoped source.
     const plan = planVision(transcript, {
@@ -637,6 +728,7 @@ export class SupportAutoReplyService {
             identityLinked: context.linked,
             regenerateNote,
             actionsEnabled: tools.actions,
+            statedFollowUp: followUp === 'STATED',
           }),
           messages: turns,
           jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -703,6 +795,21 @@ export class SupportAutoReplyService {
         );
       }
       const decision = parsed.decision;
+      if (followUp === 'STATED' && decision.decision === 'NO_ACTION') {
+        if (attempt === 0) {
+          regenerateNote =
+            'Address the newly stated support question; it is not a closing acknowledgement.';
+          continue;
+        }
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('decision', 'DECISION_NOT_REPLY'),
+          decision,
+          produced,
+          images,
+        );
+      }
 
       // 5b. Roadmap A6 — «مرسی», «حل شد»: a NO_ACTION on an allowlisted, non-sensitive topic, when
       // every customer line it would answer only thanks or says it is solved, ends the job
@@ -1060,7 +1167,7 @@ export class SupportAutoReplyService {
     scope: ScopeContext,
     job: SupportAiJobRecord,
     decision: SupportAiDecision,
-    produced: { readonly provider: SupportAiProvider; readonly model: string },
+    produced: { readonly provider: SupportAiProvider; readonly model: string } | null,
     grounding: {
       readonly knownAliases: ReadonlySet<string>;
       readonly knownKnowledgeAliases: ReadonlySet<string>;
@@ -1080,6 +1187,7 @@ export class SupportAutoReplyService {
       /** Phase 4 PR-3: the composed message (label, tool text, buttons) in place of the reply. */
       readonly message?: ComposedMessage;
       readonly tool?: PreparedTool;
+      readonly followupInvite?: boolean;
     } = {
       link: null,
       citedLabels: [],
@@ -1101,7 +1209,7 @@ export class SupportAutoReplyService {
           serviceLabels: extra.citedLabels,
         },
       );
-      const { verdict: preflight } = await this.preflight(
+      const { verdict: preflight, trigger } = await this.preflight(
         scope,
         job,
         job.conversationId,
@@ -1110,6 +1218,13 @@ export class SupportAutoReplyService {
         now,
         tx,
       );
+      const tools = await this.toolSettings(scope, tx);
+      if (extra.followupInvite === true) {
+        if (tools.followupInvite !== true) return this.finish(scope, job, 'dropped_mode', now, tx);
+        if (followUpQuestionOf(trigger?.text ?? null) !== 'INVITE') {
+          return this.finish(scope, job, 'dropped_state', now, tx);
+        }
+      }
       const recheck: AutoVerdict = !preflight.pass
         ? preflight
         : autoDecisionGuards({
@@ -1117,7 +1232,7 @@ export class SupportAutoReplyService {
             config,
             flags,
             // Phase 4 PR-3: the switch as it is NOW, read in this transaction.
-            actionsEnabled: (await this.toolSettings(scope, tx)).actions,
+            actionsEnabled: tools.actions,
             ...grounding,
             clarifyingStreak: await this.deps.jobs.clarifyingStreak(
               scope,
@@ -1140,7 +1255,7 @@ export class SupportAutoReplyService {
           recheck.sendLink === true ? failVerdict('identity', 'IDENTITY_UNVERIFIED') : recheck;
         return this.handOffChecked(scope, job, failed, decision, produced, now, tx);
       }
-      if (linkStill && extra.link !== null) {
+      if (linkStill && extra.link !== null && produced !== null) {
         return this.enqueueLink(scope, job, decision, produced, extra.link, now, tx);
       }
       /*
@@ -1158,6 +1273,10 @@ export class SupportAutoReplyService {
         SUPPORT_TRANSCRIPT_READ_LINES,
         tx,
       );
+      if (extra.followupInvite === true) {
+        const newest = deliveredNow.findLast((line) => line.origin === 'INBOUND');
+        if (newest?.id !== trigger?.id) return this.finish(scope, job, 'dropped_state', now, tx);
+      }
       /*
        * The CX5 follow-up: an earlier automatic reply of this epoch still PENDING (or
        * UNCONFIRMED — it may have reached the customer) is advice given too. Delivered or not,
@@ -1201,7 +1320,10 @@ export class SupportAutoReplyService {
           conversationId: job.conversationId,
           controlEpoch: job.controlEpoch ?? -1,
           text: extra.message?.text ?? decision.replyText.trim(),
-          idempotencyKey: `support-ai:auto:${job.id}`,
+          idempotencyKey:
+            extra.followupInvite === true
+              ? `support-ai:auto-followup:${job.id}`
+              : `support-ai:auto:${job.id}`,
           now,
           ...(extra.message === undefined
             ? {}
@@ -1223,8 +1345,8 @@ export class SupportAutoReplyService {
           state: 'SENT',
           outcome,
           decision,
-          provider: produced.provider,
-          model: produced.model,
+          provider: produced?.provider ?? null,
+          model: produced?.model ?? null,
           sentOutboundId: queued.row.id,
           knowledgeLabels,
           toolAction: extra.tool?.toolAction ?? null,
@@ -1344,7 +1466,7 @@ export class SupportAutoReplyService {
   private async toolSettings(
     scope: ScopeContext,
     tx?: unknown,
-  ): Promise<{ readonly actions: boolean; readonly label: boolean; readonly feedback: boolean }> {
+  ): ReturnType<SupportAiToolSettings['read']> {
     if (this.deps.tools === undefined) {
       // The label is the one switch that does not need the tools; without the wiring, none.
       return SUPPORT_AI_TOOLS_OFF;
