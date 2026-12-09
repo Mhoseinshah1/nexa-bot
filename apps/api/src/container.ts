@@ -1039,6 +1039,8 @@ import { SupportInsightsService } from './modules/control/support-ai/application
 import { SupportTestConsoleService } from './modules/control/support-ai/application/support-test-console.service.js';
 import { DrizzleSupportInsightsReader } from './modules/control/support-ai/infrastructure/drizzle-support-insights.reader.js';
 import { DrizzleSupportAnalyticsReader } from './modules/control/support-ai/infrastructure/drizzle-support-analytics.reader.js';
+import { SupportAiPricingService } from './modules/control/support-ai/application/support-ai-pricing.service.js';
+import { DrizzleSupportAiPriceRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-price.repository.js';
 import { SupportAiConfigService } from './modules/control/support-ai/application/support-ai-config.service.js';
 import type { SupportAiAdapter } from './modules/control/support-ai/application/ports.js';
 import {
@@ -1928,6 +1930,7 @@ export interface Container {
   readonly supportContext: SupportContextBuilder;
   /** TB4: the support AI's configuration, keys and provider chain (ADR-0034). */
   readonly supportAiConfig: SupportAiConfigService;
+  readonly supportAiPricing: SupportAiPricingService;
   readonly supportAiChain: SupportAiChain;
   /** TB10: read-only support analytics over a half-open report window. */
   readonly supportAnalytics: SupportAnalyticsService;
@@ -8198,6 +8201,19 @@ export function createContainer(
   const supportAiConfigs = new DrizzleSupportAiConfigRepository(database.db);
   const supportAiRuns = new DrizzleSupportAiRunRecorder(database.db);
   const supportAiConditions = new DrizzleOperationalConditionReader(database.db);
+  const supportAiPricing = new SupportAiPricingService({
+    owner: hostingOwner,
+    rates: new DrizzleSupportAiPriceRepository(database.db),
+    uow,
+    guard,
+    audit,
+    opsLog,
+    sessions,
+    clock,
+    idempotency,
+    scopeActivity: tenants,
+    ids,
+  });
   const supportAiConfig = new SupportAiConfigService({
     configs: supportAiConfigs,
     credentials: supportAiCredentials,
@@ -10967,6 +10983,7 @@ export function createContainer(
     supportKnowledgeRefreshLoop,
     supportContext,
     supportAiConfig,
+    supportAiPricing,
     supportAiChain,
     supportAnalytics,
     supportAssist,

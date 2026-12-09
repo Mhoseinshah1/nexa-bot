@@ -697,6 +697,11 @@ import {
   supportAiDraftViewSchema,
   supportAiTestResponseSchema,
   supportAiUsageResponseSchema,
+  supportAiPriceViewSchema,
+  supportAiPricesResponseSchema,
+  type SupportAiPricePut,
+  type SupportAiPriceView,
+  type SupportAiPricesResponse,
   supportAnalyticsResponseSchema,
   type SupportAnalyticsResponse,
   type SupportAiConfigResponse,
@@ -5038,6 +5043,14 @@ export function fetchSupportHandoffQuestions(
 /** Phase 4 PR-5: clustered questions the AI could not answer from approved content. */
 export function fetchSupportKnowledgeGaps(): Promise<SupportKnowledgeGapsResponse> {
   return authedGet(SUPPORT_AI_CONSOLE_ROUTES.knowledgeGaps, supportKnowledgeGapsResponseSchema);
+}
+
+export function fetchSupportAiPrices(): Promise<SupportAiPricesResponse> {
+  return authedGet(SUPPORT_AI_ROUTES.prices, supportAiPricesResponseSchema);
+}
+
+export function appendSupportAiPrice(command: SupportAiPricePut): Promise<SupportAiPriceView> {
+  return put(SUPPORT_AI_ROUTES.prices, command, supportAiPriceViewSchema);
 }
 
 /** Thirty days of telemetry, summarised. Never a prompt, never a response. */

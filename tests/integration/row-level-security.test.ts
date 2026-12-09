@@ -101,6 +101,7 @@ describe('row-level security', () => {
           await client.query(insertRate, ['rollback-read-fixture']);
           for (const role of ['nexa_app', 'nexa_system'] as const) {
             await client.query(`SET LOCAL ROLE ${role}`);
+            await client.query("SET LOCAL app.system_reason = 'unrelated maintenance'");
             const rate = await client.query(`SELECT model FROM support_ai_model_prices
                                                WHERE model = 'rollback-read-fixture'`);
             expect(rate.rows).toEqual([{ model: 'rollback-read-fixture' }]);

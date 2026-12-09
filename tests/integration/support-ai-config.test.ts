@@ -33,6 +33,7 @@ import {
   createAdmin,
   createTestContext,
   tenantA,
+  tenantB,
   type TestContext,
 } from './harness';
 
@@ -384,16 +385,92 @@ describe('the support AI configuration (TB4)', () => {
     });
   });
 
+  it('appends a price version only through the audited installation owner path', async () => {
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const foreign = adminActorFor(
+      await createAdmin(c, tenantB, {
+        username: 'unrelated-owner',
+        roleKeys: ['owner'],
+      }),
+    );
+    const support = adminActorFor(
+      await createAdmin(c, tenantA, {
+        username: 'support-operator',
+        roleKeys: ['support'],
+      }),
+    );
+    const rates = {
+      inputMicrosPerMillion: '1000000',
+      outputMicrosPerMillion: '5000000',
+      cachedInputMicrosPerMillion: '500000',
+      cacheWriteMicrosPerMillion: null,
+      cacheWriteFiveMinuteMicrosPerMillion: '1200000',
+      cacheWriteOneHourMicrosPerMillion: '2000000',
+    };
+    const command = {
+      idempotencyKey: key('price'),
+      provider: 'ANTHROPIC',
+      model: 'claude-fixture',
+      rates,
+      imageInputTokens: 2000,
+      audioMicrosPerMinute: null,
+      longPrompt: {
+        thresholdTokens: 100_000,
+        rates: {
+          ...rates,
+          inputMicrosPerMillion: '2000000',
+        },
+      },
+    };
+    await expect(c.supportAiPricing.put(tenantB, foreign, command)).rejects.toMatchObject({
+      kind: 'PERMISSION_DENIED',
+    });
+    await expect(c.supportAiPricing.list(tenantA, support)).rejects.toMatchObject({
+      kind: 'PERMISSION_DENIED',
+    });
+    await expect(
+      c.supportAiPricing.put(tenantA, owner, {
+        ...command,
+        rates: { ...rates, inputMicrosPerMillion: '9223372036854775808' },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      c.supportAiPricing.put(tenantA, owner, {
+        ...command,
+        effectiveFrom: '2001-01-01T00:00:00.000Z',
+      }),
+    ).rejects.toMatchObject({ kind: 'VALIDATION' });
+    const first = await c.supportAiPricing.put(tenantA, owner, command);
+    expect(first).toMatchObject({ provider: 'ANTHROPIC', model: 'claude-fixture', rates });
+    await expect(c.supportAiPricing.put(tenantA, owner, command)).resolves.toEqual(first);
+    const future = new Date(c.clock.now().getTime() + 86_400_000).toISOString();
+    const next = await c.supportAiPricing.put(tenantA, owner, {
+      ...command,
+      effectiveFrom: future,
+      idempotencyKey: key('next-price'),
+      rates: { ...rates, inputMicrosPerMillion: '3000000' },
+    });
+    expect(next.id).not.toBe(first.id);
+    expect(await c.supportAiPricing.list(tenantA, owner)).toEqual({ rows: [next, first] });
+    const audit = await c.database.db.execute(sql`
+      SELECT count(*)::int AS n FROM audit_logs
+      WHERE action = 'support_ai.price.append' AND result = 'SUCCESS'
+    `);
+    expect(audit.rows).toEqual([{ n: 2 }]);
+  });
+
   it('records a telemetry row for a connection test, with no prompt and no key', async () => {
     const grants = await ctx.container.database.db.execute(sql`
       SELECT role,
              has_table_privilege(role, 'support_ai_model_prices', 'SELECT') AS read,
-             has_table_privilege(role, 'support_ai_model_prices', 'INSERT,UPDATE,DELETE') AS write
+             has_table_privilege(role, 'support_ai_model_prices', 'INSERT') AS append,
+             has_table_privilege(role, 'support_ai_model_prices', 'UPDATE,DELETE') AS rewrite
       FROM (VALUES ('nexa_app'), ('nexa_system')) AS roles(role) ORDER BY role
     `);
     expect(grants.rows).toEqual([
-      { role: 'nexa_app', read: true, write: false },
-      { role: 'nexa_system', read: true, write: false },
+      { role: 'nexa_app', read: true, append: false, rewrite: false },
+      { role: 'nexa_system', read: true, append: true, rewrite: false },
     ]);
     const currentPrice = '37ab1ee2-b61b-4ce7-b3bf-ddd24732f5ee';
     await ctx.container.database.db.execute(sql`
