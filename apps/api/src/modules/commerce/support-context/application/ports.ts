@@ -131,6 +131,8 @@ export interface SupportKnowledgeReader {
     limit: number,
   ): Promise<
     readonly {
+      readonly id?: string;
+      readonly version?: number;
       readonly title: string;
       readonly body: string;
       /** D2: the reviewer's tags, which the relevance score reads. */
@@ -142,6 +144,11 @@ export interface SupportKnowledgeReader {
       readonly portableMetadata?: PortableKnowledgeMetadata;
     }[]
   >;
+  activeVersionsForContext?(
+    scope: TenantContext,
+    ids: readonly string[],
+    tx?: unknown,
+  ): Promise<ReadonlyMap<string, number>>;
 }
 export type KnowledgeArticleFact = Awaited<
   ReturnType<SupportKnowledgeReader['activeForContext']>

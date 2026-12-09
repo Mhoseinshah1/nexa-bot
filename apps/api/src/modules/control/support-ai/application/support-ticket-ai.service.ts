@@ -339,6 +339,9 @@ export class SupportTicketAiService {
         operation: 'AUTO_DECISION',
         conversationId: null,
         jobId: null,
+        ...(context.knowledgeStillCurrent === undefined
+          ? {}
+          : { knowledgeStillCurrent: context.knowledgeStillCurrent }),
         validate: (output) => {
           const parsed = parse(output);
           return parsed.ok ? null : parsed.failure;
@@ -540,6 +543,8 @@ export class SupportTicketAiService {
         body,
         tool,
         citedServiceLabels(decision, context.aliases),
+        false,
+        context.knowledgeStillCurrent,
       );
     }
   }
@@ -717,6 +722,7 @@ export class SupportTicketAiService {
     /** The panel usernames of the services the decision cites, from THIS payload's alias map. */
     citedLabels: readonly string[],
     followupInvite = false,
+    knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
       const { config } = await this.deps.configs.get(scope, tx);
@@ -801,6 +807,17 @@ export class SupportTicketAiService {
           now,
           tx,
           { toolAction: tool?.toolAction ?? null },
+        );
+      }
+      if (knowledgeStillCurrent !== undefined && !(await knowledgeStillCurrent(tx))) {
+        return this.handOffChecked(
+          scope,
+          job,
+          failVerdict('grounding', 'INSUFFICIENT_GROUNDING'),
+          null,
+          produced,
+          now,
+          tx,
         );
       }
       let currentBody = body;

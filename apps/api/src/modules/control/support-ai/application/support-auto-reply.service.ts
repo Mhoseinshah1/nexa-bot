@@ -762,6 +762,9 @@ export class SupportAutoReplyService {
         operation: 'AUTO_DECISION',
         conversationId: conversation.id,
         jobId: job.id,
+        ...(context.knowledgeStillCurrent === undefined
+          ? {}
+          : { knowledgeStillCurrent: context.knowledgeStillCurrent }),
         validate: (output) => {
           const parsed = parse(output);
           return parsed.ok ? null : parsed.failure;
@@ -1062,6 +1065,9 @@ export class SupportAutoReplyService {
         {
           link: null,
           citedLabels,
+          ...(context.knowledgeStillCurrent === undefined
+            ? {}
+            : { knowledgeStillCurrent: context.knowledgeStillCurrent }),
           ...(message === null ? {} : { message }),
           ...(tool === null ? {} : { tool }),
         },
@@ -1248,6 +1254,7 @@ export class SupportAutoReplyService {
       readonly message?: ComposedMessage;
       readonly tool?: PreparedTool;
       readonly followupInvite?: boolean;
+      readonly knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
     } = {
       link: null,
       citedLabels: [],
@@ -1372,6 +1379,18 @@ export class SupportAutoReplyService {
           tx,
           null,
           extra.tool === undefined ? {} : { toolAction: extra.tool.toolAction },
+        );
+      }
+      if (extra.knowledgeStillCurrent !== undefined && !(await extra.knowledgeStillCurrent(tx))) {
+        // Stale output and its summary are no longer suitable evidence for handoff.
+        return this.handOffChecked(
+          scope,
+          job,
+          failVerdict('grounding', 'INSUFFICIENT_GROUNDING'),
+          null,
+          produced,
+          now,
+          tx,
         );
       }
       let message = extra.message;

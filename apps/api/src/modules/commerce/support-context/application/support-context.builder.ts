@@ -68,7 +68,13 @@ export interface SupportContextBuilderDeps {
   readonly clientApps: Pick<ClientAppRepository, 'list'>;
   /** B6: no longer read — client apps are not filtered by the customer's services. */
   readonly serviceFacts: Pick<ProvisionedServiceFacts, 'factsOf'>;
-  readonly faqs: Pick<SupportFaqRepository, 'list'>;
+  readonly faqs: Pick<SupportFaqRepository, 'list'> & {
+    activeVersionsForContext?(
+      scope: TenantContext,
+      ids: readonly string[],
+      tx?: unknown,
+    ): Promise<ReadonlyMap<string, number>>;
+  };
   /** TB8: approved, enabled support knowledge (ADR-0035 §1). */
   readonly knowledge: SupportKnowledgeReader;
   readonly settings: Pick<SettingsResolver, 'valueOf'>;
@@ -95,6 +101,8 @@ export interface SupportContextBuild {
   readonly payload: SupportContextPayload;
   /** Existing scoped records give the paid boundary exact values to remove from free text. */
   readonly protectedValues?: () => readonly string[];
+  /** Recheck the knowledge actually sent, with locks when in the final reply transaction. */
+  readonly knowledgeStillCurrent?: (tx?: unknown) => Promise<boolean>;
   /**
    * D2 telemetry: how many knowledge entries (approved articles and live FAQ entries, a built
    * FAQ counted once) this tenant had to choose from. `payload.knowledge.length` is how many
@@ -203,6 +211,8 @@ export class SupportContextBuilder {
           catalogue: catalogue.plans.map((plan) => plan.productId),
         },
         selected.available,
+        scope,
+        selected.versions,
       );
     }
 
@@ -284,6 +294,8 @@ export class SupportContextBuilder {
         catalogue: catalogue.plans.map((plan) => plan.productId),
       },
       selected.available,
+      scope,
+      selected.versions,
       [
         customer.phoneNumber,
         customer.lastName,
@@ -329,6 +341,8 @@ export class SupportContextBuilder {
       readonly catalogue: readonly string[];
     },
     knowledgeAvailable: number,
+    scope: TenantContext,
+    versions: readonly (KnowledgeVersion | null)[],
     protectedValues: readonly string[] = [],
   ): SupportContextBuild {
     // Strict: a key outside the allowlist, or a value outside its bound, fails HERE.
@@ -341,6 +355,8 @@ export class SupportContextBuilder {
       payload: parsed,
       knowledgeAvailable,
       ...(protectedValues.length === 0 ? {} : { protectedValues: () => protectedValues }),
+      knowledgeStillCurrent: (tx) =>
+        this.knowledgeStillCurrent(scope, versions.slice(0, parsed.knowledge.length), tx),
       references: {
         services: survivingReferences('S', ids.services, parsed.services),
         orders: survivingReferences('O', ids.orders, parsed.orders),
@@ -348,6 +364,37 @@ export class SupportContextBuilder {
         catalogue: survivingReferences('C', ids.catalogue, parsed.catalogue),
       },
     };
+  }
+
+  private async knowledgeStillCurrent(
+    scope: TenantContext,
+    versions: readonly (KnowledgeVersion | null)[],
+    tx?: unknown,
+  ): Promise<boolean> {
+    const articles: KnowledgeVersion[] = [];
+    const faqs: KnowledgeVersion[] = [];
+    for (const version of versions) {
+      if (version === null) return false;
+      (version.source === 'KNOWLEDGE' ? articles : faqs).push(version);
+    }
+    // Keep source and row lock order stable across replies.
+    if (articles.length > 0) {
+      const current = await this.deps.knowledge.activeVersionsForContext?.(
+        scope,
+        articles.map(({ id }) => id),
+        tx,
+      );
+      if (!articles.every(({ id, version }) => current?.get(id) === version)) return false;
+    }
+    if (faqs.length > 0) {
+      const current = await this.deps.faqs.activeVersionsForContext?.(
+        scope,
+        faqs.map(({ id }) => id),
+        tx,
+      );
+      if (!faqs.every(({ id, version }) => current?.get(id) === version)) return false;
+    }
+    return true;
   }
 }
 
@@ -381,14 +428,26 @@ function survivingReferences(
  * `CLIENT_APP` article), so the app's own entry goes without its guide and the same text is not
  * sent twice. Selection only — aliases, if any, are assigned to the result afterwards.
  */
+interface KnowledgeVersion {
+  readonly source: 'KNOWLEDGE' | 'FAQ';
+  readonly id: string;
+  readonly version: number;
+}
+
 export function selectKnowledge(
   articles: readonly KnowledgeArticleFact[],
-  faqRows: readonly { readonly id: string; readonly question: string; readonly answer: string }[],
+  faqRows: readonly {
+    readonly id: string;
+    readonly question: string;
+    readonly answer: string;
+    readonly version?: number;
+  }[],
   query: KnowledgeQuery,
 ): {
   readonly entries: Omit<SupportContextKnowledge, 'alias'>[];
   readonly builtAppIds: ReadonlySet<string>;
   readonly available: number;
+  readonly versions: readonly (KnowledgeVersion | null)[];
 } {
   const candidates = [
     ...articles.map((row) => ({
@@ -403,6 +462,10 @@ export function selectKnowledge(
         answer: clip(row.body, SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS),
       } satisfies Omit<SupportContextKnowledge, 'alias'>,
       appId: row.sourceType === 'CLIENT_APP' ? row.sourceKey : null,
+      version:
+        row.id === undefined || row.version === undefined
+          ? null
+          : ({ source: 'KNOWLEDGE', id: row.id, version: row.version } satisfies KnowledgeVersion),
     })),
     ...faqRows
       .filter(
@@ -421,6 +484,10 @@ export function selectKnowledge(
           answer: clip(row.answer, SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS),
         } satisfies Omit<SupportContextKnowledge, 'alias'>,
         appId: null,
+        version:
+          row.version === undefined
+            ? null
+            : ({ source: 'FAQ', id: row.id, version: row.version } satisfies KnowledgeVersion),
       })),
   ];
   const matched = selectRelevantKnowledge(candidates, query, SUPPORT_CONTEXT_LIMITS.knowledge);
@@ -459,6 +526,7 @@ export function selectKnowledge(
   }
   return {
     entries: withRelated.map((candidate) => candidate.entry),
+    versions: withRelated.map((candidate) => candidate.version),
     builtAppIds: new Set(
       withRelated.flatMap((candidate) => (candidate.appId === null ? [] : [candidate.appId])),
     ),

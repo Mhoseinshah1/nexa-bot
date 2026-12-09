@@ -53,16 +53,13 @@ export class TbSupportContextSource implements SupportContextSource {
       readonly transcript?: readonly SupportTranscriptLine[];
     } = {},
   ) {
-    const { payload, knowledgeAvailable, references, protectedValues } = await this.builder.build(
-      tenantOf(scope),
-      customerId,
-      {
+    const { payload, knowledgeAvailable, references, protectedValues, knowledgeStillCurrent } =
+      await this.builder.build(tenantOf(scope), customerId, {
         query: await this.queryFor(scope, options),
         ...(options.previewArticles === undefined
           ? {}
           : { previewArticles: options.previewArticles }),
-      },
-    );
+      });
     const aliases = new Map<string, string>();
     for (const service of payload.services) aliases.set(service.alias, service.label);
     for (const order of payload.orders) aliases.set(order.alias, order.title);
@@ -80,6 +77,7 @@ export class TbSupportContextSource implements SupportContextSource {
       ...(protectedValues === undefined ? {} : { protectedValues }),
       aliases,
       knowledgeAliases,
+      ...(knowledgeStillCurrent === undefined ? {} : { knowledgeStillCurrent }),
       unreconciledAliases: new Set(
         payload.services.filter((service) => service.unreconciled).map((service) => service.alias),
       ),
