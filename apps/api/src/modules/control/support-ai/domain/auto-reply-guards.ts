@@ -388,7 +388,7 @@ const MONEY_DISPUTE_TERMS: readonly RegExp[] = [
 ];
 
 /** The text a customer typed, folded so a spelling or joiner variant matches the same term. */
-export function foldCustomerText(text: string): string {
+export function foldCustomerText(text: string, preserveLineBreaks = false): string {
   return (
     text
       // NFKD then no combining marks: Persian diacritics and a Latin accent («réfund») alike.
@@ -405,7 +405,7 @@ export function foldCustomerText(text: string): string {
       // so a term at the start of a part still starts a word. Other zero-width marks go.
       .replace(/\u200C/gu, ' ')
       .replace(/[\u200B\u200D-\u200F\u2060\uFEFF]/gu, '')
-      .replace(/\s+/gu, ' ')
+      .replace(/\s+/gu, (space) => (preserveLineBreaks && /[\r\n]/u.test(space) ? '\n' : ' '))
   );
 }
 
@@ -447,18 +447,22 @@ const HUMAN_REQUEST_TERMS: readonly RegExp[] = [
   /\bye\s+adam\s+vaghei\s+mi\s*kham\b/gu,
   /\b(?:let me|i want to|can i|please)\s+(?:speak|talk)\s+(?:to|with)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
   /\bi\s+(?:want|need)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
-  /(?:^\s*|\b(?:please|can you|could you|would you)\s+)(?:connect|transfer)\s+me\s+to\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
+  /(?:^\s*|\b(?:please|can you|could you|would you|i (?:want|need) you to)\s+|\b(?:nothing came|never received (?:my )?(?:order|service)|my (?:order|service) never arrived)\s+(?:(?:and|so|now)\s+)?)(?:connect|transfer)\s+me\s+to\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gmu,
 ];
 
 // Match the negation governing this request, without hiding an affirmative request elsewhere.
 const HUMAN_REQUEST_NEGATION =
-  /(?<!\p{L})(?:(?:نمی ?خوام|نمی ?خواهم|نگفتم|نمی ?گم|نمی ?شود|لازم نیست|نیازی نیست|احتیاجی نیست)(?:\s+(?:که|اصلا|ابدا|لطفا|دیگه)){0,3}|nemi\s*kham|(?:do not|don['’]t)(?:\s+want(?:\s+you)?\s+to)?|never|no need to)\s*$/u;
+  /(?<!\p{L})(?:(?:نمی ?خوام|نمی ?خواهم|نگفتم|نمی ?گم|نمی ?شود|لازم نیست|نیازی نیست|احتیاجی نیست)(?:\s+(?:که|اصلا|ابدا|لطفا|دیگه)){0,3}|nemi\s*kham|(?:do not|don['’]t)(?:\s+want(?:\s+you)?\s+to)?|(?:should|must|can|could|would)\s+not|never|no need to)\s*$/u;
 
 export function autoHumanRequestGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
   const requestsHuman = customerTexts.some((text) => {
     if (text === null) return false;
-    // Line wraps are whitespace, including inside the request itself.
-    return foldCustomerText(text)
+    // Quoted instructions are not a request, unless the quotation is the whole turn.
+    const unquoted = text.replace(/"[^"]*"|«[^»]*»|“[^”]*”/gu, (quote) =>
+      text.trim() === quote ? quote.slice(1, -1) : ' ',
+    );
+    // Preserve starts of lines for direct commands. Phrase whitespace also accepts line wraps.
+    return foldCustomerText(unquoted, true)
       .split(/[.!?؟؛،,;]+/u)
       .some((clause) => {
         return HUMAN_REQUEST_TERMS.some((term) =>

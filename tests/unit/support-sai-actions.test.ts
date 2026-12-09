@@ -343,6 +343,10 @@ describe('explicit human requests', () => {
     'Transfer me to a human agent please',
     'I need a human agent. I paid but never received my service.',
     'I want a real person',
+    'I paid but never received my service\nTransfer me to a human agent.',
+    'I paid but never received my service transfer me to a human agent.',
+    'I paid and I want you to transfer me to a human agent.',
+    '«پرداخت کردم ولی سرویس نیومد پشتیبان انسانی می‌خوام»',
     'یه آدم واقعی می‌خوام، پول دادم و سرویس نیومده',
   ])('recognizes %s even with payment text in the window', (text) => {
     expect(autoHumanRequestGuard(['پرداخت کردم ولی سرویس نیومد', text])).toMatchObject({
@@ -362,7 +366,9 @@ describe('explicit human requests', () => {
     'I do not want to talk to a human agent',
     "Please don't transfer me to a human agent",
     'You should not transfer me to a human agent. Please explain the configuration.',
+    'You should not\ntransfer me to a human agent.',
     'The bot says it can connect me to a human agent, but how do I import a configuration?',
+    'The manual says "please transfer me to a human agent" is how to reach a person. How do I configure this?',
     'لازم نیست به کارشناس وصلم کنید، فقط بگید چطور کانفیگ رو وارد کنم',
   ])('does not interpret a mention or negation as a request: %s', (text) => {
     expect(autoHumanRequestGuard([text])).toEqual({ pass: true });
