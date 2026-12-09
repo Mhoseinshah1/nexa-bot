@@ -9647,6 +9647,13 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.support.ai_payment_older_choices',
+    description:
+      'How to request the next page of owned payment choices within the same support thread.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.support.ai_payment_unlinked',
     description:
       'Phase 4 PR-3, check-before-handoff: a «paid but not received» customer NEXA cannot link to an account — the bot link, and a person takes over.',
