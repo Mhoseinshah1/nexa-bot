@@ -184,9 +184,7 @@ function knownValueMatchers(
           ? `(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`
           : escaped;
       const folded = literal.replace(knownValueSeparators, '');
-      const minLength = folded === literal ? 8 : 4;
-      if (folded.length < minLength || !/^[\p{L}\p{Nd}]{1,128}$/u.test(folded))
-        return new RegExp(exact, 'giu');
+      if (!/^[\p{L}\p{Nd}]{4,128}$/u.test(folded)) return new RegExp(exact, 'giu');
       const segmented = [...folded].join(`${KNOWN_VALUE_SEPARATORS}{0,3}`);
       return new RegExp(`${exact}|(?<![\\p{L}\\p{N}])${segmented}(?![\\p{L}\\p{N}])`, 'giu');
     });
