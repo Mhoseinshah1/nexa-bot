@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { onlineManager } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
   LearningCandidatesPage,
@@ -390,6 +391,21 @@ describe('the learning-candidate queue', () => {
       edit: null,
     });
     expect(calls(api, 'POST', '/approve')[0]!.url).toContain(CANDIDATE_ID);
+  });
+
+  it('cannot submit approval while the comparison request is paused offline', async () => {
+    const api = queue();
+    await screen.findByText('پیشنهاد: اتصال در اندروید');
+    onlineManager.setOnline(false);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+      expect(await screen.findByText(t('web.sk_comparison_loading'))).toBeInTheDocument();
+      const dialog = within(await screen.findByRole('dialog'));
+      expect(dialog.getByRole('button', { name: t('web.sk_approve') })).toBeDisabled();
+      expect(calls(api, 'POST', '/approve')).toHaveLength(0);
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it('edit then approve sends the EDITED text, not the proposal', async () => {
