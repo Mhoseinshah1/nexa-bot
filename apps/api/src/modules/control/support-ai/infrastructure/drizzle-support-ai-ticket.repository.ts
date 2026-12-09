@@ -473,9 +473,15 @@ export class DrizzleSupportAiTicketRepository {
     return rows.map((row) => ({ ...row, outcome: row.outcome ?? '' }));
   }
 
-  async notificationJob(scope: ScopeContext, ticketId: string, jobId: string, messageId: string) {
+  async notificationJob(
+    scope: ScopeContext,
+    ticketId: string,
+    jobId: string,
+    messageId: string,
+    tx: unknown,
+  ) {
     const tenantId = requireTenantId(scope);
-    const [row] = await this.db
+    const [row] = await this.exec(tx)
       .select({
         epoch: supportAiTicketJobs.epoch,
         outcome: supportAiTicketJobs.outcome,

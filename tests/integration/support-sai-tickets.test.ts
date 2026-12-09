@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_SAFE_TOPICS,
@@ -1168,22 +1168,55 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(calls).toBe(2);
   });
 
-  it('suppresses a pending invitation notification after staff assignment and retains its ticket message', async () => {
-    await enable();
-    await setSetting('support.ai.followup_invite_enabled', true);
-    tools = { ...tools, followupInvite: true };
-    const ticketId = await run('یه سؤال دیگه دارم');
-    const [invitation] = await aiMessages(ticketId);
-    expect(invitation).toBeDefined();
-    expect(await ctx.container.tickets.notificationFacts(tenantA, invitation!.id)).not.toBeNull();
-    const assignee = await createAdmin(ctx.container, tenantA, {
-      username: 'assigned-support',
-      roleKeys: ['support'],
-    });
-    await ctx.container.tickets.assign(tenantA, owner, { ticketId, adminId: assignee.id });
-    expect(await ctx.container.tickets.notificationFacts(tenantA, invitation!.id)).toBeNull();
-    expect(await aiMessages(ticketId)).toEqual([invitation]);
-  });
+  it.each(['invite', 'assignment during render', 'OFF'])(
+    'supersedes a queued AI ticket notice when ownership changes before its send stamp (%s)',
+    async (change) => {
+      await enable();
+      await setSetting('support.ai.followup_invite_enabled', true);
+      tools = { ...tools, followupInvite: true };
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      const ticketId = await run(
+        change === 'invite' ? 'یه سؤال دیگه دارم' : 'اتصال برقرار نمی‌شود',
+      );
+      const [reply] = await aiMessages(ticketId);
+      expect(reply).toBeDefined();
+      const assignee = await createAdmin(c, tenantA, {
+        username: 'assigned-support',
+        roleKeys: ['support'],
+      });
+      const assign = () => c.tickets.assign(tenantA, owner, { ticketId, adminId: assignee.id });
+      const facts = c.tickets.notificationFacts.bind(c.tickets);
+      const beforeStamp = vi.spyOn(c.tickets, 'notificationFacts');
+      if (change === 'assignment during render') {
+        beforeStamp.mockImplementationOnce(async (...args) => {
+          const loaded = await facts(...args);
+          await assign();
+          return loaded;
+        });
+      } else if (change === 'invite') {
+        await assign();
+      } else {
+        await configure({ mode: 'OFF' });
+      }
+      try {
+        await db().execute(sql`
+          UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+          WHERE state = 'PENDING' AND subject_id = ${reply!.id}
+        `);
+        await c.customerNotificationLoop.tick();
+        expect(telegramSent.filter((one) => one.url.endsWith('/sendMessage'))).toEqual([]);
+        const delivery = await db().execute(sql`
+          SELECT state, send_started_at FROM customer_notifications
+          WHERE kind = 'TICKET_REPLY' AND subject_id = ${reply!.id}
+        `);
+        expect(delivery.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+        expect(await aiMessages(ticketId)).toEqual([reply]);
+      } finally {
+        beforeStamp.mockRestore();
+      }
+    },
+  );
 
   it('with the tools off the same answer is a hard handoff, as before', async () => {
     await enable();

@@ -465,6 +465,7 @@ export interface TicketSupportAiHooks {
   shouldNotifyAiReply?(
     scope: TenantContext,
     input: { readonly ticket: TicketRecord; readonly message: TicketMessageRecord },
+    tx: unknown,
   ): Promise<boolean>;
 }
 

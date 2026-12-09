@@ -713,17 +713,28 @@ export class TicketService {
     }
     const ticket = await this.deps.tickets.findById(scope, message.ticketId);
     if (ticket === null) return null;
-    if (
-      message.senderType === 'AI' &&
-      (await this.deps.supportAi?.shouldNotifyAiReply?.(scope, { ticket, message })) === false
-    )
-      return null;
     return {
       values: { number: ticket.number, category: ticket.categoryTitle, text: message.body },
       ticketId: ticket.id,
       // Phase 4 PR-4: an AI answer is labelled as the assistant's, never as support's.
       ...(message.senderType === 'AI' ? { templateKey: 'bot.ticket.ai_replied' as const } : {}),
     };
+  }
+
+  /** Authorize queued AI notices under the same ticket lock as staff assignment. */
+  async canStampReplyNotification(
+    scope: TenantContext,
+    messageId: string,
+    tx: unknown,
+  ): Promise<boolean> {
+    const message = await this.deps.tickets.findMessageById(scope, messageId, tx);
+    if (message === null) return false;
+    if (message.senderType !== 'AI') return true;
+    const ticket = await this.deps.tickets.findByIdForUpdate(scope, message.ticketId, tx);
+    if (ticket === null) return false;
+    return (
+      (await this.deps.supportAi?.shouldNotifyAiReply?.(scope, { ticket, message }, tx)) === true
+    );
   }
 
   /**

@@ -53,30 +53,42 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
   async shouldNotifyAiReply(
     scope: TenantContext,
     { ticket, message }: { readonly ticket: TicketRecord; readonly message: TicketMessageRecord },
+    tx: unknown,
   ): Promise<boolean> {
-    const jobId = message.idempotencyKey?.match(
-      /^support-ai:ticket-followup:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
-    )?.[1];
-    if (jobId === undefined) return true;
-    const job = await this.deps.tickets.notificationJob(scope, ticket.id, jobId, message.id);
-    if (job?.outcome !== 'sent_clarifying' || job.topic !== 'GREETING' || job.provider !== null)
+    if (ticket.origin !== 'BOT' || ticket.status === 'CLOSED' || ticket.assignedAdminId !== null)
       return false;
-    if (ticket.status === 'CLOSED' || ticket.assignedAdminId !== null) return false;
-    const [ticketsEnabled, invitationEnabled, { config }, hold, activity] = await Promise.all([
-      this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_TICKETS_ENABLED_KEY),
-      this.deps.settings.valueOf<boolean>(scope, 'support.ai.followup_invite_enabled'),
-      this.deps.configs.get(scope),
-      this.deps.tickets.hold(scope, ticket.id),
-      this.deps.tickets.activity(scope, ticket.id),
-    ]);
-    return (
-      ticketsEnabled &&
-      invitationEnabled &&
-      config.mode === 'AUTO_REPLY_SAFE' &&
-      (hold?.epoch ?? 0) === job.epoch &&
-      hold?.state !== 'HANDOFF_REQUIRED' &&
-      activity.newest?.id === message.id
+    const key = message.idempotencyKey?.match(
+      /^support-ai:ticket-(reply|followup):([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
     );
+    const jobId = key?.[2];
+    if (jobId === undefined) return false;
+    const job = await this.deps.tickets.notificationJob(scope, ticket.id, jobId, message.id, tx);
+    if (job === null || (job.outcome !== 'sent' && job.outcome !== 'sent_clarifying')) return false;
+    const ticketsEnabled = await this.deps.settings.valueOf<boolean>(
+      scope,
+      SUPPORT_AI_TICKETS_ENABLED_KEY,
+      tx,
+    );
+    const { config } = await this.deps.configs.get(scope, tx);
+    const hold = await this.deps.tickets.hold(scope, ticket.id, tx);
+    if (
+      !ticketsEnabled ||
+      config.mode !== 'AUTO_REPLY_SAFE' ||
+      (hold?.epoch ?? 0) !== job.epoch ||
+      hold?.state === 'HANDOFF_REQUIRED'
+    )
+      return false;
+    if (key?.[1] !== 'followup') return true;
+    if (job.outcome !== 'sent_clarifying' || job.topic !== 'GREETING' || job.provider !== null)
+      return false;
+    const invitationEnabled = await this.deps.settings.valueOf<boolean>(
+      scope,
+      'support.ai.followup_invite_enabled',
+      tx,
+    );
+    if (!invitationEnabled) return false;
+    const activity = await this.deps.tickets.activity(scope, ticket.id, tx);
+    return activity.newest?.id === message.id;
   }
 
   async customerMessagePosted(

@@ -6445,8 +6445,8 @@ export function createContainer(
       customerMessagePosted: async (scope, input, tx) => {
         await ticketAiRef.current?.customerMessagePosted(scope, input, tx);
       },
-      shouldNotifyAiReply: async (scope, input) =>
-        (await ticketAiRef.current?.shouldNotifyAiReply(scope, input)) ?? false,
+      shouldNotifyAiReply: async (scope, input, tx) =>
+        (await ticketAiRef.current?.shouldNotifyAiReply(scope, input, tx)) ?? false,
     },
     tickets: ticketRepository,
     categories: ticketCategoryRepository,
