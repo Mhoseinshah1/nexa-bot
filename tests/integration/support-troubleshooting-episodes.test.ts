@@ -68,16 +68,27 @@ describe('durable troubleshooting service selection', () => {
   });
   afterAll(async () => ctx?.close());
 
-  it.each([0, 1, 2])(
-    'records the owned service cardinality in a verified shadow observation (%s own services)',
-    async (ownCount) => {
+  it.each([
+    { ownCount: 0, expired: false, account: 'NO_SELECTION', question: 'ACCOUNT' },
+    { ownCount: 1, expired: false, account: 'UNKNOWN_USAGE', question: 'APP' },
+    { ownCount: 1, expired: true, account: 'EXPIRED', question: 'ACCOUNT' },
+    { ownCount: 2, expired: false, account: 'NO_SELECTION', question: 'CHOOSE_SERVICE' },
+  ])(
+    'records scoped shadow diagnosis without another send ($ownCount own, expired $expired)',
+    async ({ ownCount, expired, account, question }) => {
       const c = ctx.container;
       const db = c.database.db;
       const foreign = await fixture.customer({ telegramUserId: '791002' });
       await fixture.service({ customerId: foreign, panelId });
       const own = [];
       for (let i = 0; i < ownCount; i++) {
-        own.push(await fixture.service({ customerId, panelId }));
+        own.push(
+          await fixture.service({
+            customerId,
+            panelId,
+            ...(expired ? { expiresAt: new Date(Date.now() - 60_000) } : {}),
+          }),
+        );
       }
       const messageId = randomUUID();
       const jobId = randomUUID();
@@ -132,10 +143,15 @@ describe('durable troubleshooting service selection', () => {
             platform: 'ANDROID',
             symptom: 'NO_CONNECT',
             ownedServiceChoices: ['NONE', 'UNIQUE', 'MULTIPLE'][ownCount],
+            shadowAssessment: { account, next: question },
             customerTurn: { messageId, businessVersion: 1 },
           },
         },
       ]);
+      const outbound = await db.execute(sql`
+        SELECT id FROM business_outbound_messages WHERE conversation_id = ${thread.threadId}
+      `);
+      expect(outbound.rows).toEqual([]);
       const episodeId = rows[0]!.id;
       expect(
         (await uow.run(tenantA, (tx) => repo.selectedService(tenantA, thread, episodeId, tx)))?.id,
@@ -310,6 +326,7 @@ describe('durable troubleshooting service selection', () => {
           platform: 'ANDROID',
           symptom: 'NO_CONNECT',
           ownedServiceChoices: 'NONE',
+          shadowAssessment: { account: 'NO_SELECTION', next: 'ACCOUNT' },
           customerTurn: { messageId, businessVersion: 1 },
         },
       },
@@ -425,6 +442,7 @@ describe('durable troubleshooting service selection', () => {
           platform: 'ANDROID',
           symptom: 'DISCONNECTS',
           ownedServiceChoices: 'NONE',
+          shadowAssessment: { account: 'NO_SELECTION', next: 'ACCOUNT' },
           customerTurn: actual,
         },
         version: 2,
@@ -451,6 +469,105 @@ describe('durable troubleshooting service selection', () => {
       ),
     ).toBe(true);
   });
+
+  it.each(['staff match', 'deleted advice', 'queued without echo', 'intervening message'])(
+    'attributes failure only to an adjacent delivered approved step (%s)',
+    async (variant) => {
+      const now = new Date();
+      const started = new Date(now.getTime() - 10_000);
+      const advisedAt = new Date(now.getTime() - 5_000);
+      const episodeId = randomUUID();
+      const customerTurn = { messageId: randomUUID(), businessVersion: 1 };
+      const advice = 'صفحه تنظیمات برنامه را دوباره باز کنید.';
+      const db = ctx.container.database.db;
+      const c = ctx.container;
+      const owner = adminActorFor(
+        await createAdmin(c, tenantA, { username: 'step-fixture-owner', roleKeys: ['owner'] }),
+      );
+      await c.supportKnowledge.importDrafts(tenantA, owner, {
+        document: {
+          version: 1,
+          articles: [
+            {
+              externalId: 'approved-step-fixture',
+              content: {
+                title: 'Synthetic step',
+                body: 'Synthetic approved guidance',
+                category: 'GENERAL',
+                tags: [],
+              },
+              metadata: { automation: 'AUTOMATIC', steps: [{ no: 1, text: advice }] },
+            },
+          ],
+        },
+        rows: [0],
+        idempotencyKey: randomUUID(),
+      });
+      const draft = (await c.supportKnowledge.listArticles(tenantA, owner, {})).find(
+        ({ externalRef }) => externalRef === 'approved-step-fixture',
+      );
+      if (draft === undefined) throw new Error('Expected the review draft.');
+      const approved = await c.supportKnowledge.publishArticle(tenantA, owner, draft.id, {
+        idempotencyKey: randomUUID(),
+        expectedVersion: draft.version,
+      });
+      const active = approved.enabled
+        ? approved
+        : await c.supportKnowledge.setEnabled(tenantA, owner, approved.id, {
+            idempotencyKey: randomUUID(),
+            expectedVersion: approved.version,
+            enabled: true,
+          });
+      const articleId = active.id;
+      await uow.run(tenantA, (tx) => repo.open(tenantA, thread, episodeId, started, tx));
+      const origin = variant === 'queued without echo' ? 'OWN_ECHO' : 'HUMAN';
+      await db.execute(sql`
+        INSERT INTO business_messages
+          (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at, deleted_at)
+        VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, ${thread.threadId}, 5, ${origin},
+          'TEXT', ${variant === 'deleted advice' ? null : advice}, ${advisedAt.toISOString()}::timestamptz,
+          ${variant === 'deleted advice' ? now.toISOString() : null}::timestamptz)
+      `);
+      if (variant === 'intervening message') {
+        await db.execute(sql`
+          INSERT INTO business_messages
+            (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at)
+          VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, ${thread.threadId}, 6, 'INBOUND',
+            'TEXT', 'پیام دیگر', ${new Date(now.getTime() - 2_000).toISOString()}::timestamptz)
+        `);
+      }
+      await db.execute(sql`
+        INSERT INTO business_messages
+          (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at)
+        VALUES (${customerTurn.messageId}, ${SEED_IDS.tenantA}, ${thread.threadId}, 7, 'INBOUND',
+          'TEXT', 'نشد', ${now.toISOString()}::timestamptz)
+      `);
+      expect(
+        await uow.run(tenantA, (tx) =>
+          repo.recordCustomerTurn(tenantA, thread, episodeId, customerTurn, 1, now, tx),
+        ),
+      ).toBe(true);
+      const [{ steps } = {}] = (
+        await db.execute(sql`
+        SELECT evidence -> 'steps' AS steps FROM support_troubleshooting_episodes WHERE id = ${episodeId}
+      `)
+      ).rows;
+      expect(steps).toEqual(
+        variant === 'staff match'
+          ? [
+              {
+                articleId,
+                revision: 1,
+                number: 1,
+                author: 'STAFF',
+                result: 'FAILED',
+                recordedAt: advisedAt.toISOString(),
+              },
+            ]
+          : null,
+      );
+    },
+  );
 
   it('uses the current ticket customer and refuses a turn after a staff reply or epoch change', async () => {
     const c = ctx.container;
@@ -525,6 +642,7 @@ describe('durable troubleshooting service selection', () => {
           platform: 'WINDOWS',
           symptom: 'NO_CONNECT',
           ownedServiceChoices: 'NONE',
+          shadowAssessment: { account: 'NO_SELECTION', next: 'ACCOUNT' },
           customerTurn: { messageId: first!.id },
         },
         version: 2,
