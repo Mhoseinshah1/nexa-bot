@@ -134,8 +134,31 @@ describe('durable troubleshooting service selection', () => {
       SELECT evidence, version FROM support_troubleshooting_episodes WHERE id = ${episode}
     `);
     expect(rows).toEqual([
-      { evidence: { platform: 'ANDROID', symptom: 'DISCONNECTS' }, version: 2 },
+      {
+        evidence: { platform: 'ANDROID', symptom: 'DISCONNECTS', customerTurn: actual },
+        version: 2,
+      },
     ]);
+    const sameSecond = { messageId: randomUUID(), businessVersion: 1 };
+    await db.execute(sql`
+      INSERT INTO business_messages
+        (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at, content_version)
+      VALUES (${sameSecond.messageId}, ${SEED_IDS.tenantA}, ${thread.threadId}, 3, 'INBOUND', 'TEXT',
+              'روی وای‌فای', ${now.toISOString()}::timestamptz, 1)
+    `);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(
+          tenantA,
+          thread,
+          episode,
+          sameSecond,
+          2,
+          new Date(now.getTime() + 5_000),
+          tx,
+        ),
+      ),
+    ).toBe(true);
   });
 
   it('uses the current ticket customer and refuses a turn after a staff reply or epoch change', async () => {
@@ -206,7 +229,14 @@ describe('durable troubleshooting service selection', () => {
       SELECT evidence, version FROM support_troubleshooting_episodes WHERE id = ${episode}
     `);
     expect(rows).toEqual([
-      { evidence: { platform: 'WINDOWS', symptom: 'NO_CONNECT' }, version: 2 },
+      {
+        evidence: {
+          platform: 'WINDOWS',
+          symptom: 'NO_CONNECT',
+          customerTurn: { messageId: first!.id },
+        },
+        version: 2,
+      },
     ]);
   });
 

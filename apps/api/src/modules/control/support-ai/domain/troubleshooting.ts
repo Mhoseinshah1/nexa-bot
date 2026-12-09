@@ -176,7 +176,10 @@ export function nextTroubleshootingQuestion(input: {
   if (evidence.platform === undefined) return 'PLATFORM';
   if (evidence.clientAppId === undefined) return 'APP';
   if (evidence.symptom === undefined) return 'SYMPTOM';
-  if (evidence.evidenceAsked !== undefined || (evidence.errorReferences?.length ?? 0) > 0)
+  if (
+    evidence.evidenceAsked !== undefined ||
+    evidence.errorReferences?.some((entry) => entry.revision !== undefined) === true
+  )
     return null;
   return input.visionEnabled &&
     (evidence.symptom === 'APP_ERROR' || evidence.symptom === 'IMPORT_FAILED')

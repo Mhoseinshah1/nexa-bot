@@ -55,9 +55,20 @@ export class DrizzleSupportTroubleshootingRepository {
     id: string,
     now: Date,
     tx: TransactionScope,
+    initialSource?: { readonly messageId: string; readonly businessVersion?: number },
   ): Promise<Episode | null> {
     const tenantId = requireTenantId(scope);
     if (!(await lockCurrentThread(tx, tenantId, thread))) return null;
+    const initial =
+      initialSource === undefined ? null : await currentTurn(tx, tenantId, thread, initialSource);
+    if (
+      initialSource !== undefined &&
+      (initial === null ||
+        initial.at > now ||
+        now.getTime() - initial.originalAt.getTime() >=
+          SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000)
+    )
+      return null;
     const table = supportTroubleshootingEpisodes;
     const [current] = await tx.tx
       .select()
@@ -85,7 +96,7 @@ export class DrizzleSupportTroubleshootingRepository {
         ...(thread.channel === 'BUSINESS'
           ? { conversationId: thread.threadId }
           : { ticketId: thread.threadId }),
-        openedAt: now,
+        openedAt: initial?.originalAt ?? now,
         lastActivityAt: now,
       })
       .returning();
@@ -200,7 +211,12 @@ export class DrizzleSupportTroubleshootingRepository {
       {
         ...emptyOffer,
         selectedServiceId: id,
-        evidence: id === episode.selectedServiceId ? episode.evidence : {},
+        evidence:
+          id === episode.selectedServiceId
+            ? episode.evidence
+            : episode.evidence.customerTurn === undefined
+              ? {}
+              : { customerTurn: episode.evidence.customerTurn },
         lastActivityAt: now,
       },
       tx,
@@ -228,7 +244,16 @@ export class DrizzleSupportTroubleshootingRepository {
         !(await ownedService(tx, tenantId, thread.customerId, episode.selectedServiceId)))
     )
       return false;
-    await this.writeEpisode(episode, { evidence: parsed.data, lastActivityAt: now }, tx);
+    const { customerTurn: _callerTurn, ...fields } = parsed.data;
+    const customerTurn = episode.evidence.customerTurn;
+    await this.writeEpisode(
+      episode,
+      {
+        evidence: { ...fields, ...(customerTurn === undefined ? {} : { customerTurn }) },
+        lastActivityAt: now,
+      },
+      tx,
+    );
     return true;
   }
 
@@ -254,11 +279,13 @@ export class DrizzleSupportTroubleshootingRepository {
     )
       return false;
     const turn = await currentTurn(tx, tenantId, thread, source);
+    const consumed = episode.evidence.customerTurn;
     if (
       turn?.text == null ||
-      turn.at < episode.openedAt ||
+      turn.originalAt < episode.openedAt ||
       turn.at > now ||
-      (episode.version > 1 && turn.at <= episode.lastActivityAt)
+      (consumed?.messageId === source.messageId &&
+        (source.businessVersion ?? 0) <= (consumed.businessVersion ?? 0))
     )
       return false;
     const apps = await tx.tx
@@ -293,7 +320,10 @@ export class DrizzleSupportTroubleshootingRepository {
         portableMetadata: portableMetadata ?? undefined,
       })),
     });
-    const parsed = supportTroubleshootingEvidenceSchema.safeParse(observed);
+    const parsed = supportTroubleshootingEvidenceSchema.safeParse({
+      ...observed,
+      customerTurn: source,
+    });
     if (!parsed.success) return false;
     await this.writeEpisode(episode, { evidence: parsed.data, lastActivityAt: now }, tx);
     return true;
@@ -392,13 +422,14 @@ async function currentTurn(
   tenantId: string,
   thread: TroubleshootingThread,
   source: { readonly messageId: string; readonly businessVersion?: number },
-): Promise<{ readonly text: string | null; readonly at: Date } | null> {
+): Promise<{ readonly text: string | null; readonly at: Date; readonly originalAt: Date } | null> {
   if (thread.channel === 'BUSINESS') {
     const table = businessMessages;
     const [line] = await tx.tx
       .select({
         id: table.id,
         text: table.text,
+        originalAt: table.sentAt,
         at: sql<Date>`coalesce(${table.editedAt}, ${table.sentAt})`.mapWith(table.sentAt),
         version: table.contentVersion,
         deletedAt: table.deletedAt,
@@ -417,7 +448,7 @@ async function currentTurn(
     return line?.id === source.messageId &&
       line.version === source.businessVersion &&
       line.deletedAt === null
-      ? { text: line.text, at: line.at }
+      ? { text: line.text, at: line.at, originalAt: line.originalAt }
       : null;
   }
   if (source.businessVersion !== undefined) return null;
@@ -429,7 +460,7 @@ async function currentTurn(
     .orderBy(desc(table.seq))
     .limit(1);
   return line?.id === source.messageId && line.sender === 'CUSTOMER'
-    ? { text: line.text, at: line.at }
+    ? { text: line.text, at: line.at, originalAt: line.at }
     : null;
 }
 
