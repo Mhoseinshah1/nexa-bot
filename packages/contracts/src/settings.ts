@@ -536,6 +536,10 @@ export const BULK_READ_WINDOW_MINUTES_DEFAULT = 10;
  * `settings.edit` does not. A key here is one that widens what the installation will reach.
  */
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
+  'tickets.intent_routing',
+  'tickets.auto_close_enabled',
+  'tickets.auto_close_hours',
+  'tickets.reopen_window_days',
   OUTBOUND_PRIVATE_TARGETS_SETTING_KEY,
   // NEXA v096 PR-1: how far an import may depart from the plan the owner approved.
   LEGACY_IMPORT_DEMOTION_CAP_SETTING_KEYS.minServices,
@@ -1141,6 +1145,53 @@ export const SETTINGS = [
      * alternative — reinterpreting stored amounts under a new unit — is the factor of
      * ten this setting exists to prevent.
      */
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'tickets.intent_routing',
+    description:
+      'Keep verified acknowledgement replies out of the active queue and record explicit customer confirmation. Off until the compatible reader release and owner acceptance.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'tickets.auto_close_enabled',
+    description:
+      'Close tickets only after explicit confirmed resolution and current evidence. Off by default.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'tickets.auto_close_hours',
+    description: 'Wait this many hours after the latest valid customer confirmation.',
+    schema: z.number().int().min(1).max(720),
+    defaultValue: 72,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'tickets.reopen_window_days',
+    description:
+      'Days after closure that a customer can reopen their own ticket. Zero disables customer reopening.',
+    schema: z.number().int().min(0).max(30),
+    defaultValue: 7,
+    zeroMeaning: 'DISABLES',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
     consumer: 'ACTIVE',
   },
   {
