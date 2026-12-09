@@ -700,11 +700,23 @@ describe('durable troubleshooting service selection', () => {
           repo.recordCustomerTurn(tenantA, thread, episodeId, customerTurn, 1, now, tx),
         ),
       ).toBe(true);
-      const [{ steps } = {}] = (
+      const [{ steps, failed_step_source: source } = {}] = (
         await db.execute(sql`
-        SELECT evidence -> 'steps' AS steps FROM support_troubleshooting_episodes WHERE id = ${episodeId}
+        SELECT evidence -> 'steps' AS steps, failed_step_source
+        FROM support_troubleshooting_episodes WHERE id = ${episodeId}
       `)
       ).rows;
+      expect(source).toEqual(
+        variant === 'staff match'
+          ? {
+              articleId,
+              revision: 1,
+              number: 1,
+              recordedAt: advisedAt.toISOString(),
+              ...customerTurn,
+            }
+          : null,
+      );
       expect(steps).toEqual(
         variant === 'staff match'
           ? [
