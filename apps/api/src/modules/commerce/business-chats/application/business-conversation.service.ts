@@ -240,6 +240,7 @@ export class BusinessConversationService {
           connection,
           message,
           knownOwnMessage,
+          tx,
         );
 
         let inserted = false;
@@ -753,7 +754,11 @@ export class BusinessConversationService {
     if (conversation === null) return { refused: 'state' };
     if (conversation.controlEpoch !== input.controlEpoch) return { refused: 'epoch' };
     if (conversation.state !== 'AI_ACTIVE') return { refused: 'state' };
-    const connection = await this.deps.connections.findById(scope, conversation.connectionRowId);
+    const connection = await this.deps.connections.findById(
+      scope,
+      conversation.connectionRowId,
+      tx,
+    );
     if (connection === null || connection.status !== 'ACTIVE') return { refused: 'connection' };
     const existing = await this.deps.outbound.findByIdempotencyKey(scope, input.idempotencyKey, tx);
     if (existing !== null) return { row: existing };
@@ -859,6 +864,7 @@ export class BusinessConversationService {
         const connection = await this.deps.connections.findById(
           scope,
           conversation.connectionRowId,
+          tx,
         );
         if (connection === null || connection.status !== 'ACTIVE') {
           throw errors.conflict(

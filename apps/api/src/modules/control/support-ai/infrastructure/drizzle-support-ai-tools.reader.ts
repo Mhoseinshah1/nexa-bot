@@ -117,7 +117,7 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
     const transaction = (tx as TransactionScope | undefined)?.tx;
     if (transaction === undefined) return false;
     const [row] = await transaction
-      .select({ id: payments.id })
+      .select({ orderId: payments.orderId })
       .from(payments)
       .where(
         and(
@@ -128,7 +128,24 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
       )
       // Conflicts with the refund writers' NO KEY UPDATE, and permits FK checks.
       .for('share');
-    return row !== undefined;
+    if (row === undefined) return false;
+    if (row.orderId !== null) {
+      // Provisioning and Telegram delivery can change independently of the payment.
+      // Lock their owned evidence after the payment and before rebuilding the notice.
+      await transaction
+        .select({ id: services.id })
+        .from(services)
+        .where(
+          and(
+            eq(services.tenantId, tenantId),
+            eq(services.customerId, customerId),
+            eq(services.orderId, row.orderId),
+          ),
+        )
+        .orderBy(services.id)
+        .for('share');
+    }
+    return true;
   }
 
   async paymentsForCheck(
@@ -195,6 +212,8 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
               orderId: services.orderId,
               username: services.providerUsername,
               state: services.state,
+              deliveryState: services.deliveryState,
+              deliveredAt: services.deliveredAt,
               hasLink: sql<boolean>`${services.subscriptionUrl} IS NOT NULL`,
             })
             .from(services)
@@ -279,6 +298,8 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         ...(service?.state === 'PENDING_PROVISION' || service?.state === 'UNRECONCILED'
           ? { provisioningState: service.state }
           : {}),
+        telegramDeliveryConfirmed:
+          service?.deliveryState === 'DELIVERED' && service.deliveredAt !== null,
         ...(row.plan !== null && row.traffic !== null && row.duration !== null
           ? {
               purchase: {

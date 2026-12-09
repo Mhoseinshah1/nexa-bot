@@ -20,7 +20,7 @@ import type { BotWebhookRead } from './bot-management-ports.js';
 
 export interface TenantRepository {
   /** Looked up by id under the system scope — resolving a tenant precedes having one. */
-  findById(id: TenantId): Promise<Tenant | null>;
+  findById(id: TenantId, tx?: unknown): Promise<Tenant | null>;
   findBySlug(slug: string): Promise<Tenant | null>;
   /**
    * The installation's primary tenant, resolved at boot.

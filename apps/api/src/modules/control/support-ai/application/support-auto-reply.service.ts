@@ -502,7 +502,6 @@ export class SupportAutoReplyService {
             conversation,
             context.linked,
             botLink,
-            tools,
             { supplied: true, codes: [selectedPayment] },
             false,
           );
@@ -525,7 +524,6 @@ export class SupportAutoReplyService {
           conversation,
           context.linked,
           botLink,
-          tools,
           paymentReferencesFrom(trigger?.text ?? null),
         );
       }
@@ -1387,8 +1385,9 @@ export class SupportAutoReplyService {
     scope: ScopeContext,
     labelKey: string,
     target: { readonly url: string } | { readonly callbackData: string },
+    tx?: TransactionScope,
   ): Promise<BusinessOutboundButton | null> {
-    return this.preparer.button(scope, labelKey, target);
+    return this.preparer.button(scope, labelKey, target, tx);
   }
 
   /** What one planned tool adds to the reply (`SupportToolPreparer`); null when it cannot. */
@@ -1421,28 +1420,46 @@ export class SupportAutoReplyService {
       readonly actionButton: BusinessOutboundButton | null;
       readonly feedback: boolean;
     },
+    tx?: TransactionScope,
   ): Promise<ComposedMessage | 'TOO_LONG' | null> {
     if (!tools.actions && !tools.label) return null;
     const keys = SUPPORT_AI_TEMPLATE_KEYS;
     const rowId = this.deps.ids.uuid();
-    const label = tools.label ? await this.render(scope, keys.label) : null;
-    const question = parts.feedback ? await this.render(scope, keys.feedbackQuestion) : null;
+    const label = tools.label ? await this.render(scope, keys.label, {}, tx) : null;
+    const question = parts.feedback
+      ? await this.render(scope, keys.feedbackQuestion, {}, tx)
+      : null;
     const yes =
       question === null
         ? null
-        : await this.button(scope, keys.buttonYes, {
-            callbackData: supportAiCallbackData('yes', rowId),
-          });
+        : await this.button(
+            scope,
+            keys.buttonYes,
+            {
+              callbackData: supportAiCallbackData('yes', rowId),
+            },
+            tx,
+          );
     const no =
       question === null
         ? null
-        : await this.button(scope, keys.buttonNo, {
-            callbackData: supportAiCallbackData('no', rowId),
-          });
+        : await this.button(
+            scope,
+            keys.buttonNo,
+            {
+              callbackData: supportAiCallbackData('no', rowId),
+            },
+            tx,
+          );
     const human = tools.actions
-      ? await this.button(scope, keys.buttonHuman, {
-          callbackData: supportAiCallbackData('human', rowId),
-        })
+      ? await this.button(
+          scope,
+          keys.buttonHuman,
+          {
+            callbackData: supportAiCallbackData('human', rowId),
+          },
+          tx,
+        )
       : null;
     const feedback = question !== null && yes !== null && no !== null;
     const text = composeAiMessage({
@@ -1692,11 +1709,9 @@ export class SupportAutoReplyService {
     conversation: BusinessConversationRecord,
     linked: boolean,
     botLink: string | null,
-    tools: { readonly actions: boolean; readonly label: boolean; readonly feedback: boolean },
     selection: ReturnType<typeof paymentReferencesFrom>,
     canClarify = true,
   ): Promise<AutoJobResult> {
-    const keys = SUPPORT_AI_TEMPLATE_KEYS;
     const used = await this.deps.tools?.jobs.toolCallCount(scope, {
       conversationId: conversation.id,
       epoch: job.controlEpoch ?? -1,
@@ -1713,12 +1728,54 @@ export class SupportAutoReplyService {
         { toolAction: 'PAYMENT_STATUS' },
       );
     }
+    return this.inJobTransaction(scope, job, undefined, async (tx, now) => {
+      const { config } = await this.deps.configs.get(scope, tx);
+      const tools = await this.toolSettings(scope, tx);
+      if (config.mode !== 'AUTO_REPLY_SAFE' || !tools.actions)
+        return this.finish(scope, job, 'dropped_mode', now, tx);
+      const current = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+      if (current === null || current.controlEpoch !== job.controlEpoch) {
+        return this.finish(scope, job, 'dropped_epoch', now, tx);
+      }
+      if (current.state !== 'AI_ACTIVE' || current.customerId !== conversation.customerId) {
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      }
+      return this.paymentCheckLocked(
+        scope,
+        job,
+        current,
+        linked,
+        botLink,
+        tools,
+        selection,
+        canClarify,
+        now,
+        tx,
+      );
+    });
+  }
+
+  private async paymentCheckLocked(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+    conversation: BusinessConversationRecord,
+    linked: boolean,
+    botLink: string | null,
+    tools: { readonly actions: boolean; readonly label: boolean; readonly feedback: boolean },
+    selection: ReturnType<typeof paymentReferencesFrom>,
+    canClarify: boolean,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<AutoJobResult> {
+    const keys = SUPPORT_AI_TEMPLATE_KEYS;
+    const render = (key: string, values: Readonly<Record<string, string>> = {}) =>
+      this.render(scope, key, values, tx);
     const handOffTold = async (
       body: string | null,
       buttons: BusinessOutboundButtons | null,
       payments: readonly PaymentCheckFact[],
     ): Promise<AutoJobResult> =>
-      this.handOff(scope, job, PAYMENT_CHECKED, null, null, undefined, null, {
+      this.handOffChecked(scope, job, PAYMENT_CHECKED, null, null, now, tx, null, {
         summary: paymentCheckSummary({
           customerId: linked ? conversation.customerId : null,
           payments,
@@ -1731,26 +1788,49 @@ export class SupportAutoReplyService {
       });
 
     if (!linked || conversation.customerId === null || this.deps.tools === undefined) {
-      const body =
-        botLink === null ? null : await this.render(scope, keys.paymentUnlinked, { botLink });
+      const body = botLink === null ? null : await render(keys.paymentUnlinked, { botLink });
       const open =
-        botLink === null ? null : await this.button(scope, keys.buttonOpenBot, { url: botLink });
+        botLink === null
+          ? null
+          : await this.button(scope, keys.buttonOpenBot, { url: botLink }, tx);
       return handOffTold(body, open === null ? null : [[open]], []);
     }
-    const payments = await this.deps.tools.reader.paymentsForCheck(
-      scope,
-      conversation.customerId,
-      this.checkSince(),
-    );
-    const branch = paymentCheckBranch(payments, selection);
+    const reader = this.deps.tools.reader;
+    const customerId = conversation.customerId;
+    const readPayments = () => reader.paymentsForCheck(scope, customerId, this.checkSince(), tx);
+    let payments = await readPayments();
+    let branch = paymentCheckBranch(payments, selection);
+    const tool =
+      branch.kind === 'SETTLED_DELIVERED'
+        ? await this.preparer.prepare(
+            scope,
+            customerId,
+            { kind: 'subscription_link', serviceId: branch.service.serviceId },
+            botUsernameOf(botLink),
+            tx,
+          )
+        : null;
+    // Re-read the same owned payment after locking it. The first read may have raced a
+    // settlement or refund, including while we prepared the service link.
+    if ('payment' in branch) {
+      const selectedPaymentId = branch.payment.paymentId;
+      if (!(await reader.lockPaymentForDelivery(scope, customerId, selectedPaymentId, tx))) {
+        return handOffTold(null, null, []);
+      }
+      payments = await readPayments();
+      branch = paymentCheckBranch(payments, selection);
+      if (!('payment' in branch) || branch.payment.paymentId !== selectedPaymentId) {
+        return handOffTold(null, null, []);
+      }
+    }
     switch (branch.kind) {
       case 'UNDER_REVIEW': {
-        const body = await this.render(scope, keys.paymentUnderReview, {
+        const body = await render(keys.paymentUnderReview, {
           code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
           amount: branch.payment.amount,
           route: branch.payment.route,
         });
-        const guidance = await this.preparer.paymentReviewGuidance(scope, branch.payment);
+        const guidance = await this.preparer.paymentReviewGuidance(scope, branch.payment, tx);
         return handOffTold(
           body === null || guidance === null ? body : `${body}\n${guidance}`,
           null,
@@ -1758,7 +1838,7 @@ export class SupportAutoReplyService {
         );
       }
       case 'SETTLED_PENDING': {
-        const body = await this.render(scope, keys.paymentSettledPending, {
+        const body = await render(keys.paymentSettledPending, {
           code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
           amount: branch.payment.amount,
         });
@@ -1771,13 +1851,13 @@ export class SupportAutoReplyService {
               : payment.provisioningState === 'UNRECONCILED'
                 ? keys.paymentProvisioningUnreconciled
                 : null;
-        const reason = key === null ? null : await this.render(scope, key);
-        const refunds = await this.preparer.paymentRefundLines(scope, payment);
+        const reason = key === null ? null : await render(key);
+        const refunds = await this.preparer.paymentRefundLines(scope, payment, tx);
         const facts = [body, ...refunds, reason].filter((line) => line !== null);
         return handOffTold(facts.length === 0 ? null : facts.join('\n'), null, payments);
       }
       case 'RECORDED_STATUS': {
-        const body = await this.render(scope, keys.paymentStatusLine, {
+        const body = await render(keys.paymentStatusLine, {
           code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
           amount: branch.payment.amount,
           route: branch.payment.route,
@@ -1788,7 +1868,7 @@ export class SupportAutoReplyService {
       case 'NEEDS_REFERENCE':
       case 'NOT_FOUND': {
         if (!canClarify) return handOffTold(null, null, payments);
-        const body = await this.render(scope, keys.paymentNotFound);
+        const body = await render(keys.paymentNotFound);
         const message =
           body === null
             ? null
@@ -1801,27 +1881,19 @@ export class SupportAutoReplyService {
                   actionButton: null,
                   feedback: false,
                 },
+                tx,
               );
         if (message === null || message === 'TOO_LONG') return handOffTold(null, null, payments);
-        return this.inJobTransaction(scope, job, undefined, (tx, now) =>
-          this.enqueuePaymentMessage(scope, job, message, 'sent_payment_ask', null, now, tx),
-        );
+        return this.enqueuePaymentMessage(scope, job, message, 'sent_payment_ask', null, now, tx);
       }
       case 'SETTLED_DELIVERED': {
-        const botUsername = botUsernameOf(botLink);
-        const tool = await this.prepareTool(
-          scope,
-          conversation.customerId,
-          { kind: 'subscription_link', serviceId: branch.service.serviceId },
-          botUsername,
-        );
-        const intro = await this.render(scope, keys.paymentDelivered, {
+        const intro = await render(keys.paymentDelivered, {
           code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
           service: branch.service.username,
         });
-        if (tool === null || intro === null) {
+        if (tool?.linkSent?.serviceId !== branch.service.serviceId || intro === null) {
           // The link could not be given after all: the confirmed payment is told, then a person.
-          const body = await this.render(scope, keys.paymentSettledPending, {
+          const body = await render(keys.paymentSettledPending, {
             code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
             amount: branch.payment.amount,
           });
@@ -1836,17 +1908,21 @@ export class SupportAutoReplyService {
             this.deps.clock.now(),
           ).ok
             ? null
-            : await this.render(scope, keys.paymentPurchaseDetails, purchase);
+            : await render(keys.paymentPurchaseDetails, purchase);
+        const delivery = branch.payment.telegramDeliveryConfirmed
+          ? await render(keys.paymentTelegramDeliveryConfirmed)
+          : null;
         // The owner's rule: «مشکل حل شد؟» always follows the delivered link here.
         const message = await this.composeMessage(
           scope,
           { ...tools, feedback: true },
           {
-            reply: details === null ? intro : `${intro}\n${details}`,
+            reply: [intro, details, delivery].filter((line) => line !== null).join('\n'),
             extra: tool.extra,
             actionButton: tool.button,
             feedback: true,
           },
+          tx,
         );
         if (message === null || message === 'TOO_LONG') {
           return handOffTold(null, null, payments);
@@ -1854,11 +1930,18 @@ export class SupportAutoReplyService {
         // Every word of this message is NEXA's (templates and this customer's own facts): no
         // model text, so nothing for the output validator to judge. The link is re-read in the
         // enqueue's transaction.
-        return this.inJobTransaction(scope, job, undefined, (tx, now) =>
-          this.enqueuePaymentMessage(scope, job, message, 'sent_payment_delivered', tool, now, tx, {
+        return this.enqueuePaymentMessage(
+          scope,
+          job,
+          message,
+          'sent_payment_delivered',
+          tool,
+          now,
+          tx,
+          {
             selection,
             paymentId: branch.payment.paymentId,
-          }),
+          },
         );
       }
     }
