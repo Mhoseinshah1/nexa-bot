@@ -870,12 +870,16 @@ describe('TB10 — support polish against the database', () => {
           correctButtons = true,
           epoch = 1,
           date = inside,
+          accepted = date,
+          outcome = 'sent',
         }: {
           feedback: 'UP' | 'DOWN' | null;
           delivered?: boolean;
           correctButtons?: boolean;
           epoch?: number;
           date?: Date;
+          accepted?: Date;
+          outcome?: 'sent' | 'sent_payment_delivered';
         },
       ) {
         const outbound = randomUUID();
@@ -892,7 +896,7 @@ describe('TB10 — support polish against the database', () => {
              state, body, buttons, feedback, telegram_message_id, resolved_at, created_at)
           VALUES (${outbound}, ${tenantId}, ${threadId}, 'AUTO', ${epoch}, ${randomUUID()}, ${randomUUID()},
                   ${delivered ? 'DELIVERED' : 'PENDING'}, 'fixture answer', ${buttons}::jsonb, ${feedback},
-                  ${delivered ? messageId++ : null}, ${delivered ? date.toISOString() : null}::timestamptz,
+                  ${delivered ? messageId++ : null}, ${delivered ? accepted.toISOString() : null}::timestamptz,
                   ${date.toISOString()}::timestamptz)
         `);
         await ctx.container.database.db.execute(sql`
@@ -900,7 +904,7 @@ describe('TB10 — support polish against the database', () => {
             (id, tenant_id, conversation_id, kind, state, outcome, control_epoch, idempotency_key,
              sent_outbound_id, created_at, ready_at, decision, trigger_telegram_message_id,
              trigger_content_version, due_at)
-          VALUES (${randomUUID()}, ${tenantId}, ${threadId}, 'AUTO_DECISION', 'SENT', 'sent', 1,
+          VALUES (${randomUUID()}, ${tenantId}, ${threadId}, 'AUTO_DECISION', 'SENT', ${outcome}, 1,
                   ${randomUUID()}, ${outbound}, ${date.toISOString()}::timestamptz, ${date.toISOString()}::timestamptz,
                   'REPLY', 1, 1, ${date.toISOString()}::timestamptz)
         `);
@@ -908,16 +912,26 @@ describe('TB10 — support polish against the database', () => {
       await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP' });
       await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'DOWN' });
       await sentPrompt(SEED_IDS.tenantA, owned, { feedback: null });
+      await sentPrompt(SEED_IDS.tenantA, owned, {
+        feedback: 'UP',
+        outcome: 'sent_payment_delivered',
+        accepted: atEnd,
+      });
+      await sentPrompt(SEED_IDS.tenantA, owned, {
+        feedback: 'DOWN',
+        outcome: 'sent_payment_delivered',
+      });
       await sentPrompt(SEED_IDS.tenantA, owned, { feedback: null, delivered: false });
       await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP', correctButtons: false });
       await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP', epoch: 2 });
       await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP', date: atEnd });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP', date: before, accepted: inside });
       await sentPrompt(SEED_IDS.tenantB, foreign, { feedback: 'DOWN' });
       const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
       expect((await reader.read(tenantA, { start, end })).businessFeedback).toEqual({
-        offered: 3,
-        positive: 1,
-        negative: 1,
+        offered: 5,
+        positive: 2,
+        negative: 2,
       });
       expect((await reader.read(tenantB, { start, end })).businessFeedback).toEqual({
         offered: 1,

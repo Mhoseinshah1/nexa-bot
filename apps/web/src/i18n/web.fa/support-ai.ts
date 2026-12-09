@@ -196,7 +196,7 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sa_ticket_outcomes_unknown': 'شواهد ناکافی',
   'web.sa_business_feedback': 'بازخورد پاسخ خودکار در گفت‌وگوهای کسب‌وکار',
   'web.sa_business_feedback_hint':
-    'شمارش مربوط به پیام‌های تحویل‌شده‌ای است که هر دو دکمهٔ بازخوردشان هنوز ثبت شده است.',
+    'برای کارهایی که در بازهٔ انتخاب‌شده ایجاد شدند، تحویل سؤال و رأی‌های ثبت‌شده تا زمان گزارش شمارش می‌شوند. هر دو دکمه باید هنوز ثبت شده باشند.',
   'web.sa_feedback_positive': 'بازخورد مثبت',
   'web.sa_feedback_negative': 'بازخورد منفی',
   'web.sa_feedback_offered': 'سؤال بازخورد تحویل‌شده',

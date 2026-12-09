@@ -112,8 +112,10 @@ export class DrizzleSupportAnalyticsReader {
                     THEN extract(epoch FROM o.resolved_at - j.ready_at) * 1000 END AS outbound_ms,
                o.id AS outbound_id,
                o.feedback,
-               (o.state = 'DELIVERED' AND o.telegram_message_id IS NOT NULL AND o.resolved_at IS NOT NULL
-                 AND o.control_epoch = j.control_epoch AND j.state = 'SENT' AND j.outcome = 'sent'
+               (o.state = 'DELIVERED' AND o.telegram_message_id IS NOT NULL
+                 AND o.resolved_at <= transaction_timestamp()
+                 AND o.control_epoch = j.control_epoch AND j.state = 'SENT'
+                 AND j.outcome IN ('sent', 'sent_payment_delivered')
                  AND o.buttons @> jsonb_build_array(jsonb_build_array(
                    jsonb_build_object('callbackData', ${'sai:' + SUPPORT_AI_CALLBACK_ACTIONS.yes + ':'} || o.id::text)
                  ))
