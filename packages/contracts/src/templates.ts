@@ -9423,6 +9423,61 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.support.ai_diagnostic_choose',
+    description:
+      'Asks a customer to find the affected service in their authenticated list and provide its name.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_diagnostic_platform',
+    description: 'Asks which device and operating system the customer is using.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_diagnostic_app',
+    description: 'Asks which connection application the customer is using.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_diagnostic_symptom',
+    description: 'Asks what happens when the customer attempts to use the service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_diagnostic_error',
+    description: 'Asks for the exact saved error text without identifiers or credentials.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_diagnostic_expired',
+    description: 'Describes verified expiry and points to authorized service settings.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_diagnostic_exhausted',
+    description: 'Describes verified quota exhaustion and points to authorized service settings.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_diagnostic_pending',
+    description: 'Describes verified pending provisioning of the selected service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_diagnostic_account_unverified',
+    description: 'Explains a local account check could not establish current service eligibility.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.support.ai_followup_invite',
     description: 'Invites the customer to state an additional support question.',
     format: 'PLAIN_TEXT',

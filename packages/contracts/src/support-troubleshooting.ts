@@ -12,6 +12,20 @@ export const SUPPORT_TROUBLESHOOTING_SYMPTOMS = [
   'ACCOUNT',
 ] as const;
 
+/** A locally selected next step. These names are never supplied by a model. */
+export const SUPPORT_TROUBLESHOOTING_REPLY_KINDS = [
+  'CHOOSE_SERVICE',
+  'PLATFORM',
+  'APP',
+  'SYMPTOM',
+  'ERROR_TEXT',
+  'EXPIRED',
+  'EXHAUSTED',
+  'PENDING',
+  'ACCOUNT_UNVERIFIED',
+] as const;
+export type SupportTroubleshootingReplyKind = (typeof SUPPORT_TROUBLESHOOTING_REPLY_KINDS)[number];
+
 const approvedStepSchema = z
   .object({
     articleId: z.uuid(),
