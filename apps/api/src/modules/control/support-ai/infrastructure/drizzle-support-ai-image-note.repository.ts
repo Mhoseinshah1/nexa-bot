@@ -14,7 +14,11 @@ import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
-import type { ValidatedImageNote } from '../domain/image-notes.js';
+import {
+  isValidatedImageNote,
+  type ImageNoteDescription,
+  type ValidatedImageNote,
+} from '../domain/image-notes.js';
 
 interface SourceImage {
   readonly conversationId: string;
@@ -53,7 +57,7 @@ export class DrizzleSupportAiImageNoteRepository {
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const model = safeProviderToken(origin.model);
-    if (model === null) return false;
+    if (model === null || !isValidatedImageNote(note)) return false;
     const source = {
       conversationId,
       messageId: note.messageId,
@@ -86,7 +90,7 @@ export class DrizzleSupportAiImageNoteRepository {
     source: SourceImage,
     now: Date,
     tx: TransactionScope,
-  ): Promise<ValidatedImageNote | null> {
+  ): Promise<ImageNoteDescription | null> {
     const tenantId = requireTenantId(scope);
     const table = supportAiImageNotes;
     const [note] = await tx.tx

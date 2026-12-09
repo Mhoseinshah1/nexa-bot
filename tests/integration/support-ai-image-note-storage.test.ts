@@ -4,7 +4,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DrizzleUnitOfWork } from '../../apps/api/src/infrastructure/persistence/unit-of-work';
 import { UNGATED } from '../../apps/api/src/infrastructure/persistence/write-gate';
 import { DrizzleBusinessMessageRepository } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/drizzle-business-conversation.repository';
-import { validateImageNotes } from '../../apps/api/src/modules/control/support-ai/domain/image-notes';
+import {
+  validateImageNotes,
+  type ValidatedImageNote,
+} from '../../apps/api/src/modules/control/support-ai/domain/image-notes';
 import { DrizzleSupportAiImageNoteRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-image-note.repository';
 import { createTestContext, SEED_IDS, tenantA, tenantB, type TestContext } from './harness';
 
@@ -71,6 +74,7 @@ describe('screened Business image note storage', () => {
       [{ ref: 'I1', text: content }],
       [{ ref: 'I1', messageId, contentVersion: version }],
       [],
+      ['v2rayNG'],
     );
     if (validated === undefined) throw new Error('Synthetic note did not pass screening.');
     return validated;
@@ -91,6 +95,16 @@ describe('screened Business image note storage', () => {
 
   it('binds a note to its tenant, conversation and exact inbound photo version', async () => {
     const source = note();
+    const unvalidated = {
+      messageId,
+      contentVersion: 1,
+      text: content,
+    } as unknown as ValidatedImageNote;
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.record(tenantA, conversationId, unvalidated, model, now, tx),
+      ),
+    ).toBe(false);
     expect(
       await uow.run(tenantB, (tx) => repo.record(tenantB, conversationId, source, model, now, tx)),
     ).toBe(false);
@@ -107,7 +121,7 @@ describe('screened Business image note storage', () => {
     );
     expect(attempts.sort()).toEqual([false, true]);
     expect(await count()).toBe(1);
-    expect(await read()).toEqual(source);
+    expect(await read()).toEqual({ messageId, contentVersion: 1, text: source.text });
     expect(
       await uow.run(tenantB, (tx) =>
         repo.read(tenantB, { conversationId, messageId, contentVersion: 1 }, now, tx),
