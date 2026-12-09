@@ -27,6 +27,7 @@ import {
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
   autoDecisionGuards,
+  autoHumanRequestGuard,
   autoMoneyGuard,
   autoNoActionAllowed,
   customerTextsSinceReply,
@@ -267,7 +268,11 @@ export class SupportTestConsoleService {
       };
       return { ...base, verdict: 'NOT_ASKED', guard: blocked(verdict, null) };
     }
-    const money = autoMoneyGuard(moneyGuardWindow(transcript, question));
+    const window = moneyGuardWindow(transcript, question);
+    const customerTexts = customerTextsSinceReply(transcript, question);
+    const person = autoHumanRequestGuard(customerTexts);
+    if (!person.pass) return { ...base, verdict: 'NOT_ASKED', guard: blocked(person, null) };
+    const money = autoMoneyGuard(window);
     if (!money.pass) return { ...base, verdict: 'NOT_ASKED', guard: blocked(money, null) };
 
     // The model proposes (one attempt; the run is the real chain, recorded as TEST_CONSOLE).
@@ -351,7 +356,6 @@ export class SupportTestConsoleService {
     };
 
     // «مرسی»: a closing line ends silently.
-    const customerTexts = customerTextsSinceReply(transcript, question);
     if (autoNoActionAllowed({ decision, config, flags: context.flags, customerTexts })) {
       return { ...shown, verdict: 'WOULD_CLOSE_SILENTLY' };
     }

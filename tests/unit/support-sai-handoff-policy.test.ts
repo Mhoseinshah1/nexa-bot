@@ -102,6 +102,45 @@ describe('the output validator (cross-cutting item 3)', () => {
   });
   const check = (reply: string) => checkOutputPolicy(reply, allowance, NOW);
 
+  it.each([
+    'سرویس سالمه.',
+    'سرور مشکلی نداره.',
+    'شبکه سالم است.',
+    'The server is fine.',
+    'سرورها هیچ مشکلی ندارن.',
+    'بررسی کردم، مشکلی سمت سرور نیست.',
+    'سرور ما درست کار می‌کند.',
+    'آیا اتصال درست است، چون سرور مشکلی نداره؟',
+    'Are you aware that the server is fine?',
+    'The network seems fine.',
+    'سرور کاملاً سالم است.',
+    'وضعیت سرور عادی است.',
+    'The server is running normally.',
+    'اختلال شناخته‌شده‌ای گزارش نشده است.',
+    'There are no known problems with the server.',
+    'فعلاً هیچ اختلال فعالی نداریم.',
+    'هیچ قطعی در جریان نیست.',
+    'تا الان قطعی گزارش نشده است.',
+    'There is no current outage.',
+    'The provider is currently operational. The service is fine, isn’t it?',
+  ])('refuses unsupported network health assertions %s', (reply) => {
+    expect(check(reply)).toEqual({ ok: false, violation: 'network_health' });
+  });
+
+  it.each([
+    'سرویس شما فعال است.',
+    'اختلال شبکه گزارش شده است.',
+    'آیا سرور سالم است؟',
+    'سرور سالمه؟',
+    'سرور سالم نیست.',
+    'Is the server healthy?',
+    'No problem, open your app settings and tell me which client you use.',
+    'No issues, I can help.',
+    'Tell me if there are no problems opening the app.',
+  ])('preserves account facts, incident wording and actual questions %s', (reply) => {
+    expect(check(reply)).toEqual({ ok: true });
+  });
+
   it('passes what the context holds', () => {
     for (const reply of [
       'برنامه v2rayNG را از https://github.com/2dust/v2rayNG/releases نصب کنید.',

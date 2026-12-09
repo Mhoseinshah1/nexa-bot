@@ -99,6 +99,7 @@ export interface SupportAiChainResult {
     /** TB6: an image was required and no usable step could see it; no step was called. */
     | 'NO_VISION_STEP'
     | 'LOCAL_EGRESS_REFUSED'
+    | 'KNOWLEDGE_CHANGED'
     | null;
   /** TB6: images the step that produced `outcome` was given (0 when it was text-only). */
   readonly imagesSent: number;
@@ -228,6 +229,8 @@ export class SupportAiChain {
       readonly protectedValues?: () => readonly string[];
       /** TB6: the image variant, when the conversation has processed images. */
       readonly vision?: SupportAiVisionVariant;
+      /** Local fact authorizer, called for each potential outbound request. */
+      readonly knowledgeStillCurrent?: () => Promise<boolean>;
       /**
        * The caller's parse of an answer (`parseSupportDecision`), run on an `OK` so the RUN
        * records an answer that is not a decision as what it is — `INVALID_OUTPUT` with the
@@ -306,6 +309,16 @@ export class SupportAiChain {
           step: null,
           attempts,
           exhausted: 'LOCAL_EGRESS_REFUSED',
+          imagesSent: 0,
+          sight: NO_SIGHT,
+        };
+      }
+      if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent())) {
+        return {
+          outcome: { outcome: 'TEMPORARY', code: 'support_ai.knowledge_changed' },
+          step: null,
+          attempts,
+          exhausted: 'KNOWLEDGE_CHANGED',
           imagesSent: 0,
           sight: NO_SIGHT,
         };

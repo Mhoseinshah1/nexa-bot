@@ -555,6 +555,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'handle_list' },
   },
+  'payment.tonpays_telegram.support_review_minutes': {
+    title: 'web.tonpays_telegram_review_estimate_title',
+    description: 'web.tonpays_telegram_review_estimate_desc',
+    group: 'sales',
+    control: { kind: 'integer', unit: 'web.unit_minutes' },
+  },
   'support.ai.resume_after_minutes': {
     title: 'web.setting_support_ai_resume_after_minutes',
     description: 'web.setting_support_ai_resume_after_minutes_desc',
@@ -573,9 +579,21 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },
+  'support.ai.followup_invite_enabled': {
+    title: 'web.setting_support_ai_followup_invite',
+    description: 'web.setting_support_ai_followup_invite_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
   'support.ai.tickets_enabled': {
     title: 'web.setting_support_ai_tickets_enabled',
     description: 'web.setting_support_ai_tickets_enabled_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
+  'support.ai.ticket_payment_handoff_facts_enabled': {
+    title: 'web.setting_support_ai_ticket_payment_handoff_facts',
+    description: 'web.setting_support_ai_ticket_payment_handoff_facts_desc',
     group: 'support',
     control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },
@@ -594,6 +612,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
   'support.knowledge.auto_refresh': {
     title: 'web.setting_support_knowledge_auto_refresh',
     description: 'web.setting_support_knowledge_auto_refresh_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
+  'support.knowledge.cache_enabled': {
+    title: 'web.setting_support_knowledge_cache',
+    description: 'web.setting_support_knowledge_cache_desc',
     group: 'support',
     control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },

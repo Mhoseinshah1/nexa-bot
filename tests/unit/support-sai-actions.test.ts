@@ -13,6 +13,7 @@ import {
   composeButtons,
   deepLinkUrl,
   paymentCheckBranch,
+  paymentReferencesFrom,
   paymentCheckSummary,
   planAction,
   toolCallLimitReached,
@@ -20,7 +21,10 @@ import {
   type PaymentCheckFact,
 } from '../../apps/api/src/modules/control/support-ai/domain/actions';
 import {
+  autoHumanRequestGuard,
   autoPreflight,
+  followUpQuestionOf,
+  autoMoneyGuard,
   moneyMatterOf,
 } from '../../apps/api/src/modules/control/support-ai/domain/auto-reply-guards';
 import {
@@ -338,7 +342,81 @@ describe('voice, stickers and files with the tools on', () => {
   });
 });
 
+describe('explicit human requests', () => {
+  it.each([
+    'می‌خوام با پشتیبان انسانی صحبت کنم',
+    'لطفاً به کارشناس وصلم کنید',
+    'پشتیبان انسانی می‌خوام',
+    'پرداخت کردم ولی سرویس نیومد پشتیبان انسانی می‌خوام',
+    'پرداخت کردم و سرویس نیومد\nپشتیبان انسانی می‌خوام',
+    'پرداخت کردم ولی سرویس نیومد\nلطفا به کارشناس\nوصلم کنید',
+    'نمی‌خوام خودکار جواب بدید پشتیبان انسانی می‌خوام',
+    'نمی‌خوام به کارشناس وصلم کنید اما پشتیبان انسانی می‌خوام',
+    'I want to talk to a real person',
+    'Please transfer me to a human agent',
+    'Transfer me to a human agent please',
+    'I need a human agent. I paid but never received my service.',
+    'I want a real person',
+    'I paid but never received my service\nTransfer me to a human agent.',
+    'I paid but never received my service transfer me to a human agent.',
+    'I paid and I want you to transfer me to a human agent.',
+    '«پرداخت کردم ولی سرویس نیومد پشتیبان انسانی می‌خوام»',
+    'یه آدم واقعی می‌خوام، پول دادم و سرویس نیومده',
+  ])('recognizes %s even with payment text in the window', (text) => {
+    expect(autoHumanRequestGuard(['پرداخت کردم ولی سرویس نیومد', text])).toMatchObject({
+      pass: false,
+      reason: 'HUMAN_REQUESTED',
+    });
+  });
+
+  it.each([
+    'نمی‌خوام با پشتیبان انسانی حرف بزنم',
+    'نمی‌خوام به کارشناس وصلم کنید، فقط بگید چطور کانفیگ رو وارد کنم',
+    'اصلا نمی‌خواهم که به کارشناس وصلم کنید',
+    'نمی‌خوام به کارشناس\nوصلم کنید',
+    'I do not want you to transfer me to a human agent',
+    'با اپراتور حرف زدم',
+    'پشتیبان انسانی امروز آنلاین است؟',
+    'I do not want to talk to a human agent',
+    "Please don't transfer me to a human agent",
+    'You should not transfer me to a human agent. Please explain the configuration.',
+    'You should not\ntransfer me to a human agent.',
+    "You shouldn't\ntransfer me to a human agent.",
+    'You shouldn’t\ntransfer me to a human agent.',
+    'The bot says it can connect me to a human agent, but how do I import a configuration?',
+    'The manual says "please transfer me to a human agent" is how to reach a person. How do I configure this?',
+    'لازم نیست به کارشناس وصلم کنید، فقط بگید چطور کانفیگ رو وارد کنم',
+  ])('does not interpret a mention or negation as a request: %s', (text) => {
+    expect(autoHumanRequestGuard([text])).toEqual({ pass: true });
+  });
+});
+
+describe('follow-up questions', () => {
+  it.each([
+    ['یه سؤال دیگه دارم', 'INVITE'],
+    ['ممنون، یک سؤال جدید هم دارم.', 'INVITE'],
+    ['I have one more question.', 'INVITE'],
+    ['یه سؤال دیگه: چطور تمدید کنم؟', 'STATED'],
+    ['یه سؤال دیگه دارم. چرا اتصال قطع میشه؟', 'STATED'],
+    ['مرسی بازم قطع میشه', null],
+    ['مرسی حل شد', null],
+  ])('classifies %s independently from the earlier outcome', (text, result) => {
+    expect(followUpQuestionOf(text)).toBe(result);
+  });
+});
+
 describe('check-before-handoff', () => {
+  it('allows only a read-only refund status with actions enabled and no other financial dispute', () => {
+    const status = 'وضعیت بازپرداخت با کد پیگیری پرداخت: ABC23456 چیست؟';
+    expect(autoMoneyGuard([status], true)).toEqual({ pass: true });
+    expect(autoMoneyGuard(['What is the status of my refund?'], true)).toEqual({ pass: true });
+    expect(autoMoneyGuard([status])).toMatchObject({ pass: false, reason: 'HANDOFF_TOPIC' });
+    expect(autoMoneyGuard([`${status} پولم را پس بدید`], true)).toMatchObject({ pass: false });
+    expect(autoMoneyGuard([status, 'از پرداخت شکایت دارم'], true)).toMatchObject({ pass: false });
+    expect(autoMoneyGuard(['باز‌پرداخت را همین الان انجام بدید'], true)).toMatchObject({
+      pass: false,
+    });
+  });
   it.each([
     ['«پرداخت کردم ولی نیومد»', 'PAID_NOT_RECEIVED'],
     ['پول کم شد ولی سرویس نیومد', 'PAID_NOT_RECEIVED'],
@@ -360,6 +438,7 @@ describe('check-before-handoff', () => {
   });
 
   const fact = (overrides: Partial<PaymentCheckFact>): PaymentCheckFact => ({
+    paymentId: '00000000-0000-4000-8000-000000000001',
     code: 'ABC23456',
     amount: '250,000 تومان',
     route: 'کارت به کارت',
@@ -376,23 +455,81 @@ describe('check-before-handoff', () => {
   it('decides each branch from this customer’s facts', () => {
     expect(paymentCheckBranch([])).toEqual({ kind: 'NOT_FOUND' });
     expect(paymentCheckBranch([fact({ state: 'FAILED', stateLabel: 'ناموفق' })])).toEqual({
-      kind: 'NOT_FOUND',
+      kind: 'RECORDED_STATUS',
+      payment: fact({ state: 'FAILED', stateLabel: 'ناموفق' }),
     });
-    expect(paymentCheckBranch([fact({ state: 'PENDING' })]).kind).toBe('UNDER_REVIEW');
-    expect(paymentCheckBranch([fact({ state: 'UNKNOWN' })]).kind).toBe('UNDER_REVIEW');
+    expect(paymentCheckBranch([fact({ state: 'PENDING' })]).kind).toBe('RECORDED_STATUS');
+    expect(paymentCheckBranch([fact({ state: 'UNKNOWN', underReview: true })]).kind).toBe(
+      'RECORDED_STATUS',
+    );
     expect(paymentCheckBranch([fact({ underReview: true })]).kind).toBe('UNDER_REVIEW');
     expect(paymentCheckBranch([fact({})]).kind).toBe('SETTLED_PENDING');
     expect(paymentCheckBranch([fact({ delivered: service })])).toMatchObject({
       kind: 'SETTLED_DELIVERED',
       service,
     });
-    // An open payment decides before a confirmed one, whatever their order.
+  });
+
+  it('requires an exact owned reference to disambiguate payment and service records', () => {
+    const settled = fact({ delivered: service });
+    const open = fact({ code: 'RVP23456', state: 'PENDING' });
+    expect(paymentCheckBranch([settled, open])).toEqual({ kind: 'NEEDS_REFERENCE' });
+    expect(paymentCheckBranch([open, settled])).toEqual({ kind: 'NEEDS_REFERENCE' });
     expect(
-      paymentCheckBranch([
-        fact({ delivered: service }),
-        fact({ code: 'OPN23456', state: 'PENDING' }),
-      ]),
-    ).toMatchObject({ kind: 'UNDER_REVIEW', payment: { code: 'OPN23456' } });
+      paymentCheckBranch([open, settled], { supplied: true, codes: ['ABC23456'] }),
+    ).toMatchObject({
+      kind: 'SETTLED_DELIVERED',
+    });
+    expect(paymentCheckBranch([settled], { supplied: true, codes: ['XTH23456'] })).toEqual({
+      kind: 'NOT_FOUND',
+    });
+    expect(
+      paymentCheckBranch([settled], { supplied: true, codes: ['ABC23456', 'XTH23456'] }),
+    ).toEqual({
+      kind: 'NEEDS_REFERENCE',
+    });
+    expect(paymentReferencesFrom('پرداخت کردم، کد پیگیری #abc23456')).toEqual({
+      supplied: true,
+      codes: ['ABC23456'],
+    });
+    expect(paymentReferencesFrom('پرداخت کردم، کد پیگیری پرداخت: ABC23456')).toEqual({
+      supplied: true,
+      codes: ['ABC23456'],
+    });
+    expect(paymentReferencesFrom('کد پیگیری پرداخت: ABC23456', { referenceOnly: true })).toEqual({
+      supplied: true,
+      codes: ['ABC23456'],
+    });
+    expect(
+      paymentReferencesFrom('کد پیگیری پرداخت: ABC23456. شارژم کم شد', { referenceOnly: true }),
+    ).toEqual({ supplied: true, codes: [] });
+    expect(paymentReferencesFrom('پرداخت کردم، کد پیگیری پرداخت: ۱۲۳۴')).toEqual({
+      supplied: true,
+      codes: [],
+    });
+    expect(paymentReferencesFrom('پرداخت کردم، کد پیگیری پرداخت:')).toEqual({
+      supplied: true,
+      codes: [],
+    });
+    expect(paymentReferencesFrom('پرداخت کردم، کد پیگیری پرداخت: ABC23456-1')).toEqual({
+      supplied: true,
+      codes: [],
+    });
+    expect(paymentReferencesFrom('پرداخت کردم، 250000 تومان')).toEqual({
+      supplied: false,
+      codes: [],
+    });
+    expect(paymentReferencesFrom('پرداخت کردم، کد پیگیری DKV23456 یا RVW23456')).toEqual({
+      supplied: true,
+      codes: ['DKV23456', 'RVW23456'],
+    });
+    expect(paymentReferencesFrom('کد RVP23456 یا کد ABC23456')).toEqual({
+      supplied: true,
+      codes: ['RVP23456', 'ABC23456'],
+    });
+    expect(paymentCheckBranch([settled], paymentReferencesFrom('کد پیگیری ABC00111'))).toEqual({
+      kind: 'NOT_FOUND',
+    });
   });
 
   it('the summary names the customer, every payment, and what the customer was told — bounded', () => {

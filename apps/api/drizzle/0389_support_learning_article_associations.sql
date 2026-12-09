@@ -1,0 +1,2 @@
+ALTER TABLE "support_learning_candidates" ADD COLUMN "related_article_id" uuid;--> statement-breakpoint
+ALTER TABLE "support_learning_candidates" ADD COLUMN "contradiction_flag" boolean DEFAULT false NOT NULL;

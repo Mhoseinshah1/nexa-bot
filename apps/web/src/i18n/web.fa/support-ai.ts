@@ -181,6 +181,13 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sa_runs': 'فراخوانی',
   'web.sa_p50': 'میانهٔ تأخیر (میلی‌ثانیه)',
   'web.sa_p95': 'صدک 95 تأخیر (میلی‌ثانیه)',
+  'web.sa_business_latency': 'زمان‌بندی پاسخ خودکار در گفت‌وگوهای کسب‌وکار',
+  'web.sa_business_latency_hint':
+    'کارهایی که در بازهٔ انتخاب‌شده ایجاد شدند، با داده‌های ثبت‌شده تا زمان گزارش.',
+  'web.sa_business_latency_phase': 'بخش',
+  'web.sa_business_queue': 'از موعد پردازش تا اولین دریافت کار',
+  'web.sa_business_outbound': 'از تصمیم تا ثبت پذیرش پیام در تلگرام',
+  'web.sa_business_latency_coverage': 'اندازه‌گیری‌شده از کل',
   'web.sa_cost_title': 'هزینه محاسبه نمی‌شود',
   'web.sa_cost_hint':
     'قیمت سرویس‌ها تغییر می‌کند و هنوز جدول قیمتی برای هر مدل ثبت نشده است؛ به‌جای مبلغ، شمار توکن‌ها نمایش داده می‌شود.',
@@ -444,7 +451,26 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sk_export_select_hint':
     'اگر مقاله‌ای انتخاب نشود، خروجی شامل همهٔ مقاله‌های وضعیت و دستهٔ انتخاب‌شده است.',
   'web.sk_review_selected_hint': 'تعداد پیش‌نویس‌های انتخاب‌شده',
-  'web.sk_draft_reviewed': 'این پیش‌نویس را بازبینی کردم',
+  'web.sk_review_scope': 'پیش‌نویس‌های موجود در کل نتیجهٔ فیلتر فعلی',
+  'web.sk_review_select_all': 'انتخاب همهٔ پیش‌نویس‌های این نتیجه',
+  'web.sk_review_clear': 'لغو انتخاب‌ها',
+  'web.sk_review_policy_unknown':
+    'سیاست استفادهٔ خودکار مشخص نیست. پیش از انتشار آن را بررسی کنید.',
+  'web.sk_review_legacy_withheld':
+    'پیش‌نویس‌های فعال بدون سیاست مشخص به‌صورت گروهی منتشر نمی‌شوند. تعداد موارد نیازمند بازبینی جداگانه',
+  'web.sk_review_previous_version': 'خطای درخواست نسخهٔ قبلی.',
+  'web.sk_review_changed':
+    'نسخهٔ بعضی مقاله‌ها تغییر کرده است. پیش از انتشار، نسخهٔ تازه را دوباره انتخاب و بازبینی کنید.',
+  'web.sk_review_retry_failed': 'تلاش دوباره فقط برای موارد ناموفق',
+  'web.sk_review_due': 'نیازمند بازبینی',
+  'web.assist_knowledge_review_due':
+    'بعضی منابع این پیش‌نویس نیازمند بازبینی‌اند. پیش از ارسال، درستی آن‌ها را بررسی کنید.',
+  'web.sk_confirm_review': 'بازبینی درستی مقاله',
+  'web.sk_last_review': 'آخرین بازبینی',
+  'web.sk_still_correct': 'محتوای این نسخه همچنان درست است',
+  'web.sk_review_cancel_remaining': 'توقف بعد از درخواست جاری',
+  'web.sk_review_progress': 'تعداد درخواست‌های انجام‌شده',
+  'web.sk_draft_reviewed': 'این پیش‌نویس را برای انتشار انتخاب می‌کنم',
   'web.sk_review_confirm': 'انتشار همهٔ پیش‌نویس‌های انتخاب‌شده را تأیید می‌کنم.',
   'web.sk_publish_reviewed': 'انتشار پیش‌نویس‌های بازبینی‌شده',
   'web.sk_about_fold': 'دربارهٔ این فهرست',
@@ -528,6 +554,12 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sk_approve': 'تأیید',
   'web.sk_edit_approve': 'ویرایش و تأیید',
   'web.sk_edit_approve_hint': 'آنچه اینجا می‌نویسید منتشر می‌شود، نه متن پیشنهادی.',
+  'web.sk_related_review_article': 'مقالهٔ منتشرشدهٔ مرتبط',
+  'web.sk_comparison_loading': 'در حال بررسی مقاله‌های مرتبط…',
+  'web.sk_comparison_unavailable':
+    'بررسی مقاله‌های مرتبط در دسترس نیست. پیش از انتشار، متن پیشنهاد را بررسی کنید.',
+  'web.sk_candidate_different_app':
+    'این پیشنهاد برای همان خطا برنامهٔ دیگری را نام می‌برد. پیش از تأیید، هر دو متن را بررسی کنید.',
   'web.sk_approve_edited': 'تأیید متن ویرایش‌شده',
   'web.sk_reject': 'رد',
   'web.sk_approved': 'تأیید و منتشر شد.',

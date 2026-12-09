@@ -95,12 +95,40 @@ export function weightedQueryTerms(query: KnowledgeQuery): ReadonlyMap<string, n
   return new Map([...queryTerms(query)].map(([term, { weight }]) => [term, weight]));
 }
 
+/** Bounded fallback SQL takes only fixed lookup terms, so query errors cannot log customer text. */
+export function safeKnowledgePrefilterTerms(query: KnowledgeQuery): readonly string[] {
+  const requested = queryTerms(query);
+  const lookupTerms = [
+    'ویندوز',
+    'اندروید',
+    'لینوکس',
+    'ایفون',
+    'اتصال',
+    'نصب',
+    'تمدید',
+    'ipv6',
+    'dns',
+    'windows',
+    'android',
+    'ios',
+    'linux',
+    'macos',
+    'sing-box',
+    'v2rayng',
+    'hiddify',
+    'nekoray',
+  ];
+  return lookupTerms.filter((term) => requested.has(term)).slice(0, 12);
+}
+
 export interface KnowledgeRankInput {
   readonly title: string;
   readonly body: string;
   readonly tags: readonly string[];
   readonly portableMetadata?: PortableKnowledgeMetadata | undefined;
 }
+
+type KnowledgeRankMetadata = Pick<KnowledgeRankInput, 'portableMetadata'>;
 
 const PLATFORM_TERMS: Record<NonNullable<PortableKnowledgeMetadata['platform']>, RegExp> = {
   WINDOWS: /(?<!\p{L})(?:windows|ویندوز)(?!\p{L})/u,
@@ -120,7 +148,7 @@ function queryPlatform(text: string): PortableKnowledgeMetadata['platform'] {
 }
 
 export function knowledgePlatformCompatible(
-  entry: KnowledgeRankInput,
+  entry: KnowledgeRankMetadata,
   query: KnowledgeQuery,
 ): boolean {
   const platform = queryPlatform(normalizePersian(queryText(query)));
@@ -135,7 +163,7 @@ function foldedPhrase(text: string): string {
   return normalizePersian(text).replace(/\s+/gu, ' ').trim();
 }
 
-function exactSignature(entry: KnowledgeRankInput, text: string): string | undefined {
+function exactSignature(entry: KnowledgeRankMetadata, text: string): string | undefined {
   if (entry.portableMetadata?.errorSignatures === undefined) return undefined;
   return entry.portableMetadata.errorSignatures.find((signature) => {
     const term = foldedPhrase(signature);
@@ -345,9 +373,12 @@ export function knowledgeScores(
   query: KnowledgeQuery,
 ): readonly number[] {
   const terms = queryTerms(query);
-  const words = [...terms.keys()];
-  if (words.length === 0 || entries.length === 0) return entries.map(() => 0);
-  const indexed = entries.map((entry) => ({
+  if (terms.size === 0 || entries.length === 0) return entries.map(() => 0);
+  return indexedKnowledgeScores(entries.map(indexKnowledge), terms);
+}
+
+function indexKnowledge(entry: KnowledgeRankInput) {
+  return {
     title: matchTerms(entry.title),
     tags: matchTerms(
       [
@@ -357,7 +388,15 @@ export function knowledgeScores(
       ].join(' '),
     ),
     body: matchTerms(entry.body),
-  }));
+  };
+}
+
+function indexedKnowledgeScores(
+  indexed: readonly ReturnType<typeof indexKnowledge>[],
+  terms: ReadonlyMap<string, QueryTerm>,
+): readonly number[] {
+  const words = [...terms.keys()];
+  if (words.length === 0 || indexed.length === 0) return indexed.map(() => 0);
   const rarity = new Map<string, number>();
   for (const term of words) {
     const df = indexed.filter(
@@ -366,7 +405,7 @@ export function knowledgeScores(
         termMatches(term, entry.tags) ||
         termMatches(term, entry.body),
     ).length;
-    rarity.set(term, Math.log(1 + entries.length / (1 + df)));
+    rarity.set(term, Math.log(1 + indexed.length / (1 + df)));
   }
   return indexed.map((entry) => {
     let score = 0;
@@ -382,6 +421,48 @@ export function knowledgeScores(
   });
 }
 
+/** Precompute lexical vocabulary for one fixed knowledge snapshot. Freshness is checked by its caller. */
+export function prepareKnowledgeRanking<T extends KnowledgeRankInput>(entries: readonly T[]) {
+  const snapshot = entries.slice();
+  const indexed = new Map(snapshot.map((entry) => [entry, indexKnowledge(entry)] as const));
+  return (query: KnowledgeQuery, limit: number): T[] =>
+    rankKnowledge(snapshot, query, limit, (compatible) =>
+      indexedKnowledgeScores(
+        compatible.map((entry) => indexed.get(entry)!),
+        queryTerms(query),
+      ),
+    );
+}
+
+export function prepareKnowledgeSnapshot<
+  T extends KnowledgeRankInput,
+  R extends KnowledgeRankMetadata,
+>(entries: readonly T[], project: (entry: T) => R, maximumBytes: number) {
+  const snapshot: R[] = [];
+  const indexed = new Map<R, ReturnType<typeof indexKnowledge>>();
+  let estimatedBytes = 256;
+  for (const entry of entries) {
+    const metadata = project(entry);
+    const terms = indexKnowledge(entry);
+    snapshot.push(metadata);
+    indexed.set(metadata, terms);
+    // Conservative per-entry and per-term charges include object and Set storage.
+    estimatedBytes += 512 + JSON.stringify(metadata).length * 2;
+    for (const set of [terms.title, terms.tags, terms.body]) {
+      for (const word of set) estimatedBytes += 96 + word.length * 2;
+    }
+    if (estimatedBytes > maximumBytes) return null;
+  }
+  const rank = (query: KnowledgeQuery, limit: number): R[] =>
+    rankKnowledge(snapshot, query, limit, (compatible) =>
+      indexedKnowledgeScores(
+        compatible.map((entry) => indexed.get(entry)!),
+        queryTerms(query),
+      ),
+    );
+  return { rank, entries: snapshot, estimatedBytes };
+}
+
 /**
  * `entries` most relevant first, at most `limit`, and ONLY entries the query matched (A8): an
  * entry scoring zero is never sent, so an empty query or a question nothing matches selects
@@ -394,6 +475,15 @@ export function selectRelevantKnowledge<T extends KnowledgeRankInput>(
   query: KnowledgeQuery,
   limit: number,
 ): T[] {
+  return rankKnowledge(entries, query, limit, (compatible) => knowledgeScores(compatible, query));
+}
+
+function rankKnowledge<T extends KnowledgeRankMetadata>(
+  entries: readonly T[],
+  query: KnowledgeQuery,
+  limit: number,
+  score: (compatible: readonly T[]) => readonly number[],
+): T[] {
   const text = foldedPhrase(queryText(query));
   const platform = queryPlatform(text);
   const compatible =
@@ -404,7 +494,7 @@ export function selectRelevantKnowledge<T extends KnowledgeRankInput>(
             entry.portableMetadata?.platform === undefined ||
             entry.portableMetadata.platform === platform,
         );
-  const scores = knowledgeScores(compatible, query);
+  const scores = score(compatible);
   return compatible
     .map((entry, index) => ({
       entry,

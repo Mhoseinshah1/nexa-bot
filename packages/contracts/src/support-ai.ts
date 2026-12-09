@@ -1198,6 +1198,7 @@ export const supportAiDraftViewSchema = z.object({
    * reads empty.
    */
   knowledgeLabels: z.array(z.string()),
+  reviewDueKnowledge: z.literal(true).optional(),
   provider: z.enum(SUPPORT_AI_PROVIDERS).nullable(),
   model: z.string().nullable(),
   /** TB6: images the answering model was actually given (at most `SUPPORT_AI_VISION_MAX_IMAGES`). */
@@ -1475,14 +1476,25 @@ export const SUPPORT_AI_PAYMENT_CHECK_WINDOW_DAYS = 14;
 export const SUPPORT_AI_TEMPLATE_KEYS = {
   subscriptionLink: 'bot.support.ai_subscription_link',
   filesInBot: 'bot.support.ai_files_in_bot',
+  paymentReviewEstimate: 'bot.support.ai_payment_review_estimate',
+  paymentReviewExceeded: 'bot.support.ai_payment_review_exceeded',
+  paymentProvisioningPending: 'bot.support.ai_payment_provisioning_pending',
+  paymentProvisioningUnreconciled: 'bot.support.ai_payment_provisioning_unreconciled',
+  paymentPurchaseDetails: 'bot.support.ai_payment_purchase_details',
+  paymentRefundStatus: 'bot.support.ai_payment_refund_status',
+  paymentRefundNone: 'bot.support.ai_payment_refund_none',
+  paymentRefundReview: 'bot.support.ai_payment_refund_review',
   paymentStatusLine: 'bot.support.ai_payment_status_line',
   paymentStatusNone: 'bot.support.ai_payment_status_none',
   paymentUnderReview: 'bot.support.ai_payment_under_review',
   paymentDelivered: 'bot.support.ai_payment_delivered',
+  paymentTelegramDeliveryConfirmed: 'bot.support.ai_payment_telegram_delivery_confirmed',
   paymentSettledPending: 'bot.support.ai_payment_settled_pending',
   paymentNotFound: 'bot.support.ai_payment_not_found',
+  paymentOlderChoices: 'bot.support.ai_payment_older_choices',
   paymentUnlinked: 'bot.support.ai_payment_unlinked',
   unsupportedContent: 'bot.support.ai_unsupported_content',
+  followupInvite: 'bot.support.ai_followup_invite',
   label: 'bot.support.ai_label',
   feedbackQuestion: 'bot.support.ai_feedback_question',
   feedbackThanks: 'bot.support.ai_feedback_thanks',

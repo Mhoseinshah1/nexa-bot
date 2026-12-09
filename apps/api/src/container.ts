@@ -6446,6 +6446,8 @@ export function createContainer(
       customerMessagePosted: async (scope, input, tx) => {
         await ticketAiRef.current?.customerMessagePosted(scope, input, tx);
       },
+      shouldNotifyAiReply: async (scope, input, tx) =>
+        (await ticketAiRef.current?.shouldNotifyAiReply(scope, input, tx)) ?? false,
     },
     tickets: ticketRepository,
     categories: ticketCategoryRepository,
@@ -8256,6 +8258,10 @@ export function createContainer(
     configs: supportAiConfigs,
     jobs: supportAiJobs,
     ids,
+    followup: {
+      messages: businessMessageRepository,
+      settings: new SettingsSupportAiToolSettings(settingsResolver),
+    },
   });
   const businessEscalation = new BusinessEscalationService({
     escalations: businessEscalationRepository,
@@ -8274,6 +8280,7 @@ export function createContainer(
     repository: supportKnowledgeRepository,
     configs: supportAiConfigs,
     chain: supportAiChain,
+    privacy: supportContext,
     conversations: businessConversationRepository,
     messages: businessMessageRepository,
     outbound: businessOutboundRepository,
@@ -8407,6 +8414,7 @@ export function createContainer(
         filesOnly: panelFilesOnlyReader,
         trials: trialService,
         products: productRepository,
+        settings: settingsResolver,
       }),
       settings: new SettingsSupportAiToolSettings(settingsResolver),
       jobs: supportAiJobs,
@@ -8422,14 +8430,6 @@ export function createContainer(
     db: database.db,
     configs: supportAiConfigs,
     settings: settingsResolver,
-  });
-  ticketAiRef.current = new SupportTicketAiTrigger({
-    settings: settingsResolver,
-    configs: supportAiConfigs,
-    tickets: supportAiTickets,
-    resume: ticketAiResume,
-    ids,
-    clock,
   });
   const supportTicketAi = new SupportTicketAiService({
     tickets: supportAiTickets,
@@ -8453,12 +8453,25 @@ export function createContainer(
         filesOnly: panelFilesOnlyReader,
         trials: trialService,
         products: productRepository,
+        settings: settingsResolver,
       }),
       settings: new SettingsSupportAiToolSettings(settingsResolver),
     },
     uow,
     scopeActivity: tenants,
     clock,
+  });
+  ticketAiRef.current = new SupportTicketAiTrigger({
+    settings: settingsResolver,
+    configs: supportAiConfigs,
+    tickets: supportAiTickets,
+    resume: ticketAiResume,
+    ids,
+    clock,
+    queuedKnowledgeStillCurrent: (scope, versions, tx) =>
+      supportContext.queuedKnowledgeStillCurrent(scope, versions, tx),
+    paymentHandoffFacts: (scope, ticket, triggerMessageId, tx) =>
+      supportTicketAi.paymentHandoffFacts(scope, ticket, triggerMessageId, tx),
   });
   // Phase 4 PR-3: the support AI's own buttons under a Business message (bound to their row).
   const supportAiCallbacks = new SupportAiCallbackService({
@@ -8577,6 +8590,19 @@ export function createContainer(
       control: businessConversations,
       transport: businessTransport,
       autoMode: supportAutoEnqueuer,
+      autoKnowledgeStillCurrent: async (scope, row, tx) => {
+        if (isSystemContext(scope)) return false;
+        const jobId = row.idempotencyKey.match(
+          /^support-ai:auto(?:-followup)?:([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/iu,
+        )?.[1];
+        if (jobId === undefined)
+          return !row.idempotencyKey.toLowerCase().startsWith('support-ai:auto');
+        const job = await supportAiJobs.autoJobOfOutbound(scope, row.id, tx, jobId);
+        return (
+          job !== null &&
+          supportContext.queuedKnowledgeStillCurrent(scope, job.knowledgeVersions, tx)
+        );
+      },
       // Roadmap A4: the handoff notice is a template, rendered at the send.
       templates: templateResolver,
       escalations: businessEscalationRepository,

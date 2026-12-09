@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { onlineManager } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
   LearningCandidatesPage,
@@ -320,8 +321,13 @@ describe('the knowledge page', () => {
 });
 
 describe('the learning-candidate queue', () => {
-  function queue(mayReview = true, rows: unknown[] = [candidate()]) {
+  function queue(mayReview = true, rows: unknown[] = [candidate()], comparison: unknown = null) {
     const api = stubApi([
+      {
+        url: `/support-knowledge/candidates/${CANDIDATE_ID}/comparison`,
+        method: 'GET',
+        body: { comparison },
+      },
       { url: '/support-knowledge/candidates', method: 'GET', body: { candidates: rows } },
       {
         url: '/approve',
@@ -354,16 +360,52 @@ describe('the learning-candidate queue', () => {
     expect(calls(api, 'GET', 'state=PENDING')).toHaveLength(1);
   });
 
+  it('displays the related published body beside the proposal and leaves publishing to the reviewer', async () => {
+    const api = queue(true, [candidate()], {
+      articleId: ARTICLE_ID,
+      title: 'راهنمای فعلی',
+      body: 'متن تأییدشده برای این خطا',
+      differentApp: true,
+    });
+    expect(calls(api, 'GET', '/comparison')).toHaveLength(0);
+    await screen.findByText('پیشنهاد: اتصال در اندروید');
+    fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+    expect(await screen.findByText('متن تأییدشده برای این خطا')).toBeInTheDocument();
+    expect(screen.getByText(t('web.sk_candidate_different_app'))).toBeInTheDocument();
+    expect(calls(api, 'POST', '/approve')).toHaveLength(0);
+  });
+
   it('approve sends edit null and the version the reviewer read', async () => {
     const api = queue();
     await screen.findByText('پیشنهاد: اتصال در اندروید');
     fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+    expect(calls(api, 'POST', '/approve')).toHaveLength(0);
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', {
+      name: t('web.sk_approve'),
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     await waitFor(() => expect(calls(api, 'POST', '/approve')).toHaveLength(1));
     expect(calls(api, 'POST', '/approve')[0]!.body).toMatchObject({
       expectedVersion: 3,
       edit: null,
     });
     expect(calls(api, 'POST', '/approve')[0]!.url).toContain(CANDIDATE_ID);
+  });
+
+  it('cannot submit approval while the comparison request is paused offline', async () => {
+    const api = queue();
+    await screen.findByText('پیشنهاد: اتصال در اندروید');
+    onlineManager.setOnline(false);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+      expect(await screen.findByText(t('web.sk_comparison_loading'))).toBeInTheDocument();
+      const dialog = within(await screen.findByRole('dialog'));
+      expect(dialog.getByRole('button', { name: t('web.sk_approve') })).toBeDisabled();
+      expect(calls(api, 'POST', '/approve')).toHaveLength(0);
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it('edit then approve sends the EDITED text, not the proposal', async () => {
@@ -373,7 +415,9 @@ describe('the learning-candidate queue', () => {
     fireEvent.change(await screen.findByLabelText(t('web.sk_field_body')), {
       target: { value: 'متن بازبینی‌شده' },
     });
-    fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve_edited') }));
+    const confirm = screen.getByRole('button', { name: t('web.sk_approve_edited') });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     await waitFor(() => expect(calls(api, 'POST', '/approve')).toHaveLength(1));
     expect(calls(api, 'POST', '/approve')[0]!.body).toMatchObject({
       expectedVersion: 3,
@@ -417,6 +461,11 @@ describe('the learning-candidate queue', () => {
 
   it('the server’s sensitive-content refusal is shown as that', async () => {
     stubApi([
+      {
+        url: `/support-knowledge/candidates/${CANDIDATE_ID}/comparison`,
+        method: 'GET',
+        body: { comparison: null },
+      },
       { url: '/support-knowledge/candidates', method: 'GET', body: { candidates: [candidate()] } },
       {
         url: '/approve',
@@ -436,6 +485,11 @@ describe('the learning-candidate queue', () => {
     renderPage(<LearningCandidatesPage denied={false} mayReview />);
     await screen.findByText('پیشنهاد: اتصال در اندروید');
     fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', {
+      name: t('web.sk_approve'),
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     expect(await screen.findByText(t('web.sk_fault_sensitive'))).toBeInTheDocument();
   });
 
@@ -515,5 +569,232 @@ describe('demo parity: the state is a filter of the panel', () => {
       { target: { value: 'RETIRED' } },
     );
     await waitFor(() => expect(calls(api, 'GET', 'state=RETIRED')).toHaveLength(1));
+  });
+});
+
+it('shows an overdue article and requires confirmation of its exact current revision', async () => {
+  const row = article({ reviewedAt: '2026-10-01T09:00:00.000Z', reviewDue: true });
+  const api = stubApi([
+    { url: '/support-knowledge/articles', method: 'GET', body: { articles: [row] } },
+    { url: '/review', method: 'POST', body: article({ ...row, reviewDue: false, version: 5 }) },
+  ]);
+  renderPage(<SupportKnowledgePage denied={false} mayReview />);
+  expect(await screen.findByText(t('web.sk_review_due'))).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: t('web.sk_confirm_review') }));
+  expect(calls(api, 'POST', '/review')).toHaveLength(0);
+  const form = within(screen.getByRole('dialog'));
+  expect(form.getByText(row.body)).toBeInTheDocument();
+  fireEvent.click(form.getByRole('button', { name: t('web.sk_still_correct') }));
+  await waitFor(() => expect(calls(api, 'POST', '/review')).toHaveLength(1));
+  expect(calls(api, 'POST', '/review')[0]?.body).toEqual({
+    expectedVersion: row.version,
+    idempotencyKey: expect.any(String),
+  });
+});
+
+describe('bulk draft review', () => {
+  function drafts(count: number) {
+    return Array.from({ length: count }, (_, index) =>
+      article({
+        id: `019500ab-cdef-7012-8345-${String(index + 1).padStart(12, '0')}`,
+        source: 'MANUAL',
+        state: 'DRAFT',
+        automation: index === 0 ? 'OPERATOR_ONLY' : 'HUMAN_REVIEW',
+        revision: 0,
+        version: 3,
+        title: `پیش‌نویس ${index + 1}`,
+      }),
+    );
+  }
+
+  async function openReview() {
+    fireEvent.click(await screen.findByRole('button', { name: t('web.sk_review_selected') }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('button', { name: t('web.sk_review_select_all') }));
+    const publish = dialog.getByRole('button', { name: t('web.sk_publish_reviewed') });
+    expect(publish).toBeDisabled();
+    return { dialog, publish };
+  }
+
+  it.each([46, 101])(
+    'selects and publishes %i filtered drafts across the page boundary',
+    async (count) => {
+      const rows = drafts(count);
+      const api = stubApi([
+        { url: '/support-knowledge/articles', method: 'GET', body: { articles: rows } },
+        { url: '/publish', method: 'POST', body: article() },
+      ]);
+      renderPage(<SupportKnowledgePage denied={false} mayReview />);
+      await screen.findByText('پیش‌نویس 1');
+      const { dialog, publish } = await openReview();
+      expect(calls(api, 'POST', '/publish')).toHaveLength(0);
+      fireEvent.click(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
+      fireEvent.click(publish);
+      await waitFor(() => expect(calls(api, 'POST', '/publish')).toHaveLength(count));
+      const requests = calls(api, 'POST', '/publish');
+      for (const [index, call] of requests.entries()) {
+        expect(call.url).toContain(`/${rows[index]?.id}/publish`);
+        expect(call.body).toEqual({ expectedVersion: 3, idempotencyKey: expect.any(String) });
+      }
+    },
+  );
+
+  it('retries only the failed publication and reuses the ambiguous request key', async () => {
+    const rows = drafts(2);
+    const failingUrl = `/${rows[0]?.id}/publish`;
+    const failure = {
+      url: failingUrl,
+      method: 'POST',
+      status: 503,
+      body: { error: { code: 'fixture.unavailable', message: 'unavailable' } } as unknown,
+    };
+    const api = stubApi([
+      { url: '/support-knowledge/articles', method: 'GET', body: { articles: rows } },
+      { url: '/publish', method: 'POST', body: article() },
+      failure,
+    ]);
+    renderPage(<SupportKnowledgePage denied={false} mayReview />);
+    await screen.findByText('پیش‌نویس 1');
+    const { dialog, publish } = await openReview();
+    fireEvent.click(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
+    fireEvent.click(publish);
+    await waitFor(() => expect(calls(api, 'POST', '/publish')).toHaveLength(2));
+    const retry = await dialog.findByRole('button', { name: t('web.sk_review_retry_failed') });
+    const confirm = dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    failure.status = 200;
+    failure.body = article();
+    fireEvent.click(confirm);
+    fireEvent.click(retry);
+    await waitFor(() => expect(calls(api, 'POST', '/publish')).toHaveLength(3));
+    const attempts = calls(api, 'POST', failingUrl);
+    expect(attempts.map(({ body }) => body)).toEqual([attempts[0]?.body, attempts[0]?.body]);
+  });
+
+  it('keeps an ambiguous request key when the drawer closes and reopens', async () => {
+    const rows = drafts(1);
+    const failure = {
+      url: '/publish',
+      method: 'POST',
+      status: 503,
+      body: { error: { code: 'fixture.unavailable', message: 'unavailable' } } as unknown,
+    };
+    const api = stubApi([
+      { url: '/support-knowledge/articles', method: 'GET', body: { articles: rows } },
+      failure,
+    ]);
+    renderPage(<SupportKnowledgePage denied={false} mayReview />);
+    const { dialog, publish } = await openReview();
+    fireEvent.click(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
+    fireEvent.click(publish);
+    const retryName = { name: t('web.sk_review_retry_failed') };
+    await waitFor(() =>
+      expect(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') })).toBeEnabled(),
+    );
+    expect(await dialog.findByRole('button', retryName)).toBeDisabled();
+    fireEvent.click(dialog.getByRole('button', { name: t('web.close') }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    failure.status = 200;
+    failure.body = article();
+    const reopened = (await openReview()).dialog;
+    expect(reopened.getByRole('button', retryName)).toBeDisabled();
+    fireEvent.click(reopened.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
+    fireEvent.click(reopened.getByRole('button', retryName));
+    await waitFor(() => expect(calls(api, 'POST', '/publish')).toHaveLength(2));
+    const attempts = calls(api, 'POST', '/publish');
+    expect(attempts[1]?.body).toEqual(attempts[0]?.body);
+  });
+
+  it('omits enabled drafts with unknown automation policy from bulk publication', async () => {
+    const rows = drafts(3);
+    const unknown = article({ ...rows[0], automation: undefined });
+    const disabled = article({ ...rows[1], automation: undefined, enabled: false });
+    const api = stubApi([
+      {
+        url: '/support-knowledge/articles',
+        method: 'GET',
+        body: { articles: [unknown, disabled, rows[2]] },
+      },
+      { url: '/publish', method: 'POST', body: article() },
+    ]);
+    renderPage(<SupportKnowledgePage denied={false} mayReview />);
+    const { dialog, publish } = await openReview();
+    expect(dialog.getByText(new RegExp(t('web.sk_review_legacy_withheld')))).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
+    fireEvent.click(publish);
+    await waitFor(() => expect(calls(api, 'POST', '/publish')).toHaveLength(2));
+    expect(calls(api, 'POST', `/${unknown.id}/publish`)).toHaveLength(0);
+    expect(calls(api, 'POST', `/${disabled.id}/publish`)).toHaveLength(1);
+  });
+  it('stops before the next write while preserving the unpublished selection', async () => {
+    const rows = drafts(3);
+    const api = stubApi([
+      { url: '/support-knowledge/articles', method: 'GET', body: { articles: rows } },
+      { url: '/publish', method: 'POST', body: article() },
+    ]);
+    const fetch = globalThis.fetch;
+    let resumeFirst: () => void = () => undefined;
+    const firstWrite = new Promise<void>((resolve) => {
+      resumeFirst = resolve;
+    });
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = fetch(input, init);
+      if (String(input).endsWith('/publish') && calls(api, 'POST', '/publish').length === 1) {
+        await firstWrite;
+      }
+      return response;
+    });
+    renderPage(<SupportKnowledgePage denied={false} mayReview />);
+    await screen.findByText('پیش‌نویس 1');
+    const { dialog, publish } = await openReview();
+    expect(dialog.getByText(t('web.sk_automation_operator'))).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
+    fireEvent.click(publish);
+    await waitFor(() => expect(calls(api, 'POST', '/publish')).toHaveLength(1));
+    fireEvent.click(dialog.getByRole('button', { name: t('web.sk_review_cancel_remaining') }));
+    resumeFirst();
+    await waitFor(() =>
+      expect(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') })).toBeEnabled(),
+    );
+    expect(calls(api, 'POST', '/publish')).toHaveLength(1);
+    expect(publish).toBeDisabled();
+    fireEvent.click(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
+    fireEvent.click(publish);
+    await waitFor(() => expect(calls(api, 'POST', '/publish')).toHaveLength(3));
+  });
+  it('requires fresh confirmation after a version conflict', async () => {
+    const rows = drafts(1);
+    const list = { url: '/support-knowledge/articles', method: 'GET', body: { articles: rows } };
+    const conflict = {
+      url: '/publish',
+      method: 'POST',
+      status: 409,
+      body: { error: { code: 'fixture.conflict', message: 'conflict' } } as unknown,
+    };
+    const api = stubApi([list, conflict]);
+    renderPage(<SupportKnowledgePage denied={false} mayReview />);
+    await screen.findByText('پیش‌نویس 1');
+    const { dialog, publish } = await openReview();
+    fireEvent.click(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
+    list.body = { articles: [article({ ...rows[0], version: 4, title: 'نسخهٔ جدید' })] };
+    fireEvent.click(publish);
+    expect(await dialog.findByText(t('web.sk_review_changed'))).toBeInTheDocument();
+    expect(publish).toBeDisabled();
+    expect(calls(api, 'POST', '/publish')).toHaveLength(1);
+    conflict.status = 200;
+    conflict.body = article();
+    fireEvent.click(dialog.getByRole('button', { name: t('web.sk_review_select_all') }));
+    expect(publish).toBeDisabled();
+    expect(
+      dialog.queryByRole('button', { name: t('web.sk_review_retry_failed') }),
+    ).not.toBeInTheDocument();
+    expect(dialog.getByText(t('web.sk_review_previous_version'))).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
+    fireEvent.click(publish);
+    await waitFor(() => expect(calls(api, 'POST', '/publish')).toHaveLength(2));
+    expect(calls(api, 'POST', '/publish').map(({ body }) => body)).toEqual([
+      { expectedVersion: 3, idempotencyKey: expect.any(String) },
+      { expectedVersion: 4, idempotencyKey: expect.any(String) },
+    ]);
   });
 });

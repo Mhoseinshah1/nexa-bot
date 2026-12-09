@@ -1,5 +1,8 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
+import { DrizzleSupportKnowledgeRepository } from '../../apps/api/src/modules/control/support-knowledge/infrastructure/drizzle-support-knowledge.repository';
 import {
   adminActorFor,
   createAdmin,
@@ -41,6 +44,282 @@ describe('portable support knowledge', () => {
   });
   afterAll(async () => {
     await context?.close();
+  });
+
+  it('advances scoped knowledge generations on articles and on FAQ writes from older paths', async () => {
+    const db = context.applicationDatabase.db;
+    const repo = new DrizzleSupportKnowledgeRepository(db);
+    const generation = (scope: typeof tenantA) =>
+      withDatabaseScope(scope, () => repo.generationForContext(scope));
+    const before = await generation(tenantA);
+    const other = await generation(tenantB);
+    const created = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'generation-article-create',
+      content: row.content,
+      publish: true,
+    });
+    const afterCreate = await generation(tenantA);
+    expect(afterCreate).toBeGreaterThan(before);
+    await service().setEnabled(tenantA, owner, created.id, {
+      idempotencyKey: 'generation-article-disable',
+      expectedVersion: created.version,
+      enabled: false,
+    });
+    const afterDisable = await generation(tenantA);
+    expect(afterDisable).toBe(afterCreate + 1n);
+
+    const first = randomUUID();
+    const second = randomUUID();
+    const putFaq = (id: string) =>
+      withDatabaseScope(tenantA, () =>
+        db.execute(sql`
+      INSERT INTO support_faqs (id, tenant_id, question, answer)
+      VALUES (${id}, ${tenantA.tenantId}, 'سؤال آزمایشی', 'پاسخ آزمایشی')
+    `),
+      );
+    await Promise.all([putFaq(first), putFaq(second)]);
+    expect(await generation(tenantA)).toBe(afterDisable + 2n);
+    expect(await generation(tenantB)).toBe(other);
+
+    await expect(
+      withDatabaseScope(tenantA, () =>
+        db.transaction(async (tx) => {
+          await tx.execute(sql`DELETE FROM support_faqs WHERE id = ${first}`);
+          throw new Error('rollback the FAQ mutation');
+        }),
+      ),
+    ).rejects.toThrow('rollback the FAQ mutation');
+    expect(await generation(tenantA)).toBe(afterDisable + 2n);
+    await withDatabaseScope(tenantA, () =>
+      db.execute(sql`DELETE FROM support_faqs WHERE id = ${first}`),
+    );
+    expect(await generation(tenantA)).toBe(afterDisable + 3n);
+    const cross = await withDatabaseScope(tenantB, () =>
+      db.execute(sql`
+      SELECT generation FROM support_knowledge_generations WHERE tenant_id = ${tenantA.tenantId}
+    `),
+    );
+    expect(cross.rows).toEqual([]);
+  });
+
+  it('allows a single edit to commit while an earlier bulk edit holds another article', async () => {
+    const db = context.applicationDatabase.db;
+    const createArticle = (suffix: string) =>
+      service().createArticle(tenantA, owner, {
+        idempotencyKey: `generation-bulk-${suffix}`,
+        content: { ...row.content, title: `${row.content.title} ${suffix}` },
+        publish: true,
+      });
+    const first = await createArticle('first');
+    const second = await createArticle('second');
+    const repository = new DrizzleSupportKnowledgeRepository(db);
+    const generation = () =>
+      withDatabaseScope(tenantA, () => repository.generationForContext(tenantA));
+    const before = await generation();
+    let firstUpdated!: () => void;
+    let rejectFirstUpdate!: (reason: unknown) => void;
+    const firstUpdate = new Promise<void>((resolve, reject) => {
+      firstUpdated = resolve;
+      rejectFirstUpdate = reject;
+    });
+    let continueBulk!: () => void;
+    const otherEdit = new Promise<void>((resolve) => {
+      continueBulk = resolve;
+    });
+
+    const bulk = withDatabaseScope(tenantA, () =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);
+        await tx.execute(
+          sql`UPDATE support_knowledge_articles SET body = 'bulk first' WHERE id = ${first.id}`,
+        );
+        firstUpdated();
+        await otherEdit;
+        await tx.execute(
+          sql`UPDATE support_knowledge_articles SET body = 'bulk second' WHERE id = ${second.id}`,
+        );
+      }),
+    );
+    void bulk.catch(rejectFirstUpdate);
+
+    try {
+      await firstUpdate;
+      await withDatabaseScope(tenantA, () =>
+        db.transaction(async (tx) => {
+          await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);
+          await tx.execute(
+            sql`UPDATE support_knowledge_articles SET body = 'single second' WHERE id = ${second.id}`,
+          );
+        }),
+      );
+      expect(await generation()).toBe(before + 1n);
+    } finally {
+      continueBulk();
+      await bulk;
+    }
+    expect(await generation()).toBe(before + 3n);
+  });
+
+  it('uses only matched rows after warming the knowledge cache and drops changed revisions at hydration', async () => {
+    const c = context.container;
+    await c.settingsService.set(tenantA, owner, {
+      idempotencyKey: 'enable-cache-in-isolated-test',
+      key: 'support.knowledge.cache_enabled',
+      value: true,
+      expectedVersion: null,
+    });
+    const source = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'cached-sing-box-source',
+      content: row.content,
+      publish: true,
+    });
+    const subject = c.supportContext;
+    const repository = subject['deps'].knowledge;
+    const read = () => subject.build(tenantA, null, { query: row.content.title });
+    const full = vi.spyOn(repository, 'activeForContext');
+    const readById = repository.activeForContextIds!.bind(repository);
+    const hydrate = vi.spyOn(repository, 'activeForContextIds');
+    try {
+      const cold = await read();
+      const warm = await read();
+      expect(cold.payload.knowledge).toEqual(warm.payload.knowledge);
+      expect(warm.knowledgeVersions).toEqual([
+        { source: 'KNOWLEDGE', id: source.id, version: source.version },
+      ]);
+      expect(full.mock.calls.filter((call) => call.length === 2)).toHaveLength(1);
+      expect(hydrate).toHaveBeenLastCalledWith(tenantA, [source.id]);
+      expect(
+        (await subject.build(tenantB, null, { query: row.content.title })).payload.knowledge,
+      ).toEqual([]);
+
+      hydrate.mockImplementationOnce(async (scope, ids) => {
+        await service().setEnabled(tenantA, owner, source.id, {
+          idempotencyKey: 'disable-cache-source',
+          expectedVersion: source.version,
+          enabled: false,
+        });
+        return readById(scope, ids);
+      });
+      expect((await read()).payload.knowledge).toEqual([]);
+      expect((await read()).payload.knowledge).toEqual([]);
+    } finally {
+      hydrate.mockRestore();
+      full.mockRestore();
+    }
+  });
+
+  it('keeps deployed PostgreSQL-format legacy FAQ IDs in the send-time provenance', async () => {
+    const c = context.container;
+    const id = '12345678-1234-1234-1234-123456789abc';
+    await c.database.db.execute(sql`
+      INSERT INTO support_faqs (id, tenant_id, question, answer, status)
+      VALUES (${id}, ${tenantA.tenantId}, 'خطای آزمایشی 0x999888', 'پاسخ آزمایشی', 'ACTIVE')
+    `);
+    const snapshot = await c.supportContext.build(tenantA, null, { query: '0x999888' });
+    expect(snapshot.knowledgeVersions).toEqual([{ source: 'FAQ', id, version: 1 }]);
+    await expect(snapshot.knowledgeStillCurrent?.()).resolves.toBe(true);
+    await c.database.db.execute(
+      sql`UPDATE support_faqs SET version = version + 1 WHERE id = ${id}`,
+    );
+    await expect(snapshot.knowledgeStillCurrent?.()).resolves.toBe(false);
+  });
+
+  it('excludes overdue knowledge from automatic context and reaffirms the same revision', async () => {
+    const c = context.container;
+    const original = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'reviewable-app-reference',
+      content: { ...row.content, category: 'APPS' },
+      publish: true,
+    });
+    expect(original).toMatchObject({ reviewedRevision: 1, reviewIntervalDays: 30 });
+    const before = await c.supportContext.build(tenantA, null, { query: original.title });
+    expect(before.payload.knowledge).toHaveLength(1);
+    await c.database.db.execute(sql`
+      UPDATE support_knowledge_articles SET reviewed_at = now() - interval '31 days' WHERE id = ${original.id}
+    `);
+    expect(
+      (await c.supportContext.build(tenantA, null, { query: original.title })).payload.knowledge,
+    ).toEqual([]);
+    await expect(before.knowledgeStillCurrent?.()).resolves.toBe(false);
+    const draft = await c.supportContext.build(tenantA, null, {
+      query: original.title,
+      assist: true,
+    });
+    expect(draft.payload.knowledge).toMatchObject([{ question: original.title, reviewDue: true }]);
+    await expect(draft.knowledgeStillCurrent?.()).resolves.toBe(true);
+
+    const input = { idempotencyKey: 'reaffirm-app-reference', expectedVersion: original.version };
+    const confirmed = await service().confirmArticleReview(tenantA, owner, original.id, input);
+    expect(confirmed).toMatchObject({
+      revision: original.revision,
+      reviewedRevision: original.revision,
+      version: original.version + 1,
+    });
+    expect(await service().confirmArticleReview(tenantA, owner, original.id, input)).toEqual(
+      confirmed,
+    );
+    await expect(
+      service().confirmArticleReview(tenantA, owner, original.id, {
+        ...input,
+        idempotencyKey: 'stale-reaffirm-app-reference',
+      }),
+    ).rejects.toMatchObject({ code: 'support_knowledge.version_conflict' });
+    expect(
+      (await c.supportContext.build(tenantA, null, { query: original.title })).payload.knowledge,
+    ).toHaveLength(1);
+    const history = await c.database.db.execute(
+      sql`SELECT count(*)::int AS count FROM support_knowledge_revisions WHERE article_id = ${original.id}`,
+    );
+    expect(history.rows).toEqual([{ count: 1 }]);
+  });
+
+  it('takes the bounded fallback when an approved FAQ contains a credential or price', async () => {
+    const c = context.container;
+    await c.settingsService.set(tenantA, owner, {
+      idempotencyKey: 'enable-cache-sensitive-faq-test',
+      key: 'support.knowledge.cache_enabled',
+      value: true,
+      expectedVersion: null,
+    });
+    await c.database.db.execute(sql`
+      INSERT INTO support_faqs (id, tenant_id, question, answer, status)
+      VALUES (${randomUUID()}, ${tenantA.tenantId}, 'اندروید راهنما', 'password is syntheticcredential987 and 1234567 تومان', 'ACTIVE')
+    `);
+    const repo = c.supportContext['deps'].faqs;
+    const hydrate = vi.spyOn(repo, 'activeForContextIds');
+    const fallback = vi.spyOn(repo, 'prefilterForContext');
+    try {
+      const read = () =>
+        c.supportContext.build(tenantA, null, { query: 'اندروید علی@example.test 02155501234' });
+      await read();
+      await read();
+      expect(hydrate).not.toHaveBeenCalled();
+      expect(fallback).toHaveBeenCalledTimes(2);
+      expect(fallback).toHaveBeenLastCalledWith(tenantA, ['اندروید', 'android'], 20);
+    } finally {
+      fallback.mockRestore();
+      hydrate.mockRestore();
+    }
+  });
+
+  it('recalculates the review interval when published content moves to payment guidance', async () => {
+    const general = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'review-general',
+      content: { ...row.content, category: 'GENERAL' },
+      publish: true,
+    });
+    expect(general.reviewIntervalDays).toBe(90);
+    const payment = await service().updateArticle(tenantA, owner, general.id, {
+      idempotencyKey: 'review-payment',
+      expectedVersion: general.version,
+      content: {
+        ...row.content,
+        category: 'PAYMENTS',
+        title: 'راهنمای پرداخت',
+        body: 'روش پرداخت را از ربات بررسی کنید.',
+      },
+    });
+    expect(payment).toMatchObject({ revision: 2, reviewedRevision: 2, reviewIntervalDays: 30 });
   });
 
   it('previews legacy rows, keeps publish:true a draft, and classifies retries and conflicts', async () => {
@@ -142,6 +421,30 @@ describe('portable support knowledge', () => {
     expect((await service().exportArticles(tenantA, owner, {})).articles).toHaveLength(1);
   });
 
+  it('keeps an approved legacy operator marker out of automatic retrieval', async () => {
+    const restricted = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'legacy-operator-marker',
+      content: { ...row.content, body: 'فقط\u200cبرای اپراتور: تنظیمات این خطا را بررسی کنید.' },
+      publish: true,
+    });
+    const safe = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'legacy-approved-safe',
+      content: row.content,
+      publish: true,
+    });
+    expect(restricted).toMatchObject({ state: 'APPROVED' });
+    expect(restricted.portableMetadata).toBeUndefined();
+    const preview = await service().previewMatches(tenantA, owner, {
+      question: 'Windows Element not found',
+    });
+    expect(preview.matches.map((match) => match.reference)).toEqual([safe.id]);
+    const listed = await service().listArticles(tenantA, owner, {});
+    expect(listed.find((article) => article.id === restricted.id)).toMatchObject({
+      body: restricted.body,
+      state: 'APPROVED',
+    });
+  });
+
   it('round-trips approved knowledge as a draft and enforces review policies immediately', async () => {
     const document = {
       version: 1,
@@ -199,6 +502,13 @@ describe('portable support knowledge', () => {
     ).toMatchObject({ matches: [] });
     const exported = await service().exportArticles(tenantA, owner, { state: 'APPROVED' });
     expect(exported.articles).toHaveLength(2);
+    const snapshot = await context.container.supportContext.build(tenantA, null, {
+      query: 'Windows Element not found',
+    });
+    expect(snapshot.payload.knowledge).toEqual([
+      expect.objectContaining({ source: 'KNOWLEDGE', question: row.content.title }),
+    ]);
+    await expect(snapshot.knowledgeStillCurrent?.()).resolves.toBe(true);
     await service().importDrafts(tenantB, ownerB, {
       document: exported,
       rows: [0, 1],
@@ -213,6 +523,7 @@ describe('portable support knowledge', () => {
       expectedVersion: approved.version,
       enabled: false,
     });
+    await expect(snapshot.knowledgeStillCurrent?.()).resolves.toBe(false);
     expect(
       await service().previewMatches(tenantA, owner, { question: 'Windows Element not found' }),
     ).toMatchObject({ matches: [] });

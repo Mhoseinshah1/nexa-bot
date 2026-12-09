@@ -31,6 +31,7 @@ import {
   supportKnowledgeRevisions,
   supportLearningCandidates,
   supportLearningJobs,
+  supportKnowledgeGenerations,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -64,6 +65,10 @@ export interface KnowledgeArticleRecord {
   readonly tags: readonly string[];
   readonly revision: number;
   readonly version: number;
+  readonly reviewedAt: Date | null;
+  readonly reviewDueAt: Date | null;
+  readonly reviewedRevision: number | null;
+  readonly reviewIntervalDays: number | null;
   readonly candidateId: string | null;
   /** TB9 (NEXA_BUILD only). */
   readonly sourceType: SupportKnowledgeBuildSourceType | null;
@@ -126,6 +131,8 @@ export interface LearningCandidateRecord {
   readonly articleId: string | null;
   /** Phase 4 PR-2: the approved LEARNED article this lesson would replace, if any. */
   readonly replacesArticleId: string | null;
+  readonly relatedArticleId: string | null;
+  readonly contradictionFlag: boolean;
   /** Phase 4 PR-2: the source reply was an AI draft a person sent (Assist). */
   readonly assisted: boolean;
   readonly reviewedByAdminId: string | null;
@@ -154,6 +161,21 @@ type ArticleRow = typeof supportKnowledgeArticles.$inferSelect;
 type CandidateRow = typeof supportLearningCandidates.$inferSelect;
 type JobRow = typeof supportLearningJobs.$inferSelect;
 
+function permitsContext(row: ArticleRow, includeOverdue = false): boolean {
+  if (
+    !includeOverdue &&
+    row.reviewedAt !== null &&
+    (row.reviewedRevision !== row.revision ||
+      row.reviewDueAt === null ||
+      row.reviewDueAt.getTime() <= Date.now())
+  )
+    return false;
+  if (!permitsPortableAutomaticReply([row.title, row.body, ...row.tags].join('\n'))) return false;
+  if (row.portableMetadata === null) return true;
+  const parsed = portableKnowledgeMetadataSchema.safeParse(row.portableMetadata);
+  return parsed.success && parsed.data.automation === 'AUTOMATIC';
+}
+
 /*
  * Casts rather than re-validation: every enum column below is pinned by a CHECK built from its
  * contract enum, and the database is the boundary that guarantees it.
@@ -170,6 +192,10 @@ function article(row: ArticleRow): KnowledgeArticleRecord {
     tags: row.tags,
     revision: row.revision,
     version: row.version,
+    reviewedAt: row.reviewedAt,
+    reviewDueAt: row.reviewDueAt,
+    reviewedRevision: row.reviewedRevision,
+    reviewIntervalDays: row.reviewIntervalDays,
     candidateId: row.candidateId,
     sourceType: row.sourceType as SupportKnowledgeBuildSourceType | null,
     sourceKey: row.sourceKey,
@@ -206,6 +232,8 @@ function candidate(row: CandidateRow): LearningCandidateRecord {
     model: row.model,
     articleId: row.articleId,
     replacesArticleId: row.replacesArticleId,
+    relatedArticleId: row.relatedArticleId,
+    contradictionFlag: row.contradictionFlag,
     assisted: row.assisted,
     reviewedByAdminId: row.reviewedByAdminId,
     reviewedAt: row.reviewedAt,
@@ -248,6 +276,16 @@ export class DrizzleSupportKnowledgeRepository {
 
   // --- articles ----------------------------------------------------------------
 
+  async generationForContext(scope: ScopeContext): Promise<bigint> {
+    const tenantId = requireTenantId(scope);
+    const table = supportKnowledgeGenerations;
+    const [current] = await this.db
+      .select({ generation: table.generation })
+      .from(table)
+      .where(eq(table.tenantId, tenantId));
+    return current?.generation ?? 0n;
+  }
+
   /**
    * THE retrieval the support agent grounds on (ADR-0035 §1): APPROVED and enabled, in SQL.
    * A draft, a retired article and a candidate are unreachable from here by construction.
@@ -255,6 +293,9 @@ export class DrizzleSupportKnowledgeRepository {
   async activeForContext(
     scope: ScopeContext,
     limit: number,
+    ids?: readonly string[],
+    terms: readonly string[] = [],
+    includeOverdue = false,
   ): Promise<readonly KnowledgeArticleRecord[]> {
     const tenantId = requireTenantId(scope);
     const rows = await this.db
@@ -263,24 +304,81 @@ export class DrizzleSupportKnowledgeRepository {
       .where(
         and(
           eq(supportKnowledgeArticles.tenantId, tenantId),
-          eq(supportKnowledgeArticles.state, 'APPROVED'),
-          eq(supportKnowledgeArticles.enabled, true),
+          sql`${supportKnowledgeArticles.state} = 'APPROVED' AND ${supportKnowledgeArticles.enabled}`,
+          includeOverdue
+            ? undefined
+            : or(
+                isNull(supportKnowledgeArticles.reviewedAt),
+                and(
+                  eq(supportKnowledgeArticles.reviewedRevision, supportKnowledgeArticles.revision),
+                  sql`${supportKnowledgeArticles.reviewDueAt} > (SELECT clock_timestamp())`,
+                ),
+              ),
+          ids === undefined ? undefined : inArray(supportKnowledgeArticles.id, ids),
+          terms.length === 0
+            ? undefined
+            : or(
+                ...terms.map(
+                  (term) =>
+                    sql`to_tsvector('simple'::regconfig, ${supportKnowledgeArticles.title}) @@ plainto_tsquery('simple'::regconfig, ${term})`,
+                ),
+                sql`${supportKnowledgeArticles.tags} && ARRAY[${sql.join(
+                  terms.flatMap((term) => [sql`${term}`, sql`${term.toUpperCase()}`]),
+                  sql`, `,
+                )}]::text[]`,
+              ),
           sql`(${supportKnowledgeArticles.portableMetadata} IS NULL OR ${supportKnowledgeArticles.portableMetadata}->>'automation' = 'AUTOMATIC')`,
         ),
       )
       .orderBy(desc(supportKnowledgeArticles.updatedAt), asc(supportKnowledgeArticles.id))
       .limit(limit);
-    return rows
-      .filter((row) => {
-        if (row.portableMetadata === null) return true;
-        const parsed = portableKnowledgeMetadataSchema.safeParse(row.portableMetadata);
-        return (
-          parsed.success &&
-          parsed.data.automation === 'AUTOMATIC' &&
-          permitsPortableAutomaticReply([row.title, row.body, ...row.tags].join('\n'))
-        );
-      })
-      .map(article);
+    return rows.filter((row) => permitsContext(row, includeOverdue)).map(article);
+  }
+
+  activeForContextIds(
+    scope: ScopeContext,
+    ids: readonly string[],
+  ): Promise<readonly KnowledgeArticleRecord[]> {
+    return ids.length === 0 ? Promise.resolve([]) : this.activeForContext(scope, ids.length, ids);
+  }
+
+  prefilterForContext(
+    scope: ScopeContext,
+    terms: readonly string[],
+    limit: number,
+  ): Promise<readonly KnowledgeArticleRecord[]> {
+    return this.activeForContext(scope, limit, undefined, terms);
+  }
+
+  activeForAssist(scope: ScopeContext, limit: number): Promise<readonly KnowledgeArticleRecord[]> {
+    return this.activeForContext(scope, limit, undefined, [], true);
+  }
+
+  async activeVersionsForContext(
+    scope: ScopeContext,
+    ids: readonly string[],
+    tx?: unknown,
+    includeOverdue = false,
+  ): Promise<ReadonlyMap<string, number>> {
+    if (ids.length === 0) return new Map();
+    const query = exec(this.db, tx)
+      .select()
+      .from(supportKnowledgeArticles)
+      .where(
+        and(
+          eq(supportKnowledgeArticles.tenantId, requireTenantId(scope)),
+          eq(supportKnowledgeArticles.state, 'APPROVED'),
+          eq(supportKnowledgeArticles.enabled, true),
+          inArray(supportKnowledgeArticles.id, ids),
+        ),
+      )
+      .orderBy(asc(supportKnowledgeArticles.id));
+    const rows = tx === undefined ? await query : await query.for('share');
+    return new Map(
+      rows
+        .filter((row) => permitsContext(row, includeOverdue))
+        .map(({ id, version }) => [id, version]),
+    );
   }
 
   async listArticles(
@@ -364,6 +462,7 @@ export class DrizzleSupportKnowledgeRepository {
       readonly revision: number;
       readonly candidateId: string | null;
       readonly createdByAdminId: string | null;
+      readonly review?: { readonly adminId: string; readonly intervalDays: number };
       /** TB9: the source item a NEXA_BUILD article is built from, and the hash applied. */
       readonly built?: {
         readonly sourceType: SupportKnowledgeBuildSourceType;
@@ -399,6 +498,14 @@ export class DrizzleSupportKnowledgeRepository {
         version: 1,
         candidateId: row.candidateId,
         createdByAdminId: row.createdByAdminId,
+        ...(row.review === undefined
+          ? {}
+          : {
+              reviewedAt: row.now,
+              reviewedByAdminId: row.review.adminId,
+              reviewedRevision: row.revision,
+              reviewIntervalDays: row.review.intervalDays,
+            }),
         sourceType: row.built?.sourceType ?? null,
         sourceKey: row.built?.sourceKey ?? null,
         builtRevision: row.built === undefined ? null : row.revision,
@@ -431,6 +538,7 @@ export class DrizzleSupportKnowledgeRepository {
       readonly metadata?: PortableKnowledgeMetadata;
       readonly enabled?: boolean;
       readonly publish: boolean;
+      readonly review?: { readonly adminId: string; readonly intervalDays: number };
       readonly now: Date;
     },
     tx: unknown,
@@ -458,6 +566,14 @@ export class DrizzleSupportKnowledgeRepository {
         revision: input.publish
           ? sql`${supportKnowledgeArticles.revision} + 1`
           : sql`${supportKnowledgeArticles.revision}`,
+        ...(input.review === undefined
+          ? {}
+          : {
+              reviewedAt: input.now,
+              reviewedByAdminId: input.review.adminId,
+              reviewedRevision: sql`${supportKnowledgeArticles.revision} + ${input.publish ? 1 : 0}`,
+              reviewIntervalDays: input.review.intervalDays,
+            }),
         version: sql`${supportKnowledgeArticles.version} + 1`,
         updatedAt: input.now,
       })
@@ -598,11 +714,11 @@ export class DrizzleSupportKnowledgeRepository {
   }
 
   /**
-   * The most recent PENDING and APPROVED candidates' normalised titles, for the duplicate check
+   * The most recent PENDING and APPROVED candidates for the duplicate check
    * (Phase 4 PR-2): a PENDING one takes a merge, an APPROVED one makes the new lesson a
    * replacement of its article. A rejected lesson is never matched.
    */
-  async recentTitles(
+  async recentDedupeCandidates(
     scope: ScopeContext,
     limit: number,
   ): Promise<
@@ -611,6 +727,8 @@ export class DrizzleSupportKnowledgeRepository {
       readonly normalizedTitle: string;
       readonly state: SupportLearningCandidateState;
       readonly articleId: string | null;
+      readonly body: string | null;
+      readonly category: SupportKnowledgeCategory;
     }[]
   > {
     const tenantId = requireTenantId(scope);
@@ -620,6 +738,10 @@ export class DrizzleSupportKnowledgeRepository {
         normalizedTitle: supportLearningCandidates.normalizedTitle,
         state: supportLearningCandidates.state,
         articleId: supportLearningCandidates.articleId,
+        body: sql<
+          string | null
+        >`CASE WHEN ${supportLearningCandidates.state} = 'PENDING' THEN ${supportLearningCandidates.body} ELSE NULL END`,
+        category: supportLearningCandidates.category,
       })
       .from(supportLearningCandidates)
       .where(
@@ -628,9 +750,13 @@ export class DrizzleSupportKnowledgeRepository {
           inArray(supportLearningCandidates.state, ['PENDING', 'APPROVED']),
         ),
       )
-      .orderBy(desc(supportLearningCandidates.createdAt))
+      .orderBy(desc(supportLearningCandidates.createdAt), desc(supportLearningCandidates.id))
       .limit(limit);
-    return rows.map((row) => ({ ...row, state: row.state as SupportLearningCandidateState }));
+    return rows.map((row) => ({
+      ...row,
+      state: row.state as SupportLearningCandidateState,
+      category: row.category as SupportKnowledgeCategory,
+    }));
   }
 
   /**
@@ -658,6 +784,8 @@ export class DrizzleSupportKnowledgeRepository {
       readonly model: string | null;
       /** Phase 4 PR-2. */
       readonly replacesArticleId?: string | null;
+      readonly relatedArticleId?: string | null;
+      readonly contradictionFlag?: boolean;
       readonly assisted?: boolean;
       readonly now: Date;
     },
@@ -688,6 +816,8 @@ export class DrizzleSupportKnowledgeRepository {
         provider: row.provider,
         model: row.model?.slice(0, 128) ?? null,
         replacesArticleId: row.replacesArticleId ?? null,
+        relatedArticleId: row.relatedArticleId ?? null,
+        contradictionFlag: row.contradictionFlag ?? false,
         assisted: row.assisted ?? false,
         reviewedAt: row.state === 'REJECTED' ? row.now : null,
         createdAt: row.now,
@@ -732,6 +862,7 @@ export class DrizzleSupportKnowledgeRepository {
     source: LearningSourceRef,
     now: Date,
     tx: unknown,
+    expectedBody?: { readonly body: string; readonly cutoff: Date },
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const updated = await exec(this.db, tx)
@@ -749,6 +880,13 @@ export class DrizzleSupportKnowledgeRepository {
           eq(supportLearningCandidates.id, id),
           // Review of PR #367: only into a candidate still PENDING, decided atomically here.
           eq(supportLearningCandidates.state, 'PENDING'),
+          expectedBody === undefined
+            ? undefined
+            : and(
+                isNull(supportLearningCandidates.textPurgedAt),
+                eq(supportLearningCandidates.body, expectedBody.body),
+                gte(supportLearningCandidates.createdAt, expectedBody.cutoff),
+              ),
         ),
       )
       .returning({ id: supportLearningCandidates.id });
@@ -857,6 +995,8 @@ export class DrizzleSupportKnowledgeRepository {
         title: null,
         body: null,
         rationale: null,
+        relatedArticleId: null,
+        contradictionFlag: false,
         tags: sql`'{}'::text[]`,
         textPurgedAt: now,
         updatedAt: now,
@@ -1089,6 +1229,7 @@ export class DrizzleSupportKnowledgeRepository {
       readonly content: SupportKnowledgeContent;
       readonly hash: string;
       readonly now: Date;
+      readonly review?: { readonly adminId: string; readonly intervalDays: number };
     },
     tx: unknown,
   ): Promise<KnowledgeArticleRecord | null> {
@@ -1102,6 +1243,14 @@ export class DrizzleSupportKnowledgeRepository {
         tags: [...input.content.tags],
         revision: sql`${supportKnowledgeArticles.revision} + 1`,
         builtRevision: sql`${supportKnowledgeArticles.revision} + 1`,
+        ...(input.review === undefined
+          ? {}
+          : {
+              reviewedAt: input.now,
+              reviewedByAdminId: input.review.adminId,
+              reviewedRevision: sql`${supportKnowledgeArticles.revision} + 1`,
+              reviewIntervalDays: input.review.intervalDays,
+            }),
         builtHash: input.hash,
         version: sql`${supportKnowledgeArticles.version} + 1`,
         updatedAt: input.now,

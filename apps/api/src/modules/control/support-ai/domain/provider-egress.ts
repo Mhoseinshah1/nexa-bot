@@ -233,5 +233,5 @@ function screenWithKnownValues(text: string, known: readonly RegExp[]) {
     .replace(/[^\s<>"']+/gu, screenInternationalLocator);
   for (const matcher of known) stripped = stripped.replace(matcher, '[REDACTED:SECRET]');
   const screened = scrubSensitive(stripped);
-  return { text: screened.text, detected: screened.kinds.length > 0 || stripped !== normalized };
+  return { ...screened, detected: screened.kinds.length > 0 || stripped !== normalized };
 }

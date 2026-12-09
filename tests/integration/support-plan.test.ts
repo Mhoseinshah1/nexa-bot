@@ -263,7 +263,7 @@ describe('the support query plans', () => {
         table: 'business_conversation_escalations',
         index: 'business_conversation_escalations_created_idx',
       },
-      { table: 'support_ai_jobs', index: 'support_ai_jobs_created_idx' },
+      { table: 'support_ai_jobs', index: 'support_ai_jobs_created_idx', statements: 2 },
       // Two statements: runs by provider and outcome, and failed runs by class (program §12).
       { table: 'support_ai_runs', index: 'support_ai_runs_tenant_created_idx', statements: 2 },
       // PR #205 review, N4.

@@ -6,8 +6,10 @@ import {
   GLOBAL_UNIQUE_KEYS,
   INSTALLATION_TABLES,
   NEVER_TABLES,
+  SUPPORT_AI_ARCHIVE_RESERVATIONS,
   TENANT_KEYED_OTHERWISE,
   TENANT_TABLES,
+  notExportedReason,
   tenantArchiveClassOf,
 } from '../../apps/api/src/modules/platform/backup/application/tenant-archive-inventory';
 
@@ -71,6 +73,28 @@ describe('the tenant archive inventory', () => {
     ]);
   });
 
+  it('reserves only the reviewed Support AI tables with exclusionary classes for rollback', () => {
+    expect(Object.keys(SUPPORT_AI_ARCHIVE_RESERVATIONS).sort()).toEqual([
+      'support_ai_budget_control',
+      'support_ai_budget_periods',
+      'support_ai_budget_reservations',
+      'support_ai_image_notes',
+      'support_ai_model_prices',
+      'support_ai_slots',
+      'support_troubleshooting_episodes',
+    ]);
+    for (const [name, [classification, reason]] of Object.entries(
+      SUPPORT_AI_ARCHIVE_RESERVATIONS,
+    )) {
+      expect(tenantArchiveClassOf(name)).toBe(classification);
+      const installedReason = INSTALLATION_TABLES[name] ?? NEVER_TABLES[name];
+      if (tables.some((table) => table.name === name)) expect(installedReason).toBeDefined();
+      expect(notExportedReason(name)).toBe(installedReason ?? reason);
+    }
+    expect(tenantArchiveClassOf('support_ai_image_note_octets')).toBeNull();
+    expect(tenantArchiveClassOf('support_ai_future_table')).toBeNull();
+  });
+
   it('names no table the schema does not have, and none twice', () => {
     const real = new Set(tables.map((table) => table.name));
     const named = [
@@ -127,6 +151,7 @@ describe('the tenant archive inventory', () => {
     expect(tenantArchiveClassOf('support_ai_budget_reservations')).toBe('NEVER');
     // A model description is temporary customer content, scoped to a message version.
     expect(tenantArchiveClassOf('support_ai_image_notes')).toBe('NEVER');
+    expect(tenantArchiveClassOf('support_knowledge_generations')).toBe('NEVER');
   });
 
   it('keeps the foreign-key graph among TENANT tables acyclic apart from self-references', () => {

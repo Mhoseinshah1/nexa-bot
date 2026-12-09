@@ -5,6 +5,7 @@ import type {
   TicketSupportAiHooks,
 } from '../../../commerce/tickets/application/ports.js';
 import type { AutoResumePolicy } from '../../../commerce/business-chats/application/ports.js';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { ticketAiGate } from '../domain/ticket-ai-gate.js';
 import type { DrizzleSupportAiConfigRepository } from '../infrastructure/drizzle-support-ai.repository.js';
 import type { DrizzleSupportAiTicketRepository } from '../infrastructure/drizzle-support-ai-ticket.repository.js';
@@ -18,12 +19,30 @@ export interface SupportTicketAiTriggerDeps {
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
   readonly tickets: Pick<
     DrizzleSupportAiTicketRepository,
-    'hold' | 'writeHold' | 'activity' | 'queued' | 'insert' | 'finish' | 'lastAiReplyAt'
+    | 'hold'
+    | 'writeHold'
+    | 'activity'
+    | 'queued'
+    | 'insert'
+    | 'finish'
+    | 'lastAiReplyAt'
+    | 'notificationJob'
   >;
   /** The Business chats' own resume window (`support.ai.resume_after_minutes`). */
   readonly resume: Pick<AutoResumePolicy, 'resumeAfterMinutes'>;
   readonly ids: IdGenerator;
   readonly clock: { now(): Date };
+  readonly queuedKnowledgeStillCurrent?: (
+    scope: TenantContext,
+    versions: unknown,
+    tx: unknown,
+  ) => Promise<boolean>;
+  readonly paymentHandoffFacts?: (
+    scope: TenantContext,
+    ticket: TicketRecord,
+    triggerMessageId: string,
+    tx: TransactionScope,
+  ) => Promise<string | null>;
 }
 
 /**
@@ -43,6 +62,102 @@ export interface SupportTicketAiTriggerDeps {
 export class SupportTicketAiTrigger implements TicketSupportAiHooks {
   constructor(private readonly deps: SupportTicketAiTriggerDeps) {}
 
+  async shouldNotifyAiReply(
+    scope: TenantContext,
+    { ticket, message }: { readonly ticket: TicketRecord; readonly message: TicketMessageRecord },
+    tx: unknown,
+  ): Promise<boolean> {
+    if (ticket.origin !== 'BOT' || ticket.status === 'CLOSED' || ticket.assignedAdminId !== null)
+      return false;
+    const key = message.idempotencyKey?.match(
+      /^support-ai:ticket-(reply|followup|payment-handoff):([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
+    );
+    const jobId = key?.[2];
+    if (jobId === undefined) return false;
+    const job = await this.deps.tickets.notificationJob(scope, ticket.id, jobId, message.id, tx);
+    if (job === null) return false;
+    const ticketsEnabled = await this.deps.settings.valueOf<boolean>(
+      scope,
+      SUPPORT_AI_TICKETS_ENABLED_KEY,
+      tx,
+    );
+    const { config } = await this.deps.configs.get(scope, tx);
+    if (!ticketsEnabled || config.mode !== 'AUTO_REPLY_SAFE') return false;
+    const hold = await this.deps.tickets.hold(scope, ticket.id, tx);
+    if (key?.[1] === 'payment-handoff') {
+      if (
+        job.outcome !== 'guard_handoff_topic' ||
+        job.toolAction !== 'PAYMENT_STATUS' ||
+        job.provider !== null ||
+        hold?.state !== 'HANDOFF_REQUIRED' ||
+        hold.handoffKind !== 'HARD' ||
+        hold.handoffReason !== 'HANDOFF_TOPIC' ||
+        hold.epoch !== job.epoch + 1
+      )
+        return false;
+      if (
+        !(await this.deps.settings.valueOf<boolean>(
+          scope,
+          'support.ai.ticket_payment_handoff_facts_enabled',
+          tx,
+        ))
+      )
+        return false;
+      if (!(await this.deps.settings.valueOf<boolean>(scope, 'support.ai.actions_enabled', tx)))
+        return false;
+      if ((await this.deps.tickets.activity(scope, ticket.id, tx)).newest?.id !== message.id)
+        return false;
+      const actual = await this.deps.paymentHandoffFacts?.(
+        scope,
+        ticket,
+        job.triggerMessageId,
+        tx as TransactionScope,
+      );
+      return actual != null && actual === message.body;
+    }
+    if (
+      (job.outcome !== 'sent' && job.outcome !== 'sent_clarifying') ||
+      (hold?.epoch ?? 0) !== job.epoch ||
+      hold?.state === 'HANDOFF_REQUIRED'
+    )
+      return false;
+    if (key?.[1] !== 'followup') {
+      if (
+        job.knowledgeVersions == null ||
+        (await this.deps.queuedKnowledgeStillCurrent?.(scope, job.knowledgeVersions, tx)) === true
+      )
+        return true;
+      const activity = await this.deps.tickets.activity(scope, ticket.id, tx);
+      if (activity.newest?.id === message.id) {
+        const now = this.deps.clock.now();
+        await this.deps.tickets.writeHold(
+          scope,
+          {
+            ticketId: ticket.id,
+            state: 'HANDOFF_REQUIRED',
+            epoch: job.epoch + 1,
+            handoffKind: 'SOFT',
+            handoffReason: 'INSUFFICIENT_GROUNDING',
+            heldAt: now,
+          },
+          now,
+          tx,
+        );
+      }
+      return false;
+    }
+    if (job.outcome !== 'sent_clarifying' || job.topic !== 'GREETING' || job.provider !== null)
+      return false;
+    const invitationEnabled = await this.deps.settings.valueOf<boolean>(
+      scope,
+      'support.ai.followup_invite_enabled',
+      tx,
+    );
+    if (!invitationEnabled) return false;
+    const activity = await this.deps.tickets.activity(scope, ticket.id, tx);
+    return activity.newest?.id === message.id;
+  }
+
   async customerMessagePosted(
     scope: TenantContext,
     input: { readonly ticket: TicketRecord; readonly message: TicketMessageRecord },
@@ -52,7 +167,8 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
     if (!(await this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_TICKETS_ENABLED_KEY, tx))) {
       return;
     }
-    if (ticket.origin !== 'BOT' || ticket.status === 'CLOSED') return;
+    if (ticket.origin !== 'BOT' || ticket.status === 'CLOSED' || ticket.assignedAdminId !== null)
+      return;
     const { config } = await this.deps.configs.get(scope, tx);
     if (config.mode !== 'AUTO_REPLY_SAFE') return;
     const now = this.deps.clock.now();

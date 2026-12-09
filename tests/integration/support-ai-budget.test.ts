@@ -116,15 +116,34 @@ describe('Support AI cost reservations', () => {
   });
 
   it('keeps installation counters and live reservations out of the tenant RLS path', async () => {
-    expect(await repo.reserve(tenantA, admission())).toBe('RESERVED');
-    const masked = await withDatabaseScope(tenantB, () =>
-      ctx.applicationDatabase.db.execute(sql`
+    const reserved = admission();
+    expect(await repo.reserve(tenantA, reserved)).toBe('RESERVED');
+    for (const scope of [tenantA, tenantB]) {
+      const masked = await withDatabaseScope(scope, () =>
+        ctx.applicationDatabase.db.execute(sql`
         SELECT 'period' FROM support_ai_budget_periods
         UNION ALL SELECT 'control' FROM support_ai_budget_control
         UNION ALL SELECT 'reservation' FROM support_ai_budget_reservations
       `),
+      );
+      expect(masked.rows).toEqual([]);
+    }
+    const rewritten = await withDatabaseScope(tenantA, () =>
+      ctx.applicationDatabase.db.execute(sql`
+        UPDATE support_ai_budget_reservations SET reserved_micros = 0
+        WHERE id = ${reserved.id} RETURNING id
+      `),
     );
-    expect(masked.rows).toEqual([]);
+    expect(rewritten.rows).toEqual([]);
+    await expect(
+      withDatabaseScope(tenantA, () =>
+        ctx.applicationDatabase.db.execute(sql`
+          INSERT INTO support_ai_budget_reservations (
+            id, tenant_id, price_id, installation_local_day, tenant_local_day, reserved_micros, expires_at
+          ) VALUES (${randomUUID()}, ${tenantA.tenantId}, ${priceId}, '2026-12-08', '2026-12-09', 10, now())
+        `),
+      ),
+    ).rejects.toMatchObject({ cause: { code: '42501' } });
     await expect(
       withDatabaseScope(tenantB, () =>
         ctx.applicationDatabase.db.execute(sql`

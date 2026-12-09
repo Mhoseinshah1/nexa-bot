@@ -191,6 +191,26 @@ function chainWith(options: {
 }
 
 describe('final provider payload on runtime support paths', () => {
+  it('blocks fallback and regeneration when the knowledge changes after the first attempt', async () => {
+    const primary = adapter('OPENAI', [{ outcome: 'TEMPORARY', code: 'timeout' }]);
+    const fallback = adapter('ANTHROPIC', [ok()]);
+    const { generate, runs } = chainWith({ adapters: [primary, fallback] });
+    const knowledgeStillCurrent = vi.fn(async () => false).mockResolvedValueOnce(true);
+    const input = { operation: 'AUTO_DECISION' as const, knowledgeStillCurrent };
+
+    await expect(generate(input)).resolves.toMatchObject({
+      outcome: { code: 'support_ai.knowledge_changed' },
+      exhausted: 'KNOWLEDGE_CHANGED',
+      attempts: 1,
+      step: null,
+    });
+    await expect(generate(input)).resolves.toMatchObject({ attempts: 0, step: null });
+    expect(knowledgeStillCurrent).toHaveBeenCalledTimes(3);
+    expect(primary.calls).toBe(1);
+    expect(fallback.calls).toBe(0);
+    expect(runs.record).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['ASSIST_DRAFT', 'AUTO_DECISION', 'TEST_CONSOLE', 'LEARNING_EXTRACT'] as const)(
     'screens each %s adapter attempt, including fallback and separately assembled retries',
     async (operation) => {

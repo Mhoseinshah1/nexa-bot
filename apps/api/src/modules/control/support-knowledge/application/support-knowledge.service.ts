@@ -26,6 +26,7 @@ import {
   type SupportKnowledgeContent,
   type SupportKnowledgeSource,
   type SupportLearningCandidateState,
+  type SupportLearningComparison,
   type UnitOfWork,
 } from '@nexa/contracts';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
@@ -39,6 +40,7 @@ import type { SessionRepository } from '../../../platform/identity/application/p
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { detectSensitive, scrubSensitive } from '../domain/scrubber.js';
+import { learningComparison } from '../domain/learning-comparison.js';
 import {
   exportedKnowledgeReference,
   permitsPortableAutomaticReply,
@@ -159,6 +161,35 @@ export class SupportKnowledgeService {
   ): Promise<readonly LearningCandidateRecord[]> {
     await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_VIEW_PERMISSION);
     return this.deps.repository.listCandidates(scope, filter, SUPPORT_KNOWLEDGE_LIST_LIMIT);
+  }
+
+  async comparison(
+    scope: ScopeContext,
+    actor: ActorContext,
+    candidateId: string,
+  ): Promise<SupportLearningComparison | null> {
+    await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_REVIEW_PERMISSION);
+    const candidate = await this.deps.repository.findCandidate(scope, candidateId);
+    if (
+      candidate === null ||
+      candidate.state !== 'PENDING' ||
+      candidate.body === null ||
+      candidate.sensitiveKinds.length > 0
+    )
+      return null;
+    const articles = await this.deps.repository.listArticles(
+      scope,
+      { state: 'APPROVED' },
+      SUPPORT_KNOWLEDGE_LIMITS.articles,
+    );
+    const enabled = articles.filter((article) => article.enabled);
+    const priorMatch = enabled.find((article) => article.id === candidate.relatedArticleId);
+    return learningComparison(
+      { body: candidate.body, category: candidate.category },
+      priorMatch === undefined
+        ? enabled
+        : [priorMatch, ...enabled.filter((article) => article !== priorMatch)],
+    );
   }
 
   // --- articles --------------------------------------------------------------------
@@ -424,6 +455,14 @@ export class SupportKnowledgeService {
             revision: command.publish ? 1 : 0,
             candidateId: null,
             createdByAdminId: actor.id,
+            ...(command.publish
+              ? {
+                  review: {
+                    adminId: this.reviewerOf(actor),
+                    intervalDays: reviewInterval(command.content),
+                  },
+                }
+              : {}),
             now,
           },
           tx,
@@ -501,6 +540,14 @@ export class SupportKnowledgeService {
             ...(metadata === undefined ? {} : { metadata }),
             ...(before.portableReplacement === undefined ? {} : { enabled: false }),
             publish,
+            ...(publish
+              ? {
+                  review: {
+                    adminId: this.reviewerOf(actor),
+                    intervalDays: reviewInterval(command.content),
+                  },
+                }
+              : {}),
             now,
           },
           tx,
@@ -529,6 +576,55 @@ export class SupportKnowledgeService {
       to: 'APPROVED',
       publish: true,
     });
+  }
+
+  /** Confirm one existing revision without editing its content. */
+  async confirmArticleReview(
+    scope: ScopeContext,
+    actor: ActorContext,
+    articleId: string,
+    body: unknown,
+  ): Promise<KnowledgeArticleRecord> {
+    const command = supportKnowledgeControlRequestSchema.parse(body);
+    return this.command(
+      scope,
+      actor,
+      {
+        action: 'support_knowledge.article.review',
+        entityType: 'SupportKnowledgeArticle',
+        entityId: articleId,
+        idempotencyKey: command.idempotencyKey,
+        request: { articleId, expectedVersion: command.expectedVersion },
+      },
+      (rid) => this.articleOrNull(scope, rid),
+      async (tx, now) => {
+        const before = await this.requireArticle(scope, articleId, tx);
+        assertVersion(before.version, command.expectedVersion);
+        if (before.state !== 'APPROVED') throw notInState(before.state);
+        await this.assertReviewable(scope, before, before);
+        const after = await this.deps.repository.rewrite(
+          scope,
+          articleId,
+          {
+            expectedVersion: before.version,
+            from: ['APPROVED'],
+            publish: false,
+            now,
+            review: {
+              adminId: this.reviewerOf(actor),
+              intervalDays: before.reviewIntervalDays ?? reviewInterval(before),
+            },
+          },
+          tx,
+        );
+        if (after === null) throw await this.articleMoved(scope, articleId, tx);
+        return {
+          result: after,
+          id: articleId,
+          audit: { entityId: articleId, before: articleAudit(before), after: articleAudit(after) },
+        };
+      },
+    );
   }
 
   /** DRAFT | APPROVED → RETIRED. The revisions stay; the agent stops reading the article. */
@@ -647,6 +743,10 @@ export class SupportKnowledgeService {
               from: ['APPROVED'],
               content,
               publish: true,
+              review: {
+                adminId: this.reviewerOf(actor),
+                intervalDays: reviewInterval(content),
+              },
               now,
             },
             tx,
@@ -705,6 +805,7 @@ export class SupportKnowledgeService {
             revision: 1,
             candidateId,
             createdByAdminId: actor.id,
+            review: { adminId: this.reviewerOf(actor), intervalDays: reviewInterval(content) },
             now,
           },
           tx,
@@ -854,6 +955,14 @@ export class SupportKnowledgeService {
             from: spec.from,
             to: spec.to,
             publish: spec.publish,
+            ...(spec.publish
+              ? {
+                  review: {
+                    adminId: this.reviewerOf(actor),
+                    intervalDays: reviewInterval(before),
+                  },
+                }
+              : {}),
             now,
           },
           tx,
@@ -1040,6 +1149,10 @@ export class SupportKnowledgeService {
         metadata,
         enabled: target.state === 'DRAFT' || target.enabled,
         publish: true,
+        review: {
+          adminId: this.reviewerOf(actor),
+          intervalDays: reviewInterval(draft),
+        },
         now,
       },
       tx,
@@ -1168,6 +1281,17 @@ export function assertClean(
   }
 }
 
+export function reviewInterval(content: {
+  readonly category: string;
+  readonly body: string;
+}): number {
+  return content.category === 'APPS' ||
+    content.category === 'PAYMENTS' ||
+    /\{[^{}]{1,48}\}/u.test(content.body)
+    ? 30
+    : 90;
+}
+
 export function articleAudit(row: KnowledgeArticleRecord): Record<string, unknown> {
   return {
     source: row.source,
@@ -1178,6 +1302,9 @@ export function articleAudit(row: KnowledgeArticleRecord): Record<string, unknow
     tags: [...row.tags],
     revision: row.revision,
     version: row.version,
+    ...(row.reviewedAt === null
+      ? {}
+      : { reviewedAt: row.reviewedAt.toISOString(), reviewedRevision: row.reviewedRevision }),
   };
 }
 

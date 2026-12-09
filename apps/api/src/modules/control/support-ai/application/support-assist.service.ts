@@ -16,6 +16,7 @@ import {
   type SupportAiFailureDiagnostic,
   type SupportAiImageSkipReason,
   type SupportAiJobKind,
+  type SupportKnowledgeVersionRef,
   type UnitOfWork,
 } from '@nexa/contracts';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
@@ -43,7 +44,7 @@ import {
   type TranscriptLine,
 } from '../domain/prompt.js';
 import { planVision } from '../domain/vision.js';
-import { containsProviderPrivacyMarker, type OutputPriceFamily } from '../domain/output-policy.js';
+import { assertsNetworkHealth, containsProviderPrivacyMarker, type OutputPriceFamily } from '../domain/output-policy.js';
 import type { SupportTranscriptLine } from '../domain/transcript.js';
 import {
   decisionOutputTokens,
@@ -99,6 +100,7 @@ export interface SupportContextSource {
     options?: {
       readonly query?: string | null;
       readonly previewArticles?: readonly KnowledgeArticleFact[];
+      readonly assist?: boolean;
       readonly conversationId?: string;
       readonly transcript?: readonly SupportTranscriptLine[];
     },
@@ -115,6 +117,9 @@ export interface SupportContextSource {
      * `knowledgeRefs` alias in these (hotfix 2026-10-06).
      */
     readonly knowledgeAliases?: ReadonlyMap<string, string>;
+    readonly knowledgeStillCurrent?: (tx?: TransactionScope) => Promise<boolean>;
+    readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
+    readonly includesReviewDueKnowledge?: boolean;
     /** Phase 4 PR-1: the service aliases (`S…`) whose service is UNRECONCILED. */
     readonly unreconciledAliases?: ReadonlySet<string>;
     readonly linked: boolean;
@@ -419,6 +424,7 @@ export class SupportAssistService {
     const context = await this.deps.context.build(scope, conversation.customerId, {
       conversationId: conversation.id,
       transcript,
+      assist: true,
     });
 
     /*
@@ -520,6 +526,9 @@ export class SupportAssistService {
       ...(context.protectedValues === undefined
         ? {}
         : { protectedValues: context.protectedValues }),
+      ...(context.knowledgeStillCurrent === undefined
+        ? {}
+        : { knowledgeStillCurrent: context.knowledgeStillCurrent }),
       operation: 'ASSIST_DRAFT',
       conversationId: conversation.id,
       jobId: job.id,
@@ -533,6 +542,9 @@ export class SupportAssistService {
           maxReplyChars: config.maxOutputChars,
           contextJson: context.json,
           identityLinked: context.linked,
+          ...(context.includesReviewDueKnowledge === true
+            ? { includesReviewDueKnowledge: true }
+            : {}),
         }),
         messages: turns,
         jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -589,6 +601,9 @@ export class SupportAssistService {
       return this.fail(scope, job, 'decision.invalid', images, parsed.failure.failureClass);
     }
     const decision = parsed.decision;
+    if ([decision.replyText, decision.summary, decision.intent].some(assertsNetworkHealth)) {
+      return this.fail(scope, job, 'decision.invalid', images, 'refused');
+    }
     // A citation the payload did not contain is dropped: it is not evidence of anything.
     const factLabels = decision.factRefs.flatMap((ref) => {
       const label = context.aliases.get(ref);
@@ -612,6 +627,7 @@ export class SupportAssistService {
             decision,
             factLabels,
             knowledgeLabels,
+            reviewDueKnowledge: context.includesReviewDueKnowledge === true,
             provider: step.provider,
             model,
             imagesSeen: seen,

@@ -536,7 +536,10 @@ describe('the Assist panel', () => {
   });
 
   it('D3: shows the approved knowledge a draft cited, apart from the customer facts', async () => {
-    assist([draft({ factLabels: [], knowledgeLabels: ['سرویس وصل نمی‌شود'] })]);
+    assist([
+      draft({ factLabels: [], knowledgeLabels: ['سرویس وصل نمی‌شود'], reviewDueKnowledge: true }),
+    ]);
+    expect(await screen.findByText(t('web.assist_knowledge_review_due'))).toBeInTheDocument();
     const list = await screen.findByRole('list', { name: t('web.assist_drafts') });
     const knowledge = within(list).getByRole('list', {
       name: t('web.assist_based_on_knowledge'),
