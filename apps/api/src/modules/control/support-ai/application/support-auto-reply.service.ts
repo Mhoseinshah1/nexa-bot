@@ -184,11 +184,46 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
     row: BusinessOutboundRecord,
     tx: unknown,
   ): Promise<boolean> {
+    const proof = await this.outboundSource(scope, row, tx);
+    if (proof === 'OTHER') return true;
+    return proof !== null && proof.message.contentVersion === proof.job.triggerContentVersion;
+  }
+
+  /** A definitive transport rejection can make a previously stamped reply unstamped again. */
+  async requeueEditedAuto(
+    scope: ScopeContext,
+    row: BusinessOutboundRecord,
+    conversation: BusinessConversationRecord,
+    now: Date,
+    tx: unknown,
+  ): Promise<void> {
+    const proof = await this.outboundSource(scope, row, tx);
+    if (
+      proof === null ||
+      proof === 'OTHER' ||
+      proof.job.triggerContentVersion === null ||
+      proof.message.contentVersion <= proof.job.triggerContentVersion
+    )
+      return;
+    await this.onInbound(
+      scope,
+      {
+        conversation,
+        telegramMessageId: proof.message.telegramMessageId,
+        contentVersion: proof.message.contentVersion,
+        edited: true,
+        now,
+      },
+      tx,
+    );
+  }
+
+  private async outboundSource(scope: ScopeContext, row: BusinessOutboundRecord, tx: unknown) {
     const key = row.idempotencyKey.match(
       /^support-ai:auto(-followup)?:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
     );
     const jobId = key?.[2];
-    if (jobId === undefined) return true;
+    if (jobId === undefined) return 'OTHER' as const;
     const job = await this.deps.jobs.findById(scope, jobId, tx);
     if (
       job === null ||
@@ -197,9 +232,9 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
       job.conversationId !== row.conversationId ||
       job.controlEpoch !== row.controlEpoch
     )
-      return false;
+      return null;
     const check = this.deps.dispatch;
-    if (check === undefined) return false;
+    if (check === undefined) return null;
     if (
       key?.[1] !== undefined &&
       (job.outcome !== 'sent_clarifying' ||
@@ -208,16 +243,15 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
         job.intent !== SUPPORT_FOLLOWUP_INVITE_INTENT ||
         (await check.settings?.read(scope, tx))?.followupInvite !== true)
     )
-      return false;
-    const newest = (
+      return null;
+    const message = (
       await check.messages.recent(scope, row.conversationId, SUPPORT_TRANSCRIPT_READ_LINES, tx)
-    ).findLast((message) => message.origin === 'INBOUND');
-    return (
-      newest !== undefined &&
-      newest.deletedAt === null &&
-      newest.telegramMessageId === job.triggerTelegramMessageId &&
-      newest.contentVersion === job.triggerContentVersion
-    );
+    ).findLast((entry) => entry.origin === 'INBOUND');
+    return message !== undefined &&
+      message.deletedAt === null &&
+      message.telegramMessageId === job.triggerTelegramMessageId
+      ? { job, message }
+      : null;
   }
 
   async onInbound(
