@@ -14,13 +14,14 @@ export interface ImageNoteDescription {
   readonly text: string;
 }
 
-const screenedNote = Symbol('screened support image note');
+declare const screenedNote: unique symbol;
+const screenedNotes = new WeakSet<ValidatedImageNote>();
 export interface ValidatedImageNote extends ImageNoteDescription {
   readonly [screenedNote]: true;
 }
 
 export function isValidatedImageNote(note: ValidatedImageNote): boolean {
-  return note[screenedNote] === true;
+  return screenedNotes.has(note);
 }
 
 const unsafeShape =
@@ -88,14 +89,13 @@ export function validateImageNotes(
       return [];
     const text = renderObservation(screened.text, approvedAppNames);
     if (text === null || providerTextContainsKnownValue(text, knownValues)) return [];
-    return [
-      Object.freeze({
-        messageId: actual.messageId,
-        contentVersion: actual.contentVersion,
-        text,
-        [screenedNote]: true as const,
-      }),
-    ];
+    const validated = Object.freeze({
+      messageId: actual.messageId,
+      contentVersion: actual.contentVersion,
+      text,
+    }) as ValidatedImageNote;
+    screenedNotes.add(validated);
+    return [validated];
   });
 }
 
