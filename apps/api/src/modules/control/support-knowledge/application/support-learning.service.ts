@@ -633,11 +633,8 @@ export class SupportLearningService implements HandbackLearningTrigger {
           if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE';
           if (!(await validateSource(tx))) return 'GONE';
           const expiresAt = await this.deps.repository.lockLearningClaim(scope, job, tx);
-          return assistantDispatchEnded() ||
-            expiresAt === null ||
-            expiresAt <= this.deps.clock.now()
-            ? 'GONE'
-            : null;
+          if (expiresAt === null || !(await assistantDispatchCanWrite(tx))) return 'GONE';
+          return expiresAt <= this.deps.clock.now() ? 'GONE' : null;
         }),
       operation: 'LEARNING_EXTRACT',
       conversationId: job.conversationId,

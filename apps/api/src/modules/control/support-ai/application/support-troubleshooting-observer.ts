@@ -1,6 +1,8 @@
+import { assistantDispatchCanWrite } from './support-ai-attempt-capacity.js';
 import {
   isSystemContext,
   SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+  SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
   type Clock,
   type IdGenerator,
   type ScopeContext,
@@ -79,6 +81,11 @@ export class SupportTroubleshootingObserver {
           source,
         ));
       if (episode === null) return;
+      const maximumUsageAgeMinutes = await this.deps.settings.valueOf<number>(
+        scope,
+        SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
+        tx,
+      );
       await this.deps.repository.recordCustomerTurn(
         scope,
         input.thread,
@@ -87,9 +94,13 @@ export class SupportTroubleshootingObserver {
         episode.version,
         now,
         tx,
+        maximumUsageAgeMinutes * 60_000,
       );
       // Roll back both episode creation and observations if any guarded write outlasted its lease.
-      if (!(await this.deps.repository.observationLeaseIsLive(claimedUntil, tx)))
+      if (
+        !(await assistantDispatchCanWrite(tx)) ||
+        !(await this.deps.repository.observationLeaseIsLive(claimedUntil, tx))
+      )
         throw expiredObservation;
     });
   }

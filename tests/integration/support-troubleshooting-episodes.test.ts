@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+  SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
   SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
   systemJobActor,
   type BotInstanceId,
@@ -86,13 +87,81 @@ describe('durable troubleshooting service selection', () => {
   afterAll(async () => ctx?.close());
 
   it.each([
-    { ownCount: 0, expired: false, account: 'NO_SELECTION', question: 'ACCOUNT' },
-    { ownCount: 1, expired: false, account: 'UNKNOWN_USAGE', question: 'APP' },
-    { ownCount: 1, expired: true, account: 'EXPIRED', question: 'ACCOUNT' },
-    { ownCount: 2, expired: false, account: 'NO_SELECTION', question: 'CHOOSE_SERVICE' },
+    {
+      ownCount: 0,
+      expired: false,
+      missing: false,
+      usageAge: null,
+      maxAge: 0,
+      account: 'NO_SELECTION',
+      question: 'ACCOUNT',
+    },
+    {
+      ownCount: 1,
+      expired: false,
+      missing: false,
+      usageAge: null,
+      maxAge: 0,
+      account: 'UNKNOWN_USAGE',
+      question: 'APP',
+    },
+    {
+      ownCount: 1,
+      expired: true,
+      missing: false,
+      usageAge: null,
+      maxAge: 0,
+      account: 'EXPIRED',
+      question: 'ACCOUNT',
+    },
+    {
+      ownCount: 2,
+      expired: false,
+      missing: false,
+      usageAge: null,
+      maxAge: 0,
+      account: 'NO_SELECTION',
+      question: 'CHOOSE_SERVICE',
+    },
+    {
+      ownCount: 1,
+      expired: false,
+      missing: false,
+      usageAge: 1,
+      maxAge: 5,
+      account: 'EXHAUSTED',
+      question: 'ACCOUNT',
+    },
+    {
+      ownCount: 1,
+      expired: false,
+      missing: true,
+      usageAge: 1,
+      maxAge: 5,
+      account: 'MISSING_ON_PANEL',
+      question: 'ACCOUNT',
+    },
+    {
+      ownCount: 1,
+      expired: false,
+      missing: false,
+      usageAge: 9,
+      maxAge: 5,
+      account: 'UNKNOWN_USAGE',
+      question: 'APP',
+    },
+    {
+      ownCount: 1,
+      expired: false,
+      missing: false,
+      usageAge: -1,
+      maxAge: 5,
+      account: 'UNKNOWN_USAGE',
+      question: 'APP',
+    },
   ])(
-    'records scoped shadow diagnosis without another send ($ownCount own, expired $expired)',
-    async ({ ownCount, expired, account, question }) => {
+    'records scoped shadow diagnosis without another send ($ownCount own, expired $expired, usage sample $usageAge, limit $maxAge, missing $missing)',
+    async ({ ownCount, expired, missing, usageAge, maxAge, account, question }) => {
       const c = ctx.container;
       const db = c.database.db;
       const foreign = await fixture.customer({ telegramUserId: '791002' });
@@ -106,6 +175,14 @@ describe('durable troubleshooting service selection', () => {
             ...(expired ? { expiresAt: new Date(Date.now() - 60_000) } : {}),
           }),
         );
+      }
+      if (usageAge !== null) {
+        await db.execute(sql`
+          UPDATE services SET traffic_limit_bytes = 100, traffic_used_bytes = 100,
+            usage_synced_at = clock_timestamp() - make_interval(mins => ${usageAge}::int),
+            missing_on_panel_at = CASE WHEN ${missing} THEN clock_timestamp() ELSE NULL END
+          WHERE id = ${own[0]}
+        `);
       }
       const messageId = randomUUID();
       const jobId = randomUUID();
@@ -133,6 +210,14 @@ describe('durable troubleshooting service selection', () => {
         expectedVersion: null,
         idempotencyKey: randomUUID(),
       });
+      if (maxAge > 0) {
+        await c.settingsService.set(tenantA, owner, {
+          key: SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
+          value: maxAge,
+          expectedVersion: null,
+          idempotencyKey: randomUUID(),
+        });
+      }
       const observer = new SupportTroubleshootingObserver({
         repository: repo,
         settings: c.settingsResolver,

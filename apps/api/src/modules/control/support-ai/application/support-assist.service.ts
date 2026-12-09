@@ -553,8 +553,8 @@ export class SupportAssistService {
           const current = await this.deps.conversations.lockById(scope, conversation.id, tx);
           if (current === null || current.customerId !== conversation.customerId) return 'GONE';
           const expiresAt = await this.deps.jobs.lockDraftClaim(scope, job, tx);
-          if (expiresAt === null || expiresAt <= this.deps.clock.now()) return 'GONE';
-          return null;
+          if (expiresAt === null || !(await assistantDispatchCanWrite(tx))) return 'GONE';
+          return expiresAt <= this.deps.clock.now() ? 'GONE' : null;
         }),
       validate: (output) => {
         const parsed = parse(output);

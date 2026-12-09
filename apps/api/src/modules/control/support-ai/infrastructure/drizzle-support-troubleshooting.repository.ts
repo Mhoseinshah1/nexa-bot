@@ -441,6 +441,7 @@ export class DrizzleSupportTroubleshootingRepository {
         trafficLimitBytes: s.trafficLimitBytes,
         trafficUsedBytes: s.trafficUsedBytes,
         usageSyncedAt: s.usageSyncedAt,
+        missingOnPanelAt: s.missingOnPanelAt,
       })
       .from(s)
       // Transferred services still point to the prior purchaser's immutable order.
@@ -580,6 +581,7 @@ export class DrizzleSupportTroubleshootingRepository {
     version: number,
     now: Date,
     tx: TransactionScope,
+    maximumUsageAgeMs = 0,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const episode = await this.lockEpisode(scope, thread, episodeId, tx);
@@ -667,11 +669,14 @@ export class DrizzleSupportTroubleshootingRepository {
         : kind === 'UNIQUE' && episode.selectionHash === null
           ? candidates[0]
           : null;
-    // Without an owner-validated usage age, old traffic samples cannot establish availability.
+    // The local usage sample only describes account usage within the owner-selected window.
     const account =
       selected == null
         ? 'NO_SELECTION'
-        : troubleshootingAccount({ ...selected, state: selected.state as ServiceState, now }, 0);
+        : troubleshootingAccount(
+            { ...selected, state: selected.state as ServiceState, now },
+            maximumUsageAgeMs,
+          );
     const question =
       account === 'NO_SELECTION' && kind !== 'MULTIPLE'
         ? 'ACCOUNT'
@@ -968,6 +973,7 @@ function ownedServiceCandidates(
       trafficLimitBytes: services.trafficLimitBytes,
       trafficUsedBytes: services.trafficUsedBytes,
       usageSyncedAt: services.usageSyncedAt,
+      missingOnPanelAt: services.missingOnPanelAt,
     })
     .from(services)
     .where(

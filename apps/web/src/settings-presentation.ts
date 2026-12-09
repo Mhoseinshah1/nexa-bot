@@ -579,6 +579,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
       }),
     },
   },
+  'support.ai.troubleshooting_usage_age_minutes': {
+    title: 'web.setting_support_ai_troubleshooting_usage_age',
+    description: 'web.setting_support_ai_troubleshooting_usage_age_desc',
+    group: 'support',
+    control: { kind: 'integer', unit: 'web.unit_minutes' },
+  },
   'support.ai.handoff_alert_pct': {
     title: 'web.setting_support_ai_handoff_alert_pct',
     description: 'web.setting_support_ai_handoff_alert_pct_desc',

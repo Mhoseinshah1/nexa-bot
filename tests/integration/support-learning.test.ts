@@ -331,16 +331,17 @@ describe('controlled learning (TB8)', () => {
         new Uint8Array(32),
       );
       let counts = {};
-      await capacity.runDispatch(tenantA, async (stillHeld) => {
+      await capacity.runDispatch(tenantA, async () => {
         const expire = () =>
           c.database.db.execute(sql`
         UPDATE support_ai_slots SET lease_until = clock_timestamp() - interval '1 second'
         WHERE scope_kind = 'DISPATCH_TENANT' AND scope_key = ${tenantA.tenantId}
       `);
         if (when === 'before egress') {
+          // Do not renew or check the slot in the test. The egress callback must
+          // discover its loss even before the background heartbeat.
           beforeProvider = async () => {
             await expire();
-            expect(await stillHeld()).toBe(false);
           };
         } else {
           onGenerate = async () => {

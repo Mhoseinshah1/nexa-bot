@@ -542,6 +542,8 @@ export const SUPPORT_KNOWLEDGE_REVIEW_SIGNAL_SETTING_KEY =
   'support.knowledge.review_signal_threshold';
 export const SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY = 'support.knowledge.steps_import_enabled';
 export const SUPPORT_AI_TROUBLESHOOTING_STATE_KEY = 'support.ai.troubleshooting_state';
+export const SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY =
+  'support.ai.troubleshooting_usage_age_minutes';
 export const SUPPORT_AI_TROUBLESHOOTING_STATES = ['OFF', 'SHADOW', 'ON'] as const;
 export type SupportAiTroubleshootingState = (typeof SUPPORT_AI_TROUBLESHOOTING_STATES)[number];
 
@@ -558,6 +560,7 @@ export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   SUPPORT_AI_BUDGET_SETTING_KEYS.month,
   TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+  SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
   'support.ai.payment_dispatch_checks',
   'tickets.intent_routing',
   'tickets.auto_close_enabled',
@@ -1400,6 +1403,19 @@ export const SETTINGS = [
     schema: z.enum(SUPPORT_AI_TROUBLESHOOTING_STATES),
     defaultValue: 'OFF',
     zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
+    description:
+      'Maximum age of a recorded usage sample during troubleshooting, in minutes. ' +
+      'Zero leaves usage freshness unknown. No panel requests are made.',
+    schema: z.number().int().min(0).max(1440),
+    defaultValue: 0,
+    zeroMeaning: 'DISABLES',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     configures: null,

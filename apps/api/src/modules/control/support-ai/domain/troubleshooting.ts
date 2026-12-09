@@ -165,10 +165,16 @@ function uniqueMatch<Key extends string>(catalogue: Record<Key, RegExp>, text: s
 
 /** Only account facts are derived here. Reachability and health require separate evidence. */
 export function troubleshootingAccount(
-  service: ServiceStatusFacts,
+  service: ServiceStatusFacts & { readonly missingOnPanelAt?: Date | null },
   maximumUsageAgeMs: number,
 ):
-  'CURRENT_ACCOUNT' | 'UNKNOWN_USAGE' | Exclude<ReturnType<typeof serviceDisplayStatus>, 'ACTIVE'> {
+  | 'CURRENT_ACCOUNT'
+  | 'UNKNOWN_USAGE'
+  | 'MISSING_ON_PANEL'
+  | Exclude<ReturnType<typeof serviceDisplayStatus>, 'ACTIVE'> {
+  // A later provisioning observation can mark the service missing without
+  // clearing the last usage counters. The stored absence wins.
+  if (service.missingOnPanelAt != null) return 'MISSING_ON_PANEL';
   const age =
     service.usageSyncedAt === null ? null : service.now.getTime() - service.usageSyncedAt.getTime();
   const staleUsage =
