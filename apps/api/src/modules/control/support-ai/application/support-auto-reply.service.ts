@@ -114,6 +114,7 @@ import {
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import {
   chainFailureClass,
+  type AutoAttemptInterruption,
   type SupportAiChain,
   type SupportAiVisionVariant,
 } from './support-ai-chain.js';
@@ -765,10 +766,7 @@ export class SupportAutoReplyService {
         operation: 'AUTO_DECISION',
         conversationId: conversation.id,
         jobId: job.id,
-        recheckAutoJob: () => this.recheckBeforeAttempt(scope, job),
-        ...(context.knowledgeStillCurrent === undefined
-          ? {}
-          : { knowledgeStillCurrent: context.knowledgeStillCurrent }),
+        recheckAutoJob: () => this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent),
         validate: (output) => {
           const parsed = parse(output);
           return parsed.ok ? null : parsed.failure;
@@ -2538,7 +2536,8 @@ export class SupportAutoReplyService {
   private async recheckBeforeAttempt(
     scope: ScopeContext,
     job: SupportAiJobRecord,
-  ): Promise<AutoJobResult | null> {
+    knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
+  ): Promise<AutoAttemptInterruption | null> {
     return this.inJobTransaction(scope, job, undefined, async (tx) => {
       const conversation = await this.deps.conversations.lockById(scope, job.conversationId, tx);
       const expiry = await this.deps.jobs.lockAutoClaim(scope, job, tx);
@@ -2571,8 +2570,13 @@ export class SupportAutoReplyService {
         trigger.deletedAt !== null
       )
         return this.finish(scope, job, 'dropped_state', now, tx);
-      if (isStale(job, now)) return this.handOffChecked(scope, job, STALE, null, null, now, tx);
-      return null;
+      const knowledgeCurrent =
+        knowledgeStillCurrent === undefined || (await knowledgeStillCurrent(tx));
+      const authorizedAt = this.deps.clock.now();
+      if (expiry <= authorizedAt) return 'GONE';
+      if (isStale(job, authorizedAt))
+        return this.handOffChecked(scope, job, STALE, null, null, authorizedAt, tx);
+      return knowledgeCurrent ? null : 'KNOWLEDGE_CHANGED';
     });
   }
 
@@ -2628,7 +2632,7 @@ export class SupportAutoReplyService {
    * under its lease exactly as TB5 leaves an Assist draft. On resume it is claimed again, and a
    * job that waited past `SUPPORT_AI_AUTO_STALE_SECONDS` hands off rather than answering.
    */
-  private async inJobTransaction<T extends AutoJobResult | null>(
+  private async inJobTransaction<T extends AutoAttemptInterruption | null>(
     scope: ScopeContext,
     job: SupportAiJobRecord,
     images: ImageWrite | undefined,

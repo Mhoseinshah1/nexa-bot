@@ -88,6 +88,7 @@ export function chainFailureClass(result: SupportAiChainResult): SupportAiFailur
 }
 
 export type AutoAttemptStop = SupportAiAutoOutcome | 'GONE' | 'INACTIVE';
+export type AutoAttemptInterruption = AutoAttemptStop | 'KNOWLEDGE_CHANGED';
 
 /** What one call through the chain produced. */
 export interface SupportAiChainResult {
@@ -144,13 +145,26 @@ export interface StepSight {
 
 const NO_SIGHT: StepSight = { seen: [], unseen: new Map() };
 
-function stoppedAutoJob(autoJobStop: AutoAttemptStop, attempts: number): SupportAiChainResult {
+function stoppedAutoJob(
+  interruption: AutoAttemptInterruption,
+  attempts: number,
+): SupportAiChainResult {
+  if (interruption === 'KNOWLEDGE_CHANGED') {
+    return {
+      outcome: { outcome: 'TEMPORARY', code: 'support_ai.knowledge_changed' },
+      step: null,
+      attempts,
+      exhausted: 'KNOWLEDGE_CHANGED',
+      imagesSent: 0,
+      sight: NO_SIGHT,
+    };
+  }
   return {
     outcome: { outcome: 'TEMPORARY', code: 'support_ai.auto_job_stopped' },
     step: null,
     attempts,
     exhausted: 'AUTO_JOB_STOPPED',
-    autoJobStop,
+    autoJobStop: interruption,
     imagesSent: 0,
     sight: NO_SIGHT,
   };
@@ -250,7 +264,7 @@ export class SupportAiChain {
       /** Local fact authorizer, called for each potential outbound request. */
       readonly knowledgeStillCurrent?: () => Promise<boolean>;
       /** Automatic job's current scope, claim and conversation controls, checked before every call. */
-      readonly recheckAutoJob?: () => Promise<AutoAttemptStop | null>;
+      readonly recheckAutoJob?: () => Promise<AutoAttemptInterruption | null>;
       /**
        * The caller's parse of an answer (`parseSupportDecision`), run on an `OK` so the RUN
        * records an answer that is not a decision as what it is — `INVALID_OUTPUT` with the
@@ -333,29 +347,23 @@ export class SupportAiChain {
           sight: NO_SIGHT,
         };
       }
-      if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent())) {
-        return {
-          outcome: { outcome: 'TEMPORARY', code: 'support_ai.knowledge_changed' },
-          step: null,
-          attempts,
-          exhausted: 'KNOWLEDGE_CHANGED',
-          imagesSent: 0,
-          sight: NO_SIGHT,
-        };
-      }
       const autoJobStop = await input.recheckAutoJob?.();
       if (autoJobStop != null) return stoppedAutoJob(autoJobStop, attempts);
+      if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent()))
+        return stoppedAutoJob('KNOWLEDGE_CHANGED', attempts);
       // Half-open: exactly ONE caller probes a provider whose window has passed. The claim is a
       // conditional write, so every other caller — on this replica or another — skips it as
       // still tripped instead of sending its own request to a provider that was failing.
       if (state.trippedUntil !== null) {
         const claimedAt = this.deps.clock.now();
+        const expected = { trip: state.trippedUntil, failures: state.consecutiveFailures };
         if (
           !(await this.deps.credentials.claimProbe(
             scope,
             step.provider,
             credential.keySetAt,
             claimedAt,
+            expected,
           ))
         )
           continue;
@@ -372,7 +380,7 @@ export class SupportAiChain {
                 step.provider,
                 credential.keySetAt,
                 claimedAt,
-                state.trippedUntil,
+                expected,
               );
           }
         }

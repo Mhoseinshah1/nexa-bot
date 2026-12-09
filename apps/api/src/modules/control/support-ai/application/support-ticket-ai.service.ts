@@ -71,7 +71,11 @@ import type {
   SupportAiTicketJobRecord,
   SupportAiTicketLine,
 } from '../infrastructure/drizzle-support-ai-ticket.repository.js';
-import { chainFailureClass, type SupportAiChain } from './support-ai-chain.js';
+import {
+  chainFailureClass,
+  type AutoAttemptInterruption,
+  type SupportAiChain,
+} from './support-ai-chain.js';
 import {
   SUPPORT_AI_TOOLS_OFF,
   type SupportAiToolReader,
@@ -342,10 +346,7 @@ export class SupportTicketAiService {
         operation: 'AUTO_DECISION',
         conversationId: null,
         jobId: null,
-        recheckAutoJob: () => this.recheckBeforeAttempt(scope, job),
-        ...(context.knowledgeStillCurrent === undefined
-          ? {}
-          : { knowledgeStillCurrent: context.knowledgeStillCurrent }),
+        recheckAutoJob: () => this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent),
         validate: (output) => {
           const parsed = parse(output);
           return parsed.ok ? null : parsed.failure;
@@ -1021,7 +1022,8 @@ export class SupportTicketAiService {
   private async recheckBeforeAttempt(
     scope: ScopeContext,
     job: SupportAiTicketJobRecord,
-  ): Promise<TicketAiJobResult | null> {
+    knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
+  ): Promise<AutoAttemptInterruption | null> {
     return this.inJobTransaction(scope, async (tx) => {
       const stale = await this.stillOurs(scope, job, tx);
       const expiry = await this.deps.tickets.lockAutoClaim(scope, job, tx);
@@ -1034,8 +1036,13 @@ export class SupportTicketAiService {
         return this.finish(scope, job, 'dropped_mode', now, tx);
       }
       if (stale !== null) return this.finish(scope, job, stale, now, tx);
-      if (isStale(job, now)) return this.handOffChecked(scope, job, STALE, null, null, now, tx);
-      return null;
+      const knowledgeCurrent =
+        knowledgeStillCurrent === undefined || (await knowledgeStillCurrent(tx));
+      const authorizedAt = this.deps.clock.now();
+      if (expiry <= authorizedAt) return 'GONE';
+      if (isStale(job, authorizedAt))
+        return this.handOffChecked(scope, job, STALE, null, null, authorizedAt, tx);
+      return knowledgeCurrent ? null : 'KNOWLEDGE_CHANGED';
     });
   }
 
@@ -1276,7 +1283,7 @@ export class SupportTicketAiService {
    * (`JobGone`), a stopped scope writes nothing (`INACTIVE`) and the job is claimed again on
    * resume.
    */
-  private async inJobTransaction<T extends TicketAiJobResult | null>(
+  private async inJobTransaction<T extends AutoAttemptInterruption | null>(
     scope: ScopeContext,
     work: (tx: TransactionScope, now: Date) => Promise<T>,
   ): Promise<T | 'GONE' | 'INACTIVE'> {

@@ -211,7 +211,10 @@ describe('final provider payload on runtime support paths', () => {
     expect(primary.calls).toBe(0);
     expect(runs.record).not.toHaveBeenCalled();
     expect(claims).toEqual(['OPENAI']);
-    expect(released).toHaveBeenCalledWith(scope, 'OPENAI', NOW, NOW, new Date(NOW.getTime() - 1));
+    expect(released).toHaveBeenCalledWith(scope, 'OPENAI', NOW, NOW, {
+      trip: new Date(NOW.getTime() - 1),
+      failures: 0,
+    });
   });
 
   it('stops fallback and regeneration after the automatic claim is discarded', async () => {

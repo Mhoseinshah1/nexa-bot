@@ -824,6 +824,56 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     ]);
   });
 
+  it('does not disclose text withdrawn while the Business job fence acquires its locks', async () => {
+    const c = ctx.container;
+    const article = await c.supportKnowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('create-pinned-fact'),
+      publish: true,
+      content: {
+        title: 'خطای اتصال در Sing-box',
+        body: grounded.replyText,
+        category: 'CONNECTION',
+        tags: [],
+      },
+    });
+    const actual = await c.supportContext.build(tenantA, null, { query: article.title });
+    expect(actual.knowledgeVersions).toContainEqual({
+      source: 'KNOWLEDGE',
+      id: article.id,
+      version: article.version,
+    });
+    priced = { json: JSON.stringify(actual.payload), priceFamily: livePriceFamily(actual.payload) };
+    knowledgeStillCurrent = actual.knowledgeStillCurrent;
+    await c.supportAiConfig.setCredential(scopeA, owner, 'OPENAI', {
+      idempotencyKey: key('fake-key'),
+      apiKey: 'synthetic-test-fixture-key',
+    });
+    const first = await record(message({ text: 'وصل نمی‌شوم' }));
+    const chain = c.supportAiChain;
+    const provider = vi
+      .spyOn(chain['deps'].adapters.get('OPENAI')!, 'generate')
+      .mockResolvedValue({ outcome: 'TIMEOUT' });
+    const acquire = conversations.lockById.bind(conversations);
+    const lock = vi.spyOn(conversations, 'lockById').mockImplementationOnce(async (...args) => {
+      await c.supportKnowledge.retireArticle(tenantA, owner, article.id, {
+        idempotencyKey: key('withdraw-before-pin'),
+        expectedVersion: article.version,
+      });
+      return acquire(...args);
+    });
+    const original = auto['deps'].chain.generate;
+    auto['deps'].chain.generate = chain.generate.bind(chain);
+    try {
+      await tick();
+      expect(provider).not.toHaveBeenCalled();
+      expect(await autoJobs(first.conversationId)).toMatchObject([{ outcome: 'guard_grounding' }]);
+    } finally {
+      auto['deps'].chain.generate = original;
+      lock.mockRestore();
+      provider.mockRestore();
+    }
+  });
+
   it('a redelivered inbound message enqueues no second job', async () => {
     const m = message();
     const first = await record(m, key('update'));
