@@ -10,6 +10,7 @@ import {
   isNull,
   lt,
   lte,
+  ne,
   notExists,
   or,
   sql,
@@ -593,7 +594,8 @@ export class DrizzleSupportAiTicketRepository {
   ) {
     const tenantId = requireTenantId(scope);
     const db = this.exec(tx);
-    const laterAdmin = alias(ticketMessages, 'later_admin_reply');
+    const source = alias(ticketMessages, 'assistant_reply_source');
+    const newer = alias(ticketMessages, 'newer_ticket_turn');
     const [row] = await db
       .select({
         epoch: supportAiTicketJobs.epoch,
@@ -614,23 +616,35 @@ export class DrizzleSupportAiTicketRepository {
           eq(ticketMessages.id, supportAiTicketJobs.replyMessageId),
         ),
       )
+      .innerJoin(
+        source,
+        and(
+          eq(source.tenantId, ticketMessages.tenantId),
+          eq(source.ticketId, ticketMessages.ticketId),
+          eq(source.id, supportAiTicketJobs.triggerMessageId),
+          eq(source.senderType, 'CUSTOMER'),
+          lt(source.seq, ticketMessages.seq),
+        ),
+      )
       .where(
         and(
           eq(supportAiTicketJobs.tenantId, tenantId),
           eq(supportAiTicketJobs.ticketId, ticketId),
           eq(supportAiTicketJobs.id, jobId),
           eq(supportAiTicketJobs.replyMessageId, messageId),
-          // An administrator reply alone takes control. Sequence orders even same-time replies.
+          eq(ticketMessages.senderType, 'AI'),
+          // The job's owned source and reply must be the final two messages under the
+          // ticket lock. A later customer question cannot receive the previous queued answer.
           notExists(
             db
-              .select({ id: laterAdmin.id })
-              .from(laterAdmin)
+              .select({ id: newer.id })
+              .from(newer)
               .where(
                 and(
-                  eq(laterAdmin.tenantId, ticketMessages.tenantId),
-                  eq(laterAdmin.ticketId, ticketMessages.ticketId),
-                  eq(laterAdmin.senderType, 'ADMIN'),
-                  gt(laterAdmin.seq, ticketMessages.seq),
+                  eq(newer.tenantId, source.tenantId),
+                  eq(newer.ticketId, source.ticketId),
+                  gt(newer.seq, source.seq),
+                  ne(newer.id, messageId),
                 ),
               ),
           ),
