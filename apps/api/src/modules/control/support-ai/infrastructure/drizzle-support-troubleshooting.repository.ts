@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
   SUPPORT_AI_SESSION_INACTIVITY_SECONDS,
@@ -49,6 +49,34 @@ const emptyOffer = {
 
 @ScopeBound()
 export class DrizzleSupportTroubleshootingRepository {
+  async active(
+    scope: TenantContext,
+    thread: TroubleshootingThread,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<Episode | null> {
+    const tenantId = requireTenantId(scope);
+    if (!(await lockCurrentThread(tx, tenantId, thread))) return null;
+    const table = supportTroubleshootingEpisodes;
+    const [episode] = await tx.tx
+      .select()
+      .from(table)
+      .where(
+        and(
+          eq(table.tenantId, tenantId),
+          eq(table.customerId, thread.customerId),
+          threadWhere(thread),
+          isNull(table.closedAt),
+          gte(
+            table.lastActivityAt,
+            new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
+          ),
+        ),
+      )
+      .for('update');
+    return episode ?? null;
+  }
+
   async open(
     scope: TenantContext,
     thread: TroubleshootingThread,
