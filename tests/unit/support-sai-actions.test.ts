@@ -20,6 +20,7 @@ import {
   type PaymentCheckFact,
 } from '../../apps/api/src/modules/control/support-ai/domain/actions';
 import {
+  autoHumanRequestGuard,
   autoPreflight,
   moneyMatterOf,
 } from '../../apps/api/src/modules/control/support-ai/domain/auto-reply-guards';
@@ -324,6 +325,55 @@ describe('voice, stickers and files with the tools on', () => {
     expect(
       autoPreflight({ ...base, trigger: voice, otherIsAnswerable: true, customerBlocked: true }),
     ).toMatchObject({ pass: false, guard: 'customer_blocked' });
+  });
+});
+
+describe('explicit human requests', () => {
+  it.each([
+    'می‌خوام با پشتیبان انسانی صحبت کنم',
+    'لطفاً به کارشناس وصلم کنید',
+    'پشتیبان انسانی می‌خوام',
+    'پرداخت کردم ولی سرویس نیومد پشتیبان انسانی می‌خوام',
+    'پرداخت کردم و سرویس نیومد\nپشتیبان انسانی می‌خوام',
+    'پرداخت کردم ولی سرویس نیومد\nلطفا به کارشناس\nوصلم کنید',
+    'نمی‌خوام خودکار جواب بدید پشتیبان انسانی می‌خوام',
+    'نمی‌خوام به کارشناس وصلم کنید اما پشتیبان انسانی می‌خوام',
+    'I want to talk to a real person',
+    'Please transfer me to a human agent',
+    'Transfer me to a human agent please',
+    'I need a human agent. I paid but never received my service.',
+    'I want a real person',
+    'I paid but never received my service\nTransfer me to a human agent.',
+    'I paid but never received my service transfer me to a human agent.',
+    'I paid and I want you to transfer me to a human agent.',
+    '«پرداخت کردم ولی سرویس نیومد پشتیبان انسانی می‌خوام»',
+    'یه آدم واقعی می‌خوام، پول دادم و سرویس نیومده',
+  ])('recognizes %s even with payment text in the window', (text) => {
+    expect(autoHumanRequestGuard(['پرداخت کردم ولی سرویس نیومد', text])).toMatchObject({
+      pass: false,
+      reason: 'HUMAN_REQUESTED',
+    });
+  });
+
+  it.each([
+    'نمی‌خوام با پشتیبان انسانی حرف بزنم',
+    'نمی‌خوام به کارشناس وصلم کنید، فقط بگید چطور کانفیگ رو وارد کنم',
+    'اصلا نمی‌خواهم که به کارشناس وصلم کنید',
+    'نمی‌خوام به کارشناس\nوصلم کنید',
+    'I do not want you to transfer me to a human agent',
+    'با اپراتور حرف زدم',
+    'پشتیبان انسانی امروز آنلاین است؟',
+    'I do not want to talk to a human agent',
+    "Please don't transfer me to a human agent",
+    'You should not transfer me to a human agent. Please explain the configuration.',
+    'You should not\ntransfer me to a human agent.',
+    "You shouldn't\ntransfer me to a human agent.",
+    'You shouldn’t\ntransfer me to a human agent.',
+    'The bot says it can connect me to a human agent, but how do I import a configuration?',
+    'The manual says "please transfer me to a human agent" is how to reach a person. How do I configure this?',
+    'لازم نیست به کارشناس وصلم کنید، فقط بگید چطور کانفیگ رو وارد کنم',
+  ])('does not interpret a mention or negation as a request: %s', (text) => {
+    expect(autoHumanRequestGuard([text])).toEqual({ pass: true });
   });
 });
 
