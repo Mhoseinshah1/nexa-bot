@@ -2640,6 +2640,13 @@
       "when": 1796813631556,
       "tag": "0376_support_ai_payment_choice_state",
       "breakpoints": true
+    },
+    {
+      "idx": 377,
+      "version": "7",
+      "when": 1796813737380,
+      "tag": "0377_support_ai_payment_dispatch_proof",
+      "breakpoints": true
     }
   ]
 }
