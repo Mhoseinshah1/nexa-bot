@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import {
   SUPPORT_AI_SESSION_INACTIVITY_SECONDS,
   supportTroubleshootingEvidenceSchema,
@@ -8,10 +9,12 @@ import {
   type TenantContext,
 } from '@nexa/contracts';
 import { troubleshootingAccount } from '../domain/troubleshooting.js';
+import { serviceTitleSql } from '../../../commerce/provisioning/infrastructure/service-title-sql.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   businessConversations,
   orders,
+  products,
   services,
   supportAiTicketHolds,
   supportTroubleshootingEpisodes,
@@ -29,10 +32,6 @@ export interface TroubleshootingThread {
   readonly threadId: string;
   readonly customerId: string;
   readonly epoch: number;
-}
-
-interface ChoiceCursor {
-  readonly id: string;
 }
 
 const PAGE_SIZE = 5;
@@ -95,46 +94,56 @@ export class DrizzleSupportTroubleshootingRepository {
     episodeId: string,
     now: Date,
     tx: TransactionScope,
-    options: { readonly before?: ChoiceCursor; readonly maximumUsageAgeMs?: number } = {},
+    options: { readonly before?: string; readonly maximumUsageAgeMs?: number } = {},
   ) {
     const tenantId = requireTenantId(scope);
     const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
     if (episode === null) return null;
     const { before, maximumUsageAgeMs = 0 } = options;
-    if (before !== undefined && episode.offeredServiceIds.at(-1) !== before.id) return null;
+    const anchor = episode.offeredServiceIds.at(-1);
+    if (
+      before !== undefined &&
+      (episode.offeredServiceIds.length !== PAGE_SIZE || !matchesOffer(episode, before, now))
+    )
+      return null;
+    const s = alias(services, 's');
+    const o = alias(orders, 'o');
+    const p = alias(products, 'p');
     const rows = await tx.tx
       .select({
-        id: services.id,
-        label: services.providerUsername,
-        plan: orders.lineTitle,
-        code: services.code,
-        state: services.state,
-        isTrial: services.isTrial,
-        expiresAt: services.expiresAt,
-        trafficLimitBytes: services.trafficLimitBytes,
-        trafficUsedBytes: services.trafficUsedBytes,
-        usageSyncedAt: services.usageSyncedAt,
+        id: s.id,
+        label: s.providerUsername,
+        plan: serviceTitleSql,
+        code: s.code,
+        state: s.state,
+        isTrial: s.isTrial,
+        expiresAt: s.expiresAt,
+        trafficLimitBytes: s.trafficLimitBytes,
+        trafficUsedBytes: s.trafficUsedBytes,
+        usageSyncedAt: s.usageSyncedAt,
       })
-      .from(services)
+      .from(s)
       .innerJoin(
-        orders,
-        and(eq(orders.tenantId, services.tenantId), eq(orders.id, services.orderId)),
+        o,
+        and(eq(o.tenantId, s.tenantId), eq(o.id, s.orderId), eq(o.customerId, s.customerId)),
       )
+      .leftJoin(p, and(eq(p.tenantId, s.tenantId), eq(p.id, s.productId)))
       .where(
         and(
-          eq(services.tenantId, tenantId),
-          eq(services.customerId, thread.customerId),
+          eq(s.tenantId, tenantId),
+          eq(s.customerId, thread.customerId),
           before === undefined
             ? undefined
-            : sql`(${services.createdAt}, ${services.id}) < (
+            : sql`(${s.createdAt}, ${s.id}) < (
                 SELECT anchor.created_at, anchor.id FROM services AS anchor
                 WHERE anchor.tenant_id = ${tenantId}::uuid
-                  AND anchor.customer_id = ${thread.customerId}::uuid AND anchor.id = ${before.id}::uuid
+                  AND anchor.customer_id = ${thread.customerId}::uuid AND anchor.id = ${anchor}::uuid
               )`,
         ),
       )
-      .orderBy(desc(services.createdAt), desc(services.id))
+      .orderBy(desc(s.createdAt), desc(s.id))
       .limit(PAGE_SIZE + 1);
+    if (before !== undefined && rows.length === 0) return null;
     const offered = rows.slice(0, PAGE_SIZE);
     const challenge = offered.length === 0 ? null : randomBytes(12).toString('base64url');
     const selection =
@@ -146,7 +155,6 @@ export class DrizzleSupportTroubleshootingRepository {
             selectionExpiresAt: new Date(now.getTime() + SELECTION_LIFETIME_MS),
           };
     await this.writeEpisode(episode, { ...selection, lastActivityAt: now }, tx);
-    const last = offered.at(-1);
     return {
       challenge,
       choices: offered.map((row, index) => ({
@@ -160,7 +168,7 @@ export class DrizzleSupportTroubleshootingRepository {
           maximumUsageAgeMs,
         ),
       })),
-      cursor: rows.length > PAGE_SIZE && last !== undefined ? { id: last.id } : null,
+      cursor: rows.length > PAGE_SIZE ? challenge : null,
     };
   }
 
@@ -173,22 +181,11 @@ export class DrizzleSupportTroubleshootingRepository {
     now: Date,
     tx: TransactionScope,
   ): Promise<boolean> {
-    if (
-      !/^[A-Za-z0-9_-]{16}$/u.test(choice.challenge) ||
-      !Number.isInteger(choice.number) ||
-      choice.number < 1 ||
-      choice.number > PAGE_SIZE
-    )
+    if (!Number.isInteger(choice.number) || choice.number < 1 || choice.number > PAGE_SIZE)
       return false;
     const tenantId = requireTenantId(scope);
     const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
-    if (
-      episode === null ||
-      episode.selectionHash !== challengeHash(choice.challenge) ||
-      episode.selectionExpiresAt === null ||
-      episode.selectionExpiresAt <= now
-    )
-      return false;
+    if (episode === null || !matchesOffer(episode, choice.challenge, now)) return false;
     const id = episode.offeredServiceIds[choice.number - 1];
     if (id === undefined || !(await ownedService(tx, tenantId, thread.customerId, id)))
       return false;
@@ -298,6 +295,15 @@ export class DrizzleSupportTroubleshootingRepository {
 
 function challengeHash(challenge: string): string {
   return createHash('sha256').update(challenge).digest('hex');
+}
+
+function matchesOffer(episode: Episode, challenge: string, now: Date): boolean {
+  return (
+    /^[A-Za-z0-9_-]{16}$/u.test(challenge) &&
+    episode.selectionHash === challengeHash(challenge) &&
+    episode.selectionExpiresAt !== null &&
+    episode.selectionExpiresAt > now
+  );
 }
 
 function threadWhere(thread: TroubleshootingThread) {

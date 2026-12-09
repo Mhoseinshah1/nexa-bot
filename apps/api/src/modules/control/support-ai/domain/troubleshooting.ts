@@ -1,4 +1,4 @@
-import type { SupportTroubleshootingEvidence } from '@nexa/contracts';
+import { UNLIMITED_TRAFFIC_BYTES, type SupportTroubleshootingEvidence } from '@nexa/contracts';
 import {
   serviceDisplayStatus,
   type ServiceStatusFacts,
@@ -10,21 +10,19 @@ export function troubleshootingAccount(
   maximumUsageAgeMs: number,
 ):
   'CURRENT_ACCOUNT' | 'UNKNOWN_USAGE' | Exclude<ReturnType<typeof serviceDisplayStatus>, 'ACTIVE'> {
-  const status = serviceDisplayStatus(service);
-  if (status !== 'ACTIVE' && status !== 'EXHAUSTED') return status;
   const age =
     service.usageSyncedAt === null ? null : service.now.getTime() - service.usageSyncedAt.getTime();
-  if (
-    service.trafficLimitBytes !== 0n &&
+  const staleUsage =
+    service.trafficLimitBytes !== UNLIMITED_TRAFFIC_BYTES &&
     (age === null ||
       !Number.isFinite(age) ||
       age < 0 ||
       !Number.isFinite(maximumUsageAgeMs) ||
       maximumUsageAgeMs <= 0 ||
-      age > maximumUsageAgeMs)
-  )
-    return 'UNKNOWN_USAGE';
-  return status === 'EXHAUSTED' ? status : 'CURRENT_ACCOUNT';
+      age > maximumUsageAgeMs);
+  const status = serviceDisplayStatus(staleUsage ? { ...service, usageSyncedAt: null } : service);
+  if (status !== 'ACTIVE') return status;
+  return staleUsage ? 'UNKNOWN_USAGE' : 'CURRENT_ACCOUNT';
 }
 
 /** Ask one missing item. Current account facts never become a network-health assertion. */

@@ -81,27 +81,41 @@ describe('durable troubleshooting service selection', () => {
       true,
     );
     expect(page?.cursor).not.toBeNull();
+    const later = new Date(now.getTime() + 600_001);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.offer(tenantA, thread, id, later, tx, { before: page!.cursor! }),
+      ),
+    ).toBeNull();
+    const renewed = await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, later, tx));
+    expect(renewed?.choices.map((one) => one.label)).toEqual(page?.choices.map((one) => one.label));
+    expect(renewed?.cursor).not.toBe(page?.cursor);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.offer(tenantA, thread, id, later, tx, { before: page!.cursor! }),
+      ),
+    ).toBeNull();
     const next = await uow.run(tenantA, (tx) =>
-      repo.offer(tenantA, thread, id, now, tx, { before: page!.cursor! }),
+      repo.offer(tenantA, thread, id, later, tx, { before: renewed!.cursor! }),
     );
     expect(next?.choices).toHaveLength(1);
     expect(page?.choices.map((one) => one.label)).not.toContain(next?.choices[0]?.label);
     const old = { challenge: page!.challenge!, number: 1 };
-    expect(await uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, old, now, tx))).toBe(
+    expect(await uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, old, later, tx))).toBe(
       false,
     );
     const choice = { challenge: next!.challenge!, number: 1 };
-    expect(await uow.run(tenantB, (tx) => repo.choose(tenantB, thread, id, choice, now, tx))).toBe(
-      false,
-    );
+    expect(
+      await uow.run(tenantB, (tx) => repo.choose(tenantB, thread, id, choice, later, tx)),
+    ).toBe(false);
     expect(
       await uow.run(tenantA, (tx) =>
-        repo.choose(tenantA, { ...thread, customerId: stranger }, id, choice, now, tx),
+        repo.choose(tenantA, { ...thread, customerId: stranger }, id, choice, later, tx),
       ),
     ).toBe(false);
     const attempts = await Promise.all(
       Array.from({ length: 2 }, () =>
-        uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, choice, now, tx)),
+        uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, choice, later, tx)),
       ),
     );
     expect(attempts.sort()).toEqual([false, true]);
@@ -133,5 +147,48 @@ describe('durable troubleshooting service selection', () => {
       false,
     );
     expect(await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, now, tx))).toBeNull();
+  });
+
+  it('shows the current verified Mirza title and keeps the ordinary paid order snapshot', async () => {
+    const productId = await fixture.product(panelId, 'Renamed Mirza plan');
+    const adoptedOrder = randomUUID();
+    const adoptedService = randomUUID();
+    const db = ctx.container.database.db;
+    await db.execute(sql`UPDATE products SET audience = 'HIDDEN' WHERE id = ${productId}`);
+    await db.execute(sql`
+      INSERT INTO legacy_product_shapes
+        (id, tenant_id, shape_key, duration_days, traffic_bytes, is_custom, product_id)
+      VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, 'test-service-selection-shape', 30, 53687091200,
+              false, ${productId})
+    `);
+    await db.execute(sql`
+      INSERT INTO orders
+        (id, tenant_id, customer_id, state, purpose, origin, product_id, panel_id, line_title,
+         line_duration_days, line_traffic_bytes, line_unit_price_amount, line_quantity,
+         subtotal_amount, discount_amount, total_amount, currency, quote, settled_at, confirmed_at,
+         source, source_ref)
+      VALUES (${adoptedOrder}, ${SEED_IDS.tenantA}, ${customerId}, 'PAID', 'NEW_SERVICE',
+              'LEGACY_ADOPTION', ${productId}, ${panelId}, 'Original imported plan', 30,
+              53687091200, 0, 1, 0, 0, 0, 'IRT', '{}'::jsonb, now(), now(), 'MIRZA', 'invoice:791003')
+    `);
+    await db.execute(sql`
+      INSERT INTO services
+        (id, tenant_id, customer_id, order_id, panel_id, product_id, provider_username, state,
+         delivery_state, traffic_limit_bytes, traffic_used_bytes, expires_at, provisioned_at,
+         delivered_at, source, source_ref)
+      VALUES (${adoptedService}, ${SEED_IDS.tenantA}, ${customerId}, ${adoptedOrder}, ${panelId},
+              ${productId}, 'mirza_owned', 'ACTIVE', 'DELIVERED', 53687091200, 0,
+              now() + interval '10 days', now(), now(), 'MIRZA', 'invoice:791003')
+    `);
+    await fixture.service({ customerId, panelId, productId });
+    const id = randomUUID();
+    const now = new Date();
+    await uow.run(tenantA, (tx) => repo.open(tenantA, thread, id, now, tx));
+    const page = await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, now, tx));
+    expect(page?.choices).toHaveLength(2);
+    expect(page?.choices.find((choice) => choice.label === 'mirza_owned')?.plan).toBe(
+      'Renamed Mirza plan',
+    );
+    expect(page?.choices.find((choice) => choice.label.startsWith('nx'))?.plan).toBe('plan');
   });
 });

@@ -28,6 +28,16 @@ describe('structured troubleshooting', () => {
     expect(troubleshootingAccount({ ...service, usageSyncedAt: null }, workingAge)).toBe(
       'UNKNOWN_USAGE',
     );
+    const staleExhausted = { ...service, usageSyncedAt: new Date(now.getTime() - workingAge - 1) };
+    expect(troubleshootingAccount({ ...staleExhausted, state: 'SUSPENDED' }, workingAge)).toBe(
+      'SUSPENDED',
+    );
+    expect(troubleshootingAccount({ ...staleExhausted, state: 'EXPIRED' }, workingAge)).toBe(
+      'EXPIRED',
+    );
+    expect(
+      troubleshootingAccount({ ...staleExhausted, state: 'SUSPENDED', expiresAt: now }, workingAge),
+    ).toBe('EXPIRED');
     expect(
       troubleshootingAccount({ ...service, expiresAt: now, usageSyncedAt: null }, workingAge),
     ).toBe('EXPIRED');
