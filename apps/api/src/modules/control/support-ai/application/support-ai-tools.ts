@@ -1,7 +1,8 @@
 import type { ScopeContext } from '@nexa/contracts';
 import type { PaymentCheckFact } from '../domain/actions.js';
 
-export type PaymentCheckLookup = Date | { readonly code: string };
+export type PaymentCheckLookup =
+  Date | { readonly code: string } | { readonly since: Date; readonly beforePaymentId?: string };
 
 /**
  * Phase 4 PR-3 — the support AI's read-only tools: the ports the automatic-reply service reads

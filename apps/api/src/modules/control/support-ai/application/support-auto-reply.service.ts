@@ -88,6 +88,7 @@ import {
   type ActionPlan,
   type PaymentCheckFact,
 } from '../domain/actions.js';
+import { asksForOlderPayments, paymentChoiceDecision } from '../domain/payment-choice.js';
 import {
   SUPPORT_AI_TOOLS_OFF,
   type SupportAiToolReader,
@@ -318,6 +319,7 @@ export interface SupportAutoReplyServiceDeps {
   readonly jobs: Pick<
     DrizzleSupportAiJobRepository,
     | 'finishAuto'
+    | 'pendingPaymentChoice'
     | 'recordImageOutcomes'
     | 'recordKnowledgeCounts'
     | 'clarifyingStreak'
@@ -604,6 +606,55 @@ export class SupportAutoReplyService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
+    if (
+      tools.actions &&
+      context.linked &&
+      conversation.customerId !== null &&
+      trigger?.kind === 'TEXT' &&
+      (asksForOlderPayments(trigger.text) ||
+        paymentReferencesFrom(trigger.text, { referenceOnly: true }).codes.length === 1)
+    ) {
+      const choice = await this.deps.jobs.pendingPaymentChoice(scope, {
+        conversationId: conversation.id,
+        customerId: conversation.customerId,
+        epoch,
+        now,
+        triggerTelegramId: trigger.telegramMessageId,
+      });
+      if (choice !== null) {
+        const tool = await this.preparer.preparePaymentStatus(
+          scope,
+          conversation.customerId,
+          trigger.text,
+          undefined,
+          undefined,
+          choice,
+        );
+        if (tool?.extra != null && tool.paymentStatus !== undefined) {
+          return this.enqueue(
+            scope,
+            job,
+            paymentChoiceDecision(
+              tool.extra,
+              tool.paymentStatus.needsReference && !asksForOlderPayments(trigger.text),
+            ),
+            null,
+            { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+            since,
+            undefined,
+            [],
+            { link: null, citedLabels: [], tool, paymentChoiceSelection: true },
+          );
+        }
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+          null,
+          null,
+        );
+      }
+    }
     const previousCustomer = transcript.findLast(
       (line) =>
         line.origin === 'INBOUND' &&
@@ -1245,6 +1296,7 @@ export class SupportAutoReplyService {
       readonly message?: ComposedMessage;
       readonly tool?: PreparedTool;
       readonly followupInvite?: boolean;
+      readonly paymentChoiceSelection?: boolean;
     } = {
       link: null,
       citedLabels: [],
@@ -1372,6 +1424,7 @@ export class SupportAutoReplyService {
         );
       }
       let message = extra.message;
+      let paymentChoice = null;
       if (extra.tool?.toolAction === 'PAYMENT_STATUS') {
         if (!tools.actions) {
           return this.handOffChecked(
@@ -1385,18 +1438,34 @@ export class SupportAutoReplyService {
           );
         }
         const customerId = conversation?.customerId ?? null;
+        const choice =
+          extra.paymentChoiceSelection === true && customerId !== null && trigger !== null
+            ? await this.deps.jobs.pendingPaymentChoice(
+                scope,
+                {
+                  conversationId: job.conversationId,
+                  customerId,
+                  epoch: job.controlEpoch ?? -1,
+                  now,
+                  triggerTelegramId: trigger.telegramMessageId,
+                },
+                tx,
+              )
+            : null;
         const money = autoMoneyGuard([trigger?.text ?? null], true);
         if (!money.pass) {
           return this.handOffChecked(scope, job, money, decision, produced, now, tx);
         }
         const fresh =
-          customerId === extra.tool.paymentStatus?.customerId
+          customerId === extra.tool.paymentStatus?.customerId &&
+          (extra.paymentChoiceSelection !== true || choice !== null)
             ? await this.preparer.preparePaymentStatus(
                 scope,
                 customerId,
                 trigger?.text ?? null,
                 tx,
                 extra.tool.paymentStatus?.paymentId,
+                choice ?? undefined,
               )
             : null;
         if (
@@ -1416,6 +1485,7 @@ export class SupportAutoReplyService {
           );
         }
         const paymentStatus = fresh.paymentStatus;
+        paymentChoice = paymentStatus?.offer ?? null;
         if (
           paymentStatus?.overdueSummary != null &&
           paymentStatus.paymentId === extra.tool.paymentStatus?.paymentId &&
@@ -1446,7 +1516,7 @@ export class SupportAutoReplyService {
             extra: fresh.extra,
             actionButton: null,
             feedback:
-              !paymentStatus?.selectionChanged &&
+              !paymentStatus?.needsReference &&
               !paymentStatus?.refundInquiry &&
               tools.feedback &&
               decision.decision === 'REPLY',
@@ -1499,6 +1569,7 @@ export class SupportAutoReplyService {
           model: produced?.model ?? null,
           sentOutboundId: queued.row.id,
           knowledgeLabels,
+          paymentChoice,
           toolAction: extra.tool?.toolAction ?? null,
           now,
         },
