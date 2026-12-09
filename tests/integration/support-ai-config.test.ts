@@ -384,6 +384,38 @@ describe('the support AI configuration (TB4)', () => {
     });
   });
 
+  it('releases an unused claim without undoing a provider failure recorded at the same clock instant', async () => {
+    await service.setCredential(tenantA, owner, 'ZAI', {
+      idempotencyKey: key('probe'),
+      apiKey: KEY,
+    });
+    const now = new Date();
+    const keySetAt = (await store.read(tenantA, 'ZAI'))!.keySetAt;
+    for (let index = 0; index < 3; index += 1)
+      await store.recordResult(tenantA, 'ZAI', keySetAt, 'TRANSIENT_FAILURE', now);
+    const initial = (await store.states(tenantA)).find((row) => row.provider === 'ZAI')!;
+    const previous = { trip: initial.trippedUntil!, failures: initial.consecutiveFailures };
+    const claimedAt = new Date(previous.trip.getTime() + 1);
+    expect(await store.claimProbe(tenantA, 'ZAI', keySetAt, claimedAt, previous)).toBe(true);
+    await store.releaseUnusedProbe(tenantA, 'ZAI', keySetAt, claimedAt, previous);
+    expect(
+      (await store.states(tenantA)).find((row) => row.provider === 'ZAI')?.trippedUntil,
+    ).toEqual(previous.trip);
+    expect(await store.claimProbe(tenantA, 'ZAI', keySetAt, claimedAt, previous)).toBe(true);
+    const failure = await store.recordResult(
+      tenantA,
+      'ZAI',
+      keySetAt,
+      'TRANSIENT_FAILURE',
+      claimedAt,
+    );
+    await store.releaseUnusedProbe(tenantA, 'ZAI', keySetAt, claimedAt, previous);
+    expect((await store.states(tenantA)).find((row) => row.provider === 'ZAI')).toMatchObject(
+      failure!,
+    );
+    expect(failure?.consecutiveFailures).toBe(previous.failures + 1);
+  });
+
   it('records a telemetry row for a connection test, with no prompt and no key', async () => {
     const grants = await ctx.container.database.db.execute(sql`
       SELECT role,
@@ -969,11 +1001,12 @@ describe('the support AI configuration (TB4)', () => {
     });
     const read = await store.read(tenantA, 'OPENAI');
     const now = new Date();
+    const previous = { trip: new Date(now.getTime() - 1_000), failures: 3 };
     await ctx.container.database.db.execute(
-      sql`UPDATE support_ai_provider_credentials SET consecutive_failures = 3, tripped_until = ${new Date(now.getTime() - 1_000).toISOString()}::timestamptz`,
+      sql`UPDATE support_ai_provider_credentials SET consecutive_failures = ${previous.failures}, tripped_until = ${previous.trip.toISOString()}::timestamptz`,
     );
-    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now)).toBe(true);
-    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now)).toBe(false);
+    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now, previous)).toBe(true);
+    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now, previous)).toBe(false);
   });
 
   it('sends two concurrent calls after the window to the provider once', async () => {

@@ -14,6 +14,7 @@ import {
   type IdGenerator,
   type OperationalEventRecorder,
   type ScopeContext,
+  type SupportAiAutoOutcome,
   type SupportAiOperation,
   type SupportAiOutcome,
   type SupportAiProvider,
@@ -51,6 +52,7 @@ export interface SupportAiChainDeps {
     | 'clearRejected'
     | 'rejection'
     | 'claimProbe'
+    | 'releaseUnusedProbe'
   >;
   /**
    * Whether the chain-unavailable condition is open, so its recovery is recorded only then;
@@ -85,6 +87,9 @@ export function chainFailureClass(result: SupportAiChainResult): SupportAiFailur
   return supportAiFailureDetailOf(result.outcome)?.failureClass ?? null;
 }
 
+export type AutoAttemptStop = SupportAiAutoOutcome | 'GONE' | 'INACTIVE';
+export type AutoAttemptInterruption = AutoAttemptStop | 'KNOWLEDGE_CHANGED';
+
 /** What one call through the chain produced. */
 export interface SupportAiChainResult {
   readonly outcome: SupportAiOutcome;
@@ -100,7 +105,9 @@ export interface SupportAiChainResult {
     | 'NO_VISION_STEP'
     | 'LOCAL_EGRESS_REFUSED'
     | 'KNOWLEDGE_CHANGED'
+    | 'AUTO_JOB_STOPPED'
     | null;
+  readonly autoJobStop?: AutoAttemptStop;
   /** TB6: images the step that produced `outcome` was given (0 when it was text-only). */
   readonly imagesSent: number;
   /**
@@ -137,6 +144,31 @@ export interface StepSight {
 }
 
 const NO_SIGHT: StepSight = { seen: [], unseen: new Map() };
+
+function stoppedAutoJob(
+  interruption: AutoAttemptInterruption,
+  attempts: number,
+): SupportAiChainResult {
+  if (interruption === 'KNOWLEDGE_CHANGED') {
+    return {
+      outcome: { outcome: 'TEMPORARY', code: 'support_ai.knowledge_changed' },
+      step: null,
+      attempts,
+      exhausted: 'KNOWLEDGE_CHANGED',
+      imagesSent: 0,
+      sight: NO_SIGHT,
+    };
+  }
+  return {
+    outcome: { outcome: 'TEMPORARY', code: 'support_ai.auto_job_stopped' },
+    step: null,
+    attempts,
+    exhausted: 'AUTO_JOB_STOPPED',
+    autoJobStop: interruption,
+    imagesSent: 0,
+    sight: NO_SIGHT,
+  };
+}
 
 /**
  * Which images one adapter may be given: the tenant has vision on, the adapter declares it,
@@ -231,6 +263,8 @@ export class SupportAiChain {
       readonly vision?: SupportAiVisionVariant;
       /** Local fact authorizer, called for each potential outbound request. */
       readonly knowledgeStillCurrent?: () => Promise<boolean>;
+      /** Automatic job's current scope, claim and conversation controls, checked before every call. */
+      readonly recheckAutoJob?: () => Promise<AutoAttemptInterruption | null>;
       /**
        * The caller's parse of an answer (`parseSupportDecision`), run on an `OK` so the RUN
        * records an answer that is not a decision as what it is — `INVALID_OUTPUT` with the
@@ -313,24 +347,43 @@ export class SupportAiChain {
           sight: NO_SIGHT,
         };
       }
-      if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent())) {
-        return {
-          outcome: { outcome: 'TEMPORARY', code: 'support_ai.knowledge_changed' },
-          step: null,
-          attempts,
-          exhausted: 'KNOWLEDGE_CHANGED',
-          imagesSent: 0,
-          sight: NO_SIGHT,
-        };
-      }
+      const autoJobStop = await input.recheckAutoJob?.();
+      if (autoJobStop != null) return stoppedAutoJob(autoJobStop, attempts);
+      if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent()))
+        return stoppedAutoJob('KNOWLEDGE_CHANGED', attempts);
       // Half-open: exactly ONE caller probes a provider whose window has passed. The claim is a
       // conditional write, so every other caller — on this replica or another — skips it as
       // still tripped instead of sending its own request to a provider that was failing.
-      if (
-        state.trippedUntil !== null &&
-        !(await this.deps.credentials.claimProbe(scope, step.provider, credential.keySetAt, now))
-      ) {
-        continue;
+      if (state.trippedUntil !== null) {
+        const claimedAt = this.deps.clock.now();
+        const expected = { trip: state.trippedUntil, failures: state.consecutiveFailures };
+        if (
+          !(await this.deps.credentials.claimProbe(
+            scope,
+            step.provider,
+            credential.keySetAt,
+            claimedAt,
+            expected,
+          ))
+        )
+          continue;
+        if (input.recheckAutoJob !== undefined) {
+          let authorized = false;
+          try {
+            const stop = await input.recheckAutoJob();
+            if (stop !== null) return stoppedAutoJob(stop, attempts);
+            authorized = true;
+          } finally {
+            if (!authorized)
+              await this.deps.credentials.releaseUnusedProbe(
+                scope,
+                step.provider,
+                credential.keySetAt,
+                claimedAt,
+                expected,
+              );
+          }
+        }
       }
 
       const imagesSent = 0;

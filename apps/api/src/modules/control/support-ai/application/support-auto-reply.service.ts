@@ -114,6 +114,7 @@ import {
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import {
   chainFailureClass,
+  type AutoAttemptInterruption,
   type SupportAiChain,
   type SupportAiVisionVariant,
 } from './support-ai-chain.js';
@@ -320,6 +321,7 @@ export interface SupportAutoReplyServiceDeps {
   readonly jobs: Pick<
     DrizzleSupportAiJobRepository,
     | 'finishAuto'
+    | 'lockAutoClaim'
     | 'recordImageOutcomes'
     | 'recordKnowledgeCounts'
     | 'clarifyingStreak'
@@ -764,9 +766,7 @@ export class SupportAutoReplyService {
         operation: 'AUTO_DECISION',
         conversationId: conversation.id,
         jobId: job.id,
-        ...(context.knowledgeStillCurrent === undefined
-          ? {}
-          : { knowledgeStillCurrent: context.knowledgeStillCurrent }),
+        recheckAutoJob: () => this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent),
         validate: (output) => {
           const parsed = parse(output);
           return parsed.ok ? null : parsed.failure;
@@ -789,6 +789,7 @@ export class SupportAutoReplyService {
         },
         ...(vision === null ? {} : { vision }),
       });
+      if (result.autoJobStop !== undefined) return result.autoJobStop;
       const answered = result.outcome.outcome === 'OK' && result.step !== null;
       const seenIds = new Set(answered ? result.sight.seen : []);
       // A loaded image is PROCESSED only when the step that ANSWERED was given it. The rows are
@@ -1211,13 +1212,15 @@ export class SupportAutoReplyService {
     return this.deps.uow.run(scope, async (tx) => {
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE' as const;
       const now = this.deps.clock.now();
-      await this.deps.jobs.releaseLease(
+      const released = await this.deps.jobs.releaseLease(
         scope,
         job.id,
         new Date(now.getTime() + SUPPORT_AI_JOB_RETRY_DELAY_MS),
         now,
         tx,
+        job.attempts,
       );
+      if (!released) return 'GONE' as const;
       await this.deps.opsLog?.record(
         scope,
         {
@@ -1530,6 +1533,7 @@ export class SupportAutoReplyService {
         scope,
         job.id,
         {
+          expectedAttempt: job.attempts,
           state: 'SENT',
           outcome,
           decision,
@@ -1633,6 +1637,7 @@ export class SupportAutoReplyService {
       scope,
       job.id,
       {
+        expectedAttempt: job.attempts,
         state: 'SENT',
         outcome: 'sent_link',
         decision,
@@ -1909,6 +1914,7 @@ export class SupportAutoReplyService {
       scope,
       job.id,
       {
+        expectedAttempt: job.attempts,
         state: 'SENT',
         outcome,
         sentOutboundId: queued.row.id,
@@ -2508,6 +2514,7 @@ export class SupportAutoReplyService {
         scope,
         job.id,
         {
+          expectedAttempt: job.attempts,
           state: 'FAILED',
           outcome: failed.outcome,
           handoffReason: failed.reason,
@@ -2524,6 +2531,53 @@ export class SupportAutoReplyService {
       if (!ok) throw new JobGone();
       return failed.outcome;
     }
+  }
+
+  private async recheckBeforeAttempt(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+    knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
+  ): Promise<AutoAttemptInterruption | null> {
+    return this.inJobTransaction(scope, job, undefined, async (tx) => {
+      const conversation = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+      const expiry = await this.deps.jobs.lockAutoClaim(scope, job, tx);
+      if (expiry === null) return 'GONE';
+      const { config } = await this.deps.configs.get(scope, tx);
+      const trigger = await this.deps.messages.findByTelegramId(
+        scope,
+        job.conversationId,
+        job.triggerTelegramMessageId ?? -1,
+        tx,
+      );
+      // This connection read deliberately takes no lock. Inbound takes connection first.
+      const canSend = await this.deps.control.autoSendPossible(scope, job.conversationId, tx);
+      const now = this.deps.clock.now();
+      if (expiry <= now) return 'GONE';
+      if (config.mode !== 'AUTO_REPLY_SAFE') {
+        return this.finish(scope, job, 'dropped_mode', now, tx);
+      }
+      if (conversation === null || conversation.controlEpoch !== job.controlEpoch) {
+        return this.finish(scope, job, 'dropped_epoch', now, tx);
+      }
+      if (conversation.state !== 'AI_ACTIVE') {
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      }
+      if (!canSend) return this.finish(scope, job, 'dropped_connection', now, tx);
+      if (
+        trigger === null ||
+        trigger.origin !== 'INBOUND' ||
+        trigger.contentVersion !== job.triggerContentVersion ||
+        trigger.deletedAt !== null
+      )
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      const knowledgeCurrent =
+        knowledgeStillCurrent === undefined || (await knowledgeStillCurrent(tx));
+      const authorizedAt = this.deps.clock.now();
+      if (expiry <= authorizedAt) return 'GONE';
+      if (isStale(job, authorizedAt))
+        return this.handOffChecked(scope, job, STALE, null, null, authorizedAt, tx);
+      return knowledgeCurrent ? null : 'KNOWLEDGE_CHANGED';
+    });
   }
 
   private async drop(
@@ -2553,6 +2607,7 @@ export class SupportAutoReplyService {
       scope,
       job.id,
       {
+        expectedAttempt: job.attempts,
         state: 'DISCARDED',
         outcome,
         decision: result?.decision ?? null,
@@ -2577,12 +2632,12 @@ export class SupportAutoReplyService {
    * under its lease exactly as TB5 leaves an Assist draft. On resume it is claimed again, and a
    * job that waited past `SUPPORT_AI_AUTO_STALE_SECONDS` hands off rather than answering.
    */
-  private async inJobTransaction(
+  private async inJobTransaction<T extends AutoAttemptInterruption | null>(
     scope: ScopeContext,
     job: SupportAiJobRecord,
     images: ImageWrite | undefined,
-    work: (tx: TransactionScope, now: Date) => Promise<AutoJobResult>,
-  ): Promise<AutoJobResult> {
+    work: (tx: TransactionScope, now: Date) => Promise<T>,
+  ): Promise<T | 'GONE' | 'INACTIVE'> {
     try {
       return await this.deps.uow.run(scope, async (tx) => {
         const now = this.deps.clock.now();
