@@ -102,9 +102,16 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
     scope: TenantContext,
     attempt: BudgetAdmission,
   ): Promise<BudgetAttemptAdmission> {
-    const admission = await this.reserve(scope, attempt);
+    const admittedScope = { ...scope };
+    const id = attempt.id;
+    const expiresAt = new Date(attempt.expiresAt.getTime());
+    const admission = await this.reserve(admittedScope, {
+      ...attempt,
+      id,
+      expiresAt,
+      initialCaps: { ...attempt.initialCaps },
+    });
     if (admission !== 'RESERVED') return { kind: admission };
-    const expiry = new Date(attempt.expiresAt.getTime());
     let available = true;
     const take = () => {
       const wasAvailable = available;
@@ -116,7 +123,7 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
       beginEgress: take,
       abandonBeforeEgress: async () => {
         if (!take()) return;
-        await this.#settleHeld(scope, attempt.id, { state: 'RELEASED' }, expiry);
+        await this.#settleHeld(admittedScope, id, { state: 'RELEASED' }, expiresAt);
       },
     };
   }

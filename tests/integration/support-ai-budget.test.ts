@@ -118,13 +118,16 @@ describe('Support AI cost reservations', () => {
     const expired = new Date(Date.now() - 1_000);
     const neverSent = { ...admission(), expiresAt: expired };
     const sent = { ...admission(), expiresAt: expired };
-    const held = await repo.admitAttempt(tenantA, neverSent);
+    const mutableAdmission = { ...neverSent };
+    const held = await repo.admitAttempt(tenantA, mutableAdmission);
     const active = await repo.admitAttempt(tenantA, sent);
     if (held.kind !== 'RESERVED' || active.kind !== 'RESERVED')
       throw new Error('Expected both reservations to be admitted.');
     expect(active.beginEgress()).toBe(true);
     // Exercise the runtime boundary through the shape an untyped caller could pass.
     const invalidRelease = { state: 'RELEASED' } as unknown as Parameters<typeof repo.settle>[2];
+    // Both attempts have the same expiry. An abandonment handle must retain its original ID.
+    mutableAdmission.id = sent.id;
     expect(await repo.settle(tenantA, sent.id, invalidRelease)).toBeNull();
     expect(await repo.settleNextExpired()).toBe(true);
     expect(await repo.settleNextExpired()).toBe(true);
