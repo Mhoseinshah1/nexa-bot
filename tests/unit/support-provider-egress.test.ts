@@ -38,6 +38,9 @@ describe('support provider text minimisation', () => {
     }
     expect(providerTextContainsKnownValue('AB12\nCD34', known)).toBe(true);
     expect(providerTextContainsKnownValue('محمد\u200Cزاده', known)).toBe(true);
+    expect(providerTextContainsKnownValue('X56\nZ90', ['X56-Z90'])).toBe(true);
+    expect(providerTextContainsKnownValue('حسن\u200Cزاده', ['حسن زاده'])).toBe(true);
+    expect(providerTextContainsKnownValue('AX56\nZ90B', ['X56-Z90'])).toBe(false);
   });
   it.each([
     '۶۰۳۷ ۹۹۷۵ ۱۲۳۴ ۵۶۷۸',

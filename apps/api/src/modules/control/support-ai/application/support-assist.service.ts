@@ -767,7 +767,6 @@ export class SupportAssistService {
     // asked. SENT passes, so a replay of the operator's key reaches the lane's own replay. The
     // DECISION is the conditional write inside the lane's transaction, below.
     if (draft.state !== 'READY' && draft.state !== 'SENT') throw this.notReady();
-    if (containsProviderPrivacyMarker(command.text)) throw this.notReady();
     // The ordinary operator send: `business_chats.reply`, the connection check, the human
     // signal and the lane. The draft moves READY→SENT in the SAME transaction as the outbound
     // row (PR #200 review, finding 2): two sends under different keys, or a send racing a
@@ -783,6 +782,9 @@ export class SupportAssistService {
         origin: 'ASSIST',
       },
       async (outbound, tx) => {
+        // This callback only runs on insertion. An original send can still be replayed
+        // across an upgrade without producing another outbound row.
+        if (containsProviderPrivacyMarker(command.text)) throw this.notReady();
         const now = this.deps.clock.now();
         if (!(await this.deps.jobs.markSent(scope, draft.id, outbound.id, now, tx))) {
           throw this.notReady();

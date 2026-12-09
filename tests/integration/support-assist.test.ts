@@ -660,6 +660,28 @@ describe('Assist Mode (TB5)', () => {
     expect(await outboundCount()).toBe(1);
   });
 
+  it('replays an already-sent legacy draft across the privacy policy upgrade', async () => {
+    const job = await readyDraft();
+    const idempotencyKey = key('send');
+    const text = 'لطفاً [REDACTED:SECRET] را بررسی کنید.';
+    const c = ctx.container;
+    const legacy = await c.businessConversations.enqueueHumanSend(
+      scopeA,
+      operator,
+      { conversationId, idempotencyKey, text, origin: 'ASSIST' },
+      async (outbound, tx) => {
+        expect(await jobs.markSent(scopeA, job.id, outbound.id, c.clock.now(), tx)).toBe(true);
+      },
+    );
+
+    await expect(service.send(scopeA, operator, job.id, { idempotencyKey, text })).resolves.toEqual(
+      {
+        outboundId: legacy.id,
+      },
+    );
+    expect(await outboundCount()).toBe(1);
+  });
+
   // Agent audit D10: a person edits an Assist draft before sending it, so a reply over the
   // tenant's limit is SHOWN with a warning, not thrown away. (Auto Reply still refuses it.)
   it('keeps an over-long reply as a READY draft, marked over the limit', async () => {
