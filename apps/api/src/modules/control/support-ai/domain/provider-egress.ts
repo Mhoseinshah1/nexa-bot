@@ -156,6 +156,12 @@ function minimiseSystemText(
 }
 
 const jwt = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/gu;
+const authorization =
+  /\b(?:authorization[ \t]*:[ \t]*(?:basic|bearer)[ \t]+[A-Za-z0-9+/=._~%\-]+|bearer[ \t]+[A-Za-z0-9+/=._~%\-]{12,}|basic[ \t]+[A-Za-z0-9+/]{12,}={1,2})(?![A-Za-z0-9+/=._~%\-])/giu;
+// Bare internationalised names are external addresses too. Ordinary Persian text and dotted
+// Latin app versions do not need to be removed by this rule.
+const internationalHost =
+  /(?<![\p{L}\p{N}-])(?=[\p{L}\p{N}.\u3002\uff61-]{0,253}[^\x00-\x7f.\u3002\uff61])(?:[\p{L}\p{N}][\p{L}\p{N}-]{0,62}[.\u3002\uff61]){1,8}[\p{L}]{2,63}(?![\p{L}\p{N}-])/gu;
 
 function normalizeProviderText(text: string): string {
   return foldDigits(
@@ -205,7 +211,10 @@ export function screenProviderText(text: string, known: readonly string[] = []) 
 
 function screenWithKnownValues(text: string, known: readonly RegExp[]) {
   const normalized = normalizeProviderText(text);
-  let stripped = normalized.replace(jwt, '[REDACTED:SECRET]');
+  let stripped = normalized
+    .replace(jwt, '[REDACTED:SECRET]')
+    .replace(authorization, '[REDACTED:SECRET]')
+    .replace(internationalHost, '[REDACTED:HOST]');
   for (const matcher of known) stripped = stripped.replace(matcher, '[REDACTED:SECRET]');
   const screened = scrubSensitive(stripped);
   return { text: screened.text, detected: screened.kinds.length > 0 || stripped !== normalized };
