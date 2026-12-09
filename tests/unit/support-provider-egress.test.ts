@@ -9,11 +9,14 @@ describe('support provider text minimisation', () => {
     'Authorization: Bearer DryRunOnlyAbcDxyWzTest',
     'Authorization: Basic c3ludGhldGljOmZpeHR1cmU=',
     'Basic c3ludGhldGljOmZpeHR1cmU=',
+    `Basic ${Buffer.from('synthetic:fixtureA').toString('base64')}`,
     'مصاحبه.ایران',
     'nexa.ایران',
     'https://مصاحبه.ایران:8443/sub/shortSyntheticFixture?key=sample#fragment',
     'مصاحبه.ایران/sub/shortSyntheticFixture',
     'https://synthetic:sample@مصاحبه.ایران/sub/shortSyntheticFixture',
+    '//synthetic:sample@مصاحبه.ایران/sub/shortSyntheticFixture',
+    'synthetic:sample@مصاحبه.ایران/sub/shortSyntheticFixture',
     'Authorization: Bearer\r\n DryRunOnlyAbcDxyWzTest',
     'Authorization: Basic\n c3ludGhldGljOmZpeHR1cmU=',
   ])(
@@ -25,6 +28,11 @@ describe('support provider text minimisation', () => {
       expect(result?.messages[0]?.text).toBe(result?.system);
     },
   );
+
+  it('keeps ordinary prose that uses the word basic', () => {
+    const system = 'basic troubleshooting steps for openvpn';
+    expect(minimiseProviderText({ system, messages: [] })?.system).toBe(system);
+  });
 
   it('matches known values across Persian digits and common separators without opening adjacent words', () => {
     const known = ['sample-account72', 'clienttoken81'];
