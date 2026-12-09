@@ -696,10 +696,11 @@ export interface InboundAutoTrigger {
 
 /** Whether a tenant's mode currently allows an AUTO row to be sent (read at the final check). */
 export interface AutoReplyModeReader {
-  autoReplyEnabled(
+  autoReplyEnabled(scope: ScopeContext, tx: unknown): Promise<boolean>;
+  autoSourceStillCurrent?(
     scope: ScopeContext,
+    row: BusinessOutboundRecord,
     tx: unknown,
-    row?: BusinessOutboundRecord,
   ): Promise<boolean>;
 }
 

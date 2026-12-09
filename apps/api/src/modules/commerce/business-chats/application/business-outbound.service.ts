@@ -208,7 +208,7 @@ export class BusinessOutboundService {
       const active = await this.deps.scopeActivity.scopeIsActive(scope, tx);
       // A4: the handoff notice is automatic too — OFF silences it like an AUTO reply.
       const automatic = row.origin === 'AUTO' || row.origin === 'HANDOFF_NOTICE';
-      const modeAllows = !automatic || (await this.deps.autoMode.autoReplyEnabled(scope, tx, row));
+      const modeAllows = !automatic || (await this.deps.autoMode.autoReplyEnabled(scope, tx));
       const sendable =
         conversation !== null &&
         active &&
@@ -254,6 +254,25 @@ export class BusinessOutboundService {
               : modeAllows
                 ? 'conversation.moved_on'
                 : 'support_ai.mode_off',
+            attempted: false,
+            now,
+          },
+          tx,
+        );
+        return null;
+      }
+      if (
+        row.origin === 'AUTO' &&
+        this.deps.autoMode.autoSourceStillCurrent !== undefined &&
+        !(await this.deps.autoMode.autoSourceStillCurrent(scope, row, tx))
+      ) {
+        await this.deps.outbound.resolve(
+          scope,
+          row.id,
+          {
+            state: 'SUPERSEDED',
+            fromStamped: false,
+            failureCode: 'support_ai.trigger_superseded',
             attempted: false,
             now,
           },
