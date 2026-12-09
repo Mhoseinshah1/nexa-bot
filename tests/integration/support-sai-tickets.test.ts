@@ -1218,6 +1218,49 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     },
   );
 
+  it('keeps the staff reply and supersedes the queued AI notice when staff reply before the stamp', async () => {
+    await enable();
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const ticketId = await run('اتصال برقرار نمی‌شود');
+    const [reply] = await aiMessages(ticketId);
+    expect(reply).toBeDefined();
+    const facts = c.tickets.notificationFacts.bind(c.tickets);
+    const staffText = 'همکار پشتیبانی بررسی می‌کند.';
+    const beforeStamp = vi.spyOn(c.tickets, 'notificationFacts');
+    beforeStamp.mockImplementationOnce(async (...args) => {
+      const loaded = await facts(...args);
+      await adminReplies(ticketId, staffText);
+      return loaded;
+    });
+    try {
+      await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+        WHERE state = 'PENDING' AND subject_id = ${reply!.id}
+      `);
+      await c.customerNotificationLoop.tick();
+      expect(telegramSent.filter((one) => one.url.endsWith('/sendMessage'))).toEqual([]);
+      const history = await messages(ticketId);
+      expect(history.map((message) => message.sender_type)).toEqual(['CUSTOMER', 'AI', 'ADMIN']);
+      const staff = history.at(-1)!;
+      await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+        WHERE state = 'PENDING' AND subject_id = ${staff.id}
+      `);
+      await c.customerNotificationLoop.tick();
+      const sent = telegramSent.filter((one) => one.url.endsWith('/sendMessage'));
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.body.text).toContain(staffText);
+      const delivery = await db().execute(sql`
+        SELECT state, send_started_at FROM customer_notifications
+        WHERE kind = 'TICKET_REPLY' AND subject_id = ${reply!.id}
+      `);
+      expect(delivery.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+    } finally {
+      beforeStamp.mockRestore();
+    }
+  });
+
   it('with the tools off the same answer is a hard handoff, as before', async () => {
     await enable();
     tools = { actions: false, label: false, feedback: false };

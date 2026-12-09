@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, gte, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, isNull, lte, notExists, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import {
   type BusinessHandoffKind,
   type BusinessHandoffReason,
@@ -481,7 +482,9 @@ export class DrizzleSupportAiTicketRepository {
     tx: unknown,
   ) {
     const tenantId = requireTenantId(scope);
-    const [row] = await this.exec(tx)
+    const db = this.exec(tx);
+    const laterAdmin = alias(ticketMessages, 'later_admin_reply');
+    const [row] = await db
       .select({
         epoch: supportAiTicketJobs.epoch,
         outcome: supportAiTicketJobs.outcome,
@@ -489,12 +492,34 @@ export class DrizzleSupportAiTicketRepository {
         provider: supportAiTicketJobs.provider,
       })
       .from(supportAiTicketJobs)
+      .innerJoin(
+        ticketMessages,
+        and(
+          eq(ticketMessages.tenantId, supportAiTicketJobs.tenantId),
+          eq(ticketMessages.ticketId, supportAiTicketJobs.ticketId),
+          eq(ticketMessages.id, supportAiTicketJobs.replyMessageId),
+        ),
+      )
       .where(
         and(
           eq(supportAiTicketJobs.tenantId, tenantId),
           eq(supportAiTicketJobs.ticketId, ticketId),
           eq(supportAiTicketJobs.id, jobId),
           eq(supportAiTicketJobs.replyMessageId, messageId),
+          // An administrator reply alone takes control. Sequence orders even same-time replies.
+          notExists(
+            db
+              .select({ id: laterAdmin.id })
+              .from(laterAdmin)
+              .where(
+                and(
+                  eq(laterAdmin.tenantId, ticketMessages.tenantId),
+                  eq(laterAdmin.ticketId, ticketMessages.ticketId),
+                  eq(laterAdmin.senderType, 'ADMIN'),
+                  gt(laterAdmin.seq, ticketMessages.seq),
+                ),
+              ),
+          ),
         ),
       )
       .limit(1);
