@@ -15,6 +15,7 @@ describe('durable troubleshooting service selection', () => {
   let uow: DrizzleUnitOfWork;
   let fixture: AudienceFixtures;
   let customerId: string;
+  let connectionId: string;
   let thread: TroubleshootingThread;
   let panelId: string;
   const repo = new DrizzleSupportTroubleshootingRepository();
@@ -28,7 +29,7 @@ describe('durable troubleshooting service selection', () => {
     fixture = new AudienceFixtures(ctx, SEED_IDS.tenantA);
     customerId = await fixture.customer({ telegramUserId: '791001' });
     panelId = await fixture.panel();
-    const connectionId = randomUUID();
+    connectionId = randomUUID();
     thread = { channel: 'BUSINESS', threadId: randomUUID(), customerId, epoch: 1 };
     const db = ctx.container.database.db;
     await db.execute(sql`
@@ -190,5 +191,81 @@ describe('durable troubleshooting service selection', () => {
       'Renamed Mirza plan',
     );
     expect(page?.choices.find((choice) => choice.label.startsWith('nx'))?.plan).toBe('plan');
+  });
+
+  it('moves a transferable selection with service ownership and keeps the original order private', async () => {
+    const recipient = await fixture.customer({ telegramUserId: '791004' });
+    const productId = await fixture.product(panelId, 'Current product label');
+    const serviceId = await fixture.service({ customerId, panelId, productId });
+    const previousEpisode = randomUUID();
+    const now = new Date();
+    await uow.run(tenantA, (tx) => repo.open(tenantA, thread, previousEpisode, now, tx));
+    const before = await uow.run(tenantA, (tx) =>
+      repo.offer(tenantA, thread, previousEpisode, now, tx),
+    );
+    expect(before?.choices[0]?.plan).toBe('plan');
+    const db = ctx.container.database.db;
+    await db.transaction(async (tx) => {
+      // Use the same durable ownership record required by the production transfer trigger.
+      await tx.execute(sql`
+        INSERT INTO service_ownership_transfers
+          (id, tenant_id, service_id, from_customer_id, to_customer_id, bot_instance_id,
+           idempotency_key, actor_type, correlation_id)
+        VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, ${serviceId}, ${customerId}, ${recipient},
+                ${SEED_IDS.botA1}, 'test-selection-transfer', 'CUSTOMER', 'test-selection-transfer')
+      `);
+      await tx.execute(sql`UPDATE services SET customer_id = ${recipient} WHERE id = ${serviceId}`);
+    });
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.choose(
+          tenantA,
+          thread,
+          previousEpisode,
+          {
+            challenge: before!.challenge!,
+            number: 1,
+          },
+          now,
+          tx,
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      (await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, previousEpisode, now, tx)))
+        ?.choices,
+    ).toEqual([]);
+    const newThread = { ...thread, threadId: randomUUID(), customerId: recipient };
+    await db.execute(sql`
+      INSERT INTO business_conversations
+        (id, tenant_id, bot_instance_id, owner_telegram_user_id, chat_id, connection_row_id,
+         peer_telegram_user_id, customer_id, control_epoch)
+      VALUES (${newThread.threadId}, ${SEED_IDS.tenantA}, ${SEED_IDS.botA1}, '501001',
+              '791004', ${connectionId}, '791004', ${recipient}, ${thread.epoch})
+    `);
+    const episode = randomUUID();
+    await uow.run(tenantA, (tx) => repo.open(tenantA, newThread, episode, now, tx));
+    const offered = await uow.run(tenantA, (tx) =>
+      repo.offer(tenantA, newThread, episode, now, tx),
+    );
+    expect(offered?.choices.map((one) => one.plan)).toEqual(['Current product label']);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.choose(
+          tenantA,
+          newThread,
+          episode,
+          {
+            challenge: offered!.challenge!,
+            number: 1,
+          },
+          now,
+          tx,
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      (await uow.run(tenantA, (tx) => repo.selectedService(tenantA, newThread, episode, tx)))?.id,
+    ).toBe(serviceId);
   });
 });

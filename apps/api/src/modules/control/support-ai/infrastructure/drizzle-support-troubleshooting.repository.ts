@@ -113,7 +113,7 @@ export class DrizzleSupportTroubleshootingRepository {
       .select({
         id: s.id,
         label: s.providerUsername,
-        plan: serviceTitleSql,
+        plan: sql<string | null>`COALESCE(${serviceTitleSql}, ${p.title})`,
         code: s.code,
         state: s.state,
         isTrial: s.isTrial,
@@ -123,7 +123,8 @@ export class DrizzleSupportTroubleshootingRepository {
         usageSyncedAt: s.usageSyncedAt,
       })
       .from(s)
-      .innerJoin(
+      // Transferred services still point to the prior purchaser's immutable order.
+      .leftJoin(
         o,
         and(eq(o.tenantId, s.tenantId), eq(o.id, s.orderId), eq(o.customerId, s.customerId)),
       )
