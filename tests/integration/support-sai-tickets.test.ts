@@ -1113,6 +1113,31 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(calls).toBe(0);
   });
 
+  it.each([false, true])(
+    'leaves an assigned ticket to staff when assignment follows queueing: %s',
+    async (alreadyQueued) => {
+      if (alreadyQueued) await enable();
+      tools = { ...tools, followupInvite: true };
+      const ticketId = await open('یه سؤال دیگه دارم');
+      const assignee = await createAdmin(ctx.container, tenantA, {
+        username: 'assigned-support',
+        roleKeys: ['support'],
+      });
+      await ctx.container.tickets.assign(tenantA, owner, { ticketId, adminId: assignee.id });
+      if (!alreadyQueued) {
+        await enable();
+        await write(ticketId, 'یه سؤال دیگه دارم');
+      }
+      await tick();
+
+      expect(await jobs(ticketId)).toEqual(
+        alreadyQueued ? [expect.objectContaining({ outcome: 'dropped_state' })] : [],
+      );
+      expect(await aiMessages(ticketId)).toEqual([]);
+      expect(calls).toBe(0);
+    },
+  );
+
   it('answers a stated ticket follow-up after a model attempts to discard it', async () => {
     await enable();
     tools = { ...tools, followupInvite: true };
@@ -1125,6 +1150,39 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(await jobs(ticketId)).toMatchObject([{ outcome: 'sent' }]);
     expect((await aiMessages(ticketId))[0]?.body).toContain(answer.replyText);
     expect(calls).toBe(2);
+  });
+
+  it('answers a distinct ticket question after inviting it instead of closing the exchange', async () => {
+    await enable();
+    tools = { ...tools, followupInvite: true };
+    const ticketId = await run('یه سؤال دیگه دارم');
+    outputs = [{ ...answer, decision: 'NO_ACTION', replyText: '' }, answer];
+    await write(ticketId, 'چرا برنامه خطای اتصال می‌دهد؟');
+    await tick();
+
+    expect(await jobs(ticketId)).toMatchObject([
+      { outcome: 'sent_clarifying' },
+      { outcome: 'sent' },
+    ]);
+    expect((await aiMessages(ticketId)).at(-1)?.body).toBe(answer.replyText);
+    expect(calls).toBe(2);
+  });
+
+  it('suppresses a pending invitation notification after staff assignment and retains its ticket message', async () => {
+    await enable();
+    await setSetting('support.ai.followup_invite_enabled', true);
+    tools = { ...tools, followupInvite: true };
+    const ticketId = await run('یه سؤال دیگه دارم');
+    const [invitation] = await aiMessages(ticketId);
+    expect(invitation).toBeDefined();
+    expect(await ctx.container.tickets.notificationFacts(tenantA, invitation!.id)).not.toBeNull();
+    const assignee = await createAdmin(ctx.container, tenantA, {
+      username: 'assigned-support',
+      roleKeys: ['support'],
+    });
+    await ctx.container.tickets.assign(tenantA, owner, { ticketId, adminId: assignee.id });
+    expect(await ctx.container.tickets.notificationFacts(tenantA, invitation!.id)).toBeNull();
+    expect(await aiMessages(ticketId)).toEqual([invitation]);
   });
 
   it('with the tools off the same answer is a hard handoff, as before', async () => {

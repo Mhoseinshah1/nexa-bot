@@ -380,7 +380,15 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       messages: new DrizzleBusinessMessageRepository(c.database.db),
       control: c.businessConversations,
       transport,
-      autoMode: new SupportAutoEnqueuer({ configs, jobs, ids: c.ids }),
+      autoMode: new SupportAutoEnqueuer({
+        configs,
+        jobs,
+        ids: c.ids,
+        followup: {
+          messages: new DrizzleBusinessMessageRepository(c.database.db),
+          settings: { read: async () => tools },
+        },
+      }),
       templates: c.templateResolver,
       escalations: new DrizzleBusinessEscalationRepository(c.database.db),
       uow: c.uow,
@@ -469,6 +477,44 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(await outcomes(id)).toEqual(['sent']);
     expect(transport.sent[0]?.text).toContain(connection.replyText);
     expect(calls).toBe(2);
+  });
+
+  it('answers the next Business turn and supersedes an invitation still waiting for dispatch', async () => {
+    tools = { ...tools, followupInvite: true };
+    const id = await turn('یه سؤال دیگه دارم');
+    const answer = {
+      ...reply,
+      topic: 'CONNECTION_TROUBLESHOOTING',
+      factRefs: [],
+      replyText: 'لطفاً متن خطای اتصال را بنویسید.',
+    };
+    await turn(
+      'چرا برنامه خطای اتصال می‌دهد؟',
+      {
+        ...answer,
+        decision: 'NO_ACTION',
+        replyText: '',
+      },
+      answer,
+    );
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent_clarifying', 'sent']);
+    expect(transport.sent).toHaveLength(1);
+    expect(transport.sent[0]?.text).toContain(answer.replyText);
+    expect(transport.sent[0]?.text).not.toContain('سؤال بعدی‌تان را همین‌جا بپرسید');
+    expect(calls).toBe(2);
+  });
+
+  it('supersedes a queued Business invitation when its feature switch is turned off', async () => {
+    tools = { ...tools, followupInvite: true };
+    await turn('یه سؤال دیگه دارم');
+    tools = { ...tools, followupInvite: false };
+
+    const delivery = await deliver();
+    expect(delivery.superseded).toBe(1);
+    expect(transport.sent).toEqual([]);
+    expect(calls).toBe(0);
   });
 
   it('sends a linked customer their own link, logged by service username, with the human and 👍/👎 buttons bound to the row', async () => {

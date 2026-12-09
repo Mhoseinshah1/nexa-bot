@@ -188,7 +188,12 @@ export class SupportTicketAiService {
     ]);
     // 1. Has the world moved since the job was enqueued? Nothing is spent if it has.
     if (!enabled || config.mode !== 'AUTO_REPLY_SAFE') return this.drop(scope, job, 'dropped_mode');
-    if (ticket === null || ticket.origin !== 'BOT' || ticket.status === 'CLOSED') {
+    if (
+      ticket === null ||
+      ticket.origin !== 'BOT' ||
+      ticket.status === 'CLOSED' ||
+      ticket.assignedAdminId !== null
+    ) {
       return this.drop(scope, job, 'dropped_state');
     }
     if ((hold?.epoch ?? 0) !== job.epoch || hold?.state === 'HANDOFF_REQUIRED') {
@@ -245,9 +250,14 @@ export class SupportTicketAiService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
+    const previousCustomer = rows
+      .slice(0, -1)
+      .findLast(
+        (line) => line.senderType === 'CUSTOMER' && (since === null || line.createdAt >= since),
+      );
     const followUp =
       tools.followupInvite === true && !newest.hasAttachment
-        ? followUpQuestionOf(triggerText)
+        ? followUpQuestionOf(triggerText, previousCustomer?.body)
         : null;
     if (followUp === 'INVITE') {
       const text = await this.preparer.render(scope, SUPPORT_AI_TEMPLATE_KEYS.followupInvite);
@@ -766,6 +776,7 @@ export class SupportTicketAiService {
           body,
           jobId: job.id,
           now,
+          followupInvite,
         },
         tx,
       );
@@ -829,7 +840,12 @@ export class SupportTicketAiService {
     tx: TransactionScope,
   ): Promise<SupportAiAutoOutcome | null> {
     const ticket = await this.deps.tickets.ticket(scope, job.ticketId, tx, true);
-    if (ticket === null || ticket.origin !== 'BOT' || ticket.status === 'CLOSED') {
+    if (
+      ticket === null ||
+      ticket.origin !== 'BOT' ||
+      ticket.status === 'CLOSED' ||
+      ticket.assignedAdminId !== null
+    ) {
       return 'dropped_state';
     }
     const hold = await this.deps.tickets.hold(scope, job.ticketId, tx);

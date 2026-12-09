@@ -56,6 +56,7 @@ import {
   customerTextsSinceReply,
   followUpInviteDecision,
   followUpQuestionOf,
+  SUPPORT_FOLLOWUP_INVITE_INTENT,
   isClosingAcknowledgement,
   moneyGuardWindow,
   moneyMatterOf,
@@ -134,8 +135,13 @@ export interface SupportAutoEnqueuerDeps {
     | 'insertAutoDraft'
     | 'discardOpen'
     | 'failUnclaimed'
+    | 'findById'
   >;
   readonly ids: IdGenerator;
+  readonly followup?: {
+    readonly messages: Pick<BusinessMessageRepository, 'recent'>;
+    readonly settings: SupportAiToolSettings;
+  };
 }
 
 /**
@@ -161,9 +167,40 @@ export interface SupportAutoEnqueuerDeps {
 export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeReader {
   constructor(private readonly deps: SupportAutoEnqueuerDeps) {}
 
-  async autoReplyEnabled(scope: ScopeContext, tx: unknown): Promise<boolean> {
+  async autoReplyEnabled(
+    scope: ScopeContext,
+    tx: unknown,
+    row?: Parameters<AutoReplyModeReader['autoReplyEnabled']>[2],
+  ): Promise<boolean> {
     const { config } = await this.deps.configs.get(scope, tx);
-    return config.mode === 'AUTO_REPLY_SAFE';
+    if (config.mode !== 'AUTO_REPLY_SAFE') return false;
+    if (row?.origin !== 'AUTO') return true;
+    const jobId = row.idempotencyKey.match(
+      /^support-ai:auto-followup:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
+    )?.[1];
+    if (jobId === undefined) return true;
+    const job = await this.deps.jobs.findById(scope, jobId, tx);
+    if (
+      job?.outcome !== 'sent_clarifying' ||
+      job.sentOutboundId !== row.id ||
+      job.conversationId !== row.conversationId ||
+      job.topic !== 'GREETING' ||
+      job.provider !== null ||
+      job.intent !== SUPPORT_FOLLOWUP_INVITE_INTENT
+    )
+      return false;
+    const check = this.deps.followup;
+    if (check === undefined || (await check.settings.read(scope, tx)).followupInvite !== true)
+      return false;
+    const newest = (
+      await check.messages.recent(scope, row.conversationId, SUPPORT_TRANSCRIPT_READ_LINES, tx)
+    ).findLast((message) => message.origin === 'INBOUND');
+    return (
+      newest !== undefined &&
+      newest.deletedAt === null &&
+      newest.telegramMessageId === job.triggerTelegramMessageId &&
+      newest.contentVersion === job.triggerContentVersion
+    );
   }
 
   async onInbound(
@@ -524,9 +561,15 @@ export class SupportAutoReplyService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
+    const previousCustomer = transcript.findLast(
+      (line) =>
+        line.origin === 'INBOUND' &&
+        line.id !== trigger?.id &&
+        line.sentAt >= new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
+    );
     const followUp =
       tools.followupInvite === true && trigger?.kind === 'TEXT'
-        ? followUpQuestionOf(trigger.text)
+        ? followUpQuestionOf(trigger.text, previousCustomer?.text)
         : null;
     if (followUp === 'INVITE') {
       const text = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.followupInvite);
@@ -1277,7 +1320,10 @@ export class SupportAutoReplyService {
           conversationId: job.conversationId,
           controlEpoch: job.controlEpoch ?? -1,
           text: extra.message?.text ?? decision.replyText.trim(),
-          idempotencyKey: `support-ai:auto:${job.id}`,
+          idempotencyKey:
+            extra.followupInvite === true
+              ? `support-ai:auto-followup:${job.id}`
+              : `support-ai:auto:${job.id}`,
           now,
           ...(extra.message === undefined
             ? {}

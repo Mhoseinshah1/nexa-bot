@@ -484,13 +484,24 @@ const FOLLOWUP_ANNOUNCEMENT =
   /^(?:(?:مرسی|ممنون|متشکرم|thanks|thank you)[،,!.\s]+)?(?:(?:یه|یک)\s+سوال\s+(?:دیگه|دیگر|جدید)(?:(?:\s+هم)?\s+(?:دارم|داشتم))?|i\s+(?:have|had)\s+(?:another|one more)\s+question)(?![\p{L}\p{N}])/u;
 
 /** Classify the newest turn, without changing the outcome of the previous question. */
-export function followUpQuestionOf(text: string | null): 'INVITE' | 'STATED' | null {
+export function followUpQuestionOf(
+  text: string | null,
+  previousCustomerText: string | null = null,
+): 'INVITE' | 'STATED' | null {
   if (text === null) return null;
   const folded = foldCustomerText(text).trim();
   const announcement = folded.match(FOLLOWUP_ANNOUNCEMENT)?.[0];
-  if (announcement === undefined) return null;
+  if (announcement === undefined) {
+    return previousCustomerText !== null &&
+      followUpQuestionOf(previousCustomerText) === 'INVITE' &&
+      !isClosingAcknowledgement(text)
+      ? 'STATED'
+      : null;
+  }
   return /[\p{L}\p{N}]/u.test(folded.slice(announcement.length)) ? 'STATED' : 'INVITE';
 }
+
+export const SUPPORT_FOLLOWUP_INVITE_INTENT = 'سؤال بعدی';
 
 export function followUpInviteDecision(text: string): SupportAiDecision {
   return {
@@ -502,7 +513,7 @@ export function followUpInviteDecision(text: string): SupportAiDecision {
     knowledgeRefs: [],
     ticketAction: 'NONE',
     summary: 'در انتظار سؤال بعدی مشتری',
-    intent: 'سؤال بعدی',
+    intent: SUPPORT_FOLLOWUP_INVITE_INTENT,
   };
 }
 

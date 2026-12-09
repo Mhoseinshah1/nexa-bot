@@ -56,6 +56,7 @@ export interface SupportAiTicketFacts {
   readonly botInstanceId: string;
   readonly status: string;
   readonly origin: string;
+  readonly assignedAdminId: string | null;
   readonly number: bigint;
 }
 
@@ -118,6 +119,7 @@ export class DrizzleSupportAiTicketRepository {
         botInstanceId: tickets.botInstanceId,
         status: tickets.status,
         origin: tickets.origin,
+        assignedAdminId: tickets.assignedAdminId,
         number: tickets.number,
       })
       .from(tickets)
@@ -469,6 +471,28 @@ export class DrizzleSupportAiTicketRepository {
       )
       .orderBy(desc(supportAiTicketJobs.createdAt), desc(supportAiTicketJobs.id));
     return rows.map((row) => ({ ...row, outcome: row.outcome ?? '' }));
+  }
+
+  async notificationJob(scope: ScopeContext, ticketId: string, jobId: string, messageId: string) {
+    const tenantId = requireTenantId(scope);
+    const [row] = await this.db
+      .select({
+        epoch: supportAiTicketJobs.epoch,
+        outcome: supportAiTicketJobs.outcome,
+        topic: supportAiTicketJobs.topic,
+        provider: supportAiTicketJobs.provider,
+      })
+      .from(supportAiTicketJobs)
+      .where(
+        and(
+          eq(supportAiTicketJobs.tenantId, tenantId),
+          eq(supportAiTicketJobs.ticketId, ticketId),
+          eq(supportAiTicketJobs.id, jobId),
+          eq(supportAiTicketJobs.replyMessageId, messageId),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
   }
 
   /** The time of the trigger message of the epoch's first job: where the AI's part began. */

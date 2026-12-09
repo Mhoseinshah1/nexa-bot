@@ -462,6 +462,10 @@ export interface TicketSupportAiHooks {
     input: { readonly ticket: TicketRecord; readonly message: TicketMessageRecord },
     tx: unknown,
   ): Promise<void>;
+  shouldNotifyAiReply?(
+    scope: TenantContext,
+    input: { readonly ticket: TicketRecord; readonly message: TicketMessageRecord },
+  ): Promise<boolean>;
 }
 
 /** Phase 4 PR-4 — the result of writing the support AI's answer into a ticket. */
