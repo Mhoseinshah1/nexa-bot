@@ -8617,8 +8617,23 @@ export function createContainer(
         const job = await supportAiJobs.autoJobOfOutbound(scope, row.id, tx, jobId);
         return (
           job !== null &&
-          readPaymentDispatchProof(job.paymentDispatchProof).kind === 'LEGACY' &&
+          readPaymentDispatchProof(job.paymentDispatchProof, job.paymentDispatchSqlNull).kind ===
+            'LEGACY' &&
           supportContext.queuedKnowledgeStillCurrent(scope, job.knowledgeVersions, tx)
+        );
+      },
+      handoffFinanceProofAccepted: async (scope, row, tx) => {
+        if (isSystemContext(scope)) return false;
+        const dispatch = await supportAiJobs.handoffPaymentDispatchProof(
+          scope,
+          row.conversationId,
+          row.controlEpoch,
+          tx,
+        );
+        return (
+          dispatch === null ||
+          readPaymentDispatchProof(dispatch.paymentDispatchProof, dispatch.paymentDispatchSqlNull)
+            .kind === 'LEGACY'
         );
       },
       // Roadmap A4: the handoff notice is a template, rendered at the send.

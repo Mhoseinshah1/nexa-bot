@@ -26,10 +26,11 @@ export type PaymentDispatchProof = z.infer<typeof paymentDispatchProofSchema>;
 /** Old queued rows remain readable. Unknown or malformed proof must fail closed at dispatch. */
 export function readPaymentDispatchProof(
   value: unknown,
+  sqlNull: boolean,
 ):
   | { readonly kind: 'LEGACY' | 'INVALID' }
   | { readonly kind: 'PRESENT'; readonly proof: PaymentDispatchProof } {
-  if (value === null) return { kind: 'LEGACY' };
+  if (sqlNull) return { kind: value === null ? 'LEGACY' : 'INVALID' };
   const parsed = paymentDispatchProofSchema.safeParse(value);
   return parsed.success ? { kind: 'PRESENT', proof: parsed.data } : { kind: 'INVALID' };
 }

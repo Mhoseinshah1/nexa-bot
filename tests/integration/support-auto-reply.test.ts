@@ -1320,39 +1320,45 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     expect(transport.sent).toEqual([]);
   });
 
-  it('withholds a queued Business reply with unverified finance proof at the send stamp', async () => {
-    const c = ctx.container;
-    const first = await record(message());
-    await tick();
-    const [queued] = await autoRows(first.conversationId);
-    expect(queued).toMatchObject({ state: 'PENDING' });
-    const proof = JSON.stringify({
-      version: 1,
-      kind: 'PAYMENT_STATUS',
-      customerId: '00000000-0000-0000-0000-000000000001',
-      paymentId: '00000000-0000-0000-0000-000000000002',
-    });
-    await db().execute(sql`
+  it.each(['unchecked proof', 'JSON null'])(
+    'withholds a queued Business reply with unverified finance proof at the send stamp (%s)',
+    async (variant) => {
+      const c = ctx.container;
+      const first = await record(message());
+      await tick();
+      const [queued] = await autoRows(first.conversationId);
+      expect(queued).toMatchObject({ state: 'PENDING' });
+      const proof =
+        variant === 'JSON null'
+          ? 'null'
+          : JSON.stringify({
+              version: 1,
+              kind: 'PAYMENT_STATUS',
+              customerId: '00000000-0000-0000-0000-000000000001',
+              paymentId: '00000000-0000-0000-0000-000000000002',
+            });
+      await db().execute(sql`
       UPDATE support_ai_jobs SET payment_dispatch_proof = ${proof}::jsonb
       WHERE sent_outbound_id = ${queued!.id}
     `);
-    c.setInstallationTenant(tenantA.tenantId);
-    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
-      outcome: 'DELIVERED',
-      messageId: 910,
-      sentAt: null,
-    });
-    try {
-      await c.businessOutboundLoop.tick();
-      expect(send).not.toHaveBeenCalled();
-    } finally {
-      send.mockRestore();
-    }
-    const stamp = await db().execute(
-      sql`SELECT state, send_started_at FROM business_outbound_messages WHERE id = ${queued!.id}`,
-    );
-    expect(stamp.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
-  });
+      c.setInstallationTenant(tenantA.tenantId);
+      const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+        outcome: 'DELIVERED',
+        messageId: 910,
+        sentAt: null,
+      });
+      try {
+        await c.businessOutboundLoop.tick();
+        expect(send).not.toHaveBeenCalled();
+      } finally {
+        send.mockRestore();
+      }
+      const stamp = await db().execute(
+        sql`SELECT state, send_started_at FROM business_outbound_messages WHERE id = ${queued!.id}`,
+      );
+      expect(stamp.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+    },
+  );
 
   it('supersedes the queued Business reply at the send stamp when its article is retired', async () => {
     const c = ctx.container;

@@ -46,6 +46,11 @@ export interface BusinessOutboundServiceDeps {
    * read inside the stamp's transaction — leaving AUTO_REPLY_SAFE silences what is queued.
    */
   readonly autoMode: AutoReplyModeReader;
+  readonly handoffFinanceProofAccepted?: (
+    scope: ScopeContext,
+    row: BusinessOutboundRecord,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
   readonly autoKnowledgeStillCurrent?: (
     scope: ScopeContext,
     row: BusinessOutboundRecord,
@@ -286,6 +291,26 @@ export class BusinessOutboundService {
             now,
             tx,
           );
+        return null;
+      }
+      if (
+        row.origin === 'HANDOFF_NOTICE' &&
+        row.body !== null &&
+        this.deps.handoffFinanceProofAccepted !== undefined &&
+        !(await this.deps.handoffFinanceProofAccepted(scope, row, tx))
+      ) {
+        await this.deps.outbound.resolve(
+          scope,
+          row.id,
+          {
+            state: 'SUPERSEDED',
+            fromStamped: false,
+            failureCode: 'support_ai.payment_proof_unverified',
+            attempted: false,
+            now,
+          },
+          tx,
+        );
         return null;
       }
       // A4 (review of PR #246, n3): a notice is still true while the handoff stands, but one held

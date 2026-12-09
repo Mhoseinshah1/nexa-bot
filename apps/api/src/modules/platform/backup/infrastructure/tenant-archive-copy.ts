@@ -267,6 +267,7 @@ export function selectTenantRows(
   shape: TableShape,
   columns: readonly string[],
   tenantId: string,
+  nullColumns?: ReadonlySet<string>,
 ): SQL {
   const predicate = tenantRowPredicate(shape.name).split('$1');
   const where = sql.join(
@@ -274,7 +275,10 @@ export function selectTenantRows(
     sql`${tenantId}::uuid`,
   );
   return sql`SELECT ${sql.join(
-    columns.map((column, index) => sql`${ident(column)}::text AS ${sql.raw(`c${String(index)}`)}`),
+    columns.map((column, index) => {
+      const projected = nullColumns?.has(column) === true ? sql`NULL` : ident(column);
+      return sql`${projected}::text AS ${sql.raw(`c${String(index)}`)}`;
+    }),
     sql`, `,
   )} FROM ${ident(shape.name)} WHERE ${where} ORDER BY ${sql.join(
     shape.orderBy.map((column) => ident(column)),

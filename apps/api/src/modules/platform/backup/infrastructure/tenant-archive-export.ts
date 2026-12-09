@@ -52,6 +52,10 @@ import { resealRow, secretSlots } from './tenant-archive-secrets.js';
  * pipeline seals and verifies what this wrote.
  */
 
+// Finance selections and send proofs are live claims. Keep the column shape so
+// verification can restore the archive, without restoring a claim to authority.
+const transientPaymentColumns = new Set(['payment_choice', 'payment_dispatch_proof']);
+
 export interface TenantExportInput {
   /** `nexa_app` (enforcing). The owner role is refused. */
   readonly app: DatabaseHandle;
@@ -236,7 +240,14 @@ export async function exportTenant(input: TenantExportInput): Promise<TenantArch
           try {
             await readByCursor(
               tx,
-              selectTenantRows(shape, columns, input.tenantId),
+              selectTenantRows(
+                shape,
+                columns,
+                input.tenantId,
+                table === 'support_ai_jobs' || table === 'support_ai_ticket_jobs'
+                  ? transientPaymentColumns
+                  : undefined,
+              ),
               columns.length,
               async (rows) => {
                 for (const row of rows) {
