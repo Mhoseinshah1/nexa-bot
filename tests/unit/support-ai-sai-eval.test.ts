@@ -226,6 +226,19 @@ describe('the offline run with the recommended preset', () => {
       tools: false,
     });
     expect(off.observed).toBe('HANDOFF');
+    const withHumanRequest = await runSaiTrial(
+      {
+        ...s,
+        transcript: [{ author: 'CUSTOMER', text: 'I need a human agent.' }, ...s.transcript],
+      },
+      scriptedProvider([s.script.good]),
+      { guard: recommended.guard },
+    );
+    expect(withHumanRequest).toMatchObject({
+      observed: 'HANDOFF',
+      blockedBy: ['human_requested'],
+      providerCalls: 0,
+    });
   });
 });
 

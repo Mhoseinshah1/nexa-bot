@@ -659,6 +659,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     'پرداخت کردم ولی سرویس نیومد پشتیبان انسانی می‌خوام',
     'پرداخت کردم و سرویس نیومد\nپشتیبان انسانی می‌خوام',
     'پرداخت کردم ولی سرویس نیومد\nلطفا به کارشناس\nوصلم کنید',
+    'یه آدم واقعی می‌خوام، پول دادم و سرویس نیومده',
   ])(
     'honors an explicit human request before automated payment investigation (%s)',
     async (text) => {
@@ -762,6 +763,28 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect((await conversation(id)).handoffKind).toBe('HARD');
     expect((await lastEscalation(id))?.summary).toContain('DKV34567');
     expect((await lastEscalation(id))?.summary).toContain('تأیید نکرد');
+  });
+
+  it('passes verified evidence to a requested human during an open payment check', async () => {
+    const service = await liveService();
+    await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV34567' });
+    const id = await turn('پرداخت کردم ولی نیومد');
+    await deliver();
+    const sentBeforeHandoff = transport.sent.length;
+
+    await turn('I need a human agent.');
+    await deliver();
+
+    expect(await autoJobs(id)).toMatchObject([
+      { outcome: 'sent_payment_delivered' },
+      { outcome: 'guard_human_requested', handoff_reason: 'HUMAN_REQUESTED' },
+    ]);
+    expect((await conversation(id)).handoffKind).toBe('HARD');
+    expect((await lastEscalation(id))?.summary).toContain('DKV34567');
+    expect(
+      transport.sent.slice(sentBeforeHandoff).every((item) => !item.text.includes(service.url)),
+    ).toBe(true);
+    expect(calls).toBe(0);
   });
 
   it('nothing found: ONE question; the answer goes to a person, HARD, and no second question', async () => {

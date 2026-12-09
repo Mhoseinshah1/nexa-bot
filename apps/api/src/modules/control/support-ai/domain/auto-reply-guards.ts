@@ -442,16 +442,17 @@ export function moneyMatterOf(customerTexts: readonly (string | null)[]): MoneyM
 const HUMAN_REQUEST_TERMS: readonly RegExp[] = [
   /(?<!\p{L})(?:می ?خوام|می ?خواهم|می ?شه|لطفا)\s+با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+(?:حرف\s+بزن(?:م|ید)|صحبت\s+کن(?:م|ید))(?!\p{L})/gu,
   /(?<!\p{L})به\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+وصل(?:م\s+کنید|\s*کنید|\s*کن)(?!\p{L})/gu,
-  /(?<!\p{L})(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس)\s+می ?(?:خوام|خواهم)(?!\p{L})/gu,
+  /(?<!\p{L})(?:پشتیبان انسانی|پشتیبان واقعی|ادم واقعی|انسان واقعی|اپراتور|کارشناس)\s+می ?(?:خوام|خواهم)(?!\p{L})/gu,
   /(?<!\p{L})با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|همکارتون|همکار شما)\s+(?:حرف\s+بزنم|صحبت\s+کنم)(?!\p{L})/gu,
   /\bye\s+adam\s+vaghei\s+mi\s*kham\b/gu,
   /\b(?:let me|i want to|can i|please)\s+(?:speak|talk)\s+(?:to|with)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
-  /\b(?:connect|transfer)\s+me\s+to\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
+  /\bi\s+(?:want|need)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
+  /(?:^\s*|\b(?:please|can you|could you|would you)\s+)(?:connect|transfer)\s+me\s+to\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
 ];
 
 // Match the negation governing this request, without hiding an affirmative request elsewhere.
 const HUMAN_REQUEST_NEGATION =
-  /(?<!\p{L})(?:(?:نمی ?خوام|نمی ?خواهم|نگفتم|نمی ?گم|نمی ?شود)(?:\s+(?:که|اصلا|ابدا|لطفا|دیگه)){0,3}|nemi\s*kham|(?:do not|don['’]t)(?:\s+want(?:\s+you)?\s+to)?|never|no need to)\s*$/u;
+  /(?<!\p{L})(?:(?:نمی ?خوام|نمی ?خواهم|نگفتم|نمی ?گم|نمی ?شود|لازم نیست|نیازی نیست|احتیاجی نیست)(?:\s+(?:که|اصلا|ابدا|لطفا|دیگه)){0,3}|nemi\s*kham|(?:do not|don['’]t)(?:\s+want(?:\s+you)?\s+to)?|never|no need to)\s*$/u;
 
 export function autoHumanRequestGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
   const requestsHuman = customerTexts.some((text) => {
