@@ -1074,6 +1074,22 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(await hold(ticketId)).toBeUndefined();
   });
 
+  it('hard-hands an explicit human request in a payment question off before the provider', async () => {
+    await enable();
+
+    const ticketId = await run(
+      'پرداخت کردم ولی سرویس نیومد، می‌خوام با پشتیبان انسانی صحبت کنم',
+      answer,
+    );
+
+    expect(await aiMessages(ticketId)).toEqual([]);
+    expect(await jobs(ticketId)).toMatchObject([
+      { outcome: 'guard_human_requested', handoff_reason: 'HUMAN_REQUESTED', tool_action: null },
+    ]);
+    expect(await hold(ticketId)).toMatchObject({ state: 'HANDOFF_REQUIRED', handoff_kind: 'HARD' });
+    expect(calls).toBe(0);
+  });
+
   it('the read-only payment-status tool is allowed with the tools on, exactly as in a Business chat', async () => {
     await enable();
     const status = {

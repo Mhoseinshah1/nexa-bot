@@ -31,6 +31,7 @@ import type { TicketService } from '../../../commerce/tickets/application/ticket
 import {
   autoDecisionGuards,
   autoInboundFloodGuard,
+  autoHumanRequestGuard,
   autoMoneyGuard,
   autoNoActionVerdict,
   autoNoProgressGuard,
@@ -230,7 +231,10 @@ export class SupportTicketAiService {
     // 3. D9: money in what the customer wrote is a person's, whatever topic a model would pick.
     // (No check-before-handoff in tickets: a person already reads every ticket.)
     const customerTexts = customerTextsSinceReply(transcript, triggerText);
-    const money = autoMoneyGuard(moneyGuardWindow(transcript, triggerText), tools.actions);
+    const window = moneyGuardWindow(transcript, triggerText);
+    const person = autoHumanRequestGuard(customerTexts);
+    if (!person.pass) return this.handOff(scope, job, person, null, null);
+    const money = autoMoneyGuard(window, tools.actions);
     if (!money.pass) return this.handOff(scope, job, money, null, null);
     const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(triggerText);
     const since = await this.deps.tickets.epochStartedAt(scope, {

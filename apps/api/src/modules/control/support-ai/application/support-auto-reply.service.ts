@@ -47,6 +47,7 @@ import {
   autoDecisionGuards,
   autoImageGuard,
   autoInboundFloodGuard,
+  autoHumanRequestGuard,
   autoMoneyGuard,
   autoNoActionVerdict,
   autoNoProgressGuard,
@@ -462,26 +463,35 @@ export class SupportAutoReplyService {
     const customerTexts = customerTextsSinceReply(transcript, trigger?.text ?? null);
     // Phase 4 PR-1: the trigger and the customer's previous two lines only.
     const moneyWindow = moneyGuardWindow(transcript, trigger?.text ?? null);
-    const money = autoMoneyGuard(moneyWindow, tools.actions);
-    const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(trigger?.text ?? null);
-    if (tools.actions && this.deps.tools !== undefined) {
-      // Phase 4 PR-3 — a check-before-handoff waiting on this customer: the ONE question was
-      // asked (a standalone tracking code selects a scoped record), or the service link was sent
-      // (a thanks or a 👍 closes the matter; anything else goes to a person). Hard either way.
-      const pending = context.linked
+    const person = autoHumanRequestGuard(customerTexts);
+    const pending =
+      tools.actions && context.linked && this.deps.tools !== undefined
         ? await this.deps.tools.jobs.pendingPaymentCheck(scope, {
             conversationId: conversation.id,
             epoch,
             since: new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
           })
         : null;
-      if (
-        pending !== null &&
-        !(pending.outcome === 'sent_payment_delivered' && pending.feedback === 'UP')
-      ) {
+    const activePaymentCheck =
+      pending !== null &&
+      !(pending.outcome === 'sent_payment_delivered' && pending.feedback === 'UP')
+        ? pending
+        : null;
+    if (!person.pass) {
+      return activePaymentCheck === null
+        ? this.handOff(scope, job, person, null, null)
+        : this.paymentCheckFollowUp(scope, job, conversation, activePaymentCheck.outcome, person);
+    }
+    const money = autoMoneyGuard(moneyWindow, tools.actions);
+    const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(trigger?.text ?? null);
+    if (tools.actions && this.deps.tools !== undefined) {
+      // Phase 4 PR-3 — a check-before-handoff waiting on this customer: the ONE question was
+      // asked (any answer goes to a person, with it), or the delivered service's link was sent
+      // (a thanks or a 👍 closes the matter; anything else goes to a person). Hard either way.
+      if (activePaymentCheck !== null) {
         if (
-          pending.outcome === 'sent_payment_delivered' &&
-          pending.feedback === null &&
+          activePaymentCheck.outcome === 'sent_payment_delivered' &&
+          activePaymentCheck.feedback === null &&
           money.pass &&
           customerTexts.length > 0 &&
           customerTexts.every(isClosingAcknowledgement)
@@ -491,7 +501,7 @@ export class SupportAutoReplyService {
         // Only a standalone or labelled reference answers the pending selection. A mixed message,
         // unsupported attachment or financial dispute still goes to a person.
         const selectedPayment =
-          pending.outcome === 'sent_payment_ask' &&
+          activePaymentCheck.outcome === 'sent_payment_ask' &&
           trigger?.kind === 'TEXT' &&
           moneyMatterOf(moneyWindow) !== 'DISPUTE'
             ? paymentReferencesFrom(trigger.text, { referenceOnly: true })
@@ -510,7 +520,7 @@ export class SupportAutoReplyService {
         // Review of PR #369: decided BEFORE the unsupported-content reply — a receipt sent as a
         // PDF, a voice note or a file in answer to the ONE question goes to a person with the
         // payment summary, never «please type», and the pending check is not lost.
-        return this.paymentCheckFollowUp(scope, job, conversation, pending.outcome);
+        return this.paymentCheckFollowUp(scope, job, conversation, activePaymentCheck.outcome);
       }
       // 3b'. A voice message, sticker or non-image file gets ONE templated request to type the
       // question; the conversation stays with the AI (no handoff, no provider call).
@@ -1310,7 +1320,7 @@ export class SupportAutoReplyService {
             !paymentStatus?.refundInquiry &&
             tools.feedback &&
             decision.decision === 'REPLY',
-        });
+        }, tx);
         if (refreshed === 'TOO_LONG') {
           return this.handOffChecked(
             scope,
@@ -1770,6 +1780,7 @@ export class SupportAutoReplyService {
     job: SupportAiJobRecord,
     conversation: BusinessConversationRecord,
     pending: 'sent_payment_delivered' | 'sent_payment_ask',
+    verdict: Extract<AutoVerdict, { pass: false }> = PAYMENT_CHECKED,
   ): Promise<AutoJobResult> {
     const payments =
       conversation.customerId === null || this.deps.tools === undefined
@@ -1788,7 +1799,7 @@ export class SupportAutoReplyService {
           : PAYMENT_CHECK_SUMMARY_WORDS.afterLink,
       max: BUSINESS_ESCALATION_SUMMARY_MAX,
     });
-    return this.handOff(scope, job, PAYMENT_CHECKED, null, null, undefined, null, {
+    return this.handOff(scope, job, verdict, null, null, undefined, null, {
       summary,
       kind: 'HARD',
       toolAction: 'PAYMENT_STATUS',
