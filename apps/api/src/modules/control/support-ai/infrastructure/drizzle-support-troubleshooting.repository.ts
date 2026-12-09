@@ -661,6 +661,17 @@ export class DrizzleSupportTroubleshootingRepository {
         approvedArticles,
       },
     );
+    const completedStep = observed.steps?.at(-1);
+    const failedStepSource =
+      canAttribute && completedStep?.result === 'FAILED' && step !== null
+        ? {
+            articleId: step.articleId,
+            revision: step.revision,
+            number: step.number,
+            recordedAt: step.recordedAt,
+            ...source,
+          }
+        : undefined;
     const candidates = await ownedServiceCandidates(tx, tenantId, thread.customerId);
     const kind = candidates.length === 0 ? 'NONE' : candidates.length === 1 ? 'UNIQUE' : 'MULTIPLE';
     const selected =
@@ -700,7 +711,15 @@ export class DrizzleSupportTroubleshootingRepository {
       },
     });
     if (!parsed.success) return false;
-    await this.writeEpisode(episode, { evidence: parsed.data, lastActivityAt: now }, tx);
+    await this.writeEpisode(
+      episode,
+      {
+        evidence: parsed.data,
+        lastActivityAt: now,
+        ...(failedStepSource === undefined ? {} : { failedStepSource }),
+      },
+      tx,
+    );
     return true;
   }
 

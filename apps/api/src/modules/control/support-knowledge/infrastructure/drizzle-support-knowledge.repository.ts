@@ -4,7 +4,7 @@ import {
   SUPPORT_LEARNING_MAX_SOURCES,
   portableKnowledgeMetadataSchema,
   isSystemContext,
-  supportTroubleshootingEvidenceSchema,
+  supportTroubleshootingFailedStepSourceSchema,
   type PortableKnowledgeMetadata,
   type ScopeContext,
   type SupportAiConfidence,
@@ -481,64 +481,66 @@ export class DrizzleSupportKnowledgeRepository {
     const since = cutoff.toISOString();
     const result = await this.db.execute<{
       thread_id: string;
-      evidence: unknown;
+      failed_step_source: unknown;
       body: string;
       observed_at: string;
     }>(sql`
       WITH recent AS MATERIALIZED (
-        SELECT tenant_id, customer_id, conversation_id, ticket_id, control_epoch, evidence
+        SELECT tenant_id, customer_id, conversation_id, ticket_id, control_epoch, failed_step_source
         FROM support_troubleshooting_episodes
         WHERE tenant_id = ${tenantId}::uuid AND last_activity_at >= ${since}::timestamptz
-          AND evidence ? 'steps' AND evidence ? 'customerTurn'
+          AND failed_step_source IS NOT NULL
+          AND (
+            ${bot}::uuid IS NULL
+            OR EXISTS (
+              SELECT 1 FROM business_conversations b WHERE b.tenant_id = support_troubleshooting_episodes.tenant_id
+                AND b.id = support_troubleshooting_episodes.conversation_id AND b.bot_instance_id = ${bot}::uuid
+            )
+            OR EXISTS (
+              SELECT 1 FROM tickets t WHERE t.tenant_id = support_troubleshooting_episodes.tenant_id
+                AND t.id = support_troubleshooting_episodes.ticket_id AND t.bot_instance_id = ${bot}::uuid
+            )
+          )
         ORDER BY last_activity_at DESC, id DESC
         LIMIT 250
       ), verified AS (
-        SELECT 'BUSINESS:' || b.id::text AS thread_id, e.evidence, m.text AS body, m.sent_at AS observed_at
+        SELECT 'BUSINESS:' || b.id::text AS thread_id, e.failed_step_source, m.text AS body, m.sent_at AS observed_at
         FROM recent e
         JOIN business_conversations b ON b.tenant_id = e.tenant_id AND b.id = e.conversation_id
           AND b.customer_id = e.customer_id AND b.control_epoch = e.control_epoch
         JOIN business_messages m ON m.tenant_id = b.tenant_id AND m.conversation_id = b.id
-          AND m.id::text = e.evidence->'customerTurn'->>'messageId'
-          AND m.content_version::text = e.evidence->'customerTurn'->>'businessVersion'
+          AND m.id::text = e.failed_step_source->>'messageId'
+          AND m.content_version::text = e.failed_step_source->>'businessVersion'
           AND m.origin = 'INBOUND' AND m.kind = 'TEXT'
           AND m.deleted_at IS NULL AND m.text_purged_at IS NULL
         WHERE (${bot}::uuid IS NULL OR b.bot_instance_id = ${bot}::uuid)
-          AND NOT EXISTS (
-            SELECT 1 FROM business_messages newer
-            WHERE newer.tenant_id = b.tenant_id AND newer.conversation_id = b.id
-              AND newer.origin = 'INBOUND'
-              AND (newer.sent_at, newer.telegram_message_id) > (m.sent_at, m.telegram_message_id)
-          )
         UNION ALL
-        SELECT 'TICKET:' || t.id::text AS thread_id, e.evidence, m.body, m.created_at
+        SELECT 'TICKET:' || t.id::text AS thread_id, e.failed_step_source, m.body, m.created_at
         FROM recent e
         JOIN tickets t ON t.tenant_id = e.tenant_id AND t.id = e.ticket_id
           AND t.customer_id = e.customer_id AND t.origin = 'BOT'
         LEFT JOIN support_ai_ticket_holds h ON h.tenant_id = t.tenant_id AND h.ticket_id = t.id
         JOIN ticket_messages m ON m.tenant_id = t.tenant_id AND m.ticket_id = t.id
-          AND m.id::text = e.evidence->'customerTurn'->>'messageId' AND m.sender_type = 'CUSTOMER'
+          AND m.id::text = e.failed_step_source->>'messageId' AND m.sender_type = 'CUSTOMER'
         WHERE e.control_epoch = coalesce(h.epoch, 0)
           AND (${bot}::uuid IS NULL OR t.bot_instance_id = ${bot}::uuid)
-          AND NOT EXISTS (
-            SELECT 1 FROM ticket_messages newer WHERE newer.tenant_id = t.tenant_id
-              AND newer.ticket_id = t.id AND newer.sender_type = 'CUSTOMER' AND newer.seq > m.seq
-          )
       )
-      SELECT thread_id, evidence, body, observed_at::text FROM verified
+      SELECT thread_id, failed_step_source, body, observed_at::text FROM verified
       WHERE observed_at >= ${since}::timestamptz AND observed_at <= statement_timestamp()
         AND length(body) BETWEEN 1 AND 1500
     `);
-    return result.rows.flatMap(({ thread_id, evidence, body, observed_at }) => {
-      const row = supportTroubleshootingEvidenceSchema.safeParse(evidence);
-      const step = row.success ? row.data.steps?.at(-1) : undefined;
+    return result.rows.flatMap(({ thread_id, failed_step_source, body, observed_at }) => {
+      const source = supportTroubleshootingFailedStepSourceSchema.safeParse(failed_step_source);
       const at = new Date(observed_at);
       if (
-        step?.result !== 'FAILED' ||
-        at.getTime() <= Date.parse(step.recordedAt) ||
+        !source.success ||
+        at.getTime() <= Date.parse(source.data.recordedAt) ||
         recordedTroubleshootingStepResult(body) !== 'FAILED'
       )
         return [];
-      return [{ articleId: step.articleId, revision: step.revision, thread: thread_id, at }];
+      return [
+        { articleId: source.data.articleId, revision: source.data.revision, thread: thread_id, at },
+      ];
     });
   }
 

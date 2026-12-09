@@ -23,6 +23,18 @@ const approvedStepSchema = z
   })
   .strict();
 
+/** Exact native response to a delivered step. Stored separately from the episode evidence. */
+export const supportTroubleshootingFailedStepSourceSchema = approvedStepSchema
+  .pick({ articleId: true, revision: true, number: true, recordedAt: true })
+  .extend({
+    messageId: z.uuid(),
+    businessVersion: z.number().int().positive().optional(),
+  })
+  .strict();
+export type SupportTroubleshootingFailedStepSource = z.infer<
+  typeof supportTroubleshootingFailedStepSourceSchema
+>;
+
 /** Only structured reviewed or observed information goes in the episode record. */
 export const supportTroubleshootingEvidenceSchema = z
   .object({

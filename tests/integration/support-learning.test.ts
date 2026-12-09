@@ -1295,7 +1295,7 @@ describe('controlled learning (TB8)', () => {
       const at = new Date(sentAt.getTime() - 1).toISOString();
       const inserted = await db.execute(sql`
         INSERT INTO support_troubleshooting_episodes (
-          id, tenant_id, customer_id, conversation_id, control_epoch, evidence, opened_at, last_activity_at
+          id, tenant_id, customer_id, conversation_id, control_epoch, evidence, failed_step_source, opened_at, last_activity_at
         )
         SELECT ${c.ids.uuid()}, b.tenant_id, b.customer_id, b.id, b.control_epoch,
           jsonb_build_object(
@@ -1304,6 +1304,10 @@ describe('controlled learning (TB8)', () => {
               'articleId', ${created.id}::uuid, 'revision', ${revision}::int,
               'number', 1, 'author', 'STAFF', 'result', 'FAILED', 'recordedAt', ${at}::text
             ))
+          ),
+          jsonb_build_object('messageId', m.id, 'businessVersion', m.content_version,
+            'articleId', ${created.id}::uuid, 'revision', ${revision}::int,
+            'number', 1, 'recordedAt', ${at}::text
           ),
           m.sent_at, clock_timestamp()
         FROM business_conversations b JOIN business_messages m
@@ -1326,6 +1330,25 @@ describe('controlled learning (TB8)', () => {
       },
     });
     expect((await read())?.failedStepReviewSuggestion).toBeUndefined();
+    const unrelated = await c.businessConversations.recordMessage(scopeA, system(), {
+      ...originalFailure,
+      idempotencyKey: key('unrelated-failure-reply'),
+      message: { ...originalFailure.message, messageId: 902, sentAt: c.clock.now(), text: 'نشد' },
+    });
+    expect(unrelated).not.toBeNull();
+    // The episode's ordinary latest turn advances. The old failed result must
+    // remain tied to the edited original rather than the new ambiguous reply.
+    await db.execute(sql`
+      UPDATE support_troubleshooting_episodes e
+      SET evidence = jsonb_set(e.evidence, '{customerTurn}', jsonb_build_object(
+        'messageId', m.id, 'businessVersion', m.content_version
+      ))
+      FROM business_messages m
+      WHERE m.tenant_id = e.tenant_id AND m.conversation_id = e.conversation_id
+        AND m.telegram_message_id = 902 AND e.conversation_id = ${unrelated!.conversationId}
+    `);
+    expect((await read())?.failedStepReviewSuggestion).toBeUndefined();
+
     expect((await read())?.reviewSuggestion?.count).toBe(3);
     expect(requests).toEqual([]);
 

@@ -11,7 +11,10 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
-import type { SupportTroubleshootingEvidence } from '@nexa/contracts';
+import type {
+  SupportTroubleshootingEvidence,
+  SupportTroubleshootingFailedStepSource,
+} from '@nexa/contracts';
 import { TENANT_POLICY, TENANT_POLICY_PREDICATE } from '../row-level-security.js';
 import { timestamptz } from './_shared.js';
 import { businessConversations } from './business-chats.js';
@@ -33,6 +36,7 @@ export const supportTroubleshootingEpisodes = pgTable(
     // reads the current tenant/customer service binding; an old reference never grants access.
     selectedServiceId: uuid('selected_service_id'),
     evidence: jsonb('evidence').$type<SupportTroubleshootingEvidence>().notNull().default({}),
+    failedStepSource: jsonb('failed_step_source').$type<SupportTroubleshootingFailedStepSource>(),
     offeredServiceIds: uuid('offered_service_ids')
       .array()
       .notNull()
