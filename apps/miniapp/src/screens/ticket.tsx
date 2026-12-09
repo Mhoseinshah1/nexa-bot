@@ -152,6 +152,19 @@ function Conversation({ initial }: { initial: MiniAppTicketDetail }) {
     }
   };
 
+  const updates = new Map<number, string[]>();
+  for (const update of ticket.systemUpdates ?? []) {
+    const group = updates.get(update.beforeMessage) ?? [];
+    group.push(update.createdAt);
+    updates.set(update.beforeMessage, group);
+  }
+  const systemLines = (index: number) =>
+    (updates.get(index) ?? []).map((at, offset) => (
+      <p key={`system:${index}:${offset}`} className="muted">
+        {t('miniapp.ticket_system_event')} · {dateTime(at)}
+      </p>
+    ));
+
   return (
     <>
       <div className="page-head">
@@ -165,9 +178,10 @@ function Conversation({ initial }: { initial: MiniAppTicketDetail }) {
       </p>
       <Card>
         <div className="thread">
-          {ticket.messages.map((message) => (
+          {ticket.messages.flatMap((message, index) => [
+            ...systemLines(index),
             <div
-              key={`${message.createdAt}:${message.author}`}
+              key={`${message.createdAt}:${message.author}:${index}`}
               className={
                 message.author === 'CUSTOMER' ? 'bubble bubble-mine' : 'bubble bubble-theirs'
               }
@@ -177,8 +191,9 @@ function Conversation({ initial }: { initial: MiniAppTicketDetail }) {
               </small>
               {message.text}
               {message.hasAttachment && <small>{t('miniapp.ticket_attachment')}</small>}
-            </div>
-          ))}
+            </div>,
+          ])}
+          {systemLines(ticket.messages.length)}
         </div>
       </Card>
       {ticket.status === 'CLOSED' ? (

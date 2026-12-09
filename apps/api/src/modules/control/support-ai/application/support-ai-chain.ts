@@ -265,6 +265,8 @@ export class SupportAiChain {
     let skippedBlind = 0;
     let last: SupportAiChainResult | null = null;
 
+    const configuredProviders = [...new Set(steps.map(({ provider }) => provider))];
+    const knownCredentialValues = new Set<string>();
     for (const [index, step] of steps.entries()) {
       const adapter = this.deps.adapters.get(step.provider);
       const state = states.get(step.provider);
@@ -284,8 +286,19 @@ export class SupportAiChain {
         skippedBlind += 1;
         continue;
       }
-      const credential = await this.deps.credentials.read(scope, step.provider);
-      if (credential === null) continue;
+      // Each request is assembled anew. Screen other configured provider keys too, keeping
+      // earlier reads in scope when a credential rotates between a primary and fallback.
+      const currentCredentials = await Promise.all(
+        configuredProviders.map(
+          async (provider) =>
+            [provider, await this.deps.credentials.read(scope, provider)] as const,
+        ),
+      );
+      for (const [, current] of currentCredentials) {
+        if (current !== null) knownCredentialValues.add(current.apiKey);
+      }
+      const credential = currentCredentials.find(([provider]) => provider === step.provider)?.[1];
+      if (credential == null) continue;
       const messages =
         sight.seen.length > 0 && input.vision !== undefined
           ? input.vision.render(new Set(sight.seen))
@@ -296,6 +309,7 @@ export class SupportAiChain {
         { ...input.request, messages, model: step.model, timeoutMs: config.timeoutMs },
         'runtime',
         this.deps.formatMoney,
+        [...knownCredentialValues],
       );
       if (attempt === null) {
         return {
@@ -319,6 +333,7 @@ export class SupportAiChain {
 
       const imagesSent = 0;
       attempts += 1;
+      const callStartedAt = this.deps.clock.now();
       const started = this.wallMs();
       const answer = await attempt();
       const invalid =
@@ -340,7 +355,17 @@ export class SupportAiChain {
               },
             }
           : answer;
-      await this.recordRun(scope, input, step, index, this.wallMs() - started, outcome, invalid);
+      await this.recordRun(
+        scope,
+        input,
+        step,
+        index,
+        this.wallMs() - started,
+        outcome,
+        invalid,
+        imagesSent,
+        callStartedAt,
+      );
       // The breaker and the key's alert read what the PROVIDER did: an answer that is not a
       // decision still proves the key and the provider work.
       await this.observe(scope, step.provider, credential.keySetAt, answer);
@@ -521,6 +546,8 @@ export class SupportAiChain {
     latencyMs: number,
     outcome: SupportAiOutcome,
     invalid: DecisionValidationFailure | null,
+    imageCount: number,
+    callStartedAt: Date,
   ): Promise<void> {
     const usage = 'usage' in outcome && outcome.usage !== undefined ? outcome.usage : null;
     await this.deps.runs.record(scope, {
@@ -534,6 +561,17 @@ export class SupportAiChain {
       latencyMs,
       inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null,
+      usageDetail: usage,
+      imageCount,
+      callStartedAt,
+      channel:
+        input.operation === 'TEST_CONSOLE'
+          ? 'CONSOLE'
+          : input.operation === 'LEARNING_EXTRACT'
+            ? 'LEARNING'
+            : input.operation === 'AUTO_DECISION' && input.conversationId === null
+              ? 'TICKET'
+              : 'CHAT',
       outcome: outcome.outcome,
       failureCode: outcome.outcome === 'OK' || outcome.outcome === 'TIMEOUT' ? null : outcome.code,
       failure: supportAiFailureDetailOf(outcome),

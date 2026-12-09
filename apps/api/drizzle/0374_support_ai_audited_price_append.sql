@@ -1,0 +1,2 @@
+CREATE POLICY "support_ai_model_prices_append" ON "support_ai_model_prices" AS PERMISSIVE FOR INSERT TO public WITH CHECK ((SELECT nexa_rls_system_path())
+        AND (SELECT current_setting('app.system_reason', true)) = 'append reviewed support AI price version');

@@ -1,5 +1,6 @@
 import {
   BUSINESS_MESSAGE_TEXT_MAX,
+  foldCustomerText,
   SUPPORT_AI_ACCOUNT_REVIEW_TOPICS,
   SUPPORT_AI_GENERAL_TOPICS,
   SUPPORT_AI_HANDOFF_TOPICS,
@@ -387,27 +388,7 @@ const MONEY_DISPUTE_TERMS: readonly RegExp[] = [
   ...PAID_NOT_RECEIVED_TERMS,
 ];
 
-/** The text a customer typed, folded so a spelling or joiner variant matches the same term. */
-export function foldCustomerText(text: string, preserveLineBreaks = false): string {
-  return (
-    text
-      // NFKD then no combining marks: Persian diacritics and a Latin accent («réfund») alike.
-      .normalize('NFKD')
-      .replace(/\p{M}/gu, '')
-      .normalize('NFC')
-      .toLowerCase()
-      .replace(/[\u064A\u0649]/gu, '\u06CC')
-      .replace(/\u0643/gu, '\u06A9')
-      .replace(/\u0629/gu, '\u0647')
-      .replace(/[\u0623\u0625\u0671]/gu, '\u0627')
-      .replace(/\u0640/gu, '')
-      // B2: a ZWNJ separates the parts of a compound («کیف‌پولم», «پس‌بدید»): it becomes a space,
-      // so a term at the start of a part still starts a word. Other zero-width marks go.
-      .replace(/\u200C/gu, ' ')
-      .replace(/[\u200B\u200D-\u200F\u2060\uFEFF]/gu, '')
-      .replace(/\s+/gu, (space) => (preserveLineBreaks && /[\r\n]/u.test(space) ? '\n' : ' '))
-  );
-}
+export { foldCustomerText } from '@nexa/contracts';
 
 /**
  * Whether a customer's text is about money that went wrong (Phase 4 PR-1: refund, dispute,
@@ -462,7 +443,10 @@ export function autoHumanRequestGuard(customerTexts: readonly (string | null)[])
       text.trim() === quote ? quote.slice(1, -1) : ' ',
     );
     // Preserve starts of lines for direct commands. Phrase whitespace also accepts line wraps.
-    return foldCustomerText(unquoted, true)
+    return unquoted
+      .split(/[^\S\r\n]*(?:\r\n|\r|\n)\s*/u)
+      .map(foldCustomerText)
+      .join('\n')
       .split(/[.!?؟؛،,;]+/u)
       .some((clause) => {
         return HUMAN_REQUEST_TERMS.some((term) =>

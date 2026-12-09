@@ -78,11 +78,12 @@ import {
 import { ErrorRef } from '../ui/technical-details';
 import { ReadinessCard } from './support-ai-readiness';
 import {
-  geminiUsageEstimate,
+  supportUsageEstimate,
   SUPPORT_AI_KNOWN_MODELS,
   SUPPORT_AI_OTHER_MODEL,
 } from './support-ai-models';
 import { TestConsoleCard } from './support-ai-console';
+import { SupportAiPriceCard } from './support-ai-prices';
 
 /**
  * TB4 — the support AI's settings (ADR-0034 §8): the mode, the provider chain, the bounds,
@@ -224,10 +225,12 @@ function Dash() {
 export function SupportAiPage({
   denied,
   mayAutoReply,
+  mayManagePrices = false,
   maySearchCustomers = false,
 }: {
   denied: boolean;
   mayAutoReply: boolean;
+  mayManagePrices?: boolean;
   /** `users.view` and `users.search`: the test console may pick a real customer. */
   maySearchCustomers?: boolean;
 }) {
@@ -290,6 +293,14 @@ export function SupportAiPage({
                 },
                 // The usage table needs the width: a row of its own.
                 { key: 'usage', main: <UsageCard /> },
+                ...(mayManagePrices
+                  ? [
+                      {
+                        key: 'prices',
+                        main: <SupportAiPriceCard providerLabels={SUPPORT_AI_PROVIDER_LABELS} />,
+                      },
+                    ]
+                  : []),
               ]}
             />
             <Disclosure size="sm" summary={t('web.sai_about_fold')}>
@@ -1467,6 +1478,13 @@ function UsageCard() {
   const usage = useQuery({ queryKey: ['support-ai-usage'], queryFn: fetchSupportAiUsage });
   type Row = SupportAiUsageResponse['rows'][number];
   const rows = usage.data?.rows ?? [];
+  const channels = {
+    CHAT: 'web.sai_usage_chat',
+    TICKET: 'web.sai_usage_ticket',
+    CONSOLE: 'web.sai_operation_test_console',
+    LEARNING: 'web.sai_operation_learning_extract',
+    PROBE: 'web.sai_operation_connection_test',
+  } as const;
   const columns: readonly Column<Row>[] = [
     {
       key: 'provider',
@@ -1478,6 +1496,11 @@ function UsageCard() {
       key: 'operation',
       header: t('web.sai_operation'),
       render: (row) => t(OPERATION_LABELS[row.operation]),
+    },
+    {
+      key: 'channel',
+      header: t('web.sai_usage_channel'),
+      render: (row) => (row.channel == null ? '—' : t(channels[row.channel])),
     },
     { key: 'calls', header: t('web.sai_calls'), render: (row) => <Num value={row.calls} /> },
     {
@@ -1498,7 +1521,22 @@ function UsageCard() {
     {
       key: 'cost',
       header: t('web.sai_cost_estimate'),
-      render: (row) => <Ltr>{geminiUsageEstimate(row) ?? '—'}</Ltr>,
+      render: (row) => {
+        const estimate = supportUsageEstimate(row.estimatedCostMicros);
+        if (estimate === null) return '—';
+        return (
+          <>
+            <Ltr>{estimate}</Ltr>
+            {row.pricedCalls !== undefined && row.pricedCalls < row.calls && (
+              <span className="muted">
+                {' '}
+                · {t('web.sai_cost_partial')} <Num value={row.pricedCalls} /> /{' '}
+                <Num value={row.calls} />
+              </span>
+            )}
+          </>
+        );
+      },
     },
     {
       key: 'latency',
@@ -1524,7 +1562,7 @@ function UsageCard() {
           caption={t('web.sai_usage')}
           columns={columns}
           rows={rows}
-          rowKey={(row) => `${row.provider}:${row.model}:${row.operation}`}
+          rowKey={(row) => `${row.provider}:${row.model}:${row.operation}:${row.channel ?? ''}`}
           dense
         />
       </StateSwitch>

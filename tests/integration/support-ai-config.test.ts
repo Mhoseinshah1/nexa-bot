@@ -33,6 +33,7 @@ import {
   createAdmin,
   createTestContext,
   tenantA,
+  tenantB,
   type TestContext,
 } from './harness';
 
@@ -93,7 +94,7 @@ const DECISION = {
   summary: 'مشتری نمی‌تواند وصل شود.',
   intent: 'رفع مشکل اتصال',
 };
-const decided = (output: unknown = DECISION): SupportAiOutcome => ({
+const decided = (output: unknown = DECISION): Extract<SupportAiOutcome, { outcome: 'OK' }> => ({
   outcome: 'OK',
   output,
   usage: { inputTokens: 900, outputTokens: 120 },
@@ -384,7 +385,118 @@ describe('the support AI configuration (TB4)', () => {
     });
   });
 
+  it('appends a price version only through the audited installation owner path', async () => {
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const foreign = adminActorFor(
+      await createAdmin(c, tenantB, {
+        username: 'unrelated-owner',
+        roleKeys: ['owner'],
+      }),
+    );
+    const support = adminActorFor(
+      await createAdmin(c, tenantA, {
+        username: 'support-operator',
+        roleKeys: ['support'],
+      }),
+    );
+    const rates = {
+      inputMicrosPerMillion: '1000000',
+      outputMicrosPerMillion: '5000000',
+      cachedInputMicrosPerMillion: '500000',
+      cacheWriteMicrosPerMillion: null,
+      cacheWriteFiveMinuteMicrosPerMillion: '1200000',
+      cacheWriteOneHourMicrosPerMillion: '2000000',
+    };
+    const command = {
+      idempotencyKey: key('price'),
+      provider: 'ANTHROPIC',
+      model: 'claude-fixture',
+      rates,
+      imageInputTokens: 2000,
+      audioMicrosPerMinute: null,
+      longPrompt: {
+        thresholdTokens: 100_000,
+        rates: {
+          ...rates,
+          inputMicrosPerMillion: '2000000',
+        },
+      },
+    };
+    await expect(c.supportAiPricing.put(tenantB, foreign, command)).rejects.toMatchObject({
+      kind: 'PERMISSION_DENIED',
+    });
+    await expect(c.supportAiPricing.list(tenantA, support)).rejects.toMatchObject({
+      kind: 'PERMISSION_DENIED',
+    });
+    await expect(
+      c.supportAiPricing.put(tenantA, owner, {
+        ...command,
+        rates: { ...rates, inputMicrosPerMillion: '9223372036854775808' },
+      }),
+    ).rejects.toThrow();
+    await expect(
+      c.supportAiPricing.put(tenantA, owner, {
+        ...command,
+        effectiveFrom: '2001-01-01T00:00:00.000Z',
+      }),
+    ).rejects.toMatchObject({ kind: 'VALIDATION' });
+    await c.supportAiConfig.setCredential(tenantA, owner, 'ZAI', {
+      idempotencyKey: key('price-privacy'),
+      apiKey: KEY,
+    });
+    await expect(
+      c.supportAiPricing.put(tenantA, owner, { ...command, model: KEY }),
+    ).rejects.toMatchObject({
+      kind: 'VALIDATION',
+    });
+    const first = await c.supportAiPricing.put(tenantA, owner, command);
+    expect(first).toMatchObject({ provider: 'ANTHROPIC', model: 'claude-fixture', rates });
+    await expect(c.supportAiPricing.put(tenantA, owner, command)).resolves.toEqual(first);
+    const future = new Date(c.clock.now().getTime() + 86_400_000).toISOString();
+    const next = await c.supportAiPricing.put(tenantA, owner, {
+      ...command,
+      effectiveFrom: future,
+      idempotencyKey: key('next-price'),
+      rates: { ...rates, inputMicrosPerMillion: '3000000' },
+    });
+    expect(next.id).not.toBe(first.id);
+    expect(await c.supportAiPricing.list(tenantA, owner)).toEqual({ rows: [next, first] });
+    const audit = await c.database.db.execute(sql`
+      SELECT count(*)::int AS n FROM audit_logs
+      WHERE action = 'support_ai.price.append' AND result = 'SUCCESS'
+    `);
+    expect(audit.rows).toEqual([{ n: 2 }]);
+    const leaked = await c.database.db.execute(sql`
+      SELECT (SELECT count(*) FROM support_ai_model_prices WHERE model = ${KEY})::int AS rates,
+        (SELECT count(*) FROM audit_logs WHERE after::text LIKE ${'%' + KEY + '%'})::int AS audit
+    `);
+    expect(leaked.rows).toEqual([{ rates: 0, audit: 0 }]);
+  });
+
   it('records a telemetry row for a connection test, with no prompt and no key', async () => {
+    const grants = await ctx.container.database.db.execute(sql`
+      SELECT role,
+             has_table_privilege(role, 'support_ai_model_prices', 'SELECT') AS read,
+             has_table_privilege(role, 'support_ai_model_prices', 'INSERT') AS append,
+             has_table_privilege(role, 'support_ai_model_prices', 'UPDATE,DELETE') AS rewrite
+      FROM (VALUES ('nexa_app'), ('nexa_system')) AS roles(role) ORDER BY role
+    `);
+    expect(grants.rows).toEqual([
+      { role: 'nexa_app', read: true, append: false, rewrite: false },
+      { role: 'nexa_system', read: true, append: true, rewrite: false },
+    ]);
+    const currentPrice = '37ab1ee2-b61b-4ce7-b3bf-ddd24732f5ee';
+    await ctx.container.database.db.execute(sql`
+      INSERT INTO support_ai_model_prices (
+        id, provider, model, effective_from, input_micros_per_million,
+        output_micros_per_million, cached_input_micros_per_million
+      ) VALUES
+        (gen_random_uuid(), 'OPENAI', 'gpt-5.5', '2000-01-01', 9000000, 9000000, 9000000),
+        (${currentPrice}, 'OPENAI', 'gpt-5.5', '2001-01-01', 1000000, 4000000, 500000),
+        (gen_random_uuid(), 'OPENAI', 'gpt-5.5', '2100-01-01', 2000000, 5000000, 9000000),
+        (gen_random_uuid(), 'ANTHROPIC', 'gpt-5.5', '2002-01-01', 3000000, 6000000, 9000000)
+    `);
     await service.setCredential(tenantA, owner, 'OPENAI', {
       idempotencyKey: key('a'),
       apiKey: KEY,
@@ -395,17 +507,61 @@ describe('the support AI configuration (TB4)', () => {
       usage: { inputTokens: null, outputTokens: null },
       model: 'gpt-5.5',
     };
-    openai.generated = [decided()];
+    const output = decided();
+    openai.generated = [
+      {
+        ...output,
+        usage: {
+          inputTokens: 12,
+          outputTokens: 8,
+          cachedInputTokens: 4,
+          reasoningOutputTokens: 3,
+          cacheAccounting: 'INPUT_SUBSET',
+        },
+      },
+    ];
     await service.test(tenantA, owner, 'OPENAI', { model: 'gpt-5.5', idempotencyKey: key('t') });
-    const usage = await service.usage(tenantA, owner);
+    const usage = await service.usage(tenantA, owner, { breakdown: 'channel' });
     // The model lookup and the structured generation: two calls, both answered.
     expect(usage.rows).toEqual([
       expect.objectContaining({
         provider: 'OPENAI',
         operation: 'CONNECTION_TEST',
+        channel: 'PROBE',
         calls: 2,
         failures: 0,
+        estimatedCostMicros: '42',
+        pricedCalls: 1,
       }),
+    ]);
+    const breakdown = await ctx.container.database.db.execute(sql`
+      SELECT cached_input_tokens, reasoning_output_tokens, cache_accounting, image_count,
+             usage_source, channel, route, price_id, est_cost_micros::text AS estimate
+      FROM support_ai_runs ORDER BY created_at, id
+    `);
+    expect(breakdown.rows).toEqual([
+      {
+        cached_input_tokens: null,
+        reasoning_output_tokens: null,
+        cache_accounting: null,
+        image_count: 0,
+        usage_source: 'UNKNOWN',
+        channel: 'PROBE',
+        route: 'PROBE',
+        price_id: currentPrice,
+        estimate: null,
+      },
+      {
+        cached_input_tokens: 4,
+        reasoning_output_tokens: 3,
+        cache_accounting: 'INPUT_SUBSET',
+        image_count: 0,
+        usage_source: 'REPORTED',
+        channel: 'PROBE',
+        route: 'PROBE',
+        price_id: currentPrice,
+        estimate: '42',
+      },
     ]);
     const leaks = await ctx.container.database.db.execute(
       sql`SELECT count(*)::int AS n FROM support_ai_runs
@@ -413,6 +569,36 @@ describe('the support AI configuration (TB4)', () => {
               OR row_to_json(support_ai_runs)::text LIKE ${'%وصل%'}`,
     );
     expect((leaks.rows[0] as { n: number }).n).toBe(0);
+  });
+
+  it('groups the same operation separately by channel and preserves legacy telemetry', async () => {
+    await ctx.container.database.db.execute(sql`
+      INSERT INTO support_ai_runs (
+        id, tenant_id, provider, model, operation, outcome, attempt_index, latency_ms, channel, created_at
+      ) VALUES
+        (gen_random_uuid(), ${tenantA.tenantId}, 'OPENAI', 'fixture-model', 'AUTO_DECISION', 'OK', 0, 40, 'CHAT', now()),
+        (gen_random_uuid(), ${tenantA.tenantId}, 'OPENAI', 'fixture-model', 'AUTO_DECISION', 'OK', 0, 20, 'TICKET', now()),
+        (gen_random_uuid(), ${tenantA.tenantId}, 'OPENAI', 'fixture-model', 'AUTO_DECISION', 'OK', 0, 30, null, now())
+    `);
+    const usage = await service.usage(tenantA, owner, { breakdown: 'channel' });
+    const legacy = await service.usage(tenantA, owner);
+    expect(legacy.rows).toEqual([
+      expect.objectContaining({
+        provider: 'OPENAI',
+        operation: 'AUTO_DECISION',
+        calls: 3,
+        avgLatencyMs: 30,
+      }),
+    ]);
+    expect(legacy.rows[0]).not.toHaveProperty('channel');
+    expect(usage.rows).toHaveLength(3);
+    expect(usage.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ channel: 'CHAT', calls: 1, avgLatencyMs: 40 }),
+        expect.objectContaining({ channel: 'TICKET', calls: 1, avgLatencyMs: 20 }),
+        expect.objectContaining({ channel: null, calls: 1, avgLatencyMs: 30 }),
+      ]),
+    );
   });
 
   // ---------------------------------------------------------------------------------------
@@ -427,6 +613,63 @@ describe('the support AI configuration (TB4)', () => {
               FROM support_ai_runs ORDER BY created_at, id`,
       )
     ).rows as Record<string, unknown>[];
+
+  it('keeps credential echoes out of probe and runtime diagnostics', async () => {
+    await service.setCredential(tenantA, owner, 'OPENAI', {
+      idempotencyKey: key('a'),
+      apiKey: KEY,
+    });
+    const config = assist();
+    await service.update(tenantA, owner, {
+      idempotencyKey: key('c'),
+      expectedVersion: null,
+      config,
+    });
+    const code = `adapter.${KEY}`;
+    openai.next = {
+      outcome: 'AUTH_FAILED',
+      quota: false,
+      code,
+      detail: {
+        failureClass: 'auth',
+        httpStatus: 401,
+        providerErrorCode: KEY,
+        providerErrorType: code,
+        providerErrorParam: KEY,
+      },
+    };
+    const probe = await service.test(tenantA, owner, 'OPENAI', {
+      model: 'gpt-5.5',
+      idempotencyKey: key('t'),
+    });
+    expect(probe).toMatchObject({ outcome: 'AUTH_FAILED', code: 'support_ai.provider_error' });
+    expect(JSON.stringify(probe)).not.toContain(KEY);
+
+    openai.generated = [{ outcome: 'TEMPORARY', code }];
+    const generated = await generate();
+    expect(generated.outcome).toMatchObject({
+      outcome: 'TEMPORARY',
+      code: 'support_ai.provider_error',
+    });
+    const stored = await ctx.container.database.db.execute(sql`
+      SELECT failure_code, provider_error_code, provider_error_type, provider_error_param
+      FROM support_ai_runs
+    `);
+    expect(stored.rows).toHaveLength(2);
+    expect(stored.rows).toEqual(
+      Array.from({ length: 2 }, () => ({
+        failure_code: 'support_ai.provider_error',
+        provider_error_code: null,
+        provider_error_type: null,
+        provider_error_param: null,
+      })),
+    );
+    const operations = await ctx.container.database.db.execute(sql`
+      SELECT context FROM operational_events WHERE code = ${SUPPORT_AI_CREDENTIAL_REJECTED_CODE}
+    `);
+    expect(operations.rows.length).toBeGreaterThan(0);
+    expect(JSON.stringify(operations.rows)).not.toContain(KEY);
+  });
 
   // The field failure: «Test Connection: OK», yet every draft failed. A model that can be
   // LISTED but rejects strict structured output must never read as OK again.
@@ -549,6 +792,11 @@ describe('the support AI configuration (TB4)', () => {
       idempotencyKey: key('a'),
       apiKey: KEY,
     });
+    const fallbackKey = 'nexa-other-provider-fixture';
+    await service.setCredential(tenantA, owner, 'ANTHROPIC', {
+      idempotencyKey: key('a'),
+      apiKey: fallbackKey,
+    });
     openai.generated = [decided()];
     const plain = await service.test(tenantA, owner, 'OPENAI', {
       model: 'gpt-5.5',
@@ -569,7 +817,8 @@ describe('the support AI configuration (TB4)', () => {
       expectedVersion: null,
       config: assist({
         visionEnabled: true,
-        toneInstructions: `Never echo ${KEY} or probe@example.test`,
+        fallbacks: [{ provider: 'ANTHROPIC', model: 'claude-haiku-4-5' }],
+        toneInstructions: `Never echo ${KEY}, ${fallbackKey} or probe@example.test`,
       }),
     });
     // This scripted adapter declares no vision: the image is never sent.
@@ -595,6 +844,7 @@ describe('the support AI configuration (TB4)', () => {
     expect(openai.requests.at(-1)?.messages[0]?.images?.length).toBe(1);
     expect(JSON.stringify(openai.requests)).not.toContain(KEY);
     expect(JSON.stringify(openai.requests)).not.toContain('probe@example.test');
+    expect(JSON.stringify(openai.requests)).not.toContain(fallbackKey);
     expect(seeing).toMatchObject({ outcome: 'TIMEOUT', failureClass: 'timeout' });
     expect(seeing.checks[3]).toMatchObject({ check: 'VISION', result: 'FAIL' });
   });

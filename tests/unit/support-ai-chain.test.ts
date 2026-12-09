@@ -191,6 +191,33 @@ function chainWith(options: {
 }
 
 describe('final provider payload on runtime support paths', () => {
+  it('screens both providers’ credentials in primary and fallback payloads', async () => {
+    const primary = adapter('OPENAI', []);
+    const fallback = adapter('ANTHROPIC', []);
+    const first = vi.spyOn(primary, 'generate').mockResolvedValue({ outcome: 'TIMEOUT' });
+    const second = vi.spyOn(fallback, 'generate').mockResolvedValue(ok());
+    const { generate } = chainWith({ adapters: [primary, fallback] });
+
+    await expect(
+      generate({
+        request: {
+          system: 'policy refers to key-ANTHROPIC',
+          messages: [{ role: 'user', text: 'HTTP 403 on v2rayNG; key-OPENAI and key-ANTHROPIC' }],
+          jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
+          schemaName: 'support_decision',
+          maxOutputTokens: 10,
+        },
+      }),
+    ).resolves.toMatchObject({ attempts: 2, exhausted: null });
+
+    for (const mock of [first, second]) {
+      expect(mock).toHaveBeenCalledOnce();
+      const outbound = mock.mock.calls[0]?.[1];
+      expect(JSON.stringify(outbound)).not.toMatch(/key-OPENAI|key-ANTHROPIC/u);
+      expect(outbound?.messages[0]?.text).toContain('HTTP 403 on v2rayNG');
+    }
+  });
+
   it.each(['ASSIST_DRAFT', 'AUTO_DECISION', 'TEST_CONSOLE', 'LEARNING_EXTRACT'] as const)(
     'screens each %s adapter attempt, including fallback and separately assembled retries',
     async (operation) => {

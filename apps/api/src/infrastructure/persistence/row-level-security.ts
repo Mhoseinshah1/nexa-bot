@@ -67,6 +67,16 @@ BEGIN
   END IF;
   GRANT USAGE ON SCHEMA public TO ${APP_ROLE}, ${SYSTEM_ROLE};
   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${APP_ROLE}, ${SYSTEM_ROLE};
+  IF to_regclass('public.support_ai_model_prices') IS NOT NULL THEN
+    REVOKE INSERT, UPDATE, DELETE ON public.support_ai_model_prices FROM ${APP_ROLE}, ${SYSTEM_ROLE};
+    IF EXISTS (
+      SELECT 1 FROM pg_policy
+      WHERE polrelid = 'public.support_ai_model_prices'::regclass
+        AND polname = 'support_ai_model_prices_append'
+    ) THEN
+      GRANT INSERT ON public.support_ai_model_prices TO ${SYSTEM_ROLE};
+    END IF;
+  END IF;
   GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}, ${SYSTEM_ROLE};
   ALTER DEFAULT PRIVILEGES IN SCHEMA public
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${APP_ROLE}, ${SYSTEM_ROLE};

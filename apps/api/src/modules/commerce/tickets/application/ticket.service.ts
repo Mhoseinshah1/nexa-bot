@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  classifyTicketReply,
   COMMERCE_ERROR_CODES,
   PLATFORM_ERROR_CODES,
   TICKET_ATTACHMENT_FILE_NAME_MAX_LENGTH,
@@ -487,6 +488,10 @@ export class TicketService {
             body: content.body,
             systemEvent: null,
             attachment: content.attachment,
+            intent: classifyTicketReply({
+              text: content.body,
+              hasAttachment: content.attachment !== null,
+            }),
             idempotencyKey: input.idempotencyKey,
             requestHash,
             now,
@@ -1501,6 +1506,14 @@ export class TicketService {
         body: input.body,
         systemEvent: null,
         attachment: input.attachment,
+        ...(input.senderType === 'CUSTOMER'
+          ? {
+              intent: classifyTicketReply({
+                text: input.body,
+                hasAttachment: input.attachment !== null,
+              }),
+            }
+          : {}),
         idempotencyKey: input.idempotencyKey,
         requestHash: input.requestHash,
         now,

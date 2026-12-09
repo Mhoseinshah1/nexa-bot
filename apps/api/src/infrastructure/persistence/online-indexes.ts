@@ -43,6 +43,12 @@ export interface OnlineIndex {
 
 export const ONLINE_INDEXES: readonly OnlineIndex[] = [
   {
+    name: 'tickets_resolution_candidate_idx',
+    definition:
+      'ON "tickets" ("tenant_id","resolution_signal_at") WHERE status = \'WAITING_FOR_CUSTOMER\' AND resolution_signal IS NOT NULL',
+  },
+
+  {
     // The panel pagination keyset: `(tenant_id, created_at, id)` filtered to
     // the live list, which is exactly what `pageKeysQuery` walks. Serves it as
     // an index-only scan with the `ROW(created_at, id) > ROW(...)`

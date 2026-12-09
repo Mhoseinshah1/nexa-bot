@@ -37,13 +37,14 @@ export function prepareProviderAttempt(
   request: SupportAiRequest,
   kind: 'text' | 'runtime' | 'synthetic-capability' = 'text',
   formatMoney?: ProviderMoneyFormatter,
+  additionalKnownValues: readonly string[] = [],
 ): (() => Promise<SupportAiOutcome>) | null {
   const knownSchema =
     (request.schemaName === 'support_decision' &&
       request.jsonSchema === SUPPORT_AI_DECISION_JSON_SCHEMA) ||
     (request.schemaName === 'support_learning_candidate' &&
       request.jsonSchema === SUPPORT_LEARNING_EXTRACTION_JSON_SCHEMA);
-  const known = [credential.apiKey];
+  const known = [...new Set([credential.apiKey, ...additionalKnownValues])];
   if (
     !knownSchema ||
     !providerModelIsSafe(request.model) ||
@@ -97,8 +98,9 @@ export function prepareProviderConnectionTest(
   credential: SupportAiCredential,
   model: string,
   timeoutMs: number,
+  additionalKnownValues: readonly string[] = [],
 ): (() => Promise<SupportAiOutcome>) | null {
-  const known = [credential.apiKey];
+  const known = [...new Set([credential.apiKey, ...additionalKnownValues])];
   if (!providerModelIsSafe(model) || providerTextContainsKnownValue(model, known)) return null;
   return async () =>
     safeProviderOutcome(await adapter.testConnection(credential, model, timeoutMs), model, known);
@@ -115,16 +117,23 @@ function safeProviderOutcome(
       ? outcome
       : { ...outcome, model: requestedModel };
   }
-  if (outcome.detail === undefined) return outcome;
   const safeToken = (token: string | null) =>
-    token !== null && screenProviderText(token, known).detected ? null : token;
+    token !== null &&
+    (providerTextContainsKnownValue(token, known) || screenProviderText(token, known).detected)
+      ? null
+      : token;
+  const coded =
+    'code' in outcome && safeToken(outcome.code) === null
+      ? { ...outcome, code: 'support_ai.provider_error' }
+      : outcome;
+  if (coded.detail === undefined) return coded;
   return {
-    ...outcome,
+    ...coded,
     detail: {
-      ...outcome.detail,
-      providerErrorCode: safeToken(outcome.detail.providerErrorCode),
-      providerErrorType: safeToken(outcome.detail.providerErrorType),
-      providerErrorParam: safeToken(outcome.detail.providerErrorParam),
+      ...coded.detail,
+      providerErrorCode: safeToken(coded.detail.providerErrorCode),
+      providerErrorType: safeToken(coded.detail.providerErrorType),
+      providerErrorParam: safeToken(coded.detail.providerErrorParam),
     },
   };
 }

@@ -5,6 +5,7 @@ import {
   MINIAPP_API_PREFIX,
   MINIAPP_ERROR_CODES,
   MINIAPP_ROUTES,
+  TICKET_SYSTEM_EVENTS,
   errors,
   fromWire,
   isNexaError,
@@ -490,21 +491,34 @@ export class MiniAppAccountController {
       TICKET_MESSAGES_SHOWN,
     );
     if (found === null) throw notFound();
+    const messages: MiniAppTicketDetail['messages'] = [];
+    const systemUpdates: NonNullable<MiniAppTicketDetail['systemUpdates']> = [];
+    for (const message of found.messages) {
+      if (message.senderType === 'SYSTEM') {
+        if (!TICKET_SYSTEM_EVENTS.some((known) => known === message.systemEvent)) {
+          systemUpdates.push({
+            beforeMessage: messages.length,
+            createdAt: message.createdAt.toISOString(),
+          });
+        }
+        continue;
+      }
+      messages.push({
+        author:
+          message.senderType === 'CUSTOMER'
+            ? 'CUSTOMER'
+            : message.senderType === 'AI'
+              ? 'AI'
+              : 'SUPPORT',
+        text: message.body,
+        hasAttachment: message.attachment !== null || found.filed.has(message.id),
+        createdAt: message.createdAt.toISOString(),
+      });
+    }
     return {
       ...ticketSummary(found.ticket),
-      messages: found.messages
-        .filter((message) => message.senderType !== 'SYSTEM')
-        .map((message) => ({
-          author:
-            message.senderType === 'CUSTOMER'
-              ? ('CUSTOMER' as const)
-              : message.senderType === 'AI'
-                ? ('AI' as const)
-                : ('SUPPORT' as const),
-          text: message.body,
-          hasAttachment: message.attachment !== null || found.filed.has(message.id),
-          createdAt: message.createdAt.toISOString(),
-        })),
+      messages,
+      ...(systemUpdates.length === 0 ? {} : { systemUpdates }),
     };
   }
 }

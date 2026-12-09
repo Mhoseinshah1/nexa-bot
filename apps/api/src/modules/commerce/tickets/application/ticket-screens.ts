@@ -3,7 +3,6 @@ import {
   type TemplateKey,
   type TenantContext,
   type TicketStatus,
-  type TicketSystemEvent,
 } from '@nexa/contracts';
 import type { TemplateResolver } from '../../../control/templates/application/template-resolver.js';
 import type { TicketMessageRecord } from './ports.js';
@@ -15,7 +14,7 @@ const STATUS_KEYS: Readonly<Record<TicketStatus, TemplateKey>> = {
   CLOSED: 'bot.ticket.status_closed',
 };
 
-const SYSTEM_KEYS: Readonly<Record<TicketSystemEvent, TemplateKey>> = {
+const SYSTEM_KEYS: Readonly<Record<string, TemplateKey | undefined>> = {
   CLOSED_BY_CUSTOMER: 'bot.ticket.line_closed_by_customer',
   CLOSED_BY_SUPPORT: 'bot.ticket.line_closed_by_support',
   REOPENED_BY_SUPPORT: 'bot.ticket.line_reopened',
@@ -57,9 +56,13 @@ export class TicketScreenComposer {
       if (message.senderType === 'SYSTEM') {
         if (message.systemEvent === null) continue;
         lines.push(
-          await this.templates.render(scope, SYSTEM_KEYS[message.systemEvent], {
-            at: message.createdAt,
-          }),
+          await this.templates.render(
+            scope,
+            SYSTEM_KEYS[message.systemEvent] ?? 'bot.ticket.line_system',
+            {
+              at: message.createdAt,
+            },
+          ),
         );
         continue;
       }

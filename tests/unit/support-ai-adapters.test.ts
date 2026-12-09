@@ -243,7 +243,12 @@ function geminiAnswer(text: string, finishReason = 'STOP'): Fixture {
           content: { parts: [{ text: 'Internal reasoning', thought: true }, { text }] },
         },
       ],
-      usageMetadata: { promptTokenCount: 120, candidatesTokenCount: 12, thoughtsTokenCount: 18 },
+      usageMetadata: {
+        promptTokenCount: 120,
+        cachedContentTokenCount: 10,
+        candidatesTokenCount: 12,
+        thoughtsTokenCount: 18,
+      },
     },
   };
 }
@@ -433,7 +438,13 @@ describe('provider-specific wire details', () => {
     expect(answer).toMatchObject({
       outcome: 'OK',
       output: decision,
-      usage: { inputTokens: 120, outputTokens: 30 },
+      usage: {
+        inputTokens: 120,
+        outputTokens: 30,
+        cachedInputTokens: 10,
+        reasoningOutputTokens: 18,
+        cacheAccounting: 'INPUT_SUBSET',
+      },
     });
     const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(
@@ -637,5 +648,127 @@ describe('the AI HTTP sink', () => {
       /inside a database transaction/u,
     );
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('reported cache and reasoning usage', () => {
+  it('distinguishes included OpenAI counts from separate Anthropic billed input', async () => {
+    const open = openAiWire.ok(decision);
+    const openAi = new OpenAiAdapter({
+      fetch: fetchAnswering({
+        ...open,
+        body: {
+          ...(open.body as object),
+          usage: {
+            prompt_tokens: 120,
+            completion_tokens: 30,
+            prompt_tokens_details: { cached_tokens: 50 },
+            completion_tokens_details: { reasoning_tokens: 20 },
+          },
+        },
+      }),
+    });
+    const anth = anthropicWire.ok(decision);
+    const anthropic = new AnthropicAdapter({
+      fetch: fetchAnswering({
+        ...anth,
+        body: {
+          ...(anth.body as object),
+          usage: {
+            input_tokens: 200,
+            output_tokens: 40,
+            cache_read_input_tokens: 500,
+            cache_creation_input_tokens: 100,
+            cache_creation: { ephemeral_5m_input_tokens: 70, ephemeral_1h_input_tokens: 30 },
+          },
+        },
+      }),
+    });
+    const credential = { apiKey: KEY, region: null } as const;
+    expect(
+      await openAi.generate(credential, { ...request, model: 'gpt-4.1', timeoutMs: 2000 }),
+    ).toMatchObject({
+      outcome: 'OK',
+      usage: {
+        inputTokens: 120,
+        outputTokens: 30,
+        cachedInputTokens: 50,
+        reasoningOutputTokens: 20,
+        cacheAccounting: 'INPUT_SUBSET',
+      },
+    });
+    expect(
+      await anthropic.generate(credential, {
+        ...request,
+        model: 'claude-sonnet-5-5',
+        timeoutMs: 2000,
+      }),
+    ).toMatchObject({
+      outcome: 'OK',
+      usage: {
+        inputTokens: 200,
+        outputTokens: 40,
+        cachedInputTokens: 500,
+        cacheWriteInputTokens: 100,
+        cacheWriteFiveMinuteTokens: 70,
+        cacheWriteOneHourTokens: 30,
+        cacheAccounting: 'SEPARATE_INPUT',
+      },
+    });
+  });
+
+  it.each([
+    { cache_creation: { ephemeral_1h_input_tokens: 10 } },
+    {
+      cache_creation_input_tokens: 10,
+      cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 12 },
+    },
+  ])('marks explicitly incomplete Anthropic cache evidence unknown for pricing', async (cache) => {
+    const response = anthropicWire.ok(decision);
+    const adapter = new AnthropicAdapter({
+      fetch: fetchAnswering({
+        ...response,
+        body: {
+          ...(response.body as object),
+          usage: { input_tokens: 10, output_tokens: 5, ...cache },
+        },
+      }),
+    });
+    const outcome = await adapter.generate(
+      { apiKey: KEY, region: null },
+      { ...request, model: 'claude-sonnet-5-5', timeoutMs: 2000 },
+    );
+    expect(outcome).toMatchObject({
+      outcome: 'OK',
+      usage: { inputTokens: 10, outputTokens: 5, incompleteCacheUsage: true },
+    });
+  });
+
+  it('leaves unsafe, negative and impossible subset counts unknown', async () => {
+    const open = openAiWire.ok(decision);
+    const openAi = new OpenAiAdapter({
+      fetch: fetchAnswering({
+        ...open,
+        body: {
+          ...(open.body as object),
+          usage: {
+            prompt_tokens: 120,
+            completion_tokens: 2_147_483_648,
+            prompt_tokens_details: { cached_tokens: 121 },
+            completion_tokens_details: { reasoning_tokens: -1 },
+          },
+        },
+      }),
+    });
+    const outcome = await openAi.generate(
+      { apiKey: KEY, region: null },
+      { ...request, model: 'gpt-4.1', timeoutMs: 2000 },
+    );
+    expect(outcome).toMatchObject({
+      outcome: 'OK',
+      usage: { inputTokens: 120, outputTokens: null },
+    });
+    if (outcome.outcome !== 'OK') throw new Error('Expected the valid answer');
+    expect(outcome.usage).toEqual({ inputTokens: 120, outputTokens: null });
   });
 });

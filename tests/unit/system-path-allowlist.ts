@@ -13,6 +13,8 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   // Hosted renames by an entered installation owner are stored in the installation's audit log.
   // This projection matches the tenant-owned button and effective audit tenant, and returns labels.
   'reason: historical menu label projection',
+  // The installation owner's append-only rate history shares the same transaction as its audit.
+  'reason: append reviewed support AI price version',
   'DrizzleBackupPasswordStore.all',
   'DrizzleBackupPasswordStore.currentDecrypted',
   'DrizzleBackupRunRepository.active',

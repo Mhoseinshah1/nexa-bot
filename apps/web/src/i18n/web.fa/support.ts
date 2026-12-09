@@ -280,6 +280,7 @@ export const WEB_FA_SUPPORT = {
   'web.ticket_delivery_failed': 'ارسال ناموفق',
   'web.ticket_delivery_superseded': 'ارسال نشد',
   'web.ticket_delivery_none': 'بدون ارسال در تلگرام',
+  'web.ticket_system_generic': 'رویداد تیکت',
   'web.ticket_system_closed_by_customer': 'مشتری تیکت را بست',
   'web.ticket_system_escalated': 'گفتگوی تلگرام بیزینس به پشتیبانی سپرده شد',
   'web.ticket_escalations': 'از گفتگوی تلگرام بیزینس',

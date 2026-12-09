@@ -20,6 +20,7 @@ import {
   type SupportAiConfigInput,
   type SupportAiConfigResponse,
   type SupportAiOutcome,
+  type SupportAiUsageQuery,
   type SupportAiProvider,
   type SupportAiTestCheck,
   type SupportAiTestCheckView,
@@ -591,17 +592,29 @@ export class SupportAiConfigService {
       );
     }
     const { config } = await this.deps.configs.get(scope);
+    const otherProviders = new Set(
+      [config.primary, ...config.fallbacks].flatMap((step) =>
+        step === null || step.provider === provider ? [] : [step.provider],
+      ),
+    );
+    const others = await Promise.all(
+      [...otherProviders].map((other) => this.deps.credentials.read(scope, other)),
+    );
+    const knownCredentialValues = others.flatMap((other) => (other === null ? [] : [other.apiKey]));
     const accessAttempt = prepareProviderConnectionTest(
       adapter,
       credential,
       model,
       config.timeoutMs,
+      knownCredentialValues,
     );
     const generationAttempt = prepareProviderAttempt(
       adapter,
       credential,
       capabilityTestRequest(config, model, false),
       'runtime',
+      undefined,
+      knownCredentialValues,
     );
     const visionAttempt =
       config.visionEnabled && adapter.capabilities.vision
@@ -610,6 +623,8 @@ export class SupportAiConfigService {
             credential,
             capabilityTestRequest(config, model, true),
             'synthetic-capability',
+            undefined,
+            knownCredentialValues,
           )
         : null;
     if (accessAttempt === null || generationAttempt === null) {
@@ -675,7 +690,7 @@ export class SupportAiConfigService {
     } else if (!decided) {
       checks.push(notRun('VISION'));
     } else {
-      const seen = await this.probe(scope, provider, model, visionAttempt, strict);
+      const seen = await this.probe(scope, provider, model, visionAttempt, strict, 1);
       answers.push(seen.outcome);
       const view = checkView('VISION', seen);
       checks.push(
@@ -746,6 +761,7 @@ export class SupportAiConfigService {
     model: string,
     call: () => Promise<SupportAiOutcome>,
     validate?: (output: unknown) => DecisionParse,
+    imageCount = 0,
   ): Promise<{
     readonly outcome: SupportAiOutcome;
     readonly invalid: DecisionValidationFailure | null;
@@ -783,6 +799,10 @@ export class SupportAiConfigService {
       latencyMs,
       inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null,
+      usageDetail: usage,
+      imageCount,
+      callStartedAt: new Date(started),
+      channel: 'PROBE',
       outcome: recorded.outcome,
       failureCode:
         recorded.outcome === 'OK' || recorded.outcome === 'TIMEOUT' ? null : recorded.code,
@@ -793,10 +813,13 @@ export class SupportAiConfigService {
     return { outcome, invalid, latencyMs };
   }
 
-  async usage(scope: ScopeContext, actor: ActorContext, sinceDays = 30) {
+  async usage(scope: ScopeContext, actor: ActorContext, query: SupportAiUsageQuery = {}) {
     await this.deps.guard.check(scope, actor, SUPPORT_AI_CONFIGURE_PERMISSION);
-    const since = new Date(this.deps.clock.now().getTime() - sinceDays * 86_400_000);
-    return { since: since.toISOString(), rows: await this.deps.runs.usage(scope, since) };
+    const since = new Date(this.deps.clock.now().getTime() - 30 * 86_400_000);
+    return {
+      since: since.toISOString(),
+      rows: await this.deps.runs.usage(scope, since, query.breakdown === 'channel'),
+    };
   }
 
   private async closeRejection(

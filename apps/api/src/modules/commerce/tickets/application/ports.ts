@@ -13,6 +13,7 @@ import type {
   RecordSource,
   TicketStatus,
   TicketSystemEvent,
+  TicketReplyIntent,
   TicketOrigin,
   BusinessHandoffReason,
   UserId,
@@ -90,7 +91,9 @@ export interface TicketMessageRecord {
   readonly senderType: TicketMessageSender;
   readonly authorAdminId: AdminId | null;
   readonly body: string | null;
-  readonly systemEvent: TicketSystemEvent | null;
+  readonly systemEvent: string | null;
+  readonly replyIntent?: TicketReplyIntent | null;
+  readonly intentVersion?: number | null;
   readonly attachment: TicketAttachmentRecord | null;
   readonly idempotencyKey: string | null;
   readonly requestHash: string | null;
@@ -201,6 +204,7 @@ export interface TicketMessageInsert {
   readonly authorAdminId: AdminId | null;
   readonly body: string | null;
   readonly systemEvent: TicketSystemEvent | null;
+  readonly intent?: { readonly intent: TicketReplyIntent; readonly lexiconVersion: number };
   readonly attachment: TicketAttachmentRecord | null;
   readonly idempotencyKey: string | null;
   readonly requestHash: string | null;

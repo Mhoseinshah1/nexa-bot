@@ -207,3 +207,13 @@ export function parseJson(text: string): unknown {
     return null;
   }
 }
+
+/** Provider token counts must fit the durable PostgreSQL integer fields. */
+export function providerTokenCount(value: unknown): number | null {
+  return typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 2_147_483_647
+    ? value
+    : null;
+}

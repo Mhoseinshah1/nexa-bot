@@ -372,6 +372,8 @@ function toMessageView(item: TicketMessageListItem): TicketMessageView {
     authorAdminUsername: item.authorUsername,
     body: message.body,
     systemEvent: message.systemEvent,
+    replyIntent: message.replyIntent ?? null,
+    intentVersion: message.intentVersion ?? null,
     attachment:
       message.attachment !== null
         ? {
