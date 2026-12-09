@@ -21,16 +21,15 @@ import { SUPPORT_AI_DRAFT_SUPERSEDED_CODE } from './drizzle-support-ai-job.repos
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 /**
- * TB10 — the support analytics, read (program §46–§47). Seven grouped statements, each
- * TENANT-LEADING and each served by a `(tenant_id, …)` index: the two snapshots by the
- * table's tenant index, the five windowed counts by a `(tenant_id, created_at)` range,
+ * TB10 — the support analytics, read (program §46–§47). Snapshot queries lead with each
+ * table's tenant index. Windowed queries lead with a `(tenant_id, created_at)` range,
  * half-open — `created_at >= start AND created_at < end`.
  *
  * Counts and token sums only. No statement here selects a text column — not a message, a
  * prompt, a draft, a summary or a title — so nothing a customer wrote can leave through
  * this read.
  *
- * ONE SNAPSHOT (PR #205 review, N3). The seven statements run inside one `REPEATABLE READ,
+ * ONE SNAPSHOT (PR #205 review, N3). All statements run inside one `REPEATABLE READ,
  * READ ONLY` transaction, so the page's figures are one observation: a handoff committed
  * between two statements cannot appear in the handoffs by reason and be missing from the
  * conversations by state beside it. Read-only, so it takes no lock and writes nothing.
@@ -84,6 +83,40 @@ export class DrizzleSupportAnalyticsReader {
        WHERE tenant_id = ${tenantId}::uuid
          AND created_at >= ${start}::timestamptz AND created_at < ${end}::timestamptz
        GROUP BY kind, state, outcome, superseded`);
+    const [businessLatency] = await rows<{
+      queue_eligible: number;
+      queue_measured: number;
+      queue_p50: number | null;
+      queue_p95: number | null;
+      outbound_eligible: number;
+      outbound_measured: number;
+      outbound_p50: number | null;
+      outbound_p95: number | null;
+    }>(sql`
+      WITH samples AS (
+        SELECT (j.kind = 'AUTO_DECISION') AS queue_eligible,
+               CASE WHEN j.kind = 'AUTO_DECISION' AND j.first_claimed_at >= j.due_at
+                    THEN extract(epoch FROM j.first_claimed_at - j.due_at) * 1000 END AS queue_ms,
+               (j.kind = 'AUTO_DECISION' AND j.sent_outbound_id IS NOT NULL) AS outbound_eligible,
+               CASE WHEN o.state = 'DELIVERED' AND o.telegram_message_id IS NOT NULL
+                         AND o.resolved_at >= j.ready_at
+                    THEN extract(epoch FROM o.resolved_at - j.ready_at) * 1000 END AS outbound_ms
+          FROM support_ai_jobs j
+          LEFT JOIN business_outbound_messages o ON o.tenant_id = j.tenant_id
+           AND o.id = j.sent_outbound_id AND o.conversation_id = j.conversation_id
+           AND o.origin = 'AUTO' AND j.kind = 'AUTO_DECISION'
+         WHERE j.tenant_id = ${tenantId}::uuid
+           AND j.created_at >= ${start}::timestamptz AND j.created_at < ${end}::timestamptz
+      )
+      SELECT count(*) FILTER (WHERE queue_eligible)::int AS queue_eligible,
+             count(queue_ms)::int AS queue_measured,
+             percentile_cont(0.5) WITHIN GROUP (ORDER BY queue_ms) AS queue_p50,
+             percentile_cont(0.95) WITHIN GROUP (ORDER BY queue_ms) AS queue_p95,
+             count(*) FILTER (WHERE outbound_eligible)::int AS outbound_eligible,
+             count(outbound_ms)::int AS outbound_measured,
+             percentile_cont(0.5) WITHIN GROUP (ORDER BY outbound_ms) AS outbound_p50,
+             percentile_cont(0.95) WITHIN GROUP (ORDER BY outbound_ms) AS outbound_p95
+        FROM samples`);
     const runs = await rows<{
       provider: string;
       outcome: string;
@@ -143,6 +176,24 @@ export class DrizzleSupportAnalyticsReader {
         superseded: row.superseded === true,
         count: Number(row.n),
       })),
+      ...(businessLatency === undefined
+        ? {}
+        : {
+            businessLatency: {
+              queue: {
+                eligible: businessLatency.queue_eligible,
+                measured: businessLatency.queue_measured,
+                p50Ms: roundOptional(businessLatency.queue_p50),
+                p95Ms: roundOptional(businessLatency.queue_p95),
+              },
+              outbound: {
+                eligible: businessLatency.outbound_eligible,
+                measured: businessLatency.outbound_measured,
+                p50Ms: roundOptional(businessLatency.outbound_p50),
+                p95Ms: roundOptional(businessLatency.outbound_p95),
+              },
+            },
+          }),
       runs: runs.map((row) => ({
         provider: row.provider as SupportAiProvider,
         outcome: row.outcome as SupportAiOutcomeKind,
@@ -171,3 +222,6 @@ export class DrizzleSupportAnalyticsReader {
     };
   }
 }
+
+const roundOptional = (value: number | null): number | null =>
+  value === null ? null : Math.round(value);

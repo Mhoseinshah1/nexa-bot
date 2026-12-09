@@ -318,6 +318,7 @@ function AnalyticsBody({
         ]}
       />
 
+      {data.businessLatency !== undefined && <BusinessLatencyCard data={data.businessLatency} />}
       <ProviderRunsCard rows={data.providerRuns} />
       <AiFailuresCard rows={data.aiFailures} />
 
@@ -326,6 +327,50 @@ function AnalyticsBody({
         <p className="muted small">{t('web.sa_intro_counts_and_text')}</p>
       </Disclosure>
     </div>
+  );
+}
+
+function BusinessLatencyCard({
+  data,
+}: {
+  data: NonNullable<SupportAnalyticsResponse['businessLatency']>;
+}) {
+  const rows = [
+    { label: 'web.sa_business_queue', ...data.queue },
+    { label: 'web.sa_business_outbound', ...data.outbound },
+  ] as const;
+  const columns: readonly Column<(typeof rows)[number]>[] = [
+    { key: 'phase', header: t('web.sa_business_latency_phase'), render: (row) => t(row.label) },
+    {
+      key: 'coverage',
+      header: t('web.sa_business_latency_coverage'),
+      render: (row) => (
+        <>
+          <Num value={row.measured} /> / <Num value={row.eligible} />
+        </>
+      ),
+    },
+    {
+      key: 'p50',
+      header: t('web.sa_p50'),
+      render: (row) => (row.p50Ms === null ? '—' : <Num value={row.p50Ms} />),
+    },
+    {
+      key: 'p95',
+      header: t('web.sa_p95'),
+      render: (row) => (row.p95Ms === null ? '—' : <Num value={row.p95Ms} />),
+    },
+  ];
+  return (
+    <Card title={t('web.sa_business_latency')}>
+      <DataTable
+        caption={t('web.sa_business_latency')}
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.label}
+        dense
+      />
+    </Card>
   );
 }
 

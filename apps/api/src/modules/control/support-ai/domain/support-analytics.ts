@@ -64,6 +64,7 @@ export interface SupportAnalyticsFacts {
     readonly enabled: boolean;
     readonly count: number;
   }[];
+  readonly businessLatency?: SupportAnalyticsResponse['businessLatency'];
 }
 
 /** The half-open window the figures were counted in. */
@@ -159,6 +160,7 @@ export function assembleSupportAnalytics(
         .sort(byCountThenKey((row) => row.outcome)),
     },
     assist,
+    ...(facts.businessLatency === undefined ? {} : { businessLatency: facts.businessLatency }),
     providerRuns: [...facts.runs].sort(
       (a, b) =>
         a.provider.localeCompare(b.provider) ||
