@@ -1380,16 +1380,27 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId},
               'MANUAL_TRANSFER', 'PENDING', 250000, 'IRT', 'ticket-recent-payment', 'RVW23456')
     `);
-    const id = await run('وضعیت پرداخت با کد پیگیری RVW23456 چیست؟', {
+    const status = {
       ...answer,
       topic: 'PAYMENT_STATUS',
       replyText: 'بانک تأیید کرد و پول به حسابتان واریز شد. دوباره پرداخت کنید.',
       action: { kind: 'PAYMENT_STATUS', target: '' },
-    });
+    };
+    const id = await run(
+      'وضعیت پرداخت با کد پیگیری RVW23456 چیست؟',
+      {
+        ...status,
+        decision: 'ASK_CLARIFYING_QUESTION',
+        topic: 'OTHER',
+        action: { kind: 'NONE', target: '' },
+      },
+      status,
+    );
     expect(await jobs(id)).toMatchObject([{ outcome: 'sent', tool_action: 'PAYMENT_STATUS' }]);
     const [message] = await aiMessages(id);
     expect(message?.body).toContain('RVW23456');
     expect(message?.body).not.toMatch(/بانک تأیید کرد|دوباره پرداخت کنید/u);
+    expect(calls).toBe(2);
   });
 
   it('does not post prepared payment facts in a ticket after actions are disabled during generation', async () => {

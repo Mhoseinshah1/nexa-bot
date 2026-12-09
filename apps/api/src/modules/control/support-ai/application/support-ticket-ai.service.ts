@@ -46,6 +46,7 @@ import {
   followUpInviteDecision,
   followUpQuestionOf,
   isReadOnlyRefundQuestion,
+  isReadOnlyPaymentStatusQuestion,
   moneyGuardWindow,
   otherStreakOf,
   type AutoContextFlags,
@@ -254,6 +255,9 @@ export class SupportTicketAiService {
       });
     }
     const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(triggerText);
+    const asksPaymentStatus = readOnlyRefund || isReadOnlyPaymentStatusQuestion(triggerText);
+    if (asksPaymentStatus && !tools.actions)
+      return this.handOff(scope, job, failVerdict('handoff_topic', 'HANDOFF_TOPIC'), null, null);
     const since = await this.deps.tickets.epochStartedAt(scope, {
       ticketId: ticket.id,
       epoch: job.epoch,
@@ -381,15 +385,16 @@ export class SupportTicketAiService {
         );
       }
       const decision = parsed.decision;
-      const refundNeedsTool =
-        readOnlyRefund &&
+      const paymentNeedsTool =
+        asksPaymentStatus &&
         (decision.decision === 'NO_ACTION' ||
           ((decision.decision === 'REPLY' || decision.decision === 'ASK_CLARIFYING_QUESTION') &&
-            decision.action?.kind !== 'PAYMENT_STATUS'));
-      if (refundNeedsTool || (followUp === 'STATED' && decision.decision === 'NO_ACTION')) {
+            (decision.action?.kind !== 'PAYMENT_STATUS' ||
+              (readOnlyRefund && decision.topic !== 'PAYMENT_STATUS'))));
+      if (paymentNeedsTool || (followUp === 'STATED' && decision.decision === 'NO_ACTION')) {
         if (attempt === 0) {
-          regenerateNote = refundNeedsTool
-            ? 'Use the read-only PAYMENT_STATUS tool for the requested recorded refund status.'
+          regenerateNote = paymentNeedsTool
+            ? 'Use the read-only PAYMENT_STATUS tool for the requested recorded status.'
             : 'Address the newly stated support question; it is not a closing acknowledgement.';
           continue;
         }

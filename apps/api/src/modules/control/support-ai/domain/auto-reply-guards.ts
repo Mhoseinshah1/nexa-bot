@@ -490,9 +490,18 @@ export function isReadOnlyRefundQuestion(text: string | null): boolean {
 }
 
 const EXPLICIT_PAYMENT_STATUS_QUESTIONS = [
-  /^(?:لطفا\s+)?(?:وضعیت|پیگیری)\s+پرداخت(?:\s+من)?\s+(?:با\s+)?کد\s+پیگیری(?:\s+پرداخت)?\s*:?\s*#?[a-z0-9]{1,16}(?:\s+(?:چیست|چیه|چطوره|را\s+بگویید|را\s+بررسی\s+کنید))?$/u,
-  /^(?:please\s+)?(?:(?:what(?:['’]s|\s+is)\s+the\s+)?status\s+of\s+(?:my\s+|the\s+)?payment|(?:check\s+)?(?:my\s+)?payment\s+status)\s+(?:(?:for|with)\s+)?tracking\s+code\s*:?\s*#?[a-z0-9]{1,16}$/u,
+  /^(?:لطفا\s+)?(?:وضعیت|پیگیری)\s+پرداخت(?:\s+من)?(?:\s+(?:با\s+)?کد\s+پیگیری(?:\s+پرداخت)?\s*:?\s*#?[a-z0-9]{1,16})?(?:\s+(?:چیست|چیه|چطوره|را\s+بگویید|را\s+بررسی\s+کنید))?$/u,
+  /^(?:please\s+)?(?:(?:what(?:['’]s|\s+is)\s+the\s+)?status\s+of\s+(?:my\s+|the\s+)?payment|(?:check\s+)?(?:my\s+)?payment\s+status)(?:\s+(?:(?:for|with)\s+)?tracking\s+code\s*:?\s*#?[a-z0-9]{1,16})?$/u,
 ];
+
+export function isReadOnlyPaymentStatusQuestion(text: string | null): boolean {
+  if (text === null) return false;
+  const folded = foldCustomerText(text)
+    .trim()
+    .replace(/[؟?!.]+$/u, '')
+    .trimEnd();
+  return EXPLICIT_PAYMENT_STATUS_QUESTIONS.some((question) => question.test(folded));
+}
 
 /** The status part of a disputed turn is usable only when the whole message names one code. */
 export function exactPaymentStatusClause(text: string | null): string | null {
@@ -502,12 +511,7 @@ export function exactPaymentStatusClause(text: string | null): string | null {
   for (const clause of text.split(/[؟?!؛;。.!\n]+/u)) {
     const [code] = paymentReferencesFrom(clause).codes;
     if (code !== codes[0]) continue;
-    if (
-      isReadOnlyRefundQuestion(clause) ||
-      EXPLICIT_PAYMENT_STATUS_QUESTIONS.some((question) =>
-        question.test(foldCustomerText(clause).trim()),
-      )
-    )
+    if (isReadOnlyRefundQuestion(clause) || isReadOnlyPaymentStatusQuestion(clause))
       return clause.trim();
   }
   return null;
