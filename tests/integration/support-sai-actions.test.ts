@@ -2214,6 +2214,12 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
         deliverFirst ? 'no_action' : 'handoff_payment_checked',
       );
       expect((await conversation(id)).state).toBe(deliverFirst ? 'AI_ACTIVE' : 'HANDOFF_REQUIRED');
+      const escalation = await lastEscalation(id);
+      if (deliverFirst) expect(escalation).toBeUndefined();
+      else {
+        expect(escalation?.summary).toContain('پذیرش پیام لینک سرویس توسط تلگرام');
+        expect(escalation?.summary).not.toContain('لینک سرویس فرستاده شد');
+      }
       await deliver();
       expect(transport.sent.some(({ text }) => text.includes(service.url))).toBe(deliverFirst);
       expect(calls).toBe(0);

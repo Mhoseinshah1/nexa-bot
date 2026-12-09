@@ -321,6 +321,8 @@ export const PAYMENT_CHECK_SUMMARY_WORDS = {
   noCode: 'بدون کد',
   afterAsk: 'مشتری پس از درخواست کد پیگیری یا زمان و مبلغ پاسخ داد؛ پاسخ او در همین گفتگو است',
   afterLink: 'لینک سرویس فرستاده شد ولی مشتری حل شدن مشکل را تأیید نکرد',
+  beforeAskDelivery: 'پذیرش پیام درخواست کد پیگیری توسط تلگرام پیش از پاسخ مشتری تأیید نشده است',
+  beforeLinkDelivery: 'پذیرش پیام لینک سرویس توسط تلگرام پیش از پاسخ مشتری تأیید نشده است',
 } as const;
 
 /**
@@ -332,6 +334,7 @@ export function paymentCheckSummary(input: {
   readonly customerId: string | null;
   readonly payments: readonly PaymentCheckFact[];
   readonly told: string;
+  readonly deliveryUnconfirmed?: string;
   readonly max: number;
 }): string {
   const w = PAYMENT_CHECK_SUMMARY_WORDS;
@@ -345,6 +348,9 @@ export function paymentCheckSummary(input: {
               `${payment.code ?? w.noCode} — ${payment.stateLabel} — ${payment.amount} — ${payment.route}${payment.gateway === null ? '' : ` (${payment.gateway})`}`,
           )
           .join('؛ ');
-  const text = `${w.title}. ${who}. ${w.payments}: ${found}. ${w.told}: «${input.told}»`;
+  const text =
+    input.deliveryUnconfirmed === undefined
+      ? `${w.title}. ${who}. ${w.payments}: ${found}. ${w.told}: «${input.told}»`
+      : `${w.title}. ${input.deliveryUnconfirmed}. ${who}. ${w.payments}: ${found}.`;
   return text.length <= input.max ? text : `${text.slice(0, input.max - 1)}…`;
 }
