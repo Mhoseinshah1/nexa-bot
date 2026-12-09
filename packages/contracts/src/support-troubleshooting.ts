@@ -79,3 +79,17 @@ export const supportTroubleshootingEvidenceSchema = z
   .strict();
 
 export type SupportTroubleshootingEvidence = z.infer<typeof supportTroubleshootingEvidenceSchema>;
+
+/** Staff-only shadow results. No customer text, identifiers, service references or selections. */
+export const supportTroubleshootingOperatorViewSchema = supportTroubleshootingEvidenceSchema
+  .pick({ platform: true, network: true, symptom: true, shadowAssessment: true })
+  .extend({
+    observedAt: z.iso.datetime(),
+    app: z.string().min(1).max(120).optional(),
+    errorsMatched: z.number().int().min(0).max(8),
+    steps: z.array(approvedStepSchema.pick({ number: true, author: true, result: true })).max(20),
+  });
+
+export type SupportTroubleshootingOperatorView = z.infer<
+  typeof supportTroubleshootingOperatorViewSchema
+>;

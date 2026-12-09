@@ -3,6 +3,7 @@ import { SupportAutoResumePolicy } from './modules/control/support-ai/infrastruc
 import { DrizzleSupportAiTicketRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository.js';
 import { SupportTicketAiTrigger } from './modules/control/support-ai/application/support-ticket-ai.trigger.js';
 import { SupportTicketAiService } from './modules/control/support-ai/application/support-ticket-ai.service.js';
+import { SupportTroubleshootingOperatorViewService } from './modules/control/support-ai/application/support-troubleshooting-operator-view.js';
 import { SupportTroubleshootingObserver } from './modules/control/support-ai/application/support-troubleshooting-observer.js';
 import { CustomerDirectMessageService } from './modules/commerce/direct-messages/application/customer-direct-message.service.js';
 import { LegacyMaterializeService } from './modules/platform/legacy-materialize/application/materialize.service.js';
@@ -1957,6 +1958,7 @@ export interface Container {
   readonly assistantLoop: AssistantLoop;
   /** TB7: AUTO_REPLY_SAFE's producer (the `assistant` role runs it through the loop). */
   readonly supportAutoReply: SupportAutoReplyService;
+  readonly supportTroubleshootingView: SupportTroubleshootingOperatorViewService;
   /** Phase 4 PR-4: the support AI's producer for tickets, and its trigger. */
   readonly supportTicketAi: SupportTicketAiService;
   readonly supportAiTickets: DrizzleSupportAiTicketRepository;
@@ -8458,6 +8460,13 @@ export function createContainer(
   });
   const supportAiTickets = new DrizzleSupportAiTicketRepository(database.db);
   const troubleshooting = new DrizzleSupportTroubleshootingRepository(supportAiTickets);
+  const supportTroubleshootingView = new SupportTroubleshootingOperatorViewService({
+    reader: troubleshooting,
+    settings: settingsResolver,
+    guard,
+    uow,
+    clock,
+  });
   const troubleshootingObserver = new SupportTroubleshootingObserver({
     repository: troubleshooting,
     settings: settingsResolver,
@@ -11173,6 +11182,7 @@ export function createContainer(
     supportTestConsole,
     assistantLoop,
     supportAutoReply,
+    supportTroubleshootingView,
     supportTicketAi,
     supportAiTickets,
     supportAiCallbacks,

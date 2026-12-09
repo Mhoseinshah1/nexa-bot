@@ -20,6 +20,7 @@ import { serviceTitleSql } from '../../../commerce/provisioning/infrastructure/s
 import type { DrizzleSupportAiTicketRepository } from './drizzle-support-ai-ticket.repository.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
+  businessConversationEscalations,
   businessConversations,
   businessMessages,
   businessOutboundMessages,
@@ -30,6 +31,7 @@ import {
   services,
   settingValues,
   supportAiJobs,
+  supportAiTicketHolds,
   supportKnowledgeArticles,
   supportTroubleshootingEpisodes,
   ticketMessages,
@@ -213,6 +215,119 @@ export class DrizzleSupportTroubleshootingRepository {
       )
       .for('update');
     return episode ?? null;
+  }
+
+  async operatorEvidence(
+    scope: TenantContext,
+    channel: TroubleshootingThread['channel'],
+    threadId: string,
+    now: Date,
+    tx: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    const episodes = supportTroubleshootingEpisodes;
+    const c = businessConversations;
+    const h = businessConversationEscalations;
+    const t = tickets;
+    const holds = supportAiTicketHolds;
+    const cutoff = new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000);
+    const filter = and(
+      eq(episodes.tenantId, tenantId),
+      isNull(episodes.closedAt),
+      gte(episodes.lastActivityAt, cutoff),
+    );
+    const [row] =
+      channel === 'BUSINESS'
+        ? await tx.tx
+            .select({ episode: episodes })
+            .from(c)
+            .leftJoin(
+              h,
+              and(
+                eq(h.tenantId, c.tenantId),
+                eq(h.conversationId, c.id),
+                eq(h.controlEpoch, c.controlEpoch),
+              ),
+            )
+            .innerJoin(
+              episodes,
+              and(
+                eq(episodes.tenantId, c.tenantId),
+                eq(episodes.conversationId, c.id),
+                eq(episodes.customerId, c.customerId),
+                sql`(${episodes.controlEpoch} = ${c.controlEpoch} OR
+              (${c.state} = 'HANDOFF_REQUIRED' AND ${h.id} IS NOT NULL AND
+                ${episodes.controlEpoch} = ${h.controlEpoch} - 1 AND ${episodes.lastActivityAt} <= ${h.createdAt}))`,
+              ),
+            )
+            .where(
+              and(
+                filter,
+                eq(c.id, threadId),
+                scope.botInstanceId === null ? undefined : eq(c.botInstanceId, scope.botInstanceId),
+              ),
+            )
+            .orderBy(desc(episodes.controlEpoch))
+            .limit(1)
+        : await tx.tx
+            .select({ episode: episodes })
+            .from(t)
+            .leftJoin(holds, and(eq(holds.tenantId, t.tenantId), eq(holds.ticketId, t.id)))
+            .innerJoin(
+              episodes,
+              and(
+                eq(episodes.tenantId, t.tenantId),
+                eq(episodes.ticketId, t.id),
+                eq(episodes.customerId, t.customerId),
+                sql`(${episodes.controlEpoch} = coalesce(${holds.epoch}, 0) OR
+              (${holds.state} = 'HANDOFF_REQUIRED' AND ${episodes.controlEpoch} = ${holds.epoch} - 1
+                AND ${episodes.lastActivityAt} <= ${holds.heldAt}))`,
+              ),
+            )
+            .where(
+              and(
+                filter,
+                eq(t.id, threadId),
+                eq(t.origin, 'BOT'),
+                ne(t.status, 'CLOSED'),
+                scope.botInstanceId === null ? undefined : eq(t.botInstanceId, scope.botInstanceId),
+              ),
+            )
+            .orderBy(desc(episodes.controlEpoch))
+            .limit(1);
+    const episode = row?.episode;
+    if (episode === undefined) return null;
+    const parsed = supportTroubleshootingEvidenceSchema.safeParse(episode.evidence);
+    if (!parsed.success || parsed.data.customerTurn === undefined) return null;
+    const thread = {
+      channel,
+      threadId,
+      customerId: episode.customerId,
+      epoch: episode.controlEpoch,
+    };
+    const source = parsed.data.customerTurn;
+    const current = await currentTurn(tx, tenantId, thread, {
+      messageId: source.messageId,
+      ...(source.businessVersion === undefined ? {} : { businessVersion: source.businessVersion }),
+    });
+    if (current?.text == null) return null;
+    const app =
+      parsed.data.clientAppId === undefined
+        ? undefined
+        : (
+            await tx.tx
+              .select({ name: clientApps.name })
+              .from(clientApps)
+              .where(
+                and(
+                  eq(clientApps.tenantId, tenantId),
+                  eq(clientApps.id, parsed.data.clientAppId),
+                  eq(clientApps.status, 'ENABLED'),
+                ),
+              )
+              .limit(1)
+          )[0]?.name;
+    return { evidence: parsed.data, observedAt: episode.lastActivityAt, app };
   }
 
   async open(

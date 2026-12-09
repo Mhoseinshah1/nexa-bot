@@ -332,7 +332,45 @@ describe('durable troubleshooting service selection', () => {
         },
       },
     ]);
+    const read = () =>
+      c.supportTroubleshootingView.read(tenantA, owner, 'BUSINESS', thread.threadId);
+    expect(await read()).toEqual({
+      observedAt: expect.any(String),
+      platform: 'ANDROID',
+      symptom: 'NO_CONNECT',
+      shadowAssessment: { account: 'NO_SELECTION', next: 'ACCOUNT' },
+      steps: [],
+      errorsMatched: 0,
+    });
+    const foreign = { ...tenantA, botInstanceId: randomUUID() as BotInstanceId };
+    expect(
+      await uow.run(foreign, (tx) =>
+        repo.operatorEvidence(foreign, 'BUSINESS', thread.threadId, c.clock.now(), tx),
+      ),
+    ).toBeNull();
+    expect(
+      await uow.run(tenantB, (tx) =>
+        repo.operatorEvidence(tenantB, 'BUSINESS', thread.threadId, c.clock.now(), tx),
+      ),
+    ).toBeNull();
+    expect(
+      await uow.run(tenantA, (tx) =>
+        c.businessConversations.handOff(
+          tenantA,
+          thread.threadId,
+          'AI_UNAVAILABLE',
+          c.clock.now(),
+          tx,
+        ),
+      ),
+    ).toBe(true);
+    expect(await read()).toMatchObject({ platform: 'ANDROID', symptom: 'NO_CONNECT' });
+    await db.execute(sql`
+      UPDATE business_messages SET content_version = 2, edited_at = now() WHERE id = ${messageId}
+    `);
+    expect(await read()).toBeUndefined();
     await c.settingsService.set(tenantA, owner, setting('OFF', 2));
+    expect(await read()).toBeUndefined();
     const stalePreflight = new SupportTroubleshootingObserver({
       repository: repo,
       settings: { valueOf: async <T>() => 'SHADOW' as T },
@@ -608,11 +646,20 @@ describe('durable troubleshooting service selection', () => {
     const owner = adminActorFor(
       await createAdmin(c, tenantA, { username: 'episode-owner', roleKeys: ['owner'] }),
     );
+    await c.settingsService.set(tenantA, owner, {
+      key: SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+      value: 'SHADOW',
+      expectedVersion: null,
+      idempotencyKey: randomUUID(),
+    });
+    const read = () => c.supportTroubleshootingView.read(tenantA, owner, 'TICKET', ticket.id);
+    expect(await read()).toMatchObject({ platform: 'WINDOWS', symptom: 'NO_CONNECT', steps: [] });
     await c.tickets.reply(tenantA, owner, {
       ticketId: ticket.id,
       text: 'همکار پشتیبانی بررسی می‌کند.',
       idempotencyKey: `episode:${randomUUID()}`,
     });
+    expect(await read()).toBeUndefined();
     const replyTime = c.clock.now();
     expect(
       await uow.run(tenantA, (tx) =>
