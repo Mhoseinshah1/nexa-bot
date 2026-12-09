@@ -569,7 +569,7 @@ export class SupportAssistService {
       return this.fail(scope, job, 'decision.invalid', images, parsed.failure.failureClass);
     }
     const decision = parsed.decision;
-    if (assertsNetworkHealth(decision.replyText ?? '') || assertsNetworkHealth(decision.summary)) {
+    if ([decision.replyText, decision.summary, decision.intent].some(assertsNetworkHealth)) {
       return this.fail(scope, job, 'decision.invalid', images, 'refused');
     }
     // A citation the payload did not contain is dropped: it is not evidence of anything.

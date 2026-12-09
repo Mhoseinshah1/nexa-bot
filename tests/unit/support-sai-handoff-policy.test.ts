@@ -118,6 +118,10 @@ describe('the output validator (cross-cutting item 3)', () => {
     'The server is running normally.',
     'اختلال شناخته‌شده‌ای گزارش نشده است.',
     'There are no known problems with the server.',
+    'فعلاً هیچ اختلال فعالی نداریم.',
+    'هیچ قطعی در جریان نیست.',
+    'تا الان قطعی گزارش نشده است.',
+    'There is no current outage.',
     'The provider is currently operational. The service is fine, isn’t it?',
   ])('refuses unsupported network health assertions %s', (reply) => {
     expect(check(reply)).toEqual({ ok: false, violation: 'network_health' });
@@ -130,6 +134,9 @@ describe('the output validator (cross-cutting item 3)', () => {
     'سرور سالمه؟',
     'سرور سالم نیست.',
     'Is the server healthy?',
+    'No problem, open your app settings and tell me which client you use.',
+    'No issues, I can help.',
+    'Tell me if there are no problems opening the app.',
   ])('preserves account facts, incident wording and actual questions %s', (reply) => {
     expect(check(reply)).toEqual({ ok: true });
   });

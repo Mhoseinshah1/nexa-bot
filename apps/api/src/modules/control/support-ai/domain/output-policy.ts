@@ -283,8 +283,9 @@ export function checkOutputPolicy(
 
 const persianNetwork = String.raw`(?:سرور|شبکه|سرویس|ارائه دهنده)(?:(?:\s*ها)?(?:تون|مون)|\s+ما|\s+شما|\s*ها)?`;
 const persianHealthy = String.raw`(?:(?:کاملا |کلا )?(?:سالم|عادی)(?:ه|ند| است| هست| هستند)|(?:هیچ )?(?:مشکلی?|اختلالی?) (?:نداره|ندارد|ندارن|ندارند|نیست)|(?:درست|عادی|به درستی|بدون مشکل) کار می ?کن(?:ه|د|ن|ند))`;
+const persianOutageAbsence = String.raw`(?:هیچ )?(?:اختلال|قطعی)(?:ی| فعال(?:ی)?| شناخته ?شده ?ای)?(?: تا الان)? (?:گزارش (?:نشده(?: است)?|نداریم)|در جریان نیست|نداریم|وجود (?:نداره|ندارد))`;
 const persianHealthClaim = new RegExp(
-  String.raw`(?:^|[^\p{L}])(?:(?:وضعیت )?${persianNetwork}\s+${persianHealthy}|(?:هیچ )?(?:مشکلی?|اختلالی?) (?:در|سمت|از سمت|از طرف) ${persianNetwork}\s+(?:نیست|وجود (?:نداره|ندارد))|(?:هیچ )?اختلال(?:ی| شناخته ?شده ?ای)?(?: تا الان)? گزارش (?:نشده(?: است)?|نداریم))(?!\p{L})`,
+  String.raw`(?:^|[^\p{L}])(?:(?:وضعیت )?${persianNetwork}\s+${persianHealthy}|(?:هیچ )?(?:مشکلی?|اختلالی?) (?:در|سمت|از سمت|از طرف) ${persianNetwork}\s+(?:نیست|وجود (?:نداره|ندارد))|${persianOutageAbsence})(?!\p{L})`,
   'u',
 );
 const persianHealthQuestion = new RegExp(
@@ -294,7 +295,7 @@ const persianHealthQuestion = new RegExp(
 const englishNetwork = String.raw`(?:servers?|networks?|services?|providers?)`;
 const englishHealthy = String.raw`(?:healthy|fine|okay|normal|(?:working|running) (?:fine|normally|correctly)|(?:fully )?operational)`;
 const englishHealthClaim = new RegExp(
-  String.raw`\b(?:${englishNetwork}\s+(?:(?:is|are|seems?|looks?)\s+(?:currently\s+)?${englishHealthy}|(?:has|have)\s+no\s+(?:issues?|problems?))|no\s+(?:issues?|problems?)\s+(?:with|on)\s+(?:(?:the|your|our)\s+)?${englishNetwork}|no (?:known |reported |active )?(?:outages?|incidents?|disruptions?|issues?|problems?)(?: (?:are|have been) reported| with (?:the )?${englishNetwork})?)\b`,
+  String.raw`\b(?:${englishNetwork}\s+(?:(?:is|are|seems?|looks?)\s+(?:currently\s+)?${englishHealthy}|(?:has|have)\s+no\s+(?:issues?|problems?))|no\s+(?:(?:known|reported|active|current|ongoing)\s+)?(?:(?:issues?|problems?)\s+(?:with|on)\s+(?:(?:the|your|our)\s+)?${englishNetwork}|outages?|incidents?|disruptions?))\b`,
   'u',
 );
 const englishHealthQuestion = new RegExp(
