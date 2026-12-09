@@ -330,6 +330,20 @@ export const supportLearningCandidateViewSchema = z.object({
 });
 export type SupportLearningCandidateView = z.infer<typeof supportLearningCandidateViewSchema>;
 
+/** A reviewer hint only. Approving a proposal does not apply it to this article. */
+export const supportLearningComparisonSchema = z
+  .object({
+    articleId: z.string(),
+    title: z.string(),
+    body: z.string(),
+    differentApp: z.boolean(),
+  })
+  .strict();
+export type SupportLearningComparison = z.infer<typeof supportLearningComparisonSchema>;
+export const supportLearningComparisonResultSchema = z.object({
+  comparison: supportLearningComparisonSchema.nullable(),
+});
+
 export const SUPPORT_KNOWLEDGE_ROUTES = {
   articles: '/support-knowledge/articles',
   article: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}`,
@@ -338,6 +352,7 @@ export const SUPPORT_KNOWLEDGE_ROUTES = {
   retire: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/retire`,
   enabled: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/enabled`,
   candidates: '/support-knowledge/candidates',
+  comparison: (id: string) => `/support-knowledge/candidates/${encodeURIComponent(id)}/comparison`,
   approve: (id: string) => `/support-knowledge/candidates/${encodeURIComponent(id)}/approve`,
   reject: (id: string) => `/support-knowledge/candidates/${encodeURIComponent(id)}/reject`,
   propose: (conversationId: string) =>
