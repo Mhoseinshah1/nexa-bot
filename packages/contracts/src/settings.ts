@@ -530,12 +530,16 @@ export const BULK_READ_PER_CALL_DEFAULT = 500;
 export const BULK_READ_PER_WINDOW_DEFAULT = 2_000;
 export const BULK_READ_WINDOW_MINUTES_DEFAULT = 10;
 
+export const TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY =
+  'payment.tonpays_telegram.support_review_minutes';
+
 /**
  * Settings whose edit is a security decision, not configuration: writing one also requires
  * `settings.destructive` (CRITICAL), which the owner role holds and an operator with only
  * `settings.edit` does not. A key here is one that widens what the installation will reach.
  */
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
+  TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   OUTBOUND_PRIVATE_TARGETS_SETTING_KEY,
   // NEXA v096 PR-1: how far an import may depart from the plan the owner approved.
   LEGACY_IMPORT_DEMOTION_CAP_SETTING_KEYS.minServices,
@@ -560,6 +564,8 @@ export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
  */
 export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
   'support.ai.tickets_enabled': 'support_ai.auto_reply',
+  'support.ai.followup_invite_enabled': 'support_ai.auto_reply',
+  'support.ai.ticket_payment_handoff_facts_enabled': 'support_ai.auto_reply',
 };
 
 export const SETTINGS = [
@@ -1220,6 +1226,18 @@ export const SETTINGS = [
     consumer: 'ACTIVE',
   },
   {
+    key: 'support.ai.followup_invite_enabled',
+    description:
+      'Invite a customer who has another question on a thread already eligible for automatic replies. A stated question goes through normal support checks. Off by default.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
     key: 'support.ai.actions_enabled',
     description:
       'Phase 4 PR-3: whether the support AI\u2019s automatic Telegram Business replies may use its ' +
@@ -1260,6 +1278,18 @@ export const SETTINGS = [
       'default (the owner\u2019s decision).',
     schema: z.boolean(),
     defaultValue: true,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'support.ai.ticket_payment_handoff_facts_enabled',
+    description:
+      'Allow an exact owned payment status in a ticket that remains assigned to human review. Off by default.',
+    schema: z.boolean(),
+    defaultValue: false,
     zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
@@ -1605,6 +1635,20 @@ export const SETTINGS = [
     schema: z.number().int().min(TONPAYS_CALLS_PER_MINUTE_MIN).max(TONPAYS_CALLS_PER_MINUTE_MAX),
     defaultValue: TONPAYS_TELEGRAM_CALLS_PER_MINUTE_DEFAULT,
     zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
+    description:
+      'Owner-configured support estimate for TonPays Telegram card-to-card receipt review. ' +
+      'A value from 1 to 30 is an approximate number of minutes after provider acknowledgement. ' +
+      'Zero leaves the estimate unset. Does not change payment deadlines or provider processing.',
+    schema: z.number().int().min(0).max(30),
+    defaultValue: 0,
+    zeroMeaning: 'DISABLES',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     configures: null,

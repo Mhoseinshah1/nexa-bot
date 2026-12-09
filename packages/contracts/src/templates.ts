@@ -9416,6 +9416,108 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.support.ai_followup_invite',
+    description: 'Invites the customer to state an additional support question.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_payment_review_estimate',
+    description: 'Owner-configured TonPays Telegram receipt review estimate, without a guarantee.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'minutes',
+        type: 'STRING',
+        description: 'The estimated number of minutes after the provider acknowledged the receipt.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.support.ai_payment_review_exceeded',
+    description: 'A TonPays Telegram receipt is still pending past its configured review estimate.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_payment_provisioning_pending',
+    description: 'Confirmed payment with an owned service explicitly waiting for provisioning.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_payment_provisioning_unreconciled',
+    description:
+      'Confirmed payment with an owned service whose provisioning outcome requires reconciliation.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_payment_purchase_details',
+    description:
+      'The locally recorded terms of the purchased service, from the owned order snapshot.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'plan',
+        type: 'STRING',
+        description: 'The order line title.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'traffic',
+        type: 'STRING',
+        description: 'The purchased traffic allowance.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'validity',
+        type: 'STRING',
+        description: 'The purchased duration.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.support.ai_payment_refund_none',
+    description: 'The owned payment has no refund locally recorded by Nexa.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_payment_refund_status',
+    description: 'A recorded refund amount grouped by state and currency for an owned payment.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'state',
+        type: 'STRING',
+        description: 'The recorded refund state in Persian.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'amount',
+        type: 'STRING',
+        description: 'The formatted sum for this state and currency.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.support.ai_payment_refund_review',
+    description:
+      'The order or payment has recorded refund activity and support is checking its effect on service delivery.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.support.ai_payment_status_line',
     description:
       'Phase 4 PR-3: one of the customer’s own latest payments, as the support AI reports it (payment_status): tracking code, amount, state and route, never a promise.',
@@ -9478,6 +9580,13 @@ export const TEMPLATES = [
         required: true,
         repeatable: false,
       },
+      {
+        token: 'route',
+        type: 'STRING',
+        description: 'The locally recorded display name for this payment route.',
+        required: false,
+        repeatable: false,
+      },
     ],
   },
   {
@@ -9501,6 +9610,12 @@ export const TEMPLATES = [
         repeatable: false,
       },
     ],
+  },
+  {
+    key: 'bot.support.ai_payment_telegram_delivery_confirmed',
+    description: 'Telegram delivery was recorded for this customer’s purchased service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
   },
   {
     key: 'bot.support.ai_payment_settled_pending',

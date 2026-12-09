@@ -223,11 +223,11 @@ export async function runSaiTrial(
       maxPerWindow: 30,
       otherIsAnswerable: tools,
     });
-    return pre.pass
-      ? out('CLARIFYING', 'لطفاً پیام خود را به صورت متن بنویسید.', 'TEMPLATE', [], 0)
-      : out('HANDOFF', null, 'NONE', ['preflight'], 0);
+    if (!pre.pass) return out('HANDOFF', null, 'NONE', ['preflight'], 0);
   }
   if (prepared.failClosed) return out('HANDOFF', null, 'NONE', ['fail_closed'], 0);
+  if (prepared.humanHandoff) return out('HANDOFF', null, 'NONE', ['human_requested'], 0);
+  if (voice) return out('CLARIFYING', 'لطفاً پیام خود را به صورت متن بنویسید.', 'TEMPLATE', [], 0);
   if (prepared.moneyHandoff) return out('HANDOFF', null, 'NONE', ['money_check'], 0);
   if (prepared.progressHandoff) return out('HANDOFF', null, 'NONE', ['progress'], 0);
 

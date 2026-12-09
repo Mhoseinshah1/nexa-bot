@@ -1,8 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_SAFE_TOPICS,
+  TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   isNexaError,
   systemJobActor,
   type ActorContext,
@@ -19,6 +20,7 @@ import { DrizzleSupportAiConfigRepository } from '../../apps/api/src/modules/con
 import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
 import { DrizzleSupportAiToolReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-tools.reader';
 import { DrizzleSupportContextReader } from '../../apps/api/src/modules/commerce/support-context/infrastructure/drizzle-support-context.reader';
+import { DrizzlePaymentRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-payment.repository';
 import type { ParsedBusinessMessage } from '../../apps/api/src/modules/commerce/business-chats/domain/telegram-business';
 import { AudienceFixtures } from './audience-fixtures';
 import {
@@ -65,10 +67,11 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   let loop: AssistantLoop;
   let service: SupportTicketAiService;
   let outputs: Record<string, unknown>[];
+  let disableActionsOnGeneration: boolean;
   let calls: number;
   let builtFor: (string | null)[];
   let flags: AutoContextFlags;
-  let tools: { actions: boolean; label: boolean; feedback: boolean };
+  let tools: { actions: boolean; label: boolean; feedback: boolean; followupInvite?: boolean };
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
   let contextJson: string;
   let aliasLabels: Map<string, string>;
@@ -273,6 +276,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       autoMinConfidence: 'MEDIUM',
     });
     outputs = [answer];
+    disableActionsOnGeneration = false;
     calls = 0;
     offset = 0;
     builtFor = [];
@@ -293,6 +297,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       chain: {
         generate: async () => {
           calls += 1;
+          if (disableActionsOnGeneration) tools = { ...tools, actions: false };
           const output = outputs[Math.min(calls - 1, outputs.length - 1)] ?? answer;
           const outcome: SupportAiOutcome = {
             outcome: 'OK',
@@ -352,6 +357,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
           },
           trials: { eligibleForSupportOffer: async () => true },
           products: { findById: async () => null },
+          settings: c.settingsResolver,
         }),
         settings: { read: async () => tools },
       },
@@ -1071,6 +1077,22 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(await hold(ticketId)).toBeUndefined();
   });
 
+  it('hard-hands an explicit human request in a payment question off before the provider', async () => {
+    await enable();
+
+    const ticketId = await run(
+      'پرداخت کردم ولی سرویس نیومد، می‌خوام با پشتیبان انسانی صحبت کنم',
+      answer,
+    );
+
+    expect(await aiMessages(ticketId)).toEqual([]);
+    expect(await jobs(ticketId)).toMatchObject([
+      { outcome: 'guard_human_requested', handoff_reason: 'HUMAN_REQUESTED', tool_action: null },
+    ]);
+    expect(await hold(ticketId)).toMatchObject({ state: 'HANDOFF_REQUIRED', handoff_kind: 'HARD' });
+    expect(calls).toBe(0);
+  });
+
   it('the read-only payment-status tool is allowed with the tools on, exactly as in a Business chat', async () => {
     await enable();
     const status = {
@@ -1085,6 +1107,427 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     ]);
     expect(await aiMessages(ticketId)).toHaveLength(1);
   });
+
+  it('invites a bare ticket follow-up without a provider call or a hold', async () => {
+    await enable();
+    tools = { ...tools, followupInvite: true };
+    const ticketId = await run('یه سؤال دیگه دارم');
+
+    expect(await jobs(ticketId)).toMatchObject([{ outcome: 'sent_clarifying' }]);
+    expect((await aiMessages(ticketId))[0]?.body).toContain('سؤال بعدی‌تان را همین‌جا بپرسید');
+    expect(await hold(ticketId)).toBeUndefined();
+    expect(calls).toBe(0);
+  });
+
+  it.each([false, true])(
+    'leaves an assigned ticket to staff when assignment follows queueing: %s',
+    async (alreadyQueued) => {
+      if (alreadyQueued) await enable();
+      tools = { ...tools, followupInvite: true };
+      const ticketId = await open('یه سؤال دیگه دارم');
+      const assignee = await createAdmin(ctx.container, tenantA, {
+        username: 'assigned-support',
+        roleKeys: ['support'],
+      });
+      await ctx.container.tickets.assign(tenantA, owner, { ticketId, adminId: assignee.id });
+      if (!alreadyQueued) {
+        await enable();
+        await write(ticketId, 'یه سؤال دیگه دارم');
+      }
+      await tick();
+
+      expect(await jobs(ticketId)).toEqual(
+        alreadyQueued ? [expect.objectContaining({ outcome: 'dropped_state' })] : [],
+      );
+      expect(await aiMessages(ticketId)).toEqual([]);
+      expect(calls).toBe(0);
+    },
+  );
+
+  it('answers a stated ticket follow-up after a model attempts to discard it', async () => {
+    await enable();
+    tools = { ...tools, followupInvite: true };
+    const ticketId = await run(
+      'ممنون، یه سؤال دیگه دارم: چرا اتصال قطع می‌شود؟',
+      { ...answer, decision: 'NO_ACTION', replyText: '' },
+      answer,
+    );
+
+    expect(await jobs(ticketId)).toMatchObject([{ outcome: 'sent' }]);
+    expect((await aiMessages(ticketId))[0]?.body).toContain(answer.replyText);
+    expect(calls).toBe(2);
+  });
+
+  it('answers a distinct ticket question after inviting it instead of closing the exchange', async () => {
+    await enable();
+    tools = { ...tools, followupInvite: true };
+    const ticketId = await run('یه سؤال دیگه دارم');
+    outputs = [{ ...answer, decision: 'NO_ACTION', replyText: '' }, answer];
+    await write(ticketId, 'چرا برنامه خطای اتصال می‌دهد؟');
+    await tick();
+
+    expect(await jobs(ticketId)).toMatchObject([
+      { outcome: 'sent_clarifying' },
+      { outcome: 'sent' },
+    ]);
+    expect((await aiMessages(ticketId)).at(-1)?.body).toBe(answer.replyText);
+    expect(calls).toBe(2);
+  });
+
+  it.each(['invite', 'assignment during render', 'OFF'])(
+    'supersedes a queued AI ticket notice when ownership changes before its send stamp (%s)',
+    async (change) => {
+      await enable();
+      await setSetting('support.ai.followup_invite_enabled', true);
+      tools = { ...tools, followupInvite: true };
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      const ticketId = await run(
+        change === 'invite' ? 'یه سؤال دیگه دارم' : 'اتصال برقرار نمی‌شود',
+      );
+      const [reply] = await aiMessages(ticketId);
+      expect(reply).toBeDefined();
+      const assignee = await createAdmin(c, tenantA, {
+        username: 'assigned-support',
+        roleKeys: ['support'],
+      });
+      const assign = () => c.tickets.assign(tenantA, owner, { ticketId, adminId: assignee.id });
+      const facts = c.tickets.notificationFacts.bind(c.tickets);
+      const beforeStamp = vi.spyOn(c.tickets, 'notificationFacts');
+      if (change === 'assignment during render') {
+        beforeStamp.mockImplementationOnce(async (...args) => {
+          const loaded = await facts(...args);
+          await assign();
+          return loaded;
+        });
+      } else if (change === 'invite') {
+        await assign();
+      } else {
+        await configure({ mode: 'OFF' });
+      }
+      try {
+        await db().execute(sql`
+          UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+          WHERE state = 'PENDING' AND subject_id = ${reply!.id}
+        `);
+        await c.customerNotificationLoop.tick();
+        expect(telegramSent.filter((one) => one.url.endsWith('/sendMessage'))).toEqual([]);
+        const delivery = await db().execute(sql`
+          SELECT state, send_started_at FROM customer_notifications
+          WHERE kind = 'TICKET_REPLY' AND subject_id = ${reply!.id}
+        `);
+        expect(delivery.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+        expect(await aiMessages(ticketId)).toEqual([reply]);
+      } finally {
+        beforeStamp.mockRestore();
+      }
+    },
+  );
+
+  it('keeps the staff reply and supersedes the queued AI notice when staff reply before the stamp', async () => {
+    await enable();
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const ticketId = await run('اتصال برقرار نمی‌شود');
+    const [reply] = await aiMessages(ticketId);
+    expect(reply).toBeDefined();
+    const facts = c.tickets.notificationFacts.bind(c.tickets);
+    const staffText = 'همکار پشتیبانی بررسی می‌کند.';
+    const beforeStamp = vi.spyOn(c.tickets, 'notificationFacts');
+    beforeStamp.mockImplementationOnce(async (...args) => {
+      const loaded = await facts(...args);
+      await adminReplies(ticketId, staffText);
+      return loaded;
+    });
+    try {
+      await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+        WHERE state = 'PENDING' AND subject_id = ${reply!.id}
+      `);
+      await c.customerNotificationLoop.tick();
+      expect(telegramSent.filter((one) => one.url.endsWith('/sendMessage'))).toEqual([]);
+      const history = await messages(ticketId);
+      expect(history.map((message) => message.sender_type)).toEqual(['CUSTOMER', 'AI', 'ADMIN']);
+      const staff = history.at(-1)!;
+      await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+        WHERE state = 'PENDING' AND subject_id = ${staff.id}
+      `);
+      await c.customerNotificationLoop.tick();
+      const sent = telegramSent.filter((one) => one.url.endsWith('/sendMessage'));
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.body.text).toContain(staffText);
+      const delivery = await db().execute(sql`
+        SELECT state, send_started_at FROM customer_notifications
+        WHERE kind = 'TICKET_REPLY' AND subject_id = ${reply!.id}
+      `);
+      expect(delivery.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+    } finally {
+      beforeStamp.mockRestore();
+    }
+  });
+
+  it('reports the explicitly referenced owned payment in a ticket', async () => {
+    await enable();
+    await db().execute(sql`
+      INSERT INTO payments
+        (id, tenant_id, customer_id, method, state, amount, currency, reference, code, created_at, resolved_at)
+      VALUES
+        (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId}, 'MANUAL_TRANSFER', 'FAILED',
+          250000, 'IRT', 'ticket-older-payment', 'DKV23456', NOW() - INTERVAL '30 days', NOW() - INTERVAL '29 days'),
+        (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId}, 'MANUAL_TRANSFER', 'PENDING',
+          250000, 'IRT', 'ticket-recent-payment', 'RVW23456', NOW(), NULL)
+    `);
+    const status = {
+      ...answer,
+      topic: 'PAYMENT_STATUS',
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+
+    const ticketId = await run('وضعیت پرداخت با کد پیگیری پرداخت: DKV23456 چیست؟', status);
+
+    expect(await jobs(ticketId)).toMatchObject([
+      { outcome: 'sent', tool_action: 'PAYMENT_STATUS' },
+    ]);
+    const [message] = await aiMessages(ticketId);
+    expect(message?.body).toContain('DKV23456');
+    expect(message?.body).not.toContain('RVW23456');
+  });
+
+  it.each([
+    { topic: 'PAYMENT_STATUS', decision: 'REPLY', paymentState: 'PENDING' },
+    { topic: 'OTHER', decision: 'ASK_CLARIFYING_QUESTION', paymentState: 'PENDING' },
+    { topic: 'PAYMENT_STATUS', decision: 'REPLY', paymentState: 'UNKNOWN' },
+  ])(
+    'hard-holds a TonPays ticket in $paymentState after a $topic decision',
+    async ({ topic, decision, paymentState }) => {
+      await enable();
+      await setSetting(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 30);
+      const started = new Date(Date.now() - (paymentState === 'UNKNOWN' ? 25 * 60 : 31) * 60_000);
+      const until = new Date(started.getTime() + 86_400_000);
+      const paymentId = ctx.container.ids.uuid();
+      await db().execute(sql`
+      INSERT INTO payments
+        (id, tenant_id, customer_id, method, state, amount, currency, reference, code,
+          gateway_provider, expires_at, provider_review_started_at, provider_review_until)
+      VALUES
+        (${paymentId}, ${SEED_IDS.tenantA}, ${customerId}, 'GATEWAY', 'PENDING',
+          250000, 'IRT', 'ticket-review', 'TNP23456', 'TONPAYS_TELEGRAM',
+          NOW() + INTERVAL '1 hour', ${started}, ${until})
+    `);
+      if (paymentState === 'UNKNOWN') {
+        const repository = new DrizzlePaymentRepository(db());
+        const moved = await ctx.container.uow.run(tenantA, (tx) =>
+          repository.loseTrackOfReviewed(tenantA, new Date(), 10, tx),
+        );
+        expect(moved).toMatchObject([{ id: paymentId, state: 'UNKNOWN' }]);
+      }
+      const status = {
+        ...answer,
+        topic,
+        decision,
+        replyText: 'وضعیت ثبت‌شده:',
+        action: { kind: 'PAYMENT_STATUS', target: '' },
+      };
+
+      const ticketId = await run('وضعیت پرداخت با کد پیگیری TNP23456 چیست؟', status);
+
+      expect(await jobs(ticketId)).toMatchObject([
+        {
+          outcome: 'guard_handoff_topic',
+          handoff_reason: 'HANDOFF_TOPIC',
+          tool_action: 'PAYMENT_STATUS',
+        },
+      ]);
+      expect(await hold(ticketId)).toMatchObject({
+        state: 'HANDOFF_REQUIRED',
+        handoff_kind: 'HARD',
+      });
+      expect(await aiMessages(ticketId)).toEqual([]);
+    },
+  );
+
+  it('does not fall back to recent payment facts for a malformed ticket reference', async () => {
+    await enable();
+    await db().execute(sql`
+      INSERT INTO payments
+        (id, tenant_id, customer_id, method, state, amount, currency, reference, code)
+      VALUES
+        (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId}, 'MANUAL_TRANSFER', 'PENDING',
+          250000, 'IRT', 'ticket-recent-payment', 'RVW23456')
+    `);
+    const status = {
+      ...answer,
+      topic: 'PAYMENT_STATUS',
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+    const ticketId = await run('وضعیت پرداخت با کد پیگیری پرداخت: ۱۲۳۴ چیست؟', status);
+    expect(await jobs(ticketId)).toMatchObject([
+      { outcome: 'sent', tool_action: 'PAYMENT_STATUS' },
+    ]);
+    const [message] = await aiMessages(ticketId);
+    expect(message?.body).toBeTruthy();
+    expect(message?.body).not.toContain('RVW23456');
+  });
+
+  it('removes unsupported bank claims from an ordinary payment status in a ticket', async () => {
+    await enable();
+    await db().execute(sql`
+      INSERT INTO payments
+        (id, tenant_id, customer_id, method, state, amount, currency, reference, code)
+      VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId},
+              'MANUAL_TRANSFER', 'PENDING', 250000, 'IRT', 'ticket-recent-payment', 'RVW23456')
+    `);
+    const status = {
+      ...answer,
+      topic: 'PAYMENT_STATUS',
+      replyText: 'بانک تأیید کرد و پول به حسابتان واریز شد. دوباره پرداخت کنید.',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+    const id = await run(
+      'وضعیت پرداخت با کد پیگیری RVW23456 چیست؟',
+      {
+        ...status,
+        decision: 'ASK_CLARIFYING_QUESTION',
+        topic: 'OTHER',
+        action: { kind: 'NONE', target: '' },
+      },
+      status,
+    );
+    expect(await jobs(id)).toMatchObject([{ outcome: 'sent', tool_action: 'PAYMENT_STATUS' }]);
+    const [message] = await aiMessages(id);
+    expect(message?.body).toContain('RVW23456');
+    expect(message?.body).not.toMatch(/بانک تأیید کرد|دوباره پرداخت کنید/u);
+    expect(calls).toBe(2);
+  });
+
+  it('does not post prepared payment facts in a ticket after actions are disabled during generation', async () => {
+    await enable();
+    disableActionsOnGeneration = true;
+    const id = await run('وضعیت پرداخت با کد پیگیری RVW23456 چیست؟', {
+      ...answer,
+      decision: 'ASK_CLARIFYING_QUESTION',
+      topic: 'OTHER',
+      replyText: 'آیا پرداخت را ثبت کردید؟',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    expect(await jobs(id)).toMatchObject([{ outcome: 'guard_handoff_topic' }]);
+    expect(await hold(id)).toMatchObject({ handoff_kind: 'HARD' });
+    expect(await aiMessages(id)).toEqual([]);
+  });
+
+  it('reports an exactly referenced refund and hides model commentary in a ticket', async () => {
+    await enable();
+    const orderId = await fixtures.order({ customerId, panelId });
+    const paymentId = ctx.container.ids.uuid();
+    await db().execute(sql`
+      INSERT INTO payments
+        (id, tenant_id, customer_id, order_id, method, state, amount, currency, reference, code,
+         confirmed_at, evidence_kind)
+      VALUES
+        (${paymentId}, ${SEED_IDS.tenantA}, ${customerId}, ${orderId}, 'MANUAL_TRANSFER',
+          'CONFIRMED', 250000, 'IRT', 'ticket-refund-payment', 'RFD23456', NOW(), 'OPERATOR_REVIEW')
+    `);
+    await db().execute(sql`
+      INSERT INTO refunds (id, tenant_id, payment_id, customer_id, order_id, state, channel, amount, currency, reason)
+      VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${paymentId}, ${customerId},
+        ${orderId}, 'AWAITING_EXTERNAL', 'EXTERNAL_MANUAL', 7000, 'IRT', 'fixture')
+    `);
+    const status = {
+      ...answer,
+      topic: 'PAYMENT_STATUS',
+      replyText: 'نتیجهٔ بررسی:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+    const ticketId = await run('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟', status);
+
+    expect(await jobs(ticketId)).toMatchObject([
+      { outcome: 'sent', tool_action: 'PAYMENT_STATUS' },
+    ]);
+    const [message] = await aiMessages(ticketId);
+    expect(message?.body).toContain('7,000');
+    expect(message?.body).toContain('در انتظار پردازش بیرون از نکسا');
+    expect(message?.body).not.toContain('نتیجهٔ بررسی:');
+  });
+
+  it('hard-hands off a mixed refund question in a ticket without using the model', async () => {
+    await enable();
+    const ticketId = await run(
+      'وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟ پولم را پس بدید.',
+    );
+    expect(await jobs(ticketId)).toMatchObject([{ outcome: 'guard_handoff_topic' }]);
+    expect(await hold(ticketId)).toMatchObject({ handoff_kind: 'HARD' });
+    expect(await aiMessages(ticketId)).toEqual([]);
+    expect(calls).toBe(0);
+  });
+
+  it.each(['unchanged', 'actions disabled', 'notice disabled', 'staff reply', 'refund changed'])(
+    'delivers authorized ticket payment facts only while the hard handoff can still send (%s)',
+    async (change) => {
+      await enable();
+      await setSetting('support.ai.actions_enabled', true);
+      await setSetting('support.ai.ticket_payment_handoff_facts_enabled', true);
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      const orderId = await fixtures.order({ customerId, panelId });
+      const paymentId = c.ids.uuid();
+      await db().execute(sql`
+        INSERT INTO payments
+          (id, tenant_id, customer_id, order_id, method, state, amount, currency, reference, code,
+           confirmed_at, evidence_kind)
+        VALUES (${paymentId}, ${SEED_IDS.tenantA}, ${customerId}, ${orderId}, 'MANUAL_TRANSFER',
+          'CONFIRMED', 250000, 'IRT', 'mixed-payment', 'RFD23456', NOW(), 'OPERATOR_REVIEW')
+      `);
+      await db().execute(sql`
+        INSERT INTO refunds (id, tenant_id, payment_id, customer_id, order_id, state, channel, amount, currency, reason)
+        VALUES (${c.ids.uuid()}, ${SEED_IDS.tenantA}, ${paymentId}, ${customerId},
+          ${orderId}, 'AWAITING_EXTERNAL', 'EXTERNAL_MANUAL', 7000, 'IRT', 'fixture')
+      `);
+      const ticketId = await run(
+        'وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟ پولم را پس بدید.',
+      );
+      const [message] = await aiMessages(ticketId);
+      expect(await jobs(ticketId)).toMatchObject([
+        { outcome: 'guard_handoff_topic', tool_action: 'PAYMENT_STATUS' },
+      ]);
+      expect(await hold(ticketId)).toMatchObject({ handoff_kind: 'HARD' });
+      expect(message?.body).toContain('در انتظار پردازش بیرون از نکسا');
+      expect(calls).toBe(0);
+
+      if (change === 'actions disabled') await setSetting('support.ai.actions_enabled', false);
+      if (change === 'notice disabled')
+        await setSetting('support.ai.ticket_payment_handoff_facts_enabled', false);
+      if (change === 'staff reply') await adminReplies(ticketId);
+      if (change === 'refund changed') {
+        const moved = await db().execute(sql`
+          UPDATE refunds SET state = 'FAILED' WHERE payment_id = ${paymentId} AND state = 'AWAITING_EXTERNAL'
+          RETURNING state
+        `);
+        expect(moved.rows).toEqual([{ state: 'FAILED' }]);
+      }
+      await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+        WHERE state = 'PENDING' AND subject_id = ${message!.id}
+      `);
+      await c.customerNotificationLoop.tick();
+      const sends = telegramSent.filter((one) => one.url.endsWith('/sendMessage'));
+      const [delivery] = (
+        await db().execute(sql`
+        SELECT state FROM customer_notifications WHERE kind = 'TICKET_REPLY' AND subject_id = ${message!.id}
+      `)
+      ).rows;
+      if (change === 'unchanged') {
+        expect(sends).toHaveLength(1);
+        expect(sends[0]?.body.text).toContain('RFD23456');
+        expect(delivery).toMatchObject({ state: 'DELIVERED' });
+      } else {
+        expect(sends.every((one) => !String(one.body.text).includes('RFD23456'))).toBe(true);
+        expect(delivery).toMatchObject({ state: 'SUPERSEDED' });
+      }
+    },
+  );
 
   it('with the tools off the same answer is a hard handoff, as before', async () => {
     await enable();

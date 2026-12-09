@@ -12,6 +12,8 @@ import {
   SUPPORT_AI_TEMPLATE_KEYS,
   SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS,
   BUSINESS_ESCALATION_SUMMARY_MAX,
+  BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY,
+  BUSINESS_MESSAGE_TEXT_MAX,
   supportAiCallbackData,
   type BusinessHandoffReason,
   type BusinessOutboundButton,
@@ -47,13 +49,20 @@ import {
   autoDecisionGuards,
   autoImageGuard,
   autoInboundFloodGuard,
+  autoHumanRequestGuard,
   autoMoneyGuard,
   autoNoActionVerdict,
   autoNoProgressGuard,
   autoPreflight,
   autoRepeatedAdviceGuard,
   customerTextsSinceReply,
+  followUpInviteDecision,
+  followUpQuestionOf,
+  SUPPORT_FOLLOWUP_INVITE_INTENT,
+  exactPaymentStatusClause,
   isClosingAcknowledgement,
+  isReadOnlyPaymentStatusQuestion,
+  isReadOnlyRefundQuestion,
   moneyGuardWindow,
   moneyMatterOf,
   type AutoContextFlags,
@@ -72,6 +81,7 @@ import {
   composeAiMessage,
   composeButtons,
   paymentCheckBranch,
+  paymentReferencesFrom,
   paymentCheckSummary,
   planAction,
   toolCallLimitReached,
@@ -131,8 +141,13 @@ export interface SupportAutoEnqueuerDeps {
     | 'insertAutoDraft'
     | 'discardOpen'
     | 'failUnclaimed'
+    | 'findById'
   >;
   readonly ids: IdGenerator;
+  readonly followup?: {
+    readonly messages: Pick<BusinessMessageRepository, 'recent'>;
+    readonly settings: SupportAiToolSettings;
+  };
 }
 
 /**
@@ -158,9 +173,40 @@ export interface SupportAutoEnqueuerDeps {
 export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeReader {
   constructor(private readonly deps: SupportAutoEnqueuerDeps) {}
 
-  async autoReplyEnabled(scope: ScopeContext, tx: unknown): Promise<boolean> {
+  async autoReplyEnabled(
+    scope: ScopeContext,
+    tx: unknown,
+    row?: Parameters<AutoReplyModeReader['autoReplyEnabled']>[2],
+  ): Promise<boolean> {
     const { config } = await this.deps.configs.get(scope, tx);
-    return config.mode === 'AUTO_REPLY_SAFE';
+    if (config.mode !== 'AUTO_REPLY_SAFE') return false;
+    if (row?.origin !== 'AUTO') return true;
+    const jobId = row.idempotencyKey.match(
+      /^support-ai:auto-followup:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
+    )?.[1];
+    if (jobId === undefined) return true;
+    const job = await this.deps.jobs.findById(scope, jobId, tx);
+    if (
+      job?.outcome !== 'sent_clarifying' ||
+      job.sentOutboundId !== row.id ||
+      job.conversationId !== row.conversationId ||
+      job.topic !== 'GREETING' ||
+      job.provider !== null ||
+      job.intent !== SUPPORT_FOLLOWUP_INVITE_INTENT
+    )
+      return false;
+    const check = this.deps.followup;
+    if (check === undefined || (await check.settings.read(scope, tx)).followupInvite !== true)
+      return false;
+    const newest = (
+      await check.messages.recent(scope, row.conversationId, SUPPORT_TRANSCRIPT_READ_LINES, tx)
+    ).findLast((message) => message.origin === 'INBOUND');
+    return (
+      newest !== undefined &&
+      newest.deletedAt === null &&
+      newest.telegramMessageId === job.triggerTelegramMessageId &&
+      newest.contentVersion === job.triggerContentVersion
+    );
   }
 
   async onInbound(
@@ -460,35 +506,72 @@ export class SupportAutoReplyService {
     const customerTexts = customerTextsSinceReply(transcript, trigger?.text ?? null);
     // Phase 4 PR-1: the trigger and the customer's previous two lines only.
     const moneyWindow = moneyGuardWindow(transcript, trigger?.text ?? null);
-    const money = autoMoneyGuard(moneyWindow);
-    if (tools.actions && this.deps.tools !== undefined) {
-      // Phase 4 PR-3 — a check-before-handoff waiting on this customer: the ONE question was
-      // asked (any answer goes to a person, with it), or the delivered service's link was sent
-      // (a thanks or a 👍 closes the matter; anything else goes to a person). Hard either way.
-      const pending = context.linked
+    const person = autoHumanRequestGuard(customerTexts);
+    const pending =
+      tools.actions && context.linked && this.deps.tools !== undefined
         ? await this.deps.tools.jobs.pendingPaymentCheck(scope, {
             conversationId: conversation.id,
             epoch,
             since: new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
           })
         : null;
-      if (
-        pending !== null &&
-        !(pending.outcome === 'sent_payment_delivered' && pending.feedback === 'UP')
-      ) {
+    const activePaymentCheck =
+      pending !== null &&
+      !(pending.outcome === 'sent_payment_delivered' && pending.feedback === 'UP')
+        ? pending
+        : null;
+    if (!person.pass) {
+      return activePaymentCheck === null
+        ? this.handOff(scope, job, person, null, null)
+        : this.paymentCheckFollowUp(scope, job, conversation, activePaymentCheck.outcome, person);
+    }
+    const money = autoMoneyGuard(moneyWindow, tools.actions);
+    const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(trigger?.text ?? null);
+    const asksPaymentStatus =
+      readOnlyRefund || isReadOnlyPaymentStatusQuestion(trigger?.text ?? null);
+    if (!money.pass && tools.actions && context.linked && trigger?.kind === 'TEXT') {
+      const statusQuestion = exactPaymentStatusClause(trigger.text);
+      if (statusQuestion !== null && conversation.customerId !== null) {
+        return this.handOffMixedPayment(scope, job, conversation.customerId, statusQuestion, money);
+      }
+    }
+    if (tools.actions && this.deps.tools !== undefined) {
+      // Phase 4 PR-3 — a check-before-handoff waiting on this customer: the ONE question was
+      // asked (any answer goes to a person, with it), or the delivered service's link was sent
+      // (a thanks or a 👍 closes the matter; anything else goes to a person). Hard either way.
+      if (activePaymentCheck !== null) {
         if (
-          pending.outcome === 'sent_payment_delivered' &&
-          pending.feedback === null &&
+          activePaymentCheck.outcome === 'sent_payment_delivered' &&
+          activePaymentCheck.feedback === null &&
           money.pass &&
           customerTexts.length > 0 &&
           customerTexts.every(isClosingAcknowledgement)
         ) {
           return this.closeAcknowledged(scope, job);
         }
+        // Only a standalone or labelled reference answers the pending selection. A mixed message,
+        // unsupported attachment or financial dispute still goes to a person.
+        const selectedPayment =
+          activePaymentCheck.outcome === 'sent_payment_ask' &&
+          trigger?.kind === 'TEXT' &&
+          moneyMatterOf(moneyWindow) !== 'DISPUTE'
+            ? paymentReferencesFrom(trigger.text, { referenceOnly: true })
+            : null;
+        if (selectedPayment?.codes.length === 1) {
+          return this.paymentCheck(
+            scope,
+            job,
+            conversation,
+            context.linked,
+            botLink,
+            selectedPayment,
+            false,
+          );
+        }
         // Review of PR #369: decided BEFORE the unsupported-content reply — a receipt sent as a
         // PDF, a voice note or a file in answer to the ONE question goes to a person with the
         // payment summary, never «please type», and the pending check is not lost.
-        return this.paymentCheckFollowUp(scope, job, conversation, pending.outcome);
+        return this.paymentCheckFollowUp(scope, job, conversation, activePaymentCheck.outcome);
       }
       // 3b'. A voice message, sticker or non-image file gets ONE templated request to type the
       // question; the conversation stays with the AI (no handoff, no provider call).
@@ -497,10 +580,19 @@ export class SupportAutoReplyService {
       }
       // «Paid but not received»: still a HARD handoff — but the AI looks first.
       if (!money.pass && moneyMatterOf(moneyWindow) === 'PAID_NOT_RECEIVED') {
-        return this.paymentCheck(scope, job, conversation, context.linked, botLink, tools);
+        return this.paymentCheck(
+          scope,
+          job,
+          conversation,
+          context.linked,
+          botLink,
+          paymentReferencesFrom(trigger?.text ?? null),
+        );
       }
     }
     if (!money.pass) return this.handOff(scope, job, money, null, null);
+    if (asksPaymentStatus && !tools.actions)
+      return this.handOff(scope, job, failVerdict('handoff_topic', 'HANDOFF_TOPIC'), null, null);
     // 3d. Roadmap A3 — the progress guards, deterministic and before any provider cost, on the
     // transcript since the AI's part in this epoch began: three «نشد» in a row after its advice,
     // or a customer repeating one message or flooding the chat, go to a person.
@@ -512,6 +604,58 @@ export class SupportAutoReplyService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
+    const previousCustomer = transcript.findLast(
+      (line) =>
+        line.origin === 'INBOUND' &&
+        line.id !== trigger?.id &&
+        line.sentAt >= new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
+    );
+    const followUp =
+      tools.followupInvite === true && trigger?.kind === 'TEXT'
+        ? followUpQuestionOf(trigger.text, previousCustomer?.text)
+        : null;
+    if (followUp === 'INVITE') {
+      const text = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.followupInvite);
+      if (text === null)
+        return this.handOff(scope, job, failVerdict('content', 'UNSUPPORTED_CONTENT'), null, null);
+      if (!checkOutputPolicy(text, outputPolicyAllowanceFromContext(null), now).ok) {
+        return this.handOff(scope, job, failVerdict('output_policy', 'OUTPUT_POLICY'), null, null);
+      }
+      const message = await this.composeMessage(scope, tools, {
+        reply: text,
+        extra: null,
+        actionButton: null,
+        feedback: false,
+      });
+      if (message === 'TOO_LONG') {
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('reply_bounds', 'REPLY_OUT_OF_BOUNDS'),
+          null,
+          null,
+        );
+      }
+      return this.enqueue(
+        scope,
+        job,
+        followUpInviteDecision(text),
+        null,
+        {
+          knownAliases: new Set(),
+          knownKnowledgeAliases: new Set(),
+        },
+        since,
+        undefined,
+        [],
+        {
+          link: null,
+          citedLabels: [],
+          followupInvite: true,
+          ...(message === null ? {} : { message }),
+        },
+      );
+    }
     // 4. TB6 — vision: the customer images the request may carry, fetched OUTSIDE any
     // transaction through the tenant-scoped source.
     const plan = planVision(transcript, {
@@ -630,6 +774,8 @@ export class SupportAutoReplyService {
             identityLinked: context.linked,
             regenerateNote,
             actionsEnabled: tools.actions,
+            statedFollowUp: followUp === 'STATED',
+            readOnlyRefund,
           }),
           messages: turns,
           jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -696,6 +842,28 @@ export class SupportAutoReplyService {
         );
       }
       const decision = parsed.decision;
+      const paymentNeedsTool =
+        asksPaymentStatus &&
+        (decision.decision === 'NO_ACTION' ||
+          ((decision.decision === 'REPLY' || decision.decision === 'ASK_CLARIFYING_QUESTION') &&
+            (decision.action?.kind !== 'PAYMENT_STATUS' ||
+              (readOnlyRefund && decision.topic !== 'PAYMENT_STATUS'))));
+      if (paymentNeedsTool || (followUp === 'STATED' && decision.decision === 'NO_ACTION')) {
+        if (attempt === 0) {
+          regenerateNote = paymentNeedsTool
+            ? 'Use the read-only PAYMENT_STATUS tool for the requested recorded status.'
+            : 'Address the newly stated support question; it is not a closing acknowledgement.';
+          continue;
+        }
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('decision', 'DECISION_NOT_REPLY'),
+          decision,
+          produced,
+          images,
+        );
+      }
 
       // 5b. Roadmap A6 — «مرسی», «حل شد»: a NO_ACTION on an allowlisted, non-sensitive topic, when
       // every customer line it would answer only thanks or says it is solved, ends the job
@@ -813,7 +981,13 @@ export class SupportAutoReplyService {
           tool =
             plan.kind === 'refused'
               ? null
-              : await this.prepareTool(scope, conversation.customerId, plan, botUsername);
+              : await this.prepareTool(
+                  scope,
+                  conversation.customerId,
+                  plan,
+                  botUsername,
+                  trigger?.text,
+                );
           if (tool === null) {
             if (attempt === 0) {
               regenerateNote = TOOL_SCOPE_REGENERATE_NOTE;
@@ -1053,7 +1227,7 @@ export class SupportAutoReplyService {
     scope: ScopeContext,
     job: SupportAiJobRecord,
     decision: SupportAiDecision,
-    produced: { readonly provider: SupportAiProvider; readonly model: string },
+    produced: { readonly provider: SupportAiProvider; readonly model: string } | null,
     grounding: {
       readonly knownAliases: ReadonlySet<string>;
       readonly knownKnowledgeAliases: ReadonlySet<string>;
@@ -1073,6 +1247,7 @@ export class SupportAutoReplyService {
       /** Phase 4 PR-3: the composed message (label, tool text, buttons) in place of the reply. */
       readonly message?: ComposedMessage;
       readonly tool?: PreparedTool;
+      readonly followupInvite?: boolean;
     } = {
       link: null,
       citedLabels: [],
@@ -1094,7 +1269,7 @@ export class SupportAutoReplyService {
           serviceLabels: extra.citedLabels,
         },
       );
-      const { verdict: preflight } = await this.preflight(
+      const { verdict: preflight, trigger } = await this.preflight(
         scope,
         job,
         job.conversationId,
@@ -1103,6 +1278,13 @@ export class SupportAutoReplyService {
         now,
         tx,
       );
+      const tools = await this.toolSettings(scope, tx);
+      if (extra.followupInvite === true) {
+        if (tools.followupInvite !== true) return this.finish(scope, job, 'dropped_mode', now, tx);
+        if (followUpQuestionOf(trigger?.text ?? null) !== 'INVITE') {
+          return this.finish(scope, job, 'dropped_state', now, tx);
+        }
+      }
       const recheck: AutoVerdict = !preflight.pass
         ? preflight
         : autoDecisionGuards({
@@ -1110,7 +1292,7 @@ export class SupportAutoReplyService {
             config,
             flags,
             // Phase 4 PR-3: the switch as it is NOW, read in this transaction.
-            actionsEnabled: (await this.toolSettings(scope, tx)).actions,
+            actionsEnabled: tools.actions,
             ...grounding,
             clarifyingStreak: await this.deps.jobs.clarifyingStreak(
               scope,
@@ -1133,7 +1315,7 @@ export class SupportAutoReplyService {
           recheck.sendLink === true ? failVerdict('identity', 'IDENTITY_UNVERIFIED') : recheck;
         return this.handOffChecked(scope, job, failed, decision, produced, now, tx);
       }
-      if (linkStill && extra.link !== null) {
+      if (linkStill && extra.link !== null && produced !== null) {
         return this.enqueueLink(scope, job, decision, produced, extra.link, now, tx);
       }
       /*
@@ -1151,6 +1333,10 @@ export class SupportAutoReplyService {
         SUPPORT_TRANSCRIPT_READ_LINES,
         tx,
       );
+      if (extra.followupInvite === true) {
+        const newest = deliveredNow.findLast((line) => line.origin === 'INBOUND');
+        if (newest?.id !== trigger?.id) return this.finish(scope, job, 'dropped_state', now, tx);
+      }
       /*
        * The CX5 follow-up: an earlier automatic reply of this epoch still PENDING (or
        * UNCONFIRMED — it may have reached the customer) is advice given too. Delivered or not,
@@ -1188,17 +1374,113 @@ export class SupportAutoReplyService {
           extra.tool === undefined ? {} : { toolAction: extra.tool.toolAction },
         );
       }
+      let message = extra.message;
+      if (extra.tool?.toolAction === 'PAYMENT_STATUS') {
+        if (!tools.actions) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('handoff_topic', 'HANDOFF_TOPIC'),
+            decision,
+            produced,
+            now,
+            tx,
+          );
+        }
+        const customerId = conversation?.customerId ?? null;
+        const money = autoMoneyGuard([trigger?.text ?? null], true);
+        if (!money.pass) {
+          return this.handOffChecked(scope, job, money, decision, produced, now, tx);
+        }
+        const fresh =
+          customerId === extra.tool.paymentStatus?.customerId
+            ? await this.preparer.preparePaymentStatus(
+                scope,
+                customerId,
+                trigger?.text ?? null,
+                tx,
+                extra.tool.paymentStatus?.paymentId,
+              )
+            : null;
+        if (
+          fresh === null ||
+          fresh.paymentStatus?.refundInquiry !== extra.tool.paymentStatus?.refundInquiry
+        ) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+            decision,
+            produced,
+            now,
+            tx,
+            null,
+            { toolAction: 'PAYMENT_STATUS' },
+          );
+        }
+        const paymentStatus = fresh.paymentStatus;
+        if (
+          paymentStatus?.overdueSummary != null &&
+          paymentStatus.paymentId === extra.tool.paymentStatus?.paymentId &&
+          fresh.extra !== null
+        ) {
+          return this.handOffChecked(
+            scope,
+            job,
+            PAYMENT_CHECKED,
+            decision,
+            produced,
+            now,
+            tx,
+            null,
+            {
+              summary: paymentStatus.overdueSummary.slice(0, BUSINESS_ESCALATION_SUMMARY_MAX),
+              kind: 'HARD',
+              toolAction: 'PAYMENT_STATUS',
+              notice: { body: fresh.extra, buttons: null },
+            },
+          );
+        }
+        const refreshed = await this.composeMessage(
+          scope,
+          tools,
+          {
+            reply: '',
+            extra: fresh.extra,
+            actionButton: null,
+            feedback:
+              !paymentStatus?.selectionChanged &&
+              !paymentStatus?.refundInquiry &&
+              tools.feedback &&
+              decision.decision === 'REPLY',
+          },
+          tx,
+        );
+        if (refreshed === null || refreshed === 'TOO_LONG') {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('reply_bounds', 'REPLY_OUT_OF_BOUNDS'),
+            decision,
+            produced,
+            now,
+            tx,
+          );
+        }
+        message = refreshed;
+      }
       const queued = await this.deps.control.enqueueAutoSend(
         scope,
         {
           conversationId: job.conversationId,
           controlEpoch: job.controlEpoch ?? -1,
-          text: extra.message?.text ?? decision.replyText.trim(),
-          idempotencyKey: `support-ai:auto:${job.id}`,
+          text: message?.text ?? decision.replyText.trim(),
+          idempotencyKey:
+            extra.followupInvite === true
+              ? `support-ai:auto-followup:${job.id}`
+              : `support-ai:auto:${job.id}`,
           now,
-          ...(extra.message === undefined
-            ? {}
-            : { id: extra.message.rowId, buttons: extra.message.buttons }),
+          ...(message === undefined ? {} : { id: message.rowId, buttons: message.buttons }),
         },
         tx,
       );
@@ -1216,8 +1498,8 @@ export class SupportAutoReplyService {
           state: 'SENT',
           outcome,
           decision,
-          provider: produced.provider,
-          model: produced.model,
+          provider: produced?.provider ?? null,
+          model: produced?.model ?? null,
           sentOutboundId: queued.row.id,
           knowledgeLabels,
           toolAction: extra.tool?.toolAction ?? null,
@@ -1337,7 +1619,7 @@ export class SupportAutoReplyService {
   private async toolSettings(
     scope: ScopeContext,
     tx?: unknown,
-  ): Promise<{ readonly actions: boolean; readonly label: boolean; readonly feedback: boolean }> {
+  ): ReturnType<SupportAiToolSettings['read']> {
     if (this.deps.tools === undefined) {
       // The label is the one switch that does not need the tools; without the wiring, none.
       return SUPPORT_AI_TOOLS_OFF;
@@ -1360,8 +1642,9 @@ export class SupportAutoReplyService {
     scope: ScopeContext,
     labelKey: string,
     target: { readonly url: string } | { readonly callbackData: string },
+    tx?: TransactionScope,
   ): Promise<BusinessOutboundButton | null> {
-    return this.preparer.button(scope, labelKey, target);
+    return this.preparer.button(scope, labelKey, target, tx);
   }
 
   /** What one planned tool adds to the reply (`SupportToolPreparer`); null when it cannot. */
@@ -1370,8 +1653,9 @@ export class SupportAutoReplyService {
     customerId: string | null,
     plan: Exclude<ActionPlan, { kind: 'none' } | { kind: 'refused' }>,
     botUsername: string | null,
+    customerText?: string | null,
   ): Promise<PreparedTool | null> {
-    return this.preparer.prepare(scope, customerId, plan, botUsername);
+    return this.preparer.prepare(scope, customerId, plan, botUsername, customerText);
   }
 
   /** Where the payments a check reads begin: `SUPPORT_AI_PAYMENT_CHECK_WINDOW_DAYS` back. */
@@ -1394,28 +1678,46 @@ export class SupportAutoReplyService {
       readonly actionButton: BusinessOutboundButton | null;
       readonly feedback: boolean;
     },
+    tx?: TransactionScope,
   ): Promise<ComposedMessage | 'TOO_LONG' | null> {
     if (!tools.actions && !tools.label) return null;
     const keys = SUPPORT_AI_TEMPLATE_KEYS;
     const rowId = this.deps.ids.uuid();
-    const label = tools.label ? await this.render(scope, keys.label) : null;
-    const question = parts.feedback ? await this.render(scope, keys.feedbackQuestion) : null;
+    const label = tools.label ? await this.render(scope, keys.label, {}, tx) : null;
+    const question = parts.feedback
+      ? await this.render(scope, keys.feedbackQuestion, {}, tx)
+      : null;
     const yes =
       question === null
         ? null
-        : await this.button(scope, keys.buttonYes, {
-            callbackData: supportAiCallbackData('yes', rowId),
-          });
+        : await this.button(
+            scope,
+            keys.buttonYes,
+            {
+              callbackData: supportAiCallbackData('yes', rowId),
+            },
+            tx,
+          );
     const no =
       question === null
         ? null
-        : await this.button(scope, keys.buttonNo, {
-            callbackData: supportAiCallbackData('no', rowId),
-          });
+        : await this.button(
+            scope,
+            keys.buttonNo,
+            {
+              callbackData: supportAiCallbackData('no', rowId),
+            },
+            tx,
+          );
     const human = tools.actions
-      ? await this.button(scope, keys.buttonHuman, {
-          callbackData: supportAiCallbackData('human', rowId),
-        })
+      ? await this.button(
+          scope,
+          keys.buttonHuman,
+          {
+            callbackData: supportAiCallbackData('human', rowId),
+          },
+          tx,
+        )
       : null;
     const feedback = question !== null && yes !== null && no !== null;
     const text = composeAiMessage({
@@ -1616,6 +1918,7 @@ export class SupportAutoReplyService {
     job: SupportAiJobRecord,
     conversation: BusinessConversationRecord,
     pending: 'sent_payment_delivered' | 'sent_payment_ask',
+    verdict: Extract<AutoVerdict, { pass: false }> = PAYMENT_CHECKED,
   ): Promise<AutoJobResult> {
     const payments =
       conversation.customerId === null || this.deps.tools === undefined
@@ -1634,10 +1937,66 @@ export class SupportAutoReplyService {
           : PAYMENT_CHECK_SUMMARY_WORDS.afterLink,
       max: BUSINESS_ESCALATION_SUMMARY_MAX,
     });
-    return this.handOff(scope, job, PAYMENT_CHECKED, null, null, undefined, null, {
+    return this.handOff(scope, job, verdict, null, null, undefined, null, {
       summary,
       kind: 'HARD',
       toolAction: 'PAYMENT_STATUS',
+    });
+  }
+
+  private async handOffMixedPayment(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+    customerId: string,
+    statusQuestion: string,
+    failed: Extract<AutoVerdict, { pass: false }>,
+  ): Promise<AutoJobResult> {
+    return this.inJobTransaction(scope, job, undefined, async (tx, now) => {
+      const { config } = await this.deps.configs.get(scope, tx);
+      if (config.mode !== 'AUTO_REPLY_SAFE')
+        return this.finish(scope, job, 'dropped_mode', now, tx);
+      const conversation = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+      if (conversation === null || conversation.controlEpoch !== job.controlEpoch)
+        return this.finish(scope, job, 'dropped_epoch', now, tx);
+      if (conversation.state !== 'AI_ACTIVE')
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      const tools = await this.toolSettings(scope, tx);
+      const flags = await this.deps.facts.autoGuardFlags(scope, customerId, tx);
+      const { verdict, trigger } = await this.preflight(
+        scope,
+        job,
+        conversation.id,
+        config,
+        flags.customerBlocked,
+        now,
+        tx,
+      );
+      const facts =
+        tools.actions &&
+        verdict.pass &&
+        flags.identityLinked &&
+        conversation.customerId === customerId &&
+        trigger?.contentVersion === job.triggerContentVersion &&
+        exactPaymentStatusClause(trigger.text) === statusQuestion
+          ? await this.preparer.prepareOwnedStatusForHandoff(scope, customerId, statusQuestion, tx)
+          : null;
+      const note =
+        facts === null
+          ? null
+          : await this.render(scope, BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY, {}, tx);
+      const body = note === null || facts === null ? null : `${facts}\n${note}`;
+      return this.handOffChecked(scope, job, failed, null, null, now, tx, null, {
+        kind: 'HARD',
+        ...(facts === null
+          ? {}
+          : {
+              summary: facts.slice(0, BUSINESS_ESCALATION_SUMMARY_MAX),
+              toolAction: 'PAYMENT_STATUS',
+            }),
+        ...(body !== null && Array.from(body).length <= BUSINESS_MESSAGE_TEXT_MAX
+          ? { notice: { body, buttons: null } }
+          : {}),
+      });
     });
   }
 
@@ -1647,12 +2006,13 @@ export class SupportAutoReplyService {
    * and answers from facts in ONE message —
    *
    *  - not linked: the bot link, and a hard handoff;
-   *  - a payment under review or waiting for the gateway: «ثبت شده و در حال بررسی است» with its
+   *  - a payment with review evidence: «ثبت شده و در حال بررسی است» with its
    *    tracking code, no outcome promised, and a hard handoff;
+   *  - another recorded state: say that state and preserve the handoff;
    *  - confirmed, but no delivered service to give: said so, and a hard handoff;
    *  - confirmed and delivered: that service's link (or files button) with «مشکل حل شد؟» — no
    *    handoff yet; a thanks or 👍 closes it, anything else hands off, hard;
-   *  - nothing matching: ONE question for the receipt, the code or the amount and time; the next
+   *  - missing or ambiguous: ONE question for the code or the amount and time; the next
    *    message hands off, hard, with it.
    *
    * The handoff note always carries the Persian summary. Never a promise that money comes back,
@@ -1664,9 +2024,9 @@ export class SupportAutoReplyService {
     conversation: BusinessConversationRecord,
     linked: boolean,
     botLink: string | null,
-    tools: { readonly actions: boolean; readonly label: boolean; readonly feedback: boolean },
+    selection: ReturnType<typeof paymentReferencesFrom>,
+    canClarify = true,
   ): Promise<AutoJobResult> {
-    const keys = SUPPORT_AI_TEMPLATE_KEYS;
     const used = await this.deps.tools?.jobs.toolCallCount(scope, {
       conversationId: conversation.id,
       epoch: job.controlEpoch ?? -1,
@@ -1683,12 +2043,54 @@ export class SupportAutoReplyService {
         { toolAction: 'PAYMENT_STATUS' },
       );
     }
+    return this.inJobTransaction(scope, job, undefined, async (tx, now) => {
+      const { config } = await this.deps.configs.get(scope, tx);
+      const tools = await this.toolSettings(scope, tx);
+      if (config.mode !== 'AUTO_REPLY_SAFE' || !tools.actions)
+        return this.finish(scope, job, 'dropped_mode', now, tx);
+      const current = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+      if (current === null || current.controlEpoch !== job.controlEpoch) {
+        return this.finish(scope, job, 'dropped_epoch', now, tx);
+      }
+      if (current.state !== 'AI_ACTIVE' || current.customerId !== conversation.customerId) {
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      }
+      return this.paymentCheckLocked(
+        scope,
+        job,
+        current,
+        linked,
+        botLink,
+        tools,
+        selection,
+        canClarify,
+        now,
+        tx,
+      );
+    });
+  }
+
+  private async paymentCheckLocked(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+    conversation: BusinessConversationRecord,
+    linked: boolean,
+    botLink: string | null,
+    tools: { readonly actions: boolean; readonly label: boolean; readonly feedback: boolean },
+    selection: ReturnType<typeof paymentReferencesFrom>,
+    canClarify: boolean,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<AutoJobResult> {
+    const keys = SUPPORT_AI_TEMPLATE_KEYS;
+    const render = (key: string, values: Readonly<Record<string, string>> = {}) =>
+      this.render(scope, key, values, tx);
     const handOffTold = async (
       body: string | null,
       buttons: BusinessOutboundButtons | null,
       payments: readonly PaymentCheckFact[],
     ): Promise<AutoJobResult> =>
-      this.handOff(scope, job, PAYMENT_CHECKED, null, null, undefined, null, {
+      this.handOffChecked(scope, job, PAYMENT_CHECKED, null, null, now, tx, null, {
         summary: paymentCheckSummary({
           customerId: linked ? conversation.customerId : null,
           payments,
@@ -1701,35 +2103,88 @@ export class SupportAutoReplyService {
       });
 
     if (!linked || conversation.customerId === null || this.deps.tools === undefined) {
-      const body =
-        botLink === null ? null : await this.render(scope, keys.paymentUnlinked, { botLink });
+      const body = botLink === null ? null : await render(keys.paymentUnlinked, { botLink });
       const open =
-        botLink === null ? null : await this.button(scope, keys.buttonOpenBot, { url: botLink });
+        botLink === null
+          ? null
+          : await this.button(scope, keys.buttonOpenBot, { url: botLink }, tx);
       return handOffTold(body, open === null ? null : [[open]], []);
     }
-    const payments = await this.deps.tools.reader.paymentsForCheck(
-      scope,
-      conversation.customerId,
-      this.checkSince(),
-    );
-    const branch = paymentCheckBranch(payments);
+    const reader = this.deps.tools.reader;
+    const customerId = conversation.customerId;
+    const readPayments = () => this.preparer.paymentsForSelection(scope, customerId, selection, tx);
+    let payments = await readPayments();
+    let branch = paymentCheckBranch(payments, selection);
+    const tool =
+      branch.kind === 'SETTLED_DELIVERED'
+        ? await this.preparer.prepare(
+            scope,
+            customerId,
+            { kind: 'subscription_link', serviceId: branch.service.serviceId },
+            botUsernameOf(botLink),
+            null,
+            tx,
+          )
+        : null;
+    // Re-read the same owned payment after locking it. The first read may have raced a
+    // settlement or refund, including while we prepared the service link.
+    if ('payment' in branch) {
+      const selectedPaymentId = branch.payment.paymentId;
+      if (!(await reader.lockPaymentForDelivery(scope, customerId, selectedPaymentId, tx))) {
+        return handOffTold(null, null, []);
+      }
+      payments = await readPayments();
+      branch = paymentCheckBranch(payments, selection);
+      if (!('payment' in branch) || branch.payment.paymentId !== selectedPaymentId) {
+        return handOffTold(null, null, []);
+      }
+    }
     switch (branch.kind) {
       case 'UNDER_REVIEW': {
-        const body = await this.render(scope, keys.paymentUnderReview, {
+        const body = await render(keys.paymentUnderReview, {
           code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
           amount: branch.payment.amount,
+          route: branch.payment.route,
         });
-        return handOffTold(body, null, payments);
+        const guidance = await this.preparer.paymentReviewGuidance(scope, branch.payment, tx);
+        return handOffTold(
+          body === null || guidance === null ? body : `${body}\n${guidance}`,
+          null,
+          payments,
+        );
       }
       case 'SETTLED_PENDING': {
-        const body = await this.render(scope, keys.paymentSettledPending, {
+        const body = await render(keys.paymentSettledPending, {
           code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
           amount: branch.payment.amount,
         });
+        const payment = branch.payment;
+        const key =
+          payment.refundReview === true
+            ? keys.paymentRefundReview
+            : payment.provisioningState === 'PENDING_PROVISION'
+              ? keys.paymentProvisioningPending
+              : payment.provisioningState === 'UNRECONCILED'
+                ? keys.paymentProvisioningUnreconciled
+                : null;
+        const reason = key === null ? null : await render(key);
+        const refunds = await this.preparer.paymentRefundLines(scope, payment, tx);
+        const facts = [body, ...refunds, reason].filter((line) => line !== null);
+        return handOffTold(facts.length === 0 ? null : facts.join('\n'), null, payments);
+      }
+      case 'RECORDED_STATUS': {
+        const body = await render(keys.paymentStatusLine, {
+          code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
+          amount: branch.payment.amount,
+          route: branch.payment.route,
+          state: branch.payment.stateLabel,
+        });
         return handOffTold(body, null, payments);
       }
+      case 'NEEDS_REFERENCE':
       case 'NOT_FOUND': {
-        const body = await this.render(scope, keys.paymentNotFound);
+        if (!canClarify) return handOffTold(null, null, payments);
+        const body = await render(keys.paymentNotFound);
         const message =
           body === null
             ? null
@@ -1742,42 +2197,48 @@ export class SupportAutoReplyService {
                   actionButton: null,
                   feedback: false,
                 },
+                tx,
               );
         if (message === null || message === 'TOO_LONG') return handOffTold(null, null, payments);
-        return this.inJobTransaction(scope, job, undefined, (tx, now) =>
-          this.enqueuePaymentMessage(scope, job, message, 'sent_payment_ask', null, now, tx),
-        );
+        return this.enqueuePaymentMessage(scope, job, message, 'sent_payment_ask', null, now, tx);
       }
       case 'SETTLED_DELIVERED': {
-        const botUsername = botUsernameOf(botLink);
-        const tool = await this.prepareTool(
-          scope,
-          conversation.customerId,
-          { kind: 'subscription_link', serviceId: branch.service.serviceId },
-          botUsername,
-        );
-        const intro = await this.render(scope, keys.paymentDelivered, {
+        const intro = await render(keys.paymentDelivered, {
           code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
           service: branch.service.username,
         });
-        if (tool === null || intro === null) {
+        if (tool?.linkSent?.serviceId !== branch.service.serviceId || intro === null) {
           // The link could not be given after all: the confirmed payment is told, then a person.
-          const body = await this.render(scope, keys.paymentSettledPending, {
+          const body = await render(keys.paymentSettledPending, {
             code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
             amount: branch.payment.amount,
           });
           return handOffTold(body, null, payments);
         }
+        const purchase = branch.payment.purchase;
+        const details =
+          purchase === undefined ||
+          !checkOutputPolicy(
+            purchase.plan,
+            outputPolicyAllowanceFromContext(null),
+            this.deps.clock.now(),
+          ).ok
+            ? null
+            : await render(keys.paymentPurchaseDetails, purchase);
+        const delivery = branch.payment.telegramDeliveryConfirmed
+          ? await render(keys.paymentTelegramDeliveryConfirmed)
+          : null;
         // The owner's rule: «مشکل حل شد؟» always follows the delivered link here.
         const message = await this.composeMessage(
           scope,
           { ...tools, feedback: true },
           {
-            reply: intro,
+            reply: [intro, details, delivery].filter((line) => line !== null).join('\n'),
             extra: tool.extra,
             actionButton: tool.button,
             feedback: true,
           },
+          tx,
         );
         if (message === null || message === 'TOO_LONG') {
           return handOffTold(null, null, payments);
@@ -1785,8 +2246,18 @@ export class SupportAutoReplyService {
         // Every word of this message is NEXA's (templates and this customer's own facts): no
         // model text, so nothing for the output validator to judge. The link is re-read in the
         // enqueue's transaction.
-        return this.inJobTransaction(scope, job, undefined, (tx, now) =>
-          this.enqueuePaymentMessage(scope, job, message, 'sent_payment_delivered', tool, now, tx),
+        return this.enqueuePaymentMessage(
+          scope,
+          job,
+          message,
+          'sent_payment_delivered',
+          tool,
+          now,
+          tx,
+          {
+            selection,
+            paymentId: branch.payment.paymentId,
+          },
         );
       }
     }
@@ -1805,6 +2276,10 @@ export class SupportAutoReplyService {
     tool: PreparedTool | null,
     now: Date,
     tx: TransactionScope,
+    delivery?: {
+      readonly paymentId: string;
+      readonly selection: ReturnType<typeof paymentReferencesFrom>;
+    },
   ): Promise<AutoJobResult> {
     const { config } = await this.deps.configs.get(scope, tx);
     if (config.mode !== 'AUTO_REPLY_SAFE') return this.finish(scope, job, 'dropped_mode', now, tx);
@@ -1814,14 +2289,31 @@ export class SupportAutoReplyService {
     }
     if (conversation.state !== 'AI_ACTIVE')
       return this.finish(scope, job, 'dropped_state', now, tx);
-    if (
-      tool?.linkSent != null &&
-      !(await this.linkStillTrue(scope, conversation, tool.linkSent, tx))
-    ) {
-      return this.handOffChecked(scope, job, PAYMENT_CHECKED, null, null, now, tx, null, {
-        kind: 'HARD',
-        toolAction: 'PAYMENT_STATUS',
-      });
+    if (tool?.linkSent != null) {
+      const reader = this.deps.tools?.reader;
+      const customerId = conversation.customerId;
+      const payment =
+        delivery !== undefined &&
+        reader !== undefined &&
+        customerId !== null &&
+        (await reader.lockPaymentForDelivery(scope, customerId, delivery.paymentId, tx))
+          ? paymentCheckBranch(
+              await this.preparer.paymentsForSelection(scope, customerId, delivery.selection, tx),
+              delivery.selection,
+            )
+          : null;
+      if (
+        payment?.kind !== 'SETTLED_DELIVERED' ||
+        payment.payment.paymentId !== delivery?.paymentId ||
+        payment.service.serviceId !== tool.linkSent.serviceId ||
+        payment.service.username !== tool.linkSent.username ||
+        !(await this.linkStillTrue(scope, conversation, tool.linkSent, tx))
+      ) {
+        return this.handOffChecked(scope, job, PAYMENT_CHECKED, null, null, now, tx, null, {
+          kind: 'HARD',
+          toolAction: 'PAYMENT_STATUS',
+        });
+      }
     }
     const result = await this.enqueueComposed(
       scope,

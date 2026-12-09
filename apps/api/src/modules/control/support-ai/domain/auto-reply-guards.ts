@@ -18,6 +18,7 @@ import {
   type SupportAiDecision,
 } from '@nexa/contracts';
 import { normalizeTitle, trigramSimilarity } from '../../support-knowledge/domain/dedupe.js';
+import { paymentReferencesFrom } from './actions.js';
 import type { SupportTranscriptAuthor } from './transcript.js';
 
 /**
@@ -341,7 +342,7 @@ export function clarifyingStreakOf(
  */
 const MONEY_DISPUTE_ONLY_TERMS: readonly RegExp[] = [
   // Money coming back: refund in every common spelling, «عودت», «استرداد», «برگشت وجه/پول».
-  /(?<!\p{L})(?:ری?فا?ند|ریفاند|عودت|استرداد|بازپرداخت)/u,
+  /(?<!\p{L})(?:ری?فا?ند|ریفاند|عودت|استرداد|باز\s*پرداخت)/u,
   /(?<!\p{L})(?:باز|بر)گشت\s*(?:وجه|هزینه|پول)/u,
   /(?<!\p{L})(?:پول|وجه|هزینه|مبلغ)\S{0,4}\s*(?:رو|را|و)?\s*(?:پس|برگرد|بر\s*گرد)/u,
   /(?<!\p{L})پس\S{0,3}\s*(?:بده|بدید|بدهید|بدین|بدن|بگیرم|بگیرید|میخوام|میدید|میدین)(?!\p{L})/u,
@@ -420,8 +421,129 @@ export function moneyMatterOf(customerTexts: readonly (string | null)[]): MoneyM
     : 'NONE';
 }
 
-export function autoMoneyGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
-  return customerTexts.some(mentionsMoneyTopic) ? fail('handoff_topic', 'HANDOFF_TOPIC') : PASS;
+const HUMAN_REQUEST_TERMS: readonly RegExp[] = [
+  /(?<!\p{L})(?:می ?خوام|می ?خواهم|می ?شه|لطفا)\s+با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+(?:حرف\s+بزن(?:م|ید)|صحبت\s+کن(?:م|ید))(?!\p{L})/gu,
+  /(?<!\p{L})به\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+وصل(?:م\s+کنید|\s*کنید|\s*کن)(?!\p{L})/gu,
+  /(?<!\p{L})(?:پشتیبان انسانی|پشتیبان واقعی|ادم واقعی|انسان واقعی|اپراتور|کارشناس)\s+می ?(?:خوام|خواهم)(?!\p{L})/gu,
+  /(?<!\p{L})با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|همکارتون|همکار شما)\s+(?:حرف\s+بزنم|صحبت\s+کنم)(?!\p{L})/gu,
+  /\bye\s+adam\s+vaghei\s+mi\s*kham\b/gu,
+  /\b(?:let me|i want to|can i|please)\s+(?:speak|talk)\s+(?:to|with)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
+  /\bi\s+(?:want|need)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
+  /(?:^\s*|\b(?:please|can you|could you|would you|i (?:want|need) you to)\s+|\b(?:nothing came|never received (?:my )?(?:order|service)|my (?:order|service) never arrived)\s+(?:(?:and|so|now)\s+)?)(?:connect|transfer)\s+me\s+to\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gmu,
+];
+
+// Match the negation governing this request, without hiding an affirmative request elsewhere.
+const HUMAN_REQUEST_NEGATION =
+  /(?<!\p{L})(?:(?:نمی ?خوام|نمی ?خواهم|نگفتم|نمی ?گم|نمی ?شود|لازم\s+نیست|نیازی\s+نیست|احتیاجی\s+نیست)(?:\s+(?:که|اصلا|ابدا|لطفا|دیگه)){0,3}|nemi\s*kham|(?:do\s+not|don['’]t)(?:\s+want(?:\s+you)?\s+to)?|(?:should|must|can|could|would)\s+not|(?:should|must|could|would)n['’]t|can['’]t|never|no\s+need\s+to)\s*$/u;
+
+export function autoHumanRequestGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
+  const requestsHuman = customerTexts.some((text) => {
+    if (text === null) return false;
+    // Quoted instructions are not a request, unless the quotation is the whole turn.
+    const unquoted = text.replace(/"[^"]*"|«[^»]*»|“[^”]*”/gu, (quote) =>
+      text.trim() === quote ? quote.slice(1, -1) : ' ',
+    );
+    // Preserve starts of lines for direct commands. Phrase whitespace also accepts line wraps.
+    return foldCustomerText(unquoted, true)
+      .split(/[.!?؟؛،,;]+/u)
+      .some((clause) => {
+        return HUMAN_REQUEST_TERMS.some((term) =>
+          Array.from(clause.matchAll(term)).some(
+            ({ index }) =>
+              !HUMAN_REQUEST_NEGATION.test(clause.slice(Math.max(0, index - 100), index)),
+          ),
+        );
+      });
+  });
+  return requestsHuman ? fail('human_requested', 'HUMAN_REQUESTED') : PASS;
+}
+
+const READ_ONLY_REFUND_QUESTIONS = [
+  /^(?:لطفا\s+)?(?:وضعیت|پیگیری)\s+(?:درخواست\s+)?(?:باز\s*پرداخت|استرداد|عودت(?:\s+وجه)?|ریفاند|برگشت\s+وجه)(?:\s+من)?(?:\s+(?:با\s+)?کد\s+پیگیری(?:\s+پرداخت)?\s*:?\s*#?[a-z0-9]{1,16})?(?:\s+(?:چیست|چیه|چطوره|را\s+بگویید))?[؟?!.]*$/u,
+  /^(?:please\s+)?(?:(?:what(?:['’]s|\s+is)\s+the\s+)?status\s+of\s+(?:my\s+|the\s+)?refund|(?:check\s+)?(?:my\s+)?refund\s+status)(?:\s+(?:(?:for|with)\s+)?tracking\s+code\s*:?\s*#?[a-z0-9]{1,16})?[?!.]*$/u,
+];
+
+/** Only a complete status question qualifies. Added requests and disputes are still guarded. */
+export function isReadOnlyRefundQuestion(text: string | null): boolean {
+  if (text === null) return false;
+  const folded = foldCustomerText(text).trim();
+  return READ_ONLY_REFUND_QUESTIONS.some((question) => question.test(folded));
+}
+
+const EXPLICIT_PAYMENT_STATUS_QUESTIONS = [
+  /^(?:لطفا\s+)?(?:وضعیت|پیگیری)\s+پرداخت(?:\s+من)?(?:\s+(?:با\s+)?کد\s+پیگیری(?:\s+پرداخت)?\s*:?\s*#?[a-z0-9]{1,16})?(?:\s+(?:چیست|چیه|چطوره|را\s+بگویید|را\s+بررسی\s+کنید))?$/u,
+  /^(?:please\s+)?(?:(?:what(?:['’]s|\s+is)\s+the\s+)?status\s+of\s+(?:my\s+|the\s+)?payment|(?:check\s+)?(?:my\s+)?payment\s+status)(?:\s+(?:(?:for|with)\s+)?tracking\s+code\s*:?\s*#?[a-z0-9]{1,16})?$/u,
+];
+
+export function isReadOnlyPaymentStatusQuestion(text: string | null): boolean {
+  if (text === null) return false;
+  const folded = foldCustomerText(text)
+    .trim()
+    .replace(/[؟?!.]+$/u, '')
+    .trimEnd();
+  return EXPLICIT_PAYMENT_STATUS_QUESTIONS.some((question) => question.test(folded));
+}
+
+/** The status part of a disputed turn is usable only when the whole message names one code. */
+export function exactPaymentStatusClause(text: string | null): string | null {
+  if (text === null) return null;
+  const codes = paymentReferencesFrom(text).codes;
+  if (codes.length !== 1) return null;
+  for (const clause of text.split(/[؟?!؛;。.!\n]+/u)) {
+    const [code] = paymentReferencesFrom(clause).codes;
+    if (code !== codes[0]) continue;
+    if (isReadOnlyRefundQuestion(clause) || isReadOnlyPaymentStatusQuestion(clause))
+      return clause.trim();
+  }
+  return null;
+}
+
+export function autoMoneyGuard(
+  customerTexts: readonly (string | null)[],
+  allowReadOnlyRefund = false,
+): AutoVerdict {
+  return customerTexts.some(
+    (text) => mentionsMoneyTopic(text) && !(allowReadOnlyRefund && isReadOnlyRefundQuestion(text)),
+  )
+    ? fail('handoff_topic', 'HANDOFF_TOPIC')
+    : PASS;
+}
+
+const FOLLOWUP_ANNOUNCEMENT =
+  /^(?:(?:مرسی|ممنون|متشکرم|thanks|thank you)[،,!.\s]+)?(?:(?:یه|یک)\s+سوال\s+(?:دیگه|دیگر|جدید)(?:(?:\s+هم)?\s+(?:دارم|داشتم))?|i\s+(?:have|had)\s+(?:another|one more)\s+question)(?![\p{L}\p{N}])/u;
+
+/** Classify the newest turn, without changing the outcome of the previous question. */
+export function followUpQuestionOf(
+  text: string | null,
+  previousCustomerText: string | null = null,
+): 'INVITE' | 'STATED' | null {
+  if (text === null) return null;
+  const folded = foldCustomerText(text).trim();
+  const announcement = folded.match(FOLLOWUP_ANNOUNCEMENT)?.[0];
+  if (announcement === undefined) {
+    return previousCustomerText !== null &&
+      followUpQuestionOf(previousCustomerText) === 'INVITE' &&
+      !isClosingAcknowledgement(text)
+      ? 'STATED'
+      : null;
+  }
+  return /[\p{L}\p{N}]/u.test(folded.slice(announcement.length)) ? 'STATED' : 'INVITE';
+}
+
+export const SUPPORT_FOLLOWUP_INVITE_INTENT = 'سؤال بعدی';
+
+export function followUpInviteDecision(text: string): SupportAiDecision {
+  return {
+    decision: 'ASK_CLARIFYING_QUESTION',
+    replyText: text,
+    topic: 'GREETING',
+    confidence: 'HIGH',
+    factRefs: [],
+    knowledgeRefs: [],
+    ticketAction: 'NONE',
+    summary: 'در انتظار سؤال بعدی مشتری',
+    intent: SUPPORT_FOLLOWUP_INVITE_INTENT,
+  };
 }
 
 /**

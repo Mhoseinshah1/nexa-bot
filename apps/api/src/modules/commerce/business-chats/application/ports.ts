@@ -127,7 +127,7 @@ export interface BusinessConnectionRepository {
   ): Promise<readonly BusinessConnectionRecord[]>;
 
   /** This bot's own Telegram id (`bot_instances.telegram_bot_id`), or null when not yet read. */
-  ownBotId(scope: ScopeContext, botInstanceId: string): Promise<string | null>;
+  ownBotId(scope: ScopeContext, botInstanceId: string, tx?: unknown): Promise<string | null>;
 }
 
 /** The two Telegram calls TB1 makes, behind the bot's own token. */
@@ -696,7 +696,11 @@ export interface InboundAutoTrigger {
 
 /** Whether a tenant's mode currently allows an AUTO row to be sent (read at the final check). */
 export interface AutoReplyModeReader {
-  autoReplyEnabled(scope: ScopeContext, tx: unknown): Promise<boolean>;
+  autoReplyEnabled(
+    scope: ScopeContext,
+    tx: unknown,
+    row?: BusinessOutboundRecord,
+  ): Promise<boolean>;
 }
 
 /** What a handoff carries beyond its reason: the AI's note, when the AI produced one. */
