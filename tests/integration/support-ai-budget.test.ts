@@ -196,8 +196,8 @@ describe('Support AI cost reservations', () => {
     expect(calls).toBe(1);
 
     await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.day, 10_000);
-    const technical = (invoke = completed) =>
-      budget.run(tenantA, step, deadline(), async () => true, invoke, {
+    const technical = (invoke = completed, authorize = async () => true) =>
+      budget.run(tenantA, step, deadline(), authorize, invoke, {
         automatic: true,
         technical: true,
       });
@@ -236,6 +236,13 @@ describe('Support AI cost reservations', () => {
       `)
       ).rows,
     ).toEqual([{ state: 'SETTLED' }]);
+    await expect(
+      technical(completed, async () => {
+        await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.technicalDay, 0);
+        return true;
+      }),
+    ).resolves.toEqual({ kind: 'EXPIRED' });
+    expect((await repo.tenantTotals(tenantA, now))?.technicalDay?.reservedMicros).toBe('0');
     await configure(SUPPORT_AI_TECHNICAL_ROUTE_KEY, false);
     expect(await technical()).toEqual({ kind: 'PRICE_MISSING' });
   });

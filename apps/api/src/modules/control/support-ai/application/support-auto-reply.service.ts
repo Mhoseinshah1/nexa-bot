@@ -436,7 +436,8 @@ export interface SupportAutoReplyServiceDeps {
   readonly troubleshooting?: Pick<
     SupportTroubleshootingObserver,
     'observe' | 'matchesFailedAdvice' | 'replyStillCurrent' | 'priorReplyMayHaveArrived'
-  >;
+  > &
+    Partial<Pick<SupportTroubleshootingObserver, 'technicalFollowup'>>;
   readonly jobs: Pick<
     DrizzleSupportAiJobRepository,
     | 'finishAuto'
@@ -1175,36 +1176,22 @@ export class SupportAutoReplyService {
       });
     const botUsername = botUsernameOf(botLink);
     const technicalNames = privateTroubleshootingDesignations(transcript);
-    const priorAdvice = transcript.findLast(
-      ({ author, text }) =>
-        text !== null && (author === 'AI_AUTO' || author === 'AI_ASSIST' || author === 'STAFF'),
-    )?.text;
     const troubleshooting = this.deps.troubleshooting;
+    const verify = troubleshooting?.technicalFollowup?.bind(troubleshooting);
+    const customerId = conversation.customerId;
     const technicalFollowup =
-      troubleshooting === undefined ||
+      verify === undefined ||
       !context.linked ||
-      conversation.customerId === null ||
+      customerId === null ||
       trigger?.kind !== 'TEXT' ||
       asksPaymentStatus ||
-      newQuestion !== null ||
-      priorAdvice == null
+      newQuestion !== null
         ? undefined
         : (tx?: TransactionScope) =>
-            troubleshooting.matchesFailedAdvice(
+            verify(
               scope,
-              {
-                channel: 'BUSINESS',
-                threadId: conversation.id,
-                customerId: conversation.customerId!,
-                epoch,
-              },
-              {
-                messageId: trigger.id,
-                businessVersion: trigger.contentVersion,
-                text: trigger.text,
-              },
-              priorAdvice,
-              since,
+              { channel: 'BUSINESS', threadId: conversation.id, customerId, epoch },
+              { messageId: trigger.id, businessVersion: trigger.contentVersion },
               tx,
             );
     let regenerateNote: string | null = null;

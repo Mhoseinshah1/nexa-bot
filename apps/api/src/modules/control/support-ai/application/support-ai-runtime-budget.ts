@@ -124,7 +124,14 @@ export class SupportAiRuntimeBudget {
           if (
             current?.id !== price.id ||
             !(await authorizeEgress()) ||
-            ((technical || mini) && !(await this.technicalRoutingEnabled(scope)))
+            ((technical || mini) && !(await this.technicalRoutingEnabled(scope))) ||
+            (technical &&
+              !(
+                (await this.deps.settings.valueOf<number>(
+                  scope,
+                  SUPPORT_AI_BUDGET_SETTING_KEYS.technicalDay,
+                )) > 0
+              ))
           )
             return false;
           const latest = this.deps.clock.now();

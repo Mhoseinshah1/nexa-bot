@@ -14,6 +14,7 @@ const constraints = [
   ['support_ai_runs', 'support_ai_runs_route_check'],
   ['support_ai_runs', 'support_ai_runs_usage_detail_nonnegative_check'],
   ['support_ai_runs', 'support_ai_runs_cost_shape_check'],
+  ['support_ai_budget_periods', 'support_ai_budget_periods_scope_check'],
 ] as const;
 
 /** Validate after the migration commits and releases its stronger DDL locks. */

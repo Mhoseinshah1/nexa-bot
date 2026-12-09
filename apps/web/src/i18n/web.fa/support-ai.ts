@@ -605,6 +605,7 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sk_effectiveness_business_positive': 'بازخورد مثبت گفتگوی حساب تجاری',
   'web.sk_effectiveness_business_negative': 'بازخورد منفی گفتگوی حساب تجاری',
   'web.sk_effectiveness_ticket_count': 'کل درخواست‌های دارای ارجاع پذیرفته‌شده',
+  'web.sk_effectiveness_business_count': 'کل گفتگوهای دارای ارجاع پذیرفته‌شده',
   'web.sk_live_revision': 'نسخهٔ فعلی',
   'web.sk_creating': 'مطلب جدید دانش',
   'web.sk_editing': 'ویرایش مطلب دانش',

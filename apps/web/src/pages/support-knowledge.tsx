@@ -885,6 +885,7 @@ function ArticleEffectiveness({ article }: { article: SupportKnowledgeArticleVie
   if (result === null) return null;
   type Window = SupportKnowledgeEffectiveness['before'];
   const labels = result?.before.ticketOutcomes ?? [];
+  const businessLabels = result?.before.businessOutcomes ?? [];
   const metrics: { label: string; value: (window: Window) => string }[] = [
     { label: t('web.sk_effectiveness_offers'), value: (w) => formatNumber(w.recordedOffers) },
     {
@@ -904,10 +905,24 @@ function ArticleEffectiveness({ article }: { article: SupportKnowledgeArticleVie
       label: t('web.sk_effectiveness_ticket_count'),
       value: (w) => formatNumber(w.ticketOutcomes.reduce((sum, entry) => sum + entry.count, 0)),
     },
+    ...(result?.before.businessOutcomes === undefined
+      ? []
+      : [
+          {
+            label: t('web.sk_effectiveness_business_count'),
+            value: (w: Window) =>
+              formatNumber(w.businessOutcomes?.reduce((sum, entry) => sum + entry.count, 0) ?? 0),
+          },
+        ]),
     ...labels.map(({ outcome }) => ({
-      label: t(TICKET_OUTCOME_LABELS[outcome]),
+      label: `${t('web.sa_attempt_cost_ticket')} · ${t(TICKET_OUTCOME_LABELS[outcome])}`,
       value: (w: Window) =>
         formatNumber(w.ticketOutcomes.find((entry) => entry.outcome === outcome)?.count ?? 0),
+    })),
+    ...businessLabels.map(({ outcome }) => ({
+      label: `${t('web.sa_attempt_cost_business')} · ${t(TICKET_OUTCOME_LABELS[outcome])}`,
+      value: (w: Window) =>
+        formatNumber(w.businessOutcomes?.find((entry) => entry.outcome === outcome)?.count ?? 0),
     })),
   ];
   return (

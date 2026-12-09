@@ -27,6 +27,7 @@ import {
 import { AudienceFixtures } from './audience-fixtures';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
+import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
 import {
   DrizzleBusinessConversationRepository,
   DrizzleBusinessEscalationRepository,
@@ -36,6 +37,7 @@ import {
 import { BusinessOutboundService } from '../../apps/api/src/modules/commerce/business-chats/application/business-outbound.service';
 import type { ParsedBusinessMessage } from '../../apps/api/src/modules/commerce/business-chats/domain/telegram-business';
 import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
+import { readBusinessCohort } from '../../apps/api/src/modules/control/support-ai/infrastructure/support-business-cohort';
 import { SUPPORT_AI_UNAVAILABLE_DEDUPE_KEY } from '../../apps/api/src/modules/control/support-ai/application/support-ai-chain';
 import {
   createApiApp,
@@ -945,6 +947,7 @@ describe('TB10 — support polish against the database', () => {
       const owned = await conversationIn(SEED_IDS.tenantA, SEED_IDS.botA1);
       const foreign = await conversationIn(SEED_IDS.tenantB, SEED_IDS.botB1);
       const price = randomUUID();
+      const articleId = randomUUID();
       await db.execute(sql`
         INSERT INTO support_ai_model_prices
           (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
@@ -959,7 +962,9 @@ describe('TB10 — support polish against the database', () => {
         await db.execute(sql`
           INSERT INTO business_messages (id, tenant_id, conversation_id, telegram_message_id, origin, kind, sent_at)
           VALUES (${randomUUID()}, ${tenantId}, ${conversation}, 1, 'INBOUND', 'TEXT', ${when}::timestamptz),
-                 (${randomUUID()}, ${tenantId}, ${conversation}, 3, 'INBOUND', 'TEXT', ${when}::timestamptz + interval '4 days');
+                 (${randomUUID()}, ${tenantId}, ${conversation}, 3, 'INBOUND', 'TEXT', ${when}::timestamptz + interval '4 days'),
+                 (${randomUUID()}, ${tenantId}, ${conversation}, 4, 'INBOUND', 'TEXT', ${when}::timestamptz + interval '30 days'),
+                 (${randomUUID()}, ${tenantId}, ${conversation}, 5, 'HUMAN', 'TEXT', ${when}::timestamptz + interval '30 days 1 hour');
         `);
         await db.execute(sql`
           INSERT INTO business_outbound_messages
@@ -972,19 +977,20 @@ describe('TB10 — support polish against the database', () => {
           INSERT INTO support_ai_jobs
             (id, tenant_id, conversation_id, kind, state, outcome, control_epoch, idempotency_key,
              sent_outbound_id, created_at, ready_at, decision, trigger_telegram_message_id,
-             trigger_content_version, due_at)
+             trigger_content_version, due_at, knowledge_cited)
           VALUES (${randomUUID()}, ${tenantId}, ${conversation}, 'AUTO_DECISION', 'SENT', 'sent', 1,
                   ${randomUUID()}, ${reply}, ${when}::timestamptz, ${when}::timestamptz,
-                  'REPLY', 1, 1, ${when}::timestamptz)
+                  'REPLY', 1, 1, ${when}::timestamptz,
+                  ${JSON.stringify([{ source: 'KNOWLEDGE', id: articleId, revision: 1 }])}::jsonb)
         `);
         await db.execute(sql`
           INSERT INTO support_ai_runs
             (id, tenant_id, operation, provider, model, attempt_index, latency_ms, outcome,
              channel, technical_route, est_cost_micros, price_id, created_at)
           VALUES (${randomUUID()}, ${tenantId}, 'AUTO_DECISION', 'OPENAI', 'synthetic', 0, 5, 'OK',
-                  'BUSINESS', true, ${cost}, ${price}, ${when}::timestamptz),
+                  'CHAT', true, ${cost}, ${price}, ${when}::timestamptz),
                  (${randomUUID()}, ${tenantId}, 'AUTO_DECISION', 'OPENAI', 'synthetic', 0, 5, 'TIMEOUT',
-                  'BUSINESS', true, NULL, NULL, ${when}::timestamptz)
+                  'CHAT', true, NULL, NULL, ${when}::timestamptz)
         `);
       }
       const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
@@ -992,7 +998,7 @@ describe('TB10 — support polish against the database', () => {
       expect(measured.businessOutcomes?.eligible).toBe(2);
       expect(measured.businessOutcomes?.counts).toEqual(
         expect.arrayContaining([
-          { outcome: 'INFERRED_RESOLVED', count: 1 },
+          { outcome: 'UNCLASSIFIED', count: 1 },
           { outcome: 'UNRESOLVED', count: 1 },
           { outcome: 'CONFIRMED_RESOLVED_AI', count: 0 },
         ]),
@@ -1010,6 +1016,19 @@ describe('TB10 — support polish against the database', () => {
       expect(
         (await reader.read(tenantB, { start, end })).attemptCosts?.[0]?.pricedSubsetUsdMicros,
       ).toBe('200');
+      const citedStart = new Date(inside.getTime() + 30_000).toISOString();
+      const cited = (revision: number) =>
+        withDatabaseScope(tenantA, () =>
+          ctx.applicationDatabase.db.transaction((tx) =>
+            readBusinessCohort(tx, tenantA.tenantId, citedStart, end.toISOString(), {
+              articleId,
+              revision,
+              before: false,
+            }),
+          ),
+        );
+      expect((await cited(1)).eligible).toBe(1);
+      expect((await cited(2)).eligible).toBe(0);
     });
 
     it('counts each figure in [start, end), tenant by tenant', async () => {

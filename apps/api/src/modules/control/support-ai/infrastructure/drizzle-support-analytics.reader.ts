@@ -157,7 +157,7 @@ export class DrizzleSupportAnalyticsReader {
       priced: number;
       priced_cost: string;
     }>(sql`
-      SELECT CASE WHEN channel IN ('BUSINESS', 'TICKET') THEN channel ELSE 'OTHER' END AS channel,
+      SELECT CASE channel WHEN 'CHAT' THEN 'BUSINESS' WHEN 'TICKET' THEN 'TICKET' ELSE 'OTHER' END AS channel,
              CASE WHEN technical_route IS TRUE THEN 'TECHNICAL' ELSE 'CONFIGURED' END AS route,
              count(*)::int AS recorded,
              count(est_cost_micros)::int AS priced,

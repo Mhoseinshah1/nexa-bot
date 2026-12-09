@@ -8,6 +8,7 @@ import {
   readTicketCohort,
 } from './drizzle-support-ai-ticket.repository.js';
 import { knowledgeUsagePredicate } from './support-knowledge-usage-predicate.js';
+import { readBusinessCohort } from './support-business-cohort.js';
 
 @ScopeBound()
 export class DrizzleSupportKnowledgeEffectivenessReader {
@@ -77,12 +78,14 @@ export class DrizzleSupportKnowledgeEffectivenessReader {
   ): Promise<SupportKnowledgeEffectiveness['before']> {
     const offers = (
       await tx.execute<{ offered: number; recorded: number; eligible: number }>(sql`
-      SELECT count(*) FILTER (WHERE ${knowledgeUsagePredicate(sql`r.knowledge_offered`, reference)})::int AS offered,
-             count(r.knowledge_offered)::int AS recorded,
+      SELECT count(*) FILTER (WHERE r.provider_started_at IS NOT NULL AND ${knowledgeUsagePredicate(sql`r.knowledge_offered`, reference)})::int AS offered,
+             count(r.knowledge_offered) FILTER (WHERE r.provider_started_at IS NOT NULL)::int AS recorded,
              count(*)::int AS eligible
       FROM support_ai_runs r
       WHERE r.tenant_id = ${tenantId}::uuid AND r.operation = 'AUTO_DECISION'
-        AND r.created_at >= ${start}::timestamptz AND r.created_at < ${end}::timestamptz
+        AND r.created_at >= ${start}::timestamptz
+        AND coalesce(r.provider_started_at, r.created_at) >= ${start}::timestamptz
+        AND coalesce(r.provider_started_at, r.created_at) < ${end}::timestamptz
     `)
     ).rows[0];
     const accepted = (
@@ -110,6 +113,7 @@ export class DrizzleSupportKnowledgeEffectivenessReader {
       reference,
     );
     const ticketOutcomes = await readTicketCohort(tx, tenantId, start, end, reference);
+    const businessOutcomes = await readBusinessCohort(tx, tenantId, start, end, reference);
     return {
       start: new Date(start).toISOString(),
       end: new Date(end).toISOString(),
@@ -120,6 +124,7 @@ export class DrizzleSupportKnowledgeEffectivenessReader {
       businessPositive: accepted?.positive ?? 0,
       businessNegative: accepted?.negative ?? 0,
       ticketOutcomes: ticketOutcomes.counts,
+      businessOutcomes: businessOutcomes.counts,
     };
   }
 }

@@ -663,6 +663,7 @@ export class DrizzleSupportAiRunRecorder {
       jobId: run.jobId ?? null,
       ticketJobId: run.ticketJobId ?? null,
       knowledgeOffered: run.knowledgeOffered ?? null,
+      providerStartedAt: run.callStartedAt ?? null,
       failureClass: failure?.failureClass ?? null,
       httpStatus: failure?.httpStatus ?? null,
       providerErrorCode: failure?.providerErrorCode?.slice(0, 64) ?? null,

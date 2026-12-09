@@ -490,6 +490,7 @@ export const supportAiRuns = pgTable(
     ticketJobId: uuid('ticket_job_id'),
     /** IDs and revisions offered in this actual provider call. No content or customer fields. */
     knowledgeOffered: jsonb('knowledge_offered'),
+    providerStartedAt: timestamptz('provider_started_at'),
     /**
      * Why the call failed (`SUPPORT_AI_FAILURE_CLASSES`), and its safe particulars: the HTTP
      * status, the provider's own error code, type and param as short tokens, and — for a

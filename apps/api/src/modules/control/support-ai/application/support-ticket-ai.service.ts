@@ -145,7 +145,8 @@ export interface SupportTicketAiServiceDeps {
   readonly troubleshooting?: Pick<
     SupportTroubleshootingObserver,
     'observe' | 'matchesFailedAdvice' | 'replyStillCurrent' | 'priorReplyMayHaveArrived'
-  >;
+  > &
+    Partial<Pick<SupportTroubleshootingObserver, 'technicalFollowup'>>;
   readonly tickets: Pick<
     DrizzleSupportAiTicketRepository,
     | 'ticket'
@@ -522,20 +523,17 @@ export class SupportTicketAiService {
     const toolCalls = epochJobs.filter((row) => row.toolAction !== null).length;
 
     const technicalNames = privateTroubleshootingDesignations(transcript);
-    const priorAdvice = transcript.findLast(
-      ({ author, text }) => text !== null && (author === 'AI_AUTO' || author === 'STAFF'),
-    )?.text;
     const troubleshooting = this.deps.troubleshooting;
+    const verify = troubleshooting?.technicalFollowup?.bind(troubleshooting);
     const technicalFollowup =
-      troubleshooting === undefined ||
+      verify === undefined ||
       !context.linked ||
       newest.hasAttachment ||
       asksPaymentStatus ||
-      newQuestion !== null ||
-      priorAdvice == null
+      newQuestion !== null
         ? undefined
         : (tx?: TransactionScope) =>
-            troubleshooting.matchesFailedAdvice(
+            verify(
               scope,
               {
                 channel: 'TICKET',
@@ -543,9 +541,7 @@ export class SupportTicketAiService {
                 customerId: ticket.customerId,
                 epoch: job.epoch,
               },
-              { messageId: job.triggerMessageId, text: triggerText },
-              priorAdvice,
-              since,
+              { messageId: job.triggerMessageId },
               tx,
             );
     let regenerateNote: string | null = null;

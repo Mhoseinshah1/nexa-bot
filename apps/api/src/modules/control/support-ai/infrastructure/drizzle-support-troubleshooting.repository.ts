@@ -22,6 +22,7 @@ import {
   SUPPORT_AI_TROUBLESHOOTING_DISPATCH_KEY,
   SUPPORT_KNOWLEDGE_LIMITS,
   supportTroubleshootingEvidenceSchema,
+  supportTroubleshootingFailedStepSourceSchema,
   type SupportTroubleshootingEvidence,
   type SupportTroubleshootingReplyKind,
   type ServiceState,
@@ -337,6 +338,79 @@ export class DrizzleSupportTroubleshootingRepository {
       `,
     );
     return result.rows[0]?.present === true;
+  }
+
+  async verifiedTechnicalFollowup(
+    scope: TenantContext,
+    thread: TroubleshootingThread,
+    source: { readonly messageId: string; readonly businessVersion?: number },
+    liveSince: Date,
+    maximumUsageAgeMs: number,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const active = await this.active(scope, thread, now, tx);
+    if (active === null || active.openedAt < liveSince) return false;
+    const episode = await this.lockEpisode(scope, thread, active.id, tx);
+    const failed = supportTroubleshootingFailedStepSourceSchema.safeParse(
+      episode?.failedStepSource,
+    );
+    if (
+      episode === null ||
+      !failed.success ||
+      failed.data.messageId !== source.messageId ||
+      failed.data.businessVersion !== source.businessVersion ||
+      episode.evidence.symptom === undefined
+    )
+      return false;
+    const turn = await currentTurn(tx, tenantId, thread, source);
+    if (
+      turn?.text == null ||
+      turn.at < liveSince ||
+      turn.at > now ||
+      recordedTroubleshootingStepResult(turn.text) !== 'FAILED'
+    )
+      return false;
+    const service = await this.selectedService(scope, thread, episode.id, tx);
+    if (
+      service === null ||
+      troubleshootingAccount({ ...service, now }, maximumUsageAgeMs) !== 'CURRENT_ACCOUNT'
+    )
+      return false;
+    const prior = await priorDeliveredAdvice(tx, tenantId, thread, turn, true);
+    if (
+      prior === null ||
+      (thread.channel === 'BUSINESS' && prior.businessEpoch !== thread.epoch) ||
+      prior.at < episode.openedAt ||
+      prior.at >= turn.originalAt ||
+      prior.at.toISOString() !== failed.data.recordedAt
+    )
+      return false;
+    const a = supportKnowledgeArticles;
+    const [article] = await tx.tx
+      .select({
+        id: a.id,
+        revision: a.revision,
+        portableMetadata: a.portableMetadata,
+      })
+      .from(a)
+      .where(
+        and(
+          eq(a.tenantId, tenantId),
+          eq(a.id, failed.data.articleId),
+          eq(a.revision, failed.data.revision),
+          eq(a.state, 'APPROVED'),
+          eq(a.enabled, true),
+          sql`(${a.reviewDueAt} IS NULL OR (${a.reviewDueAt} > ${now.toISOString()}::timestamptz AND ${a.reviewedRevision} = ${a.revision}))`,
+        ),
+      )
+      .for('share');
+    if (article === undefined) return false;
+    const step = deliveredTroubleshootingStep(prior, [
+      { ...article, portableMetadata: article.portableMetadata ?? undefined },
+    ]);
+    return step?.number === failed.data.number;
   }
 
   /** Disable and evidence writes serialize on the same owner setting row. */

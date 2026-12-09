@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   REPORT_REFRESH_INTERVAL_MS,
@@ -451,10 +451,10 @@ function AnalyticsBody({
                 t('web.sa_business_outcomes_eligible'),
                 <Num key="business-cohort" value={data.businessOutcomes.eligible} />,
               ],
-              ...data.businessOutcomes.counts.map(
-                ({ outcome, count }) =>
-                  [t(TICKET_OUTCOME_LABELS[outcome]), <Num key={outcome} value={count} />] as const,
-              ),
+              ...data.businessOutcomes.counts.map<[ReactNode, ReactNode]>(({ outcome, count }) => [
+                t(TICKET_OUTCOME_LABELS[outcome]),
+                <Num key={outcome} value={count} />,
+              ]),
             ]}
           />
         </Card>

@@ -1084,6 +1084,15 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
         before: { recordedOffers: 1, recordedRuns: 1, eligibleRuns: 1, acceptedCitations: 1 },
         after: { recordedOffers: 0, recordedRuns: 0, eligibleRuns: 0, acceptedCitations: 0 },
       });
+      await db().execute(sql`
+        UPDATE support_ai_runs r SET created_at = statement_timestamp()
+        FROM support_ai_ticket_jobs j WHERE j.tenant_id = r.tenant_id AND j.id = r.ticket_job_id
+          AND j.ticket_id = ${ticketId}
+      `);
+      expect(await effectiveness()).toMatchObject({
+        before: { recordedOffers: 1, recordedRuns: 1 },
+        after: { recordedOffers: 0, recordedRuns: 0 },
+      });
       // Revision 1 follows a delayed booking across the exact revision 2 cutoff.
       // It cannot become a citation for revised content.
       await db().execute(sql`

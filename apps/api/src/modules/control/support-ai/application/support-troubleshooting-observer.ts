@@ -50,6 +50,7 @@ export class SupportTroubleshootingObserver {
             | 'lockLiveMode'
             | 'currentReply'
             | 'priorReplyMayHaveArrived'
+            | 'verifiedTechnicalFollowup'
           >
         >;
       readonly settings: Pick<SettingsResolver, 'valueOf'>;
@@ -106,6 +107,37 @@ export class SupportTroubleshootingObserver {
         currentTx,
       )) === true;
     return tx === undefined ? this.deps.uow.run(scope, match) : match(tx);
+  }
+
+  async technicalFollowup(
+    scope: ScopeContext,
+    thread: TroubleshootingThread,
+    source: { readonly messageId: string; readonly businessVersion?: number },
+    tx?: TransactionScope,
+  ): Promise<boolean> {
+    if (isSystemContext(scope)) return false;
+    const verify = async (current: TransactionScope) => {
+      if (!(await this.deps.activity.scopeIsActive(scope, current))) return false;
+      const liveSince = await this.deps.repository.lockLiveMode?.(scope, current);
+      if (liveSince == null) return false;
+      const maximumUsageAge = await this.deps.settings.valueOf<number>(
+        scope,
+        SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
+        current,
+      );
+      return (
+        (await this.deps.repository.verifiedTechnicalFollowup?.(
+          scope,
+          thread,
+          source,
+          liveSince,
+          maximumUsageAge * 60_000,
+          this.deps.clock.now(),
+          current,
+        )) === true
+      );
+    };
+    return tx === undefined ? this.deps.uow.run(scope, verify) : verify(tx);
   }
 
   async priorReplyMayHaveArrived(

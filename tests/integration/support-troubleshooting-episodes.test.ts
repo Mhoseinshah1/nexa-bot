@@ -821,129 +821,173 @@ describe('durable troubleshooting service selection', () => {
     ).toBe(true);
   });
 
-  it.each(['staff match', 'deleted advice', 'queued without echo', 'intervening message'])(
-    'attributes failure only to an adjacent delivered approved step (%s)',
-    async (variant) => {
-      const episodeId = randomUUID();
-      const customerTurn = { messageId: randomUUID(), businessVersion: 1 };
-      const advice = 'صفحه تنظیمات برنامه را دوباره باز کنید.';
-      const db = ctx.container.database.db;
-      const c = ctx.container;
-      const owner = adminActorFor(
-        await createAdmin(c, tenantA, { username: 'step-fixture-owner', roleKeys: ['owner'] }),
-      );
-      await c.settingsService.set(tenantA, owner, {
-        key: SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
-        value: true,
-        expectedVersion: null,
-        idempotencyKey: randomUUID(),
-      });
-      await c.supportKnowledge.importDrafts(tenantA, owner, {
-        document: {
-          version: 1,
-          articles: [
-            {
-              externalId: 'approved-step-fixture',
-              content: {
-                title: 'Synthetic step',
-                body: 'Synthetic approved guidance',
-                category: 'GENERAL',
-                tags: [],
-              },
-              metadata: { automation: 'AUTOMATIC', steps: [{ no: 1, text: advice }] },
+  it.each([
+    'staff match',
+    'deleted advice',
+    'queued without echo',
+    'intervening message',
+    'accepted approved advice',
+    'accepted unapproved finance advice',
+  ])('attributes failure only to an adjacent delivered approved step (%s)', async (variant) => {
+    const episodeId = randomUUID();
+    const customerTurn = { messageId: randomUUID(), businessVersion: 1 };
+    const advice = 'صفحه تنظیمات برنامه را دوباره باز کنید.';
+    const db = ctx.container.database.db;
+    const c = ctx.container;
+    const owner = adminActorFor(
+      await createAdmin(c, tenantA, { username: 'step-fixture-owner', roleKeys: ['owner'] }),
+    );
+    await c.settingsService.set(tenantA, owner, {
+      key: SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+      value: true,
+      expectedVersion: null,
+      idempotencyKey: randomUUID(),
+    });
+    await c.supportKnowledge.importDrafts(tenantA, owner, {
+      document: {
+        version: 1,
+        articles: [
+          {
+            externalId: 'approved-step-fixture',
+            content: {
+              title: 'Synthetic step',
+              body: 'Synthetic approved guidance',
+              category: 'GENERAL',
+              tags: [],
             },
-          ],
-        },
-        rows: [0],
-        idempotencyKey: randomUUID(),
-      });
-      const draft = (await c.supportKnowledge.listArticles(tenantA, owner, {})).find(
-        ({ externalRef }) => externalRef === 'approved-step-fixture',
-      );
-      if (draft === undefined) throw new Error('Expected the review draft.');
-      const approved = await c.supportKnowledge.publishArticle(tenantA, owner, draft.id, {
-        idempotencyKey: randomUUID(),
-        expectedVersion: draft.version,
-      });
-      const active = approved.enabled
-        ? approved
-        : await c.supportKnowledge.setEnabled(tenantA, owner, approved.id, {
-            idempotencyKey: randomUUID(),
-            expectedVersion: approved.version,
-            enabled: true,
-          });
-      const articleId = active.id;
-      const started = new Date();
-      const advisedAt = new Date(started.getTime() + 1_000);
-      const now = new Date(started.getTime() + 2_000);
-      await uow.run(tenantA, (tx) => repo.open(tenantA, thread, episodeId, started, tx));
-      const origin = variant === 'queued without echo' ? 'OWN_ECHO' : 'HUMAN';
+            metadata: { automation: 'AUTOMATIC', steps: [{ no: 1, text: advice }] },
+          },
+        ],
+      },
+      rows: [0],
+      idempotencyKey: randomUUID(),
+    });
+    const draft = (await c.supportKnowledge.listArticles(tenantA, owner, {})).find(
+      ({ externalRef }) => externalRef === 'approved-step-fixture',
+    );
+    if (draft === undefined) throw new Error('Expected the review draft.');
+    const approved = await c.supportKnowledge.publishArticle(tenantA, owner, draft.id, {
+      idempotencyKey: randomUUID(),
+      expectedVersion: draft.version,
+    });
+    const active = approved.enabled
+      ? approved
+      : await c.supportKnowledge.setEnabled(tenantA, owner, approved.id, {
+          idempotencyKey: randomUUID(),
+          expectedVersion: approved.version,
+          enabled: true,
+        });
+    const articleId = active.id;
+    const service = await fixture.service({ customerId, panelId });
+    await db.execute(sql`UPDATE services SET usage_synced_at = now() WHERE id = ${service}`);
+    const started = new Date();
+    const advisedAt = new Date(started.getTime() + 1_000);
+    const now = new Date(started.getTime() + 2_000);
+    await uow.run(tenantA, (tx) => repo.open(tenantA, thread, episodeId, started, tx));
+    const initial = randomUUID();
+    await db.execute(sql`
+        INSERT INTO business_messages (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at)
+        VALUES (${initial}, ${SEED_IDS.tenantA}, ${thread.threadId}, 4, 'INBOUND', 'TEXT',
+          'روی اندروید وصل نمیشه', ${started.toISOString()}::timestamptz)
+      `);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(
+          tenantA,
+          thread,
+          episodeId,
+          { messageId: initial, businessVersion: 1 },
+          1,
+          started,
+          tx,
+        ),
+      ),
+    ).toBe(true);
+    const accepted = variant.startsWith('accepted');
+    const adviceText =
+      variant === 'accepted unapproved finance advice' ? 'فرم بازپرداخت را باز کنید.' : advice;
+    const origin = variant === 'queued without echo' || accepted ? 'OWN_ECHO' : 'HUMAN';
+    if (accepted)
       await db.execute(sql`
+      INSERT INTO business_outbound_messages
+        (id, tenant_id, conversation_id, origin, control_epoch, idempotency_key, request_hash,
+         state, attempts, body, telegram_message_id, created_at, send_started_at, resolved_at)
+      VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, ${thread.threadId}, 'AUTO', ${thread.epoch},
+        ${randomUUID()}, ${randomUUID()}, 'DELIVERED', 1, ${adviceText}, 5, ${started.toISOString()}::timestamptz,
+        ${started.toISOString()}::timestamptz, ${advisedAt.toISOString()}::timestamptz)
+    `);
+    await db.execute(sql`
         INSERT INTO business_messages
           (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at, deleted_at)
         VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, ${thread.threadId}, 5, ${origin},
-          'TEXT', ${variant === 'deleted advice' ? null : advice}, ${advisedAt.toISOString()}::timestamptz,
+          'TEXT', ${variant === 'deleted advice' ? null : adviceText}, ${advisedAt.toISOString()}::timestamptz,
           ${variant === 'deleted advice' ? now.toISOString() : null}::timestamptz)
       `);
-      if (variant === 'intervening message') {
-        await db.execute(sql`
+    if (variant === 'intervening message') {
+      await db.execute(sql`
           INSERT INTO business_messages
             (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at)
           VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, ${thread.threadId}, 6, 'INBOUND',
             'TEXT', 'پیام دیگر', ${new Date(advisedAt.getTime() + 500).toISOString()}::timestamptz)
         `);
-      }
-      await db.execute(sql`
+    }
+    await db.execute(sql`
         INSERT INTO business_messages
           (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at)
         VALUES (${customerTurn.messageId}, ${SEED_IDS.tenantA}, ${thread.threadId}, 7, 'INBOUND',
           'TEXT', 'نشد', ${now.toISOString()}::timestamptz)
       `);
-      expect(
-        await uow.run(tenantA, (tx) =>
-          repo.recordCustomerTurn(tenantA, thread, episodeId, customerTurn, 1, now, tx),
-        ),
-      ).toBe(true);
-      const repeats = (proposed: string, since: Date | null = null) =>
-        uow.run(tenantA, (tx) =>
-          repo.matchesCurrentFailedAdvice(tenantA, thread, customerTurn, proposed, since, now, tx),
-        );
-      expect(await repeats(advice)).toBe(false);
-      expect(await repeats('برنامه را باز نکنید.')).toBe(false);
-      expect(await repeats(advice, now)).toBe(false);
-      const [{ steps, failed_step_source: source } = {}] = (
-        await db.execute(sql`
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(tenantA, thread, episodeId, customerTurn, 2, now, tx),
+      ),
+    ).toBe(true);
+    const repeats = (proposed: string, since: Date | null = null) =>
+      uow.run(tenantA, (tx) =>
+        repo.matchesCurrentFailedAdvice(tenantA, thread, customerTurn, proposed, since, now, tx),
+      );
+    expect(await repeats(advice)).toBe(variant === 'accepted approved advice');
+    if (variant === 'accepted unapproved finance advice')
+      expect(await repeats(adviceText)).toBe(true);
+    expect(await repeats('برنامه را باز نکنید.')).toBe(false);
+    expect(await repeats(advice, now)).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.verifiedTechnicalFollowup(tenantA, thread, customerTurn, started, 60_000, now, tx),
+      ),
+    ).toBe(variant === 'accepted approved advice');
+    const [{ steps, failed_step_source: source } = {}] = (
+      await db.execute(sql`
         SELECT evidence -> 'steps' AS steps, failed_step_source
         FROM support_troubleshooting_episodes WHERE id = ${episodeId}
       `)
-      ).rows;
-      expect(source).toEqual(
-        variant === 'staff match'
-          ? {
+    ).rows;
+    expect(source).toEqual(
+      variant === 'staff match' || variant === 'accepted approved advice'
+        ? {
+            articleId,
+            revision: 1,
+            number: 1,
+            recordedAt: advisedAt.toISOString(),
+            ...customerTurn,
+          }
+        : null,
+    );
+    expect(steps).toEqual(
+      variant === 'staff match' || variant === 'accepted approved advice'
+        ? [
+            {
               articleId,
               revision: 1,
               number: 1,
+              author: variant === 'staff match' ? 'STAFF' : 'AI',
+              result: 'FAILED',
               recordedAt: advisedAt.toISOString(),
-              ...customerTurn,
-            }
-          : null,
-      );
-      expect(steps).toEqual(
-        variant === 'staff match'
-          ? [
-              {
-                articleId,
-                revision: 1,
-                number: 1,
-                author: 'STAFF',
-                result: 'FAILED',
-                recordedAt: advisedAt.toISOString(),
-              },
-            ]
-          : null,
-      );
-    },
-  );
+            },
+          ]
+        : null,
+    );
+  });
 
   it('uses the current ticket customer and refuses a turn after a staff reply or epoch change', async () => {
     const c = ctx.container;
