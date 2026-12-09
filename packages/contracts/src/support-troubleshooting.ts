@@ -46,6 +46,8 @@ export const supportTroubleshootingEvidenceSchema = z
       .optional(),
     steps: z.array(approvedStepSchema).max(20).optional(),
     evidenceAsked: z.enum(['ERROR_TEXT', 'SCREENSHOT']).optional(),
+    /** A shadow observation of the owned service list; never a durable selection. */
+    ownedServiceChoices: z.enum(['NONE', 'UNIQUE', 'MULTIPLE']).optional(),
     /** Local replay fence for the exact customer message and optional edit revision. */
     customerTurn: z
       .object({
