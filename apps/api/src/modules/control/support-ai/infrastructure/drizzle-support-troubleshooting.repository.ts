@@ -151,6 +151,28 @@ export class DrizzleSupportTroubleshootingRepository {
             )
             .for('share');
     if (typeof job === 'boolean' ? !job : job.length !== 1) return false;
+    if (business !== undefined) {
+      const table = businessMessages;
+      const [message] = await tx.tx
+        .select({ id: table.id })
+        .from(table)
+        .where(
+          and(
+            eq(table.tenantId, tenantId),
+            eq(table.conversationId, thread.threadId),
+            eq(table.id, proof.messageId),
+            eq(table.origin, 'INBOUND'),
+            eq(table.telegramMessageId, business.telegramId),
+            eq(table.contentVersion, business.version),
+          ),
+        )
+        .for('share');
+      if (message === undefined) return false;
+    }
+    return this.observationLeaseIsLive(claimedUntil, tx);
+  }
+
+  async observationLeaseIsLive(claimedUntil: Date, tx: TransactionScope): Promise<boolean> {
     const { rows } = await tx.tx.execute<{ current: boolean }>(
       sql`SELECT clock_timestamp() < ${claimedUntil.toISOString()}::timestamptz AS current`,
     );
