@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
+import type { PortableKnowledgeMetadata } from '@nexa/contracts';
 import { learningComparison } from '../../apps/api/src/modules/control/support-knowledge/domain/learning-comparison';
 
 const body =
   'در برنامه v2rayNG تنظیمات اتصال را برای خطای NXDOMAIN بررسی کنید و دوباره شبکه داخلی را انتخاب کنید.';
+const androidMetadata = {
+  app: 'v2rayNG',
+  errorSignatures: ['NXDOMAIN'],
+  automation: 'AUTOMATIC',
+} satisfies PortableKnowledgeMetadata;
 const android = {
   id: 'article-android',
   title: 'تنظیم اتصال اندروید',
   body,
   tags: [],
   category: 'CONNECTION',
-  portableMetadata: { app: 'v2rayNG', errorSignatures: ['NXDOMAIN'], automation: 'AUTOMATIC' },
+  portableMetadata: androidMetadata,
 } as const;
 const ios = {
   ...android,
