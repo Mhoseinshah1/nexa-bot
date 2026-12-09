@@ -50,6 +50,7 @@ export class TbSupportContextSource implements SupportContextSource {
       readonly query?: string | null;
       readonly previewArticles?: readonly KnowledgeArticleFact[];
       readonly conversationId?: string;
+      readonly assist?: boolean;
       readonly transcript?: readonly SupportTranscriptLine[];
     } = {},
   ) {
@@ -62,6 +63,7 @@ export class TbSupportContextSource implements SupportContextSource {
       knowledgeVersions,
     } = await this.builder.build(tenantOf(scope), customerId, {
       query: await this.queryFor(scope, options),
+      ...(options.assist === true ? { assist: true } : {}),
       ...(options.previewArticles === undefined
         ? {}
         : { previewArticles: options.previewArticles }),
@@ -83,6 +85,9 @@ export class TbSupportContextSource implements SupportContextSource {
       ...(protectedValues === undefined ? {} : { protectedValues }),
       aliases,
       knowledgeAliases,
+      ...(payload.knowledge.some((entry) => entry.reviewDue === true)
+        ? { includesReviewDueKnowledge: true }
+        : {}),
       ...(knowledgeStillCurrent === undefined ? {} : { knowledgeStillCurrent }),
       ...(knowledgeVersions === undefined ? {} : { knowledgeVersions }),
       unreconciledAliases: new Set(

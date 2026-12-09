@@ -73,4 +73,22 @@ describe('bounded tenant knowledge index', () => {
     expect(lookup).toEqual(expect.arrayContaining(['dns', 'android']));
     expect(lookup.every((term) => ['dns', 'android', 'اندروید'].includes(term))).toBe(true);
   });
+
+  it('rebuilds a cache entry at its earliest review deadline without a generation change', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
+    const cache = new SupportKnowledgeCache<{ estimatedBytes: number; validUntil: number }>();
+    const original = { estimatedBytes: 128, validUntil: 101 };
+    const refreshed = { estimatedBytes: 128, validUntil: 200 };
+    const build = vi.fn().mockResolvedValueOnce(original).mockResolvedValueOnce(refreshed);
+    const read = () => cache.read('synthetic-tenant' as TenantId, async () => 1n, build);
+    try {
+      await expect(read()).resolves.toBe(original);
+      await expect(read()).resolves.toBe(original);
+      clock.mockReturnValue(101);
+      await expect(read()).resolves.toBe(refreshed);
+      expect(build).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });

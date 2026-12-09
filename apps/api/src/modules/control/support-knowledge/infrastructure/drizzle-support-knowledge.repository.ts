@@ -65,6 +65,10 @@ export interface KnowledgeArticleRecord {
   readonly tags: readonly string[];
   readonly revision: number;
   readonly version: number;
+  readonly reviewedAt: Date | null;
+  readonly reviewDueAt: Date | null;
+  readonly reviewedRevision: number | null;
+  readonly reviewIntervalDays: number | null;
   readonly candidateId: string | null;
   /** TB9 (NEXA_BUILD only). */
   readonly sourceType: SupportKnowledgeBuildSourceType | null;
@@ -155,7 +159,15 @@ type ArticleRow = typeof supportKnowledgeArticles.$inferSelect;
 type CandidateRow = typeof supportLearningCandidates.$inferSelect;
 type JobRow = typeof supportLearningJobs.$inferSelect;
 
-function permitsContext(row: ArticleRow): boolean {
+function permitsContext(row: ArticleRow, includeOverdue = false): boolean {
+  if (
+    !includeOverdue &&
+    row.reviewedAt !== null &&
+    (row.reviewedRevision !== row.revision ||
+      row.reviewDueAt === null ||
+      row.reviewDueAt.getTime() <= Date.now())
+  )
+    return false;
   if (!permitsPortableAutomaticReply([row.title, row.body, ...row.tags].join('\n'))) return false;
   if (row.portableMetadata === null) return true;
   const parsed = portableKnowledgeMetadataSchema.safeParse(row.portableMetadata);
@@ -178,6 +190,10 @@ function article(row: ArticleRow): KnowledgeArticleRecord {
     tags: row.tags,
     revision: row.revision,
     version: row.version,
+    reviewedAt: row.reviewedAt,
+    reviewDueAt: row.reviewDueAt,
+    reviewedRevision: row.reviewedRevision,
+    reviewIntervalDays: row.reviewIntervalDays,
     candidateId: row.candidateId,
     sourceType: row.sourceType as SupportKnowledgeBuildSourceType | null,
     sourceKey: row.sourceKey,
@@ -275,6 +291,7 @@ export class DrizzleSupportKnowledgeRepository {
     limit: number,
     ids?: readonly string[],
     terms: readonly string[] = [],
+    includeOverdue = false,
   ): Promise<readonly KnowledgeArticleRecord[]> {
     const tenantId = requireTenantId(scope);
     const rows = await this.db
@@ -285,6 +302,15 @@ export class DrizzleSupportKnowledgeRepository {
           eq(supportKnowledgeArticles.tenantId, tenantId),
           eq(supportKnowledgeArticles.state, 'APPROVED'),
           eq(supportKnowledgeArticles.enabled, true),
+          includeOverdue
+            ? undefined
+            : or(
+                isNull(supportKnowledgeArticles.reviewedAt),
+                and(
+                  eq(supportKnowledgeArticles.reviewedRevision, supportKnowledgeArticles.revision),
+                  sql`${supportKnowledgeArticles.reviewDueAt} > (SELECT clock_timestamp())`,
+                ),
+              ),
           ids === undefined ? undefined : inArray(supportKnowledgeArticles.id, ids),
           or(
             ...terms.map((term) => {
@@ -297,7 +323,7 @@ export class DrizzleSupportKnowledgeRepository {
       )
       .orderBy(desc(supportKnowledgeArticles.updatedAt), asc(supportKnowledgeArticles.id))
       .limit(limit);
-    return rows.filter(permitsContext).map(article);
+    return rows.filter((row) => permitsContext(row, includeOverdue)).map(article);
   }
 
   activeForContextIds(
@@ -315,10 +341,15 @@ export class DrizzleSupportKnowledgeRepository {
     return this.activeForContext(scope, limit, undefined, terms);
   }
 
+  activeForAssist(scope: ScopeContext, limit: number): Promise<readonly KnowledgeArticleRecord[]> {
+    return this.activeForContext(scope, limit, undefined, [], true);
+  }
+
   async activeVersionsForContext(
     scope: ScopeContext,
     ids: readonly string[],
     tx?: unknown,
+    includeOverdue = false,
   ): Promise<ReadonlyMap<string, number>> {
     if (ids.length === 0) return new Map();
     const query = exec(this.db, tx)
@@ -334,7 +365,11 @@ export class DrizzleSupportKnowledgeRepository {
       )
       .orderBy(asc(supportKnowledgeArticles.id));
     const rows = tx === undefined ? await query : await query.for('share');
-    return new Map(rows.filter(permitsContext).map(({ id, version }) => [id, version]));
+    return new Map(
+      rows
+        .filter((row) => permitsContext(row, includeOverdue))
+        .map(({ id, version }) => [id, version]),
+    );
   }
 
   async listArticles(
@@ -418,6 +453,7 @@ export class DrizzleSupportKnowledgeRepository {
       readonly revision: number;
       readonly candidateId: string | null;
       readonly createdByAdminId: string | null;
+      readonly review?: { readonly adminId: string; readonly intervalDays: number };
       /** TB9: the source item a NEXA_BUILD article is built from, and the hash applied. */
       readonly built?: {
         readonly sourceType: SupportKnowledgeBuildSourceType;
@@ -453,6 +489,14 @@ export class DrizzleSupportKnowledgeRepository {
         version: 1,
         candidateId: row.candidateId,
         createdByAdminId: row.createdByAdminId,
+        ...(row.review === undefined
+          ? {}
+          : {
+              reviewedAt: row.now,
+              reviewedByAdminId: row.review.adminId,
+              reviewedRevision: row.revision,
+              reviewIntervalDays: row.review.intervalDays,
+            }),
         sourceType: row.built?.sourceType ?? null,
         sourceKey: row.built?.sourceKey ?? null,
         builtRevision: row.built === undefined ? null : row.revision,
@@ -485,6 +529,7 @@ export class DrizzleSupportKnowledgeRepository {
       readonly metadata?: PortableKnowledgeMetadata;
       readonly enabled?: boolean;
       readonly publish: boolean;
+      readonly review?: { readonly adminId: string; readonly intervalDays: number };
       readonly now: Date;
     },
     tx: unknown,
@@ -512,6 +557,14 @@ export class DrizzleSupportKnowledgeRepository {
         revision: input.publish
           ? sql`${supportKnowledgeArticles.revision} + 1`
           : sql`${supportKnowledgeArticles.revision}`,
+        ...(input.review === undefined
+          ? {}
+          : {
+              reviewedAt: input.now,
+              reviewedByAdminId: input.review.adminId,
+              reviewedRevision: sql`${supportKnowledgeArticles.revision} + ${input.publish ? 1 : 0}`,
+              reviewIntervalDays: input.review.intervalDays,
+            }),
         version: sql`${supportKnowledgeArticles.version} + 1`,
         updatedAt: input.now,
       })

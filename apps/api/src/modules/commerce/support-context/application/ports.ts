@@ -127,6 +127,7 @@ export interface SupportServiceCardFact {
  */
 export interface SupportKnowledgeReader {
   generationForContext?(scope: TenantContext): Promise<bigint>;
+  activeForAssist?(scope: TenantContext, limit: number): Promise<readonly KnowledgeArticleFact[]>;
   activeForContextIds?(
     scope: TenantContext,
     ids: readonly string[],
@@ -145,6 +146,9 @@ export interface SupportKnowledgeReader {
       readonly version?: number;
       readonly title: string;
       readonly body: string;
+      readonly revision?: number;
+      readonly reviewedRevision?: number | null;
+      readonly reviewDueAt?: Date | null;
       /** D2: the reviewer's tags, which the relevance score reads. */
       readonly tags: readonly string[];
       /** TB9: the source a NEXA_BUILD article was built from; null for any other article. */
@@ -158,6 +162,7 @@ export interface SupportKnowledgeReader {
     scope: TenantContext,
     ids: readonly string[],
     tx?: unknown,
+    includeOverdue?: boolean,
   ): Promise<ReadonlyMap<string, number>>;
 }
 export type KnowledgeArticleFact = Awaited<

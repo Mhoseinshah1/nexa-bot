@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_AUTO_STALE_SECONDS,
@@ -1173,7 +1173,20 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       idempotencyKey: key('retire-before-stamp'),
       expectedVersion: article.version,
     });
-    await deliver();
+    c.setInstallationTenant(tenantA.tenantId);
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 910,
+      sentAt: null,
+    });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send.mock.calls.map(([, , message]) => message.text)).not.toContain(
+        grounded.replyText,
+      );
+    } finally {
+      send.mockRestore();
+    }
     const stamp = await db().execute(
       sql`SELECT state, failure_code, send_started_at FROM business_outbound_messages WHERE id = ${queued!.id}`,
     );
@@ -1181,7 +1194,30 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       { state: 'SUPERSEDED', failure_code: 'support_ai.knowledge_changed', send_started_at: null },
     ]);
     expect((await conversation(first.conversationId)).handoffReason).toBe('INSUFFICIENT_GROUNDING');
-    expect(transport.sent).toEqual([]);
+  });
+
+  it('supersedes a reserved Business reply at the send stamp when its job is absent', async () => {
+    const c = ctx.container;
+    const first = await record(message());
+    await tick();
+    const [queued] = await autoRows(first.conversationId);
+    expect(queued).toMatchObject({ state: 'PENDING' });
+    await db().execute(
+      sql`DELETE FROM support_ai_jobs WHERE id = ${(await jobs.autoJobOfOutbound(scopeA, queued!.id))!.id}`,
+    );
+    c.setInstallationTenant(tenantA.tenantId);
+    const send = vi
+      .spyOn(c.businessTransport, 'sendText')
+      .mockResolvedValue({ outcome: 'DELIVERED', messageId: 911, sentAt: null });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send.mock.calls).toEqual([]);
+      expect(await autoRows(first.conversationId)).toMatchObject([
+        { state: 'SUPERSEDED', failure_code: 'support_ai.knowledge_changed' },
+      ]);
+    } finally {
+      send.mockRestore();
+    }
   });
 
   // Agent audit D6: a connection without the reply right never gets a transcript sent to a

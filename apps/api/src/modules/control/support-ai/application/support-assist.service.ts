@@ -100,6 +100,7 @@ export interface SupportContextSource {
     options?: {
       readonly query?: string | null;
       readonly previewArticles?: readonly KnowledgeArticleFact[];
+      readonly assist?: boolean;
       readonly conversationId?: string;
       readonly transcript?: readonly SupportTranscriptLine[];
     },
@@ -118,6 +119,7 @@ export interface SupportContextSource {
     readonly knowledgeAliases?: ReadonlyMap<string, string>;
     readonly knowledgeStillCurrent?: (tx?: TransactionScope) => Promise<boolean>;
     readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
+    readonly includesReviewDueKnowledge?: boolean;
     /** Phase 4 PR-1: the service aliases (`S…`) whose service is UNRECONCILED. */
     readonly unreconciledAliases?: ReadonlySet<string>;
     readonly linked: boolean;
@@ -422,6 +424,7 @@ export class SupportAssistService {
     const context = await this.deps.context.build(scope, conversation.customerId, {
       conversationId: conversation.id,
       transcript,
+      assist: true,
     });
 
     /*
@@ -539,6 +542,9 @@ export class SupportAssistService {
           maxReplyChars: config.maxOutputChars,
           contextJson: context.json,
           identityLinked: context.linked,
+          ...(context.includesReviewDueKnowledge === true
+            ? { includesReviewDueKnowledge: true }
+            : {}),
         }),
         messages: turns,
         jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,

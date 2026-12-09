@@ -451,6 +451,14 @@ export class SupportKnowledgeService {
             revision: command.publish ? 1 : 0,
             candidateId: null,
             createdByAdminId: actor.id,
+            ...(command.publish
+              ? {
+                  review: {
+                    adminId: this.reviewerOf(actor),
+                    intervalDays: reviewInterval(command.content),
+                  },
+                }
+              : {}),
             now,
           },
           tx,
@@ -528,6 +536,14 @@ export class SupportKnowledgeService {
             ...(metadata === undefined ? {} : { metadata }),
             ...(before.portableReplacement === undefined ? {} : { enabled: false }),
             publish,
+            ...(publish
+              ? {
+                  review: {
+                    adminId: this.reviewerOf(actor),
+                    intervalDays: before.reviewIntervalDays ?? reviewInterval(command.content),
+                  },
+                }
+              : {}),
             now,
           },
           tx,
@@ -556,6 +572,55 @@ export class SupportKnowledgeService {
       to: 'APPROVED',
       publish: true,
     });
+  }
+
+  /** Confirm one existing revision without editing its content. */
+  async confirmArticleReview(
+    scope: ScopeContext,
+    actor: ActorContext,
+    articleId: string,
+    body: unknown,
+  ): Promise<KnowledgeArticleRecord> {
+    const command = supportKnowledgeControlRequestSchema.parse(body);
+    return this.command(
+      scope,
+      actor,
+      {
+        action: 'support_knowledge.article.review',
+        entityType: 'SupportKnowledgeArticle',
+        entityId: articleId,
+        idempotencyKey: command.idempotencyKey,
+        request: { articleId, expectedVersion: command.expectedVersion },
+      },
+      (rid) => this.articleOrNull(scope, rid),
+      async (tx, now) => {
+        const before = await this.requireArticle(scope, articleId, tx);
+        assertVersion(before.version, command.expectedVersion);
+        if (before.state !== 'APPROVED') throw notInState(before.state);
+        await this.assertReviewable(scope, before, before);
+        const after = await this.deps.repository.rewrite(
+          scope,
+          articleId,
+          {
+            expectedVersion: before.version,
+            from: ['APPROVED'],
+            publish: false,
+            now,
+            review: {
+              adminId: this.reviewerOf(actor),
+              intervalDays: before.reviewIntervalDays ?? reviewInterval(before),
+            },
+          },
+          tx,
+        );
+        if (after === null) throw await this.articleMoved(scope, articleId, tx);
+        return {
+          result: after,
+          id: articleId,
+          audit: { entityId: articleId, before: articleAudit(before), after: articleAudit(after) },
+        };
+      },
+    );
   }
 
   /** DRAFT | APPROVED → RETIRED. The revisions stay; the agent stops reading the article. */
@@ -674,6 +739,10 @@ export class SupportKnowledgeService {
               from: ['APPROVED'],
               content,
               publish: true,
+              review: {
+                adminId: this.reviewerOf(actor),
+                intervalDays: replaced.reviewIntervalDays ?? reviewInterval(content),
+              },
               now,
             },
             tx,
@@ -732,6 +801,7 @@ export class SupportKnowledgeService {
             revision: 1,
             candidateId,
             createdByAdminId: actor.id,
+            review: { adminId: this.reviewerOf(actor), intervalDays: reviewInterval(content) },
             now,
           },
           tx,
@@ -881,6 +951,14 @@ export class SupportKnowledgeService {
             from: spec.from,
             to: spec.to,
             publish: spec.publish,
+            ...(spec.publish
+              ? {
+                  review: {
+                    adminId: this.reviewerOf(actor),
+                    intervalDays: before.reviewIntervalDays ?? reviewInterval(before),
+                  },
+                }
+              : {}),
             now,
           },
           tx,
@@ -1067,6 +1145,10 @@ export class SupportKnowledgeService {
         metadata,
         enabled: target.state === 'DRAFT' || target.enabled,
         publish: true,
+        review: {
+          adminId: this.reviewerOf(actor),
+          intervalDays: target.reviewIntervalDays ?? reviewInterval(draft),
+        },
         now,
       },
       tx,
@@ -1195,6 +1277,14 @@ export function assertClean(
   }
 }
 
+function reviewInterval(content: { readonly category: string; readonly body: string }): number {
+  return content.category === 'APPS' ||
+    content.category === 'PAYMENTS' ||
+    /\{[^{}]{1,48}\}/u.test(content.body)
+    ? 30
+    : 90;
+}
+
 export function articleAudit(row: KnowledgeArticleRecord): Record<string, unknown> {
   return {
     source: row.source,
@@ -1205,6 +1295,9 @@ export function articleAudit(row: KnowledgeArticleRecord): Record<string, unknow
     tags: [...row.tags],
     revision: row.revision,
     version: row.version,
+    ...(row.reviewedAt === null
+      ? {}
+      : { reviewedAt: row.reviewedAt.toISOString(), reviewedRevision: row.reviewedRevision }),
   };
 }
 

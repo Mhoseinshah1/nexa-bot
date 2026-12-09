@@ -2710,6 +2710,13 @@
       "when": 1796787373620,
       "tag": "0386_support_ai_queued_knowledge_versions",
       "breakpoints": true
+    },
+    {
+      "idx": 387,
+      "version": "7",
+      "when": 1796788725915,
+      "tag": "0387_support_knowledge_review_freshness",
+      "breakpoints": true
     }
   ]
 }

@@ -132,6 +132,18 @@ export class SupportKnowledgeController {
     );
   }
 
+  @Post(routePattern(SUPPORT_KNOWLEDGE_ROUTES.review, 'id'))
+  async confirmReview(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<SupportKnowledgeArticleView> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return articleView(
+      await this.container.supportKnowledge.confirmArticleReview(scope, actor, id, body),
+    );
+  }
+
   @Post(routePattern(SUPPORT_KNOWLEDGE_ROUTES.retire, 'id'))
   async retire(
     @Req() request: FastifyRequest,
@@ -268,6 +280,15 @@ export function articleView(row: KnowledgeArticleRecord): SupportKnowledgeArticl
     tags: [...row.tags],
     revision: row.revision,
     version: row.version,
+    ...(row.reviewedAt === null
+      ? {}
+      : {
+          reviewedAt: row.reviewedAt.toISOString(),
+          reviewDue:
+            row.reviewedRevision !== row.revision ||
+            row.reviewDueAt === null ||
+            row.reviewDueAt.getTime() <= Date.now(),
+        }),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

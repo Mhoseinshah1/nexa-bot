@@ -216,6 +216,84 @@ describe('portable support knowledge', () => {
     await expect(snapshot.knowledgeStillCurrent?.()).resolves.toBe(false);
   });
 
+  it('excludes overdue knowledge from automatic context and reaffirms the same revision', async () => {
+    const c = context.container;
+    const original = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'reviewable-app-reference',
+      content: { ...row.content, category: 'APPS' },
+      publish: true,
+    });
+    expect(original).toMatchObject({ reviewedRevision: 1, reviewIntervalDays: 30 });
+    const before = await c.supportContext.build(tenantA, null, { query: original.title });
+    expect(before.payload.knowledge).toHaveLength(1);
+    await c.database.db.execute(sql`
+      UPDATE support_knowledge_articles SET reviewed_at = now() - interval '31 days' WHERE id = ${original.id}
+    `);
+    expect(
+      (await c.supportContext.build(tenantA, null, { query: original.title })).payload.knowledge,
+    ).toEqual([]);
+    await expect(before.knowledgeStillCurrent?.()).resolves.toBe(false);
+    const draft = await c.supportContext.build(tenantA, null, {
+      query: original.title,
+      assist: true,
+    });
+    expect(draft.payload.knowledge).toMatchObject([{ question: original.title, reviewDue: true }]);
+    await expect(draft.knowledgeStillCurrent?.()).resolves.toBe(true);
+
+    const input = { idempotencyKey: 'reaffirm-app-reference', expectedVersion: original.version };
+    const confirmed = await service().confirmArticleReview(tenantA, owner, original.id, input);
+    expect(confirmed).toMatchObject({
+      revision: original.revision,
+      reviewedRevision: original.revision,
+      version: original.version + 1,
+    });
+    expect(await service().confirmArticleReview(tenantA, owner, original.id, input)).toEqual(
+      confirmed,
+    );
+    await expect(
+      service().confirmArticleReview(tenantA, owner, original.id, {
+        ...input,
+        idempotencyKey: 'stale-reaffirm-app-reference',
+      }),
+    ).rejects.toMatchObject({ code: 'support_knowledge.version_conflict' });
+    expect(
+      (await c.supportContext.build(tenantA, null, { query: original.title })).payload.knowledge,
+    ).toHaveLength(1);
+    const history = await c.database.db.execute(
+      sql`SELECT count(*)::int AS count FROM support_knowledge_revisions WHERE article_id = ${original.id}`,
+    );
+    expect(history.rows).toEqual([{ count: 1 }]);
+  });
+
+  it('takes the bounded fallback when an approved FAQ contains a credential or price', async () => {
+    const c = context.container;
+    await c.settingsService.set(tenantA, owner, {
+      idempotencyKey: 'enable-cache-sensitive-faq-test',
+      key: 'support.knowledge.cache_enabled',
+      value: true,
+      expectedVersion: null,
+    });
+    await c.database.db.execute(sql`
+      INSERT INTO support_faqs (id, tenant_id, question, answer, status)
+      VALUES (${randomUUID()}, ${tenantA.tenantId}, 'اندروید راهنما', 'password is syntheticcredential987 and 1234567 تومان', 'ACTIVE')
+    `);
+    const repo = c.supportContext['deps'].faqs;
+    const hydrate = vi.spyOn(repo, 'activeForContextIds');
+    const fallback = vi.spyOn(repo, 'prefilterForContext');
+    try {
+      const read = () =>
+        c.supportContext.build(tenantA, null, { query: 'اندروید علی@example.test 02155501234' });
+      await read();
+      await read();
+      expect(hydrate).not.toHaveBeenCalled();
+      expect(fallback).toHaveBeenCalledTimes(2);
+      expect(fallback).toHaveBeenLastCalledWith(tenantA, ['اندروید', 'android'], 20);
+    } finally {
+      fallback.mockRestore();
+      hydrate.mockRestore();
+    }
+  });
+
   it('previews legacy rows, keeps publish:true a draft, and classifies retries and conflicts', async () => {
     const document = [
       row,

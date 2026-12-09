@@ -556,6 +556,26 @@ describe('demo parity: the state is a filter of the panel', () => {
   });
 });
 
+it('shows an overdue article and requires confirmation of its exact current revision', async () => {
+  const row = article({ reviewedAt: '2026-10-01T09:00:00.000Z', reviewDue: true });
+  const api = stubApi([
+    { url: '/support-knowledge/articles', method: 'GET', body: { articles: [row] } },
+    { url: '/review', method: 'POST', body: article({ ...row, reviewDue: false, version: 5 }) },
+  ]);
+  renderPage(<SupportKnowledgePage denied={false} mayReview />);
+  expect(await screen.findByText(t('web.sk_review_due'))).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: t('web.sk_confirm_review') }));
+  expect(calls(api, 'POST', '/review')).toHaveLength(0);
+  const form = within(screen.getByRole('dialog'));
+  expect(form.getByText(row.body)).toBeInTheDocument();
+  fireEvent.click(form.getByRole('button', { name: t('web.sk_still_correct') }));
+  await waitFor(() => expect(calls(api, 'POST', '/review')).toHaveLength(1));
+  expect(calls(api, 'POST', '/review')[0]?.body).toEqual({
+    expectedVersion: row.version,
+    idempotencyKey: expect.any(String),
+  });
+});
+
 describe('bulk draft review', () => {
   function drafts(count: number) {
     return Array.from({ length: count }, (_, index) =>

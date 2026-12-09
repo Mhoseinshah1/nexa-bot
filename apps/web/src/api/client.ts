@@ -5202,17 +5202,14 @@ export function updateSupportKnowledge(input: {
   return put(SUPPORT_KNOWLEDGE_ROUTES.article(id), body, supportKnowledgeArticleViewSchema);
 }
 
-/** Publish a draft, or retire an article. */
+/** Publish, review or retire an article. */
 export function controlSupportKnowledge(input: {
   readonly id: string;
-  readonly action: 'publish' | 'retire';
+  readonly action: 'publish' | 'retire' | 'review';
   readonly idempotencyKey: string;
   readonly expectedVersion: number;
 }): Promise<SupportKnowledgeArticleView> {
-  const path =
-    input.action === 'publish'
-      ? SUPPORT_KNOWLEDGE_ROUTES.publish(input.id)
-      : SUPPORT_KNOWLEDGE_ROUTES.retire(input.id);
+  const path = SUPPORT_KNOWLEDGE_ROUTES[input.action](input.id);
   return post(
     path,
     { idempotencyKey: input.idempotencyKey, expectedVersion: input.expectedVersion },
