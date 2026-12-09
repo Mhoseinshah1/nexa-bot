@@ -118,6 +118,11 @@ export const WEB_FA_SETTINGS = {
   'web.setting_sales_currency_refused':
     'تا وقتی پرداخت‌های قابل بازپرداختی به واحد پول فعلی وجود دارد، واحد پول فروشگاه را نمی‌توان تغییر داد. ابتدا آن پرداخت‌ها را تسویه یا بازپرداخت کنید.',
   'web.setting_support_accounts': 'حساب‌های پشتیبانی',
+  'web.setting_support_ai_troubleshooting': 'ثبت نشانه‌های عیب‌یابی',
+  'web.setting_support_ai_troubleshooting_desc':
+    'در حالت ثبت آزمایشی، نشانه‌های ساختاریافته در پروندهٔ پشتیبانی ذخیره می‌شوند و پاسخ مشتری تغییر نمی‌کند.',
+  'web.setting_support_ai_troubleshooting_off': 'خاموش',
+  'web.setting_support_ai_troubleshooting_shadow': 'ثبت آزمایشی',
   'web.setting_support_ai_resume_after_minutes': 'بازگشت خودکار به هوش مصنوعی (دقیقه)',
   'web.setting_support_ai_resume_after_minutes_desc':
     'اگر پس از ارجاع عادی یا پیام شما در گفتگو، این مدت کسی از پشتیبانی چیزی ننویسد، هوش مصنوعی دوباره پاسخ می‌دهد. ارجاع‌های حساس (بازپرداخت، اختلاف پرداخت، امنیت، درخواست پشتیبان انسانی) هرگز خودکار برنمی‌گردند. 0 یعنی هرگز.',

@@ -8,6 +8,9 @@ import {
   DrizzleSupportTroubleshootingRepository,
   type TroubleshootingThread,
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository';
+import { DrizzleSupportAiJobRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository';
+import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
+import { SupportTroubleshootingObserver } from '../../apps/api/src/modules/control/support-ai/application/support-troubleshooting-observer';
 import { AudienceFixtures } from './audience-fixtures';
 import {
   adminActorFor,
@@ -57,6 +60,69 @@ describe('durable troubleshooting service selection', () => {
     `);
   });
   afterAll(async () => ctx?.close());
+
+  it('records shadow evidence only for the current verified Business job and owner mode', async () => {
+    const c = ctx.container;
+    const db = c.database.db;
+    const messageId = randomUUID();
+    const jobId = randomUUID();
+    const text = 'روی اندروید وصل نمیشه';
+    await db.execute(sql`
+      INSERT INTO business_messages
+        (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at, content_version)
+      VALUES (${messageId}, ${SEED_IDS.tenantA}, ${thread.threadId}, 7, 'INBOUND', 'TEXT',
+              ${text}, now(), 1)
+    `);
+    await db.execute(sql`
+      INSERT INTO support_ai_jobs
+        (id, tenant_id, conversation_id, kind, state, idempotency_key,
+         trigger_telegram_message_id, trigger_content_version, control_epoch, due_at, attempts)
+      VALUES (${jobId}, ${SEED_IDS.tenantA}, ${thread.threadId}, 'AUTO_DECISION', 'QUEUED',
+              ${`shadow:${jobId}`}, 7, 1, ${thread.epoch}, now(), 1)
+    `);
+    let mode: 'OFF' | 'ON' | 'SHADOW' = 'OFF';
+    const warnings: unknown[] = [];
+    const observer = new SupportTroubleshootingObserver({
+      repository: repo,
+      jobs: new DrizzleSupportAiJobRepository(ctx.applicationDatabase.db),
+      tickets: new DrizzleSupportAiTicketRepository(ctx.applicationDatabase.db),
+      settings: { valueOf: async <T>() => mode as T },
+      activity: c.tenants,
+      clock: c.clock,
+      ids: c.ids,
+      logger: { warn: ({ err }) => warnings.push(err) },
+      uow,
+    });
+    const input = {
+      thread,
+      jobId,
+      messageId,
+      attempts: 1,
+      text,
+      business: { telegramId: 7, version: 1 },
+    };
+    await observer.observe(tenantA, input);
+    mode = 'ON';
+    await observer.observe(tenantA, input);
+    mode = 'SHADOW';
+    await observer.observe(tenantB, input);
+    await observer.observe(tenantA, { ...input, attempts: 2 });
+    expect(
+      (await db.execute(sql`SELECT evidence FROM support_troubleshooting_episodes`)).rows,
+    ).toEqual([]);
+    await observer.observe(tenantA, input);
+    expect(warnings).toEqual([]);
+    const { rows } = await db.execute(sql`SELECT evidence FROM support_troubleshooting_episodes`);
+    expect(rows).toEqual([
+      {
+        evidence: {
+          platform: 'ANDROID',
+          symptom: 'NO_CONNECT',
+          customerTurn: { messageId, businessVersion: 1 },
+        },
+      },
+    ]);
+  });
 
   it('records only structured evidence from the latest owned message at its exact revision', async () => {
     const episode = randomUUID();

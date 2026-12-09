@@ -102,6 +102,7 @@ import {
 } from './support-auto-reply.service.js';
 import { SupportToolPreparer, type PreparedTool } from './support-tool-preparer.js';
 import { SUPPORT_AI_TICKETS_ENABLED_KEY } from './support-ticket-ai.trigger.js';
+import type { SupportTroubleshootingObserver } from './support-troubleshooting-observer.js';
 import type { AutoResumePolicy } from '../../../commerce/business-chats/application/ports.js';
 
 /** What one ticket job came to; `GONE` when a newer message replaced it, `INACTIVE` when stopped. */
@@ -116,6 +117,7 @@ const TICKET_TRANSCRIPT_READ_LINES = 60;
 const STALE = verdict('handoff_stale', 'REPLY_STALE');
 
 export interface SupportTicketAiServiceDeps {
+  readonly troubleshooting?: Pick<SupportTroubleshootingObserver, 'observe'>;
   readonly tickets: Pick<
     DrizzleSupportAiTicketRepository,
     | 'ticket'
@@ -368,6 +370,20 @@ export class SupportTicketAiService {
         [],
         true,
       );
+    }
+    if (context.linked && !newest.hasAttachment && triggerText !== null) {
+      await this.deps.troubleshooting?.observe(scope, {
+        thread: {
+          channel: 'TICKET',
+          threadId: ticket.id,
+          customerId: ticket.customerId,
+          epoch: job.epoch,
+        },
+        jobId: job.id,
+        messageId: job.triggerMessageId,
+        attempts: job.attempts,
+        text: triggerText,
+      });
     }
 
     const turns = transcriptMessages(

@@ -538,8 +538,13 @@ export const TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY =
  * `settings.destructive` (CRITICAL), which the owner role holds and an operator with only
  * `settings.edit` does not. A key here is one that widens what the installation will reach.
  */
+export const SUPPORT_AI_TROUBLESHOOTING_STATE_KEY = 'support.ai.troubleshooting_state';
+export const SUPPORT_AI_TROUBLESHOOTING_STATES = ['OFF', 'SHADOW', 'ON'] as const;
+export type SupportAiTroubleshootingState = (typeof SUPPORT_AI_TROUBLESHOOTING_STATES)[number];
+
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
+  SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
   OUTBOUND_PRIVATE_TARGETS_SETTING_KEY,
   // NEXA v096 PR-1: how far an import may depart from the plan the owner approved.
   LEGACY_IMPORT_DEMOTION_CAP_SETTING_KEYS.minServices,
@@ -1262,6 +1267,19 @@ export const SETTINGS = [
       'changes itself. Off by default: replies are text only, as before.',
     schema: z.boolean(),
     defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+    description:
+      'Owner-controlled troubleshooting rollout. OFF is the default. SHADOW records only ' +
+      'scoped observations. ON is reserved for the evaluated customer-facing rollout.',
+    schema: z.enum(SUPPORT_AI_TROUBLESHOOTING_STATES),
+    defaultValue: 'OFF',
     zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
