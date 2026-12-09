@@ -1,5 +1,8 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
+import { DrizzleSupportKnowledgeRepository } from '../../apps/api/src/modules/control/support-knowledge/infrastructure/drizzle-support-knowledge.repository';
 import {
   adminActorFor,
   createAdmin,
@@ -41,6 +44,176 @@ describe('portable support knowledge', () => {
   });
   afterAll(async () => {
     await context?.close();
+  });
+
+  it('advances scoped knowledge generations on articles and on FAQ writes from older paths', async () => {
+    const db = context.applicationDatabase.db;
+    const repo = new DrizzleSupportKnowledgeRepository(db);
+    const generation = (scope: typeof tenantA) =>
+      withDatabaseScope(scope, () => repo.generationForContext(scope));
+    const before = await generation(tenantA);
+    const other = await generation(tenantB);
+    const created = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'generation-article-create',
+      content: row.content,
+      publish: true,
+    });
+    const afterCreate = await generation(tenantA);
+    expect(afterCreate).toBeGreaterThan(before);
+    await service().setEnabled(tenantA, owner, created.id, {
+      idempotencyKey: 'generation-article-disable',
+      expectedVersion: created.version,
+      enabled: false,
+    });
+    const afterDisable = await generation(tenantA);
+    expect(afterDisable).toBe(afterCreate + 1n);
+
+    const first = randomUUID();
+    const second = randomUUID();
+    const putFaq = (id: string) =>
+      withDatabaseScope(tenantA, () =>
+        db.execute(sql`
+      INSERT INTO support_faqs (id, tenant_id, question, answer)
+      VALUES (${id}, ${tenantA.tenantId}, 'سؤال آزمایشی', 'پاسخ آزمایشی')
+    `),
+      );
+    await Promise.all([putFaq(first), putFaq(second)]);
+    expect(await generation(tenantA)).toBe(afterDisable + 2n);
+    expect(await generation(tenantB)).toBe(other);
+
+    await expect(
+      withDatabaseScope(tenantA, () =>
+        db.transaction(async (tx) => {
+          await tx.execute(sql`DELETE FROM support_faqs WHERE id = ${first}`);
+          throw new Error('rollback the FAQ mutation');
+        }),
+      ),
+    ).rejects.toThrow('rollback the FAQ mutation');
+    expect(await generation(tenantA)).toBe(afterDisable + 2n);
+    await withDatabaseScope(tenantA, () =>
+      db.execute(sql`DELETE FROM support_faqs WHERE id = ${first}`),
+    );
+    expect(await generation(tenantA)).toBe(afterDisable + 3n);
+    const cross = await withDatabaseScope(tenantB, () =>
+      db.execute(sql`
+      SELECT generation FROM support_knowledge_generations WHERE tenant_id = ${tenantA.tenantId}
+    `),
+    );
+    expect(cross.rows).toEqual([]);
+  });
+
+  it('allows a single edit to commit while an earlier bulk edit holds another article', async () => {
+    const db = context.applicationDatabase.db;
+    const createArticle = (suffix: string) =>
+      service().createArticle(tenantA, owner, {
+        idempotencyKey: `generation-bulk-${suffix}`,
+        content: { ...row.content, title: `${row.content.title} ${suffix}` },
+        publish: true,
+      });
+    const first = await createArticle('first');
+    const second = await createArticle('second');
+    const repository = new DrizzleSupportKnowledgeRepository(db);
+    const generation = () =>
+      withDatabaseScope(tenantA, () => repository.generationForContext(tenantA));
+    const before = await generation();
+    const firstUpdated = Promise.withResolvers<void>();
+    const continueBulk = Promise.withResolvers<void>();
+
+    const bulk = withDatabaseScope(tenantA, () =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);
+        await tx.execute(
+          sql`UPDATE support_knowledge_articles SET body = 'bulk first' WHERE id = ${first.id}`,
+        );
+        firstUpdated.resolve();
+        await continueBulk.promise;
+        await tx.execute(
+          sql`UPDATE support_knowledge_articles SET body = 'bulk second' WHERE id = ${second.id}`,
+        );
+      }),
+    );
+    void bulk.catch(firstUpdated.reject);
+
+    try {
+      await firstUpdated.promise;
+      await withDatabaseScope(tenantA, () =>
+        db.transaction(async (tx) => {
+          await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);
+          await tx.execute(
+            sql`UPDATE support_knowledge_articles SET body = 'single second' WHERE id = ${second.id}`,
+          );
+        }),
+      );
+      expect(await generation()).toBe(before + 1n);
+    } finally {
+      continueBulk.resolve();
+      await bulk;
+    }
+    expect(await generation()).toBe(before + 3n);
+  });
+
+  it('uses only matched rows after warming the knowledge cache and drops changed revisions at hydration', async () => {
+    const c = context.container;
+    await c.settingsService.set(tenantA, owner, {
+      idempotencyKey: 'enable-cache-in-isolated-test',
+      key: 'support.knowledge.cache_enabled',
+      value: true,
+      expectedVersion: null,
+    });
+    const source = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'cached-sing-box-source',
+      content: row.content,
+      publish: true,
+    });
+    const subject = c.supportContext;
+    const repository = subject['deps'].knowledge;
+    const read = () => subject.build(tenantA, null, { query: row.content.title });
+    const full = vi.spyOn(repository, 'activeForContext');
+    const readById = repository.activeForContextIds!.bind(repository);
+    const hydrate = vi.spyOn(repository, 'activeForContextIds');
+    try {
+      const cold = await read();
+      const warm = await read();
+      expect(cold.payload.knowledge).toEqual(warm.payload.knowledge);
+      expect(warm.knowledgeVersions).toEqual([
+        { source: 'KNOWLEDGE', id: source.id, version: source.version },
+      ]);
+      expect(full.mock.calls.filter((call) => call.length === 2)).toHaveLength(1);
+      expect(hydrate).toHaveBeenLastCalledWith(tenantA, [source.id]);
+      expect(
+        (await subject.build(tenantB, null, { query: row.content.title })).payload.knowledge,
+      ).toEqual([]);
+
+      hydrate.mockImplementationOnce(async (scope, ids) => {
+        await service().setEnabled(tenantA, owner, source.id, {
+          idempotencyKey: 'disable-cache-source',
+          expectedVersion: source.version,
+          enabled: false,
+        });
+        return readById(scope, ids);
+      });
+      expect((await read()).payload.knowledge).toEqual([]);
+      expect((await read()).payload.knowledge).toEqual([]);
+    } finally {
+      hydrate.mockRestore();
+      full.mockRestore();
+    }
+  });
+
+  it('keeps deployed PostgreSQL-format legacy FAQ IDs in the send-time provenance', async () => {
+    const c = context.container;
+    const id = '12345678-1234-1234-1234-123456789abc';
+    await c.database.db.execute(sql`
+      INSERT INTO support_faqs (id, tenant_id, question, answer, status)
+      VALUES (${id}, ${tenantA.tenantId}, 'خطای آزمایشی 0x999888', 'پاسخ آزمایشی', 'ACTIVE')
+    `);
+    const snapshot = await c.supportContext.build(tenantA, null, { query: '0x999888' });
+    expect(snapshot.knowledgeVersions).toEqual([{ source: 'FAQ', id, version: 1 }]);
+    await expect(snapshot.knowledgeStillCurrent?.()).resolves.toBe(true);
+    await c.database.db.execute(
+      sql`UPDATE support_faqs SET version = version + 1 WHERE id = ${id}`,
+    );
+    await expect(snapshot.knowledgeStillCurrent?.()).resolves.toBe(false);
   });
 
   it('previews legacy rows, keeps publish:true a draft, and classifies retries and conflicts', async () => {

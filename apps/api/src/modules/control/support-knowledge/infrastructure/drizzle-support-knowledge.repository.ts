@@ -31,6 +31,7 @@ import {
   supportKnowledgeRevisions,
   supportLearningCandidates,
   supportLearningJobs,
+  supportKnowledgeGenerations,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -255,6 +256,16 @@ export class DrizzleSupportKnowledgeRepository {
 
   // --- articles ----------------------------------------------------------------
 
+  async generationForContext(scope: ScopeContext): Promise<bigint> {
+    const tenantId = requireTenantId(scope);
+    const table = supportKnowledgeGenerations;
+    const [current] = await this.db
+      .select({ generation: table.generation })
+      .from(table)
+      .where(eq(table.tenantId, tenantId));
+    return current?.generation ?? 0n;
+  }
+
   /**
    * THE retrieval the support agent grounds on (ADR-0035 §1): APPROVED and enabled, in SQL.
    * A draft, a retired article and a candidate are unreachable from here by construction.
@@ -262,6 +273,8 @@ export class DrizzleSupportKnowledgeRepository {
   async activeForContext(
     scope: ScopeContext,
     limit: number,
+    ids?: readonly string[],
+    terms: readonly string[] = [],
   ): Promise<readonly KnowledgeArticleRecord[]> {
     const tenantId = requireTenantId(scope);
     const rows = await this.db
@@ -272,12 +285,34 @@ export class DrizzleSupportKnowledgeRepository {
           eq(supportKnowledgeArticles.tenantId, tenantId),
           eq(supportKnowledgeArticles.state, 'APPROVED'),
           eq(supportKnowledgeArticles.enabled, true),
+          ids === undefined ? undefined : inArray(supportKnowledgeArticles.id, ids),
+          or(
+            ...terms.map((term) => {
+              const pattern = `%${escapeLike(term)}%`;
+              return sql`(${supportKnowledgeArticles.title} ILIKE ${pattern} OR ${supportKnowledgeArticles.tags}::text ILIKE ${pattern})`;
+            }),
+          ),
           sql`(${supportKnowledgeArticles.portableMetadata} IS NULL OR ${supportKnowledgeArticles.portableMetadata}->>'automation' = 'AUTOMATIC')`,
         ),
       )
       .orderBy(desc(supportKnowledgeArticles.updatedAt), asc(supportKnowledgeArticles.id))
       .limit(limit);
     return rows.filter(permitsContext).map(article);
+  }
+
+  activeForContextIds(
+    scope: ScopeContext,
+    ids: readonly string[],
+  ): Promise<readonly KnowledgeArticleRecord[]> {
+    return ids.length === 0 ? Promise.resolve([]) : this.activeForContext(scope, ids.length, ids);
+  }
+
+  prefilterForContext(
+    scope: ScopeContext,
+    terms: readonly string[],
+    limit: number,
+  ): Promise<readonly KnowledgeArticleRecord[]> {
+    return this.activeForContext(scope, limit, undefined, terms);
   }
 
   async activeVersionsForContext(

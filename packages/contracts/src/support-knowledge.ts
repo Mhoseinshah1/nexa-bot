@@ -1,4 +1,18 @@
 import { z } from 'zod';
+
+export const supportKnowledgeVersionRefsSchema = z
+  .array(
+    z
+      .object({
+        source: z.enum(['KNOWLEDGE', 'FAQ']),
+        // PostgreSQL UUID accepts imported IDs without RFC version or variant bits.
+        id: z.string().regex(/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/iu),
+        version: z.number().int().nonnegative(),
+      })
+      .strict(),
+  )
+  .max(8);
+export type SupportKnowledgeVersionRef = z.infer<typeof supportKnowledgeVersionRefsSchema>[number];
 import { SUPPORT_AI_CONFIDENCES, SUPPORT_AI_PROVIDERS } from './support-ai.js';
 
 /**

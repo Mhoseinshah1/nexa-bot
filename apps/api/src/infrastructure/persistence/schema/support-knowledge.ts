@@ -4,12 +4,14 @@
  * One part of `../schema.ts`, which re-exports every part; import from there.
  */
 import {
+  bigint,
   boolean,
   check,
   foreignKey,
   index,
   integer,
   jsonb,
+  pgPolicy,
   pgTable,
   text,
   unique,
@@ -39,8 +41,27 @@ import {
   SUPPORT_KNOWLEDGE_PROPOSAL_STATES,
 } from '@nexa/contracts';
 import { enumArrayCheck, enumCheck, nullableEnumCheck, timestamptz } from './_shared.js';
+import { TENANT_POLICY, TENANT_POLICY_PREDICATE } from '../row-level-security.js';
 import { tenants } from './tenancy.js';
 import { admins } from './identity.js';
+
+/** One generation for the approved-knowledge and FAQ sources in a tenant. */
+export const supportKnowledgeGenerations = pgTable(
+  'support_knowledge_generations',
+  {
+    tenantId: uuid('tenant_id')
+      .primaryKey()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    generation: bigint('generation', { mode: 'bigint' }).notNull(),
+  },
+  (table) => [
+    pgPolicy(TENANT_POLICY, {
+      using: sql.raw(TENANT_POLICY_PREDICATE),
+      withCheck: sql.raw(TENANT_POLICY_PREDICATE),
+    }),
+    check('support_knowledge_generations_positive_check', sql`${table.generation} >= 1`),
+  ],
+).enableRLS();
 import {
   businessConversations,
   businessMessages,

@@ -24,6 +24,7 @@ import {
   type SupportAiDecision,
   type SupportAiFailureClass,
   type SupportAiProvider,
+  type SupportKnowledgeVersionRef,
   type TenantContext,
   type UnitOfWork,
 } from '@nexa/contracts';
@@ -365,6 +366,15 @@ export class SupportTicketAiService {
         },
       });
       if (result.outcome.outcome !== 'OK' || result.step === null) {
+        if (result.exhausted === 'KNOWLEDGE_CHANGED') {
+          return this.handOff(
+            scope,
+            job,
+            failVerdict('grounding', 'INSUFFICIENT_GROUNDING'),
+            null,
+            null,
+          );
+        }
         const invalid =
           result.outcome.outcome === 'INVALID_OUTPUT' ||
           result.outcome.outcome === 'REFUSED_BY_PROVIDER';
@@ -546,6 +556,7 @@ export class SupportTicketAiService {
         citedServiceLabels(decision, context.aliases),
         false,
         context.knowledgeStillCurrent,
+        context.knowledgeVersions,
       );
     }
   }
@@ -724,6 +735,7 @@ export class SupportTicketAiService {
     citedLabels: readonly string[],
     followupInvite = false,
     knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
+    knowledgeVersions?: readonly SupportKnowledgeVersionRef[],
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
       const { config } = await this.deps.configs.get(scope, tx);
@@ -932,6 +944,8 @@ export class SupportTicketAiService {
           model: produced?.model ?? null,
           toolAction: tool?.toolAction ?? null,
           replyMessageId: posted.message.id,
+          knowledgeVersions:
+            tool?.toolAction === 'PAYMENT_STATUS' ? null : (knowledgeVersions ?? null),
           now,
         },
         tx,

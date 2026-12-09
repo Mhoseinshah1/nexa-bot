@@ -16,6 +16,7 @@ import {
   type SupportAiFailureDiagnostic,
   type SupportAiImageSkipReason,
   type SupportAiJobKind,
+  type SupportKnowledgeVersionRef,
   type UnitOfWork,
 } from '@nexa/contracts';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
@@ -116,6 +117,7 @@ export interface SupportContextSource {
      */
     readonly knowledgeAliases?: ReadonlyMap<string, string>;
     readonly knowledgeStillCurrent?: (tx?: TransactionScope) => Promise<boolean>;
+    readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
     /** Phase 4 PR-1: the service aliases (`S…`) whose service is UNRECONCILED. */
     readonly unreconciledAliases?: ReadonlySet<string>;
     readonly linked: boolean;
@@ -521,6 +523,9 @@ export class SupportAssistService {
       ...(context.protectedValues === undefined
         ? {}
         : { protectedValues: context.protectedValues }),
+      ...(context.knowledgeStillCurrent === undefined
+        ? {}
+        : { knowledgeStillCurrent: context.knowledgeStillCurrent }),
       operation: 'ASSIST_DRAFT',
       conversationId: conversation.id,
       jobId: job.id,

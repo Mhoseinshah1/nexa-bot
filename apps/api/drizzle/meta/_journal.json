@@ -2675,6 +2675,41 @@
       "when": 1796782926916,
       "tag": "0381_support_ai_image_note_retention",
       "breakpoints": true
+    },
+    {
+      "idx": 382,
+      "version": "7",
+      "when": 1796785807467,
+      "tag": "0382_support_knowledge_generations",
+      "breakpoints": true
+    },
+    {
+      "idx": 383,
+      "version": "7",
+      "when": 1796785822876,
+      "tag": "0383_support_knowledge_generation_backstops",
+      "breakpoints": true
+    },
+    {
+      "idx": 384,
+      "version": "7",
+      "when": 1796786514671,
+      "tag": "0384_support_ai_budget_reservations_system_only",
+      "breakpoints": true
+    },
+    {
+      "idx": 385,
+      "version": "7",
+      "when": 1796786544157,
+      "tag": "0385_defer_support_knowledge_generations",
+      "breakpoints": true
+    },
+    {
+      "idx": 386,
+      "version": "7",
+      "when": 1796787373620,
+      "tag": "0386_support_ai_queued_knowledge_versions",
+      "breakpoints": true
     }
   ]
 }

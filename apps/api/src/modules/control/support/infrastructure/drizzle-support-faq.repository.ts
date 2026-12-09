@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, or, sql } from 'drizzle-orm';
 import type { ScopeContext, SupportFaqInput, SupportFaqStatus } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
@@ -8,6 +8,7 @@ import {
 import { supportFaqSeeds, supportFaqs } from '../../../../infrastructure/persistence/schema.js';
 import type { SupportFaqRecord, SupportFaqRepository } from '../application/ports.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import { escapeLike } from '../../../../infrastructure/persistence/list-search.js';
 
 /** The columns the record is built from. Selected explicitly, in one place. */
 const COLUMNS = {
@@ -90,6 +91,44 @@ export class DrizzleSupportFaqRepository implements SupportFaqRepository {
       .limit(1);
     const row = rows[0];
     return row === undefined ? null : toRecord(row);
+  }
+
+  async activeForContextIds(
+    scope: ScopeContext,
+    ids: readonly string[],
+  ): Promise<readonly SupportFaqRecord[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db
+      .select(COLUMNS)
+      .from(supportFaqs)
+      .where(
+        and(
+          eq(supportFaqs.tenantId, requireTenantId(scope)),
+          eq(supportFaqs.status, 'ACTIVE'),
+          inArray(supportFaqs.id, ids),
+        ),
+      );
+    return rows.map(toRecord);
+  }
+
+  async prefilterForContext(
+    scope: ScopeContext,
+    terms: readonly string[],
+    limit: number,
+  ): Promise<readonly SupportFaqRecord[]> {
+    const rows = await this.db
+      .select(COLUMNS)
+      .from(supportFaqs)
+      .where(
+        and(
+          eq(supportFaqs.tenantId, requireTenantId(scope)),
+          eq(supportFaqs.status, 'ACTIVE'),
+          or(...terms.map((term) => sql`${supportFaqs.question} ILIKE ${`%${escapeLike(term)}%`}`)),
+        ),
+      )
+      .orderBy(asc(supportFaqs.sortOrder), asc(supportFaqs.createdAt), asc(supportFaqs.id))
+      .limit(limit);
+    return rows.map(toRecord);
   }
 
   async activeVersionsForContext(
