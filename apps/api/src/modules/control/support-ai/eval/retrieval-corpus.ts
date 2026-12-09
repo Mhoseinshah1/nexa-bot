@@ -343,6 +343,7 @@ export const RETRIEVAL_CATEGORIES = [
   'typo',
   'paraphrase',
   'multiturn',
+  'app',
   'error',
   'missing',
 ] as const;
@@ -352,6 +353,7 @@ export interface RetrievalCase {
   readonly category: RetrievalCategory;
   readonly query: KnowledgeQuery;
   readonly expected: string | null;
+  readonly negativeScript?: 'PERSIAN' | 'FINGLISH' | 'MIXED';
 }
 
 /** Synthetic evaluation material. This is never a publication source. */
@@ -360,13 +362,11 @@ const metadataById: Readonly<Record<string, PortableKnowledgeMetadata>> = {
     automation: 'AUTOMATIC',
     platform: 'ANDROID',
     app: 'v2rayNG',
-    errorSignatures: ['v2rayNG'],
   },
   'ios-import': {
     automation: 'AUTOMATIC',
     platform: 'IOS',
     app: 'Streisand',
-    errorSignatures: ['Streisand'],
   },
   'windows-ipv6': {
     automation: 'AUTOMATIC',
@@ -426,6 +426,27 @@ const missing = [
   'دانلود فاکتور برق منزل',
 ];
 
+const missingByScript = {
+  FINGLISH: [
+    'parvaz dakheli shiraz',
+    'baste post kojaast',
+    'resid dadgah kojast',
+    'soorathesab bargh manzel',
+    'kharid ketab falsafe',
+    'tamrine piano',
+    'tarikhche sofalgari',
+    'gheymat ghatere mashhad',
+  ],
+  MIXED: [
+    'eshterak majale ashپazi',
+    'parvaz تهران به تبریز',
+    'تصویر constellation جدید',
+    'سوابق دادگاه و resid',
+    'شماره فاکتور bargh manzel',
+    'تمدید abonne روزنامه',
+  ],
+} as const;
+
 export const RETRIEVAL_CASES: readonly RetrievalCase[] = [
   ...topics.flatMap(
     ([
@@ -479,7 +500,39 @@ export const RETRIEVAL_CASES: readonly RetrievalCase[] = [
     category: 'missing',
     query,
     expected: null,
+    negativeScript: 'PERSIAN',
   })),
+  ...(['FINGLISH', 'MIXED'] as const).flatMap((negativeScript) =>
+    missingByScript[negativeScript].map((query, index): RetrievalCase => ({
+      id: `missing-${negativeScript}-${index + 1}`,
+      category: 'missing',
+      query,
+      expected: null,
+      negativeScript,
+    })),
+  ),
+  {
+    id: 'dns-after-staff-approved-step',
+    category: 'multiturn',
+    expected: 'dns',
+    query: [
+      { text: 'هنوز باز نمی‌شود', weight: 1 },
+      { text: 'NXDOMAIN تنظیم DNS سیستم را بررسی کنید', weight: 0.6, titleAndTagsOnly: true },
+    ],
+  },
+  {
+    id: 'android-after-ai-approved-step',
+    category: 'multiturn',
+    expected: 'android-import',
+    query: [
+      { text: 'همین‌جا خطا می‌دهد', weight: 1 },
+      {
+        text: 'در اندروید و v2rayNG وارد کردن اشتراک را امتحان کنید',
+        weight: 0.6,
+        titleAndTagsOnly: true,
+      },
+    ],
+  },
   {
     id: 'sig-windows-hex',
     category: 'error',
@@ -494,6 +547,7 @@ export const RETRIEVAL_CASES: readonly RetrievalCase[] = [
   },
   { id: 'sig-nxdomain', category: 'error', query: 'NXDOMAIN', expected: 'dns' },
   { id: 'sig-cert', category: 'error', query: 'certificate expired', expected: 'certificate' },
-  { id: 'sig-android', category: 'error', query: 'v2ray-ng', expected: 'android-import' },
-  { id: 'sig-ios', category: 'error', query: 'streisand', expected: 'ios-import' },
+  { id: 'sig-error-in-app', category: 'error', query: 'v2rayNG NXDOMAIN', expected: 'dns' },
+  { id: 'app-android', category: 'app', query: 'v2ray-ng', expected: 'android-import' },
+  { id: 'app-ios', category: 'app', query: 'streisand', expected: 'ios-import' },
 ];

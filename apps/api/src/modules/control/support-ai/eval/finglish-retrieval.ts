@@ -51,9 +51,26 @@ export function selectWithFinglishSkeleton<T extends KnowledgeRankInput>(
   query: KnowledgeQuery,
   limit: number,
 ): T[] {
+  return rankWithSkeleton(entries, query, limit, false);
+}
+
+export function selectWithCorroboratedFinglish<T extends KnowledgeRankInput>(
+  entries: readonly T[],
+  query: KnowledgeQuery,
+  limit: number,
+): T[] {
+  return rankWithSkeleton(entries, query, limit, true);
+}
+
+function rankWithSkeleton<T extends KnowledgeRankInput>(
+  entries: readonly T[],
+  query: KnowledgeQuery,
+  limit: number,
+  requireCorroboration: boolean,
+): T[] {
   const catalog = new Map<string, string | null>();
-  for (const entry of entries) {
-    const vocabulary = matchTerms(`${entry.title} ${entry.tags.join(' ')}`);
+  const vocabularies = entries.map((entry) => matchTerms(`${entry.title} ${entry.tags.join(' ')}`));
+  for (const vocabulary of vocabularies) {
     for (const term of vocabulary) {
       if (!/^[\p{Script=Arabic}]{4,24}$/u.test(term)) continue;
       const characters = [...term];
@@ -74,6 +91,18 @@ export function selectWithFinglishSkeleton<T extends KnowledgeRankInput>(
       const match = catalog.get(skeleton(word));
       if (match != null && additions.size < 6)
         additions.set(match, Math.max(additions.get(match) ?? 0, part.weight / 2));
+    }
+  }
+  if (requireCorroboration) {
+    const recognized = [...matchTerms(expandQueryText(parts[0]?.text ?? ''))].filter(
+      (word) => word.length >= 4,
+    );
+    for (const term of additions.keys()) {
+      const supported = vocabularies.some(
+        (vocabulary) =>
+          vocabulary.has(term) && recognized.some((word) => word !== term && vocabulary.has(word)),
+      );
+      if (!supported) additions.delete(term);
     }
   }
   return selectRelevantKnowledge(

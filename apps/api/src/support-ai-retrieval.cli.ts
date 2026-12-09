@@ -1,5 +1,8 @@
 import { prepareKnowledgeRanking } from './modules/commerce/support-context/domain/knowledge-relevance.js';
-import { selectWithFinglishSkeleton } from './modules/control/support-ai/eval/finglish-retrieval.js';
+import {
+  selectWithCorroboratedFinglish,
+  selectWithFinglishSkeleton,
+} from './modules/control/support-ai/eval/finglish-retrieval.js';
 import {
   measureRetrievalCorpus,
   measureRetrievalLatency,
@@ -14,4 +17,12 @@ const candidate = {
   ),
 };
 const preparedBaseline = measureRetrievalLatency(prepareKnowledgeRanking);
-process.stdout.write(`${JSON.stringify({ baseline, candidate, preparedBaseline }, null, 2)}\n`);
+const corroboratedCandidate = {
+  metrics: measureRetrievalCorpus(selectWithCorroboratedFinglish),
+  latency: measureRetrievalLatency(
+    (articles) => (query, limit) => selectWithCorroboratedFinglish(articles, query, limit),
+  ),
+};
+process.stdout.write(
+  `${JSON.stringify({ baseline, candidate, preparedBaseline, corroboratedCandidate }, null, 2)}\n`,
+);

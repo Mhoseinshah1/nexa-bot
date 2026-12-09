@@ -3,7 +3,10 @@ import {
   prepareKnowledgeRanking,
   selectRelevantKnowledge,
 } from '../../apps/api/src/modules/commerce/support-context/domain/knowledge-relevance';
-import { selectWithFinglishSkeleton } from '../../apps/api/src/modules/control/support-ai/eval/finglish-retrieval';
+import {
+  selectWithCorroboratedFinglish,
+  selectWithFinglishSkeleton,
+} from '../../apps/api/src/modules/control/support-ai/eval/finglish-retrieval';
 import {
   RETRIEVAL_ARTICLES,
   RETRIEVAL_CASES,
@@ -31,7 +34,7 @@ describe('offline Support AI retrieval baseline', () => {
     expect(metrics.find((entry) => entry.category === 'error')?.topOne).toBeGreaterThanOrEqual(4);
   });
 
-  it('compares the offline lexical candidate against the same expectations and correct-empty cases', () => {
+  it('keeps candidate gains and false-positive regressions visible by script', () => {
     const baseline = measureRetrievalCorpus();
     const candidate = measureRetrievalCorpus(selectWithFinglishSkeleton);
     const find = (metrics: typeof baseline, category: string) =>
@@ -39,8 +42,15 @@ describe('offline Support AI retrieval baseline', () => {
     expect(find(candidate, 'finglish')!.topThree).toBeGreaterThan(
       find(baseline, 'finglish')!.topThree,
     );
-    expect(find(candidate, 'missing')!.correctEmpty).toBeGreaterThanOrEqual(
-      find(baseline, 'missing')!.correctEmpty,
+    expect(find(candidate, 'missing-FINGLISH')!.missing).toBeGreaterThan(0);
+    expect(find(candidate, 'missing-MIXED')!.missing).toBeGreaterThan(0);
+    expect(selectRelevantKnowledge(RETRIEVAL_ARTICLES, 'parvaz dakheli shiraz', 3)).toEqual([]);
+    expect(selectWithFinglishSkeleton(RETRIEVAL_ARTICLES, 'parvaz dakheli shiraz', 3)).not.toEqual(
+      [],
+    );
+    expect(selectRelevantKnowledge(RETRIEVAL_ARTICLES, 'v2rayNG NXDOMAIN', 3)[0]?.id).toBe('dns');
+    expect(selectWithCorroboratedFinglish(RETRIEVAL_ARTICLES, 'parvaz dakheli shiraz', 3)).toEqual(
+      [],
     );
   });
 });
