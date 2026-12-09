@@ -15,6 +15,7 @@ import {
   ASSISTANT_MAX_ATTEMPTS,
   AssistantLoop,
 } from '../../apps/api/src/modules/control/support-ai/application/assistant-loop';
+import { TenantFanOut } from '../../apps/api/src/infrastructure/lifecycle/tenant-pass';
 import type { SupportAiJobRecord } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository';
 
 /**
@@ -101,6 +102,34 @@ describe('AssistantLoop', () => {
       expect(until.getTime() - at.getTime()).toBe(ASSISTANT_LEASE_MS);
     }
     expect(calls[1]![1].getTime() - calls[0]![1].getTime()).toBe(60_000);
+  });
+
+  it('reports a failing tenant without passing private data to the shared logger', async () => {
+    const logger = { info: vi.fn(), error: vi.fn() };
+    const now = () => new Date('2026-10-05T00:00:00Z');
+    const fanOut = new TenantFanOut({
+      activeTenants: async () => [scope.tenantId],
+      installationTenantId: () => scope.tenantId,
+      now: () => now().getTime(),
+      logger,
+    });
+    const loop = new AssistantLoop(
+      {
+        claimNext: vi.fn().mockRejectedValue(new Error('synthetic private database parameter')),
+        produce: vi.fn(),
+        abandon: vi.fn(),
+        purgeExpired: vi.fn(),
+      },
+      { scope: fanOut.pass('assistant', { budgetMs: 1000 }), intervalMs: 2000, now, logger },
+    );
+
+    await loop.tick();
+    expect(logger.error.mock.calls).toEqual([
+      [
+        { code: 'support.assistant_tenant_failed', tenantId: scope.tenantId },
+        'assistant tenant pass failed',
+      ],
+    ]);
   });
 
   it('reports a missing tenant scope once, not on every pass', async () => {

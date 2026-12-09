@@ -4,6 +4,7 @@ import {
   SUPPORT_AI_VISION_FETCH_TIMEOUT_MS,
   SUPPORT_AI_VISION_MAX_IMAGES,
   type SupportAiJobKind,
+  type TenantContext,
   type TenantId,
 } from '@nexa/contracts';
 import { LoopProgress } from '../../../../infrastructure/lifecycle/loop-progress.js';
@@ -18,6 +19,8 @@ import {
 import { guardedTick } from '../../../../infrastructure/lifecycle/loop-guard.js';
 import {
   forEachLoopTenant,
+  isReportedTenantFailure,
+  reportedTenantFailure,
   type LoopTenantScope,
 } from '../../../../infrastructure/lifecycle/tenant-pass.js';
 import type { SupportHandoffRateAlert } from './handoff-rate-alert.js';
@@ -188,7 +191,7 @@ export class AssistantLoop {
     this.running = true;
     try {
       // Once per tenant (Phase 6A PR-6), each its own bounded batch in its own scope.
-      const report = await forEachLoopTenant(this.options.scope, async (scope) => {
+      const runTenant = async (scope: TenantContext) => {
         const state = this.stateOf(scope.tenantId);
         const auto = this.options.auto;
         // TB7: an AUTO_DECISION job is claimed only when its producer is wired.
@@ -347,6 +350,19 @@ export class AssistantLoop {
           }
           state.lastAliveAt = now.getTime();
         }
+      };
+      const report = await forEachLoopTenant(this.options.scope, async (scope) => {
+        try {
+          await runTenant(scope);
+        } catch (error) {
+          if (isUnreadableSecretError(error)) throw error;
+          this.options.logger.error(
+            { code: 'support.assistant_tenant_failed', tenantId: scope.tenantId },
+            'assistant tenant pass failed',
+          );
+          // The shared fan-out must not stringify a raw job, SQL or provider error.
+          throw reportedTenantFailure('Assistant tenant pass failed.');
+        }
       });
       if (report.served === 0 && !this.reportedNoScope) {
         this.options.logger.info({}, 'assistant: no active tenant to serve yet; idle');
@@ -354,7 +370,7 @@ export class AssistantLoop {
       }
       this.progress.record(this.options.now().getTime());
     } catch (error: unknown) {
-      if (!isUnreadableSecretError(error)) {
+      if (!isUnreadableSecretError(error) && !isReportedTenantFailure(error)) {
         this.options.logger.error(
           { code: 'support.assistant_pass_failed' },
           'assistant pass failed',
