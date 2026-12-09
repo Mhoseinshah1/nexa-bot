@@ -8429,14 +8429,6 @@ export function createContainer(
     configs: supportAiConfigs,
     settings: settingsResolver,
   });
-  ticketAiRef.current = new SupportTicketAiTrigger({
-    settings: settingsResolver,
-    configs: supportAiConfigs,
-    tickets: supportAiTickets,
-    resume: ticketAiResume,
-    ids,
-    clock,
-  });
   const supportTicketAi = new SupportTicketAiService({
     tickets: supportAiTickets,
     configs: supportAiConfigs,
@@ -8466,6 +8458,16 @@ export function createContainer(
     uow,
     scopeActivity: tenants,
     clock,
+  });
+  ticketAiRef.current = new SupportTicketAiTrigger({
+    settings: settingsResolver,
+    configs: supportAiConfigs,
+    tickets: supportAiTickets,
+    resume: ticketAiResume,
+    ids,
+    clock,
+    paymentHandoffFacts: (scope, ticket, triggerMessageId, tx) =>
+      supportTicketAi.paymentHandoffFacts(scope, ticket, triggerMessageId, tx),
   });
   // Phase 4 PR-3: the support AI's own buttons under a Business message (bound to their row).
   const supportAiCallbacks = new SupportAiCallbackService({

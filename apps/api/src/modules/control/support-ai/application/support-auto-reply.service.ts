@@ -834,7 +834,8 @@ export class SupportAutoReplyService {
         );
       }
       const decision = parsed.decision;
-      const refundNeedsTool = readOnlyRefund &&
+      const refundNeedsTool =
+        readOnlyRefund &&
         (decision.decision === 'NO_ACTION' ||
           ((decision.decision === 'REPLY' || decision.decision === 'ASK_CLARIFYING_QUESTION') &&
             decision.action?.kind !== 'PAYMENT_STATUS'));

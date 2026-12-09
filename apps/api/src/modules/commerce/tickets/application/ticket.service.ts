@@ -1099,8 +1099,12 @@ export class TicketService {
     const customer = await this.deps.customers.findById(scope, ticket.customerId, scoped);
     if (customer === null) return { outcome: 'REFUSED', reason: 'NOT_FOUND' };
     if (customer.status === 'BLOCKED') return { outcome: 'REFUSED', reason: 'BLOCKED' };
-    const kind = input.purpose === 'PAYMENT_HANDOFF' ? 'payment-handoff' :
-      input.purpose === 'FOLLOWUP_INVITE' ? 'followup' : 'reply';
+    const kind =
+      input.purpose === 'PAYMENT_HANDOFF'
+        ? 'payment-handoff'
+        : input.purpose === 'FOLLOWUP_INVITE'
+          ? 'followup'
+          : 'reply';
     const key = `support-ai:ticket-${kind}:${input.jobId}`;
     const requestHash = hashRequest({ op: 'ai-reply', ticketId: ticket.id, body });
     const written = await this.deps.tickets.findMessageByKey(scope, key, scoped);

@@ -5,6 +5,7 @@ import type {
   TicketSupportAiHooks,
 } from '../../../commerce/tickets/application/ports.js';
 import type { AutoResumePolicy } from '../../../commerce/business-chats/application/ports.js';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { ticketAiGate } from '../domain/ticket-ai-gate.js';
 import type { DrizzleSupportAiConfigRepository } from '../infrastructure/drizzle-support-ai.repository.js';
 import type { DrizzleSupportAiTicketRepository } from '../infrastructure/drizzle-support-ai-ticket.repository.js';
@@ -31,6 +32,12 @@ export interface SupportTicketAiTriggerDeps {
   readonly resume: Pick<AutoResumePolicy, 'resumeAfterMinutes'>;
   readonly ids: IdGenerator;
   readonly clock: { now(): Date };
+  readonly paymentHandoffFacts?: (
+    scope: TenantContext,
+    ticket: TicketRecord,
+    triggerMessageId: string,
+    tx: TransactionScope,
+  ) => Promise<string | null>;
 }
 
 /**
@@ -74,14 +81,34 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
     const hold = await this.deps.tickets.hold(scope, ticket.id, tx);
     if (key?.[1] === 'payment-handoff') {
       if (
-        job.outcome !== 'guard_handoff_topic' || job.toolAction !== 'PAYMENT_STATUS' ||
-        job.provider !== null || hold?.state !== 'HANDOFF_REQUIRED' ||
-        hold.handoffKind !== 'HARD' || hold.handoffReason !== 'HANDOFF_TOPIC' || hold.epoch !== job.epoch + 1
-      ) return false;
-      if (!(await this.deps.settings.valueOf<boolean>(scope, 'support.ai.ticket_payment_handoff_facts_enabled', tx)))
+        job.outcome !== 'guard_handoff_topic' ||
+        job.toolAction !== 'PAYMENT_STATUS' ||
+        job.provider !== null ||
+        hold?.state !== 'HANDOFF_REQUIRED' ||
+        hold.handoffKind !== 'HARD' ||
+        hold.handoffReason !== 'HANDOFF_TOPIC' ||
+        hold.epoch !== job.epoch + 1
+      )
         return false;
-      if (!(await this.deps.settings.valueOf<boolean>(scope, 'support.ai.actions_enabled', tx))) return false;
-      return (await this.deps.tickets.activity(scope, ticket.id, tx)).newest?.id === message.id;
+      if (
+        !(await this.deps.settings.valueOf<boolean>(
+          scope,
+          'support.ai.ticket_payment_handoff_facts_enabled',
+          tx,
+        ))
+      )
+        return false;
+      if (!(await this.deps.settings.valueOf<boolean>(scope, 'support.ai.actions_enabled', tx)))
+        return false;
+      if ((await this.deps.tickets.activity(scope, ticket.id, tx)).newest?.id !== message.id)
+        return false;
+      const actual = await this.deps.paymentHandoffFacts?.(
+        scope,
+        ticket,
+        job.triggerMessageId,
+        tx as TransactionScope,
+      );
+      return actual != null && actual === message.body;
     }
     if (
       (job.outcome !== 'sent' && job.outcome !== 'sent_clarifying') ||

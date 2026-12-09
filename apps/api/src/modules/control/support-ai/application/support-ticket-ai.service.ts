@@ -1,4 +1,6 @@
 import {
+  BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY,
+  normalizeTicketText,
   SUPPORT_AI_DECISION_JSON_SCHEMA,
   SUPPORT_AI_JOB_EXCEPTION_CODE,
   SUPPORT_AI_JOB_RETRY_DELAY_MS,
@@ -40,6 +42,7 @@ import {
   autoRepeatedAdviceGuard,
   clarifyingStreakOf,
   customerTextsSinceReply,
+  exactPaymentStatusClause,
   followUpInviteDecision,
   followUpQuestionOf,
   isReadOnlyRefundQuestion,
@@ -243,7 +246,13 @@ export class SupportTicketAiService {
     const person = autoHumanRequestGuard(customerTexts);
     if (!person.pass) return this.handOff(scope, job, person, null, null);
     const money = autoMoneyGuard(window, tools.actions);
-    if (!money.pass) return this.handOff(scope, job, money, null, null);
+    if (!money.pass) {
+      const exactStatus =
+        tools.actions && context.linked && exactPaymentStatusClause(triggerText) !== null;
+      return this.handOff(scope, job, money, null, null, null, {
+        includePaymentFacts: exactStatus,
+      });
+    }
     const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(triggerText);
     const since = await this.deps.tickets.epochStartedAt(scope, {
       ticketId: ticket.id,
@@ -372,7 +381,8 @@ export class SupportTicketAiService {
         );
       }
       const decision = parsed.decision;
-      const refundNeedsTool = readOnlyRefund &&
+      const refundNeedsTool =
+        readOnlyRefund &&
         (decision.decision === 'NO_ACTION' ||
           ((decision.decision === 'REPLY' || decision.decision === 'ASK_CLARIFYING_QUESTION') &&
             decision.action?.kind !== 'PAYMENT_STATUS'));
@@ -1005,7 +1015,10 @@ export class SupportTicketAiService {
     decision: SupportAiDecision | null,
     produced: { readonly provider: SupportAiProvider; readonly model: string } | null,
     failureClass: SupportAiFailureClass | null = null,
-    extra: { readonly toolAction?: PreparedTool['toolAction'] | null } = {},
+    extra: {
+      readonly toolAction?: PreparedTool['toolAction'] | null;
+      readonly includePaymentFacts?: boolean;
+    } = {},
     probing = false,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
@@ -1056,6 +1069,7 @@ export class SupportTicketAiService {
       readonly toolAction?: PreparedTool['toolAction'] | null;
       /** Server-authorized escalation can require a staff hold regardless of model topic. */
       readonly kind?: 'HARD';
+      readonly includePaymentFacts?: boolean;
     } = {},
     failureClass: SupportAiFailureClass | null = null,
   ): Promise<TicketAiJobResult> {
@@ -1064,7 +1078,11 @@ export class SupportTicketAiService {
     // decision is stale and writes no hold — a stale HARD handoff must not silence the ticket.
     const stale = await this.stillOurs(scope, job, tx);
     if (stale !== null) return this.finish(scope, job, stale, now, tx);
-    const kind = extra.kind ?? businessHandoffKindOf(failed.reason, decision?.topic ?? null);
+    const includeFacts = extra.includePaymentFacts === true && failed.reason === 'HANDOFF_TOPIC';
+    const replyMessageId = includeFacts ? await this.postPaymentFacts(scope, job, now, tx) : null;
+    const kind = includeFacts
+      ? 'HARD'
+      : (extra.kind ?? businessHandoffKindOf(failed.reason, decision?.topic ?? null));
     const ok = await this.deps.tickets.finish(
       scope,
       job.id,
@@ -1075,7 +1093,8 @@ export class SupportTicketAiService {
         model: produced?.model ?? null,
         handoffReason: failed.reason,
         failureClass,
-        toolAction: extra.toolAction ?? null,
+        toolAction: replyMessageId === null ? (extra.toolAction ?? null) : 'PAYMENT_STATUS',
+        replyMessageId,
         now,
       },
       tx,
@@ -1108,6 +1127,79 @@ export class SupportTicketAiService {
       tx,
     );
     return failed.outcome;
+  }
+
+  private async postPaymentFacts(
+    scope: ScopeContext,
+    job: SupportAiTicketJobRecord,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<string | null> {
+    const { config } = await this.deps.configs.get(scope, tx);
+    if (
+      config.mode !== 'AUTO_REPLY_SAFE' ||
+      !(await this.enabled(scope, tx)) ||
+      !(await this.deps.settings.valueOf<boolean>(
+        scope,
+        'support.ai.ticket_payment_handoff_facts_enabled',
+        tx,
+      )) ||
+      !(await this.toolSettings(scope, tx)).actions
+    )
+      return null;
+    const ticket = await this.deps.tickets.ticket(scope, job.ticketId, tx);
+    if (ticket === null || ticket.assignedAdminId !== null) return null;
+    const body = await this.paymentHandoffFacts(scope, ticket, job.triggerMessageId, tx);
+    if (body === null) return null;
+    const result = await this.deps.ticketService.postAiReply(
+      scope as TenantContext,
+      {
+        ticketId: ticket.id,
+        customerId: ticket.customerId,
+        body,
+        jobId: job.id,
+        now,
+        purpose: 'PAYMENT_HANDOFF',
+      },
+      tx,
+    );
+    return result.outcome === 'POSTED' ? result.message.id : null;
+  }
+
+  /** Called within the ticket lock both when recording a notice and immediately before dispatch. */
+  async paymentHandoffFacts(
+    scope: ScopeContext,
+    ticket: { readonly id: string; readonly customerId: string },
+    triggerMessageId: string,
+    tx: TransactionScope,
+  ): Promise<string | null> {
+    const transcript = await this.deps.tickets.transcript(
+      scope,
+      ticket.id,
+      TICKET_TRANSCRIPT_READ_LINES,
+      tx,
+    );
+    const trigger = transcript.find(
+      (line) => line.id === triggerMessageId && line.senderType === 'CUSTOMER',
+    );
+    const question =
+      trigger === undefined || trigger.hasAttachment
+        ? null
+        : exactPaymentStatusClause(trigger.body);
+    if (question === null) return null;
+    const flags = await this.deps.facts.autoGuardFlags(scope, ticket.customerId, tx);
+    if (!flags.identityLinked || flags.customerBlocked) return null;
+    const facts = await this.preparer.prepareOwnedStatusForHandoff(
+      scope,
+      ticket.customerId,
+      question,
+      tx,
+    );
+    if (facts === null) return null;
+    const note = await this.preparer.render(scope, BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY, {}, tx);
+    if (note === null) return null;
+    const body = normalizeTicketText(`${facts}\n${note}`);
+    return body !== null && Array.from(body).length <= TICKET_MESSAGE_MAX_LENGTH ? body : null;
   }
 
   /**

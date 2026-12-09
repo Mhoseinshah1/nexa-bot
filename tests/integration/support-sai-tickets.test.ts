@@ -1452,6 +1452,63 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(calls).toBe(0);
   });
 
+  it.each(['unchanged', 'actions disabled', 'staff reply'])(
+    'delivers authorized ticket payment facts only while the hard handoff can still send (%s)',
+    async (change) => {
+      await enable();
+      await setSetting('support.ai.actions_enabled', true);
+      await setSetting('support.ai.ticket_payment_handoff_facts_enabled', true);
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      const orderId = await fixtures.order({ customerId, panelId });
+      const paymentId = c.ids.uuid();
+      await db().execute(sql`
+        INSERT INTO payments
+          (id, tenant_id, customer_id, order_id, method, state, amount, currency, reference, code,
+           confirmed_at, evidence_kind)
+        VALUES (${paymentId}, ${SEED_IDS.tenantA}, ${customerId}, ${orderId}, 'MANUAL_TRANSFER',
+          'CONFIRMED', 250000, 'IRT', 'mixed-payment', 'RFD23456', NOW(), 'OPERATOR_REVIEW')
+      `);
+      await db().execute(sql`
+        INSERT INTO refunds (id, tenant_id, payment_id, customer_id, order_id, state, channel, amount, currency, reason)
+        VALUES (${c.ids.uuid()}, ${SEED_IDS.tenantA}, ${paymentId}, ${customerId},
+          ${orderId}, 'AWAITING_EXTERNAL', 'EXTERNAL_MANUAL', 7000, 'IRT', 'fixture')
+      `);
+      const ticketId = await run(
+        'وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟ پولم را پس بدید.',
+      );
+      const [message] = await aiMessages(ticketId);
+      expect(await jobs(ticketId)).toMatchObject([
+        { outcome: 'guard_handoff_topic', tool_action: 'PAYMENT_STATUS' },
+      ]);
+      expect(await hold(ticketId)).toMatchObject({ handoff_kind: 'HARD' });
+      expect(message?.body).toContain('در انتظار پردازش بیرون از نکسا');
+      expect(calls).toBe(0);
+
+      if (change === 'actions disabled') await setSetting('support.ai.actions_enabled', false);
+      if (change === 'staff reply') await adminReplies(ticketId);
+      await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+        WHERE state = 'PENDING' AND subject_id = ${message!.id}
+      `);
+      await c.customerNotificationLoop.tick();
+      const sends = telegramSent.filter((one) => one.url.endsWith('/sendMessage'));
+      const [delivery] = (
+        await db().execute(sql`
+        SELECT state FROM customer_notifications WHERE kind = 'TICKET_REPLY' AND subject_id = ${message!.id}
+      `)
+      ).rows;
+      if (change === 'unchanged') {
+        expect(sends).toHaveLength(1);
+        expect(sends[0]?.body.text).toContain('RFD23456');
+        expect(delivery).toMatchObject({ state: 'DELIVERED' });
+      } else {
+        expect(sends.every((one) => !String(one.body.text).includes('RFD23456'))).toBe(true);
+        expect(delivery).toMatchObject({ state: 'SUPERSEDED' });
+      }
+    },
+  );
+
   it('with the tools off the same answer is a hard handoff, as before', async () => {
     await enable();
     tools = { actions: false, label: false, feedback: false };

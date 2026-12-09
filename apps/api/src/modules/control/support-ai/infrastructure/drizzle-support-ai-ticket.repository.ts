@@ -491,6 +491,7 @@ export class DrizzleSupportAiTicketRepository {
         topic: supportAiTicketJobs.topic,
         provider: supportAiTicketJobs.provider,
         toolAction: supportAiTicketJobs.toolAction,
+        triggerMessageId: supportAiTicketJobs.triggerMessageId,
       })
       .from(supportAiTicketJobs)
       .innerJoin(
