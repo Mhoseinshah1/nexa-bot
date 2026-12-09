@@ -13,6 +13,13 @@ export const supportKnowledgeVersionRefsSchema = z
   )
   .max(8);
 export type SupportKnowledgeVersionRef = z.infer<typeof supportKnowledgeVersionRefsSchema>[number];
+
+/** Local aggregate attribution uses the published content revision, independent of edit locking. */
+export interface SupportKnowledgeRevisionRef {
+  readonly source: 'KNOWLEDGE';
+  readonly id: string;
+  readonly revision: number;
+}
 import { SUPPORT_AI_CONFIDENCES, SUPPORT_AI_PROVIDERS } from './support-ai.js';
 
 /**

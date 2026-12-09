@@ -553,7 +553,9 @@ export const SUPPORT_AI_BUDGET_SETTING_KEYS = {
   required: 'support.ai.budget_required',
   day: 'support.ai.daily_budget_micros',
   month: 'support.ai.monthly_budget_micros',
+  technicalDay: 'support.ai.technical_route_daily_budget_micros',
 } as const;
+export const SUPPORT_AI_TECHNICAL_ROUTE_KEY = 'support.ai.technical_route_enabled';
 
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   'support.ai.payment_selection_enabled',
@@ -562,6 +564,8 @@ export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   SUPPORT_AI_BUDGET_SETTING_KEYS.required,
   SUPPORT_AI_BUDGET_SETTING_KEYS.day,
   SUPPORT_AI_BUDGET_SETTING_KEYS.month,
+  SUPPORT_AI_BUDGET_SETTING_KEYS.technicalDay,
+  SUPPORT_AI_TECHNICAL_ROUTE_KEY,
   TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
   SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
@@ -1368,20 +1372,36 @@ export const SETTINGS = [
     configures: null,
     consumer: 'ACTIVE',
   },
-  ...([SUPPORT_AI_BUDGET_SETTING_KEYS.day, SUPPORT_AI_BUDGET_SETTING_KEYS.month] as const).map(
-    (key) => ({
-      key,
-      description:
-        'Maximum estimated AI expenditure in USD micros for the applicable local budget period. Zero denies provider calls when admission is required.',
-      schema: z.number().int().min(0).max(1_000_000_000_000),
-      defaultValue: 0,
-      zeroMeaning: 'DISABLES' as const,
-      mutability: 'RUNTIME' as const,
-      classification: 'PUBLIC' as const,
-      configures: null,
-      consumer: 'ACTIVE' as const,
-    }),
-  ),
+  ...(
+    [
+      SUPPORT_AI_BUDGET_SETTING_KEYS.day,
+      SUPPORT_AI_BUDGET_SETTING_KEYS.month,
+      SUPPORT_AI_BUDGET_SETTING_KEYS.technicalDay,
+    ] as const
+  ).map((key) => ({
+    key,
+    description:
+      'Maximum estimated AI expenditure in USD micros for the applicable local budget period. Zero denies provider calls when admission is required.',
+    schema: z.number().int().min(0).max(1_000_000_000_000),
+    defaultValue: 0,
+    zeroMeaning: 'DISABLES' as const,
+    mutability: 'RUNTIME' as const,
+    classification: 'PUBLIC' as const,
+    configures: null,
+    consumer: 'ACTIVE' as const,
+  })),
+  {
+    key: SUPPORT_AI_TECHNICAL_ROUTE_KEY,
+    description:
+      'Allow the reviewed stronger text model for verified technical follow-ups after owner evaluation. Its separate daily cap and all existing limits apply.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
   {
     key: 'support.ai.actions_enabled',
     description:

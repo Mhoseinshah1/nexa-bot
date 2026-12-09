@@ -379,6 +379,29 @@ export const supportAnalyticsResponseSchema = z.object({
         .optional(),
     })
     .optional(),
+  attemptCosts: z
+    .array(
+      z.object({
+        channel: z.enum(['BUSINESS', 'TICKET', 'OTHER']),
+        route: z.enum(['TECHNICAL', 'CONFIGURED']),
+        recordedCalls: count,
+        pricedCalls: count,
+        pricedSubsetUsdMicros: z.string().regex(/^[0-9]+$/u),
+        totalEstimatedUsdMicros: z
+          .string()
+          .regex(/^[0-9]+$/u)
+          .nullable(),
+      }),
+    )
+    .optional(),
+  businessOutcomes: z
+    .object({
+      eligible: count,
+      asOf: z.iso.datetime(),
+      observationHours: z.literal(72),
+      counts: z.array(z.object({ outcome: z.enum(SUPPORT_TICKET_OUTCOME_CLASSES), count })),
+    })
+    .optional(),
   /** Current tenant-local cap and ledger estimates, independent of the report's selected dates. */
   budget: z
     .object({
@@ -395,6 +418,14 @@ export const supportAnalyticsResponseSchema = z.object({
           }),
         )
         .length(2),
+      technicalDay: z
+        .object({
+          startsOn: z.iso.date(),
+          configuredCapMicros: z.string().regex(/^[0-9]+$/u),
+          countedSpendMicros: z.string().regex(/^[0-9]+$/u),
+          reservedMicros: z.string().regex(/^[0-9]+$/u),
+        })
+        .optional(),
     })
     .optional(),
   /** Optional during rolling updates. Only Business automatic decisions are represented here. */
