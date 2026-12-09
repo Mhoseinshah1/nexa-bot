@@ -8385,12 +8385,10 @@ export function createContainer(
     apiBaseUrl: config.TELEGRAM_API_BASE_URL,
     fileBaseUrl: config.TELEGRAM_API_BASE_URL,
   });
-  const troubleshooting = new DrizzleSupportTroubleshootingRepository();
   const supportAiTickets = new DrizzleSupportAiTicketRepository(database.db);
+  const troubleshooting = new DrizzleSupportTroubleshootingRepository(supportAiTickets);
   const troubleshootingObserver = new SupportTroubleshootingObserver({
     repository: troubleshooting,
-    jobs: supportAiJobs,
-    tickets: supportAiTickets,
     settings: settingsResolver,
     uow,
     activity: tenants,

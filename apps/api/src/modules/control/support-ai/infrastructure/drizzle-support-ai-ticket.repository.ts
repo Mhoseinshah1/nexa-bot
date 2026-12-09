@@ -55,6 +55,7 @@ export interface SupportAiTicketJobRecord {
   readonly triggerMessageId: string;
   readonly epoch: number;
   readonly attempts: number;
+  readonly claimedUntil?: Date | null;
   readonly dueAt: Date;
   readonly createdAt: Date;
 }
@@ -114,6 +115,7 @@ function toJob(row: JobRow): SupportAiTicketJobRecord {
     triggerMessageId: row.triggerMessageId,
     epoch: row.epoch,
     attempts: row.attempts,
+    claimedUntil: row.claimedUntil,
     dueAt: row.dueAt,
     createdAt: row.createdAt,
   };
@@ -122,6 +124,68 @@ function toJob(row: JobRow): SupportAiTicketJobRecord {
 @ScopeBound()
 export class DrizzleSupportAiTicketRepository {
   constructor(private readonly db: Database) {}
+
+  async lockTroubleshootingThread(
+    tenantId: string,
+    thread: { readonly threadId: string; readonly customerId: string; readonly epoch: number },
+    botInstanceId: string | null,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const [ticket] = await tx.tx
+      .select({ status: tickets.status, assigned: tickets.assignedAdminId })
+      .from(tickets)
+      .where(
+        and(
+          eq(tickets.tenantId, tenantId),
+          eq(tickets.id, thread.threadId),
+          eq(tickets.customerId, thread.customerId),
+          eq(tickets.origin, 'BOT'),
+          botInstanceId === null ? undefined : eq(tickets.botInstanceId, botInstanceId),
+        ),
+      )
+      .for('update');
+    if (ticket === undefined || ticket.status === 'CLOSED' || ticket.assigned !== null)
+      return false;
+    const holds = supportAiTicketHolds;
+    const [hold] = await tx.tx
+      .select({ epoch: holds.epoch, state: holds.state })
+      .from(holds)
+      .where(and(eq(holds.tenantId, tenantId), eq(holds.ticketId, thread.threadId)));
+    return (
+      (hold?.epoch ?? 0) === thread.epoch && (hold === undefined || hold.state === 'AI_ACTIVE')
+    );
+  }
+
+  async lockObservationClaim(
+    tenantId: string,
+    proof: {
+      readonly thread: { readonly threadId: string; readonly epoch: number };
+      readonly jobId: string;
+      readonly messageId: string;
+      readonly attempts: number;
+      readonly claimedUntil: Date;
+    },
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const table = supportAiTicketJobs;
+    const [job] = await tx.tx
+      .select({ id: table.id })
+      .from(table)
+      .where(
+        and(
+          eq(table.tenantId, tenantId),
+          eq(table.ticketId, proof.thread.threadId),
+          eq(table.id, proof.jobId),
+          eq(table.triggerMessageId, proof.messageId),
+          eq(table.epoch, proof.thread.epoch),
+          eq(table.state, 'QUEUED'),
+          eq(table.attempts, proof.attempts),
+          eq(table.claimedUntil, proof.claimedUntil),
+        ),
+      )
+      .for('share');
+    return job !== undefined;
+  }
 
   private exec(tx?: unknown): Executor {
     return (tx as TransactionScope | undefined)?.tx ?? this.db;

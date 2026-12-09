@@ -97,7 +97,10 @@ describe('structured troubleshooting', () => {
           portableMetadata: { errorSignatures: ['ERR_42'], automation: 'HUMAN_REVIEW' },
         },
       ],
-    } as const;
+    } satisfies Pick<
+      Parameters<typeof observeTroubleshootingTurn>[1],
+      'clientApps' | 'approvedArticles'
+    >;
     const first = observeTroubleshootingTurn(
       {},
       {
@@ -114,7 +117,7 @@ describe('structured troubleshooting', () => {
       ...first,
       network: 'WIFI',
       symptom: 'IMPORT_FAILED',
-      errorReferences: [{ articleId: input.approvedArticles[0].id, ordinal: 0, revision: 2 }],
+      errorReferences: [{ articleId: input.approvedArticles[0]!.id, ordinal: 0, revision: 2 }],
     });
     expect(supportTroubleshootingEvidenceSchema.parse(later)).toEqual(later);
     expect(JSON.stringify(later)).not.toContain('ERR_');

@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
   SUPPORT_AI_SESSION_INACTIVITY_SECONDS,
+  SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
   SUPPORT_KNOWLEDGE_LIMITS,
   supportTroubleshootingEvidenceSchema,
   type SupportTroubleshootingEvidence,
@@ -11,6 +12,7 @@ import {
 } from '@nexa/contracts';
 import { observeTroubleshootingTurn, troubleshootingAccount } from '../domain/troubleshooting.js';
 import { serviceTitleSql } from '../../../commerce/provisioning/infrastructure/service-title-sql.js';
+import type { DrizzleSupportAiTicketRepository } from './drizzle-support-ai-ticket.repository.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   businessConversations,
@@ -19,11 +21,11 @@ import {
   orders,
   products,
   services,
-  supportAiTicketHolds,
+  settingValues,
+  supportAiJobs,
   supportKnowledgeArticles,
   supportTroubleshootingEpisodes,
   ticketMessages,
-  tickets,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -39,6 +41,15 @@ export interface TroubleshootingThread {
   readonly epoch: number;
 }
 
+export interface TroubleshootingJobProof {
+  readonly thread: TroubleshootingThread;
+  readonly jobId: string;
+  readonly messageId: string;
+  readonly attempts: number;
+  readonly claimedUntil: Date | null | undefined;
+  readonly business?: { readonly telegramId: number; readonly version: number };
+}
+
 const PAGE_SIZE = 5;
 const SELECTION_LIFETIME_MS = 10 * 60_000;
 const emptyOffer = {
@@ -49,6 +60,103 @@ const emptyOffer = {
 
 @ScopeBound()
 export class DrizzleSupportTroubleshootingRepository {
+  constructor(
+    private readonly ticketRepository: Pick<
+      DrizzleSupportAiTicketRepository,
+      'lockTroubleshootingThread' | 'lockObservationClaim'
+    >,
+  ) {}
+
+  private async lockCurrentThread(
+    tx: TransactionScope,
+    tenantId: string,
+    thread: TroubleshootingThread,
+    botInstanceId: string | null = null,
+  ): Promise<boolean> {
+    if (thread.channel === 'BUSINESS') {
+      const table = businessConversations;
+      const [row] = await tx.tx
+        .select({ id: table.id })
+        .from(table)
+        .where(
+          and(
+            eq(table.tenantId, tenantId),
+            eq(table.id, thread.threadId),
+            eq(table.customerId, thread.customerId),
+            eq(table.controlEpoch, thread.epoch),
+            eq(table.state, 'AI_ACTIVE'),
+            botInstanceId === null ? undefined : eq(table.botInstanceId, botInstanceId),
+          ),
+        )
+        .for('update');
+      return row !== undefined;
+    }
+    return this.ticketRepository.lockTroubleshootingThread(tenantId, thread, botInstanceId, tx);
+  }
+
+  /** Disable and evidence writes serialize on the same owner setting row. */
+  async lockShadowMode(scope: TenantContext, tx: TransactionScope): Promise<boolean> {
+    const [setting] = await tx.tx
+      .select({ value: settingValues.value })
+      .from(settingValues)
+      .where(
+        and(
+          eq(settingValues.tenantId, requireTenantId(scope)),
+          eq(settingValues.settingKey, SUPPORT_AI_TROUBLESHOOTING_STATE_KEY),
+        ),
+      )
+      .for('share');
+    return setting?.value === 'SHADOW';
+  }
+
+  async lockObservationJob(
+    scope: TenantContext,
+    proof: TroubleshootingJobProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const { thread, business, claimedUntil } = proof;
+    if (
+      claimedUntil == null ||
+      (thread.channel === 'BUSINESS') !== (business !== undefined) ||
+      !(await this.lockCurrentThread(tx, tenantId, thread, scope.botInstanceId))
+    )
+      return false;
+
+    // Thread before job, consistent with human takeover and final send. Recheck the
+    // deadline after waiting for the lock and include the original exact lease.
+    const job =
+      business === undefined
+        ? await this.ticketRepository.lockObservationClaim(
+            tenantId,
+            { ...proof, thread, claimedUntil },
+            tx,
+          )
+        : await tx.tx
+            .select({ id: supportAiJobs.id })
+            .from(supportAiJobs)
+            .where(
+              and(
+                eq(supportAiJobs.tenantId, tenantId),
+                eq(supportAiJobs.conversationId, thread.threadId),
+                eq(supportAiJobs.id, proof.jobId),
+                eq(supportAiJobs.triggerTelegramMessageId, business.telegramId),
+                eq(supportAiJobs.triggerContentVersion, business.version),
+                eq(supportAiJobs.controlEpoch, thread.epoch),
+                eq(supportAiJobs.kind, 'AUTO_DECISION'),
+                eq(supportAiJobs.state, 'QUEUED'),
+                eq(supportAiJobs.attempts, proof.attempts),
+                eq(supportAiJobs.claimedUntil, claimedUntil),
+              ),
+            )
+            .for('share');
+    if (typeof job === 'boolean' ? !job : job.length !== 1) return false;
+    const { rows } = await tx.tx.execute<{ current: boolean }>(
+      sql`SELECT clock_timestamp() < ${claimedUntil.toISOString()}::timestamptz AS current`,
+    );
+    return rows[0]?.current === true;
+  }
+
   async active(
     scope: TenantContext,
     thread: TroubleshootingThread,
@@ -56,7 +164,7 @@ export class DrizzleSupportTroubleshootingRepository {
     tx: TransactionScope,
   ): Promise<Episode | null> {
     const tenantId = requireTenantId(scope);
-    if (!(await lockCurrentThread(tx, tenantId, thread))) return null;
+    if (!(await this.lockCurrentThread(tx, tenantId, thread))) return null;
     const table = supportTroubleshootingEpisodes;
     const [episode] = await tx.tx
       .select()
@@ -86,12 +194,16 @@ export class DrizzleSupportTroubleshootingRepository {
     initialSource?: { readonly messageId: string; readonly businessVersion?: number },
   ): Promise<Episode | null> {
     const tenantId = requireTenantId(scope);
-    if (!(await lockCurrentThread(tx, tenantId, thread))) return null;
+    if (!(await this.lockCurrentThread(tx, tenantId, thread))) return null;
     const initial =
       initialSource === undefined ? null : await currentTurn(tx, tenantId, thread, initialSource);
     if (
       initialSource !== undefined &&
-      (initial === null ||
+      (initial?.text == null ||
+        observeTroubleshootingTurn(
+          {},
+          { latestCustomerText: initial.text, clientApps: [], approvedArticles: [] },
+        ).symptom === undefined ||
         initial.at > now ||
         now.getTime() - initial.originalAt.getTime() >=
           SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000)
@@ -392,7 +504,7 @@ export class DrizzleSupportTroubleshootingRepository {
     id: string,
     tx: TransactionScope,
   ) {
-    if (!(await lockCurrentThread(tx, tenantId, thread))) return null;
+    if (!(await this.lockCurrentThread(tx, tenantId, thread))) return null;
     const table = supportTroubleshootingEpisodes;
     const [episode] = await tx.tx
       .select()
@@ -490,49 +602,6 @@ async function currentTurn(
   return line?.id === source.messageId && line.sender === 'CUSTOMER'
     ? { text: line.text, at: line.at, originalAt: line.at }
     : null;
-}
-
-async function lockCurrentThread(
-  tx: TransactionScope,
-  tenantId: string,
-  thread: TroubleshootingThread,
-): Promise<boolean> {
-  if (thread.channel === 'BUSINESS') {
-    const table = businessConversations;
-    const [row] = await tx.tx
-      .select({ id: table.id })
-      .from(table)
-      .where(
-        and(
-          eq(table.tenantId, tenantId),
-          eq(table.id, thread.threadId),
-          eq(table.customerId, thread.customerId),
-          eq(table.controlEpoch, thread.epoch),
-          eq(table.state, 'AI_ACTIVE'),
-        ),
-      )
-      .for('update');
-    return row !== undefined;
-  }
-  const [ticket] = await tx.tx
-    .select({ status: tickets.status, assigned: tickets.assignedAdminId })
-    .from(tickets)
-    .where(
-      and(
-        eq(tickets.tenantId, tenantId),
-        eq(tickets.id, thread.threadId),
-        eq(tickets.customerId, thread.customerId),
-        eq(tickets.origin, 'BOT'),
-      ),
-    )
-    .for('update');
-  if (ticket === undefined || ticket.status === 'CLOSED' || ticket.assigned !== null) return false;
-  const holds = supportAiTicketHolds;
-  const [hold] = await tx.tx
-    .select({ epoch: holds.epoch, state: holds.state })
-    .from(holds)
-    .where(and(eq(holds.tenantId, tenantId), eq(holds.ticketId, thread.threadId)));
-  return (hold?.epoch ?? 0) === thread.epoch && (hold === undefined || hold.state === 'AI_ACTIVE');
 }
 
 async function ownedService(
