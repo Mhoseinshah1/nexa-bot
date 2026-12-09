@@ -650,6 +650,62 @@ describe('bulk draft review', () => {
     const attempts = calls(api, 'POST', failingUrl);
     expect(attempts.map(({ body }) => body)).toEqual([attempts[0]?.body, attempts[0]?.body]);
   });
+
+  it('keeps an ambiguous request key when the drawer closes and reopens', async () => {
+    const rows = drafts(1);
+    const failure = {
+      url: '/publish',
+      method: 'POST',
+      status: 503,
+      body: { error: { code: 'fixture.unavailable', message: 'unavailable' } } as unknown,
+    };
+    const api = stubApi([
+      { url: '/support-knowledge/articles', method: 'GET', body: { articles: rows } },
+      failure,
+    ]);
+    renderPage(<SupportKnowledgePage denied={false} mayReview />);
+    const { dialog, publish } = await openReview();
+    fireEvent.click(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
+    fireEvent.click(publish);
+    const retryName = { name: t('web.sk_review_retry_failed') };
+    await waitFor(() =>
+      expect(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') })).toBeEnabled(),
+    );
+    expect(await dialog.findByRole('button', retryName)).toBeDisabled();
+    fireEvent.click(dialog.getByRole('button', { name: t('web.close') }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    failure.status = 200;
+    failure.body = article();
+    const reopened = (await openReview()).dialog;
+    expect(reopened.getByRole('button', retryName)).toBeDisabled();
+    fireEvent.click(reopened.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
+    fireEvent.click(reopened.getByRole('button', retryName));
+    await waitFor(() => expect(calls(api, 'POST', '/publish')).toHaveLength(2));
+    const attempts = calls(api, 'POST', '/publish');
+    expect(attempts[1]?.body).toEqual(attempts[0]?.body);
+  });
+
+  it('omits enabled drafts with unknown automation policy from bulk publication', async () => {
+    const rows = drafts(3);
+    const unknown = article({ ...rows[0], automation: undefined });
+    const disabled = article({ ...rows[1], automation: undefined, enabled: false });
+    const api = stubApi([
+      {
+        url: '/support-knowledge/articles',
+        method: 'GET',
+        body: { articles: [unknown, disabled, rows[2]] },
+      },
+      { url: '/publish', method: 'POST', body: article() },
+    ]);
+    renderPage(<SupportKnowledgePage denied={false} mayReview />);
+    const { dialog, publish } = await openReview();
+    expect(dialog.getByText(new RegExp(t('web.sk_review_legacy_withheld')))).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
+    fireEvent.click(publish);
+    await waitFor(() => expect(calls(api, 'POST', '/publish')).toHaveLength(2));
+    expect(calls(api, 'POST', `/${unknown.id}/publish`)).toHaveLength(0);
+    expect(calls(api, 'POST', `/${disabled.id}/publish`)).toHaveLength(1);
+  });
   it('stops before the next write while preserving the unpublished selection', async () => {
     const rows = drafts(3);
     const api = stubApi([
@@ -709,6 +765,10 @@ describe('bulk draft review', () => {
     conflict.body = article();
     fireEvent.click(dialog.getByRole('button', { name: t('web.sk_review_select_all') }));
     expect(publish).toBeDisabled();
+    expect(
+      dialog.queryByRole('button', { name: t('web.sk_review_retry_failed') }),
+    ).not.toBeInTheDocument();
+    expect(dialog.getByText(t('web.sk_review_previous_version'))).toBeInTheDocument();
     fireEvent.click(dialog.getByRole('checkbox', { name: t('web.sk_review_confirm') }));
     fireEvent.click(publish);
     await waitFor(() => expect(calls(api, 'POST', '/publish')).toHaveLength(2));

@@ -762,8 +762,9 @@ export function SupportKnowledgePage({
           onClose={() => setTesting(false)}
         />
       )}
-      {reviewing && (
+      {mayReview && (
         <SupportKnowledgeReview
+          open={reviewing}
           drafts={rows.filter((row) => row.state === 'DRAFT')}
           onClose={() => setReviewing(false)}
         />
