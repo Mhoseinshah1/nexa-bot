@@ -406,12 +406,20 @@ export class DrizzleSupportTroubleshootingRepository {
         !(await ownedService(tx, tenantId, thread.customerId, episode.selectedServiceId)))
     )
       return false;
-    const { customerTurn: _callerTurn, ...fields } = parsed.data;
-    const customerTurn = episode.evidence.customerTurn;
+    const {
+      customerTurn: _callerTurn,
+      ownedServiceChoices: _callerChoices,
+      ...fields
+    } = parsed.data;
+    const { customerTurn, ownedServiceChoices } = episode.evidence;
     await this.writeEpisode(
       episode,
       {
-        evidence: { ...fields, ...(customerTurn === undefined ? {} : { customerTurn }) },
+        evidence: {
+          ...fields,
+          ...(customerTurn === undefined ? {} : { customerTurn }),
+          ...(ownedServiceChoices === undefined ? {} : { ownedServiceChoices }),
+        },
         lastActivityAt: now,
       },
       tx,
@@ -482,9 +490,12 @@ export class DrizzleSupportTroubleshootingRepository {
         portableMetadata: portableMetadata ?? undefined,
       })),
     });
+    const candidates = await ownedServiceCandidates(tx, tenantId, thread.customerId);
     const parsed = supportTroubleshootingEvidenceSchema.safeParse({
       ...observed,
       customerTurn: source,
+      ownedServiceChoices:
+        candidates.length === 0 ? 'NONE' : candidates.length === 1 ? 'UNIQUE' : 'MULTIPLE',
     });
     if (!parsed.success) return false;
     await this.writeEpisode(episode, { evidence: parsed.data, lastActivityAt: now }, tx);
@@ -499,8 +510,16 @@ export class DrizzleSupportTroubleshootingRepository {
   ) {
     const tenantId = requireTenantId(scope);
     const episode = await this.lockEpisode(scope, thread, episodeId, tx);
-    if (episode?.selectedServiceId == null) return null;
-    return ownedService(tx, tenantId, thread.customerId, episode.selectedServiceId);
+    if (episode === null) return null;
+    if (episode.selectedServiceId !== null) {
+      return ownedService(tx, tenantId, thread.customerId, episode.selectedServiceId);
+    }
+    if (episode.selectionHash !== null) return null;
+    const candidates = await ownedServiceCandidates(tx, tenantId, thread.customerId);
+    const [unique] = candidates;
+    return candidates.length === 1 && unique !== undefined
+      ? { ...unique, state: unique.state as ServiceState }
+      : null;
   }
 
   async purgeExpired(scope: TenantContext, cutoff: Date, tx: TransactionScope): Promise<number> {
@@ -633,7 +652,17 @@ async function ownedService(
   customerId: string,
   serviceId: string,
 ) {
-  const [row] = await tx.tx
+  const [row] = await ownedServiceCandidates(tx, tenantId, customerId, serviceId);
+  return row === undefined ? null : { ...row, state: row.state as ServiceState };
+}
+
+function ownedServiceCandidates(
+  tx: TransactionScope,
+  tenantId: string,
+  customerId: string,
+  serviceId?: string,
+) {
+  return tx.tx
     .select({
       id: services.id,
       state: services.state,
@@ -647,9 +676,10 @@ async function ownedService(
       and(
         eq(services.tenantId, tenantId),
         eq(services.customerId, customerId),
-        eq(services.id, serviceId),
+        serviceId === undefined ? undefined : eq(services.id, serviceId),
       ),
     )
+    .orderBy(services.id)
+    .limit(2)
     .for('share');
-  return row === undefined ? null : { ...row, state: row.state as ServiceState };
 }

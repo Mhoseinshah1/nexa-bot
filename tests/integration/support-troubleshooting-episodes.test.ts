@@ -68,6 +68,106 @@ describe('durable troubleshooting service selection', () => {
   });
   afterAll(async () => ctx?.close());
 
+  it.each([0, 1, 2])(
+    'records the owned service cardinality in a verified shadow observation (%s own services)',
+    async (ownCount) => {
+      const c = ctx.container;
+      const db = c.database.db;
+      const foreign = await fixture.customer({ telegramUserId: '791002' });
+      await fixture.service({ customerId: foreign, panelId });
+      const own = [];
+      for (let i = 0; i < ownCount; i++) {
+        own.push(await fixture.service({ customerId, panelId }));
+      }
+      const messageId = randomUUID();
+      const jobId = randomUUID();
+      const lease = new Date(Date.now() + 60_000);
+      await db.execute(sql`
+        INSERT INTO business_messages
+          (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at, content_version)
+        VALUES (${messageId}, ${SEED_IDS.tenantA}, ${thread.threadId}, 7, 'INBOUND', 'TEXT',
+                'روی اندروید وصل نمیشه', now(), 1)
+      `);
+      await db.execute(sql`
+        INSERT INTO support_ai_jobs
+          (id, tenant_id, conversation_id, kind, state, idempotency_key, trigger_telegram_message_id,
+           trigger_content_version, control_epoch, due_at, attempts, claimed_until)
+        VALUES (${jobId}, ${SEED_IDS.tenantA}, ${thread.threadId}, 'AUTO_DECISION', 'QUEUED',
+                ${`shadow-selection:${jobId}`}, 7, 1, ${thread.epoch}, now(), 1,
+                ${lease.toISOString()}::timestamptz)
+      `);
+      const owner = adminActorFor(
+        await createAdmin(c, tenantA, { username: 'selection-owner', roleKeys: ['owner'] }),
+      );
+      await c.settingsService.set(tenantA, owner, {
+        key: SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+        value: 'SHADOW',
+        expectedVersion: null,
+        idempotencyKey: randomUUID(),
+      });
+      const observer = new SupportTroubleshootingObserver({
+        repository: repo,
+        settings: c.settingsResolver,
+        activity: c.tenants,
+        clock: c.clock,
+        ids: c.ids,
+        logger: { warn: () => undefined },
+        uow,
+      });
+      await observer.observe(tenantA, {
+        thread,
+        jobId,
+        messageId,
+        attempts: 1,
+        claimedUntil: lease,
+        business: { telegramId: 7, version: 1 },
+      });
+      const { rows } = await db.execute<{ id: string }>(sql`SELECT id, selected_service_id, evidence
+        FROM support_troubleshooting_episodes WHERE conversation_id = ${thread.threadId}`);
+      expect(rows).toEqual([
+        {
+          id: expect.any(String),
+          selected_service_id: null,
+          evidence: {
+            platform: 'ANDROID',
+            symptom: 'NO_CONNECT',
+            ownedServiceChoices: ['NONE', 'UNIQUE', 'MULTIPLE'][ownCount],
+            customerTurn: { messageId, businessVersion: 1 },
+          },
+        },
+      ]);
+      const episodeId = rows[0]!.id;
+      expect(
+        (await uow.run(tenantA, (tx) => repo.selectedService(tenantA, thread, episodeId, tx)))?.id,
+      ).toBe(ownCount === 1 ? own[0] : undefined);
+    },
+  );
+
+  it.each([false, true])(
+    'rechecks inferred service ownership when a second service appears (explicit: %s)',
+    async (explicit) => {
+      const first = await fixture.service({ customerId, panelId });
+      const id = randomUUID();
+      const now = new Date();
+      await uow.run(tenantA, (tx) => repo.open(tenantA, thread, id, now, tx));
+      const selected = () =>
+        uow.run(tenantA, (tx) => repo.selectedService(tenantA, thread, id, tx));
+      expect((await selected())?.id).toBe(first);
+      if (explicit) {
+        const offer = await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, now, tx));
+        expect(offer?.challenge).toEqual(expect.any(String));
+        expect(
+          await uow.run(tenantA, (tx) =>
+            repo.choose(tenantA, thread, id, { challenge: offer!.challenge!, number: 1 }, now, tx),
+          ),
+        ).toBe(true);
+      }
+      await fixture.service({ customerId, panelId });
+      if (explicit) expect((await selected())?.id).toBe(first);
+      else expect(await selected()).toBeNull();
+    },
+  );
+
   it('records shadow evidence only for the current verified Business job and owner mode', async () => {
     const c = ctx.container;
     const db = c.database.db;
@@ -209,6 +309,7 @@ describe('durable troubleshooting service selection', () => {
         evidence: {
           platform: 'ANDROID',
           symptom: 'NO_CONNECT',
+          ownedServiceChoices: 'NONE',
           customerTurn: { messageId, businessVersion: 1 },
         },
       },
@@ -320,7 +421,12 @@ describe('durable troubleshooting service selection', () => {
     `);
     expect(rows).toEqual([
       {
-        evidence: { platform: 'ANDROID', symptom: 'DISCONNECTS', customerTurn: actual },
+        evidence: {
+          platform: 'ANDROID',
+          symptom: 'DISCONNECTS',
+          ownedServiceChoices: 'NONE',
+          customerTurn: actual,
+        },
         version: 2,
       },
     ]);
@@ -418,6 +524,7 @@ describe('durable troubleshooting service selection', () => {
         evidence: {
           platform: 'WINDOWS',
           symptom: 'NO_CONNECT',
+          ownedServiceChoices: 'NONE',
           customerTurn: { messageId: first!.id },
         },
         version: 2,
