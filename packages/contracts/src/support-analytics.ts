@@ -340,6 +340,15 @@ export const supportAnalyticsResponseSchema = z.object({
       asOf: z.iso.datetime(),
       observationHours: z.literal(72),
       counts: z.array(z.object({ outcome: z.enum(SUPPORT_TICKET_OUTCOME_CLASSES), count })),
+      recordedCost: z
+        .strictObject({
+          recordedCalls: count,
+          pricedCalls: count,
+          ticketsWithRecordedCalls: count,
+          confirmedAiTickets: count,
+          totalEstimatedUsdMicros: z.string().regex(/^[0-9]+$/u).nullable(),
+        })
+        .optional(),
     })
     .optional(),
   /** Current tenant-local cap and ledger estimates, independent of the report's selected dates. */
