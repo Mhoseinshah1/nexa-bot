@@ -8,6 +8,8 @@ import {
 import { createHash } from 'node:crypto';
 import {
   SUPPORT_AI_AUTHOR_MARKERS,
+  SUPPORT_AI_CONFIGURATION_MARKER,
+  SUPPORT_AI_LAYERED_POLICY_VERSION,
   SUPPORT_AI_POLICY_VERSION,
   SUPPORT_AI_TRANSCRIPT_MESSAGES,
   supportSystemPrompt,
@@ -178,6 +180,32 @@ describe('A7/A8 — the policy for authors and knowledge', () => {
         .map(([version]) => version),
     ).toEqual([SUPPORT_AI_POLICY_VERSION]);
     expect(new Set(Object.values(POLICY_DIGESTS)).size).toBe(Object.keys(POLICY_DIGESTS).length);
+  });
+
+  it('keeps the layered policy prefix byte-identical across tenants and regenerations', () => {
+    const prepare = (options: Partial<Parameters<typeof supportSystemPrompt>[0]>) =>
+      supportSystemPrompt({ ...base, layeredPolicy: true, ...options });
+    const first = prepare({ contextJson: '{"services":[]}' });
+    const second = prepare({
+      identityLinked: false,
+      actionsEnabled: true,
+      maxReplyChars: 820,
+      businessToneInstructions: 'لحن دقیق و کوتاه.',
+      regenerateNote: 'SAFE_SYNTHETIC_RETRY',
+      contextJson: '{"available":false}',
+    });
+    const prefix = (prompt: string) => prompt.split(`\n${SUPPORT_AI_CONFIGURATION_MARKER}\n`)[0];
+    expect(first).toContain(SUPPORT_AI_CONFIGURATION_MARKER);
+    expect(prefix(first)).toBe(prefix(second));
+    expect(prefix(second)).not.toMatch(/820|SAFE_SYNTHETIC_RETRY|لحن دقیق/u);
+    expect(second).toContain(
+      'IDENTITY_LINKED = false\nACTIONS_ENABLED = true\nMAX_REPLY_CHARS = 820',
+    );
+    expect(second.indexOf('لحن دقیق')).toBeLessThan(second.indexOf('SAFE_SYNTHETIC_RETRY'));
+    expect(second.indexOf('SAFE_SYNTHETIC_RETRY')).toBeLessThan(
+      second.indexOf('{"available":false}'),
+    );
+    expect(SUPPORT_AI_LAYERED_POLICY_VERSION).not.toBe(SUPPORT_AI_POLICY_VERSION);
   });
 });
 

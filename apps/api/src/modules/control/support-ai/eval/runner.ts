@@ -163,7 +163,11 @@ export function prepareScenario(
   scenario: EvalScenario,
   capabilities: SupportAiCapabilities = REFERENCE_CAPABILITIES,
   /** Phase 4 PR-6: the effective configuration's reply limit and tool switch (default: A10's). */
-  options: { readonly maxOutputChars?: number; readonly actionsEnabled?: boolean } = {},
+  options: {
+    readonly maxOutputChars?: number;
+    readonly actionsEnabled?: boolean;
+    readonly layeredPolicy?: boolean;
+  } = {},
 ): EvalPrepared {
   const maxChars = options.maxOutputChars ?? EVAL_GUARD_CONFIG.maxOutputChars;
   const lines = scenario.transcript.map((line, index) => ({
@@ -288,6 +292,7 @@ export function prepareScenario(
         contextJson: JSON.stringify(payload),
         identityLinked: scenario.linked,
         ...(options.actionsEnabled === undefined ? {} : { actionsEnabled: options.actionsEnabled }),
+        layeredPolicy: options.layeredPolicy === true,
       }),
       messages,
       jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,

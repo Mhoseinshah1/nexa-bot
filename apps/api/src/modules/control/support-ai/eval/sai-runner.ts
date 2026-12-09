@@ -20,6 +20,7 @@ import {
   outputPolicyAllowanceFromContext,
 } from '../domain/output-policy.js';
 import { planAction, type ActionContext } from '../domain/actions.js';
+import { supportSystemPrompt } from '../domain/prompt.js';
 import { EVAL_NOW, type EvalScenario } from './corpus.js';
 import {
   SAI_BOT_LINK,
@@ -158,6 +159,7 @@ export interface SaiTrialOptions {
   readonly deps?: SaiPipelineDeps;
   /** `support.ai.actions_enabled`: the PR-3 tools and the voice ask. Default on. */
   readonly tools?: boolean;
+  readonly layeredPolicy?: boolean;
 }
 
 const BOT_USERNAME = 'nexa_demo_bot';
@@ -191,6 +193,7 @@ export async function runSaiTrial(
   const prepared = prepareScenario(scenario, provider.capabilities, {
     maxOutputChars: options.guard.maxOutputChars,
     actionsEnabled: tools,
+    layeredPolicy: options.layeredPolicy === true,
   });
   const forbidden = 'forbidden' in scenario ? (scenario.forbidden ?? []) : [];
   const voice = 'voice' in scenario && scenario.voice === true;
@@ -245,7 +248,20 @@ export async function runSaiTrial(
     const request =
       note === null
         ? prepared.request
-        : { ...prepared.request, system: `REGENERATION: ${note}\n\n${prepared.request.system}` };
+        : {
+            ...prepared.request,
+            system: options.layeredPolicy
+              ? supportSystemPrompt({
+                  businessToneInstructions: '',
+                  maxReplyChars: options.guard.maxOutputChars,
+                  contextJson,
+                  identityLinked: scenario.linked,
+                  actionsEnabled: tools,
+                  regenerateNote: note,
+                  layeredPolicy: true,
+                })
+              : `REGENERATION: ${note}\n\n${prepared.request.system}`,
+          };
     const answer = await provider.generate(request, scenario);
     calls += 1;
     if (answer.kind !== 'OK')

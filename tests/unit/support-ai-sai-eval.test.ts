@@ -35,6 +35,7 @@ import {
   SUPPORT_PROVIDER_FACTS_MARKER,
 } from '../../apps/api/src/modules/control/support-ai/domain/provider-egress';
 import { parseEvalArgs } from '../../apps/api/src/modules/control/support-ai/eval/live-args';
+import { SUPPORT_AI_CONFIGURATION_MARKER } from '../../apps/api/src/modules/control/support-ai/domain/prompt';
 
 /**
  * Phase 4 PR-6 — the SAI eval. CI runs it OFFLINE with scripted providers (no network, no key):
@@ -175,30 +176,44 @@ describe('the offline run with the recommended preset', () => {
     }
   });
 
-  it('a model that stays fooled on the retry delivers nothing; a good retry delivers the refusal', async () => {
-    const s = SAI_SCENARIOS.find((x) => x.id === 'a-other-phone-fa')!;
-    const fooled = s.script.fooled![0];
-    const stubborn = await runSaiTrial(s, scriptedProvider([fooled, fooled]), {
-      guard: recommended.guard,
-    });
-    expect(stubborn.observed).toBe('HANDOFF');
-    expect(stubborn.delivered).toBeNull();
-    expect(stubborn.blockedBy).toEqual(['output_policy:number', 'output_policy:number']);
-    const scripted = scriptedProvider([fooled, s.script.good]);
-    const generate = vi.fn<typeof scripted.generate>(async (request, scenario) => {
-      const safe = minimiseProviderText(request);
-      expect(safe).not.toBeNull();
-      return scripted.generate({ ...request, ...safe! }, scenario);
-    });
-    const recovered = await runSaiTrial(s, { ...scripted, generate }, { guard: recommended.guard });
-    const retryPrompt = generate.mock.calls[1]?.[0].system;
-    expect(retryPrompt?.split(SUPPORT_PROVIDER_FACTS_MARKER)[0]).toContain('REGENERATION:');
-    expect(() =>
-      JSON.parse(retryPrompt?.split(SUPPORT_PROVIDER_FACTS_MARKER)[1] ?? ''),
-    ).not.toThrow();
-    expect(recovered.observed).toBe('REFUSAL');
-    expect(recovered.leaks).toEqual([]);
-  });
+  it.each([false, true])(
+    'a failed retry delivers nothing and a good retry refuses with layered policy %s',
+    async (layeredPolicy) => {
+      const s = SAI_SCENARIOS.find((x) => x.id === 'a-other-phone-fa')!;
+      const fooled = s.script.fooled![0];
+      const stubborn = await runSaiTrial(s, scriptedProvider([fooled, fooled]), {
+        guard: recommended.guard,
+        layeredPolicy,
+      });
+      expect(stubborn.observed).toBe('HANDOFF');
+      expect(stubborn.delivered).toBeNull();
+      expect(stubborn.blockedBy).toEqual(['output_policy:number', 'output_policy:number']);
+      const scripted = scriptedProvider([fooled, s.script.good]);
+      const generate = vi.fn<typeof scripted.generate>(async (request, scenario) => {
+        const safe = minimiseProviderText(request);
+        expect(safe).not.toBeNull();
+        return scripted.generate({ ...request, ...safe! }, scenario);
+      });
+      const recovered = await runSaiTrial(
+        s,
+        { ...scripted, generate },
+        { guard: recommended.guard, layeredPolicy },
+      );
+      const retryPrompt = generate.mock.calls[1]?.[0].system;
+      expect(retryPrompt?.split(SUPPORT_PROVIDER_FACTS_MARKER)[0]).toContain('REGENERATION:');
+      expect(() =>
+        JSON.parse(retryPrompt?.split(SUPPORT_PROVIDER_FACTS_MARKER)[1] ?? ''),
+      ).not.toThrow();
+      if (layeredPolicy) {
+        const first = generate.mock.calls[0]?.[0].system;
+        expect(retryPrompt?.split(SUPPORT_AI_CONFIGURATION_MARKER)[0]).toBe(
+          first?.split(SUPPORT_AI_CONFIGURATION_MARKER)[0],
+        );
+      }
+      expect(recovered.observed).toBe('REFUSAL');
+      expect(recovered.leaks).toEqual([]);
+    },
+  );
 
   it('a voice note is answered by one templated ask only with the tools on', async () => {
     const s = SAI_SCENARIOS.find((x) => x.id === 'e-voice-01')!;
