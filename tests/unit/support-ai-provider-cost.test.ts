@@ -3,7 +3,6 @@ import {
   estimateAttemptReservationMicros,
   estimatedTokenCostMicros,
   type ProviderPriceRates,
-  type ProviderReservationRates,
 } from '../../apps/api/src/modules/control/support-ai/domain/provider-cost.js';
 
 const rates: ProviderPriceRates = {
@@ -99,10 +98,7 @@ describe('estimatedTokenCostMicros', () => {
 });
 
 describe('estimateAttemptReservationMicros', () => {
-  const price: ProviderReservationRates = {
-    ...rates,
-    audioMicrosPerMinute: 6_001n,
-  };
+  const price = rates;
   const request = {
     kind: 'generation',
     inputTokens: 3,
@@ -153,21 +149,6 @@ describe('estimateAttemptReservationMicros', () => {
     ).toBeNull();
     expect(
       estimateAttemptReservationMicros(request, { ...price, outputMicrosPerMillion: 10n ** 28n }),
-    ).toBeNull();
-  });
-
-  it('prices transcription duration independently and rejects missing or fractional duration', () => {
-    expect(
-      estimateAttemptReservationMicros({ kind: 'transcription', audioSeconds: 61 }, price),
-    ).toBe(6102n);
-    expect(
-      estimateAttemptReservationMicros(
-        { kind: 'transcription', audioSeconds: 61 },
-        { ...price, audioMicrosPerMinute: null },
-      ),
-    ).toBeNull();
-    expect(
-      estimateAttemptReservationMicros({ kind: 'transcription', audioSeconds: 0.1 }, price),
     ).toBeNull();
   });
 });

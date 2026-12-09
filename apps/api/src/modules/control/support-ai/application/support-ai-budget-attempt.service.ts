@@ -3,7 +3,7 @@ import {
   estimateAttemptReservationMicros,
   estimatedTokenCostMicros,
   type ProviderAttemptCeiling,
-  type ProviderReservationRates,
+  type ProviderPriceRates,
 } from '../domain/provider-cost.js';
 import type {
   BudgetAdmission,
@@ -19,7 +19,7 @@ export interface VerifiedBudgetQuote extends Pick<
   | 'initialCaps'
   | 'limitsFromInstallationTenant'
 > {
-  readonly rate: ProviderReservationRates;
+  readonly rate: ProviderPriceRates;
   readonly verifiedResponseModels: readonly string[];
   readonly ceiling: ProviderAttemptCeiling;
 }

@@ -23,7 +23,6 @@ const quote = {
     cacheWriteMicrosPerMillion: null,
     cacheWriteFiveMinuteMicrosPerMillion: null,
     cacheWriteOneHourMicrosPerMillion: null,
-    audioMicrosPerMinute: null,
     longPrompt: null,
   },
   ceiling: { kind: 'generation', inputTokens: 300, outputTokens: 100, cacheWrite: 'NONE' },

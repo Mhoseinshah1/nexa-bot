@@ -16,20 +16,14 @@ export interface ProviderPriceRates extends ProviderTokenRates {
   } | null;
 }
 
-export interface ProviderReservationRates extends ProviderPriceRates {
-  readonly audioMicrosPerMinute: bigint | null;
+export interface ProviderAttemptCeiling {
+  readonly kind: 'generation';
+  /** Verified model bound for the final payload, including all envelope, image and cache tokens. */
+  readonly inputTokens: number | null;
+  /** Verified model bound for all billable output, including reasoning. */
+  readonly outputTokens: number | null;
+  readonly cacheWrite: 'NONE' | 'FIVE_MINUTES' | 'ONE_HOUR';
 }
-
-export type ProviderAttemptCeiling =
-  | {
-      readonly kind: 'generation';
-      /** Verified model bound for the final payload, including all envelope, image and cache tokens. */
-      readonly inputTokens: number | null;
-      /** Verified model bound for all billable output, including reasoning. */
-      readonly outputTokens: number | null;
-      readonly cacheWrite: 'NONE' | 'FIVE_MINUTES' | 'ONE_HOUR';
-    }
-  | { readonly kind: 'transcription'; readonly audioSeconds: number | null };
 
 const microsDenominator = 1_000_000n;
 const maxStoredMicros = 9_223_372_036_854_775_807n;
@@ -37,15 +31,8 @@ const maxStoredMicros = 9_223_372_036_854_775_807n;
 /** Upper estimate for a single screened attempt. A missing applicable rate prevents a call. */
 export function estimateAttemptReservationMicros(
   ceiling: ProviderAttemptCeiling,
-  price: ProviderReservationRates,
+  price: ProviderPriceRates,
 ): bigint | null {
-  if (ceiling.kind === 'transcription') {
-    const rate = price.audioMicrosPerMinute;
-    if (!positiveInt(ceiling.audioSeconds) || rate === null || rate < 0n) return null;
-    const micros = divideUp(BigInt(ceiling.audioSeconds) * rate, 60n);
-    return micros <= maxStoredMicros ? micros : null;
-  }
-
   if (!positiveInt(ceiling.inputTokens) || !positiveInt(ceiling.outputTokens)) return null;
   const inputTokens = BigInt(ceiling.inputTokens);
   const outputTokens = BigInt(ceiling.outputTokens);
@@ -64,7 +51,7 @@ export function estimateAttemptReservationMicros(
 }
 
 function highRateNumerator(
-  cacheMode: Extract<ProviderAttemptCeiling, { kind: 'generation' }>['cacheWrite'],
+  cacheMode: ProviderAttemptCeiling['cacheWrite'],
   inputTokens: bigint,
   outputTokens: bigint,
   rates: ProviderTokenRates,
