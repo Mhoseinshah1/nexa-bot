@@ -348,7 +348,6 @@ function threadWhere(thread: TroubleshootingThread) {
   );
 }
 
-
 async function ownedService(
   tx: TransactionScope,
   tenantId: string,
