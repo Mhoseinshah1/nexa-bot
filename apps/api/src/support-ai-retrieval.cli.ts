@@ -7,6 +7,10 @@ import {
   measureRetrievalCorpus,
   measureRetrievalLatency,
 } from './modules/control/support-ai/eval/retrieval-report.js';
+import {
+  selectWithCatalogAliases,
+  selectWithCorroboratedTypos,
+} from './modules/control/support-ai/eval/lexical-retrieval-variants.js';
 
 // This entry point uses only the checked-in synthetic corpus. It has no adapter or storage dependencies.
 const baseline = { metrics: measureRetrievalCorpus(), latency: measureRetrievalLatency() };
@@ -23,6 +27,8 @@ const corroboratedCandidate = {
     (articles) => (query, limit) => selectWithCorroboratedFinglish(articles, query, limit),
   ),
 };
+const typoCandidate = { metrics: measureRetrievalCorpus(selectWithCorroboratedTypos) };
+const catalogAliases = { metrics: measureRetrievalCorpus(selectWithCatalogAliases) };
 process.stdout.write(
-  `${JSON.stringify({ baseline, candidate, preparedBaseline, corroboratedCandidate }, null, 2)}\n`,
+  `${JSON.stringify({ baseline, candidate, preparedBaseline, corroboratedCandidate, typoCandidate, catalogAliases }, null, 2)}\n`,
 );

@@ -12,8 +12,28 @@ import {
   RETRIEVAL_CASES,
 } from '../../apps/api/src/modules/control/support-ai/eval/retrieval-corpus';
 import { measureRetrievalCorpus } from '../../apps/api/src/modules/control/support-ai/eval/retrieval-report';
+import {
+  selectWithCatalogAliases,
+  selectWithCorroboratedTypos,
+} from '../../apps/api/src/modules/control/support-ai/eval/lexical-retrieval-variants';
 
 describe('offline Support AI retrieval baseline', () => {
+  it('normalizes a separated catalog code without promoting partial prefixes', () => {
+    expect(selectWithCatalogAliases(RETRIEVAL_ARTICLES, 'خطا 0x8007-04cf', 3)[0]?.id).toBe(
+      'windows-ipv6',
+    );
+    expect(selectWithCatalogAliases(RETRIEVAL_ARTICLES, '0x8007-04cfX', 3)).toEqual([]);
+  });
+
+  it('requires corroboration before adding a one-edit title term', () => {
+    const rows = [
+      { title: 'environment settings', tags: [], body: 'unrelated body' },
+      { title: 'terrestrial settings', tags: [], body: 'unrelated body' },
+    ];
+    expect(selectWithCorroboratedTypos(rows, 'terrestriel', 3)).toEqual([]);
+    expect(selectRelevantKnowledge(rows, 'terrestriel settings', 1)).toEqual([rows[0]]);
+    expect(selectWithCorroboratedTypos(rows, 'terrestriel settings', 1)).toEqual([rows[1]]);
+  });
   it('preserves baseline rank, ties and no-match decisions in one prepared corpus snapshot', () => {
     const prepared = prepareKnowledgeRanking(RETRIEVAL_ARTICLES);
     for (const { query } of RETRIEVAL_CASES) {
