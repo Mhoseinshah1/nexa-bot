@@ -1720,8 +1720,8 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(count).toEqual({ count: 1 });
   });
 
-  it.each([false, true])(
-    'revalidates paid-but-missing TonPays notices before sending (setting changed: %s)',
+  it.each(['unchanged', 'expired estimate', 'revoked during lock'])(
+    'revalidates paid-but-missing TonPays notices before sending (%s)',
     async (change) => {
       const c = ctx.container;
       c.setInstallationTenant(tenantA.tenantId);
@@ -1752,15 +1752,42 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       expect(proof.rows).toEqual([
         { payment_dispatch_proof: { version: 1, kind: 'CHECKED_HANDOFF', customerId, paymentId } },
       ]);
-      if (change) await set(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 1);
+      if (change === 'expired estimate') await set(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 1);
       const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
         outcome: 'DELIVERED',
         messageId: 912,
         sentAt: null,
       });
       try {
-        await c.businessOutboundLoop.tick();
-        if (change) {
+        if (change === 'revoked during lock') {
+          let delivery: Promise<void> | undefined;
+          try {
+            await db().transaction(async (writer) => {
+              await writer.execute(sql`SELECT id FROM payments WHERE id = ${paymentId} FOR UPDATE`);
+              delivery = c.businessOutboundLoop.tick();
+              await vi.waitFor(
+                async () => {
+                  const [current] = (
+                    await writer.execute(sql`
+                    SELECT EXISTS (
+                      SELECT 1 FROM pg_stat_activity WHERE pid <> pg_backend_pid()
+                        AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                    ) AS waiting
+                  `)
+                  ).rows;
+                  expect(current?.waiting).toBe(true);
+                },
+                { timeout: 5000 },
+              );
+              await set('support.ai.actions_enabled', false);
+            });
+          } finally {
+            await delivery;
+          }
+        } else {
+          await c.businessOutboundLoop.tick();
+        }
+        if (change !== 'unchanged') {
           expect(send).not.toHaveBeenCalled();
         } else {
           expect(send).toHaveBeenCalledTimes(1);
@@ -1774,7 +1801,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
         WHERE conversation_id = ${id} AND origin = 'HANDOFF_NOTICE'
       `);
       expect(notice.rows).toEqual([
-        change
+        change !== 'unchanged'
           ? {
               state: 'SUPERSEDED',
               failure_code: 'support_ai.payment_proof_unverified',
