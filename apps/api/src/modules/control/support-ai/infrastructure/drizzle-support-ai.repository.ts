@@ -11,6 +11,8 @@ import {
   type SupportAiFailureDetail,
   type SupportAiFailureDiagnostic,
   type SupportAiOperation,
+  type SupportAiUsage,
+  type SupportAiUsageChannel,
   type SupportAiOutcomeKind,
   type SupportAiProvider,
   type SupportAiProviderStep,
@@ -19,6 +21,7 @@ import type { Database, Executor } from '../../../../infrastructure/persistence/
 import {
   supportAiConfigs,
   supportAiProviderCredentials,
+  supportAiModelPrices,
   supportAiRuns,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
@@ -26,6 +29,7 @@ import {
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { SupportAiCredential } from '../application/ports.js';
+import { estimatedTokenCostMicros } from '../domain/provider-cost.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 function exec(db: Database, tx?: unknown): Executor {
@@ -572,6 +576,10 @@ export class DrizzleSupportAiRunRecorder {
       readonly latencyMs: number;
       readonly inputTokens: number | null;
       readonly outputTokens: number | null;
+      readonly usageDetail?: SupportAiUsage | null;
+      readonly channel?: SupportAiUsageChannel;
+      readonly imageCount?: number;
+      readonly callStartedAt?: Date;
       readonly outcome: SupportAiOutcomeKind;
       readonly failureCode: string | null;
       /** The AI job the call was for, when it was for one. */
@@ -585,6 +593,34 @@ export class DrizzleSupportAiRunRecorder {
   ): Promise<void> {
     const tenantId = requireTenantId(scope);
     const failure = run.outcome === 'OK' ? null : (run.failure ?? null);
+    const price =
+      run.usageDetail == null
+        ? null
+        : await this.priceFor(run.provider, run.model, run.callStartedAt ?? run.now);
+    const estimatedCostMicros =
+      price === null || run.usageDetail == null
+        ? null
+        : estimatedTokenCostMicros(run.usageDetail, {
+            ...price,
+            longPrompt:
+              price.longPromptThreshold === null ||
+              price.longInputMicrosPerMillion === null ||
+              price.longOutputMicrosPerMillion === null
+                ? null
+                : {
+                    thresholdTokens: price.longPromptThreshold,
+                    rates: {
+                      inputMicrosPerMillion: price.longInputMicrosPerMillion,
+                      outputMicrosPerMillion: price.longOutputMicrosPerMillion,
+                      cachedInputMicrosPerMillion: price.longCachedInputMicrosPerMillion,
+                      cacheWriteMicrosPerMillion: price.longCacheWriteMicrosPerMillion,
+                      cacheWriteFiveMinuteMicrosPerMillion:
+                        price.longCacheWriteFiveMinuteMicrosPerMillion,
+                      cacheWriteOneHourMicrosPerMillion:
+                        price.longCacheWriteOneHourMicrosPerMillion,
+                    },
+                  },
+          });
     await this.db.insert(supportAiRuns).values({
       id: run.id,
       tenantId,
@@ -604,10 +640,43 @@ export class DrizzleSupportAiRunRecorder {
       latencyMs: Math.max(0, Math.round(run.latencyMs)),
       inputTokens: run.inputTokens,
       outputTokens: run.outputTokens,
+      cachedInputTokens: run.usageDetail?.cachedInputTokens ?? null,
+      cacheWriteTokens: run.usageDetail?.cacheWriteInputTokens ?? null,
+      cacheWriteFiveMinuteTokens: run.usageDetail?.cacheWriteFiveMinuteTokens ?? null,
+      cacheWriteOneHourTokens: run.usageDetail?.cacheWriteOneHourTokens ?? null,
+      reasoningOutputTokens: run.usageDetail?.reasoningOutputTokens ?? null,
+      cacheAccounting: run.usageDetail?.cacheAccounting ?? null,
+      imageCount: run.imageCount ?? null,
+      estimatedCostMicros,
+      priceId: price?.id ?? null,
+      usageSource: run.inputTokens !== null || run.outputTokens !== null ? 'REPORTED' : 'UNKNOWN',
+      channel: run.channel ?? null,
+      route:
+        run.operation === 'CONNECTION_TEST'
+          ? 'PROBE'
+          : run.attemptIndex === 0
+            ? 'PRIMARY'
+            : 'FALLBACK',
       outcome: run.outcome,
       failureCode: run.failureCode?.slice(0, 200) ?? null,
       createdAt: run.now,
     });
+  }
+
+  private async priceFor(provider: SupportAiProvider, model: string, callStartedAt: Date) {
+    const [price] = await this.db
+      .select()
+      .from(supportAiModelPrices)
+      .where(
+        and(
+          eq(supportAiModelPrices.provider, provider),
+          eq(supportAiModelPrices.model, model),
+          lte(supportAiModelPrices.effectiveFrom, callStartedAt),
+        ),
+      )
+      .orderBy(desc(supportAiModelPrices.effectiveFrom))
+      .limit(1);
+    return price ?? null;
   }
 
   /**
@@ -674,6 +743,8 @@ export class DrizzleSupportAiRunRecorder {
         ),
         inputTokens: sql<number>`COALESCE(sum(${supportAiRuns.inputTokens}), 0)`.mapWith(Number),
         outputTokens: sql<number>`COALESCE(sum(${supportAiRuns.outputTokens}), 0)`.mapWith(Number),
+        estimatedCostMicros: sql<string | null>`sum(${supportAiRuns.estimatedCostMicros})::text`,
+        pricedCalls: sql<number>`count(${supportAiRuns.estimatedCostMicros})`.mapWith(Number),
         avgLatencyMs: sql<number>`COALESCE(round(avg(${supportAiRuns.latencyMs})), 0)`.mapWith(
           Number,
         ),
@@ -691,6 +762,8 @@ export class DrizzleSupportAiRunRecorder {
       inputTokens: row.inputTokens,
       outputTokens: row.outputTokens,
       avgLatencyMs: row.avgLatencyMs,
+      estimatedCostMicros: row.estimatedCostMicros,
+      pricedCalls: row.pricedCalls,
     }));
   }
 }

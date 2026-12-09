@@ -93,7 +93,7 @@ const DECISION = {
   summary: 'مشتری نمی‌تواند وصل شود.',
   intent: 'رفع مشکل اتصال',
 };
-const decided = (output: unknown = DECISION): SupportAiOutcome => ({
+const decided = (output: unknown = DECISION): Extract<SupportAiOutcome, { outcome: 'OK' }> => ({
   outcome: 'OK',
   output,
   usage: { inputTokens: 900, outputTokens: 120 },
@@ -385,6 +385,27 @@ describe('the support AI configuration (TB4)', () => {
   });
 
   it('records a telemetry row for a connection test, with no prompt and no key', async () => {
+    const grants = await ctx.container.database.db.execute(sql`
+      SELECT role,
+             has_table_privilege(role, 'support_ai_model_prices', 'SELECT') AS read,
+             has_table_privilege(role, 'support_ai_model_prices', 'INSERT,UPDATE,DELETE') AS write
+      FROM (VALUES ('nexa_app'), ('nexa_system')) AS roles(role) ORDER BY role
+    `);
+    expect(grants.rows).toEqual([
+      { role: 'nexa_app', read: true, write: false },
+      { role: 'nexa_system', read: true, write: false },
+    ]);
+    const currentPrice = '37ab1ee2-b61b-4ce7-b3bf-ddd24732f5ee';
+    await ctx.container.database.db.execute(sql`
+      INSERT INTO support_ai_model_prices (
+        id, provider, model, effective_from, input_micros_per_million,
+        output_micros_per_million, cached_input_micros_per_million
+      ) VALUES
+        (gen_random_uuid(), 'OPENAI', 'gpt-5.5', '2000-01-01', 9000000, 9000000, 9000000),
+        (${currentPrice}, 'OPENAI', 'gpt-5.5', '2001-01-01', 1000000, 4000000, 500000),
+        (gen_random_uuid(), 'OPENAI', 'gpt-5.5', '2100-01-01', 2000000, 5000000, 9000000),
+        (gen_random_uuid(), 'ANTHROPIC', 'gpt-5.5', '2002-01-01', 3000000, 6000000, 9000000)
+    `);
     await service.setCredential(tenantA, owner, 'OPENAI', {
       idempotencyKey: key('a'),
       apiKey: KEY,
@@ -395,7 +416,19 @@ describe('the support AI configuration (TB4)', () => {
       usage: { inputTokens: null, outputTokens: null },
       model: 'gpt-5.5',
     };
-    openai.generated = [decided()];
+    const output = decided();
+    openai.generated = [
+      {
+        ...output,
+        usage: {
+          inputTokens: 12,
+          outputTokens: 8,
+          cachedInputTokens: 4,
+          reasoningOutputTokens: 3,
+          cacheAccounting: 'INPUT_SUBSET',
+        },
+      },
+    ];
     await service.test(tenantA, owner, 'OPENAI', { model: 'gpt-5.5', idempotencyKey: key('t') });
     const usage = await service.usage(tenantA, owner);
     // The model lookup and the structured generation: two calls, both answered.
@@ -405,7 +438,38 @@ describe('the support AI configuration (TB4)', () => {
         operation: 'CONNECTION_TEST',
         calls: 2,
         failures: 0,
+        estimatedCostMicros: '42',
+        pricedCalls: 1,
       }),
+    ]);
+    const breakdown = await ctx.container.database.db.execute(sql`
+      SELECT cached_input_tokens, reasoning_output_tokens, cache_accounting, image_count,
+             usage_source, channel, route, price_id, est_cost_micros::text AS estimate
+      FROM support_ai_runs ORDER BY created_at, id
+    `);
+    expect(breakdown.rows).toEqual([
+      {
+        cached_input_tokens: null,
+        reasoning_output_tokens: null,
+        cache_accounting: null,
+        image_count: 0,
+        usage_source: 'UNKNOWN',
+        channel: 'PROBE',
+        route: 'PROBE',
+        price_id: currentPrice,
+        estimate: null,
+      },
+      {
+        cached_input_tokens: 4,
+        reasoning_output_tokens: 3,
+        cache_accounting: 'INPUT_SUBSET',
+        image_count: 0,
+        usage_source: 'REPORTED',
+        channel: 'PROBE',
+        route: 'PROBE',
+        price_id: currentPrice,
+        estimate: '42',
+      },
     ]);
     const leaks = await ctx.container.database.db.execute(
       sql`SELECT count(*)::int AS n FROM support_ai_runs

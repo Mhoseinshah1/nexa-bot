@@ -675,7 +675,7 @@ export class SupportAiConfigService {
     } else if (!decided) {
       checks.push(notRun('VISION'));
     } else {
-      const seen = await this.probe(scope, provider, model, visionAttempt, strict);
+      const seen = await this.probe(scope, provider, model, visionAttempt, strict, 1);
       answers.push(seen.outcome);
       const view = checkView('VISION', seen);
       checks.push(
@@ -746,6 +746,7 @@ export class SupportAiConfigService {
     model: string,
     call: () => Promise<SupportAiOutcome>,
     validate?: (output: unknown) => DecisionParse,
+    imageCount = 0,
   ): Promise<{
     readonly outcome: SupportAiOutcome;
     readonly invalid: DecisionValidationFailure | null;
@@ -783,6 +784,10 @@ export class SupportAiConfigService {
       latencyMs,
       inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null,
+      usageDetail: usage,
+      imageCount,
+      callStartedAt: new Date(started),
+      channel: 'PROBE',
       outcome: recorded.outcome,
       failureCode:
         recorded.outcome === 'OK' || recorded.outcome === 'TIMEOUT' ? null : recorded.code,

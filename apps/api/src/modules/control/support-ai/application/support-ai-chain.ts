@@ -322,6 +322,7 @@ export class SupportAiChain {
 
       const imagesSent = 0;
       attempts += 1;
+      const callStartedAt = this.deps.clock.now();
       const started = this.wallMs();
       const answer = await attempt();
       const invalid =
@@ -343,7 +344,17 @@ export class SupportAiChain {
               },
             }
           : answer;
-      await this.recordRun(scope, input, step, index, this.wallMs() - started, outcome, invalid);
+      await this.recordRun(
+        scope,
+        input,
+        step,
+        index,
+        this.wallMs() - started,
+        outcome,
+        invalid,
+        imagesSent,
+        callStartedAt,
+      );
       // The breaker and the key's alert read what the PROVIDER did: an answer that is not a
       // decision still proves the key and the provider work.
       await this.observe(scope, step.provider, credential.keySetAt, answer);
@@ -524,6 +535,8 @@ export class SupportAiChain {
     latencyMs: number,
     outcome: SupportAiOutcome,
     invalid: DecisionValidationFailure | null,
+    imageCount: number,
+    callStartedAt: Date,
   ): Promise<void> {
     const usage = 'usage' in outcome && outcome.usage !== undefined ? outcome.usage : null;
     await this.deps.runs.record(scope, {
@@ -537,6 +550,17 @@ export class SupportAiChain {
       latencyMs,
       inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null,
+      usageDetail: usage,
+      imageCount,
+      callStartedAt,
+      channel:
+        input.operation === 'TEST_CONSOLE'
+          ? 'CONSOLE'
+          : input.operation === 'LEARNING_EXTRACT'
+            ? 'LEARNING'
+            : input.operation === 'AUTO_DECISION' && input.conversationId === null
+              ? 'TICKET'
+              : 'CHAT',
       outcome: outcome.outcome,
       failureCode: outcome.outcome === 'OK' || outcome.outcome === 'TIMEOUT' ? null : outcome.code,
       failure: supportAiFailureDetailOf(outcome),

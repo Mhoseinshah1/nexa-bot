@@ -278,6 +278,7 @@ export const MINIAPP_FA = {
   'miniapp.ticket_reply_label': 'پاسخ',
   'miniapp.ticket_reply_placeholder': 'پاسخ بنویسید…',
   'miniapp.ticket_reply_send': 'ارسال',
+  'miniapp.ticket_system_event': 'رویداد تیکت',
   'miniapp.ticket_author_CUSTOMER': 'شما',
   'miniapp.ticket_author_SUPPORT': 'پشتیبانی',
   'miniapp.ticket_author_AI': 'هوش مصنوعی',

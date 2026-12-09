@@ -6,6 +6,7 @@ import type {
   SupportAiRequest,
 } from '../../modules/control/support-ai/application/ports.js';
 import {
+  providerTokenCount,
   aiHttpRequest,
   failureDetail,
   nonJsonSuccess,
@@ -25,6 +26,7 @@ const responseSchema = z.object({
   usageMetadata: z
     .object({
       promptTokenCount: tokenCount,
+      cachedContentTokenCount: tokenCount,
       candidatesTokenCount: tokenCount,
       thoughtsTokenCount: tokenCount,
     })
@@ -177,12 +179,23 @@ function readResponse(result: AiHttpResult, model: string, now: number): Support
   const parsed = responseSchema.safeParse(body);
   const data = parsed.success ? parsed.data : undefined;
   const counts = data?.usageMetadata;
+  const inputTokens = providerTokenCount(counts?.promptTokenCount);
+  const cached = providerTokenCount(counts?.cachedContentTokenCount);
+  const reasoning = providerTokenCount(counts?.thoughtsTokenCount);
+  const outputTokens =
+    counts?.candidatesTokenCount === undefined && counts?.thoughtsTokenCount === undefined
+      ? null
+      : providerTokenCount((counts.candidatesTokenCount ?? 0) + (counts.thoughtsTokenCount ?? 0));
   const usage = {
-    inputTokens: counts?.promptTokenCount ?? null,
-    outputTokens:
-      counts?.candidatesTokenCount === undefined && counts?.thoughtsTokenCount === undefined
-        ? null
-        : (counts.candidatesTokenCount ?? 0) + (counts.thoughtsTokenCount ?? 0),
+    inputTokens,
+    outputTokens,
+    ...(cached === null || inputTokens === null || cached > inputTokens
+      ? {}
+      : {
+          cachedInputTokens: cached,
+          cacheAccounting: 'INPUT_SUBSET' as const,
+        }),
+    ...(reasoning === null || outputTokens === null ? {} : { reasoningOutputTokens: reasoning }),
   };
   const candidate = data?.candidates?.[0];
   const finish = candidate?.finishReason;

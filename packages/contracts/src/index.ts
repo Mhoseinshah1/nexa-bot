@@ -205,6 +205,7 @@ export * from './business-chats.js';
 export * from './support-context.js';
 /** TB4: the support AI's provider foundation (ADR-0034). */
 export * from './support-ai.js';
+export * from './support-ai-image-notes.js';
 /** TB8: support knowledge and controlled learning (ADR-0035). */
 export * from './support-knowledge.js';
 export * from './support-knowledge-portable.js';
@@ -231,3 +232,5 @@ export * from './hosting.js';
 export * from './hosting-activation.js';
 export * from './hosting-backup.js';
 export * from './service-blocks.js';
+export * from './customer-text.js';
+export * from './ticket-reply-intent.js';

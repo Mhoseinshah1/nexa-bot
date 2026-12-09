@@ -28,7 +28,7 @@ import {
   type RecordSource,
   type SourceSurface,
   type TicketStatus,
-  type TicketSystemEvent,
+  type TicketReplyIntent,
   type TicketOrigin,
   type UserId,
 } from '@nexa/contracts';
@@ -157,7 +157,9 @@ function toMessage(row: MessageRow): TicketMessageRecord {
     senderType: row.senderType as TicketMessageSender,
     authorAdminId: row.authorAdminId as AdminId | null,
     body: row.body,
-    systemEvent: row.systemEvent as TicketSystemEvent | null,
+    systemEvent: row.systemEvent,
+    replyIntent: row.replyIntent as TicketReplyIntent | null,
+    intentVersion: row.intentVersion,
     attachment:
       row.attachmentKind === null ||
       row.attachmentFileId === null ||
@@ -565,6 +567,9 @@ export class DrizzleTicketRepository implements TicketRepository {
         authorAdminId: input.authorAdminId,
         body: input.body,
         systemEvent: input.systemEvent,
+        replyIntent: input.intent?.intent ?? null,
+        intentVersion: input.intent?.lexiconVersion ?? null,
+        intentRule: input.intent === undefined ? null : 'LEXICON',
         attachmentKind: attachment?.kind ?? null,
         attachmentBotInstanceId: attachment?.botInstanceId ?? null,
         attachmentFileId: attachment?.fileId ?? null,
