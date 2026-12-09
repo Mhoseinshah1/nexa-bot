@@ -129,24 +129,29 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         );
     const [row] = await ownedPayment();
     if (row === undefined) return false;
-    if (row.orderId !== null) {
-      // Use the service-then-payment order established by refund approval and provisioning.
-      await transaction
+    const ownedServices = (orderId: string) =>
+      transaction
         .select({ id: services.id })
         .from(services)
         .where(
           and(
             eq(services.tenantId, tenantId),
             eq(services.customerId, customerId),
-            eq(services.orderId, row.orderId),
+            eq(services.orderId, orderId),
           ),
         )
-        .orderBy(services.id)
-        .for('share');
-    }
+        .orderBy(services.id);
+    // Use the service-then-payment order established by refund approval and provisioning.
+    const heldServices = row.orderId === null ? [] : await ownedServices(row.orderId).for('share');
     // Conflicts with the refund writers' NO KEY UPDATE, and permits FK checks.
     const [locked] = await ownedPayment().for('share');
-    return locked !== undefined && locked.orderId === row.orderId;
+    if (locked === undefined || locked.orderId !== row.orderId) return false;
+    if (locked.orderId === null) return true;
+    const currentServices = await ownedServices(locked.orderId);
+    return (
+      currentServices.length === heldServices.length &&
+      currentServices.every((service, index) => service.id === heldServices[index]?.id)
+    );
   }
 
   async paymentsForCheck(
