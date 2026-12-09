@@ -1,8 +1,117 @@
 import { UNLIMITED_TRAFFIC_BYTES, type SupportTroubleshootingEvidence } from '@nexa/contracts';
 import {
+  knowledgePlatformInText,
+  matchingErrorSignature,
+  type KnowledgeRankInput,
+} from '../../../commerce/support-context/domain/knowledge-relevance.js';
+import { normalizePersian } from '../../../commerce/support-context/domain/persian-text.js';
+import {
   serviceDisplayStatus,
   type ServiceStatusFacts,
 } from '../../../commerce/provisioning/domain/service-display-status.js';
+
+type EpisodeSymptom = NonNullable<SupportTroubleshootingEvidence['symptom']>;
+type EpisodeNetwork = NonNullable<SupportTroubleshootingEvidence['network']>;
+
+const symptomTerms = {
+  NO_CONNECT: /(?:وصل نمیش(?:ه|ود)|اتصال برقرار نمیشود|cannot connect|can’t connect)/u,
+  NO_TRAFFIC: /(?:وصل میش(?:ه|ود) ولی اینترنت ندارم|connected but no internet)/u,
+  ONE_DESTINATION: /(?:بعضی سایتها باز نمیش(?:ه|ود)|only some sites)/u,
+  SLOW: /(?:سرعت (?:کم|پایین)|خیلی کند|very slow|slow connection)/u,
+  DISCONNECTS: /(?:مدام قطع|مرتب قطع|قطع و وصل|باز(?:م| هم) قطع میش(?:ه|ود)|keeps disconnecting)/u,
+  IMPORT_FAILED: /(?:وارد نمیش(?:ه|ود)|اضافه نمیش(?:ه|ود)|cannot import|import failed)/u,
+  APP_ERROR: /(?:خطای برنامه|ارور برنامه|app error)/u,
+} satisfies Partial<Record<EpisodeSymptom, RegExp>>;
+
+const networkTerms = {
+  CELLULAR: /(?:دیتای موبایل|اینترنت همراه|mobile data|cellular)/u,
+  WIFI: /(?:وای[ -]?فای|wi[ -]?fi)/u,
+  WIRED: /(?:کابل شبکه|اترنت|ethernet)/u,
+} satisfies Record<EpisodeNetwork, RegExp>;
+
+/** Projects only bounded structured observations. Approved errors are local references. */
+export function observeTroubleshootingTurn(
+  prior: SupportTroubleshootingEvidence,
+  input: {
+    readonly latestCustomerText: string;
+    readonly customerAt?: Date;
+    readonly clientApps: readonly { readonly id: string; readonly displayName: string }[];
+    readonly approvedArticles: readonly (Pick<KnowledgeRankInput, 'portableMetadata'> & {
+      readonly id: string;
+    })[];
+  },
+): SupportTroubleshootingEvidence {
+  if (input.latestCustomerText.length > 1_500) return prior;
+  const text = normalizePersian(input.latestCustomerText).replace(/\s+/gu, ' ').trim();
+  const explicitlyNegated = /(?:^|\s)(?:نه|نیست|ندارم|not|don['’]t)(?:\s|$)/u.test(text);
+  const platform = explicitlyNegated ? undefined : knowledgePlatformInText(text);
+  const network = explicitlyNegated ? undefined : uniqueMatch(networkTerms, text);
+  const symptom = uniqueMatch(symptomTerms, text);
+  const namedApps = explicitlyNegated
+    ? []
+    : input.clientApps.filter(({ displayName }) => {
+        const name = normalizePersian(displayName).replace(/\s+/gu, ' ').trim();
+        if (name.length < 3 || name.length > 120) return false;
+        const literal = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+        return new RegExp(`(?<![\\p{L}\\p{N}_])${literal}(?![\\p{L}\\p{N}_])`, 'u').test(text);
+      });
+  const app = namedApps.length === 1 ? namedApps[0] : undefined;
+  const changedPlatform =
+    platform !== undefined && prior.platform !== undefined && prior.platform !== platform;
+  const existing = changedPlatform ? {} : prior;
+  const errorReferences = [...(existing.errorReferences ?? [])];
+  for (const article of input.approvedArticles) {
+    if (errorReferences.length >= 8) break;
+    const signature = matchingErrorSignature(article, text);
+    if (signature === undefined) continue;
+    const ordinal = article.portableMetadata?.errorSignatures?.indexOf(signature) ?? -1;
+    if (ordinal < 0 || ordinal > 7) continue;
+    if (
+      !errorReferences.some((entry) => entry.articleId === article.id && entry.ordinal === ordinal)
+    )
+      errorReferences.push({ articleId: article.id, ordinal });
+  }
+  const confirmedApp = app?.id ?? existing.clientAppId;
+  const steps = observedStepResult(existing.steps, input.customerAt, text);
+  return {
+    ...existing,
+    ...(platform === undefined ? {} : { platform }),
+    ...(network === undefined ? {} : { network }),
+    ...(symptom === undefined ? {} : { symptom }),
+    ...(confirmedApp === undefined ? {} : { clientAppId: confirmedApp }),
+    ...(errorReferences.length === 0 ? {} : { errorReferences }),
+    ...(steps === undefined ? {} : { steps }),
+  };
+}
+
+function observedStepResult(
+  steps: SupportTroubleshootingEvidence['steps'],
+  customerAt: Date | undefined,
+  text: string,
+): SupportTroubleshootingEvidence['steps'] {
+  if (steps === undefined) return steps;
+  const last = steps.at(-1);
+  if (
+    last === undefined ||
+    last.result !== 'UNKNOWN' ||
+    customerAt === undefined ||
+    !(customerAt.getTime() > Date.parse(last.recordedAt))
+  )
+    return steps;
+  const response = text.replace(/[.!]+$/u, '').trim();
+  const result =
+    /^(?:نشد|درست نشد|وصل نشد|هنوز وصل نمیش(?:ه|ود)|باز(?:م| هم) قطع میش(?:ه|ود))$/u.test(response)
+      ? 'FAILED'
+      : /^(?:شد|(?:الان )?درست شد|وصل شد|کار کرد)$/u.test(response)
+        ? 'WORKED'
+        : null;
+  return result === null ? steps : [...steps.slice(0, -1), { ...last, result }];
+}
+
+function uniqueMatch<Key extends string>(catalogue: Record<Key, RegExp>, text: string) {
+  const matches = (Object.keys(catalogue) as Key[]).filter((key) => catalogue[key].test(text));
+  return matches.length === 1 ? matches[0] : undefined;
+}
 
 /** Only account facts are derived here. Reachability and health require separate evidence. */
 export function troubleshootingAccount(

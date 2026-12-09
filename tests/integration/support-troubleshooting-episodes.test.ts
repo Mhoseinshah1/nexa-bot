@@ -49,6 +49,73 @@ describe('durable troubleshooting service selection', () => {
   });
   afterAll(async () => ctx?.close());
 
+  it('records only structured evidence from the latest owned message at its exact revision', async () => {
+    const episode = randomUUID();
+    const now = new Date();
+    await uow.run(tenantA, (tx) => repo.open(tenantA, thread, episode, now, tx));
+    const db = ctx.container.database.db;
+    const earlier = randomUUID();
+    const latest = randomUUID();
+    await db.execute(sql`
+      INSERT INTO business_messages
+        (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at, content_version)
+      VALUES
+        (${earlier}, ${SEED_IDS.tenantA}, ${thread.threadId}, 1, 'INBOUND', 'TEXT',
+         'iOS', ${now.toISOString()}::timestamptz, 1),
+        (${latest}, ${SEED_IDS.tenantA}, ${thread.threadId}, 2, 'INBOUND', 'TEXT',
+         'اندروید، مرسی بازم قطع میشه. متن خصوصی آزمایشی', ${now.toISOString()}::timestamptz, 2)
+    `);
+    const earlierSource = { messageId: earlier, businessVersion: 1 };
+    const actual = { messageId: latest, businessVersion: 2 };
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(tenantA, thread, episode, earlierSource, 1, now, tx),
+      ),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(
+          tenantA,
+          thread,
+          episode,
+          { ...actual, businessVersion: 1 },
+          1,
+          now,
+          tx,
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantB, (tx) =>
+        repo.recordCustomerTurn(tenantB, thread, episode, actual, 1, now, tx),
+      ),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(tenantA, thread, episode, actual, 1, now, tx),
+      ),
+    ).toBe(true);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(tenantA, thread, episode, actual, 1, now, tx),
+      ),
+    ).toBe(false);
+    await db.execute(
+      sql`UPDATE business_messages SET text = NULL, deleted_at = now() WHERE id = ${latest}`,
+    );
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(tenantA, thread, episode, actual, 2, now, tx),
+      ),
+    ).toBe(false);
+    const { rows } = await db.execute(sql`
+      SELECT evidence, version FROM support_troubleshooting_episodes WHERE id = ${episode}
+    `);
+    expect(rows).toEqual([
+      { evidence: { platform: 'ANDROID', symptom: 'DISCONNECTS' }, version: 2 },
+    ]);
+  });
+
   it('shows only owned real labels, pages choices, and fences replays and other tenants', async () => {
     const stranger = await fixture.customer({ telegramUserId: '791002' });
     await fixture.service({ customerId: stranger, panelId });

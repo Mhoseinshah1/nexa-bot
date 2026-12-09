@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { supportTroubleshootingEvidenceSchema } from '@nexa/contracts';
 import {
   nextTroubleshootingQuestion,
+  observeTroubleshootingTurn,
   troubleshootingAccount,
 } from '../../apps/api/src/modules/control/support-ai/domain/troubleshooting';
 
@@ -80,5 +81,91 @@ describe('structured troubleshooting', () => {
     expect(
       supportTroubleshootingEvidenceSchema.safeParse({ screenshot: 'synthetic' }).success,
     ).toBe(false);
+  });
+
+  it('retains earlier platform and app facts while deriving a later verified error reference', () => {
+    const client = { id: '325f0532-7e5f-4453-999d-d1bab35b76a5', displayName: 'Sing-box' };
+    const input = {
+      clientApps: [client],
+      approvedArticles: [
+        {
+          id: '75553f28-c752-476b-bbf0-01bb5e17e71b',
+          title: 'Import failure',
+          body: 'Reviewed help',
+          tags: [],
+          portableMetadata: { errorSignatures: ['ERR_42'], automation: 'HUMAN_REVIEW' },
+        },
+      ],
+    } as const;
+    const first = observeTroubleshootingTurn(
+      {},
+      {
+        ...input,
+        latestCustomerText: 'روی اندروید از Sing-box استفاده می‌کنم',
+      },
+    );
+    expect(first).toEqual({ platform: 'ANDROID', clientAppId: client.id });
+    const later = observeTroubleshootingTurn(first, {
+      ...input,
+      latestCustomerText: 'روی وای‌فای وارد نمیشه و خطای ERR_۴۲ میده',
+    });
+    expect(later).toEqual({
+      ...first,
+      network: 'WIFI',
+      symptom: 'IMPORT_FAILED',
+      errorReferences: [{ articleId: input.approvedArticles[0].id, ordinal: 0 }],
+    });
+    expect(supportTroubleshootingEvidenceSchema.parse(later)).toEqual(later);
+    expect(JSON.stringify(later)).not.toContain('ERR_');
+  });
+
+  it('leaves ambiguous or negated observations alone and clears an app on a platform change', () => {
+    const prior = {
+      platform: 'ANDROID',
+      clientAppId: '325f0532-7e5f-4453-999d-d1bab35b76a5',
+      network: 'WIFI',
+      symptom: 'IMPORT_FAILED',
+      evidenceAsked: 'SCREENSHOT',
+    } as const;
+    const input = { clientApps: [], approvedArticles: [] };
+    for (const latestCustomerText of ['android or ios', 'not windows', 'یه سؤال دیگه دارم']) {
+      expect(observeTroubleshootingTurn(prior, { ...input, latestCustomerText })).toEqual(prior);
+    }
+    expect(
+      observeTroubleshootingTurn(prior, { ...input, latestCustomerText: 'الان روی ویندوز هستم' }),
+    ).toEqual({ platform: 'WINDOWS' });
+    expect(
+      observeTroubleshootingTurn(prior, { ...input, latestCustomerText: 'مرسی بازم قطع میشه' }),
+    ).toMatchObject({ platform: 'ANDROID', symptom: 'DISCONNECTS' });
+  });
+
+  it('attributes a stated result only to a prior unresolved step and keeps a question open', () => {
+    const step = {
+      articleId: '75553f28-c752-476b-bbf0-01bb5e17e71b',
+      revision: 1,
+      number: 1,
+      author: 'STAFF',
+      result: 'UNKNOWN',
+      recordedAt: now.toISOString(),
+    } as const;
+    const prior = { steps: [step] };
+    const latestCustomerText = 'الان درست شد';
+    const input = {
+      latestCustomerText,
+      clientApps: [],
+      approvedArticles: [],
+      customerAt: new Date(now.getTime() + 1),
+    };
+    expect(observeTroubleshootingTurn(prior, input).steps?.[0]?.result).toBe('WORKED');
+    expect(
+      observeTroubleshootingTurn(prior, { ...input, latestCustomerText: 'هنوز وصل نمیشه' })
+        .steps?.[0]?.result,
+    ).toBe('FAILED');
+    for (const text of ['شد؟', 'رسید', 'ممنون ازتون']) {
+      expect(observeTroubleshootingTurn(prior, { ...input, latestCustomerText: text })).toEqual(
+        prior,
+      );
+    }
+    expect(observeTroubleshootingTurn(prior, { ...input, customerAt: now })).toEqual(prior);
   });
 });
