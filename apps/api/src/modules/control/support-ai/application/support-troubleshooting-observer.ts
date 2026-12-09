@@ -15,13 +15,20 @@ import type {
   TroubleshootingJobProof,
 } from '../infrastructure/drizzle-support-troubleshooting.repository.js';
 
+const expiredObservation = new Error('Shadow observation lease expired.');
+
 /** Records observations without entering the reply, tools or provider paths. */
 export class SupportTroubleshootingObserver {
   constructor(
     private readonly deps: {
       readonly repository: Pick<
         DrizzleSupportTroubleshootingRepository,
-        'active' | 'open' | 'recordCustomerTurn' | 'lockShadowMode' | 'lockObservationJob'
+        | 'active'
+        | 'open'
+        | 'recordCustomerTurn'
+        | 'lockShadowMode'
+        | 'lockObservationJob'
+        | 'observationLeaseIsLive'
       >;
       readonly settings: Pick<SettingsResolver, 'valueOf'>;
       readonly uow: UnitOfWork<TransactionScope>;
@@ -35,7 +42,8 @@ export class SupportTroubleshootingObserver {
   async observe(scope: ScopeContext, input: TroubleshootingJobProof): Promise<void> {
     try {
       await this.record(scope, input);
-    } catch {
+    } catch (error) {
+      if (error === expiredObservation) return;
       this.deps.logger.warn(
         { code: 'support.troubleshooting_observation_failed' },
         'support troubleshooting: shadow observation failed',
@@ -44,7 +52,9 @@ export class SupportTroubleshootingObserver {
   }
 
   private async record(scope: ScopeContext, input: TroubleshootingJobProof): Promise<void> {
-    if (isSystemContext(scope) || !(await this.shadowEnabled(scope))) return;
+    const { claimedUntil } = input;
+    if (claimedUntil == null || isSystemContext(scope) || !(await this.shadowEnabled(scope)))
+      return;
     await this.deps.uow.run(scope, async (tx) => {
       if (
         !(await this.deps.activity.scopeIsActive(scope, tx)) ||
@@ -78,6 +88,9 @@ export class SupportTroubleshootingObserver {
         now,
         tx,
       );
+      // Roll back both episode creation and observations if any guarded write outlasted its lease.
+      if (!(await this.deps.repository.observationLeaseIsLive(claimedUntil, tx)))
+        throw expiredObservation;
     });
   }
 

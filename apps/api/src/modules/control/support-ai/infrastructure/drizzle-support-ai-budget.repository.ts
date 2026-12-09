@@ -11,31 +11,16 @@ import {
   supportAiBudgetReservations,
 } from '../../../../infrastructure/persistence/schema.js';
 
-interface BudgetCalendars {
-  readonly installationLocalDay: string;
-  readonly tenantLocalDay: string;
-}
+import type {
+  BudgetAdmission,
+  BudgetAdmissionBlocked,
+  BudgetAttemptAdmission,
+  BudgetCalendars,
+  BudgetAttemptSettlement,
+  SupportAiBudgetPort,
+} from '../application/support-ai-budget.port.js';
 
-type InitialCaps = Readonly<{
-  installationMonth: bigint | null;
-  installationDay: bigint | null;
-  tenantMonth: bigint | null;
-  tenantDay: bigint | null;
-}>;
-
-interface BudgetAdmission extends BudgetCalendars {
-  readonly id: string;
-  readonly priceId: string;
-  readonly reservedMicros: bigint;
-  readonly expiresAt: Date;
-  /** Used only when creating a new period. An existing cap is changed by the owner path. */
-  readonly initialCaps: InitialCaps;
-}
-
-type Settlement =
-  | { readonly state: 'SETTLED'; readonly actualMicros: bigint }
-  | { readonly state: 'UNCERTAIN' }
-  | { readonly state: 'RELEASED' };
+type BudgetSettlement = BudgetAttemptSettlement | { readonly state: 'RELEASED' };
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type Period = Pick<
@@ -48,13 +33,13 @@ class BudgetReconciliationRequired extends Error {}
 
 /** Stores installation and tenant estimates in a single, system-scoped transaction per attempt. */
 @ScopeBound()
-export class DrizzleSupportAiBudgetRepository {
+export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
   constructor(private readonly db: Pick<Database, 'transaction'>) {}
 
   async reserve(
     scope: TenantContext,
     admission: BudgetAdmission,
-  ): Promise<'RESERVED' | 'DUPLICATE' | 'EXHAUSTED' | 'RECONCILIATION_REQUIRED'> {
+  ): Promise<'RESERVED' | BudgetAdmissionBlocked> {
     const { initialCaps, ...reservation } = admission;
     const periods = budgetPeriodsOf(scope.tenantId, reservation);
     const caps = [
@@ -113,11 +98,47 @@ export class DrizzleSupportAiBudgetRepository {
     }
   }
 
-  async settle(
+  async admitAttempt(
+    scope: TenantContext,
+    attempt: BudgetAdmission,
+  ): Promise<BudgetAttemptAdmission> {
+    const admittedScope = { ...scope };
+    const id = attempt.id;
+    const expiresAt = new Date(attempt.expiresAt.getTime());
+    const admission = await this.reserve(admittedScope, {
+      ...attempt,
+      id,
+      expiresAt,
+      initialCaps: { ...attempt.initialCaps },
+    });
+    if (admission !== 'RESERVED') return { kind: admission };
+    let available = true;
+    const take = () => {
+      const wasAvailable = available;
+      available = false;
+      return wasAvailable;
+    };
+    return {
+      kind: 'RESERVED',
+      beginEgress: take,
+      abandonBeforeEgress: async () => {
+        if (!take()) return;
+        await this.#settleHeld(admittedScope, id, { state: 'RELEASED' }, expiresAt);
+      },
+    };
+  }
+
+  async settle(scope: TenantContext, id: string, outcome: BudgetAttemptSettlement) {
+    return this.#settleHeld(scope, id, outcome);
+  }
+
+  async #settleHeld(
     scope: TenantContext,
     id: string,
-    outcome: Settlement,
+    outcome: BudgetSettlement,
+    unstartedReservationExpiry?: Date,
   ): Promise<{ readonly chargedMicros: bigint; readonly overageMicros: bigint } | null> {
+    if (outcome.state === 'RELEASED' && unstartedReservationExpiry === undefined) return null;
     return withSystemScope('settle support AI attempt cost in its original periods', async () =>
       this.db.transaction(async (tx) => {
         const table = supportAiBudgetReservations;
@@ -129,7 +150,15 @@ export class DrizzleSupportAiBudgetRepository {
         if (held === undefined) return null;
         if (
           held.state !== 'RESERVED' &&
-          !(held.state === 'UNCERTAIN' && outcome.state === 'SETTLED')
+          !(
+            held.state === 'UNCERTAIN' &&
+            (outcome.state === 'SETTLED' || unstartedReservationExpiry !== undefined)
+          )
+        )
+          return null;
+        if (
+          unstartedReservationExpiry !== undefined &&
+          held.expiresAt.getTime() !== unstartedReservationExpiry.getTime()
         )
           return null;
         return this.complete(tx, held, outcome);
@@ -159,7 +188,7 @@ export class DrizzleSupportAiBudgetRepository {
   private async complete(
     tx: Transaction,
     held: typeof supportAiBudgetReservations.$inferSelect,
-    outcome: Settlement,
+    outcome: BudgetSettlement,
   ) {
     const chargedMicros =
       outcome.state === 'SETTLED'

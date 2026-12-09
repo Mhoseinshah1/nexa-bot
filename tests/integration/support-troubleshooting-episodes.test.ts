@@ -136,10 +136,23 @@ describe('durable troubleshooting service selection', () => {
     await leaseAt(lease);
     await observer.observe(tenantA, { ...input, claimedUntil: expired });
     await observer.observe(tenantA, { ...input, attempts: 2 });
+    const differentMessage = randomUUID();
+    await db.execute(sql`
+      INSERT INTO business_messages
+        (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at, content_version)
+      VALUES (${differentMessage}, ${SEED_IDS.tenantA}, ${thread.threadId}, 8, 'INBOUND', 'TEXT',
+              ${text}, now(), 1)
+    `);
+    await observer.observe(tenantA, { ...input, messageId: differentMessage });
+    expect((await db.execute(sql`SELECT id FROM support_troubleshooting_episodes`)).rows).toEqual(
+      [],
+    );
+    await db.execute(sql`DELETE FROM business_messages WHERE id = ${differentMessage}`);
     const forcedFailure = new SupportTroubleshootingObserver({
       repository: {
         lockShadowMode: repo.lockShadowMode.bind(repo),
         lockObservationJob: repo.lockObservationJob.bind(repo),
+        observationLeaseIsLive: repo.observationLeaseIsLive.bind(repo),
         active: async () => {
           throw new Error(`synthetic private evidence: ${messageId} ${text}`);
         },
@@ -155,6 +168,33 @@ describe('durable troubleshooting service selection', () => {
     });
     await forcedFailure.observe(tenantA, input);
     expect(warnings).toEqual([{ code: 'support.troubleshooting_observation_failed' }]);
+    const shortLease = new Date(Date.now() + 2_000);
+    await leaseAt(shortLease);
+    const expiresWhileRecording = new SupportTroubleshootingObserver({
+      repository: {
+        lockShadowMode: repo.lockShadowMode.bind(repo),
+        lockObservationJob: repo.lockObservationJob.bind(repo),
+        observationLeaseIsLive: repo.observationLeaseIsLive.bind(repo),
+        active: repo.active.bind(repo),
+        open: repo.open.bind(repo),
+        recordCustomerTurn: async (...args) => {
+          const written = await repo.recordCustomerTurn(...args);
+          expect(written).toBe(true);
+          await new Promise((resolve) =>
+            setTimeout(resolve, Math.max(0, shortLease.getTime() - Date.now()) + 10),
+          );
+          return written;
+        },
+      },
+      settings: c.settingsResolver,
+      activity: c.tenants,
+      clock: c.clock,
+      ids: c.ids,
+      logger: { warn: (context) => warnings.push(context) },
+      uow,
+    });
+    await expiresWhileRecording.observe(tenantA, { ...input, claimedUntil: shortLease });
+    await leaseAt(lease);
     expect(
       (await db.execute(sql`SELECT evidence FROM support_troubleshooting_episodes`)).rows,
     ).toEqual([]);

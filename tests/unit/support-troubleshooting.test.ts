@@ -91,9 +91,6 @@ describe('structured troubleshooting', () => {
         {
           id: '75553f28-c752-476b-bbf0-01bb5e17e71b',
           revision: 2,
-          title: 'Import failure',
-          body: 'Reviewed help',
-          tags: [],
           portableMetadata: { errorSignatures: ['ERR_42'], automation: 'HUMAN_REVIEW' },
         },
       ],

@@ -61,13 +61,11 @@ describe('Support AI cost reservations', () => {
 
   it('shares an installation limit across tenants and keeps settlement per tenant', async () => {
     const one = { ...admission(), initialCaps: { ...caps, installationDay: 10n } };
-    expect(await repo.reserve(tenantA, one)).toBe('RESERVED');
+    const held = await repo.admitAttempt(tenantA, one);
+    if (held.kind !== 'RESERVED') throw new Error('Expected the installation period reservation.');
     expect(await repo.reserve(tenantB, admission())).toBe('EXHAUSTED');
-    expect(await repo.settle(tenantB, one.id, { state: 'RELEASED' })).toBeNull();
-    expect(await repo.settle(tenantA, one.id, { state: 'RELEASED' })).toEqual({
-      chargedMicros: 0n,
-      overageMicros: 0n,
-    });
+    expect(await repo.settle(tenantB, one.id, { state: 'SETTLED', actualMicros: 0n })).toBeNull();
+    await held.abandonBeforeEgress();
     expect(await repo.reserve(tenantB, admission())).toBe('RESERVED');
   });
 
@@ -113,6 +111,44 @@ describe('Support AI cost reservations', () => {
       { period_start: '2026-12-09', spent_micros: '111', reserved_micros: '0' },
       { period_start: '2026-12-10', spent_micros: '0', reserved_micros: '10' },
     ]);
+  });
+
+  it('releases a swept pre-egress reservation exactly once and never releases an invoked attempt', async () => {
+    const db = ctx.container.database.db;
+    const expired = new Date(Date.now() - 1_000);
+    const neverSent = { ...admission(), expiresAt: expired };
+    const sent = { ...admission(), expiresAt: expired };
+    const mutableAdmission = { ...neverSent };
+    const held = await repo.admitAttempt(tenantA, mutableAdmission);
+    const active = await repo.admitAttempt(tenantA, sent);
+    if (held.kind !== 'RESERVED' || active.kind !== 'RESERVED')
+      throw new Error('Expected both reservations to be admitted.');
+    expect(active.beginEgress()).toBe(true);
+    // Exercise the runtime boundary through the shape an untyped caller could pass.
+    const invalidRelease = { state: 'RELEASED' } as unknown as Parameters<typeof repo.settle>[2];
+    // Both attempts have the same expiry. An abandonment handle must retain its original ID.
+    mutableAdmission.id = sent.id;
+    expect(await repo.settle(tenantA, sent.id, invalidRelease)).toBeNull();
+    expect(await repo.settleNextExpired()).toBe(true);
+    expect(await repo.settleNextExpired()).toBe(true);
+    expect(await repo.settle(tenantA, sent.id, invalidRelease)).toBeNull();
+    await active.abandonBeforeEgress();
+    await Promise.all([held.abandonBeforeEgress(), held.abandonBeforeEgress()]);
+    expect(held.beginEgress()).toBe(false);
+    expect(active.beginEgress()).toBe(false);
+    const state = await db.execute(sql`
+      SELECT id, state, charged_micros::int AS charge FROM support_ai_budget_reservations
+      ORDER BY state
+    `);
+    expect(state.rows).toEqual([
+      { id: neverSent.id, state: 'RELEASED', charge: 0 },
+      { id: sent.id, state: 'UNCERTAIN', charge: 10 },
+    ]);
+    const totals = await db.execute(sql`
+      SELECT spent_micros::int AS spent, reserved_micros::int AS reserved
+      FROM support_ai_budget_periods
+    `);
+    expect(totals.rows).toEqual(Array.from({ length: 4 }, () => ({ spent: 10, reserved: 0 })));
   });
 
   it('keeps installation counters and live reservations out of the tenant RLS path', async () => {
