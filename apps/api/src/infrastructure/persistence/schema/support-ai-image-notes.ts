@@ -21,6 +21,8 @@ export const supportAiImageNotes = pgTable(
     tenantId: uuid('tenant_id').notNull(),
     messageId: uuid('message_id').notNull(),
     contentVersion: integer('content_version').notNull(),
+    /** Unknown on historical notes. Reuse requires an exact observed epoch. */
+    controlEpoch: integer('control_epoch'),
     note: text('note').notNull(),
     provider: text('provider').notNull(),
     model: text('model').notNull(),
@@ -37,6 +39,7 @@ export const supportAiImageNotes = pgTable(
       withCheck: sql.raw(TENANT_POLICY_PREDICATE),
     }),
     check('support_ai_image_notes_version_check', sql`content_version >= 1`),
+    check('support_ai_image_notes_epoch_check', sql`control_epoch IS NULL OR control_epoch >= 0`),
     check('support_ai_image_notes_text_check', sql`char_length(note) BETWEEN 1 AND 300`),
     check('support_ai_image_notes_provider_check', enumCheck('provider', SUPPORT_AI_PROVIDERS)),
     check('support_ai_image_notes_model_check', sql`char_length(model) BETWEEN 1 AND 64`),

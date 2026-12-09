@@ -4,12 +4,13 @@ import {
   type SupportAiProvider,
   type TenantContext,
 } from '@nexa/contracts';
-import { and, eq, gte, isNotNull, isNull, lt, lte } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, isNull, lt, lte } from 'drizzle-orm';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   businessMessages,
   businessConversations,
   supportAiImageNotes,
+  supportTroubleshootingEpisodes,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -27,11 +28,10 @@ interface SourceImage {
   readonly contentVersion: number;
 }
 
-interface ImageReuseWindow {
-  readonly controlEpoch: number;
-  readonly openedAt: Date;
-  /** The newest distinct customer turn, which must occur after the note was made. */
-  readonly sourceTurnAt: Date;
+interface ImageReuseProof {
+  readonly episodeId: string;
+  readonly targetMessageId: string;
+  readonly targetVersion: number;
 }
 
 function visiblePhoto(tenantId: string, source: SourceImage, now: Date) {
@@ -59,13 +59,34 @@ export class DrizzleSupportAiImageNoteRepository {
     scope: TenantContext,
     conversationId: string,
     note: ValidatedImageNote,
-    origin: { readonly provider: SupportAiProvider; readonly model: string },
+    origin: {
+      readonly provider: SupportAiProvider;
+      readonly model: string;
+      readonly controlEpoch?: number;
+    },
     now: Date,
     tx: TransactionScope,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const model = safeProviderToken(origin.model);
     if (model === null || !isValidatedImageNote(note)) return false;
+    if (origin.controlEpoch !== undefined) {
+      const [conversation] = await tx.tx
+        .select({ id: businessConversations.id })
+        .from(businessConversations)
+        .where(
+          and(
+            eq(businessConversations.tenantId, tenantId),
+            eq(businessConversations.id, conversationId),
+            eq(businessConversations.controlEpoch, origin.controlEpoch),
+            scope.botInstanceId === null
+              ? undefined
+              : eq(businessConversations.botInstanceId, scope.botInstanceId),
+          ),
+        )
+        .for('share');
+      if (conversation === undefined) return false;
+    }
     const source = {
       conversationId,
       messageId: note.messageId,
@@ -83,6 +104,7 @@ export class DrizzleSupportAiImageNoteRepository {
         tenantId,
         messageId: note.messageId,
         contentVersion: note.contentVersion,
+        controlEpoch: origin.controlEpoch ?? null,
         note: note.text,
         model,
         provider: origin.provider,
@@ -98,11 +120,93 @@ export class DrizzleSupportAiImageNoteRepository {
     source: SourceImage,
     now: Date,
     tx: TransactionScope,
-    reuse?: ImageReuseWindow,
+  ): Promise<ImageNoteDescription | null> {
+    return this.readVisible(scope, source, now, tx);
+  }
+
+  /** A later current input and its episode are read from scoped rows rather than supplied dates. */
+  async readReusable(
+    scope: TenantContext,
+    source: SourceImage,
+    proof: ImageReuseProof,
+    now: Date,
+    tx: TransactionScope,
   ): Promise<ImageNoteDescription | null> {
     const tenantId = requireTenantId(scope);
-    if (reuse !== undefined && !(reuse.openedAt < reuse.sourceTurnAt && reuse.sourceTurnAt <= now))
+    const episode = supportTroubleshootingEpisodes;
+    const [conversation] = await tx.tx
+      .select({ controlEpoch: businessConversations.controlEpoch })
+      .from(businessConversations)
+      .where(
+        and(
+          eq(businessConversations.tenantId, tenantId),
+          eq(businessConversations.id, source.conversationId),
+          scope.botInstanceId === null
+            ? undefined
+            : eq(businessConversations.botInstanceId, scope.botInstanceId),
+        ),
+      )
+      .for('share');
+    if (conversation === undefined) return null;
+    const [current] = await tx.tx
+      .select({ openedAt: episode.openedAt, controlEpoch: episode.controlEpoch })
+      .from(episode)
+      .where(
+        and(
+          eq(episode.tenantId, tenantId),
+          eq(episode.conversationId, source.conversationId),
+          eq(episode.id, proof.episodeId),
+          eq(episode.controlEpoch, conversation.controlEpoch),
+          isNull(episode.closedAt),
+        ),
+      )
+      .for('share');
+    if (current === undefined || proof.targetMessageId === source.messageId) return null;
+    const [target] = await tx.tx
+      .select({
+        id: businessMessages.id,
+        version: businessMessages.contentVersion,
+        sentAt: businessMessages.sentAt,
+        kind: businessMessages.kind,
+        text: businessMessages.text,
+        deletedAt: businessMessages.deletedAt,
+        purgedAt: businessMessages.textPurgedAt,
+      })
+      .from(businessMessages)
+      .where(
+        and(
+          eq(businessMessages.tenantId, tenantId),
+          eq(businessMessages.conversationId, source.conversationId),
+          eq(businessMessages.origin, 'INBOUND'),
+        ),
+      )
+      .orderBy(desc(businessMessages.sentAt), desc(businessMessages.telegramMessageId))
+      .limit(1)
+      .for('share');
+    if (
+      target === undefined ||
+      target.id !== proof.targetMessageId ||
+      target.version !== proof.targetVersion ||
+      target.kind !== 'TEXT' ||
+      target.deletedAt !== null ||
+      target.purgedAt !== null ||
+      target.sentAt > now ||
+      target.sentAt <= current.openedAt ||
+      target.text === null ||
+      /عکس|اسکرین|تصویر|screenshot|image|photo/iu.test(target.text)
+    )
       return null;
+    return this.readVisible(scope, source, now, tx, { ...current, targetAt: target.sentAt });
+  }
+
+  private async readVisible(
+    scope: TenantContext,
+    source: SourceImage,
+    now: Date,
+    tx: TransactionScope,
+    reuse?: { readonly controlEpoch: number; readonly openedAt: Date; readonly targetAt: Date },
+  ): Promise<ImageNoteDescription | null> {
+    const tenantId = requireTenantId(scope);
     const table = supportAiImageNotes;
     const [note] = await tx.tx
       .select({
@@ -136,9 +240,10 @@ export class DrizzleSupportAiImageNoteRepository {
             ? undefined
             : and(
                 eq(businessConversations.controlEpoch, reuse.controlEpoch),
+                eq(table.controlEpoch, reuse.controlEpoch),
                 gte(businessMessages.sentAt, reuse.openedAt),
-                lt(businessMessages.sentAt, reuse.sourceTurnAt),
-                lt(table.createdAt, reuse.sourceTurnAt),
+                lt(businessMessages.sentAt, reuse.targetAt),
+                lt(table.createdAt, reuse.targetAt),
               ),
         ),
       );

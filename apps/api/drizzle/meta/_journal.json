@@ -2738,6 +2738,13 @@
       "when": 1796792263144,
       "tag": "0390_support_ai_payment_choice_state",
       "breakpoints": true
+    },
+    {
+      "idx": 391,
+      "version": "7",
+      "when": 1796794001338,
+      "tag": "0391_support_ai_image_note_epoch",
+      "breakpoints": true
     }
   ]
 }

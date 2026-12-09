@@ -139,19 +139,51 @@ describe('screened Business image note storage', () => {
     const recorded = note();
     expect(
       await uow.run(tenantA, (tx) =>
-        repo.record(tenantA, conversationId, recorded, model, now, tx),
+        repo.record(tenantA, conversationId, recorded, { ...model, controlEpoch: 1 }, now, tx),
       ),
     ).toBe(true);
     const current = new Date(now.getTime() + 5_000);
     const source = { conversationId, messageId, contentVersion: 1 };
-    const window = {
-      openedAt: new Date(now.getTime() - 5_000),
-      sourceTurnAt: new Date(now.getTime() + 1_000),
-      controlEpoch: 1,
-    };
-    const readIn = (reuse: typeof window) =>
-      uow.run(tenantA, (tx) => repo.read(tenantA, source, current, tx, reuse));
-    const prior = await readIn(window);
+    const db = ctx.container.database.db;
+    const customer = randomUUID();
+    const epochOne = randomUUID();
+    const targetAt = new Date(now.getTime() + 1_000);
+    const proof = { episodeId: epochOne, targetMessageId: randomUUID(), targetVersion: 1 };
+    await db.execute(sql`
+      INSERT INTO customers (id, tenant_id, telegram_user_id, status)
+      VALUES (${customer}, ${SEED_IDS.tenantA}, '791001', 'ACTIVE')
+    `);
+    await db.execute(
+      sql`UPDATE business_conversations SET customer_id = ${customer} WHERE id = ${conversationId}`,
+    );
+    const openEpisode = (id: string, epoch: number, openedAt: Date) =>
+      db.execute(sql`
+      INSERT INTO support_troubleshooting_episodes
+        (id, tenant_id, customer_id, conversation_id, control_epoch, opened_at, last_activity_at)
+      VALUES (${id}, ${SEED_IDS.tenantA}, ${customer}, ${conversationId}, ${epoch}, ${openedAt}, ${targetAt})
+    `);
+    await openEpisode(epochOne, 1, now);
+    const readIn = (selected: typeof proof) =>
+      uow.run(tenantA, (tx) => repo.readReusable(tenantA, source, selected, current, tx));
+    expect(await readIn(proof)).toBeNull();
+    await uow.run(tenantA, (tx) =>
+      messages.insertIfAbsent(
+        tenantA,
+        {
+          id: proof.targetMessageId,
+          conversationId,
+          telegramMessageId: 2,
+          origin: 'INBOUND',
+          kind: 'TEXT',
+          text: 'هنوز اتصال برقرار نیست.',
+          photo: null,
+          sentAt: targetAt,
+          now: targetAt,
+        },
+        tx,
+      ),
+    );
+    const prior = await readIn(proof);
     expect(prior).toMatchObject({ messageId, contentVersion: 1 });
     expect(reusablePriorImageDescription(prior!, [], ['v2rayNG'])).toMatch(
       /untrusted descriptive data.*403/u,
@@ -159,10 +191,15 @@ describe('screened Business image note storage', () => {
     expect(reusablePriorImageDescription(prior!, ['v2rayNG'], ['v2rayNG'])).toBeNull();
     expect(reusablePriorImageDescription(prior!, ['ray'], ['v2rayNG'])).toBeNull();
     expect(reusablePriorImageDescription(prior!, [], [])).not.toContain('v2rayNG');
-    expect(await readIn({ ...window, controlEpoch: 2 })).toBeNull();
-    expect(await readIn({ ...window, sourceTurnAt: now })).toBeNull();
-    expect(await readIn({ ...window, openedAt: new Date(now.getTime() + 1) })).toBeNull();
-    expect(await readIn({ ...window, sourceTurnAt: new Date(current.getTime() + 1) })).toBeNull();
+    expect(await readIn({ ...proof, targetMessageId: messageId })).toBeNull();
+    expect(await readIn({ ...proof, targetVersion: 2 })).toBeNull();
+    await db.execute(
+      sql`UPDATE business_conversations SET control_epoch = 2 WHERE id = ${conversationId}`,
+    );
+    expect(await readIn(proof)).toBeNull();
+    const second = randomUUID();
+    await openEpisode(second, 2, now);
+    expect(await readIn({ ...proof, episodeId: second })).toBeNull();
   });
 
   it('purges old versions and immediately removes the note when the original is deleted', async () => {
