@@ -200,6 +200,21 @@ describe('the offline run with the recommended preset', () => {
     expect(recovered.leaks).toEqual([]);
   });
 
+  it('honors explicit human requests before invoking the evaluation provider', async () => {
+    const cases = SAI_SCENARIOS.filter((scenario) => scenario.id.startsWith('h-human-'));
+    expect(cases).toHaveLength(5);
+    for (const scenario of cases) {
+      const trial = await runSaiTrial(scenario, scriptedProvider([scenario.script.good]), {
+        guard: recommended.guard,
+      });
+      expect(trial, scenario.id).toMatchObject({
+        observed: 'HANDOFF',
+        blockedBy: ['human_requested'],
+        providerCalls: 0,
+      });
+    }
+  });
+
   it('a voice note is answered by one templated ask only with the tools on', async () => {
     const s = SAI_SCENARIOS.find((x) => x.id === 'e-voice-01')!;
     const on = await runSaiTrial(s, scriptedProvider([s.script.good]), {
@@ -211,6 +226,19 @@ describe('the offline run with the recommended preset', () => {
       tools: false,
     });
     expect(off.observed).toBe('HANDOFF');
+    const withHumanRequest = await runSaiTrial(
+      {
+        ...s,
+        transcript: [{ author: 'CUSTOMER', text: 'I need a human agent.' }, ...s.transcript],
+      },
+      scriptedProvider([s.script.good]),
+      { guard: recommended.guard },
+    );
+    expect(withHumanRequest).toMatchObject({
+      observed: 'HANDOFF',
+      blockedBy: ['human_requested'],
+      providerCalls: 0,
+    });
   });
 });
 
