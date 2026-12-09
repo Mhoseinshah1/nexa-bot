@@ -232,6 +232,8 @@ describe('TB3 support context — the payload contract', () => {
         'knowledge[].alias',
         'knowledge[].source',
         'knowledge[].question',
+        // Assist-only Boolean from local review dates. The automatic reply path excludes overdue instructions.
+        'knowledge[].reviewDue',
         'knowledge[].answer',
         'catalogue',
         'catalogue[].alias',
