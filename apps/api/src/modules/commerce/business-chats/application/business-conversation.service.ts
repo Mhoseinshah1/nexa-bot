@@ -333,9 +333,12 @@ export class BusinessConversationService {
         // A conversation NEXA never recorded has nothing to purge; none is created for it.
         const listed = await this.findConversation(scope, connection, input.deletion.chatId, tx);
         if (listed === null) return 0;
+        const locked = await this.deps.conversations.lockById(scope, listed.id, tx);
+        // Serialize with the final send stamp while retaining deletion for a rotated connection.
+        if (locked === null) return 0;
         return this.deps.messages.markDeleted(
           scope,
-          { conversationId: listed.id, telegramMessageIds: input.deletion.messageIds, now },
+          { conversationId: locked.id, telegramMessageIds: input.deletion.messageIds, now },
           tx,
         );
       },

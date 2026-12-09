@@ -414,6 +414,48 @@ export class DrizzleSupportAiJobRepository {
   }
 
   /** TB7 — the conversation's pending automatic job, if any (at most one, by index). */
+  /** The conversation lock serializes an edit with this row's final send stamp. */
+  async hasUnstartedReplyForEdit(
+    scope: ScopeContext,
+    input: {
+      readonly conversationId: string;
+      readonly epoch: number;
+      readonly telegramMessageId: number;
+      readonly version: number;
+    },
+    tx: unknown,
+  ): Promise<boolean> {
+    const job = supportAiJobs;
+    const outbound = businessOutboundMessages;
+    const [row] = await exec(this.db, tx)
+      .select({ id: job.id })
+      .from(job)
+      .innerJoin(
+        outbound,
+        and(
+          eq(outbound.tenantId, job.tenantId),
+          eq(outbound.id, job.sentOutboundId),
+          eq(outbound.conversationId, job.conversationId),
+          eq(outbound.controlEpoch, input.epoch),
+        ),
+      )
+      .where(
+        and(
+          eq(job.tenantId, requireTenantId(scope)),
+          eq(job.conversationId, input.conversationId),
+          eq(job.controlEpoch, input.epoch),
+          eq(job.kind, 'AUTO_DECISION'),
+          eq(job.triggerTelegramMessageId, input.telegramMessageId),
+          lt(job.triggerContentVersion, input.version),
+          eq(outbound.origin, 'AUTO'),
+          eq(outbound.state, 'PENDING'),
+          isNull(outbound.sendStartedAt),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
+  }
+
   async queuedAuto(
     scope: ScopeContext,
     conversationId: string,
