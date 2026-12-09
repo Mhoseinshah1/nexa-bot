@@ -339,6 +339,24 @@ export const supportAnalyticsResponseSchema = z.object({
       counts: z.array(z.object({ outcome: z.enum(SUPPORT_TICKET_OUTCOME_CLASSES), count })),
     })
     .optional(),
+  /** Current tenant-local cap and ledger estimates, independent of the report's selected dates. */
+  budget: z
+    .object({
+      asOf: z.iso.datetime(),
+      timezone: z.string().min(1),
+      periods: z
+        .array(
+          z.object({
+            cadence: z.enum(['DAY', 'MONTH']),
+            startsOn: z.iso.date(),
+            configuredCapMicros: z.string().regex(/^[0-9]+$/u),
+            countedSpendMicros: z.string().regex(/^[0-9]+$/u),
+            reservedMicros: z.string().regex(/^[0-9]+$/u),
+          }),
+        )
+        .length(2),
+    })
+    .optional(),
   /** Optional during rolling updates. Only Business automatic decisions are represented here. */
   businessLatency: z
     .object({
