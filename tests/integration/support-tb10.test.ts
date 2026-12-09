@@ -563,6 +563,53 @@ describe('TB10 — support polish against the database', () => {
                 ${at.toISOString()}::timestamptz)`);
     }
 
+    it('measures queue and outbound latency only from compatible owned job evidence', async () => {
+      const db = ctx.container.database.db;
+      const a = await conversationIn(SEED_IDS.tenantA, SEED_IDS.botA1);
+      const b = await conversationIn(SEED_IDS.tenantB, SEED_IDS.botB1);
+      const stamp = (at: Date, ms: number) => new Date(at.getTime() + ms).toISOString();
+      const timedJob = async (
+        tenantId: string,
+        conversationId: string,
+        at: Date,
+        claimMs: number,
+        outboundState: 'DELIVERED' | 'PENDING',
+        acceptMs: number,
+      ) => {
+        const outboundId = randomUUID();
+        await db.execute(sql`
+          INSERT INTO business_outbound_messages
+            (id, tenant_id, conversation_id, origin, body, control_epoch, idempotency_key,
+             request_hash, state, resolved_at, telegram_message_id)
+          VALUES (${outboundId}, ${tenantId}, ${conversationId}, 'AUTO', 'Synthetic test reply', 1,
+                  ${key('outbound')}, 'test-hash', ${outboundState},
+                  ${outboundState === 'DELIVERED' ? stamp(at, 2000 + acceptMs) : null}::timestamptz,
+                  ${outboundState === 'DELIVERED' ? 123 : null})`);
+        await db.execute(sql`
+          INSERT INTO support_ai_jobs
+            (id, tenant_id, kind, conversation_id, idempotency_key, state, decision,
+             sent_outbound_id, trigger_telegram_message_id, trigger_content_version,
+             control_epoch, due_at, first_claimed_at, ready_at, outcome, created_at)
+          VALUES (${randomUUID()}, ${tenantId}, 'AUTO_DECISION', ${conversationId}, ${key('job')},
+                  'SENT', 'REPLY', ${outboundId}, 1, 1, 1, ${stamp(at, 1000)}::timestamptz,
+                  ${stamp(at, 1000 + claimMs)}::timestamptz, ${stamp(at, 2000)}::timestamptz,
+                  'sent', ${at.toISOString()}::timestamptz)`);
+      };
+      await timedJob(SEED_IDS.tenantA, a, start, 100, 'DELIVERED', 50);
+      await timedJob(SEED_IDS.tenantA, a, inside, 300, 'DELIVERED', 150);
+      await timedJob(SEED_IDS.tenantA, a, inside, -30, 'PENDING', 0);
+      // The job entered the cohort before the cutoff. Claim and delivered evidence arrived later.
+      await timedJob(SEED_IDS.tenantA, a, new Date(end.getTime() - 1), 200, 'DELIVERED', 100);
+      await timedJob(SEED_IDS.tenantA, a, end, 800, 'DELIVERED', 800);
+      await timedJob(SEED_IDS.tenantB, b, inside, 900, 'DELIVERED', 900);
+
+      const reader = new DrizzleSupportAnalyticsReader(db);
+      expect((await reader.read(tenantA, { start, end })).businessLatency).toEqual({
+        queue: { eligible: 4, measured: 3, p50Ms: 200, p95Ms: 290 },
+        outbound: { eligible: 4, measured: 3, p50Ms: 100, p95Ms: 145 },
+      });
+    });
+
     async function candidate(tenantId: string, conversationId: string, state: string, at: Date) {
       const title = `درس ${randomUUID()}`;
       await ctx.container.database.db.execute(sql`
@@ -627,6 +674,10 @@ describe('TB10 — support polish against the database', () => {
       const conversations = Object.fromEntries(facts.conversations.map((r) => [r.state, r.count]));
       expect(conversations).toEqual({ HANDOFF_REQUIRED: 1, AI_ACTIVE: 1 });
       expect(facts.handoffs).toEqual([{ reason: 'LOW_CONFIDENCE', count: 2 }]);
+      expect(facts.businessLatency).toEqual({
+        queue: { eligible: 4, measured: 0, p50Ms: null, p95Ms: null },
+        outbound: { eligible: 1, measured: 0, p50Ms: null, p95Ms: null },
+      });
 
       const jobs = (kind: string) =>
         facts.jobs
