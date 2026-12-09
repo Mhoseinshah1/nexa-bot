@@ -167,7 +167,11 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     offset = DUE;
     await loop.tick();
   };
-  const deliver = () => lane.deliverDue(scopeA);
+  const deliver = async () => {
+    const result = await lane.deliverDue(scopeA);
+    messageSeq = Math.max(messageSeq, transport.nextMessageId);
+    return result;
+  };
   /** One customer message, answered by the scripted outputs (the last one repeats). */
   const turn = async (text: string, ...answers: Record<string, unknown>[]) => {
     outputs = answers;
@@ -1870,6 +1874,28 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(text).not.toContain('نتیجهٔ بررسی:');
     expect(text).not.toContain(service.url);
   });
+
+  it.each([false, true])(
+    'requires Telegram acceptance before acknowledging a paid service (delivered: %s)',
+    async (deliverFirst) => {
+      const service = await liveService();
+      await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+      const id = await turn('پرداخت کردم ولی سرویس نیومد');
+      expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
+      if (deliverFirst) {
+        await deliver();
+        expect(transport.sent[0]?.text).toContain(service.url);
+      }
+      await turn('مرسی');
+      expect((await outcomes(id)).at(-1)).toBe(
+        deliverFirst ? 'no_action' : 'handoff_payment_checked',
+      );
+      expect((await conversation(id)).state).toBe(deliverFirst ? 'AI_ACTIVE' : 'HANDOFF_REQUIRED');
+      await deliver();
+      expect(transport.sent.some(({ text }) => text.includes(service.url))).toBe(deliverFirst);
+      expect(calls).toBe(0);
+    },
+  );
 
   it('hard-hands off a mixed refund status and mutation request before any provider call', async () => {
     const id = await turn('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟ پولم را پس بدید.');

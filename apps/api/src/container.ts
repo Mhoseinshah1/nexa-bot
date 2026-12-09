@@ -8436,8 +8436,8 @@ export function createContainer(
     opsLog,
     templates: templateResolver,
     bots: {
-      usernameOf: async (scope, botInstanceId) =>
-        (await botInstances.findById(botInstanceId as BotInstanceId))?.username ?? null,
+      usernameOf: (scope, botInstanceId, tx) =>
+        botInstances.activeUsername(scope, botInstanceId as BotInstanceId, tx),
     },
     // Phase 4 PR-3: the read-only tools, deep links and check-before-handoff (off by default).
     tools: {

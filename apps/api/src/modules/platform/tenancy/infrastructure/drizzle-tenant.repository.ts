@@ -207,6 +207,26 @@ export class DrizzleBotInstanceRepository
     return row ? toBotInstance(row) : null;
   }
 
+  async activeUsername(
+    scope: ScopeContext,
+    id: BotInstanceId,
+    tx?: unknown,
+  ): Promise<string | null> {
+    const tenantId = requireTenantId(scope);
+    const [row] = await executorOf(this.db, tx)
+      .select({ username: botInstances.username })
+      .from(botInstances)
+      .where(
+        and(
+          eq(botInstances.tenantId, tenantId),
+          eq(botInstances.id, id),
+          eq(botInstances.status, 'ACTIVE'),
+        ),
+      )
+      .limit(1);
+    return row?.username ?? null;
+  }
+
   async listForTenant(scope: ScopeContext): Promise<BotInstance[]> {
     const tenantId = requireTenantId(scope);
     const rows = await this.db
