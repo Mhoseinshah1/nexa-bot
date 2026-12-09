@@ -240,6 +240,35 @@ export type SupportAnalyticsQuery = z.infer<typeof supportAnalyticsQuerySchema>;
 
 const count = z.number().int().nonnegative();
 
+export const SUPPORT_AI_BUDGET_HANDOFF_REASONS = ['LIMIT_REACHED', 'PRICE_UNVERIFIED'] as const;
+export type SupportAiBudgetHandoffReason = (typeof SUPPORT_AI_BUDGET_HANDOFF_REASONS)[number];
+
+export const SUPPORT_SESSION_OUTCOMES = [
+  'CONFIRMED_RESOLVED_AI',
+  'CONFIRMED_RESOLVED_HUMAN',
+  'POSITIVE_FEEDBACK_ONLY',
+  'INFERRED_RESOLVED',
+  'HUMAN_RESOLVED',
+  'UNRESOLVED',
+  'REOPENED',
+  'UNCLASSIFIED',
+] as const;
+export type SupportSessionOutcome = (typeof SUPPORT_SESSION_OUTCOMES)[number];
+
+const supportLatencyDistributionSchema = z.object({
+  /** Jobs in the selected period, including jobs for which no observation exists. */
+  eligible: count,
+  measured: count,
+  p50Ms: count.nullable(),
+  p95Ms: count.nullable(),
+});
+
+export const SUPPORT_TICKET_OUTCOME_CLASSES = [
+  ...SUPPORT_SESSION_OUTCOMES,
+  'NOT_YET_MATURE',
+] as const;
+export type SupportTicketOutcomeClass = (typeof SUPPORT_TICKET_OUTCOME_CLASSES)[number];
+
 export const supportAnalyticsResponseSchema = z.object({
   period: z.object({
     range: z.enum(REPORT_RANGES),
@@ -304,6 +333,49 @@ export const supportAnalyticsResponseSchema = z.object({
     /** A draft exists and nobody acted on it yet (`READY`), or it is still queued. */
     open: count,
   }),
+  /** Ticket cohorts by creation date. Optional for readers served by the preceding release. */
+  ticketOutcomes: z
+    .object({
+      eligible: count,
+      asOf: z.iso.datetime(),
+      observationHours: z.literal(72),
+      counts: z.array(z.object({ outcome: z.enum(SUPPORT_TICKET_OUTCOME_CLASSES), count })),
+    })
+    .optional(),
+  /** Current tenant-local cap and ledger estimates, independent of the report's selected dates. */
+  budget: z
+    .object({
+      asOf: z.iso.datetime(),
+      timezone: z.string().min(1),
+      periods: z
+        .array(
+          z.object({
+            cadence: z.enum(['DAY', 'MONTH']),
+            startsOn: z.iso.date(),
+            configuredCapMicros: z.string().regex(/^[0-9]+$/u),
+            countedSpendMicros: z.string().regex(/^[0-9]+$/u),
+            reservedMicros: z.string().regex(/^[0-9]+$/u),
+          }),
+        )
+        .length(2),
+    })
+    .optional(),
+  /** Optional during rolling updates. Only Business automatic decisions are represented here. */
+  businessLatency: z
+    .object({
+      queue: supportLatencyDistributionSchema,
+      outbound: supportLatencyDistributionSchema,
+    })
+    .optional(),
+  /** Business jobs created in the period, with delivered prompts and retained callbacks as of the report. */
+  businessFeedback: z.object({ offered: count, positive: count, negative: count }).optional(),
+  /** Automatic jobs created in the period which handed off. Known local budget causes are counted separately. */
+  budgetHandoffs: z
+    .object({
+      business: z.object({ total: count, limitReached: count, priceUnverified: count }),
+      ticket: z.object({ total: count, limitReached: count, priceUnverified: count }),
+    })
+    .optional(),
   /**
    * `support_ai_runs` created in the window, by provider and outcome: one row per provider
    * CALL (a fallback is a second run). Latency percentiles are continuous (`percentile_cont`)

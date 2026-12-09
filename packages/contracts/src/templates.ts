@@ -9401,6 +9401,13 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.support.ai_choose_subscription',
+    description:
+      'Direct a linked customer to their authenticated service list when a subscription request is ambiguous.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.support.ai_files_in_bot',
     description:
       'Phase 4 PR-3: instead of a link, for a service on a «فقط فایل، بدون لینک ساب» panel: the connection files are taken in the bot (a button opens that service there).',
