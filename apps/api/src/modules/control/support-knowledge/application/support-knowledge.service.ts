@@ -154,8 +154,11 @@ export class SupportKnowledgeService {
       SUPPORT_KNOWLEDGE_REVIEW_SIGNAL_SETTING_KEY,
     );
     const cutoff = new Date(this.deps.clock.now().getTime() - 14 * 86_400_000);
-    const sources = await this.deps.repository.articleReviewSources(scope, cutoff);
-    if (sources.length < threshold) return rows;
+    const [sources, failedSteps] = await Promise.all([
+      this.deps.repository.articleReviewSources(scope, cutoff),
+      this.deps.repository.failedArticleStepObservations(scope, cutoff),
+    ]);
+    if (sources.length < threshold && failedSteps.length < threshold) return rows;
     // Use the same article set regardless of the visible filters. Each accepted reply can
     // corroborate at most one suggestion, even if several articles share an error or app.
     const allApproved = (
@@ -185,10 +188,26 @@ export class SupportKnowledgeService {
       suggestions.set(comparison.articleId, { count: (previous?.count ?? 0) + 1, at });
     }
     return rows.map((row) => {
+      if (row.state !== 'APPROVED' || !row.enabled) return row;
       const suggestion = suggestions.get(row.id);
-      return suggestion === undefined || suggestion.count < threshold
-        ? row
-        : { ...row, reviewSuggestion: suggestion };
+      const failures = failedSteps.filter(
+        ({ articleId, revision }) => articleId === row.id && revision === row.revision,
+      );
+      const count = new Set(failures.map(({ thread }) => thread)).size;
+      return {
+        ...row,
+        ...(suggestion === undefined || suggestion.count < threshold
+          ? {}
+          : { reviewSuggestion: suggestion }),
+        ...(count < threshold
+          ? {}
+          : {
+              failedStepReviewSuggestion: {
+                count,
+                at: new Date(Math.max(...failures.map(({ at }) => at.getTime()))),
+              },
+            }),
+      };
     });
   }
 

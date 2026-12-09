@@ -292,6 +292,9 @@ export const supportKnowledgeArticleViewSchema = z.object({
   reviewSuggestion: z
     .object({ count: z.number().int().positive(), at: z.iso.datetime() })
     .optional(),
+  failedStepReviewSuggestion: z
+    .object({ count: z.number().int().positive(), at: z.iso.datetime() })
+    .optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

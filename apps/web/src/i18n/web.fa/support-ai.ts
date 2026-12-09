@@ -596,6 +596,8 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sk_approve': 'تأیید',
   'web.sk_edit_approve': 'ویرایش و تأیید',
   'web.sk_edit_approve_hint': 'آنچه اینجا می‌نویسید منتشر می‌شود، نه متن پیشنهادی.',
+  'web.sk_review_failed_steps':
+    'پیشنهاد بازبینی پس از ناموفق بودن راهکار در {count} گفتگوی جداگانه',
   'web.sk_review_suggested': 'پیشنهاد بازبینی با {count} شاهد متفاوت در پاسخ‌های بررسی‌شده',
   'web.sk_related_review_article': 'مقالهٔ منتشرشدهٔ مرتبط',
   'web.sk_comparison_loading': 'در حال بررسی مقاله‌های مرتبط…',

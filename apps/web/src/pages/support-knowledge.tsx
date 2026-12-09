@@ -458,6 +458,14 @@ export function SupportKnowledgePage({
           ) : (
             row.reviewDue && <Badge tone="warn">{t('web.sk_review_due')}</Badge>
           )}
+          {row.failedStepReviewSuggestion && (
+            <Badge tone="warn">
+              {t('web.sk_review_failed_steps').replace(
+                '{count}',
+                row.failedStepReviewSuggestion.count.toLocaleString('fa-IR'),
+              )}
+            </Badge>
+          )}
         </span>
       ),
     },

@@ -288,6 +288,14 @@ export function articleView(row: KnowledgeArticleRecord): SupportKnowledgeArticl
             at: row.reviewSuggestion.at.toISOString(),
           },
         }),
+    ...(row.failedStepReviewSuggestion === undefined
+      ? {}
+      : {
+          failedStepReviewSuggestion: {
+            count: row.failedStepReviewSuggestion.count,
+            at: row.failedStepReviewSuggestion.at.toISOString(),
+          },
+        }),
     ...(row.reviewedAt === null
       ? {}
       : {

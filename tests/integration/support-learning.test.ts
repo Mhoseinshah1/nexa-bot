@@ -1257,6 +1257,78 @@ describe('controlled learning (TB8)', () => {
       version: created.version,
       reviewSuggestion: { count: 3, at: expect.any(Date) },
     });
+    const reports: Parameters<typeof c.businessConversations.recordMessage>[2][] = [];
+    for (const [index, revision] of [
+      created.revision,
+      created.revision,
+      created.revision,
+      created.revision + 1,
+    ].entries()) {
+      const chat = String(7000121 + index);
+      await db.execute(sql`
+        INSERT INTO customers (id, tenant_id, telegram_user_id, status)
+        VALUES (${c.ids.uuid()}, ${SEED_IDS.tenantA}, ${chat}, 'ACTIVE')
+      `);
+      const thread = await conversationWithReply(scopeA, BOT, support, chat, step);
+      const sentAt = c.clock.now();
+      const report = {
+        idempotencyKey: key('failure-reply'),
+        botInstanceId: BOT,
+        edited: false,
+        message: {
+          connectionId: `conn-${BOT}`,
+          chatId: chat,
+          chatType: 'private' as const,
+          messageId: 901,
+          fromUserId: chat,
+          senderBusinessBotId: null,
+          isFromOffline: false,
+          sentAt,
+          editedAt: null,
+          kind: 'TEXT' as const,
+          text: 'درست نشد',
+          photo: null,
+        },
+      };
+      reports.push(report);
+      await c.businessConversations.recordMessage(scopeA, system(), report);
+      const at = new Date(sentAt.getTime() - 1).toISOString();
+      const inserted = await db.execute(sql`
+        INSERT INTO support_troubleshooting_episodes (
+          id, tenant_id, customer_id, conversation_id, control_epoch, evidence, opened_at, last_activity_at
+        )
+        SELECT ${c.ids.uuid()}, b.tenant_id, b.customer_id, b.id, b.control_epoch,
+          jsonb_build_object(
+            'customerTurn', jsonb_build_object('messageId', m.id, 'businessVersion', m.content_version),
+            'steps', jsonb_build_array(jsonb_build_object(
+              'articleId', ${created.id}::uuid, 'revision', ${revision}::int,
+              'number', 1, 'author', 'STAFF', 'result', 'FAILED', 'recordedAt', ${at}::text
+            ))
+          ),
+          m.sent_at, clock_timestamp()
+        FROM business_conversations b JOIN business_messages m
+          ON m.tenant_id = b.tenant_id AND m.conversation_id = b.id
+        WHERE b.id = ${thread.conversationId} AND m.telegram_message_id = 901
+        RETURNING id
+      `);
+      expect(inserted.rows).toHaveLength(1);
+      expect((await read())?.failedStepReviewSuggestion?.count).toBe(index < 2 ? undefined : 3);
+    }
+    const originalFailure = reports[0]!;
+    await c.businessConversations.recordMessage(scopeA, system(), {
+      ...originalFailure,
+      idempotencyKey: key('edited-failure-reply'),
+      edited: true,
+      message: {
+        ...originalFailure.message,
+        text: 'وصل شد',
+        editedAt: new Date(originalFailure.message.sentAt.getTime() + 1000),
+      },
+    });
+    expect((await read())?.failedStepReviewSuggestion).toBeUndefined();
+    expect((await read())?.reviewSuggestion?.count).toBe(3);
+    expect(requests).toEqual([]);
+
     const settingKey = 'support.knowledge.review_signal_threshold';
     const current = await c.settingsService.get(tenantA, owner, settingKey);
     await c.settingsService.set(tenantA, owner, {

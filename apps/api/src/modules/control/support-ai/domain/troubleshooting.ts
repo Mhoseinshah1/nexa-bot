@@ -148,14 +148,22 @@ function observedStepResult(
     !(customerAt.getTime() > Date.parse(last.recordedAt))
   )
     return steps;
-  const response = text.replace(/[.!]+$/u, '').trim();
-  const result =
-    /^(?:نشد|درست نشد|وصل نشد|هنوز وصل نمیش(?:ه|ود)|باز(?:م| هم) قطع میش(?:ه|ود))$/u.test(response)
-      ? 'FAILED'
-      : /^(?:شد|(?:الان )?درست شد|وصل شد|کار کرد)$/u.test(response)
-        ? 'WORKED'
-        : null;
+  const result = recordedTroubleshootingStepResult(text);
   return result === null ? steps : [...steps.slice(0, -1), { ...last, result }];
+}
+
+/** A customer's direct answer to previously delivered advice. No sentiment inference. */
+export function recordedTroubleshootingStepResult(text: string): 'FAILED' | 'WORKED' | null {
+  if (text.length > 1500) return null;
+  const response = normalizePersian(text)
+    .replace(/\s+/gu, ' ')
+    .replace(/[.!]+$/u, '')
+    .trim();
+  if (
+    /^(?:نشد|درست نشد|وصل نشد|هنوز وصل نمیش(?:ه|ود)|باز(?:م| هم) قطع میش(?:ه|ود))$/u.test(response)
+  )
+    return 'FAILED';
+  return /^(?:شد|(?:الان )?درست شد|وصل شد|کار کرد)$/u.test(response) ? 'WORKED' : null;
 }
 
 function uniqueMatch<Key extends string>(catalogue: Record<Key, RegExp>, text: string) {

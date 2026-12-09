@@ -3,6 +3,8 @@ import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, ne, or, sql }
 import {
   SUPPORT_LEARNING_MAX_SOURCES,
   portableKnowledgeMetadataSchema,
+  isSystemContext,
+  supportTroubleshootingEvidenceSchema,
   type PortableKnowledgeMetadata,
   type ScopeContext,
   type SupportAiConfidence,
@@ -40,6 +42,7 @@ import {
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import { escapeLike } from '../../../../infrastructure/persistence/list-search.js';
+import { recordedTroubleshootingStepResult } from '../../support-ai/domain/troubleshooting.js';
 import { portableKnowledgeAllowsAutomaticReply } from '../domain/portable-knowledge.js';
 
 /** `pg_advisory_xact_lock` class of the learning enqueue ('LJ'), keyed by the tenant. */
@@ -69,6 +72,7 @@ export interface KnowledgeArticleRecord {
   readonly reviewedAt: Date | null;
   readonly reviewDueAt: Date | null;
   readonly reviewSuggestion?: { readonly count: number; readonly at: Date };
+  readonly failedStepReviewSuggestion?: { readonly count: number; readonly at: Date };
   readonly reviewedRevision: number | null;
   readonly reviewIntervalDays: number | null;
   readonly candidateId: string | null;
@@ -467,6 +471,75 @@ export class DrizzleSupportKnowledgeRepository {
       ORDER BY seen DESC, conversation_id, telegram_id LIMIT 250
     `);
     return result.rows.map(({ body, seen }) => ({ body, at: new Date(seen) }));
+  }
+
+  /** Return distinct, still verifiable failure observations for approved article revisions. */
+  async failedArticleStepObservations(scope: ScopeContext, cutoff: Date) {
+    if (isSystemContext(scope)) return [];
+    const tenantId = requireTenantId(scope);
+    const bot = scope.botInstanceId;
+    const since = cutoff.toISOString();
+    const result = await this.db.execute<{
+      thread_id: string;
+      evidence: unknown;
+      body: string;
+      observed_at: string;
+    }>(sql`
+      WITH recent AS MATERIALIZED (
+        SELECT tenant_id, customer_id, conversation_id, ticket_id, control_epoch, evidence
+        FROM support_troubleshooting_episodes
+        WHERE tenant_id = ${tenantId}::uuid AND last_activity_at >= ${since}::timestamptz
+          AND evidence ? 'steps' AND evidence ? 'customerTurn'
+        ORDER BY last_activity_at DESC, id DESC
+        LIMIT 250
+      ), verified AS (
+        SELECT 'BUSINESS:' || b.id::text AS thread_id, e.evidence, m.text AS body, m.sent_at AS observed_at
+        FROM recent e
+        JOIN business_conversations b ON b.tenant_id = e.tenant_id AND b.id = e.conversation_id
+          AND b.customer_id = e.customer_id AND b.control_epoch = e.control_epoch
+        JOIN business_messages m ON m.tenant_id = b.tenant_id AND m.conversation_id = b.id
+          AND m.id::text = e.evidence->'customerTurn'->>'messageId'
+          AND m.content_version::text = e.evidence->'customerTurn'->>'businessVersion'
+          AND m.origin = 'INBOUND' AND m.kind = 'TEXT'
+          AND m.deleted_at IS NULL AND m.text_purged_at IS NULL
+        WHERE (${bot}::uuid IS NULL OR b.bot_instance_id = ${bot}::uuid)
+          AND NOT EXISTS (
+            SELECT 1 FROM business_messages newer
+            WHERE newer.tenant_id = b.tenant_id AND newer.conversation_id = b.id
+              AND newer.origin = 'INBOUND'
+              AND (newer.sent_at, newer.telegram_message_id) > (m.sent_at, m.telegram_message_id)
+          )
+        UNION ALL
+        SELECT 'TICKET:' || t.id::text AS thread_id, e.evidence, m.body, m.created_at
+        FROM recent e
+        JOIN tickets t ON t.tenant_id = e.tenant_id AND t.id = e.ticket_id
+          AND t.customer_id = e.customer_id AND t.origin = 'BOT'
+        LEFT JOIN support_ai_ticket_holds h ON h.tenant_id = t.tenant_id AND h.ticket_id = t.id
+        JOIN ticket_messages m ON m.tenant_id = t.tenant_id AND m.ticket_id = t.id
+          AND m.id::text = e.evidence->'customerTurn'->>'messageId' AND m.sender_type = 'CUSTOMER'
+        WHERE e.control_epoch = coalesce(h.epoch, 0)
+          AND (${bot}::uuid IS NULL OR t.bot_instance_id = ${bot}::uuid)
+          AND NOT EXISTS (
+            SELECT 1 FROM ticket_messages newer WHERE newer.tenant_id = t.tenant_id
+              AND newer.ticket_id = t.id AND newer.sender_type = 'CUSTOMER' AND newer.seq > m.seq
+          )
+      )
+      SELECT thread_id, evidence, body, observed_at::text FROM verified
+      WHERE observed_at >= ${since}::timestamptz AND observed_at <= statement_timestamp()
+        AND length(body) BETWEEN 1 AND 1500
+    `);
+    return result.rows.flatMap(({ thread_id, evidence, body, observed_at }) => {
+      const row = supportTroubleshootingEvidenceSchema.safeParse(evidence);
+      const step = row.success ? row.data.steps?.at(-1) : undefined;
+      const at = new Date(observed_at);
+      if (
+        step?.result !== 'FAILED' ||
+        at.getTime() <= Date.parse(step.recordedAt) ||
+        recordedTroubleshootingStepResult(body) !== 'FAILED'
+      )
+        return [];
+      return [{ articleId: step.articleId, revision: step.revision, thread: thread_id, at }];
+    });
   }
 
   async findArticle(
