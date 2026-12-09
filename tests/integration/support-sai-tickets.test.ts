@@ -68,7 +68,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   let calls: number;
   let builtFor: (string | null)[];
   let flags: AutoContextFlags;
-  let tools: { actions: boolean; label: boolean; feedback: boolean };
+  let tools: { actions: boolean; label: boolean; feedback: boolean; followupInvite?: boolean };
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
   let contextJson: string;
   let aliasLabels: Map<string, string>;
@@ -1100,6 +1100,31 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       { outcome: 'sent', tool_action: 'PAYMENT_STATUS' },
     ]);
     expect(await aiMessages(ticketId)).toHaveLength(1);
+  });
+
+  it('invites a bare ticket follow-up without a provider call or a hold', async () => {
+    await enable();
+    tools = { ...tools, followupInvite: true };
+    const ticketId = await run('یه سؤال دیگه دارم');
+
+    expect(await jobs(ticketId)).toMatchObject([{ outcome: 'sent_clarifying' }]);
+    expect((await aiMessages(ticketId))[0]?.body).toContain('سؤال بعدی‌تان را همین‌جا بپرسید');
+    expect(await hold(ticketId)).toBeUndefined();
+    expect(calls).toBe(0);
+  });
+
+  it('answers a stated ticket follow-up after a model attempts to discard it', async () => {
+    await enable();
+    tools = { ...tools, followupInvite: true };
+    const ticketId = await run(
+      'ممنون، یه سؤال دیگه دارم: چرا اتصال قطع می‌شود؟',
+      { ...answer, decision: 'NO_ACTION', replyText: '' },
+      answer,
+    );
+
+    expect(await jobs(ticketId)).toMatchObject([{ outcome: 'sent' }]);
+    expect((await aiMessages(ticketId))[0]?.body).toContain(answer.replyText);
+    expect(calls).toBe(2);
   });
 
   it('with the tools off the same answer is a hard handoff, as before', async () => {

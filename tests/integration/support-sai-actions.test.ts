@@ -106,7 +106,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   let outputs: Record<string, unknown>[];
   let calls: number;
   let flags: AutoContextFlags;
-  let tools: { actions: boolean; label: boolean; feedback: boolean };
+  let tools: { actions: boolean; label: boolean; feedback: boolean; followupInvite?: boolean };
   let trialEligible: boolean;
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
   let contextJson: string;
@@ -435,6 +435,41 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   });
 
   // --- get_subscription_link ----------------------------------------------------------------
+
+  it('invites a bare Business follow-up without sending another request to a provider', async () => {
+    tools = { ...tools, followupInvite: true };
+    const id = await turn('ممنون، یه سؤال دیگه دارم');
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent_clarifying']);
+    expect(transport.sent[0]?.text).toContain('سؤال بعدی‌تان را همین‌جا بپرسید');
+    expect(calls).toBe(0);
+    expect((await conversation(id)).state).toBe('AI_ACTIVE');
+  });
+
+  it('answers a stated Business follow-up after rejecting an incorrect silent response', async () => {
+    tools = { ...tools, followupInvite: true };
+    const connection = {
+      ...reply,
+      topic: 'CONNECTION_TROUBLESHOOTING',
+      replyText: 'برای شروع نام برنامه و متن خطا را بگویید.',
+      factRefs: [],
+    };
+    const id = await turn(
+      'یه سؤال دیگه: چرا برنامه خطای اتصال می‌دهد؟',
+      {
+        ...connection,
+        decision: 'NO_ACTION',
+        replyText: '',
+      },
+      connection,
+    );
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent']);
+    expect(transport.sent[0]?.text).toContain(connection.replyText);
+    expect(calls).toBe(2);
+  });
 
   it('sends a linked customer their own link, logged by service username, with the human and 👍/👎 buttons bound to the row', async () => {
     const service = await liveService();

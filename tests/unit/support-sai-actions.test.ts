@@ -22,6 +22,7 @@ import {
 import {
   autoHumanRequestGuard,
   autoPreflight,
+  followUpQuestionOf,
   moneyMatterOf,
 } from '../../apps/api/src/modules/control/support-ai/domain/auto-reply-guards';
 import {
@@ -359,6 +360,20 @@ describe('explicit human requests', () => {
     "Please don't transfer me to a human agent",
   ])('does not interpret a mention or negation as a request: %s', (text) => {
     expect(autoHumanRequestGuard([text])).toEqual({ pass: true });
+  });
+});
+
+describe('follow-up questions', () => {
+  it.each([
+    ['یه سؤال دیگه دارم', 'INVITE'],
+    ['ممنون، یک سؤال جدید هم دارم.', 'INVITE'],
+    ['I have one more question.', 'INVITE'],
+    ['یه سؤال دیگه: چطور تمدید کنم؟', 'STATED'],
+    ['یه سؤال دیگه دارم. چرا اتصال قطع میشه؟', 'STATED'],
+    ['مرسی بازم قطع میشه', null],
+    ['مرسی حل شد', null],
+  ])('classifies %s independently from the earlier outcome', (text, result) => {
+    expect(followUpQuestionOf(text)).toBe(result);
   });
 });
 
