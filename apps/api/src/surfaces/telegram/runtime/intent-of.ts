@@ -186,6 +186,7 @@ import {
   TICKET_CLOSE_ASK_CALLBACK_PREFIX,
   TICKET_CLOSE_CALLBACK_PREFIX,
   TICKET_REOPEN_CALLBACK_PREFIX,
+  TICKET_FOLLOW_UP_CALLBACK_PREFIX,
   TICKET_NEW_CALLBACK_DATA,
   TICKET_REPLY_CALLBACK_PREFIX,
   TICKET_VIEW_CALLBACK_PREFIX,
@@ -1880,6 +1881,7 @@ function ticketCallbackCommand(data: string, id: string | null): BotCommand | nu
     [TICKET_CLOSE_ASK_CALLBACK_PREFIX, 'TICKET_CLOSE_ASK'],
     [TICKET_CLOSE_CALLBACK_PREFIX, 'TICKET_CLOSE'],
     [TICKET_REOPEN_CALLBACK_PREFIX, 'TICKET_REOPEN'],
+    [TICKET_FOLLOW_UP_CALLBACK_PREFIX, 'TICKET_FOLLOW_UP'],
   ];
   for (const [prefix, intent] of routes) {
     if (data.startsWith(prefix)) return callbackCommand(intent, data.slice(prefix.length), id);

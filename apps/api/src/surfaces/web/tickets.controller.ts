@@ -117,6 +117,9 @@ export class TicketsController {
       ticket: {
         ...toSummary(found.item, await this.labels(scope, actor, [found.item.ticket])),
         origin: found.item.ticket.origin,
+        ...(found.previousTicketId === undefined
+          ? {}
+          : { previousTicketId: found.previousTicketId }),
       },
       escalations: found.escalations.map((escalation) => ({
         conversationId: escalation.conversationId,

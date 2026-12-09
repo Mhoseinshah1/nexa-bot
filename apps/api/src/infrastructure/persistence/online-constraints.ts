@@ -6,6 +6,8 @@ const constraints = [
   ['ticket_messages', 'ticket_messages_intent_version_check'],
   ['ticket_messages', 'ticket_messages_system_event_check'],
   ['tickets', 'tickets_resolution_signal_check'],
+  ['customer_text_captures', 'customer_text_captures_previous_ticket_check'],
+  ['tickets', 'tickets_previous_not_self'],
   ['support_ai_runs', 'support_ai_runs_cache_accounting_check'],
   ['support_ai_runs', 'support_ai_runs_usage_source_check'],
   ['support_ai_runs', 'support_ai_runs_channel_check'],

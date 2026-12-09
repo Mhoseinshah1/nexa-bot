@@ -1321,6 +1321,26 @@ describe('WP-A7 — support tickets', () => {
       sql`UPDATE tickets SET closed_at = NOW() - INTERVAL '8 days' WHERE id = ${ticketId}`,
     );
     expect((await handle(tap(`tku:${ticketId}`))).replyKey).toBe('bot.ticket.already_closed');
+    expect(callbacksOf(lastSent())).toContain(`tkf:${ticketId}`);
+    expect((await handle(tap(`tkf:${ticketId}`, OTHER_TG))).replyKey).toBe('bot.ticket.not_found');
+    expect((await handle(tap(`tkf:${ticketId}`))).replyKey).toBe('bot.ticket.message_prompt');
+    const followUpMessage = text('مشکل قبلی دوباره پیش آمد');
+    await handle(followUpMessage);
+    const [followUp] = await rows<{ id: string; status: string }>(sql`
+      SELECT id, status FROM tickets WHERE previous_ticket_id = ${ticketId}
+    `);
+    expect(followUp?.status).toBe('OPEN');
+    await handle(followUpMessage);
+    expect(
+      await count(sql`SELECT count(*)::int AS n FROM tickets
+      WHERE previous_ticket_id = ${ticketId}`),
+    ).toBe(1);
+    expect((await web.controller.detail(web.request, followUp!.id)).ticket.previousTicketId).toBe(
+      ticketId,
+    );
+    await handle(tap(`tkv:${followUp!.id}`));
+    expect(callbacksOf(lastSent())).toContain(`tkv:${ticketId}`);
+    expect((await web.controller.detail(web.request, ticketId)).ticket.status).toBe('CLOSED');
   });
 
   it('reads a future system event and renders a generic Telegram label', async () => {

@@ -325,6 +325,7 @@ export const BOT_INTENTS = [
   'TICKET_CLOSE_ASK',
   'TICKET_CLOSE',
   'TICKET_REOPEN',
+  'TICKET_FOLLOW_UP',
   /*
    * PR-2, «درخواست نمایندگی» (customer side): the main-menu button, a step of the application
    * (`targetId` is the draft, `secondaryId` the action), and the applicant's «پاسخ».

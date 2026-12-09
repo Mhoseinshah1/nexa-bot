@@ -1325,6 +1325,7 @@ export function TicketDetailPage({
 /** What the ticket is and when: its state and priority stand beside the title above. */
 function TicketSummaryCard({ detail }: { detail: TicketDetailResponse }) {
   const { ticket } = detail;
+  const onLink = useLinkHandler();
   return (
     <Card title={t('web.ticket_summary')}>
       <KV
@@ -1340,6 +1341,20 @@ function TicketSummaryCard({ detail }: { detail: TicketDetailResponse }) {
           ],
           [t('web.ticket_created_at'), formatTimestamp(ticket.createdAt)],
           [t('web.ticket_last_message'), formatTimestamp(ticket.lastMessageAt)],
+          ...(ticket.previousTicketId === undefined
+            ? []
+            : [
+                [
+                  t('web.ticket_previous'),
+                  <a
+                    key="previous-ticket"
+                    href={`/tickets/${encodeURIComponent(ticket.previousTicketId)}`}
+                    onClick={onLink}
+                  >
+                    {t('web.ticket_previous_open')}
+                  </a>,
+                ] satisfies [ReactNode, ReactNode],
+              ]),
           [
             t('web.ticket_closed_at'),
             ticket.closedAt === null ? <Dash key="c" /> : formatTimestamp(ticket.closedAt),

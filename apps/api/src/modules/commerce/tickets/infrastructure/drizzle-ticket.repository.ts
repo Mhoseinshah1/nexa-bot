@@ -144,6 +144,7 @@ function toTicket(row: TicketRow): TicketRecord {
     orderId: row.orderId,
     paymentId: row.paymentId,
     openingKey: row.openingKey,
+    ...(row.previousTicketId === null ? {} : { previousTicketId: row.previousTicketId }),
     origin: row.origin as TicketOrigin,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -260,6 +261,7 @@ export class DrizzleTicketRepository implements TicketRepository {
       readonly categoryTitle: string;
       readonly subject: string | null;
       readonly openingKey: string;
+      readonly previousTicketId?: string;
       readonly origin?: TicketOrigin;
       /** Round 9, C5: the creating actor's surface; absent writes null (unknown). */
       readonly sourceSurface?: SourceSurface;
@@ -281,6 +283,7 @@ export class DrizzleTicketRepository implements TicketRepository {
         status: 'OPEN',
         priority: 'NORMAL',
         openingKey: input.openingKey,
+        previousTicketId: input.previousTicketId ?? null,
         origin: input.origin ?? 'BOT',
         sourceSurface: input.sourceSurface ?? null,
         createdAt: input.now,

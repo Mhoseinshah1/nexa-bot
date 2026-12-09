@@ -194,6 +194,7 @@ export const tickets = pgTable(
     serviceId: uuid('service_id'),
     orderId: uuid('order_id'),
     paymentId: uuid('payment_id'),
+    previousTicketId: uuid('previous_ticket_id'),
     /**
      * The key of the update that opened it. Unique for ever, so a redelivered update
      * answers with this ticket and never opens a second.
@@ -229,6 +230,7 @@ export const tickets = pgTable(
       'tickets_source_surface_check',
       sql`source_surface IS NULL OR ${enumCheck('source_surface', SOURCE_SURFACES)}`,
     ),
+    check('tickets_previous_not_self', sql`previous_ticket_id IS NULL OR previous_ticket_id <> id`),
     unique('tickets_tenant_id_key').on(table.tenantId, table.id),
     unique('tickets_opening_key').on(table.tenantId, table.openingKey),
     /** The inbox: newest first, under a keyset on the immutable `(created_at, id)`. */

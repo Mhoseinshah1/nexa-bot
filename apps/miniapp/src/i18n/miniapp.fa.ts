@@ -259,6 +259,7 @@ export const MINIAPP_FA = {
 
   'miniapp.support_title': 'پشتیبانی',
   'miniapp.support_new_ticket': 'تیکت جدید',
+  'miniapp.ticket_previous': 'مشاهدهٔ تیکت قبلی',
   'miniapp.support_tab_tickets': 'تیکت‌های من',
   'miniapp.support_tab_faq': 'سؤالات متداول',
   'miniapp.support_no_tickets': 'هنوز تیکتی ثبت نکرده‌اید.',

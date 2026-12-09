@@ -391,12 +391,30 @@ export class MiniAppAccountController {
     @Req() request: FastifyRequest,
     @Body() body: unknown,
   ): Promise<MiniAppTicketDetail> {
+    return this.ticketOpening(request, body);
+  }
+
+  @Post(MINIAPP_ROUTES.ticketFollowUp)
+  async followUpTicket(
+    @Req() request: FastifyRequest,
+    @Param('ticketId') previousTicketId: string,
+    @Body() body: unknown,
+  ): Promise<MiniAppTicketDetail> {
+    return this.ticketOpening(request, body, previousTicketId);
+  }
+
+  private async ticketOpening(
+    request: FastifyRequest,
+    body: unknown,
+    previousTicketId?: string,
+  ): Promise<MiniAppTicketDetail> {
     const call = await miniAppCall(this.container, request, { gated: true });
     const input = parseWith(miniAppTicketCreateRequestSchema, body);
     const posted = await this.container.tickets.openByCustomer(call.context.scope, call.actor, {
       customerId: call.context.customer.id,
       botInstanceId: call.context.botInstanceId,
       categoryId: input.categoryId,
+      ...(previousTicketId === undefined ? {} : { previousTicketId }),
       text: input.text,
       file: null,
       idempotencyKey: miniAppKey(request, call, 'ticket-open'),
@@ -533,6 +551,8 @@ export class MiniAppAccountController {
     return {
       ...ticketSummary(found.ticket),
       ...(found.canReopen ? { canReopen: true } : {}),
+      ...(found.canFollowUp ? { canFollowUp: true } : {}),
+      ...(found.previousTicketId === undefined ? {} : { previousTicketId: found.previousTicketId }),
       messages,
       ...(systemUpdates.length === 0 ? {} : { systemUpdates }),
     };

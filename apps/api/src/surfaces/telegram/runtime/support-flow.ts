@@ -12,6 +12,7 @@ import {
   TICKET_CLOSE_ASK_CALLBACK_PREFIX,
   TICKET_CLOSE_CALLBACK_PREFIX,
   TICKET_REOPEN_CALLBACK_PREFIX,
+  TICKET_FOLLOW_UP_CALLBACK_PREFIX,
 } from './callbacks.js';
 import type { PendingReply } from './replies.js';
 import {
@@ -79,12 +80,23 @@ function ticketReopenButton(ticketId: string) {
   return { ...inlineLabel('tickets.reopen'), data: `${TICKET_REOPEN_CALLBACK_PREFIX}${ticketId}` };
 }
 
-export function ticketAlreadyClosed(reopenableTicketId?: string): PendingReply {
+function ticketFollowUpButton(ticketId: string): CustomerButton {
+  return { ...inlineLabel('tickets.new'), data: `${TICKET_FOLLOW_UP_CALLBACK_PREFIX}${ticketId}` };
+}
+
+export function ticketAlreadyClosed(
+  reopenableTicketId?: string,
+  followUpTicketId?: string,
+): PendingReply {
   return {
     key: 'bot.ticket.already_closed',
     values: {},
     buttons: [
-      reopenableTicketId === undefined ? newTicketButton() : ticketReopenButton(reopenableTicketId),
+      reopenableTicketId !== undefined
+        ? ticketReopenButton(reopenableTicketId)
+        : followUpTicketId !== undefined
+          ? ticketFollowUpButton(followUpTicketId)
+          : newTicketButton(),
       ticketsButton(),
     ],
     orderId: null,
@@ -132,6 +144,33 @@ export async function ticketTurn(
       return id === null
         ? null
         : ticketClose(rt, scope, actor, desk, customer, input.botInstanceId, id);
+    case 'TICKET_FOLLOW_UP': {
+      if (id === null) return null;
+      const previous = await desk.service.customerTicket(
+        scope,
+        customer.id,
+        input.botInstanceId,
+        id,
+        1,
+      );
+      if (previous === null) return ticketNotFound();
+      if (!previous.canFollowUp)
+        return ticketView(rt, scope, desk, customer, input.botInstanceId, id);
+      const categories = await desk.categories.activeForCustomer(scope);
+      const category =
+        categories.find((one) => one.id === previous.ticket.categoryId) ?? categories[0];
+      if (category === undefined) return ticketNew(rt, scope, desk, customer, input.botInstanceId);
+      return ticketCategory(
+        rt,
+        scope,
+        actor,
+        desk,
+        customer,
+        category.id,
+        input,
+        previous.ticket.id,
+      );
+    }
     case 'TICKET_REOPEN':
       if (id === null) return null;
       try {
@@ -145,8 +184,17 @@ export async function ticketTurn(
       } catch (error) {
         if (isNexaError(error) && error.code === TICKET_ERROR_CODES.TICKET_NOT_FOUND)
           return ticketNotFound();
-        if (isNexaError(error) && error.code === TICKET_ERROR_CODES.TICKET_CLOSED)
-          return ticketAlreadyClosed();
+        if (isNexaError(error) && error.code === TICKET_ERROR_CODES.TICKET_CLOSED) {
+          const found = await desk.service.customerTicket(
+            scope,
+            customer.id,
+            input.botInstanceId,
+            id,
+            1,
+          );
+          if (found === null) return ticketNotFound();
+          return ticketAlreadyClosed(undefined, found.canFollowUp ? id : undefined);
+        }
         return refusal(error);
       }
     default:
@@ -238,6 +286,7 @@ export async function ticketCategory(
     readonly botInstanceId: BotInstanceId;
     readonly update?: unknown;
   },
+  previousTicketId?: string,
 ): Promise<PendingReply> {
   const category = (await desk.categories.activeForCustomer(scope)).find(
     (candidate) => candidate.id === categoryId,
@@ -252,6 +301,7 @@ export async function ticketCategory(
       customerId: customer.id,
       purpose: 'TICKET_NEW_MESSAGE',
       subjectId: category.id,
+      ...(previousTicketId === undefined ? {} : { previousTicketId }),
       // A window reads only messages sent after the tap that opened it.
       ...(updateId === undefined ? {} : { openedUpdateId: updateId }),
     });
@@ -312,7 +362,14 @@ export async function ticketView(
               data: `${TICKET_CLOSE_ASK_CALLBACK_PREFIX}${ticket.id}`,
             },
           ]
-        : [found.canReopen ? ticketReopenButton(ticket.id) : newTicketButton()]),
+        : [
+            found.canReopen
+              ? ticketReopenButton(ticket.id)
+              : found.canFollowUp
+                ? ticketFollowUpButton(ticket.id)
+                : newTicketButton(),
+          ]),
+      ...(found.previousTicketId === undefined ? [] : [ticketViewButton(found.previousTicketId)]),
       ticketsButton(),
     ],
     orderId: null,
@@ -342,7 +399,10 @@ export async function ticketReplyOpen(
   );
   if (found === null) return ticketNotFound();
   if (found.ticket.status === 'CLOSED')
-    return ticketAlreadyClosed(found.canReopen ? found.ticket.id : undefined);
+    return ticketAlreadyClosed(
+      found.canReopen ? found.ticket.id : undefined,
+      found.canFollowUp ? found.ticket.id : undefined,
+    );
   const updateId = updateIdOf(input.update);
   try {
     await rt.deps.captures.open(scope, actor, {
@@ -506,6 +566,7 @@ export async function ticketSubmit(
       customerId: customer.id,
       purpose: capture.purpose,
       subjectId,
+      ...(capture.previousTicketId == null ? {} : { previousTicketId: capture.previousTicketId }),
       ...(updateId === undefined ? {} : { openedUpdateId: updateId }),
     });
   try {
@@ -514,6 +575,7 @@ export async function ticketSubmit(
         customerId: customer.id,
         botInstanceId: input.botInstanceId,
         categoryId: subjectId,
+        ...(capture.previousTicketId == null ? {} : { previousTicketId: capture.previousTicketId }),
         text,
         file,
         // The update that carried the message: a redelivery opens nothing new.

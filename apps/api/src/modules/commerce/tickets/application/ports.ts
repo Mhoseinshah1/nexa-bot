@@ -71,6 +71,7 @@ export interface TicketRecord {
   readonly orderId: string | null;
   readonly paymentId: string | null;
   readonly openingKey: string;
+  readonly previousTicketId?: string;
   /** TB7: `BOT`, or `BUSINESS_CHAT` when the support agent escalated a business chat. */
   readonly origin: TicketOrigin;
   readonly createdAt: Date;
@@ -255,6 +256,7 @@ export interface TicketRepository {
       readonly categoryTitle: string;
       readonly subject: string | null;
       readonly openingKey: string;
+      readonly previousTicketId?: string;
       /** Defaults to `BOT`. */
       readonly origin?: TicketOrigin;
       /** Round 9, C5: the creating actor's surface; absent writes null (unknown). */

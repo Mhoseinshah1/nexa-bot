@@ -99,6 +99,7 @@ export class CustomerCaptureService {
       readonly customerId: UserId;
       readonly purpose: CustomerCapturePurpose;
       readonly subjectId: string | null;
+      readonly previousTicketId?: string;
       /** The update that opened it: a refund-reason window reads only newer ones (round 8). */
       readonly openedUpdateId?: bigint;
       /** Package D: the volume a `CUSTOM_SERVICE_DAYS` window carries. */
@@ -116,6 +117,7 @@ export class CustomerCaptureService {
       customerId: input.customerId,
       purpose: input.purpose,
       subjectId: input.subjectId,
+      ...(input.previousTicketId === undefined ? {} : { previousTicketId: input.previousTicketId }),
       ...(input.customVolumeUnits === undefined
         ? {}
         : { customVolumeUnits: input.customVolumeUnits.toString() }),
@@ -147,6 +149,7 @@ export class CustomerCaptureService {
           customerId: input.customerId,
           purpose: input.purpose,
           subjectId: input.subjectId,
+          previousTicketId: input.previousTicketId ?? null,
           openedAt: now,
           expiresAt: new Date(now.getTime() + CUSTOMER_TEXT_CAPTURE_TTL_MS),
           openedUpdateId: input.openedUpdateId ?? null,

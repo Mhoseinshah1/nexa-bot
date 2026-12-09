@@ -762,7 +762,10 @@ export const ticketEscalationViewSchema = z.object({
 export type TicketEscalationView = z.infer<typeof ticketEscalationViewSchema>;
 
 export const ticketDetailResponseSchema = z.object({
-  ticket: ticketSummarySchema.extend({ origin: z.enum(TICKET_ORIGINS) }),
+  ticket: ticketSummarySchema.extend({
+    origin: z.enum(TICKET_ORIGINS),
+    previousTicketId: uuidV7Schema.optional(),
+  }),
   /** TB7: the business-chat handoffs attached to this ticket, newest first. */
   escalations: z.array(ticketEscalationViewSchema),
   messages: z.array(ticketMessageViewSchema),

@@ -292,6 +292,8 @@ export const WEB_FA_SUPPORT = {
   'web.ticket_resolution_confirmed': 'رفع مشکل به تأیید مشتری',
   'web.ticket_records_disagree': 'وضعیت ثبت‌شده نیاز به بررسی دارد',
   'web.ticket_keep_open': 'باز نگه داشتن',
+  'web.ticket_previous': 'تیکت قبلی',
+  'web.ticket_previous_open': 'مشاهدهٔ گفتگو',
   'web.ticket_keep_open_set': 'باز بماند',
   'web.ticket_keep_open_remove': 'برداشتن علامت باز بماند',
   'web.ticket_system_reopened': 'پشتیبانی تیکت را دوباره باز کرد',

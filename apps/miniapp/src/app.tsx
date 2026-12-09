@@ -46,7 +46,7 @@ export type Route =
   | { readonly name: 'referral' }
   | { readonly name: 'trial' }
   | { readonly name: 'support' }
-  | { readonly name: 'ticket-new' }
+  | { readonly name: 'ticket-new'; readonly previousTicketId?: string }
   | { readonly name: 'ticket'; readonly ticketId: string }
   | { readonly name: 'apps' }
   | { readonly name: 'notifications' };
@@ -208,7 +208,7 @@ export function App() {
           {route.name === 'referral' && <Referral />}
           {route.name === 'trial' && <Trial />}
           {route.name === 'support' && <Support />}
-          {route.name === 'ticket-new' && <NewTicket />}
+          {route.name === 'ticket-new' && <NewTicket previousTicketId={route.previousTicketId} />}
           {route.name === 'ticket' && <Ticket ticketId={route.ticketId} />}
           {route.name === 'apps' && <Apps />}
           {route.name === 'notifications' && <Notifications />}

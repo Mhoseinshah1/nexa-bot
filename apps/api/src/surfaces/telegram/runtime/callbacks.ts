@@ -1022,3 +1022,4 @@ export function decodeTransferConfirm(data: string): {
 }
 
 export const TICKET_REOPEN_CALLBACK_PREFIX = 'tku:';
+export const TICKET_FOLLOW_UP_CALLBACK_PREFIX = 'tkf:';

@@ -131,6 +131,7 @@ export interface TicketDetail {
   readonly item: TicketListItem;
   readonly messages: readonly TicketMessageListItem[];
   readonly customer: CustomerRecord | null;
+  readonly previousTicketId?: string;
   /** TB7: the business-chat handoffs attached to it, newest first. */
   readonly escalations: Awaited<ReturnType<TicketEscalationReader['forTicket']>>;
 }
@@ -407,6 +408,7 @@ export class TicketService {
       readonly customerId: UserId;
       readonly botInstanceId: BotInstanceId;
       readonly categoryId: string;
+      readonly previousTicketId?: string;
       readonly text: string | null;
       readonly file: InboundTicketFile | null;
       readonly idempotencyKey: string;
@@ -449,6 +451,9 @@ export class TicketService {
           op: 'open',
           customerId: input.customerId,
           categoryId: input.categoryId,
+          ...(input.previousTicketId === undefined
+            ? {}
+            : { previousTicketId: input.previousTicketId }),
           body: content.body,
           file: content.attachment?.fileUniqueId ?? null,
         });
@@ -466,6 +471,22 @@ export class TicketService {
         }
         /* istanbul ignore next -- refused above whenever there is no replay. */
         if (category === null) throw this.notFound();
+        const previous =
+          input.previousTicketId === undefined
+            ? null
+            : await this.ownedForUpdate(
+                scope,
+                input.customerId,
+                input.botInstanceId,
+                input.previousTicketId,
+                tx,
+              );
+        if (
+          previous !== null &&
+          (await this.customerContinuation(scope, previous, tx)) !== 'FOLLOW_UP'
+        ) {
+          throw this.notFound();
+        }
         const open = await this.deps.tickets.countActiveForCustomer(
           scope,
           input.customerId,
@@ -490,6 +511,7 @@ export class TicketService {
             categoryTitle: category.title,
             subject: ticketSubjectOf(content.body),
             openingKey: input.idempotencyKey,
+            ...(previous === null ? {} : { previousTicketId: previous.id }),
             // Round 9, C5: «منبع: مینی‌اپ» for a ticket the mini app opened.
             sourceSurface: actor.surface,
             now,
@@ -541,6 +563,7 @@ export class TicketService {
               categoryId: ticket.categoryId,
               messageId: message.id,
               attachment: message.attachment?.kind ?? null,
+              ...(previous === null ? {} : { previousTicketId: previous.id }),
             },
             result: 'SUCCESS',
           },
@@ -704,7 +727,7 @@ export class TicketService {
           );
           return { ticket, changed: false };
         }
-        if (!(await this.customerCanReopen(scope, ticket, tx))) throw this.closed();
+        if ((await this.customerContinuation(scope, ticket, tx)) !== 'REOPEN') throw this.closed();
         if (
           (await this.deps.tickets.countActiveForCustomer(
             scope,
@@ -743,18 +766,18 @@ export class TicketService {
     );
   }
 
-  private async customerCanReopen(
+  private async customerContinuation(
     scope: TenantContext,
     ticket: TicketRecord,
     tx?: TransactionScope,
-  ): Promise<boolean> {
+  ): Promise<'REOPEN' | 'FOLLOW_UP' | null> {
     if (ticket.status !== 'CLOSED' || ticket.source !== 'NEXA' || ticket.closedAt === null)
-      return false;
+      return null;
     const window = (await this.deps.intentRouting?.reopenWindowDays(scope, tx)) ?? 0;
-    return (
-      window > 0 &&
-      this.deps.clock.now().getTime() <= ticket.closedAt.getTime() + window * 86_400_000
-    );
+    if (window <= 0) return null;
+    return this.deps.clock.now().getTime() <= ticket.closedAt.getTime() + window * 86_400_000
+      ? 'REOPEN'
+      : 'FOLLOW_UP';
   }
 
   async setKeepOpen(
@@ -909,6 +932,8 @@ export class TicketService {
     readonly messages: readonly TicketMessageRecord[];
     readonly messageCount: number;
     readonly canReopen: boolean;
+    readonly canFollowUp: boolean;
+    readonly previousTicketId?: string;
     /** Which of `messages` carry a file from support (HF-A7). */
     readonly filed: ReadonlySet<string>;
   } | null> {
@@ -923,13 +948,29 @@ export class TicketService {
       return null;
     }
     const latest = await this.deps.tickets.latestMessages(scope, ticket.id, messageCount);
+    const continuation = await this.customerContinuation(scope, ticket);
+    const previous = await this.previousTicket(scope, ticket);
     return {
       ticket,
       messages: latest.messages,
       messageCount: latest.messageCount,
-      canReopen: await this.customerCanReopen(scope, ticket),
+      canReopen: continuation === 'REOPEN',
+      canFollowUp: continuation === 'FOLLOW_UP',
+      ...(previous === null ? {} : { previousTicketId: previous.id }),
       filed: latest.filed,
     };
+  }
+
+  private async previousTicket(
+    scope: TenantContext,
+    ticket: TicketRecord,
+  ): Promise<TicketRecord | null> {
+    if (ticket.previousTicketId === undefined) return null;
+    const previous = await this.deps.tickets.findById(scope, ticket.previousTicketId);
+    return previous?.customerId === ticket.customerId &&
+      previous.botInstanceId === ticket.botInstanceId
+      ? previous
+      : null;
   }
 
   /**
@@ -1093,11 +1134,12 @@ export class TicketService {
     await this.deps.guard.check(scope, actor, TICKETS_VIEW_PERMISSION);
     const item = await this.deps.tickets.findListItem(scope, this.ticketIdOf(ticketId));
     if (item === null) throw this.notFound();
-    const [messages, customer, escalations, seesChats] = await Promise.all([
+    const [messages, customer, escalations, seesChats, previous] = await Promise.all([
       this.deps.tickets.messagesOf(scope, item.ticket.id),
       this.deps.customers.findById(scope, item.ticket.customerId),
       this.deps.escalations.forTicket(scope, item.ticket.id, 20),
       this.deps.guard.has(scope, actor, BUSINESS_CHATS_VIEW_PERMISSION),
+      this.previousTicket(scope, item.ticket),
     ]);
     // TB7: the AI's note is a summary of the customer's Telegram Business conversation, so it is
     // the conversation's to show: `tickets.view` alone sees that a handoff happened and why,
@@ -1107,6 +1149,7 @@ export class TicketService {
       item,
       messages,
       customer,
+      ...(previous === null ? {} : { previousTicketId: previous.id }),
       escalations: seesChats
         ? escalations
         : escalations.map((escalation) => ({
