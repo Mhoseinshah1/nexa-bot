@@ -108,11 +108,14 @@ export function describePriorSupportImage(note: ImageNoteDescription): string {
 export function reusablePriorImageDescription(
   note: ImageNoteDescription,
   knownValues: readonly string[],
+  approvedAppNames: readonly string[],
 ): string | null {
-  const normalized = note.text.normalize('NFKC').replace(/\u200c/gu, ' ');
-  if (normalized.length > 300 || !observedError.test(normalized) || instruction.test(normalized))
-    return null;
-  const screened = screenProviderText(normalized, knownValues);
-  if (screened.detected || unsafeShape.test(screened.text)) return null;
-  return describePriorSupportImage(note);
+  const ref = 'I1';
+  const [validated] = validateImageNotes(
+    [{ ref, text: note.text }],
+    [{ ref, messageId: note.messageId, contentVersion: note.contentVersion }],
+    knownValues,
+    approvedAppNames,
+  );
+  return validated === undefined ? null : describePriorSupportImage(validated);
 }

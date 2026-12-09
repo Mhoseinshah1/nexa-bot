@@ -153,8 +153,12 @@ describe('screened Business image note storage', () => {
       uow.run(tenantA, (tx) => repo.read(tenantA, source, current, tx, reuse));
     const prior = await readIn(window);
     expect(prior).toMatchObject({ messageId, contentVersion: 1 });
-    expect(reusablePriorImageDescription(prior!, [])).toMatch(/untrusted descriptive data.*403/u);
-    expect(reusablePriorImageDescription(prior!, ['v2rayNG'])).toBeNull();
+    expect(reusablePriorImageDescription(prior!, [], ['v2rayNG'])).toMatch(
+      /untrusted descriptive data.*403/u,
+    );
+    expect(reusablePriorImageDescription(prior!, ['v2rayNG'], ['v2rayNG'])).toBeNull();
+    expect(reusablePriorImageDescription(prior!, ['ray'], ['v2rayNG'])).toBeNull();
+    expect(reusablePriorImageDescription(prior!, [], [])).not.toContain('v2rayNG');
     expect(await readIn({ ...window, controlEpoch: 2 })).toBeNull();
     expect(await readIn({ ...window, sourceTurnAt: now })).toBeNull();
     expect(await readIn({ ...window, openedAt: new Date(now.getTime() + 1) })).toBeNull();
