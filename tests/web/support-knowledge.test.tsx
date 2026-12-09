@@ -368,7 +368,7 @@ describe('the learning-candidate queue', () => {
     });
     expect(calls(api, 'GET', '/comparison')).toHaveLength(0);
     await screen.findByText('پیشنهاد: اتصال در اندروید');
-    fireEvent.click(screen.getByRole('button', { name: t('web.sk_edit_approve') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
     expect(await screen.findByText('متن تأییدشده برای این خطا')).toBeInTheDocument();
     expect(screen.getByText(t('web.sk_candidate_different_app'))).toBeInTheDocument();
     expect(calls(api, 'POST', '/approve')).toHaveLength(0);
@@ -378,6 +378,12 @@ describe('the learning-candidate queue', () => {
     const api = queue();
     await screen.findByText('پیشنهاد: اتصال در اندروید');
     fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+    expect(calls(api, 'POST', '/approve')).toHaveLength(0);
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', {
+      name: t('web.sk_approve'),
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     await waitFor(() => expect(calls(api, 'POST', '/approve')).toHaveLength(1));
     expect(calls(api, 'POST', '/approve')[0]!.body).toMatchObject({
       expectedVersion: 3,
@@ -393,7 +399,9 @@ describe('the learning-candidate queue', () => {
     fireEvent.change(await screen.findByLabelText(t('web.sk_field_body')), {
       target: { value: 'متن بازبینی‌شده' },
     });
-    fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve_edited') }));
+    const confirm = screen.getByRole('button', { name: t('web.sk_approve_edited') });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     await waitFor(() => expect(calls(api, 'POST', '/approve')).toHaveLength(1));
     expect(calls(api, 'POST', '/approve')[0]!.body).toMatchObject({
       expectedVersion: 3,
@@ -437,6 +445,11 @@ describe('the learning-candidate queue', () => {
 
   it('the server’s sensitive-content refusal is shown as that', async () => {
     stubApi([
+      {
+        url: `/support-knowledge/candidates/${CANDIDATE_ID}/comparison`,
+        method: 'GET',
+        body: { comparison: null },
+      },
       { url: '/support-knowledge/candidates', method: 'GET', body: { candidates: [candidate()] } },
       {
         url: '/approve',
@@ -456,6 +469,11 @@ describe('the learning-candidate queue', () => {
     renderPage(<LearningCandidatesPage denied={false} mayReview />);
     await screen.findByText('پیشنهاد: اتصال در اندروید');
     fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', {
+      name: t('web.sk_approve'),
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     expect(await screen.findByText(t('web.sk_fault_sensitive'))).toBeInTheDocument();
   });
 
