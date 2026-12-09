@@ -721,6 +721,22 @@ export class TicketService {
     };
   }
 
+  /** Authorize queued AI notices under the same ticket lock as staff assignment. */
+  async canStampReplyNotification(
+    scope: TenantContext,
+    messageId: string,
+    tx: unknown,
+  ): Promise<boolean> {
+    const message = await this.deps.tickets.findMessageById(scope, messageId, tx);
+    if (message === null) return false;
+    if (message.senderType !== 'AI') return true;
+    const ticket = await this.deps.tickets.findByIdForUpdate(scope, message.ticketId, tx);
+    if (ticket === null) return false;
+    return (
+      (await this.deps.supportAi?.shouldNotifyAiReply?.(scope, { ticket, message }, tx)) === true
+    );
+  }
+
   /**
    * HF-A7: what `TICKET_REPLY_ATTACHMENT` sends — support's file, its type and its name, and
    * the caption's ticket number and category — read from the file's row and the ticket by
@@ -1058,6 +1074,7 @@ export class TicketService {
       readonly body: string;
       readonly jobId: string;
       readonly now: Date;
+      readonly followupInvite?: boolean;
     },
     tx: unknown,
   ): Promise<TicketAiReplyResult> {
@@ -1082,7 +1099,10 @@ export class TicketService {
     const customer = await this.deps.customers.findById(scope, ticket.customerId, scoped);
     if (customer === null) return { outcome: 'REFUSED', reason: 'NOT_FOUND' };
     if (customer.status === 'BLOCKED') return { outcome: 'REFUSED', reason: 'BLOCKED' };
-    const key = `support-ai:ticket-reply:${input.jobId}`;
+    const key =
+      input.followupInvite === true
+        ? `support-ai:ticket-followup:${input.jobId}`
+        : `support-ai:ticket-reply:${input.jobId}`;
     const requestHash = hashRequest({ op: 'ai-reply', ticketId: ticket.id, body });
     const written = await this.deps.tickets.findMessageByKey(scope, key, scoped);
     if (written !== null) {
