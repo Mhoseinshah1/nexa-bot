@@ -115,6 +115,38 @@ describe('Support AI cost reservations', () => {
     ]);
   });
 
+  it('releases a swept pre-egress reservation exactly once and never releases an invoked attempt', async () => {
+    const db = ctx.container.database.db;
+    const expired = new Date(Date.now() - 1_000);
+    const neverSent = { ...admission(), expiresAt: expired };
+    const sent = { ...admission(), expiresAt: expired };
+    const held = await repo.admitAttempt(tenantA, neverSent);
+    const active = await repo.admitAttempt(tenantA, sent);
+    if (held.kind !== 'RESERVED' || active.kind !== 'RESERVED')
+      throw new Error('Expected both reservations to be admitted.');
+    expect(active.beginEgress()).toBe(true);
+    expect(await repo.settleNextExpired()).toBe(true);
+    expect(await repo.settleNextExpired()).toBe(true);
+    expect(await repo.settle(tenantA, neverSent.id, { state: 'RELEASED' })).toBeNull();
+    await active.abandonBeforeEgress();
+    await Promise.all([held.abandonBeforeEgress(), held.abandonBeforeEgress()]);
+    expect(held.beginEgress()).toBe(false);
+    expect(active.beginEgress()).toBe(false);
+    const state = await db.execute(sql`
+      SELECT id, state, charged_micros::int AS charge FROM support_ai_budget_reservations
+      ORDER BY state
+    `);
+    expect(state.rows).toEqual([
+      { id: neverSent.id, state: 'RELEASED', charge: 0 },
+      { id: sent.id, state: 'UNCERTAIN', charge: 10 },
+    ]);
+    const totals = await db.execute(sql`
+      SELECT spent_micros::int AS spent, reserved_micros::int AS reserved
+      FROM support_ai_budget_periods
+    `);
+    expect(totals.rows).toEqual(Array.from({ length: 4 }, () => ({ spent: 10, reserved: 0 })));
+  });
+
   it('keeps installation counters and live reservations out of the tenant RLS path', async () => {
     const reserved = admission();
     expect(await repo.reserve(tenantA, reserved)).toBe('RESERVED');

@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SupportAiBudgetAttemptService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget-attempt.service';
-import type { DrizzleSupportAiBudgetRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-budget.repository';
+import type { SupportAiBudgetPort } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget.port';
 
 const scope = { tenantId: 'fixture-tenant', botInstanceId: null } as never;
 const startedAt = new Date('2026-12-09T00:00:00Z');
 const leaseUntil = new Date(startedAt.getTime() + 60_000);
 const quote = {
   priceId: 'fixture-price',
+  verifiedResponseModels: ['synthetic'],
   installationLocalDay: '2026-12-09',
   tenantLocalDay: '2026-12-09',
   initialCaps: {
@@ -31,9 +32,14 @@ const input = { attemptId: 'fixture-attempt', quote, leaseUntil };
 
 function subject() {
   let now = startedAt;
+  const held = {
+    kind: 'RESERVED',
+    beginEgress: vi.fn(() => true),
+    abandonBeforeEgress: vi.fn(async () => {}),
+  } as const;
   const repository = {
-    reserve: vi.fn<DrizzleSupportAiBudgetRepository['reserve']>().mockResolvedValue('RESERVED'),
-    settle: vi.fn<DrizzleSupportAiBudgetRepository['settle']>().mockResolvedValue({
+    admitAttempt: vi.fn<SupportAiBudgetPort['admitAttempt']>().mockResolvedValue(held),
+    settle: vi.fn<SupportAiBudgetPort['settle']>().mockResolvedValue({
       chargedMicros: 200n,
       overageMicros: 0n,
     }),
@@ -42,6 +48,7 @@ function subject() {
   return {
     repository,
     service,
+    held,
     setNow: (time: Date) => {
       now = time;
     },
@@ -59,7 +66,7 @@ describe('support AI per-attempt billing', () => {
     }));
     expect(await service.run(scope, input, invoke)).toMatchObject({ kind: 'COMPLETED' });
     expect(invoke).toHaveBeenCalledTimes(1);
-    expect(repository.reserve).toHaveBeenCalledWith(
+    expect(repository.admitAttempt).toHaveBeenCalledWith(
       scope,
       expect.objectContaining({
         id: input.attemptId,
@@ -89,9 +96,9 @@ describe('support AI per-attempt billing', () => {
         invoke,
       ),
     ).toEqual({ kind: 'PRICE_MISSING' });
-    expect(repository.reserve).not.toHaveBeenCalled();
+    expect(repository.admitAttempt).not.toHaveBeenCalled();
     for (const kind of ['EXHAUSTED', 'DUPLICATE', 'RECONCILIATION_REQUIRED'] as const) {
-      repository.reserve.mockResolvedValueOnce(kind);
+      repository.admitAttempt.mockResolvedValueOnce({ kind });
       expect(await service.run(scope, input, invoke)).toEqual({ kind });
     }
     expect(invoke).not.toHaveBeenCalled();
@@ -107,12 +114,12 @@ describe('support AI per-attempt billing', () => {
       usage: { inputTokens: null, outputTokens: null },
     }));
     expect(repository.settle).toHaveBeenLastCalledWith(scope, input.attemptId, {
-      state: 'SETTLED',
-      actualMicros: 400n,
+      state: 'UNCERTAIN',
     });
     await service.run(scope, { ...input, attemptId: 'synthetic-rejection' }, async () => ({
       outcome: 'AUTH_FAILED',
       code: 'synthetic-403',
+      quota: false,
     }));
     expect(repository.settle).toHaveBeenLastCalledWith(scope, 'synthetic-rejection', {
       state: 'UNCERTAIN',
@@ -127,15 +134,28 @@ describe('support AI per-attempt billing', () => {
     });
   });
 
+  it('retains the conservative charge if the provider reports an unpriced model', async () => {
+    const { repository, service } = subject();
+    await service.run(scope, input, async () => ({
+      outcome: 'OK',
+      model: 'unpriced-model',
+      output: {},
+      usage: { inputTokens: 170, outputTokens: 30 },
+    }));
+    expect(repository.settle).toHaveBeenCalledWith(scope, input.attemptId, { state: 'UNCERTAIN' });
+  });
+
   it('releases before egress if admission outlasts its verified job lease', async () => {
-    const { repository, service, setNow } = subject();
-    repository.reserve.mockImplementationOnce(async () => {
+    const { repository, service, setNow, held } = subject();
+    repository.admitAttempt.mockImplementationOnce(async () => {
       setNow(leaseUntil);
-      return 'RESERVED';
+      return held;
     });
     const invoke = vi.fn(async () => ({ outcome: 'TIMEOUT' as const }));
     expect(await service.run(scope, input, invoke)).toEqual({ kind: 'EXPIRED' });
     expect(invoke).not.toHaveBeenCalled();
-    expect(repository.settle).toHaveBeenCalledWith(scope, input.attemptId, { state: 'RELEASED' });
+    expect(held.abandonBeforeEgress).toHaveBeenCalledOnce();
+    expect(held.beginEgress).not.toHaveBeenCalled();
+    expect(repository.settle).not.toHaveBeenCalled();
   });
 });
