@@ -424,7 +424,7 @@ export class DrizzleSupportAiJobRepository {
       readonly version: number;
     },
     tx: unknown,
-  ): Promise<Date | null> {
+  ): Promise<Date | null | undefined> {
     const job = supportAiJobs;
     const outbound = businessOutboundMessages;
     const [row] = await exec(this.db, tx)
@@ -452,9 +452,9 @@ export class DrizzleSupportAiJobRepository {
           isNull(outbound.sendStartedAt),
         ),
       )
-      .orderBy(desc(outbound.nextAttemptAt))
+      .orderBy(sql`${outbound.nextAttemptAt} DESC NULLS LAST`)
       .limit(1);
-    return row?.at ?? null;
+    return row?.at;
   }
 
   async queuedAuto(
