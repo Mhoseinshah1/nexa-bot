@@ -6,7 +6,6 @@ import {
   type PaymentReviewAtDispatch,
 } from '../domain/payment-dispatch-proof.js';
 import {
-  SUPPORT_AI_AUTO_JOB_BUDGET_MS,
   BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY,
   normalizeTicketText,
   SUPPORT_AI_DECISION_JSON_SCHEMA,

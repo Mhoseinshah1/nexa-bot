@@ -1254,6 +1254,31 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     },
   );
 
+  it('withholds a queued AI Telegram reply after a new customer question', async () => {
+    await enable();
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const ticketId = await run('اتصال برقرار نمی‌شود');
+    const [queued] = await aiMessages(ticketId);
+    await write(ticketId, 'روی ویندوز هم همین خطا را می‌بینم، تنظیمش چیست؟');
+    await db().execute(sql`
+      UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+      WHERE kind = 'TICKET_REPLY' AND subject_id = ${queued!.id}
+    `);
+    await c.customerNotificationLoop.tick();
+    expect(telegramSent.filter(({ url }) => url.endsWith('/sendMessage'))).toEqual([]);
+    expect(
+      (
+        await db().execute(sql`
+      SELECT state, send_started_at FROM customer_notifications
+      WHERE kind = 'TICKET_REPLY' AND subject_id = ${queued!.id}
+    `)
+      ).rows,
+    ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+    await tick();
+    expect(await outcomes(ticketId)).toHaveLength(2);
+  });
+
   it('keeps the staff reply and supersedes the queued AI notice when staff reply before the stamp', async () => {
     await enable();
     const c = ctx.container;

@@ -110,6 +110,10 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
     );
     const { config } = await this.deps.configs.get(scope, tx);
     if (!ticketsEnabled || config.mode !== 'AUTO_REPLY_SAFE') return false;
+    // The ticket service holds the ticket row until the transport stamp commits.
+    // A later customer question must not receive the previous answer from the queue.
+    if ((await this.deps.tickets.activity(scope, ticket.id, tx)).newest?.id !== message.id)
+      return false;
     const hold = await this.deps.tickets.hold(scope, ticket.id, tx);
     if (key?.[1] === 'payment-handoff') {
       if (dispatch.kind !== 'LEGACY') return false;
@@ -132,8 +136,6 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
       )
         return false;
       if (!(await this.deps.settings.valueOf<boolean>(scope, 'support.ai.actions_enabled', tx)))
-        return false;
-      if ((await this.deps.tickets.activity(scope, ticket.id, tx)).newest?.id !== message.id)
         return false;
       const actual = await this.deps.paymentHandoffFacts?.(
         scope,
@@ -199,9 +201,7 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
       'support.ai.followup_invite_enabled',
       tx,
     );
-    if (!invitationEnabled) return false;
-    const activity = await this.deps.tickets.activity(scope, ticket.id, tx);
-    return activity.newest?.id === message.id;
+    return invitationEnabled;
   }
 
   async customerMessagePosted(

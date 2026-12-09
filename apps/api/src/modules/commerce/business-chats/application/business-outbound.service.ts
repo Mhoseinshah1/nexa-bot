@@ -289,7 +289,7 @@ export class BusinessOutboundService {
       }
       const currentReply =
         row.origin === 'AUTO'
-          ? ((await this.deps.autoKnowledgeStillCurrent?.(scope, row, tx)) ?? true)
+          ? ((await this.deps.autoFinanceProofAccepted?.(scope, row, tx)) ?? true)
           : true;
       if (currentReply !== true) {
         const paymentReview = currentReply === false ? null : currentReply;
@@ -301,30 +301,20 @@ export class BusinessOutboundService {
             fromStamped: false,
             failureCode:
               paymentReview === null
-                ? 'support_ai.knowledge_changed'
+                ? 'support_ai.payment_proof_unverified'
                 : 'support_ai.payment_review_required',
             attempted: false,
             now,
           },
           tx,
         );
-        if (superseded) {
-          if (paymentReview === null) {
-            await this.deps.control.handOff(
-              scope,
-              row.conversationId,
-              'INSUFFICIENT_GROUNDING',
-              now,
-              tx,
-            );
-          } else {
-            await this.deps.control.handOff(scope, row.conversationId, 'HANDOFF_TOPIC', now, tx, {
-              kind: 'HARD',
-              topic: 'PAYMENT_STATUS',
-              summary: paymentReview.paymentReview,
-              jobId: paymentReview.jobId,
-            });
-          }
+        if (superseded && paymentReview !== null) {
+          await this.deps.control.handOff(scope, row.conversationId, 'HANDOFF_TOPIC', now, tx, {
+            kind: 'HARD',
+            topic: 'PAYMENT_STATUS',
+            summary: paymentReview.paymentReview,
+            jobId: paymentReview.jobId,
+          });
         }
         return null;
       }

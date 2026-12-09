@@ -1984,6 +1984,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       for (const settingKey of [
         'support.ai.actions_enabled',
         'support.ai.payment_dispatch_checks',
+        'support.ai.payment_selection_enabled',
       ]) {
         const current = await c.settingsService.get(tenantA, owner, settingKey);
         await c.settingsService.set(tenantA, owner, {
@@ -1993,7 +1994,8 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
           idempotencyKey: key('setting'),
         });
       }
-      tools = { actions: true, label: false, feedback: true, paymentDispatchChecks: true };
+      tools = await new SettingsSupportAiToolSettings(c.settingsResolver).read(scopeA);
+      expect(tools).toMatchObject({ paymentSelection: true, paymentDispatchChecks: true });
       const other = await fixtures.customer({ telegramUserId: STRANGER });
       await payment({ owner: other, state: 'PENDING', code: 'XTH23456' });
       const first = await payment({ state: 'PENDING', code: 'FVD23456' });
@@ -2342,7 +2344,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     },
   );
 
-  it.each(['unchanged', 'rotated', 'refunded'])(
+  it.each(['unchanged', 'rotated', 'refunded', 'files-only with a single-connection pool'])(
     'delivers the exact authorized service only while its payment and link still match (%s)',
     async (change) => {
       const c = ctx.container;
@@ -2361,6 +2363,13 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       }
       tools = { actions: true, label: false, feedback: true, paymentDispatchChecks: true };
       const service = await liveService();
+      const filesOnly = change === 'files-only with a single-connection pool';
+      if (filesOnly) {
+        await db().execute(sql`UPDATE panels SET files_only_delivery = true WHERE id = ${panelId}`);
+        await db().execute(
+          sql`UPDATE bot_instances SET username = 'nexa_test_bot' WHERE id = ${BOT}`,
+        );
+      }
       const paymentId = await payment({
         state: 'CONFIRMED',
         orderId: service.orderId,
@@ -2398,7 +2407,13 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       });
       try {
         await c.businessOutboundLoop.tick();
-        if (change === 'unchanged') {
+        if (filesOnly) {
+          expect(send).toHaveBeenCalledOnce();
+          expect(JSON.stringify(send.mock.calls)).toContain(
+            `https://t.me/nexa_test_bot?start=sai-sv-${service.id}`,
+          );
+          expect(JSON.stringify(send.mock.calls)).not.toContain(service.url);
+        } else if (change === 'unchanged') {
           expect(send).toHaveBeenCalledOnce();
           expect(JSON.stringify(send.mock.calls)).toContain(service.url);
         } else {
@@ -2411,7 +2426,9 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       }
       const queued = await db().execute(sql`SELECT state FROM business_outbound_messages
         WHERE conversation_id = ${conversationId} AND origin = 'AUTO'`);
-      expect(queued.rows).toEqual([{ state: change === 'unchanged' ? 'DELIVERED' : 'SUPERSEDED' }]);
+      expect(queued.rows).toEqual([
+        { state: change === 'unchanged' || filesOnly ? 'DELIVERED' : 'SUPERSEDED' },
+      ]);
     },
   );
 
