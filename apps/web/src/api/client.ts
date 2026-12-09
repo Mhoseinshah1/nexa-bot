@@ -4722,10 +4722,11 @@ export function replyToTicket(input: {
 export function setTicketKeepOpen(input: {
   readonly ticketId: string;
   readonly keepOpen: boolean;
+  readonly idempotencyKey: string;
 }): Promise<TicketMutationResponse> {
   return post(
     TICKET_ROUTES.keepOpen(input.ticketId),
-    { keepOpen: input.keepOpen },
+    { keepOpen: input.keepOpen, idempotencyKey: input.idempotencyKey },
     ticketMutationResponseSchema,
   );
 }

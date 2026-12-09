@@ -891,7 +891,10 @@ export const ticketAssigneesResponseSchema = z.object({
 });
 export type TicketAssigneesResponse = z.infer<typeof ticketAssigneesResponseSchema>;
 
-export const ticketKeepOpenRequestSchema = z.strictObject({ keepOpen: z.boolean() });
+export const ticketKeepOpenRequestSchema = z.strictObject({
+  keepOpen: z.boolean(),
+  idempotencyKey: z.string().min(8).max(255),
+});
 export const TICKET_ROUTES = {
   list: '/tickets',
   assignees: '/tickets/assignees',

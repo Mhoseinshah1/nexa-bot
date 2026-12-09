@@ -1119,6 +1119,7 @@ describe('WP-A7 — support tickets', () => {
     'delivered purchase',
     'pending delivery',
     'open refund',
+    'unmatched later purchase',
   ])(
     'routes customer feedback using owned evidence and preserves actionable work (%s)',
     async (scenario) => {
@@ -1169,13 +1170,22 @@ describe('WP-A7 — support tickets', () => {
           `);
         }
         await web.controller.links(web.request, ticketId, { orderId, serviceId, paymentId });
+        if (scenario === 'unmatched later purchase') {
+          await handle(tap(`tkr:${ticketId}`));
+          await handle(text('پرداخت کردم ولی سرویس نیومد. این خرید جدید است.'));
+        }
       }
       await web.controller.reply(web.request, ticketId, {
         idempotencyKey: 'operator-answer',
         text: 'لطفاً دوباره بررسی کنید.',
       });
       await c.relay.processBatch();
-      const courtesyText = scenario === 'open refund' ? 'الان درست شد' : 'واقعاً عالی بود 💕';
+      const alertsBeforeReply = await count(sql`SELECT count(*)::int AS n FROM notifications
+        WHERE template_key = 'ops.support.customer_replied'`);
+      const courtesyText =
+        scenario === 'open refund' || scenario === 'unmatched later purchase'
+          ? 'الان درست شد'
+          : 'واقعاً عالی بود 💕';
       const replyInput = {
         customerId: customer,
         botInstanceId: BOT_A,
@@ -1221,7 +1231,7 @@ describe('WP-A7 — support tickets', () => {
       expect(
         await count(sql`SELECT count(*)::int AS n FROM notifications
         WHERE template_key = 'ops.support.customer_replied'`),
-      ).toBe(clear ? 0 : 1);
+      ).toBe(alertsBeforeReply + (clear ? 0 : 1));
       if (clear) {
         const followUp = await c.tickets.replyByCustomer(tenantA, systemActor('new-ticket-issue'), {
           ...replyInput,
@@ -1262,9 +1272,21 @@ describe('WP-A7 — support tickets', () => {
       WHERE id = ${ticketId} AND resolution_signal = 'CUSTOMER_CONFIRMED' RETURNING id
     `);
     expect(matured.rows).toHaveLength(1);
-    await web.controller.keepOpen(web.request, ticketId, { keepOpen: true });
+    const unprotected = { keepOpen: false, idempotencyKey: 'keep-open-initial-clear' };
+    await web.controller.keepOpen(web.request, ticketId, unprotected);
+    await web.controller.keepOpen(web.request, ticketId, {
+      keepOpen: true,
+      idempotencyKey: 'keep-open-protect',
+    });
+    expect(await web.controller.keepOpen(web.request, ticketId, unprotected)).toMatchObject({
+      changed: false,
+      ticket: { keepOpen: true },
+    });
     expect(await c.tickets.autoCloseWaiting(tenantA)).toBe(0);
-    await web.controller.keepOpen(web.request, ticketId, { keepOpen: false });
+    await web.controller.keepOpen(web.request, ticketId, {
+      keepOpen: false,
+      idempotencyKey: 'keep-open-explicit-clear',
+    });
     const closures = await Promise.all([
       c.tickets.autoCloseWaiting(tenantA),
       c.tickets.autoCloseWaiting(tenantA),

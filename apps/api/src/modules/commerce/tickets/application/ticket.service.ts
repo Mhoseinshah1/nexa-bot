@@ -760,7 +760,11 @@ export class TicketService {
   async setKeepOpen(
     scope: TenantContext,
     actor: ActorContext,
-    input: { readonly ticketId: string; readonly keepOpen: boolean },
+    input: {
+      readonly ticketId: string;
+      readonly keepOpen: boolean;
+      readonly idempotencyKey: string;
+    },
   ): Promise<TicketChanged> {
     return runAuthorizedMutation(
       this.mutationDeps(),
@@ -774,7 +778,29 @@ export class TicketService {
         if (!id.success) throw this.notFound();
         const ticket = await this.deps.tickets.findByIdForUpdate(scope, id.data, tx);
         if (ticket === null) throw this.notFound();
+        const hash = hashRequest({
+          op: 'ticket-keep-open',
+          id: ticket.id,
+          keepOpen: input.keepOpen,
+        });
+        const replay = await this.deps.idempotency.find<{ readonly changed: boolean }>(
+          scope,
+          actor.surface,
+          input.idempotencyKey,
+          hash,
+          tx,
+        );
+        if (replay !== null) return { ticket, changed: false };
         const previous = ticket.lifecycle?.keepOpen ?? false;
+        await rememberOnce(
+          this.deps.idempotency,
+          scope,
+          actor.surface,
+          input.idempotencyKey,
+          hash,
+          { changed: previous !== input.keepOpen },
+          tx,
+        );
         if (previous === input.keepOpen) return { ticket, changed: false };
         const moved = await this.deps.tickets.setKeepOpen(
           scope,
@@ -1861,12 +1887,21 @@ export class TicketService {
   ): Promise<readonly OpenFinancialEvidence[]> {
     const customerTurns = history.filter((message) => message.senderType === 'CUSTOMER');
     const customerTexts = customerTurns.map((message) => message.body);
-    const matter = this.deps.intentRouting?.moneyMatter(customerTexts) ?? 'DISPUTE';
+    const policy = this.deps.intentRouting;
+    const matter = policy?.moneyMatter(customerTexts) ?? 'DISPUTE';
+    // Staff may link the opening issue to its purchase. A later financial claim could
+    // concern a different purchase, even when the ticket still has a delivered order.
+    const laterClaim = customerTexts
+      .slice(1)
+      .some((text) => policy?.moneyMatter([text]) === 'PAID_NOT_RECEIVED');
     const linked =
       ticket.paymentId !== null || ticket.serviceId !== null || ticket.orderId !== null;
     const evidence: OpenFinancialEvidence[] = [];
     if (matter === 'DISPUTE') evidence.push('ACTIVE_DISPUTE');
-    else if (!linked && customerTurns.some((message) => message.attachment !== null)) {
+    else if (
+      laterClaim ||
+      (!linked && customerTurns.some((message) => message.attachment !== null))
+    ) {
       evidence.push('FINANCIAL_EVIDENCE_UNKNOWN');
     } else if (
       (linked || matter === 'PAID_NOT_RECEIVED') &&

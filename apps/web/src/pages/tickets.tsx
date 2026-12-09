@@ -1568,11 +1568,20 @@ function TicketActionsBar({
     onSuccess: done,
     onError: failed,
   });
+  const keepOpenSubmission = useSubmissionKey();
   const keepOpen = useMutation({
-    mutationFn: (selected: boolean) =>
-      setTicketKeepOpen({ ticketId: ticket.id, keepOpen: selected }),
-    onSuccess: done,
-    onError: failed,
+    mutationFn: (selected: boolean) => {
+      const input = { ticketId: ticket.id, keepOpen: selected };
+      return setTicketKeepOpen({ ...input, idempotencyKey: keepOpenSubmission.current(input) });
+    },
+    onSuccess: (result) => {
+      keepOpenSubmission.settle();
+      done(result);
+    },
+    onError: (error) => {
+      keepOpenSubmission.settleOn(error);
+      failed(error);
+    },
   });
   const assign = useMutation({
     mutationFn: (adminId: string | null) => assignTicket({ ticketId: ticket.id, adminId }),
