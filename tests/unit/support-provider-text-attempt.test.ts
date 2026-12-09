@@ -1,4 +1,4 @@
-import { SUPPORT_AI_DECISION_JSON_SCHEMA } from '@nexa/contracts';
+import { SUPPORT_AI_DECISION_JSON_SCHEMA, supportContextPayloadSchema } from '@nexa/contracts';
 import { formatMoney } from '@nexa/i18n';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -59,9 +59,10 @@ describe('final provider text attempt', () => {
           username: null,
           firstName,
           languageCode: 'fa',
-          lastSeenAt: null,
+          lastSeenAt: '2026-01-01T10:00:00Z',
         },
       };
+      expect(supportContextPayloadSchema.safeParse(context).success).toBe(true);
       await expect(
         generateProviderText(adapter, credential, {
           ...request,
