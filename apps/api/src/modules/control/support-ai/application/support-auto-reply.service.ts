@@ -1,4 +1,8 @@
 import {
+  subscriptionServiceProof,
+  type SubscriptionServiceProof,
+} from '../domain/payment-dispatch-proof.js';
+import {
   assistantDispatchCanWrite,
   assistantDispatchEnded,
 } from './support-ai-attempt-capacity.js';
@@ -508,6 +512,8 @@ export interface AutoGuardFacts {
     tx?: unknown,
     /** Phase 4 PR-1: the review window and the services the reply cites (their labels). */
     scoping?: { readonly since: Date; readonly serviceLabels: readonly string[] },
+    /** Final private delivery pins the eligible customer without waiting on commerce. */
+    lockCustomer?: boolean,
   ): Promise<AutoContextFlags>;
 }
 
@@ -1600,7 +1606,12 @@ export class SupportAutoReplyService {
       }
       let message = extra.message;
       let paymentChoice = null;
-      let paymentDispatchProof = null;
+      let paymentDispatchProof: PaymentDispatchProof | null =
+        extra.tool?.toolAction === 'SEND_SUBSCRIPTION_LINK' &&
+        conversation?.customerId != null &&
+        linkSent !== null
+          ? subscriptionServiceProof(conversation.customerId, linkSent)
+          : null;
       if (extra.tool?.toolAction === 'PAYMENT_STATUS') {
         if (!tools.actions) {
           return this.handOffChecked(
@@ -2778,6 +2789,31 @@ export class SupportAutoReplyService {
       tx,
       rowId,
     );
+  }
+
+  async subscriptionStillCurrent(
+    scope: ScopeContext,
+    conversationId: string,
+    proof: SubscriptionServiceProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const current = await this.deps.conversations.findById(scope, conversationId, tx);
+    if (
+      current === null ||
+      !(await this.preparer.subscriptionStillCurrent(scope, current.customerId, proof, tx)) ||
+      (await this.deps.configs.get(scope, tx, true)).config.mode !== 'AUTO_REPLY_SAFE' ||
+      (await this.deps.tools?.settings.read(scope, tx, true))?.actions !== true ||
+      !(await this.deps.scopeActivity.scopeIsActive(scope, tx))
+    )
+      return false;
+    const flags = await this.deps.facts.autoGuardFlags(
+      scope,
+      current.customerId,
+      tx,
+      undefined,
+      true,
+    );
+    return flags.identityLinked && !flags.customerBlocked;
   }
 
   async paymentServiceStillCurrent(

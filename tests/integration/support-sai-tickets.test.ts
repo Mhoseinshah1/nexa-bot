@@ -26,6 +26,10 @@ import { DrizzlePaymentRepository } from '../../apps/api/src/modules/commerce/pa
 import type { ParsedBusinessMessage } from '../../apps/api/src/modules/commerce/business-chats/domain/telegram-business';
 import { AudienceFixtures } from './audience-fixtures';
 import {
+  blockCustomerWhileDispatchWaitsOnActions,
+  whileServiceDispatchWaits,
+} from './support-dispatch-fixtures';
+import {
   SEED_IDS,
   adminActorFor,
   createAdmin,
@@ -1254,13 +1258,14 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect((await aiMessages(ticketId))[0]?.body).not.toContain(own.url);
   });
 
-  it('sends a customer their own link in the ticket, logged by service username, the link allowed for this reply only', async () => {
+  it('sends an authenticated service card in the ticket and keeps the subscription credential outside the transcript', async () => {
     await enable();
     const own = await liveService();
     showServices({ alias: 'S1', id: own.id, username: own.username });
     const ticketId = await run('لینکمو بفرست', link('S1'));
     const body = (await aiMessages(ticketId))[0]?.body ?? '';
-    expect(body).toContain(own.url);
+    expect(body).toContain(`https://t.me/nexa_test_bot?start=sai-sv-${own.id}`);
+    expect(body).not.toContain(own.url);
     expect((await jobs(ticketId))[0]).toMatchObject({
       outcome: 'sent',
       tool_action: 'SEND_SUBSCRIPTION_LINK',
@@ -1272,6 +1277,69 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     ).rows as { context: Record<string, unknown> }[];
     expect(event?.context).toMatchObject({ ticketId, serviceUsername: own.username });
     expect(JSON.stringify(event?.context)).not.toContain(own.url);
+  });
+
+  it.each([
+    'unchanged',
+    'rotated',
+    'revoked under panel lock',
+    'customer blocked under actions lock',
+  ])('checks the current service before sending a Ticket service card (%s)', async (change) => {
+    await enable();
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const settingKey = 'support.ai.actions_enabled';
+    const current = await c.settingsService.get(tenantA, owner, settingKey);
+    await c.settingsService.set(tenantA, owner, {
+      key: settingKey,
+      value: true,
+      expectedVersion: current.version,
+      idempotencyKey: key('actions'),
+    });
+    const own = await liveService();
+    showServices({ alias: 'S1', id: own.id, username: own.username });
+    const ticketId = await run('لینکمو بفرست', link('S1'));
+    const [queued] = await aiMessages(ticketId);
+    expect(queued?.body).toContain(`start=sai-sv-${own.id}`);
+    expect(queued?.body).not.toContain(own.url);
+    if (change === 'rotated') {
+      await db().execute(sql`UPDATE services SET subscription_url = 'https://test.invalid/new-link'
+          WHERE id = ${own.id}`);
+    }
+    await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = now() - interval '1 second'
+        WHERE kind = 'TICKET_REPLY' AND subject_id = ${queued!.id}
+      `);
+    if (change === 'revoked under panel lock') {
+      await whileServiceDispatchWaits(
+        ctx,
+        panelId,
+        own.id,
+        () => c.customerNotificationLoop.tick(),
+        () => setSetting(settingKey, false),
+      );
+    } else if (change === 'customer blocked under actions lock') {
+      await blockCustomerWhileDispatchWaitsOnActions(ctx, SEED_IDS.tenantA, customerId, () =>
+        c.customerNotificationLoop.tick(),
+      );
+    } else {
+      await c.customerNotificationLoop.tick();
+    }
+    const sent = telegramSent.filter(({ url }) => url.endsWith('/sendMessage'));
+    if (change === 'unchanged') {
+      expect(sent).toHaveLength(1);
+      expect(JSON.stringify(sent)).not.toContain(own.url);
+    } else {
+      expect(sent).toEqual([]);
+      expect(
+        (
+          await db().execute(sql`
+          SELECT state, send_started_at FROM customer_notifications
+          WHERE kind = 'TICKET_REPLY' AND subject_id = ${queued!.id}
+        `)
+        ).rows,
+      ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+    }
   });
 
   it('a link in the model’s own text, without the tool, is refused by the validator', async () => {

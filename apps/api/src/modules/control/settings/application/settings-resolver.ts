@@ -87,8 +87,13 @@ export class SettingsResolver {
     return resolved;
   }
 
-  async resolve(scope: ScopeContext, key: SettingKey, tx?: unknown): Promise<ResolvedSetting> {
-    return this.resolveOne(scope, key, await this.settings.find(scope, key, tx), tx);
+  async resolve(
+    scope: ScopeContext,
+    key: SettingKey,
+    tx?: unknown,
+    lock = false,
+  ): Promise<ResolvedSetting> {
+    return this.resolveOne(scope, key, await this.settings.find(scope, key, tx, lock), tx);
   }
 
   /**
@@ -111,8 +116,8 @@ export class SettingsResolver {
   }
 
   /** The parsed value alone, for code that only needs to behave correctly. */
-  async valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown): Promise<T> {
-    return (await this.resolve(scope, key, tx)).value as T;
+  async valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown, lock = false): Promise<T> {
+    return (await this.resolve(scope, key, tx, lock)).value as T;
   }
 
   private async resolveOne(

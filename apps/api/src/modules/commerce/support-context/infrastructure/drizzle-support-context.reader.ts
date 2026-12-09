@@ -139,6 +139,7 @@ export class DrizzleSupportContextReader implements SupportContextReader {
      * panel username) counts whatever its age. Absent: every one, as before.
      */
     scoping?: { readonly since: Date; readonly serviceLabels: readonly string[] },
+    lockCustomer = false,
   ): Promise<{
     readonly identityLinked: boolean;
     readonly customerBlocked: boolean;
@@ -153,10 +154,10 @@ export class DrizzleSupportContextReader implements SupportContextReader {
       hasUnreconciledService: false,
       unreconciledCited: false,
     };
-    if (customerId === null) return none;
+    if (customerId === null || (lockCustomer && tx === undefined)) return none;
     const tenantId = requireTenantId(scope);
     const executor: Executor = (tx as TransactionScope | undefined)?.tx ?? this.db;
-    const [row] = await executor
+    const query = executor
       .select({
         status: customers.status,
         underReview: sql<boolean>`EXISTS (
@@ -180,6 +181,11 @@ export class DrizzleSupportContextReader implements SupportContextReader {
       })
       .from(customers)
       .where(and(eq(customers.tenantId, tenantId), eq(customers.id, customerId)));
+    // Final subscription dispatch can already hold service and settings locks. Fail closed
+    // on a concurrent customer writer rather than waiting in the opposite order.
+    const [row] = await (lockCustomer
+      ? query.for('share', { of: customers, skipLocked: true })
+      : query);
     if (row === undefined) return none;
     return {
       identityLinked: true,

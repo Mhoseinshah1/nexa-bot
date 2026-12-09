@@ -42,6 +42,10 @@ import { DrizzleSupportContextReader } from '../../apps/api/src/modules/commerce
 import { DrizzlePaymentRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-payment.repository';
 import { AudienceFixtures } from './audience-fixtures';
 import {
+  blockCustomerWhileDispatchWaitsOnActions,
+  whileServiceDispatchWaits,
+} from './support-dispatch-fixtures';
+import {
   SEED_IDS,
   adminActorFor,
   createAdmin,
@@ -603,6 +607,106 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       serviceUsername: service.username,
     });
     expect(JSON.stringify(event)).not.toContain(service.url);
+  });
+
+  it.each([
+    'unchanged',
+    'rotated',
+    'files-only',
+    'transferred',
+    'missing',
+    'revoked under panel lock',
+    'customer blocked under actions lock',
+  ])('checks the current service at the actual Business send stamp (%s)', async (change) => {
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const settingKey = 'support.ai.actions_enabled';
+    const current = await c.settingsService.get(tenantA, owner, settingKey);
+    await c.settingsService.set(tenantA, owner, {
+      key: settingKey,
+      value: true,
+      expectedVersion: current.version,
+      idempotencyKey: key('actions'),
+    });
+    const service = await liveService();
+    showServices({ alias: 'S1', id: service.id, username: service.username });
+    const conversationId = await turn('لینکمو بفرست', link('S1'));
+    expect(await autoJobs(conversationId)).toMatchObject([
+      { state: 'SENT', tool_action: 'SEND_SUBSCRIPTION_LINK' },
+    ]);
+    if (change === 'rotated') {
+      await db().execute(sql`UPDATE services SET subscription_url = 'https://test.invalid/new-link'
+          WHERE id = ${service.id}`);
+    }
+    if (change === 'files-only') {
+      await db().execute(sql`UPDATE panels SET files_only_delivery = true WHERE id = ${panelId}`);
+    }
+    if (change === 'transferred') {
+      const newCustomer = await fixtures.customer({ telegramUserId: STRANGER });
+      await db().transaction(async (writer) => {
+        const transfer = c.ids.uuid();
+        await writer.execute(sql`
+            INSERT INTO service_ownership_transfers
+              (id, tenant_id, service_id, from_customer_id, to_customer_id, bot_instance_id,
+               idempotency_key, actor_type, correlation_id)
+            VALUES (${transfer}, ${SEED_IDS.tenantA}, ${service.id}, ${customerId}, ${newCustomer},
+                    ${SEED_IDS.botA1}, ${transfer}, 'CUSTOMER', ${transfer})
+          `);
+        await writer.execute(
+          sql`UPDATE services SET customer_id = ${newCustomer} WHERE id = ${service.id}`,
+        );
+      });
+    }
+    if (change === 'missing') {
+      await db().execute(sql`UPDATE services SET missing_on_panel_at = clock_timestamp()
+          WHERE id = ${service.id}`);
+    }
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 912,
+      sentAt: null,
+    });
+    try {
+      if (change === 'revoked under panel lock') {
+        await whileServiceDispatchWaits(
+          ctx,
+          panelId,
+          service.id,
+          () => c.businessOutboundLoop.tick(),
+          async () => {
+            const enabled = await c.settingsService.get(tenantA, owner, settingKey);
+            await c.settingsService.set(tenantA, owner, {
+              key: settingKey,
+              value: false,
+              expectedVersion: enabled.version,
+              idempotencyKey: key('actions-off'),
+            });
+          },
+        );
+      } else if (change === 'customer blocked under actions lock') {
+        await blockCustomerWhileDispatchWaitsOnActions(ctx, SEED_IDS.tenantA, customerId, () =>
+          c.businessOutboundLoop.tick(),
+        );
+      } else {
+        await c.businessOutboundLoop.tick();
+      }
+      if (change === 'unchanged') {
+        expect(send).toHaveBeenCalledOnce();
+        expect(JSON.stringify(send.mock.calls)).toContain(service.url);
+      } else {
+        expect(send).not.toHaveBeenCalled();
+        expect(
+          (
+            await db().execute(sql`
+            SELECT state, send_started_at FROM business_outbound_messages
+            WHERE conversation_id = ${conversationId} AND origin = 'AUTO'
+          `)
+          ).rows,
+        ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+      }
+    } finally {
+      send.mockRestore();
+    }
   });
 
   it('a «فقط فایل» panel: never the link — a button into the service card in the bot', async () => {

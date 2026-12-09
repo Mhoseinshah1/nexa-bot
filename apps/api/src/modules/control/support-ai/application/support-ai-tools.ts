@@ -26,6 +26,7 @@ export interface SupportAiToolReader {
     customerId: string,
     serviceId: string,
     tx?: unknown,
+    lock?: boolean,
   ): Promise<{
     readonly username: string;
     readonly link: string | null;
@@ -60,6 +61,7 @@ export interface SupportAiToolSettings {
   read(
     scope: ScopeContext,
     tx?: unknown,
+    lockActions?: boolean,
   ): Promise<{
     /** `support.ai.actions_enabled` (default off). */
     readonly actions: boolean;

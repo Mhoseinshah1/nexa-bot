@@ -1,3 +1,4 @@
+import type { SubscriptionServiceProof } from '../domain/payment-dispatch-proof.js';
 import {
   isPaymentStatusProof,
   paymentDispatchProofCutoff,
@@ -44,6 +45,12 @@ export interface SupportTicketAiTriggerDeps {
     scope: TenantContext,
     versions: unknown,
     tx: unknown,
+  ) => Promise<boolean>;
+  readonly subscriptionStillCurrent?: (
+    scope: TenantContext,
+    customerId: string,
+    proof: SubscriptionServiceProof,
+    tx: TransactionScope,
   ) => Promise<boolean>;
   readonly paymentStatusStillCurrent?: (
     scope: TenantContext,
@@ -156,6 +163,24 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
       hold?.state === 'HANDOFF_REQUIRED'
     )
       return false;
+    if (job.toolAction === 'SEND_SUBSCRIPTION_LINK') {
+      return (
+        key?.[1] === 'reply' &&
+        dispatch.kind === 'PRESENT' &&
+        dispatch.proof.kind === 'SUBSCRIPTION_SERVICE' &&
+        job.updatedAt > paymentDispatchProofCutoff(this.deps.clock.now()) &&
+        (job.knowledgeVersions == null ||
+          (await this.deps.queuedKnowledgeStillCurrent?.(scope, job.knowledgeVersions, tx)) ===
+            true) &&
+        (await this.deps.subscriptionStillCurrent?.(
+          scope,
+          ticket.customerId,
+          dispatch.proof,
+          tx as TransactionScope,
+        )) === true &&
+        job.updatedAt > paymentDispatchProofCutoff(this.deps.clock.now())
+      );
+    }
     if (dispatch.kind === 'PRESENT') {
       if (
         key?.[1] !== 'reply' ||

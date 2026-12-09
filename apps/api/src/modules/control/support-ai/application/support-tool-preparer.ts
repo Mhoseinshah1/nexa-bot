@@ -1,4 +1,8 @@
 import {
+  subscriptionServiceProof,
+  type SubscriptionServiceProof,
+} from '../domain/payment-dispatch-proof.js';
+import {
   SUPPORT_AI_PAYMENT_CHECK_WINDOW_DAYS,
   SUPPORT_AI_TEMPLATE_KEYS,
   type BusinessOutboundButton,
@@ -90,6 +94,30 @@ export class SupportToolPreparer {
     },
   ) {}
 
+  async subscriptionStillCurrent(
+    scope: ScopeContext,
+    customerId: string | null,
+    proof: SubscriptionServiceProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    if (customerId === null || customerId !== proof.customerId) return false;
+    const subscription = await this.deps.reader?.subscriptionOf(
+      scope,
+      customerId,
+      proof.serviceId,
+      tx,
+      true,
+    );
+    if (subscription == null || (subscription.link === null && !subscription.filesOnly))
+      return false;
+    const current = subscriptionServiceProof(customerId, {
+      serviceId: proof.serviceId,
+      username: subscription.username,
+      link: subscription.link,
+    });
+    return current.contentHash === proof.contentHash;
+  }
+
   /** A template rendered for the customer, or null when it cannot render (or is empty). */
   async render(
     scope: ScopeContext,
@@ -142,6 +170,7 @@ export class SupportToolPreparer {
     botUsername: string | null,
     customerText: string | null = null,
     tx?: TransactionScope,
+    subscriptionDelivery: 'INLINE' | 'BOT_SERVICE' = 'INLINE',
   ): Promise<PreparedTool | null> {
     const reader = this.deps.reader;
     if (reader === undefined) return null;
@@ -151,7 +180,7 @@ export class SupportToolPreparer {
         if (customerId === null) return null;
         const subscription = await reader.subscriptionOf(scope, customerId, plan.serviceId, tx);
         if (subscription === null) return null;
-        if (subscription.link !== null) {
+        if (subscription.link !== null && subscriptionDelivery === 'INLINE') {
           const extra = await this.render(
             scope,
             keys.subscriptionLink,
@@ -175,14 +204,14 @@ export class SupportToolPreparer {
             },
           };
         }
-        // R11 A4 «فقط فایل»: never the link — the bot's service card, where «فایل‌ها» sends them.
-        if (!subscription.filesOnly || botUsername === null) return null;
-        const extra = await this.render(
-          scope,
-          keys.filesInBot,
-          { service: subscription.username },
-          tx,
-        );
+        // A ticket transcript is permanent. Its route can reauthorize the
+        // customer in the bot without persisting the subscription credential.
+        // Files-only panels use that same route in every channel.
+        if ((subscription.link === null && !subscription.filesOnly) || botUsername === null)
+          return null;
+        const extra = subscription.filesOnly
+          ? await this.render(scope, keys.filesInBot, { service: subscription.username }, tx)
+          : null;
         const button = await this.button(
           scope,
           keys.buttonServiceInBot,
@@ -191,14 +220,18 @@ export class SupportToolPreparer {
           },
           tx,
         );
-        if (extra === null || button === null) return null;
+        if ((subscription.filesOnly && extra === null) || button === null) return null;
         return {
           toolAction: 'SEND_SUBSCRIPTION_LINK',
           extra,
           validated: false,
           allowLinks: [],
           button,
-          linkSent: { serviceId: plan.serviceId, username: subscription.username, link: null },
+          linkSent: {
+            serviceId: plan.serviceId,
+            username: subscription.username,
+            link: subscription.link,
+          },
         };
       }
       case 'payment_status':

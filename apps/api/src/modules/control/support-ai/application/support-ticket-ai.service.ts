@@ -1,4 +1,9 @@
 import {
+  subscriptionServiceProof,
+  type PaymentDispatchProof,
+  type SubscriptionServiceProof,
+} from '../domain/payment-dispatch-proof.js';
+import {
   assistantDispatchCanWrite,
   assistantDispatchEnded,
 } from './support-ai-attempt-capacity.js';
@@ -159,7 +164,7 @@ export interface SupportTicketAiServiceDeps {
   /** Writes the answer into the ticket (sender AI) and queues the customer notification. */
   readonly ticketService: Pick<TicketService, 'postAiReply'>;
   readonly settings: {
-    valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown): Promise<T>;
+    valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown, lock?: boolean): Promise<T>;
   };
   readonly resume: Pick<AutoResumePolicy, 'resumeAfterMinutes'>;
   readonly audit: AuditWriter;
@@ -726,8 +731,8 @@ export class SupportTicketAiService {
 
   // --- the pieces -------------------------------------------------------------------------
 
-  private async enabled(scope: ScopeContext, tx?: unknown): Promise<boolean> {
-    return this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_TICKETS_ENABLED_KEY, tx);
+  private async enabled(scope: ScopeContext, tx?: unknown, lock = false): Promise<boolean> {
+    return this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_TICKETS_ENABLED_KEY, tx, lock);
   }
 
   private async toolSettings(
@@ -802,6 +807,8 @@ export class SupportTicketAiService {
       plan,
       botUsername,
       customerText,
+      undefined,
+      'BOT_SERVICE',
     );
     if (prepared === null || prepared.button === null) return prepared;
     const url = prepared.button.url;
@@ -957,7 +964,10 @@ export class SupportTicketAiService {
       }
       let currentBody = body;
       let paymentChoice = null;
-      let paymentDispatchProof = null;
+      let paymentDispatchProof: PaymentDispatchProof | null =
+        tool?.toolAction === 'SEND_SUBSCRIPTION_LINK' && linkSent !== null
+          ? subscriptionServiceProof(ticket.customerId, linkSent)
+          : null;
       if (tool?.toolAction === 'PAYMENT_STATUS') {
         const dispatchChecks = tools.paymentDispatchChecks === true;
         if (!actionsEnabled) {
@@ -1408,6 +1418,24 @@ export class SupportTicketAiService {
       tx,
     );
     return result.outcome === 'POSTED' ? result.message.id : null;
+  }
+
+  async subscriptionStillCurrent(
+    scope: TenantContext,
+    customerId: string,
+    proof: SubscriptionServiceProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    if (
+      !(await this.preparer.subscriptionStillCurrent(scope, customerId, proof, tx)) ||
+      (await this.deps.configs.get(scope, tx, true)).config.mode !== 'AUTO_REPLY_SAFE' ||
+      !(await this.enabled(scope, tx, true)) ||
+      (await this.deps.tools?.settings.read(scope, tx, true))?.actions !== true ||
+      !(await this.deps.scopeActivity.scopeIsActive(scope, tx))
+    )
+      return false;
+    const flags = await this.deps.facts.autoGuardFlags(scope, customerId, tx, undefined, true);
+    return flags.identityLinked && !flags.customerBlocked;
   }
 
   async paymentStatusStillCurrent(
