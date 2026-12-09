@@ -1,4 +1,7 @@
-import { supportTroubleshootingOperatorViewSchema } from './support-troubleshooting.js';
+import {
+  supportTroubleshootingAccountSchema,
+  supportTroubleshootingOperatorViewSchema,
+} from './support-troubleshooting.js';
 import { TICKET_REPLY_INTENTS } from './ticket-reply-intent.js';
 import { z } from 'zod';
 import { uuidV7Schema, type Branded } from './ids.js';
@@ -764,6 +767,7 @@ export type TicketEscalationView = z.infer<typeof ticketEscalationViewSchema>;
 
 export const ticketDetailResponseSchema = z.object({
   troubleshooting: supportTroubleshootingOperatorViewSchema.optional(),
+  troubleshootingAccount: supportTroubleshootingAccountSchema.optional(),
   ticket: ticketSummarySchema.extend({
     origin: z.enum(TICKET_ORIGINS),
     previousTicketId: uuidV7Schema.optional(),

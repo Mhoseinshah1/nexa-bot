@@ -1,4 +1,7 @@
-import { supportTroubleshootingOperatorViewSchema } from './support-troubleshooting.js';
+import {
+  supportTroubleshootingAccountSchema,
+  supportTroubleshootingOperatorViewSchema,
+} from './support-troubleshooting.js';
 import { z } from 'zod';
 import { SUPPORT_AI_MODES, supportAiFailureDiagnosticSchema } from './support-ai.js';
 
@@ -894,6 +897,7 @@ export type BusinessEscalationView = z.infer<typeof businessEscalationViewSchema
 
 export const businessChatDetailResponseSchema = z.object({
   troubleshooting: supportTroubleshootingOperatorViewSchema.optional(),
+  troubleshootingAccount: supportTroubleshootingAccountSchema.optional(),
   conversation: conversationSummarySchema.extend({
     controlEpoch: z.number().int(),
     lastHumanAt: z.string().nullable(),

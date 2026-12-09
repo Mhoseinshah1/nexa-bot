@@ -92,6 +92,23 @@ export const supportTroubleshootingEvidenceSchema = z
 
 export type SupportTroubleshootingEvidence = z.infer<typeof supportTroubleshootingEvidenceSchema>;
 
+/** Exposed beside, rather than inside, the strict troubleshooting snapshot. */
+export const supportTroubleshootingAccountSchema = z.strictObject({
+  status: z.enum([
+    'CURRENT_ACCOUNT',
+    'UNKNOWN_USAGE',
+    'MISSING_ON_PANEL',
+    'EXPIRED',
+    'EXHAUSTED',
+    'SUSPENDED',
+    'PENDING',
+    'UNRECONCILED',
+    'TERMINATED',
+  ]),
+  usageVerifiedAt: z.iso.datetime().optional(),
+});
+export type SupportTroubleshootingAccount = z.infer<typeof supportTroubleshootingAccountSchema>;
+
 /** Staff-only shadow results. No customer text, identifiers, service references or selections. */
 export const supportTroubleshootingOperatorViewSchema = supportTroubleshootingEvidenceSchema
   .pick({ platform: true, network: true, symptom: true })
