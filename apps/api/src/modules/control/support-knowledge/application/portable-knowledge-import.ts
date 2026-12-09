@@ -45,6 +45,7 @@ export function prepareKnowledgeImport(
       entry.metadata?.app,
       ...(entry.metadata?.errorSignatures ?? []),
       ...(entry.metadata?.aliases ?? []),
+      ...(entry.metadata?.steps ?? []).map((step) => step.text),
     ];
     if (
       unicodeFields.some(
@@ -123,6 +124,7 @@ function reviewedMetadata(entry: PortableKnowledgeRow): PortableKnowledgeMetadat
     ...entry.content.tags,
     ...(metadata.errorSignatures ?? []),
     ...(metadata.aliases ?? []),
+    ...(metadata.steps ?? []).map((step) => step.text),
   ].join('\n');
   if (metadata.automation === 'AUTOMATIC' && !permitsPortableAutomaticReply(text)) {
     return { ...metadata, automation: 'OPERATOR_ONLY' };
@@ -142,5 +144,6 @@ function versionFingerprint(
     metadata?.errorSignatures ?? [],
     metadata?.aliases ?? [],
     metadata?.related ?? [],
+    metadata?.steps ?? [],
   ])}`;
 }

@@ -142,6 +142,71 @@ describe('portable support knowledge', () => {
     expect((await service().exportArticles(tenantA, owner, {})).articles).toHaveLength(1);
   });
 
+  it('reviews, validates and versions troubleshooting step metadata with portable knowledge', async () => {
+    const safeText = 'صفحه تنظیمات برنامه را باز کنید.';
+    const content = row.content;
+    const valid = {
+      externalId: 'approved-steps',
+      content,
+      metadata: { steps: [{ no: 1, text: safeText }] },
+    };
+    const documents = [
+      valid,
+      {
+        externalId: 'private-step',
+        content,
+        metadata: { steps: [{ no: 1, text: 'https://support.apple.com/private/access' }] },
+      },
+      { externalId: 'out-of-order', content, metadata: { steps: [{ no: 2, text: safeText }] } },
+      {
+        externalId: 'operator-step',
+        content: { ...content, title: 'راهنمای دیگر شبکه' },
+        metadata: {
+          automation: 'AUTOMATIC',
+          steps: [{ no: 1, text: 'Execute netsh winsock reset.' }],
+        },
+      },
+    ];
+    const result = await service().importDrafts(tenantA, owner, {
+      document: { version: 1, articles: documents },
+      rows: [0, 1, 2, 3],
+      idempotencyKey: 'steps-review',
+    });
+    expect(result.rows.map(({ status }) => status)).toEqual([
+      'IMPORTED',
+      'INVALID',
+      'INVALID',
+      'IMPORTED',
+    ]);
+    expect(result.rows[1]?.fields).toEqual(['privacy']);
+    const drafts = await service().listArticles(tenantA, owner, {});
+    expect(drafts.find(({ externalRef }) => externalRef === 'operator-step')).toMatchObject({
+      state: 'DRAFT',
+      portableMetadata: { automation: 'OPERATOR_ONLY' },
+    });
+    const draft = drafts.find(({ externalRef }) => externalRef === valid.externalId);
+    expect(draft).toMatchObject({
+      state: 'DRAFT',
+      portableMetadata: { steps: valid.metadata.steps },
+    });
+    if (draft === undefined) throw new Error('Expected the review draft.');
+    await service().publishArticle(tenantA, owner, draft.id, {
+      idempotencyKey: 'approve-steps',
+      expectedVersion: draft.version,
+    });
+    const exported = await service().exportArticles(tenantA, owner, { state: 'APPROVED' });
+    expect(exported.articles).toMatchObject([
+      { externalId: valid.externalId, metadata: { steps: valid.metadata.steps } },
+    ]);
+    const preview = await service().previewImport(tenantA, owner, {
+      version: 1,
+      articles: [
+        { ...valid, metadata: { steps: [{ no: 1, text: 'صفحه برنامه را دوباره بررسی کنید.' }] } },
+      ],
+    });
+    expect(preview.rows[0]).toMatchObject({ status: 'CONFLICT' });
+  });
+
   it('round-trips approved knowledge as a draft and enforces review policies immediately', async () => {
     const document = {
       version: 1,

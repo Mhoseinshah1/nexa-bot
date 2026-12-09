@@ -13,6 +13,18 @@ export const KNOWLEDGE_PLATFORMS = ['WINDOWS', 'MACOS', 'LINUX', 'ANDROID', 'IOS
 
 const externalId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u);
 const phrase = z.string().trim().min(1).max(120);
+const portableTroubleshootingSteps = z
+  .array(
+    z.strictObject({
+      no: z.number().int().min(1).max(32),
+      text: z.string().trim().min(1).max(600),
+    }),
+  )
+  .min(1)
+  .max(32)
+  .refine((steps) => steps.every((step, index) => step.no === index + 1), {
+    message: 'Number the troubleshooting steps consecutively from one.',
+  });
 export const portableKnowledgeMetadataSchema = z
   .object({
     reference: externalId.optional(),
@@ -21,6 +33,7 @@ export const portableKnowledgeMetadataSchema = z
     errorSignatures: z.array(phrase).max(8).optional(),
     aliases: z.array(phrase).max(8).optional(),
     related: z.array(externalId).max(8).optional(),
+    steps: portableTroubleshootingSteps.optional(),
     automation: z.enum(KNOWLEDGE_AUTOMATION_POLICIES).default('HUMAN_REVIEW'),
   })
   .strict();

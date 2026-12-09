@@ -72,6 +72,7 @@ export function portableKnowledgeSensitive(
     metadata?.app,
     ...(metadata?.errorSignatures ?? []),
     ...(metadata?.aliases ?? []),
+    ...(metadata?.steps ?? []).map((step) => step.text),
   ]
     .filter((part) => part !== undefined)
     .join('\n');
