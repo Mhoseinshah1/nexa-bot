@@ -32,7 +32,16 @@ export const supportTroubleshootingEvidenceSchema = z
     symptom: z.enum(SUPPORT_TROUBLESHOOTING_SYMPTOMS).optional(),
     /** Exact codes or signatures already present in approved knowledge. */
     errorReferences: z
-      .array(z.object({ articleId: z.uuid(), ordinal: z.number().int().min(0).max(7) }).strict())
+      .array(
+        z
+          .object({
+            articleId: z.uuid(),
+            ordinal: z.number().int().min(0).max(7),
+            /** Historical observations can be read, but use requires a known exact revision. */
+            revision: z.number().int().positive().optional(),
+          })
+          .strict(),
+      )
       .max(8)
       .optional(),
     steps: z.array(approvedStepSchema).max(20).optional(),
