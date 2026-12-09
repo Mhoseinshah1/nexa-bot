@@ -26,6 +26,7 @@ import {
   type SupportKnowledgeContent,
   type SupportKnowledgeSource,
   type SupportLearningCandidateState,
+  type SupportLearningComparison,
   type UnitOfWork,
 } from '@nexa/contracts';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
@@ -39,6 +40,7 @@ import type { SessionRepository } from '../../../platform/identity/application/p
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { detectSensitive, scrubSensitive } from '../domain/scrubber.js';
+import { learningComparison } from '../domain/learning-comparison.js';
 import {
   exportedKnowledgeReference,
   permitsPortableAutomaticReply,
@@ -159,6 +161,31 @@ export class SupportKnowledgeService {
   ): Promise<readonly LearningCandidateRecord[]> {
     await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_VIEW_PERMISSION);
     return this.deps.repository.listCandidates(scope, filter, SUPPORT_KNOWLEDGE_LIST_LIMIT);
+  }
+
+  async comparison(
+    scope: ScopeContext,
+    actor: ActorContext,
+    candidateId: string,
+  ): Promise<SupportLearningComparison | null> {
+    await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_REVIEW_PERMISSION);
+    const candidate = await this.deps.repository.findCandidate(scope, candidateId);
+    if (
+      candidate === null ||
+      candidate.state !== 'PENDING' ||
+      candidate.body === null ||
+      candidate.sensitiveKinds.length > 0
+    )
+      return null;
+    const articles = await this.deps.repository.listArticles(
+      scope,
+      { state: 'APPROVED' },
+      SUPPORT_KNOWLEDGE_LIMITS.articles,
+    );
+    return learningComparison(
+      { body: candidate.body, category: candidate.category },
+      articles.filter((article) => article.enabled),
+    );
   }
 
   // --- articles --------------------------------------------------------------------

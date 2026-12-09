@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_DEFAULT_CONFIG,
@@ -29,6 +29,7 @@ import {
   tenantB,
   type TestContext,
 } from './harness';
+import { AudienceFixtures } from './audience-fixtures';
 
 /**
  * TB8 — controlled learning against a real database (program §29, §38; ADR-0035).
@@ -61,7 +62,10 @@ describe('controlled learning (TB8)', () => {
   let support: ActorContext;
   let ownerB: ActorContext;
   let next: SupportAiOutcome;
-  let requests: (Omit<SupportAiRequest, 'model' | 'timeoutMs'> & { operation: string })[];
+  let requests: (Omit<SupportAiRequest, 'model' | 'timeoutMs'> & {
+    operation: string;
+    protectedValues?: () => readonly string[];
+  })[];
   let learning: SupportLearningService;
   let makeLearning: (repository: DrizzleSupportKnowledgeRepository) => SupportLearningService;
   /** Runs inside the provider call, between the claim and the result's transaction. */
@@ -210,9 +214,16 @@ describe('controlled learning (TB8)', () => {
       new SupportLearningService({
         repository,
         configs: new DrizzleSupportAiConfigRepository(c.database.db),
+        privacy: c.supportContext,
         chain: {
           generate: async (_scope, input) => {
-            requests.push({ ...input.request, operation: input.operation });
+            requests.push({
+              ...input.request,
+              operation: input.operation,
+              ...(input.protectedValues === undefined
+                ? {}
+                : { protectedValues: input.protectedValues }),
+            });
             if (onGenerate !== null) await onGenerate();
             return {
               outcome: next,
@@ -296,6 +307,42 @@ describe('controlled learning (TB8)', () => {
     expect(text).not.toMatch(/0912|۰۹۱۲|1234567|۱۲۳۴۵۶۷/u);
     expect(text).toContain('[REDACTED:PHONE]');
     expect(requests[0]?.operation).toBe('LEARNING_EXTRACT');
+  });
+
+  it('shows a related approved body only to the reviewer and keeps it independent of approval', async () => {
+    const { candidate } = await pendingCandidate();
+    const knowledge = ctx.container.supportKnowledge;
+    const article = await knowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('comparison-approved'),
+      publish: true,
+      content: { title: 'اتصال سریع در اندروید', body: lesson.body, category: 'APPS', tags: [] },
+    });
+    await knowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('comparison-draft'),
+      publish: false,
+      content: { title: 'پیش‌نویس خصوصی', body: lesson.body, category: 'APPS', tags: [] },
+    });
+    await expectCode(
+      knowledge.comparison(tenantA, support, candidate.id),
+      'platform.permission_denied',
+    );
+    expect(await knowledge.comparison(tenantB, ownerB, candidate.id)).toBeNull();
+    expect(await knowledge.comparison(tenantA, owner, candidate.id)).toMatchObject({
+      articleId: article.id,
+      differentApp: false,
+    });
+    const accepted = await knowledge.approveCandidate(tenantA, owner, candidate.id, {
+      idempotencyKey: key('comparison-approve'),
+      expectedVersion: candidate.version,
+      edit: null,
+    });
+    expect(accepted.articleId).not.toBe(article.id);
+    expect(
+      (await knowledge.listArticles(tenantA, owner, { state: 'APPROVED' })).find(
+        (entry) => entry.id === article.id,
+      )?.revision,
+    ).toBe(article.revision);
+    expect(await knowledge.comparison(tenantA, owner, candidate.id)).toBeNull();
   });
 
   it('approve publishes ONE article with revision 1, the context carries it, and a replay publishes once', async () => {
@@ -451,6 +498,103 @@ describe('controlled learning (TB8)', () => {
     );
     expect(job.rows).toEqual([{ outcome: 'auto_rejected' }]);
     expect(await knowledgeInContext(tenantA as never)).toEqual([]);
+  });
+
+  it.each([
+    ['fixtureaccount72', 'fixture . account–۷۲'],
+    ['حسن زاده', 'حسن\u200Cزاده'],
+  ])(
+    'passes scoped known values only to the egress guard and rejects them in a proposed lesson (%s)',
+    async (secret, rendered) => {
+      const fixtures = new AudienceFixtures(ctx, tenantA.tenantId);
+      const customer = await fixtures.customer({ telegramUserId: '7000001' });
+      await ctx.container.database.db.execute(
+        sql`UPDATE customers SET last_name = ${secret} WHERE id = ${customer}`,
+      );
+      next = {
+        ...next,
+        output: { ...lesson, body: `هشدار: ${rendered}` },
+      } as SupportAiOutcome;
+
+      const { candidate } = await pendingCandidate();
+      expect(requests[0]?.protectedValues?.()).toContain(secret);
+      expect(JSON.stringify(requests[0])).not.toContain(secret);
+      expect(candidate).toMatchObject({ state: 'REJECTED', rejectReason: 'SENSITIVE_CONTENT' });
+      expect(JSON.stringify(candidate)).not.toContain(secret);
+      expect(JSON.stringify(candidate)).not.toContain(rendered);
+    },
+  );
+
+  it('screens configured support handles for an unlinked conversation', async () => {
+    const handle = 'fixtureNexaHelp';
+    await ctx.container.settingsService.set(tenantA, owner, {
+      idempotencyKey: key('accounts'),
+      key: 'support.accounts',
+      value: [`@${handle}`],
+      expectedVersion: null,
+    });
+    next = {
+      ...next,
+      output: { ...lesson, body: `اطلاعات تماس: ${handle}` },
+    } as SupportAiOutcome;
+
+    const { candidate } = await pendingCandidate();
+    expect(requests[0]?.protectedValues?.()).toEqual(
+      expect.arrayContaining([`@${handle}`, handle]),
+    );
+    expect(candidate).toMatchObject({ state: 'REJECTED', rejectReason: 'SENSITIVE_CONTENT' });
+    expect(JSON.stringify(candidate)).not.toContain(handle);
+  });
+
+  it('keeps a learning transcript tied to the identity captured before a concurrent link', async () => {
+    const c = ctx.container;
+    const chat = '7000007';
+    const lateText = 'lateFixtureAccount72';
+    const { conversationId } = await conversationWithReply(scopeA, BOT, support, chat, 'آزمایش');
+    await handBack(scopeA, support, conversationId);
+    const load = c.supportContext.protectedValuesForCustomer.bind(c.supportContext);
+    const observe = vi.spyOn(c.supportContext, 'protectedValuesForCustomer');
+    observe.mockImplementationOnce(async (scope, customerId) => {
+      expect(customerId).toBeNull();
+      const fixtures = new AudienceFixtures(ctx, tenantA.tenantId);
+      const customer = await fixtures.customer({ telegramUserId: chat });
+      await c.database.db.execute(
+        sql`UPDATE customers SET last_name = ${lateText} WHERE id = ${customer}`,
+      );
+      await c.businessConversations.recordMessage(scopeA, system(), {
+        idempotencyKey: key('msg'),
+        botInstanceId: BOT,
+        edited: false,
+        message: {
+          connectionId: `conn-${BOT}`,
+          chatId: chat,
+          chatType: 'private',
+          messageId: 32,
+          fromUserId: chat,
+          senderBusinessBotId: null,
+          isFromOffline: false,
+          sentAt: new Date(),
+          editedAt: null,
+          kind: 'TEXT',
+          text: lateText,
+          photo: null,
+        },
+      });
+      const current = await new DrizzleBusinessConversationRepository(c.database.db).findById(
+        scopeA,
+        conversationId,
+      );
+      expect(current?.customerId).toBe(customer);
+      return load(scope, customerId);
+    });
+    try {
+      await loop.tick();
+      expect(observe).toHaveBeenCalledOnce();
+      expect(requests).toHaveLength(1);
+      expect(JSON.stringify(requests[0])).not.toContain(lateText);
+    } finally {
+      observe.mockRestore();
+    }
   });
 
   it('AI OFF: a handback enqueues nothing, a proposal is refused, and a queued job extracts nothing', async () => {

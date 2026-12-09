@@ -545,6 +545,12 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sk_approve': 'تأیید',
   'web.sk_edit_approve': 'ویرایش و تأیید',
   'web.sk_edit_approve_hint': 'آنچه اینجا می‌نویسید منتشر می‌شود، نه متن پیشنهادی.',
+  'web.sk_related_review_article': 'مقالهٔ منتشرشدهٔ مرتبط',
+  'web.sk_comparison_loading': 'در حال بررسی مقاله‌های مرتبط…',
+  'web.sk_comparison_unavailable':
+    'بررسی مقاله‌های مرتبط در دسترس نیست. پیش از انتشار، متن پیشنهاد را بررسی کنید.',
+  'web.sk_candidate_different_app':
+    'این پیشنهاد برای همان خطا برنامهٔ دیگری را نام می‌برد. پیش از تأیید، هر دو متن را بررسی کنید.',
   'web.sk_approve_edited': 'تأیید متن ویرایش‌شده',
   'web.sk_reject': 'رد',
   'web.sk_approved': 'تأیید و منتشر شد.',

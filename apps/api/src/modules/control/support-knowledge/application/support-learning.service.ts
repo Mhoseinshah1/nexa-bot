@@ -5,6 +5,7 @@ import {
   SUPPORT_LEARNING_MAX_JOBS_PER_HOUR,
   SUPPORT_LEARNING_TEXT_RETENTION_DAYS,
   errors,
+  isSystemContext,
   supportLearningExtractionSchema,
   supportLearningProposeRequestSchema,
   type ActorContext,
@@ -40,6 +41,8 @@ import type {
   HandbackLearningTrigger,
 } from '../../../commerce/business-chats/application/ports.js';
 import type { SupportAiChain } from '../../support-ai/application/support-ai-chain.js';
+import { screenProviderText } from '../../support-ai/domain/provider-egress.js';
+import type { SupportContextBuilder } from '../../../commerce/support-context/application/support-context.builder.js';
 import type { DrizzleSupportAiConfigRepository } from '../../support-ai/infrastructure/drizzle-support-ai.repository.js';
 import { findDuplicate, normalizeTitle, titleKeys } from '../domain/dedupe.js';
 import { learningSystemPrompt, learningUserMessage } from '../domain/learning-prompt.js';
@@ -71,7 +74,8 @@ export interface SupportLearningServiceDeps {
   readonly repository: DrizzleSupportKnowledgeRepository;
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
   readonly chain: Pick<SupportAiChain, 'generate'>;
-  readonly conversations: Pick<BusinessConversationRepository, 'findById'>;
+  readonly privacy: Pick<SupportContextBuilder, 'protectedValuesForCustomer'>;
+  readonly conversations: Pick<BusinessConversationRepository, 'findById' | 'lockById'>;
   /** The transcript, and (D8) a message the owner typed, proposed as a source. */
   readonly messages: Pick<BusinessMessageRepository, 'recent' | 'findById'>;
   readonly outbound: Pick<BusinessOutboundRepository, 'findById' | 'recent' | 'deliveredSince'>;
@@ -545,24 +549,39 @@ export class SupportLearningService implements HandbackLearningTrigger {
    * the outcome recorded, or `gone` when the job was resolved elsewhere meanwhile.
    */
   async produce(scope: ScopeContext, job: LearningJobRecord): Promise<LearningRunResult> {
-    const { config } = await this.deps.configs.get(scope);
-    if (config.mode === 'OFF') return this.finish(scope, job.id, 'DONE', 'dropped_mode');
-
-    const reply = await this.loadSource(
-      scope,
-      job.conversationId,
-      job.sourceMessageId !== null
-        ? { kind: 'MESSAGE', id: job.sourceMessageId }
-        : { kind: 'OUTBOUND', id: job.sourceOutboundId ?? '' },
-    );
-    if (reply === null) return this.finish(scope, job.id, 'DONE', 'dropped_source');
-    // The decision to send a transcript to a provider is business work: checked in a
-    // transaction first, and a stopped tenant's job is left untouched.
-    const active = await this.deps.uow.run(scope, (tx) =>
-      this.deps.scopeActivity.scopeIsActive(scope, tx),
-    );
-    if (!active) return 'inactive';
-    const transcript = await readSupportTranscript(this.deps, scope, job.conversationId);
+    if (isSystemContext(scope)) {
+      throw errors.internal('support_ai.scope', 'Support learning needs a tenant scope.');
+    }
+    // Inbound delivery takes this same lock before linking a customer and writing their message.
+    // Capture the source and transcript while the identity they belong to cannot change.
+    const snapshot = await this.deps.uow.run(scope, async (tx) => {
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'inactive' as const;
+      const { config } = await this.deps.configs.get(scope, tx);
+      if (config.mode === 'OFF') return 'dropped_mode' as const;
+      const conversation = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+      if (conversation === null) return 'dropped_source' as const;
+      const reply = await this.loadSource(
+        scope,
+        conversation.id,
+        job.sourceMessageId !== null
+          ? { kind: 'MESSAGE', id: job.sourceMessageId }
+          : { kind: 'OUTBOUND', id: job.sourceOutboundId ?? '' },
+        tx,
+      );
+      if (reply === null) return 'dropped_source' as const;
+      const transcript = await readSupportTranscript(
+        this.deps,
+        scope,
+        conversation.id,
+        undefined,
+        tx,
+      );
+      return { reply, transcript, customerId: conversation.customerId };
+    });
+    if (snapshot === 'inactive') return snapshot;
+    if (typeof snapshot === 'string') return this.finish(scope, job.id, 'DONE', snapshot);
+    const { reply, transcript, customerId } = snapshot;
+    const protectedValues = await this.deps.privacy.protectedValuesForCustomer(scope, customerId);
     const message = learningUserMessage({
       transcript: transcript.map((line) => ({
         side: line.origin === 'INBOUND' ? 'customer' : 'support',
@@ -571,6 +590,7 @@ export class SupportLearningService implements HandbackLearningTrigger {
       reply: reply.text,
     });
     const result = await this.deps.chain.generate(scope, {
+      protectedValues: () => protectedValues,
       operation: 'LEARNING_EXTRACT',
       conversationId: job.conversationId,
       request: {
@@ -593,10 +613,16 @@ export class SupportLearningService implements HandbackLearningTrigger {
     if (proposal.proposal === 'NONE') return this.finish(scope, job.id, 'DONE', 'declined');
 
     // The second scrub: over everything the model wrote, the rationale included.
-    const title = scrubSensitive(proposal.title.trim());
-    const bodyText = scrubSensitive(proposal.body.trim());
-    const rationale = scrubSensitive(proposal.rationale.trim());
-    const tags = proposal.tags.map((tag) => scrubSensitive(tag.trim()));
+    const redact = (value: string) => {
+      const text = value.trim();
+      const screened = screenProviderText(text, protectedValues);
+      // Provider normalization is for detection. Keep the approved Persian rendering intact.
+      return screened.detected ? screened : scrubSensitive(text);
+    };
+    const title = redact(proposal.title);
+    const bodyText = redact(proposal.body);
+    const rationale = redact(proposal.rationale);
+    const tags = proposal.tags.map(redact);
     const kinds = [
       ...new Set([
         ...title.kinds,
