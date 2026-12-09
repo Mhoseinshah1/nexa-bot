@@ -560,7 +560,6 @@ export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
  */
 export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
   'support.ai.tickets_enabled': 'support_ai.auto_reply',
-  'support.ai.layered_policy_enabled': 'support_ai.auto_reply',
 };
 
 export const SETTINGS = [
@@ -1212,18 +1211,6 @@ export const SETTINGS = [
       'retired articles); an article a reviewer edited stays a conflict for a person, and a ' +
       'lesson learned from a chat still needs approval. Off by default: the build is run and ' +
       'applied by hand, as before.',
-    schema: z.boolean(),
-    defaultValue: false,
-    zeroMeaning: 'NOT_APPLICABLE',
-    mutability: 'RUNTIME',
-    classification: 'PUBLIC',
-    configures: null,
-    consumer: 'ACTIVE',
-  },
-  {
-    key: 'support.ai.layered_policy_enabled',
-    description:
-      'Use the versioned layered support prompt. Enable per tenant only after evaluating the approved route and model. Off by default.',
     schema: z.boolean(),
     defaultValue: false,
     zeroMeaning: 'NOT_APPLICABLE',
