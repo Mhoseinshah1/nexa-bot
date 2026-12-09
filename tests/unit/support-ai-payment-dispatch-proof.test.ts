@@ -9,6 +9,8 @@ describe('local payment dispatch proof compatibility', () => {
     expect(readPaymentDispatchProof(null, true)).toEqual({ kind: 'LEGACY' });
     const proof = { version: 1, kind: 'REFUND_STATUS', customerId, paymentId };
     expect(readPaymentDispatchProof(proof, false)).toEqual({ kind: 'PRESENT', proof });
+    const choice = { ...proof, choiceDerived: true };
+    expect(readPaymentDispatchProof(choice, false)).toEqual({ kind: 'PRESENT', proof: choice });
   });
 
   it('declines any unexpected version or sensitive body and arbitrary address fields', () => {
@@ -23,6 +25,8 @@ describe('local payment dispatch proof compatibility', () => {
       { ...proof, body: 'synthetic private financial details' },
       { ...proof, paymentLink: 'https://example.invalid/subscription' },
       { ...proof, amount: '1000' },
+      { ...proof, choiceDerived: false },
+      { ...proof, choiceDerived: 'customer input' },
     ];
     for (const value of invalid) {
       expect(readPaymentDispatchProof(value, false)).toEqual({ kind: 'INVALID' });

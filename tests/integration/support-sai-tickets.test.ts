@@ -1328,6 +1328,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     'uses a ticket refund choice only after its Telegram delivery (early=%s)',
     async (early) => {
       await enable();
+      await setSetting('support.ai.payment_selection_enabled', true);
       const c = ctx.container;
       c.setInstallationTenant(tenantA.tenantId);
       await db().execute(sql`
@@ -1359,7 +1360,14 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       WHERE kind = 'TICKET_REPLY' AND subject_id = ${offer!.id}
     `);
       await c.customerNotificationLoop.tick();
-      expect(telegramSent.some(({ body }) => String(body.text).includes('DKV23456'))).toBe(true);
+      expect(telegramSent.some(({ body }) => String(body.text).includes('DKV23456'))).toBe(!early);
+      const delivered = await db().execute(sql`
+        SELECT state, send_started_at, state = 'DELIVERED' AND resolved_at IS NOT NULL AS accepted
+        FROM customer_notifications WHERE kind = 'TICKET_REPLY' AND subject_id = ${offer!.id}
+      `);
+      expect(delivered.rows).toEqual([
+        { state: early ? 'SUPERSEDED' : 'DELIVERED', send_started_at: null, accepted: !early },
+      ]);
       const callsBeforeSelection = calls;
       if (!early) await write(id, 'DKV23456');
       await tick();

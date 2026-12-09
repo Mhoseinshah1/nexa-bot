@@ -2164,6 +2164,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       const first = await record(m1);
       await tick();
       expect(await autoJobs(first.conversationId)).toMatchObject([{ outcome: 'sent' }]);
+      expect((await deliver()).delivered).toBe(1);
       await recordEdit(m1, 'ویرایش شد');
       expect(await autoJobs(first.conversationId)).toHaveLength(1);
 
@@ -3471,22 +3472,37 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
 
     it('A3, review of PR #248 CX5: advice DELIVERED while the provider was thinking is not sent again', async () => {
       const advice = 'لطفاً برنامه را کامل ببندید، لینک اشتراک را به‌روز کنید و دوباره وصل شوید.';
-      // The first reply is enqueued and NOT yet delivered when the second job asks the provider.
+      // The first reply has crossed its send stamp, but Telegram has not acknowledged it.
       next = scripted({ replyText: advice });
       const id = (await record(message({ text: 'وصل نمیشم' }))).conversationId;
       await tick();
       expect(transport.sent).toHaveLength(0);
-      // The second job's pre-call check reads no delivered advice; the first reply is delivered
-      // DURING its provider call, and the model then repeats it.
+      const { promise: sending, resolve: started } = Promise.withResolvers<void>();
+      const { promise: telegramResponse, resolve: accept } = Promise.withResolvers<void>();
+      const originalSend = transport.sendText.bind(transport);
+      const send = vi.spyOn(transport, 'sendText').mockImplementationOnce(async (...args) => {
+        started();
+        await telegramResponse;
+        return originalSend(...args);
+      });
+      const firstDelivery = deliver();
       next = scripted({
         replyText: 'لطفا برنامه را کامل ببنديد، لينک اشتراک را بهروز کنيد و دوباره وصل شويد',
       });
       duringCall = async () => {
         duringCall = null;
-        await deliver();
+        accept();
+        expect((await firstDelivery).delivered).toBe(1);
       };
-      await record(message({ text: 'با Sing-box هستم' }));
-      await tick();
+      try {
+        await sending;
+        await record(message({ text: 'با Sing-box هستم' }));
+        await tick();
+      } finally {
+        accept();
+        await firstDelivery;
+        send.mockRestore();
+      }
       await deliver();
       expect(calls).toBe(2);
       expect(await outcomes(id)).toEqual(['sent', 'guard_repeated_advice']);

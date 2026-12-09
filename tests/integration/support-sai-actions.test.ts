@@ -1732,28 +1732,47 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     }
   });
 
-  it('keeps stateful payment choices off by default while requesting an exact reference', async () => {
-    const c = ctx.container;
-    expect(await c.settingsResolver.valueOf(tenantA, 'support.ai.payment_selection_enabled')).toBe(
-      false,
-    );
-    tools = { actions: true, label: false, feedback: true };
-    await payment({ state: 'FAILED', code: 'FVD23456' });
-    await payment({ state: 'PENDING', code: 'RVW23456' });
-    const id = await turn('وضعیت پرداخت من چیه؟', {
-      ...reply,
-      topic: 'PAYMENT_STATUS',
-      factRefs: [],
-      action: { kind: 'PAYMENT_STATUS', target: '' },
-    });
-    await deliver();
-    expect(transport.sent[0]?.text).toContain('مبلغ و زمان تقریبی');
-    expect(transport.sent[0]?.text).not.toMatch(/FVD23456|RVW23456/u);
-    const choice = await db().execute(sql`
+  it.each([false, true])(
+    'keeps stateful payment choices off in the compatibility reader (%s)',
+    async (configured) => {
+      const c = ctx.container;
+      expect(
+        await c.settingsResolver.valueOf(tenantA, 'support.ai.payment_selection_enabled'),
+      ).toBe(false);
+      for (const [settingKey, value] of [
+        ['support.ai.actions_enabled', true],
+        ['support.ai.payment_selection_enabled', configured],
+      ] as const) {
+        const current = await c.settingsService.get(tenantA, owner, settingKey);
+        if (current.value === value) continue;
+        await c.settingsService.set(tenantA, owner, {
+          key: settingKey,
+          value,
+          expectedVersion: current.version,
+          idempotencyKey: key('setting'),
+        });
+      }
+      const reader = new SettingsSupportAiToolSettings(c.settingsResolver);
+      tools = await reader.read(scopeA);
+      expect(tools).toMatchObject({ actions: true });
+      expect(tools.paymentSelection).toBeUndefined();
+      await payment({ state: 'FAILED', code: 'FVD23456' });
+      await payment({ state: 'PENDING', code: 'RVW23456' });
+      const id = await turn('وضعیت پرداخت من چیه؟', {
+        ...reply,
+        topic: 'PAYMENT_STATUS',
+        factRefs: [],
+        action: { kind: 'PAYMENT_STATUS', target: '' },
+      });
+      await deliver();
+      expect(transport.sent[0]?.text).toContain('مبلغ و زمان تقریبی');
+      expect(transport.sent[0]?.text).not.toMatch(/FVD23456|RVW23456/u);
+      const choice = await db().execute(sql`
       SELECT payment_choice FROM support_ai_jobs WHERE conversation_id = ${id}
     `);
-    expect(choice.rows).toEqual([{ payment_choice: null }]);
-  });
+      expect(choice.rows).toEqual([{ payment_choice: null }]);
+    },
+  );
 
   it.each(['FVD23456', 'XTH23456'])(
     'offers only owned payment choices and handles a bare code locally (%s)',
