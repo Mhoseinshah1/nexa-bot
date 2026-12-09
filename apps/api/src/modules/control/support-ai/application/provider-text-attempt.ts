@@ -66,6 +66,9 @@ export function prepareProviderAttempt(
   if (text === null) return null;
   const outbound: SupportAiRequest = {
     ...text,
+    ...(adapter.provider === 'ANTHROPIC' && request.cacheLayeredSystem === true
+      ? { cacheLayeredSystem: true }
+      : {}),
     messages: synthetic
       ? text.messages.map((message) => ({
           ...message,

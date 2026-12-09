@@ -25,6 +25,8 @@ export interface SupportAiMessage {
 }
 
 export interface SupportAiRequest {
+  /** Requested only by the explicitly configured layered prompt route. */
+  readonly cacheLayeredSystem?: boolean;
   readonly model: string;
   /** The fixed system policy and the bounded context. Customer text never goes here. */
   readonly system: string;

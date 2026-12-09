@@ -21,6 +21,7 @@ import type { SupportTranscriptAuthor } from './transcript.js';
 export const SUPPORT_AI_POLICY_VERSION = 'sai7c-2026-11-01';
 export const SUPPORT_AI_LAYERED_POLICY_VERSION = 'sai8a-2026-12-09';
 export const SUPPORT_AI_CONFIGURATION_MARKER = 'NEXA CONFIGURATION:';
+export const SUPPORT_AI_DYNAMIC_MARKER = 'NEXA REQUEST DATA:';
 
 /**
  * How much of the transcript the model sees: the most recent lines, bounded (A7: 40, was 20, of
@@ -123,6 +124,7 @@ export function supportSystemPrompt(input: {
           `ACTIONS_ENABLED = ${String(input.actionsEnabled === true)}`,
           `MAX_REPLY_CHARS = ${String(input.maxReplyChars)}`,
           style,
+          SUPPORT_AI_DYNAMIC_MARKER,
           regeneration,
         ]
       : [

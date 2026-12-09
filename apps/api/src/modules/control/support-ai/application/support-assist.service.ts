@@ -206,6 +206,7 @@ export function failureDiagnosticOf(
 }
 
 export interface SupportAssistServiceDeps {
+  readonly layeredPolicyEnabled?: (scope: ScopeContext) => Promise<boolean>;
   readonly jobs: DrizzleSupportAiJobRepository;
   /** The deciding provider call of each failed draft (`support_ai_runs.job_id`). */
   readonly runs: Pick<DrizzleSupportAiRunRecorder, 'lastForJobs'>;
@@ -493,6 +494,7 @@ export class SupportAssistService {
     // operator edits it, and the send is bounded by the ordinary outbound limit.
     const parse = (output: unknown) =>
       parseSupportDecision(output, { maxReplyChars: null, mode: 'ASSIST' });
+    const layeredPolicy = (await this.deps.layeredPolicyEnabled?.(scope)) === true;
     const result = await this.deps.chain.generate(scope, {
       operation: 'ASSIST_DRAFT',
       conversationId: conversation.id,
@@ -502,11 +504,13 @@ export class SupportAssistService {
         return parsed.ok ? null : parsed.failure;
       },
       request: {
+        ...(layeredPolicy ? { cacheLayeredSystem: true } : {}),
         system: supportSystemPrompt({
           businessToneInstructions: config.toneInstructions,
           maxReplyChars: config.maxOutputChars,
           contextJson: context.json,
           identityLinked: context.linked,
+          layeredPolicy,
         }),
         messages: turns,
         jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,

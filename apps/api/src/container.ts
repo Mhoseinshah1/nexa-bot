@@ -108,6 +108,7 @@ import type {
   PaymentGatewayProvider,
   ProductId,
   TenantContext,
+  ScopeContext,
   TenantKind,
   Translator,
   // Round N: the audience's balance range is written in the selling currency.
@@ -8376,7 +8377,10 @@ export function createContainer(
     apiBaseUrl: config.TELEGRAM_API_BASE_URL,
     fileBaseUrl: config.TELEGRAM_API_BASE_URL,
   });
+  const layeredPolicyEnabled = (scope: ScopeContext) =>
+    settingsResolver.valueOf<boolean>(scope, 'support.ai.layered_policy_enabled');
   const supportAutoReply = new SupportAutoReplyService({
+    layeredPolicyEnabled,
     jobs: supportAiJobs,
     configs: supportAiConfigs,
     chain: supportAiChain,
@@ -8431,6 +8435,7 @@ export function createContainer(
     clock,
   });
   const supportTicketAi = new SupportTicketAiService({
+    layeredPolicyEnabled,
     tickets: supportAiTickets,
     configs: supportAiConfigs,
     chain: supportAiChain,
@@ -8488,6 +8493,7 @@ export function createContainer(
     clock,
   });
   const supportTestConsole = new SupportTestConsoleService({
+    layeredPolicyEnabled,
     configs: supportAiConfigs,
     chain: supportAiChain,
     context: supportContextSource,
@@ -8501,6 +8507,7 @@ export function createContainer(
     clock,
   });
   const supportAssist = new SupportAssistService({
+    layeredPolicyEnabled,
     jobs: supportAiJobs,
     runs: supportAiRuns,
     configs: supportAiConfigs,
