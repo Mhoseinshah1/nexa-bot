@@ -15,7 +15,7 @@ export interface Schema<T> {
 /**
  * The mini app's one way to the API: the session token, an idempotency key on every write,
  * a contract schema on every answer, and refusals as `ApiError` carrying the server's code.
- * Nothing is ever retried by this layer: a retry is the person tapping again, under a new key.
+ * The caller can reuse a submission key after an unanswered request.
  */
 export class ApiError extends Error {
   constructor(
@@ -35,7 +35,7 @@ export function botIdFromLocation(pathname: string): string | null {
   return match?.[1] ?? null;
 }
 
-function newKey(): string {
+export function newKey(): string {
   return crypto.randomUUID();
 }
 
@@ -74,8 +74,14 @@ export class MiniAppApi {
     return this.send('GET', route, params, schema, undefined, query);
   }
 
-  post<T>(route: string, params: Record<string, string>, schema: Schema<T>, body?: unknown) {
-    return this.send('POST', route, params, schema, body ?? {});
+  post<T>(
+    route: string,
+    params: Record<string, string>,
+    schema: Schema<T>,
+    body?: unknown,
+    idempotencyKey?: string,
+  ) {
+    return this.send('POST', route, params, schema, body ?? {}, undefined, idempotencyKey);
   }
 
   put<T>(route: string, params: Record<string, string>, schema: Schema<T>, body: unknown) {
@@ -99,21 +105,25 @@ export class MiniAppApi {
     schema: Schema<T>,
     body: unknown,
     query?: string,
+    idempotencyKey?: string,
   ): Promise<T> {
     const url = `${MINIAPP_API_PREFIX}${miniAppPath(route, params)}${query === undefined ? '' : `?${query}`}`;
     const response = await fetch(url, {
       method,
-      headers: this.headers(method !== 'GET'),
+      headers: this.headers(method !== 'GET', idempotencyKey),
       ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
     });
     return this.read(response, schema);
   }
 
-  private headers(write: boolean): Record<string, string> {
+  private headers(write: boolean, idempotencyKey?: string): Record<string, string> {
     return {
       ...(this.token === null ? {} : { authorization: `Bearer ${this.token}` }),
       ...(write
-        ? { 'content-type': 'application/json', [MINIAPP_IDEMPOTENCY_HEADER]: newKey() }
+        ? {
+            'content-type': 'application/json',
+            [MINIAPP_IDEMPOTENCY_HEADER]: idempotencyKey ?? newKey(),
+          }
         : {}),
     };
   }

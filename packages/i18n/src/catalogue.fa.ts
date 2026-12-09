@@ -1777,6 +1777,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.ticket.close_button': '🔒 بستن تیکت',
   'bot.ticket.close_ask':
     'تیکت #{number} بسته شود؟ پس از بستن، پیامی در این تیکت فرستاده نمی‌شود و برای موضوع تازه باید تیکت جدید ثبت کنید.',
+  'bot.ticket.reopen_button': 'باز کردن دوبارهٔ تیکت',
   'bot.ticket.close_confirm_button': '✅ بله، بسته شود',
   'bot.ticket.closed': '🔒 تیکت #{number} بسته شد. از همراهی شما سپاسگزاریم.',
   'bot.ticket.already_closed': 'این تیکت بسته شده است. برای ادامهٔ گفتگو یک تیکت جدید ثبت کنید.',

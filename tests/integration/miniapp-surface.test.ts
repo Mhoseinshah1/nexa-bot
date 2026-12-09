@@ -1906,6 +1906,33 @@ describe('the mini-app surface', () => {
         { text: 'هنوز' },
       );
       expect(reply.statusCode, reply.body).toBe(201);
+
+      await ctx.container.settingsService.set(tenantA, owner, {
+        key: 'tickets.intent_routing',
+        value: true,
+        expectedVersion: null,
+        idempotencyKey: key(),
+      });
+      await ctx.container.database.db.execute(sql`
+        UPDATE tickets SET status = 'CLOSED', closed_at = NOW() - INTERVAL '8 days' WHERE id = ${ticketId}
+      `);
+      const token = key();
+      const followUp = (session: string) =>
+        inject({
+          method: 'POST',
+          url: `${MINIAPP_API_PREFIX}${miniAppPath(MINIAPP_ROUTES.ticketFollowUp, { ticketId })}`,
+          headers: { authorization: `Bearer ${session}`, 'idempotency-key': token },
+          payload: { categoryId: categories.items[0]?.id, text: 'مشکل دوباره پیش آمد' },
+        });
+      expect((await followUp(bob)).statusCode).toBe(404);
+      const linked = await followUp(alice);
+      const restored = await followUp(alice);
+      expect(linked.statusCode, linked.body).toBe(201);
+      expect(JSON.parse(linked.body)).toMatchObject({ previousTicketId: ticketId });
+      expect(JSON.parse(restored.body)).toEqual(JSON.parse(linked.body));
+      expect(
+        JSON.parse((await call(alice, 'GET', MINIAPP_ROUTES.ticket, { ticketId })).body),
+      ).toMatchObject({ id: ticketId, status: 'CLOSED', canFollowUp: true });
     }, 60_000);
 
     it('a state-changing request without its own idempotency key is refused', async () => {

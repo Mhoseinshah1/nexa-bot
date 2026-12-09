@@ -677,7 +677,12 @@ export interface BotRuntimeDeps {
 export interface TicketDeskPort {
   readonly service: Pick<
     TicketService,
-    'openByCustomer' | 'replyByCustomer' | 'closeByCustomer' | 'customerTickets' | 'customerTicket'
+    | 'openByCustomer'
+    | 'replyByCustomer'
+    | 'closeByCustomer'
+    | 'reopenByCustomer'
+    | 'customerTickets'
+    | 'customerTicket'
   >;
   readonly categories: Pick<TicketCategoryService, 'activeForCustomer'>;
   readonly screens: Pick<TicketScreenComposer, 'statusLabel' | 'conversation'>;

@@ -227,6 +227,7 @@ export const WEB_FA_BOT_2 = {
   'web.ib_button_tickets_reply': 'پاسخ به تیکت',
   'web.ib_button_tickets_close': 'بستن تیکت',
   'web.ib_button_tickets_close_confirm': 'تأیید بستن تیکت',
+  'web.ib_button_tickets_reopen': 'باز کردن دوبارهٔ تیکت',
   'web.ib_button_tickets_back': 'بازگشت به تیکت‌ها',
   'web.ib_button_marketing_opt_out': 'قطع پیام‌های تبلیغاتی',
   'web.ib_button_marketing_opt_in': 'فعال‌سازی پیام‌های تبلیغاتی',

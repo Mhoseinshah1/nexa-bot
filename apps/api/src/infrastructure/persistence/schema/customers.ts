@@ -311,6 +311,7 @@ export const customerTextCaptures = pgTable(
     customerId: uuid('customer_id').notNull(),
     purpose: text('purpose').notNull(),
     subjectId: uuid('subject_id'),
+    previousTicketId: uuid('previous_ticket_id'),
     state: text('state').notNull().default('AWAITING_TEXT'),
     amountMinor: bigint('amount_minor', { mode: 'bigint' }),
     amountCurrency: text('amount_currency'),
@@ -345,6 +346,10 @@ export const customerTextCaptures = pgTable(
       .on(table.tenantId, table.expiresAt)
       .where(sql`closed_at IS NULL`),
     check('customer_text_captures_purpose_check', enumCheck('purpose', CUSTOMER_CAPTURE_PURPOSES)),
+    check(
+      'customer_text_captures_previous_ticket_check',
+      sql`previous_ticket_id IS NULL OR purpose = 'TICKET_NEW_MESSAGE'`,
+    ),
     check('customer_text_captures_state_check', enumCheck('state', CUSTOMER_CAPTURE_STATES)),
     check(
       'customer_text_captures_close_reason_check',

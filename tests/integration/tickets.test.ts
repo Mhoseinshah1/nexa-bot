@@ -17,6 +17,7 @@ import {
   type CorrelationId,
   type UserId,
 } from '@nexa/contracts';
+import { AudienceFixtures } from './audience-fixtures';
 import { CATALOGUE_FA } from '@nexa/i18n';
 import { TicketsController } from '../../apps/api/src/surfaces/web/tickets.controller';
 import { RECEIPT_CAPTURE_LOCK_CLASS } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-receipt.repository';
@@ -1111,6 +1112,293 @@ describe('WP-A7 — support tickets', () => {
     expect(sent).toContain('متن خصوصی مشتری');
     expect(sent).toContain('ممنون ازتون');
   });
+
+  it.each([
+    'technical courtesy',
+    'unknown purchase',
+    'delivered purchase',
+    'pending delivery',
+    'open refund',
+    'unmatched later purchase',
+    'unmatched later receipt',
+  ])(
+    'routes customer feedback using owned evidence and preserves actionable work (%s)',
+    async (scenario) => {
+      const c = ctx.container;
+      await c.settingsService.set(tenantA, adminActorFor(owner), {
+        key: 'tickets.intent_routing',
+        value: true,
+        expectedVersion: null,
+        idempotencyKey: 'enable-ticket-intent',
+      });
+      await createAdmin(c, tenantA, {
+        username: 'operator-feedback',
+        roleKeys: ['support'],
+        telegramUserId: ADMIN_TG,
+      });
+      const ticketId = await openThroughBot(
+        scenario === 'technical courtesy' ? 'دستگاه وصل نمی‌شود' : 'پرداخت کردم ولی سرویس نیامد',
+      );
+      const web = await webAs(owner);
+      if (scenario !== 'technical courtesy' && scenario !== 'unknown purchase') {
+        const fixtures = new AudienceFixtures(ctx, tenantA.tenantId);
+        const panelId = await fixtures.panel();
+        const serviceId = await fixtures.service({ customerId: customer, panelId });
+        const [service] = await rows<{ order_id: string }>(
+          sql`SELECT order_id FROM services WHERE id = ${serviceId}`,
+        );
+        const orderId = service!.order_id;
+        const paymentId = c.ids.uuid();
+        await c.database.db.execute(sql`
+          INSERT INTO payments (
+            id, tenant_id, customer_id, order_id, method, state, amount, currency, reference,
+            confirmed_at, evidence_kind
+          ) VALUES (
+            ${paymentId}, ${tenantA.tenantId}, ${customer}, ${orderId}, 'MANUAL_TRANSFER',
+            'CONFIRMED', 250000, 'IRT', 'fixture-ticket-payment', NOW(), 'OPERATOR_REVIEW'
+          )
+        `);
+        if (scenario === 'pending delivery') {
+          await c.database.db.execute(sql`
+            UPDATE services SET delivery_state = 'PENDING', delivered_at = NULL WHERE id = ${serviceId}
+          `);
+        }
+        if (scenario === 'open refund') {
+          await c.database.db.execute(sql`
+            INSERT INTO refunds (id, tenant_id, payment_id, customer_id, order_id, state, channel, amount, currency, reason)
+            VALUES (${c.ids.uuid()}, ${tenantA.tenantId}, ${paymentId}, ${customer}, ${orderId},
+              'AWAITING_EXTERNAL', 'EXTERNAL_MANUAL', 7000, 'IRT', 'fixture')
+          `);
+        }
+        await web.controller.links(web.request, ticketId, { orderId, serviceId, paymentId });
+        if (scenario === 'unmatched later purchase') {
+          await handle(tap(`tkr:${ticketId}`));
+          await handle(text('پرداخت کردم ولی سرویس نیومد. این خرید جدید است.'));
+        }
+        if (scenario === 'unmatched later receipt') {
+          await handle(tap(`tkr:${ticketId}`));
+          await handle(photoMessage('این رسید خرید جدیدمه'));
+        }
+      }
+      await web.controller.reply(web.request, ticketId, {
+        idempotencyKey: 'operator-answer',
+        text: 'لطفاً دوباره بررسی کنید.',
+      });
+      await c.relay.processBatch();
+      const alertsBeforeReply = await count(sql`SELECT count(*)::int AS n FROM notifications
+        WHERE template_key = 'ops.support.customer_replied'`);
+      const courtesyText =
+        scenario === 'open refund' || scenario.startsWith('unmatched later')
+          ? 'الان درست شد'
+          : 'واقعاً عالی بود 💕';
+      const replyInput = {
+        customerId: customer,
+        botInstanceId: BOT_A,
+        ticketId,
+        text: courtesyText,
+        file: null,
+        idempotencyKey: 'customer-feedback',
+      };
+      const posted = await c.tickets.replyByCustomer(
+        tenantA,
+        systemActor('customer-feedback'),
+        replyInput,
+      );
+      const replay = await c.tickets.replyByCustomer(
+        tenantA,
+        systemActor('replay-feedback'),
+        replyInput,
+      );
+      expect(replay.replayed).toBe(true);
+      await c.relay.processBatch();
+      const clear = scenario === 'technical courtesy' || scenario === 'delivered purchase';
+      const [ticket] = await rows<{
+        status: string;
+        resolution_signal: string | null;
+        resolution_message_id: string | null;
+      }>(
+        sql`SELECT status, resolution_signal, resolution_message_id FROM tickets WHERE id = ${ticketId}`,
+      );
+      expect(ticket).toEqual(
+        clear
+          ? {
+              status: 'WAITING_FOR_CUSTOMER',
+              resolution_signal: 'POSITIVE_FEEDBACK',
+              resolution_message_id: posted.message.id,
+            }
+          : {
+              status: 'WAITING_FOR_SUPPORT',
+              resolution_signal: null,
+              resolution_message_id: null,
+            },
+      );
+      expect(posted.message.alertSuppressed).toBe(clear);
+      expect(
+        await count(sql`SELECT count(*)::int AS n FROM notifications
+        WHERE template_key = 'ops.support.customer_replied'`),
+      ).toBe(alertsBeforeReply + (clear ? 0 : 1));
+      if (clear) {
+        const followUp = await c.tickets.replyByCustomer(tenantA, systemActor('new-ticket-issue'), {
+          ...replyInput,
+          text: 'مرسی بازم قطع میشه',
+          idempotencyKey: 'new-ticket-issue',
+        });
+        expect(followUp.ticket.status).toBe('WAITING_FOR_SUPPORT');
+        expect(followUp.message.alertSuppressed).toBe(false);
+        const [updated] = await rows(
+          sql`SELECT resolution_signal FROM tickets WHERE id = ${ticketId}`,
+        );
+        expect(updated).toEqual({ resolution_signal: null });
+      }
+    },
+  );
+
+  it.each(['persisted hard hold', 'derived staff hold'])(
+    'closes only an explicitly confirmed ticket and reopens it once through the owned bot (%s)',
+    async (priorControl) => {
+      const c = ctx.container;
+      const actor = adminActorFor(owner);
+      for (const key of ['tickets.intent_routing', 'tickets.auto_close_enabled']) {
+        await c.settingsService.set(tenantA, actor, {
+          key,
+          value: true,
+          expectedVersion: null,
+          idempotencyKey: `owner:${key}`,
+        });
+      }
+      const ticketId = await openThroughBot('اتصال برقرار نمی‌شود');
+      const web = await webAs(owner);
+      await web.controller.reply(web.request, ticketId, {
+        idempotencyKey: 'answer-for-explicit-resolution',
+        text: 'لطفاً دوباره امتحان کنید.',
+      });
+      await handle(tap(`tkr:${ticketId}`));
+      await handle(text('الان درست شد'));
+      const matured = await c.database.db.execute(sql`
+      UPDATE tickets SET resolution_signal_at = NOW() - INTERVAL '73 hours'
+      WHERE id = ${ticketId} AND resolution_signal = 'CUSTOMER_CONFIRMED' RETURNING id
+    `);
+      expect(matured.rows).toHaveLength(1);
+      const unprotected = { keepOpen: false, idempotencyKey: 'keep-open-initial-clear' };
+      await web.controller.keepOpen(web.request, ticketId, unprotected);
+      await web.controller.keepOpen(web.request, ticketId, {
+        keepOpen: true,
+        idempotencyKey: 'keep-open-protect',
+      });
+      expect(await web.controller.keepOpen(web.request, ticketId, unprotected)).toMatchObject({
+        changed: false,
+        ticket: { keepOpen: true },
+      });
+      expect(await c.tickets.autoCloseWaiting(tenantA)).toBe(0);
+      await web.controller.keepOpen(web.request, ticketId, {
+        keepOpen: false,
+        idempotencyKey: 'keep-open-explicit-clear',
+      });
+      const closures = await Promise.all([
+        c.tickets.autoCloseWaiting(tenantA),
+        c.tickets.autoCloseWaiting(tenantA),
+      ]);
+      expect(closures.sort()).toEqual([0, 1]);
+      expect(
+        await count(sql`SELECT count(*)::int AS n FROM ticket_messages
+      WHERE ticket_id = ${ticketId} AND system_event = 'AUTO_CLOSED'`),
+      ).toBe(1);
+      await handle(tap(`tkv:${ticketId}`));
+      expect(callbacksOf(lastSent())).toContain(`tku:${ticketId}`);
+      expect((await handle(tap(`tku:${ticketId}`, OTHER_TG))).replyKey).toBe(
+        'bot.ticket.not_found',
+      );
+
+      const callback = tap(`tku:${ticketId}`);
+      expect((await handle(callback)).replyKey).toBe('bot.ticket.view');
+      const [reopened] = await rows(
+        sql`SELECT status, resolution_signal FROM tickets WHERE id = ${ticketId}`,
+      );
+      expect(reopened).toEqual({ status: 'WAITING_FOR_SUPPORT', resolution_signal: null });
+      await c.tickets.setStatus(tenantA, actor, { ticketId, status: 'CLOSED' });
+      await handle(callback);
+      expect(
+        await count(sql`SELECT count(*)::int AS n FROM ticket_messages
+      WHERE ticket_id = ${ticketId} AND system_event = 'REOPENED_BY_CUSTOMER'`),
+      ).toBe(1);
+      await c.database.db.execute(
+        sql`UPDATE tickets SET closed_at = NOW() - INTERVAL '8 days' WHERE id = ${ticketId}`,
+      );
+      expect((await handle(tap(`tku:${ticketId}`))).replyKey).toBe('bot.ticket.already_closed');
+      if (priorControl === 'persisted hard hold') {
+        await c.database.db.execute(sql`
+        INSERT INTO support_ai_ticket_holds (tenant_id, ticket_id, state, epoch, handoff_kind, handoff_reason, held_at)
+        VALUES (${tenantA.tenantId}, ${ticketId}, 'HANDOFF_REQUIRED', 1, 'HARD', 'HUMAN_REQUESTED', NOW())
+      `);
+      } else {
+        await c.settingsService.set(tenantA, actor, {
+          key: 'support.ai.resume_after_minutes',
+          value: 0,
+          expectedVersion: null,
+          idempotencyKey: 'offline-staff-hold-no-resume',
+        });
+      }
+      await c.settingsService.set(tenantA, actor, {
+        key: 'support.ai.tickets_enabled',
+        value: true,
+        expectedVersion: null,
+        idempotencyKey: 'offline-ticket-ai-on',
+      });
+      const config = await c.supportAiConfig.view(tenantA, actor);
+      await c.supportAiConfig.update(tenantA, actor, {
+        idempotencyKey: 'offline-ticket-ai-config',
+        expectedVersion: config.version === 0 ? null : config.version,
+        config: {
+          ...config.config,
+          mode: 'AUTO_REPLY_SAFE',
+          autoTopics: ['CONNECTION_TROUBLESHOOTING'],
+          primary: { provider: 'OPENAI', model: 'gpt-test' },
+        },
+      });
+      expect(callbacksOf(lastSent())).toContain(`tkf:${ticketId}`);
+      expect((await handle(tap(`tkf:${ticketId}`, OTHER_TG))).replyKey).toBe(
+        'bot.ticket.not_found',
+      );
+      expect((await handle(tap(`tkf:${ticketId}`))).replyKey).toBe('bot.ticket.message_prompt');
+      const followUpMessage = text('مشکل قبلی دوباره پیش آمد');
+      await handle(followUpMessage);
+      const [followUp] = await rows<{ id: string; status: string }>(sql`
+      SELECT id, status FROM tickets WHERE previous_ticket_id = ${ticketId}
+    `);
+      expect(followUp?.status).toBe('OPEN');
+      expect(
+        await rows(sql`SELECT state, handoff_kind, handoff_reason FROM support_ai_ticket_holds
+      WHERE ticket_id = ${followUp!.id}`),
+      ).toEqual([
+        {
+          state: 'HANDOFF_REQUIRED',
+          handoff_kind: priorControl === 'persisted hard hold' ? 'HARD' : 'SOFT',
+          handoff_reason: priorControl === 'persisted hard hold' ? 'HUMAN_REQUESTED' : null,
+        },
+      ]);
+      expect(
+        await count(sql`SELECT count(*)::int AS n FROM support_ai_ticket_jobs
+      WHERE ticket_id = ${followUp!.id}`),
+      ).toBe(0);
+      await handle(followUpMessage);
+      await handle(tap(`tkr:${followUp!.id}`));
+      await handle(text('لطفاً مشکل را دوباره بررسی کنید'));
+      expect(
+        await count(sql`SELECT count(*)::int AS n FROM support_ai_ticket_jobs
+      WHERE ticket_id = ${followUp!.id}`),
+      ).toBe(0);
+      expect(
+        await count(sql`SELECT count(*)::int AS n FROM tickets
+      WHERE previous_ticket_id = ${ticketId}`),
+      ).toBe(1);
+      expect((await web.controller.detail(web.request, followUp!.id)).ticket.previousTicketId).toBe(
+        ticketId,
+      );
+      await handle(tap(`tkv:${followUp!.id}`));
+      expect(callbacksOf(lastSent())).toContain(`tkv:${ticketId}`);
+      expect((await web.controller.detail(web.request, ticketId)).ticket.status).toBe('CLOSED');
+    },
+  );
 
   it('reads a future system event and renders a generic Telegram label', async () => {
     const ticketId = await openThroughBot('رویداد آزمایشی');

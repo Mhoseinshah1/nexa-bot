@@ -64,6 +64,7 @@ export class DrizzleCustomerCaptureRepository implements CustomerCaptureReposito
       readonly customerId: UserId;
       readonly purpose: CustomerCapturePurpose;
       readonly subjectId: string | null;
+      readonly previousTicketId?: string | null;
       readonly openedAt: Date;
       readonly expiresAt: Date;
       readonly openedUpdateId?: bigint | null;
@@ -82,6 +83,7 @@ export class DrizzleCustomerCaptureRepository implements CustomerCaptureReposito
         customerId: input.customerId,
         purpose: input.purpose,
         subjectId: input.subjectId,
+        previousTicketId: input.previousTicketId ?? null,
         openedAt: input.openedAt,
         expiresAt: input.expiresAt,
         openedUpdateId: input.openedUpdateId ?? null,
@@ -211,6 +213,7 @@ function toRecord(row: typeof customerTextCaptures.$inferSelect): CustomerCaptur
     customerId: row.customerId as UserId,
     purpose: row.purpose as CustomerCapturePurpose,
     subjectId: row.subjectId,
+    ...(row.previousTicketId === null ? {} : { previousTicketId: row.previousTicketId }),
     state: row.state as CustomerCaptureState,
     amount:
       row.amountMinor === null || row.amountCurrency === null

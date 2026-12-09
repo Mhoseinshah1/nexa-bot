@@ -14955,6 +14955,12 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.ticket.reopen_button',
+    description: 'Open a recently closed ticket the customer owns.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.ticket.close_confirm_button',
     description: 'WP-A7: the one button that closes the ticket.',
     format: 'PLAIN_TEXT',

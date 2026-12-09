@@ -164,14 +164,14 @@ export const TICKET_SYSTEM_EVENTS = [
   /** TB7: the support AI handed a Telegram Business conversation to a person, here. */
   'ESCALATED_FROM_BUSINESS_CHAT',
 ] as const;
-export type TicketSystemEvent = (typeof TICKET_SYSTEM_EVENTS)[number];
 
-/** Persisted readers and constraints accept these before any writer is introduced. */
+/** Persisted readers and constraints accepted these before their writers were added. */
 export const TICKET_PERSISTED_SYSTEM_EVENTS = [
   ...TICKET_SYSTEM_EVENTS,
   'AUTO_CLOSED',
   'REOPENED_BY_CUSTOMER',
 ] as const;
+export type TicketSystemEvent = (typeof TICKET_PERSISTED_SYSTEM_EVENTS)[number];
 export const TICKET_RESOLUTION_SIGNALS = ['POSITIVE_FEEDBACK', 'CUSTOMER_CONFIRMED'] as const;
 
 // --- Text ------------------------------------------------------------------------------
@@ -690,6 +690,8 @@ export const ticketSummarySchema = z.object({
   updatedAt: z.iso.datetime(),
   lastMessageAt: z.iso.datetime(),
   closedAt: z.iso.datetime().nullable(),
+  keepOpen: z.boolean().optional(),
+  resolutionSignal: z.enum(TICKET_RESOLUTION_SIGNALS).nullable().optional(),
 });
 export type TicketSummary = z.infer<typeof ticketSummarySchema>;
 
@@ -722,6 +724,7 @@ export const ticketMessageViewSchema = z.object({
     .nullable(),
   replyIntent: z.enum(TICKET_REPLY_INTENTS).nullable().optional(),
   intentVersion: z.number().int().positive().nullable().optional(),
+  recordsDisagree: z.boolean().optional(),
   attachment: ticketAttachmentViewSchema.nullable(),
   delivery: z.enum(CUSTOMER_NOTIFICATION_STATES).nullable(),
   /**
@@ -759,7 +762,10 @@ export const ticketEscalationViewSchema = z.object({
 export type TicketEscalationView = z.infer<typeof ticketEscalationViewSchema>;
 
 export const ticketDetailResponseSchema = z.object({
-  ticket: ticketSummarySchema.extend({ origin: z.enum(TICKET_ORIGINS) }),
+  ticket: ticketSummarySchema.extend({
+    origin: z.enum(TICKET_ORIGINS),
+    previousTicketId: uuidV7Schema.optional(),
+  }),
   /** TB7: the business-chat handoffs attached to this ticket, newest first. */
   escalations: z.array(ticketEscalationViewSchema),
   messages: z.array(ticketMessageViewSchema),
@@ -779,9 +785,13 @@ export type TicketDetailResponse = z.infer<typeof ticketDetailResponseSchema>;
  * `assigned` is an administrator's id, `me`, or `none`. `from`/`to` bound `createdAt` as a
  * half-open interval `[from, to)`.
  */
+export const TICKET_FEEDBACK_FILTERS = ['feedback', 'disagreement'] as const;
+export type TicketFeedbackFilter = (typeof TICKET_FEEDBACK_FILTERS)[number];
+
 export const ticketListQuerySchema = z
   .object({
     status: ticketStatusSchema.optional(),
+    feedback: z.enum(TICKET_FEEDBACK_FILTERS).optional(),
     /**
      * Roadmap B5/B6 (review N1): `support` keeps only the tickets whose next word is
      * support's — `TICKET_AWAITING_SUPPORT_STATUSES`, the predicate the sidebar's and
@@ -884,12 +894,17 @@ export const ticketAssigneesResponseSchema = z.object({
 });
 export type TicketAssigneesResponse = z.infer<typeof ticketAssigneesResponseSchema>;
 
+export const ticketKeepOpenRequestSchema = z.strictObject({
+  keepOpen: z.boolean(),
+  idempotencyKey: z.string().min(8).max(255),
+});
 export const TICKET_ROUTES = {
   list: '/tickets',
   assignees: '/tickets/assignees',
   detail: (id: string) => `/tickets/${encodeURIComponent(id)}`,
   reply: (id: string) => `/tickets/${encodeURIComponent(id)}/messages`,
   status: (id: string) => `/tickets/${encodeURIComponent(id)}/status`,
+  keepOpen: (id: string) => `/tickets/${encodeURIComponent(id)}/keep-open`,
   assign: (id: string) => `/tickets/${encodeURIComponent(id)}/assignee`,
   priority: (id: string) => `/tickets/${encodeURIComponent(id)}/priority`,
   links: (id: string) => `/tickets/${encodeURIComponent(id)}/links`,

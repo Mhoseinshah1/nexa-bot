@@ -10,6 +10,7 @@ import {
   or,
   sql,
   type SQL,
+  lte,
 } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
@@ -52,6 +53,7 @@ import type {
   TicketMessageListItem,
   TicketMessageRecord,
   TicketRecord,
+  TicketResolution,
   TicketReplyFileRecord,
   TicketRepository,
 } from '../application/ports.js';
@@ -142,11 +144,22 @@ function toTicket(row: TicketRow): TicketRecord {
     orderId: row.orderId,
     paymentId: row.paymentId,
     openingKey: row.openingKey,
+    ...(row.previousTicketId === null ? {} : { previousTicketId: row.previousTicketId }),
     origin: row.origin as TicketOrigin,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     lastMessageAt: row.lastMessageAt,
     closedAt: row.closedAt,
+    ...(row.keepOpen || row.resolutionSignal !== null
+      ? {
+          lifecycle: {
+            keepOpen: row.keepOpen,
+            signal: row.resolutionSignal as TicketResolution['signal'] | null,
+            signalAt: row.resolutionSignalAt,
+            messageId: row.resolutionMessageId,
+          },
+        }
+      : {}),
   };
 }
 
@@ -160,6 +173,8 @@ function toMessage(row: MessageRow): TicketMessageRecord {
     systemEvent: row.systemEvent,
     replyIntent: row.replyIntent as TicketReplyIntent | null,
     intentVersion: row.intentVersion,
+    alertSuppressed: row.alertSuppressed,
+    evidenceOpen: row.evidenceOpen,
     attachment:
       row.attachmentKind === null ||
       row.attachmentFileId === null ||
@@ -246,6 +261,7 @@ export class DrizzleTicketRepository implements TicketRepository {
       readonly categoryTitle: string;
       readonly subject: string | null;
       readonly openingKey: string;
+      readonly previousTicketId?: string;
       readonly origin?: TicketOrigin;
       /** Round 9, C5: the creating actor's surface; absent writes null (unknown). */
       readonly sourceSurface?: SourceSurface;
@@ -267,6 +283,7 @@ export class DrizzleTicketRepository implements TicketRepository {
         status: 'OPEN',
         priority: 'NORMAL',
         openingKey: input.openingKey,
+        previousTicketId: input.previousTicketId ?? null,
         origin: input.origin ?? 'BOT',
         sourceSurface: input.sourceSurface ?? null,
         createdAt: input.now,
@@ -335,7 +352,7 @@ export class DrizzleTicketRepository implements TicketRepository {
     from: TicketStatus,
     to: TicketStatus,
     at: Date,
-    options: { readonly touch: boolean },
+    options: { readonly touch: boolean; readonly resolution?: TicketResolution | null },
     tx: unknown,
   ): Promise<TicketRecord | null> {
     const tenantId = requireTenantId(scope);
@@ -346,11 +363,61 @@ export class DrizzleTicketRepository implements TicketRepository {
         closedAt: to === 'CLOSED' ? at : null,
         updatedAt: at,
         ...(options.touch ? { lastMessageAt: at } : {}),
+        ...(options.resolution === undefined
+          ? {}
+          : {
+              resolutionSignal: options.resolution?.signal ?? null,
+              resolutionSignalAt: options.resolution === null ? null : at,
+              resolutionMessageId: options.resolution?.messageId ?? null,
+            }),
       })
       .where(and(eq(tickets.tenantId, tenantId), eq(tickets.id, id), eq(tickets.status, from)))
       .returning();
     const row = rows[0];
     return row === undefined ? null : toTicket(row);
+  }
+
+  async autoCloseCandidates(
+    scope: TenantContext,
+    cutoff: Date,
+    limit: number,
+    tx: unknown,
+  ): Promise<readonly TicketRecord[]> {
+    const rows = await this.exec(tx)
+      .select()
+      .from(tickets)
+      .where(
+        and(
+          eq(tickets.tenantId, requireTenantId(scope)),
+          eq(tickets.source, 'NEXA'),
+          eq(tickets.origin, 'BOT'),
+          eq(tickets.status, 'WAITING_FOR_CUSTOMER'),
+          eq(tickets.resolutionSignal, 'CUSTOMER_CONFIRMED'),
+          eq(tickets.keepOpen, false),
+          isNull(tickets.assignedAdminId),
+          lte(tickets.resolutionSignalAt, cutoff),
+        ),
+      )
+      .orderBy(asc(tickets.resolutionSignalAt), asc(tickets.id))
+      .limit(limit)
+      .for('update', { skipLocked: true });
+    return rows.map(toTicket);
+  }
+
+  async setKeepOpen(
+    scope: TenantContext,
+    id: TicketId,
+    keepOpen: boolean,
+    at: Date,
+    tx: unknown,
+  ): Promise<TicketRecord> {
+    const [row] = await this.exec(tx)
+      .update(tickets)
+      .set({ keepOpen, updatedAt: at })
+      .where(and(eq(tickets.tenantId, requireTenantId(scope)), eq(tickets.id, id)))
+      .returning();
+    if (row === undefined) throw new Error('A locked ticket vanished.');
+    return toTicket(row);
   }
 
   async setAssignee(
@@ -413,7 +480,13 @@ export class DrizzleTicketRepository implements TicketRepository {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
       .update(tickets)
-      .set({ ...links, updatedAt: at })
+      .set({
+        ...links,
+        updatedAt: at,
+        resolutionSignal: null,
+        resolutionSignalAt: null,
+        resolutionMessageId: null,
+      })
       .where(and(eq(tickets.tenantId, tenantId), eq(tickets.id, id)))
       .returning();
     const row = rows[0];
@@ -476,10 +549,24 @@ export class DrizzleTicketRepository implements TicketRepository {
     if (filter.customerId === null && filter.code === undefined && filter.number === undefined) {
       return [];
     }
+    const feedback =
+      filter.feedback === 'feedback'
+        ? eq(tickets.resolutionSignal, 'POSITIVE_FEEDBACK')
+        : filter.feedback === 'disagreement'
+          ? sql`
+          ${tickets.status} = 'WAITING_FOR_SUPPORT' AND (
+            SELECT m.sender_type = 'CUSTOMER' AND m.reply_intent = 'CONFIRMED_RESOLUTION'
+              AND cardinality(m.evidence_open) > 0
+            FROM ticket_messages m
+            WHERE m.tenant_id = ${tenantId} AND m.ticket_id = ${tickets.id}
+            ORDER BY m.seq DESC LIMIT 1
+          )`
+          : undefined;
     const rows = await this.listSelect()
       .where(
         and(
           eq(tickets.tenantId, tenantId),
+          feedback,
           filter.status === undefined ? undefined : eq(tickets.status, filter.status),
           filter.source === undefined ? undefined : eq(tickets.source, filter.source),
           filter.statuses === undefined ? undefined : inArray(tickets.status, [...filter.statuses]),
@@ -570,6 +657,8 @@ export class DrizzleTicketRepository implements TicketRepository {
         replyIntent: input.intent?.intent ?? null,
         intentVersion: input.intent?.lexiconVersion ?? null,
         intentRule: input.intent === undefined ? null : 'LEXICON',
+        alertSuppressed: input.routing?.alertSuppressed ?? false,
+        evidenceOpen: input.routing === undefined ? null : [...input.routing.evidenceOpen],
         attachmentKind: attachment?.kind ?? null,
         attachmentBotInstanceId: attachment?.botInstanceId ?? null,
         attachmentFileId: attachment?.fileId ?? null,
@@ -587,6 +676,24 @@ export class DrizzleTicketRepository implements TicketRepository {
       .returning();
     const row = rows[0];
     return row === undefined ? null : toMessage(row);
+  }
+
+  async routingHistory(
+    scope: TenantContext,
+    ticketId: TicketId,
+    tx: unknown,
+  ): Promise<readonly TicketMessageRecord[]> {
+    const rows = await this.exec(tx)
+      .select()
+      .from(ticketMessages)
+      .where(
+        and(
+          eq(ticketMessages.tenantId, requireTenantId(scope)),
+          eq(ticketMessages.ticketId, ticketId),
+        ),
+      )
+      .orderBy(asc(ticketMessages.seq));
+    return rows.map(toMessage);
   }
 
   async countMessages(scope: TenantContext, ticketId: TicketId, tx: unknown): Promise<number> {

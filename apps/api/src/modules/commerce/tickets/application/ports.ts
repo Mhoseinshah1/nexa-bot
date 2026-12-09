@@ -11,6 +11,7 @@ import type {
   TicketPriority,
   TicketReplyFileMimeType,
   RecordSource,
+  TicketFeedbackFilter,
   TicketStatus,
   TicketSystemEvent,
   TicketReplyIntent,
@@ -35,6 +36,11 @@ export interface TicketCategoryRecord {
   readonly isActive: boolean;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+}
+
+export interface TicketResolution {
+  readonly signal: 'CUSTOMER_CONFIRMED' | 'POSITIVE_FEEDBACK';
+  readonly messageId: TicketMessageId;
 }
 
 export interface TicketRecord {
@@ -65,12 +71,19 @@ export interface TicketRecord {
   readonly orderId: string | null;
   readonly paymentId: string | null;
   readonly openingKey: string;
+  readonly previousTicketId?: string;
   /** TB7: `BOT`, or `BUSINESS_CHAT` when the support agent escalated a business chat. */
   readonly origin: TicketOrigin;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly lastMessageAt: Date;
   readonly closedAt: Date | null;
+  readonly lifecycle?: {
+    readonly keepOpen: boolean;
+    readonly signal: TicketResolution['signal'] | null;
+    readonly signalAt: Date | null;
+    readonly messageId: string | null;
+  };
 }
 
 /** A file the customer attached: the binding and Telegram's ids, never the bytes. */
@@ -94,6 +107,8 @@ export interface TicketMessageRecord {
   readonly systemEvent: string | null;
   readonly replyIntent?: TicketReplyIntent | null;
   readonly intentVersion?: number | null;
+  readonly alertSuppressed?: boolean;
+  readonly evidenceOpen?: readonly string[] | null;
   readonly attachment: TicketAttachmentRecord | null;
   readonly idempotencyKey: string | null;
   readonly requestHash: string | null;
@@ -149,6 +164,7 @@ export interface TicketListItem {
 /** The inbox's filter, already resolved to ids by the service. */
 export interface TicketListFilter {
   readonly status?: TicketStatus;
+  readonly feedback?: TicketFeedbackFilter;
   /** Only rows from this source (the source filter). */
   readonly source?: RecordSource;
   /** Any of these statuses (ANDed with `status`): the "awaiting support" facet. */
@@ -205,6 +221,10 @@ export interface TicketMessageInsert {
   readonly body: string | null;
   readonly systemEvent: TicketSystemEvent | null;
   readonly intent?: { readonly intent: TicketReplyIntent; readonly lexiconVersion: number };
+  readonly routing?: {
+    readonly alertSuppressed: boolean;
+    readonly evidenceOpen: readonly string[];
+  };
   readonly attachment: TicketAttachmentRecord | null;
   readonly idempotencyKey: string | null;
   readonly requestHash: string | null;
@@ -236,6 +256,7 @@ export interface TicketRepository {
       readonly categoryTitle: string;
       readonly subject: string | null;
       readonly openingKey: string;
+      readonly previousTicketId?: string;
       /** Defaults to `BOT`. */
       readonly origin?: TicketOrigin;
       /** Round 9, C5: the creating actor's surface; absent writes null (unknown). */
@@ -265,9 +286,22 @@ export interface TicketRepository {
     from: TicketStatus,
     to: TicketStatus,
     at: Date,
-    options: { readonly touch: boolean },
+    options: { readonly touch: boolean; readonly resolution?: TicketResolution | null },
     tx: unknown,
   ): Promise<TicketRecord | null>;
+  autoCloseCandidates(
+    scope: TenantContext,
+    cutoff: Date,
+    limit: number,
+    tx: unknown,
+  ): Promise<readonly TicketRecord[]>;
+  setKeepOpen(
+    scope: TenantContext,
+    id: TicketId,
+    keepOpen: boolean,
+    at: Date,
+    tx: unknown,
+  ): Promise<TicketRecord>;
   /** Conditional on the assignee the caller read; null when it moved. */
   setAssignee(
     scope: TenantContext,
@@ -325,6 +359,12 @@ export interface TicketRepository {
     input: TicketMessageInsert,
     tx: unknown,
   ): Promise<TicketMessageRecord | null>;
+  /** Sequence-ordered conversation for routing under the locked ticket. */
+  routingHistory(
+    scope: TenantContext,
+    ticketId: TicketId,
+    tx: unknown,
+  ): Promise<readonly TicketMessageRecord[]>;
   countMessages(scope: TenantContext, ticketId: TicketId, tx: unknown): Promise<number>;
   /**
    * Every message, oldest first, with its author and delivery state — or, given `only`, that
@@ -447,6 +487,8 @@ export interface TicketCategoryRepository {
  * context asks. A narrow reader, so the ticket module cannot reach anything else about them.
  */
 export interface TicketContextReader {
+  /** A verified scoped purchase delivery with no active review or refund. */
+  hasDeliveredPurchase(scope: TenantContext, ticket: TicketRecord, tx: unknown): Promise<boolean>;
   ownerOf(
     scope: TenantContext,
     kind: 'SERVICE' | 'ORDER' | 'PAYMENT',
@@ -463,7 +505,11 @@ export interface TicketContextReader {
 export interface TicketSupportAiHooks {
   customerMessagePosted(
     scope: TenantContext,
-    input: { readonly ticket: TicketRecord; readonly message: TicketMessageRecord },
+    input: {
+      readonly ticket: TicketRecord;
+      readonly message: TicketMessageRecord;
+      readonly previousTicket?: Pick<TicketRecord, 'id' | 'assignedAdminId'>;
+    },
     tx: unknown,
   ): Promise<void>;
   shouldNotifyAiReply?(

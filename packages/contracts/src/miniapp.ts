@@ -158,6 +158,8 @@ export const MINIAPP_ROUTES = {
   tickets: '/tickets',
   ticket: '/tickets/:ticketId',
   ticketReplies: '/tickets/:ticketId/replies',
+  ticketReopen: '/tickets/:ticketId/reopen',
+  ticketFollowUp: '/tickets/:ticketId/follow-up',
   support: '/support',
   guide: '/guide',
   guidePlatform: '/guide/:platform',
@@ -1102,6 +1104,9 @@ export const miniAppTicketsResponseSchema = z.object({
 });
 
 export const miniAppTicketDetailSchema = miniAppTicketSummarySchema.extend({
+  canReopen: z.boolean().optional(),
+  canFollowUp: z.boolean().optional(),
+  previousTicketId: idSchema.optional(),
   messages: z.array(
     z.object({
       /** Who wrote it: the customer, support, or (Phase 4 PR-4) the support assistant. */

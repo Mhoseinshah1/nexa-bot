@@ -464,6 +464,7 @@ export const DATA_EXPORT_DATASETS: readonly ExportDataset[] = [
       tenant_id: "the tenant itself: every row of the file is this tenant's",
       bot_instance_id: 'the bot the ticket arrived on: an internal id of this server',
       opening_key: 'an idempotency key of the ticket-opening command',
+      previous_ticket_id: 'a relationship validated on ticket reads, not a raw portable CSV id',
       resolution_signal: 'an internal support resolution marker, separate from ticket status',
       resolution_signal_at: 'the internal lifecycle marker timestamp',
       resolution_message_id: 'an internal link used to evaluate a resolution marker',

@@ -230,6 +230,7 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'tickets.reply': 'web.ib_button_tickets_reply',
   'tickets.close': 'web.ib_button_tickets_close',
   'tickets.close_confirm': 'web.ib_button_tickets_close_confirm',
+  'tickets.reopen': 'web.ib_button_tickets_reopen',
   'tickets.back': 'web.ib_button_tickets_back',
   'marketing.opt_out': 'web.ib_button_marketing_opt_out',
   'marketing.opt_in': 'web.ib_button_marketing_opt_in',

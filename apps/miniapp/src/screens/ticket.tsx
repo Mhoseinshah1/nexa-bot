@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import {
   MINIAPP_ROUTES,
   TICKET_MESSAGE_MAX_LENGTH,
@@ -7,7 +7,7 @@ import {
   type MiniAppTicketDetail,
 } from '@nexa/contracts';
 import { useApp } from '../app.js';
-import { ApiError } from '../api.js';
+import { ApiError, newKey } from '../api.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
 import { dateTime } from '../format.js';
 import { Button, Card, Loading, errorText, useLoad } from '../ui.js';
@@ -30,7 +30,7 @@ function ticketErrorText(error: unknown): string {
 }
 
 /** The new-ticket form: a category and the first message, as the bot's ticket flow asks for them. */
-export function NewTicket() {
+export function NewTicket({ previousTicketId }: { readonly previousTicketId?: string }) {
   const { api, replace } = useApp();
   const { loaded, reload } = useLoad(
     () => api.get(MINIAPP_ROUTES.ticketCategories, {}, miniAppTicketCategoriesResponseSchema),
@@ -40,18 +40,34 @@ export function NewTicket() {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const followUpKey = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const opened = await api.post(MINIAPP_ROUTES.tickets, {}, miniAppTicketDetailSchema, {
-        categoryId,
-        text,
-      });
+      const body = { categoryId, text };
+      const fingerprint = JSON.stringify([previousTicketId, categoryId, text]);
+      if (previousTicketId !== undefined && followUpKey.current?.fingerprint !== fingerprint) {
+        followUpKey.current = { fingerprint, key: newKey() };
+      }
+      const opened =
+        previousTicketId === undefined
+          ? await api.post(MINIAPP_ROUTES.tickets, {}, miniAppTicketDetailSchema, body)
+          : await api.post(
+              MINIAPP_ROUTES.ticketFollowUp,
+              { ticketId: previousTicketId },
+              miniAppTicketDetailSchema,
+              body,
+              followUpKey.current?.key,
+            );
+      followUpKey.current = null;
       replace({ name: 'ticket', ticketId: opened.id });
     } catch (failure) {
+      if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500) {
+        followUpKey.current = null;
+      }
       setError(ticketErrorText(failure));
       setBusy(false);
     }
@@ -152,6 +168,25 @@ function Conversation({ initial }: { initial: MiniAppTicketDetail }) {
     }
   };
 
+  const reopen = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setTicket(
+        await api.post(
+          MINIAPP_ROUTES.ticketReopen,
+          { ticketId: ticket.id },
+          miniAppTicketDetailSchema,
+          {},
+        ),
+      );
+    } catch (failure) {
+      setError(ticketErrorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const updates = new Map<number, string[]>();
   for (const update of ticket.systemUpdates ?? []) {
     const group = updates.get(update.beforeMessage) ?? [];
@@ -196,12 +231,32 @@ function Conversation({ initial }: { initial: MiniAppTicketDetail }) {
           {systemLines(ticket.messages.length)}
         </div>
       </Card>
+      {ticket.previousTicketId !== undefined && (
+        <Button onClick={() => replace({ name: 'ticket', ticketId: ticket.previousTicketId! })}>
+          {t('miniapp.ticket_previous')}
+        </Button>
+      )}
       {ticket.status === 'CLOSED' ? (
         <>
           <p className="muted">{t('miniapp.ticket_closed')}</p>
-          <Button primary onClick={() => replace({ name: 'ticket-new' })}>
-            {t('miniapp.support_new_ticket')}
-          </Button>
+          {error !== null && <p className="error">{error}</p>}
+          {ticket.canReopen === true ? (
+            <Button primary disabled={busy} onClick={() => void reopen()}>
+              {t('miniapp.ticket_reopen')}
+            </Button>
+          ) : (
+            <Button
+              primary
+              onClick={() =>
+                replace({
+                  name: 'ticket-new',
+                  ...(ticket.canFollowUp === true ? { previousTicketId: ticket.id } : {}),
+                })
+              }
+            >
+              {t('miniapp.support_new_ticket')}
+            </Button>
+          )}
         </>
       ) : (
         <form className="compose" onSubmit={(event) => void send(event)}>

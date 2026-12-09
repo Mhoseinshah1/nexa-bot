@@ -1385,6 +1385,7 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.ticket.no_categories',
       'bot.ticket.not_found',
       'bot.ticket.open_limit',
+      'bot.ticket.reopen_button',
       'bot.ticket.reply_button',
       'bot.ticket.reply_prompt',
       'bot.ticket.reply_sent',

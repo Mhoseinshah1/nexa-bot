@@ -340,6 +340,7 @@ export const INLINE_BUTTONS = [
   button('tickets.reply', 'SUPPORT', 'bot.ticket.reply_button'),
   button('tickets.close', 'SUPPORT', 'bot.ticket.close_button'),
   button('tickets.close_confirm', 'SUPPORT', 'bot.ticket.close_confirm_button'),
+  button('tickets.reopen', 'SUPPORT', 'bot.ticket.reopen_button'),
   button('tickets.back', 'SUPPORT', 'bot.ticket.back_button'),
   button('marketing.opt_out', 'SUPPORT', 'bot.marketing.opt_out_button'),
   button('marketing.opt_in', 'SUPPORT', 'bot.marketing.opt_in_button'),

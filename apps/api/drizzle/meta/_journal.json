@@ -2626,6 +2626,13 @@
       "when": 1796803980826,
       "tag": "0374_support_ai_audited_price_append",
       "breakpoints": true
+    },
+    {
+      "idx": 375,
+      "version": "7",
+      "when": 1796806388150,
+      "tag": "0375_support_ticket_follow_up",
+      "breakpoints": true
     }
   ]
 }

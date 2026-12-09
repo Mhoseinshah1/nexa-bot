@@ -24,6 +24,7 @@ export interface CustomerCaptureRecord {
   readonly purpose: CustomerCapturePurpose;
   /** The service a note is for. Null for the other purposes, by CHECK. */
   readonly subjectId: string | null;
+  readonly previousTicketId?: string | null;
   readonly state: CustomerCaptureState;
   /** The typed and validated top-up amount, once recorded. Null until then. */
   readonly amount: Money | null;
@@ -61,6 +62,7 @@ export interface CustomerCaptureRepository {
       readonly customerId: UserId;
       readonly purpose: CustomerCapturePurpose;
       readonly subjectId: string | null;
+      readonly previousTicketId?: string | null;
       readonly openedAt: Date;
       readonly expiresAt: Date;
       readonly openedUpdateId?: bigint | null;

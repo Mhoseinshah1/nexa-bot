@@ -38,7 +38,8 @@ export interface SupportTicketAiTriggerDeps {
  * transaction after their message is written.
  *
  *   - **Off means nothing.** With `support.ai.tickets_enabled` off (the default), or the support
- *     AI not in the automatic mode, this returns before it reads or writes anything else.
+ *     AI not in the automatic mode, no reply is scheduled. A linked continuation still
+ *     preserves its existing human control for later owner mode changes.
  *   - Only a ticket the customer opened themselves (`BOT`) is answered: a ticket the support
  *     agent escalated from a Business chat was handed to a person on purpose.
  *   - The gate (`ticketAiGate`, the Business chats' resume rule) decides whether the AI may
@@ -49,6 +50,11 @@ export interface SupportTicketAiTriggerDeps {
  */
 export class SupportTicketAiTrigger implements TicketSupportAiHooks {
   constructor(private readonly deps: SupportTicketAiTriggerDeps) {}
+
+  async pendingHumanWork(scope: TenantContext, ticketId: string, tx: unknown): Promise<boolean> {
+    const hold = await this.deps.tickets.hold(scope, ticketId, tx);
+    return hold?.state === 'HANDOFF_REQUIRED';
+  }
 
   async shouldNotifyAiReply(
     scope: TenantContext,
@@ -93,10 +99,45 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
 
   async customerMessagePosted(
     scope: TenantContext,
-    input: { readonly ticket: TicketRecord; readonly message: TicketMessageRecord },
+    input: Parameters<TicketSupportAiHooks['customerMessagePosted']>[1],
     tx: unknown,
   ): Promise<void> {
-    const { ticket, message } = input;
+    const { ticket, message, previousTicket } = input;
+    if (previousTicket !== undefined) {
+      const now = this.deps.clock.now();
+      const [prior, activity, windowMinutes] = await Promise.all([
+        this.deps.tickets.hold(scope, previousTicket.id, tx),
+        this.deps.tickets.activity(scope, previousTicket.id, tx),
+        this.deps.resume.resumeAfterMinutes(scope, tx),
+      ]);
+      const previousGate = ticketAiGate({
+        hold: prior,
+        lastAdminAt: activity.lastAdminAt,
+        previousMessageAt: activity.previousMessageAt,
+        windowMinutes,
+        now,
+      });
+      if (previousTicket.assignedAdminId !== null || previousGate.kind === 'PAUSED') {
+        await this.deps.tickets.writeHold(
+          scope,
+          {
+            ticketId: ticket.id,
+            state: 'HANDOFF_REQUIRED',
+            epoch: 1,
+            handoffKind:
+              previousTicket.assignedAdminId !== null ||
+              (previousGate.kind === 'PAUSED' && previousGate.why === 'HARD_HANDOFF')
+                ? 'HARD'
+                : 'SOFT',
+            handoffReason: prior?.handoffReason ?? null,
+            heldAt: now,
+          },
+          now,
+          tx,
+        );
+        return;
+      }
+    }
     if (!(await this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_TICKETS_ENABLED_KEY, tx))) {
       return;
     }
