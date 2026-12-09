@@ -269,6 +269,31 @@ export const SUPPORT_TICKET_OUTCOME_CLASSES = [
 ] as const;
 export type SupportTicketOutcomeClass = (typeof SUPPORT_TICKET_OUTCOME_CLASSES)[number];
 
+const articleUseWindowSchema = z.strictObject({
+  start: z.iso.datetime(),
+  end: z.iso.datetime(),
+  recordedOffers: z.number().int().nonnegative(),
+  recordedRuns: z.number().int().nonnegative(),
+  eligibleRuns: z.number().int().nonnegative(),
+  acceptedCitations: z.number().int().nonnegative(),
+  businessPositive: z.number().int().nonnegative(),
+  businessNegative: z.number().int().nonnegative(),
+  ticketOutcomes: z.array(
+    z.strictObject({
+      outcome: z.enum(SUPPORT_TICKET_OUTCOME_CLASSES),
+      count: z.number().int().nonnegative(),
+    }),
+  ),
+});
+export const supportKnowledgeEffectivenessSchema = z.strictObject({
+  revision: z.number().int().positive(),
+  revisionAt: z.iso.datetime(),
+  asOf: z.iso.datetime(),
+  before: articleUseWindowSchema,
+  after: articleUseWindowSchema,
+});
+export type SupportKnowledgeEffectiveness = z.infer<typeof supportKnowledgeEffectivenessSchema>;
+
 export const supportAnalyticsResponseSchema = z.object({
   period: z.object({
     range: z.enum(REPORT_RANGES),
@@ -346,7 +371,10 @@ export const supportAnalyticsResponseSchema = z.object({
           pricedCalls: count,
           ticketsWithRecordedCalls: count,
           confirmedAiTickets: count,
-          totalEstimatedUsdMicros: z.string().regex(/^[0-9]+$/u).nullable(),
+          totalEstimatedUsdMicros: z
+            .string()
+            .regex(/^[0-9]+$/u)
+            .nullable(),
         })
         .optional(),
     })

@@ -371,6 +371,8 @@ export const SUPPORT_KNOWLEDGE_ROUTES = {
   articles: '/support-knowledge/articles',
   article: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}`,
   revisions: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/revisions`,
+  effectiveness: (id: string) =>
+    `/support-knowledge/articles/${encodeURIComponent(id)}/effectiveness`,
   publish: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/publish`,
   review: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/review`,
   retire: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/retire`,
