@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { SUPPORT_AI_BUDGET_SETTING_KEYS, type SupportAiOutcome } from '@nexa/contracts';
+import {
+  SUPPORT_AI_BUDGET_SETTING_KEYS,
+  SUPPORT_AI_TECHNICAL_ROUTE_KEY,
+  type SupportAiOutcome,
+} from '@nexa/contracts';
 import { supportAiBudgetDay } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget.port';
 import { SupportAiBudgetAttemptService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget-attempt.service';
 import { SupportAiRuntimeBudget } from '../../apps/api/src/modules/control/support-ai/application/support-ai-runtime-budget';
@@ -190,6 +194,50 @@ describe('Support AI cost reservations', () => {
     await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.day, 0);
     expect(await run()).toEqual({ kind: 'EXHAUSTED' });
     expect(calls).toBe(1);
+
+    await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.day, 10_000);
+    const technical = (invoke = completed) =>
+      budget.run(tenantA, step, deadline(), async () => true, invoke, {
+        automatic: true,
+        technical: true,
+      });
+    expect(await technical()).toEqual({ kind: 'PRICE_MISSING' });
+    await configure(SUPPORT_AI_TECHNICAL_ROUTE_KEY, true);
+    expect(await technical()).toEqual({ kind: 'EXHAUSTED' });
+    await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.technicalDay, 3_000);
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const first = technical(async () => {
+      started.resolve();
+      await finish.promise;
+      return completed();
+    });
+    await Promise.race([
+      started.promise,
+      first.then((result) => {
+        throw new Error(result.kind);
+      }),
+    ]);
+    try {
+      await expect(technical()).resolves.toEqual({ kind: 'EXHAUSTED' });
+    } finally {
+      finish.resolve();
+    }
+    await expect(first).resolves.toMatchObject({ kind: 'COMPLETED' });
+    const nowDay = await repo.tenantTotals(tenantA, now);
+    expect(nowDay?.technicalDay).toMatchObject({
+      configuredCapMicros: '3000',
+      reservedMicros: '0',
+    });
+    expect(
+      (
+        await c.database.db.execute(sql`
+        SELECT DISTINCT state FROM support_ai_budget_reservations WHERE technical IS TRUE
+      `)
+      ).rows,
+    ).toEqual([{ state: 'SETTLED' }]);
+    await configure(SUPPORT_AI_TECHNICAL_ROUTE_KEY, false);
+    expect(await technical()).toEqual({ kind: 'PRICE_MISSING' });
   });
 
   it('admits exactly ten overlapping requests and rolls back all four counters on refusal', async () => {

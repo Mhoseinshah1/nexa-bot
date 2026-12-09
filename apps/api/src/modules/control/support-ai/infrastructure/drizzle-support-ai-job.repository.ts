@@ -40,6 +40,7 @@ import {
   type SupportAiJobState,
   type SupportAiProvider,
   type SupportKnowledgeVersionRef,
+  type SupportKnowledgeRevisionRef,
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
@@ -1205,7 +1206,7 @@ export class DrizzleSupportAiJobRepository {
       /** A8 review N2: the titles the decision cited (`resolveKnowledgeLabels`), as Assist records. */
       readonly knowledgeLabels?: readonly string[];
       readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
-      readonly knowledgeCited?: readonly SupportKnowledgeVersionRef[] | null;
+      readonly knowledgeCited?: readonly SupportKnowledgeRevisionRef[] | null;
       readonly imageSourceVersions?: OutboundImageSourceVersions;
       readonly paymentChoice?: PaymentChoice | null;
       readonly paymentDispatchProof?: PaymentDispatchProof | null;

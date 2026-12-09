@@ -1,5 +1,6 @@
 import {
   SUPPORT_AI_BUDGET_SETTING_KEYS,
+  SUPPORT_AI_TECHNICAL_ROUTE_KEY,
   isSystemContext,
   type Clock,
   type IdGenerator,
@@ -23,7 +24,8 @@ import type { SupportAiBudgetAttemptService } from './support-ai-budget-attempt.
 export const SUPPORT_AI_PRICE_LEAD_MS = 30_000;
 const maximumQuoteAgeMs = 5_000;
 
-const pinnedModel = 'gpt-4.1-2025-04-14';
+export const SUPPORT_AI_STANDARD_OPENAI_MODEL = 'gpt-4.1-mini-2025-04-14';
+export const SUPPORT_AI_TECHNICAL_OPENAI_MODEL = 'gpt-4.1-2025-04-14';
 const permittedTextCeiling = {
   kind: 'generation',
   inputTokens: 1_100_000,
@@ -47,20 +49,38 @@ export class SupportAiRuntimeBudget {
     },
   ) {}
 
+  technicalRoutingEnabled(scope: ScopeContext): Promise<boolean> {
+    return isSystemContext(scope)
+      ? Promise.resolve(false)
+      : this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_TECHNICAL_ROUTE_KEY);
+  }
+
   async run(
     scope: ScopeContext,
     step: SupportAiProviderStep,
     leaseUntil: Date,
     authorizeEgress: () => Promise<boolean>,
     invoke: () => Promise<SupportAiOutcome>,
-    options: { readonly automatic?: boolean; readonly media?: boolean } = {},
+    options: {
+      readonly automatic?: boolean;
+      readonly media?: boolean;
+      readonly technical?: boolean;
+    } = {},
   ) {
     if (isSystemContext(scope)) return { kind: 'PRICE_MISSING' } as const;
     const installationId = this.deps.installation();
     const root =
       installationId === null ? null : await this.deps.policy.installationPolicy(installationId);
     if (options.media === true) return { kind: 'PRICE_MISSING' } as const;
+    const technical = options.technical === true;
+    const mini = step.provider === 'OPENAI' && step.model === SUPPORT_AI_STANDARD_OPENAI_MODEL;
+    const newRouteEnabled =
+      (technical || mini) &&
+      options.automatic === true &&
+      (await this.technicalRoutingEnabled(scope));
+    if (technical && !newRouteEnabled) return { kind: 'PRICE_MISSING' } as const;
     const enforced =
+      newRouteEnabled ||
       (this.deps.requireAutoBudget && options.automatic === true) ||
       root?.required === true ||
       (await this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_BUDGET_SETTING_KEYS.required));
@@ -69,7 +89,14 @@ export class SupportAiRuntimeBudget {
         ? ({ kind: 'COMPLETED', outcome: await invoke() } as const)
         : ({ kind: 'EXPIRED' } as const);
     }
-    if (installationId === null || step.provider !== 'OPENAI' || step.model !== pinnedModel)
+    if (
+      installationId === null ||
+      step.provider !== 'OPENAI' ||
+      (step.model !== SUPPORT_AI_TECHNICAL_OPENAI_MODEL &&
+        step.model !== SUPPORT_AI_STANDARD_OPENAI_MODEL) ||
+      (technical && step.model !== SUPPORT_AI_TECHNICAL_OPENAI_MODEL) ||
+      (mini && !newRouteEnabled)
+    )
       return { kind: 'PRICE_MISSING' } as const;
     const now = this.deps.clock.now();
     const [tenant, price] = await Promise.all([
@@ -94,7 +121,12 @@ export class SupportAiRuntimeBudget {
         authorizeEgress: async () => {
           const checkedAt = this.deps.clock.now();
           const current = await this.deps.prices.runtimeBudgetPrice(scope, step, checkedAt);
-          if (current?.id !== price.id || !(await authorizeEgress())) return false;
+          if (
+            current?.id !== price.id ||
+            !(await authorizeEgress()) ||
+            ((technical || mini) && !(await this.technicalRoutingEnabled(scope)))
+          )
+            return false;
           const latest = this.deps.clock.now();
           const elapsed = latest.getTime() - checkedAt.getTime();
           return (
@@ -108,7 +140,8 @@ export class SupportAiRuntimeBudget {
         quote: {
           priceId: price.id,
           rate: price.rate,
-          verifiedResponseModels: [pinnedModel],
+          verifiedResponseModels: [step.model],
+          ...(technical ? { technical: true } : {}),
           installationLocalDay,
           tenantLocalDay,
           ceiling: permittedTextCeiling,

@@ -940,6 +940,78 @@ describe('TB10 — support polish against the database', () => {
       });
     });
 
+    it('partitions matured Business sessions and reports only the priced subset of recorded calls', async () => {
+      const db = ctx.container.database.db;
+      const owned = await conversationIn(SEED_IDS.tenantA, SEED_IDS.botA1);
+      const foreign = await conversationIn(SEED_IDS.tenantB, SEED_IDS.botB1);
+      const price = randomUUID();
+      await db.execute(sql`
+        INSERT INTO support_ai_model_prices
+          (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+        VALUES (${price}, 'OPENAI', ${`synthetic-${price}`}, '2026-01-01', 1000, 1000)
+      `);
+      for (const [tenantId, conversation, cost] of [
+        [SEED_IDS.tenantA, owned, 40],
+        [SEED_IDS.tenantB, foreign, 200],
+      ] as const) {
+        const reply = randomUUID();
+        const when = inside.toISOString();
+        await db.execute(sql`
+          INSERT INTO business_messages (id, tenant_id, conversation_id, telegram_message_id, origin, kind, sent_at)
+          VALUES (${randomUUID()}, ${tenantId}, ${conversation}, 1, 'INBOUND', 'TEXT', ${when}::timestamptz),
+                 (${randomUUID()}, ${tenantId}, ${conversation}, 3, 'INBOUND', 'TEXT', ${when}::timestamptz + interval '4 days');
+        `);
+        await db.execute(sql`
+          INSERT INTO business_outbound_messages
+            (id, tenant_id, conversation_id, origin, control_epoch, idempotency_key, request_hash,
+             state, body, telegram_message_id, resolved_at, created_at)
+          VALUES (${reply}, ${tenantId}, ${conversation}, 'AUTO', 1, ${randomUUID()}, ${randomUUID()},
+                  'DELIVERED', 'Synthetic answer', 2, ${when}::timestamptz + interval '1 minute', ${when}::timestamptz)
+        `);
+        await db.execute(sql`
+          INSERT INTO support_ai_jobs
+            (id, tenant_id, conversation_id, kind, state, outcome, control_epoch, idempotency_key,
+             sent_outbound_id, created_at, ready_at, decision, trigger_telegram_message_id,
+             trigger_content_version, due_at)
+          VALUES (${randomUUID()}, ${tenantId}, ${conversation}, 'AUTO_DECISION', 'SENT', 'sent', 1,
+                  ${randomUUID()}, ${reply}, ${when}::timestamptz, ${when}::timestamptz,
+                  'REPLY', 1, 1, ${when}::timestamptz)
+        `);
+        await db.execute(sql`
+          INSERT INTO support_ai_runs
+            (id, tenant_id, operation, provider, model, attempt_index, latency_ms, outcome,
+             channel, technical_route, est_cost_micros, price_id, created_at)
+          VALUES (${randomUUID()}, ${tenantId}, 'AUTO_DECISION', 'OPENAI', 'synthetic', 0, 5, 'OK',
+                  'BUSINESS', true, ${cost}, ${price}, ${when}::timestamptz),
+                 (${randomUUID()}, ${tenantId}, 'AUTO_DECISION', 'OPENAI', 'synthetic', 0, 5, 'TIMEOUT',
+                  'BUSINESS', true, NULL, NULL, ${when}::timestamptz)
+        `);
+      }
+      const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+      const measured = await reader.read(tenantA, { start, end });
+      expect(measured.businessOutcomes?.eligible).toBe(2);
+      expect(measured.businessOutcomes?.counts).toEqual(
+        expect.arrayContaining([
+          { outcome: 'INFERRED_RESOLVED', count: 1 },
+          { outcome: 'UNRESOLVED', count: 1 },
+          { outcome: 'CONFIRMED_RESOLVED_AI', count: 0 },
+        ]),
+      );
+      expect(measured.attemptCosts).toEqual([
+        {
+          channel: 'BUSINESS',
+          route: 'TECHNICAL',
+          recordedCalls: 2,
+          pricedCalls: 1,
+          pricedSubsetUsdMicros: '40',
+          totalEstimatedUsdMicros: null,
+        },
+      ]);
+      expect(
+        (await reader.read(tenantB, { start, end })).attemptCosts?.[0]?.pricedSubsetUsdMicros,
+      ).toBe('200');
+    });
+
     it('counts each figure in [start, end), tenant by tenant', async () => {
       await seedTenant(SEED_IDS.tenantA, SEED_IDS.botA1);
       await seedTenant(SEED_IDS.tenantB, SEED_IDS.botB1);

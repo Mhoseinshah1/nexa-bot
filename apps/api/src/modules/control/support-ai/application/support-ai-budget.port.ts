@@ -29,6 +29,7 @@ export interface BudgetAdmission extends BudgetCalendars {
   /** Used only when creating a new period. An existing cap is changed by the owner path. */
   /** Server-selected installation whose reviewed settings are locked for runtime admissions. */
   readonly limitsFromInstallationTenant?: string;
+  readonly technical?: boolean;
   readonly initialCaps: InitialCaps;
 }
 

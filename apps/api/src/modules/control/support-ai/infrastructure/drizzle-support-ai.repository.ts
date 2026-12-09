@@ -30,7 +30,7 @@ import {
   type SupportAiOutcomeKind,
   type SupportAiProvider,
   type SupportAiProviderStep,
-  type SupportKnowledgeVersionRef,
+  type SupportKnowledgeRevisionRef,
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
@@ -633,7 +633,8 @@ export class DrizzleSupportAiRunRecorder {
       /** The AI job the call was for, when it was for one. */
       readonly jobId?: string | null;
       readonly ticketJobId?: string;
-      readonly knowledgeOffered?: readonly SupportKnowledgeVersionRef[];
+      readonly knowledgeOffered?: readonly SupportKnowledgeRevisionRef[];
+      readonly technical?: boolean;
       /** Why it failed (`supportAiFailureDetailOf`); null for `OK`. */
       readonly failure?: SupportAiFailureDetail | null;
       /** A decision that failed NEXA's schema: the zod issue's path and code, never a value. */
@@ -687,6 +688,7 @@ export class DrizzleSupportAiRunRecorder {
       priceId: price?.id ?? null,
       usageSource: run.inputTokens !== null || run.outputTokens !== null ? 'REPORTED' : 'UNKNOWN',
       channel: run.channel ?? null,
+      technicalRoute: run.technical ?? null,
       route:
         run.operation === 'CONNECTION_TEST'
           ? 'PROBE'

@@ -18,6 +18,7 @@ export interface VerifiedBudgetQuote extends Pick<
   | 'tenantLocalDay'
   | 'initialCaps'
   | 'limitsFromInstallationTenant'
+  | 'technical'
 > {
   readonly rate: ProviderPriceRates;
   readonly verifiedResponseModels: readonly string[];

@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_BUDGET_SETTING_KEYS,
+  SUPPORT_AI_TECHNICAL_ROUTE_KEY,
   type SupportAnalyticsResponse,
   type TenantContext,
 } from '@nexa/contracts';
@@ -81,7 +82,7 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
             .limit(1);
           if (tenant === undefined) return undefined;
           const tenantDay = supportAiBudgetDay(now, tenant.timezone);
-          const { day, month } = SUPPORT_AI_BUDGET_SETTING_KEYS;
+          const { day, month, technicalDay } = SUPPORT_AI_BUDGET_SETTING_KEYS;
           const periods = [
             { cadence: 'DAY' as const, periodStart: tenantDay, scopeKey: tenantId, setting: day },
             {
@@ -91,29 +92,37 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
               setting: month,
             },
           ];
+          const technical = {
+            cadence: 'DAY' as const,
+            periodStart: tenantDay,
+            scopeKey: technicalBudgetKey(tenantId),
+          };
           const table = supportAiBudgetPeriods;
           const amounts = await tx
             .select({
               cadence: table.cadence,
+              scopeKey: table.scopeKey,
               spent: table.spentMicros,
               reserved: table.reservedMicros,
             })
             .from(table)
-            .where(or(...periods.map(periodMatches)));
+            .where(or(...periods.map(periodMatches), periodMatches(technical)));
           const settings = await tx
             .select({ key: settingValues.settingKey, value: settingValues.value })
             .from(settingValues)
             .where(
               and(
                 eq(settingValues.tenantId, tenantId),
-                inArray(settingValues.settingKey, [day, month]),
+                inArray(settingValues.settingKey, [day, month, technicalDay]),
               ),
             );
           return {
             asOf: now.toISOString(),
             timezone: tenant.timezone,
             periods: periods.map(({ cadence, periodStart, setting }) => {
-              const total = amounts.find((one) => one.cadence === cadence);
+              const total = amounts.find(
+                (one) => one.cadence === cadence && one.scopeKey === tenantId,
+              );
               return {
                 cadence,
                 startsOn: periodStart,
@@ -124,6 +133,18 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
                 reservedMicros: (total?.reserved ?? 0n).toString(),
               };
             }),
+            technicalDay: {
+              startsOn: tenantDay,
+              configuredCapMicros: runtimeBudgetCap(
+                settings.find(({ key }) => key === technicalDay)?.value,
+              ).toString(),
+              countedSpendMicros: (
+                amounts.find((one) => one.scopeKey === technical.scopeKey)?.spent ?? 0n
+              ).toString(),
+              reservedMicros: (
+                amounts.find((one) => one.scopeKey === technical.scopeKey)?.reserved ?? 0n
+              ).toString(),
+            },
           };
         },
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
@@ -136,6 +157,8 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
     admission: BudgetAdmission,
   ): Promise<'RESERVED' | BudgetAdmissionBlocked> {
     const { initialCaps, limitsFromInstallationTenant, ...reservation } = admission;
+    if (reservation.technical === true && limitsFromInstallationTenant === undefined)
+      return 'EXHAUSTED';
     const periods = budgetPeriodsOf(scope.tenantId, reservation);
     const initial = [
       initialCaps.installationMonth,
@@ -161,8 +184,14 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
             const table = supportAiBudgetPeriods;
             const configured = limitsFromInstallationTenant !== undefined;
             const caps = configured
-              ? await this.lockRuntimeCaps(tx, limitsFromInstallationTenant, scope.tenantId)
+              ? await this.lockRuntimeCaps(
+                  tx,
+                  limitsFromInstallationTenant,
+                  scope.tenantId,
+                  reservation.technical === true,
+                )
               : initial;
+            if (configured && caps.some((cap) => cap === 0n)) throw new BudgetCapacityExceeded();
             const insert = tx
               .insert(table)
               .values(
@@ -177,7 +206,7 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
               await insert.onConflictDoNothing();
             }
             // Admission, settlement, and reconciliation share the control lock. Update
-            // all four periods together and roll back the reservation if any cap refuses it.
+            // all applicable periods together and roll back the reservation if any cap refuses it.
             const held = await tx
               .update(table)
               .set({
@@ -204,8 +233,8 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
     }
   }
 
-  private async lockRuntimeCaps(tx: Transaction, root: string, tenant: string) {
-    const { day, month } = SUPPORT_AI_BUDGET_SETTING_KEYS;
+  private async lockRuntimeCaps(tx: Transaction, root: string, tenant: string, technical: boolean) {
+    const { day, month, technicalDay } = SUPPORT_AI_BUDGET_SETTING_KEYS;
     const rows = await tx
       .select({
         tenantId: settingValues.tenantId,
@@ -216,14 +245,23 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
       .where(
         and(
           inArray(settingValues.tenantId, [...new Set([root, tenant])]),
-          inArray(settingValues.settingKey, [day, month]),
+          inArray(
+            settingValues.settingKey,
+            technical ? [day, month, technicalDay, SUPPORT_AI_TECHNICAL_ROUTE_KEY] : [day, month],
+          ),
         ),
       )
       .orderBy(asc(settingValues.tenantId), asc(settingValues.settingKey))
       .for('share');
     const cap = (id: string, key: string) =>
       runtimeBudgetCap(rows.find((row) => row.tenantId === id && row.key === key)?.value);
-    return [cap(root, month), cap(root, day), cap(tenant, month), cap(tenant, day)];
+    const standard = [cap(root, month), cap(root, day), cap(tenant, month), cap(tenant, day)];
+    if (!technical) return standard;
+    const enabled = rows.some(
+      (row) =>
+        row.tenantId === tenant && row.key === SUPPORT_AI_TECHNICAL_ROUTE_KEY && row.value === true,
+    );
+    return [...standard, enabled ? cap(tenant, technicalDay) : 0n];
   }
 
   async admitAttempt(
@@ -384,13 +422,29 @@ function runtimeBudgetCap(value: unknown): bigint {
     : 0n;
 }
 
-function budgetPeriodsOf(tenantId: string, days: BudgetCalendars): readonly Period[] {
+function technicalBudgetKey(tenantId: string) {
+  return `technical:${tenantId}`;
+}
+
+function budgetPeriodsOf(
+  tenantId: string,
+  days: BudgetCalendars & { readonly technical?: boolean | null },
+): readonly Period[] {
   const monthOf = (day: string) => `${day.slice(0, 7)}-01`;
   return [
     { scopeKey: 'installation', cadence: 'MONTH', periodStart: monthOf(days.installationLocalDay) },
     { scopeKey: 'installation', cadence: 'DAY', periodStart: days.installationLocalDay },
     { scopeKey: tenantId, cadence: 'MONTH', periodStart: monthOf(days.tenantLocalDay) },
     { scopeKey: tenantId, cadence: 'DAY', periodStart: days.tenantLocalDay },
+    ...(days.technical === true
+      ? [
+          {
+            scopeKey: technicalBudgetKey(tenantId),
+            cadence: 'DAY' as const,
+            periodStart: days.tenantLocalDay,
+          },
+        ]
+      : []),
   ];
 }
 

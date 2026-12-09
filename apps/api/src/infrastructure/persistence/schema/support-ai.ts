@@ -290,7 +290,9 @@ export const supportAiBudgetPeriods = pgTable(
     }),
     check(
       'support_ai_budget_periods_scope_check',
-      sql`scope_key = 'installation' OR scope_key ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'`,
+      sql`scope_key = 'installation'
+        OR scope_key ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+        OR (cadence = 'DAY' AND scope_key ~ '^technical:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')`,
     ),
     check(
       'support_ai_budget_periods_cadence_check',
@@ -334,6 +336,7 @@ export const supportAiBudgetReservations = pgTable(
       .references(() => supportAiModelPrices.id),
     installationLocalDay: date('installation_local_day').notNull(),
     tenantLocalDay: date('tenant_local_day').notNull(),
+    technical: boolean('technical'),
     reservedMicros: bigint('reserved_micros', { mode: 'bigint' }).notNull(),
     chargedMicros: bigint('charged_micros', { mode: 'bigint' }),
     state: text('state', { enum: SUPPORT_AI_BUDGET_RESERVATION_STATES })
@@ -472,6 +475,7 @@ export const supportAiRuns = pgTable(
     usageSource: text('usage_source'),
     channel: text('channel'),
     route: text('route'),
+    technicalRoute: boolean('technical_route'),
     estimatedCostMicros: bigint('est_cost_micros', { mode: 'bigint' }),
     // Historical estimate provenance travels with tenant archives, while rates stay installation-wide.
     priceId: uuid('price_id'),

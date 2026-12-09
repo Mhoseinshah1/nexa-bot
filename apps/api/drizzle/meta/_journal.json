@@ -2836,6 +2836,13 @@
       "when": 1796837696713,
       "tag": "0404_support_ai_exact_knowledge_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 405,
+      "version": "7",
+      "when": 1796839065476,
+      "tag": "0405_support_ai_technical_route_budget",
+      "breakpoints": true
     }
   ]
 }

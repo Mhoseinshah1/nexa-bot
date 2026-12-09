@@ -900,6 +900,10 @@ function ArticleEffectiveness({ article }: { article: SupportKnowledgeArticleVie
       label: t('web.sk_effectiveness_business_negative'),
       value: (w) => formatNumber(w.businessNegative),
     },
+    {
+      label: t('web.sk_effectiveness_ticket_count'),
+      value: (w) => formatNumber(w.ticketOutcomes.reduce((sum, entry) => sum + entry.count, 0)),
+    },
     ...labels.map(({ outcome }) => ({
       label: t(TICKET_OUTCOME_LABELS[outcome]),
       value: (w: Window) =>
@@ -911,6 +915,16 @@ function ArticleEffectiveness({ article }: { article: SupportKnowledgeArticleVie
       {result !== undefined && (
         <Card title={t('web.sk_effectiveness')} hint={t('web.sk_effectiveness_hint')}>
           <p className="muted small">{formatTimestamp(result.revisionAt)}</p>
+          <dl className="muted small">
+            <dt>{t('web.sk_effectiveness_before')}</dt>
+            <dd>
+              {formatTimestamp(result.before.start)} – {formatTimestamp(result.before.end)}
+            </dd>
+            <dt>{t('web.sk_effectiveness_after')}</dt>
+            <dd>
+              {formatTimestamp(result.after.start)} – {formatTimestamp(result.after.end)}
+            </dd>
+          </dl>
           <DataTable
             rows={metrics}
             rowKey={(row) => row.label}

@@ -6,6 +6,7 @@ import {
   type PaymentStatusProof,
   type PaymentStatusDispatch,
   type PaymentReviewAtDispatch,
+  type TroubleshootingDispatchProof,
 } from '../domain/payment-dispatch-proof.js';
 import type { IdGenerator, ScopeContext, SettingKey, TenantContext } from '@nexa/contracts';
 import type {
@@ -56,7 +57,7 @@ export interface SupportTicketAiTriggerDeps {
     scope: ScopeContext,
     ticketId: string,
     replyId: string,
-    proof: import('../domain/payment-dispatch-proof.js').TroubleshootingDispatchProof,
+    proof: TroubleshootingDispatchProof,
     tx: TransactionScope,
   ) => Promise<boolean>;
   readonly paymentStatusStillCurrent?: (

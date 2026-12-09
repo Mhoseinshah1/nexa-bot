@@ -104,6 +104,7 @@ export class DrizzleSupportTroubleshootingRepository {
       | 'lockObservationClaim'
       | 'hold'
       | 'operatorTroubleshootingEpisode'
+      | 'priorNativeTroubleshootingReply'
     >,
   ) {}
 
@@ -308,6 +309,13 @@ export class DrizzleSupportTroubleshootingRepository {
     proof: TroubleshootingDispatchProof,
     tx: TransactionScope,
   ): Promise<boolean> {
+    if (thread.channel === 'TICKET')
+      return this.ticketRepository.priorNativeTroubleshootingReply(
+        scope,
+        thread.threadId,
+        proof,
+        tx,
+      );
     const tenantId = requireTenantId(scope);
     const sameSlot = (column: SQLWrapper) => sql`
       ${column}->>'kind' = 'TROUBLESHOOTING'
@@ -317,8 +325,7 @@ export class DrizzleSupportTroubleshootingRepository {
       AND (${column}->>'serviceId') IS NOT DISTINCT FROM ${proof.serviceId}::text
     `;
     const result = await tx.tx.execute<{ present: boolean }>(
-      thread.channel === 'BUSINESS'
-        ? sql`
+      sql`
         SELECT EXISTS (
           SELECT 1 FROM support_ai_jobs j
           JOIN business_outbound_messages o ON o.tenant_id = j.tenant_id AND o.id = j.sent_outbound_id
@@ -326,20 +333,6 @@ export class DrizzleSupportTroubleshootingRepository {
           WHERE j.tenant_id = ${tenantId}::uuid AND j.conversation_id = ${thread.threadId}::uuid
             AND j.control_epoch = ${thread.epoch} AND j.state = 'SENT' AND o.origin = 'AUTO'
             AND o.state IN ('DELIVERED', 'PENDING', 'UNCONFIRMED') AND o.send_started_at IS NOT NULL AND ${sameSlot(sql`j.payment_dispatch_proof`)}
-        ) AS present
-      `
-        : sql`
-        SELECT EXISTS (
-          SELECT 1 FROM support_ai_ticket_jobs j
-          JOIN tickets t ON t.tenant_id = j.tenant_id AND t.id = j.ticket_id
-          JOIN customer_notifications n ON n.tenant_id = j.tenant_id AND n.subject_id = j.reply_message_id
-            AND n.bot_instance_id = t.bot_instance_id
-          WHERE j.tenant_id = ${tenantId}::uuid AND j.ticket_id = ${thread.threadId}::uuid
-            AND j.epoch = ${thread.epoch} AND j.state = 'DONE' AND j.outcome IN ('sent', 'sent_clarifying')
-            AND n.customer_id = ${thread.customerId}::uuid
-            AND n.kind = 'TICKET_REPLY'
-            AND (n.state IN ('DELIVERED', 'UNCONFIRMED') OR (n.state = 'PENDING' AND n.send_started_at IS NOT NULL))
-            AND ${sameSlot(sql`j.payment_dispatch_proof`)}
         ) AS present
       `,
     );

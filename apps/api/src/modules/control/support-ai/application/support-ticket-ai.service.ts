@@ -15,7 +15,7 @@ import {
   type PaymentStatusDispatch,
   type PaymentReviewAtDispatch,
 } from '../domain/payment-dispatch-proof.js';
-import { citedKnowledgeVersions } from './knowledge-telemetry.js';
+import { citedKnowledgeRevisions } from './knowledge-telemetry.js';
 import { privateTroubleshootingDesignations } from '../domain/troubleshooting.js';
 import { subscriptionRequestFrom } from '../domain/actions.js';
 import { TROUBLESHOOTING_TOPICS } from '../domain/knowledge-query.js';
@@ -48,6 +48,7 @@ import {
   type SupportAiFailureClass,
   type SupportAiProvider,
   type SupportKnowledgeVersionRef,
+  type SupportKnowledgeRevisionRef,
   type TenantContext,
   type UnitOfWork,
 } from '@nexa/contracts';
@@ -521,13 +522,40 @@ export class SupportTicketAiService {
     const toolCalls = epochJobs.filter((row) => row.toolAction !== null).length;
 
     const technicalNames = privateTroubleshootingDesignations(transcript);
+    const priorAdvice = transcript.findLast(
+      ({ author, text }) => text !== null && (author === 'AI_AUTO' || author === 'STAFF'),
+    )?.text;
+    const troubleshooting = this.deps.troubleshooting;
+    const technicalFollowup =
+      troubleshooting === undefined ||
+      !context.linked ||
+      newest.hasAttachment ||
+      asksPaymentStatus ||
+      newQuestion !== null ||
+      priorAdvice == null
+        ? undefined
+        : (tx?: TransactionScope) =>
+            troubleshooting.matchesFailedAdvice(
+              scope,
+              {
+                channel: 'TICKET',
+                threadId: ticket.id,
+                customerId: ticket.customerId,
+                epoch: job.epoch,
+              },
+              { messageId: job.triggerMessageId, text: triggerText },
+              priorAdvice,
+              since,
+              tx,
+            );
     let regenerateNote: string | null = null;
     for (let attempt = 0; ; attempt += 1) {
       const result = await this.deps.chain.generate(scope, {
+        ...(technicalFollowup === undefined ? {} : { technicalFollowup }),
         protectedValues: () => [...(context.protectedValues?.() ?? []), ...technicalNames],
-        ...(context.knowledgeVersions === undefined
+        ...(context.knowledgeArticleRevisions === undefined
           ? {}
-          : { knowledgeVersions: context.knowledgeVersions }),
+          : { knowledgeArticleRevisions: context.knowledgeArticleRevisions }),
         operation: 'AUTO_DECISION',
         conversationId: null,
         ticketJobId: job.id,
@@ -780,7 +808,7 @@ export class SupportTicketAiService {
         undefined,
         tool?.serviceChoice === true || tool?.toolAction === 'PAYMENT_STATUS'
           ? null
-          : citedKnowledgeVersions(decision.knowledgeRefs, context.knowledgeVersionsByAlias),
+          : citedKnowledgeRevisions(decision.knowledgeRefs, context.knowledgeRevisionsByAlias),
       );
     }
   }
@@ -985,7 +1013,7 @@ export class SupportTicketAiService {
     knowledgeVersions?: readonly SupportKnowledgeVersionRef[],
     paymentChoiceSelection = false,
     diagnosis?: TroubleshootingDispatchProof,
-    knowledgeCited?: readonly SupportKnowledgeVersionRef[] | null,
+    knowledgeCited?: readonly SupportKnowledgeRevisionRef[] | null,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
       const { config } = await this.deps.configs.get(scope, tx);

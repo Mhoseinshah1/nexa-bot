@@ -193,7 +193,12 @@ describe('the support query plans', () => {
   const statementsOf = async (call: () => Promise<unknown>, table: string, expected = 1) => {
     captured = [];
     await call();
-    const found = captured.filter((one) => new RegExp(`from "?${table}"?\\b`, 'i').test(one.sql));
+    // The session cohort is a separate query shape with indexed correlated reads.
+    const found = captured.filter(
+      (one) =>
+        !one.sql.trimStart().startsWith('WITH inbound AS MATERIALIZED') &&
+        new RegExp(`from "?${table}"?\\b`, 'i').test(one.sql),
+    );
     expect(found, `no statement read ${table}`).toHaveLength(expected);
     return found;
   };
@@ -264,8 +269,8 @@ describe('the support query plans', () => {
         index: 'business_conversation_escalations_created_idx',
       },
       { table: 'support_ai_jobs', index: 'support_ai_jobs_created_idx', statements: 2 },
-      // Two statements: runs by provider and outcome, and failed runs by class (program §12).
-      { table: 'support_ai_runs', index: 'support_ai_runs_tenant_created_idx', statements: 2 },
+      // Runs by provider and outcome, failures by class, and estimated costs by channel and route.
+      { table: 'support_ai_runs', index: 'support_ai_runs_tenant_created_idx', statements: 3 },
       // PR #205 review, N4.
       {
         table: 'support_learning_candidates',

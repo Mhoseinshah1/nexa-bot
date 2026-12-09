@@ -2,6 +2,7 @@ import { assistantDispatchClaimToken } from '../application/support-ai-attempt-c
 import {
   paymentDispatchProofCutoff,
   type PaymentDispatchProof,
+  type TroubleshootingDispatchProof,
 } from '../domain/payment-dispatch-proof.js';
 import {
   and,
@@ -37,6 +38,7 @@ import {
   type TenantContext,
   type SupportAiTicketHoldState,
   type SupportKnowledgeVersionRef,
+  type SupportKnowledgeRevisionRef,
 } from '@nexa/contracts';
 import type { SupportAnalyticsFacts } from '../domain/support-analytics.js';
 import { supportSessionOutcome } from '../domain/support-session-outcome.js';
@@ -54,6 +56,10 @@ import {
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import {
+  knowledgeUsagePredicate,
+  type KnowledgeUsageWindow,
+} from './support-knowledge-usage-predicate.js';
 
 /**
  * Phase 4 PR-4 — the support AI's storage for TICKETS. Every query carries the tenant, and every
@@ -119,7 +125,7 @@ export interface SupportAiTicketJobResult {
   readonly toolAction?: Exclude<SupportAiActionKind, 'NONE'> | null;
   readonly replyMessageId?: string | null;
   readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
-  readonly knowledgeCited?: readonly SupportKnowledgeVersionRef[] | null;
+  readonly knowledgeCited?: readonly SupportKnowledgeRevisionRef[] | null;
   readonly paymentChoice?: PaymentChoice | null;
   readonly paymentDispatchProof?: PaymentDispatchProof | null;
   readonly now: Date;
@@ -280,6 +286,33 @@ export class DrizzleSupportAiTicketRepository {
       .limit(1);
     const [row] = await (lock ? query.for('update') : query);
     return row ?? null;
+  }
+
+  async priorNativeTroubleshootingReply(
+    scope: TenantContext,
+    ticketId: string,
+    proof: TroubleshootingDispatchProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const { rows } = await tx.tx.execute<{ present: boolean }>(sql`
+      SELECT EXISTS (
+        SELECT 1 FROM support_ai_ticket_jobs j
+        JOIN tickets t ON t.tenant_id = j.tenant_id AND t.id = j.ticket_id
+        JOIN customer_notifications n ON n.tenant_id = j.tenant_id AND n.subject_id = j.reply_message_id
+          AND n.bot_instance_id = t.bot_instance_id
+        WHERE j.tenant_id = ${tenantId}::uuid AND j.ticket_id = ${ticketId}::uuid
+          AND j.epoch = ${proof.epoch} AND j.state = 'DONE' AND j.outcome IN ('sent', 'sent_clarifying')
+          AND n.customer_id = ${proof.customerId}::uuid AND n.kind = 'TICKET_REPLY'
+          AND (n.state IN ('DELIVERED', 'UNCONFIRMED') OR (n.state = 'PENDING' AND n.send_started_at IS NOT NULL))
+          AND j.payment_dispatch_proof->>'kind' = 'TROUBLESHOOTING'
+          AND j.payment_dispatch_proof->>'episodeId' = ${proof.episodeId}
+          AND j.payment_dispatch_proof->>'replyKind' = ${proof.replyKind}
+          AND j.payment_dispatch_proof->>'customerId' = ${proof.customerId}
+          AND (j.payment_dispatch_proof->>'serviceId') IS NOT DISTINCT FROM ${proof.serviceId}::text
+      ) AS present
+    `);
+    return rows[0]?.present === true;
   }
 
   async hold(
@@ -1018,12 +1051,32 @@ export async function readTicketBudgetHandoffs(
   return { total: handoffCount, limitReached, priceUnverified };
 }
 
+export async function countAcceptedTicketKnowledgeCitations(
+  q: Pick<Executor, 'execute'>,
+  tenantId: string,
+  start: string,
+  end: string,
+  reference: KnowledgeUsageWindow,
+): Promise<number> {
+  const { rows } = await q.execute<{ citations: number }>(sql`
+    SELECT count(*)::int AS citations
+    FROM support_ai_ticket_jobs j
+    JOIN tickets t ON t.tenant_id = j.tenant_id AND t.id = j.ticket_id
+    JOIN customer_notifications n ON n.tenant_id = j.tenant_id AND n.subject_id = j.reply_message_id
+      AND n.customer_id = t.customer_id AND n.bot_instance_id = t.bot_instance_id
+    WHERE j.tenant_id = ${tenantId}::uuid AND j.state = 'DONE' AND j.decision = 'REPLY' AND j.outcome = 'sent'
+      AND n.kind = 'TICKET_REPLY' AND n.state = 'DELIVERED' AND ${knowledgeUsagePredicate(sql`j.knowledge_cited`, reference)}
+      AND n.resolved_at >= ${start}::timestamptz AND n.resolved_at < ${end}::timestamptz
+  `);
+  return rows[0]?.citations ?? 0;
+}
+
 export async function readTicketCohort(
   q: Pick<Executor, 'execute'>,
   tenantId: string,
   start: string,
   end: string,
-  articleId?: string,
+  article?: KnowledgeUsageWindow,
 ): Promise<NonNullable<SupportAnalyticsFacts['ticketOutcomes']>> {
   const [snapshot] = (await q.execute(sql`SELECT transaction_timestamp() AS as_of`)).rows;
   if (typeof snapshot?.as_of !== 'string') throw new Error('Ticket outcome snapshot has no time.');
@@ -1045,11 +1098,10 @@ export async function readTicketCohort(
                closed_at, resolution_signal, resolution_signal_at, keep_open
         FROM tickets
         WHERE tenant_id = ${tenantId}::uuid
-          AND created_at >= ${start}::timestamptz AND created_at < ${end}::timestamptz
           AND created_at <= transaction_timestamp()
           ${
-            articleId === undefined
-              ? sql``
+            article === undefined
+              ? sql`AND created_at >= ${start}::timestamptz AND created_at < ${end}::timestamptz`
               : sql`AND EXISTS (
             SELECT 1 FROM support_ai_ticket_jobs cited
             JOIN customer_notifications n ON n.tenant_id = cited.tenant_id AND n.subject_id = cited.reply_message_id
@@ -1058,7 +1110,7 @@ export async function readTicketCohort(
               AND cited.state = 'DONE' AND cited.decision = 'REPLY' AND cited.outcome = 'sent'
               AND n.kind = 'TICKET_REPLY' AND n.state = 'DELIVERED'
               AND n.resolved_at >= ${start}::timestamptz AND n.resolved_at < ${end}::timestamptz
-              AND cited.knowledge_cited @> jsonb_build_array(jsonb_build_object('source', 'KNOWLEDGE', 'id', ${articleId}::text))
+              AND ${knowledgeUsagePredicate(sql`cited.knowledge_cited`, article)}
           )`
           }
           ${cursor === null ? sql`` : sql`AND (created_at,id) > (${cursor.created_key}::timestamptz, ${cursor.id}::uuid)`}

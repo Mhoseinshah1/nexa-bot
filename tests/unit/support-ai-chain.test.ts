@@ -26,6 +26,10 @@ import { AnthropicAdapter } from '../../apps/api/src/infrastructure/ai/anthropic
 import { ZaiAdapter } from '../../apps/api/src/infrastructure/ai/zai-adapter';
 import type { AiFetch } from '../../apps/api/src/infrastructure/ai/ai-http';
 import type { SupportAiAdapter } from '../../apps/api/src/modules/control/support-ai/application/ports';
+import {
+  SUPPORT_AI_STANDARD_OPENAI_MODEL,
+  SUPPORT_AI_TECHNICAL_OPENAI_MODEL,
+} from '../../apps/api/src/modules/control/support-ai/application/support-ai-runtime-budget';
 
 /**
  * TB4 — the fallback chain (ADR-0034 §3, TB0 amendment 4).
@@ -67,6 +71,7 @@ const ok = (model = 'm'): SupportAiOutcome => ({
 
 function chainWith(options: {
   adapters: SupportAiAdapter[];
+  openAiModel?: string;
   capacity?: NonNullable<ConstructorParameters<typeof SupportAiChain>[0]['capacity']>;
   budget?: NonNullable<ConstructorParameters<typeof SupportAiChain>[0]['budget']>;
   keys?: SupportAiProvider[];
@@ -107,7 +112,10 @@ function chainWith(options: {
   const runs = { record: vi.fn(async () => undefined) };
   const steps = options.adapters.map((a) => ({
     provider: a.provider,
-    model: `${a.provider.toLowerCase()}-model`,
+    model:
+      a.provider === 'OPENAI' && options.openAiModel !== undefined
+        ? options.openAiModel
+        : `${a.provider.toLowerCase()}-model`,
   }));
   const chain = new SupportAiChain({
     ...(options.capacity === undefined ? {} : { capacity: options.capacity }),
@@ -204,6 +212,41 @@ function chainWith(options: {
 }
 
 describe('final provider payload on runtime support paths', () => {
+  it('uses the owner-gated technical model only when exact follow-up proof passes again at egress', async () => {
+    const primary = adapter('OPENAI', [
+      ok(SUPPORT_AI_TECHNICAL_OPENAI_MODEL),
+      ok(SUPPORT_AI_STANDARD_OPENAI_MODEL),
+    ]);
+    const technicalRoutingEnabled = vi.fn(async () => true);
+    const run = vi.fn<
+      NonNullable<ConstructorParameters<typeof SupportAiChain>[0]['budget']>['run']
+    >(async (_scope, _step, _lease, authorize, invoke) =>
+      (await authorize()) ? { kind: 'COMPLETED', outcome: await invoke() } : { kind: 'EXPIRED' },
+    );
+    const h = chainWith({
+      adapters: [primary],
+      openAiModel: SUPPORT_AI_STANDARD_OPENAI_MODEL,
+      budget: { run, technicalRoutingEnabled },
+    });
+    const eligible = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
+    expect(
+      await h.generate({ operation: 'AUTO_DECISION', technicalFollowup: eligible }),
+    ).toMatchObject({ step: { model: SUPPORT_AI_TECHNICAL_OPENAI_MODEL } });
+    expect(run.mock.calls[0]?.[5]).toMatchObject({ technical: true });
+    expect(eligible).toHaveBeenCalledTimes(2);
+
+    eligible.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect(
+      await h.generate({ operation: 'AUTO_DECISION', technicalFollowup: eligible }),
+    ).toMatchObject({ autoJobStop: 'GONE' });
+    expect(primary.calls).toBe(1);
+
+    run.mockImplementationOnce(async () => ({ kind: 'EXHAUSTED' }));
+    expect(
+      await h.generate({ operation: 'AUTO_DECISION', technicalFollowup: eligible }),
+    ).toMatchObject({ step: { model: SUPPORT_AI_STANDARD_OPENAI_MODEL } });
+    expect(primary.calls).toBe(2);
+  });
   it.each([
     ['EXHAUSTED', 'LIMIT_REACHED', 1],
     ['PRICE_MISSING', 'PRICE_UNVERIFIED', 2],

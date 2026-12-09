@@ -41,6 +41,7 @@ import {
   type OperationalEventRecorder,
   type SupportAiAutoGuard,
   type SupportKnowledgeVersionRef,
+  type SupportKnowledgeRevisionRef,
   type Clock,
   type IdGenerator,
   type Logger,
@@ -156,7 +157,7 @@ import {
 import type { SupportImageSource } from './ports.js';
 import { SUPPORT_TRANSCRIPT_READ_LINES, readSupportTranscript } from './support-transcript.js';
 import type { SupportTroubleshootingObserver } from './support-troubleshooting-observer.js';
-import { citedKnowledgeVersions, withKnowledgeCounts } from './knowledge-telemetry.js';
+import { citedKnowledgeRevisions, withKnowledgeCounts } from './knowledge-telemetry.js';
 import { SupportToolPreparer, type PreparedTool } from './support-tool-preparer.js';
 
 /** The key that makes an automatic job idempotent on its message (and content version). */
@@ -1174,13 +1175,46 @@ export class SupportAutoReplyService {
       });
     const botUsername = botUsernameOf(botLink);
     const technicalNames = privateTroubleshootingDesignations(transcript);
+    const priorAdvice = transcript.findLast(
+      ({ author, text }) =>
+        text !== null && (author === 'AI_AUTO' || author === 'AI_ASSIST' || author === 'STAFF'),
+    )?.text;
+    const troubleshooting = this.deps.troubleshooting;
+    const technicalFollowup =
+      troubleshooting === undefined ||
+      !context.linked ||
+      conversation.customerId === null ||
+      trigger?.kind !== 'TEXT' ||
+      asksPaymentStatus ||
+      newQuestion !== null ||
+      priorAdvice == null
+        ? undefined
+        : (tx?: TransactionScope) =>
+            troubleshooting.matchesFailedAdvice(
+              scope,
+              {
+                channel: 'BUSINESS',
+                threadId: conversation.id,
+                customerId: conversation.customerId!,
+                epoch,
+              },
+              {
+                messageId: trigger.id,
+                businessVersion: trigger.contentVersion,
+                text: trigger.text,
+              },
+              priorAdvice,
+              since,
+              tx,
+            );
     let regenerateNote: string | null = null;
     for (let attempt = 0; ; attempt += 1) {
       const result = await this.deps.chain.generate(scope, {
+        ...(technicalFollowup === undefined ? {} : { technicalFollowup }),
         protectedValues: () => [...(context.protectedValues?.() ?? []), ...technicalNames],
-        ...(context.knowledgeVersions === undefined
+        ...(context.knowledgeArticleRevisions === undefined
           ? {}
-          : { knowledgeVersions: context.knowledgeVersions }),
+          : { knowledgeArticleRevisions: context.knowledgeArticleRevisions }),
         operation: 'AUTO_DECISION',
         conversationId: conversation.id,
         jobId: job.id,
@@ -1551,7 +1585,7 @@ export class SupportAutoReplyService {
           knowledgeCited:
             tool?.serviceChoice === true || tool?.toolAction === 'PAYMENT_STATUS'
               ? null
-              : citedKnowledgeVersions(decision.knowledgeRefs, context.knowledgeVersionsByAlias),
+              : citedKnowledgeRevisions(decision.knowledgeRefs, context.knowledgeRevisionsByAlias),
           ...(context.knowledgeVersions === undefined
             ? {}
             : { knowledgeVersions: context.knowledgeVersions }),
@@ -1776,7 +1810,7 @@ export class SupportAutoReplyService {
       readonly paymentChoiceSelection?: boolean;
       readonly knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
       readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
-      readonly knowledgeCited?: readonly SupportKnowledgeVersionRef[] | null;
+      readonly knowledgeCited?: readonly SupportKnowledgeRevisionRef[] | null;
       readonly recordViewedNotes?: ImageWrite;
       readonly imageEvidenceStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
       readonly imageSourceVersions?: OutboundImageSourceVersions;

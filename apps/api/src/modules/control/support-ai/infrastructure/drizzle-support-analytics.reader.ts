@@ -24,6 +24,7 @@ import {
 } from './drizzle-support-ai-ticket.repository.js';
 import { SUPPORT_AI_DRAFT_SUPERSEDED_CODE } from './drizzle-support-ai-job.repository.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import { readBusinessCohort } from './support-business-cohort.js';
 
 /**
  * TB10 — the support analytics, read (program §46–§47). Snapshot queries lead with each
@@ -147,7 +148,25 @@ export class DrizzleSupportAnalyticsReader {
              count(DISTINCT outbound_id) FILTER (WHERE feedback_offered AND feedback = 'DOWN')::int AS negative
         FROM samples`);
     const ticketOutcomes = await readTicketCohort(q, tenantId, start, end);
+    const businessOutcomes = await readBusinessCohort(q, tenantId, start, end);
     const ticketBudgetHandoffs = await readTicketBudgetHandoffs(q, tenantId, start, end);
+    const attemptCosts = await rows<{
+      channel: 'BUSINESS' | 'TICKET' | 'OTHER';
+      route: 'TECHNICAL' | 'CONFIGURED';
+      recorded: number;
+      priced: number;
+      priced_cost: string;
+    }>(sql`
+      SELECT CASE WHEN channel IN ('BUSINESS', 'TICKET') THEN channel ELSE 'OTHER' END AS channel,
+             CASE WHEN technical_route IS TRUE THEN 'TECHNICAL' ELSE 'CONFIGURED' END AS route,
+             count(*)::int AS recorded,
+             count(est_cost_micros)::int AS priced,
+             coalesce(sum(est_cost_micros), 0)::text AS priced_cost
+      FROM support_ai_runs
+      WHERE tenant_id = ${tenantId}::uuid
+        AND created_at >= ${start}::timestamptz AND created_at < ${end}::timestamptz
+      GROUP BY 1, 2 ORDER BY 1, 2
+    `);
     const runs = await rows<{
       provider: string;
       outcome: string;
@@ -192,6 +211,15 @@ export class DrizzleSupportAnalyticsReader {
        GROUP BY source, state, enabled`);
 
     return {
+      businessOutcomes,
+      attemptCosts: attemptCosts.map(({ channel, route, recorded, priced, priced_cost }) => ({
+        channel,
+        route,
+        recordedCalls: recorded,
+        pricedCalls: priced,
+        pricedSubsetUsdMicros: priced_cost,
+        totalEstimatedUsdMicros: recorded === priced ? priced_cost : null,
+      })),
       conversations: conversations.map((row) => ({
         state: row.state as BusinessConversationState,
         count: Number(row.n),

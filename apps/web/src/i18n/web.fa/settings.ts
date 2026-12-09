@@ -159,6 +159,10 @@ export const WEB_FA_SETTINGS = {
     'پیش از هر تماس با مدل، تعرفهٔ معتبر و ظرفیت باقی‌ماندهٔ بودجه بررسی می‌شود. در نصب اصلی، این محافظ برای همهٔ فروشگاه‌ها اعمال می‌شود.',
   'web.setting_support_budget_daily': 'سقف روزانهٔ برآورد هزینه',
   'web.setting_support_budget_monthly': 'سقف ماهانهٔ برآورد هزینه',
+  'web.setting_support_technical_route': 'مدل قوی‌تر برای پیگیری فنی',
+  'web.setting_support_technical_route_desc':
+    'پس از ارزیابی، مدیر مالک می‌تواند مدل قوی‌تر را برای پیگیری راهکاری که به نتیجه نرسیده فعال کند. سقف‌های کلی و سقف ویژهٔ روزانه اعمال می‌شوند.',
+  'web.setting_support_technical_budget': 'سقف روزانهٔ مدل قوی‌تر فنی',
   'web.setting_support_budget_cap_desc':
     'به میلیونیم دلار آمریکا. وقتی سقف الزامی است، صفر یعنی تماس با مدل انجام نمی‌شود.',
   'web.setting_ticket_intent_routing': 'تشخیص بازخورد در تیکت‌ها',

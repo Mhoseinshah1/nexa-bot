@@ -22,7 +22,7 @@ import {
   type SupportAiOutcome,
   type SupportAiProvider,
   type SupportAiProviderStep,
-  type SupportKnowledgeVersionRef,
+  type SupportKnowledgeRevisionRef,
 } from '@nexa/contracts';
 import type {
   SupportAiAdapter,
@@ -48,7 +48,11 @@ import {
   assistantDispatchEnded,
   type SupportAiAttemptCapacity,
 } from './support-ai-attempt-capacity.js';
-import type { SupportAiRuntimeBudget } from './support-ai-runtime-budget.js';
+import {
+  SUPPORT_AI_STANDARD_OPENAI_MODEL,
+  SUPPORT_AI_TECHNICAL_OPENAI_MODEL,
+  type SupportAiRuntimeBudget,
+} from './support-ai-runtime-budget.js';
 import type { DecisionValidationFailure } from '../domain/decision.js';
 import type { ProviderMoneyFormatter } from '../domain/provider-egress.js';
 import type {
@@ -88,7 +92,8 @@ export interface SupportAiChainDeps {
   readonly ids: IdGenerator;
   readonly formatMoney?: ProviderMoneyFormatter;
   readonly capacity?: Pick<SupportAiAttemptCapacity, 'run'>;
-  readonly budget?: Pick<SupportAiRuntimeBudget, 'run'>;
+  readonly budget?: Pick<SupportAiRuntimeBudget, 'run'> &
+    Partial<Pick<SupportAiRuntimeBudget, 'technicalRoutingEnabled'>>;
   /** Wall time for latency; injectable so a test is not timing-dependent. */
   readonly nowMs?: () => number;
 }
@@ -362,8 +367,10 @@ export class SupportAiChain {
       /** The AI job the call is for; its runs carry it, so a failed job can say why. */
       readonly jobId?: string | null;
       readonly ticketJobId?: string;
-      readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
+      readonly knowledgeArticleRevisions?: readonly SupportKnowledgeRevisionRef[];
       readonly request: Omit<SupportAiRequest, 'model' | 'timeoutMs'>;
+      /** Local proof of a reported failure on verified native technical advice. */
+      readonly technicalFollowup?: (tx?: TransactionScope) => Promise<boolean>;
       /** Server-owned redaction inputs, consumed locally on every outbound attempt. */
       readonly protectedValues?: () => readonly string[];
       /** TB6: the image variant, when the conversation has processed images. */
@@ -406,7 +413,20 @@ export class SupportAiChain {
         sight: NO_SIGHT,
       };
     }
-    const steps = [config.primary, ...config.fallbacks];
+    const standardSteps = [config.primary, ...config.fallbacks];
+    const routeTechnical =
+      input.operation === 'AUTO_DECISION' &&
+      input.technicalFollowup !== undefined &&
+      config.primary.provider === 'OPENAI' &&
+      config.primary.model === SUPPORT_AI_STANDARD_OPENAI_MODEL &&
+      !config.fallbacks.some(
+        (step) => step.provider === 'OPENAI' && step.model === SUPPORT_AI_TECHNICAL_OPENAI_MODEL,
+      ) &&
+      (await this.deps.budget?.technicalRoutingEnabled?.(scope)) === true &&
+      (await input.technicalFollowup());
+    const steps = routeTechnical
+      ? [{ ...config.primary, model: SUPPORT_AI_TECHNICAL_OPENAI_MODEL }, ...standardSteps]
+      : standardSteps;
     const states = new Map(
       (await this.deps.credentials.states(scope)).map((state) => [state.provider, state]),
     );
@@ -426,6 +446,7 @@ export class SupportAiChain {
     const configuredProviders = [...new Set(steps.map(({ provider }) => provider))];
     const knownCredentialValues = new Set<string>();
     for (const [index, step] of steps.entries()) {
+      const technical = routeTechnical && index === 0;
       if (!(timeoutRemaining() > 0)) return autoDeadline(attempts);
       const adapter = this.deps.adapters.get(step.provider);
       const state = states.get(step.provider);
@@ -534,6 +555,7 @@ export class SupportAiChain {
         ): Promise<AutoAttemptInterruption | null> => {
           if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent(tx)))
             return 'KNOWLEDGE_CHANGED';
+          if (technical && (await input.technicalFollowup?.(tx)) !== true) return 'GONE';
           if (
             this.deps.capacity !== undefined ||
             this.deps.budget !== undefined ||
@@ -614,6 +636,7 @@ export class SupportAiChain {
           {
             automatic: input.operation === 'AUTO_DECISION',
             media: sight.seen.length > 0,
+            ...(technical ? { technical: true } : {}),
           },
         );
         if (permission.interruption !== null) return permission.interruption;
@@ -660,6 +683,7 @@ export class SupportAiChain {
       }
       if ('stop' in resolution) return stoppedAutoJob(resolution.stop, attempts);
       if ('budget' in resolution) {
+        if (technical && resolution.budget === 'EXHAUSTED') continue;
         if (resolution.budget !== 'PRICE_MISSING')
           return budgetBlocked(attempts, resolution.budget);
         skippedPrice = true;
@@ -696,7 +720,7 @@ export class SupportAiChain {
         scope,
         input,
         step,
-        index,
+        routeTechnical ? Math.max(0, index - 1) : index,
         latencyMs,
         outcome,
         invalid,
@@ -705,6 +729,7 @@ export class SupportAiChain {
         rawAnswer.outcome === 'OK' && rawAnswer.billingModelUnverified !== true
           ? rawAnswer.model
           : null,
+        technical,
       );
       // The breaker and the key's alert read what the PROVIDER did: an answer that is not a
       // decision still proves the key and the provider work.
@@ -898,7 +923,7 @@ export class SupportAiChain {
       readonly conversationId: string | null;
       readonly jobId?: string | null;
       readonly ticketJobId?: string;
-      readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
+      readonly knowledgeArticleRevisions?: readonly SupportKnowledgeRevisionRef[];
     },
     step: SupportAiProviderStep,
     attemptIndex: number,
@@ -908,6 +933,7 @@ export class SupportAiChain {
     imageCount: number,
     callStartedAt: Date,
     billingModel: string | null,
+    technical: boolean,
   ): Promise<void> {
     const usage = 'usage' in outcome && outcome.usage !== undefined ? outcome.usage : null;
     await this.deps.runs.record(scope, {
@@ -915,12 +941,11 @@ export class SupportAiChain {
       conversationId: input.conversationId,
       jobId: input.jobId ?? null,
       ...(input.ticketJobId === undefined ? {} : { ticketJobId: input.ticketJobId }),
-      ...(input.knowledgeVersions === undefined
+      ...(technical ? { technical: true } : {}),
+      ...(input.knowledgeArticleRevisions === undefined
         ? {}
         : {
-            knowledgeOffered: input.knowledgeVersions.filter(
-              ({ source }) => source === 'KNOWLEDGE',
-            ),
+            knowledgeOffered: input.knowledgeArticleRevisions,
           }),
       operation: input.operation,
       provider: step.provider,

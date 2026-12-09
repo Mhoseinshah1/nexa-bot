@@ -9,6 +9,7 @@ import {
   SUPPORT_KNOWLEDGE_LIMITS,
   supportContextPayloadSchema,
   supportKnowledgeVersionRefsSchema,
+  type SupportKnowledgeRevisionRef,
   type SupportKnowledgeVersionRef as KnowledgeVersion,
   type Clock,
   type PaymentGatewayProvider,
@@ -119,6 +120,7 @@ export interface SupportContextBuild {
   /** Recheck the knowledge actually sent, with locks when in the final reply transaction. */
   readonly knowledgeStillCurrent?: (tx?: unknown) => Promise<boolean>;
   readonly knowledgeVersions?: readonly KnowledgeVersion[];
+  readonly knowledgeArticleRevisions?: readonly (SupportKnowledgeRevisionRef | null)[];
   /**
    * D2 telemetry: how many knowledge entries (approved articles and live FAQ entries, a built
    * FAQ counted once) this tenant had to choose from. `payload.knowledge.length` is how many
@@ -456,7 +458,7 @@ export class SupportContextBuilder {
     },
     knowledgeAvailable: number,
     scope: TenantContext,
-    versions: readonly (KnowledgeVersion | null)[],
+    versions: readonly (SelectedKnowledgeVersion | null)[],
     assist: boolean,
     protectedValues: readonly string[] = [],
   ): SupportContextBuild {
@@ -467,12 +469,31 @@ export class SupportContextBuilder {
      * never shown must not name a row a later tool could act on.
      */
     const selectedVersions = versions.slice(0, parsed.knowledge.length);
-    const verifiedVersions = supportKnowledgeVersionRefsSchema.safeParse(selectedVersions);
+    const verifiedVersions = supportKnowledgeVersionRefsSchema.safeParse(
+      selectedVersions.map((row) =>
+        row === null
+          ? null
+          : {
+              source: row.source,
+              id: row.id,
+              version: row.version,
+            },
+      ),
+    );
     return {
       payload: parsed,
       knowledgeAvailable,
       ...(protectedValues.length === 0 ? {} : { protectedValues: () => protectedValues }),
       ...(verifiedVersions.success ? { knowledgeVersions: verifiedVersions.data } : {}),
+      ...(verifiedVersions.success
+        ? {
+            knowledgeArticleRevisions: selectedVersions.map((row) =>
+              row?.source === 'KNOWLEDGE' && row.revision !== undefined
+                ? { source: 'KNOWLEDGE' as const, id: row.id, revision: row.revision }
+                : null,
+            ),
+          }
+        : {}),
       knowledgeStillCurrent: async (tx) =>
         verifiedVersions.success &&
         this.knowledgeStillCurrent(scope, verifiedVersions.data, tx, assist),
@@ -574,6 +595,8 @@ interface SupportFaqFact {
   readonly version?: number;
 }
 
+type SelectedKnowledgeVersion = KnowledgeVersion & { readonly revision?: number };
+
 /**
  * Phase 4 PR-2: answers are clipped to `SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS`; when nothing
  * matches, `SUPPORT_CONTEXT_FALLBACK_KNOWLEDGE` general entries are sent.
@@ -624,7 +647,12 @@ function knowledgeCandidates(
       version:
         row.id === undefined || row.version === undefined
           ? null
-          : ({ source: 'KNOWLEDGE', id: row.id, version: row.version } satisfies KnowledgeVersion),
+          : ({
+              source: 'KNOWLEDGE',
+              id: row.id,
+              version: row.version,
+              ...(row.revision === undefined ? {} : { revision: row.revision }),
+            } satisfies SelectedKnowledgeVersion),
     })),
     ...faqRows
       .filter(

@@ -397,12 +397,17 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
             ),
             ...(queuedKnowledge?.knowledgeVersions === undefined
               ? {}
+              : { knowledgeVersions: queuedKnowledge.knowledgeVersions }),
+            ...(queuedKnowledge?.knowledgeArticleRevisions === undefined
+              ? {}
               : {
-                  knowledgeVersions: queuedKnowledge.knowledgeVersions,
-                  knowledgeVersionsByAlias: new Map(
+                  knowledgeArticleRevisions: queuedKnowledge.knowledgeArticleRevisions.flatMap(
+                    (ref) => (ref === null ? [] : [ref]),
+                  ),
+                  knowledgeRevisionsByAlias: new Map(
                     queuedKnowledge.payload.knowledge.flatMap(({ alias }, index) => {
-                      const ref = queuedKnowledge?.knowledgeVersions?.[index];
-                      return ref === undefined ? [] : [[alias, ref] as const];
+                      const ref = queuedKnowledge?.knowledgeArticleRevisions?.[index];
+                      return ref == null ? [] : [[alias, ref] as const];
                     }),
                   ),
                 }),
@@ -1028,8 +1033,10 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
           channel: 'TICKET',
           cost: '8',
           business_job_absent: true,
-          knowledge_offered: expect.arrayContaining([expect.objectContaining({ id: article.id })]),
-          knowledge_cited: [expect.objectContaining({ id: article.id })],
+          knowledge_offered: expect.arrayContaining([
+            { source: 'KNOWLEDGE', id: article.id, revision: 1 },
+          ]),
+          knowledge_cited: [{ source: 'KNOWLEDGE', id: article.id, revision: 1 }],
         },
       ]);
       const effectiveness = () =>
@@ -1047,7 +1054,15 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       `);
       c.setInstallationTenant(tenantA.tenantId);
       await c.customerNotificationLoop.tick();
-      expect((await effectiveness())?.after.acceptedCitations).toBe(1);
+      await db().execute(
+        sql`UPDATE tickets SET created_at = created_at - interval '1 day' WHERE id = ${ticketId}`,
+      );
+      const afterDelivery = (await effectiveness())?.after;
+      expect(afterDelivery?.acceptedCitations).toBe(1);
+      expect(afterDelivery?.ticketOutcomes.reduce((sum, { count }) => sum + count, 0)).toBe(1);
+      await expect(
+        c.supportKnowledge.articleEffectiveness(tenantA, owner, article.id.toUpperCase()),
+      ).resolves.toMatchObject({ after: { acceptedCitations: 1 } });
       const ownerB = adminActorFor(
         await createAdmin(c, tenantB, { username: 'knowledge-owner-b', roleKeys: ['owner'] }),
       );
@@ -1068,6 +1083,16 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
         revision: 2,
         before: { recordedOffers: 1, recordedRuns: 1, eligibleRuns: 1, acceptedCitations: 1 },
         after: { recordedOffers: 0, recordedRuns: 0, eligibleRuns: 0, acceptedCitations: 0 },
+      });
+      // Revision 1 follows a delayed booking across the exact revision 2 cutoff.
+      // It cannot become a citation for revised content.
+      await db().execute(sql`
+        UPDATE customer_notifications SET resolved_at = statement_timestamp()
+        WHERE kind = 'TICKET_REPLY' AND subject_id = ${reply!.id}
+      `);
+      expect(await effectiveness()).toMatchObject({
+        before: { acceptedCitations: 0 },
+        after: { acceptedCitations: 0 },
       });
     } finally {
       native.generate = original;

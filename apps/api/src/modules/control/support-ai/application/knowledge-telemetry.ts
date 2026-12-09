@@ -1,4 +1,4 @@
-import type { ScopeContext, SupportKnowledgeVersionRef } from '@nexa/contracts';
+import type { ScopeContext, SupportKnowledgeRevisionRef } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { DrizzleSupportAiJobRepository } from '../infrastructure/drizzle-support-ai-job.repository.js';
 
@@ -32,13 +32,13 @@ export function withKnowledgeCounts(
 }
 
 /** Resolve the model's aliases to exact versions through the local payload map. */
-export function citedKnowledgeVersions(
+export function citedKnowledgeRevisions(
   aliases: readonly string[],
-  byAlias?: ReadonlyMap<string, SupportKnowledgeVersionRef>,
-): readonly SupportKnowledgeVersionRef[] | null {
+  byAlias?: ReadonlyMap<string, SupportKnowledgeRevisionRef>,
+): readonly SupportKnowledgeRevisionRef[] | null {
   if (byAlias === undefined) return null;
   return [...new Set(aliases)].flatMap((alias) => {
     const version = byAlias.get(alias);
-    return version?.source === 'KNOWLEDGE' ? [version] : [];
+    return version === undefined ? [] : [version];
   });
 }

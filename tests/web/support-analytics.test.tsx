@@ -89,6 +89,41 @@ const analyticsCalls = (api: ReturnType<typeof stubApi>) =>
   api.calls.filter((call) => call.url.includes('/support-ai/analytics'));
 
 describe('the support analytics page', () => {
+  it('distinguishes model routes, estimate coverage, and inferred Business outcomes', async () => {
+    stubApi([
+      {
+        url: '/support-ai/analytics',
+        body: analytics({
+          businessOutcomes: {
+            eligible: 2,
+            asOf: '2026-10-10T00:00:00.000Z',
+            observationHours: 72,
+            counts: [
+              { outcome: 'INFERRED_RESOLVED', count: 1 },
+              { outcome: 'UNRESOLVED', count: 1 },
+            ],
+          },
+          attemptCosts: [
+            {
+              channel: 'BUSINESS',
+              route: 'TECHNICAL',
+              recordedCalls: 2,
+              pricedCalls: 1,
+              pricedSubsetUsdMicros: '40',
+              totalEstimatedUsdMicros: null,
+            },
+          ],
+        }),
+      },
+    ]);
+    renderPage(<SupportAnalyticsPage route={route()} denied={false} />);
+    const report = await screen.findByRole('table', { name: t('web.sa_attempt_costs') });
+    expect(within(report).getByText(t('web.sa_attempt_cost_technical'))).toBeVisible();
+    expect(within(report).getByText('1 / 2')).toBeVisible();
+    expect(within(report).getByText('40')).toBeVisible();
+    expect(within(report).getByText('—')).toBeVisible();
+    expect(screen.getByText(t('web.sa_business_outcomes_eligible'))).toBeVisible();
+  });
   it('shows budget and price fallbacks with the total number of automatic handoffs in each channel', async () => {
     stubApi([
       {

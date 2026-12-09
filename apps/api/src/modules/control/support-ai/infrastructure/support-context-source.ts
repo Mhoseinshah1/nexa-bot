@@ -61,6 +61,7 @@ export class TbSupportContextSource implements SupportContextSource {
       protectedValues,
       knowledgeStillCurrent,
       knowledgeVersions,
+      knowledgeArticleRevisions,
     } = await this.builder.build(tenantOf(scope), customerId, {
       query: await this.queryFor(scope, options),
       ...(options.assist === true ? { assist: true } : {}),
@@ -80,10 +81,10 @@ export class TbSupportContextSource implements SupportContextSource {
     const knowledgeAliases = new Map<string, string>(
       payload.knowledge.map((entry) => [entry.alias, entry.question]),
     );
-    const knowledgeVersionsByAlias = new Map(
+    const knowledgeRevisionsByAlias = new Map(
       payload.knowledge.flatMap(({ alias }, index) => {
-        const version = knowledgeVersions?.[index];
-        return version === undefined ? [] : [[alias, version] as const];
+        const revision = knowledgeArticleRevisions?.[index];
+        return revision == null ? [] : [[alias, revision] as const];
       }),
     );
     return {
@@ -91,7 +92,12 @@ export class TbSupportContextSource implements SupportContextSource {
       ...(protectedValues === undefined ? {} : { protectedValues }),
       aliases,
       knowledgeAliases,
-      knowledgeVersionsByAlias,
+      ...(knowledgeArticleRevisions === undefined
+        ? {}
+        : {
+            knowledgeRevisionsByAlias,
+            knowledgeArticleRevisions: [...knowledgeRevisionsByAlias.values()],
+          }),
       ...(payload.knowledge.some((entry) => entry.reviewDue === true)
         ? { includesReviewDueKnowledge: true }
         : {}),
