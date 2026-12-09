@@ -108,7 +108,7 @@ export class BusinessChatsController {
       ),
     );
     return {
-      ...(troubleshooting === undefined ? {} : { troubleshooting }),
+      ...troubleshooting,
       conversation: {
         ...summary,
         controlEpoch: found.item.conversation.controlEpoch,

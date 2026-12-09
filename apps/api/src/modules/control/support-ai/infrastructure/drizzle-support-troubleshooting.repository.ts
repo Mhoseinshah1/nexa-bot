@@ -15,6 +15,7 @@ import {
   nextTroubleshootingQuestion,
   observeTroubleshootingTurn,
   troubleshootingAccount,
+  troubleshootingUsageIsFresh,
 } from '../domain/troubleshooting.js';
 import { serviceTitleSql } from '../../../commerce/provisioning/infrastructure/service-title-sql.js';
 import type { DrizzleSupportAiTicketRepository } from './drizzle-support-ai-ticket.repository.js';
@@ -233,6 +234,7 @@ export class DrizzleSupportTroubleshootingRepository {
     threadId: string,
     now: Date,
     tx: TransactionScope,
+    maximumUsageAgeMs?: number,
   ) {
     if (!(await this.shadowModeIsActive(scope, tx, false))) return null;
     const tenantId = requireTenantId(scope);
@@ -346,7 +348,51 @@ export class DrizzleSupportTroubleshootingRepository {
               )
               .limit(1)
           )[0]?.name;
-    return { evidence: parsed.data, observedAt: current.at, app };
+    const observation = { evidence: parsed.data, observedAt: current.at, app };
+    if (maximumUsageAgeMs === undefined) {
+      return { ...observation, account: undefined, nextCheck: parsed.data.shadowAssessment?.next };
+    }
+    const candidates = await ownedServiceCandidates(
+      tx,
+      tenantId,
+      thread.customerId,
+      episode.selectedServiceId ?? undefined,
+      false,
+    );
+    const outstanding =
+      episode.selectionHash !== null &&
+      (episode.selectionExpiresAt?.getTime() ?? 0) > now.getTime();
+    const [service] =
+      episode.selectedServiceId !== null || (candidates.length === 1 && !outstanding)
+        ? candidates
+        : [];
+    if (service === undefined) {
+      const needsChoice = candidates.length > 1 || (candidates.length > 0 && outstanding);
+      return {
+        ...observation,
+        account: undefined,
+        nextCheck: needsChoice ? ('CHOOSE_SERVICE' as const) : ('ACCOUNT' as const),
+      };
+    }
+    const status = troubleshootingAccount(
+      { ...service, state: service.state as ServiceState, now },
+      maximumUsageAgeMs,
+    );
+    const sampledAt =
+      status === 'CURRENT_ACCOUNT' || status === 'EXHAUSTED' ? service.usageSyncedAt : null;
+    const freshUsage = troubleshootingUsageIsFresh(sampledAt, now, maximumUsageAgeMs);
+    const account = {
+      status,
+      ...(freshUsage && sampledAt !== null ? { usageVerifiedAt: sampledAt.toISOString() } : {}),
+    };
+    return {
+      ...observation,
+      account,
+      nextCheck:
+        status === 'CURRENT_ACCOUNT' || status === 'UNKNOWN_USAGE'
+          ? undefined
+          : ('ACCOUNT' as const),
+    };
   }
 
   async open(
@@ -988,8 +1034,9 @@ function ownedServiceCandidates(
   tenantId: string,
   customerId: string,
   serviceId?: string,
+  lock = true,
 ) {
-  return tx.tx
+  const query = tx.tx
     .select({
       id: services.id,
       state: services.state,
@@ -1008,6 +1055,6 @@ function ownedServiceCandidates(
       ),
     )
     .orderBy(services.id)
-    .limit(2)
-    .for('share');
+    .limit(2);
+  return lock ? query.for('share') : query;
 }

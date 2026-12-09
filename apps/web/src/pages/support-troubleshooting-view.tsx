@@ -1,4 +1,7 @@
-import type { SupportTroubleshootingOperatorView } from '@nexa/contracts';
+import type {
+  SupportTroubleshootingAccount,
+  SupportTroubleshootingOperatorView,
+} from '@nexa/contracts';
 import { formatTimestamp } from '../format';
 import { t } from '../i18n/web.fa';
 import { Card } from '../ui/kit';
@@ -43,12 +46,26 @@ const nextChecks = {
   ERROR_TEXT: 'web.sai_trouble_next_error',
 } as const;
 
+const accountStatuses = {
+  CURRENT_ACCOUNT: 'web.sai_trouble_account_current',
+  UNKNOWN_USAGE: 'web.sai_trouble_account_usage_unknown',
+  MISSING_ON_PANEL: 'web.sai_trouble_account_missing',
+  EXPIRED: 'web.sai_trouble_account_expired',
+  EXHAUSTED: 'web.sai_trouble_account_exhausted',
+  SUSPENDED: 'web.sai_trouble_account_suspended',
+  PENDING: 'web.sai_trouble_account_pending',
+  UNRECONCILED: 'web.sai_trouble_account_unreconciled',
+  TERMINATED: 'web.sai_trouble_account_terminated',
+} as const;
+
 export function SupportTroubleshootingView({
   evidence,
+  account,
 }: {
   evidence: SupportTroubleshootingOperatorView;
+  account?: SupportTroubleshootingAccount | undefined;
 }) {
-  const next = evidence.nextCheck;
+  const { nextCheck: next } = evidence;
   const values = [
     evidence.platform === undefined ? undefined : t(platforms[evidence.platform]),
     evidence.app,
@@ -59,12 +76,28 @@ export function SupportTroubleshootingView({
     values.length === 0 &&
     evidence.steps.length === 0 &&
     evidence.errorsMatched === 0 &&
-    next == null
+    next == null &&
+    account === undefined
   )
     return null;
   return (
     <Card title={t('web.sai_trouble_observations')} hint={formatTimestamp(evidence.observedAt)}>
       {values.length > 0 && <p>{values.join(' · ')}</p>}
+      {account !== undefined && (
+        <p>
+          {t(accountStatuses[account.status])}
+          {account.usageVerifiedAt !== undefined && (
+            <>
+              {' '}
+              ·{' '}
+              {t('web.sai_trouble_account_usage_at').replace(
+                '{timestamp}',
+                formatTimestamp(account.usageVerifiedAt),
+              )}
+            </>
+          )}
+        </p>
+      )}
       {next != null && <p>{t(nextChecks[next])}</p>}
       {evidence.errorsMatched > 0 && (
         <p>

@@ -183,19 +183,23 @@ export function troubleshootingAccount(
   // A later provisioning observation can mark the service missing without
   // clearing the last usage counters. The stored absence wins.
   if (service.missingOnPanelAt != null) return 'MISSING_ON_PANEL';
-  const age =
-    service.usageSyncedAt === null ? null : service.now.getTime() - service.usageSyncedAt.getTime();
   const staleUsage =
     service.trafficLimitBytes !== UNLIMITED_TRAFFIC_BYTES &&
-    (age === null ||
-      !Number.isFinite(age) ||
-      age < 0 ||
-      !Number.isFinite(maximumUsageAgeMs) ||
-      maximumUsageAgeMs <= 0 ||
-      age > maximumUsageAgeMs);
+    !troubleshootingUsageIsFresh(service.usageSyncedAt, service.now, maximumUsageAgeMs);
   const status = serviceDisplayStatus(staleUsage ? { ...service, usageSyncedAt: null } : service);
   if (status !== 'ACTIVE') return status;
   return staleUsage ? 'UNKNOWN_USAGE' : 'CURRENT_ACCOUNT';
+}
+
+export function troubleshootingUsageIsFresh(
+  sampledAt: Date | null,
+  now: Date,
+  maximumUsageAgeMs: number,
+): boolean {
+  if (sampledAt === null || !Number.isFinite(maximumUsageAgeMs) || maximumUsageAgeMs <= 0)
+    return false;
+  const age = now.getTime() - sampledAt.getTime();
+  return Number.isFinite(age) && age >= 0 && age <= maximumUsageAgeMs;
 }
 
 /** Ask one missing item. Current account facts never become a network-health assertion. */

@@ -1260,7 +1260,10 @@ export function TicketDetailPage({
             />
             {data.ticket.code !== null && <TechnicalIds id={data.ticket.id} />}
             {data.troubleshooting !== undefined && (
-              <SupportTroubleshootingView evidence={data.troubleshooting} />
+              <SupportTroubleshootingView
+                evidence={data.troubleshooting}
+                account={data.troubleshootingAccount}
+              />
             )}
             <AttentionStrip
               items={[

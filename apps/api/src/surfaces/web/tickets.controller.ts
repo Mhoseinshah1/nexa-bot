@@ -120,7 +120,7 @@ export class TicketsController {
     );
     const customer = found.customer;
     return {
-      ...(troubleshooting === undefined ? {} : { troubleshooting }),
+      ...troubleshooting,
       ticket: {
         ...toSummary(found.item, await this.labels(scope, actor, [found.item.ticket])),
         origin: found.item.ticket.origin,

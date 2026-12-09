@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  businessChatDetailResponseSchema,
   SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
   SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
   SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
@@ -184,6 +185,10 @@ describe('durable troubleshooting service selection', () => {
           WHERE id = ${own[0]}
         `);
       }
+      const diagnoseApp = usageAge === 9;
+      const appName = 'Nexa Demo Client';
+      const text = diagnoseApp ? `روی اندروید با ${appName} وصل نمیشه` : 'روی اندروید وصل نمیشه';
+      const expectedQuestion = diagnoseApp ? 'ERROR_TEXT' : question;
       const messageId = randomUUID();
       const jobId = randomUUID();
       const lease = new Date(Date.now() + 60_000);
@@ -191,7 +196,7 @@ describe('durable troubleshooting service selection', () => {
         INSERT INTO business_messages
           (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at, content_version)
         VALUES (${messageId}, ${SEED_IDS.tenantA}, ${thread.threadId}, 7, 'INBOUND', 'TEXT',
-                'روی اندروید وصل نمیشه', now(), 1)
+                ${text}, now(), 1)
       `);
       await db.execute(sql`
         INSERT INTO support_ai_jobs
@@ -218,6 +223,18 @@ describe('durable troubleshooting service selection', () => {
           idempotencyKey: randomUUID(),
         });
       }
+      const app = diagnoseApp
+        ? await c.clientApps.create(tenantA, owner, {
+            platform: 'ANDROID',
+            name: appName,
+            officialUrl: 'https://downloads.example.test/client',
+            alternativeUrl: null,
+            helpUrl: null,
+            guide: 'راهنمای آزمایشی نصب برنامه',
+            sortOrder: 10,
+            idempotencyKey: randomUUID(),
+          })
+        : undefined;
       const observer = new SupportTroubleshootingObserver({
         repository: repo,
         settings: c.settingsResolver,
@@ -245,11 +262,66 @@ describe('durable troubleshooting service selection', () => {
             platform: 'ANDROID',
             symptom: 'NO_CONNECT',
             ownedServiceChoices: ['NONE', 'UNIQUE', 'MULTIPLE'][ownCount],
-            shadowAssessment: { account, next: question },
+            shadowAssessment: { account, next: expectedQuestion },
+            ...(app === undefined ? {} : { clientAppId: app.id }),
             customerTurn: { messageId, businessVersion: 1 },
           },
         },
       ]);
+      const view = await c.supportTroubleshootingView.read(
+        tenantA,
+        owner,
+        'BUSINESS',
+        thread.threadId,
+      );
+      expect(view?.troubleshooting.nextCheck).toBe(expectedQuestion);
+      if (app !== undefined) {
+        expect(view?.troubleshooting.app).toBe(appName);
+        await c.clientApps.setStatus(tenantA, owner, {
+          id: app.id,
+          status: 'DISABLED',
+          expectedVersion: app.version,
+          idempotencyKey: randomUUID(),
+        });
+        const afterDisable = await c.supportTroubleshootingView.read(
+          tenantA,
+          owner,
+          'BUSINESS',
+          thread.threadId,
+        );
+        expect(afterDisable?.troubleshooting.app).toBeUndefined();
+        expect(afterDisable?.troubleshooting.nextCheck).toBe('APP');
+      }
+      if (account === 'NO_SELECTION') {
+        expect(view?.troubleshootingAccount).toBeUndefined();
+      } else {
+        expect(view?.troubleshootingAccount).toEqual({
+          status: missing ? 'MISSING_ON_PANEL' : account,
+          ...(account === 'EXHAUSTED' ? { usageVerifiedAt: expect.any(String) } : {}),
+        });
+      }
+      if (account === 'EXHAUSTED') {
+        const role = await c.adminManagement.createRole(tenantA, owner, {
+          key: 'ticket_chat_triage',
+          name: 'Ticket and chat triage',
+          permissions: ['business_chats.view', 'tickets.view'],
+          reason: 'Restrict service records to the service desk.',
+        });
+        const triage = adminActorFor(
+          await createAdmin(c, tenantA, { username: 'ticket-chat-triage', roleKeys: [role.key] }),
+        );
+        const limited = await c.supportTroubleshootingView.read(
+          tenantA,
+          triage,
+          'BUSINESS',
+          thread.threadId,
+        );
+        expect(limited?.troubleshooting).toEqual(view?.troubleshooting);
+        expect(limited).not.toHaveProperty('troubleshootingAccount');
+        // The preceding API shape has a strict nested view and strips new top-level fields.
+        const precedingShape = businessChatDetailResponseSchema.pick({ troubleshooting: true });
+        expect(precedingShape.parse(view)).toEqual({ troubleshooting: view?.troubleshooting });
+      }
       const outbound = await db.execute(sql`
         SELECT id FROM business_outbound_messages WHERE conversation_id = ${thread.threadId}
       `);
@@ -258,6 +330,18 @@ describe('durable troubleshooting service selection', () => {
       expect(
         (await uow.run(tenantA, (tx) => repo.selectedService(tenantA, thread, episodeId, tx)))?.id,
       ).toBe(ownCount === 1 ? own[0] : undefined);
+      if (ownCount === 1) {
+        expect(JSON.stringify(view)).not.toContain(own[0]);
+        await fixture.service({ customerId, panelId });
+        const after = await c.supportTroubleshootingView.read(
+          tenantA,
+          owner,
+          'BUSINESS',
+          thread.threadId,
+        );
+        expect(after?.troubleshootingAccount).toBeUndefined();
+        expect(after?.troubleshooting.nextCheck).toBe('CHOOSE_SERVICE');
+      }
     },
   );
 
@@ -436,12 +520,14 @@ describe('durable troubleshooting service selection', () => {
     const read = () =>
       c.supportTroubleshootingView.read(tenantA, owner, 'BUSINESS', thread.threadId);
     expect(await read()).toEqual({
-      observedAt: expect.any(String),
-      platform: 'ANDROID',
-      symptom: 'NO_CONNECT',
-      nextCheck: 'ACCOUNT',
-      steps: [],
-      errorsMatched: 0,
+      troubleshooting: {
+        observedAt: expect.any(String),
+        platform: 'ANDROID',
+        symptom: 'NO_CONNECT',
+        nextCheck: 'ACCOUNT',
+        steps: [],
+        errorsMatched: 0,
+      },
     });
     const frozen = frozenOperatorView();
     await expect(frozen.frozenUow.run(tenantA, async () => null)).rejects.toMatchObject({
@@ -472,7 +558,9 @@ describe('durable troubleshooting service selection', () => {
         ),
       ),
     ).toBe(true);
-    expect(await read()).toMatchObject({ platform: 'ANDROID', symptom: 'NO_CONNECT' });
+    expect(await read()).toMatchObject({
+      troubleshooting: { platform: 'ANDROID', symptom: 'NO_CONNECT' },
+    });
     await db.execute(sql`
       UPDATE business_messages SET content_version = 2, edited_at = now() WHERE id = ${messageId}
     `);
@@ -773,7 +861,9 @@ describe('durable troubleshooting service selection', () => {
       idempotencyKey: randomUUID(),
     });
     const read = () => c.supportTroubleshootingView.read(tenantA, owner, 'TICKET', ticket.id);
-    expect(await read()).toMatchObject({ platform: 'WINDOWS', symptom: 'NO_CONNECT', steps: [] });
+    expect(await read()).toMatchObject({
+      troubleshooting: { platform: 'WINDOWS', symptom: 'NO_CONNECT', steps: [] },
+    });
     expect(await frozenOperatorView().view.read(tenantA, owner, 'TICKET', ticket.id)).toEqual(
       await read(),
     );

@@ -745,7 +745,12 @@ function ConversationView({
       : [
           {
             key: 'troubleshooting',
-            main: <SupportTroubleshootingView evidence={data.troubleshooting} />,
+            main: (
+              <SupportTroubleshootingView
+                evidence={data.troubleshooting}
+                account={data.troubleshootingAccount}
+              />
+            ),
           },
         ]),
     ...(mayAssist || data.escalations.length > 0
