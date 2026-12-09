@@ -1253,132 +1253,152 @@ describe('WP-A7 — support tickets', () => {
     },
   );
 
-  it('closes only an explicitly confirmed ticket and reopens it once through the owned bot', async () => {
-    const c = ctx.container;
-    const actor = adminActorFor(owner);
-    for (const key of ['tickets.intent_routing', 'tickets.auto_close_enabled']) {
-      await c.settingsService.set(tenantA, actor, {
-        key,
-        value: true,
-        expectedVersion: null,
-        idempotencyKey: `owner:${key}`,
+  it.each(['persisted hard hold', 'derived staff hold'])(
+    'closes only an explicitly confirmed ticket and reopens it once through the owned bot (%s)',
+    async (priorControl) => {
+      const c = ctx.container;
+      const actor = adminActorFor(owner);
+      for (const key of ['tickets.intent_routing', 'tickets.auto_close_enabled']) {
+        await c.settingsService.set(tenantA, actor, {
+          key,
+          value: true,
+          expectedVersion: null,
+          idempotencyKey: `owner:${key}`,
+        });
+      }
+      const ticketId = await openThroughBot('اتصال برقرار نمی‌شود');
+      const web = await webAs(owner);
+      await web.controller.reply(web.request, ticketId, {
+        idempotencyKey: 'answer-for-explicit-resolution',
+        text: 'لطفاً دوباره امتحان کنید.',
       });
-    }
-    const ticketId = await openThroughBot('اتصال برقرار نمی‌شود');
-    const web = await webAs(owner);
-    await web.controller.reply(web.request, ticketId, {
-      idempotencyKey: 'answer-for-explicit-resolution',
-      text: 'لطفاً دوباره امتحان کنید.',
-    });
-    await handle(tap(`tkr:${ticketId}`));
-    await handle(text('الان درست شد'));
-    const matured = await c.database.db.execute(sql`
+      await handle(tap(`tkr:${ticketId}`));
+      await handle(text('الان درست شد'));
+      const matured = await c.database.db.execute(sql`
       UPDATE tickets SET resolution_signal_at = NOW() - INTERVAL '73 hours'
       WHERE id = ${ticketId} AND resolution_signal = 'CUSTOMER_CONFIRMED' RETURNING id
     `);
-    expect(matured.rows).toHaveLength(1);
-    const unprotected = { keepOpen: false, idempotencyKey: 'keep-open-initial-clear' };
-    await web.controller.keepOpen(web.request, ticketId, unprotected);
-    await web.controller.keepOpen(web.request, ticketId, {
-      keepOpen: true,
-      idempotencyKey: 'keep-open-protect',
-    });
-    expect(await web.controller.keepOpen(web.request, ticketId, unprotected)).toMatchObject({
-      changed: false,
-      ticket: { keepOpen: true },
-    });
-    expect(await c.tickets.autoCloseWaiting(tenantA)).toBe(0);
-    await web.controller.keepOpen(web.request, ticketId, {
-      keepOpen: false,
-      idempotencyKey: 'keep-open-explicit-clear',
-    });
-    const closures = await Promise.all([
-      c.tickets.autoCloseWaiting(tenantA),
-      c.tickets.autoCloseWaiting(tenantA),
-    ]);
-    expect(closures.sort()).toEqual([0, 1]);
-    expect(
-      await count(sql`SELECT count(*)::int AS n FROM ticket_messages
+      expect(matured.rows).toHaveLength(1);
+      const unprotected = { keepOpen: false, idempotencyKey: 'keep-open-initial-clear' };
+      await web.controller.keepOpen(web.request, ticketId, unprotected);
+      await web.controller.keepOpen(web.request, ticketId, {
+        keepOpen: true,
+        idempotencyKey: 'keep-open-protect',
+      });
+      expect(await web.controller.keepOpen(web.request, ticketId, unprotected)).toMatchObject({
+        changed: false,
+        ticket: { keepOpen: true },
+      });
+      expect(await c.tickets.autoCloseWaiting(tenantA)).toBe(0);
+      await web.controller.keepOpen(web.request, ticketId, {
+        keepOpen: false,
+        idempotencyKey: 'keep-open-explicit-clear',
+      });
+      const closures = await Promise.all([
+        c.tickets.autoCloseWaiting(tenantA),
+        c.tickets.autoCloseWaiting(tenantA),
+      ]);
+      expect(closures.sort()).toEqual([0, 1]);
+      expect(
+        await count(sql`SELECT count(*)::int AS n FROM ticket_messages
       WHERE ticket_id = ${ticketId} AND system_event = 'AUTO_CLOSED'`),
-    ).toBe(1);
-    await handle(tap(`tkv:${ticketId}`));
-    expect(callbacksOf(lastSent())).toContain(`tku:${ticketId}`);
-    expect((await handle(tap(`tku:${ticketId}`, OTHER_TG))).replyKey).toBe('bot.ticket.not_found');
+      ).toBe(1);
+      await handle(tap(`tkv:${ticketId}`));
+      expect(callbacksOf(lastSent())).toContain(`tku:${ticketId}`);
+      expect((await handle(tap(`tku:${ticketId}`, OTHER_TG))).replyKey).toBe(
+        'bot.ticket.not_found',
+      );
 
-    const callback = tap(`tku:${ticketId}`);
-    expect((await handle(callback)).replyKey).toBe('bot.ticket.view');
-    const [reopened] = await rows(
-      sql`SELECT status, resolution_signal FROM tickets WHERE id = ${ticketId}`,
-    );
-    expect(reopened).toEqual({ status: 'WAITING_FOR_SUPPORT', resolution_signal: null });
-    await c.tickets.setStatus(tenantA, actor, { ticketId, status: 'CLOSED' });
-    await handle(callback);
-    expect(
-      await count(sql`SELECT count(*)::int AS n FROM ticket_messages
+      const callback = tap(`tku:${ticketId}`);
+      expect((await handle(callback)).replyKey).toBe('bot.ticket.view');
+      const [reopened] = await rows(
+        sql`SELECT status, resolution_signal FROM tickets WHERE id = ${ticketId}`,
+      );
+      expect(reopened).toEqual({ status: 'WAITING_FOR_SUPPORT', resolution_signal: null });
+      await c.tickets.setStatus(tenantA, actor, { ticketId, status: 'CLOSED' });
+      await handle(callback);
+      expect(
+        await count(sql`SELECT count(*)::int AS n FROM ticket_messages
       WHERE ticket_id = ${ticketId} AND system_event = 'REOPENED_BY_CUSTOMER'`),
-    ).toBe(1);
-    await c.database.db.execute(
-      sql`UPDATE tickets SET closed_at = NOW() - INTERVAL '8 days' WHERE id = ${ticketId}`,
-    );
-    expect((await handle(tap(`tku:${ticketId}`))).replyKey).toBe('bot.ticket.already_closed');
-    await c.database.db.execute(sql`
-      INSERT INTO support_ai_ticket_holds (tenant_id, ticket_id, state, epoch, handoff_kind, handoff_reason, held_at)
-      VALUES (${tenantA.tenantId}, ${ticketId}, 'HANDOFF_REQUIRED', 1, 'HARD', 'HUMAN_REQUESTED', NOW())
-    `);
-    await c.settingsService.set(tenantA, actor, {
-      key: 'support.ai.tickets_enabled',
-      value: true,
-      expectedVersion: null,
-      idempotencyKey: 'offline-ticket-ai-on',
-    });
-    const config = await c.supportAiConfig.view(tenantA, actor);
-    await c.supportAiConfig.update(tenantA, actor, {
-      idempotencyKey: 'offline-ticket-ai-config',
-      expectedVersion: config.version === 0 ? null : config.version,
-      config: {
-        ...config.config,
-        mode: 'AUTO_REPLY_SAFE',
-        autoTopics: ['CONNECTION_TROUBLESHOOTING'],
-        primary: { provider: 'OPENAI', model: 'gpt-test' },
-      },
-    });
-    expect(callbacksOf(lastSent())).toContain(`tkf:${ticketId}`);
-    expect((await handle(tap(`tkf:${ticketId}`, OTHER_TG))).replyKey).toBe('bot.ticket.not_found');
-    expect((await handle(tap(`tkf:${ticketId}`))).replyKey).toBe('bot.ticket.message_prompt');
-    const followUpMessage = text('مشکل قبلی دوباره پیش آمد');
-    await handle(followUpMessage);
-    const [followUp] = await rows<{ id: string; status: string }>(sql`
+      ).toBe(1);
+      await c.database.db.execute(
+        sql`UPDATE tickets SET closed_at = NOW() - INTERVAL '8 days' WHERE id = ${ticketId}`,
+      );
+      expect((await handle(tap(`tku:${ticketId}`))).replyKey).toBe('bot.ticket.already_closed');
+      if (priorControl === 'persisted hard hold') {
+        await c.database.db.execute(sql`
+        INSERT INTO support_ai_ticket_holds (tenant_id, ticket_id, state, epoch, handoff_kind, handoff_reason, held_at)
+        VALUES (${tenantA.tenantId}, ${ticketId}, 'HANDOFF_REQUIRED', 1, 'HARD', 'HUMAN_REQUESTED', NOW())
+      `);
+      } else {
+        await c.settingsService.set(tenantA, actor, {
+          key: 'support.ai.resume_after_minutes',
+          value: 0,
+          expectedVersion: null,
+          idempotencyKey: 'offline-staff-hold-no-resume',
+        });
+      }
+      await c.settingsService.set(tenantA, actor, {
+        key: 'support.ai.tickets_enabled',
+        value: true,
+        expectedVersion: null,
+        idempotencyKey: 'offline-ticket-ai-on',
+      });
+      const config = await c.supportAiConfig.view(tenantA, actor);
+      await c.supportAiConfig.update(tenantA, actor, {
+        idempotencyKey: 'offline-ticket-ai-config',
+        expectedVersion: config.version === 0 ? null : config.version,
+        config: {
+          ...config.config,
+          mode: 'AUTO_REPLY_SAFE',
+          autoTopics: ['CONNECTION_TROUBLESHOOTING'],
+          primary: { provider: 'OPENAI', model: 'gpt-test' },
+        },
+      });
+      expect(callbacksOf(lastSent())).toContain(`tkf:${ticketId}`);
+      expect((await handle(tap(`tkf:${ticketId}`, OTHER_TG))).replyKey).toBe(
+        'bot.ticket.not_found',
+      );
+      expect((await handle(tap(`tkf:${ticketId}`))).replyKey).toBe('bot.ticket.message_prompt');
+      const followUpMessage = text('مشکل قبلی دوباره پیش آمد');
+      await handle(followUpMessage);
+      const [followUp] = await rows<{ id: string; status: string }>(sql`
       SELECT id, status FROM tickets WHERE previous_ticket_id = ${ticketId}
     `);
-    expect(followUp?.status).toBe('OPEN');
-    expect(
-      await rows(sql`SELECT state, handoff_kind, handoff_reason FROM support_ai_ticket_holds
+      expect(followUp?.status).toBe('OPEN');
+      expect(
+        await rows(sql`SELECT state, handoff_kind, handoff_reason FROM support_ai_ticket_holds
       WHERE ticket_id = ${followUp!.id}`),
-    ).toEqual([
-      { state: 'HANDOFF_REQUIRED', handoff_kind: 'HARD', handoff_reason: 'HUMAN_REQUESTED' },
-    ]);
-    expect(
-      await count(sql`SELECT count(*)::int AS n FROM support_ai_ticket_jobs
+      ).toEqual([
+        {
+          state: 'HANDOFF_REQUIRED',
+          handoff_kind: priorControl === 'persisted hard hold' ? 'HARD' : 'SOFT',
+          handoff_reason: priorControl === 'persisted hard hold' ? 'HUMAN_REQUESTED' : null,
+        },
+      ]);
+      expect(
+        await count(sql`SELECT count(*)::int AS n FROM support_ai_ticket_jobs
       WHERE ticket_id = ${followUp!.id}`),
-    ).toBe(0);
-    await handle(followUpMessage);
-    await handle(tap(`tkr:${followUp!.id}`));
-    await handle(text('لطفاً مشکل را دوباره بررسی کنید'));
-    expect(
-      await count(sql`SELECT count(*)::int AS n FROM support_ai_ticket_jobs
+      ).toBe(0);
+      await handle(followUpMessage);
+      await handle(tap(`tkr:${followUp!.id}`));
+      await handle(text('لطفاً مشکل را دوباره بررسی کنید'));
+      expect(
+        await count(sql`SELECT count(*)::int AS n FROM support_ai_ticket_jobs
       WHERE ticket_id = ${followUp!.id}`),
-    ).toBe(0);
-    expect(
-      await count(sql`SELECT count(*)::int AS n FROM tickets
+      ).toBe(0);
+      expect(
+        await count(sql`SELECT count(*)::int AS n FROM tickets
       WHERE previous_ticket_id = ${ticketId}`),
-    ).toBe(1);
-    expect((await web.controller.detail(web.request, followUp!.id)).ticket.previousTicketId).toBe(
-      ticketId,
-    );
-    await handle(tap(`tkv:${followUp!.id}`));
-    expect(callbacksOf(lastSent())).toContain(`tkv:${ticketId}`);
-    expect((await web.controller.detail(web.request, ticketId)).ticket.status).toBe('CLOSED');
-  });
+      ).toBe(1);
+      expect((await web.controller.detail(web.request, followUp!.id)).ticket.previousTicketId).toBe(
+        ticketId,
+      );
+      await handle(tap(`tkv:${followUp!.id}`));
+      expect(callbacksOf(lastSent())).toContain(`tkv:${ticketId}`);
+      expect((await web.controller.detail(web.request, ticketId)).ticket.status).toBe('CLOSED');
+    },
+  );
 
   it('reads a future system event and renders a generic Telegram label', async () => {
     const ticketId = await openThroughBot('رویداد آزمایشی');

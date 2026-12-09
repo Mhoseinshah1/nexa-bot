@@ -104,9 +104,20 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
   ): Promise<void> {
     const { ticket, message, previousTicket } = input;
     if (previousTicket !== undefined) {
-      const prior = await this.deps.tickets.hold(scope, previousTicket.id, tx);
-      if (previousTicket.assignedAdminId !== null || prior?.state === 'HANDOFF_REQUIRED') {
-        const now = this.deps.clock.now();
+      const now = this.deps.clock.now();
+      const [prior, activity, windowMinutes] = await Promise.all([
+        this.deps.tickets.hold(scope, previousTicket.id, tx),
+        this.deps.tickets.activity(scope, previousTicket.id, tx),
+        this.deps.resume.resumeAfterMinutes(scope, tx),
+      ]);
+      const previousGate = ticketAiGate({
+        hold: prior,
+        lastAdminAt: activity.lastAdminAt,
+        previousMessageAt: activity.previousMessageAt,
+        windowMinutes,
+        now,
+      });
+      if (previousTicket.assignedAdminId !== null || previousGate.kind === 'PAUSED') {
         await this.deps.tickets.writeHold(
           scope,
           {
@@ -114,8 +125,11 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
             state: 'HANDOFF_REQUIRED',
             epoch: 1,
             handoffKind:
-              previousTicket.assignedAdminId !== null ? 'HARD' : (prior?.handoffKind ?? 'HARD'),
-            handoffReason: prior?.handoffReason ?? 'HUMAN_REQUESTED',
+              previousTicket.assignedAdminId !== null ||
+              (previousGate.kind === 'PAUSED' && previousGate.why === 'HARD_HANDOFF')
+                ? 'HARD'
+                : 'SOFT',
+            handoffReason: prior?.handoffReason ?? null,
             heldAt: now,
           },
           now,
