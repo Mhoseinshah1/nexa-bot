@@ -309,6 +309,42 @@ describe('controlled learning (TB8)', () => {
     expect(requests[0]?.operation).toBe('LEARNING_EXTRACT');
   });
 
+  it('shows a related approved body only to the reviewer and keeps it independent of approval', async () => {
+    const { candidate } = await pendingCandidate();
+    const knowledge = ctx.container.supportKnowledge;
+    const article = await knowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('comparison-approved'),
+      publish: true,
+      content: { title: 'اتصال سریع در اندروید', body: lesson.body, category: 'APPS', tags: [] },
+    });
+    await knowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('comparison-draft'),
+      publish: false,
+      content: { title: 'پیش‌نویس خصوصی', body: lesson.body, category: 'APPS', tags: [] },
+    });
+    await expectCode(
+      knowledge.comparison(tenantA, support, candidate.id),
+      'platform.permission_denied',
+    );
+    expect(await knowledge.comparison(tenantB, ownerB, candidate.id)).toBeNull();
+    expect(await knowledge.comparison(tenantA, owner, candidate.id)).toMatchObject({
+      articleId: article.id,
+      differentApp: false,
+    });
+    const accepted = await knowledge.approveCandidate(tenantA, owner, candidate.id, {
+      idempotencyKey: key('comparison-approve'),
+      expectedVersion: candidate.version,
+      edit: null,
+    });
+    expect(accepted.articleId).not.toBe(article.id);
+    expect(
+      (await knowledge.listArticles(tenantA, owner, { state: 'APPROVED' })).find(
+        (entry) => entry.id === article.id,
+      )?.revision,
+    ).toBe(article.revision);
+    expect(await knowledge.comparison(tenantA, owner, candidate.id)).toBeNull();
+  });
+
   it('approve publishes ONE article with revision 1, the context carries it, and a replay publishes once', async () => {
     const { candidate } = await pendingCandidate();
     const body = { idempotencyKey: key('approve'), expectedVersion: candidate.version, edit: null };

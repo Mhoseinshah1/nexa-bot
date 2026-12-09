@@ -16,6 +16,7 @@ import {
   type SupportKnowledgeProposalView,
   type SupportKnowledgeRevisionView,
   type SupportLearningCandidateView,
+  type SupportLearningComparison,
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
@@ -172,6 +173,21 @@ export class SupportKnowledgeController {
     return candidateView(
       await this.container.supportKnowledge.approveCandidate(scope, actor, id, body),
     );
+  }
+
+  @Get(routePattern(SUPPORT_KNOWLEDGE_ROUTES.comparison, 'id'))
+  async comparison(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ comparison: SupportLearningComparison | null }> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return {
+      comparison: await this.container.supportKnowledge.comparison(
+        scope,
+        actor,
+        z.uuid().parse(id),
+      ),
+    };
   }
 
   @Post(routePattern(SUPPORT_KNOWLEDGE_ROUTES.reject, 'id'))

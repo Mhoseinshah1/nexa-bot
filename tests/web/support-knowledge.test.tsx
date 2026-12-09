@@ -320,8 +320,13 @@ describe('the knowledge page', () => {
 });
 
 describe('the learning-candidate queue', () => {
-  function queue(mayReview = true, rows: unknown[] = [candidate()]) {
+  function queue(mayReview = true, rows: unknown[] = [candidate()], comparison: unknown = null) {
     const api = stubApi([
+      {
+        url: `/support-knowledge/candidates/${CANDIDATE_ID}/comparison`,
+        method: 'GET',
+        body: { comparison },
+      },
       { url: '/support-knowledge/candidates', method: 'GET', body: { candidates: rows } },
       {
         url: '/approve',
@@ -352,6 +357,21 @@ describe('the learning-candidate queue', () => {
     expect(await screen.findByText('پیشنهاد: اتصال در اندروید')).toBeInTheDocument();
     expect(screen.getByText(t('web.sk_cand_nothing_active'))).toBeInTheDocument();
     expect(calls(api, 'GET', 'state=PENDING')).toHaveLength(1);
+  });
+
+  it('displays the related published body beside the proposal and leaves publishing to the reviewer', async () => {
+    const api = queue(true, [candidate()], {
+      articleId: ARTICLE_ID,
+      title: 'راهنمای فعلی',
+      body: 'متن تأییدشده برای این خطا',
+      differentApp: true,
+    });
+    expect(calls(api, 'GET', '/comparison')).toHaveLength(0);
+    await screen.findByText('پیشنهاد: اتصال در اندروید');
+    fireEvent.click(screen.getByRole('button', { name: t('web.sk_edit_approve') }));
+    expect(await screen.findByText('متن تأییدشده برای این خطا')).toBeInTheDocument();
+    expect(screen.getByText(t('web.sk_candidate_different_app'))).toBeInTheDocument();
+    expect(calls(api, 'POST', '/approve')).toHaveLength(0);
   });
 
   it('approve sends edit null and the version the reviewer read', async () => {

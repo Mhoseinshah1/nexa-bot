@@ -25,6 +25,7 @@ import {
   controlSupportKnowledge,
   createSupportKnowledge,
   fetchLearningCandidates,
+  fetchLearningComparison,
   fetchSupportKnowledge,
   fetchSupportKnowledgeRevisions,
   proposeAsKnowledge,
@@ -827,6 +828,12 @@ export function LearningCandidatesPage({
   const rows = candidates.data ?? [];
   const paging = usePagedRows(rows, state);
   const [editing, setEditing] = useState<SupportLearningCandidateView | null>(null);
+  const comparison = useQuery({
+    queryKey: ['learning-comparison', editing?.id, editing?.version],
+    queryFn: () => fetchLearningComparison(editing?.id ?? ''),
+    enabled: !denied && mayReview && editing !== null,
+    staleTime: 0,
+  });
   const [form, setForm] = useState<ContentForm>(EMPTY_CONTENT);
 
   const refresh = () => {
@@ -1056,6 +1063,22 @@ export function LearningCandidatesPage({
         title={t('web.sk_edit_approve')}
       >
         <p className="muted small">{t('web.sk_edit_approve_hint')}</p>
+        {editing !== null && comparison.data != null && (
+          <div className="stack">
+            {comparison.data.differentApp && (
+              <Banner tone="warn">{t('web.sk_candidate_different_app')}</Banner>
+            )}
+            <div className="grid-2">
+              <Card title={editing.title ?? t('web.sk_cand_title')}>
+                <p dir="auto">{editing.body}</p>
+              </Card>
+              <Card title={t('web.sk_related_review_article')}>
+                <strong dir="auto">{comparison.data.title}</strong>
+                <p dir="auto">{comparison.data.body}</p>
+              </Card>
+            </div>
+          </div>
+        )}
         <form
           className="stack"
           onSubmit={(event) => {
