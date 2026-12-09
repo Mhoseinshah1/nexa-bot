@@ -3494,6 +3494,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'وضعیت بازپرداخت',
     'مبلغ و وضعیت بازپرداخت ثبت‌شده برای پرداخت مشتری.',
   ],
+  'bot.support.ai_payment_refund_none': [
+    'بازپرداختی در نکسا ثبت نشده',
+    'برای پرداخت مشخص‌شده، هیچ بازپرداختی در سوابق نکسا ثبت نشده است.',
+  ],
   'bot.support.ai_payment_refund_review': [
     'بررسی اثر بازپرداخت',
     'وضعیت سرویس به بررسی پشتیبان نیاز دارد.',

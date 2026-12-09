@@ -1336,6 +1336,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.support.ai_payment_purchase_details':
     'مشخصات خرید ثبت‌شده: {plan}، حجم {traffic}، مدت {validity}.',
   'bot.support.ai_payment_refund_status': 'بازپرداخت ثبت‌شده در نکسا: {amount} — {state}.',
+  'bot.support.ai_payment_refund_none': 'برای این پرداخت، بازپرداختی در نکسا ثبت نشده است.',
   'bot.support.ai_payment_refund_review': 'پشتیبانی اثر وضعیت بازپرداخت را بر سرویس بررسی می‌کند.',
   'bot.support.ai_payment_status_line': '• کد پیگیری {code} — {amount} — {route}: {state}',
   'bot.support.ai_payment_review_estimate':

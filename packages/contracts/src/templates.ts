@@ -9478,6 +9478,12 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.support.ai_payment_refund_none',
+    description: 'The owned payment has no refund locally recorded by Nexa.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.support.ai_payment_refund_status',
     description: 'A recorded refund amount grouped by state and currency for an owned payment.',
     format: 'PLAIN_TEXT',

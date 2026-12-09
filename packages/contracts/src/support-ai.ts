@@ -1447,6 +1447,7 @@ export const SUPPORT_AI_TEMPLATE_KEYS = {
   paymentProvisioningUnreconciled: 'bot.support.ai_payment_provisioning_unreconciled',
   paymentPurchaseDetails: 'bot.support.ai_payment_purchase_details',
   paymentRefundStatus: 'bot.support.ai_payment_refund_status',
+  paymentRefundNone: 'bot.support.ai_payment_refund_none',
   paymentRefundReview: 'bot.support.ai_payment_refund_review',
   paymentStatusLine: 'bot.support.ai_payment_status_line',
   paymentStatusNone: 'bot.support.ai_payment_status_none',
