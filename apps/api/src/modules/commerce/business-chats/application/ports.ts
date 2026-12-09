@@ -702,6 +702,13 @@ export interface AutoReplyModeReader {
     row: BusinessOutboundRecord,
     tx: unknown,
   ): Promise<boolean>;
+  requeueEditedAuto?(
+    scope: ScopeContext,
+    row: BusinessOutboundRecord,
+    conversation: BusinessConversationRecord,
+    now: Date,
+    tx: unknown,
+  ): Promise<void>;
 }
 
 /** What a handoff carries beyond its reason: the AI's note, when the AI produced one. */

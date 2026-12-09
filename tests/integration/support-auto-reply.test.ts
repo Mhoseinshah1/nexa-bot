@@ -1742,6 +1742,54 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       expect(transport.sent).toEqual([]);
     });
 
+    it('requeues the edited source when Telegram rejects the stamped reply with a rate limit', async () => {
+      const input = message();
+      const first = await record(input);
+      await tick();
+      const [original] = await autoRows(first.conversationId);
+      expect(original).toMatchObject({ state: 'PENDING' });
+      const rejected = vi.spyOn(transport, 'sendText');
+      rejected.mockImplementationOnce(async () => {
+        await recordEdit(input, 'اینترنت روی دستگاه جدیدم وصل نمی‌شود.');
+        expect(await autoJobs(first.conversationId)).toMatchObject([{ state: 'SENT' }]);
+        return { outcome: 'RATE_LIMITED', retryAfterMs: 10_000 };
+      });
+      try {
+        await deliver();
+        expect(await autoRows(first.conversationId)).toMatchObject([{ state: 'PENDING' }]);
+        await db().execute(sql`
+          UPDATE business_outbound_messages SET next_attempt_at = now() - interval '1 second'
+          WHERE id = ${original!.id}
+        `);
+        await deliver();
+        expect(rejected).toHaveBeenCalledTimes(1);
+        expect(await autoRows(first.conversationId)).toMatchObject([{ state: 'SUPERSEDED' }]);
+        expect(await autoJobs(first.conversationId)).toMatchObject([
+          { state: 'SENT' },
+          { state: 'QUEUED' },
+        ]);
+        next = {
+          outcome: 'OK',
+          output: {
+            ...grounded,
+            replyText: 'نام برنامه‌ای را که روی دستگاه جدید باز کرده‌اید بفرستید.',
+          },
+          usage: { inputTokens: 1, outputTokens: 1 },
+          model: 'm',
+        };
+        await tick();
+        await deliver();
+        expect(transport.sent).toHaveLength(1);
+        expect(transport.sent[0]?.text).not.toBe(original?.body);
+        expect(await autoRows(first.conversationId)).toMatchObject([
+          { state: 'SUPERSEDED' },
+          { state: 'DELIVERED' },
+        ]);
+      } finally {
+        rejected.mockRestore();
+      }
+    });
+
     it('does not requeue an edit after Telegram has already accepted its reply', async () => {
       const input = message();
       const first = await record(input);

@@ -266,6 +266,8 @@ export class BusinessOutboundService {
         this.deps.autoMode.autoSourceStillCurrent !== undefined &&
         !(await this.deps.autoMode.autoSourceStillCurrent(scope, row, tx))
       ) {
+        if (conversation !== null)
+          await this.deps.autoMode.requeueEditedAuto?.(scope, row, conversation, now, tx);
         await this.deps.outbound.resolve(
           scope,
           row.id,
