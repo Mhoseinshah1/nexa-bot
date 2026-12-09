@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import {
+  supportSessionCostInputs,
+  supportSessionOutcome,
+  type SupportSessionOutcomeEvidence,
+} from '../../apps/api/src/modules/control/support-ai/domain/support-session-outcome';
+
+const hour = 3_600_000;
+const session: SupportSessionOutcomeEvidence = {
+  openedAt: 0,
+  lastCustomerAt: 0,
+  lastAnswer: { by: 'AI', at: hour },
+  firstHumanAnswerAt: null,
+  explicitResolutionAt: null,
+  positiveFeedbackAt: null,
+  negativeFeedbackAt: null,
+  closedByHumanAt: null,
+  handoffAt: null,
+  reopenedAt: null,
+  hasUnresolvedFinancialOrSecurityEvidence: false,
+};
+
+describe('support session outcome evidence', () => {
+  it('keeps praise, observed silence and immature observations separate from confirmation', () => {
+    expect(supportSessionOutcome(session, 24 * hour)).toBe('UNCLASSIFIED');
+    expect(supportSessionOutcome(session, 75 * hour)).toBe('INFERRED_RESOLVED');
+    expect(
+      supportSessionOutcome(
+        { ...session, positiveFeedbackAt: 2 * hour, lastCustomerAt: 2 * hour },
+        75 * hour,
+      ),
+    ).toBe('POSITIVE_FEEDBACK_ONLY');
+    const confirmation = { ...session, explicitResolutionAt: 2 * hour, lastCustomerAt: 2 * hour };
+    expect(supportSessionOutcome(confirmation, 24 * hour)).toBe('UNCLASSIFIED');
+    expect(supportSessionOutcome(confirmation, 75 * hour)).toBe('CONFIRMED_RESOLVED_AI');
+    expect(supportSessionOutcome({ ...confirmation, reopenedAt: 50 * hour }, 75 * hour)).toBe(
+      'REOPENED',
+    );
+  });
+
+  it('credits the confirmed human answer without requiring that the AI was absent', () => {
+    const evidence = {
+      ...session,
+      firstHumanAnswerAt: 2 * hour,
+      lastAnswer: { by: 'HUMAN', at: 2 * hour },
+      explicitResolutionAt: 3 * hour,
+      lastCustomerAt: 3 * hour,
+    } as const;
+    expect(supportSessionOutcome(evidence, 5 * hour)).toBe('CONFIRMED_RESOLVED_HUMAN');
+    expect(
+      supportSessionOutcome(
+        { ...evidence, explicitResolutionAt: null, closedByHumanAt: 4 * hour },
+        5 * hour,
+      ),
+    ).toBe('HUMAN_RESOLVED');
+  });
+
+  it('keeps an unanswered or open-dispute session actionable', () => {
+    expect(supportSessionOutcome({ ...session, negativeFeedbackAt: 2 * hour }, 3 * hour)).toBe(
+      'UNRESOLVED',
+    );
+    expect(
+      supportSessionOutcome(
+        { ...session, lastCustomerAt: 2 * hour, handoffAt: 2 * hour },
+        8 * hour,
+      ),
+    ).toBe('UNCLASSIFIED');
+    expect(
+      supportSessionOutcome(
+        { ...session, lastCustomerAt: 2 * hour, handoffAt: 2 * hour },
+        27 * hour,
+      ),
+    ).toBe('UNRESOLVED');
+    expect(
+      supportSessionOutcome(
+        {
+          ...session,
+          hasUnresolvedFinancialOrSecurityEvidence: true,
+          explicitResolutionAt: 2 * hour,
+        },
+        75 * hour,
+      ),
+    ).toBe('UNRESOLVED');
+    expect(
+      supportSessionOutcome(
+        { ...session, explicitResolutionAt: 2 * hour, lastCustomerAt: 3 * hour },
+        29 * hour,
+      ),
+    ).toBe('UNRESOLVED');
+  });
+
+  it('rejects observations beyond the report cutoff', () => {
+    expect(supportSessionOutcome({ ...session, explicitResolutionAt: 80 * hour }, 79 * hour)).toBe(
+      'UNCLASSIFIED',
+    );
+  });
+
+  it('includes failed, unresolved and paid handoff sessions in cost inputs and preserves unknown coverage', () => {
+    const rows = [
+      { outcome: 'CONFIRMED_RESOLVED_AI', paidAttempts: 2, costMicros: 20n },
+      { outcome: 'UNRESOLVED', paidAttempts: 3, costMicros: 40n },
+      { outcome: 'HUMAN_RESOLVED', paidAttempts: 1, costMicros: 10n },
+      { outcome: 'INFERRED_RESOLVED', paidAttempts: 0, costMicros: null },
+    ] as const;
+    expect(supportSessionCostInputs(rows)).toEqual({
+      totalCostMicros: 70n,
+      paidSessions: 3,
+      pricedSessions: 3,
+      confirmedAiSessions: 1,
+    });
+    expect(
+      supportSessionCostInputs([
+        ...rows,
+        { outcome: 'UNCLASSIFIED', paidAttempts: 1, costMicros: null },
+      ]),
+    ).toEqual({
+      totalCostMicros: null,
+      paidSessions: 4,
+      pricedSessions: 3,
+      confirmedAiSessions: 1,
+    });
+  });
+});
