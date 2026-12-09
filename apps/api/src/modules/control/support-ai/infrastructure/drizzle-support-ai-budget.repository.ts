@@ -1,0 +1,202 @@
+import { and, eq, sql } from 'drizzle-orm';
+import type { TenantContext } from '@nexa/contracts';
+import type { Database } from '../../../../infrastructure/persistence/database.js';
+import { withSystemScope } from '../../../../infrastructure/persistence/database-scope.js';
+import {
+  supportAiBudgetPeriods,
+  supportAiBudgetReservations,
+} from '../../../../infrastructure/persistence/schema.js';
+
+interface BudgetCalendars {
+  readonly installationLocalDay: string;
+  readonly tenantLocalDay: string;
+}
+
+type InitialCaps = Readonly<{
+  installationMonth: bigint | null;
+  installationDay: bigint | null;
+  tenantMonth: bigint | null;
+  tenantDay: bigint | null;
+}>;
+
+interface BudgetAdmission extends BudgetCalendars {
+  readonly id: string;
+  readonly priceId: string;
+  readonly reservedMicros: bigint;
+  readonly expiresAt: Date;
+  /** Used only when creating a new period. An existing cap is changed by the owner path. */
+  readonly initialCaps: InitialCaps;
+}
+
+type Settlement =
+  | { readonly state: 'SETTLED'; readonly actualMicros: bigint }
+  | { readonly state: 'UNCERTAIN' }
+  | { readonly state: 'RELEASED' };
+
+type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+type Period = Pick<
+  typeof supportAiBudgetPeriods.$inferInsert,
+  'scopeKey' | 'cadence' | 'periodStart'
+>;
+
+class BudgetCapacityExceeded extends Error {}
+
+/** Stores installation and tenant estimates in a single, system-scoped transaction per attempt. */
+export class DrizzleSupportAiBudgetRepository {
+  constructor(private readonly db: Pick<Database, 'transaction'>) {}
+
+  async reserve(
+    scope: TenantContext,
+    admission: BudgetAdmission,
+  ): Promise<'RESERVED' | 'DUPLICATE' | 'EXHAUSTED'> {
+    const { initialCaps, ...reservation } = admission;
+    const periods = budgetPeriodsOf(scope.tenantId, reservation);
+    const caps = [
+      initialCaps.installationMonth,
+      initialCaps.installationDay,
+      initialCaps.tenantMonth,
+      initialCaps.tenantDay,
+    ];
+    try {
+      return await withSystemScope(
+        'reserve support AI attempt cost in installation and tenant periods',
+        () =>
+          this.db.transaction(async (tx) => {
+            const inserted = await tx
+              .insert(supportAiBudgetReservations)
+              .values({ ...reservation, tenantId: scope.tenantId })
+              .onConflictDoNothing({ target: supportAiBudgetReservations.id })
+              .returning({ id: supportAiBudgetReservations.id });
+            if (inserted.length === 0) return 'DUPLICATE';
+
+            const table = supportAiBudgetPeriods;
+            for (const [index, period] of periods.entries()) {
+              await tx
+                .insert(table)
+                .values({ ...period, capMicros: caps[index] ?? null })
+                .onConflictDoNothing();
+              const held = await tx
+                .update(table)
+                .set({
+                  reservedMicros: sql`${table.reservedMicros} + ${reservation.reservedMicros}::bigint`,
+                })
+                .where(
+                  and(
+                    periodMatches(period),
+                    sql`
+                  (${table.capMicros} IS NULL OR
+                  ${table.spentMicros} + ${table.reservedMicros} + ${reservation.reservedMicros}::bigint <= ${table.capMicros})
+              `,
+                  ),
+                )
+                .returning({ scopeKey: table.scopeKey });
+              if (held.length !== 1) throw new BudgetCapacityExceeded();
+            }
+            return 'RESERVED';
+          }),
+      );
+    } catch (error) {
+      if (error instanceof BudgetCapacityExceeded) return 'EXHAUSTED';
+      throw error;
+    }
+  }
+
+  async settle(
+    scope: TenantContext,
+    id: string,
+    outcome: Settlement,
+  ): Promise<{ readonly chargedMicros: bigint; readonly overageMicros: bigint } | null> {
+    return withSystemScope('settle support AI attempt cost in its original periods', async () =>
+      this.db.transaction(async (tx) => {
+        const table = supportAiBudgetReservations;
+        const [held] = await tx
+          .select()
+          .from(table)
+          .where(and(eq(table.tenantId, scope.tenantId), eq(table.id, id)))
+          .for('update');
+        if (held === undefined) return null;
+        if (
+          held.state !== 'RESERVED' &&
+          !(held.state === 'UNCERTAIN' && outcome.state === 'SETTLED')
+        )
+          return null;
+        return this.complete(tx, held, outcome);
+      }),
+    );
+  }
+
+  /** Guarded periodic work may call this once per expired reservation; races are harmless. */
+  async settleNextExpired(): Promise<boolean> {
+    return withSystemScope('account for one expired support AI attempt as uncertain', () =>
+      this.db.transaction(async (tx) => {
+        const table = supportAiBudgetReservations;
+        const [held] = await tx
+          .select()
+          .from(table)
+          .where(and(eq(table.state, 'RESERVED'), sql`${table.expiresAt} <= statement_timestamp()`))
+          .orderBy(table.expiresAt, table.id)
+          .limit(1)
+          .for('update', { skipLocked: true });
+        if (held === undefined) return false;
+        await this.complete(tx, held, { state: 'UNCERTAIN' });
+        return true;
+      }),
+    );
+  }
+
+  private async complete(
+    tx: Transaction,
+    held: typeof supportAiBudgetReservations.$inferSelect,
+    outcome: Settlement,
+  ) {
+    const chargedMicros =
+      outcome.state === 'SETTLED'
+        ? outcome.actualMicros
+        : outcome.state === 'UNCERTAIN'
+          ? held.reservedMicros
+          : 0n;
+    // A late usage record replaces the conservative charge without releasing the reserve twice.
+    const releasedMicros = held.state === 'RESERVED' ? held.reservedMicros : 0n;
+    const spendChangeMicros = chargedMicros - (held.chargedMicros ?? 0n);
+    const table = supportAiBudgetPeriods;
+    for (const period of budgetPeriodsOf(held.tenantId, held)) {
+      const changed = await tx
+        .update(table)
+        .set({
+          reservedMicros: sql`${table.reservedMicros} - ${releasedMicros}::bigint`,
+          spentMicros: sql`${table.spentMicros} + ${spendChangeMicros}::bigint`,
+        })
+        .where(periodMatches(period))
+        .returning({ scopeKey: table.scopeKey });
+      if (changed.length !== 1)
+        throw new Error('Support AI budget period missing during settlement.');
+    }
+    await tx
+      .update(supportAiBudgetReservations)
+      .set({ state: outcome.state, chargedMicros, completedAt: sql`statement_timestamp()` })
+      .where(eq(supportAiBudgetReservations.id, held.id));
+    return {
+      chargedMicros,
+      overageMicros: chargedMicros > held.reservedMicros ? chargedMicros - held.reservedMicros : 0n,
+    };
+  }
+}
+
+function budgetPeriodsOf(tenantId: string, days: BudgetCalendars): readonly Period[] {
+  const monthOf = (day: string) => `${day.slice(0, 7)}-01`;
+  return [
+    { scopeKey: 'installation', cadence: 'MONTH', periodStart: monthOf(days.installationLocalDay) },
+    { scopeKey: 'installation', cadence: 'DAY', periodStart: days.installationLocalDay },
+    { scopeKey: tenantId, cadence: 'MONTH', periodStart: monthOf(days.tenantLocalDay) },
+    { scopeKey: tenantId, cadence: 'DAY', periodStart: days.tenantLocalDay },
+  ];
+}
+
+function periodMatches(period: Period) {
+  const table = supportAiBudgetPeriods;
+  return and(
+    eq(table.scopeKey, period.scopeKey),
+    eq(table.cadence, period.cadence),
+    eq(table.periodStart, period.periodStart),
+  );
+}
