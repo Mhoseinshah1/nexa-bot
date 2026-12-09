@@ -45,3 +45,27 @@ export const supportAiImageNotes = pgTable(
     check('support_ai_image_notes_model_check', sql`char_length(model) BETWEEN 1 AND 64`),
   ],
 ).enableRLS();
+
+/** Ingress provenance and bounded transfer count. Never copied by portable tenant archives. */
+export const supportAiImageAttempts = pgTable(
+  'support_ai_image_attempts',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    messageId: uuid('message_id').notNull(),
+    controlEpoch: integer('control_epoch').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.messageId] }),
+    foreignKey({
+      columns: [table.tenantId, table.messageId],
+      foreignColumns: [businessMessages.tenantId, businessMessages.id],
+    }).onDelete('cascade'),
+    pgPolicy(TENANT_POLICY, {
+      using: sql.raw(TENANT_POLICY_PREDICATE),
+      withCheck: sql.raw(TENANT_POLICY_PREDICATE),
+    }),
+    check('support_ai_image_attempts_epoch_check', sql`control_epoch >= 0`),
+    check('support_ai_image_attempts_count_check', sql`attempts BETWEEN 0 AND 2`),
+  ],
+).enableRLS();

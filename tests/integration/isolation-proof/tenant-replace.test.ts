@@ -11,6 +11,10 @@ import {
   createDatabase,
   type DatabaseHandle,
 } from '../../../apps/api/src/infrastructure/persistence/database';
+import { DrizzleUnitOfWork } from '../../../apps/api/src/infrastructure/persistence/unit-of-work';
+import { UNGATED } from '../../../apps/api/src/infrastructure/persistence/write-gate';
+import { DrizzleBusinessMessageRepository } from '../../../apps/api/src/modules/commerce/business-chats/infrastructure/drizzle-business-conversation.repository';
+import { DrizzleSupportAiImageNoteRepository } from '../../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-image-note.repository';
 import { migrationsFolder } from '../../../apps/api/src/infrastructure/persistence/migration-state';
 import { SEED_IDS } from '../../../apps/api/src/infrastructure/persistence/seed';
 import { DrizzleBackupRunRepository } from '../../../apps/api/src/modules/platform/backup/infrastructure/drizzle-backup-run.repository';
@@ -403,6 +407,70 @@ describe('tenant archive REPLACE (Phase 6B) — the same hosted bot, on the same
 
   it('replaces an ACTIVE bot: exactly the archive afterwards, others untouched, PRE_REPLACE kept', async () => {
     await changeAfterArchive('zq-after-archive');
+    const hosted = world.tenants.HOSTED_1;
+    const connection = uuidv7Like();
+    const conversationId = uuidv7Like();
+    const photograph = uuidv7Like();
+    const sentAt = new Date();
+    const messages = new DrizzleBusinessMessageRepository(app.db);
+    const imageNotes = new DrizzleSupportAiImageNoteRepository();
+    const uow = new DrizzleUnitOfWork(app.db, UNGATED);
+    const thread = { conversationId, customerId: hosted.customerId, controlEpoch: 1 };
+    const prepareConversation = async () => {
+      await owner.db.execute(sql`
+        INSERT INTO telegram_business_connections (id, tenant_id, bot_instance_id, connection_id,
+          owner_telegram_user_id, owner_user_chat_id, is_enabled, rights, connected_at, last_confirmed_at)
+        VALUES (${connection}, ${HOSTED_1}, ${hosted.botId}, ${connection},
+          '501001', '501001', true, ARRAY['can_reply'], now(), now())
+      `);
+      await owner.db.execute(sql`
+        INSERT INTO business_conversations (id, tenant_id, bot_instance_id, owner_telegram_user_id,
+          chat_id, connection_row_id, peer_telegram_user_id, control_epoch, customer_id)
+        SELECT ${conversationId}, ${HOSTED_1}, ${hosted.botId}, '501001',
+          c.telegram_user_id, ${connection}, c.telegram_user_id, 1, c.id
+        FROM customers c WHERE c.tenant_id = ${HOSTED_1} AND c.id = ${hosted.customerId}
+      `);
+    };
+    const receive = (id: string, telegramMessageId: number, when: Date) =>
+      uow.run(hosted.scope, async (tx) => {
+        const inserted = await messages.insertIfAbsent(
+          hosted.scope,
+          {
+            id,
+            conversationId,
+            telegramMessageId,
+            origin: 'INBOUND',
+            kind: 'PHOTO',
+            text: null,
+            photo: {
+              fileId: 'private-test-photo',
+              fileUniqueId: 'private-test-photo',
+              fileSize: 83,
+            },
+            sentAt: when,
+            now: when,
+          },
+          tx,
+        );
+        if (inserted) {
+          await messages.markPhotoIngress(hosted.scope, conversationId, telegramMessageId, tx);
+        }
+        return inserted;
+      });
+    const reserve = (id: string, time: Date) =>
+      uow.run(hosted.scope, (tx) =>
+        imageNotes.reserveTransfer(
+          hosted.scope,
+          thread,
+          [{ messageId: id, contentVersion: 1 }],
+          time,
+          tx,
+        ),
+      );
+    await prepareConversation();
+    expect(await receive(photograph, 1, sentAt)).toBe(true);
+    expect(await reserve(photograph, sentAt)).toBe(true);
+    expect(await reserve(photograph, sentAt)).toBe(true);
     // Since the archive the host entered the bot: its HOST principal (undeletable outside a
     // replace) and an entered session, which the replace must end.
     const host = uuidv7Like();
@@ -444,6 +512,20 @@ describe('tenant archive REPLACE (Phase 6B) — the same hosted bot, on the same
     // Held still while its rows were archived and replaced; back to its register's status.
     expect(statusDuringPreReplace).toEqual(['STOPPED']);
     expect(await bot()).toEqual({ state: 'ACTIVE', status: 'ACTIVE' });
+    // A native replay whose original row was removed by the rewind may enter
+    // history, but cannot create fresh eligibility for a transfer.
+    await prepareConversation();
+    expect(await receive(photograph, 1, sentAt)).toBe(true);
+    expect(await reserve(photograph, new Date())).toBe(false);
+    const fresh = uuidv7Like();
+    const afterReplace = new Date();
+    expect(await receive(fresh, 2, afterReplace)).toBe(true);
+    expect(await reserve(fresh, afterReplace)).toBe(true);
+    await owner.db.execute(sql`
+      DELETE FROM business_messages WHERE tenant_id = ${HOSTED_1} AND id IN (${photograph}, ${fresh})
+    `);
+    await owner.db.execute(sql`DELETE FROM business_conversations WHERE id = ${conversationId}`);
+    await owner.db.execute(sql`DELETE FROM telegram_business_connections WHERE id = ${connection}`);
     // The PRE_REPLACE archive: taken through the pipeline, verified, named by the request.
     const request = await one<{
       state: string;

@@ -31,6 +31,7 @@ export const SUPPORT_AI_ARCHIVE_RESERVATIONS = {
     'NEVER',
     'short-lived support observations and selection challenges',
   ],
+  support_ai_image_attempts: ['NEVER', 'local photo ingress and transfer counters'],
   support_ai_image_notes: ['NEVER', 'short-lived descriptions of customer images'],
 } as const satisfies Record<string, readonly [Exclude<TenantArchiveClass, 'TENANT'>, string]>;
 
@@ -101,6 +102,7 @@ export const NEVER_TABLES: Readonly<Record<string, string>> = {
   support_ai_budget_reservations:
     'paid attempt state tied to this installation; tenant run history travels separately',
   support_troubleshooting_episodes: 'short-lived support evidence and selection challenges',
+  support_ai_image_attempts: 'local photo ingress provenance and bounded transfer counters',
   support_ai_image_notes:
     'short-lived descriptions of customer images; excluded with support evidence',
   support_knowledge_generations: 'installation-local cache invalidation cursors',

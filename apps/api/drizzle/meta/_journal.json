@@ -2808,6 +2808,27 @@
       "when": 1796833552180,
       "tag": "0400_support_ai_budget_handoff_analytics",
       "breakpoints": true
+    },
+    {
+      "idx": 401,
+      "version": "7",
+      "when": 1796835074784,
+      "tag": "0401_support_ai_image_attempts",
+      "breakpoints": true
+    },
+    {
+      "idx": 402,
+      "version": "7",
+      "when": 1796835392145,
+      "tag": "0402_support_ai_image_identity_invalidation",
+      "breakpoints": true
+    },
+    {
+      "idx": 403,
+      "version": "7",
+      "when": 1796835668375,
+      "tag": "0403_support_ai_ticket_run_attribution",
+      "breakpoints": true
     }
   ]
 }

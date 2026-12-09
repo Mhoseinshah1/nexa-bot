@@ -295,7 +295,7 @@ export async function applyReplace(input: {
                 return sql`${ident(column)} = ${row[at(column)] ?? null}::${sql.raw(castName(type))}`;
               }),
               sql`, `,
-            )}, updated_at = ${input.now}
+            )}, updated_at = GREATEST(updated_at, ${input.now}::timestamptz)
              WHERE id = ${tenantId}::uuid`);
         },
       );
@@ -338,7 +338,8 @@ export async function applyReplace(input: {
            AND a.hosted_tenant_id = ${tenantId}::uuid`);
       // The tenant ends where its register state holds it (the hold, if any, ends here).
       await tx.execute(sql`
-        UPDATE tenants SET status = ${registerStatusSql(target.state)}, updated_at = ${input.now}
+        UPDATE tenants SET status = ${registerStatusSql(target.state)},
+          updated_at = GREATEST(updated_at, ${input.now}::timestamptz)
          WHERE id = ${tenantId}::uuid`);
 
       // 6. Counted and compared before anything commits.

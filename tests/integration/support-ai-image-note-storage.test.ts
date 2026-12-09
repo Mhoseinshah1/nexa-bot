@@ -57,13 +57,18 @@ describe('screened Business image note storage', () => {
       VALUES (${conversationId}, ${SEED_IDS.tenantA}, ${SEED_IDS.botA1}, '501001',
               '791001', ${connectionId}, '791001', 1, ${customer})
     `);
-    await uow.run(tenantA, (tx) =>
-      messages.insertIfAbsent(
+    await receivePhoto(messageId, 1);
+  });
+  afterAll(async () => ctx?.close());
+
+  function receivePhoto(id: string, telegramMessageId: number) {
+    return uow.run(tenantA, async (tx) => {
+      const inserted = await messages.insertIfAbsent(
         tenantA,
         {
-          id: messageId,
+          id,
           conversationId,
-          telegramMessageId: 1,
+          telegramMessageId,
           origin: 'INBOUND',
           kind: 'PHOTO',
           text: null,
@@ -72,10 +77,11 @@ describe('screened Business image note storage', () => {
           now,
         },
         tx,
-      ),
-    );
-  });
-  afterAll(async () => ctx?.close());
+      );
+      if (inserted) await messages.markPhotoIngress(tenantA, conversationId, telegramMessageId, tx);
+      return inserted;
+    });
+  }
 
   function note(version = 1, controlEpoch = 1) {
     const [validated] = validateImageNotes(
@@ -113,7 +119,124 @@ describe('screened Business image note storage', () => {
     return result.rows[0]?.['n'];
   }
 
+  function transfer(
+    sources = [{ messageId, contentVersion: 1 }],
+    at = now,
+    scope = tenantA,
+    controlEpoch = 1,
+  ) {
+    return uow.run(scope, (tx) =>
+      repo.reserveTransfer(
+        scope,
+        { conversationId, customerId: customer, controlEpoch },
+        sources,
+        at,
+        tx,
+      ),
+    );
+  }
+
+  it('reserves only an exact live batch and allows the initial transfer and one retry across workers', async () => {
+    const source = { messageId, contentVersion: 1 };
+    const next = { messageId: randomUUID(), contentVersion: 1 };
+    expect(await receivePhoto(next.messageId, 2)).toBe(true);
+    expect(await transfer([source], now, tenantB)).toBe(false);
+    expect(await transfer([source], now, tenantA, 2)).toBe(false);
+    expect(await transfer([source, { ...next, contentVersion: 2 }])).toBe(false);
+    expect(await transfer([source, source])).toBe(false);
+    const reservations = await Promise.all([transfer(), transfer(), transfer(), transfer()]);
+    expect(reservations.sort()).toEqual([false, false, true, true]);
+    expect(await transfer([next, source])).toBe(false);
+    expect(
+      await transfer(
+        [next],
+        new Date(now.getTime() + SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
+      ),
+    ).toBe(false);
+    expect(await transfer([next])).toBe(true);
+    expect(await transfer([next])).toBe(true);
+    expect(await transfer([next])).toBe(false);
+  });
+
+  it('caption edits retain the count and deleting the photo erases it', async () => {
+    expect(await transfer()).toBe(true);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        messages.applyEdit(
+          tenantA,
+          {
+            conversationId,
+            telegramMessageId: 1,
+            text: 'عنوان جدید',
+            photo,
+            editedAt: new Date(now.getTime() + 1),
+          },
+          tx,
+        ),
+      ),
+    ).toBe(2);
+    expect(await transfer()).toBe(false);
+    expect(await transfer([{ messageId, contentVersion: 2 }])).toBe(true);
+    expect(await transfer([{ messageId, contentVersion: 2 }])).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        messages.markDeleted(tenantA, { conversationId, telegramMessageIds: [1], now }, tx),
+      ),
+    ).toBe(1);
+    expect(
+      (
+        await ctx.container.database.db.execute(sql`
+        SELECT message_id FROM support_ai_image_attempts WHERE tenant_id = ${SEED_IDS.tenantA}
+      `)
+      ).rows,
+    ).toEqual([]);
+  });
+
+  it('revokes transfer provenance and cached notes on same-epoch customer changes', async () => {
+    const db = ctx.container.database.db;
+    expect(await transfer()).toBe(true);
+    expect(
+      await uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, note(), model, now, tx)),
+    ).toBe(true);
+    const other = randomUUID();
+    await db.execute(sql`
+      INSERT INTO customers (id, tenant_id, telegram_user_id, status)
+      VALUES (${other}, ${SEED_IDS.tenantA}, '791002', 'ACTIVE')
+    `);
+    await db.execute(sql`
+      UPDATE business_conversations SET customer_id = ${other} WHERE id = ${conversationId}
+    `);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.reserveTransfer(
+          tenantA,
+          { conversationId, customerId: other, controlEpoch: 1 },
+          [{ messageId, contentVersion: 1 }],
+          now,
+          tx,
+        ),
+      ),
+    ).toBe(false);
+    expect(await count()).toBe(0);
+    await db.execute(sql`
+      UPDATE business_conversations SET customer_id = ${customer} WHERE id = ${conversationId}
+    `);
+    expect(await transfer()).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, note(), model, now, tx)),
+    ).toBe(false);
+  });
+
+  it('does not create transfer provenance for legacy or restored messages or their redeliveries', async () => {
+    const db = ctx.container.database.db;
+    await db.execute(sql`DELETE FROM support_ai_image_attempts WHERE message_id = ${messageId}`);
+    expect(await transfer()).toBe(false);
+    expect(await receivePhoto(randomUUID(), 1)).toBe(false);
+    expect(await transfer()).toBe(false);
+  });
+
   it('binds a note to its tenant, conversation and exact inbound photo version', async () => {
+    expect(await transfer()).toBe(true);
     const source = note();
     const unvalidated = {
       messageId,
@@ -155,6 +278,7 @@ describe('screened Business image note storage', () => {
   });
 
   it('reuses only an older live note in the same epoch and re-screens against current protected values', async () => {
+    expect(await transfer()).toBe(true);
     const recorded = note();
     const current = new Date(now.getTime() + 5_000);
     const source = { conversationId, messageId, contentVersion: 1 };
@@ -238,12 +362,12 @@ describe('screened Business image note storage', () => {
       uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, observed, model, time, tx));
     const observedAgain = note(1, 2);
     expect(await recordIn(recorded, now)).toBe(false);
-    expect(await recordIn(observedAgain, new Date(now.getTime() + 1))).toBe(true);
-    expect(await recordIn(observedAgain, new Date(now.getTime() + 2))).toBe(false);
-    expect(await readIn({ ...proof, episodeId: second })).toMatchObject({ messageId });
+    expect(await recordIn(observedAgain, new Date(now.getTime() + 1))).toBe(false);
+    expect(await readIn({ ...proof, episodeId: second })).toBeNull();
   });
 
   it('purges old versions and immediately removes the note when the original is deleted', async () => {
+    expect(await transfer()).toBe(true);
     expect(
       await uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, note(), model, now, tx)),
     ).toBe(true);
@@ -291,6 +415,7 @@ describe('screened Business image note storage', () => {
   });
 
   it('expires at the retention window and follows the existing media purge', async () => {
+    expect(await transfer()).toBe(true);
     expect(
       await uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, note(), model, now, tx)),
     ).toBe(true);

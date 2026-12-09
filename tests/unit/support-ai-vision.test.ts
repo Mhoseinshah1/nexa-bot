@@ -88,6 +88,26 @@ const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 // 1. The stored reference
 // ---------------------------------------------------------------------------
 
+it('never offers an earlier screenshot after a customer starts a new question', () => {
+  const prior = { id: 'old-photo', origin: 'INBOUND', kind: 'PHOTO' } as const;
+  const invitation = {
+    id: 'invitation',
+    origin: 'INBOUND',
+    kind: 'TEXT',
+    text: 'یه سوال دیگه دارم',
+  } as const;
+  const stated = {
+    id: 'question',
+    origin: 'INBOUND',
+    kind: 'TEXT',
+    text: 'چطور برنامه را نصب کنم؟',
+  } as const;
+  const latest = { id: 'new-photo', origin: 'INBOUND', kind: 'PHOTO' } as const;
+  const options = { visionEnabled: true, visionStepConfigured: true };
+  expect(planVision([prior, invitation, stated], options).fetch).toEqual([]);
+  expect(planVision([prior, invitation, stated, latest], options).fetch).toEqual(['new-photo']);
+});
+
 describe('the photo reference a business message stores', () => {
   const sizes = [
     { file_id: 'small', file_unique_id: 'u-s', width: 90, height: 60, file_size: 1_000 },

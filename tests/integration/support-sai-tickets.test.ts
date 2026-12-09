@@ -20,7 +20,10 @@ import { AssistantLoop } from '../../apps/api/src/modules/control/support-ai/app
 import { SupportAutoResumePolicy } from '../../apps/api/src/modules/control/support-ai/infrastructure/support-auto-resume.policy';
 import { SupportTicketAiService } from '../../apps/api/src/modules/control/support-ai/application/support-ticket-ai.service';
 import type { AutoContextFlags } from '../../apps/api/src/modules/control/support-ai/domain/auto-reply-guards';
-import { DrizzleSupportAiConfigRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
+import {
+  DrizzleSupportAiConfigRepository,
+  DrizzleSupportAiRunRecorder,
+} from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
 import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
 import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
 import {
@@ -852,6 +855,149 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       sql`SELECT resolution_signal FROM tickets WHERE id = ${ticketId}`,
     );
     expect(routing.rows).toEqual([{ resolution_signal: null }]);
+  });
+
+  it('retires troubleshooting state when a Ticket customer asks a genuinely new question', async () => {
+    await enable();
+    await setSetting('support.ai.troubleshooting_state', 'SHADOW');
+    const ticketId = await run('اندروید، مرسی بازم قطع میشه');
+    const episodes = () =>
+      db().execute(sql`
+      SELECT closed_at IS NOT NULL AS closed, selection_hash IS NULL AS selection_cleared
+      FROM support_troubleshooting_episodes
+      WHERE tenant_id = ${SEED_IDS.tenantA} AND ticket_id = ${ticketId}
+      ORDER BY opened_at
+    `);
+    expect((await episodes()).rows).toEqual([{ closed: false, selection_cleared: true }]);
+    await write(ticketId, 'یه سوال دیگه دارم، چطور برنامه را نصب کنم؟');
+    outputs.push({ ...answer, replyText: 'برای نصب، نسخه متناسب با دستگاه را از ربات بگیرید.' });
+    await tick();
+    expect((await episodes()).rows).toEqual([{ closed: true, selection_cleared: true }]);
+    expect(await outcomes(ticketId)).toEqual(['sent', 'sent']);
+  });
+
+  it('keeps the native Ticket job on a real chain run through a synthetic provider', async () => {
+    await enable();
+    const c = ctx.container;
+    const model = 'gpt-5.5';
+    const { payload } = await c.supportContext.build(tenantA, customerId);
+    contextJson = JSON.stringify(payload);
+    await c.supportAiConfig.setCredential(tenantA, owner, 'OPENAI', {
+      idempotencyKey: key('synthetic-ticket-chain-key'),
+      apiKey: 'synthetic-test-fixture-key',
+    });
+    await db().execute(sql`
+      INSERT INTO support_ai_model_prices
+        (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+      VALUES (${c.ids.uuid()}, 'OPENAI', ${model}, '2026-01-01', 1000000, 2000000)
+    `);
+    const chain = c.supportAiChain;
+    const primary = vi.spyOn(chain['deps'].adapters.get('OPENAI')!, 'generate').mockResolvedValue({
+      outcome: 'OK',
+      output: answer,
+      usage: { inputTokens: 2, outputTokens: 3 },
+      model,
+    });
+    const native = service['deps'].chain;
+    const original = native.generate;
+    try {
+      native.generate = chain.generate.bind(chain);
+      const ticketId = await run('اتصال برقرار نمی‌شود');
+      expect(primary).toHaveBeenCalledOnce();
+      expect(await outcomes(ticketId)).toEqual(['sent']);
+      expect(
+        (
+          await db().execute(sql`
+        SELECT r.channel, r.est_cost_micros::text AS cost, r.job_id IS NULL AS business_job_absent
+        FROM support_ai_runs r JOIN support_ai_ticket_jobs j
+          ON j.tenant_id = r.tenant_id AND j.id = r.ticket_job_id
+        WHERE j.tenant_id = ${SEED_IDS.tenantA} AND j.ticket_id = ${ticketId}
+      `)
+        ).rows,
+      ).toEqual([{ channel: 'TICKET', cost: '8', business_job_absent: true }]);
+    } finally {
+      native.generate = original;
+      primary.mockRestore();
+    }
+  });
+
+  it('attributes recorded Ticket costs by exact job and keeps an unverified call unpriced', async () => {
+    await enable();
+    const c = ctx.container;
+    const ticketId = await run('اتصال برقرار نمی‌شود');
+    const [job] = (
+      await db().execute(sql`
+      SELECT id FROM support_ai_ticket_jobs WHERE tenant_id = ${SEED_IDS.tenantA} AND ticket_id = ${ticketId}
+    `)
+    ).rows as { id: string }[];
+    expect(job?.id).toBeTruthy();
+    const model = 'synthetic-ticket-estimate-model';
+    await db().execute(sql`
+      INSERT INTO support_ai_model_prices
+        (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+      VALUES (${c.ids.uuid()}, 'OPENAI', ${model}, '2026-01-01', 1000000, 2000000)
+    `);
+    const recorder = new DrizzleSupportAiRunRecorder(ctx.applicationDatabase.db);
+    const attempt = {
+      operation: 'AUTO_DECISION',
+      conversationId: null,
+      channel: 'TICKET',
+      provider: 'OPENAI',
+      model,
+      attemptIndex: 0,
+      latencyMs: 20,
+      inputTokens: 2,
+      outputTokens: 3,
+      usageDetail: { inputTokens: 2, outputTokens: 3 },
+      outcome: 'OK',
+      failureCode: null,
+    } as const;
+    const recorded = (options: {
+      readonly ticketJobId?: string;
+      readonly billingModel?: string | null;
+      readonly outcome?: 'INVALID_OUTPUT';
+    }) =>
+      c.uow.run(tenantA, () =>
+        recorder.record(tenantA, { ...attempt, ...options, id: c.ids.uuid(), now: new Date() }),
+      );
+    await recorded({ billingModel: model });
+    await recorded({ ticketJobId: job!.id, billingModel: model, outcome: 'INVALID_OUTPUT' });
+    const window = {
+      start: new Date(Date.now() - 3_600_000),
+      end: new Date(Date.now() + 3_600_000),
+    };
+    const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+    const scopedReport = (scope: typeof tenantA) =>
+      c.uow.run(scope, () => reader.read(scope, window));
+    expect((await scopedReport(tenantA)).ticketOutcomes?.recordedCost).toEqual({
+      recordedCalls: 1,
+      pricedCalls: 1,
+      ticketsWithRecordedCalls: 1,
+      confirmedAiTickets: 0,
+      totalEstimatedUsdMicros: '8',
+    });
+    await recorded({ ticketJobId: job!.id, billingModel: null });
+    expect((await scopedReport(tenantA)).ticketOutcomes?.recordedCost).toEqual({
+      recordedCalls: 2,
+      pricedCalls: 1,
+      ticketsWithRecordedCalls: 1,
+      confirmedAiTickets: 0,
+      totalEstimatedUsdMicros: null,
+    });
+    expect((await scopedReport(tenantB)).ticketOutcomes?.recordedCost).toMatchObject({
+      recordedCalls: 0,
+      totalEstimatedUsdMicros: null,
+    });
+    await expect(
+      c.uow.run(tenantB, () =>
+        recorder.record(tenantB, {
+          ...attempt,
+          ticketJobId: job!.id,
+          id: c.ids.uuid(),
+          now: new Date(),
+        }),
+      ),
+    ).rejects.toMatchObject({ cause: { code: '23503' } });
   });
 
   it('the customer gets nothing before the job is due (the settle delay)', async () => {

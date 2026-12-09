@@ -116,7 +116,7 @@ export function budgetHandoffReason(
 }
 
 export type AutoAttemptStop = SupportAiAutoOutcome | 'GONE' | 'INACTIVE';
-export type AutoAttemptInterruption = AutoAttemptStop | 'KNOWLEDGE_CHANGED';
+export type AutoAttemptInterruption = AutoAttemptStop | 'KNOWLEDGE_CHANGED' | 'IMAGE_UNAVAILABLE';
 export type FinalSupportAiAuthorization = (
   tx: TransactionScope,
 ) => Promise<AutoAttemptInterruption | null>;
@@ -172,6 +172,7 @@ export interface SupportAiVisionVariant {
   readonly images: readonly SupportAiVisionImage[];
   readonly requiredId: string | null;
   readonly noteSources?: readonly ViewedImage[];
+  reserveTransfer?(seen: readonly string[], tx: TransactionScope): Promise<boolean>;
   render(seen: ReadonlySet<string>): readonly SupportAiMessage[];
 }
 
@@ -187,6 +188,16 @@ function stoppedAutoJob(
   interruption: AutoAttemptInterruption,
   attempts: number,
 ): SupportAiChainResult {
+  if (interruption === 'IMAGE_UNAVAILABLE') {
+    return {
+      outcome: { outcome: 'TEMPORARY', code: 'support_ai.no_vision_step' },
+      step: null,
+      attempts,
+      exhausted: 'NO_VISION_STEP',
+      imagesSent: 0,
+      sight: NO_SIGHT,
+    };
+  }
   if (interruption === 'KNOWLEDGE_CHANGED') {
     return {
       outcome: { outcome: 'TEMPORARY', code: 'support_ai.knowledge_changed' },
@@ -349,6 +360,7 @@ export class SupportAiChain {
       readonly conversationId: string | null;
       /** The AI job the call is for; its runs carry it, so a failed job can say why. */
       readonly jobId?: string | null;
+      readonly ticketJobId?: string;
       readonly request: Omit<SupportAiRequest, 'model' | 'timeoutMs'>;
       /** Server-owned redaction inputs, consumed locally on every outbound attempt. */
       readonly protectedValues?: () => readonly string[];
@@ -520,23 +532,40 @@ export class SupportAiChain {
         ): Promise<AutoAttemptInterruption | null> => {
           if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent(tx)))
             return 'KNOWLEDGE_CHANGED';
-          if (this.deps.capacity === undefined && this.deps.budget === undefined) return null;
-          if ((await this.deps.scopeActivity?.scopeIsActive(scope, tx)) === false)
-            return 'INACTIVE';
-          if ((await this.deps.configs.get(scope, tx, true)).version !== version)
-            return 'dropped_mode';
-          const current = await this.deps.credentials.read(scope, step.provider, tx, true);
-          return current?.apiKey === credential.apiKey &&
-            current.region === credential.region &&
-            current.keySetAt.getTime() === credential.keySetAt.getTime()
-            ? null
-            : 'GONE';
+          if (
+            this.deps.capacity !== undefined ||
+            this.deps.budget !== undefined ||
+            sight.seen.length > 0
+          ) {
+            if ((await this.deps.scopeActivity?.scopeIsActive(scope, tx)) === false)
+              return 'INACTIVE';
+            if ((await this.deps.configs.get(scope, tx, true)).version !== version)
+              return 'dropped_mode';
+            const current = await this.deps.credentials.read(scope, step.provider, tx, true);
+            if (
+              current?.apiKey !== credential.apiKey ||
+              current.region !== credential.region ||
+              current.keySetAt.getTime() !== credential.keySetAt.getTime()
+            )
+              return 'GONE';
+          }
+          if (sight.seen.length === 0) return null;
+          if (
+            tx === undefined ||
+            this.deps.budget === undefined ||
+            signal?.aborted === true ||
+            !(timeoutRemaining() > 0) ||
+            (await input.vision?.reserveTransfer?.(sight.seen, tx)) !== true
+          )
+            return 'IMAGE_UNAVAILABLE';
+          return null;
         };
         const authorize = async (): Promise<AttemptRefusal | null> => {
           if (!(await stillHeld())) return { refused: 'LOCAL_CAPACITY' } as const;
           if (
             this.deps.capacity !== undefined ||
             this.deps.budget !== undefined ||
+            sight.seen.length > 0 ||
             expected !== null
           ) {
             let checkedInJobTransaction = false;
@@ -671,6 +700,9 @@ export class SupportAiChain {
         invalid,
         imagesSent,
         callStartedAt,
+        rawAnswer.outcome === 'OK' && rawAnswer.billingModelUnverified !== true
+          ? rawAnswer.model
+          : null,
       );
       // The breaker and the key's alert read what the PROVIDER did: an answer that is not a
       // decision still proves the key and the provider work.
@@ -863,6 +895,7 @@ export class SupportAiChain {
       readonly operation: SupportAiOperation;
       readonly conversationId: string | null;
       readonly jobId?: string | null;
+      readonly ticketJobId?: string;
     },
     step: SupportAiProviderStep,
     attemptIndex: number,
@@ -871,12 +904,14 @@ export class SupportAiChain {
     invalid: DecisionValidationFailure | null,
     imageCount: number,
     callStartedAt: Date,
+    billingModel: string | null,
   ): Promise<void> {
     const usage = 'usage' in outcome && outcome.usage !== undefined ? outcome.usage : null;
     await this.deps.runs.record(scope, {
       id: this.deps.ids.uuid(),
       conversationId: input.conversationId,
       jobId: input.jobId ?? null,
+      ...(input.ticketJobId === undefined ? {} : { ticketJobId: input.ticketJobId }),
       operation: input.operation,
       provider: step.provider,
       model: outcome.outcome === 'OK' ? outcome.model : step.model,
@@ -885,6 +920,7 @@ export class SupportAiChain {
       inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null,
       usageDetail: usage,
+      billingModel,
       imageCount,
       callStartedAt,
       channel:

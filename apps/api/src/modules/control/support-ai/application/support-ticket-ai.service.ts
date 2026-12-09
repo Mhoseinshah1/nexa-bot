@@ -385,10 +385,27 @@ export class SupportTicketAiService {
       .findLast(
         (line) => line.senderType === 'CUSTOMER' && (since === null || line.createdAt >= since),
       );
-    const followUp =
-      tools.followupInvite === true && !newest.hasAttachment
-        ? followUpQuestionOf(triggerText, previousCustomer?.body)
-        : null;
+    const newQuestion = !newest.hasAttachment
+      ? followUpQuestionOf(triggerText, previousCustomer?.body)
+      : null;
+    const followUp = tools.followupInvite === true ? newQuestion : null;
+    if (context.linked && !newest.hasAttachment && triggerText !== null) {
+      await this.deps.troubleshooting?.observe(scope, {
+        thread: {
+          channel: 'TICKET',
+          threadId: ticket.id,
+          customerId: ticket.customerId,
+          epoch: job.epoch,
+        },
+        jobId: job.id,
+        messageId: job.triggerMessageId,
+        attempts: job.attempts,
+        claimedUntil: job.claimedUntil,
+        dispatchClaimToken: job.dispatchClaimToken,
+        ...(newQuestion === null ? {} : { newQuestion: true }),
+      });
+    }
+
     if (followUp === 'INVITE') {
       const text = await this.preparer.render(scope, SUPPORT_AI_TEMPLATE_KEYS.followupInvite);
       if (text === null)
@@ -413,22 +430,6 @@ export class SupportTicketAiService {
         true,
       );
     }
-    if (context.linked && !newest.hasAttachment && triggerText !== null) {
-      await this.deps.troubleshooting?.observe(scope, {
-        thread: {
-          channel: 'TICKET',
-          threadId: ticket.id,
-          customerId: ticket.customerId,
-          epoch: job.epoch,
-        },
-        jobId: job.id,
-        messageId: job.triggerMessageId,
-        attempts: job.attempts,
-        claimedUntil: job.claimedUntil,
-        dispatchClaimToken: job.dispatchClaimToken,
-      });
-    }
-
     const turns = transcriptMessages(
       transcript.map((line) => ({
         origin: line.origin,
@@ -467,7 +468,7 @@ export class SupportTicketAiService {
           : { protectedValues: context.protectedValues }),
         operation: 'AUTO_DECISION',
         conversationId: null,
-        jobId: null,
+        ticketJobId: job.id,
         autoDeadlineAt,
         recheckAutoJob: (authorize) =>
           this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent, authorize),

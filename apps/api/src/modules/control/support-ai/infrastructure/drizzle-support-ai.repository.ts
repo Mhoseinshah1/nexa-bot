@@ -622,6 +622,8 @@ export class DrizzleSupportAiRunRecorder {
       readonly inputTokens: number | null;
       readonly outputTokens: number | null;
       readonly usageDetail?: SupportAiUsage | null;
+      /** Null means the provider's billable model could not be verified. */
+      readonly billingModel?: string | null;
       readonly channel?: SupportAiUsageChannel;
       readonly imageCount?: number;
       readonly callStartedAt?: Date;
@@ -629,6 +631,7 @@ export class DrizzleSupportAiRunRecorder {
       readonly failureCode: string | null;
       /** The AI job the call was for, when it was for one. */
       readonly jobId?: string | null;
+      readonly ticketJobId?: string;
       /** Why it failed (`supportAiFailureDetailOf`); null for `OK`. */
       readonly failure?: SupportAiFailureDetail | null;
       /** A decision that failed NEXA's schema: the zod issue's path and code, never a value. */
@@ -639,9 +642,13 @@ export class DrizzleSupportAiRunRecorder {
     const tenantId = requireTenantId(scope);
     const failure = run.outcome === 'OK' ? null : (run.failure ?? null);
     const price =
-      run.usageDetail == null
+      run.usageDetail == null || run.billingModel === null
         ? null
-        : await this.priceFor(run.provider, run.model, run.callStartedAt ?? run.now);
+        : await this.priceFor(
+            run.provider,
+            run.billingModel ?? run.model,
+            run.callStartedAt ?? run.now,
+          );
     const estimatedCostMicros =
       price === null || run.usageDetail == null
         ? null
@@ -651,6 +658,7 @@ export class DrizzleSupportAiRunRecorder {
       tenantId,
       conversationId: run.conversationId,
       jobId: run.jobId ?? null,
+      ticketJobId: run.ticketJobId ?? null,
       failureClass: failure?.failureClass ?? null,
       httpStatus: failure?.httpStatus ?? null,
       providerErrorCode: failure?.providerErrorCode?.slice(0, 64) ?? null,

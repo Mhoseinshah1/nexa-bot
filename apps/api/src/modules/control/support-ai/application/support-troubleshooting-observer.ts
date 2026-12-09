@@ -32,6 +32,7 @@ export class SupportTroubleshootingObserver {
         DrizzleSupportTroubleshootingRepository,
         | 'active'
         | 'open'
+        | 'closeForNewQuestion'
         | 'recordCustomerTurn'
         | 'lockShadowMode'
         | 'lockObservationJob'
@@ -102,11 +103,29 @@ export class SupportTroubleshootingObserver {
         return;
       if (!(await this.deps.repository.lockObservationJob(scope, input, tx))) return;
       const now = this.deps.clock.now();
-      const existing = await this.deps.repository.active(scope, input.thread, now, tx);
+      let existing = await this.deps.repository.active(scope, input.thread, now, tx);
       const source = {
         messageId: input.messageId,
         ...(input.business === undefined ? {} : { businessVersion: input.business.version }),
       };
+      if (
+        existing !== null &&
+        input.newQuestion === true &&
+        existing.evidence.customerTurn?.messageId !== input.messageId
+      ) {
+        if (
+          !(await this.deps.repository.closeForNewQuestion(
+            scope,
+            input.thread,
+            existing.id,
+            source,
+            now,
+            tx,
+          ))
+        )
+          return;
+        existing = null;
+      }
       const episode =
         existing ??
         (await this.deps.repository.open(
@@ -117,22 +136,23 @@ export class SupportTroubleshootingObserver {
           tx,
           source,
         ));
-      if (episode === null) return;
-      const maximumUsageAgeMinutes = await this.deps.settings.valueOf<number>(
-        scope,
-        SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
-        tx,
-      );
-      await this.deps.repository.recordCustomerTurn(
-        scope,
-        input.thread,
-        episode.id,
-        source,
-        episode.version,
-        now,
-        tx,
-        maximumUsageAgeMinutes * 60_000,
-      );
+      if (episode !== null) {
+        const maximumUsageAgeMinutes = await this.deps.settings.valueOf<number>(
+          scope,
+          SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
+          tx,
+        );
+        await this.deps.repository.recordCustomerTurn(
+          scope,
+          input.thread,
+          episode.id,
+          source,
+          episode.version,
+          now,
+          tx,
+          maximumUsageAgeMinutes * 60_000,
+        );
+      }
       // Roll back both episode creation and observations if any guarded write outlasted its lease.
       if (
         !(await assistantDispatchCanWrite(tx)) ||

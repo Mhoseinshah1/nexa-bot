@@ -1029,6 +1029,11 @@ export async function readTicketCohort(
   const counts = new Map<SupportTicketOutcomeClass, number>();
   let cursor: { readonly id: string; readonly created_key: string } | null = null;
   let eligible = 0;
+  let recordedCalls = 0;
+  let pricedCalls = 0;
+  let ticketsWithRecordedCalls = 0;
+  let confirmedAiTickets = 0;
+  let estimatedCostMicros = 0n;
   const batchSize = 500;
   for (;;) {
     const page = await q.execute(sql`
@@ -1047,6 +1052,7 @@ export async function readTicketCohort(
              t.resolution_signal_at, t.keep_open,
              events.latest_customer, events.last_admin, events.first_admin,
              events.closed_by_support, events.accepted_ai,
+             provider_cost.recorded_calls, provider_cost.priced_calls, provider_cost.estimated_cost_micros,
              CASE WHEN latest.financial_open = true THEN true
                WHEN latest.created_at < events.accepted_ai
                THEN coalesce(events.accepted_ai_financial_open, latest.financial_open)
@@ -1060,6 +1066,15 @@ export async function readTicketCohort(
              LEAST(events.reopened_at, linked.created_at) AS reopened_at
       FROM cohort t
       LEFT JOIN support_ai_ticket_holds h ON h.tenant_id = t.tenant_id AND h.ticket_id = t.id
+      LEFT JOIN LATERAL (
+        SELECT count(*)::int AS recorded_calls,
+               count(*) FILTER (WHERE r.est_cost_micros >= 0)::int AS priced_calls,
+               COALESCE(sum(r.est_cost_micros) FILTER (WHERE r.est_cost_micros >= 0), 0)::text AS estimated_cost_micros
+        FROM support_ai_ticket_jobs j
+        JOIN support_ai_runs r ON r.tenant_id = j.tenant_id AND r.ticket_job_id = j.id
+        WHERE j.tenant_id = t.tenant_id AND j.ticket_id = t.id
+          AND r.created_at >= j.created_at AND r.created_at <= transaction_timestamp()
+      ) provider_cost ON true
       LEFT JOIN LATERAL (
         SELECT m.seq, m.created_at, cardinality(m.evidence_open) > 0 AS financial_open,
                CASE WHEN cardinality(m.evidence_open) = 0 AND m.reply_intent = 'ACKNOWLEDGEMENT'
@@ -1191,6 +1206,13 @@ export async function readTicketCohort(
     for (const row of rows) {
       const outcome = classifyTicketOutcome(row, asOf.getTime(), windowMs);
       counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
+      if (row.recorded_calls > 0) {
+        ticketsWithRecordedCalls += 1;
+        if (outcome === 'CONFIRMED_RESOLVED_AI') confirmedAiTickets += 1;
+        recordedCalls += row.recorded_calls;
+        pricedCalls += row.priced_calls;
+        estimatedCostMicros += BigInt(row.estimated_cost_micros);
+      }
     }
     eligible += rows.length;
     if (rows.length < batchSize) break;
@@ -1200,6 +1222,14 @@ export async function readTicketCohort(
     eligible,
     asOf: asOf.toISOString(),
     observationHours: 72,
+    recordedCost: {
+      recordedCalls,
+      pricedCalls,
+      ticketsWithRecordedCalls,
+      confirmedAiTickets,
+      totalEstimatedUsdMicros:
+        recordedCalls > 0 && recordedCalls === pricedCalls ? estimatedCostMicros.toString() : null,
+    },
     counts: SUPPORT_TICKET_OUTCOME_CLASSES.map((outcome) => ({
       outcome,
       count: counts.get(outcome) ?? 0,
@@ -1208,6 +1238,9 @@ export async function readTicketCohort(
 }
 
 interface TicketOutcomeRow {
+  readonly recorded_calls: number;
+  readonly priced_calls: number;
+  readonly estimated_cost_micros: string;
   readonly id: string;
   readonly created_key: string;
   readonly created_at: string;

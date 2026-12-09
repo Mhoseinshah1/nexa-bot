@@ -3,6 +3,7 @@ import {
   type BusinessMessageOrigin,
   type SupportAiImageSkipReason,
 } from '@nexa/contracts';
+import { followUpQuestionOf } from './auto-reply-guards.js';
 import { promptWindow } from './prompt.js';
 
 /**
@@ -55,6 +56,19 @@ export interface VisionLine {
   readonly kind: 'TEXT' | 'PHOTO' | 'OTHER';
 }
 
+/** Media from the preceding customer question cannot follow a new issue. */
+export function currentVisionEpisode<T extends VisionLine>(lines: readonly T[]): readonly T[] {
+  let first = 0;
+  let previous: string | null = null;
+  for (const [index, line] of lines.entries()) {
+    if (line.origin !== 'INBOUND') continue;
+    const text = line.kind === 'TEXT' ? (line.text ?? null) : null;
+    if (followUpQuestionOf(text, previous) !== null) first = index;
+    previous = text;
+  }
+  return lines.slice(first);
+}
+
 export interface VisionPlan {
   /** The customer images to fetch, most recent first — at most `SUPPORT_AI_VISION_MAX_IMAGES`. */
   readonly fetch: readonly string[];
@@ -88,7 +102,7 @@ export function planVision(
   lines: readonly VisionLine[],
   options: { readonly visionEnabled: boolean; readonly visionStepConfigured: boolean },
 ): VisionPlan {
-  const window = promptWindow(lines);
+  const window = promptWindow(currentVisionEpisode(lines));
   const images = window.filter((line) => line.origin === 'INBOUND' && line.kind === 'PHOTO');
   const latestInbound = [...window].reverse().find((line) => line.origin === 'INBOUND');
   const latestInboundImageId =

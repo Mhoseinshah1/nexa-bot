@@ -421,7 +421,14 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
           };
           const seen = input.vision?.images.map(({ id }) => id) ?? [];
           if (scriptedImageNote !== null) {
-            expect(await input.recheckAutoJob?.()).toBeNull();
+            expect(
+              await input.recheckAutoJob?.(async (tx) => {
+                if (seen.length === 0) return null;
+                return (await input.vision?.reserveTransfer?.(seen, tx)) === true
+                  ? null
+                  : 'IMAGE_UNAVAILABLE';
+              }),
+            ).toBeNull();
             capturedImageRequests.push(
               input.vision?.render(new Set(seen)) ?? input.request.messages,
             );
@@ -613,12 +620,14 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     'safe reuse',
     'unsafe note',
     'explicit screenshot follow-up',
+    'genuine new question',
     'withdrawn during reply',
     'withdrawn during handoff',
     'withdrawn during provider failure',
     'unchanged at send stamp',
     'withdrawn before send stamp',
     'redacted before send stamp',
+    'identity replaced and restored before send stamp',
   ] as const)(
     'binds screenshot notes to a native accepted job and models later turns locally (%s)',
     async (scenario) => {
@@ -691,6 +700,19 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
             sql`UPDATE support_ai_jobs SET image_source_versions = 'null'::jsonb WHERE conversation_id = ${id}`,
           );
         }
+        if (scenario.startsWith('identity')) {
+          const another = await fixtures.customer({ telegramUserId: STRANGER });
+          await db().transaction(async (writer) => {
+            await writer.execute(sql`
+              UPDATE business_conversations SET customer_id = ${another}
+              WHERE tenant_id = ${SEED_IDS.tenantA} AND id = ${id}
+            `);
+            await writer.execute(sql`
+              UPDATE business_conversations SET customer_id = ${customerId}
+              WHERE tenant_id = ${SEED_IDS.tenantA} AND id = ${id}
+            `);
+          });
+        }
         const vision = vi.spyOn(c.supportAiChain, 'visionStepConfigured').mockReturnValue(true);
         const send = vi
           .spyOn(c.businessTransport, 'sendText')
@@ -724,6 +746,33 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
         return;
       }
       await deliver();
+      if (scenario === 'genuine new question') {
+        const c = ctx.container;
+        const settingKey = 'support.ai.troubleshooting_state';
+        const current = await c.settingsService.get(tenantA, owner, settingKey);
+        await c.settingsService.set(tenantA, owner, {
+          key: settingKey,
+          value: 'SHADOW',
+          expectedVersion: current.version,
+          idempotencyKey: key('troubleshooting-shadow'),
+        });
+        await record(message({ text: 'یه سوال دیگه دارم، چطور برنامه را نصب کنم؟' }));
+        await tick();
+        expect(await outcomes(id)).toEqual(['sent', 'sent']);
+        expect(imageLoads).toHaveLength(1);
+        expect(JSON.stringify(capturedImageRequests[1])).not.toContain('خطای 403');
+        expect(capturedImageRequests[1]?.flatMap(({ images }) => images ?? [])).toEqual([]);
+        expect(
+          (
+            await db().execute(sql`
+          SELECT closed_at IS NOT NULL AS closed
+          FROM support_troubleshooting_episodes
+          WHERE tenant_id = ${SEED_IDS.tenantA} AND conversation_id = ${id}
+        `)
+          ).rows,
+        ).toEqual([{ closed: true }]);
+        return;
+      }
       if (scenario.startsWith('withdrawn during')) {
         scriptedImageFailure = scenario === 'withdrawn during provider failure';
         afterImageRequest = async () => {

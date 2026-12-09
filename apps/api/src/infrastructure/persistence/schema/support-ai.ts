@@ -482,6 +482,8 @@ export const supportAiRuns = pgTable(
      * connection test, a summary or a learning extraction. How a job's failure is explained.
      */
     jobId: uuid('job_id'),
+    /** Exact native Ticket job, absent for historical unlinked calls. */
+    ticketJobId: uuid('ticket_job_id'),
     /**
      * Why the call failed (`SUPPORT_AI_FAILURE_CLASSES`), and its safe particulars: the HTTP
      * status, the provider's own error code, type and param as short tokens, and — for a
@@ -509,6 +511,18 @@ export const supportAiRuns = pgTable(
       foreignColumns: [supportAiJobs.tenantId, supportAiJobs.id],
       name: 'support_ai_runs_job_fk',
     }),
+    foreignKey({
+      columns: [table.tenantId, table.ticketJobId],
+      foreignColumns: [supportAiTicketJobs.tenantId, supportAiTicketJobs.id],
+      name: 'support_ai_runs_ticket_job_fk',
+    }),
+    check(
+      'support_ai_runs_ticket_job_shape',
+      sql`ticket_job_id IS NULL OR (
+        job_id IS NULL AND conversation_id IS NULL AND operation = 'AUTO_DECISION'
+        AND channel IS NOT DISTINCT FROM 'TICKET'
+      )`,
+    ),
     check(
       'support_ai_runs_failure_class_check',
       nullableEnumCheck('failure_class', SUPPORT_AI_FAILURE_CLASSES),

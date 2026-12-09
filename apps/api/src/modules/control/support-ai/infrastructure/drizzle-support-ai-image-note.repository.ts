@@ -1,17 +1,36 @@
 import {
   BUSINESS_MESSAGE_TEXT_RETENTION_DAYS,
   SUPPORT_AI_SESSION_INACTIVITY_SECONDS,
+  SUPPORT_AI_VISION_MAX_IMAGES,
   safeProviderToken,
   type SupportAiProvider,
   type TenantContext,
 } from '@nexa/contracts';
-import { and, desc, eq, gt, gte, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+  type SQLWrapper,
+} from 'drizzle-orm';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   businessMessages,
   businessConversations,
   supportAiImageNotes,
+  supportAiImageAttempts,
   supportTroubleshootingEpisodes,
+  tenants,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -54,11 +73,24 @@ function visiblePhoto(tenantId: string, source: SourceImage, now: Date) {
   );
 }
 
+function ingressFor(tenantId: string, epoch: number | SQLWrapper, transferred = false) {
+  return and(
+    eq(supportAiImageAttempts.tenantId, tenantId),
+    eq(supportAiImageAttempts.messageId, businessMessages.id),
+    eq(supportAiImageAttempts.controlEpoch, epoch),
+    transferred ? gt(supportAiImageAttempts.attempts, 0) : undefined,
+  );
+}
+
 @ScopeBound()
 export class DrizzleSupportAiImageNoteRepository {
   async sourceIsCurrent(
     scope: TenantContext,
-    source: SourceImage & { readonly customerId: string; readonly controlEpoch: number },
+    source: SourceImage & {
+      readonly customerId: string;
+      readonly controlEpoch: number;
+      readonly transferred?: true;
+    },
     now: Date,
     tx: TransactionScope,
   ): Promise<boolean> {
@@ -79,9 +111,93 @@ export class DrizzleSupportAiImageNoteRepository {
             : eq(businessConversations.botInstanceId, scope.botInstanceId),
         ),
       )
-      .where(visiblePhoto(tenantId, source, now))
-      .for('share');
+      .innerJoin(
+        supportAiImageAttempts,
+        ingressFor(tenantId, source.controlEpoch, source.transferred),
+      )
+      .innerJoin(tenants, eq(tenants.id, supportAiImageAttempts.tenantId))
+      .where(
+        and(
+          visiblePhoto(tenantId, source, now),
+          or(ne(tenants.kind, 'HOSTED'), lt(tenants.updatedAt, businessMessages.sentAt)),
+        ),
+      )
+      .for('share', { of: businessMessages });
     return photo !== undefined;
+  }
+
+  /** Reserve all selected attachments under the current thread and source locks. */
+  async reserveTransfer(
+    scope: TenantContext,
+    thread: {
+      readonly conversationId: string;
+      readonly customerId: string;
+      readonly controlEpoch: number;
+    },
+    sources: readonly Pick<SourceImage, 'messageId' | 'contentVersion'>[],
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const ids = sources.map(({ messageId }) => messageId);
+    if (
+      ids.length === 0 ||
+      ids.length > SUPPORT_AI_VISION_MAX_IMAGES ||
+      new Set(ids).size !== ids.length
+    )
+      return false;
+    const tenantId = requireTenantId(scope);
+    const [active] = await tx.tx
+      .select({ id: businessConversations.id })
+      .from(businessConversations)
+      .where(
+        and(
+          eq(businessConversations.tenantId, tenantId),
+          eq(businessConversations.id, thread.conversationId),
+          eq(businessConversations.customerId, thread.customerId),
+          eq(businessConversations.controlEpoch, thread.controlEpoch),
+          eq(businessConversations.state, 'AI_ACTIVE'),
+          scope.botInstanceId === null
+            ? undefined
+            : eq(businessConversations.botInstanceId, scope.botInstanceId),
+        ),
+      )
+      .for('update');
+    if (active === undefined) return false;
+
+    const table = supportAiImageAttempts;
+    // Lock complete batches in the same order. No counter is created here:
+    // predecessor and restored photos have no native ingress evidence.
+    const eligible = await tx.tx
+      .select({ id: businessMessages.id, attempts: table.attempts })
+      .from(businessMessages)
+      .innerJoin(
+        table,
+        and(
+          eq(table.tenantId, tenantId),
+          eq(table.messageId, businessMessages.id),
+          eq(table.controlEpoch, thread.controlEpoch),
+        ),
+      )
+      .innerJoin(tenants, eq(tenants.id, table.tenantId))
+      .where(
+        and(
+          or(ne(tenants.kind, 'HOSTED'), lt(tenants.updatedAt, businessMessages.sentAt)),
+          gt(
+            businessMessages.sentAt,
+            new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
+          ),
+          or(...sources.map((source) => visiblePhoto(tenantId, { ...thread, ...source }, now))),
+        ),
+      )
+      .orderBy(asc(businessMessages.id))
+      .for('update', { of: businessMessages });
+    if (eligible.length !== ids.length || eligible.some(({ attempts }) => attempts >= 2))
+      return false;
+    await tx.tx
+      .update(table)
+      .set({ attempts: sql`${table.attempts} + 1` })
+      .where(and(eq(table.tenantId, tenantId), inArray(table.messageId, ids)));
+    return true;
   }
 
   async record(
@@ -131,8 +247,15 @@ export class DrizzleSupportAiImageNoteRepository {
     const [photo] = await tx.tx
       .select({ id: businessMessages.id })
       .from(businessMessages)
-      .where(visiblePhoto(tenantId, source, now))
-      .for('update');
+      .innerJoin(supportAiImageAttempts, ingressFor(tenantId, observed.controlEpoch, true))
+      .innerJoin(tenants, eq(tenants.id, supportAiImageAttempts.tenantId))
+      .where(
+        and(
+          visiblePhoto(tenantId, source, now),
+          or(ne(tenants.kind, 'HOSTED'), lt(tenants.updatedAt, businessMessages.sentAt)),
+        ),
+      )
+      .for('update', { of: businessMessages });
     if (photo === undefined) return false;
     const table = supportAiImageNotes;
     const description = {
@@ -285,9 +408,15 @@ export class DrizzleSupportAiImageNoteRepository {
           eq(businessConversations.id, businessMessages.conversationId),
         ),
       )
+      .innerJoin(
+        supportAiImageAttempts,
+        ingressFor(tenantId, businessConversations.controlEpoch, true),
+      )
+      .innerJoin(tenants, eq(tenants.id, supportAiImageAttempts.tenantId))
       .where(
         and(
           visiblePhoto(tenantId, source, now),
+          or(ne(tenants.kind, 'HOSTED'), lt(tenants.updatedAt, businessMessages.sentAt)),
           scope.botInstanceId === null
             ? undefined
             : eq(businessConversations.botInstanceId, scope.botInstanceId),

@@ -59,7 +59,7 @@ export class DrizzleTenantReplaceHold {
         }
         if (row.status === 'ACTIVE') {
           await tx.execute(sql`
-            UPDATE tenants SET status = 'STOPPED', updated_at = ${this.now()}
+            UPDATE tenants SET status = 'STOPPED', updated_at = GREATEST(updated_at, ${this.now()}::timestamptz)
              WHERE id = ${hostedTenantId}::uuid AND status = 'ACTIVE'`);
         }
         return row.state;
@@ -71,7 +71,7 @@ export class DrizzleTenantReplaceHold {
     const status = registerStatus(sql`b.state`);
     await withSystemScope('tenant archive: return a hosted bot to its register status', () =>
       this.app.db.execute(sql`
-        UPDATE tenants t SET status = ${status}, updated_at = ${this.now()}
+        UPDATE tenants t SET status = ${status}, updated_at = GREATEST(t.updated_at, ${this.now()}::timestamptz)
           FROM hosted_bots b
          WHERE t.kind = 'HOSTED' AND t.parent_tenant_id = ${installationTenantId}::uuid
            AND b.tenant_id = ${installationTenantId}::uuid AND b.hosted_tenant_id = t.id

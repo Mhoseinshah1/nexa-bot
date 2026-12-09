@@ -297,6 +297,10 @@ export class BusinessConversationService {
           );
         }
 
+        if (inserted && !input.edited && origin === 'INBOUND' && message.kind === 'PHOTO') {
+          await this.deps.messages.markPhotoIngress(scope, conversation.id, message.messageId, tx);
+        }
+
         const result: RecordedBusinessMessage = {
           conversationId: conversation.id,
           origin,

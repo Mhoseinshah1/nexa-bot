@@ -89,7 +89,7 @@ import {
   type AutoContextFlags,
   type AutoVerdict,
 } from '../domain/auto-reply-guards.js';
-import { planVision, refersToPriorSupportImage } from '../domain/vision.js';
+import { currentVisionEpisode, planVision, refersToPriorSupportImage } from '../domain/vision.js';
 import {
   outputPolicyRegenerationNote,
   REPEATED_ADVICE_REGENERATE_NOTE,
@@ -427,7 +427,7 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
 export interface SupportAutoReplyServiceDeps {
   readonly imageNotes?: Pick<
     DrizzleSupportAiImageNoteRepository,
-    'record' | 'readReusable' | 'sourceIsCurrent'
+    'record' | 'readReusable' | 'sourceIsCurrent' | 'reserveTransfer'
   >;
   readonly troubleshooting?: Pick<
     SupportTroubleshootingObserver,
@@ -800,10 +800,31 @@ export class SupportAutoReplyService {
         line.id !== trigger?.id &&
         line.sentAt >= new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
     );
-    const followUp =
-      tools.followupInvite === true && trigger?.kind === 'TEXT'
-        ? followUpQuestionOf(trigger.text, previousCustomer?.text)
-        : null;
+    const newQuestion =
+      trigger?.kind === 'TEXT' ? followUpQuestionOf(trigger.text, previousCustomer?.text) : null;
+    const followUp = tools.followupInvite === true ? newQuestion : null;
+    if (
+      context.linked &&
+      conversation.customerId !== null &&
+      trigger?.kind === 'TEXT' &&
+      trigger.text !== null
+    ) {
+      await this.deps.troubleshooting?.observe(scope, {
+        thread: {
+          channel: 'BUSINESS',
+          threadId: conversation.id,
+          customerId: conversation.customerId,
+          epoch,
+        },
+        jobId: job.id,
+        messageId: trigger.id,
+        attempts: job.attempts,
+        claimedUntil: job.claimedUntil,
+        dispatchClaimToken: job.dispatchClaimToken,
+        ...(newQuestion === null ? {} : { newQuestion: true }),
+        business: { telegramId: trigger.telegramMessageId, version: trigger.contentVersion },
+      });
+    }
     if (followUp === 'INVITE') {
       const text = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.followupInvite);
       if (text === null)
@@ -845,27 +866,6 @@ export class SupportAutoReplyService {
           ...(message === null ? {} : { message }),
         },
       );
-    }
-    if (
-      context.linked &&
-      conversation.customerId !== null &&
-      trigger?.kind === 'TEXT' &&
-      trigger.text !== null
-    ) {
-      await this.deps.troubleshooting?.observe(scope, {
-        thread: {
-          channel: 'BUSINESS',
-          threadId: conversation.id,
-          customerId: conversation.customerId,
-          epoch,
-        },
-        jobId: job.id,
-        messageId: trigger.id,
-        attempts: job.attempts,
-        claimedUntil: job.claimedUntil,
-        dispatchClaimToken: job.dispatchClaimToken,
-        business: { telegramId: trigger.telegramMessageId, version: trigger.contentVersion },
-      });
     }
     // 4. TB6 — vision: the customer images the request may carry, fetched OUTSIDE any
     // transaction through the tenant-scoped source.
@@ -960,7 +960,7 @@ export class SupportAutoReplyService {
       ...(plan.latestInboundImageId === null ? [] : [plan.latestInboundImageId]),
     ];
     if (trigger?.kind === 'TEXT' && refersToPriorSupportImage(trigger.text)) {
-      const recentPhoto = transcript.findLast(
+      const recentPhoto = currentVisionEpisode(transcript).findLast(
         (line) =>
           line.origin === 'INBOUND' &&
           line.kind === 'PHOTO' &&
@@ -1061,6 +1061,24 @@ export class SupportAutoReplyService {
             }),
             requiredId: requiredId !== null && loaded.has(requiredId) ? requiredId : null,
             noteSources,
+            reserveTransfer: async (seen, tx) => {
+              if (notes === undefined || photoScope === null) return false;
+              const selected = noteSources.filter(({ messageId }) => seen.includes(messageId));
+              return (
+                selected.length === seen.length &&
+                notes.reserveTransfer(
+                  photoScope.scope,
+                  {
+                    conversationId: conversation.id,
+                    customerId: photoScope.customerId,
+                    controlEpoch: epoch,
+                  },
+                  selected,
+                  this.deps.clock.now(),
+                  tx,
+                )
+              );
+            },
             render: (seen) => transcriptMessages(linesFor(seen), { attachImages: true }),
           };
     // The automatic reply's parse is STRICT (ADR-0034 §1): an operator note over its bound or
@@ -2071,7 +2089,7 @@ export class SupportAutoReplyService {
       if (
         !(await notes.sourceIsCurrent(
           scope,
-          { ...source, conversationId, customerId, controlEpoch },
+          { ...source, conversationId, customerId, controlEpoch, transferred: true },
           now,
           tx,
         ))

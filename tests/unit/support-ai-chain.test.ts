@@ -868,6 +868,27 @@ describe('the chain records WHY a call failed (program §A3)', () => {
     ]);
   });
 
+  it.each([
+    {
+      providerModel: 'reported-model-2025-04-14',
+      expectedBillingModel: 'reported-model-2025-04-14',
+    },
+    { providerModel: 'key-OPENAI', expectedBillingModel: null },
+  ])(
+    'keeps verified billing information through local parse failure ($providerModel)',
+    async ({ providerModel, expectedBillingModel }) => {
+      const { generate, runs } = chainWith({
+        adapters: [adapter('OPENAI', [ok(providerModel)])],
+        validate: invalid,
+      });
+      expect((await generate()).outcome.outcome).toBe('INVALID_OUTPUT');
+      expect(runs.record).toHaveBeenCalledWith(
+        scope,
+        expect.objectContaining({ billingModel: expectedBillingModel, outcome: 'INVALID_OUTPUT' }),
+      );
+    },
+  );
+
   it('a provider failure records its class and particulars on the run', async () => {
     const rejected: SupportAiOutcome = {
       outcome: 'INVALID_OUTPUT',

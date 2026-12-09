@@ -37,7 +37,9 @@ import {
   businessMessages,
   businessOutboundMessages,
   customers,
+  supportAiImageAttempts,
   telegramBusinessConnections,
+  tenants,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -486,7 +488,8 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
     tx: unknown,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
-    const inserted = await executorOf(this.db, tx)
+    const executor = executorOf(this.db, tx);
+    const inserted = await executor
       .insert(businessMessages)
       .values({
         id: row.id,
@@ -508,6 +511,51 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
       })
       .returning({ id: businessMessages.id });
     return inserted.length > 0;
+  }
+
+  async markPhotoIngress(
+    scope: ScopeContext,
+    conversationId: string,
+    telegramMessageId: number,
+    tx: unknown,
+  ): Promise<void> {
+    const tenantId = requireTenantId(scope);
+    const executor = executorOf(this.db, tx);
+    await executor.insert(supportAiImageAttempts).select(
+      executor
+        .select({
+          tenantId: businessConversations.tenantId,
+          messageId: businessMessages.id,
+          controlEpoch: businessConversations.controlEpoch,
+          attempts: sql<number>`0::integer`.as('attempts'),
+        })
+        .from(businessConversations)
+        .innerJoin(tenants, eq(tenants.id, businessConversations.tenantId))
+        .innerJoin(
+          businessMessages,
+          and(
+            eq(businessMessages.tenantId, tenantId),
+            eq(businessMessages.conversationId, businessConversations.id),
+            eq(businessMessages.telegramMessageId, telegramMessageId),
+            eq(businessMessages.origin, 'INBOUND'),
+            eq(businessMessages.kind, 'PHOTO'),
+            isNotNull(businessMessages.photoFileId),
+            isNull(businessMessages.deletedAt),
+            isNull(businessMessages.textPurgedAt),
+            isNull(businessMessages.editedAt),
+          ),
+        )
+        .where(
+          and(
+            eq(businessConversations.tenantId, tenantId),
+            eq(businessConversations.id, conversationId),
+            eq(businessConversations.state, 'AI_ACTIVE'),
+            isNotNull(businessConversations.customerId),
+            // Hosted restore and activation move the local tenant timestamp.
+            or(ne(tenants.kind, 'HOSTED'), lt(tenants.updatedAt, businessMessages.sentAt)),
+          ),
+        ),
+    );
   }
 
   async applyEdit(

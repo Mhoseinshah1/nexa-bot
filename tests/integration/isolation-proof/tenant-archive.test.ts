@@ -364,6 +364,10 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
           'synthetic-photo', 'synthetic-photo-unique')
       `);
       await tx.execute(sql`
+        INSERT INTO support_ai_image_attempts (tenant_id, message_id, control_epoch, attempts)
+        VALUES (${HOSTED_1}, ${photoId}, 1, 2)
+      `);
+      await tx.execute(sql`
         INSERT INTO support_ai_jobs (id, tenant_id, kind, conversation_id, idempotency_key, due_at, state,
           trigger_telegram_message_id, trigger_content_version, control_epoch, image_source_versions)
         SELECT variants.id, b.tenant_id, 'AUTO_DECISION', b.id, variants.id::text, now(), variants.state,
@@ -375,6 +379,12 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
         WHERE b.id = ${businessId}
       `);
     });
+    await owner.db.execute(sql`
+      INSERT INTO support_ai_runs (id, tenant_id, ticket_job_id, operation, provider, model,
+        attempt_index, latency_ms, channel, est_cost_micros, price_id, outcome)
+      VALUES (${uuidv7Like()}, ${HOSTED_1}, ${paymentProofJobId}, 'AUTO_DECISION', 'OPENAI',
+        'synthetic-ticket-estimate', 0, 10, 'TICKET', 17, ${uuidv7Like()}, 'OK')
+    `);
     const directory = join(root, 'export-volatile');
     await mkdir(directory, { recursive: true });
     const manifest = await exportTenant({
@@ -420,6 +430,19 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       ];
     expect(exportedProof(imageProofJobId)).toBe('null');
     expect(exportedProof(legacyImageJobId)).toBeNull();
+    expect(parts.rows.has('support_ai_image_attempts')).toBe(false);
+    expect(manifest.notExported).toContainEqual({
+      name: 'support_ai_image_attempts',
+      rows: 1,
+      reason: expect.any(String),
+    });
+    expect(
+      (
+        await owner.db.execute(sql`
+        SELECT attempts FROM support_ai_image_attempts WHERE tenant_id = ${HOSTED_1} AND message_id = ${photoId}
+      `)
+      ).rows,
+    ).toEqual([{ attempts: 2 }]);
   });
 
   it('refuses an export on a connection that bypasses row-level security', async () => {
@@ -784,6 +807,16 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
     expect(
       readPaymentDispatchProof(JSON.parse(String(proof.rows[0]?.['storedProof'])), false),
     ).toEqual({ kind: 'INVALID' });
+    expect(
+      (
+        await target.owner.db.execute(sql`
+        SELECT r.est_cost_micros::text AS cost
+        FROM support_ai_runs r JOIN support_ai_ticket_jobs j
+          ON j.tenant_id = r.tenant_id AND j.id = r.ticket_job_id
+        WHERE j.tenant_id = ${HOSTED_1} AND j.id = ${paymentProofJobId}
+      `)
+      ).rows,
+    ).toEqual([{ cost: '17' }]);
     const imageProofs = await target.owner.db.execute(sql`
       SELECT id, image_source_versions IS NULL AS "sqlNull", image_source_versions::text AS proof
       FROM support_ai_jobs WHERE tenant_id = ${HOSTED_1} AND id IN (${imageProofJobId}, ${legacyImageJobId})
@@ -794,6 +827,23 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
         { id: legacyImageJobId, sqlNull: true, proof: null },
       ]),
     );
+    // The photo row may travel with its transcript while the native ingress
+    // evidence stays installation-local. Restored media cannot be attached.
+    const restoredMedia = await target.owner.db.execute(sql`
+      SELECT
+        (SELECT count(*)::int FROM business_messages WHERE tenant_id = ${HOSTED_1} AND kind = 'PHOTO') AS photos,
+        (SELECT count(*)::int FROM support_ai_image_attempts WHERE tenant_id = ${HOSTED_1}) AS provenance
+    `);
+    expect(restoredMedia.rows).toEqual([{ photos: 1, provenance: 0 }]);
+    expect(
+      (
+        await target.owner.db.execute(sql`
+        SELECT t.updated_at = h.created_at AS watermarked
+        FROM tenants t JOIN hosted_bots h ON h.hosted_tenant_id = t.id
+        WHERE t.id = ${HOSTED_1} AND h.tenant_id = ${SEED_IDS.tenantA}
+      `)
+      ).rows,
+    ).toEqual([{ watermarked: true }]);
     // The source's unpublished messages (the suite runs no relay, so there are some) land
     // EXHAUSTED here, with the restore's reason: the target's relay never sends them.
     const pending = (

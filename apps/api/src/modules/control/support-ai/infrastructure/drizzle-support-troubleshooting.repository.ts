@@ -65,6 +65,7 @@ export interface TroubleshootingJobProof {
   readonly claimedUntil: Date | null | undefined;
   readonly dispatchClaimToken?: string | null | undefined;
   readonly business?: { readonly telegramId: number; readonly version: number };
+  readonly newQuestion?: true;
 }
 
 const PAGE_SIZE = 5;
@@ -504,6 +505,24 @@ export class DrizzleSupportTroubleshootingRepository {
       })
       .returning();
     return created ?? null;
+  }
+
+  /** A genuine new customer question retires the old target and any pending selection. */
+  async closeForNewQuestion(
+    scope: TenantContext,
+    thread: TroubleshootingThread,
+    episodeId: string,
+    source: { readonly messageId: string; readonly businessVersion?: number },
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const episode = await this.lockEpisode(scope, thread, episodeId, tx);
+    if (episode === null) return false;
+    const turn = await currentTurn(tx, tenantId, thread, source);
+    if (turn?.text == null || turn.at > now || turn.originalAt < episode.openedAt) return false;
+    await this.writeEpisode(episode, { ...emptyOffer, closedAt: now }, tx);
+    return true;
   }
 
   /** Only the locally rendered DTO carries real service labels or the one-use choice challenge. */

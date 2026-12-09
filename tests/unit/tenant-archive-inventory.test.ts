@@ -78,6 +78,7 @@ describe('the tenant archive inventory', () => {
       'support_ai_budget_control',
       'support_ai_budget_periods',
       'support_ai_budget_reservations',
+      'support_ai_image_attempts',
       'support_ai_image_notes',
       'support_ai_model_prices',
       'support_ai_slots',
@@ -150,6 +151,7 @@ describe('the tenant archive inventory', () => {
     expect(tenantArchiveClassOf('support_ai_budget_control')).toBe('INSTALLATION');
     expect(tenantArchiveClassOf('support_ai_budget_reservations')).toBe('NEVER');
     // A model description is temporary customer content, scoped to a message version.
+    expect(tenantArchiveClassOf('support_ai_image_attempts')).toBe('NEVER');
     expect(tenantArchiveClassOf('support_ai_image_notes')).toBe('NEVER');
     expect(tenantArchiveClassOf('support_knowledge_generations')).toBe('NEVER');
   });

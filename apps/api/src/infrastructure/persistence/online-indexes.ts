@@ -802,6 +802,12 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
       'ON "services" USING btree ("tenant_id","state_since") WHERE (state = \'EXPIRED\') OR (state = \'SUSPENDED\')',
   },
   {
+    // Attributed Ticket attempt estimates are read by their exact native job.
+    name: 'support_ai_runs_ticket_job_idx',
+    definition:
+      'ON "support_ai_runs" USING btree ("tenant_id","ticket_job_id") WHERE ticket_job_id IS NOT NULL',
+  },
+  {
     /*
      * PR-L: the legacy cleanup's archive-row dedupe. The twin of an `archive_row` is the typed
      * record naming the same provenance table and primary key; without this each archive row

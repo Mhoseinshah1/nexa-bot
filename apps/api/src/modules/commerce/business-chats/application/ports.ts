@@ -367,6 +367,14 @@ export interface BusinessMessageRepository {
     tx: unknown,
   ): Promise<boolean>;
 
+  /** Same transaction as a newly inserted, authenticated inbound photo. */
+  markPhotoIngress(
+    scope: ScopeContext,
+    conversationId: string,
+    telegramMessageId: number,
+    tx: unknown,
+  ): Promise<void>;
+
   /**
    * Applies an edit: the new text, `content_version + 1`, `edited_at`. Null when the
    * message is unknown or deleted; otherwise the new content version.

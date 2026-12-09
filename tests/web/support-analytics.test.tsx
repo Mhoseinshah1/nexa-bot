@@ -119,6 +119,47 @@ describe('the support analytics page', () => {
     ).toEqual([formatNumber(2), formatNumber(6), formatNumber(20)]);
   });
 
+  it.each([true, false])(
+    'renders exact Ticket cost coverage and only complete estimates (%s)',
+    async (priced) => {
+      stubApi([
+        {
+          url: '/support-ai/analytics',
+          body: analytics({
+            ticketOutcomes: {
+              eligible: 9,
+              asOf: '2026-10-05T20:30:00.000Z',
+              observationHours: 72,
+              counts: [],
+              recordedCost: {
+                recordedCalls: 7,
+                pricedCalls: priced ? 7 : 6,
+                ticketsWithRecordedCalls: 3,
+                confirmedAiTickets: 2,
+                totalEstimatedUsdMicros: priced ? '30' : null,
+              },
+            },
+          }),
+        },
+      ]);
+      renderPage(<SupportAnalyticsPage route={route()} denied={false} />);
+      expect(await screen.findByText(t('web.sa_ticket_cost_coverage_hint'))).toBeTruthy();
+      expect(screen.getByText(t('web.sa_ticket_cost_calls'))).toBeTruthy();
+      expect(screen.getByText(t('web.sa_ticket_cost_linked_tickets'))).toBeTruthy();
+      expect(screen.getByText(t('web.sa_ticket_cost_confirmed_tickets'))).toBeTruthy();
+      if (priced) {
+        expect(screen.getByText('$0.000030')).toBeTruthy();
+        expect(screen.getByTitle('$0.000030 / 3').textContent).toBe('$0.000010');
+        expect(screen.getByTitle('$0.000030 / 2').textContent).toBe('$0.000015');
+      } else {
+        expect(screen.queryByText('$0.000030')).toBeNull();
+        expect(screen.getAllByText(t('web.sa_ticket_cost_unknown')).length).toBeGreaterThanOrEqual(
+          3,
+        );
+      }
+    },
+  );
+
   it('shows phase coverage and unknown percentiles from J0 timing evidence', async () => {
     stubApi([
       {
