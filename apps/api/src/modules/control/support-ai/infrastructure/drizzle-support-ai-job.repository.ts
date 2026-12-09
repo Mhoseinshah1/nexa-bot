@@ -390,7 +390,7 @@ export class DrizzleSupportAiJobRepository {
 
   /** TB7 — the conversation's pending automatic job, if any (at most one, by index). */
   /** The conversation lock serializes an edit with this row's final send stamp. */
-  async hasUnstartedReplyForEdit(
+  async unstartedReplyRetryAt(
     scope: ScopeContext,
     input: {
       readonly conversationId: string;
@@ -399,11 +399,11 @@ export class DrizzleSupportAiJobRepository {
       readonly version: number;
     },
     tx: unknown,
-  ): Promise<boolean> {
+  ): Promise<Date | null> {
     const job = supportAiJobs;
     const outbound = businessOutboundMessages;
     const [row] = await exec(this.db, tx)
-      .select({ id: job.id })
+      .select({ at: outbound.nextAttemptAt })
       .from(job)
       .innerJoin(
         outbound,
@@ -427,8 +427,9 @@ export class DrizzleSupportAiJobRepository {
           isNull(outbound.sendStartedAt),
         ),
       )
+      .orderBy(desc(outbound.nextAttemptAt))
       .limit(1);
-    return row !== undefined;
+    return row?.at ?? null;
   }
 
   async queuedAuto(
