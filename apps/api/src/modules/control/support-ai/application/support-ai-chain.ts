@@ -1,3 +1,4 @@
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
   SUPPORT_AI_AVAILABLE_CODE,
   SUPPORT_AI_CONFIG_INVALID_CODE,
@@ -68,7 +69,9 @@ export interface SupportAiChainDeps {
     conditionIsOpen(scope: ScopeContext, dedupeKey: string): Promise<boolean>;
   };
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
-  readonly scopeActivity?: { scopeIsActive(scope: ScopeContext): Promise<boolean> };
+  readonly scopeActivity?: {
+    scopeIsActive(scope: ScopeContext, tx?: TransactionScope): Promise<boolean>;
+  };
   readonly runs: Pick<DrizzleSupportAiRunRecorder, 'record'>;
   readonly opsLog: OperationalEventRecorder;
   readonly clock: Clock;
@@ -97,6 +100,9 @@ export function chainFailureClass(result: SupportAiChainResult): SupportAiFailur
 
 export type AutoAttemptStop = SupportAiAutoOutcome | 'GONE' | 'INACTIVE';
 export type AutoAttemptInterruption = AutoAttemptStop | 'KNOWLEDGE_CHANGED';
+export type FinalSupportAiAuthorization = (
+  tx: TransactionScope,
+) => Promise<AutoAttemptInterruption | null>;
 
 /** What one call through the chain produced. */
 export interface SupportAiChainResult {
@@ -330,9 +336,11 @@ export class SupportAiChain {
       /** TB6: the image variant, when the conversation has processed images. */
       readonly vision?: SupportAiVisionVariant;
       /** Local fact authorizer, called for each potential outbound request. */
-      readonly knowledgeStillCurrent?: () => Promise<boolean>;
+      readonly knowledgeStillCurrent?: (tx?: TransactionScope) => Promise<boolean>;
       /** The caller's current scope, job claim and conversation controls, checked before each call. */
-      readonly recheckAutoJob?: () => Promise<AutoAttemptInterruption | null>;
+      readonly recheckAutoJob?: (
+        authorize?: FinalSupportAiAuthorization,
+      ) => Promise<AutoAttemptInterruption | null>;
       /** A single absolute cutoff carried through all attempts and regenerations for this job. */
       readonly autoDeadlineAt?: Date;
       /**
@@ -472,32 +480,40 @@ export class SupportAiChain {
         stillHeld: () => Promise<boolean>,
         signal?: AbortSignal,
       ): Promise<InvokedProvider> => {
+        const checkAttempt = async (
+          tx?: TransactionScope,
+        ): Promise<AutoAttemptInterruption | null> => {
+          if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent(tx)))
+            return 'KNOWLEDGE_CHANGED';
+          if (this.deps.capacity === undefined && this.deps.budget === undefined) return null;
+          if ((await this.deps.scopeActivity?.scopeIsActive(scope, tx)) === false)
+            return 'INACTIVE';
+          if ((await this.deps.configs.get(scope, tx, true)).version !== version)
+            return 'dropped_mode';
+          const current = await this.deps.credentials.read(scope, step.provider, tx, true);
+          return current?.apiKey === credential.apiKey &&
+            current.region === credential.region &&
+            current.keySetAt.getTime() === credential.keySetAt.getTime()
+            ? null
+            : 'GONE';
+        };
         const authorize = async (): Promise<AttemptRefusal | null> => {
           if (!(await stillHeld())) return { refused: 'LOCAL_CAPACITY' } as const;
-          if (this.deps.capacity !== undefined || this.deps.budget !== undefined) {
-            if ((await this.deps.scopeActivity?.scopeIsActive(scope)) === false)
-              return { stop: 'INACTIVE' } as const;
-            if ((await this.deps.configs.get(scope)).version !== version)
-              return { stop: 'dropped_mode' } as const;
-            const current = await this.deps.credentials.read(scope, step.provider);
-            if (
-              current?.apiKey !== credential.apiKey ||
-              current.region !== credential.region ||
-              current.keySetAt.getTime() !== credential.keySetAt.getTime()
-            )
-              return { stop: 'GONE' } as const;
-          }
-          // Read the latest job and durable dispatch after credential and
-          // config I/O, immediately before returning to the provider sink.
           if (
             this.deps.capacity !== undefined ||
             this.deps.budget !== undefined ||
             expected !== null
           ) {
-            if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent()))
-              return { stop: 'KNOWLEDGE_CHANGED' } as const;
-            const stop = await input.recheckAutoJob?.();
-            if (stop != null) return { stop } as const;
+            let checkedInJobTransaction = false;
+            const interrupted = await input.recheckAutoJob?.((tx) => {
+              checkedInJobTransaction = true;
+              return checkAttempt(tx);
+            });
+            if (interrupted != null) return { stop: interrupted } as const;
+            if (!checkedInJobTransaction) {
+              const stop = await checkAttempt();
+              if (stop !== null) return { stop } as const;
+            }
           }
           if (signal?.aborted === true) return { refused: 'LOCAL_CAPACITY' } as const;
           if (!(timeoutRemaining() > 0)) return { refused: 'AUTO_DEADLINE' } as const;

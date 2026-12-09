@@ -131,9 +131,10 @@ export class DrizzleSupportAiCredentialStore {
     scope: ScopeContext,
     provider: SupportAiProvider,
     tx?: TransactionScope,
+    lock = false,
   ): Promise<SupportAiReadCredential | null> {
     const tenantId = requireTenantId(scope);
-    const [row] = await exec(this.db, tx)
+    const query = exec(this.db, tx)
       .select({
         id: supportAiProviderCredentials.id,
         ciphertext: supportAiProviderCredentials.apiKeyCiphertext,
@@ -149,6 +150,7 @@ export class DrizzleSupportAiCredentialStore {
         ),
       )
       .limit(1);
+    const [row] = await (lock && tx !== undefined ? query.for('share') : query);
     if (row === undefined) return null;
     const apiKey = this.cipher.decrypt(
       { keyId: row.keyId, ciphertext: row.ciphertext },
@@ -505,13 +507,14 @@ export interface StoredSupportAiConfig {
 export class DrizzleSupportAiConfigRepository {
   constructor(private readonly db: Database) {}
 
-  async get(scope: ScopeContext, tx?: unknown): Promise<StoredSupportAiConfig> {
+  async get(scope: ScopeContext, tx?: unknown, lock = false): Promise<StoredSupportAiConfig> {
     const tenantId = requireTenantId(scope);
-    const [row] = await exec(this.db, tx)
+    const query = exec(this.db, tx)
       .select()
       .from(supportAiConfigs)
       .where(eq(supportAiConfigs.tenantId, tenantId))
       .limit(1);
+    const [row] = await (lock && tx !== undefined ? query.for('share') : query);
     if (row === undefined) {
       return {
         config: SUPPORT_AI_DEFAULT_CONFIG,

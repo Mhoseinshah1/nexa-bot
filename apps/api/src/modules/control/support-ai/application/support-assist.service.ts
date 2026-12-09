@@ -547,13 +547,16 @@ export class SupportAssistService {
       operation: 'ASSIST_DRAFT',
       conversationId: conversation.id,
       jobId: job.id,
-      recheckAutoJob: () =>
+      recheckAutoJob: (authorize) =>
         this.deps.uow.run(scope, async (tx) => {
           if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE';
           const current = await this.deps.conversations.lockById(scope, conversation.id, tx);
           if (current === null || current.customerId !== conversation.customerId) return 'GONE';
           const expiresAt = await this.deps.jobs.lockDraftClaim(scope, job, tx);
-          if (expiresAt === null || !(await assistantDispatchCanWrite(tx))) return 'GONE';
+          if (expiresAt === null || expiresAt <= this.deps.clock.now()) return 'GONE';
+          const stop = await authorize?.(tx);
+          if (stop != null) return stop;
+          if (!(await assistantDispatchCanWrite(tx))) return 'GONE';
           return expiresAt <= this.deps.clock.now() ? 'GONE' : null;
         }),
       validate: (output) => {

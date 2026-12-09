@@ -241,15 +241,15 @@ describe('final provider payload on runtime support paths', () => {
         },
       },
     });
-    const checked = vi.fn(async () => null);
+    const checked = vi.fn<NonNullable<Parameters<SupportAiChain['generate']>[1]['recheckAutoJob']>>(
+      async (authorize) => (await authorize?.({} as never)) ?? null,
+    );
     expect(await kit.generate({ recheckAutoJob: checked })).toMatchObject({
       exhausted: 'AUTO_JOB_STOPPED',
       autoJobStop: 'GONE',
       attempts: 0,
     });
-    // The initial job check runs. The rotated credential then closes the
-    // path without any subsequent provider authorization or fallback.
-    expect(checked).toHaveBeenCalledOnce();
+    expect(checked).toHaveBeenCalledTimes(2);
     expect(primary.calls).toBe(0);
     expect(fallback.calls).toBe(0);
     expect(kit.runs.record).not.toHaveBeenCalled();
@@ -337,7 +337,12 @@ describe('final provider payload on runtime support paths', () => {
         }),
       },
     });
-    const recheckAutoJob = async () => (keyReads > 1 ? ('GONE' as const) : null);
+    const recheckAutoJob: NonNullable<
+      Parameters<SupportAiChain['generate']>[1]['recheckAutoJob']
+    > = async (authorize) => {
+      const stop = await authorize?.({} as never);
+      return stop ?? (keyReads > 1 ? 'GONE' : null);
+    };
     expect(await generate({ operation: 'ASSIST_DRAFT', recheckAutoJob })).toMatchObject({
       exhausted: 'AUTO_JOB_STOPPED',
       autoJobStop: 'GONE',
@@ -345,6 +350,38 @@ describe('final provider payload on runtime support paths', () => {
     });
     expect(keyReads).toBe(2);
     expect(primary.calls).toBe(0);
+    expect(runs.record).not.toHaveBeenCalled();
+  });
+
+  it('blocks a key rotation during the final job check without provider or fallback calls', async () => {
+    const primary = adapter('OPENAI', [ok()]);
+    const fallback = adapter('ANTHROPIC', [ok()]);
+    let rotated = false;
+    const { generate, runs } = chainWith({
+      adapters: [primary, fallback],
+      credentialOverride: (provider) =>
+        provider === 'OPENAI' && rotated ? 'replacement-credential' : undefined,
+      capacity: {
+        run: async (_scope, _provider, _key, _job, invoke) => ({
+          kind: 'COMPLETED',
+          value: await invoke(async () => true, new AbortController().signal),
+        }),
+      },
+    });
+    const recheckAutoJob: NonNullable<
+      Parameters<SupportAiChain['generate']>[1]['recheckAutoJob']
+    > = async (authorize) => {
+      if (authorize === undefined) return null;
+      rotated = true;
+      return authorize({} as never);
+    };
+    expect(await generate({ recheckAutoJob })).toMatchObject({
+      exhausted: 'AUTO_JOB_STOPPED',
+      autoJobStop: 'GONE',
+      attempts: 0,
+    });
+    expect(primary.calls).toBe(0);
+    expect(fallback.calls).toBe(0);
     expect(runs.record).not.toHaveBeenCalled();
   });
 

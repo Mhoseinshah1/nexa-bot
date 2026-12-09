@@ -94,6 +94,7 @@ import type {
 import {
   chainFailureClass,
   type AutoAttemptInterruption,
+  type FinalSupportAiAuthorization,
   type SupportAiChain,
 } from './support-ai-chain.js';
 import {
@@ -459,7 +460,8 @@ export class SupportTicketAiService {
         conversationId: null,
         jobId: null,
         autoDeadlineAt,
-        recheckAutoJob: () => this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent),
+        recheckAutoJob: (authorize) =>
+          this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent, authorize),
         validate: (output) => {
           const parsed = parse(output);
           return parsed.ok ? null : parsed.failure;
@@ -1182,6 +1184,7 @@ export class SupportTicketAiService {
     scope: ScopeContext,
     job: SupportAiTicketJobRecord,
     knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
+    authorize?: FinalSupportAiAuthorization,
   ): Promise<AutoAttemptInterruption | null> {
     return this.inJobTransaction(scope, async (tx) => {
       const stale = await this.stillOurs(scope, job, tx);
@@ -1201,7 +1204,9 @@ export class SupportTicketAiService {
       if (expiry <= authorizedAt) return 'GONE';
       if (isStale(job, authorizedAt))
         return this.handOffChecked(scope, job, STALE, null, null, authorizedAt, tx);
-      return knowledgeCurrent ? null : 'KNOWLEDGE_CHANGED';
+      if (!knowledgeCurrent) return 'KNOWLEDGE_CHANGED';
+      const stop = await authorize?.(tx);
+      return expiry <= this.deps.clock.now() ? 'GONE' : (stop ?? null);
     });
   }
 

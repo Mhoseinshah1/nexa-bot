@@ -134,6 +134,7 @@ import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzl
 import {
   chainFailureClass,
   type AutoAttemptInterruption,
+  type FinalSupportAiAuthorization,
   type SupportAiChain,
   type SupportAiVisionVariant,
 } from './support-ai-chain.js';
@@ -949,7 +950,8 @@ export class SupportAutoReplyService {
         conversationId: conversation.id,
         jobId: job.id,
         autoDeadlineAt,
-        recheckAutoJob: () => this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent),
+        recheckAutoJob: (authorize) =>
+          this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent, authorize),
         validate: (output) => {
           const parsed = parse(output);
           return parsed.ok ? null : parsed.failure;
@@ -3081,6 +3083,7 @@ export class SupportAutoReplyService {
     scope: ScopeContext,
     job: SupportAiJobRecord,
     knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
+    authorize?: FinalSupportAiAuthorization,
   ): Promise<AutoAttemptInterruption | null> {
     return this.inJobTransaction(scope, job, undefined, async (tx) => {
       const conversation = await this.deps.conversations.lockById(scope, job.conversationId, tx);
@@ -3120,7 +3123,9 @@ export class SupportAutoReplyService {
       if (expiry <= authorizedAt) return 'GONE';
       if (isStale(job, authorizedAt))
         return this.handOffChecked(scope, job, STALE, null, null, authorizedAt, tx);
-      return knowledgeCurrent ? null : 'KNOWLEDGE_CHANGED';
+      if (!knowledgeCurrent) return 'KNOWLEDGE_CHANGED';
+      const stop = await authorize?.(tx);
+      return expiry <= this.deps.clock.now() ? 'GONE' : (stop ?? null);
     });
   }
 

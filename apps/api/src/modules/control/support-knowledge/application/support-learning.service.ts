@@ -627,13 +627,16 @@ export class SupportLearningService implements HandbackLearningTrigger {
     });
     const result = await this.deps.chain.generate(scope, {
       protectedValues: () => protectedValues,
-      recheckAutoJob: () =>
+      recheckAutoJob: (authorize) =>
         this.deps.uow.run(scope, async (tx) => {
           if (assistantDispatchEnded()) return 'GONE';
           if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE';
           if (!(await validateSource(tx))) return 'GONE';
           const expiresAt = await this.deps.repository.lockLearningClaim(scope, job, tx);
-          if (expiresAt === null || !(await assistantDispatchCanWrite(tx))) return 'GONE';
+          if (expiresAt === null || expiresAt <= this.deps.clock.now()) return 'GONE';
+          const stop = await authorize?.(tx);
+          if (stop != null) return stop;
+          if (!(await assistantDispatchCanWrite(tx))) return 'GONE';
           return expiresAt <= this.deps.clock.now() ? 'GONE' : null;
         }),
       operation: 'LEARNING_EXTRACT',
