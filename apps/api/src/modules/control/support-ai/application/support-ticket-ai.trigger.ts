@@ -58,22 +58,33 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
     if (ticket.origin !== 'BOT' || ticket.status === 'CLOSED' || ticket.assignedAdminId !== null)
       return false;
     const key = message.idempotencyKey?.match(
-      /^support-ai:ticket-(reply|followup):([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
+      /^support-ai:ticket-(reply|followup|payment-handoff):([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
     );
     const jobId = key?.[2];
     if (jobId === undefined) return false;
     const job = await this.deps.tickets.notificationJob(scope, ticket.id, jobId, message.id, tx);
-    if (job === null || (job.outcome !== 'sent' && job.outcome !== 'sent_clarifying')) return false;
+    if (job === null) return false;
     const ticketsEnabled = await this.deps.settings.valueOf<boolean>(
       scope,
       SUPPORT_AI_TICKETS_ENABLED_KEY,
       tx,
     );
     const { config } = await this.deps.configs.get(scope, tx);
+    if (!ticketsEnabled || config.mode !== 'AUTO_REPLY_SAFE') return false;
     const hold = await this.deps.tickets.hold(scope, ticket.id, tx);
+    if (key?.[1] === 'payment-handoff') {
+      if (
+        job.outcome !== 'guard_handoff_topic' || job.toolAction !== 'PAYMENT_STATUS' ||
+        job.provider !== null || hold?.state !== 'HANDOFF_REQUIRED' ||
+        hold.handoffKind !== 'HARD' || hold.handoffReason !== 'HANDOFF_TOPIC' || hold.epoch !== job.epoch + 1
+      ) return false;
+      if (!(await this.deps.settings.valueOf<boolean>(scope, 'support.ai.ticket_payment_handoff_facts_enabled', tx)))
+        return false;
+      if (!(await this.deps.settings.valueOf<boolean>(scope, 'support.ai.actions_enabled', tx))) return false;
+      return (await this.deps.tickets.activity(scope, ticket.id, tx)).newest?.id === message.id;
+    }
     if (
-      !ticketsEnabled ||
-      config.mode !== 'AUTO_REPLY_SAFE' ||
+      (job.outcome !== 'sent' && job.outcome !== 'sent_clarifying') ||
       (hold?.epoch ?? 0) !== job.epoch ||
       hold?.state === 'HANDOFF_REQUIRED'
     )

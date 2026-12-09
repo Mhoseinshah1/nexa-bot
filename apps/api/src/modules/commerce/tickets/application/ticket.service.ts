@@ -1074,7 +1074,7 @@ export class TicketService {
       readonly body: string;
       readonly jobId: string;
       readonly now: Date;
-      readonly followupInvite?: boolean;
+      readonly purpose?: 'FOLLOWUP_INVITE' | 'PAYMENT_HANDOFF';
     },
     tx: unknown,
   ): Promise<TicketAiReplyResult> {
@@ -1099,10 +1099,9 @@ export class TicketService {
     const customer = await this.deps.customers.findById(scope, ticket.customerId, scoped);
     if (customer === null) return { outcome: 'REFUSED', reason: 'NOT_FOUND' };
     if (customer.status === 'BLOCKED') return { outcome: 'REFUSED', reason: 'BLOCKED' };
-    const key =
-      input.followupInvite === true
-        ? `support-ai:ticket-followup:${input.jobId}`
-        : `support-ai:ticket-reply:${input.jobId}`;
+    const kind = input.purpose === 'PAYMENT_HANDOFF' ? 'payment-handoff' :
+      input.purpose === 'FOLLOWUP_INVITE' ? 'followup' : 'reply';
+    const key = `support-ai:ticket-${kind}:${input.jobId}`;
     const requestHash = hashRequest({ op: 'ai-reply', ticketId: ticket.id, body });
     const written = await this.deps.tickets.findMessageByKey(scope, key, scoped);
     if (written !== null) {

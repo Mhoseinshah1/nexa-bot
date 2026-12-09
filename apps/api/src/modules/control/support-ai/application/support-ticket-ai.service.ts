@@ -776,7 +776,7 @@ export class SupportTicketAiService {
           body,
           jobId: job.id,
           now,
-          followupInvite,
+          ...(followupInvite ? { purpose: 'FOLLOWUP_INVITE' } : {}),
         },
         tx,
       );
