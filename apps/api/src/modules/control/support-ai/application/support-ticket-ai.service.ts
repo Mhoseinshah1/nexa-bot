@@ -1,4 +1,11 @@
 import {
+  paymentStatusProof,
+  requiresPaymentSelection,
+  type PaymentStatusProof,
+  type PaymentStatusDispatch,
+  type PaymentReviewAtDispatch,
+} from '../domain/payment-dispatch-proof.js';
+import {
   BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY,
   normalizeTicketText,
   SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -863,7 +870,9 @@ export class SupportTicketAiService {
       }
       let currentBody = body;
       let paymentChoice = null;
+      let paymentDispatchProof = null;
       if (tool?.toolAction === 'PAYMENT_STATUS') {
+        const dispatchChecks = tools.paymentDispatchChecks === true;
         if (!actionsEnabled) {
           return this.handOffChecked(
             scope,
@@ -882,7 +891,7 @@ export class SupportTicketAiService {
             kind: 'HARD',
           });
         }
-        const paymentSelection = tools.paymentSelection === true;
+        const paymentSelection = dispatchChecks && tools.paymentSelection === true;
         const choice =
           paymentChoiceSelection && paymentSelection
             ? await this.deps.tickets.pendingPaymentChoice(
@@ -908,6 +917,7 @@ export class SupportTicketAiService {
                 tool.paymentStatus?.paymentId,
                 choice ?? undefined,
                 paymentSelection,
+                dispatchChecks,
               )
             : null;
         if (
@@ -927,6 +937,19 @@ export class SupportTicketAiService {
         }
         const paymentStatus = fresh.paymentStatus;
         paymentChoice = paymentStatus?.offer ?? null;
+        if (dispatchChecks) {
+          paymentDispatchProof = paymentStatusProof(paymentStatus, choice !== null);
+        }
+        if (paymentChoiceSelection || paymentChoice !== null) {
+          const currentTools = await this.toolSettings(scope, tx);
+          if (
+            paymentDispatchProof === null ||
+            !currentTools.actions ||
+            currentTools.paymentDispatchChecks !== true ||
+            currentTools.paymentSelection !== true
+          )
+            return this.finish(scope, job, 'dropped_mode', now, tx);
+        }
         if (
           paymentStatus?.overdueSummary != null &&
           paymentStatus.paymentId === tool.paymentStatus?.paymentId
@@ -993,6 +1016,7 @@ export class SupportTicketAiService {
           toolAction: tool?.toolAction ?? null,
           replyMessageId: posted.message.id,
           paymentChoice,
+          paymentDispatchProof,
           now,
         },
         tx,
@@ -1253,6 +1277,59 @@ export class SupportTicketAiService {
     return result.outcome === 'POSTED' ? result.message.id : null;
   }
 
+  async paymentStatusStillCurrent(
+    scope: TenantContext,
+    customerId: string,
+    body: string | null,
+    proof: PaymentStatusProof,
+    storedChoice: unknown,
+    tx: TransactionScope,
+  ): Promise<PaymentStatusDispatch> {
+    const facts = await this.preparer.paymentStatusAtDispatch(
+      scope,
+      customerId,
+      proof,
+      storedChoice,
+      tx,
+    );
+    if (facts === null) return { kind: 'BLOCKED' };
+    const tools = await this.toolSettings(scope, tx);
+    if (
+      !tools.actions ||
+      tools.paymentDispatchChecks !== true ||
+      (requiresPaymentSelection(proof) && tools.paymentSelection !== true) ||
+      !(await this.enabled(scope, tx)) ||
+      (await this.deps.configs.get(scope, tx)).config.mode !== 'AUTO_REPLY_SAFE'
+    )
+      return { kind: 'BLOCKED' };
+    const flags = await this.deps.facts.autoGuardFlags(scope, customerId, tx);
+    if (!flags.identityLinked || flags.customerBlocked) return { kind: 'BLOCKED' };
+    if ('review' in facts) return { kind: 'REVIEW', evidence: facts.review };
+    return { kind: normalizeTicketText(facts.text) === body ? 'VERIFIED' : 'BLOCKED' };
+  }
+
+  async recordPaymentReviewAtDispatch(
+    scope: TenantContext,
+    ticketId: string,
+    jobId: string,
+    evidence: PaymentReviewAtDispatch,
+    tx: TransactionScope,
+  ): Promise<void> {
+    await this.deps.audit.record(
+      scope,
+      systemJobActor(`support-ai-ticket:${jobId}`, jobId as CorrelationId),
+      {
+        action: 'support_ai.ticket_handoff',
+        entityType: 'Ticket',
+        entityId: ticketId,
+        before: null,
+        after: { kind: 'HARD', jobId, ...evidence },
+        result: 'SUCCESS',
+      },
+      tx,
+    );
+  }
+
   /** Called within the ticket lock both when recording a notice and immediately before dispatch. */
   async paymentHandoffFacts(
     scope: ScopeContext,
@@ -1299,7 +1376,7 @@ export class SupportTicketAiService {
       return null;
     const flags = await this.deps.facts.autoGuardFlags(scope, ticket.customerId, tx);
     if (!flags.identityLinked || flags.customerBlocked) return null;
-    const body = normalizeTicketText(`${facts}\n${note}`);
+    const body = normalizeTicketText(`${facts.body}\n${note}`);
     return body !== null && Array.from(body).length <= TICKET_MESSAGE_MAX_LENGTH ? body : null;
   }
 

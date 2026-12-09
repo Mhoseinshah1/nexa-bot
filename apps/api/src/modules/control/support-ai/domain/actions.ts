@@ -204,6 +204,7 @@ export function composeButtons(parts: {
 export interface PaymentCheckFact {
   /** Internal row identity for the final scoped lock. Never rendered or sent to a provider. */
   readonly paymentId: string;
+  readonly orderId?: string | null;
   /** The tracking code the customer quotes; null for a row from before codes existed. */
   readonly code: string | null;
   /** The amount through the one money formatter. */
@@ -317,6 +318,7 @@ export const PAYMENT_CHECK_SUMMARY_WORDS = {
   payments: 'پرداخت‌های بررسی‌شده',
   none: 'هیچ پرداختی پیدا نشد',
   told: 'به مشتری گفته شد',
+  pendingNotice: 'متن آمادهٔ ارسال، پذیرش در تلگرام هنوز تأیید نشده است',
   noCode: 'بدون کد',
   afterAsk: 'مشتری پس از درخواست کد پیگیری یا زمان و مبلغ پاسخ داد؛ پاسخ او در همین گفتگو است',
   afterLink: 'لینک سرویس فرستاده شد ولی مشتری حل شدن مشکل را تأیید نکرد',
@@ -334,6 +336,7 @@ export function paymentCheckSummary(input: {
   readonly payments: readonly PaymentCheckFact[];
   readonly told: string;
   readonly deliveryUnconfirmed?: string;
+  readonly pendingNotice?: true;
   readonly max: number;
 }): string {
   const w = PAYMENT_CHECK_SUMMARY_WORDS;
@@ -349,7 +352,7 @@ export function paymentCheckSummary(input: {
           .join('؛ ');
   const text =
     input.deliveryUnconfirmed === undefined
-      ? `${w.title}. ${who}. ${w.payments}: ${found}. ${w.told}: «${input.told}»`
+      ? `${w.title}. ${who}. ${w.payments}: ${found}. ${input.pendingNotice === true ? w.pendingNotice : w.told}: «${input.told}»`
       : `${w.title}. ${input.deliveryUnconfirmed}. ${who}. ${w.payments}: ${found}.`;
   return text.length <= input.max ? text : `${text.slice(0, input.max - 1)}…`;
 }

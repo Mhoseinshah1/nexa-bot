@@ -1009,7 +1009,11 @@ import { BusinessTransport } from './modules/commerce/business-chats/application
 import { DrizzleBusinessConnectionRepository } from './modules/commerce/business-chats/infrastructure/drizzle-business-connection.repository.js';
 import { TelegramBusinessGateway } from './modules/commerce/business-chats/infrastructure/telegram-business.gateway.js';
 import type { SupportAiProvider } from '@nexa/contracts';
-import { readPaymentDispatchProof } from './modules/control/support-ai/domain/payment-dispatch-proof.js';
+import {
+  isPaymentStatusProof,
+  paymentDispatchProofCutoff,
+  readPaymentDispatchProof,
+} from './modules/control/support-ai/domain/payment-dispatch-proof.js';
 import { SupportAiChain } from './modules/control/support-ai/application/support-ai-chain.js';
 import { SupportAssistService } from './modules/control/support-ai/application/support-assist.service.js';
 import {
@@ -8500,6 +8504,10 @@ export function createContainer(
     resume: ticketAiResume,
     ids,
     clock,
+    paymentStatusStillCurrent: (scope, customerId, body, proof, choice, tx) =>
+      supportTicketAi.paymentStatusStillCurrent(scope, customerId, body, proof, choice, tx),
+    recordPaymentReviewAtDispatch: (scope, ticketId, jobId, evidence, tx) =>
+      supportTicketAi.recordPaymentReviewAtDispatch(scope, ticketId, jobId, evidence, tx),
     paymentHandoffFacts: (scope, ticket, triggerMessageId, tx) =>
       supportTicketAi.paymentHandoffFacts(scope, ticket, triggerMessageId, tx),
   });
@@ -8550,8 +8558,8 @@ export function createContainer(
     configs: supportAiConfigs,
     chain: supportAiChain,
     purgePaymentChoices: async (scope, now, tx) => {
-      await supportAiJobs.purgeExpiredPaymentChoices(scope, now, tx);
-      await supportAiTickets.purgeExpiredPaymentChoices(scope, now, tx);
+      await supportAiJobs.purgeExpiredPaymentEvidence(scope, now, tx);
+      await supportAiTickets.purgeExpiredPaymentEvidence(scope, now, tx);
     },
     context: supportContextSource,
     /*
@@ -8630,12 +8638,46 @@ export function createContainer(
         if (jobId === undefined)
           return !row.idempotencyKey.toLowerCase().startsWith('support-ai:auto');
         const job = await supportAiJobs.autoJobOfOutbound(scope, row.id, tx, jobId);
-        return (
-          job !== null &&
-          job.paymentChoice == null &&
-          readPaymentDispatchProof(job.paymentDispatchProof, job.paymentDispatchSqlNull).kind ===
-            'LEGACY'
+        if (job === null) return false;
+        const dispatch = readPaymentDispatchProof(
+          job.paymentDispatchProof,
+          job.paymentDispatchSqlNull,
         );
+        if (dispatch.kind === 'LEGACY') {
+          return job.paymentChoice == null;
+        }
+        if (
+          dispatch.kind !== 'PRESENT' ||
+          job.updatedAt <= paymentDispatchProofCutoff(clock.now()) ||
+          job.toolAction !== 'PAYMENT_STATUS'
+        )
+          return false;
+        if (dispatch.proof.kind === 'PAYMENT_SERVICE')
+          return (
+            job.outcome === 'sent_payment_delivered' &&
+            (await supportAutoReply.paymentServiceStillCurrent(scope, row, dispatch.proof, tx)) &&
+            job.updatedAt > paymentDispatchProofCutoff(clock.now())
+          );
+        if (!isPaymentStatusProof(dispatch.proof)) return false;
+        const decision = await supportAutoReply.paymentStatusStillCurrent(
+          scope,
+          row,
+          dispatch.proof,
+          job.paymentChoice,
+          job.outcome,
+          tx,
+        );
+        if (job.updatedAt <= paymentDispatchProofCutoff(clock.now())) return false;
+        if (decision.kind === 'REVIEW') {
+          return {
+            paymentReview: Object.values(decision.evidence)
+              .filter((value) => value !== null)
+              .join(' · ')
+              .slice(0, 400),
+            jobId: job.id,
+          };
+        }
+        return decision.kind === 'VERIFIED';
       },
       handoffFinanceProofAccepted: async (scope, row, tx) => {
         if (isSystemContext(scope)) return false;
@@ -8645,10 +8687,28 @@ export function createContainer(
           row.controlEpoch,
           tx,
         );
+        if (dispatch === null) return false;
+        const proof = readPaymentDispatchProof(
+          dispatch.paymentDispatchProof,
+          dispatch.paymentDispatchSqlNull,
+        );
+        if (proof.kind === 'LEGACY') return true;
         return (
-          dispatch !== null &&
-          readPaymentDispatchProof(dispatch.paymentDispatchProof, dispatch.paymentDispatchSqlNull)
-            .kind === 'LEGACY'
+          proof.kind === 'PRESENT' &&
+          ((proof.proof.kind === 'VERIFIED_HANDOFF' &&
+            dispatch.outcome === 'guard_handoff_topic') ||
+            (proof.proof.kind === 'CHECKED_HANDOFF' &&
+              dispatch.outcome === 'handoff_payment_checked')) &&
+          dispatch.toolAction === 'PAYMENT_STATUS' &&
+          dispatch.updatedAt > paymentDispatchProofCutoff(clock.now()) &&
+          (await supportAutoReply.paymentHandoffStillCurrent(
+            scope,
+            row,
+            proof.proof,
+            dispatch,
+            tx,
+          )) &&
+          dispatch.updatedAt > paymentDispatchProofCutoff(clock.now())
         );
       },
       // Roadmap A4: the handoff notice is a template, rendered at the send.

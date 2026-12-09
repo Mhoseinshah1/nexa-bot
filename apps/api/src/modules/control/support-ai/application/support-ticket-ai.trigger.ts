@@ -1,4 +1,11 @@
-import { readPaymentDispatchProof } from '../domain/payment-dispatch-proof.js';
+import {
+  isPaymentStatusProof,
+  paymentDispatchProofCutoff,
+  readPaymentDispatchProof,
+  type PaymentStatusProof,
+  type PaymentStatusDispatch,
+  type PaymentReviewAtDispatch,
+} from '../domain/payment-dispatch-proof.js';
 import type { IdGenerator, ScopeContext, SettingKey, TenantContext } from '@nexa/contracts';
 import type {
   TicketMessageRecord,
@@ -33,6 +40,21 @@ export interface SupportTicketAiTriggerDeps {
   readonly resume: Pick<AutoResumePolicy, 'resumeAfterMinutes'>;
   readonly ids: IdGenerator;
   readonly clock: { now(): Date };
+  readonly paymentStatusStillCurrent?: (
+    scope: TenantContext,
+    customerId: string,
+    body: string | null,
+    proof: PaymentStatusProof,
+    storedChoice: unknown,
+    tx: TransactionScope,
+  ) => Promise<PaymentStatusDispatch>;
+  readonly recordPaymentReviewAtDispatch?: (
+    scope: TenantContext,
+    ticketId: string,
+    jobId: string,
+    evidence: PaymentReviewAtDispatch,
+    tx: TransactionScope,
+  ) => Promise<void>;
   readonly paymentHandoffFacts?: (
     scope: TenantContext,
     ticket: TicketRecord,
@@ -77,15 +99,10 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
     const jobId = key?.[2];
     if (jobId === undefined) return false;
     const job = await this.deps.tickets.notificationJob(scope, ticket.id, jobId, message.id, tx);
-    // This release reads the nullable proof before any producer can emit it.
-    // A row carrying proof needs a verifier even if its legacy fields look sendable.
-    if (
-      job === null ||
-      job.paymentChoice != null ||
-      readPaymentDispatchProof(job.paymentDispatchProof, job.paymentDispatchSqlNull).kind !==
-        'LEGACY'
-    )
-      return false;
+    if (job === null) return false;
+    const dispatch = readPaymentDispatchProof(job.paymentDispatchProof, job.paymentDispatchSqlNull);
+    if (dispatch.kind === 'INVALID') return false;
+    if (dispatch.kind === 'LEGACY' && job.paymentChoice != null) return false;
     const ticketsEnabled = await this.deps.settings.valueOf<boolean>(
       scope,
       SUPPORT_AI_TICKETS_ENABLED_KEY,
@@ -93,8 +110,13 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
     );
     const { config } = await this.deps.configs.get(scope, tx);
     if (!ticketsEnabled || config.mode !== 'AUTO_REPLY_SAFE') return false;
+    // The ticket service holds the ticket row until the transport stamp commits.
+    // A later customer question must not receive the previous answer from the queue.
+    if ((await this.deps.tickets.activity(scope, ticket.id, tx)).newest?.id !== message.id)
+      return false;
     const hold = await this.deps.tickets.hold(scope, ticket.id, tx);
     if (key?.[1] === 'payment-handoff') {
+      if (dispatch.kind !== 'LEGACY') return false;
       if (
         job.outcome !== 'guard_handoff_topic' ||
         job.toolAction !== 'PAYMENT_STATUS' ||
@@ -115,8 +137,6 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
         return false;
       if (!(await this.deps.settings.valueOf<boolean>(scope, 'support.ai.actions_enabled', tx)))
         return false;
-      if ((await this.deps.tickets.activity(scope, ticket.id, tx)).newest?.id !== message.id)
-        return false;
       const actual = await this.deps.paymentHandoffFacts?.(
         scope,
         ticket,
@@ -131,6 +151,48 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
       hold?.state === 'HANDOFF_REQUIRED'
     )
       return false;
+    if (dispatch.kind === 'PRESENT') {
+      if (
+        key?.[1] !== 'reply' ||
+        job.updatedAt <= paymentDispatchProofCutoff(this.deps.clock.now()) ||
+        job.toolAction !== 'PAYMENT_STATUS' ||
+        !isPaymentStatusProof(dispatch.proof)
+      )
+        return false;
+      const decision = await this.deps.paymentStatusStillCurrent?.(
+        scope,
+        ticket.customerId,
+        message.body,
+        dispatch.proof,
+        job.paymentChoice,
+        tx as TransactionScope,
+      );
+      if (job.updatedAt <= paymentDispatchProofCutoff(this.deps.clock.now())) return false;
+      if (decision?.kind === 'REVIEW') {
+        const now = this.deps.clock.now();
+        await this.deps.tickets.writeHold(
+          scope,
+          {
+            ticketId: ticket.id,
+            state: 'HANDOFF_REQUIRED',
+            epoch: job.epoch + 1,
+            handoffKind: 'HARD',
+            handoffReason: 'HANDOFF_TOPIC',
+            heldAt: now,
+          },
+          now,
+          tx,
+        );
+        await this.deps.recordPaymentReviewAtDispatch?.(
+          scope,
+          ticket.id,
+          jobId,
+          decision.evidence,
+          tx as TransactionScope,
+        );
+      }
+      return decision?.kind === 'VERIFIED';
+    }
     if (key?.[1] !== 'followup') return true;
     if (job.outcome !== 'sent_clarifying' || job.topic !== 'GREETING' || job.provider !== null)
       return false;
@@ -139,9 +201,7 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
       'support.ai.followup_invite_enabled',
       tx,
     );
-    if (!invitationEnabled) return false;
-    const activity = await this.deps.tickets.activity(scope, ticket.id, tx);
-    return activity.newest?.id === message.id;
+    return invitationEnabled;
   }
 
   async customerMessagePosted(

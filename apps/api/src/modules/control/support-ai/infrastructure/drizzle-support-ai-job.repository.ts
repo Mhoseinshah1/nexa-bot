@@ -1,3 +1,7 @@
+import {
+  paymentDispatchProofCutoff,
+  type PaymentDispatchProof,
+} from '../domain/payment-dispatch-proof.js';
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { currentPaymentChoice, type PaymentChoice } from '../domain/payment-choice.js';
 import {
@@ -589,11 +593,13 @@ export class DrizzleSupportAiJobRepository {
   ): Promise<{
     readonly id: string;
     readonly outcome: string | null;
+    readonly toolAction: string | null;
     readonly topic: string | null;
     readonly intent: string | null;
     readonly summary: string | null;
     readonly paymentChoice: unknown;
     readonly paymentDispatchProof: unknown;
+    readonly updatedAt: Date;
     readonly paymentDispatchSqlNull: boolean;
   } | null> {
     const tenantId = requireTenantId(scope);
@@ -601,11 +607,13 @@ export class DrizzleSupportAiJobRepository {
       .select({
         id: supportAiJobs.id,
         outcome: supportAiJobs.outcome,
+        toolAction: supportAiJobs.toolAction,
         topic: supportAiJobs.topic,
         intent: supportAiJobs.intent,
         summary: supportAiJobs.summary,
         paymentChoice: supportAiJobs.paymentChoice,
         paymentDispatchProof: supportAiJobs.paymentDispatchProof,
+        updatedAt: supportAiJobs.updatedAt,
         paymentDispatchSqlNull: sql<boolean>`${supportAiJobs.paymentDispatchProof} IS NULL`,
       })
       .from(supportAiJobs)
@@ -633,6 +641,11 @@ export class DrizzleSupportAiJobRepository {
       .select({
         paymentDispatchProof: job.paymentDispatchProof,
         paymentDispatchSqlNull: sql<boolean>`${job.paymentDispatchProof} IS NULL`,
+        telegramId: job.triggerTelegramMessageId,
+        version: job.triggerContentVersion,
+        outcome: job.outcome,
+        toolAction: job.toolAction,
+        updatedAt: job.updatedAt,
       })
       .from(escalation)
       .innerJoin(
@@ -1085,6 +1098,7 @@ export class DrizzleSupportAiJobRepository {
       /** A8 review N2: the titles the decision cited (`resolveKnowledgeLabels`), as Assist records. */
       readonly knowledgeLabels?: readonly string[];
       readonly paymentChoice?: PaymentChoice | null;
+      readonly paymentDispatchProof?: PaymentDispatchProof | null;
       /** Phase 4 PR-3: the tool this job used or asked for (the tool-call limit's count). */
       readonly toolAction?: Exclude<SupportAiActionKind, 'NONE'> | null;
       readonly now: Date;
@@ -1118,6 +1132,7 @@ export class DrizzleSupportAiJobRepository {
         model: result.model?.slice(0, 128) ?? null,
         sentOutboundId: result.sentOutboundId ?? null,
         paymentChoice: result.paymentChoice ?? null,
+        paymentDispatchProof: result.paymentDispatchProof ?? null,
         toolAction: result.toolAction ?? null,
         failureCode: result.state === 'SENT' ? null : result.outcome,
         failureClass: result.state === 'SENT' ? null : (result.failureClass ?? null),
@@ -1537,7 +1552,7 @@ export class DrizzleSupportAiJobRepository {
     return rows.length > 0;
   }
 
-  async purgeExpiredPaymentChoices(scope: ScopeContext, now: Date, tx: unknown): Promise<void> {
+  async purgeExpiredPaymentEvidence(scope: ScopeContext, now: Date, tx: unknown): Promise<void> {
     const tenantId = requireTenantId(scope);
     const db = exec(this.db, tx);
     const due = db
@@ -1557,6 +1572,24 @@ export class DrizzleSupportAiJobRepository {
       .update(supportAiJobs)
       .set({ paymentChoice: null })
       .where(and(eq(supportAiJobs.tenantId, tenantId), inArray(supportAiJobs.id, due)));
+    const oldProofs = db
+      .select({ id: supportAiJobs.id })
+      .from(supportAiJobs)
+      .where(
+        and(
+          eq(supportAiJobs.tenantId, tenantId),
+          sql`jsonb_typeof(${supportAiJobs.paymentDispatchProof}) = 'object'`,
+          lte(supportAiJobs.updatedAt, paymentDispatchProofCutoff(now)),
+        ),
+      )
+      .orderBy(asc(supportAiJobs.updatedAt), asc(supportAiJobs.id))
+      .limit(500)
+      .for('update', { skipLocked: true });
+    // SQL NULL means a legacy job. Expired proofs must remain distinguishable from legacy.
+    await db
+      .update(supportAiJobs)
+      .set({ paymentDispatchProof: sql`'null'::jsonb` })
+      .where(and(eq(supportAiJobs.tenantId, tenantId), inArray(supportAiJobs.id, oldProofs)));
   }
 
   /** Purges the AI text of jobs older than `cutoff` (the transcript's retention). */
