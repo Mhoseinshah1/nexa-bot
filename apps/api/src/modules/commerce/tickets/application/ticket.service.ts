@@ -1891,11 +1891,15 @@ export class TicketService {
     const matter = policy?.moneyMatter(customerTexts) ?? 'DISPUTE';
     // Staff may link the opening issue to its purchase. A later financial claim could
     // concern a different purchase, even when the ticket still has a delivered order.
-    const laterClaim = customerTexts
-      .slice(1)
-      .some((text) => policy?.moneyMatter([text]) === 'PAID_NOT_RECEIVED');
     const linked =
       ticket.paymentId !== null || ticket.serviceId !== null || ticket.orderId !== null;
+    const laterClaim = customerTurns
+      .slice(1)
+      .some(
+        (message) =>
+          policy?.moneyMatter([message.body]) === 'PAID_NOT_RECEIVED' ||
+          (linked && message.attachment !== null),
+      );
     const evidence: OpenFinancialEvidence[] = [];
     if (matter === 'DISPUTE') evidence.push('ACTIVE_DISPUTE');
     else if (

@@ -1120,6 +1120,7 @@ describe('WP-A7 — support tickets', () => {
     'pending delivery',
     'open refund',
     'unmatched later purchase',
+    'unmatched later receipt',
   ])(
     'routes customer feedback using owned evidence and preserves actionable work (%s)',
     async (scenario) => {
@@ -1174,6 +1175,10 @@ describe('WP-A7 — support tickets', () => {
           await handle(tap(`tkr:${ticketId}`));
           await handle(text('پرداخت کردم ولی سرویس نیومد. این خرید جدید است.'));
         }
+        if (scenario === 'unmatched later receipt') {
+          await handle(tap(`tkr:${ticketId}`));
+          await handle(photoMessage('این رسید خرید جدیدمه'));
+        }
       }
       await web.controller.reply(web.request, ticketId, {
         idempotencyKey: 'operator-answer',
@@ -1183,7 +1188,7 @@ describe('WP-A7 — support tickets', () => {
       const alertsBeforeReply = await count(sql`SELECT count(*)::int AS n FROM notifications
         WHERE template_key = 'ops.support.customer_replied'`);
       const courtesyText =
-        scenario === 'open refund' || scenario === 'unmatched later purchase'
+        scenario === 'open refund' || scenario.startsWith('unmatched later')
           ? 'الان درست شد'
           : 'واقعاً عالی بود 💕';
       const replyInput = {
