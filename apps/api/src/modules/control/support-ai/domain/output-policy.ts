@@ -28,7 +28,8 @@ import { foldCustomerText } from './auto-reply-guards.js';
  *   only when approved knowledge carries the same word.
  */
 
-export type OutputPolicyViolation = 'link' | 'number' | 'handle' | 'promise' | 'privacy_marker' | 'network_health';
+export type OutputPolicyViolation =
+  'link' | 'number' | 'handle' | 'promise' | 'privacy_marker' | 'network_health';
 
 const PRIVACY_MARKER =
   /\[\s*(?:REDACTED(?:\s*:[A-Z_]{1,24})?|(?:CARD|PHONE|EMAIL|SUBLINK|CONFIG|SECRET|HOST)\s*_\s*K?\d{1,4})\s*\]/iu;
