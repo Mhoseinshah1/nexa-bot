@@ -35,11 +35,13 @@ export function selectWithCorroboratedTypos<T extends KnowledgeRankInput>(
     if (known.has(word) || !/^\p{L}{5,32}$/u.test(word)) continue;
     const script = /^[a-z]+$/u.test(word) ? /^[a-z]{5,32}$/u : /^\p{Script=Arabic}{5,32}$/u;
     const matches = new Set<string>();
+    const uncorroborated = new Set<string>();
     for (const terms of titleTags) {
-      if (!words.some((corroborating) => corroborating.length >= 4 && terms.has(corroborating)))
-        continue;
-      for (const term of terms) if (script.test(term) && oneEdit(word, term)) matches.add(term);
+      const hasCorroboration = words.some((other) => other.length >= 4 && terms.has(other));
+      const target = hasCorroboration ? matches : uncorroborated;
+      for (const term of terms) if (script.test(term) && oneEdit(word, term)) target.add(term);
     }
+    for (const term of uncorroborated) matches.delete(term);
     if (matches.size === 1 && additions.size < 6) for (const term of matches) additions.add(term);
   }
   return selectRelevantKnowledge(
@@ -76,14 +78,17 @@ export function selectWithCatalogAliases<T extends KnowledgeRankInput>(
     for (const signature of metadata?.errorSignatures ?? []) record(signature);
   }
   const normalize = (text: string) =>
-    text.replace(
-      /(?<![a-z0-9_.-])(?:0x[a-z0-9._-]{4,40}|[a-z][a-z0-9._-]{3,31})(?![a-z0-9_.-])/giu,
-      (match) => {
+    text
+      .replace(/(?<![\p{L}\p{M}\p{N}_])0x[\p{L}\p{M}\p{N}_.-]*/giu, (match) => {
+        // Consume the whole locator, including unknown suffixes, before canonical lookup.
+        if (match.length > 40) return ' ';
         const key = match.replace(/[-_.]/gu, '').toLowerCase();
-        // An unknown explicit hexadecimal locator supplies no partial code evidence.
-        return aliases.get(key) ?? (/^0x/iu.test(match) ? ' ' : match);
-      },
-    );
+        return aliases.get(key) ?? ' ';
+      })
+      .replace(
+        /(?<![\p{L}\p{M}\p{N}_.-])[a-z][a-z0-9._-]{3,31}(?![\p{L}\p{M}\p{N}_.-])/giu,
+        (match) => aliases.get(match.replace(/[-_.]/gu, '').toLowerCase()) ?? match,
+      );
   const normalized =
     typeof query === 'string'
       ? normalize(query)

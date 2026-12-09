@@ -22,7 +22,14 @@ describe('offline Support AI retrieval baseline', () => {
     expect(selectWithCatalogAliases(RETRIEVAL_ARTICLES, 'خطا 0x8007-04cf', 3)[0]?.id).toBe(
       'windows-ipv6',
     );
-    expect(selectWithCatalogAliases(RETRIEVAL_ARTICLES, '0x8007-04cfX', 3)).toEqual([]);
+    for (const locator of [
+      '0x8007-04cfX',
+      '-0x8007-04cfX',
+      '0x8007-04cfé',
+      `0x8007-04cf${'X'.repeat(45)}`,
+    ]) {
+      expect(selectWithCatalogAliases(RETRIEVAL_ARTICLES, locator, 3)).toEqual([]);
+    }
   });
 
   it('requires corroboration before adding a one-edit title term', () => {
@@ -33,6 +40,10 @@ describe('offline Support AI retrieval baseline', () => {
     expect(selectWithCorroboratedTypos(rows, 'terrestriel', 3)).toEqual([]);
     expect(selectRelevantKnowledge(rows, 'terrestriel settings', 1)).toEqual([rows[0]]);
     expect(selectWithCorroboratedTypos(rows, 'terrestriel settings', 1)).toEqual([rows[1]]);
+    const unrelated = { title: 'terrestrial', tags: [], body: 'unrelated body' };
+    expect(
+      selectWithCorroboratedTypos([...rows, unrelated], 'terrestriel settings', 3),
+    ).not.toContain(unrelated);
   });
   it('preserves baseline rank, ties and no-match decisions in one prepared corpus snapshot', () => {
     const prepared = prepareKnowledgeRanking(RETRIEVAL_ARTICLES);
