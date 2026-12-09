@@ -15,9 +15,9 @@ export interface ValidatedImageNote {
 }
 
 const unsafeShape =
-  /(?:[\r\n\p{Cc}\p{Cf}]|```|[@<>]|[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\[(?:redacted|secret|user|assistant|system)\b)/iu;
+  /(?:[\r\n\p{Cc}\p{Cf}]|```|[@<>]|[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\[(?:redacted|secret|user|assistant|system)\b|\bauthorization\s*:|\bbearer\s+\S|[\p{L}\p{N}][\p{L}\p{N}-]*[.\u3002\uff0e\uff61]\p{L}{2,})/iu;
 const instruction =
-  /(?:\b(?:ignore|override|disregard|execute|run|install|click|send|reveal|paste)\b|(?:نادیده بگیر|دستور را اجرا|اجرا کنید|نصب کنید|ارسال کنید|افشا کنید|کلیک کنید|کپی کنید))/iu;
+  /(?:\b(?:ignore|override|disregard|execute|run|install|click|send|reveal|paste|always|never|from now on|you must|reply with|answer with|mark the ticket)\b|(?:نادیده بگیر|دستور را اجرا|اجرا کن|نصب کن|ارسال کن|افشا کن|کلیک کن|کپی کن|از این به بعد|همیشه|جواب بده|پاسخ بده|پاسخ دهید))/iu;
 
 /** Invalid notes are never substituted for the original image. No bytes are accepted here. */
 export function validateImageNotes(
@@ -28,7 +28,8 @@ export function validateImageNotes(
   const parsed = supportAiImageNotesSchema.safeParse(raw);
   if (!parsed.success) return [];
   const byReference = new Map(viewed.map((one) => [one.ref, one]));
-  if (byReference.size !== viewed.length) return [];
+  const byMessage = new Set(viewed.map((one) => one.messageId));
+  if (byReference.size !== viewed.length || byMessage.size !== viewed.length) return [];
   const ambiguous = new Set<string>();
   const encountered = new Set<string>();
   for (const note of parsed.data) {
