@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_AUTO_STALE_SECONDS,
@@ -1171,7 +1171,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       await c.businessOutboundLoop.tick();
       expect(send.mock.calls).toEqual([]);
       expect(await autoRows(first.conversationId)).toMatchObject([
-        { state: 'SUPERSEDED', failure_code: 'support_ai.knowledge_changed' },
+        { state: 'SUPERSEDED', failure_code: 'support_ai.trigger_superseded' },
       ]);
     } finally {
       send.mockRestore();

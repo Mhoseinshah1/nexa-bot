@@ -1832,17 +1832,18 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     await record(message({ text: 'FVD23456', sentAt: new Date(Date.now() - 5_000) }));
     expect(transport.sent).toEqual([]);
     await deliver();
-    expect(transport.sent[0]?.text).toContain('FVD23456');
+    expect(transport.sent).toEqual([]);
+    expect(
+      (
+        await db().execute(sql`SELECT state, send_started_at FROM business_outbound_messages
+      WHERE conversation_id = ${id} AND origin = 'AUTO'`)
+      ).rows,
+    ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
     outputs = [status];
     await tick();
     await deliver();
     expect((await outcomes(id)).at(-1)).not.toBe('sent');
-    expect(
-      transport.sent
-        .slice(1)
-        .map(({ text }) => text)
-        .join('\n'),
-    ).not.toMatch(/FVD23456|RVW23456/u);
+    expect(transport.sent.map(({ text }) => text).join('\n')).not.toMatch(/FVD23456|RVW23456/u);
   });
 
   it('reports the recorded refund on an exact Business status question without promising a return', async () => {

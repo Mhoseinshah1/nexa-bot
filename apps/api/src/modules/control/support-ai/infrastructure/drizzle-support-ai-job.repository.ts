@@ -585,6 +585,7 @@ export class DrizzleSupportAiJobRepository {
     scope: ScopeContext,
     outboundId: string,
     tx?: unknown,
+    jobId?: string,
   ): Promise<{
     readonly id: string;
     readonly outcome: string | null;
@@ -611,6 +612,7 @@ export class DrizzleSupportAiJobRepository {
           eq(supportAiJobs.tenantId, tenantId),
           eq(supportAiJobs.kind, 'AUTO_DECISION'),
           eq(supportAiJobs.sentOutboundId, outboundId),
+          jobId === undefined ? undefined : eq(supportAiJobs.id, jobId),
         ),
       )
       .limit(1);
