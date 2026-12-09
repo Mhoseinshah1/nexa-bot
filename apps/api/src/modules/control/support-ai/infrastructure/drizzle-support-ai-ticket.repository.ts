@@ -603,6 +603,7 @@ export class DrizzleSupportAiTicketRepository {
         toolAction: supportAiTicketJobs.toolAction,
         triggerMessageId: supportAiTicketJobs.triggerMessageId,
         paymentDispatchProof: supportAiTicketJobs.paymentDispatchProof,
+        paymentDispatchSqlNull: sql<boolean>`${supportAiTicketJobs.paymentDispatchProof} IS NULL`,
       })
       .from(supportAiTicketJobs)
       .innerJoin(

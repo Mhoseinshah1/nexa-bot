@@ -8622,6 +8622,34 @@ export function createContainer(
       control: businessConversations,
       transport: businessTransport,
       autoMode: supportAutoEnqueuer,
+      autoFinanceProofAccepted: async (scope, row, tx) => {
+        if (isSystemContext(scope)) return false;
+        const jobId = row.idempotencyKey.match(
+          /^support-ai:auto(?:-followup)?:([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/iu,
+        )?.[1];
+        if (jobId === undefined)
+          return !row.idempotencyKey.toLowerCase().startsWith('support-ai:auto');
+        const job = await supportAiJobs.autoJobOfOutbound(scope, row.id, tx, jobId);
+        return (
+          job !== null &&
+          readPaymentDispatchProof(job.paymentDispatchProof, job.paymentDispatchSqlNull).kind ===
+            'LEGACY'
+        );
+      },
+      handoffFinanceProofAccepted: async (scope, row, tx) => {
+        if (isSystemContext(scope)) return false;
+        const dispatch = await supportAiJobs.handoffPaymentDispatchProof(
+          scope,
+          row.conversationId,
+          row.controlEpoch,
+          tx,
+        );
+        return (
+          dispatch === null ||
+          readPaymentDispatchProof(dispatch.paymentDispatchProof, dispatch.paymentDispatchSqlNull)
+            .kind === 'LEGACY'
+        );
+      },
       // Roadmap A4: the handoff notice is a template, rendered at the send.
       templates: templateResolver,
       escalations: businessEscalationRepository,

@@ -19,6 +19,7 @@ import {
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
+  businessConversationEscalations,
   businessMessages,
   businessOutboundMessages,
   supportAiImageOutcomes,
@@ -540,6 +541,7 @@ export class DrizzleSupportAiJobRepository {
     readonly intent: string | null;
     readonly summary: string | null;
     readonly paymentDispatchProof: unknown;
+    readonly paymentDispatchSqlNull: boolean;
   } | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await exec(this.db, tx)
@@ -550,6 +552,7 @@ export class DrizzleSupportAiJobRepository {
         intent: supportAiJobs.intent,
         summary: supportAiJobs.summary,
         paymentDispatchProof: supportAiJobs.paymentDispatchProof,
+        paymentDispatchSqlNull: sql<boolean>`${supportAiJobs.paymentDispatchProof} IS NULL`,
       })
       .from(supportAiJobs)
       .where(
@@ -557,6 +560,41 @@ export class DrizzleSupportAiJobRepository {
           eq(supportAiJobs.tenantId, tenantId),
           eq(supportAiJobs.kind, 'AUTO_DECISION'),
           eq(supportAiJobs.sentOutboundId, outboundId),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
+  async handoffPaymentDispatchProof(
+    scope: ScopeContext,
+    conversationId: string,
+    handoffEpoch: number,
+    tx: unknown,
+  ) {
+    const escalation = businessConversationEscalations;
+    const job = supportAiJobs;
+    const [row] = await exec(this.db, tx)
+      .select({
+        paymentDispatchProof: job.paymentDispatchProof,
+        paymentDispatchSqlNull: sql<boolean>`${job.paymentDispatchProof} IS NULL`,
+      })
+      .from(escalation)
+      .innerJoin(
+        job,
+        and(
+          eq(job.tenantId, escalation.tenantId),
+          eq(job.conversationId, escalation.conversationId),
+          eq(job.id, escalation.jobId),
+          eq(job.kind, 'AUTO_DECISION'),
+          eq(job.controlEpoch, handoffEpoch - 1),
+        ),
+      )
+      .where(
+        and(
+          eq(escalation.tenantId, requireTenantId(scope)),
+          eq(escalation.conversationId, conversationId),
+          eq(escalation.controlEpoch, handoffEpoch),
         ),
       )
       .limit(1);

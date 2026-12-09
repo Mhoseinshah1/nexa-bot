@@ -79,7 +79,11 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
     const job = await this.deps.tickets.notificationJob(scope, ticket.id, jobId, message.id, tx);
     // This release reads the nullable proof before any producer can emit it.
     // A row carrying proof needs a verifier even if its legacy fields look sendable.
-    if (job === null || readPaymentDispatchProof(job.paymentDispatchProof).kind !== 'LEGACY')
+    if (
+      job === null ||
+      readPaymentDispatchProof(job.paymentDispatchProof, job.paymentDispatchSqlNull).kind !==
+        'LEGACY'
+    )
       return false;
     const ticketsEnabled = await this.deps.settings.valueOf<boolean>(
       scope,

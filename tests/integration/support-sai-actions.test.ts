@@ -840,6 +840,45 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).not.toMatch(/برمی‌گرد|بازگشت وجه|عودت|رایگان/u);
   });
 
+  it('withholds a linked Business financial handoff with unverified finance proof', async () => {
+    const c = ctx.container;
+    await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
+    const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+    expect(await outcomes(id)).toEqual(['handoff_payment_checked']);
+    await db().execute(sql`
+      UPDATE support_ai_jobs SET payment_dispatch_proof = 'null'::jsonb
+      WHERE conversation_id = ${id} AND outcome = 'handoff_payment_checked'
+    `);
+    c.setInstallationTenant(tenantA.tenantId);
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 910,
+      sentAt: null,
+    });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+    }
+    const stamp = await db().execute(sql`
+      SELECT state, failure_code, send_started_at FROM business_outbound_messages
+      WHERE conversation_id = ${id} AND origin = 'HANDOFF_NOTICE'
+    `);
+    expect(stamp.rows).toEqual([
+      {
+        state: 'SUPERSEDED',
+        failure_code: 'support_ai.payment_proof_unverified',
+        send_started_at: null,
+      },
+    ]);
+    expect(await conversation(id)).toMatchObject({
+      state: 'HANDOFF_REQUIRED',
+      handoffKind: 'HARD',
+    });
+    expect(calls).toBe(0);
+  });
+
   it.each([
     {
       configured: 12,
