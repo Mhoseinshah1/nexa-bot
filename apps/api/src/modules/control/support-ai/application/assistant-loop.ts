@@ -226,15 +226,18 @@ export class AssistantLoop {
           } catch (error: unknown) {
             // An unreadable AI key is reported once per kind (`UnreadableSecretReporter`).
             if (!isUnreadableSecretError(error)) {
-              this.options.logger.error({ err: error, jobId: job.id }, 'assistant: a job failed');
+              this.options.logger.error(
+                { code: 'support.assistant_job_failed', jobId: job.id },
+                'assistant: a job failed',
+              );
             }
             result = 'exception';
             if (job.kind === 'AUTO_DECISION' && auto?.recoverFromException !== undefined) {
               try {
                 await auto.recoverFromException(scope, job);
-              } catch (recovery: unknown) {
+              } catch {
                 this.options.logger.error(
-                  { err: recovery, jobId: job.id },
+                  { code: 'support.assistant_job_recovery_failed', jobId: job.id },
                   'assistant: a failed job could not be released',
                 );
               }
@@ -265,17 +268,17 @@ export class AssistantLoop {
                 job.attempts > ASSISTANT_MAX_ATTEMPTS
                   ? await tickets.giveUp(scope, job)
                   : await tickets.produce(scope, job);
-            } catch (error: unknown) {
+            } catch {
               this.options.logger.error(
-                { err: error, jobId: job.id },
+                { code: 'support.assistant_ticket_job_failed', jobId: job.id },
                 'assistant: a ticket job failed',
               );
               result = 'exception';
               try {
                 await tickets.recoverFromException(scope, job);
-              } catch (recovery: unknown) {
+              } catch {
                 this.options.logger.error(
-                  { err: recovery, jobId: job.id },
+                  { code: 'support.assistant_job_recovery_failed', jobId: job.id },
                   'assistant: a failed ticket job could not be released',
                 );
               }
@@ -316,8 +319,11 @@ export class AssistantLoop {
           state.lastHandoffRateAt = now.getTime();
           try {
             await this.options.handoffRate.check(scope);
-          } catch (error: unknown) {
-            this.options.logger.error({ err: error }, 'assistant: the handoff-rate check failed');
+          } catch {
+            this.options.logger.error(
+              { code: 'support.assistant_handoff_rate_check_failed' },
+              'assistant: the handoff-rate check failed',
+            );
           }
         }
         if (now.getTime() - state.lastRetentionAt >= RETENTION_INTERVAL_MS) {
@@ -349,7 +355,10 @@ export class AssistantLoop {
       this.progress.record(this.options.now().getTime());
     } catch (error: unknown) {
       if (!isUnreadableSecretError(error)) {
-        this.options.logger.error({ err: error }, 'assistant pass failed');
+        this.options.logger.error(
+          { code: 'support.assistant_pass_failed' },
+          'assistant pass failed',
+        );
       }
     } finally {
       this.running = false;

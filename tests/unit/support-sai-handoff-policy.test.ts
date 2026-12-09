@@ -388,7 +388,7 @@ describe('a throwing job does not stall the assistant loop (item 8)', () => {
     const logger = { info: vi.fn(), error: vi.fn() };
     const auto = {
       produce: vi.fn(async (_scope: TenantContext, claimed: SupportAiJobRecord) => {
-        if (claimed.id === 'a') throw new Error('context builder exploded');
+        if (claimed.id === 'a') throw new Error('synthetic private customer transcript');
         return 'sent' as const;
       }),
       giveUp: vi.fn(async () => 'handoff_ai_unavailable' as const),
@@ -399,7 +399,7 @@ describe('a throwing job does not stall the assistant loop (item 8)', () => {
     const assist = {
       claimNext: vi.fn(async () => queue.shift() ?? null),
       produce: vi.fn(async () => {
-        throw new Error('assist exploded too');
+        throw new Error('synthetic private SQL parameter');
       }),
       abandon: vi.fn(async () => 'FAILED' as const),
       purgeExpired: vi.fn(async () => 0),
@@ -417,9 +417,10 @@ describe('a throwing job does not stall the assistant loop (item 8)', () => {
     expect(auto.recoverFromException.mock.calls[0]?.[1]).toMatchObject({ id: 'a' });
     expect(assist.produce).toHaveBeenCalledTimes(1);
     expect(logger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ jobId: 'a' }),
+      { code: 'support.assistant_job_failed', jobId: 'a' },
       'assistant: a job failed',
     );
+    expect(JSON.stringify(logger.error.mock.calls)).not.toContain('synthetic private');
     // The pass itself completed.
     expect(logger.error).not.toHaveBeenCalledWith(expect.anything(), 'assistant pass failed');
   });
