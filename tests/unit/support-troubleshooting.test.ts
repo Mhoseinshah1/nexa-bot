@@ -90,6 +90,7 @@ describe('structured troubleshooting', () => {
       approvedArticles: [
         {
           id: '75553f28-c752-476b-bbf0-01bb5e17e71b',
+          revision: 2,
           title: 'Import failure',
           body: 'Reviewed help',
           tags: [],
@@ -113,7 +114,7 @@ describe('structured troubleshooting', () => {
       ...first,
       network: 'WIFI',
       symptom: 'IMPORT_FAILED',
-      errorReferences: [{ articleId: input.approvedArticles[0].id, ordinal: 0 }],
+      errorReferences: [{ articleId: input.approvedArticles[0].id, ordinal: 0, revision: 2 }],
     });
     expect(supportTroubleshootingEvidenceSchema.parse(later)).toEqual(later);
     expect(JSON.stringify(later)).not.toContain('ERR_');
@@ -127,8 +128,20 @@ describe('structured troubleshooting', () => {
       symptom: 'IMPORT_FAILED',
       evidenceAsked: 'SCREENSHOT',
     } as const;
-    const input = { clientApps: [], approvedArticles: [] };
-    for (const latestCustomerText of ['android or ios', 'not windows', 'یه سؤال دیگه دارم']) {
+    const input = {
+      clientApps: [{ id: '75553f28-c752-476b-bbf0-01bb5e17e71b', displayName: 'Sing-box' }],
+      approvedArticles: [],
+    };
+    for (const latestCustomerText of [
+      'android or ios',
+      'not windows',
+      'نه، ویندوز استفاده نمی‌کنم.',
+      'برای اندروید هم هست؟',
+      '«اندروید»',
+      'it is not very slow',
+      'Do you support Sing-box?',
+      'یه سؤال دیگه دارم',
+    ]) {
       expect(observeTroubleshootingTurn(prior, { ...input, latestCustomerText })).toEqual(prior);
     }
     expect(
@@ -155,6 +168,7 @@ describe('structured troubleshooting', () => {
       clientApps: [],
       approvedArticles: [],
       customerAt: new Date(now.getTime() + 1),
+      expectedStep: step,
     };
     expect(observeTroubleshootingTurn(prior, input).steps?.[0]?.result).toBe('WORKED');
     expect(
@@ -167,5 +181,13 @@ describe('structured troubleshooting', () => {
       );
     }
     expect(observeTroubleshootingTurn(prior, { ...input, customerAt: now })).toEqual(prior);
+    const { expectedStep, ...unproven } = input;
+    expect(observeTroubleshootingTurn(prior, unproven)).toEqual(prior);
+    expect(
+      observeTroubleshootingTurn(prior, {
+        ...input,
+        expectedStep: { ...expectedStep, number: 2 },
+      }),
+    ).toEqual(prior);
   });
 });

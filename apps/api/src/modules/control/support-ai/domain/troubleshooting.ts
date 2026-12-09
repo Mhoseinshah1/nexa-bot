@@ -35,18 +35,28 @@ export function observeTroubleshootingTurn(
   input: {
     readonly latestCustomerText: string;
     readonly customerAt?: Date;
+    /** Supplied only when the channel proves the answer follows this particular delivered step. */
+    readonly expectedStep?: Pick<
+      NonNullable<SupportTroubleshootingEvidence['steps']>[number],
+      'articleId' | 'revision' | 'number' | 'recordedAt'
+    >;
     readonly clientApps: readonly { readonly id: string; readonly displayName: string }[];
     readonly approvedArticles: readonly (Pick<KnowledgeRankInput, 'portableMetadata'> & {
       readonly id: string;
+      readonly revision: number;
     })[];
   },
 ): SupportTroubleshootingEvidence {
   if (input.latestCustomerText.length > 1_500) return prior;
   const text = normalizePersian(input.latestCustomerText).replace(/\s+/gu, ' ').trim();
-  const explicitlyNegated = /(?:^|\s)(?:نه|نیست|ندارم|not|don['’]t)(?:\s|$)/u.test(text);
+  // A comparison, quoted manual text or question is not positive evidence about this device.
+  if (/[؟?«»“”"]|^(?:can|could|do|does|is|are|why|how|ایا)(?!\p{L})/u.test(text)) return prior;
+  const explicitlyNegated = /(?<!\p{L})(?:نه|نیست|not|don['’]t|doesn['’]t|isn['’]t)(?!\p{L})/u.test(
+    text,
+  );
   const platform = explicitlyNegated ? undefined : knowledgePlatformInText(text);
   const network = explicitlyNegated ? undefined : uniqueMatch(networkTerms, text);
-  const symptom = uniqueMatch(symptomTerms, text);
+  const symptom = explicitlyNegated ? undefined : uniqueMatch(symptomTerms, text);
   const namedApps = explicitlyNegated
     ? []
     : input.clientApps.filter(({ displayName }) => {
@@ -67,12 +77,17 @@ export function observeTroubleshootingTurn(
     const ordinal = article.portableMetadata?.errorSignatures?.indexOf(signature) ?? -1;
     if (ordinal < 0 || ordinal > 7) continue;
     if (
-      !errorReferences.some((entry) => entry.articleId === article.id && entry.ordinal === ordinal)
+      !errorReferences.some(
+        (entry) =>
+          entry.articleId === article.id &&
+          entry.ordinal === ordinal &&
+          entry.revision === article.revision,
+      )
     )
-      errorReferences.push({ articleId: article.id, ordinal });
+      errorReferences.push({ articleId: article.id, ordinal, revision: article.revision });
   }
   const confirmedApp = app?.id ?? existing.clientAppId;
-  const steps = observedStepResult(existing.steps, input.customerAt, text);
+  const steps = observedStepResult(existing.steps, input.customerAt, text, input.expectedStep);
   return {
     ...existing,
     ...(platform === undefined ? {} : { platform }),
@@ -88,12 +103,18 @@ function observedStepResult(
   steps: SupportTroubleshootingEvidence['steps'],
   customerAt: Date | undefined,
   text: string,
+  expected: Parameters<typeof observeTroubleshootingTurn>[1]['expectedStep'],
 ): SupportTroubleshootingEvidence['steps'] {
   if (steps === undefined) return steps;
   const last = steps.at(-1);
   if (
     last === undefined ||
     last.result !== 'UNKNOWN' ||
+    expected === undefined ||
+    expected.articleId !== last.articleId ||
+    expected.revision !== last.revision ||
+    expected.number !== last.number ||
+    expected.recordedAt !== last.recordedAt ||
     customerAt === undefined ||
     !(customerAt.getTime() > Date.parse(last.recordedAt))
   )

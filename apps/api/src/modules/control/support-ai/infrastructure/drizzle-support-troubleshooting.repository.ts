@@ -254,7 +254,13 @@ export class DrizzleSupportTroubleshootingRepository {
     )
       return false;
     const turn = await currentTurn(tx, tenantId, thread, source);
-    if (turn?.text == null || turn.at > now) return false;
+    if (
+      turn?.text == null ||
+      turn.at < episode.openedAt ||
+      turn.at > now ||
+      (episode.version > 1 && turn.at <= episode.lastActivityAt)
+    )
+      return false;
     const apps = await tx.tx
       .select({ id: clientApps.id, displayName: clientApps.name })
       .from(clientApps)
@@ -264,6 +270,7 @@ export class DrizzleSupportTroubleshootingRepository {
     const articles = await tx.tx
       .select({
         id: supportKnowledgeArticles.id,
+        revision: supportKnowledgeArticles.revision,
         portableMetadata: supportKnowledgeArticles.portableMetadata,
       })
       .from(supportKnowledgeArticles)
@@ -280,8 +287,9 @@ export class DrizzleSupportTroubleshootingRepository {
       latestCustomerText: turn.text,
       customerAt: turn.at,
       clientApps: apps,
-      approvedArticles: articles.map(({ id, portableMetadata }) => ({
+      approvedArticles: articles.map(({ id, revision, portableMetadata }) => ({
         id,
+        revision,
         portableMetadata: portableMetadata ?? undefined,
       })),
     });
@@ -391,7 +399,7 @@ async function currentTurn(
       .select({
         id: table.id,
         text: table.text,
-        at: table.sentAt,
+        at: sql<Date>`coalesce(${table.editedAt}, ${table.sentAt})`.mapWith(table.sentAt),
         version: table.contentVersion,
         deletedAt: table.deletedAt,
       })
