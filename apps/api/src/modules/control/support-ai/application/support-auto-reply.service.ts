@@ -1,4 +1,5 @@
 import {
+  SUPPORT_AI_AUTO_JOB_BUDGET_MS,
   SUPPORT_AI_AUTO_STALE_SECONDS,
   SUPPORT_AI_AUTO_WINDOW,
   SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -455,6 +456,9 @@ export class SupportAutoReplyService {
   }
 
   async produce(scope: ScopeContext, job: SupportAiJobRecord): Promise<AutoJobResult> {
+    const autoDeadlineAt = new Date(
+      this.deps.clock.now().getTime() + SUPPORT_AI_AUTO_JOB_BUDGET_MS,
+    );
     const epoch = job.controlEpoch ?? -1;
     const [conversation, { config }] = await Promise.all([
       this.deps.conversations.findById(scope, job.conversationId),
@@ -766,6 +770,7 @@ export class SupportAutoReplyService {
         operation: 'AUTO_DECISION',
         conversationId: conversation.id,
         jobId: job.id,
+        autoDeadlineAt,
         recheckAutoJob: () => this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent),
         validate: (output) => {
           const parsed = parse(output);

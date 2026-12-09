@@ -38,7 +38,7 @@ export function prepareProviderAttempt(
   kind: 'text' | 'runtime' | 'synthetic-capability' = 'text',
   formatMoney?: ProviderMoneyFormatter,
   protectedValues: readonly string[] = [],
-): (() => Promise<SupportAiOutcome>) | null {
+): ((timeoutCeilingMs?: number) => Promise<SupportAiOutcome>) | null {
   const knownSchema =
     (request.schemaName === 'support_decision' &&
       request.jsonSchema === SUPPORT_AI_DECISION_JSON_SCHEMA) ||
@@ -86,8 +86,15 @@ export function prepareProviderAttempt(
     schemaName: request.schemaName,
     jsonSchema: request.jsonSchema,
   };
-  return async () =>
-    safeProviderOutcome(await adapter.generate(credential, outbound), request.model, known);
+  return async (timeoutCeilingMs = outbound.timeoutMs) =>
+    safeProviderOutcome(
+      await adapter.generate(credential, {
+        ...outbound,
+        timeoutMs: Math.min(outbound.timeoutMs, timeoutCeilingMs),
+      }),
+      request.model,
+      known,
+    );
 }
 
 export async function generateProviderText(
