@@ -280,6 +280,14 @@ export function articleView(row: KnowledgeArticleRecord): SupportKnowledgeArticl
     tags: [...row.tags],
     revision: row.revision,
     version: row.version,
+    ...(row.reviewSuggestion === undefined
+      ? {}
+      : {
+          reviewSuggestion: {
+            count: row.reviewSuggestion.count,
+            at: row.reviewSuggestion.at.toISOString(),
+          },
+        }),
     ...(row.reviewedAt === null
       ? {}
       : {

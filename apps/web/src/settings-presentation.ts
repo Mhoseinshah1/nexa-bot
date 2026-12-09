@@ -681,6 +681,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },
+  'support.knowledge.review_signal_threshold': {
+    title: 'web.setting_support_knowledge_review_signal_threshold',
+    description: 'web.setting_support_knowledge_review_signal_threshold_desc',
+    group: 'support',
+    control: { kind: 'integer' },
+  },
   'support.knowledge.auto_refresh': {
     title: 'web.setting_support_knowledge_auto_refresh',
     description: 'web.setting_support_knowledge_auto_refresh_desc',

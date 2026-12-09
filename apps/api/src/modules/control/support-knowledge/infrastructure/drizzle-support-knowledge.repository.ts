@@ -67,6 +67,7 @@ export interface KnowledgeArticleRecord {
   readonly version: number;
   readonly reviewedAt: Date | null;
   readonly reviewDueAt: Date | null;
+  readonly reviewSuggestion?: { readonly count: number; readonly at: Date };
   readonly reviewedRevision: number | null;
   readonly reviewIntervalDays: number | null;
   readonly candidateId: string | null;
@@ -424,6 +425,51 @@ export class DrizzleSupportKnowledgeRepository {
       .orderBy(desc(supportKnowledgeArticles.updatedAt), asc(supportKnowledgeArticles.id))
       .limit(limit);
     return rows.map(article);
+  }
+
+  /** Read accepted staff evidence for local comparison. This result never leaves the server. */
+  async articleReviewSources(
+    scope: ScopeContext,
+    articleIds: readonly string[],
+    cutoff: Date,
+    minimum: number,
+  ): Promise<readonly { id: string; body: string; at: Date }[]> {
+    if (articleIds.length === 0) return [];
+    const tenantId = requireTenantId(scope);
+    const ids = sql.join(
+      articleIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    );
+    const result = await this.db.execute<{ id: string; body: string; seen: string }>(sql`
+      WITH observed AS (
+        SELECT DISTINCT a.id, coalesce(outbound.id, message.id) AS source_id, outbound.id IS NOT NULL AS lane_source,
+               coalesce(outbound.body, message.text) AS body,
+               coalesce(outbound.resolved_at, message.sent_at) AS seen
+        FROM support_knowledge_articles a
+        JOIN support_learning_candidates k ON k.tenant_id = a.tenant_id AND k.related_article_id = a.id
+          AND k.state = 'PENDING' AND k.contradiction_flag AND k.body IS NOT NULL
+        JOIN support_learning_jobs j ON j.tenant_id = k.tenant_id AND j.candidate_id = k.id
+          AND j.state = 'DONE' AND j.outcome IN ('candidate_created','merged')
+        LEFT JOIN business_outbound_messages outbound ON outbound.tenant_id = j.tenant_id
+          AND outbound.conversation_id = j.conversation_id AND outbound.id = j.source_outbound_id
+          AND outbound.origin IN ('OPERATOR','ASSIST') AND outbound.state = 'DELIVERED'
+          AND outbound.body IS NOT NULL AND outbound.resolved_at >= ${cutoff.toISOString()}::timestamptz
+        LEFT JOIN business_messages message ON message.tenant_id = j.tenant_id
+          AND message.conversation_id = j.conversation_id AND message.id = j.source_message_id
+          AND message.origin = 'HUMAN' AND message.text IS NOT NULL AND message.deleted_at IS NULL
+          AND message.edited_at IS NULL AND message.sent_at >= ${cutoff.toISOString()}::timestamptz
+        WHERE a.tenant_id = ${tenantId}::uuid AND a.id IN (${ids}) AND a.state = 'APPROVED' AND a.enabled
+          AND j.updated_at >= ${cutoff.toISOString()}::timestamptz
+          AND coalesce(outbound.resolved_at, message.sent_at) >= a.updated_at
+      ), ranked AS (
+        SELECT id, body, seen,
+               count(*) OVER (PARTITION BY id) AS available,
+               row_number() OVER (PARTITION BY id ORDER BY seen DESC, lane_source, source_id) AS ordinal
+        FROM observed
+      )
+      SELECT id, body, seen::text FROM ranked WHERE available >= ${minimum} AND ordinal <= 30
+    `);
+    return result.rows.map(({ id, body, seen }) => ({ id, body, at: new Date(seen) }));
   }
 
   async findArticle(

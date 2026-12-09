@@ -289,6 +289,9 @@ export const supportKnowledgeArticleViewSchema = z.object({
   version: z.number().int().min(1),
   reviewedAt: z.iso.datetime().optional(),
   reviewDue: z.boolean().optional(),
+  reviewSuggestion: z
+    .object({ count: z.number().int().positive(), at: z.iso.datetime() })
+    .optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

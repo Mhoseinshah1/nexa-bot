@@ -32,15 +32,17 @@ function numberedSteps(body: string): readonly string[] {
 export function learningComparison(
   candidate: { readonly body: string; readonly category: SupportKnowledgeCategory },
   approved: readonly ComparisonArticle[],
+  additionalKnownApps: readonly string[] = [],
 ): SupportLearningComparison | null {
   const proposal = matchTerms(candidate.body);
   if (proposal.size < 5) return null;
-  const knownApps = new Set(
-    approved.flatMap((article) => {
+  const knownApps = new Set([
+    ...additionalKnownApps.map(normalizePersian),
+    ...approved.flatMap((article) => {
       const app = article.portableMetadata?.app;
       return app === undefined ? [] : [normalizePersian(app)];
     }),
-  );
+  ]);
   const body = normalizePersian(candidate.body);
   const namedApps = [...knownApps].filter((app) => {
     const literal = app.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');

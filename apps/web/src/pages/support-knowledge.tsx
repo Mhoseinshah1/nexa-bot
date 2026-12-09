@@ -448,7 +448,16 @@ export function SupportKnowledgePage({
             {t(KNOWLEDGE_STATE_LABELS[row.state])}
           </Badge>{' '}
           {!row.enabled && <Badge tone="neutral">{t('web.sk_disabled')}</Badge>}
-          {row.reviewDue && <Badge tone="warn">{t('web.sk_review_due')}</Badge>}
+          {row.reviewSuggestion ? (
+            <Badge tone="warn">
+              {t('web.sk_review_suggested').replace(
+                '{count}',
+                row.reviewSuggestion.count.toLocaleString('fa-IR'),
+              )}
+            </Badge>
+          ) : (
+            row.reviewDue && <Badge tone="warn">{t('web.sk_review_due')}</Badge>
+          )}
         </span>
       ),
     },

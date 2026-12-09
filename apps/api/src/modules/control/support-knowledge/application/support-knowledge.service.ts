@@ -4,6 +4,7 @@ import {
   portableKnowledgeExportFilterSchema,
   portableKnowledgeImportSchema,
   SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+  SUPPORT_KNOWLEDGE_REVIEW_SIGNAL_SETTING_KEY,
   portableKnowledgeSelectionSchema,
   supportKnowledgeMatchQuerySchema,
   errors,
@@ -141,7 +142,49 @@ export class SupportKnowledgeService {
     },
   ): Promise<readonly KnowledgeArticleRecord[]> {
     await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_VIEW_PERMISSION);
-    return this.deps.repository.listArticles(scope, filter, SUPPORT_KNOWLEDGE_LIMITS.articles);
+    const rows = await this.deps.repository.listArticles(
+      scope,
+      filter,
+      SUPPORT_KNOWLEDGE_LIMITS.articles,
+    );
+    const approved = rows.filter(({ state, enabled }) => state === 'APPROVED' && enabled);
+    if (approved.length === 0) return rows;
+    const threshold = await this.deps.settings.valueOf<number>(
+      scope,
+      SUPPORT_KNOWLEDGE_REVIEW_SIGNAL_SETTING_KEY,
+    );
+    const cutoff = new Date(this.deps.clock.now().getTime() - 14 * 86_400_000);
+    const sources = await this.deps.repository.articleReviewSources(
+      scope,
+      approved.map(({ id }) => id),
+      cutoff,
+      threshold,
+    );
+    const articles = new Map(approved.map((row) => [row.id, row]));
+    const apps = approved.flatMap((row) => {
+      const app = row.portableMetadata?.app;
+      return app === undefined ? [] : [app];
+    });
+    const suggestions = new Map<string, { count: number; at: Date }>();
+    for (const source of sources) {
+      const article = articles.get(source.id);
+      if (article === undefined || detectSensitive(source.body).length > 0) continue;
+      const comparison = learningComparison(
+        { body: source.body, category: article.category },
+        [article],
+        apps,
+      );
+      if (!comparison?.differentApp && !comparison?.differentSteps) continue;
+      const previous = suggestions.get(source.id);
+      const at = previous !== undefined && previous.at > source.at ? previous.at : source.at;
+      suggestions.set(source.id, { count: (previous?.count ?? 0) + 1, at });
+    }
+    return rows.map((row) => {
+      const suggestion = suggestions.get(row.id);
+      return suggestion === undefined || suggestion.count < threshold
+        ? row
+        : { ...row, reviewSuggestion: suggestion };
+    });
   }
 
   async revisions(

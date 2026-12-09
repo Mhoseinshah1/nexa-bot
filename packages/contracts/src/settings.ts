@@ -538,6 +538,8 @@ export const TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY =
  * `settings.destructive` (CRITICAL), which the owner role holds and an operator with only
  * `settings.edit` does not. A key here is one that widens what the installation will reach.
  */
+export const SUPPORT_KNOWLEDGE_REVIEW_SIGNAL_SETTING_KEY =
+  'support.knowledge.review_signal_threshold';
 export const SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY = 'support.knowledge.steps_import_enabled';
 export const SUPPORT_AI_TROUBLESHOOTING_STATE_KEY = 'support.ai.troubleshooting_state';
 export const SUPPORT_AI_TROUBLESHOOTING_STATES = ['OFF', 'SHADOW', 'ON'] as const;
@@ -562,6 +564,7 @@ export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   'tickets.auto_close_hours',
   'tickets.reopen_window_days',
   SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+  SUPPORT_KNOWLEDGE_REVIEW_SIGNAL_SETTING_KEY,
   OUTBOUND_PRIVATE_TARGETS_SETTING_KEY,
   // NEXA v096 PR-1: how far an import may depart from the plan the owner approved.
   LEGACY_IMPORT_DEMOTION_CAP_SETTING_KEYS.minServices,
@@ -1296,6 +1299,18 @@ export const SETTINGS = [
       'Allow imports with structured troubleshooting steps after every reader and the rollback target support them. Off by default.',
     schema: z.boolean(),
     defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: SUPPORT_KNOWLEDGE_REVIEW_SIGNAL_SETTING_KEY,
+    description:
+      'Distinct conflicting staff sources in 14 days needed to suggest an article review.',
+    schema: z.number().int().min(2).max(20),
+    defaultValue: 3,
     zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',

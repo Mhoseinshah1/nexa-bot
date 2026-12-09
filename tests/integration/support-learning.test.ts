@@ -285,14 +285,10 @@ describe('controlled learning (TB8)', () => {
     await ctx?.close();
   });
 
-  async function pendingCandidate() {
-    const { conversationId } = await conversationWithReply(
-      scopeA,
-      BOT,
-      support,
-      '7000001',
-      'سلام. لینک را از «سرویس‌های من» کپی کنید و در v2rayNG با + وارد کنید.',
-    );
+  async function pendingCandidate(
+    text = 'سلام. لینک را از «سرویس‌های من» کپی کنید و در v2rayNG با + وارد کنید.',
+  ) {
+    const { conversationId } = await conversationWithReply(scopeA, BOT, support, '7000001', text);
     await handBack(scopeA, support, conversationId);
     expect(await jobCount()).toBe(1);
     await loop.tick();
@@ -1099,6 +1095,102 @@ describe('controlled learning (TB8)', () => {
       });
     },
   );
+
+  it('suggests a review from distinct current staff replies without changing the published article', async () => {
+    const c = ctx.container;
+    const step = 'در تنظیمات برنامه پروتکل TCP را انتخاب کنید.';
+    const body = `تنظیمات اتصال را برای خطای NXDOMAIN در این برنامه بررسی کنید.\n۱. ${step}`;
+    const conflicting = body.replace('TCP', 'UDP');
+    const importSetting = 'support.knowledge.steps_import_enabled';
+    const importEnabled = await c.settingsService.get(tenantA, owner, importSetting);
+    await c.settingsService.set(tenantA, owner, {
+      key: importSetting,
+      value: true,
+      expectedVersion: importEnabled.version,
+      idempotencyKey: key('steps'),
+    });
+    await c.supportKnowledge.importDrafts(tenantA, owner, {
+      document: {
+        version: 1,
+        articles: [
+          {
+            externalId: 'stale-review-fixture',
+            content: { title: 'راهنمای بررسی اتصال', body, category: 'CONNECTION', tags: [] },
+            metadata: {
+              automation: 'AUTOMATIC',
+              errorSignatures: ['NXDOMAIN'],
+              steps: [{ no: 1, text: step }],
+            },
+          },
+        ],
+      },
+      rows: [0],
+      idempotencyKey: key('suggest-article'),
+    });
+    const [draft] = await c.supportKnowledge.listArticles(tenantA, owner, { state: 'DRAFT' });
+    const published = await c.supportKnowledge.publishArticle(tenantA, owner, draft!.id, {
+      expectedVersion: draft!.version,
+      idempotencyKey: key('publish-steps'),
+    });
+    const created = published.enabled
+      ? published
+      : await c.supportKnowledge.setEnabled(tenantA, owner, published.id, {
+          expectedVersion: published.version,
+          idempotencyKey: key('enable-steps'),
+          enabled: true,
+        });
+    const { candidate } = await pendingCandidate(conflicting);
+    const db = c.database.db;
+    await db.execute(
+      sql`UPDATE support_learning_candidates SET related_article_id = ${created.id}, contradiction_flag = true WHERE id = ${candidate.id}`,
+    );
+    async function read() {
+      return (await c.supportKnowledge.listArticles(tenantA, owner, {})).find(
+        (entry) => entry.id === created.id,
+      );
+    }
+    expect((await read())?.reviewSuggestion).toBeUndefined();
+    // Replayed work on the same Telegram source does not add a vote.
+    await db.execute(sql`
+      INSERT INTO support_learning_jobs
+        (id, tenant_id, conversation_id, source_outbound_id, trigger, idempotency_key, state, outcome, candidate_id)
+      SELECT ${c.ids.uuid()}, tenant_id, conversation_id, source_outbound_id, 'HANDBACK',
+             ${key('same-advice')}, 'DONE', 'merged', candidate_id
+      FROM support_learning_jobs WHERE candidate_id = ${candidate.id} LIMIT 1
+    `);
+    for (const chat of ['7000081', '7000082', '7000083']) {
+      const staff = await conversationWithReply(
+        scopeA,
+        BOT,
+        support,
+        chat,
+        chat === '7000082' ? body : conflicting,
+      );
+      await db.execute(sql`
+        INSERT INTO support_learning_jobs
+          (id, tenant_id, conversation_id, source_outbound_id, trigger, idempotency_key, state, outcome, candidate_id)
+        VALUES (${c.ids.uuid()}, ${tenantA.tenantId}, ${staff.conversationId}, ${staff.outboundId}, 'HANDBACK',
+          ${key('new-advice')}, 'DONE', 'merged', ${candidate.id})
+      `);
+      if (chat !== '7000083') expect((await read())?.reviewSuggestion).toBeUndefined();
+    }
+    expect(await read()).toMatchObject({
+      state: 'APPROVED',
+      enabled: true,
+      revision: created.revision,
+      version: created.version,
+      reviewSuggestion: { count: 3, at: expect.any(Date) },
+    });
+    const settingKey = 'support.knowledge.review_signal_threshold';
+    const current = await c.settingsService.get(tenantA, owner, settingKey);
+    await c.settingsService.set(tenantA, owner, {
+      key: settingKey,
+      value: 4,
+      expectedVersion: current.version,
+      idempotencyKey: key('threshold'),
+    });
+    expect((await read())?.reviewSuggestion).toBeUndefined();
+  });
 
   it('the retention purges the title, body, rationale and tags of candidates never approved', async () => {
     const { candidate } = await pendingCandidate();
