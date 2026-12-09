@@ -53,10 +53,20 @@ export function learningComparison(
   });
   const candidateSteps = numberedSteps(candidate.body);
   const platform = knowledgePlatformInText(candidate.body);
+  const fromStaffReply = candidate.category === null;
+  let conflicts = 0;
   let best: { readonly result: SupportLearningComparison; readonly score: number } | null = null;
   for (const article of approved) {
     const sameError = matchingErrorSignature(article, candidate.body) !== undefined;
     if (candidate.category !== null && article.category !== candidate.category && !sameError)
+      continue;
+    const articlePlatform = article.portableMetadata?.platform;
+    if (
+      fromStaffReply &&
+      platform !== undefined &&
+      articlePlatform !== undefined &&
+      platform !== articlePlatform
+    )
       continue;
     const known = matchTerms(article.body);
     let shared = 0;
@@ -70,13 +80,15 @@ export function learningComparison(
       namedApps[0] !== normalizePersian(articleApp) &&
       overlap >= 0.4;
     const oldSteps = article.portableMetadata?.steps;
-    const differentSteps =
+    const comparableSteps =
       overlap >= 0.4 &&
-      (sameError || (platform !== undefined && platform === article.portableMetadata?.platform)) &&
+      (sameError || (platform !== undefined && platform === articlePlatform)) &&
       oldSteps !== undefined &&
       oldSteps.length > 0 &&
       oldSteps.length === candidateSteps.length &&
-      oldSteps.every(({ no }, index) => no === index + 1) &&
+      oldSteps.every(({ no }, index) => no === index + 1);
+    const differentSteps =
+      comparableSteps &&
       oldSteps.some(
         ({ text }, index) =>
           normalizePersian(text)
@@ -84,7 +96,21 @@ export function learningComparison(
             .replace(/[.!؟?]+$/u, '')
             .trim() !== candidateSteps[index],
       );
-    if (!differentApp && !differentSteps && overlap < 0.8) continue;
+    if (fromStaffReply) {
+      // Staff may be following a separate approved guide for the same error.
+      const compatibleApp =
+        articleApp === undefined ||
+        namedApps.length === 0 ||
+        (namedApps.length === 1 && namedApps[0] === normalizePersian(articleApp));
+      if (
+        compatibleApp &&
+        (body.trim() === normalizePersian(article.body).trim() ||
+          (overlap >= 0.8 && comparableSteps && !differentSteps))
+      )
+        return null;
+      if (!differentApp && !differentSteps) continue;
+      conflicts += 1;
+    } else if (!differentApp && !differentSteps && overlap < 0.8) continue;
     const score = overlap + (differentApp || differentSteps ? 1 : 0);
     if (best === null || score > best.score) {
       best = {
@@ -99,5 +125,5 @@ export function learningComparison(
       };
     }
   }
-  return best?.result ?? null;
+  return fromStaffReply && conflicts !== 1 ? null : (best?.result ?? null);
 }

@@ -79,6 +79,25 @@ describe('read-only learning comparison', () => {
     }
   });
 
+  it('does not count a staff reply already covered by another approved guide', () => {
+    const alternate = {
+      ...ios,
+      body: body.replace('v2rayNG', 'Streisand'),
+      portableMetadata: { ...ios.portableMetadata, errorSignatures: ['NXDOMAIN'] },
+    };
+    const source = { body: alternate.body, category: null };
+    expect(learningComparison(source, [android], ['Streisand'])).toMatchObject({
+      articleId: android.id,
+      differentApp: true,
+    });
+    for (const guides of [
+      [android, alternate],
+      [alternate, android],
+    ]) {
+      expect(learningComparison(source, guides)).toBeNull();
+    }
+  });
+
   it('does not infer a lesson from short or unrelated text', () => {
     expect(
       learningComparison({ body: 'خطای نامشخص', category: android.category }, [android]),
