@@ -1,0 +1,133 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DrizzleUnitOfWork } from '../../apps/api/src/infrastructure/persistence/unit-of-work';
+import { UNGATED } from '../../apps/api/src/infrastructure/persistence/write-gate';
+import {
+  DrizzleSupportTroubleshootingRepository,
+  type TroubleshootingThread,
+} from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository';
+import { AudienceFixtures } from './audience-fixtures';
+import { createTestContext, SEED_IDS, tenantA, tenantB, type TestContext } from './harness';
+
+describe('durable troubleshooting service selection', () => {
+  let ctx: TestContext;
+  let uow: DrizzleUnitOfWork;
+  let fixture: AudienceFixtures;
+  let customerId: string;
+  let thread: TroubleshootingThread;
+  let panelId: string;
+  const repo = new DrizzleSupportTroubleshootingRepository();
+
+  beforeAll(async () => {
+    ctx = await createTestContext();
+    uow = new DrizzleUnitOfWork(ctx.applicationDatabase.db, UNGATED);
+  }, 120_000);
+  beforeEach(async () => {
+    await ctx.reset();
+    fixture = new AudienceFixtures(ctx, SEED_IDS.tenantA);
+    customerId = await fixture.customer({ telegramUserId: '791001' });
+    panelId = await fixture.panel();
+    const connectionId = randomUUID();
+    thread = { channel: 'BUSINESS', threadId: randomUUID(), customerId, epoch: 1 };
+    const db = ctx.container.database.db;
+    await db.execute(sql`
+      INSERT INTO telegram_business_connections
+        (id, tenant_id, bot_instance_id, connection_id, owner_telegram_user_id, owner_user_chat_id,
+         is_enabled, rights, connected_at, last_confirmed_at)
+      VALUES (${connectionId}, ${SEED_IDS.tenantA}, ${SEED_IDS.botA1}, ${connectionId},
+              '501001', '501001', true, ARRAY['can_reply'], now(), now())
+    `);
+    await db.execute(sql`
+      INSERT INTO business_conversations
+        (id, tenant_id, bot_instance_id, owner_telegram_user_id, chat_id, connection_row_id,
+         peer_telegram_user_id, customer_id, control_epoch)
+      VALUES (${thread.threadId}, ${SEED_IDS.tenantA}, ${SEED_IDS.botA1}, '501001',
+              '791001', ${connectionId}, '791001', ${customerId}, ${thread.epoch})
+    `);
+  });
+  afterAll(async () => ctx?.close());
+
+  it('shows only owned real labels, pages choices, and fences replays and other tenants', async () => {
+    const stranger = await fixture.customer({ telegramUserId: '791002' });
+    await fixture.service({ customerId: stranger, panelId });
+    for (let n = 0; n < 6; n += 1) {
+      const serviceId = await fixture.service({
+        customerId,
+        panelId,
+        state: n === 1 ? 'EXPIRED' : 'ACTIVE',
+        ...(n === 2 ? { orderPurpose: 'TRIAL' } : {}),
+      });
+      if (n === 3) {
+        await ctx.container.database.db.execute(sql`
+          UPDATE services SET traffic_used_bytes = traffic_limit_bytes, usage_synced_at = now()
+          WHERE id = ${serviceId}
+        `);
+      }
+    }
+    const id = randomUUID();
+    const now = new Date();
+    expect(await uow.run(tenantA, (tx) => repo.open(tenantA, thread, id, now, tx))).not.toBeNull();
+    const page = await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, now, tx));
+    expect(page?.choices).toHaveLength(5);
+    expect(page?.choices.map((one) => one.status)).toEqual(
+      expect.arrayContaining(['EXHAUSTED', 'EXPIRED']),
+    );
+    expect(page?.choices.some((one) => one.trial)).toBe(true);
+    expect(page?.choices.every((one) => one.label.startsWith('nx') && one.plan === 'plan')).toBe(
+      true,
+    );
+    expect(page?.cursor).not.toBeNull();
+    const next = await uow.run(tenantA, (tx) =>
+      repo.offer(tenantA, thread, id, now, tx, page!.cursor!),
+    );
+    expect(next?.choices).toHaveLength(1);
+    const old = { challenge: page!.challenge!, number: 1 };
+    expect(await uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, old, now, tx))).toBe(
+      false,
+    );
+    const choice = { challenge: next!.challenge!, number: 1 };
+    expect(await uow.run(tenantB, (tx) => repo.choose(tenantB, thread, id, choice, now, tx))).toBe(
+      false,
+    );
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.choose(tenantA, { ...thread, customerId: stranger }, id, choice, now, tx),
+      ),
+    ).toBe(false);
+    const attempts = await Promise.all(
+      Array.from({ length: 2 }, () =>
+        uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, choice, now, tx)),
+      ),
+    );
+    expect(attempts.sort()).toEqual([false, true]);
+    const selected = await uow.run(tenantA, (tx) => repo.selectedService(tenantA, thread, id, tx));
+    expect(selected?.state).toBe('ACTIVE');
+  });
+
+  it('returns no selection for an empty list, and expires a choice on the control epoch boundary', async () => {
+    const id = randomUUID();
+    const now = new Date();
+    await uow.run(tenantA, (tx) => repo.open(tenantA, thread, id, now, tx));
+    expect(await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, now, tx))).toEqual({
+      challenge: null,
+      choices: [],
+      cursor: null,
+    });
+    await fixture.service({ customerId, panelId });
+    const page = await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, now, tx));
+    expect(page?.choices).toHaveLength(1);
+    const expires = new Date(now.getTime() + 600_001);
+    const choice = { challenge: page!.challenge!, number: 1 };
+    expect(
+      await uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, choice, expires, tx)),
+    ).toBe(false);
+    await ctx.container.database.db.execute(sql`
+      UPDATE business_conversations SET control_epoch = control_epoch + 1 WHERE id = ${thread.threadId}
+    `);
+    expect(await uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, choice, now, tx))).toBe(
+      false,
+    );
+    expect(await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, now, tx))).toBeNull();
+  });
+});

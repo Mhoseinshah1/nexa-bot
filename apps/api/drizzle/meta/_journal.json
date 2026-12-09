@@ -2647,6 +2647,13 @@
       "when": 1796779703701,
       "tag": "0377_support_ai_budget_reconciliation",
       "breakpoints": true
+    },
+    {
+      "idx": 378,
+      "version": "7",
+      "when": 1796780431008,
+      "tag": "0378_support_troubleshooting_episodes",
+      "breakpoints": true
     }
   ]
 }

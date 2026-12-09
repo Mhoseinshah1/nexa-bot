@@ -227,6 +227,11 @@ export interface SupportAssistServiceDeps {
   readonly scopeActivity: ScopeActivityReader;
   readonly clock: Clock;
   readonly ids: IdGenerator;
+  readonly purgeTroubleshooting?: (
+    scope: ScopeContext,
+    cutoff: Date,
+    tx: TransactionScope,
+  ) => Promise<number>;
 }
 
 /**
@@ -626,6 +631,7 @@ export class SupportAssistService {
     return this.deps.uow.run(scope, async (tx) => {
       // A stopped tenant is a pass that did nothing (the TB2 lane's rule, retention included).
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 0;
+      await this.deps.purgeTroubleshooting?.(scope, cutoff, tx);
       return this.deps.jobs.purgeText(scope, cutoff, now, 500, tx);
     });
   }
