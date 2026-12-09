@@ -127,7 +127,7 @@ export interface BusinessConnectionRepository {
   ): Promise<readonly BusinessConnectionRecord[]>;
 
   /** This bot's own Telegram id (`bot_instances.telegram_bot_id`), or null when not yet read. */
-  ownBotId(scope: ScopeContext, botInstanceId: string): Promise<string | null>;
+  ownBotId(scope: ScopeContext, botInstanceId: string, tx?: unknown): Promise<string | null>;
 }
 
 /** The two Telegram calls TB1 makes, behind the bot's own token. */

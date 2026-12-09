@@ -220,6 +220,7 @@ export interface PaymentCheckFact {
   readonly stateLabel: string;
   readonly createdAt: Date;
   readonly provisioningState?: 'PENDING_PROVISION' | 'UNRECONCILED';
+  readonly telegramDeliveryConfirmed?: boolean;
   readonly purchase?: {
     readonly plan: string;
     readonly traffic: string;

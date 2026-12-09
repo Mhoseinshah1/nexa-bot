@@ -91,6 +91,20 @@ describe('CachedTenantPresentationReader', () => {
     expect((await h.reader.presentationFor(scopeA)).calendar).toBe('jalali');
   });
 
+  it('uses the supplied transaction on a cache miss without caching uncommitted presentation', async () => {
+    const transaction = {};
+    const reader = new CachedTenantPresentationReader(
+      {
+        findById: async (id, tx) =>
+          tenantRow(id, tx === transaction ? 'Asia/Dubai' : 'Asia/Tehran', 'gregorian'),
+      },
+      new FixedClock(new Date('2026-09-24T18:30:00Z')),
+    );
+
+    expect((await reader.presentationFor(scopeA, transaction)).timezone).toBe('Asia/Dubai');
+    expect((await reader.presentationFor(scopeA)).timezone).toBe('Asia/Tehran');
+  });
+
   it('falls back to the default for a tenant that is not there, and does not remember the miss', async () => {
     const h = harness();
     const missing: ScopeContext = {

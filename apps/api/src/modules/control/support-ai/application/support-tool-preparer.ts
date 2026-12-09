@@ -97,8 +97,9 @@ export class SupportToolPreparer {
     scope: ScopeContext,
     labelKey: string,
     target: { readonly url: string } | { readonly callbackData: string },
+    tx?: TransactionScope,
   ): Promise<BusinessOutboundButton | null> {
-    const label = await this.render(scope, labelKey);
+    const label = await this.render(scope, labelKey, {}, tx);
     if (label === null) return null;
     return {
       label: label.slice(0, 64),
@@ -118,6 +119,7 @@ export class SupportToolPreparer {
     plan: Exclude<ActionPlan, { kind: 'none' } | { kind: 'refused' }>,
     botUsername: string | null,
     customerText: string | null = null,
+    tx?: TransactionScope,
   ): Promise<PreparedTool | null> {
     const reader = this.deps.reader;
     if (reader === undefined) return null;
@@ -125,13 +127,18 @@ export class SupportToolPreparer {
     switch (plan.kind) {
       case 'subscription_link': {
         if (customerId === null) return null;
-        const subscription = await reader.subscriptionOf(scope, customerId, plan.serviceId);
+        const subscription = await reader.subscriptionOf(scope, customerId, plan.serviceId, tx);
         if (subscription === null) return null;
         if (subscription.link !== null) {
-          const extra = await this.render(scope, keys.subscriptionLink, {
-            service: subscription.username,
-            link: subscription.link,
-          });
+          const extra = await this.render(
+            scope,
+            keys.subscriptionLink,
+            {
+              service: subscription.username,
+              link: subscription.link,
+            },
+            tx,
+          );
           if (extra === null) return null;
           return {
             toolAction: 'SEND_SUBSCRIPTION_LINK',
@@ -148,10 +155,20 @@ export class SupportToolPreparer {
         }
         // R11 A4 «فقط فایل»: never the link — the bot's service card, where «فایل‌ها» sends them.
         if (!subscription.filesOnly || botUsername === null) return null;
-        const extra = await this.render(scope, keys.filesInBot, { service: subscription.username });
-        const button = await this.button(scope, keys.buttonServiceInBot, {
-          url: deepLinkUrl(botUsername, 'service', plan.serviceId),
-        });
+        const extra = await this.render(
+          scope,
+          keys.filesInBot,
+          { service: subscription.username },
+          tx,
+        );
+        const button = await this.button(
+          scope,
+          keys.buttonServiceInBot,
+          {
+            url: deepLinkUrl(botUsername, 'service', plan.serviceId),
+          },
+          tx,
+        );
         if (extra === null || button === null) return null;
         return {
           toolAction: 'SEND_SUBSCRIPTION_LINK',
@@ -249,23 +266,38 @@ export class SupportToolPreparer {
   async paymentReviewGuidance(
     scope: ScopeContext,
     payment: PaymentCheckFact,
+    tx?: TransactionScope,
   ): Promise<string | null> {
     const estimate = payment.reviewEstimate;
     if (estimate === undefined) return null;
     const elapsed = this.deps.clock.now().getTime() - estimate.startedAt.getTime();
     if (!Number.isFinite(elapsed) || elapsed < 0) return null;
     if (elapsed > estimate.minutes * 60_000) {
-      return this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentReviewExceeded);
+      return this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentReviewExceeded, {}, tx);
     }
-    return this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentReviewEstimate, {
-      minutes: new Intl.NumberFormat('fa-IR').format(estimate.minutes),
-    });
+    return this.render(
+      scope,
+      SUPPORT_AI_TEMPLATE_KEYS.paymentReviewEstimate,
+      {
+        minutes: new Intl.NumberFormat('fa-IR').format(estimate.minutes),
+      },
+      tx,
+    );
   }
 
-  async paymentRefundLines(scope: ScopeContext, payment: PaymentCheckFact): Promise<string[]> {
+  async paymentRefundLines(
+    scope: ScopeContext,
+    payment: PaymentCheckFact,
+    tx?: TransactionScope,
+  ): Promise<string[]> {
     const lines: string[] = [];
     for (const refund of payment.refunds ?? []) {
-      const line = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentRefundStatus, refund);
+      const line = await this.render(
+        scope,
+        SUPPORT_AI_TEMPLATE_KEYS.paymentRefundStatus,
+        refund,
+        tx,
+      );
       if (line !== null) lines.push(line);
     }
     return lines;

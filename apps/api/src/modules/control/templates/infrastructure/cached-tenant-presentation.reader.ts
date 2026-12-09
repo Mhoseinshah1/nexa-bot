@@ -20,9 +20,9 @@ interface CacheEntry {
  * tenant's calendar change can take to reach its messages; the clock is the injected
  * port, so a test can move time rather than wait for it.
  *
- * The read goes through the repository's own connection rather than the caller's
- * transaction: the row is presentation, not business state, and holding a render's
- * lookup inside a money transaction would only widen what that transaction waits on.
+ * A cache miss uses the caller's transaction when provided, so rendering never waits
+ * for another pool connection while holding one. Only committed standalone reads populate
+ * the shared cache.
  * A `SystemContext` has no tenant to ask and receives the product default.
  */
 export class CachedTenantPresentationReader implements TenantPresentationReader {
@@ -33,14 +33,17 @@ export class CachedTenantPresentationReader implements TenantPresentationReader 
     private readonly clock: Clock,
   ) {}
 
-  async presentationFor(scope: ScopeContext, _tx?: unknown): Promise<TemplatePresentation> {
+  async presentationFor(scope: ScopeContext, tx?: unknown): Promise<TemplatePresentation> {
     if (isSystemContext(scope)) return DEFAULT_TEMPLATE_PRESENTATION;
 
     const now = this.clock.now().getTime();
     const cached = this.cache.get(scope.tenantId);
     if (cached !== undefined && now < cached.staleAt) return cached.presentation;
 
-    const tenant = await this.tenants.findById(scope.tenantId);
+    const tenant =
+      tx === undefined
+        ? await this.tenants.findById(scope.tenantId)
+        : await this.tenants.findById(scope.tenantId, tx);
     // A scope naming a tenant that is not there is a caller's defect the write path
     // reports elsewhere; a render is not the place to fail, and the miss is not
     // remembered, so the row is found as soon as it exists.
@@ -50,7 +53,9 @@ export class CachedTenantPresentationReader implements TenantPresentationReader 
       timezone: tenant.displayTimezone,
       calendar: tenant.calendar,
     };
-    this.cache.set(scope.tenantId, { presentation, staleAt: now + PRESENTATION_CACHE_TTL_MS });
+    if (tx === undefined) {
+      this.cache.set(scope.tenantId, { presentation, staleAt: now + PRESENTATION_CACHE_TTL_MS });
+    }
     return presentation;
   }
 }
