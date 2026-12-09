@@ -7,6 +7,7 @@ import {
 import { supportAiBudgetDay } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget.port';
 import { SupportAiBudgetAttemptService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget-attempt.service';
 import {
+  SUPPORT_AI_STANDARD_OPENAI_MODEL,
   SUPPORT_AI_TECHNICAL_OPENAI_MODEL,
   SupportAiRuntimeBudget,
 } from '../../apps/api/src/modules/control/support-ai/application/support-ai-runtime-budget';
@@ -211,8 +212,43 @@ describe('Support AI cost reservations', () => {
         automatic: true,
         technical: true,
       });
+    const standard = () =>
+      budget.run(
+        tenantA,
+        { provider: 'OPENAI', model: SUPPORT_AI_STANDARD_OPENAI_MODEL },
+        deadline(),
+        async () => true,
+        completeTechnical,
+        { automatic: true },
+      );
     expect(await technical()).toEqual({ kind: 'PRICE_MISSING' });
     await configure(SUPPORT_AI_TECHNICAL_ROUTE_KEY, true);
+    await c.database.db.execute(sql`
+      INSERT INTO support_ai_model_prices
+        (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million,
+         long_prompt_threshold, long_input_micros_per_million, long_output_micros_per_million)
+      VALUES (${randomUUID()}, 'OPENAI', ${technicalStep.model}, '2026-03-20', 0, 0, 272000, 0, 0),
+             (${randomUUID()}, 'OPENAI', ${SUPPORT_AI_STANDARD_OPENAI_MODEL}, '2026-03-20', 0, 0, NULL, NULL, NULL)
+    `);
+    expect(await technical()).toEqual({ kind: 'PRICE_MISSING' });
+    expect(await standard()).toEqual({ kind: 'PRICE_MISSING' });
+    await c.database.db.execute(sql`
+      INSERT INTO support_ai_model_prices
+        (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million,
+         cached_input_micros_per_million, long_prompt_threshold, long_input_micros_per_million,
+         long_output_micros_per_million, long_cached_input_micros_per_million)
+      VALUES (${randomUUID()}, 'OPENAI', ${technicalStep.model}, '2026-03-21', 1000, 1000, 0, 272000, 2000, 1500, 0),
+             (${randomUUID()}, 'OPENAI', ${SUPPORT_AI_STANDARD_OPENAI_MODEL}, '2026-03-21', 1000, 1000, 0, NULL, NULL, NULL, NULL)
+    `);
+    expect(await technical()).toEqual({ kind: 'PRICE_MISSING' });
+    expect(await standard()).toEqual({ kind: 'PRICE_MISSING' });
+    await c.database.db.execute(sql`
+      INSERT INTO support_ai_model_prices
+        (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million,
+         long_prompt_threshold, long_input_micros_per_million, long_output_micros_per_million)
+      VALUES (${randomUUID()}, 'OPENAI', ${SUPPORT_AI_STANDARD_OPENAI_MODEL}, '2026-03-22', 1000, 1000, 272000, 0, 0)
+    `);
+    expect(await standard()).toEqual({ kind: 'PRICE_MISSING' });
     await c.database.db.execute(sql`
       INSERT INTO support_ai_model_prices
         (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)

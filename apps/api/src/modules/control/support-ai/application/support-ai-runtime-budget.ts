@@ -52,8 +52,8 @@ function includesTechnicalLongPromptRate(rate: ProviderPriceRates): boolean {
     tier.rates.inputMicrosPerMillion >= rate.inputMicrosPerMillion * 2n &&
     tier.rates.outputMicrosPerMillion * 2n >= rate.outputMicrosPerMillion * 3n &&
     (tier.rates.cachedInputMicrosPerMillion === null ||
-      rate.cachedInputMicrosPerMillion === null ||
-      tier.rates.cachedInputMicrosPerMillion >= rate.cachedInputMicrosPerMillion * 2n)
+      (rate.cachedInputMicrosPerMillion !== null &&
+        tier.rates.cachedInputMicrosPerMillion >= rate.cachedInputMicrosPerMillion * 2n))
   );
 }
 
@@ -132,6 +132,12 @@ export class SupportAiRuntimeBudget {
       root.status !== 'ACTIVE' ||
       tenant.status !== 'ACTIVE' ||
       price === null ||
+      ((technical || mini) &&
+        (price.rate.inputMicrosPerMillion <= 0n ||
+          price.rate.outputMicrosPerMillion <= 0n ||
+          (price.rate.cachedInputMicrosPerMillion !== null &&
+            price.rate.cachedInputMicrosPerMillion <= 0n))) ||
+      (mini && price.rate.longPrompt !== null) ||
       (technical && !includesTechnicalLongPromptRate(price.rate))
     )
       return { kind: 'PRICE_MISSING' } as const;
