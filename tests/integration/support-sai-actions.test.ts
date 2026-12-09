@@ -116,6 +116,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     feedback: boolean;
     followupInvite?: boolean;
     paymentSelection?: boolean;
+    paymentDispatchChecks?: boolean;
   };
   let trialEligible: boolean;
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
@@ -1659,6 +1660,66 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[1]?.text).not.toContain('نتیجهٔ پیگیری:');
   });
 
+  it('hands off verified TonPays delay that crosses the estimate before the outbound stamp', async () => {
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    async function set(settingKey: string, value: number | boolean) {
+      const current = await c.settingsService.get(tenantA, owner, settingKey);
+      await c.settingsService.set(tenantA, owner, {
+        key: settingKey,
+        value,
+        expectedVersion: current.version,
+        idempotencyKey: key('setting'),
+      });
+    }
+    await set('support.ai.actions_enabled', true);
+    await set('support.ai.payment_dispatch_checks', true);
+    await set(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 30);
+    tools = { actions: true, label: false, feedback: true, paymentDispatchChecks: true };
+    await payment({
+      state: 'PENDING',
+      code: 'TNP23456',
+      gateway: 'TONPAYS_TELEGRAM',
+      receiptAgeMinutes: 3,
+    });
+    const conversationId = await turn('وضعیت پرداخت با کد پیگیری TNP23456 چیست؟', {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    expect(await outcomes(conversationId)).toEqual(['sent']);
+    await set(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 1);
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 912,
+      sentAt: null,
+    });
+    try {
+      await c.businessOutboundLoop.tick();
+      await c.businessOutboundLoop.tick();
+      expect(send.mock.calls.every((args) => !JSON.stringify(args).includes('TNP23456'))).toBe(
+        true,
+      );
+    } finally {
+      send.mockRestore();
+    }
+    expect(await conversation(conversationId)).toMatchObject({
+      state: 'HANDOFF_REQUIRED',
+      handoffKind: 'HARD',
+      handoffReason: 'HANDOFF_TOPIC',
+    });
+    expect(await lastEscalation(conversationId)).toMatchObject({
+      summary: expect.stringMatching(/TONPAYS_REVIEW_OVERDUE.*TNP23456.* · 1$/u),
+    });
+    const [count] = (
+      await db().execute(sql`
+      SELECT count(*)::int AS count FROM business_conversation_escalations WHERE conversation_id = ${conversationId}
+    `)
+    ).rows;
+    expect(count).toEqual({ count: 1 });
+  });
+
   it('hard-holds a TonPays review that the gateway sweep left unknown', async () => {
     await db().execute(sql`
       INSERT INTO payment_gateways (tenant_id, provider, status, display_name)
@@ -1817,6 +1878,89 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     },
   );
 
+  it.each(['unchanged', 'expired', 'changed'])(
+    'checks the queued Business payment menu before exposing any code (%s)',
+    async (change) => {
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      for (const settingKey of [
+        'support.ai.actions_enabled',
+        'support.ai.payment_dispatch_checks',
+      ]) {
+        const current = await c.settingsService.get(tenantA, owner, settingKey);
+        await c.settingsService.set(tenantA, owner, {
+          key: settingKey,
+          value: true,
+          expectedVersion: current.version,
+          idempotencyKey: key('setting'),
+        });
+      }
+      tools = { actions: true, label: false, feedback: true, paymentDispatchChecks: true };
+      const other = await fixtures.customer({ telegramUserId: STRANGER });
+      await payment({ owner: other, state: 'PENDING', code: 'XTH23456' });
+      const first = await payment({ state: 'PENDING', code: 'FVD23456' });
+      await payment({ state: 'FAILED', code: 'TNP23456' });
+      const id = await turn('وضعیت پرداخت من چیه؟', {
+        ...reply,
+        topic: 'PAYMENT_STATUS',
+        factRefs: [],
+        action: { kind: 'PAYMENT_STATUS', target: '' },
+      });
+      const proof = await db().execute(sql`
+        SELECT payment_dispatch_proof FROM support_ai_jobs
+        WHERE conversation_id = ${id} AND kind = 'AUTO_DECISION'
+      `);
+      expect(proof.rows).toEqual([
+        { payment_dispatch_proof: { version: 1, kind: 'PAYMENT_OPTIONS', customerId } },
+      ]);
+      if (change === 'expired') {
+        const expires = new Date(Date.now() - 1_000).toISOString();
+        await db().execute(sql`
+          UPDATE support_ai_jobs SET payment_choice = jsonb_set(
+            payment_choice, '{expiresAt}', to_jsonb(${expires}::text)
+          ) WHERE conversation_id = ${id}
+        `);
+      }
+      if (change === 'changed') {
+        await db().execute(
+          sql`UPDATE payments SET state = 'FAILED', resolved_at = NOW() WHERE id = ${first}`,
+        );
+      }
+      const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+        outcome: 'DELIVERED',
+        messageId: 912,
+        sentAt: null,
+      });
+      try {
+        await c.businessOutboundLoop.tick();
+        if (change === 'unchanged') {
+          expect(send).toHaveBeenCalledOnce();
+          expect(JSON.stringify(send.mock.calls)).toMatch(/FVD23456/u);
+          expect(JSON.stringify(send.mock.calls)).toMatch(/TNP23456/u);
+          expect(JSON.stringify(send.mock.calls)).not.toMatch(/XTH23456/u);
+        } else {
+          expect(JSON.stringify(send.mock.calls)).not.toMatch(/FVD23456|TNP23456|XTH23456/u);
+        }
+      } finally {
+        send.mockRestore();
+      }
+      expect(
+        (
+          await db().execute(sql`SELECT state FROM business_outbound_messages
+        WHERE conversation_id = ${id} AND origin = 'AUTO'`)
+        ).rows,
+      ).toEqual([{ state: change === 'unchanged' ? 'DELIVERED' : 'SUPERSEDED' }]);
+      await c.supportAssist.purgeExpired(scopeA, new Date(Date.now() + 11 * 60_000));
+      expect(
+        (
+          await db().execute(sql`SELECT payment_choice IS NULL AS "choiceCleared",
+        payment_dispatch_proof::text AS "proof"
+        FROM support_ai_jobs WHERE conversation_id = ${id} AND kind = 'AUTO_DECISION'`)
+        ).rows,
+      ).toEqual([{ choiceCleared: true, proof: 'null' }]);
+    },
+  );
+
   it('pages older scoped payment choices and selects one without a new model call', async () => {
     await configure({ maxOutputChars: 200 });
     const codes = Array.from('23456789ABCD', (suffix) => `PAG2345${suffix}`);
@@ -1951,6 +2095,165 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     },
   );
 
+  it.each(['unchanged', 'changed refund', 'revoked switch', 'altered keyboard'])(
+    'checks exact Business refund facts against the actual outbound stamp (%s)',
+    async (change) => {
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      async function writeSetting(settingKey: string, value: boolean) {
+        const current = await c.settingsService.get(tenantA, owner, settingKey);
+        await c.settingsService.set(tenantA, owner, {
+          key: settingKey,
+          value,
+          expectedVersion: current.version,
+          idempotencyKey: key('setting'),
+        });
+      }
+      await writeSetting('support.ai.actions_enabled', true);
+      await writeSetting('support.ai.payment_dispatch_checks', true);
+      tools = { actions: true, label: false, feedback: true, paymentDispatchChecks: true };
+      const service = await liveService();
+      const paymentId = await payment({
+        state: 'CONFIRMED',
+        orderId: service.orderId,
+        code: 'RFD23456',
+      });
+      await recordRefund(paymentId, service.orderId);
+      const conversationId = await turn('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟', {
+        ...reply,
+        topic: 'PAYMENT_STATUS',
+        factRefs: [],
+        action: { kind: 'PAYMENT_STATUS', target: '' },
+      });
+      const [job] = (
+        await db().execute(sql`
+        SELECT payment_dispatch_proof FROM support_ai_jobs
+        WHERE conversation_id = ${conversationId} AND kind = 'AUTO_DECISION'
+      `)
+      ).rows;
+      expect(job).toEqual({
+        payment_dispatch_proof: {
+          version: 1,
+          kind: 'REFUND_STATUS',
+          paymentId,
+          customerId,
+        },
+      });
+      if (change === 'changed refund') {
+        const changed = await db().execute(sql`
+          UPDATE refunds SET state = 'FAILED' WHERE payment_id = ${paymentId} RETURNING state
+        `);
+        expect(changed.rows).toEqual([{ state: 'FAILED' }]);
+      }
+      if (change === 'revoked switch')
+        await writeSetting('support.ai.payment_dispatch_checks', false);
+      if (change === 'altered keyboard') {
+        await db().execute(sql`UPDATE business_outbound_messages SET buttons = null
+          WHERE conversation_id = ${conversationId} AND origin = 'AUTO'`);
+      }
+      const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+        outcome: 'DELIVERED',
+        messageId: 912,
+        sentAt: null,
+      });
+      try {
+        await c.businessOutboundLoop.tick();
+        if (change === 'unchanged') {
+          expect(send).toHaveBeenCalledOnce();
+          expect(JSON.stringify(send.mock.calls)).toContain('در انتظار پردازش بیرون از نکسا');
+        } else {
+          expect(send.mock.calls.every((args) => !JSON.stringify(args).includes('RFD23456'))).toBe(
+            true,
+          );
+        }
+      } finally {
+        send.mockRestore();
+      }
+      const stored = await db().execute(sql`
+        SELECT state, send_started_at FROM business_outbound_messages
+        WHERE conversation_id = ${conversationId} AND origin = 'AUTO'
+      `);
+      if (change === 'unchanged') {
+        expect(stored.rows).toEqual([{ state: 'DELIVERED', send_started_at: expect.anything() }]);
+      } else {
+        expect(stored.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+      }
+    },
+  );
+
+  it.each(['unchanged', 'rotated', 'refunded'])(
+    'delivers the exact authorized service only while its payment and link still match (%s)',
+    async (change) => {
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      for (const settingKey of [
+        'support.ai.actions_enabled',
+        'support.ai.payment_dispatch_checks',
+      ]) {
+        const current = await c.settingsService.get(tenantA, owner, settingKey);
+        await c.settingsService.set(tenantA, owner, {
+          key: settingKey,
+          value: true,
+          expectedVersion: current.version,
+          idempotencyKey: key('setting'),
+        });
+      }
+      tools = { actions: true, label: false, feedback: true, paymentDispatchChecks: true };
+      const service = await liveService();
+      const paymentId = await payment({
+        state: 'CONFIRMED',
+        orderId: service.orderId,
+        code: 'DKV23456',
+      });
+      const conversationId = await turn('پرداخت کردم ولی سرویس نیومد');
+      expect(calls).toBe(0);
+      expect(await outcomes(conversationId)).toEqual(['sent_payment_delivered']);
+      const [job] = (
+        await db().execute(sql`
+        SELECT payment_dispatch_proof FROM support_ai_jobs
+        WHERE conversation_id = ${conversationId} AND kind = 'AUTO_DECISION'
+      `)
+      ).rows;
+      expect(job).toEqual({
+        payment_dispatch_proof: {
+          version: 1,
+          kind: 'PAYMENT_SERVICE',
+          customerId,
+          paymentId,
+          orderId: service.orderId,
+          serviceId: service.id,
+        },
+      });
+      if (change === 'rotated') {
+        await db()
+          .execute(sql`UPDATE services SET subscription_url = 'https://test.invalid/new-link'
+          WHERE id = ${service.id}`);
+      }
+      if (change === 'refunded') await recordRefund(paymentId, service.orderId);
+      const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+        outcome: 'DELIVERED',
+        messageId: 912,
+        sentAt: null,
+      });
+      try {
+        await c.businessOutboundLoop.tick();
+        if (change === 'unchanged') {
+          expect(send).toHaveBeenCalledOnce();
+          expect(JSON.stringify(send.mock.calls)).toContain(service.url);
+        } else {
+          expect(send.mock.calls.map((args) => JSON.stringify(args)).join('')).not.toContain(
+            service.url,
+          );
+        }
+      } finally {
+        send.mockRestore();
+      }
+      const queued = await db().execute(sql`SELECT state FROM business_outbound_messages
+        WHERE conversation_id = ${conversationId} AND origin = 'AUTO'`);
+      expect(queued.rows).toEqual([{ state: change === 'unchanged' ? 'DELIVERED' : 'SUPERSEDED' }]);
+    },
+  );
+
   it('hard-hands off a mixed refund status and mutation request before any provider call', async () => {
     const id = await turn('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟ پولم را پس بدید.');
     expect(await outcomes(id)).toEqual(['guard_handoff_topic']);
@@ -1977,6 +2280,74 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).not.toContain(service.url);
     expect((await lastEscalation(id))?.summary).toContain('RFD23456');
   });
+
+  it.each(['unchanged', 'changed refund', 'new customer turn'])(
+    'verifies a mixed payment handoff at the actual outbound stamp (%s)',
+    async (change) => {
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      for (const settingKey of [
+        'support.ai.actions_enabled',
+        'support.ai.payment_dispatch_checks',
+      ]) {
+        const current = await c.settingsService.get(tenantA, owner, settingKey);
+        await c.settingsService.set(tenantA, owner, {
+          key: settingKey,
+          value: true,
+          expectedVersion: current.version,
+          idempotencyKey: key('setting'),
+        });
+      }
+      tools = { actions: true, label: false, feedback: true, paymentDispatchChecks: true };
+      const service = await liveService();
+      const paymentId = await payment({
+        state: 'CONFIRMED',
+        orderId: service.orderId,
+        code: 'RFD23456',
+      });
+      await recordRefund(paymentId, service.orderId);
+      const id = await turn('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟ پولم را پس بدید.');
+      expect(await outcomes(id)).toEqual(['guard_handoff_topic']);
+      expect((await conversation(id)).handoffKind).toBe('HARD');
+      expect(calls).toBe(0);
+      expect(
+        (
+          await db().execute(sql`SELECT payment_dispatch_proof FROM support_ai_jobs
+        WHERE conversation_id = ${id} AND kind = 'AUTO_DECISION'`)
+        ).rows,
+      ).toEqual([
+        { payment_dispatch_proof: { version: 1, kind: 'VERIFIED_HANDOFF', customerId, paymentId } },
+      ]);
+      if (change === 'changed refund') {
+        await db().execute(
+          sql`UPDATE refunds SET state = 'FAILED' WHERE payment_id = ${paymentId}`,
+        );
+      }
+      if (change === 'new customer turn') {
+        await record(message({ text: 'یه سوال دیگه دارم', sentAt: new Date() }));
+      }
+      const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+        outcome: 'DELIVERED',
+        messageId: 912,
+        sentAt: null,
+      });
+      try {
+        await c.businessOutboundLoop.tick();
+        if (change === 'unchanged') {
+          expect(send).toHaveBeenCalledOnce();
+          expect(JSON.stringify(send.mock.calls)).toMatch(/RFD23456/u);
+          expect(JSON.stringify(send.mock.calls)).not.toContain(service.url);
+        } else {
+          expect(JSON.stringify(send.mock.calls)).not.toMatch(/RFD23456/u);
+        }
+      } finally {
+        send.mockRestore();
+      }
+      const queued = await db().execute(sql`SELECT state FROM business_outbound_messages
+        WHERE conversation_id = ${id} AND origin = 'HANDOFF_NOTICE'`);
+      expect(queued.rows).toEqual([{ state: change === 'unchanged' ? 'DELIVERED' : 'SUPERSEDED' }]);
+    },
+  );
 
   it('tools off: the same payment-status question hands off as before', async () => {
     tools = { actions: false, label: false, feedback: true };

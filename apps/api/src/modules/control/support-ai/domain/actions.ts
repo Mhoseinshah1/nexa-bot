@@ -204,6 +204,7 @@ export function composeButtons(parts: {
 export interface PaymentCheckFact {
   /** Internal row identity for the final scoped lock. Never rendered or sent to a provider. */
   readonly paymentId: string;
+  readonly orderId?: string | null;
   /** The tracking code the customer quotes; null for a row from before codes existed. */
   readonly code: string | null;
   /** The amount through the one money formatter. */
