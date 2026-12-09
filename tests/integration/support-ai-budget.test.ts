@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { SUPPORT_AI_BUDGET_SETTING_KEYS, type SupportAiOutcome } from '@nexa/contracts';
+import { supportAiBudgetDay } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget.port';
 import { SupportAiBudgetAttemptService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget-attempt.service';
 import { SupportAiRuntimeBudget } from '../../apps/api/src/modules/control/support-ai/application/support-ai-runtime-budget';
 import { DrizzleSupportAiRunRecorder } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
@@ -337,5 +338,77 @@ describe('Support AI cost reservations', () => {
       `),
       ),
     ).rejects.toMatchObject({ cause: { code: '42501' } });
+  });
+  it('reports the current tenant caps, retained estimates and reservations without installation or foreign totals', async () => {
+    const c = ctx.container;
+    const owner = adminActorFor(
+      await createAdmin(c, tenantA, { username: 'budget-analytics-owner', roleKeys: ['owner'] }),
+    );
+    const tenant = await c.tenants.findById(tenantA.tenantId);
+    expect(tenant).not.toBeNull();
+    const localDay = supportAiBudgetDay(c.clock.now(), tenant!.displayTimezone);
+    const localMonth = localDay.slice(0, 7) + '-01';
+    const tenantOther = await c.tenants.findById(tenantB.tenantId);
+    expect(tenantOther).not.toBeNull();
+    const otherDay = supportAiBudgetDay(c.clock.now(), tenantOther!.displayTimezone);
+    const estimate = { ...admission(), tenantLocalDay: localDay, installationLocalDay: localDay };
+    expect(await repo.reserve(tenantA, estimate)).toBe('RESERVED');
+    expect(await repo.settle(tenantA, estimate.id, { state: 'UNCERTAIN' })).toMatchObject({
+      chargedMicros: 10n,
+    });
+    expect(
+      await repo.reserve(tenantA, { ...estimate, id: randomUUID(), reservedMicros: 17n }),
+    ).toBe('RESERVED');
+    expect(
+      await repo.reserve(tenantB, {
+        ...estimate,
+        tenantLocalDay: otherDay,
+        id: randomUUID(),
+        reservedMicros: 61n,
+      }),
+    ).toBe('RESERVED');
+    const day = SUPPORT_AI_BUDGET_SETTING_KEYS.day;
+    const before = await c.settingsService.get(tenantA, owner, day);
+    await c.settingsService.set(tenantA, owner, {
+      key: day,
+      value: 300,
+      expectedVersion: before.version,
+      idempotencyKey: randomUUID(),
+    });
+    const result = await c.supportAnalytics.analytics(tenantA, owner, { range: 'YESTERDAY' });
+    expect(result.budget?.timezone).toBe(tenant!.displayTimezone);
+    expect(result.budget?.periods).toEqual([
+      {
+        cadence: 'DAY',
+        startsOn: localDay,
+        configuredCapMicros: '300',
+        countedSpendMicros: '10',
+        reservedMicros: '17',
+      },
+      {
+        cadence: 'MONTH',
+        startsOn: localMonth,
+        configuredCapMicros: expect.stringMatching(/^\d+$/u),
+        countedSpendMicros: '10',
+        reservedMicros: '17',
+      },
+    ]);
+    const otherOwner = adminActorFor(
+      await createAdmin(c, tenantB, {
+        username: 'other-budget-analytics-owner',
+        roleKeys: ['owner'],
+      }),
+    );
+    const other = await c.supportAnalytics.analytics(tenantB, otherOwner, { range: 'TODAY' });
+    expect(other.budget?.periods[1]).toMatchObject({
+      countedSpendMicros: '0',
+      reservedMicros: '61',
+    });
+    expect(JSON.stringify(result.budget)).not.toContain(tenantB.tenantId);
+    expect(
+      await withDatabaseScope(tenantA, () =>
+        ctx.applicationDatabase.db.execute(sql`SELECT scope_key FROM support_ai_budget_periods`),
+      ),
+    ).toMatchObject({ rows: [] });
   });
 });

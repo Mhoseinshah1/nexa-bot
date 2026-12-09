@@ -174,6 +174,52 @@ export function SupportAnalyticsPage({
  */
 const OUTCOME_BAR_TONES = ['info', 'ok', 'violet', 'warn', 'danger', 'teal'] as const;
 
+function TenantBudgetCard({ budget }: { budget: NonNullable<SupportAnalyticsResponse['budget']> }) {
+  type Period = (typeof budget.periods)[number];
+  const formatMicros = (value: string) =>
+    new Intl.NumberFormat('fa-IR-u-nu-latn').format(BigInt(value));
+  const columns: Column<Period>[] = [
+    {
+      key: 'period',
+      header: t('web.sa_budget_period'),
+      render: ({ cadence, startsOn }) => (
+        <>
+          {t(cadence === 'DAY' ? 'web.sa_budget_day' : 'web.sa_budget_month')} ·{' '}
+          <bdi>{startsOn}</bdi>
+        </>
+      ),
+    },
+    {
+      key: 'configured',
+      header: t('web.sa_budget_configured'),
+      render: (period) => formatMicros(period.configuredCapMicros),
+    },
+    {
+      key: 'counted',
+      header: t('web.sa_budget_counted'),
+      render: (period) => formatMicros(period.countedSpendMicros),
+    },
+    {
+      key: 'reserved',
+      header: t('web.sa_budget_reserved'),
+      render: (period) => formatMicros(period.reservedMicros),
+    },
+  ];
+  return (
+    <Card title={t('web.sa_budget_title')} hint={t('web.sa_budget_hint')}>
+      <p className="muted small">
+        <bdi>{budget.timezone}</bdi> · {formatTimestamp(budget.asOf)}
+      </p>
+      <DataTable
+        caption={t('web.sa_budget_title')}
+        rows={budget.periods}
+        rowKey={(period) => period.cadence}
+        columns={columns}
+      />
+    </Card>
+  );
+}
+
 function AnalyticsBody({
   data,
   mayReadText,
@@ -228,6 +274,7 @@ function AnalyticsBody({
         />
       </div>
 
+      {data.budget !== undefined && <TenantBudgetCard budget={data.budget} />}
       <CardRows
         rows={[
           {

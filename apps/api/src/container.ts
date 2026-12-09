@@ -8286,6 +8286,10 @@ export function createContainer(
   const supportAnalytics = new SupportAnalyticsService({
     guard,
     reader: new DrizzleSupportAnalyticsReader(database.db),
+    budget: {
+      clock,
+      tenantTotals: (scope, now) => supportAiBudgetRepository.tenantTotals(scope, now),
+    },
     windows: {
       resolve: async (scope, query) => {
         const resolved = paymentOpsPeriods.resolve(

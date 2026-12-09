@@ -12,6 +12,7 @@ import type { DrizzleSupportAiRunRecorder } from '../infrastructure/drizzle-supp
 import type { DrizzleSupportAiBudgetRepository } from '../infrastructure/drizzle-support-ai-budget.repository.js';
 import type { DrizzleTenantRepository } from '../../../platform/tenancy/infrastructure/drizzle-tenant.repository.js';
 import type { SettingsResolver } from '../../settings/application/settings-resolver.js';
+import { supportAiBudgetDay } from './support-ai-budget.port.js';
 import type { SupportAiBudgetAttemptService } from './support-ai-budget-attempt.service.js';
 
 // The full context window is a conservative input bound for this pinned OpenAI
@@ -83,8 +84,8 @@ export class SupportAiRuntimeBudget {
       price === null
     )
       return { kind: 'PRICE_MISSING' } as const;
-    const installationLocalDay = localDay(now, root.displayTimezone);
-    const tenantLocalDay = localDay(now, tenant.displayTimezone);
+    const installationLocalDay = supportAiBudgetDay(now, root.displayTimezone);
+    const tenantLocalDay = supportAiBudgetDay(now, tenant.displayTimezone);
     return this.deps.attempts.run(
       scope,
       {
@@ -100,8 +101,8 @@ export class SupportAiRuntimeBudget {
             elapsed >= 0 &&
             elapsed <= maximumQuoteAgeMs &&
             (current.validUntil === null || latest < current.validUntil) &&
-            localDay(latest, root.displayTimezone) === installationLocalDay &&
-            localDay(latest, tenant.displayTimezone) === tenantLocalDay
+            supportAiBudgetDay(latest, root.displayTimezone) === installationLocalDay &&
+            supportAiBudgetDay(latest, tenant.displayTimezone) === tenantLocalDay
           );
         },
         quote: {
@@ -123,13 +124,4 @@ export class SupportAiRuntimeBudget {
       invoke,
     );
   }
-}
-
-function localDay(at: Date, timezone: string): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(at);
 }

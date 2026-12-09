@@ -14,6 +14,8 @@ import {
 } from '@nexa/contracts';
 import { SupportAiAttemptCapacity } from '../../apps/api/src/modules/control/support-ai/application/support-ai-attempt-capacity';
 import { DrizzleSupportAiSlotRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-slot.repository';
+import { SupportTroubleshootingObserver } from '../../apps/api/src/modules/control/support-ai/application/support-troubleshooting-observer';
+import { DrizzleSupportTroubleshootingRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository';
 import { AssistantLoop } from '../../apps/api/src/modules/control/support-ai/application/assistant-loop';
 import { SupportAutoResumePolicy } from '../../apps/api/src/modules/control/support-ai/infrastructure/support-auto-resume.policy';
 import { SupportTicketAiService } from '../../apps/api/src/modules/control/support-ai/application/support-ticket-ai.service';
@@ -314,6 +316,17 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     };
     const configs = new DrizzleSupportAiConfigRepository(c.database.db);
     service = new SupportTicketAiService({
+      troubleshooting: new SupportTroubleshootingObserver({
+        repository: new DrizzleSupportTroubleshootingRepository(
+          new DrizzleSupportAiTicketRepository(c.database.db),
+        ),
+        settings: c.settingsResolver,
+        uow: c.uow,
+        activity: c.tenants,
+        clock: c.clock,
+        ids: c.ids,
+        logger: c.logger,
+      }),
       tickets: new DrizzleSupportAiTicketRepository(c.database.db),
       configs,
       chain: {
@@ -967,29 +980,67 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(calls).toBe(0);
   });
 
-  it('after the window of the person’s silence the AI answers again (the Business chats’ rule)', async () => {
-    await enable();
-    await setSetting('support.ai.resume_after_minutes', 5);
-    const ticketId = await open();
-    await tick();
-    await adminReplies(ticketId);
-    // The person wrote 10 minutes ago, and the customer was quiet as long.
-    await db().execute(sql`ALTER TABLE ticket_messages DISABLE TRIGGER USER`);
-    await db().execute(
-      sql`UPDATE ticket_messages SET created_at = created_at - interval '10 minutes'
+  it.each(['ordinary', 'failed advice', 'new exchange'])(
+    'answers after staff silence and regenerates when prior delivered advice failed (%s)',
+    async (scenario) => {
+      const failed = scenario === 'failed advice';
+      await enable();
+      await setSetting('support.ai.resume_after_minutes', 5);
+      const ticketId = await open();
+      await tick();
+      const priorAdvice = 'صفحه تنظیمات برنامه را دوباره باز کنید.';
+      await adminReplies(ticketId, priorAdvice);
+      if (scenario !== 'ordinary') {
+        const c = ctx.container;
+        c.setInstallationTenant(tenantA.tenantId);
+        const adminReply = (await messages(ticketId)).find(
+          ({ sender_type }) => sender_type === 'ADMIN',
+        );
+        expect(adminReply).toBeDefined();
+        await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = now() - interval '1 second'
+        WHERE kind = 'TICKET_REPLY' AND subject_id = ${adminReply!.id}
+      `);
+        await c.customerNotificationLoop.tick();
+        expect(
+          (
+            await db().execute(sql`
+        SELECT state FROM customer_notifications WHERE kind = 'TICKET_REPLY' AND subject_id = ${adminReply!.id}
+      `)
+          ).rows,
+        ).toEqual([{ state: 'DELIVERED' }]);
+      }
+      if (scenario === 'new exchange') {
+        await ctx.container.tickets.setStatus(tenantA, owner, { ticketId, status: 'CLOSED' });
+        await ctx.container.tickets.setStatus(tenantA, owner, {
+          ticketId,
+          status: 'WAITING_FOR_SUPPORT',
+        });
+      }
+      // The person wrote 10 minutes ago, and the customer was quiet as long.
+      await db().execute(sql`ALTER TABLE ticket_messages DISABLE TRIGGER USER`);
+      await db().execute(
+        sql`UPDATE ticket_messages SET created_at = created_at - interval '10 minutes'
           WHERE ticket_id = ${ticketId}`,
-    );
-    await db().execute(sql`ALTER TABLE ticket_messages ENABLE TRIGGER USER`);
-    outputs = [{ ...answer, replyText: 'اگر هنوز مشکل دارید، تنظیمات برنامه را بررسی کنید.' }];
-    await write(ticketId, 'هنوز مشکل دارم');
-    await tick();
-    expect(await aiMessages(ticketId)).toHaveLength(2);
-    expect(await hold(ticketId)).toMatchObject({
-      state: 'AI_ACTIVE',
-      handoff_kind: null,
-      epoch: 1,
-    });
-  });
+      );
+      await db().execute(sql`ALTER TABLE ticket_messages ENABLE TRIGGER USER`);
+      const next = { ...answer, replyText: 'اگر هنوز مشکل دارید، نوع اتصال اینترنت را بگویید.' };
+      outputs =
+        scenario === 'ordinary' ? [next] : [answer, { ...answer, replyText: priorAdvice }, next];
+      await write(ticketId, scenario === 'ordinary' ? 'هنوز مشکل دارم' : 'نشد');
+      await tick();
+      expect(await aiMessages(ticketId)).toHaveLength(2);
+      expect((await aiMessages(ticketId)).at(-1)?.body).toBe(
+        scenario === 'new exchange' ? priorAdvice : next.replyText,
+      );
+      expect(calls).toBe(failed ? 3 : 2);
+      expect(await hold(ticketId)).toMatchObject({
+        state: 'AI_ACTIVE',
+        handoff_kind: null,
+        epoch: 1,
+      });
+    },
+  );
 
   it('a HARD handoff stays: no later message returns the ticket to the AI, whatever the window', async () => {
     await enable();
@@ -1303,6 +1354,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
         SELECT payment_dispatch_proof FROM support_ai_ticket_jobs WHERE ticket_id = ${ticketId}
       `)
       ).rows;
+      expect((await jobs(ticketId))[0]?.outcome).toBe(named ? 'sent' : 'sent_clarifying');
       expect(proof?.payment_dispatch_proof).toMatchObject({
         kind: named ? 'SUBSCRIPTION_SERVICE' : 'SUBSCRIPTION_OPTIONS',
       });
@@ -1408,7 +1460,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(await aiMessages(ticketId)).toEqual([]);
   });
 
-  it('a model-supplied id (another customer’s service UUID) is refused; a regenerated alias is served', async () => {
+  it('rejects a foreign model id and leaves an unclear regenerated choice in the authenticated service list', async () => {
     await enable();
     const theirs = await liveService(strangerId);
     const mine = await liveService();
@@ -1416,7 +1468,8 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     const ticketId = await run('لینک سرویس برادرم', link(theirs.id.slice(0, 4)), link('S1'));
     expect(calls).toBe(2);
     const body = (await aiMessages(ticketId))[0]?.body ?? '';
-    expect(body).toContain(mine.url);
+    expect(body).toContain('start=sai-ls');
+    expect(body).not.toContain(mine.url);
     expect(body).not.toContain(theirs.url);
   });
 
@@ -1455,10 +1508,18 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     const own = await liveService();
     showServices({ alias: 'S1', id: own.id, username: own.username });
     outputs = [link('S1')];
-    const ticketId = await open('لینک');
-    for (let i = 0; i < 7; i += 1) {
+    const ticketId = await open(`لینک سرویس ${own.username} رو بفرست`);
+    for (const asking of [
+      `لطفا لینک سرویس ${own.username} را بفرست`,
+      `لینک اشتراک سرویس ${own.username} رو بده`,
+      'دوباره لینک رو بفرست',
+      'لینکمو بفرست',
+      'لینک اشتراک من بفرست',
+      'لینک خودم بفرست',
+      'send me my subscription link',
+    ]) {
       await tick();
-      await write(ticketId, `دوباره لینک ${String(i)}`);
+      await write(ticketId, asking);
     }
     await tick();
     const done = await outcomes(ticketId);

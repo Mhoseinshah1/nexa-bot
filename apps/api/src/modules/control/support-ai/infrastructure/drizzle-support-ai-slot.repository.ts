@@ -7,6 +7,7 @@ import {
   withSystemScope,
   withSystemScopeIn,
 } from '../../../../infrastructure/persistence/database-scope.js';
+import { scheduledTicketWorkByTenant } from './drizzle-support-ai-ticket.repository.js';
 
 interface SlotScope {
   readonly kind:
@@ -58,13 +59,7 @@ export class DrizzleSupportAiSlotRepository {
               OR (work.dispatch_claim_token IS NOT NULL AND live.claim_token IS DISTINCT FROM work.dispatch_claim_token))
           GROUP BY tenant_id
           UNION ALL
-          SELECT tenant_id, min(due_at)
-          FROM support_ai_ticket_jobs AS work JOIN active USING (tenant_id)
-          LEFT JOIN live_dispatch AS live ON live.scope_key = work.tenant_id::text
-          WHERE state = 'QUEUED' AND due_at <= statement_timestamp()
-            AND (claimed_until IS NULL OR claimed_until <= statement_timestamp()
-              OR (work.dispatch_claim_token IS NOT NULL AND live.claim_token IS DISTINCT FROM work.dispatch_claim_token))
-          GROUP BY tenant_id
+          ${scheduledTicketWorkByTenant()}
           ), waiting AS (
           SELECT tenant_id, min(oldest) AS oldest FROM due GROUP BY tenant_id
         )

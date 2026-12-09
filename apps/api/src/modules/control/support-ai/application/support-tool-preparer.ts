@@ -106,27 +106,33 @@ export class SupportToolPreparer {
     customerText: string | null,
     delivery: 'INLINE' | 'BOT_SERVICE' = 'INLINE',
   ): Promise<PreparedTool | null> {
-    const reader = this.deps.reader;
-    if (plan.kind !== 'subscription_link' || customerId === null || reader === undefined) {
-      return this.prepare(scope, customerId, plan, botUsername, customerText, undefined, delivery);
-    }
-    const request = subscriptionRequestFrom(customerText);
-    if (
-      request !== null &&
-      !(await reader.needsSubscriptionChoice(
-        scope,
-        customerId,
-        plan.serviceId,
-        subscriptionReferenceDigest(request.reference),
-      ))
-    ) {
-      return this.prepare(scope, customerId, plan, botUsername, customerText, undefined, delivery);
-    }
+    return this.prepare(
+      scope,
+      customerId,
+      plan,
+      botUsername,
+      customerText,
+      undefined,
+      delivery,
+      true,
+    );
+  }
+
+  private async prepareSubscriptionMenu(
+    scope: ScopeContext,
+    botUsername: string | null,
+    tx?: TransactionScope,
+  ): Promise<PreparedTool | null> {
     if (botUsername === null) return null;
-    const extra = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.chooseSubscription);
-    const button = await this.button(scope, SUPPORT_AI_TEMPLATE_KEYS.buttonOpenBot, {
-      url: deepLinkUrl(botUsername, 'services', null),
-    });
+    const extra = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.chooseSubscription, {}, tx);
+    const button = await this.button(
+      scope,
+      SUPPORT_AI_TEMPLATE_KEYS.buttonOpenBot,
+      {
+        url: deepLinkUrl(botUsername, 'services', null),
+      },
+      tx,
+    );
     if (extra === null || button === null) return null;
     return {
       toolAction: 'SEND_SUBSCRIPTION_LINK',
@@ -257,6 +263,7 @@ export class SupportToolPreparer {
     customerText: string | null = null,
     tx?: TransactionScope,
     subscriptionDelivery: 'INLINE' | 'BOT_SERVICE' = 'INLINE',
+    requireCustomerChoice = false,
   ): Promise<PreparedTool | null> {
     const reader = this.deps.reader;
     if (reader === undefined) return null;
@@ -266,6 +273,21 @@ export class SupportToolPreparer {
         if (customerId === null) return null;
         const subscription = await reader.subscriptionOf(scope, customerId, plan.serviceId, tx);
         if (subscription === null) return null;
+        if (requireCustomerChoice) {
+          const request = subscriptionRequestFrom(customerText);
+          if (
+            request === null ||
+            (await reader.needsSubscriptionChoice(
+              scope,
+              customerId,
+              plan.serviceId,
+              subscriptionReferenceDigest(request.reference),
+              tx,
+            ))
+          )
+            return this.prepareSubscriptionMenu(scope, botUsername, tx);
+        }
+
         if (subscription.link !== null && subscriptionDelivery === 'INLINE') {
           const extra = await this.render(
             scope,

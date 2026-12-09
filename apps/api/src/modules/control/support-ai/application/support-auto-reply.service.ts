@@ -95,6 +95,7 @@ import {
   outputPolicyAllowanceFromContext,
   withoutUngroundedNetworkEvidence,
 } from '../domain/output-policy.js';
+import { TROUBLESHOOTING_TOPICS } from '../domain/knowledge-query.js';
 import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
 import {
   PAYMENT_CHECK_SUMMARY_WORDS,
@@ -414,7 +415,10 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
 }
 
 export interface SupportAutoReplyServiceDeps {
-  readonly troubleshooting?: Pick<SupportTroubleshootingObserver, 'observe'>;
+  readonly troubleshooting?: Pick<
+    SupportTroubleshootingObserver,
+    'observe' | 'matchesFailedAdvice'
+  >;
   readonly jobs: Pick<
     DrizzleSupportAiJobRepository,
     | 'finishAuto'
@@ -1217,7 +1221,11 @@ export class SupportAutoReplyService {
       // Phase 4 PR-3: a subscription link is validated WITH the reply, against an allowance that
       // holds that one link only because this reply sends it.
       if (tool?.serviceChoice === true) {
-        decision = { ...decision, replyText: tool.extra ?? '' };
+        decision = {
+          ...decision,
+          decision: 'ASK_CLARIFYING_QUESTION',
+          replyText: tool.extra ?? '',
+        };
       }
       const policy = checkOutputPolicy(
         tool?.serviceChoice === true
@@ -1228,7 +1236,19 @@ export class SupportAutoReplyService {
         allowanceWith(tool?.allowLinks ?? []),
         this.deps.clock.now(),
       );
-      const repeated = autoRepeatedAdviceGuard(decision, transcript, since);
+      const repeated = autoRepeatedAdviceGuard(
+        decision,
+        transcript,
+        since,
+        await this.repeatsFailedNativeAdvice(
+          scope,
+          conversation.customerId,
+          job,
+          trigger,
+          decision,
+          since,
+        ),
+      );
       const refused = !policy.ok ? failVerdict('output_policy', 'OUTPUT_POLICY') : repeated;
       if (!refused.pass) {
         if (attempt === 0) {
@@ -1383,6 +1403,38 @@ export class SupportAutoReplyService {
       })),
     ];
     return (now, tx) => this.deps.jobs.recordImageOutcomes(scope, jobId, rows, now, tx);
+  }
+
+  private async repeatsFailedNativeAdvice(
+    scope: ScopeContext,
+    customerId: string | null,
+    job: SupportAiJobRecord,
+    trigger: BusinessMessageRecord | null,
+    decision: SupportAiDecision,
+    since: Date | null,
+    tx?: TransactionScope,
+  ): Promise<boolean> {
+    if (
+      customerId === null ||
+      trigger?.kind !== 'TEXT' ||
+      !TROUBLESHOOTING_TOPICS.has(decision.topic)
+    )
+      return false;
+    return (
+      (await this.deps.troubleshooting?.matchesFailedAdvice(
+        scope,
+        {
+          channel: 'BUSINESS',
+          threadId: job.conversationId,
+          customerId,
+          epoch: job.controlEpoch ?? -1,
+        },
+        { messageId: trigger.id, businessVersion: trigger.contentVersion, text: trigger.text },
+        decision.replyText,
+        since,
+        tx,
+      )) === true
+    );
   }
 
   /** A job claimed too many times without a result: repeated failure hands off. */
@@ -1578,7 +1630,20 @@ export class SupportAutoReplyService {
         text: row.body,
         sentAt: row.createdAt,
       }));
-      const repeated = autoRepeatedAdviceGuard(decision, [...deliveredNow, ...onItsWay], since);
+      const repeated = autoRepeatedAdviceGuard(
+        decision,
+        [...deliveredNow, ...onItsWay],
+        since,
+        await this.repeatsFailedNativeAdvice(
+          scope,
+          conversation?.customerId ?? null,
+          job,
+          trigger,
+          decision,
+          since,
+          tx,
+        ),
+      );
       if (!repeated.pass)
         return this.handOffChecked(scope, job, repeated, decision, produced, now, tx);
       // Phase 4 PR-3: the service a link is sent for is read again in THIS transaction — still

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
   SUPPORT_AI_SESSION_INACTIVITY_SECONDS,
@@ -14,6 +14,8 @@ import {
   deliveredTroubleshootingStep,
   nextTroubleshootingQuestion,
   observeTroubleshootingTurn,
+  recordedTroubleshootingStepResult,
+  repeatsFailedAdvice,
   troubleshootingAccount,
   troubleshootingUsageIsFresh,
 } from '../domain/troubleshooting.js';
@@ -21,6 +23,7 @@ import { serviceTitleSql } from '../../../commerce/provisioning/infrastructure/s
 import type { DrizzleSupportAiTicketRepository } from './drizzle-support-ai-ticket.repository.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
+  auditLogs,
   businessConversationEscalations,
   businessConversations,
   businessMessages,
@@ -32,7 +35,6 @@ import {
   services,
   settingValues,
   supportAiJobs,
-  supportAiTicketHolds,
   supportKnowledgeArticles,
   supportTroubleshootingEpisodes,
   ticketMessages,
@@ -75,7 +77,10 @@ export class DrizzleSupportTroubleshootingRepository {
   constructor(
     private readonly ticketRepository: Pick<
       DrizzleSupportAiTicketRepository,
-      'lockTroubleshootingThread' | 'lockObservationClaim'
+      | 'lockTroubleshootingThread'
+      | 'lockObservationClaim'
+      | 'hold'
+      | 'operatorTroubleshootingEpisode'
     >,
   ) {}
 
@@ -228,6 +233,68 @@ export class DrizzleSupportTroubleshootingRepository {
     return episode ?? null;
   }
 
+  /** A repeat refusal uses only the native turn and an earlier delivered instruction. */
+  async matchesCurrentFailedAdvice(
+    scope: TenantContext,
+    thread: TroubleshootingThread,
+    source: { readonly messageId: string; readonly businessVersion?: number },
+    reply: string,
+    since: Date | null,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    if (!(await this.lockCurrentThread(tx, tenantId, thread, scope.botInstanceId))) return false;
+    const turn = await currentTurn(tx, tenantId, thread, source);
+    if (
+      turn?.text == null ||
+      turn.at > now ||
+      recordedTroubleshootingStepResult(turn.text) !== 'FAILED'
+    )
+      return false;
+    const prior = await priorDeliveredAdvice(tx, tenantId, thread, turn, true);
+    if (
+      prior === null ||
+      prior.at >= turn.originalAt ||
+      prior.at.getTime() < now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000 ||
+      !repeatsFailedAdvice(reply, prior.text)
+    )
+      return false;
+    if (prior.author === 'AI') return since === null || prior.at >= since;
+    if (thread.channel === 'BUSINESS') {
+      if (prior.businessEpoch === thread.epoch) return true;
+      const [handback] = await tx.tx
+        .select({ id: auditLogs.id })
+        .from(auditLogs)
+        .where(
+          and(
+            eq(auditLogs.tenantId, tenantId),
+            eq(auditLogs.entityType, 'BusinessConversation'),
+            eq(auditLogs.entityId, thread.threadId),
+            eq(auditLogs.action, 'business_chat.resume'),
+            inArray(auditLogs.actorType, ['WEB_ADMIN', 'TELEGRAM_ADMIN']),
+            eq(auditLogs.result, 'SUCCESS'),
+            gte(auditLogs.occurredAt, prior.at),
+            lte(auditLogs.occurredAt, turn.originalAt),
+            sql`${auditLogs.before}->>'state' = 'HUMAN_ACTIVE'
+            AND ${auditLogs.before}->>'controlEpoch' = ${String(thread.epoch - 1)}
+            AND ${auditLogs.after}->>'state' = 'AI_ACTIVE'
+            AND ${auditLogs.after}->>'controlEpoch' = ${String(thread.epoch)}`,
+          ),
+        )
+        .limit(1);
+      return handback !== undefined;
+    }
+    if (since !== null && prior.at >= since) return true;
+    const hold = await this.ticketRepository.hold(scope, thread.threadId, tx);
+    return (
+      hold?.state === 'AI_ACTIVE' &&
+      hold.epoch === thread.epoch &&
+      hold.heldAt > prior.at &&
+      hold.heldAt <= now
+    );
+  }
+
   async operatorEvidence(
     scope: TenantContext,
     channel: TroubleshootingThread['channel'],
@@ -241,8 +308,6 @@ export class DrizzleSupportTroubleshootingRepository {
     const episodes = supportTroubleshootingEpisodes;
     const c = businessConversations;
     const h = businessConversationEscalations;
-    const t = tickets;
-    const holds = supportAiTicketHolds;
     const cutoff = new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000);
     const filter = and(
       eq(episodes.tenantId, tenantId),
@@ -282,32 +347,7 @@ export class DrizzleSupportTroubleshootingRepository {
             )
             .orderBy(desc(episodes.controlEpoch))
             .limit(1)
-        : await tx.tx
-            .select({ episode: episodes })
-            .from(t)
-            .leftJoin(holds, and(eq(holds.tenantId, t.tenantId), eq(holds.ticketId, t.id)))
-            .innerJoin(
-              episodes,
-              and(
-                eq(episodes.tenantId, t.tenantId),
-                eq(episodes.ticketId, t.id),
-                eq(episodes.customerId, t.customerId),
-                sql`(${episodes.controlEpoch} = coalesce(${holds.epoch}, 0) OR
-              (${holds.state} = 'HANDOFF_REQUIRED' AND ${episodes.controlEpoch} = ${holds.epoch} - 1
-                AND ${episodes.lastActivityAt} <= ${holds.heldAt}))`,
-              ),
-            )
-            .where(
-              and(
-                filter,
-                eq(t.id, threadId),
-                eq(t.origin, 'BOT'),
-                ne(t.status, 'CLOSED'),
-                scope.botInstanceId === null ? undefined : eq(t.botInstanceId, scope.botInstanceId),
-              ),
-            )
-            .orderBy(desc(episodes.controlEpoch))
-            .limit(1);
+        : await this.ticketRepository.operatorTroubleshootingEpisode(scope, threadId, cutoff, tx);
     const episode = row?.episode;
     if (episode === undefined) return null;
     const parsed = supportTroubleshootingEvidenceSchema.safeParse(episode.evidence);
@@ -870,14 +910,22 @@ type CustomerTurn = {
   readonly text: string | null;
   readonly at: Date;
   readonly originalAt: Date;
-} & ({ readonly telegramId: number } | { readonly ticketSequence: bigint });
+} & (
+  { readonly telegramId: number; readonly recordedAt: Date } | { readonly ticketSequence: bigint }
+);
 
 async function priorDeliveredAdvice(
   tx: TransactionScope,
   tenantId: string,
   thread: TroubleshootingThread,
   turn: CustomerTurn,
-): Promise<{ readonly text: string; readonly at: Date; readonly author: 'AI' | 'STAFF' } | null> {
+  requireAcceptedSource = false,
+): Promise<{
+  readonly text: string;
+  readonly at: Date;
+  readonly author: 'AI' | 'STAFF';
+  readonly businessEpoch?: number;
+} | null> {
   if ('telegramId' in turn) {
     const m = businessMessages;
     const o = businessOutboundMessages;
@@ -888,7 +936,13 @@ async function priorDeliveredAdvice(
         sentAt: m.sentAt,
         editedAt: m.editedAt,
         deletedAt: m.deletedAt,
+        kind: m.kind,
+        telegramId: m.telegramMessageId,
         deliveredOrigin: o.origin,
+        outboundId: o.id,
+        sendStartedAt: o.sendStartedAt,
+        acceptedAt: o.resolvedAt,
+        businessEpoch: o.controlEpoch,
       })
       .from(m)
       .leftJoin(
@@ -898,7 +952,12 @@ async function priorDeliveredAdvice(
           eq(o.conversationId, m.conversationId),
           eq(o.telegramMessageId, m.telegramMessageId),
           eq(o.state, 'DELIVERED'),
-          eq(o.controlEpoch, thread.epoch),
+          or(
+            eq(o.controlEpoch, thread.epoch),
+            requireAcceptedSource
+              ? and(eq(o.controlEpoch, thread.epoch - 1), inArray(o.origin, ['OPERATOR', 'ASSIST']))
+              : undefined,
+          ),
         ),
       )
       .where(
@@ -911,15 +970,60 @@ async function priorDeliveredAdvice(
       .orderBy(desc(m.telegramMessageId))
       .limit(1);
     if (prior?.text == null || prior.editedAt !== null || prior.deletedAt !== null) return null;
-    if (prior.origin === 'HUMAN') return { text: prior.text, at: prior.sentAt, author: 'STAFF' };
+    if (prior.origin === 'HUMAN' && !requireAcceptedSource)
+      return { text: prior.text, at: prior.sentAt, author: 'STAFF' };
     if (prior.origin !== 'OWN_ECHO') return null;
+    if (requireAcceptedSource) {
+      if (
+        prior.kind !== 'TEXT' ||
+        prior.acceptedAt === null ||
+        prior.businessEpoch === null ||
+        prior.outboundId === null ||
+        prior.sendStartedAt === null
+      )
+        return null;
+      // Another accepted send breaks adjacency even without an echo. An overlapping
+      // send without a Telegram ID also makes adjacency unsafe to claim.
+      const [intervening] = await tx.tx
+        .select({ id: o.id })
+        .from(o)
+        .where(
+          and(
+            eq(o.tenantId, tenantId),
+            eq(o.conversationId, thread.threadId),
+            ne(o.id, prior.outboundId),
+            or(
+              and(
+                eq(o.state, 'DELIVERED'),
+                gt(o.telegramMessageId, prior.telegramId),
+                lt(o.telegramMessageId, turn.telegramId),
+              ),
+              and(
+                inArray(o.state, ['PENDING', 'UNCONFIRMED', 'DELIVERED']),
+                isNull(o.telegramMessageId),
+                lte(o.sendStartedAt, turn.recordedAt),
+                or(isNull(o.resolvedAt), gte(o.resolvedAt, prior.sendStartedAt)),
+              ),
+            ),
+          ),
+        )
+        .limit(1);
+      if (intervening !== undefined) return null;
+    }
     const author =
       prior.deliveredOrigin === 'AUTO'
         ? 'AI'
         : prior.deliveredOrigin === 'OPERATOR' || prior.deliveredOrigin === 'ASSIST'
           ? 'STAFF'
           : null;
-    return author === null ? null : { text: prior.text, at: prior.sentAt, author };
+    return author === null
+      ? null
+      : {
+          text: prior.text,
+          at: requireAcceptedSource ? prior.acceptedAt! : prior.sentAt,
+          author,
+          ...(prior.businessEpoch === null ? {} : { businessEpoch: prior.businessEpoch }),
+        };
   }
   const m = ticketMessages;
   const n = customerNotifications;
@@ -954,7 +1058,18 @@ async function priorDeliveredAdvice(
         eq(m.tenantId, tenantId),
         eq(m.ticketId, thread.threadId),
         lt(m.seq, turn.ticketSequence),
-        ne(m.senderType, 'SYSTEM'),
+        requireAcceptedSource
+          ? or(
+              ne(m.senderType, 'SYSTEM'),
+              inArray(m.systemEvent, [
+                'CLOSED_BY_CUSTOMER',
+                'CLOSED_BY_SUPPORT',
+                'AUTO_CLOSED',
+                'REOPENED_BY_SUPPORT',
+                'REOPENED_BY_CUSTOMER',
+              ]),
+            )
+          : ne(m.senderType, 'SYSTEM'),
       ),
     )
     .orderBy(desc(m.seq))
@@ -979,6 +1094,7 @@ async function currentTurn(
         telegramId: table.telegramMessageId,
         text: table.text,
         originalAt: table.sentAt,
+        recordedAt: table.createdAt,
         at: sql<Date>`coalesce(${table.editedAt}, ${table.sentAt})`.mapWith(table.sentAt),
         version: table.contentVersion,
         deletedAt: table.deletedAt,
@@ -997,7 +1113,13 @@ async function currentTurn(
     return line?.id === source.messageId &&
       line.version === source.businessVersion &&
       line.deletedAt === null
-      ? { text: line.text, at: line.at, originalAt: line.originalAt, telegramId: line.telegramId }
+      ? {
+          text: line.text,
+          at: line.at,
+          originalAt: line.originalAt,
+          recordedAt: line.recordedAt,
+          telegramId: line.telegramId,
+        }
       : null;
   }
   if (source.businessVersion !== undefined) return null;

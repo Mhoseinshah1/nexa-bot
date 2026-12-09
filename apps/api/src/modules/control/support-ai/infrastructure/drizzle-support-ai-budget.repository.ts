@@ -1,5 +1,9 @@
 import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
-import { SUPPORT_AI_BUDGET_SETTING_KEYS, type TenantContext } from '@nexa/contracts';
+import {
+  SUPPORT_AI_BUDGET_SETTING_KEYS,
+  type SupportAnalyticsResponse,
+  type TenantContext,
+} from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import {
   ScopeBound,
@@ -14,6 +18,7 @@ import {
   supportAiBudgetReservations,
 } from '../../../../infrastructure/persistence/schema.js';
 
+import { supportAiBudgetDay } from '../application/support-ai-budget.port.js';
 import type {
   BudgetAdmission,
   BudgetAdmissionBlocked,
@@ -60,6 +65,69 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
           .limit(1);
         return row ?? null;
       }),
+    );
+  }
+
+  /** The report reads only day and month totals for the authenticated tenant. */
+  async tenantTotals(scope: TenantContext, now: Date): Promise<SupportAnalyticsResponse['budget']> {
+    const { tenantId } = scope;
+    return withSystemScope('read current support AI budget totals for one tenant', () =>
+      this.db.transaction(
+        async (tx) => {
+          const [tenant] = await tx
+            .select({ timezone: tenants.displayTimezone })
+            .from(tenants)
+            .where(eq(tenants.id, tenantId))
+            .limit(1);
+          if (tenant === undefined) return undefined;
+          const tenantDay = supportAiBudgetDay(now, tenant.timezone);
+          const { day, month } = SUPPORT_AI_BUDGET_SETTING_KEYS;
+          const periods = [
+            { cadence: 'DAY' as const, periodStart: tenantDay, scopeKey: tenantId, setting: day },
+            {
+              cadence: 'MONTH' as const,
+              periodStart: tenantDay.slice(0, 7) + '-01',
+              scopeKey: tenantId,
+              setting: month,
+            },
+          ];
+          const table = supportAiBudgetPeriods;
+          const amounts = await tx
+            .select({
+              cadence: table.cadence,
+              spent: table.spentMicros,
+              reserved: table.reservedMicros,
+            })
+            .from(table)
+            .where(or(...periods.map(periodMatches)));
+          const settings = await tx
+            .select({ key: settingValues.settingKey, value: settingValues.value })
+            .from(settingValues)
+            .where(
+              and(
+                eq(settingValues.tenantId, tenantId),
+                inArray(settingValues.settingKey, [day, month]),
+              ),
+            );
+          return {
+            asOf: now.toISOString(),
+            timezone: tenant.timezone,
+            periods: periods.map(({ cadence, periodStart, setting }) => {
+              const total = amounts.find((one) => one.cadence === cadence);
+              return {
+                cadence,
+                startsOn: periodStart,
+                configuredCapMicros: runtimeBudgetCap(
+                  settings.find(({ key }) => key === setting)?.value,
+                ).toString(),
+                countedSpendMicros: (total?.spent ?? 0n).toString(),
+                reservedMicros: (total?.reserved ?? 0n).toString(),
+              };
+            }),
+          };
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      ),
     );
   }
 
@@ -153,15 +221,8 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
       )
       .orderBy(asc(settingValues.tenantId), asc(settingValues.settingKey))
       .for('share');
-    const cap = (id: string, key: string) => {
-      const value = rows.find((row) => row.tenantId === id && row.key === key)?.value;
-      return typeof value === 'number' &&
-        Number.isSafeInteger(value) &&
-        value >= 0 &&
-        value <= 1_000_000_000_000
-        ? BigInt(value)
-        : 0n;
-    };
+    const cap = (id: string, key: string) =>
+      runtimeBudgetCap(rows.find((row) => row.tenantId === id && row.key === key)?.value);
     return [cap(root, month), cap(root, day), cap(tenant, month), cap(tenant, day)];
   }
 
@@ -312,6 +373,15 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
     if (control === undefined) throw new Error('Support AI budget admission control is missing.');
     return control;
   }
+}
+
+function runtimeBudgetCap(value: unknown): bigint {
+  return typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value <= 1_000_000_000_000
+    ? BigInt(value)
+    : 0n;
 }
 
 function budgetPeriodsOf(tenantId: string, days: BudgetCalendars): readonly Period[] {

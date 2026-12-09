@@ -183,7 +183,7 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sa_p95': 'صدک 95 تأخیر (میلی‌ثانیه)',
   'web.sa_ticket_outcomes': 'نتیجهٔ تیکت‌ها',
   'web.sa_ticket_outcomes_hint':
-    'تیکت‌های ایجادشده در بازهٔ انتخابی. تأییدها پس از ۷۲ ساعت بررسی می‌شوند؛ سکوت، تأیید مشتری محسوب نمی‌شود.',
+    'تیکت‌های ایجادشده در بازهٔ انتخابی. تأییدها پس از 72 ساعت بررسی می‌شوند؛ سکوت، تأیید مشتری محسوب نمی‌شود.',
   'web.sa_ticket_outcomes_total': 'کل تیکت‌های این بازه',
   'web.sa_ticket_outcomes_ai': 'حل‌شده با پاسخ هوش مصنوعی و تأیید مشتری',
   'web.sa_ticket_outcomes_human_confirmed': 'حل‌شده با پاسخ همکار و تأیید مشتری',
@@ -194,6 +194,15 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sa_ticket_outcomes_reopened': 'بازگشایی‌شده یا دارای تیکت ادامه',
   'web.sa_ticket_outcomes_maturing': 'در بازهٔ مشاهده',
   'web.sa_ticket_outcomes_unknown': 'شواهد ناکافی',
+  'web.sa_budget_title': 'بودجه فعلی هوش مصنوعی این مجموعه',
+  'web.sa_budget_hint':
+    'مبالغ به میلیونیم دلار آمریکا هستند. هزینهٔ ثبت‌شده شامل برآورد درخواست‌هایی است که صورتحسابشان هنوز قطعی نشده است.',
+  'web.sa_budget_period': 'دورهٔ محلی',
+  'web.sa_budget_day': 'روز',
+  'web.sa_budget_month': 'ماه',
+  'web.sa_budget_configured': 'سقف تنظیم‌شده',
+  'web.sa_budget_counted': 'هزینهٔ ثبت‌شده',
+  'web.sa_budget_reserved': 'رزرو برای درخواست‌های در حال اجرا',
   'web.sa_business_feedback': 'بازخورد پاسخ خودکار در گفت‌وگوهای کسب‌وکار',
   'web.sa_business_feedback_hint':
     'برای کارهایی که در بازهٔ انتخاب‌شده ایجاد شدند، تحویل سؤال و رأی‌های ثبت‌شده تا زمان گزارش شمارش می‌شوند. هر دو دکمه باید هنوز ثبت شده باشند.',
@@ -334,7 +343,7 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sai_prices_empty': 'هنوز تعرفه‌ای ثبت نشده است.',
   'web.sai_prices_effective': 'زمان اجرا',
   'web.sai_prices_effective_hint':
-    'زمان اجرا باید دست‌کم ۳۰ ثانیه بعد باشد. اگر خالی بگذارید، تعرفه پس از این فاصله اعمال می‌شود.',
+    'زمان اجرا باید دست‌کم 30 ثانیه بعد باشد. اگر خالی بگذارید، تعرفه پس از این فاصله اعمال می‌شود.',
   'web.sai_prices_input': 'ورودی به‌ازای یک میلیون توکن',
   'web.sai_prices_output': 'خروجی به‌ازای یک میلیون توکن',
   'web.sai_prices_cache_read': 'خواندن کش به‌ازای یک میلیون توکن',

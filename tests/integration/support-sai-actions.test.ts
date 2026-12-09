@@ -15,6 +15,8 @@ import {
   type SupportAiConfigInput,
   type SupportAiOutcome,
 } from '@nexa/contracts';
+import { SupportTroubleshootingObserver } from '../../apps/api/src/modules/control/support-ai/application/support-troubleshooting-observer';
+import { DrizzleSupportTroubleshootingRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository';
 import { AssistantLoop } from '../../apps/api/src/modules/control/support-ai/application/assistant-loop';
 import {
   SupportAutoEnqueuer,
@@ -22,6 +24,7 @@ import {
 } from '../../apps/api/src/modules/control/support-ai/application/support-auto-reply.service';
 import { SupportAiCallbackService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-callback.service';
 import type { AutoContextFlags } from '../../apps/api/src/modules/control/support-ai/domain/auto-reply-guards';
+import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
 import { DrizzleSupportAiJobRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository';
 import { DrizzleSupportAiConfigRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
 import {
@@ -349,6 +352,17 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     outbound = new DrizzleBusinessOutboundRepository(c.database.db);
     const configs = new DrizzleSupportAiConfigRepository(c.database.db);
     auto = new SupportAutoReplyService({
+      troubleshooting: new SupportTroubleshootingObserver({
+        repository: new DrizzleSupportTroubleshootingRepository(
+          new DrizzleSupportAiTicketRepository(c.database.db),
+        ),
+        settings: c.settingsResolver,
+        uow: c.uow,
+        activity: c.tenants,
+        clock: c.clock,
+        ids: c.ids,
+        logger: c.logger,
+      }),
       jobs,
       configs,
       chain: {
@@ -569,6 +583,70 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent).toEqual([]);
     expect(calls).toBe(0);
   });
+
+  it.each(['none', 'accepted', 'accepted without ID', 'unknown'] as const)(
+    'uses only the adjacent accepted advice after Business handback (%s intervening)',
+    async (intervening) => {
+      const advice = 'صفحه تنظیمات برنامه را دوباره باز کنید.';
+      const next = 'نوع اینترنت دستگاه را بگویید تا مسیر دیگری را بررسی کنیم.';
+      const started = await record(
+        message({ text: 'وصل نمیشه', sentAt: new Date(Date.now() - 15_000) }),
+      );
+      const c = ctx.container;
+      await c.businessConversations.send(tenantA, owner, {
+        conversationId: started.conversationId,
+        idempotencyKey: key('staff-advice'),
+        text: advice,
+      });
+      expect((await deliver()).delivered).toBe(1);
+      const echo = await record(
+        message({
+          messageId: transport.nextMessageId,
+          fromUserId: OWNER,
+          senderBusinessBotId: OUR_BOT,
+          text: advice,
+        }),
+      );
+      expect(echo.origin).toBe('OWN_ECHO');
+      if (intervening !== 'none') {
+        await c.businessConversations.send(tenantA, owner, {
+          conversationId: started.conversationId,
+          idempotencyKey: key('new-staff-advice'),
+          text: 'این بار اتصال را از یک شبکهٔ دیگر امتحان کنید.',
+        });
+        if (intervening === 'accepted without ID') {
+          transport.next.push({ outcome: 'DELIVERED', messageId: null, sentAt: null });
+        }
+        if (intervening === 'unknown') {
+          transport.next.push({ outcome: 'UNKNOWN', errorCode: 'synthetic_timeout' });
+        }
+        const delivered = await deliver();
+        expect(intervening === 'unknown' ? delivered.unconfirmed : delivered.delivered).toBe(1);
+      }
+      transport.sent.length = 0;
+      expect((await conversation(started.conversationId)).state).toBe('HUMAN_ACTIVE');
+      await ctx.container.businessConversations.resume(tenantA, owner, {
+        conversationId: started.conversationId,
+        idempotencyKey: key('resume-after-staff'),
+      });
+      const answer = {
+        ...reply,
+        topic: 'CONNECTION_TROUBLESHOOTING',
+        factRefs: [],
+        replyText: advice,
+      };
+      outputs = [answer, { ...answer, replyText: next }];
+      const response = await record(message({ text: 'نشد' }));
+      const id = response.conversationId;
+      await tick();
+      expect(calls).toBe(intervening === 'none' ? 2 : 1);
+      expect((await outcomes(id)).at(-1)).toBe('sent');
+      await deliver();
+      expect(transport.sent.map(({ text }) => text)).toEqual([
+        expect.stringContaining(intervening === 'none' ? next : advice),
+      ]);
+    },
+  );
 
   it('sends a linked customer their own link, logged by service username, with the human and 👍/👎 buttons bound to the row', async () => {
     const service = await liveService();
@@ -830,17 +908,20 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent.map((m) => m.text).join('\n')).not.toContain(service.url);
   });
 
-  it('a model-supplied id (another customer’s service UUID) is refused; a regenerated alias is served', async () => {
+  it('rejects a foreign model id before offering the authenticated service list for an unclear regenerated choice', async () => {
     const stranger = await fixtures.customer({ telegramUserId: STRANGER });
     const theirs = await liveService(stranger);
     const mine = await liveService();
     showServices({ alias: 'S1', id: mine.id, username: mine.username });
     const id = await turn('لینک سرویس برادرم رو بده', link(theirs.id.slice(0, 4)), link('S1'));
     expect(calls).toBe(2);
-    expect(await outcomes(id)).toEqual(['sent']);
+    expect(await outcomes(id)).toEqual(['sent_clarifying']);
     await deliver();
-    expect(transport.sent[0]?.text).toContain(mine.url);
-    expect(transport.sent.map((m) => m.text).join('\n')).not.toContain(theirs.url);
+    expect(transport.sent).toHaveLength(1);
+    expect(transport.sent[0]?.text).toContain('سرویس‌های من');
+    const outbound = JSON.stringify(transport.sent);
+    expect(outbound).not.toContain(mine.url);
+    expect(outbound).not.toContain(theirs.url);
   });
 
   it('the reader is scoped too: an alias the map wrongly pointed at another customer’s service yields nothing', async () => {

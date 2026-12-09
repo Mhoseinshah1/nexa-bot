@@ -166,6 +166,18 @@ export function recordedTroubleshootingStepResult(text: string): 'FAILED' | 'WOR
   return /^(?:شد|(?:الان )?درست شد|وصل شد|کار کرد)$/u.test(response) ? 'WORKED' : null;
 }
 
+/** Match only sufficiently specific advice the records show the customer tried. */
+export function repeatsFailedAdvice(proposed: string, previous: string): boolean {
+  const format = (text: string) =>
+    normalizePersian(text)
+      .replace(/\s+/gu, ' ')
+      .replace(/[.!؟?]+$/u, '')
+      .trim();
+  if (proposed.length > 1_500 || previous.length > 1_500) return false;
+  const prior = format(previous);
+  return prior.length >= 12 && format(proposed) === prior;
+}
+
 function uniqueMatch<Key extends string>(catalogue: Record<Key, RegExp>, text: string) {
   const matches = (Object.keys(catalogue) as Key[]).filter((key) => catalogue[key].test(text));
   return matches.length === 1 ? matches[0] : undefined;

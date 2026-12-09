@@ -822,6 +822,7 @@ export function autoRepeatedAdviceGuard(
   decision: Pick<SupportAiDecision, 'replyText' | 'topic'>,
   lines: readonly ProgressLine[],
   since: Date | null,
+  failedAdvice = false,
 ): AutoVerdict {
   // A greeting is not advice: «سلام! چطور کمکتون کنم؟» twice is courtesy, not a loop (a
   // customer repeating «سلام» is the flood guard's).
@@ -834,7 +835,7 @@ export function autoRepeatedAdviceGuard(
         (since === null || line.sentAt.getTime() >= since.getTime()),
     )
     .map((line) => line.text as string);
-  return repeatsEarlierAdvice(decision.replyText, earlier)
+  return failedAdvice || repeatsEarlierAdvice(decision.replyText, earlier)
     ? fail('repeated_advice', 'REPEATED_ADVICE')
     : PASS;
 }

@@ -31,6 +31,8 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   'reason: settle support AI attempt cost in its original periods',
   'DrizzleSupportAiBudgetRepository.settleNextExpired',
   'reason: account for one expired support AI attempt as uncertain',
+  // Config-authorized analytics read two exact period keys for the tenant, without installation totals.
+  'reason: read current support AI budget totals for one tenant',
   // Hosted renames by an entered installation owner are stored in the installation's audit log.
   // This projection matches the tenant-owned button and effective audit tenant, and returns labels.
   'reason: historical menu label projection',

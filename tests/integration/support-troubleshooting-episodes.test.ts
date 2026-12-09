@@ -788,6 +788,13 @@ describe('durable troubleshooting service selection', () => {
           repo.recordCustomerTurn(tenantA, thread, episodeId, customerTurn, 1, now, tx),
         ),
       ).toBe(true);
+      const repeats = (proposed: string, since: Date | null = null) =>
+        uow.run(tenantA, (tx) =>
+          repo.matchesCurrentFailedAdvice(tenantA, thread, customerTurn, proposed, since, now, tx),
+        );
+      expect(await repeats(advice)).toBe(false);
+      expect(await repeats('برنامه را باز نکنید.')).toBe(false);
+      expect(await repeats(advice, now)).toBe(false);
       const [{ steps, failed_step_source: source } = {}] = (
         await db.execute(sql`
         SELECT evidence -> 'steps' AS steps, failed_step_source

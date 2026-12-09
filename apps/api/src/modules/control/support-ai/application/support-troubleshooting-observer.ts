@@ -14,15 +14,17 @@ import {
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import { recordedTroubleshootingStepResult } from '../domain/troubleshooting.js';
 import type { SettingsResolver } from '../../settings/application/settings-resolver.js';
 import type {
   DrizzleSupportTroubleshootingRepository,
   TroubleshootingJobProof,
+  TroubleshootingThread,
 } from '../infrastructure/drizzle-support-troubleshooting.repository.js';
 
 const expiredObservation = new Error('Shadow observation lease expired.');
 
-/** Records observations without entering the reply, tools or provider paths. */
+/** Records shadow observations and verifies prior advice from the native channel. */
 export class SupportTroubleshootingObserver {
   constructor(
     private readonly deps: {
@@ -34,7 +36,8 @@ export class SupportTroubleshootingObserver {
         | 'lockShadowMode'
         | 'lockObservationJob'
         | 'observationLeaseIsLive'
-      >;
+      > &
+        Partial<Pick<DrizzleSupportTroubleshootingRepository, 'matchesCurrentFailedAdvice'>>;
       readonly settings: Pick<SettingsResolver, 'valueOf'>;
       readonly uow: UnitOfWork<TransactionScope>;
       readonly activity: ScopeActivityReader;
@@ -54,6 +57,37 @@ export class SupportTroubleshootingObserver {
         'support troubleshooting: shadow observation failed',
       );
     }
+  }
+
+  async matchesFailedAdvice(
+    scope: ScopeContext,
+    thread: TroubleshootingThread,
+    source: {
+      readonly messageId: string;
+      readonly businessVersion?: number;
+      readonly text: string | null;
+    },
+    reply: string,
+    since: Date | null,
+    tx?: TransactionScope,
+  ): Promise<boolean> {
+    if (
+      source.text === null ||
+      recordedTroubleshootingStepResult(source.text) !== 'FAILED' ||
+      isSystemContext(scope)
+    )
+      return false;
+    const match = async (currentTx: TransactionScope) =>
+      (await this.deps.repository.matchesCurrentFailedAdvice?.(
+        scope,
+        thread,
+        source,
+        reply,
+        since,
+        this.deps.clock.now(),
+        currentTx,
+      )) === true;
+    return tx === undefined ? this.deps.uow.run(scope, match) : match(tx);
   }
 
   private async record(scope: ScopeContext, input: TroubleshootingJobProof): Promise<void> {

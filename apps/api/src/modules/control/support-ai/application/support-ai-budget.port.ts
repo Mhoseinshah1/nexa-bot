@@ -5,6 +5,15 @@ export interface BudgetCalendars {
   readonly tenantLocalDay: string;
 }
 
+export function supportAiBudgetDay(at: Date, timezone: string): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(at);
+}
+
 type InitialCaps = Readonly<{
   installationMonth: bigint | null;
   installationDay: bigint | null;

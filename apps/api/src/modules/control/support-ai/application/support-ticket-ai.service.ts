@@ -135,7 +135,10 @@ const TICKET_TRANSCRIPT_READ_LINES = 60;
 const STALE = verdict('handoff_stale', 'REPLY_STALE');
 
 export interface SupportTicketAiServiceDeps {
-  readonly troubleshooting?: Pick<SupportTroubleshootingObserver, 'observe'>;
+  readonly troubleshooting?: Pick<
+    SupportTroubleshootingObserver,
+    'observe' | 'matchesFailedAdvice'
+  >;
   readonly tickets: Pick<
     DrizzleSupportAiTicketRepository,
     | 'ticket'
@@ -641,7 +644,11 @@ export class SupportTicketAiService {
       }
       // 5c. Cross-cutting item 3: the output validator, with the tool's text; repeated advice.
       if (tool?.serviceChoice === true) {
-        decision = { ...decision, replyText: tool.extra ?? '' };
+        decision = {
+          ...decision,
+          decision: 'ASK_CLARIFYING_QUESTION',
+          replyText: tool.extra ?? '',
+        };
       }
       const body = bodyOf(tool?.serviceChoice === true ? '' : decision.replyText, tool);
       const policy = checkOutputPolicy(
@@ -653,7 +660,12 @@ export class SupportTicketAiService {
         allowanceWith(tool?.allowLinks ?? []),
         this.deps.clock.now(),
       );
-      const repeated = autoRepeatedAdviceGuard(decision, transcript, since);
+      const repeated = autoRepeatedAdviceGuard(
+        decision,
+        transcript,
+        since,
+        await this.repeatsFailedNativeAdvice(scope, ticket, job, triggerText, decision, since),
+      );
       const refused = !policy.ok ? failVerdict('output_policy', 'OUTPUT_POLICY') : repeated;
       if (!refused.pass) {
         if (attempt === 0) {
@@ -791,6 +803,28 @@ export class SupportTicketAiService {
       sessionReplyBudget: config.sessionReplyBudget,
       maxPerWindow: config.maxAutoRepliesPerHour,
     });
+  }
+
+  private async repeatsFailedNativeAdvice(
+    scope: ScopeContext,
+    ticket: SupportAiTicketFacts,
+    job: SupportAiTicketJobRecord,
+    triggerText: string | null,
+    decision: SupportAiDecision,
+    since: Date | null,
+    tx?: TransactionScope,
+  ): Promise<boolean> {
+    if (triggerText === null || !TROUBLESHOOTING_TOPICS.has(decision.topic)) return false;
+    return (
+      (await this.deps.troubleshooting?.matchesFailedAdvice(
+        scope,
+        { channel: 'TICKET', threadId: ticket.id, customerId: ticket.customerId, epoch: job.epoch },
+        { messageId: job.triggerMessageId, text: triggerText },
+        decision.replyText,
+        since,
+        tx,
+      )) === true
+    );
   }
 
   /**
@@ -933,7 +967,20 @@ export class SupportTicketAiService {
           recheck.sendLink === true ? failVerdict('identity', 'IDENTITY_UNVERIFIED') : recheck;
         return this.handOffChecked(scope, job, failed, decision, produced, now, tx);
       }
-      const repeated = autoRepeatedAdviceGuard(decision, linesOf(rows), since);
+      const repeated = autoRepeatedAdviceGuard(
+        decision,
+        linesOf(rows),
+        since,
+        await this.repeatsFailedNativeAdvice(
+          scope,
+          ticket,
+          job,
+          trigger?.body ?? null,
+          decision,
+          since,
+          tx,
+        ),
+      );
       if (!repeated.pass)
         return this.handOffChecked(scope, job, repeated, decision, produced, now, tx);
       // The service a link is sent for is read again HERE: a transfer or rotation during the

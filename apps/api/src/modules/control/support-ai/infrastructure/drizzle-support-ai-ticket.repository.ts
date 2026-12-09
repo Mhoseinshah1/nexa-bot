@@ -31,14 +31,20 @@ import {
   type SupportAiDecision,
   type SupportAiFailureClass,
   type SupportAiProvider,
+  SUPPORT_TICKET_OUTCOME_CLASSES,
+  type SupportTicketOutcomeClass,
+  type TenantContext,
   type SupportAiTicketHoldState,
   type SupportKnowledgeVersionRef,
 } from '@nexa/contracts';
+import type { SupportAnalyticsFacts } from '../domain/support-analytics.js';
+import { supportSessionOutcome } from '../domain/support-session-outcome.js';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
   customerNotifications,
   supportAiTicketHolds,
   supportAiTicketJobs,
+  supportTroubleshootingEpisodes,
   ticketMessages,
   tickets,
 } from '../../../../infrastructure/persistence/schema.js';
@@ -165,6 +171,50 @@ export class DrizzleSupportAiTicketRepository {
     return (
       (hold?.epoch ?? 0) === thread.epoch && (hold === undefined || hold.state === 'AI_ACTIVE')
     );
+  }
+
+  /** The current Ticket observation or that preserved beside its immediately following hold. */
+  async operatorTroubleshootingEpisode(
+    scope: TenantContext,
+    threadId: string,
+    cutoff: Date,
+    tx: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    const episodes = supportTroubleshootingEpisodes;
+    const t = tickets;
+    const holds = supportAiTicketHolds;
+    const filter = and(
+      eq(episodes.tenantId, tenantId),
+      isNull(episodes.closedAt),
+      gte(episodes.lastActivityAt, cutoff),
+    );
+    return tx.tx
+      .select({ episode: episodes })
+      .from(t)
+      .leftJoin(holds, and(eq(holds.tenantId, t.tenantId), eq(holds.ticketId, t.id)))
+      .innerJoin(
+        episodes,
+        and(
+          eq(episodes.tenantId, t.tenantId),
+          eq(episodes.ticketId, t.id),
+          eq(episodes.customerId, t.customerId),
+          sql`(${episodes.controlEpoch} = coalesce(${holds.epoch}, 0) OR
+      (${holds.state} = 'HANDOFF_REQUIRED' AND ${episodes.controlEpoch} = ${holds.epoch} - 1
+        AND ${episodes.lastActivityAt} <= ${holds.heldAt}))`,
+        ),
+      )
+      .where(
+        and(
+          filter,
+          eq(t.id, threadId),
+          eq(t.origin, 'BOT'),
+          ne(t.status, 'CLOSED'),
+          scope.botInstanceId === null ? undefined : eq(t.botInstanceId, scope.botInstanceId),
+        ),
+      )
+      .orderBy(desc(episodes.controlEpoch))
+      .limit(1);
   }
 
   async lockObservationClaim(
@@ -928,4 +978,305 @@ export class DrizzleSupportAiTicketRepository {
       );
     return row?.n ?? 0;
   }
+}
+
+/** Ticket queue contribution to shared dispatch planning. The enclosing system query supplies the active tenant and lease CTEs. */
+export function scheduledTicketWorkByTenant() {
+  return sql`
+    SELECT tenant_id, min(due_at)
+          FROM support_ai_ticket_jobs AS work JOIN active USING (tenant_id)
+          LEFT JOIN live_dispatch AS live ON live.scope_key = work.tenant_id::text
+          WHERE state = 'QUEUED' AND due_at <= statement_timestamp()
+            AND (claimed_until IS NULL OR claimed_until <= statement_timestamp()
+              OR (work.dispatch_claim_token IS NOT NULL AND live.claim_token IS DISTINCT FROM work.dispatch_claim_token))
+          GROUP BY tenant_id
+  `;
+}
+
+export async function readTicketCohort(
+  q: Pick<Executor, 'execute'>,
+  tenantId: string,
+  start: string,
+  end: string,
+): Promise<NonNullable<SupportAnalyticsFacts['ticketOutcomes']>> {
+  const [snapshot] = (await q.execute(sql`SELECT transaction_timestamp() AS as_of`)).rows;
+  if (typeof snapshot?.as_of !== 'string') throw new Error('Ticket outcome snapshot has no time.');
+  const asOf = new Date(snapshot.as_of);
+  const windowMs = 72 * 3_600_000;
+  const counts = new Map<SupportTicketOutcomeClass, number>();
+  let cursor: { readonly id: string; readonly created_key: string } | null = null;
+  let eligible = 0;
+  const batchSize = 500;
+  for (;;) {
+    const page = await q.execute(sql`
+      WITH cohort AS MATERIALIZED (
+        SELECT id, tenant_id, customer_id, bot_instance_id, created_at, last_message_at,
+               closed_at, resolution_signal, resolution_signal_at, keep_open
+        FROM tickets
+        WHERE tenant_id = ${tenantId}::uuid
+          AND created_at >= ${start}::timestamptz AND created_at < ${end}::timestamptz
+          AND created_at <= transaction_timestamp()
+          ${cursor === null ? sql`` : sql`AND (created_at,id) > (${cursor.created_key}::timestamptz, ${cursor.id}::uuid)`}
+        ORDER BY created_at, id
+        LIMIT ${batchSize}
+      )
+      SELECT t.id, t.created_at, t.created_at::text AS created_key, t.closed_at, t.last_message_at, t.resolution_signal,
+             t.resolution_signal_at, t.keep_open,
+             events.latest_customer, events.last_admin, events.first_admin,
+             events.closed_by_support, events.accepted_ai,
+             CASE WHEN latest.financial_open = true THEN true
+               WHEN latest.created_at < events.accepted_ai
+               THEN coalesce(events.accepted_ai_financial_open, latest.financial_open)
+               ELSE latest.financial_open END AS financial_open,
+             confirmation.value AS verified_confirmation, latest.verified_praise,
+             prior_close.value AS close_before_reopen,
+             prior_answer.confirmed_at AS confirmed_before_reopen,
+             prior_answer.accepted_at AS accepted_before_reopen,
+             prior_answer.sender AS answering_before_reopen,
+             CASE WHEN h.state = 'HANDOFF_REQUIRED' THEN h.held_at END AS active_handoff,
+             LEAST(events.reopened_at, linked.created_at) AS reopened_at
+      FROM cohort t
+      LEFT JOIN support_ai_ticket_holds h ON h.tenant_id = t.tenant_id AND h.ticket_id = t.id
+      LEFT JOIN LATERAL (
+        SELECT m.seq, m.created_at, cardinality(m.evidence_open) > 0 AS financial_open,
+               CASE WHEN cardinality(m.evidence_open) = 0 AND m.reply_intent = 'ACKNOWLEDGEMENT'
+                 THEN m.created_at END AS verified_praise
+        FROM ticket_messages m
+        WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id AND m.sender_type = 'CUSTOMER'
+        ORDER BY m.seq DESC LIMIT 1
+      ) latest ON true
+      LEFT JOIN LATERAL (
+        SELECT candidate.created_at AS value
+        FROM ticket_messages candidate
+        CROSS JOIN LATERAL (
+          SELECT reply.seq FROM ticket_messages reply
+          WHERE reply.tenant_id = t.tenant_id AND reply.ticket_id = t.id
+            AND reply.sender_type IN ('AI','ADMIN') AND reply.seq < candidate.seq
+          ORDER BY reply.seq DESC LIMIT 1
+        ) answer
+        WHERE candidate.tenant_id = t.tenant_id AND candidate.ticket_id = t.id
+          AND candidate.sender_type = 'CUSTOMER' AND candidate.reply_intent = 'CONFIRMED_RESOLUTION'
+          AND cardinality(candidate.evidence_open) = 0
+          AND NOT EXISTS (
+            SELECT 1 FROM ticket_messages contradiction
+            WHERE contradiction.tenant_id = t.tenant_id AND contradiction.ticket_id = t.id
+              AND contradiction.sender_type = 'CUSTOMER'
+              AND contradiction.seq > answer.seq AND contradiction.seq < candidate.seq
+              AND (contradiction.reply_intent IS NULL OR
+                contradiction.reply_intent NOT IN ('ACKNOWLEDGEMENT','CONFIRMED_RESOLUTION') OR
+                cardinality(contradiction.evidence_open) IS DISTINCT FROM 0)
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM ticket_messages newer
+            WHERE newer.tenant_id = t.tenant_id AND newer.ticket_id = t.id AND newer.seq > candidate.seq
+              AND newer.sender_type = 'CUSTOMER'
+              AND (newer.reply_intent IS DISTINCT FROM 'ACKNOWLEDGEMENT'
+                OR cardinality(newer.evidence_open) IS DISTINCT FROM 0)
+          )
+        ORDER BY candidate.seq DESC LIMIT 1
+      ) confirmation ON true
+      CROSS JOIN LATERAL (
+        SELECT max(m.created_at) FILTER (WHERE m.sender_type = 'CUSTOMER') AS latest_customer,
+               min(m.created_at) FILTER (WHERE m.sender_type = 'ADMIN') AS first_admin,
+               max(m.created_at) FILTER (WHERE m.sender_type = 'ADMIN') AS last_admin,
+               max(m.created_at) FILTER (WHERE m.system_event = 'CLOSED_BY_SUPPORT') AS closed_by_support,
+               max(delivery.accepted_at) AS accepted_ai,
+               (array_agg(delivery.financial_open ORDER BY delivery.accepted_at DESC, m.seq DESC)
+                 FILTER (WHERE delivery.accepted_at IS NOT NULL))[1] AS accepted_ai_financial_open,
+               min(m.created_at) FILTER (WHERE m.system_event IN ('REOPENED_BY_SUPPORT','REOPENED_BY_CUSTOMER') AND EXISTS (
+                 SELECT 1 FROM ticket_messages prior
+                 WHERE prior.tenant_id = t.tenant_id AND prior.ticket_id = t.id
+                   AND prior.seq < m.seq
+                   AND prior.system_event IN ('CLOSED_BY_SUPPORT','CLOSED_BY_CUSTOMER','AUTO_CLOSED')
+                   AND prior.created_at >= m.created_at - interval '72 hours'
+               )) AS reopened_at
+        FROM ticket_messages m
+        LEFT JOIN LATERAL (
+          SELECT n.resolved_at AS accepted_at,
+                 CASE WHEN latest.seq <= source.seq THEN cardinality(m.evidence_open) > 0 END AS financial_open
+          FROM customer_notifications n
+          JOIN support_ai_ticket_jobs j ON j.tenant_id = n.tenant_id AND j.ticket_id = t.id
+            AND j.reply_message_id = n.subject_id AND j.decision = 'REPLY' AND j.outcome = 'sent'
+          JOIN ticket_messages source ON source.tenant_id = t.tenant_id AND source.ticket_id = t.id
+            AND source.id = j.trigger_message_id AND source.sender_type = 'CUSTOMER' AND source.seq < m.seq
+          WHERE m.sender_type = 'AI' AND m.idempotency_key LIKE 'support-ai:ticket-reply:%' AND n.tenant_id = t.tenant_id AND n.customer_id = t.customer_id
+            AND n.bot_instance_id = t.bot_instance_id AND n.kind = 'TICKET_REPLY'
+            AND n.subject_id = m.id AND n.state = 'DELIVERED' AND n.resolved_at >= m.created_at
+            AND NOT EXISTS (
+              SELECT 1 FROM ticket_messages received
+              WHERE received.tenant_id = t.tenant_id AND received.ticket_id = t.id
+                AND received.sender_type = 'CUSTOMER' AND received.seq > source.seq
+                AND received.created_at <= n.resolved_at
+            )
+          ORDER BY n.resolved_at, n.id LIMIT 1
+        ) delivery ON true
+        WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id
+      ) events
+      CROSS JOIN LATERAL (
+        SELECT min(next.created_at) AS created_at FROM tickets next
+        WHERE next.tenant_id = t.tenant_id AND next.customer_id = t.customer_id
+          AND next.bot_instance_id = t.bot_instance_id AND next.previous_ticket_id = t.id
+          AND next.created_at > t.closed_at AND next.created_at <= t.closed_at + interval '72 hours'
+      ) linked
+      CROSS JOIN LATERAL (
+        SELECT max(m.created_at) AS value FROM ticket_messages m
+        WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id
+          AND m.system_event IN ('CLOSED_BY_SUPPORT','AUTO_CLOSED')
+          AND m.created_at < LEAST(events.reopened_at, linked.created_at)
+          AND m.created_at >= LEAST(events.reopened_at, linked.created_at) - interval '72 hours'
+      ) prior_close
+      LEFT JOIN LATERAL (
+        SELECT response.created_at AS confirmed_at, n.resolved_at AS accepted_at,
+               reply.sender_type AS sender
+        FROM ticket_messages response
+        JOIN ticket_messages reply ON reply.tenant_id = t.tenant_id AND reply.ticket_id = t.id
+          AND reply.sender_type IN ('AI','ADMIN') AND reply.seq < response.seq
+        LEFT JOIN support_ai_ticket_jobs j ON j.tenant_id = t.tenant_id AND j.ticket_id = t.id
+          AND reply.sender_type = 'AI' AND j.reply_message_id = reply.id
+          AND j.decision = 'REPLY' AND j.outcome = 'sent'
+        JOIN customer_notifications n ON n.tenant_id = t.tenant_id AND n.customer_id = t.customer_id
+          AND n.bot_instance_id = t.bot_instance_id AND n.subject_id = reply.id
+          AND n.kind = 'TICKET_REPLY' AND n.state = 'DELIVERED'
+          AND n.resolved_at >= reply.created_at AND n.resolved_at < response.created_at
+        WHERE response.tenant_id = t.tenant_id AND response.ticket_id = t.id
+          AND response.sender_type = 'CUSTOMER' AND response.reply_intent = 'CONFIRMED_RESOLUTION'
+          AND cardinality(response.evidence_open) = 0
+          AND (reply.sender_type = 'ADMIN' OR j.id IS NOT NULL)
+          AND response.created_at < LEAST(events.reopened_at, linked.created_at)
+          AND response.created_at >= LEAST(events.reopened_at, linked.created_at) - interval '72 hours'
+          AND NOT EXISTS (
+            SELECT 1 FROM ticket_messages interruption
+            WHERE interruption.tenant_id = t.tenant_id AND interruption.ticket_id = t.id
+              AND interruption.seq > reply.seq
+              AND interruption.created_at < LEAST(events.reopened_at, linked.created_at)
+              AND (
+                (interruption.seq < response.seq AND interruption.sender_type IN ('AI','ADMIN'))
+                OR (interruption.seq < response.seq AND interruption.sender_type = 'CUSTOMER'
+                  AND (interruption.reply_intent IS NULL OR
+                    interruption.reply_intent NOT IN ('ACKNOWLEDGEMENT','CONFIRMED_RESOLUTION') OR
+                    cardinality(interruption.evidence_open) IS DISTINCT FROM 0))
+                OR (interruption.seq > response.seq AND interruption.sender_type = 'CUSTOMER'
+                  AND (interruption.reply_intent IS DISTINCT FROM 'ACKNOWLEDGEMENT'
+                    OR cardinality(interruption.evidence_open) IS DISTINCT FROM 0))
+              )
+          )
+        ORDER BY response.seq DESC, reply.seq DESC
+        LIMIT 1
+      ) prior_answer ON true
+      ORDER BY t.created_at, t.id`);
+    const rows = page.rows as unknown as readonly TicketOutcomeRow[];
+    for (const row of rows) {
+      const outcome = classifyTicketOutcome(row, asOf.getTime(), windowMs);
+      counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
+    }
+    eligible += rows.length;
+    if (rows.length < batchSize) break;
+    cursor = rows.at(-1)!;
+  }
+  return {
+    eligible,
+    asOf: asOf.toISOString(),
+    observationHours: 72,
+    counts: SUPPORT_TICKET_OUTCOME_CLASSES.map((outcome) => ({
+      outcome,
+      count: counts.get(outcome) ?? 0,
+    })),
+  };
+}
+
+interface TicketOutcomeRow {
+  readonly id: string;
+  readonly created_key: string;
+  readonly created_at: string;
+  readonly closed_at: string | null;
+  readonly last_message_at: string;
+  readonly resolution_signal: 'CUSTOMER_CONFIRMED' | 'POSITIVE_FEEDBACK' | null;
+  readonly resolution_signal_at: string | null;
+  readonly keep_open: boolean;
+  readonly latest_customer: string | null;
+  readonly last_admin: string | null;
+  readonly first_admin: string | null;
+  readonly closed_by_support: string | null;
+  readonly accepted_ai: string | null;
+  readonly financial_open: boolean | null;
+  readonly verified_confirmation: string | null;
+  readonly verified_praise: string | null;
+  readonly confirmed_before_reopen: string | null;
+  readonly accepted_before_reopen: string | null;
+  readonly answering_before_reopen: 'ADMIN' | 'AI' | null;
+  readonly close_before_reopen: string | null;
+  readonly active_handoff: string | null;
+  readonly reopened_at: string | null;
+}
+
+const milliseconds = (value: string | null) => (value === null ? null : new Date(value).getTime());
+
+function classifyTicketOutcome(
+  row: TicketOutcomeRow,
+  asOf: number,
+  windowMs: number,
+): SupportTicketOutcomeClass {
+  const adminAt = milliseconds(row.last_admin);
+  const aiAt = milliseconds(row.accepted_ai);
+  const lastAnswer =
+    adminAt !== null && adminAt >= (aiAt ?? -Infinity)
+      ? { by: 'HUMAN' as const, at: adminAt }
+      : aiAt === null
+        ? null
+        : { by: 'AI' as const, at: aiAt };
+  const signalAt = milliseconds(row.resolution_signal_at);
+  const confirmation = !row.keep_open
+    ? row.resolution_signal === 'CUSTOMER_CONFIRMED'
+      ? signalAt
+      : milliseconds(row.verified_confirmation)
+    : null;
+  const praise =
+    row.resolution_signal === 'POSITIVE_FEEDBACK' ? signalAt : milliseconds(row.verified_praise);
+  const reopened = milliseconds(row.reopened_at);
+  const priorAnswer = milliseconds(row.accepted_before_reopen);
+  const priorConfirmation = milliseconds(row.confirmed_before_reopen);
+  const customerAt = milliseconds(row.latest_customer) ?? new Date(row.created_at).getTime();
+  const closed = milliseconds(row.closed_at);
+  if (
+    closed !== null &&
+    reopened === null &&
+    lastAnswer === null &&
+    row.active_handoff === null &&
+    row.closed_by_support === null &&
+    row.financial_open !== true
+  )
+    return 'UNCLASSIFIED';
+  const outcome = supportSessionOutcome(
+    {
+      openedAt: new Date(row.created_at).getTime(),
+      lastCustomerAt:
+        confirmation !== null && row.verified_confirmation !== null ? confirmation : customerAt,
+      lastAnswer,
+      firstHumanAnswerAt: milliseconds(row.first_admin),
+      explicitResolutionAt: confirmation,
+      positiveFeedbackAt: praise,
+      negativeFeedbackAt: null,
+      closedByHumanAt: milliseconds(row.closed_by_support),
+      ...(row.close_before_reopen === null
+        ? {}
+        : { closeBeforeReopenAt: milliseconds(row.close_before_reopen)! }),
+      handoffAt: milliseconds(row.active_handoff),
+      handoffResolvedAt: null,
+      reopenedAt: reopened,
+      ...(priorConfirmation === null ? {} : { confirmationBeforeReopenAt: priorConfirmation }),
+      lastAnswerBeforeReopen:
+        priorAnswer !== null
+          ? { by: row.answering_before_reopen === 'ADMIN' ? 'HUMAN' : 'AI', at: priorAnswer }
+          : reopened !== null && lastAnswer !== null && lastAnswer.at < reopened
+            ? lastAnswer
+            : null,
+      lastCustomerBeforeReopenAt: reopened !== null && customerAt < reopened ? customerAt : null,
+      hasUnresolvedFinancialOrSecurityEvidence: row.financial_open === true,
+    },
+    asOf,
+  );
+  if (outcome === 'INFERRED_RESOLVED' && row.financial_open !== false) return 'UNCLASSIFIED';
+  return outcome === 'UNCLASSIFIED' && asOf - new Date(row.last_message_at).getTime() < windowMs
+    ? 'NOT_YET_MATURE'
+    : outcome;
 }
