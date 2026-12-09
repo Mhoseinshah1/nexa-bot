@@ -421,7 +421,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
         configs,
         jobs,
         ids: c.ids,
-        followup: {
+        dispatch: {
           messages: new DrizzleBusinessMessageRepository(c.database.db),
           settings: { read: async () => tools },
         },

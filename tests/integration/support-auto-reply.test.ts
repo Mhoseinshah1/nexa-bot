@@ -426,7 +426,12 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       messages: new DrizzleBusinessMessageRepository(c.database.db),
       control: c.businessConversations,
       transport,
-      autoMode: new SupportAutoEnqueuer({ configs, jobs, ids: c.ids }),
+      autoMode: new SupportAutoEnqueuer({
+        configs,
+        jobs,
+        ids: c.ids,
+        dispatch: { messages: new DrizzleBusinessMessageRepository(c.database.db) },
+      }),
       templates: c.templateResolver,
       escalations: new DrizzleBusinessEscalationRepository(c.database.db),
       uow: c.uow,
@@ -1124,6 +1129,31 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     },
   );
 
+  it('supersedes a queued Business reply at the send stamp after a newer customer question', async () => {
+    const c = ctx.container;
+    const first = await record(message());
+    await tick();
+    const [queued] = await autoRows(first.conversationId);
+    expect(queued).toMatchObject({ state: 'PENDING' });
+    await record(message({ text: 'یه سؤال دیگه دارم، تنظیم آیفون رو از کجا باز کنم؟' }));
+    c.setInstallationTenant(tenantA.tenantId);
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 910,
+      sentAt: null,
+    });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+    }
+    const stamp = await db().execute(
+      sql`SELECT state, send_started_at FROM business_outbound_messages WHERE id = ${queued!.id}`,
+    );
+    expect(stamp.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+  });
+
   it('supersedes a reserved Business reply at the send stamp when its job is absent', async () => {
     const c = ctx.container;
     const first = await record(message());
@@ -1797,6 +1827,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
             configs: new DrizzleSupportAiConfigRepository(c.database.db),
             jobs,
             ids: c.ids,
+            dispatch: { messages: new DrizzleBusinessMessageRepository(c.database.db) },
           }),
           templates: c.templateResolver,
           escalations: new DrizzleBusinessEscalationRepository(c.database.db),
