@@ -105,6 +105,10 @@ describe('screened Business image note storage', () => {
         repo.record(tenantA, conversationId, unvalidated, model, now, tx),
       ),
     ).toBe(false);
+    const copy = { ...source, text: 'synthetic data never screened' };
+    expect(
+      await uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, copy, model, now, tx)),
+    ).toBe(false);
     expect(
       await uow.run(tenantB, (tx) => repo.record(tenantB, conversationId, source, model, now, tx)),
     ).toBe(false);
