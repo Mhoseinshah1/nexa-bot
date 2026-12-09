@@ -59,6 +59,31 @@ describe('Support AI cost reservations', () => {
     expect(await repo.reserve(tenantA, admitted)).toBe('DUPLICATE');
   });
 
+  it('never uses an unconfigured scope and preserves its previous counters', async () => {
+    const db = ctx.container.database.db;
+    const unconfigured = { ...caps, tenantDay: null, tenantMonth: null };
+    expect(await repo.reserve(tenantA, { ...admission(), initialCaps: unconfigured })).toBe(
+      'CAPS_UNCONFIGURED',
+    );
+    expect((await db.execute(sql`SELECT * FROM support_ai_budget_periods`)).rows).toHaveLength(0);
+    const first = admission();
+    expect(await repo.reserve(tenantA, first)).toBe('RESERVED');
+    await db.execute(sql`
+      UPDATE support_ai_budget_periods
+      SET cap_micros = NULL
+      WHERE scope_key = ${tenantA.tenantId}
+    `);
+    // The caller's previously supplied caps cannot resurrect a removed stored cap.
+    expect(await repo.admitAttempt(tenantA, admission())).toEqual({ kind: 'CAPS_UNCONFIGURED' });
+    const periods = await db.execute(
+      sql`SELECT reserved_micros::int AS reserved FROM support_ai_budget_periods`,
+    );
+    expect(periods.rows).toEqual(Array.from({ length: 4 }, () => ({ reserved: 10 })));
+    expect((await db.execute(sql`SELECT id FROM support_ai_budget_reservations`)).rows).toEqual([
+      { id: first.id },
+    ]);
+  });
+
   it('shares an installation limit across tenants and keeps settlement per tenant', async () => {
     const one = { ...admission(), initialCaps: { ...caps, installationDay: 10n } };
     const held = await repo.admitAttempt(tenantA, one);

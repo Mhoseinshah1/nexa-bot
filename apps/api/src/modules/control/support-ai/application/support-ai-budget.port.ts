@@ -21,7 +21,8 @@ export interface BudgetAdmission extends BudgetCalendars {
   readonly initialCaps: InitialCaps;
 }
 
-export type BudgetAdmissionBlocked = 'DUPLICATE' | 'EXHAUSTED' | 'RECONCILIATION_REQUIRED';
+export type BudgetAdmissionBlocked =
+  'DUPLICATE' | 'EXHAUSTED' | 'CAPS_UNCONFIGURED' | 'RECONCILIATION_REQUIRED';
 
 export type BudgetAttemptSettlement =
   { readonly state: 'SETTLED'; readonly actualMicros: bigint } | { readonly state: 'UNCERTAIN' };

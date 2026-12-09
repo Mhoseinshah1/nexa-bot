@@ -29,6 +29,7 @@ type Period = Pick<
 >;
 
 class BudgetCapacityExceeded extends Error {}
+class BudgetCapsUnconfigured extends Error {}
 class BudgetReconciliationRequired extends Error {}
 
 /** Stores installation and tenant estimates in a single, system-scoped transaction per attempt. */
@@ -86,13 +87,18 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
               `,
                 ),
               )
-              .returning({ scopeKey: table.scopeKey });
+              .returning({ scopeKey: table.scopeKey, cap: table.capMicros });
             if (held.length !== periods.length) throw new BudgetCapacityExceeded();
+            const cappedScopes = new Set(
+              held.filter((row) => row.cap !== null).map((row) => row.scopeKey),
+            );
+            if (cappedScopes.size !== 2) throw new BudgetCapsUnconfigured();
             return 'RESERVED';
           }),
       );
     } catch (error) {
       if (error instanceof BudgetCapacityExceeded) return 'EXHAUSTED';
+      if (error instanceof BudgetCapsUnconfigured) return 'CAPS_UNCONFIGURED';
       if (error instanceof BudgetReconciliationRequired) return 'RECONCILIATION_REQUIRED';
       throw error;
     }

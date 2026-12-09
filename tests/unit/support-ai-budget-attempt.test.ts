@@ -97,7 +97,12 @@ describe('support AI per-attempt billing', () => {
       ),
     ).toEqual({ kind: 'PRICE_MISSING' });
     expect(repository.admitAttempt).not.toHaveBeenCalled();
-    for (const kind of ['EXHAUSTED', 'DUPLICATE', 'RECONCILIATION_REQUIRED'] as const) {
+    for (const kind of [
+      'EXHAUSTED',
+      'CAPS_UNCONFIGURED',
+      'DUPLICATE',
+      'RECONCILIATION_REQUIRED',
+    ] as const) {
       repository.admitAttempt.mockResolvedValueOnce({ kind });
       expect(await service.run(scope, input, invoke)).toEqual({ kind });
     }
@@ -143,6 +148,29 @@ describe('support AI per-attempt billing', () => {
       usage: { inputTokens: 170, outputTokens: 30 },
     }));
     expect(repository.settle).toHaveBeenCalledWith(scope, input.attemptId, { state: 'UNCERTAIN' });
+  });
+
+  it('settles against the admitted model and rates if the caller changes its configuration', async () => {
+    const { repository, service } = subject();
+    const mutable = {
+      ...quote,
+      verifiedResponseModels: ['synthetic'],
+      rate: { ...quote.rate, inputMicrosPerMillion: 1_000_000n as bigint },
+    };
+    await service.run(scope, { ...input, quote: mutable }, async () => {
+      mutable.verifiedResponseModels.push('unpriced-model');
+      mutable.rate.inputMicrosPerMillion = 0n;
+      return {
+        outcome: 'OK',
+        model: 'synthetic',
+        output: {},
+        usage: { inputTokens: 170, outputTokens: 30 },
+      };
+    });
+    expect(repository.settle).toHaveBeenCalledWith(scope, input.attemptId, {
+      state: 'SETTLED',
+      actualMicros: 200n,
+    });
   });
 
   it('releases before egress if admission outlasts its verified job lease', async () => {

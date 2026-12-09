@@ -7,12 +7,14 @@ import {
 } from '../domain/provider-cost.js';
 import type {
   BudgetAdmission,
+  BudgetAdmissionBlocked,
   BudgetAttemptSettlement,
   SupportAiBudgetPort,
 } from './support-ai-budget.port.js';
 
 interface VerifiedBudgetQuote extends Pick<
   BudgetAdmission,
+  BudgetAdmissionBlocked,
   'priceId' | 'installationLocalDay' | 'tenantLocalDay' | 'initialCaps'
 > {
   readonly rate: ProviderReservationRates;
@@ -23,8 +25,7 @@ interface VerifiedBudgetQuote extends Pick<
 type AttemptResult =
   | { readonly kind: 'COMPLETED'; readonly outcome: SupportAiOutcome }
   | {
-      readonly kind:
-        'PRICE_MISSING' | 'EXHAUSTED' | 'DUPLICATE' | 'RECONCILIATION_REQUIRED' | 'EXPIRED';
+      readonly kind: BudgetAdmissionBlocked | 'PRICE_MISSING' | 'EXPIRED';
     };
 
 /** One reservation per outbound attempt. A blocked or repeated reservation never runs its adapter. */
@@ -43,22 +44,25 @@ export class SupportAiBudgetAttemptService {
     },
     invoke: () => Promise<SupportAiOutcome>,
   ): Promise<AttemptResult> {
-    const { quote, attemptId, leaseUntil } = input;
-    if (quote === null) return { kind: 'PRICE_MISSING' };
+    if (input.quote === null) return { kind: 'PRICE_MISSING' };
+    const quote = structuredClone(input.quote);
+    const { attemptId } = input;
+    const leaseUntil = input.leaseUntil.getTime();
+    const admittedScope = { ...scope };
     const { rate, ceiling, verifiedResponseModels, ...terms } = quote;
     if (ceiling.kind === 'generation' && verifiedResponseModels.length === 0)
       return { kind: 'PRICE_MISSING' };
     const reservedMicros = estimateAttemptReservationMicros(ceiling, rate);
     if (reservedMicros === null) return { kind: 'PRICE_MISSING' };
-    if (!(leaseUntil.getTime() > this.clock.now().getTime())) return { kind: 'EXPIRED' };
-    const admission = await this.repository.admitAttempt(scope, {
+    if (!(leaseUntil > this.clock.now().getTime())) return { kind: 'EXPIRED' };
+    const admission = await this.repository.admitAttempt(admittedScope, {
       ...terms,
       id: attemptId,
       reservedMicros,
-      expiresAt: new Date(leaseUntil.getTime() + 120_000),
+      expiresAt: new Date(leaseUntil + 120_000),
     });
     if (admission.kind !== 'RESERVED') return { kind: admission.kind };
-    if (leaseUntil <= this.clock.now()) {
+    if (leaseUntil <= this.clock.now().getTime()) {
       await admission.abandonBeforeEgress();
       return { kind: 'EXPIRED' };
     }
@@ -68,10 +72,10 @@ export class SupportAiBudgetAttemptService {
     try {
       outcome = await invoke();
     } catch (error) {
-      await this.repository.settle(scope, attemptId, { state: 'UNCERTAIN' });
+      await this.repository.settle(admittedScope, attemptId, { state: 'UNCERTAIN' });
       throw error;
     }
-    await this.repository.settle(scope, attemptId, settlementFor(outcome, quote));
+    await this.repository.settle(admittedScope, attemptId, settlementFor(outcome, quote));
     return { kind: 'COMPLETED', outcome };
   }
 }
