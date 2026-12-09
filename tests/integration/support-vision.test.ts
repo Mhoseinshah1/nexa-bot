@@ -24,6 +24,7 @@ import {
   DrizzleSupportAiConfigRepository,
   DrizzleSupportAiRunRecorder,
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
+import { encodeRgbPng } from '../../apps/api/src/infrastructure/qr/png-codec';
 import { TelegramSupportImageSource } from '../../apps/api/src/modules/control/support-ai/infrastructure/telegram-support-image-source';
 import { SUPPORT_AI_IMAGE_UNSEEN_MARKER } from '../../apps/api/src/modules/control/support-ai/domain/prompt';
 import {
@@ -55,7 +56,9 @@ const BOT_B = SEED_IDS.botB1;
 const scopeA = { ...tenantA, botInstanceId: BOT_A } as never;
 const scopeB = { ...tenantB, botInstanceId: BOT_B } as never;
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+const PNG = Buffer.from(
+  encodeRgbPng({ width: 128, height: 128, rgb: Buffer.alloc(128 * 128 * 3, 0x7f) }),
+);
 /** A JPEG past the stub adapters' 1,000,000-byte bound, and well inside the 5 MiB fetch bound. */
 const BIG_JPEG = Buffer.concat([JPEG, Buffer.alloc(1_100_000)]);
 /** PR #244, NIT-2: just inside the 5 MiB fetch bound; four of them pass the 15 MiB total. */
@@ -411,7 +414,7 @@ describe('Vision in Assist Mode (TB6)', () => {
 
   it('a configured vision provider never receives customer media; the local source stays tenant-scoped', async () => {
     await configure([{ provider: 'OPENAI', model: 'gpt' }]);
-    const photo = await say(scopeA, BOT_A, { fileId: 'photo-ok' });
+    const photo = await say(scopeA, BOT_A, { fileId: 'photo-png' });
     ({ conversationId } = photo);
     const result = await draft();
     expect(result).toMatchObject({
@@ -429,7 +432,7 @@ describe('Vision in Assist Mode (TB6)', () => {
     ]);
     expect(await images.load(scopeA, photo)).toMatchObject({
       outcome: 'LOADED',
-      image: { mediaType: 'image/jpeg', base64: JPEG.toString('base64') },
+      image: { mediaType: 'image/png', base64: PNG.toString('base64') },
     });
     expect(requests.some((url) => url.includes('/bot000000:seed-token-acme'))).toBe(true);
     expect(requests.some((url) => url.includes('globex'))).toBe(false);
@@ -586,7 +589,7 @@ describe('Vision in Assist Mode (TB6)', () => {
 
   it('never fetches another tenant’s message, whatever ids it is handed', async () => {
     await connect(scopeB, BOT_B, '5000002');
-    const theirs = await say(scopeB, BOT_B, { fileId: 'photo-ok' });
+    const theirs = await say(scopeB, BOT_B, { fileId: 'photo-png' });
     requests = [];
     expect(await images.load(scopeA, theirs)).toEqual({
       outcome: 'SKIPPED',
@@ -602,7 +605,11 @@ describe('Vision in Assist Mode (TB6)', () => {
     ).toEqual({ outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' });
     expect(requests).toEqual([]);
     // In its own scope the same message is fetched — with tenant B's own bot.
-    expect((await images.load(scopeB, theirs)).outcome).toBe('LOADED');
+    expect(await images.load(scopeB, theirs)).toMatchObject({
+      outcome: 'LOADED',
+      image: { mediaType: 'image/png', base64: PNG.toString('base64') },
+    });
+    expect(requests.some((url) => url.includes('/bot000000:seed-token-globex'))).toBe(true);
     expect(requests.every((url) => !url.includes('acme'))).toBe(true);
   });
 
@@ -772,22 +779,22 @@ describe('Vision in Assist Mode (TB6)', () => {
     });
   });
 
-  it('the local source can still distinguish images while both are withheld from the provider', async () => {
+  it('the source refuses the malformed image and prepares a verified screenshot without provider egress', async () => {
     await configure([{ provider: 'OPENAI', model: 'gpt' }]);
     const older = await say(scopeA, BOT_A, { fileId: 'photo-big' });
     ({ conversationId } = older);
-    const latest = await say(scopeA, BOT_A, { fileId: 'photo-ok' });
+    const latest = await say(scopeA, BOT_A, { fileId: 'photo-png' });
     const result = await draft();
     expect(result).toMatchObject({ decision: 'HANDOFF', imagesSeen: 0, imagesUnseen: 2 });
     expect(adapters.OPENAI.seen).toEqual([]);
     expect(requests).toEqual([]);
     expect(await images.load(scopeA, older)).toMatchObject({
-      outcome: 'LOADED',
-      byteSize: BIG_JPEG.byteLength,
+      outcome: 'SKIPPED',
+      reason: 'UNSUPPORTED_TYPE',
     });
     expect(await images.load(scopeA, latest)).toMatchObject({
       outcome: 'LOADED',
-      byteSize: JPEG.byteLength,
+      byteSize: PNG.byteLength,
     });
   });
 

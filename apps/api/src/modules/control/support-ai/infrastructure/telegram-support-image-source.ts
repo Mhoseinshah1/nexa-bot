@@ -1,6 +1,7 @@
 import {
   SUPPORT_AI_VISION_FETCH_TIMEOUT_MS,
   SUPPORT_AI_VISION_MAX_BYTES,
+  isSystemContext,
   type BotInstanceId,
   type ScopeContext,
 } from '@nexa/contracts';
@@ -14,6 +15,11 @@ import type {
   BusinessMessageRepository,
 } from '../../../commerce/business-chats/application/ports.js';
 import type { SupportImageLoad, SupportImageSource } from '../application/ports.js';
+import {
+  decodePngToRgb,
+  encodeRgbPng,
+  PngDecodeError,
+} from '../../../../infrastructure/qr/png-codec.js';
 import { sniffSupportImage } from '../domain/vision.js';
 
 /**
@@ -31,7 +37,9 @@ import { sniffSupportImage } from '../domain/vision.js';
  *   fetched with anybody's token.
  * - **The bound is `SUPPORT_AI_VISION_MAX_BYTES`**, and a declared size over it is refused
  *   before any network call.
- * - **Magic bytes decide the type** (JPEG, PNG, WEBP); Telegram's `content-type` is ignored.
+ * - **Only a bounded PNG raster is prepared.** Decode uses the existing checked pixel and
+ *   inflate limits. Re-encoding opaque pixels omits metadata. Other formats require a suitably
+ *   bounded decoder. Telegram's declared type is ignored.
  * - **Nothing is logged and nothing is stored.** The URL holds the token; the outcome holds a
  *   closed reason and never the transport's text.
  */
@@ -56,8 +64,14 @@ export class TelegramSupportImageSource implements SupportImageSource {
     scope: ScopeContext,
     input: { readonly conversationId: string; readonly messageId: string },
   ): Promise<SupportImageLoad> {
+    if (isSystemContext(scope)) return { outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' };
     const conversation = await this.deps.conversations.findById(scope, input.conversationId);
-    if (conversation === null) return { outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' };
+    if (
+      conversation === null ||
+      (scope.botInstanceId !== null && conversation.botInstanceId !== scope.botInstanceId)
+    ) {
+      return { outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' };
+    }
     const reference = await this.deps.messages.photoReference(scope, {
       conversationId: conversation.id,
       messageId: input.messageId,
@@ -89,12 +103,31 @@ export class TelegramSupportImageSource implements SupportImageSource {
     if (fetched.bytes.byteLength > SUPPORT_AI_VISION_MAX_BYTES) {
       return { outcome: 'SKIPPED', reason: 'TOO_LARGE' };
     }
-    const mediaType = sniffSupportImage(fetched.bytes);
-    if (mediaType === null) return { outcome: 'SKIPPED', reason: 'UNSUPPORTED_TYPE' };
+    if (sniffSupportImage(fetched.bytes) !== 'image/png') {
+      return { outcome: 'SKIPPED', reason: 'UNSUPPORTED_TYPE' };
+    }
+    let prepared: Uint8Array;
+    try {
+      prepared = encodeRgbPng(decodePngToRgb(fetched.bytes, 'STATIC_SCREENSHOT'));
+    } catch (error) {
+      if (!(error instanceof PngDecodeError)) throw error;
+      return {
+        outcome: 'SKIPPED',
+        reason:
+          error.problem === 'TOO_LARGE' ||
+          error.problem === 'DIMENSIONS' ||
+          error.problem === 'DECOMPRESSION_BOUND'
+            ? 'TOO_LARGE'
+            : 'UNSUPPORTED_TYPE',
+      };
+    }
+    if (prepared.byteLength > SUPPORT_AI_VISION_MAX_BYTES) {
+      return { outcome: 'SKIPPED', reason: 'TOO_LARGE' };
+    }
     return {
       outcome: 'LOADED',
-      image: { mediaType, base64: Buffer.from(fetched.bytes).toString('base64') },
-      byteSize: fetched.bytes.byteLength,
+      image: { mediaType: 'image/png', base64: Buffer.from(prepared).toString('base64') },
+      byteSize: prepared.byteLength,
     };
   }
 }
