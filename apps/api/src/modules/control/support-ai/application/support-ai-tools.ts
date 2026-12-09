@@ -33,6 +33,16 @@ export interface SupportAiToolReader {
     readonly filesOnly: boolean;
   } | null>;
 
+  /** Require the customer to pick a service when their link request does not name one uniquely. */
+  needsSubscriptionChoice(
+    scope: ScopeContext,
+    customerId: string,
+    proposedServiceId: string,
+    referenceDigest: string | null,
+    tx?: unknown,
+    lock?: boolean,
+  ): Promise<boolean>;
+
   /** Serialize final support-link enqueue with refund writers on this owned payment. */
   lockPaymentForDelivery(
     scope: ScopeContext,

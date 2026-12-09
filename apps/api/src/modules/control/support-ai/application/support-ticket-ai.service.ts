@@ -1,5 +1,4 @@
 import {
-  subscriptionServiceProof,
   type PaymentDispatchProof,
   type SubscriptionServiceProof,
 } from '../domain/payment-dispatch-proof.js';
@@ -527,7 +526,7 @@ export class SupportTicketAiService {
           parsed.failure.failureClass,
         );
       }
-      const decision = withoutUngroundedNetworkEvidence(parsed.decision);
+      let decision = withoutUngroundedNetworkEvidence(parsed.decision);
       const paymentNeedsTool =
         asksPaymentStatus &&
         (decision.decision === 'NO_ACTION' ||
@@ -641,11 +640,16 @@ export class SupportTicketAiService {
         }
       }
       // 5c. Cross-cutting item 3: the output validator, with the tool's text; repeated advice.
-      const body = bodyOf(decision.replyText, tool);
+      if (tool?.serviceChoice === true) {
+        decision = { ...decision, replyText: tool.extra ?? '' };
+      }
+      const body = bodyOf(tool?.serviceChoice === true ? '' : decision.replyText, tool);
       const policy = checkOutputPolicy(
-        tool?.validated === true && tool.extra !== null
-          ? `${parsed.decision.replyText}\n\n${tool.extra}`
-          : parsed.decision.replyText,
+        tool?.serviceChoice === true
+          ? body
+          : tool?.validated === true && tool.extra !== null
+            ? `${parsed.decision.replyText}\n\n${tool.extra}`
+            : parsed.decision.replyText,
         allowanceWith(tool?.allowLinks ?? []),
         this.deps.clock.now(),
       );
@@ -801,13 +805,12 @@ export class SupportTicketAiService {
     botUsername: string | null,
     customerText: string | null,
   ): Promise<PreparedTool | null> {
-    const prepared = await this.preparer.prepare(
+    const prepared = await this.preparer.prepareCustomerTool(
       scope,
       customerId,
       plan,
       botUsername,
       customerText,
-      undefined,
       'BOT_SERVICE',
     );
     if (prepared === null || prepared.button === null) return prepared;
@@ -965,9 +968,7 @@ export class SupportTicketAiService {
       let currentBody = body;
       let paymentChoice = null;
       let paymentDispatchProof: PaymentDispatchProof | null =
-        tool?.toolAction === 'SEND_SUBSCRIPTION_LINK' && linkSent !== null
-          ? subscriptionServiceProof(ticket.customerId, linkSent)
-          : null;
+        this.preparer.subscriptionDispatchProof(ticket.customerId, tool, trigger?.body ?? null);
       if (tool?.toolAction === 'PAYMENT_STATUS') {
         const dispatchChecks = tools.paymentDispatchChecks === true;
         if (!actionsEnabled) {
@@ -1435,7 +1436,11 @@ export class SupportTicketAiService {
     )
       return false;
     const flags = await this.deps.facts.autoGuardFlags(scope, customerId, tx, undefined, true);
-    return flags.identityLinked && !flags.customerBlocked;
+    return (
+      flags.identityLinked &&
+      !flags.customerBlocked &&
+      (await this.preparer.subscriptionChoiceStillCurrent(scope, proof, tx))
+    );
   }
 
   async paymentStatusStillCurrent(

@@ -181,10 +181,10 @@ export class DrizzleSupportContextReader implements SupportContextReader {
       })
       .from(customers)
       .where(and(eq(customers.tenantId, tenantId), eq(customers.id, customerId)));
-    // Final subscription dispatch can already hold service and settings locks. Fail closed
-    // on a concurrent customer writer rather than waiting in the opposite order.
+    // Pin membership through the send stamp. FOR UPDATE excludes new service references;
+    // SKIP LOCKED refuses an ongoing customer writer without reversing a commerce lock.
     const [row] = await (lockCustomer
-      ? query.for('share', { of: customers, skipLocked: true })
+      ? query.for('update', { of: customers, skipLocked: true })
       : query);
     if (row === undefined) return none;
     return {

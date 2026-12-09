@@ -58,24 +58,34 @@ export async function whileServiceDispatchWaits(
   );
 }
 
+export async function whileSupportActionsDispatchWaits(
+  ctx: TestContext,
+  tenantId: string,
+  dispatch: () => Promise<void>,
+  changeAuthorization: () => Promise<unknown>,
+): Promise<void> {
+  await whileDispatchWaits(
+    ctx,
+    (writer) =>
+      writer.execute(sql`
+      SELECT id FROM setting_values WHERE tenant_id = ${tenantId} AND setting_key = 'support.ai.actions_enabled'
+      FOR UPDATE
+    `),
+    dispatch,
+    changeAuthorization,
+  );
+}
+
 export async function blockCustomerWhileDispatchWaitsOnActions(
   ctx: TestContext,
   tenantId: string,
   customerId: string,
   dispatch: () => Promise<void>,
 ): Promise<void> {
-  await whileDispatchWaits(
-    ctx,
-    (writer) =>
-      writer.execute(sql`
-    SELECT id FROM setting_values WHERE tenant_id = ${tenantId} AND setting_key = 'support.ai.actions_enabled'
-    FOR UPDATE
-  `),
-    dispatch,
-    () =>
-      ctx.container.database.db.execute(sql`
-    UPDATE customers SET status = 'BLOCKED', blocked_at = clock_timestamp()
-    WHERE tenant_id = ${tenantId} AND id = ${customerId}
-  `),
+  await whileSupportActionsDispatchWaits(ctx, tenantId, dispatch, () =>
+    ctx.container.database.db.execute(sql`
+      UPDATE customers SET status = 'BLOCKED', blocked_at = clock_timestamp()
+      WHERE tenant_id = ${tenantId} AND id = ${customerId}
+    `),
   );
 }

@@ -44,6 +44,7 @@ import { AudienceFixtures } from './audience-fixtures';
 import {
   blockCustomerWhileDispatchWaitsOnActions,
   whileServiceDispatchWaits,
+  whileSupportActionsDispatchWaits,
 } from './support-dispatch-fixtures';
 import {
   SEED_IDS,
@@ -607,6 +608,88 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       serviceUsername: service.username,
     });
     expect(JSON.stringify(event)).not.toContain(service.url);
+  });
+
+  it.each([
+    'unspecified',
+    'named',
+    'model chose the wrong service',
+    'added under settings lock',
+    'unknown exact name on a single service',
+  ])('delivers only a proven or customer-selected subscription (%s)', async (scenario) => {
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const settingKey = 'support.ai.actions_enabled';
+    const current = await c.settingsService.get(tenantA, owner, settingKey);
+    await c.settingsService.set(tenantA, owner, {
+      key: settingKey,
+      value: true,
+      expectedVersion: current.version,
+      idempotencyKey: key('actions'),
+    });
+    const first = await liveService();
+    const changing = scenario === 'added under settings lock';
+    const unknown = scenario === 'unknown exact name on a single service';
+    const second = changing || unknown ? null : await liveService();
+    // The context budget may show only one alias. Server-side ambiguity still uses ownership.
+    showServices({ alias: 'S1', id: first.id, username: first.username });
+    const text =
+      scenario === 'named'
+        ? `لینک سرویس ${first.username} رو بفرست`
+        : scenario === 'model chose the wrong service'
+          ? `لینک سرویس ${second!.username} رو بفرست`
+          : unknown
+            ? 'لطفا لینک سرویس foreign-test-47 رو بفرست'
+            : 'لینکمو بفرست';
+    const modelReply = {
+      ...link('S1'),
+      replyText: 'اشتراک این سرویس را در اختیارتان گذاشتم.',
+    };
+    const conversationId = await turn(text, modelReply);
+    const [job] = (
+      await db().execute(
+        sql`SELECT payment_dispatch_proof FROM support_ai_jobs WHERE conversation_id = ${conversationId}`,
+      )
+    ).rows;
+    expect(job?.payment_dispatch_proof).toMatchObject({
+      kind:
+        scenario === 'unspecified' || scenario === 'model chose the wrong service' || unknown
+          ? 'SUBSCRIPTION_OPTIONS'
+          : 'SUBSCRIPTION_SERVICE',
+    });
+
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 912,
+      sentAt: null,
+    });
+    try {
+      if (changing) {
+        const secondPanel = await fixtures.panel();
+        await whileSupportActionsDispatchWaits(
+          ctx,
+          SEED_IDS.tenantA,
+          () => c.businessOutboundLoop.tick(),
+          () => liveService(customerId, secondPanel),
+        );
+        expect(send).not.toHaveBeenCalled();
+      } else {
+        await c.businessOutboundLoop.tick();
+        expect(send).toHaveBeenCalledOnce();
+        const outbound = JSON.stringify(send.mock.calls);
+        if (scenario === 'named') {
+          expect(outbound).toContain(first.url);
+        } else {
+          expect(outbound).toContain('start=sai-ls');
+          expect(outbound).toContain('سرویس‌های من');
+          expect(outbound).not.toContain(modelReply.replyText);
+          expect(outbound).not.toContain(first.url);
+        }
+        if (second !== null) expect(outbound).not.toContain(second.url);
+      }
+    } finally {
+      send.mockRestore();
+    }
   });
 
   it.each([

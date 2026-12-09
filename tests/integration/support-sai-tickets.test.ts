@@ -1279,6 +1279,46 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(JSON.stringify(event?.context)).not.toContain(own.url);
   });
 
+  it.each(['unspecified', 'named', 'revoked before send'])(
+    'routes Ticket link requests through verified ownership (%s)',
+    async (scenario) => {
+      await enable();
+      await setSetting('support.ai.actions_enabled', true);
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      const first = await liveService();
+      const second = await liveService();
+      showServices({ alias: 'S1', id: first.id, username: first.username });
+      const named = scenario === 'named';
+      const text = named ? `لینک سرویس ${first.username} رو بفرست` : 'لینکمو بفرست';
+      const modelAnswer = { ...link('S1'), replyText: 'اشتراک این سرویس را در اختیارتان گذاشتم.' };
+      const ticketId = await run(text, modelAnswer);
+      const [queued] = await aiMessages(ticketId);
+      expect(queued?.body).toContain(named ? `start=sai-sv-${first.id}` : 'start=sai-ls');
+      expect(queued?.body).not.toContain(first.url);
+      expect(queued?.body).not.toContain(second.url);
+      if (!named) expect(queued?.body).not.toContain(modelAnswer.replyText);
+      const [proof] = (
+        await db().execute(sql`
+        SELECT payment_dispatch_proof FROM support_ai_ticket_jobs WHERE ticket_id = ${ticketId}
+      `)
+      ).rows;
+      expect(proof?.payment_dispatch_proof).toMatchObject({
+        kind: named ? 'SUBSCRIPTION_SERVICE' : 'SUBSCRIPTION_OPTIONS',
+      });
+      if (scenario === 'revoked before send') await setSetting('support.ai.actions_enabled', false);
+      await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = now() - interval '1 second'
+        WHERE kind = 'TICKET_REPLY' AND subject_id = ${queued!.id}
+      `);
+      await c.customerNotificationLoop.tick();
+      const sent = telegramSent.filter(({ url }) => url.endsWith('/sendMessage'));
+      expect(sent).toHaveLength(scenario === 'revoked before send' ? 0 : 1);
+      expect(JSON.stringify(sent)).not.toContain(first.url);
+      expect(JSON.stringify(sent)).not.toContain(second.url);
+    },
+  );
+
   it.each([
     'unchanged',
     'rotated',

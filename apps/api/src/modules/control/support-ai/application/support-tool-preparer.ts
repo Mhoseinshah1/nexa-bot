@@ -1,4 +1,5 @@
 import {
+  subscriptionReferenceDigest,
   subscriptionServiceProof,
   type SubscriptionServiceProof,
 } from '../domain/payment-dispatch-proof.js';
@@ -20,6 +21,7 @@ import {
   type ActionPlan,
   type PaymentCheckFact,
   type PaymentReferenceSelection,
+  subscriptionRequestFrom,
 } from '../domain/actions.js';
 import { isReadOnlyRefundQuestion } from '../domain/auto-reply-guards.js';
 import {
@@ -52,6 +54,8 @@ export interface PreparedTool {
   };
   /** Whether `extra` goes through the output validator with the reply (a subscription link). */
   readonly validated: boolean;
+  /** The authenticated Bot list is presented without any model text or selected service. */
+  readonly serviceChoice?: true;
   /** The links the validator may let through for THIS reply: the customer's own link only. */
   readonly allowLinks: readonly string[];
   readonly button: BusinessOutboundButton | null;
@@ -94,6 +98,83 @@ export class SupportToolPreparer {
     },
   ) {}
 
+  async prepareCustomerTool(
+    scope: ScopeContext,
+    customerId: string | null,
+    plan: Exclude<ActionPlan, { kind: 'none' } | { kind: 'refused' }>,
+    botUsername: string | null,
+    customerText: string | null,
+    delivery: 'INLINE' | 'BOT_SERVICE' = 'INLINE',
+  ): Promise<PreparedTool | null> {
+    const reader = this.deps.reader;
+    if (plan.kind !== 'subscription_link' || customerId === null || reader === undefined) {
+      return this.prepare(scope, customerId, plan, botUsername, customerText, undefined, delivery);
+    }
+    const request = subscriptionRequestFrom(customerText);
+    if (
+      request !== null &&
+      !(await reader.needsSubscriptionChoice(
+        scope,
+        customerId,
+        plan.serviceId,
+        subscriptionReferenceDigest(request.reference),
+      ))
+    ) {
+      return this.prepare(scope, customerId, plan, botUsername, customerText, undefined, delivery);
+    }
+    if (botUsername === null) return null;
+    const extra = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.chooseSubscription);
+    const button = await this.button(scope, SUPPORT_AI_TEMPLATE_KEYS.buttonOpenBot, {
+      url: deepLinkUrl(botUsername, 'services', null),
+    });
+    if (extra === null || button === null) return null;
+    return {
+      toolAction: 'SEND_SUBSCRIPTION_LINK',
+      extra,
+      button,
+      serviceChoice: true,
+      validated: true,
+      allowLinks: [],
+      linkSent: null,
+    };
+  }
+
+  subscriptionDispatchProof(
+    customerId: string | null,
+    tool: PreparedTool | null | undefined,
+    customerText: string | null,
+  ): SubscriptionServiceProof | null {
+    if (customerId === null || tool?.toolAction !== 'SEND_SUBSCRIPTION_LINK') return null;
+    if (tool.serviceChoice === true)
+      return { version: 1, kind: 'SUBSCRIPTION_OPTIONS', customerId };
+    const request = subscriptionRequestFrom(customerText);
+    return tool.linkSent === null || request === null
+      ? null
+      : subscriptionServiceProof(
+          customerId,
+          tool.linkSent,
+          subscriptionReferenceDigest(request.reference),
+        );
+  }
+
+  async subscriptionChoiceStillCurrent(
+    scope: ScopeContext,
+    proof: SubscriptionServiceProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    return (
+      proof.kind === 'SUBSCRIPTION_OPTIONS' ||
+      (await this.deps.reader?.needsSubscriptionChoice(
+        scope,
+        proof.customerId,
+        proof.serviceId,
+        proof.referenceDigest,
+        tx,
+        true,
+      )) === false
+    );
+  }
+
   async subscriptionStillCurrent(
     scope: ScopeContext,
     customerId: string | null,
@@ -101,6 +182,7 @@ export class SupportToolPreparer {
     tx: TransactionScope,
   ): Promise<boolean> {
     if (customerId === null || customerId !== proof.customerId) return false;
+    if (proof.kind === 'SUBSCRIPTION_OPTIONS') return true;
     const subscription = await this.deps.reader?.subscriptionOf(
       scope,
       customerId,
@@ -110,11 +192,15 @@ export class SupportToolPreparer {
     );
     if (subscription == null || (subscription.link === null && !subscription.filesOnly))
       return false;
-    const current = subscriptionServiceProof(customerId, {
-      serviceId: proof.serviceId,
-      username: subscription.username,
-      link: subscription.link,
-    });
+    const current = subscriptionServiceProof(
+      customerId,
+      {
+        serviceId: proof.serviceId,
+        username: subscription.username,
+        link: subscription.link,
+      },
+      proof.referenceDigest,
+    );
     return current.contentHash === proof.contentHash;
   }
 

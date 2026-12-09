@@ -78,6 +78,44 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
     },
   ) {}
 
+  async needsSubscriptionChoice(
+    scope: ScopeContext,
+    customerId: string,
+    proposedServiceId: string,
+    referenceDigest: string | null,
+    tx?: unknown,
+    lock = false,
+  ): Promise<boolean> {
+    if (lock && tx === undefined) return true;
+    const visible = () =>
+      this.executor(tx)
+        .select({
+          id: services.id,
+          state: services.state,
+          referenceMatches:
+            referenceDigest === null
+              ? sql<boolean>`false`
+              : sql<boolean>`encode(sha256(convert_to(lower(${services.providerUsername}), 'UTF8')), 'hex') = ${referenceDigest}
+                OR encode(sha256(convert_to(lower(${services.code}), 'UTF8')), 'hex') = ${referenceDigest}`,
+        })
+        .from(services)
+        .where(
+          and(eq(services.tenantId, requireTenantId(scope)), eq(services.customerId, customerId)),
+        )
+        .orderBy(services.id)
+        .limit(17);
+    const candidates = await visible();
+    // Large owned lists are always picked in the bot, which already supports pagination.
+    if (candidates.length > 16) return true;
+    const current = lock ? await visible().for('share', { skipLocked: true }) : candidates;
+    if (current.length !== candidates.length) return true;
+    const matching = current.filter(
+      ({ state, referenceMatches }) =>
+        state !== 'TERMINATED' && (referenceDigest === null || referenceMatches),
+    );
+    return matching.length !== 1 || matching[0]?.id !== proposedServiceId;
+  }
+
   async subscriptionOf(
     scope: ScopeContext,
     customerId: string,

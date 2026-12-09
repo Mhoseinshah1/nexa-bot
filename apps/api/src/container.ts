@@ -8720,7 +8720,8 @@ export function createContainer(
         if (job.toolAction === 'SEND_SUBSCRIPTION_LINK') {
           return (
             (dispatch.kind === 'PRESENT' &&
-              dispatch.proof.kind === 'SUBSCRIPTION_SERVICE' &&
+              (dispatch.proof.kind === 'SUBSCRIPTION_SERVICE' ||
+                dispatch.proof.kind === 'SUBSCRIPTION_OPTIONS') &&
               job.updatedAt > paymentDispatchProofCutoff(clock.now()) &&
               (await supportContext.queuedKnowledgeStillCurrent(
                 scope,

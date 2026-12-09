@@ -1,7 +1,4 @@
-import {
-  subscriptionServiceProof,
-  type SubscriptionServiceProof,
-} from '../domain/payment-dispatch-proof.js';
+import { type SubscriptionServiceProof } from '../domain/payment-dispatch-proof.js';
 import {
   assistantDispatchCanWrite,
   assistantDispatchEnded,
@@ -1050,7 +1047,7 @@ export class SupportAutoReplyService {
           parsed.failure.failureClass,
         );
       }
-      const decision = withoutUngroundedNetworkEvidence(parsed.decision);
+      let decision = withoutUngroundedNetworkEvidence(parsed.decision);
       const paymentNeedsTool =
         asksPaymentStatus &&
         (decision.decision === 'NO_ACTION' ||
@@ -1219,10 +1216,15 @@ export class SupportAutoReplyService {
       // received in this epoch is not sent again. Either is asked for once more, then hands off.
       // Phase 4 PR-3: a subscription link is validated WITH the reply, against an allowance that
       // holds that one link only because this reply sends it.
+      if (tool?.serviceChoice === true) {
+        decision = { ...decision, replyText: tool.extra ?? '' };
+      }
       const policy = checkOutputPolicy(
-        tool?.validated === true && tool.extra !== null
-          ? `${parsed.decision.replyText}\n\n${tool.extra}`
-          : parsed.decision.replyText,
+        tool?.serviceChoice === true
+          ? decision.replyText
+          : tool?.validated === true && tool.extra !== null
+            ? `${parsed.decision.replyText}\n\n${tool.extra}`
+            : parsed.decision.replyText,
         allowanceWith(tool?.allowLinks ?? []),
         this.deps.clock.now(),
       );
@@ -1244,10 +1246,14 @@ export class SupportAutoReplyService {
       );
       // Phase 4 PR-3: the label, the tool's text and buttons, «مشکل حل شد؟», «👤 پشتیبان انسانی».
       const message = await this.composeMessage(scope, tools, {
-        reply: decision.replyText,
+        reply: tool?.serviceChoice === true ? '' : decision.replyText,
         extra: tool?.extra ?? null,
         actionButton: tool?.button ?? null,
-        feedback: tools.actions && tools.feedback && decision.decision === 'REPLY',
+        feedback:
+          tool?.serviceChoice !== true &&
+          tools.actions &&
+          tools.feedback &&
+          decision.decision === 'REPLY',
       });
       if (message === 'TOO_LONG') {
         return this.handOff(
@@ -1607,11 +1613,11 @@ export class SupportAutoReplyService {
       let message = extra.message;
       let paymentChoice = null;
       let paymentDispatchProof: PaymentDispatchProof | null =
-        extra.tool?.toolAction === 'SEND_SUBSCRIPTION_LINK' &&
-        conversation?.customerId != null &&
-        linkSent !== null
-          ? subscriptionServiceProof(conversation.customerId, linkSent)
-          : null;
+        this.preparer.subscriptionDispatchProof(
+          conversation?.customerId ?? null,
+          extra.tool,
+          trigger?.text ?? null,
+        );
       if (extra.tool?.toolAction === 'PAYMENT_STATUS') {
         if (!tools.actions) {
           return this.handOffChecked(
@@ -1941,7 +1947,13 @@ export class SupportAutoReplyService {
     botUsername: string | null,
     customerText?: string | null,
   ): Promise<PreparedTool | null> {
-    return this.preparer.prepare(scope, customerId, plan, botUsername, customerText);
+    return this.preparer.prepareCustomerTool(
+      scope,
+      customerId,
+      plan,
+      botUsername,
+      customerText ?? null,
+    );
   }
 
   /** Where the payments a check reads begin: `SUPPORT_AI_PAYMENT_CHECK_WINDOW_DAYS` back. */
@@ -2813,7 +2825,11 @@ export class SupportAutoReplyService {
       undefined,
       true,
     );
-    return flags.identityLinked && !flags.customerBlocked;
+    return (
+      flags.identityLinked &&
+      !flags.customerBlocked &&
+      (await this.preparer.subscriptionChoiceStillCurrent(scope, proof, tx))
+    );
   }
 
   async paymentServiceStillCurrent(

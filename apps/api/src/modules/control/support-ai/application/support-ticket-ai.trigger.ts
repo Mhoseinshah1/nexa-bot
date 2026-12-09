@@ -167,7 +167,8 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
       return (
         key?.[1] === 'reply' &&
         dispatch.kind === 'PRESENT' &&
-        dispatch.proof.kind === 'SUBSCRIPTION_SERVICE' &&
+        (dispatch.proof.kind === 'SUBSCRIPTION_SERVICE' ||
+          dispatch.proof.kind === 'SUBSCRIPTION_OPTIONS') &&
         job.updatedAt > paymentDispatchProofCutoff(this.deps.clock.now()) &&
         (job.knowledgeVersions == null ||
           (await this.deps.queuedKnowledgeStillCurrent?.(scope, job.knowledgeVersions, tx)) ===
