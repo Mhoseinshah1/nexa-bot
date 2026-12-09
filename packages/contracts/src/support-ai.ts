@@ -1198,6 +1198,7 @@ export const supportAiDraftViewSchema = z.object({
    * reads empty.
    */
   knowledgeLabels: z.array(z.string()),
+  reviewDueKnowledge: z.literal(true).optional(),
   provider: z.enum(SUPPORT_AI_PROVIDERS).nullable(),
   model: z.string().nullable(),
   /** TB6: images the answering model was actually given (at most `SUPPORT_AI_VISION_MAX_IMAGES`). */

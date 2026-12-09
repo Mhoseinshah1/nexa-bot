@@ -116,8 +116,16 @@ describe('portable support knowledge', () => {
     const generation = () =>
       withDatabaseScope(tenantA, () => repository.generationForContext(tenantA));
     const before = await generation();
-    const firstUpdated = Promise.withResolvers<void>();
-    const continueBulk = Promise.withResolvers<void>();
+    let firstUpdated!: () => void;
+    let rejectFirstUpdate!: (reason: unknown) => void;
+    const firstUpdate = new Promise<void>((resolve, reject) => {
+      firstUpdated = resolve;
+      rejectFirstUpdate = reject;
+    });
+    let continueBulk!: () => void;
+    const otherEdit = new Promise<void>((resolve) => {
+      continueBulk = resolve;
+    });
 
     const bulk = withDatabaseScope(tenantA, () =>
       db.transaction(async (tx) => {
@@ -125,17 +133,17 @@ describe('portable support knowledge', () => {
         await tx.execute(
           sql`UPDATE support_knowledge_articles SET body = 'bulk first' WHERE id = ${first.id}`,
         );
-        firstUpdated.resolve();
-        await continueBulk.promise;
+        firstUpdated();
+        await otherEdit;
         await tx.execute(
           sql`UPDATE support_knowledge_articles SET body = 'bulk second' WHERE id = ${second.id}`,
         );
       }),
     );
-    void bulk.catch(firstUpdated.reject);
+    void bulk.catch(rejectFirstUpdate);
 
     try {
-      await firstUpdated.promise;
+      await firstUpdate;
       await withDatabaseScope(tenantA, () =>
         db.transaction(async (tx) => {
           await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);
@@ -146,7 +154,7 @@ describe('portable support knowledge', () => {
       );
       expect(await generation()).toBe(before + 1n);
     } finally {
-      continueBulk.resolve();
+      continueBulk();
       await bulk;
     }
     expect(await generation()).toBe(before + 3n);
@@ -214,6 +222,104 @@ describe('portable support knowledge', () => {
       sql`UPDATE support_faqs SET version = version + 1 WHERE id = ${id}`,
     );
     await expect(snapshot.knowledgeStillCurrent?.()).resolves.toBe(false);
+  });
+
+  it('excludes overdue knowledge from automatic context and reaffirms the same revision', async () => {
+    const c = context.container;
+    const original = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'reviewable-app-reference',
+      content: { ...row.content, category: 'APPS' },
+      publish: true,
+    });
+    expect(original).toMatchObject({ reviewedRevision: 1, reviewIntervalDays: 30 });
+    const before = await c.supportContext.build(tenantA, null, { query: original.title });
+    expect(before.payload.knowledge).toHaveLength(1);
+    await c.database.db.execute(sql`
+      UPDATE support_knowledge_articles SET reviewed_at = now() - interval '31 days' WHERE id = ${original.id}
+    `);
+    expect(
+      (await c.supportContext.build(tenantA, null, { query: original.title })).payload.knowledge,
+    ).toEqual([]);
+    await expect(before.knowledgeStillCurrent?.()).resolves.toBe(false);
+    const draft = await c.supportContext.build(tenantA, null, {
+      query: original.title,
+      assist: true,
+    });
+    expect(draft.payload.knowledge).toMatchObject([{ question: original.title, reviewDue: true }]);
+    await expect(draft.knowledgeStillCurrent?.()).resolves.toBe(true);
+
+    const input = { idempotencyKey: 'reaffirm-app-reference', expectedVersion: original.version };
+    const confirmed = await service().confirmArticleReview(tenantA, owner, original.id, input);
+    expect(confirmed).toMatchObject({
+      revision: original.revision,
+      reviewedRevision: original.revision,
+      version: original.version + 1,
+    });
+    expect(await service().confirmArticleReview(tenantA, owner, original.id, input)).toEqual(
+      confirmed,
+    );
+    await expect(
+      service().confirmArticleReview(tenantA, owner, original.id, {
+        ...input,
+        idempotencyKey: 'stale-reaffirm-app-reference',
+      }),
+    ).rejects.toMatchObject({ code: 'support_knowledge.version_conflict' });
+    expect(
+      (await c.supportContext.build(tenantA, null, { query: original.title })).payload.knowledge,
+    ).toHaveLength(1);
+    const history = await c.database.db.execute(
+      sql`SELECT count(*)::int AS count FROM support_knowledge_revisions WHERE article_id = ${original.id}`,
+    );
+    expect(history.rows).toEqual([{ count: 1 }]);
+  });
+
+  it('takes the bounded fallback when an approved FAQ contains a credential or price', async () => {
+    const c = context.container;
+    await c.settingsService.set(tenantA, owner, {
+      idempotencyKey: 'enable-cache-sensitive-faq-test',
+      key: 'support.knowledge.cache_enabled',
+      value: true,
+      expectedVersion: null,
+    });
+    await c.database.db.execute(sql`
+      INSERT INTO support_faqs (id, tenant_id, question, answer, status)
+      VALUES (${randomUUID()}, ${tenantA.tenantId}, 'اندروید راهنما', 'password is syntheticcredential987 and 1234567 تومان', 'ACTIVE')
+    `);
+    const repo = c.supportContext['deps'].faqs;
+    const hydrate = vi.spyOn(repo, 'activeForContextIds');
+    const fallback = vi.spyOn(repo, 'prefilterForContext');
+    try {
+      const read = () =>
+        c.supportContext.build(tenantA, null, { query: 'اندروید علی@example.test 02155501234' });
+      await read();
+      await read();
+      expect(hydrate).not.toHaveBeenCalled();
+      expect(fallback).toHaveBeenCalledTimes(2);
+      expect(fallback).toHaveBeenLastCalledWith(tenantA, ['اندروید', 'android'], 20);
+    } finally {
+      fallback.mockRestore();
+      hydrate.mockRestore();
+    }
+  });
+
+  it('recalculates the review interval when published content moves to payment guidance', async () => {
+    const general = await service().createArticle(tenantA, owner, {
+      idempotencyKey: 'review-general',
+      content: { ...row.content, category: 'GENERAL' },
+      publish: true,
+    });
+    expect(general.reviewIntervalDays).toBe(90);
+    const payment = await service().updateArticle(tenantA, owner, general.id, {
+      idempotencyKey: 'review-payment',
+      expectedVersion: general.version,
+      content: {
+        ...row.content,
+        category: 'PAYMENTS',
+        title: 'راهنمای پرداخت',
+        body: 'روش پرداخت را از ربات بررسی کنید.',
+      },
+    });
+    expect(payment).toMatchObject({ revision: 2, reviewedRevision: 2, reviewIntervalDays: 30 });
   });
 
   it('previews legacy rows, keeps publish:true a draft, and classifies retries and conflicts', async () => {

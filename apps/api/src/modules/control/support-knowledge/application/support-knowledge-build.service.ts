@@ -18,6 +18,7 @@ import {
   type SettingKey,
   type ScopeContext,
   type SupportKnowledgeBuildSourceType,
+  type SupportKnowledgeContent,
   type TenantContext,
   type UnitOfWork,
 } from '@nexa/contracts';
@@ -53,6 +54,7 @@ import {
   SUPPORT_KNOWLEDGE_VIEW_PERMISSION,
   articleAudit,
   assertClean,
+  reviewInterval,
 } from './support-knowledge.service.js';
 import type { SettingsResolver } from '../../settings/application/settings-resolver.js';
 
@@ -407,7 +409,14 @@ export class SupportKnowledgeBuildService {
           const after = await this.deps.repository.rewriteBuilt(
             scope,
             articleId,
-            { baseRevision, unedited: false, content: proposal.content, hash: proposal.hash, now },
+            {
+              baseRevision,
+              unedited: false,
+              content: proposal.content,
+              hash: proposal.hash,
+              now,
+              ...reviewBuiltContent(actor, proposal.content),
+            },
             tx,
           );
           if (after === null) throw baseMoved();
@@ -854,6 +863,7 @@ export class SupportKnowledgeBuildService {
         revision: 1,
         candidateId: null,
         createdByAdminId: adminOf(actor),
+        ...reviewBuiltContent(actor, target.content),
         built: { sourceType: target.sourceType, sourceKey: target.sourceKey, hash: target.hash },
         now,
       },
@@ -885,6 +895,7 @@ export class SupportKnowledgeBuildService {
         unedited: true,
         content: target.content,
         hash: target.hash,
+        ...reviewBuiltContent(actor, target.content),
         now,
       },
       tx,
@@ -1135,6 +1146,11 @@ export function buildSignature(
  */
 function adminOf(actor: ActorContext): string | null {
   return actor.type === 'SYSTEM_JOB' ? null : actor.id;
+}
+
+function reviewBuiltContent(actor: ActorContext, content: SupportKnowledgeContent) {
+  const adminId = adminOf(actor);
+  return adminId === null ? {} : { review: { adminId, intervalDays: reviewInterval(content) } };
 }
 
 function baseMoved() {

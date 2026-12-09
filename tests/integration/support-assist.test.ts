@@ -313,44 +313,57 @@ describe('Assist Mode (TB5)', () => {
     expect(ready?.factLabels).toEqual(['سرویس user123']);
   });
 
-  it('D3 end to end: a draft citing K1 shows the approved article’s title, through the real context', async () => {
-    const c = ctx.container;
-    const owner = adminActorFor(
-      await createAdmin(c, tenantA, { username: 'owner-d3', roleKeys: ['owner'] }),
-    );
-    await c.supportKnowledge.createArticle(tenantA, owner, {
-      idempotencyKey: key('article'),
-      content: {
-        title: 'اینترنت وصل نمی‌شود',
-        body: 'برنامه را ببندید، اینترنت گوشی را خاموش و روشن کنید و دوباره وصل شوید.',
-        category: 'CONNECTION',
-        tags: ['اتصال'],
-      },
-      publish: true,
-    });
-    next = {
-      outcome: 'OK',
-      output: { ...valid, factRefs: [], knowledgeRefs: ['K1'] },
-      usage: { inputTokens: 1, outputTokens: 1 },
-      model: 'm',
-    };
-    const real = build({ context: new TbSupportContextSource(c.supportContext) });
-    const realLoop = new AssistantLoop(real, {
-      scope: () => scopeA,
-      intervalMs: 1000,
-      now: () => c.clock.now(),
-      logger: c.logger,
-    });
-    const job = await real.request(scopeA, operator, { conversationId, idempotencyKey: key('d') });
-    await realLoop.tick();
-    expect(await jobs.findById(scopeA, job.id)).toMatchObject({
-      state: 'READY',
-      knowledgeLabels: ['اینترنت وصل نمی‌شود'],
-      factLabels: [],
-      knowledgeSent: 1,
-      knowledgeAvailable: 1,
-    });
-  });
+  it.each([false, true])(
+    'D3 end to end: a draft shows article provenance when review is overdue = %s',
+    async (overdue) => {
+      const c = ctx.container;
+      const owner = adminActorFor(
+        await createAdmin(c, tenantA, { username: 'owner-d3', roleKeys: ['owner'] }),
+      );
+      const article = await c.supportKnowledge.createArticle(tenantA, owner, {
+        idempotencyKey: key('article'),
+        content: {
+          title: 'اینترنت وصل نمی‌شود',
+          body: 'برنامه را ببندید، اینترنت گوشی را خاموش و روشن کنید و دوباره وصل شوید.',
+          category: 'CONNECTION',
+          tags: ['اتصال'],
+        },
+        publish: true,
+      });
+      if (overdue) {
+        await c.database.db.execute(sql`
+        UPDATE support_knowledge_articles SET reviewed_at = now() - interval '91 days' WHERE id = ${article.id}
+      `);
+      }
+      next = {
+        outcome: 'OK',
+        output: { ...valid, factRefs: [], knowledgeRefs: ['K1'] },
+        usage: { inputTokens: 1, outputTokens: 1 },
+        model: 'm',
+      };
+      const real = build({ context: new TbSupportContextSource(c.supportContext) });
+      const realLoop = new AssistantLoop(real, {
+        scope: () => scopeA,
+        intervalMs: 1000,
+        now: () => c.clock.now(),
+        logger: c.logger,
+      });
+      const job = await real.request(scopeA, operator, {
+        conversationId,
+        idempotencyKey: key('d'),
+      });
+      await realLoop.tick();
+      const ready = await jobs.findById(scopeA, job.id);
+      expect(ready).toMatchObject({
+        state: 'READY',
+        knowledgeLabels: ['اینترنت وصل نمی‌شود'],
+        factLabels: [],
+        knowledgeSent: 1,
+        knowledgeAvailable: 1,
+      });
+      expect(ready?.reviewDueKnowledge).toBe(overdue ? true : undefined);
+    },
+  );
 
   /** A customer's next message in the test conversation (chat 7000001). */
   async function customerSays(messageId: number, text: string) {

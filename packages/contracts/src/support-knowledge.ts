@@ -287,6 +287,8 @@ export const supportKnowledgeArticleViewSchema = z.object({
   /** The current published revision; 0 for a draft never published. */
   revision: z.number().int().min(0),
   version: z.number().int().min(1),
+  reviewedAt: z.iso.datetime().optional(),
+  reviewDue: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -363,6 +365,7 @@ export const SUPPORT_KNOWLEDGE_ROUTES = {
   article: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}`,
   revisions: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/revisions`,
   publish: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/publish`,
+  review: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/review`,
   retire: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/retire`,
   enabled: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/enabled`,
   candidates: '/support-knowledge/candidates',

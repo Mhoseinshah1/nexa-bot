@@ -34,6 +34,7 @@ import type {
 } from '../../../control/client-apps/application/ports.js';
 import type { ProvisionedServiceFacts } from '../../../control/client-apps/application/customer-service-facts.js';
 import type { SupportFaqRepository } from '../../../control/support/application/ports.js';
+import { detectSensitive } from '../../../control/support-knowledge/domain/scrubber.js';
 import type { SettingsResolver } from '../../../control/settings/application/settings-resolver.js';
 import {
   DEFAULT_SUPPORT_PRESENTATION,
@@ -177,11 +178,17 @@ export class SupportContextBuilder {
     options: {
       readonly query?: KnowledgeQuery | null;
       readonly previewArticles?: readonly KnowledgeArticleFact[];
+      readonly assist?: boolean;
     } = {},
   ): Promise<SupportContextBuild> {
     const now = this.deps.clock.now();
     const [selected, accounts, appRows, customer] = await Promise.all([
-      this.loadKnowledge(scope, options.query ?? '', options.previewArticles),
+      this.loadKnowledge(
+        scope,
+        options.query ?? '',
+        options.previewArticles,
+        options.assist === true,
+      ),
       this.deps.settings.valueOf<readonly string[]>(scope, 'support.accounts'),
       this.deps.clientApps.list(scope, { status: 'ENABLED' }),
       customerId === null ? null : this.deps.customers.findById(scope, customerId as UserId),
@@ -224,6 +231,7 @@ export class SupportContextBuilder {
         selected.available,
         scope,
         selected.versions,
+        options.assist === true,
       );
     }
 
@@ -307,6 +315,7 @@ export class SupportContextBuilder {
       selected.available,
       scope,
       selected.versions,
+      options.assist === true,
       redactionValues(customer, services, payments.protectedValues?.()),
     );
   }
@@ -315,10 +324,12 @@ export class SupportContextBuilder {
     scope: TenantContext,
     query: KnowledgeQuery,
     preview: readonly KnowledgeArticleFact[] | undefined,
+    assist: boolean,
   ) {
     const { knowledge, faqs, settings } = this.deps;
     if (
       preview !== undefined ||
+      assist ||
       knowledge.generationForContext === undefined ||
       knowledge.activeForContextIds === undefined ||
       knowledge.prefilterForContext === undefined ||
@@ -327,7 +338,9 @@ export class SupportContextBuilder {
       !(await settings.valueOf<boolean>(scope, 'support.knowledge.cache_enabled'))
     ) {
       const [articles, questions] = await Promise.all([
-        knowledge.activeForContext(scope, SUPPORT_KNOWLEDGE_LIMITS.articles),
+        assist && knowledge.activeForAssist !== undefined
+          ? knowledge.activeForAssist(scope, SUPPORT_KNOWLEDGE_LIMITS.articles)
+          : knowledge.activeForContext(scope, SUPPORT_KNOWLEDGE_LIMITS.articles),
         faqs.list(scope, { status: 'ACTIVE' }),
       ]);
       return selectKnowledge(
@@ -441,6 +454,7 @@ export class SupportContextBuilder {
     knowledgeAvailable: number,
     scope: TenantContext,
     versions: readonly (KnowledgeVersion | null)[],
+    assist: boolean,
     protectedValues: readonly string[] = [],
   ): SupportContextBuild {
     // Strict: a key outside the allowlist, or a value outside its bound, fails HERE.
@@ -457,7 +471,8 @@ export class SupportContextBuilder {
       ...(protectedValues.length === 0 ? {} : { protectedValues: () => protectedValues }),
       ...(verifiedVersions.success ? { knowledgeVersions: verifiedVersions.data } : {}),
       knowledgeStillCurrent: async (tx) =>
-        verifiedVersions.success && this.knowledgeStillCurrent(scope, verifiedVersions.data, tx),
+        verifiedVersions.success &&
+        this.knowledgeStillCurrent(scope, verifiedVersions.data, tx, assist),
       references: {
         services: survivingReferences('S', ids.services, parsed.services),
         orders: survivingReferences('O', ids.orders, parsed.orders),
@@ -481,6 +496,7 @@ export class SupportContextBuilder {
     scope: TenantContext,
     versions: readonly (KnowledgeVersion | null)[],
     tx?: unknown,
+    assist = false,
   ): Promise<boolean> {
     const articles: KnowledgeVersion[] = [];
     const faqs: KnowledgeVersion[] = [];
@@ -494,6 +510,7 @@ export class SupportContextBuilder {
         scope,
         articles.map(({ id }) => id),
         tx,
+        assist,
       );
       if (!articles.every(({ id, version }) => current?.get(id) === version)) return false;
     }
@@ -594,6 +611,7 @@ function knowledgeCandidates(
         source: 'KNOWLEDGE',
         question: clip(row.title, 512),
         answer: clip(row.body, SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS),
+        ...(isKnowledgeReviewDue(row) ? { reviewDue: true as const } : {}),
       } satisfies Omit<SupportContextKnowledge, 'alias'>,
       appId: row.sourceType === 'CLIENT_APP' ? row.sourceKey : null,
       version:
@@ -636,8 +654,19 @@ function prepareContextKnowledge(
   articles: readonly KnowledgeArticleFact[],
   faqRows: readonly SupportFaqFact[],
 ) {
-  return prepareKnowledgeSnapshot(
-    knowledgeCandidates(articles, faqRows),
+  const candidates = knowledgeCandidates(articles, faqRows);
+  if (
+    candidates.some(({ title, body, tags, portableMetadata }) => {
+      const source = [title, body, ...tags, JSON.stringify(portableMetadata ?? {})].join('\n');
+      return (
+        detectSensitive(source).length > 0 ||
+        /\b(?=[a-z\d_-]{16,}\b)(?=[a-z\d_-]*\d)[a-z][a-z\d_-]*\b/iu.test(source)
+      );
+    })
+  )
+    return null;
+  const prepared = prepareKnowledgeSnapshot(
+    candidates,
     ({ appId, reference, portableMetadata, version }): KnowledgeCandidateMetadata => ({
       appId,
       reference,
@@ -646,10 +675,21 @@ function prepareContextKnowledge(
     }),
     KNOWLEDGE_CACHE_TENANT_BYTES,
   );
+  const validUntil = Math.min(
+    ...articles.map((article) => article.reviewDueAt?.getTime() ?? Infinity),
+  );
+  return prepared === null ? null : { ...prepared, validUntil };
 }
 
 function knowledgeVersionKey(version: KnowledgeVersion): string {
   return `${version.source}:${version.id}:${version.version}`;
+}
+
+function isKnowledgeReviewDue(article: KnowledgeArticleFact): boolean {
+  return (
+    article.reviewDueAt != null &&
+    (article.reviewedRevision !== article.revision || article.reviewDueAt.getTime() <= Date.now())
+  );
 }
 
 function withRelatedKnowledge<T extends KnowledgeCandidateMetadata>(

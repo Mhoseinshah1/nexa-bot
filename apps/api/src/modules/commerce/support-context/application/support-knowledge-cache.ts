@@ -6,6 +6,7 @@ const CACHE_ENTRY_OVERHEAD = 256;
 
 interface KnowledgeSnapshot {
   readonly estimatedBytes: number;
+  readonly validUntil?: number;
 }
 
 interface CacheEntry<T> {
@@ -29,7 +30,10 @@ export class SupportKnowledgeCache<T extends KnowledgeSnapshot> {
     const cached = this.entries.get(tenant);
     if (cached !== undefined) {
       this.entries.delete(tenant);
-      if (cached.generation === generation) {
+      if (
+        cached.generation === generation &&
+        (cached.snapshot?.validUntil ?? Infinity) > Date.now()
+      ) {
         this.entries.set(tenant, cached);
         return cached.snapshot;
       }
@@ -39,7 +43,10 @@ export class SupportKnowledgeCache<T extends KnowledgeSnapshot> {
     const active = this.pending.get(tenant);
     if (active !== undefined) {
       const finished = await active;
-      return finished?.generation === generation ? finished.snapshot : null;
+      return finished?.generation === generation &&
+        (finished.snapshot?.validUntil ?? Infinity) > Date.now()
+        ? finished.snapshot
+        : null;
     }
     // At most eight concurrent cold builds can hold a tenant-size index in this process.
     if (this.pending.size >= KNOWLEDGE_CACHE_PROCESS_BYTES / KNOWLEDGE_CACHE_TENANT_BYTES)

@@ -277,6 +277,13 @@ export const supportKnowledgeArticles = pgTable(
     version: integer('version').notNull().default(1),
     candidateId: uuid('candidate_id'),
     createdByAdminId: uuid('created_by_admin_id'),
+    reviewedAt: timestamptz('reviewed_at'),
+    reviewedByAdminId: uuid('reviewed_by_admin_id'),
+    reviewedRevision: integer('reviewed_revision'),
+    reviewIntervalDays: integer('review_interval_days'),
+    reviewDueAt: timestamptz('review_due_at').generatedAlwaysAs(
+      sql`((reviewed_at AT TIME ZONE 'UTC') + (review_interval_days * interval '1 day')) AT TIME ZONE 'UTC'`,
+    ),
     /**
      * TB9 (`NEXA_BUILD` only): the source item this article was built from, the revision the
      * last build apply wrote, and the content hash it applied (or a reviewer acknowledged).
@@ -373,6 +380,14 @@ export const supportKnowledgeArticles = pgTable(
     ),
     check('support_knowledge_articles_tags_check', sql`cardinality(tags) <= ${KNOWLEDGE_TAGS_MAX}`),
     check('support_knowledge_articles_version_check', sql`version >= 1 AND revision >= 0`),
+    check(
+      'support_knowledge_articles_review_check',
+      sql`
+      num_nonnulls(reviewed_at, reviewed_by_admin_id, reviewed_revision, review_interval_days) = 0
+      OR (num_nonnulls(reviewed_at, reviewed_by_admin_id, reviewed_revision, review_interval_days) = 4
+        AND reviewed_revision BETWEEN 1 AND revision AND review_interval_days BETWEEN 1 AND 365)
+    `,
+    ),
     // Nothing is approved without a published revision to show for it.
     check('support_knowledge_articles_approved_check', sql`state <> 'APPROVED' OR revision >= 1`),
     // A learned article always names its candidate, and only a learned one does.

@@ -41,6 +41,7 @@ import { messageFor } from './settings';
 import {
   Badge,
   Banner,
+  Button,
   Card,
   CellMain,
   DataTable,
@@ -296,6 +297,7 @@ export function SupportKnowledgePage({
   const [transfer, setTransfer] = useState<'import' | 'export' | null>(null);
   const [testing, setTesting] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const [reviewTarget, setReviewTarget] = useState<SupportKnowledgeArticleView | null>(null);
   const filter = {
     ...(source === 'ALL' ? {} : { source }),
     ...(state === 'ALL' ? {} : { state }),
@@ -371,7 +373,7 @@ export function SupportKnowledgePage({
   const control = useMutation({
     mutationFn: (input: {
       id: string;
-      action: 'publish' | 'retire' | 'enable' | 'disable';
+      action: 'publish' | 'retire' | 'enable' | 'disable' | 'review';
       expectedVersion: number;
     }) => {
       const idempotencyKey = submission.current({ control: input });
@@ -389,8 +391,9 @@ export function SupportKnowledgePage({
             expectedVersion: input.expectedVersion,
           });
     },
-    onSuccess: () => {
+    onSuccess: (_result, input) => {
       setControlFault(null);
+      if (input.action === 'review') setReviewTarget(null);
       submission.settle();
       notify({ tone: 'ok', message: t('web.sk_saved') });
       refresh();
@@ -445,6 +448,7 @@ export function SupportKnowledgePage({
             {t(KNOWLEDGE_STATE_LABELS[row.state])}
           </Badge>{' '}
           {!row.enabled && <Badge tone="neutral">{t('web.sk_disabled')}</Badge>}
+          {row.reviewDue && <Badge tone="warn">{t('web.sk_review_due')}</Badge>}
         </span>
       ),
     },
@@ -517,6 +521,19 @@ export function SupportKnowledgePage({
                 {t(row.enabled ? 'web.sk_disable' : 'web.sk_enable')}
               </button>
             )}
+          {mayReview && row.state === 'APPROVED' && (
+            <button
+              type="button"
+              className="btn ghost sm"
+              disabled={busy}
+              onClick={() => {
+                setControlFault(null);
+                setReviewTarget(row);
+              }}
+            >
+              {t('web.sk_confirm_review')}
+            </button>
+          )}
           {mayReview && row.state !== 'RETIRED' && (
             <button
               type="button"
@@ -680,6 +697,44 @@ export function SupportKnowledgePage({
           </Disclosure>
         </Card>
       </StateSwitch>
+
+      <Drawer
+        open={reviewTarget !== null && mayReview}
+        onClose={() => {
+          if (!control.isPending) setReviewTarget(null);
+        }}
+        title={t('web.sk_confirm_review')}
+      >
+        {reviewTarget !== null && (
+          <div className="stack">
+            <strong>{reviewTarget.title}</strong>
+            <p className="support-answer">{reviewTarget.body}</p>
+            {reviewTarget.reviewedAt !== undefined && (
+              <p>
+                {t('web.sk_last_review')} {formatTimestamp(reviewTarget.reviewedAt)}
+              </p>
+            )}
+            {controlFault != null && (
+              <Banner tone="danger" role="alert">
+                {knowledgeFault(controlFault)} <ErrorRef error={controlFault} />
+              </Banner>
+            )}
+            <Button
+              type="button"
+              disabled={control.isPending}
+              onClick={() =>
+                control.mutate({
+                  id: reviewTarget.id,
+                  action: 'review',
+                  expectedVersion: reviewTarget.version,
+                })
+              }
+            >
+              {t('web.sk_still_correct')}
+            </Button>
+          </div>
+        )}
+      </Drawer>
 
       <Drawer
         open={mayReview && editor.kind !== 'closed'}

@@ -395,30 +395,26 @@ function indexedKnowledgeScores(
   indexed: readonly ReturnType<typeof indexKnowledge>[],
   terms: ReadonlyMap<string, QueryTerm>,
 ): readonly number[] {
-  const words = [...terms.keys()];
-  if (words.length === 0 || indexed.length === 0) return indexed.map(() => 0);
-  const rarity = new Map<string, number>();
-  for (const term of words) {
-    const df = indexed.filter(
-      (entry) =>
-        termMatches(term, entry.title) ||
-        termMatches(term, entry.tags) ||
-        termMatches(term, entry.body),
-    ).length;
-    rarity.set(term, Math.log(1 + indexed.length / (1 + df)));
-  }
-  return indexed.map((entry) => {
-    let score = 0;
-    for (const term of words) {
-      const { weight: termWeight, body } = terms.get(term) ?? { weight: 0, body: false };
-      const where =
-        (termMatches(term, entry.title) ? WEIGHT.title : 0) +
-        (termMatches(term, entry.tags) ? WEIGHT.tags : 0) +
-        (body && termMatches(term, entry.body) ? WEIGHT.body : 0);
-      score += where * termWeight * (rarity.get(term) ?? 0);
+  const scores = indexed.map(() => 0);
+  const positions = new Uint8Array(indexed.length);
+  for (const [term, { weight, body }] of terms) {
+    let frequency = 0;
+    for (const [index, entry] of indexed.entries()) {
+      const titleMatch = termMatches(term, entry.title);
+      const tagsMatch = termMatches(term, entry.tags);
+      const bodyMatch = body || (!titleMatch && !tagsMatch) ? termMatches(term, entry.body) : false;
+      if (titleMatch || tagsMatch || bodyMatch) frequency += 1;
+      positions[index] =
+        (titleMatch ? WEIGHT.title : 0) +
+        (tagsMatch ? WEIGHT.tags : 0) +
+        (body && bodyMatch ? WEIGHT.body : 0);
     }
-    return score;
-  });
+    const rarity = Math.log(1 + indexed.length / (1 + frequency));
+    for (const [index, where] of positions.entries()) {
+      scores[index] = scores[index]! + where * weight * rarity;
+    }
+  }
+  return scores;
 }
 
 /** Precompute lexical vocabulary for one fixed knowledge snapshot. Freshness is checked by its caller. */
