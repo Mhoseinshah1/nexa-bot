@@ -31,6 +31,7 @@ import {
   supportKnowledgeRevisions,
   supportLearningCandidates,
   supportLearningJobs,
+  supportKnowledgeGenerations,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -254,6 +255,16 @@ export class DrizzleSupportKnowledgeRepository {
   constructor(private readonly db: Database) {}
 
   // --- articles ----------------------------------------------------------------
+
+  async generationForContext(scope: ScopeContext): Promise<bigint> {
+    const tenantId = requireTenantId(scope);
+    const table = supportKnowledgeGenerations;
+    const [current] = await this.db
+      .select({ generation: table.generation })
+      .from(table)
+      .where(eq(table.tenantId, tenantId));
+    return current?.generation ?? 0n;
+  }
 
   /**
    * THE retrieval the support agent grounds on (ADR-0035 §1): APPROVED and enabled, in SQL.

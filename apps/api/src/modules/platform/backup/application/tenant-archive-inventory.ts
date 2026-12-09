@@ -103,6 +103,7 @@ export const NEVER_TABLES: Readonly<Record<string, string>> = {
   support_troubleshooting_episodes: 'short-lived support evidence and selection challenges',
   support_ai_image_notes:
     'short-lived descriptions of customer images; excluded with support evidence',
+  support_knowledge_generations: 'installation-local cache invalidation cursors',
   tenant_capacity_limits: "the host's policy for this tenant; carried as host facts",
   product_description_captures:
     'ten-minute «ارسال توضیح از تلگرام» requests; a live one means nothing after a restore',
