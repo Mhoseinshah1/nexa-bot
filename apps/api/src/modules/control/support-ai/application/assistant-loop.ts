@@ -4,6 +4,7 @@ import {
   SUPPORT_AI_VISION_FETCH_TIMEOUT_MS,
   SUPPORT_AI_VISION_MAX_IMAGES,
   type SupportAiJobKind,
+  type TenantContext,
   type TenantId,
 } from '@nexa/contracts';
 import { LoopProgress } from '../../../../infrastructure/lifecycle/loop-progress.js';
@@ -18,6 +19,8 @@ import {
 import { guardedTick } from '../../../../infrastructure/lifecycle/loop-guard.js';
 import {
   forEachLoopTenant,
+  isReportedTenantFailure,
+  reportedTenantFailure,
   type LoopTenantScope,
 } from '../../../../infrastructure/lifecycle/tenant-pass.js';
 import type { SupportHandoffRateAlert } from './handoff-rate-alert.js';
@@ -188,7 +191,7 @@ export class AssistantLoop {
     this.running = true;
     try {
       // Once per tenant (Phase 6A PR-6), each its own bounded batch in its own scope.
-      const report = await forEachLoopTenant(this.options.scope, async (scope) => {
+      const runTenant = async (scope: TenantContext) => {
         const state = this.stateOf(scope.tenantId);
         const auto = this.options.auto;
         // TB7: an AUTO_DECISION job is claimed only when its producer is wired.
@@ -226,15 +229,18 @@ export class AssistantLoop {
           } catch (error: unknown) {
             // An unreadable AI key is reported once per kind (`UnreadableSecretReporter`).
             if (!isUnreadableSecretError(error)) {
-              this.options.logger.error({ err: error, jobId: job.id }, 'assistant: a job failed');
+              this.options.logger.error(
+                { code: 'support.assistant_job_failed', jobId: job.id },
+                'assistant: a job failed',
+              );
             }
             result = 'exception';
             if (job.kind === 'AUTO_DECISION' && auto?.recoverFromException !== undefined) {
               try {
                 await auto.recoverFromException(scope, job);
-              } catch (recovery: unknown) {
+              } catch {
                 this.options.logger.error(
-                  { err: recovery, jobId: job.id },
+                  { code: 'support.assistant_job_recovery_failed', jobId: job.id },
                   'assistant: a failed job could not be released',
                 );
               }
@@ -265,17 +271,17 @@ export class AssistantLoop {
                 job.attempts > ASSISTANT_MAX_ATTEMPTS
                   ? await tickets.giveUp(scope, job)
                   : await tickets.produce(scope, job);
-            } catch (error: unknown) {
+            } catch {
               this.options.logger.error(
-                { err: error, jobId: job.id },
+                { code: 'support.assistant_ticket_job_failed', jobId: job.id },
                 'assistant: a ticket job failed',
               );
               result = 'exception';
               try {
                 await tickets.recoverFromException(scope, job);
-              } catch (recovery: unknown) {
+              } catch {
                 this.options.logger.error(
-                  { err: recovery, jobId: job.id },
+                  { code: 'support.assistant_job_recovery_failed', jobId: job.id },
                   'assistant: a failed ticket job could not be released',
                 );
               }
@@ -316,8 +322,11 @@ export class AssistantLoop {
           state.lastHandoffRateAt = now.getTime();
           try {
             await this.options.handoffRate.check(scope);
-          } catch (error: unknown) {
-            this.options.logger.error({ err: error }, 'assistant: the handoff-rate check failed');
+          } catch {
+            this.options.logger.error(
+              { code: 'support.assistant_handoff_rate_check_failed' },
+              'assistant: the handoff-rate check failed',
+            );
           }
         }
         if (now.getTime() - state.lastRetentionAt >= RETENTION_INTERVAL_MS) {
@@ -341,6 +350,19 @@ export class AssistantLoop {
           }
           state.lastAliveAt = now.getTime();
         }
+      };
+      const report = await forEachLoopTenant(this.options.scope, async (scope) => {
+        try {
+          await runTenant(scope);
+        } catch (error) {
+          if (isUnreadableSecretError(error)) throw error;
+          this.options.logger.error(
+            { code: 'support.assistant_tenant_failed', tenantId: scope.tenantId },
+            'assistant tenant pass failed',
+          );
+          // The shared fan-out must not stringify a raw job, SQL or provider error.
+          throw reportedTenantFailure('Assistant tenant pass failed.');
+        }
       });
       if (report.served === 0 && !this.reportedNoScope) {
         this.options.logger.info({}, 'assistant: no active tenant to serve yet; idle');
@@ -348,8 +370,11 @@ export class AssistantLoop {
       }
       this.progress.record(this.options.now().getTime());
     } catch (error: unknown) {
-      if (!isUnreadableSecretError(error)) {
-        this.options.logger.error({ err: error }, 'assistant pass failed');
+      if (!isUnreadableSecretError(error) && !isReportedTenantFailure(error)) {
+        this.options.logger.error(
+          { code: 'support.assistant_pass_failed' },
+          'assistant pass failed',
+        );
       }
     } finally {
       this.running = false;

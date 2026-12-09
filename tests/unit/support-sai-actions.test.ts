@@ -133,6 +133,17 @@ describe('the tool-call limit (cross-cutting item 7)', () => {
 });
 
 describe('the validator allows a customer’s own link only when the tool sends it', () => {
+  it.each(['[REDACTED:SECRET]', '［CARD_K۱］', '[SUB\u200bLINK_2]'])(
+    'rejects generated privacy marker %s',
+    (marker) => {
+      expect(
+        checkOutputPolicy(marker, outputPolicyAllowanceFromContext('{}'), new Date(0)),
+      ).toEqual({
+        ok: false,
+        violation: 'privacy_marker',
+      });
+    },
+  );
   const link = 'https://sub.example.test/s/abcdef123456';
   const context = JSON.stringify({ services: [{ alias: 'S1', label: 'nx1234567890' }] });
   const now = new Date('2026-11-01T10:00:00Z');

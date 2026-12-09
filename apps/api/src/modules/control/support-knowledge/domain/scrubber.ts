@@ -106,7 +106,10 @@ const PATTERNS: readonly Pattern[] = [
     kind: urlKind,
     regex: /\b(?:https?|wss?|tg|grpc|tcp|udp|ftp|quic|h2|http2):\/\/\S+/giu,
   },
-  { kind: 'EMAIL', regex: /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/gu },
+  {
+    kind: 'EMAIL',
+    regex: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/gu,
+  },
   // A subscription path without a scheme: `panel.example.com/sub/abcdef`, `1.2.3.4:2096/sub/x`.
   {
     kind: 'SUBSCRIPTION_LINK',

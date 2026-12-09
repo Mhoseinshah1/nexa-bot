@@ -279,6 +279,9 @@ export class SupportTestConsoleService {
     const parse = (output: unknown) =>
       parseSupportDecision(output, { maxReplyChars: null, mode: 'STRICT' });
     const result = await this.deps.chain.generate(scope, {
+      ...(context.protectedValues === undefined
+        ? {}
+        : { protectedValues: context.protectedValues }),
       operation: 'TEST_CONSOLE',
       conversationId: null,
       validate: (output) => {

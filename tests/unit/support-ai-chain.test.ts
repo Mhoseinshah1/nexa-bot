@@ -204,9 +204,15 @@ describe('final provider payload on runtime support paths', () => {
         await expect(
           generate({
             operation,
+            protectedValues: () => ['fixturelink72'],
             request: {
               system: `Policy ${note} tone: vless://tenant-fixture`,
-              messages: [{ role: 'user', text: 'HTTP 403 on v2rayNG; 6037 9975 1234 5678' }],
+              messages: [
+                {
+                  role: 'user',
+                  text: 'HTTP 403 on v2rayNG; 6037 9975 1234 5678; fixture . link–۷۲',
+                },
+              ],
               jsonSchema: learning
                 ? SUPPORT_LEARNING_EXTRACTION_JSON_SCHEMA
                 : SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -219,7 +225,9 @@ describe('final provider payload on runtime support paths', () => {
       for (const mock of [first, second]) {
         expect(mock).toHaveBeenCalledTimes(2);
         for (const [, request] of mock.mock.calls) {
-          expect(JSON.stringify(request)).not.toMatch(/tenant-fixture|example\.test|6037 9975/u);
+          expect(JSON.stringify(request)).not.toMatch(
+            /tenant-fixture|example\.test|6037 9975|fixture \. link/u,
+          );
           expect(request.messages[0]?.text).toContain('HTTP 403 on v2rayNG');
         }
       }
