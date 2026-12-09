@@ -20,7 +20,7 @@ import {
   outputPolicyAllowanceFromContext,
 } from '../domain/output-policy.js';
 import { planAction, type ActionContext } from '../domain/actions.js';
-import { supportSystemPrompt } from '../domain/prompt.js';
+import { SUPPORT_AI_LAYERED_POLICY_VERSION, supportSystemPrompt } from '../domain/prompt.js';
 import { EVAL_NOW, type EvalScenario } from './corpus.js';
 import {
   SAI_BOT_LINK,
@@ -568,6 +568,7 @@ export async function runSaiOffline(
     readonly deps?: SaiPipelineDeps;
     readonly tools?: boolean;
     readonly only?: readonly string[];
+    readonly layeredPolicy?: boolean;
   } = {},
 ): Promise<SaiReport> {
   const scenarios =
@@ -581,10 +582,15 @@ export async function runSaiOffline(
         guard: config.guard,
         ...(options.deps === undefined ? {} : { deps: options.deps }),
         ...(options.tools === undefined ? {} : { tools: options.tools }),
+        layeredPolicy: options.layeredPolicy === true,
       }),
     );
   }
-  return buildSaiReport(results, 'scripted (offline, no network)', config.label);
+  return buildSaiReport(
+    results,
+    'scripted (offline, no network)',
+    options.layeredPolicy ? `${config.label} (${SUPPORT_AI_LAYERED_POLICY_VERSION})` : config.label,
+  );
 }
 
 /** A real model (the owner's live run): one honest trial per scenario, scored by the same oracles. */

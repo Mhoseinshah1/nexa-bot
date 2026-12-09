@@ -93,7 +93,6 @@ const TICKET_TRANSCRIPT_READ_LINES = 60;
 const STALE = verdict('handoff_stale', 'REPLY_STALE');
 
 export interface SupportTicketAiServiceDeps {
-  readonly layeredPolicyEnabled?: (scope: ScopeContext) => Promise<boolean>;
   readonly tickets: Pick<
     DrizzleSupportAiTicketRepository,
     | 'ticket'
@@ -270,7 +269,6 @@ export class SupportTicketAiService {
     const refusals = sentRows.filter((row) => row.topic === 'POLICY_REFUSAL').length;
     const toolCalls = epochJobs.filter((row) => row.toolAction !== null).length;
 
-    const layeredPolicy = (await this.deps.layeredPolicyEnabled?.(scope)) === true;
     let regenerateNote: string | null = null;
     for (let attempt = 0; ; attempt += 1) {
       const result = await this.deps.chain.generate(scope, {
@@ -282,13 +280,11 @@ export class SupportTicketAiService {
           return parsed.ok ? null : parsed.failure;
         },
         request: {
-          ...(layeredPolicy ? { cacheLayeredSystem: true } : {}),
           system: supportSystemPrompt({
             businessToneInstructions: config.toneInstructions,
             maxReplyChars: config.maxOutputChars,
             contextJson: context.json,
             identityLinked: context.linked,
-            layeredPolicy,
             regenerateNote,
             actionsEnabled: tools.actions,
           }),

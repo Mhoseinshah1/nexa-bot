@@ -49,7 +49,6 @@ import {
 const USERS_VIEW_PERMISSION = 'users.view' satisfies PermissionKey;
 
 export interface SupportTestConsoleDeps {
-  readonly layeredPolicyEnabled?: (scope: ScopeContext) => Promise<boolean>;
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
   readonly chain: Pick<SupportAiChain, 'generate'>;
   readonly context: SupportContextSource;
@@ -274,7 +273,6 @@ export class SupportTestConsoleService {
     // The model proposes (one attempt; the run is the real chain, recorded as TEST_CONSOLE).
     const parse = (output: unknown) =>
       parseSupportDecision(output, { maxReplyChars: null, mode: 'STRICT' });
-    const layeredPolicy = (await this.deps.layeredPolicyEnabled?.(scope)) === true;
     const result = await this.deps.chain.generate(scope, {
       operation: 'TEST_CONSOLE',
       conversationId: null,
@@ -283,13 +281,11 @@ export class SupportTestConsoleService {
         return parsed.ok ? null : parsed.failure;
       },
       request: {
-        ...(layeredPolicy ? { cacheLayeredSystem: true } : {}),
         system: supportSystemPrompt({
           businessToneInstructions: config.toneInstructions,
           maxReplyChars: config.maxOutputChars,
           contextJson: context.json,
           identityLinked: context.linked,
-          layeredPolicy,
           regenerateNote: null,
         }),
         messages: transcriptMessages(

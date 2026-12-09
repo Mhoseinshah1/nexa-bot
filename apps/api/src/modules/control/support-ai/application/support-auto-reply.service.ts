@@ -269,7 +269,6 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
 }
 
 export interface SupportAutoReplyServiceDeps {
-  readonly layeredPolicyEnabled?: (scope: ScopeContext) => Promise<boolean>;
   readonly jobs: Pick<
     DrizzleSupportAiJobRepository,
     | 'finishAuto'
@@ -610,7 +609,6 @@ export class SupportAutoReplyService {
         ...(context.priceFamily === undefined ? {} : { priceFamily: context.priceFamily }),
       });
     const botUsername = botUsernameOf(botLink);
-    const layeredPolicy = (await this.deps.layeredPolicyEnabled?.(scope)) === true;
     let regenerateNote: string | null = null;
     for (let attempt = 0; ; attempt += 1) {
       const result = await this.deps.chain.generate(scope, {
@@ -622,13 +620,11 @@ export class SupportAutoReplyService {
           return parsed.ok ? null : parsed.failure;
         },
         request: {
-          ...(layeredPolicy ? { cacheLayeredSystem: true } : {}),
           system: supportSystemPrompt({
             businessToneInstructions: config.toneInstructions,
             maxReplyChars: config.maxOutputChars,
             contextJson: context.json,
             identityLinked: context.linked,
-            layeredPolicy,
             regenerateNote,
             actionsEnabled: tools.actions,
           }),

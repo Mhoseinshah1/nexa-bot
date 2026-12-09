@@ -11,12 +11,26 @@ import {
   screenProviderText,
   type ProviderMoneyFormatter,
 } from '../domain/provider-egress.js';
+import { SUPPORT_AI_CONFIGURATION_MARKER, supportSystemPrompt } from '../domain/prompt.js';
 import type { SupportAiAdapter, SupportAiCredential, SupportAiRequest } from './ports.js';
 
 export const PROVIDER_EGRESS_BLOCKED: SupportAiOutcome = {
   outcome: 'TEMPORARY',
   code: 'support_ai.egress_blocked',
 };
+
+const configurationBoundary = `\n${SUPPORT_AI_CONFIGURATION_MARKER}\n`;
+const layeredPolicyPrefix = supportSystemPrompt({
+  layeredPolicy: true,
+  businessToneInstructions: '',
+  maxReplyChars: 800,
+  identityLinked: false,
+  contextJson: null,
+}).split(configurationBoundary)[0]!;
+const screenedLayeredPolicyPrefix = minimiseProviderText({
+  system: layeredPolicyPrefix,
+  messages: [],
+})?.system;
 
 export function providerModelIsSafe(model: string): boolean {
   if (model.length > SUPPORT_AI_LIMITS.modelIdChars || !/^[A-Za-z0-9._:/-]+$/u.test(model)) {
@@ -64,6 +78,15 @@ export function prepareProviderAttempt(
   if (media.length !== 0 && !synthetic) return null;
   const text = minimiseProviderText(request, known, formatMoney, kind !== 'text');
   if (text === null) return null;
+  // Tenant and credential screening still applies to every byte. Never send a partly
+  // redacted version of the versioned policy as a cacheable request.
+  if (
+    request.cacheLayeredSystem === true &&
+    (screenedLayeredPolicyPrefix === undefined ||
+      !request.system.startsWith(layeredPolicyPrefix + configurationBoundary) ||
+      !text.system.startsWith(screenedLayeredPolicyPrefix + configurationBoundary))
+  )
+    return null;
   const outbound: SupportAiRequest = {
     ...text,
     ...(adapter.provider === 'ANTHROPIC' && request.cacheLayeredSystem === true
