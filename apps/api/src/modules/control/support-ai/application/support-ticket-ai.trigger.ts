@@ -81,6 +81,7 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
     // A row carrying proof needs a verifier even if its legacy fields look sendable.
     if (
       job === null ||
+      job.paymentChoice != null ||
       readPaymentDispatchProof(job.paymentDispatchProof, job.paymentDispatchSqlNull).kind !==
         'LEGACY'
     )
@@ -92,16 +93,6 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
     );
     const { config } = await this.deps.configs.get(scope, tx);
     if (!ticketsEnabled || config.mode !== 'AUTO_REPLY_SAFE') return false;
-    if (
-      job.paymentChoice != null &&
-      !(await this.deps.settings.valueOf<boolean>(
-        scope,
-        'support.ai.payment_selection_enabled',
-        tx,
-      ))
-    )
-      return false;
-
     const hold = await this.deps.tickets.hold(scope, ticket.id, tx);
     if (key?.[1] === 'payment-handoff') {
       if (

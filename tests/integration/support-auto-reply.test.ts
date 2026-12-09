@@ -3477,8 +3477,14 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       const id = (await record(message({ text: 'وصل نمیشم' }))).conversationId;
       await tick();
       expect(transport.sent).toHaveLength(0);
-      const { promise: sending, resolve: started } = Promise.withResolvers<void>();
-      const { promise: telegramResponse, resolve: accept } = Promise.withResolvers<void>();
+      let started: () => void = () => undefined;
+      let accept: () => void = () => undefined;
+      const sending = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const telegramResponse = new Promise<void>((resolve) => {
+        accept = resolve;
+      });
       const originalSend = transport.sendText.bind(transport);
       const send = vi.spyOn(transport, 'sendText').mockImplementationOnce(async (...args) => {
         started();

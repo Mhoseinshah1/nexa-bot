@@ -1325,7 +1325,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   });
 
   it.each([false, true])(
-    'uses a ticket refund choice only after its Telegram delivery (early=%s)',
+    'refuses a legacy ticket refund menu even when choice is preconfigured (early=%s)',
     async (early) => {
       await enable();
       await setSetting('support.ai.payment_selection_enabled', true);
@@ -1360,27 +1360,19 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       WHERE kind = 'TICKET_REPLY' AND subject_id = ${offer!.id}
     `);
       await c.customerNotificationLoop.tick();
-      expect(telegramSent.some(({ body }) => String(body.text).includes('DKV23456'))).toBe(!early);
+      expect(
+        telegramSent.some(({ body }) => /DKV23456|RVW23456|XTH23456/.test(String(body.text))),
+      ).toBe(false);
       const delivered = await db().execute(sql`
         SELECT state, send_started_at, state = 'DELIVERED' AND resolved_at IS NOT NULL AS accepted
         FROM customer_notifications WHERE kind = 'TICKET_REPLY' AND subject_id = ${offer!.id}
       `);
       expect(delivered.rows).toEqual([
-        { state: early ? 'SUPERSEDED' : 'DELIVERED', send_started_at: null, accepted: !early },
+        { state: 'SUPERSEDED', send_started_at: null, accepted: false },
       ]);
-      const callsBeforeSelection = calls;
       if (!early) await write(id, 'DKV23456');
       await tick();
-      if (early) {
-        expect(await aiMessages(id)).toHaveLength(1);
-      } else {
-        expect(calls).toBe(callsBeforeSelection);
-        const second = (await aiMessages(id)).at(-1);
-        expect(second?.id).not.toBe(offer?.id);
-        expect(second?.body).toContain('DKV23456');
-        expect(second?.body).not.toMatch(/RVW23456|XTH23456|مبلغ و زمان تقریبی/u);
-        expect(second?.body).toContain('بازپرداخت');
-      }
+      expect(await aiMessages(id)).toHaveLength(1);
       await c.supportAssist.purgeExpired(tenantA, new Date(Date.now() + 11 * 60_000));
       expect(
         await count(
