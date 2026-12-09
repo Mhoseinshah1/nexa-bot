@@ -448,6 +448,9 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sk_review_clear': 'لغو انتخاب‌ها',
   'web.sk_review_policy_unknown':
     'سیاست استفادهٔ خودکار مشخص نیست. پیش از انتشار آن را بررسی کنید.',
+  'web.sk_review_legacy_withheld':
+    'پیش‌نویس‌های فعال بدون سیاست مشخص به‌صورت گروهی منتشر نمی‌شوند. تعداد موارد نیازمند بازبینی جداگانه',
+  'web.sk_review_previous_version': 'خطای درخواست نسخهٔ قبلی.',
   'web.sk_review_changed':
     'نسخهٔ بعضی مقاله‌ها تغییر کرده است. پیش از انتشار، نسخهٔ تازه را دوباره انتخاب و بازبینی کنید.',
   'web.sk_review_retry_failed': 'تلاش دوباره فقط برای موارد ناموفق',

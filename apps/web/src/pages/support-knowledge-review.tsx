@@ -20,9 +20,11 @@ type Result =
   | { readonly article: SupportKnowledgeArticleView; readonly ok: false; readonly error: unknown };
 
 export function SupportKnowledgeReview({
+  open,
   drafts,
   onClose,
 }: {
+  readonly open: boolean;
   readonly drafts: readonly SupportKnowledgeArticleView[];
   readonly onClose: () => void;
 }) {
@@ -42,9 +44,19 @@ export function SupportKnowledgeReview({
     },
     [],
   );
-  const available = drafts.filter(({ id }) => results.get(id)?.ok !== true);
+  const withheld = drafts.filter(({ automation, enabled }) => automation === undefined && enabled);
+  const available = drafts.filter(({ id, version, automation, enabled }) => {
+    const previous = results.get(id);
+    return (
+      (automation !== undefined || !enabled) &&
+      !(previous?.ok && previous.article.version === version)
+    );
+  });
   const selected = available.filter(({ id, version }) => picked.get(id) === version);
-  const failures = selected.filter(({ id }) => results.get(id)?.ok === false);
+  const failures = selected.filter(({ id, version }) => {
+    const previous = results.get(id);
+    return previous?.ok === false && previous.article.version === version;
+  });
   const apply = useMutation({
     retry: false,
     mutationFn: async (
@@ -56,6 +68,7 @@ export function SupportKnowledgeReview({
         if (interrupted.current) break;
         const { id, version } = article;
         const entry = `${id}:${version}`;
+        keys.current.set(entry, key);
         let result: Result;
         try {
           await controlSupportKnowledge({
@@ -104,7 +117,6 @@ export function SupportKnowledgeReview({
     const commands = selection.map((article) => {
       const entry = `${article.id}:${article.version}`;
       const key = keys.current.get(entry) ?? `${batchKey}:${article.id}`;
-      keys.current.set(entry, key);
       return { article, key };
     });
     submission.settle();
@@ -113,9 +125,12 @@ export function SupportKnowledgeReview({
 
   return (
     <Drawer
-      open
+      open={open}
       onClose={() => {
-        if (!running.current) onClose();
+        if (!running.current) {
+          setConfirmed(false);
+          onClose();
+        }
       }}
       title={t('web.sk_review_selected')}
     >
@@ -125,6 +140,11 @@ export function SupportKnowledgeReview({
           {' · '}
           {t('web.sk_review_selected_hint')} {formatNumber(selected.length)}
         </p>
+        {withheld.length > 0 && (
+          <Banner tone="info">
+            {t('web.sk_review_legacy_withheld')} {formatNumber(withheld.length)}
+          </Banner>
+        )}
         <div className="button-row">
           <Button
             type="button"
@@ -231,6 +251,10 @@ export function SupportKnowledgeReview({
                   t('web.sk_saved')
                 ) : (
                   <Banner tone="danger">
+                    {drafts.some(
+                      ({ id, version }) =>
+                        id === result.article.id && version !== result.article.version,
+                    ) && <span>{t('web.sk_review_previous_version')} </span>}
                     {messageFor(result.error)} <ErrorRef error={result.error} />
                   </Banner>
                 )}
