@@ -1,4 +1,8 @@
 import {
+  paymentDispatchProofCutoff,
+  type PaymentDispatchProof,
+} from '../domain/payment-dispatch-proof.js';
+import {
   and,
   asc,
   desc,
@@ -104,6 +108,7 @@ export interface SupportAiTicketJobResult {
   readonly replyMessageId?: string | null;
   readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
   readonly paymentChoice?: PaymentChoice | null;
+  readonly paymentDispatchProof?: PaymentDispatchProof | null;
   readonly now: Date;
 }
 
@@ -455,7 +460,7 @@ export class DrizzleSupportAiTicketRepository {
       : currentPaymentChoice(offer.choice, input.customerId, offer.resolvedAt, input.now);
   }
 
-  async purgeExpiredPaymentChoices(scope: ScopeContext, now: Date, tx: unknown): Promise<void> {
+  async purgeExpiredPaymentEvidence(scope: ScopeContext, now: Date, tx: unknown): Promise<void> {
     const tenantId = requireTenantId(scope);
     const db = this.exec(tx);
     const due = db
@@ -475,6 +480,26 @@ export class DrizzleSupportAiTicketRepository {
       .update(supportAiTicketJobs)
       .set({ paymentChoice: null })
       .where(and(eq(supportAiTicketJobs.tenantId, tenantId), inArray(supportAiTicketJobs.id, due)));
+    const oldProofs = db
+      .select({ id: supportAiTicketJobs.id })
+      .from(supportAiTicketJobs)
+      .where(
+        and(
+          eq(supportAiTicketJobs.tenantId, tenantId),
+          sql`jsonb_typeof(${supportAiTicketJobs.paymentDispatchProof}) = 'object'`,
+          lte(supportAiTicketJobs.updatedAt, paymentDispatchProofCutoff(now)),
+        ),
+      )
+      .orderBy(asc(supportAiTicketJobs.updatedAt), asc(supportAiTicketJobs.id))
+      .limit(500)
+      .for('update', { skipLocked: true });
+    // SQL NULL means a legacy job. Expired proofs must remain distinguishable from legacy.
+    await db
+      .update(supportAiTicketJobs)
+      .set({ paymentDispatchProof: sql`'null'::jsonb` })
+      .where(
+        and(eq(supportAiTicketJobs.tenantId, tenantId), inArray(supportAiTicketJobs.id, oldProofs)),
+      );
   }
 
   /** Locks the exact claim after the ticket lock. Read the expiry after the lock waits. */
@@ -628,6 +653,7 @@ export class DrizzleSupportAiTicketRepository {
         replyMessageId: result.replyMessageId ?? null,
         knowledgeVersions: result.knowledgeVersions ?? null,
         paymentChoice: result.paymentChoice ?? null,
+        paymentDispatchProof: result.paymentDispatchProof ?? null,
         updatedAt: result.now,
       })
       .where(
@@ -705,7 +731,9 @@ export class DrizzleSupportAiTicketRepository {
         toolAction: supportAiTicketJobs.toolAction,
         triggerMessageId: supportAiTicketJobs.triggerMessageId,
         knowledgeVersions: supportAiTicketJobs.knowledgeVersions,
+        paymentChoice: supportAiTicketJobs.paymentChoice,
         paymentDispatchProof: supportAiTicketJobs.paymentDispatchProof,
+        updatedAt: supportAiTicketJobs.updatedAt,
         paymentDispatchSqlNull: sql<boolean>`${supportAiTicketJobs.paymentDispatchProof} IS NULL`,
       })
       .from(supportAiTicketJobs)

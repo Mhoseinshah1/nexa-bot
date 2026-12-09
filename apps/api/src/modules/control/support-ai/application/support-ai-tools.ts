@@ -2,7 +2,10 @@ import type { ScopeContext } from '@nexa/contracts';
 import type { PaymentCheckFact } from '../domain/actions.js';
 
 export type PaymentCheckLookup =
-  Date | { readonly code: string } | { readonly since: Date; readonly beforePaymentId?: string };
+  | Date
+  | { readonly code: string }
+  | { readonly paymentId: string }
+  | { readonly since: Date; readonly beforePaymentId?: string };
 
 /**
  * Phase 4 PR-3 — the support AI's read-only tools: the ports the automatic-reply service reads
@@ -66,6 +69,8 @@ export interface SupportAiToolSettings {
     readonly feedback: boolean;
     /** A deterministic invitation on an existing eligible automatic support thread. */
     readonly followupInvite?: boolean;
+    /** Write and verify exact financial evidence only after the compatible reader release. */
+    readonly paymentDispatchChecks?: boolean;
   }>;
 }
 

@@ -1,3 +1,4 @@
+import { SUPPORT_AI_AUTO_STALE_SECONDS } from '@nexa/contracts';
 import { z } from 'zod';
 
 const localId = z.string().regex(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu);
@@ -22,6 +23,73 @@ const paymentDispatchProofSchema = z.discriminatedUnion('kind', [
 ]);
 
 export type PaymentDispatchProof = z.infer<typeof paymentDispatchProofSchema>;
+
+export type ExactPaymentStatusProof = Extract<
+  PaymentDispatchProof,
+  { readonly kind: 'PAYMENT_STATUS' | 'REFUND_STATUS' }
+>;
+
+export type PaymentStatusProof =
+  ExactPaymentStatusProof | Extract<PaymentDispatchProof, { readonly kind: 'PAYMENT_OPTIONS' }>;
+
+export type PaymentHandoffProof = Extract<
+  PaymentDispatchProof,
+  { readonly kind: 'VERIFIED_HANDOFF' }
+>;
+
+export type PaymentServiceProof = Extract<
+  PaymentDispatchProof,
+  { readonly kind: 'PAYMENT_SERVICE' }
+>;
+
+export function paymentDispatchProofCutoff(now: Date): Date {
+  return new Date(now.getTime() - SUPPORT_AI_AUTO_STALE_SECONDS * 1000);
+}
+
+export interface PaymentReviewAtDispatch {
+  readonly reason: 'TONPAYS_REVIEW_OVERDUE' | 'PROVISIONING_UNRECONCILED';
+  readonly paymentCode: string | null;
+  readonly reviewStartedAt: string | null;
+  readonly reviewExpectedMinutes: number | null;
+  readonly reviewUntil: string | null;
+}
+
+export type PaymentStatusDispatch =
+  | { readonly kind: 'VERIFIED' | 'BLOCKED' }
+  | { readonly kind: 'REVIEW'; readonly evidence: PaymentReviewAtDispatch };
+
+export function paymentStatusProof(
+  status:
+    | {
+        readonly paymentId: string | null;
+        readonly customerId: string;
+        readonly refundInquiry: boolean;
+        readonly selectionChanged: boolean;
+        readonly needsReference: boolean;
+        readonly offer: { readonly customerId: string } | null;
+      }
+    | undefined,
+): PaymentStatusProof | null {
+  if (status === undefined) return null;
+  if (status.offer?.customerId === status.customerId) {
+    return { version: 1, kind: 'PAYMENT_OPTIONS', customerId: status.customerId };
+  }
+  if (status.paymentId === null || status.selectionChanged || status.needsReference) return null;
+  return {
+    version: 1,
+    kind: status.refundInquiry ? 'REFUND_STATUS' : 'PAYMENT_STATUS',
+    customerId: status.customerId,
+    paymentId: status.paymentId,
+  };
+}
+
+export function isPaymentStatusProof(proof: PaymentDispatchProof): proof is PaymentStatusProof {
+  return (
+    proof.kind === 'PAYMENT_STATUS' ||
+    proof.kind === 'REFUND_STATUS' ||
+    proof.kind === 'PAYMENT_OPTIONS'
+  );
+}
 
 /** Old queued rows remain readable. Unknown or malformed proof must fail closed at dispatch. */
 export function readPaymentDispatchProof(

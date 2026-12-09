@@ -55,7 +55,7 @@ export interface BusinessOutboundServiceDeps {
     scope: ScopeContext,
     row: BusinessOutboundRecord,
     tx: TransactionScope,
-  ) => Promise<boolean>;
+  ) => Promise<boolean | { readonly paymentReview: string; readonly jobId: string }>;
   /**
    * Roadmap A4: a `HANDOFF_NOTICE` row carries a template key, never a body; its text is
    * rendered here, in the stamp's transaction, and never stored.
@@ -287,31 +287,45 @@ export class BusinessOutboundService {
         );
         return null;
       }
-      if (
-        row.origin === 'AUTO' &&
-        this.deps.autoKnowledgeStillCurrent !== undefined &&
-        !(await this.deps.autoKnowledgeStillCurrent(scope, row, tx))
-      ) {
+      const currentReply =
+        row.origin === 'AUTO'
+          ? ((await this.deps.autoKnowledgeStillCurrent?.(scope, row, tx)) ?? true)
+          : true;
+      if (currentReply !== true) {
+        const paymentReview = currentReply === false ? null : currentReply;
         const superseded = await this.deps.outbound.resolve(
           scope,
           row.id,
           {
             state: 'SUPERSEDED',
             fromStamped: false,
-            failureCode: 'support_ai.knowledge_changed',
+            failureCode:
+              paymentReview === null
+                ? 'support_ai.knowledge_changed'
+                : 'support_ai.payment_review_required',
             attempted: false,
             now,
           },
           tx,
         );
-        if (superseded)
-          await this.deps.control.handOff(
-            scope,
-            row.conversationId,
-            'INSUFFICIENT_GROUNDING',
-            now,
-            tx,
-          );
+        if (superseded) {
+          if (paymentReview === null) {
+            await this.deps.control.handOff(
+              scope,
+              row.conversationId,
+              'INSUFFICIENT_GROUNDING',
+              now,
+              tx,
+            );
+          } else {
+            await this.deps.control.handOff(scope, row.conversationId, 'HANDOFF_TOPIC', now, tx, {
+              kind: 'HARD',
+              topic: 'PAYMENT_STATUS',
+              summary: paymentReview.paymentReview,
+              jobId: paymentReview.jobId,
+            });
+          }
+        }
         return null;
       }
       if (

@@ -167,7 +167,9 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         ? gte(payments.createdAt, lookup)
         : 'since' in lookup
           ? gte(payments.createdAt, lookup.since)
-          : eq(payments.code, lookup.code);
+          : 'paymentId' in lookup
+            ? eq(payments.id, lookup.paymentId)
+            : eq(payments.code, lookup.code);
     const cursor =
       !(lookup instanceof Date) && 'since' in lookup ? lookup.beforePaymentId : undefined;
     const limit =
@@ -295,6 +297,7 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         matchingRefunds.some((refund) => refund.state !== 'FAILED');
       return {
         paymentId: row.id,
+        orderId: row.orderId,
         code: row.code,
         amount: formatMoney(money(row.amount, row.currency as CurrencyCode)),
         route:
@@ -381,17 +384,19 @@ export class SettingsSupportAiToolSettings implements SupportAiToolSettings {
   ) {}
 
   async read(scope: ScopeContext, tx?: unknown) {
-    const [actions, label, feedback, followupInvite] = await Promise.all([
+    const [actions, label, feedback, followupInvite, paymentDispatchChecks] = await Promise.all([
       this.settings.valueOf<boolean>(scope, SUPPORT_AI_ACTIONS_ENABLED_KEY, tx),
       this.settings.valueOf<boolean>(scope, SUPPORT_AI_LABEL_ENABLED_KEY, tx),
       this.settings.valueOf<boolean>(scope, SUPPORT_AI_FEEDBACK_ENABLED_KEY, tx),
       this.settings.valueOf<boolean>(scope, 'support.ai.followup_invite_enabled', tx),
+      this.settings.valueOf<boolean>(scope, 'support.ai.payment_dispatch_checks', tx),
     ]);
     return {
       actions: actions === true,
       label: label === true,
       feedback: feedback === true,
       ...(followupInvite === true ? { followupInvite: true } : {}),
+      ...(paymentDispatchChecks === true ? { paymentDispatchChecks: true } : {}),
     };
   }
 }

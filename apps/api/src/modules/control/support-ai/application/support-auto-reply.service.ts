@@ -1,3 +1,12 @@
+import { isDeepStrictEqual } from 'node:util';
+import {
+  paymentStatusProof,
+  type PaymentStatusProof,
+  type PaymentStatusDispatch,
+  type PaymentServiceProof,
+  type PaymentDispatchProof,
+  type PaymentHandoffProof,
+} from '../domain/payment-dispatch-proof.js';
 import {
   SUPPORT_AI_AUTO_JOB_BUDGET_MS,
   SUPPORT_AI_AUTO_STALE_SECONDS,
@@ -465,6 +474,7 @@ interface HandoffExtra {
   readonly kind?: 'HARD' | 'SOFT';
   /** Check-before-handoff's facts message, sent as this handoff's one notice. */
   readonly notice?: { readonly body: string; readonly buttons: BusinessOutboundButtons | null };
+  readonly paymentDispatchProof?: PaymentHandoffProof;
 }
 
 /** Phase 4 PR-3: one composed automatic message. */
@@ -1568,6 +1578,7 @@ export class SupportAutoReplyService {
       }
       let message = extra.message;
       let paymentChoice = null;
+      let paymentDispatchProof = null;
       if (extra.tool?.toolAction === 'PAYMENT_STATUS') {
         if (!tools.actions) {
           return this.handOffChecked(
@@ -1609,6 +1620,7 @@ export class SupportAutoReplyService {
                 tx,
                 extra.tool.paymentStatus?.paymentId,
                 choice ?? undefined,
+                tools.paymentDispatchChecks === true,
               )
             : null;
         if (
@@ -1629,6 +1641,9 @@ export class SupportAutoReplyService {
         }
         const paymentStatus = fresh.paymentStatus;
         paymentChoice = paymentStatus?.offer ?? null;
+        if (tools.paymentDispatchChecks === true) {
+          paymentDispatchProof = paymentStatusProof(paymentStatus);
+        }
         if (
           paymentStatus?.overdueSummary != null &&
           paymentStatus.paymentId === extra.tool.paymentStatus?.paymentId &&
@@ -1716,6 +1731,7 @@ export class SupportAutoReplyService {
           knowledgeVersions:
             extra.tool?.toolAction === 'PAYMENT_STATUS' ? null : (extra.knowledgeVersions ?? null),
           paymentChoice,
+          paymentDispatchProof,
           toolAction: extra.tool?.toolAction ?? null,
           now,
         },
@@ -1894,10 +1910,10 @@ export class SupportAutoReplyService {
       readonly feedback: boolean;
     },
     tx?: TransactionScope,
+    rowId = this.deps.ids.uuid(),
   ): Promise<ComposedMessage | 'TOO_LONG' | null> {
     if (!tools.actions && !tools.label) return null;
     const keys = SUPPORT_AI_TEMPLATE_KEYS;
-    const rowId = this.deps.ids.uuid();
     const label = tools.label ? await this.render(scope, keys.label, {}, tx) : null;
     const question = parts.feedback
       ? await this.render(scope, keys.feedbackQuestion, {}, tx)
@@ -1951,6 +1967,59 @@ export class SupportAutoReplyService {
         human,
       }),
     };
+  }
+
+  async paymentStatusStillCurrent(
+    scope: ScopeContext,
+    row: BusinessOutboundRecord,
+    proof: PaymentStatusProof,
+    storedChoice: unknown,
+    outcome: string | null,
+    tx: TransactionScope,
+  ): Promise<PaymentStatusDispatch> {
+    if (outcome !== 'sent' && outcome !== 'sent_clarifying') return { kind: 'BLOCKED' };
+    const conversation = await this.deps.conversations.findById(scope, row.conversationId, tx);
+    if (
+      conversation?.customerId !== proof.customerId ||
+      conversation.controlEpoch !== row.controlEpoch
+    )
+      return { kind: 'BLOCKED' };
+    const facts = await this.preparer.paymentStatusAtDispatch(
+      scope,
+      conversation.customerId,
+      proof,
+      storedChoice,
+      tx,
+    );
+    if (facts === null) return { kind: 'BLOCKED' };
+    const tools = await this.toolSettings(scope, tx);
+    if (
+      !tools.actions ||
+      tools.paymentDispatchChecks !== true ||
+      (await this.deps.configs.get(scope, tx)).config.mode !== 'AUTO_REPLY_SAFE'
+    )
+      return { kind: 'BLOCKED' };
+    const flags = await this.deps.facts.autoGuardFlags(scope, conversation.customerId, tx);
+    if (!flags.identityLinked || flags.customerBlocked) return { kind: 'BLOCKED' };
+    if ('review' in facts) return { kind: 'REVIEW', evidence: facts.review };
+    const current = await this.composeMessage(
+      scope,
+      tools,
+      {
+        reply: '',
+        extra: facts.text,
+        actionButton: null,
+        feedback: tools.feedback && proof.kind === 'PAYMENT_STATUS' && outcome === 'sent',
+      },
+      tx,
+      row.id,
+    );
+    const valid =
+      current !== null &&
+      current !== 'TOO_LONG' &&
+      current.text === row.body &&
+      isDeepStrictEqual(current.buttons, row.buttons);
+    return { kind: valid ? 'VERIFIED' : 'BLOCKED' };
   }
 
   /** The link about to be sent is still this customer's, unchanged (read in the enqueue's tx). */
@@ -2068,6 +2137,7 @@ export class SupportAutoReplyService {
     toolAction: Exclude<SupportAiActionKind, 'NONE'> | null,
     now: Date,
     tx: TransactionScope,
+    paymentDispatchProof: PaymentDispatchProof | null = null,
   ): Promise<AutoJobResult> {
     const queued = await this.deps.control.enqueueAutoSend(
       scope,
@@ -2092,6 +2162,7 @@ export class SupportAutoReplyService {
         outcome,
         sentOutboundId: queued.row.id,
         toolAction,
+        paymentDispatchProof,
         // A sent job carries the decision behind it (`support_ai_jobs_result_shape_check`):
         // here NEXA's own, deterministic one — the text it sent, never a model's.
         decision: serverDecision(outcome, message.text),
@@ -2200,20 +2271,77 @@ export class SupportAutoReplyService {
         facts === null
           ? null
           : await this.render(scope, BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY, {}, tx);
-      const body = note === null || facts === null ? null : `${facts}\n${note}`;
+      const body = note === null || facts === null ? null : `${facts.body}\n${note}`;
       return this.handOffChecked(scope, job, failed, null, null, now, tx, null, {
         kind: 'HARD',
         ...(facts === null
           ? {}
           : {
-              summary: facts.slice(0, BUSINESS_ESCALATION_SUMMARY_MAX),
+              summary: facts.body.slice(0, BUSINESS_ESCALATION_SUMMARY_MAX),
               toolAction: 'PAYMENT_STATUS',
             }),
         ...(body !== null && Array.from(body).length <= BUSINESS_MESSAGE_TEXT_MAX
           ? { notice: { body, buttons: null } }
           : {}),
+        ...(body !== null && facts !== null && tools.paymentDispatchChecks === true
+          ? {
+              paymentDispatchProof: {
+                version: 1,
+                kind: 'VERIFIED_HANDOFF',
+                customerId,
+                paymentId: facts.paymentId,
+              },
+            }
+          : {}),
       });
     });
+  }
+
+  async paymentHandoffStillCurrent(
+    scope: ScopeContext,
+    row: BusinessOutboundRecord,
+    proof: PaymentHandoffProof,
+    source: { readonly telegramId: number | null; readonly version: number | null },
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const conversation = await this.deps.conversations.findById(scope, row.conversationId, tx);
+    if (
+      conversation?.customerId !== proof.customerId ||
+      conversation.controlEpoch !== row.controlEpoch ||
+      row.buttons !== null
+    )
+      return false;
+    const trigger = (
+      await this.deps.messages.recent(scope, row.conversationId, SUPPORT_TRANSCRIPT_READ_LINES, tx)
+    ).findLast((entry) => entry.origin === 'INBOUND');
+    if (
+      trigger === undefined ||
+      trigger.deletedAt !== null ||
+      trigger.telegramMessageId !== source.telegramId ||
+      trigger.contentVersion !== source.version ||
+      trigger.kind !== 'TEXT'
+    )
+      return false;
+    const question = exactPaymentStatusClause(trigger.text);
+    if (question === null) return false;
+    const facts = await this.preparer.prepareOwnedStatusForHandoff(
+      scope,
+      proof.customerId,
+      question,
+      tx,
+    );
+    if (facts === null || facts.paymentId !== proof.paymentId) return false;
+    const tools = await this.toolSettings(scope, tx);
+    if (
+      !tools.actions ||
+      tools.paymentDispatchChecks !== true ||
+      (await this.deps.configs.get(scope, tx)).config.mode !== 'AUTO_REPLY_SAFE'
+    )
+      return false;
+    const flags = await this.deps.facts.autoGuardFlags(scope, proof.customerId, tx);
+    if (!flags.identityLinked || flags.customerBlocked) return false;
+    const note = await this.render(scope, BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY, {}, tx);
+    return note !== null && row.body === `${facts.body}\n${note}`;
   }
 
   /**
@@ -2419,45 +2547,17 @@ export class SupportAutoReplyService {
         return this.enqueuePaymentMessage(scope, job, message, 'sent_payment_ask', null, now, tx);
       }
       case 'SETTLED_DELIVERED': {
-        const intro = await render(keys.paymentDelivered, {
-          code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
-          service: branch.service.username,
-        });
-        if (tool?.linkSent?.serviceId !== branch.service.serviceId || intro === null) {
-          // The link could not be given after all: the confirmed payment is told, then a person.
+        const message =
+          tool?.linkSent?.serviceId === branch.service.serviceId
+            ? await this.composePaymentService(scope, tools, branch.payment, tool, tx)
+            : null;
+        if (message === 'TOO_LONG') return handOffTold(null, null, payments);
+        if (message === null) {
           const body = await render(keys.paymentSettledPending, {
             code: branch.payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
             amount: branch.payment.amount,
           });
           return handOffTold(body, null, payments);
-        }
-        const purchase = branch.payment.purchase;
-        const details =
-          purchase === undefined ||
-          !checkOutputPolicy(
-            purchase.plan,
-            outputPolicyAllowanceFromContext(null),
-            this.deps.clock.now(),
-          ).ok
-            ? null
-            : await render(keys.paymentPurchaseDetails, purchase);
-        const delivery = branch.payment.telegramDeliveryConfirmed
-          ? await render(keys.paymentTelegramDeliveryConfirmed)
-          : null;
-        // The owner's rule: «مشکل حل شد؟» always follows the delivered link here.
-        const message = await this.composeMessage(
-          scope,
-          { ...tools, feedback: true },
-          {
-            reply: [intro, details, delivery].filter((line) => line !== null).join('\n'),
-            extra: tool.extra,
-            actionButton: tool.button,
-            feedback: true,
-          },
-          tx,
-        );
-        if (message === null || message === 'TOO_LONG') {
-          return handOffTold(null, null, payments);
         }
         // Every word of this message is NEXA's (templates and this customer's own facts): no
         // model text, so nothing for the output validator to judge. The link is re-read in the
@@ -2477,6 +2577,109 @@ export class SupportAutoReplyService {
         );
       }
     }
+  }
+
+  private async composePaymentService(
+    scope: ScopeContext,
+    tools: { readonly actions: boolean; readonly label: boolean; readonly feedback: boolean },
+    payment: PaymentCheckFact,
+    tool: PreparedTool,
+    tx: TransactionScope,
+    rowId?: string,
+  ): Promise<ComposedMessage | 'TOO_LONG' | null> {
+    if (
+      payment.delivered === null ||
+      tool.linkSent?.serviceId !== payment.delivered.serviceId ||
+      tool.linkSent.username !== payment.delivered.username
+    )
+      return null;
+    const keys = SUPPORT_AI_TEMPLATE_KEYS;
+    const intro = await this.render(
+      scope,
+      keys.paymentDelivered,
+      {
+        code: payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
+        service: payment.delivered.username,
+      },
+      tx,
+    );
+    if (intro === null) return null;
+    const purchase = payment.purchase;
+    const details =
+      purchase === undefined ||
+      !checkOutputPolicy(
+        purchase.plan,
+        outputPolicyAllowanceFromContext(null),
+        this.deps.clock.now(),
+      ).ok
+        ? null
+        : await this.render(scope, keys.paymentPurchaseDetails, purchase, tx);
+    const delivery = payment.telegramDeliveryConfirmed
+      ? await this.render(scope, keys.paymentTelegramDeliveryConfirmed, {}, tx)
+      : null;
+    return this.composeMessage(
+      scope,
+      tools,
+      {
+        reply: [intro, details, delivery].filter((line) => line !== null).join('\n'),
+        extra: tool.extra,
+        actionButton: tool.button,
+        feedback: true,
+      },
+      tx,
+      rowId,
+    );
+  }
+
+  async paymentServiceStillCurrent(
+    scope: ScopeContext,
+    row: BusinessOutboundRecord,
+    proof: PaymentServiceProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const current = await this.deps.conversations.findById(scope, row.conversationId, tx);
+    const reader = this.deps.tools?.reader;
+    if (
+      reader === undefined ||
+      current?.customerId !== proof.customerId ||
+      current.controlEpoch !== row.controlEpoch ||
+      !(await reader.lockPaymentForDelivery(scope, current.customerId, proof.paymentId, tx))
+    )
+      return false;
+    const [payment] = await reader.paymentsForCheck(
+      scope,
+      current.customerId,
+      { paymentId: proof.paymentId },
+      tx,
+    );
+    if (payment?.orderId !== proof.orderId || payment.delivered?.serviceId !== proof.serviceId)
+      return false;
+    const botUsername = botUsernameOf(await this.botLinkOf(scope, current.botInstanceId));
+    const tool = await this.preparer.prepare(
+      scope,
+      current.customerId,
+      { kind: 'subscription_link', serviceId: proof.serviceId },
+      botUsername,
+      null,
+      tx,
+    );
+    if (tool === null) return false;
+    const tools = await this.toolSettings(scope, tx);
+    if (
+      !tools.actions ||
+      tools.paymentDispatchChecks !== true ||
+      (await this.deps.configs.get(scope, tx)).config.mode !== 'AUTO_REPLY_SAFE'
+    )
+      return false;
+    const flags = await this.deps.facts.autoGuardFlags(scope, current.customerId, tx);
+    if (!flags.identityLinked || flags.customerBlocked) return false;
+    const message = await this.composePaymentService(scope, tools, payment, tool, tx, row.id);
+    return (
+      message !== null &&
+      message !== 'TOO_LONG' &&
+      message.text === row.body &&
+      isDeepStrictEqual(message.buttons, row.buttons)
+    );
   }
 
   /**
@@ -2505,6 +2708,7 @@ export class SupportAutoReplyService {
     }
     if (conversation.state !== 'AI_ACTIVE')
       return this.finish(scope, job, 'dropped_state', now, tx);
+    let dispatchProof: PaymentServiceProof | null = null;
     if (tool?.linkSent != null) {
       const reader = this.deps.tools?.reader;
       const customerId = conversation.customerId;
@@ -2530,6 +2734,18 @@ export class SupportAutoReplyService {
           toolAction: 'PAYMENT_STATUS',
         });
       }
+      if ((await this.toolSettings(scope, tx)).paymentDispatchChecks === true) {
+        if (payment.payment.orderId == null || customerId === null)
+          return this.handOffChecked(scope, job, PAYMENT_CHECKED, null, null, now, tx);
+        dispatchProof = {
+          version: 1,
+          kind: 'PAYMENT_SERVICE',
+          customerId,
+          paymentId: payment.payment.paymentId,
+          orderId: payment.payment.orderId,
+          serviceId: payment.service.serviceId,
+        };
+      }
     }
     const result = await this.enqueueComposed(
       scope,
@@ -2539,6 +2755,7 @@ export class SupportAutoReplyService {
       'PAYMENT_STATUS',
       now,
       tx,
+      dispatchProof,
     );
     if (result === outcome && tool?.linkSent != null) {
       await this.recordLinkSent(scope, job, conversation, tool.linkSent.username, tx);
@@ -2696,6 +2913,7 @@ export class SupportAutoReplyService {
           model: produced?.model ?? null,
           failureClass,
           toolAction: extra.toolAction ?? null,
+          paymentDispatchProof: extra.paymentDispatchProof ?? null,
           now,
         },
         tx,

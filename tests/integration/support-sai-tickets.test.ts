@@ -73,7 +73,13 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   let calls: number;
   let builtFor: (string | null)[];
   let flags: AutoContextFlags;
-  let tools: { actions: boolean; label: boolean; feedback: boolean; followupInvite?: boolean };
+  let tools: {
+    actions: boolean;
+    label: boolean;
+    feedback: boolean;
+    followupInvite?: boolean;
+    paymentDispatchChecks?: boolean;
+  };
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
   let contextJson: string;
   let aliasLabels: Map<string, string>;
@@ -1469,7 +1475,18 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       WHERE kind = 'TICKET_REPLY' AND subject_id = ${offer!.id}
     `);
       await c.customerNotificationLoop.tick();
-      expect(telegramSent.some(({ body }) => String(body.text).includes('DKV23456'))).toBe(true);
+      const revealedCode = telegramSent.some(({ body }) => String(body.text).includes('DKV23456'));
+      expect(revealedCode).toBe(!early);
+      const delivered = await db()
+        .execute(sql`SELECT state, send_started_at, state = 'DELIVERED' AND resolved_at IS NOT NULL AS accepted
+        FROM customer_notifications WHERE kind = 'TICKET_REPLY' AND subject_id = ${offer!.id}`);
+      expect(delivered.rows).toEqual([
+        {
+          state: early ? 'SUPERSEDED' : 'DELIVERED',
+          send_started_at: null,
+          accepted: !early,
+        },
+      ]);
       const callsBeforeSelection = calls;
       if (!early) await write(id, 'DKV23456');
       await tick();
@@ -1544,6 +1561,48 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       expect(await aiMessages(ticketId)).toEqual([]);
     },
   );
+
+  it('hard-holds a TonPays ticket when the verified estimate expires before send', async () => {
+    await enable();
+    await setSetting('support.ai.actions_enabled', true);
+    await setSetting('support.ai.payment_dispatch_checks', true);
+    await setSetting(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 30);
+    tools = { actions: true, label: false, feedback: true, paymentDispatchChecks: true };
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    await db().execute(sql`
+      INSERT INTO payments (id, tenant_id, customer_id, method, state, amount, currency, reference,
+        code, gateway_provider, expires_at, provider_review_started_at, provider_review_until)
+      VALUES (${c.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId}, 'GATEWAY', 'PENDING', 250000, 'IRT',
+        'after-queue-review', 'TNP23456', 'TONPAYS_TELEGRAM', NOW() + INTERVAL '1 hour',
+        NOW() - INTERVAL '3 minutes', NOW() - INTERVAL '3 minutes' + INTERVAL '24 hours')
+    `);
+    const ticketId = await run('وضعیت پرداخت با کد پیگیری TNP23456 چیست؟', {
+      ...answer,
+      topic: 'PAYMENT_STATUS',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    const [message] = await aiMessages(ticketId);
+    expect(message?.body).toContain('۳۰');
+    await setSetting(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 1);
+    await db().execute(sql`
+      UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+      WHERE state = 'PENDING' AND subject_id = ${message!.id}
+    `);
+    await c.customerNotificationLoop.tick();
+    await c.customerNotificationLoop.tick();
+    expect(telegramSent.filter((entry) => entry.url.endsWith('/sendMessage'))).toEqual([]);
+    expect(await hold(ticketId)).toMatchObject({
+      state: 'HANDOFF_REQUIRED',
+      handoff_kind: 'HARD',
+      handoff_reason: 'HANDOFF_TOPIC',
+    });
+    const result = await db().execute(sql`
+      SELECT after->>'paymentCode' AS code, after->>'reviewExpectedMinutes' AS estimate
+      FROM audit_logs WHERE entity_id = ${ticketId} AND action = 'support_ai.ticket_handoff'
+    `);
+    expect(result.rows).toEqual([{ code: 'TNP23456', estimate: '1' }]);
+  });
 
   it('does not fall back to recent payment facts for a malformed ticket reference', async () => {
     await enable();
@@ -1648,6 +1707,95 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(message?.body).toContain('در انتظار پردازش بیرون از نکسا');
     expect(message?.body).not.toContain('نتیجهٔ بررسی:');
   });
+
+  it.each(['unchanged', 'changed refund', 'revoked switch', 'foreign identity'])(
+    'checks the exact ticket refund facts at the actual notification send stamp (%s)',
+    async (change) => {
+      await enable();
+      await setSetting('support.ai.actions_enabled', true);
+      await setSetting('support.ai.payment_dispatch_checks', true);
+      tools = { actions: true, label: false, feedback: true, paymentDispatchChecks: true };
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      const orderId = await fixtures.order({ customerId, panelId });
+      const paymentId = ctx.container.ids.uuid();
+      await db().execute(sql`
+        INSERT INTO payments
+          (id, tenant_id, customer_id, order_id, method, state, amount, currency, reference, code,
+           confirmed_at, evidence_kind)
+        VALUES
+          (${paymentId}, ${SEED_IDS.tenantA}, ${customerId}, ${orderId}, 'MANUAL_TRANSFER',
+            'CONFIRMED', 250000, 'IRT', 'guarded-ticket-refund', 'RFD23456', NOW(), 'OPERATOR_REVIEW')
+      `);
+      await db().execute(sql`
+        INSERT INTO refunds (id, tenant_id, payment_id, customer_id, order_id, state, channel, amount, currency, reason)
+        VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${paymentId}, ${customerId},
+          ${orderId}, 'AWAITING_EXTERNAL', 'EXTERNAL_MANUAL', 7000, 'IRT', 'fixture')
+      `);
+      const ticketId = await run('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟', {
+        ...answer,
+        topic: 'PAYMENT_STATUS',
+        action: { kind: 'PAYMENT_STATUS', target: '' },
+      });
+      const [message] = await aiMessages(ticketId);
+      const [job] = (
+        await db().execute(sql`
+        SELECT payment_dispatch_proof FROM support_ai_ticket_jobs
+        WHERE ticket_id = ${ticketId} AND reply_message_id = ${message!.id}
+      `)
+      ).rows;
+      expect(job).toEqual({
+        payment_dispatch_proof: {
+          version: 1,
+          kind: 'REFUND_STATUS',
+          paymentId,
+          customerId,
+        },
+      });
+      if (change === 'changed refund') {
+        const changed = await db().execute(sql`
+          UPDATE refunds SET state = 'FAILED' WHERE payment_id = ${paymentId} RETURNING state
+        `);
+        expect(changed.rows).toEqual([{ state: 'FAILED' }]);
+      }
+      if (change === 'revoked switch')
+        await setSetting('support.ai.payment_dispatch_checks', false);
+      if (change === 'foreign identity') {
+        await db().execute(sql`
+          UPDATE support_ai_ticket_jobs
+          SET payment_dispatch_proof = jsonb_set(
+            payment_dispatch_proof, '{customerId}', to_jsonb(gen_random_uuid()))
+          WHERE ticket_id = ${ticketId}
+        `);
+      }
+      await db().execute(sql`
+        UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+        WHERE state = 'PENDING' AND subject_id = ${message!.id}
+      `);
+      await c.customerNotificationLoop.tick();
+      const sends = telegramSent.filter((one) => one.url.endsWith('/sendMessage'));
+      const stamp = await db().execute(sql`
+        SELECT state, send_started_at, rendered_text FROM customer_notifications
+        WHERE kind = 'TICKET_REPLY' AND subject_id = ${message!.id}
+      `);
+      if (change === 'unchanged') {
+        expect(sends).toHaveLength(1);
+        expect(sends[0]?.body.text).toContain('در انتظار پردازش بیرون از نکسا');
+        expect(stamp.rows).toEqual([
+          {
+            state: 'DELIVERED',
+            send_started_at: null,
+            rendered_text: expect.stringContaining('RFD23456'),
+          },
+        ]);
+      } else {
+        expect(sends).toHaveLength(0);
+        expect(stamp.rows).toEqual([
+          { state: 'SUPERSEDED', send_started_at: null, rendered_text: null },
+        ]);
+      }
+    },
+  );
 
   it('hard-hands off a mixed refund question in a ticket without using the model', async () => {
     await enable();

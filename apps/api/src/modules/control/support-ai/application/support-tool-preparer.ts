@@ -21,9 +21,15 @@ import { isReadOnlyRefundQuestion } from '../domain/auto-reply-guards.js';
 import {
   asksForOlderPayments,
   newPaymentChoice,
+  unexpiredPaymentChoice,
   type PaymentChoice,
 } from '../domain/payment-choice.js';
 import type { SupportAiToolReader } from './support-ai-tools.js';
+import type {
+  PaymentStatusProof,
+  PaymentReviewAtDispatch,
+} from '../domain/payment-dispatch-proof.js';
+import { checkOutputPolicy, outputPolicyAllowanceFromContext } from '../domain/output-policy.js';
 
 /** Phase 4 PR-3: what a tool adds to one reply, prepared before the enqueue. */
 export interface PreparedTool {
@@ -249,6 +255,7 @@ export class SupportToolPreparer {
     tx?: TransactionScope,
     expectedPaymentId?: string | null,
     choice?: PaymentChoice,
+    includeFulfillment = false,
   ): Promise<PreparedTool | null> {
     if (customerId === null || this.deps.reader === undefined) return null;
     if (choice !== undefined && choice.customerId !== customerId) return null;
@@ -310,22 +317,28 @@ export class SupportToolPreparer {
       selectionChanged ||
       listChoices ||
       ((selection.supplied || refundInquiry) && payments.length !== 1);
-    let extra = needsReference
-      ? await this.paymentReferencePrompt(scope, listChoices ? payments : [], tx)
+    const options = includeFulfillment ? payments.filter(({ code }) => code !== null) : payments;
+    const offer = listChoices
+      ? newPaymentChoice(
+          customerId,
+          options.flatMap(({ code, paymentId }) => (code === null ? [] : [paymentId])),
+          refundInquiry,
+          this.deps.clock.now(),
+          olderAfter,
+          choice?.expiresAt,
+        )
+      : null;
+    const extra = needsReference
+      ? await this.paymentOptionsBody(
+          scope,
+          listChoices ? options : [],
+          listChoices && (includeFulfillment ? offer?.olderAfter != null : olderAfter !== null),
+          tx,
+        )
       : payments.length === 0
         ? await this.render(scope, keys.paymentStatusNone, {}, tx)
-        : await this.paymentLines(scope, payments, tx);
+        : await this.exactPaymentLines(scope, selected, refundInquiry, includeFulfillment, tx);
     if (extra === null) return null;
-    if (listChoices && olderAfter !== null) {
-      const older = await this.render(scope, keys.paymentOlderChoices, {}, tx);
-      if (older === null) return null;
-      extra = `${extra}\n${older}`;
-    }
-    if (refundInquiry && !selectionChanged && selected !== undefined && !selected.refunds?.length) {
-      const noRefund = await this.render(scope, keys.paymentRefundNone, {}, tx);
-      if (noRefund === null) return null;
-      extra = `${extra}\n${noRefund}`;
-    }
     const estimate = selected?.reviewEstimate;
     const waitedMs = this.reviewWaitMs(estimate?.startedAt);
     const lapsed = selected?.lapsedTonPaysReview;
@@ -347,16 +360,7 @@ export class SupportToolPreparer {
         selectionChanged,
         needsReference,
         refundInquiry,
-        offer: listChoices
-          ? newPaymentChoice(
-              customerId,
-              payments.flatMap(({ code, paymentId }) => (code === null ? [] : [paymentId])),
-              refundInquiry,
-              this.deps.clock.now(),
-              olderAfter,
-              choice?.expiresAt,
-            )
-          : null,
+        offer,
       },
       validated: false,
       allowLinks: [],
@@ -365,13 +369,155 @@ export class SupportToolPreparer {
     };
   }
 
+  /** Reconstruct the owned facts under the payment/service lock at the actual send stamp. */
+  async paymentStatusAtDispatch(
+    scope: ScopeContext,
+    customerId: string | null,
+    proof: PaymentStatusProof,
+    storedChoice: unknown,
+    tx: TransactionScope,
+  ): Promise<{ readonly text: string } | { readonly review: PaymentReviewAtDispatch } | null> {
+    const reader = this.deps.reader;
+    if (reader === undefined || customerId === null || customerId !== proof.customerId) return null;
+    if (proof.kind === 'PAYMENT_OPTIONS') {
+      const offer = unexpiredPaymentChoice(storedChoice, customerId, this.deps.clock.now());
+      if (offer === null) return null;
+      const ids = [
+        ...new Set([...offer.paymentIds, ...(offer.olderAfter == null ? [] : [offer.olderAfter])]),
+      ].sort();
+      const facts: PaymentCheckFact[] = [];
+      for (const paymentId of ids) {
+        if (!(await reader.lockPaymentForDelivery(scope, customerId, paymentId, tx))) return null;
+      }
+      for (const paymentId of offer.paymentIds) {
+        const [payment] = await reader.paymentsForCheck(scope, customerId, { paymentId }, tx);
+        if (payment?.paymentId !== paymentId || payment.code === null) return null;
+        facts.push(payment);
+      }
+      if (unexpiredPaymentChoice(offer, customerId, this.deps.clock.now()) === null) return null;
+      const text = await this.paymentOptionsBody(scope, facts, offer.olderAfter != null, tx);
+      return text === null ? null : { text };
+    }
+    if (!(await reader.lockPaymentForDelivery(scope, customerId, proof.paymentId, tx))) return null;
+    const matches = await reader.paymentsForCheck(
+      scope,
+      customerId,
+      { paymentId: proof.paymentId },
+      tx,
+    );
+    const [payment] = matches;
+    if (matches.length !== 1 || payment?.paymentId !== proof.paymentId) return null;
+    const estimate = payment.reviewEstimate;
+    const waitedMs = this.reviewWaitMs(estimate?.startedAt);
+    const lapsed = payment.lapsedTonPaysReview;
+    if (
+      (estimate !== undefined && waitedMs !== null && waitedMs > estimate.minutes * 60_000) ||
+      (lapsed !== undefined && lapsed.until <= this.deps.clock.now())
+    ) {
+      return {
+        review: {
+          reason: 'TONPAYS_REVIEW_OVERDUE',
+          paymentCode: payment.code,
+          reviewStartedAt: (estimate?.startedAt ?? lapsed?.startedAt)?.toISOString() ?? null,
+          reviewExpectedMinutes: estimate?.minutes ?? null,
+          reviewUntil: lapsed?.until.toISOString() ?? null,
+        },
+      };
+    }
+    if (payment.provisioningState === 'UNRECONCILED' && proof.kind === 'PAYMENT_STATUS') {
+      return {
+        review: {
+          reason: 'PROVISIONING_UNRECONCILED',
+          paymentCode: payment.code,
+          reviewStartedAt: null,
+          reviewExpectedMinutes: null,
+          reviewUntil: null,
+        },
+      };
+    }
+    const text = await this.exactPaymentLines(
+      scope,
+      payment,
+      proof.kind === 'REFUND_STATUS',
+      true,
+      tx,
+    );
+    return text === null ? null : { text };
+  }
+
+  private async exactPaymentLines(
+    scope: ScopeContext,
+    payment: PaymentCheckFact | undefined,
+    refundInquiry: boolean,
+    includeFulfillment: boolean,
+    tx?: TransactionScope,
+  ): Promise<string | null> {
+    if (payment === undefined) return null;
+    const primary = await this.paymentLines(scope, [payment], tx);
+    if (primary === null) return null;
+    const lines = [primary];
+    const keys = SUPPORT_AI_TEMPLATE_KEYS;
+    if (refundInquiry && !payment.refunds?.length) {
+      const noRefund = await this.render(scope, keys.paymentRefundNone, {}, tx);
+      if (noRefund === null) return null;
+      lines.push(noRefund);
+    }
+    if (!includeFulfillment) return lines.join('\n');
+    const provisionKey =
+      payment.provisioningState === 'PENDING_PROVISION'
+        ? keys.paymentProvisioningPending
+        : payment.provisioningState === 'UNRECONCILED'
+          ? keys.paymentProvisioningUnreconciled
+          : null;
+    if (provisionKey !== null) {
+      const state = await this.render(scope, provisionKey, {}, tx);
+      if (state !== null) lines.push(state);
+    }
+    if (
+      payment.delivered !== null &&
+      !refundInquiry &&
+      checkOutputPolicy(
+        payment.delivered.username,
+        outputPolicyAllowanceFromContext(null),
+        this.deps.clock.now(),
+      ).ok
+    ) {
+      const service = await this.render(
+        scope,
+        keys.paymentProvisionedStatus,
+        {
+          code: payment.code ?? PAYMENT_CHECK_SUMMARY_WORDS.noCode,
+          service: payment.delivered.username,
+        },
+        tx,
+      );
+      if (service !== null) lines.push(service);
+      if (
+        payment.purchase !== undefined &&
+        checkOutputPolicy(
+          payment.purchase.plan,
+          outputPolicyAllowanceFromContext(null),
+          this.deps.clock.now(),
+        ).ok
+      ) {
+        const details = await this.render(scope, keys.paymentPurchaseDetails, payment.purchase, tx);
+        if (details !== null) lines.push(details);
+      }
+      if (payment.telegramDeliveryConfirmed) {
+        const delivery = await this.render(scope, keys.paymentTelegramDeliveryConfirmed, {}, tx);
+        if (delivery !== null) lines.push(delivery);
+      }
+    }
+    return lines.join('\n');
+  }
+
   /** An owned exact-match status only, rechecked under the finance reader's locks. */
   async prepareOwnedStatusForHandoff(
     scope: ScopeContext,
     customerId: string,
     statusQuestion: string,
     tx: TransactionScope,
-  ): Promise<string | null> {
+  ): Promise<{ readonly body: string; readonly paymentId: string } | null> {
     const selection = paymentReferencesFrom(statusQuestion);
     if (selection.codes.length !== 1) return null;
     const [candidate] = await this.paymentsForSelection(scope, customerId, selection, tx);
@@ -384,8 +530,9 @@ export class SupportToolPreparer {
       candidate.paymentId,
     );
     return confirmed?.paymentStatus?.paymentId === candidate.paymentId &&
-      !confirmed.paymentStatus.selectionChanged
-      ? confirmed.extra
+      !confirmed.paymentStatus.selectionChanged &&
+      confirmed.extra !== null
+      ? { body: confirmed.extra, paymentId: candidate.paymentId }
       : null;
   }
 
@@ -451,6 +598,18 @@ export class SupportToolPreparer {
       if (line !== null) lines.push(line);
     }
     return lines;
+  }
+
+  private async paymentOptionsBody(
+    scope: ScopeContext,
+    options: readonly PaymentCheckFact[],
+    older: boolean,
+    tx?: TransactionScope,
+  ): Promise<string | null> {
+    const prompt = await this.paymentReferencePrompt(scope, options, tx);
+    if (prompt === null || !older) return prompt;
+    const hint = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentOlderChoices, {}, tx);
+    return hint === null ? null : `${prompt}\n${hint}`;
   }
 
   private async paymentReferencePrompt(

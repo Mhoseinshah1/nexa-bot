@@ -1467,7 +1467,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       await c.businessOutboundLoop.tick();
       expect(send.mock.calls).toEqual([]);
       expect(await autoRows(first.conversationId)).toMatchObject([
-        { state: 'SUPERSEDED', failure_code: 'support_ai.knowledge_changed' },
+        { state: 'SUPERSEDED', failure_code: 'support_ai.trigger_superseded' },
       ]);
     } finally {
       send.mockRestore();
@@ -2460,6 +2460,8 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       const first = await record(m1);
       await tick();
       expect(await autoJobs(first.conversationId)).toMatchObject([{ outcome: 'sent' }]);
+      await deliver();
+      expect(transport.sent).toHaveLength(1);
       await recordEdit(m1, 'ویرایش شد');
       expect(await autoJobs(first.conversationId)).toHaveLength(1);
 
@@ -3767,22 +3769,49 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
 
     it('A3, review of PR #248 CX5: advice DELIVERED while the provider was thinking is not sent again', async () => {
       const advice = 'لطفاً برنامه را کامل ببندید، لینک اشتراک را به‌روز کنید و دوباره وصل شوید.';
-      // The first reply is enqueued and NOT yet delivered when the second job asks the provider.
       next = scripted({ replyText: advice });
       const id = (await record(message({ text: 'وصل نمیشم' }))).conversationId;
       await tick();
-      expect(transport.sent).toHaveLength(0);
-      // The second job's pre-call check reads no delivered advice; the first reply is delivered
-      // DURING its provider call, and the model then repeats it.
-      next = scripted({
-        replyText: 'لطفا برنامه را کامل ببنديد، لينک اشتراک را بهروز کنيد و دوباره وصل شويد',
+      // The first reply has crossed its send stamp before the next trigger. Telegram
+      // accepts its text only after the second request is already in its provider call.
+      let markEntered: () => void = () => undefined;
+      let accept: () => void = () => undefined;
+      const entered = new Promise<void>((resolve) => {
+        markEntered = resolve;
       });
-      duringCall = async () => {
-        duringCall = null;
-        await deliver();
-      };
-      await record(message({ text: 'با Sing-box هستم' }));
-      await tick();
+      const accepted = new Promise<void>((resolve) => {
+        accept = resolve;
+      });
+      const send = transport.sendText.bind(transport);
+      const delayed = vi.spyOn(transport, 'sendText').mockImplementationOnce(async (...args) => {
+        markEntered();
+        await accepted;
+        return send(...args);
+      });
+      const firstDelivery = deliver();
+      try {
+        await Promise.race([
+          entered,
+          firstDelivery.then(() => {
+            throw new Error('The old advice never crossed its send stamp.');
+          }),
+        ]);
+        expect(transport.sent).toHaveLength(0);
+        next = scripted({
+          replyText: 'لطفا برنامه را کامل ببنديد، لينک اشتراک را بهروز کنيد و دوباره وصل شويد',
+        });
+        duringCall = async () => {
+          duringCall = null;
+          accept();
+          await firstDelivery;
+        };
+        await record(message({ text: 'با Sing-box هستم' }));
+        await tick();
+      } finally {
+        accept();
+        await firstDelivery;
+        delayed.mockRestore();
+      }
       await deliver();
       expect(calls).toBe(2);
       expect(await outcomes(id)).toEqual(['sent', 'guard_repeated_advice']);

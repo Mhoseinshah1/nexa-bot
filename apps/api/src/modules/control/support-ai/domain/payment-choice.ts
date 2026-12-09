@@ -63,19 +63,26 @@ export function asksForOlderPayments(text: string | null): boolean {
   );
 }
 
+export function unexpiredPaymentChoice(
+  candidate: unknown,
+  customerId: string,
+  now: Date,
+): PaymentChoice | null {
+  const parsed = paymentChoiceSchema.safeParse(candidate);
+  return parsed.success &&
+    parsed.data.customerId === customerId &&
+    now.getTime() < Date.parse(parsed.data.expiresAt)
+    ? parsed.data
+    : null;
+}
+
 export function currentPaymentChoice(
   candidate: unknown,
   customerId: string,
   deliveredAt: Date | null,
   now: Date,
 ): PaymentChoice | null {
-  const parsed = paymentChoiceSchema.safeParse(candidate);
-  if (
-    !parsed.success ||
-    parsed.data.customerId !== customerId ||
-    deliveredAt === null ||
-    !(deliveredAt.getTime() <= now.getTime() && now.getTime() < Date.parse(parsed.data.expiresAt))
-  )
-    return null;
-  return parsed.data;
+  return deliveredAt !== null && deliveredAt.getTime() <= now.getTime()
+    ? unexpiredPaymentChoice(candidate, customerId, now)
+    : null;
 }
