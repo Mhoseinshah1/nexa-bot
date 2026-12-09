@@ -205,15 +205,21 @@ describe('Support AI cost reservations', () => {
     await configure(SUPPORT_AI_TECHNICAL_ROUTE_KEY, true);
     expect(await technical()).toEqual({ kind: 'EXHAUSTED' });
     await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.technicalDay, 3_000);
-    const started = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
+    let signalStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
     const first = technical(async () => {
-      started.resolve();
-      await finish.promise;
+      signalStarted();
+      await finished;
       return completed();
     });
     await Promise.race([
-      started.promise,
+      started,
       first.then((result) => {
         throw new Error(result.kind);
       }),
@@ -221,7 +227,7 @@ describe('Support AI cost reservations', () => {
     try {
       await expect(technical()).resolves.toEqual({ kind: 'EXHAUSTED' });
     } finally {
-      finish.resolve();
+      finish();
     }
     await expect(first).resolves.toMatchObject({ kind: 'COMPLETED' });
     const nowDay = await repo.tenantTotals(tenantA, now);
