@@ -240,6 +240,18 @@ export type SupportAnalyticsQuery = z.infer<typeof supportAnalyticsQuerySchema>;
 
 const count = z.number().int().nonnegative();
 
+export const SUPPORT_SESSION_OUTCOMES = [
+  'CONFIRMED_RESOLVED_AI',
+  'CONFIRMED_RESOLVED_HUMAN',
+  'POSITIVE_FEEDBACK_ONLY',
+  'INFERRED_RESOLVED',
+  'HUMAN_RESOLVED',
+  'UNRESOLVED',
+  'REOPENED',
+  'UNCLASSIFIED',
+] as const;
+export type SupportSessionOutcome = (typeof SUPPORT_SESSION_OUTCOMES)[number];
+
 const supportLatencyDistributionSchema = z.object({
   /** Jobs in the selected period, including jobs for which no observation exists. */
   eligible: count,
