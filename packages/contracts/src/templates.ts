@@ -9600,6 +9600,12 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.support.ai_payment_telegram_delivery_confirmed',
+    description: 'Telegram delivery was recorded for this customer’s purchased service.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.support.ai_payment_settled_pending',
     description:
       'Phase 4 PR-3, check-before-handoff: the payment is confirmed but its service is not delivered yet (or it settled something else) — said once, no outcome promised, then a person takes over.',

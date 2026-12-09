@@ -1347,6 +1347,8 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     'پرداخت شما با کد پیگیری {code} به مبلغ {amount} در مسیر {route} ثبت شده و در حال بررسی است. نتیجهٔ بررسی را همکاران پشتیبانی در همین گفتگو اطلاع می‌دهند؛ نیازی به ارسال دوبارهٔ پیام نیست.',
   'bot.support.ai_payment_delivered':
     'پرداخت شما با کد پیگیری {code} تأیید شده و سرویس {service} برایتان ساخته شده است. اطلاعات اتصال آن در ادامه است:',
+  'bot.support.ai_payment_telegram_delivery_confirmed':
+    'ارسال قبلی اطلاعات این سرویس در تلگرام ثبت شده است.',
   'bot.support.ai_payment_settled_pending':
     'پرداخت شما با کد پیگیری {code} به مبلغ {amount} تأیید شده است. وضعیت سرویس آن را همکاران پشتیبانی بررسی می‌کنند و در همین گفتگو اطلاع می‌دهند.',
   'bot.support.ai_payment_not_found':
