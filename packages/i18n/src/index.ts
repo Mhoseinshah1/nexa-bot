@@ -55,6 +55,7 @@ export { LEDGER_REASON_LABELS_FA } from './ledger-reasons.fa.js';
 export { SUPPORT_HANDOFF_REASON_LABELS_FA } from './support-handoff-reasons.fa.js';
 export {
   SUPPORT_PAYMENT_STATE_LABELS_FA,
+  SUPPORT_REFUND_STATE_LABELS_FA,
   SUPPORT_PAYMENT_UNDER_REVIEW_FA,
 } from './support-payment-states.fa.js';
 export { TONPAYS_REJECT_REASONS_FA, rejectReasonFa } from './gateway-reject-reasons.fa.js';

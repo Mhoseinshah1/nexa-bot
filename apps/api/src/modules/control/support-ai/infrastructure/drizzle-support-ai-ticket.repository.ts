@@ -490,6 +490,8 @@ export class DrizzleSupportAiTicketRepository {
         outcome: supportAiTicketJobs.outcome,
         topic: supportAiTicketJobs.topic,
         provider: supportAiTicketJobs.provider,
+        toolAction: supportAiTicketJobs.toolAction,
+        triggerMessageId: supportAiTicketJobs.triggerMessageId,
       })
       .from(supportAiTicketJobs)
       .innerJoin(
