@@ -8,6 +8,7 @@ import {
   DrizzleSupportTroubleshootingRepository,
   type TroubleshootingThread,
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository';
+import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
 import { AudienceFixtures } from './audience-fixtures';
 import {
   adminActorFor,
@@ -27,11 +28,14 @@ describe('durable troubleshooting service selection', () => {
   let connectionId: string;
   let thread: TroubleshootingThread;
   let panelId: string;
-  const repo = new DrizzleSupportTroubleshootingRepository();
+  let repo: DrizzleSupportTroubleshootingRepository;
 
   beforeAll(async () => {
     ctx = await createTestContext();
     uow = new DrizzleUnitOfWork(ctx.applicationDatabase.db, UNGATED);
+    repo = new DrizzleSupportTroubleshootingRepository(
+      new DrizzleSupportAiTicketRepository(ctx.applicationDatabase.db),
+    );
   }, 120_000);
   beforeEach(async () => {
     await ctx.reset();

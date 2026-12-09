@@ -11,6 +11,7 @@ import {
 } from '@nexa/contracts';
 import { observeTroubleshootingTurn, troubleshootingAccount } from '../domain/troubleshooting.js';
 import { serviceTitleSql } from '../../../commerce/provisioning/infrastructure/service-title-sql.js';
+import type { DrizzleSupportAiTicketRepository } from './drizzle-support-ai-ticket.repository.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   businessConversations,
@@ -19,11 +20,9 @@ import {
   orders,
   products,
   services,
-  supportAiTicketHolds,
   supportKnowledgeArticles,
   supportTroubleshootingEpisodes,
   ticketMessages,
-  tickets,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -49,6 +48,40 @@ const emptyOffer = {
 
 @ScopeBound()
 export class DrizzleSupportTroubleshootingRepository {
+  constructor(
+    private readonly ticketRepository: Pick<
+      DrizzleSupportAiTicketRepository,
+      'lockTroubleshootingThread'
+    >,
+  ) {}
+
+  private async lockCurrentThread(
+    tx: TransactionScope,
+    tenantId: string,
+    thread: TroubleshootingThread,
+    botInstanceId: string | null = null,
+  ): Promise<boolean> {
+    if (thread.channel === 'BUSINESS') {
+      const table = businessConversations;
+      const [row] = await tx.tx
+        .select({ id: table.id })
+        .from(table)
+        .where(
+          and(
+            eq(table.tenantId, tenantId),
+            eq(table.id, thread.threadId),
+            eq(table.customerId, thread.customerId),
+            eq(table.controlEpoch, thread.epoch),
+            eq(table.state, 'AI_ACTIVE'),
+            botInstanceId === null ? undefined : eq(table.botInstanceId, botInstanceId),
+          ),
+        )
+        .for('update');
+      return row !== undefined;
+    }
+    return this.ticketRepository.lockTroubleshootingThread(tenantId, thread, botInstanceId, tx);
+  }
+
   async open(
     scope: TenantContext,
     thread: TroubleshootingThread,
@@ -58,7 +91,7 @@ export class DrizzleSupportTroubleshootingRepository {
     initialSource?: { readonly messageId: string; readonly businessVersion?: number },
   ): Promise<Episode | null> {
     const tenantId = requireTenantId(scope);
-    if (!(await lockCurrentThread(tx, tenantId, thread))) return null;
+    if (!(await this.lockCurrentThread(tx, tenantId, thread))) return null;
     const initial =
       initialSource === undefined ? null : await currentTurn(tx, tenantId, thread, initialSource);
     if (
@@ -364,7 +397,7 @@ export class DrizzleSupportTroubleshootingRepository {
     id: string,
     tx: TransactionScope,
   ) {
-    if (!(await lockCurrentThread(tx, tenantId, thread))) return null;
+    if (!(await this.lockCurrentThread(tx, tenantId, thread))) return null;
     const table = supportTroubleshootingEpisodes;
     const [episode] = await tx.tx
       .select()
@@ -464,48 +497,6 @@ async function currentTurn(
     : null;
 }
 
-async function lockCurrentThread(
-  tx: TransactionScope,
-  tenantId: string,
-  thread: TroubleshootingThread,
-): Promise<boolean> {
-  if (thread.channel === 'BUSINESS') {
-    const table = businessConversations;
-    const [row] = await tx.tx
-      .select({ id: table.id })
-      .from(table)
-      .where(
-        and(
-          eq(table.tenantId, tenantId),
-          eq(table.id, thread.threadId),
-          eq(table.customerId, thread.customerId),
-          eq(table.controlEpoch, thread.epoch),
-          eq(table.state, 'AI_ACTIVE'),
-        ),
-      )
-      .for('update');
-    return row !== undefined;
-  }
-  const [ticket] = await tx.tx
-    .select({ status: tickets.status, assigned: tickets.assignedAdminId })
-    .from(tickets)
-    .where(
-      and(
-        eq(tickets.tenantId, tenantId),
-        eq(tickets.id, thread.threadId),
-        eq(tickets.customerId, thread.customerId),
-        eq(tickets.origin, 'BOT'),
-      ),
-    )
-    .for('update');
-  if (ticket === undefined || ticket.status === 'CLOSED' || ticket.assigned !== null) return false;
-  const holds = supportAiTicketHolds;
-  const [hold] = await tx.tx
-    .select({ epoch: holds.epoch, state: holds.state })
-    .from(holds)
-    .where(and(eq(holds.tenantId, tenantId), eq(holds.ticketId, thread.threadId)));
-  return (hold?.epoch ?? 0) === thread.epoch && (hold === undefined || hold.state === 'AI_ACTIVE');
-}
 
 async function ownedService(
   tx: TransactionScope,
