@@ -11,6 +11,11 @@ describe('support provider text minimisation', () => {
     'Basic c3ludGhldGljOmZpeHR1cmU=',
     'مصاحبه.ایران',
     'nexa.ایران',
+    'https://مصاحبه.ایران:8443/sub/shortSyntheticFixture?key=sample#fragment',
+    'مصاحبه.ایران/sub/shortSyntheticFixture',
+    'https://synthetic:sample@مصاحبه.ایران/sub/shortSyntheticFixture',
+    'Authorization: Bearer\r\n DryRunOnlyAbcDxyWzTest',
+    'Authorization: Basic\n c3ludGhldGljOmZpeHR1cmU=',
   ])(
     'redacts synthetic credentials and internationalised addresses before provider projection %s',
     (value) => {
