@@ -42,7 +42,12 @@ export interface SupportContextReader {
     limit: number,
     /** Phase 4 PR-1: `anyUnderReview` counts only payments created at or after this. */
     reviewSince?: Date,
-  ): Promise<{ readonly items: readonly SupportPaymentFact[]; readonly anyUnderReview: boolean }>;
+  ): Promise<{
+    readonly items: readonly SupportPaymentFact[];
+    readonly anyUnderReview: boolean;
+    /** Existing scoped payment identifiers used only for local egress redaction. */
+    readonly protectedValues?: () => readonly string[];
+  }>;
 
   /**
    * L4: whether ANY of the customer's services is UNRECONCILED — over all of them, not the page

@@ -621,6 +621,67 @@ describe('Assist Mode (TB5)', () => {
     });
   });
 
+  it('rejects an assist decision containing an unrendered provider privacy marker', async () => {
+    next = {
+      outcome: 'OK',
+      output: { ...valid, replyText: 'لطفاً [CARD_۱] را بررسی کنید.' },
+      usage: { inputTokens: 1, outputTokens: 1 },
+      model: 'm',
+    };
+    const job = await service.request(scopeA, operator, {
+      conversationId,
+      idempotencyKey: key('draft'),
+    });
+    await loop.tick();
+
+    expect(await jobs.findById(scopeA, job.id)).toMatchObject({
+      state: 'FAILED',
+      failureCode: 'decision.invalid',
+      suggestedReply: null,
+    });
+    expect(await outboundCount()).toBe(0);
+  });
+
+  it('requires an operator to remove a privacy marker from a legacy ready draft before sending', async () => {
+    const job = await readyDraft();
+    const legacy = 'لطفاً [REDACTED:SECRET] را بررسی کنید.';
+    await ctx.container.database.db.execute(sql`
+      UPDATE support_ai_jobs SET suggested_reply = ${legacy} WHERE id = ${job.id}
+    `);
+    await expect(
+      service.send(scopeA, operator, job.id, { idempotencyKey: key('send'), text: legacy }),
+    ).rejects.toMatchObject({ code: 'support_ai.draft_not_ready' });
+    expect(await outboundCount()).toBe(0);
+
+    await service.send(scopeA, operator, job.id, {
+      idempotencyKey: key('send'),
+      text: 'لطفاً برنامه را به‌روزرسانی کنید.',
+    });
+    expect(await outboundCount()).toBe(1);
+  });
+
+  it('replays an already-sent legacy draft across the privacy policy upgrade', async () => {
+    const job = await readyDraft();
+    const idempotencyKey = key('send');
+    const text = 'لطفاً [REDACTED:SECRET] را بررسی کنید.';
+    const c = ctx.container;
+    const legacy = await c.businessConversations.enqueueHumanSend(
+      scopeA,
+      operator,
+      { conversationId, idempotencyKey, text, origin: 'ASSIST' },
+      async (outbound, tx) => {
+        expect(await jobs.markSent(scopeA, job.id, outbound.id, c.clock.now(), tx)).toBe(true);
+      },
+    );
+
+    await expect(service.send(scopeA, operator, job.id, { idempotencyKey, text })).resolves.toEqual(
+      {
+        outboundId: legacy.id,
+      },
+    );
+    expect(await outboundCount()).toBe(1);
+  });
+
   // Agent audit D10: a person edits an Assist draft before sending it, so a reply over the
   // tenant's limit is SHOWN with a warning, not thrown away. (Auto Reply still refuses it.)
   it('keeps an over-long reply as a READY draft, marked over the limit', async () => {
