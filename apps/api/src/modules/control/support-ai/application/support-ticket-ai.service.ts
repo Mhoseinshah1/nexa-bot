@@ -1269,8 +1269,6 @@ export class SupportTicketAiService {
         ? null
         : exactPaymentStatusClause(trigger.body);
     if (question === null) return null;
-    const flags = await this.deps.facts.autoGuardFlags(scope, ticket.customerId, tx);
-    if (!flags.identityLinked || flags.customerBlocked) return null;
     const facts = await this.preparer.prepareOwnedStatusForHandoff(
       scope,
       ticket.customerId,
@@ -1280,6 +1278,22 @@ export class SupportTicketAiService {
     if (facts === null) return null;
     const note = await this.preparer.render(scope, BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY, {}, tx);
     if (note === null) return null;
+    // The finance read can wait for a payment/refund lock. Reauthorize the mixed notice
+    // against current settings and customer state after that wait.
+    if (
+      !(await this.deps.scopeActivity.scopeIsActive(scope, tx)) ||
+      !(await this.enabled(scope, tx)) ||
+      (await this.deps.configs.get(scope, tx)).config.mode !== 'AUTO_REPLY_SAFE' ||
+      !(await this.toolSettings(scope, tx)).actions ||
+      !(await this.deps.settings.valueOf<boolean>(
+        scope,
+        'support.ai.ticket_payment_handoff_facts_enabled',
+        tx,
+      ))
+    )
+      return null;
+    const flags = await this.deps.facts.autoGuardFlags(scope, ticket.customerId, tx);
+    if (!flags.identityLinked || flags.customerBlocked) return null;
     const body = normalizeTicketText(`${facts}\n${note}`);
     return body !== null && Array.from(body).length <= TICKET_MESSAGE_MAX_LENGTH ? body : null;
   }

@@ -1544,7 +1544,16 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(calls).toBe(0);
   });
 
-  it.each(['unchanged', 'actions disabled', 'notice disabled', 'staff reply', 'refund changed'])(
+  it.each([
+    'unchanged',
+    'actions disabled',
+    'notice disabled',
+    'staff reply',
+    'refund changed',
+    'actions revoked under lock',
+    'notice revoked under lock',
+    'customer blocked under lock',
+  ])(
     'delivers authorized ticket payment facts only while the hard handoff can still send (%s)',
     async (change) => {
       await enable();
@@ -1592,7 +1601,36 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
         UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
         WHERE state = 'PENDING' AND subject_id = ${message!.id}
       `);
-      await c.customerNotificationLoop.tick();
+      if (change.endsWith('under lock')) {
+        let pending: Promise<void> | undefined;
+        try {
+          await db().transaction(async (writer) => {
+            await writer.execute(sql`SELECT id FROM payments WHERE id = ${paymentId} FOR UPDATE`);
+            pending = c.customerNotificationLoop.tick();
+            await vi.waitFor(async () => {
+              const [blocked] = (
+                await writer.execute(sql`
+                SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid <> pg_backend_pid()
+                  AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) AS waiting
+              `)
+              ).rows;
+              expect(blocked?.waiting).toBe(true);
+            });
+            if (change === 'actions revoked under lock')
+              await setSetting('support.ai.actions_enabled', false);
+            if (change === 'notice revoked under lock')
+              await setSetting('support.ai.ticket_payment_handoff_facts_enabled', false);
+            if (change === 'customer blocked under lock') {
+              await db().execute(sql`UPDATE customers SET status='BLOCKED', blocked_at=now()
+                WHERE tenant_id = ${SEED_IDS.tenantA} AND id = ${customerId}`);
+            }
+          });
+        } finally {
+          await pending;
+        }
+      } else {
+        await c.customerNotificationLoop.tick();
+      }
       const sends = telegramSent.filter((one) => one.url.endsWith('/sendMessage'));
       const [delivery] = (
         await db().execute(sql`
