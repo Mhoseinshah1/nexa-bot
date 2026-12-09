@@ -157,7 +157,7 @@ function minimiseSystemText(
 
 const jwt = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/gu;
 const authorization =
-  /\b(?:authorization[ \t]{0,4}:[ \t\r\n]{0,8}(?:basic|bearer)[ \t\r\n]{1,8}[A-Za-z0-9+/=._~%\-]+|bearer[ \t\r\n]{1,8}[A-Za-z0-9+/=._~%\-]{12,})(?![A-Za-z0-9+/=._~%\-])/giu;
+  /\b(?:authorization[ \t]{0,4}:[ \t\r\n]{0,8}(?:basic|bearer)[ \t\r\n]{1,8}[A-Za-z0-9+/=._~%-]+|bearer[ \t\r\n]{1,8}[A-Za-z0-9+/=._~%-]{12,})(?![A-Za-z0-9+/=._~%-])/giu;
 const standaloneBasic = /\bbasic[ \t\r\n]{1,8}([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])/giu;
 
 /** Read each locator once, including malformed or oversized userinfo and its full suffix. */
@@ -167,7 +167,7 @@ function screenInternationalLocator(token: string): string {
     locator.replace(/^(?:[a-z][a-z0-9+.-]{0,20}:)?\/\//iu, '').split(/[/?#]/u, 1)[0] ?? '';
   const host = authority.slice(authority.lastIndexOf('@') + 1).replace(/[\u3002\uff61]/gu, '.');
   const hasInternationalLabel =
-    /[^\x00-\x7f]/u.test(host) && /[\p{L}\p{N}][.-]*\.[\p{L}]{2}/u.test(host);
+    /[^\p{ASCII}]/u.test(host) && /[\p{L}\p{N}][.-]*\.[\p{L}]{2}/u.test(host);
   return hasInternationalLabel ? '[REDACTED:HOST]' : token;
 }
 
