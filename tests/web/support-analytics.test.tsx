@@ -89,6 +89,28 @@ const analyticsCalls = (api: ReturnType<typeof stubApi>) =>
   api.calls.filter((call) => call.url.includes('/support-ai/analytics'));
 
 describe('the support analytics page', () => {
+  it('shows phase coverage and unknown percentiles from J0 timing evidence', async () => {
+    stubApi([
+      {
+        url: '/support-ai/analytics',
+        body: analytics({
+          businessLatency: {
+            queue: { eligible: 8, measured: 3, p50Ms: 120, p95Ms: 280 },
+            outbound: { eligible: 4, measured: 0, p50Ms: null, p95Ms: null },
+          },
+        }),
+      },
+    ]);
+    renderPage(<SupportAnalyticsPage route={route()} denied={false} />);
+    const table = await screen.findByRole('table', { name: t('web.sa_business_latency') });
+    const queue = within(table).getByRole('row', { name: /اولین دریافت کار/u });
+    expect(queue.textContent).toContain(`${formatNumber(3)} / ${formatNumber(8)}`);
+    expect(within(queue).getByText(formatNumber(280))).toBeTruthy();
+    const outbound = within(table).getByRole('row', { name: /پذیرش پیام در تلگرام/u });
+    expect(outbound.textContent).toContain(`${formatNumber(0)} / ${formatNumber(4)}`);
+    expect(within(outbound).getAllByText('—')).toHaveLength(2);
+  });
+
   it('draws the REAL handoff reasons and outcomes when sent, the folded wire ones otherwise (PR #248 follow-up)', async () => {
     const folded = {
       handoffsByReason: [{ reason: 'LOOP_GUARD', count: 3 }],

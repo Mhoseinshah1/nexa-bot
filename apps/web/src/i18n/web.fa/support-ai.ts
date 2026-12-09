@@ -181,6 +181,13 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sa_runs': 'فراخوانی',
   'web.sa_p50': 'میانهٔ تأخیر (میلی‌ثانیه)',
   'web.sa_p95': 'صدک 95 تأخیر (میلی‌ثانیه)',
+  'web.sa_business_latency': 'زمان‌بندی پاسخ خودکار در گفت‌وگوهای کسب‌وکار',
+  'web.sa_business_latency_hint':
+    'کارهایی که در بازهٔ انتخاب‌شده ایجاد شدند، با داده‌های ثبت‌شده تا زمان گزارش.',
+  'web.sa_business_latency_phase': 'بخش',
+  'web.sa_business_queue': 'از موعد پردازش تا اولین دریافت کار',
+  'web.sa_business_outbound': 'از تصمیم تا ثبت پذیرش پیام در تلگرام',
+  'web.sa_business_latency_coverage': 'اندازه‌گیری‌شده از کل',
   'web.sa_cost_title': 'هزینه محاسبه نمی‌شود',
   'web.sa_cost_hint':
     'قیمت سرویس‌ها تغییر می‌کند و هنوز جدول قیمتی برای هر مدل ثبت نشده است؛ به‌جای مبلغ، شمار توکن‌ها نمایش داده می‌شود.',
