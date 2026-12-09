@@ -1070,7 +1070,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
             SELECT EXISTS (
               SELECT 1 FROM pg_stat_activity
               WHERE pid <> pg_backend_pid() AND datname = current_database()
-                AND wait_event_type = 'Lock' AND query LIKE 'select "id" from "services"%for share%'
+                AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
             ) AS waiting
           `);
           waiting = result.rows[0]?.waiting === true;
