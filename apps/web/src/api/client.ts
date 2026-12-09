@@ -5042,7 +5042,7 @@ export function fetchSupportKnowledgeGaps(): Promise<SupportKnowledgeGapsRespons
 
 /** Thirty days of telemetry, summarised. Never a prompt, never a response. */
 export function fetchSupportAiUsage(): Promise<SupportAiUsageResponse> {
-  return authedGet(SUPPORT_AI_ROUTES.usage, supportAiUsageResponseSchema);
+  return authedGet(`${SUPPORT_AI_ROUTES.usage}?breakdown=channel`, supportAiUsageResponseSchema);
 }
 
 /** TB10: support analytics over a report range, half-open. `support_ai.configure`. */

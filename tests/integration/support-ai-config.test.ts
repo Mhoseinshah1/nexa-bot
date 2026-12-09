@@ -430,7 +430,7 @@ describe('the support AI configuration (TB4)', () => {
       },
     ];
     await service.test(tenantA, owner, 'OPENAI', { model: 'gpt-5.5', idempotencyKey: key('t') });
-    const usage = await service.usage(tenantA, owner);
+    const usage = await service.usage(tenantA, owner, { breakdown: 'channel' });
     // The model lookup and the structured generation: two calls, both answered.
     expect(usage.rows).toEqual([
       expect.objectContaining({
@@ -489,7 +489,17 @@ describe('the support AI configuration (TB4)', () => {
         (gen_random_uuid(), ${tenantA.tenantId}, 'OPENAI', 'fixture-model', 'AUTO_DECISION', 'OK', 0, 20, 'TICKET', now()),
         (gen_random_uuid(), ${tenantA.tenantId}, 'OPENAI', 'fixture-model', 'AUTO_DECISION', 'OK', 0, 30, null, now())
     `);
-    const usage = await service.usage(tenantA, owner);
+    const usage = await service.usage(tenantA, owner, { breakdown: 'channel' });
+    const legacy = await service.usage(tenantA, owner);
+    expect(legacy.rows).toEqual([
+      expect.objectContaining({
+        provider: 'OPENAI',
+        operation: 'AUTO_DECISION',
+        calls: 3,
+        avgLatencyMs: 30,
+      }),
+    ]);
+    expect(legacy.rows[0]).not.toHaveProperty('channel');
     expect(usage.rows).toHaveLength(3);
     expect(usage.rows).toEqual(
       expect.arrayContaining([

@@ -20,6 +20,7 @@ import {
   routePattern,
   supportAiControlRequestSchema,
   supportAiDraftRequestSchema,
+  supportAiUsageQuerySchema,
   supportAnalyticsQuerySchema,
   type SupportAiConfigResponse,
   type SupportAiDraftView,
@@ -94,9 +95,15 @@ export class SupportAiController {
   }
 
   @Get(SUPPORT_AI_ROUTES.usage)
-  async usage(@Req() request: FastifyRequest): Promise<SupportAiUsageResponse> {
+  async usage(
+    @Req() request: FastifyRequest,
+    @Query() query: unknown,
+  ): Promise<SupportAiUsageResponse> {
+    const input = supportAiUsageQuerySchema.parse(
+      singleValued((query ?? {}) as Record<string, unknown>),
+    );
     const { scope, actor } = await authenticateAdmin(this.container, request);
-    return this.container.supportAiConfig.usage(scope, actor);
+    return this.container.supportAiConfig.usage(scope, actor, input);
   }
 
   /**

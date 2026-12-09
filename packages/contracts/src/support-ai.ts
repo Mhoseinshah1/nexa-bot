@@ -866,6 +866,11 @@ export const SUPPORT_AI_ROUTES = {
   usage: '/support-ai/usage',
 } as const;
 
+export const supportAiUsageQuerySchema = z.object({
+  breakdown: z.literal('channel').optional(),
+});
+export type SupportAiUsageQuery = z.infer<typeof supportAiUsageQuerySchema>;
+
 /** Usage telemetry, summarised (never a prompt or a response). */
 export const supportAiUsageResponseSchema = z.object({
   since: z.string(),
