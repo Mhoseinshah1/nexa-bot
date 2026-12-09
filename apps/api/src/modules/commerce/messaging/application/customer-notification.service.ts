@@ -482,6 +482,11 @@ export interface CustomerNotificationDeps {
    * a reply, which sends nothing.
    */
   readonly tickets?: {
+    canStampReplyNotification?(
+      scope: TenantContext,
+      messageId: string,
+      tx: TransactionScope,
+    ): Promise<boolean>;
     notificationFacts(
       scope: TenantContext,
       messageId: string,
@@ -1739,22 +1744,36 @@ export class CustomerNotificationService {
       }
 
       /*
-       * The stamp, committed BEFORE the send and in a transaction holding nothing else.
-       *
-       * A crash must not roll it back: the crash is the case it records. `false` means
-       * another pass moved the row first, and this caller must send nothing.
+       * The stamp commits before transport. For ticket replies, take the ticket lock
+       * first so a staff assignment or hold can supersede the notice without a send.
        */
       const sendStartedAt = this.deps.clock.now();
-      const started = await this.deps.uow.run(scope, async (tx) =>
-        this.deps.notifications.markSendStarted(
+      const started = await this.deps.uow.run(scope, async (tx) => {
+        if (
+          row.kind === 'TICKET_REPLY' &&
+          (await this.deps.tickets?.canStampReplyNotification?.(scope, row.subjectId, tx)) === false
+        ) {
+          return (await this.deps.notifications.supersedeUnsent(
+            scope,
+            row.kind,
+            row.subjectId,
+            sendStartedAt,
+            tx,
+          ))
+            ? 'superseded'
+            : 'lost';
+        }
+        return (await this.deps.notifications.markSendStarted(
           scope,
           row.id,
           sendStartedAt,
           tx,
           row.nextAttemptAt,
-        ),
-      );
-      if (!started) return 'lost';
+        ))
+          ? 'started'
+          : 'lost';
+      });
+      if (started !== 'started') return started;
 
       // FIX-08: the Telegram call starts here when the outcome is edited onto the order's
       // payment message instead of sent.

@@ -560,6 +560,7 @@ export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
  */
 export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
   'support.ai.tickets_enabled': 'support_ai.auto_reply',
+  'support.ai.followup_invite_enabled': 'support_ai.auto_reply',
 };
 
 export const SETTINGS = [
@@ -1211,6 +1212,18 @@ export const SETTINGS = [
       'retired articles); an article a reviewer edited stays a conflict for a person, and a ' +
       'lesson learned from a chat still needs approval. Off by default: the build is run and ' +
       'applied by hand, as before.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'support.ai.followup_invite_enabled',
+    description:
+      'Invite a customer who has another question on a thread already eligible for automatic replies. A stated question goes through normal support checks. Off by default.',
     schema: z.boolean(),
     defaultValue: false,
     zeroMeaning: 'NOT_APPLICABLE',

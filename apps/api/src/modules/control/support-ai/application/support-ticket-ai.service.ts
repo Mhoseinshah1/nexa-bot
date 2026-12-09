@@ -3,6 +3,7 @@ import {
   SUPPORT_AI_JOB_EXCEPTION_CODE,
   SUPPORT_AI_JOB_RETRY_DELAY_MS,
   SUPPORT_AI_LINK_SENT_CODE,
+  SUPPORT_AI_TEMPLATE_KEYS,
   SUPPORT_AI_REFUSAL_LIMIT,
   SUPPORT_AI_SUSPICIOUS_PROBING_CODE,
   SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS,
@@ -30,6 +31,7 @@ import type { TicketService } from '../../../commerce/tickets/application/ticket
 import {
   autoDecisionGuards,
   autoInboundFloodGuard,
+  autoHumanRequestGuard,
   autoMoneyGuard,
   autoNoActionVerdict,
   autoNoProgressGuard,
@@ -37,6 +39,8 @@ import {
   autoRepeatedAdviceGuard,
   clarifyingStreakOf,
   customerTextsSinceReply,
+  followUpInviteDecision,
+  followUpQuestionOf,
   moneyGuardWindow,
   otherStreakOf,
   type AutoContextFlags,
@@ -184,7 +188,12 @@ export class SupportTicketAiService {
     ]);
     // 1. Has the world moved since the job was enqueued? Nothing is spent if it has.
     if (!enabled || config.mode !== 'AUTO_REPLY_SAFE') return this.drop(scope, job, 'dropped_mode');
-    if (ticket === null || ticket.origin !== 'BOT' || ticket.status === 'CLOSED') {
+    if (
+      ticket === null ||
+      ticket.origin !== 'BOT' ||
+      ticket.status === 'CLOSED' ||
+      ticket.assignedAdminId !== null
+    ) {
       return this.drop(scope, job, 'dropped_state');
     }
     if ((hold?.epoch ?? 0) !== job.epoch || hold?.state === 'HANDOFF_REQUIRED') {
@@ -228,7 +237,10 @@ export class SupportTicketAiService {
     // 3. D9: money in what the customer wrote is a person's, whatever topic a model would pick.
     // (No check-before-handoff in tickets: a person already reads every ticket.)
     const customerTexts = customerTextsSinceReply(transcript, triggerText);
-    const money = autoMoneyGuard(moneyGuardWindow(transcript, triggerText));
+    const window = moneyGuardWindow(transcript, triggerText);
+    const person = autoHumanRequestGuard(customerTexts);
+    if (!person.pass) return this.handOff(scope, job, person, null, null);
+    const money = autoMoneyGuard(window);
     if (!money.pass) return this.handOff(scope, job, money, null, null);
     const since = await this.deps.tickets.epochStartedAt(scope, {
       ticketId: ticket.id,
@@ -238,6 +250,39 @@ export class SupportTicketAiService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
+    const previousCustomer = rows
+      .slice(0, -1)
+      .findLast(
+        (line) => line.senderType === 'CUSTOMER' && (since === null || line.createdAt >= since),
+      );
+    const followUp =
+      tools.followupInvite === true && !newest.hasAttachment
+        ? followUpQuestionOf(triggerText, previousCustomer?.body)
+        : null;
+    if (followUp === 'INVITE') {
+      const text = await this.preparer.render(scope, SUPPORT_AI_TEMPLATE_KEYS.followupInvite);
+      if (text === null)
+        return this.handOff(scope, job, failVerdict('content', 'UNSUPPORTED_CONTENT'), null, null);
+      if (!checkOutputPolicy(text, outputPolicyAllowanceFromContext(null), now).ok) {
+        return this.handOff(scope, job, failVerdict('output_policy', 'OUTPUT_POLICY'), null, null);
+      }
+      return this.reply(
+        scope,
+        job,
+        ticket,
+        followUpInviteDecision(text),
+        null,
+        {
+          knownAliases: new Set(),
+          knownKnowledgeAliases: new Set(),
+        },
+        since,
+        text,
+        null,
+        [],
+        true,
+      );
+    }
 
     const turns = transcriptMessages(
       transcript.map((line) => ({
@@ -287,6 +332,7 @@ export class SupportTicketAiService {
             identityLinked: context.linked,
             regenerateNote,
             actionsEnabled: tools.actions,
+            statedFollowUp: followUp === 'STATED',
           }),
           messages: turns,
           jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -322,6 +368,20 @@ export class SupportTicketAiService {
         );
       }
       const decision = parsed.decision;
+      if (followUp === 'STATED' && decision.decision === 'NO_ACTION') {
+        if (attempt === 0) {
+          regenerateNote =
+            'Address the newly stated support question; it is not a closing acknowledgement.';
+          continue;
+        }
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('decision', 'DECISION_NOT_REPLY'),
+          decision,
+          produced,
+        );
+      }
       const unreconciledCited = decision.factRefs.some(
         (ref) => context.unreconciledAliases?.has(ref) === true,
       );
@@ -506,7 +566,10 @@ export class SupportTicketAiService {
     return this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_TICKETS_ENABLED_KEY, tx);
   }
 
-  private async toolSettings(scope: ScopeContext, tx?: unknown) {
+  private async toolSettings(
+    scope: ScopeContext,
+    tx?: unknown,
+  ): ReturnType<SupportAiToolSettings['read']> {
     if (this.deps.tools === undefined) return SUPPORT_AI_TOOLS_OFF;
     return this.deps.tools.settings.read(scope, tx);
   }
@@ -609,7 +672,7 @@ export class SupportTicketAiService {
     job: SupportAiTicketJobRecord,
     ticket: SupportAiTicketFacts,
     decision: SupportAiDecision,
-    produced: { readonly provider: SupportAiProvider; readonly model: string },
+    produced: { readonly provider: SupportAiProvider; readonly model: string } | null,
     grounding: {
       readonly knownAliases: ReadonlySet<string>;
       readonly knownKnowledgeAliases: ReadonlySet<string>;
@@ -619,6 +682,7 @@ export class SupportTicketAiService {
     tool: PreparedTool | null,
     /** The panel usernames of the services the decision cites, from THIS payload's alias map. */
     citedLabels: readonly string[],
+    followupInvite = false,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
       const { config } = await this.deps.configs.get(scope, tx);
@@ -638,6 +702,13 @@ export class SupportTicketAiService {
         tx,
       );
       const trigger = rows.at(-1);
+      const tools = await this.toolSettings(scope, tx);
+      if (followupInvite) {
+        if (tools.followupInvite !== true) return this.finish(scope, job, 'dropped_mode', now, tx);
+        if (followUpQuestionOf(trigger?.body ?? null) !== 'INVITE') {
+          return this.finish(scope, job, 'dropped_state', now, tx);
+        }
+      }
       const preflight =
         trigger === undefined
           ? failVerdict('content', 'UNSUPPORTED_CONTENT')
@@ -669,7 +740,7 @@ export class SupportTicketAiService {
             clarifyingStreak: clarifyingStreakOf(sentRows),
             otherStreak: otherStreakOf(sentRows),
             // The switch as it is NOW, read in this transaction.
-            actionsEnabled: (await this.toolSettings(scope, tx)).actions,
+            actionsEnabled: tools.actions,
           });
       if (!recheck.pass) {
         const failed =
@@ -705,6 +776,7 @@ export class SupportTicketAiService {
           body,
           jobId: job.id,
           now,
+          followupInvite,
         },
         tx,
       );
@@ -726,8 +798,8 @@ export class SupportTicketAiService {
         {
           outcome,
           decision,
-          provider: produced.provider,
-          model: produced.model,
+          provider: produced?.provider ?? null,
+          model: produced?.model ?? null,
           toolAction: tool?.toolAction ?? null,
           replyMessageId: posted.message.id,
           now,
@@ -768,7 +840,12 @@ export class SupportTicketAiService {
     tx: TransactionScope,
   ): Promise<SupportAiAutoOutcome | null> {
     const ticket = await this.deps.tickets.ticket(scope, job.ticketId, tx, true);
-    if (ticket === null || ticket.origin !== 'BOT' || ticket.status === 'CLOSED') {
+    if (
+      ticket === null ||
+      ticket.origin !== 'BOT' ||
+      ticket.status === 'CLOSED' ||
+      ticket.assignedAdminId !== null
+    ) {
       return 'dropped_state';
     }
     const hold = await this.deps.tickets.hold(scope, job.ticketId, tx);

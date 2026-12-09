@@ -420,8 +420,85 @@ export function moneyMatterOf(customerTexts: readonly (string | null)[]): MoneyM
     : 'NONE';
 }
 
+const HUMAN_REQUEST_TERMS: readonly RegExp[] = [
+  /(?<!\p{L})(?:می ?خوام|می ?خواهم|می ?شه|لطفا)\s+با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+(?:حرف\s+بزن(?:م|ید)|صحبت\s+کن(?:م|ید))(?!\p{L})/gu,
+  /(?<!\p{L})به\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+وصل(?:م\s+کنید|\s*کنید|\s*کن)(?!\p{L})/gu,
+  /(?<!\p{L})(?:پشتیبان انسانی|پشتیبان واقعی|ادم واقعی|انسان واقعی|اپراتور|کارشناس)\s+می ?(?:خوام|خواهم)(?!\p{L})/gu,
+  /(?<!\p{L})با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|همکارتون|همکار شما)\s+(?:حرف\s+بزنم|صحبت\s+کنم)(?!\p{L})/gu,
+  /\bye\s+adam\s+vaghei\s+mi\s*kham\b/gu,
+  /\b(?:let me|i want to|can i|please)\s+(?:speak|talk)\s+(?:to|with)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
+  /\bi\s+(?:want|need)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
+  /(?:^\s*|\b(?:please|can you|could you|would you|i (?:want|need) you to)\s+|\b(?:nothing came|never received (?:my )?(?:order|service)|my (?:order|service) never arrived)\s+(?:(?:and|so|now)\s+)?)(?:connect|transfer)\s+me\s+to\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gmu,
+];
+
+// Match the negation governing this request, without hiding an affirmative request elsewhere.
+const HUMAN_REQUEST_NEGATION =
+  /(?<!\p{L})(?:(?:نمی ?خوام|نمی ?خواهم|نگفتم|نمی ?گم|نمی ?شود|لازم\s+نیست|نیازی\s+نیست|احتیاجی\s+نیست)(?:\s+(?:که|اصلا|ابدا|لطفا|دیگه)){0,3}|nemi\s*kham|(?:do\s+not|don['’]t)(?:\s+want(?:\s+you)?\s+to)?|(?:should|must|can|could|would)\s+not|(?:should|must|could|would)n['’]t|can['’]t|never|no\s+need\s+to)\s*$/u;
+
+export function autoHumanRequestGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
+  const requestsHuman = customerTexts.some((text) => {
+    if (text === null) return false;
+    // Quoted instructions are not a request, unless the quotation is the whole turn.
+    const unquoted = text.replace(/"[^"]*"|«[^»]*»|“[^”]*”/gu, (quote) =>
+      text.trim() === quote ? quote.slice(1, -1) : ' ',
+    );
+    // Preserve starts of lines for direct commands. Phrase whitespace also accepts line wraps.
+    return unquoted
+      .split(/[^\S\r\n]*(?:\r\n|\r|\n)\s*/u)
+      .map(foldCustomerText)
+      .join('\n')
+      .split(/[.!?؟؛،,;]+/u)
+      .some((clause) => {
+        return HUMAN_REQUEST_TERMS.some((term) =>
+          Array.from(clause.matchAll(term)).some(
+            ({ index }) =>
+              !HUMAN_REQUEST_NEGATION.test(clause.slice(Math.max(0, index - 100), index)),
+          ),
+        );
+      });
+  });
+  return requestsHuman ? fail('human_requested', 'HUMAN_REQUESTED') : PASS;
+}
+
 export function autoMoneyGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
   return customerTexts.some(mentionsMoneyTopic) ? fail('handoff_topic', 'HANDOFF_TOPIC') : PASS;
+}
+
+const FOLLOWUP_ANNOUNCEMENT =
+  /^(?:(?:مرسی|ممنون|متشکرم|thanks|thank you)[،,!.\s]+)?(?:(?:یه|یک)\s+سوال\s+(?:دیگه|دیگر|جدید)(?:(?:\s+هم)?\s+(?:دارم|داشتم))?|i\s+(?:have|had)\s+(?:another|one more)\s+question)(?![\p{L}\p{N}])/u;
+
+/** Classify the newest turn, without changing the outcome of the previous question. */
+export function followUpQuestionOf(
+  text: string | null,
+  previousCustomerText: string | null = null,
+): 'INVITE' | 'STATED' | null {
+  if (text === null) return null;
+  const folded = foldCustomerText(text).trim();
+  const announcement = folded.match(FOLLOWUP_ANNOUNCEMENT)?.[0];
+  if (announcement === undefined) {
+    return previousCustomerText !== null &&
+      followUpQuestionOf(previousCustomerText) === 'INVITE' &&
+      !isClosingAcknowledgement(text)
+      ? 'STATED'
+      : null;
+  }
+  return /[\p{L}\p{N}]/u.test(folded.slice(announcement.length)) ? 'STATED' : 'INVITE';
+}
+
+export const SUPPORT_FOLLOWUP_INVITE_INTENT = 'سؤال بعدی';
+
+export function followUpInviteDecision(text: string): SupportAiDecision {
+  return {
+    decision: 'ASK_CLARIFYING_QUESTION',
+    replyText: text,
+    topic: 'GREETING',
+    confidence: 'HIGH',
+    factRefs: [],
+    knowledgeRefs: [],
+    ticketAction: 'NONE',
+    summary: 'در انتظار سؤال بعدی مشتری',
+    intent: SUPPORT_FOLLOWUP_INVITE_INTENT,
+  };
 }
 
 /**
