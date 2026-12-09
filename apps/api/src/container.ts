@@ -1009,6 +1009,7 @@ import { BusinessTransport } from './modules/commerce/business-chats/application
 import { DrizzleBusinessConnectionRepository } from './modules/commerce/business-chats/infrastructure/drizzle-business-connection.repository.js';
 import { TelegramBusinessGateway } from './modules/commerce/business-chats/infrastructure/telegram-business.gateway.js';
 import type { SupportAiProvider } from '@nexa/contracts';
+import { readPaymentDispatchProof } from './modules/control/support-ai/domain/payment-dispatch-proof.js';
 import { SupportAiChain } from './modules/control/support-ai/application/support-ai-chain.js';
 import { SupportAssistService } from './modules/control/support-ai/application/support-assist.service.js';
 import {
@@ -8290,7 +8291,7 @@ export function createContainer(
     configs: supportAiConfigs,
     jobs: supportAiJobs,
     ids,
-    followup: {
+    dispatch: {
       messages: businessMessageRepository,
       settings: new SettingsSupportAiToolSettings(settingsResolver),
     },
@@ -8435,8 +8436,8 @@ export function createContainer(
     opsLog,
     templates: templateResolver,
     bots: {
-      usernameOf: async (scope, botInstanceId) =>
-        (await botInstances.findById(botInstanceId as BotInstanceId))?.username ?? null,
+      usernameOf: (scope, botInstanceId, tx) =>
+        botInstances.activeUsername(scope, botInstanceId as BotInstanceId, tx),
     },
     // Phase 4 PR-3: the read-only tools, deep links and check-before-handoff (off by default).
     tools: {
@@ -8445,6 +8446,7 @@ export function createContainer(
         filesOnly: panelFilesOnlyReader,
         trials: trialService,
         products: productRepository,
+        settings: settingsResolver,
       }),
       settings: new SettingsSupportAiToolSettings(settingsResolver),
       jobs: supportAiJobs,
@@ -8460,14 +8462,6 @@ export function createContainer(
     db: database.db,
     configs: supportAiConfigs,
     settings: settingsResolver,
-  });
-  ticketAiRef.current = new SupportTicketAiTrigger({
-    settings: settingsResolver,
-    configs: supportAiConfigs,
-    tickets: supportAiTickets,
-    resume: ticketAiResume,
-    ids,
-    clock,
   });
   const supportTicketAi = new SupportTicketAiService({
     tickets: supportAiTickets,
@@ -8491,12 +8485,23 @@ export function createContainer(
         filesOnly: panelFilesOnlyReader,
         trials: trialService,
         products: productRepository,
+        settings: settingsResolver,
       }),
       settings: new SettingsSupportAiToolSettings(settingsResolver),
     },
     uow,
     scopeActivity: tenants,
     clock,
+  });
+  ticketAiRef.current = new SupportTicketAiTrigger({
+    settings: settingsResolver,
+    configs: supportAiConfigs,
+    tickets: supportAiTickets,
+    resume: ticketAiResume,
+    ids,
+    clock,
+    paymentHandoffFacts: (scope, ticket, triggerMessageId, tx) =>
+      supportTicketAi.paymentHandoffFacts(scope, ticket, triggerMessageId, tx),
   });
   // Phase 4 PR-3: the support AI's own buttons under a Business message (bound to their row).
   const supportAiCallbacks = new SupportAiCallbackService({
@@ -8544,6 +8549,10 @@ export function createContainer(
     runs: supportAiRuns,
     configs: supportAiConfigs,
     chain: supportAiChain,
+    purgePaymentChoices: async (scope, now, tx) => {
+      await supportAiJobs.purgeExpiredPaymentChoices(scope, now, tx);
+      await supportAiTickets.purgeExpiredPaymentChoices(scope, now, tx);
+    },
     context: supportContextSource,
     /*
      * TB6: a customer's photo, by the token of the bot the conversation belongs to, through
@@ -8613,6 +8622,35 @@ export function createContainer(
       control: businessConversations,
       transport: businessTransport,
       autoMode: supportAutoEnqueuer,
+      autoFinanceProofAccepted: async (scope, row, tx) => {
+        if (isSystemContext(scope)) return false;
+        const jobId = row.idempotencyKey.match(
+          /^support-ai:auto(?:-followup)?:([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/iu,
+        )?.[1];
+        if (jobId === undefined)
+          return !row.idempotencyKey.toLowerCase().startsWith('support-ai:auto');
+        const job = await supportAiJobs.autoJobOfOutbound(scope, row.id, tx, jobId);
+        return (
+          job !== null &&
+          job.paymentChoice == null &&
+          readPaymentDispatchProof(job.paymentDispatchProof, job.paymentDispatchSqlNull).kind ===
+            'LEGACY'
+        );
+      },
+      handoffFinanceProofAccepted: async (scope, row, tx) => {
+        if (isSystemContext(scope)) return false;
+        const dispatch = await supportAiJobs.handoffPaymentDispatchProof(
+          scope,
+          row.conversationId,
+          row.controlEpoch,
+          tx,
+        );
+        return (
+          dispatch !== null &&
+          readPaymentDispatchProof(dispatch.paymentDispatchProof, dispatch.paymentDispatchSqlNull)
+            .kind === 'LEGACY'
+        );
+      },
       // Roadmap A4: the handoff notice is a template, rendered at the send.
       templates: templateResolver,
       escalations: businessEscalationRepository,

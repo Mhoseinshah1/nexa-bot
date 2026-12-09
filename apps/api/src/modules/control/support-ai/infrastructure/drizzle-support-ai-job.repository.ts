@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { currentPaymentChoice, type PaymentChoice } from '../domain/payment-choice.js';
 import {
   SUPPORT_AI_DRAFT_RETENTION_DAYS,
   SUPPORT_AI_FREE_GREETING_MAX_CHARS,
@@ -18,6 +19,7 @@ import {
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
+  businessConversationEscalations,
   businessMessages,
   businessOutboundMessages,
   supportAiImageOutcomes,
@@ -385,6 +387,57 @@ export class DrizzleSupportAiJobRepository {
   }
 
   /** TB7 — the conversation's pending automatic job, if any (at most one, by index). */
+  /** The conversation lock serializes an edit with this row's final send stamp. */
+  async unstartedReplyRetryAt(
+    scope: ScopeContext,
+    input: {
+      readonly conversationId: string;
+      readonly epoch: number;
+      readonly telegramMessageId: number;
+      readonly version: number;
+      readonly readyOutboundId: string | undefined;
+    },
+    tx: unknown,
+  ): Promise<Date | null | undefined> {
+    const job = supportAiJobs;
+    const outbound = businessOutboundMessages;
+    // The dispatcher has already waited for this exact row to become due; the
+    // nextAttemptAt now recorded on it is the dispatch claim lease, not the backoff.
+    const retryAt =
+      input.readyOutboundId === undefined
+        ? outbound.nextAttemptAt
+        : sql<Date | null>`CASE WHEN ${outbound.id} = ${input.readyOutboundId}
+          THEN NULL ELSE ${outbound.nextAttemptAt} END`.mapWith(outbound.nextAttemptAt);
+    const [row] = await exec(this.db, tx)
+      .select({ at: retryAt })
+      .from(job)
+      .innerJoin(
+        outbound,
+        and(
+          eq(outbound.tenantId, job.tenantId),
+          eq(outbound.id, job.sentOutboundId),
+          eq(outbound.conversationId, job.conversationId),
+          eq(outbound.controlEpoch, input.epoch),
+        ),
+      )
+      .where(
+        and(
+          eq(job.tenantId, requireTenantId(scope)),
+          eq(job.conversationId, input.conversationId),
+          eq(job.controlEpoch, input.epoch),
+          eq(job.kind, 'AUTO_DECISION'),
+          eq(job.triggerTelegramMessageId, input.telegramMessageId),
+          lt(job.triggerContentVersion, input.version),
+          eq(outbound.origin, 'AUTO'),
+          eq(outbound.state, 'PENDING'),
+          isNull(outbound.sendStartedAt),
+        ),
+      )
+      .orderBy(sql`${retryAt} DESC NULLS LAST`)
+      .limit(1);
+    return row?.at;
+  }
+
   async queuedAuto(
     scope: ScopeContext,
     conversationId: string,
@@ -532,12 +585,16 @@ export class DrizzleSupportAiJobRepository {
     scope: ScopeContext,
     outboundId: string,
     tx?: unknown,
+    jobId?: string,
   ): Promise<{
     readonly id: string;
     readonly outcome: string | null;
     readonly topic: string | null;
     readonly intent: string | null;
     readonly summary: string | null;
+    readonly paymentChoice: unknown;
+    readonly paymentDispatchProof: unknown;
+    readonly paymentDispatchSqlNull: boolean;
   } | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await exec(this.db, tx)
@@ -547,6 +604,9 @@ export class DrizzleSupportAiJobRepository {
         topic: supportAiJobs.topic,
         intent: supportAiJobs.intent,
         summary: supportAiJobs.summary,
+        paymentChoice: supportAiJobs.paymentChoice,
+        paymentDispatchProof: supportAiJobs.paymentDispatchProof,
+        paymentDispatchSqlNull: sql<boolean>`${supportAiJobs.paymentDispatchProof} IS NULL`,
       })
       .from(supportAiJobs)
       .where(
@@ -554,6 +614,42 @@ export class DrizzleSupportAiJobRepository {
           eq(supportAiJobs.tenantId, tenantId),
           eq(supportAiJobs.kind, 'AUTO_DECISION'),
           eq(supportAiJobs.sentOutboundId, outboundId),
+          jobId === undefined ? undefined : eq(supportAiJobs.id, jobId),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
+  async handoffPaymentDispatchProof(
+    scope: ScopeContext,
+    conversationId: string,
+    handoffEpoch: number,
+    tx: unknown,
+  ) {
+    const escalation = businessConversationEscalations;
+    const job = supportAiJobs;
+    const [row] = await exec(this.db, tx)
+      .select({
+        paymentDispatchProof: job.paymentDispatchProof,
+        paymentDispatchSqlNull: sql<boolean>`${job.paymentDispatchProof} IS NULL`,
+      })
+      .from(escalation)
+      .innerJoin(
+        job,
+        and(
+          eq(job.tenantId, escalation.tenantId),
+          eq(job.conversationId, escalation.conversationId),
+          eq(job.id, escalation.jobId),
+          eq(job.kind, 'AUTO_DECISION'),
+          eq(job.controlEpoch, handoffEpoch - 1),
+        ),
+      )
+      .where(
+        and(
+          eq(escalation.tenantId, requireTenantId(scope)),
+          eq(escalation.conversationId, conversationId),
+          eq(escalation.controlEpoch, handoffEpoch),
         ),
       )
       .limit(1);
@@ -593,11 +689,17 @@ export class DrizzleSupportAiJobRepository {
    */
   async pendingPaymentCheck(
     scope: ScopeContext,
-    input: { readonly conversationId: string; readonly epoch: number; readonly since: Date },
+    input: {
+      readonly conversationId: string;
+      readonly epoch: number;
+      readonly since: Date;
+      readonly triggerTelegramId: number | null;
+    },
     tx?: unknown,
   ): Promise<{
     readonly outcome: 'sent_payment_delivered' | 'sent_payment_ask';
     readonly feedback: 'UP' | 'DOWN' | null;
+    readonly acceptedBeforeTrigger: boolean;
   } | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await exec(this.db, tx)
@@ -605,6 +707,17 @@ export class DrizzleSupportAiJobRepository {
         outcome: supportAiJobs.outcome,
         updatedAt: supportAiJobs.updatedAt,
         feedback: businessOutboundMessages.feedback,
+        acceptedBeforeTrigger: sql<boolean>`COALESCE(
+          ${businessOutboundMessages.state} = 'DELIVERED'
+          AND ${businessOutboundMessages.telegramMessageId} < ${input.triggerTelegramId}
+          AND ${businessOutboundMessages.resolvedAt} < (
+            SELECT ${businessMessages.createdAt} FROM ${businessMessages}
+            WHERE ${businessMessages.tenantId} = ${tenantId}
+              AND ${businessMessages.conversationId} = ${input.conversationId}
+              AND ${businessMessages.telegramMessageId} = ${input.triggerTelegramId}
+              AND ${businessMessages.origin} = 'INBOUND'
+          ), false
+        )`,
       })
       .from(supportAiJobs)
       .leftJoin(
@@ -633,8 +746,90 @@ export class DrizzleSupportAiJobRepository {
     if (row.outcome !== 'sent_payment_delivered' && row.outcome !== 'sent_payment_ask') return null;
     return {
       outcome: row.outcome,
+      acceptedBeforeTrigger: row.acceptedBeforeTrigger,
       feedback: row.feedback === 'UP' || row.feedback === 'DOWN' ? row.feedback : null,
     };
+  }
+
+  /** The last automatic decision in this epoch must have actually delivered this offer. */
+  async pendingPaymentChoice(
+    scope: ScopeContext,
+    input: {
+      readonly conversationId: string;
+      readonly customerId: string;
+      readonly epoch: number;
+      readonly now: Date;
+      readonly triggerTelegramId: number;
+    },
+    tx?: unknown,
+  ): Promise<PaymentChoice | null> {
+    const tenantId = requireTenantId(scope);
+    const [row] = await exec(this.db, tx)
+      .select({
+        choice: supportAiJobs.paymentChoice,
+        delivery: businessOutboundMessages.state,
+        resolvedAt: businessOutboundMessages.resolvedAt,
+        deliveredTelegramId: businessOutboundMessages.telegramMessageId,
+        offeredAfter: supportAiJobs.triggerTelegramMessageId,
+      })
+      .from(supportAiJobs)
+      .leftJoin(
+        businessOutboundMessages,
+        and(
+          eq(businessOutboundMessages.tenantId, tenantId),
+          eq(businessOutboundMessages.id, supportAiJobs.sentOutboundId),
+        ),
+      )
+      .where(
+        and(
+          eq(supportAiJobs.tenantId, tenantId),
+          eq(supportAiJobs.conversationId, input.conversationId),
+          eq(supportAiJobs.kind, 'AUTO_DECISION'),
+          eq(supportAiJobs.controlEpoch, input.epoch),
+          or(
+            inArray(supportAiJobs.state, ['SENT', 'FAILED']),
+            eq(supportAiJobs.outcome, 'no_action'),
+          ),
+        ),
+      )
+      .orderBy(desc(supportAiJobs.updatedAt), desc(supportAiJobs.id))
+      .limit(1);
+    if (
+      row?.delivery !== 'DELIVERED' ||
+      row.resolvedAt === null ||
+      row.deliveredTelegramId === null ||
+      row.deliveredTelegramId >= input.triggerTelegramId
+    )
+      return null;
+    const choice = currentPaymentChoice(row.choice, input.customerId, row.resolvedAt, input.now);
+    if (choice === null) return null;
+    const [trigger] = await exec(this.db, tx)
+      .select({ receivedAt: businessMessages.createdAt })
+      .from(businessMessages)
+      .where(
+        and(
+          eq(businessMessages.tenantId, tenantId),
+          eq(businessMessages.conversationId, input.conversationId),
+          eq(businessMessages.telegramMessageId, input.triggerTelegramId),
+          eq(businessMessages.origin, 'INBOUND'),
+        ),
+      )
+      .limit(1);
+    if (trigger === undefined || row.resolvedAt >= trigger.receivedAt) return null;
+    const [prior] = await exec(this.db, tx)
+      .select({ telegramId: businessMessages.telegramMessageId })
+      .from(businessMessages)
+      .where(
+        and(
+          eq(businessMessages.tenantId, tenantId),
+          eq(businessMessages.conversationId, input.conversationId),
+          eq(businessMessages.origin, 'INBOUND'),
+          lt(businessMessages.telegramMessageId, input.triggerTelegramId),
+        ),
+      )
+      .orderBy(desc(businessMessages.telegramMessageId))
+      .limit(1);
+    return prior?.telegramId === row.offeredAfter ? choice : null;
   }
 
   /**
@@ -889,6 +1084,7 @@ export class DrizzleSupportAiJobRepository {
       readonly failureClass?: SupportAiFailureClass | null;
       /** A8 review N2: the titles the decision cited (`resolveKnowledgeLabels`), as Assist records. */
       readonly knowledgeLabels?: readonly string[];
+      readonly paymentChoice?: PaymentChoice | null;
       /** Phase 4 PR-3: the tool this job used or asked for (the tool-call limit's count). */
       readonly toolAction?: Exclude<SupportAiActionKind, 'NONE'> | null;
       readonly now: Date;
@@ -921,6 +1117,7 @@ export class DrizzleSupportAiJobRepository {
         provider: result.provider ?? null,
         model: result.model?.slice(0, 128) ?? null,
         sentOutboundId: result.sentOutboundId ?? null,
+        paymentChoice: result.paymentChoice ?? null,
         toolAction: result.toolAction ?? null,
         failureCode: result.state === 'SENT' ? null : result.outcome,
         failureClass: result.state === 'SENT' ? null : (result.failureClass ?? null),
@@ -1338,6 +1535,28 @@ export class DrizzleSupportAiJobRepository {
       )
       .returning({ id: supportAiJobs.id });
     return rows.length > 0;
+  }
+
+  async purgeExpiredPaymentChoices(scope: ScopeContext, now: Date, tx: unknown): Promise<void> {
+    const tenantId = requireTenantId(scope);
+    const db = exec(this.db, tx);
+    const due = db
+      .select({ id: supportAiJobs.id })
+      .from(supportAiJobs)
+      .where(
+        and(
+          eq(supportAiJobs.tenantId, tenantId),
+          isNotNull(supportAiJobs.paymentChoice),
+          sql`coalesce(${supportAiJobs.paymentChoice}->>'expiresAt', '') <= ${now.toISOString()}`,
+        ),
+      )
+      .orderBy(asc(supportAiJobs.updatedAt), asc(supportAiJobs.id))
+      .limit(500)
+      .for('update', { skipLocked: true });
+    await db
+      .update(supportAiJobs)
+      .set({ paymentChoice: null })
+      .where(and(eq(supportAiJobs.tenantId, tenantId), inArray(supportAiJobs.id, due)));
   }
 
   /** Purges the AI text of jobs older than `cutoff` (the transcript's retention). */

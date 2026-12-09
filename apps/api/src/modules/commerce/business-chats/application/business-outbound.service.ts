@@ -46,6 +46,16 @@ export interface BusinessOutboundServiceDeps {
    * read inside the stamp's transaction — leaving AUTO_REPLY_SAFE silences what is queued.
    */
   readonly autoMode: AutoReplyModeReader;
+  readonly handoffFinanceProofAccepted?: (
+    scope: ScopeContext,
+    row: BusinessOutboundRecord,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
+  readonly autoFinanceProofAccepted?: (
+    scope: ScopeContext,
+    row: BusinessOutboundRecord,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
   /**
    * Roadmap A4: a `HANDOFF_NOTICE` row carries a template key, never a body; its text is
    * rendered here, in the stamp's transaction, and never stored.
@@ -203,7 +213,7 @@ export class BusinessOutboundService {
       const active = await this.deps.scopeActivity.scopeIsActive(scope, tx);
       // A4: the handoff notice is automatic too — OFF silences it like an AUTO reply.
       const automatic = row.origin === 'AUTO' || row.origin === 'HANDOFF_NOTICE';
-      const modeAllows = !automatic || (await this.deps.autoMode.autoReplyEnabled(scope, tx, row));
+      const modeAllows = !automatic || (await this.deps.autoMode.autoReplyEnabled(scope, tx));
       const sendable =
         conversation !== null &&
         active &&
@@ -249,6 +259,74 @@ export class BusinessOutboundService {
               : modeAllows
                 ? 'conversation.moved_on'
                 : 'support_ai.mode_off',
+            attempted: false,
+            now,
+          },
+          tx,
+        );
+        return null;
+      }
+      if (
+        row.origin === 'AUTO' &&
+        this.deps.autoMode.autoSourceStillCurrent !== undefined &&
+        !(await this.deps.autoMode.autoSourceStillCurrent(scope, row, tx))
+      ) {
+        if (conversation !== null)
+          await this.deps.autoMode.requeueEditedAuto?.(scope, row, conversation, now, tx);
+        await this.deps.outbound.resolve(
+          scope,
+          row.id,
+          {
+            state: 'SUPERSEDED',
+            fromStamped: false,
+            failureCode: 'support_ai.trigger_superseded',
+            attempted: false,
+            now,
+          },
+          tx,
+        );
+        return null;
+      }
+      if (
+        row.origin === 'AUTO' &&
+        this.deps.autoFinanceProofAccepted !== undefined &&
+        !(await this.deps.autoFinanceProofAccepted(scope, row, tx))
+      ) {
+        const superseded = await this.deps.outbound.resolve(
+          scope,
+          row.id,
+          {
+            state: 'SUPERSEDED',
+            fromStamped: false,
+            failureCode: 'support_ai.payment_proof_unverified',
+            attempted: false,
+            now,
+          },
+          tx,
+        );
+        if (superseded)
+          await this.deps.control.handOff(
+            scope,
+            row.conversationId,
+            'INSUFFICIENT_GROUNDING',
+            now,
+            tx,
+          );
+        return null;
+      }
+      if (
+        row.origin === 'HANDOFF_NOTICE' &&
+        row.body !== null &&
+        this.deps.handoffFinanceProofAccepted !== undefined &&
+        !(await this.deps.handoffFinanceProofAccepted(scope, row, tx))
+      ) {
+        await this.deps.outbound.resolve(
+          scope,
+          row.id,
+          {
+            state: 'SUPERSEDED',
+            fromStamped: false,
+            failureCode: 'support_ai.payment_proof_unverified',
             attempted: false,
             now,
           },

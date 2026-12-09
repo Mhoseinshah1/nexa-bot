@@ -240,6 +240,7 @@ export class BusinessConversationService {
           connection,
           message,
           knownOwnMessage,
+          tx,
         );
 
         let inserted = false;
@@ -332,9 +333,12 @@ export class BusinessConversationService {
         // A conversation NEXA never recorded has nothing to purge; none is created for it.
         const listed = await this.findConversation(scope, connection, input.deletion.chatId, tx);
         if (listed === null) return 0;
+        const locked = await this.deps.conversations.lockById(scope, listed.id, tx);
+        // Serialize with the final send stamp while retaining deletion for a rotated connection.
+        if (locked === null) return 0;
         return this.deps.messages.markDeleted(
           scope,
-          { conversationId: listed.id, telegramMessageIds: input.deletion.messageIds, now },
+          { conversationId: locked.id, telegramMessageIds: input.deletion.messageIds, now },
           tx,
         );
       },
@@ -753,7 +757,11 @@ export class BusinessConversationService {
     if (conversation === null) return { refused: 'state' };
     if (conversation.controlEpoch !== input.controlEpoch) return { refused: 'epoch' };
     if (conversation.state !== 'AI_ACTIVE') return { refused: 'state' };
-    const connection = await this.deps.connections.findById(scope, conversation.connectionRowId);
+    const connection = await this.deps.connections.findById(
+      scope,
+      conversation.connectionRowId,
+      tx,
+    );
     if (connection === null || connection.status !== 'ACTIVE') return { refused: 'connection' };
     const existing = await this.deps.outbound.findByIdempotencyKey(scope, input.idempotencyKey, tx);
     if (existing !== null) return { row: existing };
@@ -859,6 +867,7 @@ export class BusinessConversationService {
         const connection = await this.deps.connections.findById(
           scope,
           conversation.connectionRowId,
+          tx,
         );
         if (connection === null || connection.status !== 'ACTIVE') {
           throw errors.conflict(

@@ -489,6 +489,10 @@ export const supportAiJobs = pgTable(
     provider: text('provider'),
     model: text('model'),
     sentOutboundId: uuid('sent_outbound_id'),
+    /** Local, short-lived proof of the offered payment rows. It carries no codes or amounts. */
+    paymentChoice: jsonb('payment_choice'),
+    /** Optional versioned local proof for the final finance check before sending. */
+    paymentDispatchProof: jsonb('payment_dispatch_proof'),
     /** TB6: images the answering model was given, and images in the transcript it did not see. */
     imagesSeen: integer('images_seen').notNull().default(0),
     imagesUnseen: integer('images_unseen').notNull().default(0),
@@ -680,6 +684,10 @@ export const supportAiTicketJobs = pgTable(
     model: text('model'),
     /** The AI's message in the ticket (`ticket_messages.id`), when one was written. */
     replyMessageId: uuid('reply_message_id'),
+    /** Local, short-lived proof of the offered payment rows. It carries no codes or amounts. */
+    paymentChoice: jsonb('payment_choice'),
+    /** Optional versioned local proof for the final finance check before sending. */
+    paymentDispatchProof: jsonb('payment_dispatch_proof'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
   },

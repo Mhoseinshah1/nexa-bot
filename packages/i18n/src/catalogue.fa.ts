@@ -1330,17 +1330,33 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '{icon:link} لینک اشتراک سرویس {service}:\n{link}\n\nاین لینک را در برنامهٔ اتصال وارد کنید. لطفاً آن را در اختیار کس دیگری نگذارید.',
   'bot.support.ai_files_in_bot':
     'فایل‌های اتصال سرویس {service} فقط از داخل ربات دریافت می‌شوند. با دکمهٔ زیر سرویس را در ربات باز کنید و «فایل‌ها» را بزنید.',
+  'bot.support.ai_payment_provisioning_pending': 'سرویس این سفارش هنوز در صف آماده‌سازی است.',
+  'bot.support.ai_payment_provisioning_unreconciled':
+    'نتیجهٔ آماده‌سازی این سرویس هنوز مشخص نیست و به بررسی پشتیبانی نیاز دارد.',
+  'bot.support.ai_payment_purchase_details':
+    'مشخصات خرید ثبت‌شده: {plan}، حجم {traffic}، مدت {validity}.',
+  'bot.support.ai_payment_refund_status': 'بازپرداخت ثبت‌شده در نکسا: {amount} — {state}.',
+  'bot.support.ai_payment_refund_none': 'برای این پرداخت، بازپرداختی در نکسا ثبت نشده است.',
+  'bot.support.ai_payment_refund_review': 'پشتیبانی اثر وضعیت بازپرداخت را بر سرویس بررسی می‌کند.',
   'bot.support.ai_payment_status_line': '• کد پیگیری {code} — {amount} — {route}: {state}',
   'bot.support.ai_followup_invite': 'حتماً، لطفاً سؤال بعدی‌تان را همین‌جا بپرسید.',
+  'bot.support.ai_payment_review_estimate':
+    'زمان معمول بررسی رسید پس از ثبت آن در درگاه حدود {minutes} دقیقه است. این زمان تقریبی است و زمان تأیید پرداخت را تضمین نمی‌کند.',
+  'bot.support.ai_payment_review_exceeded':
+    'زمان تقریبی بررسی رسید گذشته و وضعیت پرداخت هنوز در انتظار بررسی است.',
   'bot.support.ai_payment_status_none': 'در دو هفتهٔ گذشته پرداختی برای حساب شما ثبت نشده است.',
   'bot.support.ai_payment_under_review':
-    'پرداخت شما با کد پیگیری {code} به مبلغ {amount} ثبت شده و در حال بررسی است. نتیجهٔ بررسی را همکاران پشتیبانی در همین گفتگو اطلاع می‌دهند؛ نیازی به ارسال دوبارهٔ پیام نیست.',
+    'پرداخت شما با کد پیگیری {code} به مبلغ {amount} در مسیر {route} ثبت شده و در حال بررسی است. نتیجهٔ بررسی را همکاران پشتیبانی در همین گفتگو اطلاع می‌دهند؛ نیازی به ارسال دوبارهٔ پیام نیست.',
   'bot.support.ai_payment_delivered':
     'پرداخت شما با کد پیگیری {code} تأیید شده و سرویس {service} برایتان ساخته شده است. اطلاعات اتصال آن در ادامه است:',
+  'bot.support.ai_payment_telegram_delivery_confirmed':
+    'ارسال قبلی اطلاعات این سرویس در تلگرام ثبت شده است.',
   'bot.support.ai_payment_settled_pending':
     'پرداخت شما با کد پیگیری {code} به مبلغ {amount} تأیید شده است. وضعیت سرویس آن را همکاران پشتیبانی بررسی می‌کنند و در همین گفتگو اطلاع می‌دهند.',
   'bot.support.ai_payment_not_found':
-    'برای بررسی دقیق پرداخت، لطفاً یکی از این موارد را بفرستید: تصویر رسید پرداخت، کد پیگیری، یا مبلغ و زمان پرداخت.',
+    'برای مشخص شدن پرداخت، لطفاً کد پیگیری پرداخت در ربات یا مبلغ و زمان تقریبی پرداخت را بفرستید.',
+  'bot.support.ai_payment_older_choices':
+    'برای دیدن موارد بیشتر، عبارت «پرداخت‌های قدیمی‌تر» را همین‌جا بفرستید.',
   'bot.support.ai_payment_unlinked':
     'برای بررسی پرداخت، حساب شما در ربات لازم است:\n{botLink}\nپیام شما برای بررسی به همکاران پشتیبانی هم ارجاع شد و پاسخ در همین گفتگو داده می‌شود.',
   'bot.support.ai_unsupported_content':

@@ -1,5 +1,22 @@
-import { and, asc, desc, eq, gt, gte, isNull, lte, notExists, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { currentPaymentChoice, type PaymentChoice } from '../domain/payment-choice.js';
 import {
   type BusinessHandoffKind,
   type BusinessHandoffReason,
@@ -13,6 +30,7 @@ import {
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
+  customerNotifications,
   supportAiTicketHolds,
   supportAiTicketJobs,
   ticketMessages,
@@ -80,6 +98,7 @@ export interface SupportAiTicketJobResult {
   readonly failureClass?: SupportAiFailureClass | null;
   readonly toolAction?: Exclude<SupportAiActionKind, 'NONE'> | null;
   readonly replyMessageId?: string | null;
+  readonly paymentChoice?: PaymentChoice | null;
   readonly now: Date;
 }
 
@@ -299,6 +318,97 @@ export class DrizzleSupportAiTicketRepository {
     return row === undefined ? null : toJob(row);
   }
 
+  /** The immediately previous ticket message must be a delivered offer from this epoch. */
+  async pendingPaymentChoice(
+    scope: ScopeContext,
+    input: {
+      readonly ticketId: string;
+      readonly triggerMessageId: string;
+      readonly customerId: string;
+      readonly epoch: number;
+      readonly now: Date;
+    },
+    tx?: unknown,
+  ): Promise<PaymentChoice | null> {
+    const tenantId = requireTenantId(scope);
+    const db = this.exec(tx);
+    const trigger = alias(ticketMessages, 'payment_choice_trigger');
+    const [prior] = await db
+      .select({ id: ticketMessages.id, turnReceivedAt: trigger.createdAt })
+      .from(ticketMessages)
+      .innerJoin(
+        trigger,
+        and(
+          eq(trigger.tenantId, tenantId),
+          eq(trigger.ticketId, input.ticketId),
+          eq(trigger.id, input.triggerMessageId),
+          eq(trigger.senderType, 'CUSTOMER'),
+        ),
+      )
+      .where(
+        and(
+          eq(ticketMessages.tenantId, tenantId),
+          eq(ticketMessages.ticketId, input.ticketId),
+          lt(ticketMessages.seq, trigger.seq),
+        ),
+      )
+      .orderBy(desc(ticketMessages.seq))
+      .limit(1);
+    if (prior === undefined) return null;
+    const [offer] = await db
+      .select({
+        choice: supportAiTicketJobs.paymentChoice,
+        resolvedAt: customerNotifications.resolvedAt,
+      })
+      .from(supportAiTicketJobs)
+      .innerJoin(
+        customerNotifications,
+        and(
+          eq(customerNotifications.tenantId, tenantId),
+          eq(customerNotifications.customerId, input.customerId),
+          eq(customerNotifications.subjectId, prior.id),
+          eq(customerNotifications.kind, 'TICKET_REPLY'),
+          eq(customerNotifications.state, 'DELIVERED'),
+          lt(customerNotifications.resolvedAt, prior.turnReceivedAt),
+        ),
+      )
+      .where(
+        and(
+          eq(supportAiTicketJobs.tenantId, tenantId),
+          eq(supportAiTicketJobs.ticketId, input.ticketId),
+          eq(supportAiTicketJobs.epoch, input.epoch),
+          eq(supportAiTicketJobs.replyMessageId, prior.id),
+          eq(supportAiTicketJobs.state, 'DONE'),
+        ),
+      )
+      .limit(1);
+    return offer === undefined
+      ? null
+      : currentPaymentChoice(offer.choice, input.customerId, offer.resolvedAt, input.now);
+  }
+
+  async purgeExpiredPaymentChoices(scope: ScopeContext, now: Date, tx: unknown): Promise<void> {
+    const tenantId = requireTenantId(scope);
+    const db = this.exec(tx);
+    const due = db
+      .select({ id: supportAiTicketJobs.id })
+      .from(supportAiTicketJobs)
+      .where(
+        and(
+          eq(supportAiTicketJobs.tenantId, tenantId),
+          isNotNull(supportAiTicketJobs.paymentChoice),
+          sql`coalesce(${supportAiTicketJobs.paymentChoice}->>'expiresAt', '') <= ${now.toISOString()}`,
+        ),
+      )
+      .orderBy(asc(supportAiTicketJobs.updatedAt), asc(supportAiTicketJobs.id))
+      .limit(500)
+      .for('update', { skipLocked: true });
+    await db
+      .update(supportAiTicketJobs)
+      .set({ paymentChoice: null })
+      .where(and(eq(supportAiTicketJobs.tenantId, tenantId), inArray(supportAiTicketJobs.id, due)));
+  }
+
   /** Inserts a job; false when this message already has one (a redelivery enqueues nothing). */
   async insert(
     scope: ScopeContext,
@@ -423,6 +533,7 @@ export class DrizzleSupportAiTicketRepository {
         failureClass: result.failureClass ?? null,
         toolAction: result.toolAction ?? null,
         replyMessageId: result.replyMessageId ?? null,
+        paymentChoice: result.paymentChoice ?? null,
         updatedAt: result.now,
       })
       .where(
@@ -483,13 +594,19 @@ export class DrizzleSupportAiTicketRepository {
   ) {
     const tenantId = requireTenantId(scope);
     const db = this.exec(tx);
-    const laterAdmin = alias(ticketMessages, 'later_admin_reply');
+    const source = alias(ticketMessages, 'assistant_reply_source');
+    const newer = alias(ticketMessages, 'newer_ticket_turn');
     const [row] = await db
       .select({
         epoch: supportAiTicketJobs.epoch,
         outcome: supportAiTicketJobs.outcome,
         topic: supportAiTicketJobs.topic,
         provider: supportAiTicketJobs.provider,
+        toolAction: supportAiTicketJobs.toolAction,
+        triggerMessageId: supportAiTicketJobs.triggerMessageId,
+        paymentChoice: supportAiTicketJobs.paymentChoice,
+        paymentDispatchProof: supportAiTicketJobs.paymentDispatchProof,
+        paymentDispatchSqlNull: sql<boolean>`${supportAiTicketJobs.paymentDispatchProof} IS NULL`,
       })
       .from(supportAiTicketJobs)
       .innerJoin(
@@ -500,23 +617,35 @@ export class DrizzleSupportAiTicketRepository {
           eq(ticketMessages.id, supportAiTicketJobs.replyMessageId),
         ),
       )
+      .innerJoin(
+        source,
+        and(
+          eq(source.tenantId, ticketMessages.tenantId),
+          eq(source.ticketId, ticketMessages.ticketId),
+          eq(source.id, supportAiTicketJobs.triggerMessageId),
+          eq(source.senderType, 'CUSTOMER'),
+          lt(source.seq, ticketMessages.seq),
+        ),
+      )
       .where(
         and(
           eq(supportAiTicketJobs.tenantId, tenantId),
           eq(supportAiTicketJobs.ticketId, ticketId),
           eq(supportAiTicketJobs.id, jobId),
           eq(supportAiTicketJobs.replyMessageId, messageId),
-          // An administrator reply alone takes control. Sequence orders even same-time replies.
+          eq(ticketMessages.senderType, 'AI'),
+          // The job's owned source and reply must be the final two messages under the
+          // ticket lock. A later customer question cannot receive the previous queued answer.
           notExists(
             db
-              .select({ id: laterAdmin.id })
-              .from(laterAdmin)
+              .select({ id: newer.id })
+              .from(newer)
               .where(
                 and(
-                  eq(laterAdmin.tenantId, ticketMessages.tenantId),
-                  eq(laterAdmin.ticketId, ticketMessages.ticketId),
-                  eq(laterAdmin.senderType, 'ADMIN'),
-                  gt(laterAdmin.seq, ticketMessages.seq),
+                  eq(newer.tenantId, source.tenantId),
+                  eq(newer.ticketId, source.ticketId),
+                  gt(newer.seq, source.seq),
+                  ne(newer.id, messageId),
                 ),
               ),
           ),

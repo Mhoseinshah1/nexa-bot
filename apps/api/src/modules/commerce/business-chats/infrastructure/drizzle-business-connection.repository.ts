@@ -298,9 +298,9 @@ export class DrizzleBusinessConnectionRepository implements BusinessConnectionRe
     return toRecord(row);
   }
 
-  async ownBotId(scope: ScopeContext, botInstanceId: string): Promise<string | null> {
+  async ownBotId(scope: ScopeContext, botInstanceId: string, tx?: unknown): Promise<string | null> {
     const tenantId = requireTenantId(scope);
-    const [row] = await this.db
+    const [row] = await executorOf(this.db, tx)
       .select({ telegramBotId: botInstances.telegramBotId })
       .from(botInstances)
       .where(and(eq(botInstances.tenantId, tenantId), eq(botInstances.id, botInstanceId)))

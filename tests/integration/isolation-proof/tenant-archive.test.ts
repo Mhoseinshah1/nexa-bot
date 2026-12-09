@@ -31,10 +31,13 @@ import {
   PostgresTenantArchiveEngine,
   type TenantArchiveEngineDeps,
 } from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-engine';
+import { readPaymentDispatchProof } from '../../../apps/api/src/modules/control/support-ai/domain/payment-dispatch-proof';
 import { decodeCopyLine } from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-copy';
 import { exportTenant } from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-export';
 import {
+  archiveCanonicalDigests,
   canonicalDigests,
+  openTenantArchive,
   compareArchiveHead,
   migrateScratchTo,
   TENANT_ARCHIVE_HEAD_NEWER_REASON,
@@ -156,6 +159,7 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
   let root: string;
   let engine: PostgresTenantArchiveEngine;
   let archivePath: string;
+  let paymentProofJobId: string;
   const targetName = `nexa_tarc_target_${randomBytes(4).toString('hex')}`;
   let target: { app: DatabaseHandle; owner: DatabaseHandle; cipher: SecretCipher; actor: string };
 
@@ -311,6 +315,58 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       rows: [...customers.rows, customers.rows[0]!.map((v, i) => (i === tenantAt ? HOSTED_2 : v))],
     });
     expect(await foreignRows(forged, HOSTED_1)).toEqual(['customers']);
+  });
+
+  it('retains tenant job rows without exporting live support payment claims', async () => {
+    const id = uuidv7Like();
+    paymentProofJobId = id;
+    const marker = JSON.stringify({ synthetic: 'archive-live-payment-claim' });
+    const seed = await owner.db.execute(sql`
+      INSERT INTO support_ai_ticket_jobs (
+        id, tenant_id, ticket_id, trigger_message_id, idempotency_key, due_at,
+        payment_choice, payment_dispatch_proof
+      )
+      SELECT ${id}, t.tenant_id, t.id, m.id, ${id}, now(), ${marker}::jsonb, ${marker}::jsonb
+      FROM tickets t
+      JOIN ticket_messages m ON m.tenant_id = t.tenant_id AND m.ticket_id = t.id
+      WHERE t.tenant_id = ${HOSTED_1}
+      LIMIT 1
+      RETURNING id
+    `);
+    expect(seed.rows).toEqual([{ id }]);
+    const directory = join(root, 'export-volatile');
+    await mkdir(directory, { recursive: true });
+    const manifest = await exportTenant({
+      app,
+      tenantId: HOSTED_1,
+      installationTenantId: SEED_IDS.tenantA,
+      directory,
+      archiveId: 'export-volatile',
+      archiveKeyId: 'archive-volatile',
+      createdAt: new Date(),
+      source: { installationId: 'test', release: 'test' },
+      sourceCipher: world.api.container.cipher,
+      archiveCipher: archiveCipher('archive-volatile', randomBytes(32)),
+      migrationsFolder: migrationsFolder(),
+    });
+    await writeFile(join(directory, 'manifest.json'), JSON.stringify(manifest));
+    const parts = await partsOf(directory);
+    const table = parts.rows.get('support_ai_ticket_jobs');
+    const row = table?.rows.find((one) => one[table.columns.indexOf('id')] === id);
+    if (table === undefined || row === undefined)
+      throw new Error('Synthetic job was missing from the export.');
+    expect(row[table.columns.indexOf('payment_choice')]).toBeNull();
+    const projectedProof = row[table.columns.indexOf('payment_dispatch_proof')];
+    expect(projectedProof).toBe('null');
+    expect(readPaymentDispatchProof(JSON.parse(projectedProof!), false)).toEqual({
+      kind: 'INVALID',
+    });
+    expect(parts.bytes).not.toContain('archive-live-payment-claim');
+    const unchanged = await owner.db.execute(sql`
+      SELECT payment_choice::text AS proof
+      FROM support_ai_ticket_jobs WHERE id = ${id}
+    `);
+    expect(unchanged.rows[0]?.['proof']).toContain('archive-live-payment-claim');
   });
 
   it('refuses an export on a connection that bypasses row-level security', async () => {
@@ -530,7 +586,35 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
     // Identical row counts and canonical checksums, table by table.
     const source = await digestsOf(owner, HOSTED_1, world.api.container.cipher);
     const restored = await digestsOf(target.owner, HOSTED_1, target.cipher);
-    expect(restored).toEqual(source);
+    // The exported support job deliberately discards live choice authority. Verify its
+    // portable digest independently of the unredacted source, and keep the original
+    // source digests as the stronger oracle for every other table.
+    const opened = await openTenantArchive({
+      archivePath,
+      password: PASSWORD,
+      directory: join(root, 'restore-verify-proofs'),
+      sevenZip: SEVEN_ZIP,
+      limits: {
+        maxExtractedBytes: 64 * 1024 * 1024,
+        headroomBytes: 0,
+        freeBytes: async () => null,
+      },
+    });
+    const archiveDigests = await archiveCanonicalDigests(opened);
+    expect(archiveDigests.support_ai_ticket_jobs).toMatch(/^1:[a-f0-9]{64}$/u);
+    expect(restored).toEqual({
+      ...source,
+      support_ai_ticket_jobs: archiveDigests.support_ai_ticket_jobs,
+    });
+    const proof = await target.owner.db.execute(sql`
+      SELECT payment_choice IS NULL AS "choiceCleared",
+        payment_dispatch_proof IS NULL AS "sqlNull", payment_dispatch_proof::text AS "storedProof"
+      FROM support_ai_ticket_jobs WHERE tenant_id = ${HOSTED_1} AND id = ${paymentProofJobId}
+    `);
+    expect(proof.rows).toEqual([{ choiceCleared: true, sqlNull: false, storedProof: 'null' }]);
+    expect(
+      readPaymentDispatchProof(JSON.parse(String(proof.rows[0]?.['storedProof'])), false),
+    ).toEqual({ kind: 'INVALID' });
     // The source's unpublished messages (the suite runs no relay, so there are some) land
     // EXHAUSTED here, with the restore's reason: the target's relay never sends them.
     const pending = (

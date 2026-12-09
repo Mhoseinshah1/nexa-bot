@@ -52,6 +52,13 @@ import { resealRow, secretSlots } from './tenant-archive-secrets.js';
  * pipeline seals and verifies what this wrote.
  */
 
+// Keep the schema, clear transient choices, and retain only the fact that a proof
+// once existed. JSON null fails this reader's dispatch gate after a restore.
+const transientPaymentColumns = new Map([
+  ['payment_choice', 'NULL'],
+  ['payment_dispatch_proof', 'JSON_NULL_IF_PRESENT'],
+] as const);
+
 export interface TenantExportInput {
   /** `nexa_app` (enforcing). The owner role is refused. */
   readonly app: DatabaseHandle;
@@ -236,7 +243,14 @@ export async function exportTenant(input: TenantExportInput): Promise<TenantArch
           try {
             await readByCursor(
               tx,
-              selectTenantRows(shape, columns, input.tenantId),
+              selectTenantRows(
+                shape,
+                columns,
+                input.tenantId,
+                table === 'support_ai_jobs' || table === 'support_ai_ticket_jobs'
+                  ? transientPaymentColumns
+                  : undefined,
+              ),
               columns.length,
               async (rows) => {
                 for (const row of rows) {

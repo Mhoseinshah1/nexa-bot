@@ -1,4 +1,6 @@
 import {
+  BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY,
+  normalizeTicketText,
   SUPPORT_AI_DECISION_JSON_SCHEMA,
   SUPPORT_AI_JOB_EXCEPTION_CODE,
   SUPPORT_AI_JOB_RETRY_DELAY_MS,
@@ -6,6 +8,7 @@ import {
   SUPPORT_AI_TEMPLATE_KEYS,
   SUPPORT_AI_REFUSAL_LIMIT,
   SUPPORT_AI_SUSPICIOUS_PROBING_CODE,
+  SUPPORT_AI_SUMMARY_MAX_CHARS,
   SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS,
   SUPPORT_AI_AUTO_WINDOW,
   TICKET_MESSAGE_MAX_LENGTH,
@@ -39,8 +42,11 @@ import {
   autoRepeatedAdviceGuard,
   clarifyingStreakOf,
   customerTextsSinceReply,
+  exactPaymentStatusClause,
   followUpInviteDecision,
   followUpQuestionOf,
+  isReadOnlyRefundQuestion,
+  isReadOnlyPaymentStatusQuestion,
   moneyGuardWindow,
   otherStreakOf,
   type AutoContextFlags,
@@ -53,7 +59,13 @@ import {
   outputPolicyAllowanceFromContext,
 } from '../domain/output-policy.js';
 import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
-import { planAction, toolCallLimitReached, type ActionPlan } from '../domain/actions.js';
+import {
+  paymentReferencesFrom,
+  planAction,
+  toolCallLimitReached,
+  type ActionPlan,
+} from '../domain/actions.js';
+import { asksForOlderPayments, paymentChoiceDecision } from '../domain/payment-choice.js';
 import { supportSystemPrompt, transcriptMessages } from '../domain/prompt.js';
 import type { SupportTranscriptLine } from '../domain/transcript.js';
 import type { DrizzleSupportAiConfigRepository } from '../infrastructure/drizzle-support-ai.repository.js';
@@ -106,6 +118,7 @@ export interface SupportTicketAiServiceDeps {
     | 'activity'
     | 'transcript'
     | 'queued'
+    | 'pendingPaymentChoice'
     | 'insert'
     | 'finish'
     | 'releaseLease'
@@ -240,8 +253,18 @@ export class SupportTicketAiService {
     const window = moneyGuardWindow(transcript, triggerText);
     const person = autoHumanRequestGuard(customerTexts);
     if (!person.pass) return this.handOff(scope, job, person, null, null);
-    const money = autoMoneyGuard(window);
-    if (!money.pass) return this.handOff(scope, job, money, null, null);
+    const money = autoMoneyGuard(window, tools.actions);
+    if (!money.pass) {
+      const exactStatus =
+        tools.actions && context.linked && exactPaymentStatusClause(triggerText) !== null;
+      return this.handOff(scope, job, money, null, null, null, {
+        includePaymentFacts: exactStatus,
+      });
+    }
+    const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(triggerText);
+    const asksPaymentStatus = readOnlyRefund || isReadOnlyPaymentStatusQuestion(triggerText);
+    if (asksPaymentStatus && !tools.actions)
+      return this.handOff(scope, job, failVerdict('handoff_topic', 'HANDOFF_TOPIC'), null, null);
     const since = await this.deps.tickets.epochStartedAt(scope, {
       ticketId: ticket.id,
       epoch: job.epoch,
@@ -250,6 +273,58 @@ export class SupportTicketAiService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
+    if (
+      tools.actions &&
+      tools.paymentSelection === true &&
+      context.linked &&
+      !newest.hasAttachment &&
+      (asksForOlderPayments(triggerText) ||
+        paymentReferencesFrom(triggerText, { referenceOnly: true }).codes.length === 1)
+    ) {
+      const choice = await this.deps.tickets.pendingPaymentChoice(scope, {
+        ticketId: ticket.id,
+        triggerMessageId: job.triggerMessageId,
+        epoch: job.epoch,
+        customerId: ticket.customerId,
+        now,
+      });
+      if (choice !== null) {
+        const tool = await this.preparer.preparePaymentStatus(
+          scope,
+          ticket.customerId,
+          triggerText,
+          undefined,
+          undefined,
+          choice,
+          true,
+        );
+        if (tool?.extra != null && tool.paymentStatus !== undefined) {
+          return this.reply(
+            scope,
+            job,
+            ticket,
+            paymentChoiceDecision(
+              tool.paymentStatus.needsReference && !asksForOlderPayments(triggerText),
+            ),
+            null,
+            { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+            since,
+            tool.extra,
+            tool,
+            [],
+            false,
+            true,
+          );
+        }
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+          null,
+          null,
+        );
+      }
+    }
     const previousCustomer = rows
       .slice(0, -1)
       .findLast(
@@ -333,6 +408,7 @@ export class SupportTicketAiService {
             regenerateNote,
             actionsEnabled: tools.actions,
             statedFollowUp: followUp === 'STATED',
+            readOnlyRefund,
           }),
           messages: turns,
           jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -368,10 +444,17 @@ export class SupportTicketAiService {
         );
       }
       const decision = parsed.decision;
-      if (followUp === 'STATED' && decision.decision === 'NO_ACTION') {
+      const paymentNeedsTool =
+        asksPaymentStatus &&
+        (decision.decision === 'NO_ACTION' ||
+          ((decision.decision === 'REPLY' || decision.decision === 'ASK_CLARIFYING_QUESTION') &&
+            (decision.action?.kind !== 'PAYMENT_STATUS' ||
+              (readOnlyRefund && decision.topic !== 'PAYMENT_STATUS'))));
+      if (paymentNeedsTool || (followUp === 'STATED' && decision.decision === 'NO_ACTION')) {
         if (attempt === 0) {
-          regenerateNote =
-            'Address the newly stated support question; it is not a closing acknowledgement.';
+          regenerateNote = paymentNeedsTool
+            ? 'Use the read-only PAYMENT_STATUS tool for the requested recorded status.'
+            : 'Address the newly stated support question; it is not a closing acknowledgement.';
           continue;
         }
         return this.handOff(
@@ -455,7 +538,7 @@ export class SupportTicketAiService {
           tool =
             plan.kind === 'refused'
               ? null
-              : await this.prepareTool(scope, ticket.customerId, plan, botUsername);
+              : await this.prepareTool(scope, ticket.customerId, plan, botUsername, triggerText);
           if (tool === null) {
             if (attempt === 0) {
               regenerateNote = TOOL_SCOPE_REGENERATE_NOTE;
@@ -630,8 +713,15 @@ export class SupportTicketAiService {
     customerId: string,
     plan: Exclude<ActionPlan, { kind: 'none' } | { kind: 'refused' }>,
     botUsername: string | null,
+    customerText: string | null,
   ): Promise<PreparedTool | null> {
-    const prepared = await this.preparer.prepare(scope, customerId, plan, botUsername);
+    const prepared = await this.preparer.prepare(
+      scope,
+      customerId,
+      plan,
+      botUsername,
+      customerText,
+    );
     if (prepared === null || prepared.button === null) return prepared;
     const url = prepared.button.url;
     if (url === null) return null;
@@ -683,6 +773,7 @@ export class SupportTicketAiService {
     /** The panel usernames of the services the decision cites, from THIS payload's alias map. */
     citedLabels: readonly string[],
     followupInvite = false,
+    paymentChoiceSelection = false,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
       const { config } = await this.deps.configs.get(scope, tx);
@@ -730,6 +821,7 @@ export class SupportTicketAiService {
       const sentRows = epochJobs.filter(
         (row) => row.outcome === 'sent' || row.outcome === 'sent_clarifying',
       );
+      const actionsEnabled = tools.actions;
       const recheck: AutoVerdict = !preflight.pass
         ? preflight
         : autoDecisionGuards({
@@ -737,10 +829,11 @@ export class SupportTicketAiService {
             config,
             flags,
             ...grounding,
+            serverRenderedPayment: paymentChoiceSelection,
             clarifyingStreak: clarifyingStreakOf(sentRows),
             otherStreak: otherStreakOf(sentRows),
             // The switch as it is NOW, read in this transaction.
-            actionsEnabled: tools.actions,
+            actionsEnabled,
           });
       if (!recheck.pass) {
         const failed =
@@ -768,15 +861,112 @@ export class SupportTicketAiService {
           { toolAction: tool?.toolAction ?? null },
         );
       }
+      let currentBody = body;
+      let paymentChoice = null;
+      if (tool?.toolAction === 'PAYMENT_STATUS') {
+        if (!actionsEnabled) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('handoff_topic', 'HANDOFF_TOPIC'),
+            decision,
+            produced,
+            now,
+            tx,
+            { kind: 'HARD' },
+          );
+        }
+        const money = autoMoneyGuard([trigger?.body ?? null], true);
+        if (!money.pass) {
+          return this.handOffChecked(scope, job, money, decision, produced, now, tx, {
+            kind: 'HARD',
+          });
+        }
+        const paymentSelection = tools.paymentSelection === true;
+        const choice =
+          paymentChoiceSelection && paymentSelection
+            ? await this.deps.tickets.pendingPaymentChoice(
+                scope,
+                {
+                  ticketId: ticket.id,
+                  triggerMessageId: job.triggerMessageId,
+                  epoch: job.epoch,
+                  customerId: ticket.customerId,
+                  now,
+                },
+                tx,
+              )
+            : null;
+        const fresh =
+          ticket.customerId === tool.paymentStatus?.customerId &&
+          (!paymentChoiceSelection || choice !== null)
+            ? await this.preparer.preparePaymentStatus(
+                scope,
+                ticket.customerId,
+                trigger?.body ?? null,
+                tx,
+                tool.paymentStatus?.paymentId,
+                choice ?? undefined,
+                paymentSelection,
+              )
+            : null;
+        if (
+          fresh === null ||
+          fresh.paymentStatus?.refundInquiry !== tool.paymentStatus?.refundInquiry
+        ) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+            decision,
+            produced,
+            now,
+            tx,
+            { toolAction: 'PAYMENT_STATUS' },
+          );
+        }
+        const paymentStatus = fresh.paymentStatus;
+        paymentChoice = paymentStatus?.offer ?? null;
+        if (
+          paymentStatus?.overdueSummary != null &&
+          paymentStatus.paymentId === tool.paymentStatus?.paymentId
+        ) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('handoff_topic', 'HANDOFF_TOPIC'),
+            {
+              ...decision,
+              summary: paymentStatus.overdueSummary.slice(0, SUPPORT_AI_SUMMARY_MAX_CHARS),
+            },
+            produced,
+            now,
+            tx,
+            { toolAction: 'PAYMENT_STATUS', kind: 'HARD' },
+          );
+        }
+        currentBody = bodyOf('', fresh);
+        if (Array.from(currentBody).length > TICKET_MESSAGE_MAX_LENGTH) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('reply_bounds', 'REPLY_OUT_OF_BOUNDS'),
+            decision,
+            produced,
+            now,
+            tx,
+          );
+        }
+      }
       const posted = await this.deps.ticketService.postAiReply(
         scope as TenantContext,
         {
           ticketId: ticket.id,
           customerId: ticket.customerId,
-          body,
+          body: currentBody,
           jobId: job.id,
           now,
-          followupInvite,
+          ...(followupInvite ? { purpose: 'FOLLOWUP_INVITE' } : {}),
         },
         tx,
       );
@@ -802,6 +992,7 @@ export class SupportTicketAiService {
           model: produced?.model ?? null,
           toolAction: tool?.toolAction ?? null,
           replyMessageId: posted.message.id,
+          paymentChoice,
           now,
         },
         tx,
@@ -911,7 +1102,10 @@ export class SupportTicketAiService {
     decision: SupportAiDecision | null,
     produced: { readonly provider: SupportAiProvider; readonly model: string } | null,
     failureClass: SupportAiFailureClass | null = null,
-    extra: { readonly toolAction?: PreparedTool['toolAction'] | null } = {},
+    extra: {
+      readonly toolAction?: PreparedTool['toolAction'] | null;
+      readonly includePaymentFacts?: boolean;
+    } = {},
     probing = false,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
@@ -958,7 +1152,12 @@ export class SupportTicketAiService {
     produced: { readonly provider: SupportAiProvider; readonly model: string } | null,
     now: Date,
     tx: TransactionScope,
-    extra: { readonly toolAction?: PreparedTool['toolAction'] | null } = {},
+    extra: {
+      readonly toolAction?: PreparedTool['toolAction'] | null;
+      /** Server-authorized escalation can require a staff hold regardless of model topic. */
+      readonly kind?: 'HARD';
+      readonly includePaymentFacts?: boolean;
+    } = {},
     failureClass: SupportAiFailureClass | null = null,
   ): Promise<TicketAiJobResult> {
     // Under the ticket's row lock, as the reply path: closed, moved on (a hold at another epoch),
@@ -966,7 +1165,11 @@ export class SupportTicketAiService {
     // decision is stale and writes no hold — a stale HARD handoff must not silence the ticket.
     const stale = await this.stillOurs(scope, job, tx);
     if (stale !== null) return this.finish(scope, job, stale, now, tx);
-    const kind = businessHandoffKindOf(failed.reason, decision?.topic ?? null);
+    const includeFacts = extra.includePaymentFacts === true && failed.reason === 'HANDOFF_TOPIC';
+    const replyMessageId = includeFacts ? await this.postPaymentFacts(scope, job, now, tx) : null;
+    const kind = includeFacts
+      ? 'HARD'
+      : (extra.kind ?? businessHandoffKindOf(failed.reason, decision?.topic ?? null));
     const ok = await this.deps.tickets.finish(
       scope,
       job.id,
@@ -977,7 +1180,8 @@ export class SupportTicketAiService {
         model: produced?.model ?? null,
         handoffReason: failed.reason,
         failureClass,
-        toolAction: extra.toolAction ?? null,
+        toolAction: replyMessageId === null ? (extra.toolAction ?? null) : 'PAYMENT_STATUS',
+        replyMessageId,
         now,
       },
       tx,
@@ -1010,6 +1214,93 @@ export class SupportTicketAiService {
       tx,
     );
     return failed.outcome;
+  }
+
+  private async postPaymentFacts(
+    scope: ScopeContext,
+    job: SupportAiTicketJobRecord,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<string | null> {
+    const { config } = await this.deps.configs.get(scope, tx);
+    if (
+      config.mode !== 'AUTO_REPLY_SAFE' ||
+      !(await this.enabled(scope, tx)) ||
+      !(await this.deps.settings.valueOf<boolean>(
+        scope,
+        'support.ai.ticket_payment_handoff_facts_enabled',
+        tx,
+      )) ||
+      !(await this.toolSettings(scope, tx)).actions
+    )
+      return null;
+    const ticket = await this.deps.tickets.ticket(scope, job.ticketId, tx);
+    if (ticket === null || ticket.assignedAdminId !== null) return null;
+    const body = await this.paymentHandoffFacts(scope, ticket, job.triggerMessageId, tx);
+    if (body === null) return null;
+    const result = await this.deps.ticketService.postAiReply(
+      scope as TenantContext,
+      {
+        ticketId: ticket.id,
+        customerId: ticket.customerId,
+        body,
+        jobId: job.id,
+        now,
+        purpose: 'PAYMENT_HANDOFF',
+      },
+      tx,
+    );
+    return result.outcome === 'POSTED' ? result.message.id : null;
+  }
+
+  /** Called within the ticket lock both when recording a notice and immediately before dispatch. */
+  async paymentHandoffFacts(
+    scope: ScopeContext,
+    ticket: { readonly id: string; readonly customerId: string },
+    triggerMessageId: string,
+    tx: TransactionScope,
+  ): Promise<string | null> {
+    const transcript = await this.deps.tickets.transcript(
+      scope,
+      ticket.id,
+      TICKET_TRANSCRIPT_READ_LINES,
+      tx,
+    );
+    const trigger = transcript.find(
+      (line) => line.id === triggerMessageId && line.senderType === 'CUSTOMER',
+    );
+    const question =
+      trigger === undefined || trigger.hasAttachment
+        ? null
+        : exactPaymentStatusClause(trigger.body);
+    if (question === null) return null;
+    const facts = await this.preparer.prepareOwnedStatusForHandoff(
+      scope,
+      ticket.customerId,
+      question,
+      tx,
+    );
+    if (facts === null) return null;
+    const note = await this.preparer.render(scope, BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY, {}, tx);
+    if (note === null) return null;
+    // The finance read can wait for a payment/refund lock. Reauthorize the mixed notice
+    // against current settings and customer state after that wait.
+    if (
+      !(await this.deps.scopeActivity.scopeIsActive(scope, tx)) ||
+      !(await this.enabled(scope, tx)) ||
+      (await this.deps.configs.get(scope, tx)).config.mode !== 'AUTO_REPLY_SAFE' ||
+      !(await this.toolSettings(scope, tx)).actions ||
+      !(await this.deps.settings.valueOf<boolean>(
+        scope,
+        'support.ai.ticket_payment_handoff_facts_enabled',
+        tx,
+      ))
+    )
+      return null;
+    const flags = await this.deps.facts.autoGuardFlags(scope, ticket.customerId, tx);
+    if (!flags.identityLinked || flags.customerBlocked) return null;
+    const body = normalizeTicketText(`${facts}\n${note}`);
+    return body !== null && Array.from(body).length <= TICKET_MESSAGE_MAX_LENGTH ? body : null;
   }
 
   /**

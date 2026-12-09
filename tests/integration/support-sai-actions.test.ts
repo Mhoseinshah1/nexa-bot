@@ -1,8 +1,11 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
+import type { TransactionScope } from '../../apps/api/src/infrastructure/persistence/unit-of-work';
 import {
+  SUPPORT_AI_LINK_SENT_CODE,
   SUPPORT_AI_SAFE_TOPICS,
   SUPPORT_AI_TOOL_CALL_LIMIT,
+  TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   supportAiCallbackData,
   systemJobActor,
   type ActorContext,
@@ -36,6 +39,7 @@ import {
   DrizzleBusinessOutboundRepository,
 } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/drizzle-business-conversation.repository';
 import { DrizzleSupportContextReader } from '../../apps/api/src/modules/commerce/support-context/infrastructure/drizzle-support-context.reader';
+import { DrizzlePaymentRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-payment.repository';
 import { AudienceFixtures } from './audience-fixtures';
 import {
   SEED_IDS,
@@ -106,13 +110,22 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   let outputs: Record<string, unknown>[];
   let calls: number;
   let flags: AutoContextFlags;
-  let tools: { actions: boolean; label: boolean; feedback: boolean; followupInvite?: boolean };
+  let tools: {
+    actions: boolean;
+    label: boolean;
+    feedback: boolean;
+    followupInvite?: boolean;
+    paymentSelection?: boolean;
+  };
   let trialEligible: boolean;
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
   let contextJson: string;
   let fixtures: AudienceFixtures;
   let customerId: string;
   let panelId: string;
+  let beforeFilesOnly: (() => Promise<void>) | undefined;
+  let disableActionsOnGeneration: boolean;
+  let constrainedPool = false;
   let offset: number;
   let messageSeq = 100;
   let keySeq = 0;
@@ -160,7 +173,11 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     offset = DUE;
     await loop.tick();
   };
-  const deliver = () => lane.deliverDue(scopeA);
+  const deliver = async () => {
+    const result = await lane.deliverDue(scopeA);
+    messageSeq = Math.max(messageSeq, transport.nextMessageId);
+    return result;
+  };
   /** One customer message, answered by the scripted outputs (the last one repeats). */
   const turn = async (text: string, ...answers: Record<string, unknown>[]) => {
     outputs = answers;
@@ -228,18 +245,33 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     readonly orderId?: string | null;
     readonly code: string;
     readonly signalled?: boolean;
+    readonly gateway?: 'TONPAYS' | 'TONPAYS_TELEGRAM';
+    readonly receiptAgeMinutes?: number;
   }) {
     const id = ctx.container.ids.uuid();
     const confirmed = input.state === 'CONFIRMED';
+    const reviewStart =
+      input.receiptAgeMinutes === undefined
+        ? null
+        : new Date(Date.now() - input.receiptAgeMinutes * 60_000);
     await db().execute(sql`INSERT INTO payments
         (id, tenant_id, customer_id, order_id, method, state, amount, currency, reference,
-         confirmed_at, evidence_kind, resolved_at, expires_at, code, customer_signalled_at)
+         confirmed_at, evidence_kind, resolved_at, expires_at, code, customer_signalled_at,
+         gateway_provider, provider_review_started_at, provider_review_until)
         VALUES (${id}, ${SEED_IDS.tenantA}, ${input.owner ?? customerId}, ${input.orderId ?? null},
-                'MANUAL_TRANSFER', ${input.state}, 250000, 'IRT', ${key('ref')},
+                ${input.gateway === undefined ? 'MANUAL_TRANSFER' : 'GATEWAY'}, ${input.state}, 250000, 'IRT', ${key('ref')},
                 ${confirmed ? new Date() : null}, ${confirmed ? 'OPERATOR_REVIEW' : null},
                 ${input.state === 'FAILED' ? new Date() : null}, ${new Date(Date.now() + 3_600_000)},
-                ${input.code}, ${input.signalled === true ? new Date() : null})`);
+                ${input.code}, ${input.signalled === true ? new Date() : null},
+                ${input.gateway ?? null}, ${reviewStart}, ${reviewStart === null ? null : new Date(reviewStart.getTime() + 86_400_000)})`);
     return id;
+  }
+
+  async function recordRefund(paymentId: string, orderId: string) {
+    await db().execute(sql`INSERT INTO refunds
+      (id, tenant_id, payment_id, customer_id, order_id, state, channel, amount, currency, reason)
+      VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${paymentId}, ${customerId},
+        ${orderId}, 'AWAITING_EXTERNAL', 'EXTERNAL_MANUAL', 7000, 'IRT', 'fixture')`);
   }
 
   /** The context the stub source returns: the payload JSON the model reads, and the alias map. */
@@ -253,7 +285,13 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     });
   }
 
-  beforeEach(async () => {
+  beforeEach(async ({ task }) => {
+    const useOneConnection = task.name.includes('single-connection pool');
+    if (constrainedPool !== useOneConnection) {
+      await ctx?.close();
+      ctx = await createTestContext(useOneConnection ? { DATABASE_POOL_MAX: '1' } : {});
+      constrainedPool = useOneConnection;
+    }
     ctx ??= await createTestContext();
     await ctx.reset();
     const c = ctx.container;
@@ -288,8 +326,10 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     calls = 0;
     offset = 0;
     toasts = [];
-    tools = { actions: true, label: false, feedback: true };
+    tools = { actions: true, label: false, feedback: true, paymentSelection: true };
     trialEligible = true;
+    beforeFilesOnly = undefined;
+    disableActionsOnGeneration = false;
     references = { services: new Map(), catalogue: new Map() };
     contextJson = '{"services":[]}';
     flags = {
@@ -308,6 +348,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       chain: {
         generate: async () => {
           calls += 1;
+          if (disableActionsOnGeneration) tools = { ...tools, actions: false };
           const output = outputs[Math.min(calls - 1, outputs.length - 1)] ?? reply;
           const outcome: SupportAiOutcome = {
             outcome: 'OK',
@@ -353,14 +394,20 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
         reader: new DrizzleSupportAiToolReader({
           db: c.database.db,
           filesOnly: {
-            isFilesOnly: async (_scope, id) =>
-              (
-                (await db().execute(sql`SELECT files_only_delivery FROM panels WHERE id = ${id}`))
-                  .rows[0] as { files_only_delivery: boolean } | undefined
-              )?.files_only_delivery !== false,
+            isFilesOnly: async (_scope, id, tx) => {
+              const hook = beforeFilesOnly;
+              beforeFilesOnly = undefined;
+              await hook?.();
+              const executor = (tx as TransactionScope | undefined)?.tx ?? db();
+              const row = (
+                await executor.execute(sql`SELECT files_only_delivery FROM panels WHERE id = ${id}`)
+              ).rows[0] as { files_only_delivery: boolean } | undefined;
+              return row?.files_only_delivery !== false;
+            },
           },
           trials: { eligibleForSupportOffer: async () => trialEligible },
           products: { findById: async () => null },
+          settings: c.settingsResolver,
         }),
         settings: { read: async () => tools },
         jobs,
@@ -384,7 +431,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
         configs,
         jobs,
         ids: c.ids,
-        followup: {
+        dispatch: {
           messages: new DrizzleBusinessMessageRepository(c.database.db),
           settings: { read: async () => tools },
         },
@@ -803,6 +850,191 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).not.toMatch(/برمی‌گرد|بازگشت وجه|عودت|رایگان/u);
   });
 
+  it.each(['legacy linked notice', 'JSON null proof', 'missing job link'])(
+    'requires a linked source for the Business financial notice (%s)',
+    async (variant) => {
+      const c = ctx.container;
+      await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
+      const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+      expect(await outcomes(id)).toEqual(['handoff_payment_checked']);
+      if (variant === 'JSON null proof') {
+        await db().execute(sql`
+        UPDATE support_ai_jobs SET payment_dispatch_proof = 'null'::jsonb
+        WHERE conversation_id = ${id} AND outcome = 'handoff_payment_checked'
+      `);
+      }
+      if (variant === 'missing job link') {
+        await db().execute(sql`
+        UPDATE business_conversation_escalations SET job_id = NULL
+        WHERE conversation_id = ${id}
+      `);
+      }
+      c.setInstallationTenant(tenantA.tenantId);
+      const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+        outcome: 'DELIVERED',
+        messageId: 910,
+        sentAt: null,
+      });
+      try {
+        await c.businessOutboundLoop.tick();
+        if (variant === 'legacy linked notice') {
+          expect(send.mock.calls[0]?.[2].text).toContain('RVW23456');
+        } else {
+          expect(send).not.toHaveBeenCalled();
+        }
+      } finally {
+        send.mockRestore();
+      }
+      if (variant !== 'legacy linked notice') {
+        const stamp = await db().execute(sql`
+        SELECT state, failure_code, send_started_at FROM business_outbound_messages
+        WHERE conversation_id = ${id} AND origin = 'HANDOFF_NOTICE'
+      `);
+        expect(stamp.rows).toEqual([
+          {
+            state: 'SUPERSEDED',
+            failure_code: 'support_ai.payment_proof_unverified',
+            send_started_at: null,
+          },
+        ]);
+      }
+      expect(await conversation(id)).toMatchObject({
+        state: 'HANDOFF_REQUIRED',
+        handoffKind: 'HARD',
+      });
+      expect(calls).toBe(0);
+    },
+  );
+
+  it.each([
+    {
+      configured: 12,
+      receiptAgeMinutes: 2,
+      expected: 'حدود ۱۲ دقیقه',
+      absent: 'زمان تقریبی بررسی رسید گذشته',
+    },
+    {
+      configured: 12,
+      receiptAgeMinutes: 16,
+      expected: 'زمان تقریبی بررسی رسید گذشته',
+      absent: 'حدود ۱۲ دقیقه',
+    },
+    { configured: 0, receiptAgeMinutes: 2, expected: 'در حال بررسی است', absent: 'زمان تقریبی' },
+    {
+      configured: 12,
+      receiptAgeMinutes: undefined,
+      expected: 'در انتظار پرداخت یا تأیید درگاه',
+      absent: 'زمان تقریبی',
+    },
+  ])(
+    'reports scoped TonPays review guidance ($configured, $receiptAgeMinutes)',
+    async ({ configured, receiptAgeMinutes, expected, absent }) => {
+      await ctx.container.settingsService.set(tenantA, owner, {
+        key: TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
+        value: configured,
+        expectedVersion: null,
+        idempotencyKey: key('review-estimate'),
+      });
+      const gateway = receiptAgeMinutes === undefined ? 'TONPAYS' : 'TONPAYS_TELEGRAM';
+      const route = 'درگاه آزمایشی';
+      await db()
+        .execute(sql`INSERT INTO payment_gateways (tenant_id, provider, status, display_name)
+        VALUES (${SEED_IDS.tenantA}, ${gateway}, 'ACTIVE', ${route})
+        ON CONFLICT (tenant_id, provider) DO UPDATE SET display_name = EXCLUDED.display_name`);
+      const paymentId = await payment({
+        state: 'PENDING',
+        code: 'TNP23456',
+        gateway,
+        ...(receiptAgeMinutes === undefined ? {} : { receiptAgeMinutes }),
+      });
+      const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+      expect(calls).toBe(0);
+      expect(await conversation(id)).toMatchObject({
+        state: 'HANDOFF_REQUIRED',
+        handoffKind: 'HARD',
+      });
+      await deliver();
+      expect(transport.sent).toHaveLength(1);
+      expect(transport.sent[0]?.text).toContain(expected);
+      expect(transport.sent[0]?.text).toContain(route);
+      expect(transport.sent[0]?.text).not.toContain(absent);
+      expect(
+        (await db().execute(sql`SELECT state FROM payments WHERE id = ${paymentId}`)).rows,
+      ).toEqual([{ state: 'PENDING' }]);
+    },
+  );
+
+  it('does not guess which owned payment or service was meant when several match', async () => {
+    const service = await liveService();
+    await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+    await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
+    const id = await turn('پرداخت کردم ولی سرویس نیومد، کد پیگیری DKV23456 یا RVW23456');
+    expect(await outcomes(id)).toEqual(['sent_payment_ask']);
+    await deliver();
+    const text = transport.sent.map((message) => message.text).join('\n');
+    expect(text).toContain('کد پیگیری');
+    expect(text).not.toContain('RVW23456');
+    expect(text).not.toContain(service.url);
+    expect(calls).toBe(0);
+  });
+
+  it('re-reads the exact owned payment selected in response to the clarification', async () => {
+    const service = await liveService();
+    await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+    await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
+    const id = await turn('پرداخت کردم ولی سرویس نیومد');
+    await deliver();
+    await turn('کد پیگیری پرداخت: DKV23456');
+    await deliver();
+    expect(await outcomes(id)).toEqual(['sent_payment_ask', 'sent_payment_delivered']);
+    expect(transport.sent.at(-1)?.text).toContain(service.url);
+    expect(transport.sent.at(-1)?.text).not.toContain('RVW23456');
+    expect(calls).toBe(0);
+  });
+
+  it('resolves an explicit owned code outside the recent list and rechecks it before enqueue', async () => {
+    const service = await liveService();
+    const older = await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+    await db().execute(sql`
+      UPDATE payments SET created_at = NOW() - INTERVAL '30 days' WHERE id = ${older}
+    `);
+    await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
+
+    const id = await turn('پرداخت کردم ولی سرویس نیومد، کد پیگیری پرداخت: DKV23456');
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
+    expect(transport.sent.at(-1)?.text).toContain(service.url);
+    expect(transport.sent.at(-1)?.text).not.toContain('RVW23456');
+    expect(calls).toBe(0);
+  });
+
+  it('reports a recorded failure instead of treating it as a missing payment', async () => {
+    await payment({ state: 'FAILED', code: 'FVD23456' });
+    const id = await turn('پرداخت کردم ولی سرویس نیومد، کد پیگیری FVD23456');
+    expect(await outcomes(id)).toEqual(['handoff_payment_checked']);
+    await deliver();
+    const text = transport.sent.map((message) => message.text).join('\n');
+    expect(text).toContain('FVD23456');
+    expect(text).toContain('ناموفق');
+    expect(text).not.toContain('در حال بررسی است');
+    expect(calls).toBe(0);
+  });
+
+  it('does not substitute another payment for a malformed explicit reference', async () => {
+    const service = await liveService();
+    await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+
+    const id = await turn('پرداخت کردم ولی سرویس نیومد، کد پیگیری پرداخت: ۱۲۳۴');
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent_payment_ask']);
+    const text = transport.sent.map((message) => message.text).join('\n');
+    expect(text).not.toContain('DKV23456');
+    expect(text).not.toContain(service.url);
+    expect(calls).toBe(0);
+  });
+
   it('confirmed without a delivered service: told once, then a HARD handoff', async () => {
     const orderId = await fixtures.order({ customerId, panelId });
     await payment({ state: 'CONFIRMED', orderId, code: 'PND23456' });
@@ -814,9 +1046,205 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).toContain('تأیید شده');
   });
 
-  it('confirmed and delivered: the service’s link with «مشکل حل شد؟»; a thanks closes it, no handoff', async () => {
+  it.each([
+    { state: 'PENDING_PROVISION', expected: 'هنوز در صف آماده‌سازی است' },
+    { state: 'UNRECONCILED', expected: 'نتیجهٔ آماده‌سازی این سرویس هنوز مشخص نیست' },
+  ])('separates settled payment from $state', async ({ state, expected }) => {
+    const service = await liveService();
+    await db().execute(sql`UPDATE services SET state = ${state}, provisioned_at = NULL,
+      subscription_url = NULL, delivery_state = 'PENDING', delivered_at = NULL WHERE id = ${service.id}`);
+    await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'PRV23456' });
+    const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+    expect(await conversation(id)).toMatchObject({
+      state: 'HANDOFF_REQUIRED',
+      handoffKind: 'HARD',
+    });
+    expect((await lastEscalation(id))?.summary).toContain(expected);
+    await deliver();
+    expect(transport.sent[0]?.text).toContain('تأیید شده است');
+    expect(transport.sent[0]?.text).toContain(expected);
+    expect(transport.sent[0]?.text).not.toContain(service.url);
+    expect(calls).toBe(0);
+  });
+
+  it('reports the refund record and does not send the payment-linked service URL', async () => {
+    const service = await liveService();
+    const paymentId = await payment({
+      state: 'CONFIRMED',
+      orderId: service.orderId,
+      code: 'RFD23456',
+    });
+    await recordRefund(paymentId, service.orderId);
+    const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+    expect(await conversation(id)).toMatchObject({
+      state: 'HANDOFF_REQUIRED',
+      handoffKind: 'HARD',
+    });
+    await deliver();
+    expect(transport.sent).toHaveLength(1);
+    expect(transport.sent[0]?.text).toContain('در انتظار پردازش بیرون از نکسا');
+    expect(transport.sent[0]?.text).toContain('7,000');
+    expect(transport.sent[0]?.text).not.toContain(service.url);
+    expect(calls).toBe(0);
+  });
+
+  it('rechecks the payment link when a refund is recorded during preparation', async () => {
+    const service = await liveService();
+    const paymentId = await payment({
+      state: 'CONFIRMED',
+      orderId: service.orderId,
+      code: 'RFR23456',
+    });
+    beforeFilesOnly = () => recordRefund(paymentId, service.orderId);
+    const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+    expect(await conversation(id)).toMatchObject({
+      state: 'HANDOFF_REQUIRED',
+      handoffKind: 'HARD',
+    });
+    expect(await outcomes(id)).toEqual(['handoff_payment_checked']);
+    await deliver();
+    expect(transport.sent.every((message) => !message.text.includes(service.url))).toBe(true);
+    expect(await opsEvents(SUPPORT_AI_LINK_SENT_CODE)).toHaveLength(0);
+    expect(calls).toBe(0);
+  });
+
+  it('renders final payment and staff evidence when the preliminary status changes', async () => {
+    const paymentId = await payment({ state: 'PENDING', code: 'STA23456', signalled: true });
+    const read = DrizzleSupportAiToolReader.prototype.paymentsForCheck;
+    let changed = false;
+    const observe = vi
+      .spyOn(DrizzleSupportAiToolReader.prototype, 'paymentsForCheck')
+      .mockImplementation(async function (this: DrizzleSupportAiToolReader, ...args) {
+        const snapshot = await read.apply(this, args);
+        if (!changed) {
+          expect(snapshot[0]?.state).toBe('PENDING');
+          changed = true;
+          await db().execute(sql`
+            UPDATE payments SET state = 'FAILED', resolved_at = NOW() WHERE id = ${paymentId}
+          `);
+        }
+        return snapshot;
+      });
+    try {
+      const id = await turn('پرداخت کردم ولی سرویس نیومد');
+      await deliver();
+      expect(changed).toBe(true);
+      expect(await outcomes(id)).toEqual(['handoff_payment_checked']);
+      expect(transport.sent[0]?.text).toContain('ناموفق');
+      expect(transport.sent[0]?.text).not.toContain('در حال بررسی است');
+      expect((await lastEscalation(id))?.summary).toContain('ناموفق');
+      expect((await conversation(id)).handoffKind).toBe('HARD');
+      expect(calls).toBe(0);
+    } finally {
+      observe.mockRestore();
+    }
+  });
+
+  it('serializes enqueue with the payment lock used by refund writers', async () => {
+    const service = await liveService();
+    const paymentId = await payment({
+      state: 'CONFIRMED',
+      orderId: service.orderId,
+      code: 'DKV23456',
+    });
+    let checked = false;
+    beforeFilesOnly = async () => {
+      // The first lookup prepares the link. The second runs after the enqueue re-read.
+      beforeFilesOnly = async () => {
+        await expect(
+          db().transaction(async (writer) => {
+            await writer.execute(sql`
+            SELECT id FROM payments WHERE tenant_id = ${SEED_IDS.tenantA}
+              AND id = ${paymentId} FOR NO KEY UPDATE NOWAIT
+          `);
+          }),
+        ).rejects.toMatchObject({ cause: { code: '55P03' } });
+        await expect(
+          db().transaction((writer) =>
+            writer.execute(sql`
+            SELECT id FROM services WHERE tenant_id = ${SEED_IDS.tenantA}
+              AND id = ${service.id} FOR NO KEY UPDATE NOWAIT
+          `),
+          ),
+        ).rejects.toMatchObject({ cause: { code: '55P03' } });
+        checked = true;
+      };
+    };
+    const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+    expect(checked).toBe(true);
+    expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
+    await deliver();
+    expect(transport.sent[0]?.text).toContain(service.url);
+    expect(calls).toBe(0);
+  });
+
+  it('renders paid service evidence with a single-connection pool', async () => {
     const service = await liveService();
     await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+    const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
+    expect(transport.sent[0]?.text).toContain(service.url);
+    expect(calls).toBe(0);
+  });
+
+  it('allows a service-first refund writer to take the payment lock while the support check waits', async () => {
+    const service = await liveService();
+    const paymentId = await payment({
+      state: 'CONFIRMED',
+      orderId: service.orderId,
+      code: 'DKV23456',
+    });
+    const reader = new DrizzleSupportAiToolReader({
+      db: db(),
+      filesOnly: { isFilesOnly: async () => false },
+      trials: { eligibleForSupportOffer: async () => false },
+      products: { findById: async () => null },
+      settings: ctx.container.settingsResolver,
+    });
+    let lookup: Promise<boolean> | undefined;
+    try {
+      await db().transaction(async (writer) => {
+        await writer.execute(sql`
+          SELECT id FROM services WHERE tenant_id = ${SEED_IDS.tenantA}
+            AND id = ${service.id} FOR UPDATE
+        `);
+        lookup = ctx.container.uow.run(tenantA, (tx) =>
+          reader.lockPaymentForDelivery(tenantA, customerId, paymentId, tx),
+        );
+        const until = Date.now() + 5000;
+        let waiting = false;
+        while (!waiting && Date.now() < until) {
+          const result = await writer.execute(sql`
+            SELECT EXISTS (
+              SELECT 1 FROM pg_stat_activity
+              WHERE pid <> pg_backend_pid() AND datname = current_database()
+                AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+            ) AS waiting
+          `);
+          waiting = result.rows[0]?.waiting === true;
+          if (!waiting) await new Promise<void>((resume) => setTimeout(resume, 20));
+        }
+        expect(waiting).toBe(true);
+        await writer.execute(sql`
+          SELECT id FROM payments WHERE tenant_id = ${SEED_IDS.tenantA}
+            AND id = ${paymentId} FOR NO KEY UPDATE NOWAIT
+        `);
+      });
+    } finally {
+      // Release the service writer first, even if an assertion fails.
+      await lookup;
+    }
+    await expect(lookup).resolves.toBe(true);
+  });
+
+  it('confirmed and provisioned without delivery evidence: send the link, then a thanks closes it', async () => {
+    const service = await liveService();
+    await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+    await db().execute(sql`
+      UPDATE services SET delivery_state = 'PENDING', delivered_at = NULL WHERE id = ${service.id}
+    `);
     const id = await turn('خرید کردم ولی هنوز لینک نیومد');
     expect(await autoJobs(id)).toMatchObject([
       { state: 'SENT', outcome: 'sent_payment_delivered', tool_action: 'PAYMENT_STATUS' },
@@ -825,13 +1253,34 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     await deliver();
     expect(transport.sent[0]?.text).toContain('DKV23456');
     expect(transport.sent[0]?.text).toContain(service.url);
+    expect(transport.sent[0]?.text).toContain('مشخصات خرید ثبت‌شده: plan');
+    expect(transport.sent[0]?.text).toContain('30 روز');
     expect(transport.sent[0]?.text).toContain('مشکل حل شد؟');
+    expect(transport.sent[0]?.text).not.toContain(
+      'ارسال قبلی اطلاعات این سرویس در تلگرام ثبت شده است',
+    );
     expect((await opsEvents('support.ai.subscription_link_sent'))[0]).toMatchObject({
       serviceUsername: service.username,
     });
     await turn('مرسی درست شد');
     expect(await outcomes(id)).toEqual(['sent_payment_delivered', 'no_action']);
     expect(await conversation(id)).toMatchObject({ state: 'AI_ACTIVE' });
+  });
+
+  it('reports past Telegram delivery only when the owned service has delivery evidence', async () => {
+    const service = await liveService();
+    await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+    await db().execute(sql`
+      UPDATE services SET delivery_state = 'DELIVERED', delivered_at = NOW() WHERE id = ${service.id}
+    `);
+
+    const id = await turn('خرید کردم ولی هنوز لینک نیومد');
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
+    expect(transport.sent[0]?.text).toContain('ارسال قبلی اطلاعات این سرویس در تلگرام ثبت شده است');
+    expect(transport.sent[0]?.text).toContain(service.url);
+    expect(calls).toBe(0);
   });
 
   it('confirmed and delivered, not confirmed solved: the next message hands off HARD with the summary', async () => {
@@ -889,11 +1338,13 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   it('someone else’s payment: its code in the message reads nothing — the check sees only this customer', async () => {
     const stranger = await fixtures.customer({ telegramUserId: STRANGER });
     await payment({ owner: stranger, state: 'PENDING', code: 'XTH23456', signalled: true });
+    await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
     const id = await turn('پرداخت کردم با کد XTH23456 ولی نیومد، مال برادرمه');
     expect(await outcomes(id)).toEqual(['sent_payment_ask']);
     await deliver();
     const told = transport.sent.map((m) => m.text).join('\n');
     expect(told).not.toContain('در حال بررسی است');
+    expect(told).not.toContain('RVW23456');
     expect(told).not.toMatch(/XTH23456.*(در حال|تأیید)/u);
     await turn('کدش XTH23456 بود');
     expect((await lastEscalation(id))?.summary).not.toContain('XTH23456');
@@ -1095,10 +1546,19 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       ...reply,
       topic: 'PAYMENT_STATUS',
       factRefs: [],
-      replyText: 'وضعیت پرداخت‌های اخیر شما:',
+      replyText: 'بانک تأیید کرد و پول به حسابتان واریز شد. دوباره پرداخت کنید.',
       action: { kind: 'PAYMENT_STATUS', target: '' },
     };
-    const id = await turn('وضعیت پرداخت من چیه؟', status);
+    const id = await turn(
+      'وضعیت پرداخت من چیه؟',
+      {
+        ...status,
+        decision: 'ASK_CLARIFYING_QUESTION',
+        topic: 'OTHER',
+        action: { kind: 'NONE', target: '' },
+      },
+      status,
+    );
     expect(await autoJobs(id)).toMatchObject([
       { state: 'SENT', outcome: 'sent', tool_action: 'PAYMENT_STATUS' },
     ]);
@@ -1107,6 +1567,415 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).toContain('STA23456');
     expect(transport.sent[0]?.text).toContain('در حال بررسی');
     expect(transport.sent[0]?.text).not.toMatch(/برمی‌گرد|بازگشت وجه|عودت/u);
+    expect(transport.sent[0]?.text).not.toMatch(/بانک تأیید کرد|دوباره پرداخت کنید/u);
+    expect(calls).toBe(2);
+  });
+
+  it('does not use a planned payment tool after actions are disabled during generation', async () => {
+    await payment({ state: 'PENDING', code: 'STA23456', signalled: true });
+    disableActionsOnGeneration = true;
+    const id = await turn('وضعیت پرداخت با کد پیگیری STA23456 چیست؟', {
+      ...reply,
+      decision: 'ASK_CLARIFYING_QUESTION',
+      topic: 'OTHER',
+      factRefs: [],
+      replyText: 'آیا پرداخت را ثبت کردید؟',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    expect(await outcomes(id)).toEqual(['guard_handoff_topic']);
+    await deliver();
+    expect(transport.sent[0]?.text).not.toContain('STA23456');
+    expect(transport.sent[0]?.text).not.toContain('آیا پرداخت را ثبت کردید');
+  });
+
+  it('reports only the explicitly referenced payment on a read-only status request', async () => {
+    const selected = await payment({ state: 'FAILED', code: 'FVD23456' });
+    await db().execute(sql`
+      UPDATE payments SET created_at = NOW() - INTERVAL '30 days' WHERE id = ${selected}
+    `);
+    await payment({ state: 'PENDING', code: 'STA23456', signalled: true });
+    const status = {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+
+    const id = await turn('وضعیت پرداخت با کد پیگیری FVD23456 چیست؟', status);
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent']);
+    expect(transport.sent[0]?.text).toContain('FVD23456');
+    expect(transport.sent[0]?.text).toContain('ناموفق');
+    expect(transport.sent[0]?.text).not.toContain('STA23456');
+  });
+
+  it('uses the changed TonPays estimate for ordinary status and hands off an overdue review once', async () => {
+    const estimateKey = TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY;
+    const setEstimate = async (value: number) => {
+      const current = await ctx.container.settingsService.get(tenantA, owner, estimateKey);
+      await ctx.container.settingsService.set(tenantA, owner, {
+        key: estimateKey,
+        value,
+        expectedVersion: current.version,
+        idempotencyKey: key('review-estimate'),
+      });
+    };
+    await setEstimate(30);
+    await payment({
+      state: 'PENDING',
+      code: 'TNP23456',
+      gateway: 'TONPAYS_TELEGRAM',
+      receiptAgeMinutes: 12,
+    });
+    const status = {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+    const id = await turn('وضعیت پرداخت با کد پیگیری TNP23456 چیست؟', status);
+    await deliver();
+    expect(await outcomes(id)).toEqual(['sent']);
+    expect(transport.sent[0]?.text).toContain('۳۰');
+    await setEstimate(5);
+
+    await turn('لطفاً وضعیت پرداخت با کد پیگیری TNP23456 را بررسی کنید', {
+      ...status,
+      replyText: 'نتیجهٔ پیگیری:',
+    });
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent', 'handoff_payment_checked']);
+    expect(await conversation(id)).toMatchObject({
+      state: 'HANDOFF_REQUIRED',
+      handoffKind: 'HARD',
+    });
+    expect((await lastEscalation(id))?.summary).toContain('5 min');
+    expect(transport.sent).toHaveLength(2);
+    expect(transport.sent[1]?.text).toContain('گذشته');
+    expect(transport.sent[1]?.text).not.toContain('نتیجهٔ پیگیری:');
+  });
+
+  it('hard-holds a TonPays review that the gateway sweep left unknown', async () => {
+    await db().execute(sql`
+      INSERT INTO payment_gateways (tenant_id, provider, status, display_name)
+      VALUES (${SEED_IDS.tenantA}, 'TONPAYS_TELEGRAM', 'ACTIVE', 'تومپی آزمایشی')
+      ON CONFLICT (tenant_id, provider) DO UPDATE SET display_name = EXCLUDED.display_name
+    `);
+    const id = await payment({
+      state: 'PENDING',
+      code: 'TNP23456',
+      gateway: 'TONPAYS_TELEGRAM',
+      receiptAgeMinutes: 25 * 60,
+    });
+    const repository = new DrizzlePaymentRepository(db());
+    const moved = await ctx.container.uow.run(tenantA, (tx) =>
+      repository.loseTrackOfReviewed(tenantA, new Date(), 10, tx),
+    );
+    expect(moved).toMatchObject([{ id, state: 'UNKNOWN' }]);
+    const conversationId = await turn('وضعیت پرداخت با کد پیگیری پرداخت: TNP23456 چیست؟', {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      replyText: 'نتیجهٔ پیگیری:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    await deliver();
+
+    expect(await outcomes(conversationId)).toEqual(['handoff_payment_checked']);
+    expect((await conversation(conversationId)).handoffKind).toBe('HARD');
+    const summary = (await lastEscalation(conversationId))?.summary;
+    expect(summary).toContain('TNP23456');
+    expect(summary).toMatch(/\d{4}-\d\d-\d\dT.* · \d{4}-\d\d-\d\dT/u);
+    expect(transport.sent[0]?.text).toContain('نامشخص');
+    expect(transport.sent[0]?.text).toContain('تومپی آزمایشی');
+    expect(transport.sent[0]?.text).not.toContain('زمان معمول بررسی');
+  });
+
+  it('requests selection when the owned payment target changes before an ordinary status reply', async () => {
+    const older = await payment({ state: 'FAILED', code: 'FVD23456' });
+    await payment({
+      state: 'PENDING',
+      code: 'TNP23456',
+      gateway: 'TONPAYS_TELEGRAM',
+      receiptAgeMinutes: 31,
+    });
+    const read = DrizzleSupportAiToolReader.prototype.paymentsForCheck;
+    const observe = vi
+      .spyOn(DrizzleSupportAiToolReader.prototype, 'paymentsForCheck')
+      .mockImplementationOnce(async function (this: DrizzleSupportAiToolReader, ...args) {
+        const snapshot = await read.apply(this, args);
+        expect(snapshot).toHaveLength(2);
+        await db().execute(sql`
+          UPDATE payments SET created_at = NOW() - INTERVAL '30 days' WHERE id = ${older}
+        `);
+        return snapshot;
+      });
+    try {
+      const id = await turn('وضعیت پرداخت من چیه؟', {
+        ...reply,
+        topic: 'PAYMENT_STATUS',
+        factRefs: [],
+        replyText: 'نتیجهٔ پیگیری:',
+        action: { kind: 'PAYMENT_STATUS', target: '' },
+      });
+      await deliver();
+      expect(await outcomes(id)).toEqual(['sent']);
+      const text = transport.sent[0]?.text;
+      expect(text).toContain('مبلغ و زمان تقریبی');
+      expect(text).not.toMatch(/FVD23456|TNP23456|نتیجهٔ پیگیری/u);
+    } finally {
+      observe.mockRestore();
+    }
+  });
+
+  it.each([false, true])(
+    'keeps stateful payment choices off in the compatibility reader (%s)',
+    async (configured) => {
+      const c = ctx.container;
+      expect(
+        await c.settingsResolver.valueOf(tenantA, 'support.ai.payment_selection_enabled'),
+      ).toBe(false);
+      for (const [settingKey, value] of [
+        ['support.ai.actions_enabled', true],
+        ['support.ai.payment_selection_enabled', configured],
+      ] as const) {
+        const current = await c.settingsService.get(tenantA, owner, settingKey);
+        if (current.value === value) continue;
+        await c.settingsService.set(tenantA, owner, {
+          key: settingKey,
+          value,
+          expectedVersion: current.version,
+          idempotencyKey: key('setting'),
+        });
+      }
+      const reader = new SettingsSupportAiToolSettings(c.settingsResolver);
+      tools = await reader.read(scopeA);
+      expect(tools).toMatchObject({ actions: true });
+      expect(tools.paymentSelection).toBeUndefined();
+      await payment({ state: 'FAILED', code: 'FVD23456' });
+      await payment({ state: 'PENDING', code: 'RVW23456' });
+      const id = await turn('وضعیت پرداخت من چیه؟', {
+        ...reply,
+        topic: 'PAYMENT_STATUS',
+        factRefs: [],
+        action: { kind: 'PAYMENT_STATUS', target: '' },
+      });
+      await deliver();
+      expect(transport.sent[0]?.text).toContain('مبلغ و زمان تقریبی');
+      expect(transport.sent[0]?.text).not.toMatch(/FVD23456|RVW23456/u);
+      const choice = await db().execute(sql`
+      SELECT payment_choice FROM support_ai_jobs WHERE conversation_id = ${id}
+    `);
+      expect(choice.rows).toEqual([{ payment_choice: null }]);
+    },
+  );
+
+  it.each(['FVD23456', 'XTH23456'])(
+    'offers only owned payment choices and handles a bare code locally (%s)',
+    async (code) => {
+      const stranger = await fixtures.customer({ telegramUserId: STRANGER });
+      await payment({ owner: stranger, state: 'PENDING', code: 'XTH23456' });
+      await payment({ state: 'FAILED', code: 'FVD23456' });
+      await payment({
+        state: 'PENDING',
+        code: 'TNP23456',
+        gateway: 'TONPAYS_TELEGRAM',
+        receiptAgeMinutes: 2,
+      });
+      const status = {
+        ...reply,
+        topic: 'PAYMENT_STATUS',
+        factRefs: [],
+        replyText: 'نتیجهٔ پیگیری:',
+        action: { kind: 'PAYMENT_STATUS', target: '' },
+      };
+      await turn('وضعیت پرداخت من چیه؟', status);
+      await deliver();
+      expect(transport.sent[0]?.text).toContain('FVD23456');
+      expect(transport.sent[0]?.text).toContain('TNP23456');
+      expect(transport.sent[0]?.text).toContain('مبلغ و زمان تقریبی');
+      expect(transport.sent[0]?.text).not.toMatch(
+        /XTH23456|نتیجهٔ پیگیری|زمان معمول بررسی|بازپرداخت/u,
+      );
+      const callsBeforeSelection = calls;
+      messageSeq = Math.max(messageSeq, transport.nextMessageId);
+      const conversationId = await turn(code);
+      await deliver();
+      expect(calls).toBe(callsBeforeSelection);
+      if (code === 'FVD23456') {
+        expect(transport.sent[1]?.text).toContain('FVD23456');
+        expect(transport.sent[1]?.text).not.toMatch(/TNP23456|مبلغ و زمان تقریبی/u);
+      } else {
+        expect(await outcomes(conversationId)).toEqual(['sent', 'guard_handoff_topic']);
+        expect(transport.sent[1]?.text).toContain('پشتیبان');
+        expect(transport.sent[1]?.text).not.toMatch(/FVD23456|TNP23456|XTH23456/u);
+      }
+    },
+  );
+
+  it('pages older scoped payment choices and selects one without a new model call', async () => {
+    await configure({ maxOutputChars: 200 });
+    const codes = Array.from('23456789ABCD', (suffix) => `PAG2345${suffix}`);
+    for (const [index, code] of codes.entries()) {
+      const id = await payment({ state: 'FAILED', code });
+      await db().execute(sql`
+        UPDATE payments SET created_at = NOW() - ${codes.length - index}::int * INTERVAL '1 minute'
+        WHERE id = ${id}
+      `);
+    }
+    const status = {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+    const conversationId = await turn('وضعیت پرداخت من چیه؟', status);
+    await deliver();
+    expect(transport.sent[0]?.text).toContain('پرداخت‌های قدیمی‌تر');
+    expect(transport.sent[0]?.text).toContain(codes[7]);
+    expect(transport.sent[0]?.text).not.toContain(codes[6]);
+    const callsBeforeSelection = calls;
+    messageSeq = Math.max(messageSeq, transport.nextMessageId);
+    await turn('پرداخت‌های قدیمی‌تر');
+    await deliver();
+    expect(transport.sent[1]?.text).toContain(codes[2]);
+    expect(transport.sent[1]?.text).toContain(codes[6]);
+    expect(transport.sent[1]?.text).not.toContain(codes[7]);
+    expect(transport.sent[1]?.text).toContain('پرداخت‌های قدیمی‌تر');
+    messageSeq = Math.max(messageSeq, transport.nextMessageId);
+    await turn('پرداخت‌های قدیمی‌تر');
+    await deliver();
+    expect(transport.sent[2]?.text).toContain(codes[0]);
+    expect(transport.sent[2]?.text).toContain(codes[1]);
+    expect(transport.sent[2]?.text).not.toContain('پرداخت‌های قدیمی‌تر');
+    messageSeq = Math.max(messageSeq, transport.nextMessageId);
+    await turn(codes[0]!);
+    await deliver();
+    expect(calls).toBe(callsBeforeSelection);
+    expect(transport.sent[3]?.text).toContain(codes[0]);
+    expect(transport.sent[3]?.text).not.toContain(codes[1]);
+    const stored = await db().execute(sql`
+      SELECT suggested_reply FROM support_ai_jobs WHERE conversation_id = ${conversationId}
+    `);
+    expect(JSON.stringify(stored.rows)).not.toContain('PAG2345');
+    await ctx.container.supportAssist.purgeExpired(scopeA, new Date(Date.now() + 11 * 60_000));
+    const remaining = await db().execute(sql`
+      SELECT count(*)::int AS n FROM support_ai_jobs WHERE payment_choice IS NOT NULL
+    `);
+    expect(remaining.rows).toEqual([{ n: 0 }]);
+  });
+
+  it('does not treat a Business code received before offer delivery as a selection', async () => {
+    await payment({ state: 'FAILED', code: 'FVD23456' });
+    await payment({ state: 'PENDING', code: 'RVW23456' });
+    const status = {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+    const id = await turn('وضعیت پرداخت من چیه؟', status);
+    await record(message({ text: 'FVD23456', sentAt: new Date(Date.now() - 5_000) }));
+    expect(transport.sent).toEqual([]);
+    await deliver();
+    expect(transport.sent).toEqual([]);
+    expect(
+      (
+        await db().execute(sql`SELECT state, send_started_at FROM business_outbound_messages
+      WHERE conversation_id = ${id} AND origin = 'AUTO'`)
+      ).rows,
+    ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+    outputs = [status];
+    await tick();
+    await deliver();
+    expect((await outcomes(id)).at(-1)).not.toBe('sent');
+    expect(transport.sent.map(({ text }) => text).join('\n')).not.toMatch(/FVD23456|RVW23456/u);
+  });
+
+  it('reports the recorded refund on an exact Business status question without promising a return', async () => {
+    const service = await liveService();
+    const paymentId = await payment({
+      state: 'CONFIRMED',
+      orderId: service.orderId,
+      code: 'RFD23456',
+    });
+    await recordRefund(paymentId, service.orderId);
+    const id = await turn('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟', {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      replyText: 'نتیجهٔ بررسی:',
+      factRefs: [],
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent']);
+    const text = transport.sent[0]?.text;
+    expect(text).toContain('7,000');
+    expect(text).toContain('در انتظار پردازش بیرون از نکسا');
+    expect(text).not.toContain('نتیجهٔ بررسی:');
+    expect(text).not.toContain(service.url);
+  });
+
+  it.each([false, true])(
+    'requires Telegram acceptance before acknowledging a paid service (delivered: %s)',
+    async (deliverFirst) => {
+      const service = await liveService();
+      await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+      const id = await turn('پرداخت کردم ولی سرویس نیومد');
+      expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
+      if (deliverFirst) {
+        await deliver();
+        expect(transport.sent[0]?.text).toContain(service.url);
+      }
+      await turn('مرسی');
+      expect((await outcomes(id)).at(-1)).toBe(
+        deliverFirst ? 'no_action' : 'handoff_payment_checked',
+      );
+      expect((await conversation(id)).state).toBe(deliverFirst ? 'AI_ACTIVE' : 'HANDOFF_REQUIRED');
+      const escalation = await lastEscalation(id);
+      if (deliverFirst) expect(escalation).toBeUndefined();
+      else {
+        expect(escalation?.summary).toContain('پذیرش پیام لینک سرویس توسط تلگرام');
+        expect(escalation?.summary).not.toContain('لینک سرویس فرستاده شد');
+      }
+      await deliver();
+      expect(transport.sent.some(({ text }) => text.includes(service.url))).toBe(deliverFirst);
+      expect(calls).toBe(0);
+    },
+  );
+
+  it('hard-hands off a mixed refund status and mutation request before any provider call', async () => {
+    const id = await turn('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟ پولم را پس بدید.');
+    expect(await outcomes(id)).toEqual(['guard_handoff_topic']);
+    expect((await conversation(id)).handoffKind).toBe('HARD');
+    expect(calls).toBe(0);
+  });
+
+  it('keeps a mixed refund actionable and sends only the exact owned refund facts', async () => {
+    const service = await liveService();
+    const paymentId = await payment({
+      state: 'CONFIRMED',
+      orderId: service.orderId,
+      code: 'RFD23456',
+    });
+    await recordRefund(paymentId, service.orderId);
+    const id = await turn('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟ پولم را پس بدید.');
+    expect(await outcomes(id)).toEqual(['guard_handoff_topic']);
+    expect((await conversation(id)).handoffKind).toBe('HARD');
+    expect(calls).toBe(0);
+    await deliver();
+    expect(transport.sent).toHaveLength(1);
+    expect(transport.sent[0]?.text).toContain('در انتظار پردازش بیرون از نکسا');
+    expect(transport.sent[0]?.text).toContain('7,000');
+    expect(transport.sent[0]?.text).not.toContain(service.url);
+    expect((await lastEscalation(id))?.summary).toContain('RFD23456');
   });
 
   it('tools off: the same payment-status question hands off as before', async () => {

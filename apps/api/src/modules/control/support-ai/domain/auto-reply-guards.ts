@@ -18,6 +18,7 @@ import {
   type SupportAiDecision,
 } from '@nexa/contracts';
 import { normalizeTitle, trigramSimilarity } from '../../support-knowledge/domain/dedupe.js';
+import { paymentReferencesFrom } from './actions.js';
 import type { SupportTranscriptAuthor } from './transcript.js';
 
 /**
@@ -196,6 +197,8 @@ export function autoDecisionGuards(input: {
    * with the bot's top-up button. Off: both hand off as before.
    */
   readonly actionsEnabled?: boolean;
+  /** The server supplies the scoped payment text separately after these decision guards. */
+  readonly serverRenderedPayment?: boolean;
 }): AutoVerdict {
   const { decision, config, flags } = input;
   // The model itself asked for a person: never second-guessed into a reply.
@@ -245,12 +248,15 @@ export function autoDecisionGuards(input: {
     return fail('confidence', 'LOW_CONFIDENCE');
   }
   const reply = decision.replyText.trim();
+  const localPayment =
+    input.serverRenderedPayment === true && readOnly && decision.topic === 'PAYMENT_STATUS';
   // N7 (review of PR #228): a text of nothing but zero-width or invisible marks is empty too —
   // for a reply and a question alike. Judged here only; the trimmed original is what is sent.
   if (
-    reply.replace(INVISIBLE_MARKS, '').trim() === '' ||
-    reply.length > config.maxOutputChars ||
-    reply.length > BUSINESS_MESSAGE_TEXT_MAX
+    !localPayment &&
+    (reply.replace(INVISIBLE_MARKS, '').trim() === '' ||
+      reply.length > config.maxOutputChars ||
+      reply.length > BUSINESS_MESSAGE_TEXT_MAX)
   ) {
     return fail('reply_bounds', 'REPLY_OUT_OF_BOUNDS');
   }
@@ -341,7 +347,7 @@ export function clarifyingStreakOf(
  */
 const MONEY_DISPUTE_ONLY_TERMS: readonly RegExp[] = [
   // Money coming back: refund in every common spelling, «عودت», «استرداد», «برگشت وجه/پول».
-  /(?<!\p{L})(?:ری?فا?ند|ریفاند|عودت|استرداد|بازپرداخت)/u,
+  /(?<!\p{L})(?:ری?فا?ند|ریفاند|عودت|استرداد|باز\s*پرداخت)/u,
   /(?<!\p{L})(?:باز|بر)گشت\s*(?:وجه|هزینه|پول)/u,
   /(?<!\p{L})(?:پول|وجه|هزینه|مبلغ)\S{0,4}\s*(?:رو|را|و)?\s*(?:پس|برگرد|بر\s*گرد)/u,
   /(?<!\p{L})پس\S{0,3}\s*(?:بده|بدید|بدهید|بدین|بدن|بگیرم|بگیرید|میخوام|میدید|میدین)(?!\p{L})/u,
@@ -460,8 +466,55 @@ export function autoHumanRequestGuard(customerTexts: readonly (string | null)[])
   return requestsHuman ? fail('human_requested', 'HUMAN_REQUESTED') : PASS;
 }
 
-export function autoMoneyGuard(customerTexts: readonly (string | null)[]): AutoVerdict {
-  return customerTexts.some(mentionsMoneyTopic) ? fail('handoff_topic', 'HANDOFF_TOPIC') : PASS;
+const READ_ONLY_REFUND_QUESTIONS = [
+  /^(?:لطفا\s+)?(?:وضعیت|پیگیری)\s+(?:درخواست\s+)?(?:باز\s*پرداخت|استرداد|عودت(?:\s+وجه)?|ریفاند|برگشت\s+وجه)(?:\s+من)?(?:\s+(?:با\s+)?کد\s+پیگیری(?:\s+پرداخت)?\s*:?\s*#?[a-z0-9]{1,16})?(?:\s+(?:چیست|چیه|چطوره|را\s+بگویید))?[؟?!.]*$/u,
+  /^(?:please\s+)?(?:(?:what(?:['’]s|\s+is)\s+the\s+)?status\s+of\s+(?:my\s+|the\s+)?refund|(?:check\s+)?(?:my\s+)?refund\s+status)(?:\s+(?:(?:for|with)\s+)?tracking\s+code\s*:?\s*#?[a-z0-9]{1,16})?[?!.]*$/u,
+];
+
+/** Only a complete status question qualifies. Added requests and disputes are still guarded. */
+export function isReadOnlyRefundQuestion(text: string | null): boolean {
+  if (text === null) return false;
+  const folded = foldCustomerText(text).trim();
+  return READ_ONLY_REFUND_QUESTIONS.some((question) => question.test(folded));
+}
+
+const EXPLICIT_PAYMENT_STATUS_QUESTIONS = [
+  /^(?:لطفا\s+)?(?:وضعیت|پیگیری)\s+پرداخت(?:\s+من)?(?:\s+(?:با\s+)?کد\s+پیگیری(?:\s+پرداخت)?\s*:?\s*#?[a-z0-9]{1,16})?(?:\s+(?:چیست|چیه|چطوره|را\s+بگویید|را\s+بررسی\s+کنید))?$/u,
+  /^(?:please\s+)?(?:(?:what(?:['’]s|\s+is)\s+the\s+)?status\s+of\s+(?:my\s+|the\s+)?payment|(?:check\s+)?(?:my\s+)?payment\s+status)(?:\s+(?:(?:for|with)\s+)?tracking\s+code\s*:?\s*#?[a-z0-9]{1,16})?$/u,
+];
+
+export function isReadOnlyPaymentStatusQuestion(text: string | null): boolean {
+  if (text === null) return false;
+  const folded = foldCustomerText(text)
+    .trim()
+    .replace(/[؟?!.]+$/u, '')
+    .trimEnd();
+  return EXPLICIT_PAYMENT_STATUS_QUESTIONS.some((question) => question.test(folded));
+}
+
+/** The status part of a disputed turn is usable only when the whole message names one code. */
+export function exactPaymentStatusClause(text: string | null): string | null {
+  if (text === null) return null;
+  const codes = paymentReferencesFrom(text).codes;
+  if (codes.length !== 1) return null;
+  for (const clause of text.split(/[؟?!؛;。.!\n]+/u)) {
+    const [code] = paymentReferencesFrom(clause).codes;
+    if (code !== codes[0]) continue;
+    if (isReadOnlyRefundQuestion(clause) || isReadOnlyPaymentStatusQuestion(clause))
+      return clause.trim();
+  }
+  return null;
+}
+
+export function autoMoneyGuard(
+  customerTexts: readonly (string | null)[],
+  allowReadOnlyRefund = false,
+): AutoVerdict {
+  return customerTexts.some(
+    (text) => mentionsMoneyTopic(text) && !(allowReadOnlyRefund && isReadOnlyRefundQuestion(text)),
+  )
+    ? fail('handoff_topic', 'HANDOFF_TOPIC')
+    : PASS;
 }
 
 const FOLLOWUP_ANNOUNCEMENT =

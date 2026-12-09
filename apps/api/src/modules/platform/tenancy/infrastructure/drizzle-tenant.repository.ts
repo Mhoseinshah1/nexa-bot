@@ -122,8 +122,9 @@ export class DrizzleTenantRepository implements TenantRepository {
     return bot?.status === 'ACTIVE';
   }
 
-  async findById(id: TenantId): Promise<Tenant | null> {
-    const [row] = await this.db.select().from(tenants).where(eq(tenants.id, id)).limit(1);
+  async findById(id: TenantId, tx?: unknown): Promise<Tenant | null> {
+    const executor = (tx as TransactionScope | undefined)?.tx ?? this.db;
+    const [row] = await executor.select().from(tenants).where(eq(tenants.id, id)).limit(1);
     return row ? toTenant(row) : null;
   }
 
@@ -204,6 +205,26 @@ export class DrizzleBotInstanceRepository
       this.db.select().from(botInstances).where(eq(botInstances.id, id)).limit(1),
     );
     return row ? toBotInstance(row) : null;
+  }
+
+  async activeUsername(
+    scope: ScopeContext,
+    id: BotInstanceId,
+    tx?: unknown,
+  ): Promise<string | null> {
+    const tenantId = requireTenantId(scope);
+    const [row] = await executorOf(this.db, tx)
+      .select({ username: botInstances.username })
+      .from(botInstances)
+      .where(
+        and(
+          eq(botInstances.tenantId, tenantId),
+          eq(botInstances.id, id),
+          eq(botInstances.status, 'ACTIVE'),
+        ),
+      )
+      .limit(1);
+    return row?.username ?? null;
   }
 
   async listForTenant(scope: ScopeContext): Promise<BotInstance[]> {

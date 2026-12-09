@@ -1,11 +1,13 @@
-import { and, desc, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import {
+  TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   errors,
   isSystemContext,
   money,
   type CurrencyCode,
   type PaymentMethod,
   type PaymentState,
+  type RefundState,
   type ProductId,
   type ScopeContext,
   type SettingKey,
@@ -16,18 +18,28 @@ import {
   PAYMENT_METHOD_NAMES_FA,
   SUPPORT_PAYMENT_STATE_LABELS_FA,
   SUPPORT_PAYMENT_UNDER_REVIEW_FA,
+  SUPPORT_REFUND_STATE_LABELS_FA,
+  formatDurationDays,
   formatMoney,
+  formatTrafficLimit,
 } from '@nexa/i18n';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
-import { payments, services } from '../../../../infrastructure/persistence/schema.js';
+import {
+  orders,
+  paymentGateways,
+  payments,
+  refunds,
+  services,
+} from '../../../../infrastructure/persistence/schema.js';
 import { underReviewCondition } from '../../../commerce/support-context/infrastructure/drizzle-support-context.reader.js';
 import type { ProductRepository } from '../../../commerce/catalog/application/ports.js';
 import type { PaymentCheckFact } from '../domain/actions.js';
 import type {
+  PaymentCheckLookup,
   SupportAiToolReader,
   SupportAiToolSettings,
 } from '../application/support-ai-tools.js';
@@ -55,6 +67,9 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         eligibleForSupportOffer(scope: TenantContext, customerId: UserId): Promise<boolean>;
       };
       readonly products: Pick<ProductRepository, 'findById'>;
+      readonly settings: {
+        valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown): Promise<T>;
+      };
     },
   ) {}
 
@@ -93,13 +108,70 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
     };
   }
 
+  async lockPaymentForDelivery(
+    scope: ScopeContext,
+    customerId: string,
+    paymentId: string,
+    tx: unknown,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const transaction = (tx as TransactionScope | undefined)?.tx;
+    if (transaction === undefined) return false;
+    const ownedPayment = () =>
+      transaction
+        .select({ orderId: payments.orderId })
+        .from(payments)
+        .where(
+          and(
+            eq(payments.tenantId, tenantId),
+            eq(payments.customerId, customerId),
+            eq(payments.id, paymentId),
+          ),
+        );
+    const [row] = await ownedPayment();
+    if (row === undefined) return false;
+    const ownedServices = (orderId: string) =>
+      transaction
+        .select({ id: services.id })
+        .from(services)
+        .where(
+          and(
+            eq(services.tenantId, tenantId),
+            eq(services.customerId, customerId),
+            eq(services.orderId, orderId),
+          ),
+        )
+        .orderBy(services.id);
+    // Use the service-then-payment order established by refund approval and provisioning.
+    const heldServices = row.orderId === null ? [] : await ownedServices(row.orderId).for('share');
+    // Conflicts with the refund writers' NO KEY UPDATE, and permits FK checks.
+    const [locked] = await ownedPayment().for('share');
+    if (locked === undefined || locked.orderId !== row.orderId) return false;
+    if (locked.orderId === null) return true;
+    const currentServices = await ownedServices(locked.orderId);
+    return (
+      currentServices.length === heldServices.length &&
+      currentServices.every((service, index) => service.id === heldServices[index]?.id)
+    );
+  }
+
   async paymentsForCheck(
     scope: ScopeContext,
     customerId: string,
-    since: Date,
+    lookup: PaymentCheckLookup,
     tx?: unknown,
   ): Promise<readonly PaymentCheckFact[]> {
     const tenantId = requireTenantId(scope);
+    const filter =
+      lookup instanceof Date
+        ? gte(payments.createdAt, lookup)
+        : 'since' in lookup
+          ? gte(payments.createdAt, lookup.since)
+          : eq(payments.code, lookup.code);
+    const cursor =
+      !(lookup instanceof Date) && 'since' in lookup ? lookup.beforePaymentId : undefined;
+    const limit =
+      lookup instanceof Date ? CHECK_PAYMENTS : 'since' in lookup ? CHECK_PAYMENTS + 1 : 2;
     const rows = await this.executor(tx)
       .select({
         id: payments.id,
@@ -109,25 +181,54 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         currency: payments.currency,
         method: payments.method,
         gatewayProvider: payments.gatewayProvider,
+        gatewayDisplayName: paymentGateways.displayName,
         state: payments.state,
         createdAt: payments.createdAt,
+        reviewStartedAt: payments.providerReviewStartedAt,
+        reviewUntil: payments.providerReviewUntil,
+        orderState: orders.state,
+        plan: orders.lineTitle,
+        traffic: orders.lineTrafficBytes,
+        duration: orders.lineDurationDays,
         underReview: sql<boolean>`${underReviewCondition()}`,
       })
       .from(payments)
+      .leftJoin(
+        paymentGateways,
+        and(
+          eq(paymentGateways.tenantId, payments.tenantId),
+          eq(paymentGateways.provider, payments.gatewayProvider),
+        ),
+      )
+      .leftJoin(
+        orders,
+        and(
+          eq(orders.tenantId, payments.tenantId),
+          eq(orders.customerId, payments.customerId),
+          eq(orders.id, payments.orderId),
+        ),
+      )
       .where(
         and(
           eq(payments.tenantId, tenantId),
           eq(payments.customerId, customerId),
-          gte(payments.createdAt, since),
+          filter,
+          cursor !== undefined
+            ? sql`(${payments.createdAt}, ${payments.id}) < (
+                SELECT anchor.created_at, anchor.id FROM payments AS anchor
+                WHERE anchor.tenant_id = ${tenantId}::uuid
+                  AND anchor.customer_id = ${customerId}::uuid AND anchor.id = ${cursor}::uuid
+              )`
+            : undefined,
         ),
       )
       .orderBy(desc(payments.createdAt), desc(payments.id))
-      .limit(CHECK_PAYMENTS);
-    // The services a CONFIRMED purchase created: the customer's own, live, with a link to give.
+      .limit(limit);
+    // Read the customer's own service for the settled order regardless of provisioning outcome.
     const orderIds = rows
       .filter((row) => row.state === 'CONFIRMED' && row.orderId !== null)
       .map((row) => row.orderId as string);
-    const delivered =
+    const provisioned =
       orderIds.length === 0
         ? []
         : await this.executor(tx)
@@ -135,6 +236,10 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
               id: services.id,
               orderId: services.orderId,
               username: services.providerUsername,
+              state: services.state,
+              deliveryState: services.deliveryState,
+              deliveredAt: services.deliveredAt,
+              hasLink: sql<boolean>`${services.subscriptionUrl} IS NOT NULL`,
             })
             .from(services)
             .where(
@@ -142,27 +247,107 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
                 eq(services.tenantId, tenantId),
                 eq(services.customerId, customerId),
                 inArray(services.orderId, orderIds),
-                inArray(services.state, [...DELIVERABLE_STATES]),
-                isNotNull(services.subscriptionUrl),
               ),
             );
+    const paymentIds = rows.map((row) => row.id);
+    // Aggregate strictly within owned payments. References, transfer mechanisms and notes
+    // are intentionally absent from the projection.
+    const refundTotals =
+      paymentIds.length === 0
+        ? []
+        : await this.executor(tx)
+            .select({
+              paymentId: refunds.paymentId,
+              state: refunds.state,
+              currency: refunds.currency,
+              amount: sql<string>`sum(${refunds.amount})`,
+            })
+            .from(refunds)
+            .where(
+              and(
+                eq(refunds.tenantId, tenantId),
+                eq(refunds.customerId, customerId),
+                inArray(refunds.paymentId, paymentIds),
+              ),
+            )
+            .groupBy(refunds.paymentId, refunds.state, refunds.currency)
+            .orderBy(refunds.state, refunds.currency);
+    const isTonPaysReceiptReview = (row: (typeof rows)[number]): boolean =>
+      row.gatewayProvider === 'TONPAYS_TELEGRAM' &&
+      row.state === 'PENDING' &&
+      row.underReview === true &&
+      row.reviewStartedAt !== null;
+    const estimateMinutes = rows.some(isTonPaysReceiptReview)
+      ? await this.deps.settings.valueOf<number>(
+          scope,
+          TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
+          tx,
+        )
+      : 0;
     return rows.map((row) => {
       const state = row.state as PaymentState;
       const underReview = row.underReview === true;
-      const service = delivered.find((candidate) => candidate.orderId === row.orderId);
+      const servicesForOrder = provisioned.filter((candidate) => candidate.orderId === row.orderId);
+      const service = servicesForOrder.length === 1 ? servicesForOrder[0] : undefined;
+      const matchingRefunds = refundTotals.filter((refund) => refund.paymentId === row.id);
+      const refundReview =
+        row.orderState === 'REFUNDED' ||
+        matchingRefunds.some((refund) => refund.state !== 'FAILED');
       return {
+        paymentId: row.id,
         code: row.code,
         amount: formatMoney(money(row.amount, row.currency as CurrencyCode)),
-        route: PAYMENT_METHOD_NAMES_FA[row.method as PaymentMethod] ?? row.method,
+        route:
+          row.gatewayDisplayName?.trim() ||
+          (PAYMENT_METHOD_NAMES_FA[row.method as PaymentMethod] ?? row.method),
         gateway: row.gatewayProvider,
         state,
         underReview,
-        stateLabel: underReview
-          ? SUPPORT_PAYMENT_UNDER_REVIEW_FA
-          : SUPPORT_PAYMENT_STATE_LABELS_FA[state],
+        ...(row.gatewayProvider === 'TONPAYS_TELEGRAM' &&
+        state === 'UNKNOWN' &&
+        row.reviewStartedAt !== null &&
+        row.reviewUntil !== null &&
+        row.reviewStartedAt < row.reviewUntil
+          ? { lapsedTonPaysReview: { startedAt: row.reviewStartedAt, until: row.reviewUntil } }
+          : {}),
+        ...(row.reviewStartedAt !== null &&
+        isTonPaysReceiptReview(row) &&
+        Number.isInteger(estimateMinutes) &&
+        estimateMinutes >= 1 &&
+        estimateMinutes <= 30
+          ? { reviewEstimate: { startedAt: row.reviewStartedAt, minutes: estimateMinutes } }
+          : {}),
+        stateLabel:
+          underReview && state !== 'UNKNOWN'
+            ? SUPPORT_PAYMENT_UNDER_REVIEW_FA
+            : SUPPORT_PAYMENT_STATE_LABELS_FA[state],
         createdAt: row.createdAt,
+        refundReview,
+        refunds: matchingRefunds.map((refund) => ({
+          state: SUPPORT_REFUND_STATE_LABELS_FA[refund.state as RefundState],
+          amount: formatMoney(money(BigInt(refund.amount), refund.currency as CurrencyCode)),
+        })),
+        ...(service?.state === 'PENDING_PROVISION' || service?.state === 'UNRECONCILED'
+          ? { provisioningState: service.state }
+          : {}),
+        telegramDeliveryConfirmed:
+          service?.deliveryState === 'DELIVERED' && service.deliveredAt !== null,
+        ...(row.plan !== null && row.traffic !== null && row.duration !== null
+          ? {
+              purchase: {
+                plan: row.plan,
+                traffic: formatTrafficLimit(row.traffic),
+                validity: formatDurationDays(row.duration),
+              },
+            }
+          : {}),
         delivered:
-          state === 'CONFIRMED' && service !== undefined
+          state === 'CONFIRMED' &&
+          row.orderState === 'PAID' &&
+          !refundReview &&
+          service !== undefined &&
+          service.hasLink &&
+          (DELIVERABLE_STATES as readonly string[]).includes(service.state)
             ? { serviceId: service.id, username: service.username }
             : null,
       };
@@ -196,6 +381,8 @@ export class SettingsSupportAiToolSettings implements SupportAiToolSettings {
   ) {}
 
   async read(scope: ScopeContext, tx?: unknown) {
+    // The compatibility reader understands choice proofs but cannot enforce a selected reply's
+    // proof at the transport stamp. Activation belongs to the release with that verifier.
     const [actions, label, feedback, followupInvite] = await Promise.all([
       this.settings.valueOf<boolean>(scope, SUPPORT_AI_ACTIONS_ENABLED_KEY, tx),
       this.settings.valueOf<boolean>(scope, SUPPORT_AI_LABEL_ENABLED_KEY, tx),

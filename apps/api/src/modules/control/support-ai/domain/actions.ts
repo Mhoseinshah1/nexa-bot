@@ -1,5 +1,6 @@
 import {
   BUSINESS_MESSAGE_TEXT_MAX,
+  publicCodeFromSearch,
   type SUPPORT_AI_SERVICE_ACTION_KINDS,
   SUPPORT_AI_TOOL_CALL_LIMIT,
   supportAiStartPayload,
@@ -201,6 +202,8 @@ export function composeButtons(parts: {
 
 /** One of THIS customer's recent payments, as the check reads it (already in Persian). */
 export interface PaymentCheckFact {
+  /** Internal row identity for the final scoped lock. Never rendered or sent to a provider. */
+  readonly paymentId: string;
   /** The tracking code the customer quotes; null for a row from before codes existed. */
   readonly code: string | null;
   /** The amount through the one money formatter. */
@@ -212,9 +215,21 @@ export interface PaymentCheckFact {
   readonly state: PaymentState;
   /** The Payment Operations Center's own «under review» predicate. */
   readonly underReview: boolean;
+  readonly reviewEstimate?: { readonly startedAt: Date; readonly minutes: number };
+  readonly lapsedTonPaysReview?: { readonly startedAt: Date; readonly until: Date };
   /** The state as the customer is told it (under review wins). */
   readonly stateLabel: string;
   readonly createdAt: Date;
+  readonly provisioningState?: 'PENDING_PROVISION' | 'UNRECONCILED';
+  readonly telegramDeliveryConfirmed?: boolean;
+  readonly purchase?: {
+    readonly plan: string;
+    readonly traffic: string;
+    readonly validity: string;
+  };
+  /** An active or recorded refund prevents payment-based delivery of service details. */
+  readonly refundReview?: boolean;
+  readonly refunds?: readonly { readonly state: string; readonly amount: string }[];
   /**
    * For a CONFIRMED payment of a purchase: the service it delivered, when that service is live
    * with a subscription to give. Null otherwise (not delivered yet, a renewal, a top-up).
@@ -233,26 +248,65 @@ export type PaymentCheckBranch =
     }
   /** Confirmed, but no delivered service to give (pending, a renewal, a top-up): hard handoff. */
   | { readonly kind: 'SETTLED_PENDING'; readonly payment: PaymentCheckFact }
-  /** Nothing matching: ask ONCE for the receipt, the code or the amount and time. */
+  | { readonly kind: 'RECORDED_STATUS'; readonly payment: PaymentCheckFact }
+  | { readonly kind: 'NEEDS_REFERENCE' }
   | { readonly kind: 'NOT_FOUND' };
 
-/**
- * Which branch the facts are in. `payments` are THIS customer's (the reader's WHERE), newest
- * first, already bounded to the check's window. A payment still open (under review, PENDING,
- * UNKNOWN) decides first — it is the one the customer most likely means and the one whose
- * outcome nobody may promise; then the newest CONFIRMED one. Failed, cancelled and expired
- * payments match nothing the customer could be owed a service for.
- */
-export function paymentCheckBranch(payments: readonly PaymentCheckFact[]): PaymentCheckBranch {
-  const open = payments.find(
-    (payment) => payment.underReview || payment.state === 'PENDING' || payment.state === 'UNKNOWN',
-  );
-  if (open !== undefined) return { kind: 'UNDER_REVIEW', payment: open };
-  const confirmed = payments.find((payment) => payment.state === 'CONFIRMED');
-  if (confirmed === undefined) return { kind: 'NOT_FOUND' };
-  return confirmed.delivered === null
-    ? { kind: 'SETTLED_PENDING', payment: confirmed }
-    : { kind: 'SETTLED_DELIVERED', payment: confirmed, service: confirmed.delivered };
+export interface PaymentReferenceSelection {
+  readonly supplied: boolean;
+  readonly codes: readonly string[];
+}
+
+/** Labelled tracking codes or an exact standalone reply. No fuzzy code correction. */
+export function paymentReferencesFrom(
+  text: string | null,
+  options: { readonly referenceOnly?: boolean } = {},
+): PaymentReferenceSelection {
+  const normalized = text?.normalize('NFKC').trim().toUpperCase() ?? '';
+  const standalone = publicCodeFromSearch(normalized);
+  if (standalone !== null) return { supplied: true, codes: [standalone] };
+  const codes = new Set<string>();
+  let firstLabel: number | undefined;
+  for (const match of normalized.matchAll(
+    /(?<![\p{L}\p{N}])(?:کد\s+پیگیری(?:\s+پرداخت)?|TRACKING\s+CODE|کد(?=\s*:|\s+#?[A-Z0-9]))(?!\p{L})\s*:?\s*([#\p{L}\p{N}_-]+)?/gu,
+  )) {
+    firstLabel ??= match.index;
+    if (options.referenceOnly === true && match[0] !== normalized)
+      return { supplied: true, codes: [] };
+    const code = publicCodeFromSearch(match[1] ?? '');
+    if (code === null) return { supplied: true, codes: [] };
+    codes.add(code);
+  }
+  if (firstLabel === undefined) return { supplied: false, codes: [] };
+  // One label can introduce a list. A second code after it makes this ambiguous
+  // even when the customer did not repeat the label for that code.
+  for (const token of normalized.slice(firstLabel).matchAll(/[A-Z0-9]+/gu)) {
+    const code = publicCodeFromSearch(token[0]);
+    if (code !== null) codes.add(code);
+  }
+  return { supplied: true, codes: [...codes] };
+}
+
+/** Select from scoped records only. Ambiguity never authorizes a particular service link. */
+export function paymentCheckBranch(
+  payments: readonly PaymentCheckFact[],
+  selection: PaymentReferenceSelection = { supplied: false, codes: [] },
+): PaymentCheckBranch {
+  if (selection.codes.length > 1) return { kind: 'NEEDS_REFERENCE' };
+  const [reference] = selection.codes;
+  if (selection.supplied && reference === undefined) return { kind: 'NOT_FOUND' };
+  const matches =
+    reference === undefined ? payments : payments.filter((payment) => payment.code === reference);
+  if (matches.length > 1) return { kind: 'NEEDS_REFERENCE' };
+  const [payment] = matches;
+  if (payment === undefined) return { kind: 'NOT_FOUND' };
+  if (payment.state === 'UNKNOWN') return { kind: 'RECORDED_STATUS', payment };
+  if (payment.underReview) return { kind: 'UNDER_REVIEW', payment };
+  if (payment.state !== 'CONFIRMED') return { kind: 'RECORDED_STATUS', payment };
+  if (payment.refundReview === true) return { kind: 'SETTLED_PENDING', payment };
+  return payment.delivered === null
+    ? { kind: 'SETTLED_PENDING', payment }
+    : { kind: 'SETTLED_DELIVERED', payment, service: payment.delivered };
 }
 
 /** The Persian words of the handoff summary a person reads (operator text, never a customer's). */
@@ -260,12 +314,14 @@ export const PAYMENT_CHECK_SUMMARY_WORDS = {
   title: 'بررسی پیش از ارجاع («پرداخت کردم ولی نرسید»)',
   customer: 'مشتری',
   unlinked: 'مشتری به حسابی در ربات وصل نیست',
-  payments: 'پرداخت‌های دو هفتهٔ اخیر',
+  payments: 'پرداخت‌های بررسی‌شده',
   none: 'هیچ پرداختی پیدا نشد',
   told: 'به مشتری گفته شد',
   noCode: 'بدون کد',
-  afterAsk: 'مشتری پس از درخواست رسید یا کد پیگیری پاسخ داد؛ پاسخ او در همین گفتگو است',
+  afterAsk: 'مشتری پس از درخواست کد پیگیری یا زمان و مبلغ پاسخ داد؛ پاسخ او در همین گفتگو است',
   afterLink: 'لینک سرویس فرستاده شد ولی مشتری حل شدن مشکل را تأیید نکرد',
+  beforeAskDelivery: 'پذیرش پیام درخواست کد پیگیری توسط تلگرام پیش از پاسخ مشتری تأیید نشده است',
+  beforeLinkDelivery: 'پذیرش پیام لینک سرویس توسط تلگرام پیش از پاسخ مشتری تأیید نشده است',
 } as const;
 
 /**
@@ -277,6 +333,7 @@ export function paymentCheckSummary(input: {
   readonly customerId: string | null;
   readonly payments: readonly PaymentCheckFact[];
   readonly told: string;
+  readonly deliveryUnconfirmed?: string;
   readonly max: number;
 }): string {
   const w = PAYMENT_CHECK_SUMMARY_WORDS;
@@ -290,6 +347,9 @@ export function paymentCheckSummary(input: {
               `${payment.code ?? w.noCode} — ${payment.stateLabel} — ${payment.amount} — ${payment.route}${payment.gateway === null ? '' : ` (${payment.gateway})`}`,
           )
           .join('؛ ');
-  const text = `${w.title}. ${who}. ${w.payments}: ${found}. ${w.told}: «${input.told}»`;
+  const text =
+    input.deliveryUnconfirmed === undefined
+      ? `${w.title}. ${who}. ${w.payments}: ${found}. ${w.told}: «${input.told}»`
+      : `${w.title}. ${input.deliveryUnconfirmed}. ${who}. ${w.payments}: ${found}.`;
   return text.length <= input.max ? text : `${text.slice(0, input.max - 1)}…`;
 }

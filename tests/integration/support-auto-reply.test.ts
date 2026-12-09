@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_AUTO_STALE_SECONDS,
@@ -426,7 +426,12 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       messages: new DrizzleBusinessMessageRepository(c.database.db),
       control: c.businessConversations,
       transport,
-      autoMode: new SupportAutoEnqueuer({ configs, jobs, ids: c.ids }),
+      autoMode: new SupportAutoEnqueuer({
+        configs,
+        jobs,
+        ids: c.ids,
+        dispatch: { messages: new DrizzleBusinessMessageRepository(c.database.db) },
+      }),
       templates: c.templateResolver,
       escalations: new DrizzleBusinessEscalationRepository(c.database.db),
       uow: c.uow,
@@ -1084,6 +1089,95 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     expect(await failureClassOf(first.conversationId)).toBeNull();
   });
 
+  it.each(['unchecked proof', 'JSON null'])(
+    'withholds a queued Business reply with unverified finance proof at the send stamp (%s)',
+    async (variant) => {
+      const c = ctx.container;
+      const first = await record(message());
+      await tick();
+      const [queued] = await autoRows(first.conversationId);
+      expect(queued).toMatchObject({ state: 'PENDING' });
+      const proof =
+        variant === 'JSON null'
+          ? 'null'
+          : JSON.stringify({
+              version: 1,
+              kind: 'PAYMENT_STATUS',
+              customerId: '00000000-0000-0000-0000-000000000001',
+              paymentId: '00000000-0000-0000-0000-000000000002',
+            });
+      await db().execute(sql`
+      UPDATE support_ai_jobs SET payment_dispatch_proof = ${proof}::jsonb
+      WHERE sent_outbound_id = ${queued!.id}
+    `);
+      c.setInstallationTenant(tenantA.tenantId);
+      const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+        outcome: 'DELIVERED',
+        messageId: 910,
+        sentAt: null,
+      });
+      try {
+        await c.businessOutboundLoop.tick();
+        expect(send).not.toHaveBeenCalled();
+      } finally {
+        send.mockRestore();
+      }
+      const stamp = await db().execute(
+        sql`SELECT state, send_started_at FROM business_outbound_messages WHERE id = ${queued!.id}`,
+      );
+      expect(stamp.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+    },
+  );
+
+  it('supersedes a queued Business reply at the send stamp after a newer customer question', async () => {
+    const c = ctx.container;
+    const first = await record(message());
+    await tick();
+    const [queued] = await autoRows(first.conversationId);
+    expect(queued).toMatchObject({ state: 'PENDING' });
+    await record(message({ text: 'یه سؤال دیگه دارم، تنظیم آیفون رو از کجا باز کنم؟' }));
+    c.setInstallationTenant(tenantA.tenantId);
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 910,
+      sentAt: null,
+    });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+    }
+    const stamp = await db().execute(
+      sql`SELECT state, send_started_at FROM business_outbound_messages WHERE id = ${queued!.id}`,
+    );
+    expect(stamp.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+  });
+
+  it('supersedes a reserved Business reply at the send stamp when its job is absent', async () => {
+    const c = ctx.container;
+    const first = await record(message());
+    await tick();
+    const [queued] = await autoRows(first.conversationId);
+    expect(queued).toMatchObject({ state: 'PENDING' });
+    await db().execute(
+      sql`DELETE FROM support_ai_jobs WHERE id = ${(await jobs.autoJobOfOutbound(scopeA, queued!.id))!.id}`,
+    );
+    c.setInstallationTenant(tenantA.tenantId);
+    const send = vi
+      .spyOn(c.businessTransport, 'sendText')
+      .mockResolvedValue({ outcome: 'DELIVERED', messageId: 911, sentAt: null });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send.mock.calls).toEqual([]);
+      expect(await autoRows(first.conversationId)).toMatchObject([
+        { state: 'SUPERSEDED', failure_code: 'support_ai.trigger_superseded' },
+      ]);
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   // Agent audit D6: a connection without the reply right never gets a transcript sent to a
   // provider, nor a provider paid, for a reply it could not send.
   it('a connection without can_reply: no provider call, no AUTO row', async () => {
@@ -1559,6 +1653,172 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       expect((await conversation(first.conversationId)).state).toBe('HANDOFF_REQUIRED');
     });
 
+    it('requeues an edited trigger only while its previous reply is unstamped', async () => {
+      const input = message();
+      const first = await record(input);
+      await tick();
+      expect(await autoRows(first.conversationId)).toMatchObject([{ state: 'PENDING' }]);
+      await recordEdit(input, 'اینترنت روی دستگاه جدیدم وصل نمی‌شود.');
+      expect(await autoJobs(first.conversationId)).toMatchObject([
+        { state: 'SENT' },
+        { state: 'QUEUED' },
+      ]);
+      await deliver();
+      expect(await autoRows(first.conversationId)).toMatchObject([
+        { state: 'SUPERSEDED', failure_code: 'support_ai.trigger_superseded' },
+      ]);
+      expect(transport.sent).toEqual([]);
+    });
+
+    it('requeues the edited source when Telegram rejects the stamped reply with a rate limit', async () => {
+      const input = message();
+      const first = await record(input);
+      await tick();
+      const [original] = await autoRows(first.conversationId);
+      expect(original).toMatchObject({ state: 'PENDING' });
+      const rejected = vi.spyOn(transport, 'sendText');
+      rejected.mockImplementationOnce(async () => {
+        await recordEdit(input, 'اینترنت روی دستگاه جدیدم وصل نمی‌شود.');
+        expect(await autoJobs(first.conversationId)).toMatchObject([{ state: 'SENT' }]);
+        return { outcome: 'RATE_LIMITED', retryAfterMs: 10_000 };
+      });
+      try {
+        await deliver();
+        expect(await autoRows(first.conversationId)).toMatchObject([{ state: 'PENDING' }]);
+        await db().execute(sql`
+          UPDATE business_outbound_messages SET next_attempt_at = now() - interval '1 second'
+          WHERE id = ${original!.id}
+        `);
+        await deliver();
+        expect(rejected).toHaveBeenCalledTimes(1);
+        expect(await autoRows(first.conversationId)).toMatchObject([{ state: 'SUPERSEDED' }]);
+        expect(await autoJobs(first.conversationId)).toMatchObject([
+          { state: 'SENT' },
+          { state: 'QUEUED' },
+        ]);
+        next = {
+          outcome: 'OK',
+          output: {
+            ...grounded,
+            replyText: 'نام برنامه‌ای را که روی دستگاه جدید باز کرده‌اید بفرستید.',
+          },
+          usage: { inputTokens: 1, outputTokens: 1 },
+          model: 'm',
+        };
+        await tick(30_000);
+        await deliver();
+        expect(transport.sent).toHaveLength(1);
+        expect(transport.sent[0]?.text).not.toBe(original?.body);
+        expect(await autoRows(first.conversationId)).toMatchObject([
+          { state: 'SUPERSEDED' },
+          { state: 'DELIVERED' },
+        ]);
+      } finally {
+        rejected.mockRestore();
+      }
+    });
+
+    it('keeps Telegram backoff when an unstamped reply is edited more than once', async () => {
+      const input = message();
+      const first = await record(input);
+      await tick();
+      transport.next = [{ outcome: 'RATE_LIMITED', retryAfterMs: 60_000 }];
+      await deliver();
+      const deferral = await db().execute(sql`
+        SELECT extract(epoch FROM next_attempt_at)::text AS backoff FROM business_outbound_messages
+        WHERE conversation_id = ${first.conversationId} AND origin = 'AUTO'
+      `);
+      const backoff = Number(deferral.rows[0]?.['backoff']);
+      expect(backoff * 1_000).toBeGreaterThan(Date.now());
+      for (const edit of ['ویرایش اول توضیحات اتصال', 'ویرایش دوم توضیحات اتصال']) {
+        await recordEdit(input, edit);
+        const waiting = await db().execute(sql`
+          SELECT extract(epoch FROM due_at)::text AS due_at FROM support_ai_jobs
+          WHERE conversation_id = ${first.conversationId} AND kind = 'AUTO_DECISION' AND state = 'QUEUED'
+        `);
+        expect(waiting.rows).toHaveLength(1);
+        const dueAt = Number(waiting.rows[0]?.['due_at']);
+        expect(dueAt).toBeGreaterThanOrEqual(backoff);
+      }
+      await tick(0);
+      expect(calls).toBe(1);
+    });
+
+    it('does not requeue an edit after Telegram has already accepted its reply', async () => {
+      const input = message();
+      const first = await record(input);
+      await tick();
+      await deliver();
+      expect(await autoRows(first.conversationId)).toMatchObject([{ state: 'DELIVERED' }]);
+      await recordEdit(input, 'ویرایش توضیحات اتصال');
+      expect(await autoJobs(first.conversationId)).toMatchObject([{ state: 'SENT' }]);
+      expect(transport.sent).toHaveLength(1);
+    });
+
+    it('withholds an unstamped reply if deletion has already purged the source', async () => {
+      const input = message();
+      const first = await record(input);
+      await tick();
+      expect(await autoRows(first.conversationId)).toMatchObject([{ state: 'PENDING' }]);
+      expect(await recordDeletion([input.messageId])).toBe(1);
+      await deliver();
+      expect(await autoRows(first.conversationId)).toMatchObject([
+        { state: 'SUPERSEDED', failure_code: 'support_ai.trigger_superseded' },
+      ]);
+      expect(transport.sent).toEqual([]);
+    });
+
+    it('waits on the conversation lock before stamping a reply during deletion', async () => {
+      const input = message();
+      const first = await record(input);
+      await tick();
+      const markDeleted = DrizzleBusinessMessageRepository.prototype.markDeleted;
+      let purged!: () => void;
+      let release!: () => void;
+      const sourcePurged = new Promise<void>((resolve) => {
+        purged = resolve;
+      });
+      const finishDeletion = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const pause = vi.spyOn(DrizzleBusinessMessageRepository.prototype, 'markDeleted');
+      pause.mockImplementationOnce(async function (
+        this: DrizzleBusinessMessageRepository,
+        ...args
+      ) {
+        const count = await markDeleted.apply(this, args);
+        purged();
+        await finishDeletion;
+        return count;
+      });
+      const deletion = recordDeletion([input.messageId]);
+      let delivery: ReturnType<typeof deliver> | undefined;
+      try {
+        await sourcePurged;
+        delivery = deliver();
+        await vi.waitFor(
+          async () => {
+            const { rows } = await db().execute(sql`
+            SELECT EXISTS (
+              SELECT 1 FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'
+                AND query ILIKE '%business_conversations%for update%'
+            ) AS waiting
+          `);
+            expect(rows).toEqual([{ waiting: true }]);
+          },
+          { timeout: 5_000, interval: 25 },
+        );
+      } finally {
+        release();
+        await deletion;
+        await delivery;
+        pause.mockRestore();
+      }
+      expect(await autoRows(first.conversationId)).toMatchObject([{ state: 'SUPERSEDED' }]);
+      expect(transport.sent).toEqual([]);
+    });
+
     it('nit: a trigger deleted before the job runs, or during its provider call, is never answered', async () => {
       const first = await record(message());
       await recordDeletion([messageSeq]);
@@ -1733,6 +1993,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
             configs: new DrizzleSupportAiConfigRepository(c.database.db),
             jobs,
             ids: c.ids,
+            dispatch: { messages: new DrizzleBusinessMessageRepository(c.database.db) },
           }),
           templates: c.templateResolver,
           escalations: new DrizzleBusinessEscalationRepository(c.database.db),
@@ -1903,6 +2164,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       const first = await record(m1);
       await tick();
       expect(await autoJobs(first.conversationId)).toMatchObject([{ outcome: 'sent' }]);
+      expect((await deliver()).delivered).toBe(1);
       await recordEdit(m1, 'ویرایش شد');
       expect(await autoJobs(first.conversationId)).toHaveLength(1);
 
@@ -3210,22 +3472,43 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
 
     it('A3, review of PR #248 CX5: advice DELIVERED while the provider was thinking is not sent again', async () => {
       const advice = 'لطفاً برنامه را کامل ببندید، لینک اشتراک را به‌روز کنید و دوباره وصل شوید.';
-      // The first reply is enqueued and NOT yet delivered when the second job asks the provider.
+      // The first reply has crossed its send stamp, but Telegram has not acknowledged it.
       next = scripted({ replyText: advice });
       const id = (await record(message({ text: 'وصل نمیشم' }))).conversationId;
       await tick();
       expect(transport.sent).toHaveLength(0);
-      // The second job's pre-call check reads no delivered advice; the first reply is delivered
-      // DURING its provider call, and the model then repeats it.
+      let started: () => void = () => undefined;
+      let accept: () => void = () => undefined;
+      const sending = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const telegramResponse = new Promise<void>((resolve) => {
+        accept = resolve;
+      });
+      const originalSend = transport.sendText.bind(transport);
+      const send = vi.spyOn(transport, 'sendText').mockImplementationOnce(async (...args) => {
+        started();
+        await telegramResponse;
+        return originalSend(...args);
+      });
+      const firstDelivery = deliver();
       next = scripted({
         replyText: 'لطفا برنامه را کامل ببنديد، لينک اشتراک را بهروز کنيد و دوباره وصل شويد',
       });
       duringCall = async () => {
         duringCall = null;
-        await deliver();
+        accept();
+        expect((await firstDelivery).delivered).toBe(1);
       };
-      await record(message({ text: 'با Sing-box هستم' }));
-      await tick();
+      try {
+        await sending;
+        await record(message({ text: 'با Sing-box هستم' }));
+        await tick();
+      } finally {
+        accept();
+        await firstDelivery;
+        send.mockRestore();
+      }
       await deliver();
       expect(calls).toBe(2);
       expect(await outcomes(id)).toEqual(['sent', 'guard_repeated_advice']);
