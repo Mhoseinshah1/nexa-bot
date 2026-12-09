@@ -690,6 +690,140 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     expect(transport.sent).toHaveLength(1);
   });
 
+  it.each(['replace', 'delete', 'disable'] as const)(
+    'blocks Business regeneration after a change during the first attempt (%s)',
+    async (change) => {
+      const c = ctx.container;
+      const { payload } = await c.supportContext.build(scopeA, null);
+      priced = { json: JSON.stringify(payload), priceFamily: livePriceFamily(payload) };
+      await c.supportAiConfig.setCredential(scopeA, owner, 'OPENAI', {
+        idempotencyKey: key('fake-key'),
+        apiKey: 'synthetic-test-fixture-key',
+      });
+      const trigger = message({ text: 'اینترنتم وصل نمی‌شود' });
+      const first = await record(trigger);
+      const chain = c.supportAiChain;
+      const primary = vi
+        .spyOn(chain['deps'].adapters.get('OPENAI')!, 'generate')
+        .mockImplementationOnce(async () => {
+          if (change === 'replace') {
+            await record(message({ text: 'هنوز وصل نمی‌شود' }));
+          } else if (change === 'delete') {
+            await c.businessConversations.recordDeletion(scopeA, system(), {
+              idempotencyKey: key('delete-trigger'),
+              botInstanceId: BOT,
+              deletion: {
+                connectionId: 'conn-1',
+                chatId: CUSTOMER,
+                messageIds: [trigger.messageId],
+              },
+            });
+          } else {
+            await c.businessConnections.applyReport(scopeA, system(), {
+              idempotencyKey: key('remove-reply-right'),
+              botInstanceId: BOT,
+              report: {
+                connectionId: 'conn-1',
+                ownerTelegramUserId: OWNER,
+                ownerUserChatId: OWNER,
+                isEnabled: true,
+                rights: [],
+                connectedAt: new Date('2026-10-01T00:00:00Z'),
+              },
+            });
+          }
+          return {
+            outcome: 'OK',
+            output: { ...grounded, replyText: 'از https://example.invalid/app.apk بگیرید.' },
+            usage: { inputTokens: 1, outputTokens: 1 },
+            model: 'gpt-5.5',
+          };
+        })
+        .mockResolvedValue({
+          outcome: 'OK',
+          output: grounded,
+          usage: { inputTokens: 1, outputTokens: 1 },
+          model: 'gpt-5.5',
+        });
+      const original = auto['deps'].chain.generate;
+      const exhausted: unknown[] = [];
+      auto['deps'].chain.generate = async (scope, input) => {
+        const result = await chain.generate(scope, input);
+        exhausted.push([result.exhausted, result.autoJobStop]);
+        return result;
+      };
+      try {
+        await tick();
+        await tick();
+        expect(primary.mock.calls, JSON.stringify(exhausted)).toHaveLength(
+          change === 'replace' ? 2 : 1,
+        );
+      } finally {
+        auto['deps'].chain.generate = original;
+        primary.mockRestore();
+      }
+      const expected = {
+        replace: ['dropped_coalesced', 'sent'],
+        delete: ['dropped_state'],
+        disable: ['dropped_connection'],
+      };
+      expect((await autoJobs(first.conversationId)).map(({ outcome }) => outcome)).toEqual(
+        expected[change],
+      );
+      await deliver();
+      expect(transport.sent.map(({ text }) => text)).toEqual(
+        change === 'replace' ? [grounded.replyText] : [],
+      );
+    },
+  );
+
+  it('rejects a Business claim that expires while the pre-attempt thread lock is acquired', async () => {
+    const first = await record(message({ text: 'اینترنتم وصل نمی‌شود' }));
+    const c = ctx.container;
+    let observedNow = new Date(c.clock.now().getTime() + DUE);
+    const expiry = new Date(observedNow.getTime() + 30_000);
+    const claimed = await c.uow.run(scopeA, (tx) =>
+      jobs.claimNext(scopeA, observedNow, expiry, ['AUTO_DECISION'], tx),
+    );
+    expect(claimed).not.toBeNull();
+    const clock = vi.spyOn(c.clock, 'now').mockImplementation(() => observedNow);
+    const acquire = conversations.lockById.bind(conversations);
+    const lock = vi.spyOn(conversations, 'lockById').mockImplementationOnce(async (...args) => {
+      const row = await acquire(...args);
+      observedNow = new Date(expiry.getTime() + 1);
+      return row;
+    });
+    try {
+      expect(await auto['recheckBeforeAttempt'](scopeA, claimed!)).toBe('GONE');
+      expect(await autoJobs(first.conversationId)).toMatchObject([{ state: 'QUEUED' }]);
+    } finally {
+      lock.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it('rolls back an old answer after another replica claims the same Business job', async () => {
+    const first = await record(message({ text: 'اتصال برقرار نمی‌شود' }));
+    const c = ctx.container;
+    const due = new Date(c.clock.now().getTime() + DUE);
+    const oldLease = new Date(due.getTime() + 30_000);
+    const claim = (now: Date, until: Date) =>
+      c.uow.run(scopeA, (tx) => jobs.claimNext(scopeA, now, until, ['AUTO_DECISION'], tx));
+    const job = await claim(due, oldLease);
+    expect(job?.attempts).toBe(1);
+    let replacement: typeof job = null;
+    duringCall = async () => {
+      replacement = await claim(oldLease, new Date(oldLease.getTime() + 30_000));
+    };
+    expect(await auto.produce(scopeA, job!)).toBe('GONE');
+    expect(replacement).toMatchObject({ id: job?.id, attempts: 2 });
+    expect(await autoRows(first.conversationId)).toEqual([]);
+    expect(await auto.recoverFromException(scopeA, job!)).toBe('GONE');
+    expect(await autoJobs(first.conversationId)).toMatchObject([
+      { state: 'QUEUED', outcome: null },
+    ]);
+  });
+
   it('a redelivered inbound message enqueues no second job', async () => {
     const m = message();
     const first = await record(m, key('update'));

@@ -84,6 +84,7 @@ function chainWith(options: {
   const rejected = new Set(options.rejected ?? []);
   const openAlerts = new Set(options.openAlerts ?? []);
   const claims: SupportAiProvider[] = [];
+  const released = vi.fn(async () => undefined);
   const results: { provider: string; result: string }[] = [];
   // The ops log keeps conditions open and closed the way the real recorder does.
   const opsLog = {
@@ -143,6 +144,7 @@ function chainWith(options: {
         claims.push(provider);
         return true;
       },
+      releaseUnusedProbe: released,
     },
     configs: {
       get: async () => ({
@@ -187,10 +189,58 @@ function chainWith(options: {
     opsLog.record.mock.calls.map(
       (call) => (call as unknown as [unknown, { code: string; dedupeKey?: string }])[1],
     );
-  return { generate, opsLog, runs, results, codes, events, rejected, claims };
+  return { generate, opsLog, runs, results, codes, events, rejected, claims, released };
 }
 
 describe('final provider payload on runtime support paths', () => {
+  it('rechecks after claiming a half-open probe and releases an unused claim', async () => {
+    const primary = adapter('OPENAI', [ok()]);
+    const { generate, claims, released, runs } = chainWith({
+      adapters: [primary],
+      halfOpen: ['OPENAI'],
+    });
+    const recheckAutoJob = vi
+      .fn<NonNullable<Parameters<SupportAiChain['generate']>[1]['recheckAutoJob']>>()
+      .mockResolvedValue('INACTIVE')
+      .mockResolvedValueOnce(null);
+    expect(await generate({ operation: 'AUTO_DECISION', recheckAutoJob })).toMatchObject({
+      exhausted: 'AUTO_JOB_STOPPED',
+      autoJobStop: 'INACTIVE',
+      attempts: 0,
+    });
+    expect(primary.calls).toBe(0);
+    expect(runs.record).not.toHaveBeenCalled();
+    expect(claims).toEqual(['OPENAI']);
+    expect(released).toHaveBeenCalledWith(scope, 'OPENAI', NOW, NOW, new Date(NOW.getTime() - 1));
+  });
+
+  it('stops fallback and regeneration after the automatic claim is discarded', async () => {
+    const primary = adapter('OPENAI', [{ outcome: 'TEMPORARY', code: 'timeout' }]);
+    const fallback = adapter('ANTHROPIC', [ok()]);
+    const { generate, runs, claims, codes, results } = chainWith({
+      adapters: [primary, fallback],
+      halfOpen: ['ANTHROPIC'],
+    });
+    const recheckAutoJob = vi
+      .fn<NonNullable<Parameters<SupportAiChain['generate']>[1]['recheckAutoJob']>>()
+      .mockResolvedValue('GONE')
+      .mockResolvedValueOnce(null);
+    const input = { operation: 'AUTO_DECISION' as const, recheckAutoJob };
+    expect(await generate(input)).toMatchObject({
+      exhausted: 'AUTO_JOB_STOPPED',
+      autoJobStop: 'GONE',
+      attempts: 1,
+    });
+    expect(await generate(input)).toMatchObject({ autoJobStop: 'GONE', attempts: 0 });
+    expect(primary.calls).toBe(1);
+    expect(fallback.calls).toBe(0);
+    expect(recheckAutoJob).toHaveBeenCalledTimes(3);
+    expect(runs.record).toHaveBeenCalledTimes(1);
+    expect(results).toHaveLength(1);
+    expect(claims).toEqual([]);
+    expect(codes()).not.toContain(SUPPORT_AI_UNAVAILABLE_CODE);
+  });
+
   it('blocks fallback and regeneration when the knowledge changes after the first attempt', async () => {
     const primary = adapter('OPENAI', [{ outcome: 'TEMPORARY', code: 'timeout' }]);
     const fallback = adapter('ANTHROPIC', [ok()]);

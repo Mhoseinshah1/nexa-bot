@@ -225,6 +225,28 @@ export class DrizzleSupportAiJobRepository {
     return row ? toRecord(row) : null;
   }
 
+  /** Locks the exact claim after the conversation lock. Read the expiry after the lock waits. */
+  async lockAutoClaim(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+    tx: TransactionScope,
+  ): Promise<Date | null> {
+    const [row] = await exec(this.db, tx)
+      .select({ expiresAt: supportAiJobs.claimedUntil })
+      .from(supportAiJobs)
+      .where(
+        and(
+          eq(supportAiJobs.tenantId, requireTenantId(scope)),
+          eq(supportAiJobs.id, job.id),
+          eq(supportAiJobs.kind, 'AUTO_DECISION'),
+          eq(supportAiJobs.state, 'QUEUED'),
+          eq(supportAiJobs.attempts, job.attempts),
+        ),
+      )
+      .for('update');
+    return row?.expiresAt ?? null;
+  }
+
   async findByIdempotencyKey(
     scope: ScopeContext,
     key: string,
@@ -688,6 +710,7 @@ export class DrizzleSupportAiJobRepository {
     retryAt: Date,
     now: Date,
     tx: unknown,
+    expectedAttempt?: number,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await exec(this.db, tx)
@@ -698,6 +721,7 @@ export class DrizzleSupportAiJobRepository {
           eq(supportAiJobs.tenantId, tenantId),
           eq(supportAiJobs.id, id),
           eq(supportAiJobs.state, 'QUEUED'),
+          expectedAttempt === undefined ? undefined : eq(supportAiJobs.attempts, expectedAttempt),
         ),
       )
       .returning({ id: supportAiJobs.id });
@@ -885,6 +909,8 @@ export class DrizzleSupportAiJobRepository {
     scope: ScopeContext,
     id: string,
     result: {
+      /** Workers may finish only their own still-live claim. Enqueuers can supersede any claim. */
+      readonly expectedAttempt?: number;
       readonly state: 'SENT' | 'DISCARDED' | 'FAILED';
       readonly outcome: SupportAiAutoOutcome;
       readonly handoffReason?: BusinessHandoffReason | null;
@@ -941,6 +967,12 @@ export class DrizzleSupportAiJobRepository {
           eq(supportAiJobs.id, id),
           eq(supportAiJobs.kind, 'AUTO_DECISION'),
           eq(supportAiJobs.state, 'QUEUED'),
+          result.expectedAttempt === undefined
+            ? undefined
+            : and(
+                eq(supportAiJobs.attempts, result.expectedAttempt),
+                sql`${supportAiJobs.claimedUntil} > statement_timestamp()`,
+              ),
         ),
       )
       .returning({ id: supportAiJobs.id });

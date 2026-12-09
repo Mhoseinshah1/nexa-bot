@@ -379,6 +379,29 @@ export class DrizzleSupportAiCredentialStore {
     return rows.length > 0;
   }
 
+  /** Undo an unused probe if this exact key and breaker claim still own the row. */
+  async releaseUnusedProbe(
+    scope: ScopeContext,
+    provider: SupportAiProvider,
+    keySetAt: Date,
+    claimedAt: Date,
+    previousTrip: Date,
+  ): Promise<void> {
+    await this.db
+      .update(supportAiProviderCredentials)
+      .set({ trippedUntil: previousTrip })
+      .where(
+        and(
+          sameKey(requireTenantId(scope), provider, keySetAt),
+          eq(supportAiProviderCredentials.updatedAt, claimedAt),
+          eq(
+            supportAiProviderCredentials.trippedUntil,
+            new Date(claimedAt.getTime() + SUPPORT_AI_BREAKER_OPEN_MS),
+          ),
+        ),
+      );
+  }
+
   /**
    * Claims the right to run a capability test: a conditional UPDATE that stamps
    * `last_tested_at` only when the previous test is at least `cooldownMs` old (or there was

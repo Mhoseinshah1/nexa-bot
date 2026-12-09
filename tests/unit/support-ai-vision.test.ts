@@ -508,6 +508,7 @@ function visionChain(adapters: SupportAiAdapter[], visionEnabled = true) {
       clearRejected: async () => false,
       rejection: async () => null,
       claimProbe: async () => true,
+      releaseUnusedProbe: async () => undefined,
     },
     configs: { get: async () => ({ version: 1, config }) },
     runs: { record: async () => undefined },

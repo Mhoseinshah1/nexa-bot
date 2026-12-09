@@ -73,6 +73,8 @@ export interface SupportAiTicketLine {
 
 /** What a finished job records. */
 export interface SupportAiTicketJobResult {
+  /** Workers may finish only their own still-live claim. Enqueuers can supersede any claim. */
+  readonly expectedAttempt?: number;
   readonly outcome: SupportAiAutoOutcome;
   readonly decision?: SupportAiDecision | null;
   readonly provider?: SupportAiProvider | null;
@@ -301,6 +303,27 @@ export class DrizzleSupportAiTicketRepository {
     return row === undefined ? null : toJob(row);
   }
 
+  /** Locks the exact claim after the ticket lock. Read the expiry after the lock waits. */
+  async lockAutoClaim(
+    scope: ScopeContext,
+    job: SupportAiTicketJobRecord,
+    tx: TransactionScope,
+  ): Promise<Date | null> {
+    const [row] = await this.exec(tx)
+      .select({ expiresAt: supportAiTicketJobs.claimedUntil })
+      .from(supportAiTicketJobs)
+      .where(
+        and(
+          eq(supportAiTicketJobs.tenantId, requireTenantId(scope)),
+          eq(supportAiTicketJobs.id, job.id),
+          eq(supportAiTicketJobs.state, 'QUEUED'),
+          eq(supportAiTicketJobs.attempts, job.attempts),
+        ),
+      )
+      .for('update');
+    return row?.expiresAt ?? null;
+  }
+
   /** Inserts a job; false when this message already has one (a redelivery enqueues nothing). */
   async insert(
     scope: ScopeContext,
@@ -385,6 +408,7 @@ export class DrizzleSupportAiTicketRepository {
     retryAt: Date,
     now: Date,
     tx: unknown,
+    expectedAttempt?: number,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
@@ -395,6 +419,9 @@ export class DrizzleSupportAiTicketRepository {
           eq(supportAiTicketJobs.tenantId, tenantId),
           eq(supportAiTicketJobs.id, id),
           eq(supportAiTicketJobs.state, 'QUEUED'),
+          expectedAttempt === undefined
+            ? undefined
+            : eq(supportAiTicketJobs.attempts, expectedAttempt),
         ),
       )
       .returning({ id: supportAiTicketJobs.id });
@@ -433,6 +460,12 @@ export class DrizzleSupportAiTicketRepository {
           eq(supportAiTicketJobs.tenantId, tenantId),
           eq(supportAiTicketJobs.id, id),
           eq(supportAiTicketJobs.state, 'QUEUED'),
+          result.expectedAttempt === undefined
+            ? undefined
+            : and(
+                eq(supportAiTicketJobs.attempts, result.expectedAttempt),
+                sql`${supportAiTicketJobs.claimedUntil} > statement_timestamp()`,
+              ),
         ),
       )
       .returning({ id: supportAiTicketJobs.id });

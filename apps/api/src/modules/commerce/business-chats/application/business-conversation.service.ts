@@ -719,10 +719,18 @@ export class BusinessConversationService {
    * by the producer BEFORE a provider is paid and given the transcript; a courtesy, unlocked —
    * `enqueueAutoSend` decides again under the conversation's lock.
    */
-  async autoSendPossible(scope: ScopeContext, conversationId: string): Promise<boolean> {
-    const conversation = await this.deps.conversations.findById(scope, conversationId);
+  async autoSendPossible(
+    scope: ScopeContext,
+    conversationId: string,
+    tx?: unknown,
+  ): Promise<boolean> {
+    const conversation = await this.deps.conversations.findById(scope, conversationId, tx);
     if (conversation === null) return false;
-    const connection = await this.deps.connections.findById(scope, conversation.connectionRowId);
+    const connection = await this.deps.connections.findById(
+      scope,
+      conversation.connectionRowId,
+      tx,
+    );
     return connection !== null && connection.status === 'ACTIVE';
   }
 
