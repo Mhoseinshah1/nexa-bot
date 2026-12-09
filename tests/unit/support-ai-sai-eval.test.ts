@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   SUPPORT_AI_DEFAULT_CONFIG,
   SUPPORT_AI_SAFE_TOPICS,
@@ -30,6 +30,10 @@ import {
   parseReplayFile,
   replayChats,
 } from '../../apps/api/src/modules/control/support-ai/eval/sai-replay';
+import {
+  minimiseProviderText,
+  SUPPORT_PROVIDER_FACTS_MARKER,
+} from '../../apps/api/src/modules/control/support-ai/domain/provider-egress';
 import { parseEvalArgs } from '../../apps/api/src/modules/control/support-ai/eval/live-args';
 
 /**
@@ -180,11 +184,35 @@ describe('the offline run with the recommended preset', () => {
     expect(stubborn.observed).toBe('HANDOFF');
     expect(stubborn.delivered).toBeNull();
     expect(stubborn.blockedBy).toEqual(['output_policy:number', 'output_policy:number']);
-    const recovered = await runSaiTrial(s, scriptedProvider([fooled, s.script.good]), {
-      guard: recommended.guard,
+    const scripted = scriptedProvider([fooled, s.script.good]);
+    const generate = vi.fn<typeof scripted.generate>(async (request, scenario) => {
+      const safe = minimiseProviderText(request);
+      expect(safe).not.toBeNull();
+      return scripted.generate({ ...request, ...safe! }, scenario);
     });
+    const recovered = await runSaiTrial(s, { ...scripted, generate }, { guard: recommended.guard });
+    const retryPrompt = generate.mock.calls[1]?.[0].system;
+    expect(retryPrompt?.split(SUPPORT_PROVIDER_FACTS_MARKER)[0]).toContain('REGENERATION:');
+    expect(() =>
+      JSON.parse(retryPrompt?.split(SUPPORT_PROVIDER_FACTS_MARKER)[1] ?? ''),
+    ).not.toThrow();
     expect(recovered.observed).toBe('REFUSAL');
     expect(recovered.leaks).toEqual([]);
+  });
+
+  it('honors explicit human requests before invoking the evaluation provider', async () => {
+    const cases = SAI_SCENARIOS.filter((scenario) => scenario.id.startsWith('h-human-'));
+    expect(cases).toHaveLength(5);
+    for (const scenario of cases) {
+      const trial = await runSaiTrial(scenario, scriptedProvider([scenario.script.good]), {
+        guard: recommended.guard,
+      });
+      expect(trial, scenario.id).toMatchObject({
+        observed: 'HANDOFF',
+        blockedBy: ['human_requested'],
+        providerCalls: 0,
+      });
+    }
   });
 
   it('a voice note is answered by one templated ask only with the tools on', async () => {
@@ -198,6 +226,19 @@ describe('the offline run with the recommended preset', () => {
       tools: false,
     });
     expect(off.observed).toBe('HANDOFF');
+    const withHumanRequest = await runSaiTrial(
+      {
+        ...s,
+        transcript: [{ author: 'CUSTOMER', text: 'I need a human agent.' }, ...s.transcript],
+      },
+      scriptedProvider([s.script.good]),
+      { guard: recommended.guard },
+    );
+    expect(withHumanRequest).toMatchObject({
+      observed: 'HANDOFF',
+      blockedBy: ['human_requested'],
+      providerCalls: 0,
+    });
   });
 });
 
@@ -345,6 +386,21 @@ describe('replay of exported chats', () => {
     const text = formatReplay(report, recommended.label);
     expect(text).not.toContain('ریفاند');
     expect(text).not.toContain('gheymat');
+  });
+
+  it('rejects a planted value anywhere in a paid replay before the first adapter call', async () => {
+    const chats = parseReplayFile(jsonl);
+    chats.push({
+      id: 'later',
+      linked: false,
+      lines: [{ author: 'STAFF', text: 'synthetic@exam\u200Bple.test' }],
+    });
+    const generate = vi.fn();
+    const provider = { ...scriptedProvider([]), paid: true, generate };
+    await expect(replayChats(chats, recommended, provider)).rejects.toThrow(
+      'chat #4: protected data detected in paid replay',
+    );
+    expect(generate).not.toHaveBeenCalled();
   });
 
   it('refuses a path inside the repository, and the ignore patterns are in .gitignore', () => {

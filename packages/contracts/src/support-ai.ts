@@ -1449,6 +1449,7 @@ export const SUPPORT_AI_TEMPLATE_KEYS = {
   paymentNotFound: 'bot.support.ai_payment_not_found',
   paymentUnlinked: 'bot.support.ai_payment_unlinked',
   unsupportedContent: 'bot.support.ai_unsupported_content',
+  followupInvite: 'bot.support.ai_followup_invite',
   label: 'bot.support.ai_label',
   feedbackQuestion: 'bot.support.ai_feedback_question',
   feedbackThanks: 'bot.support.ai_feedback_thanks',

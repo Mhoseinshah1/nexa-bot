@@ -6445,6 +6445,8 @@ export function createContainer(
       customerMessagePosted: async (scope, input, tx) => {
         await ticketAiRef.current?.customerMessagePosted(scope, input, tx);
       },
+      shouldNotifyAiReply: async (scope, input, tx) =>
+        (await ticketAiRef.current?.shouldNotifyAiReply(scope, input, tx)) ?? false,
     },
     tickets: ticketRepository,
     categories: ticketCategoryRepository,
@@ -8236,6 +8238,7 @@ export function createContainer(
     opsLog,
     clock,
     ids,
+    formatMoney: (value) => supportFactFormatter.money(value),
   });
 
   /*
@@ -8254,6 +8257,10 @@ export function createContainer(
     configs: supportAiConfigs,
     jobs: supportAiJobs,
     ids,
+    followup: {
+      messages: businessMessageRepository,
+      settings: new SettingsSupportAiToolSettings(settingsResolver),
+    },
   });
   const businessEscalation = new BusinessEscalationService({
     escalations: businessEscalationRepository,

@@ -106,7 +106,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   let outputs: Record<string, unknown>[];
   let calls: number;
   let flags: AutoContextFlags;
-  let tools: { actions: boolean; label: boolean; feedback: boolean };
+  let tools: { actions: boolean; label: boolean; feedback: boolean; followupInvite?: boolean };
   let trialEligible: boolean;
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
   let contextJson: string;
@@ -380,7 +380,15 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       messages: new DrizzleBusinessMessageRepository(c.database.db),
       control: c.businessConversations,
       transport,
-      autoMode: new SupportAutoEnqueuer({ configs, jobs, ids: c.ids }),
+      autoMode: new SupportAutoEnqueuer({
+        configs,
+        jobs,
+        ids: c.ids,
+        followup: {
+          messages: new DrizzleBusinessMessageRepository(c.database.db),
+          settings: { read: async () => tools },
+        },
+      }),
       templates: c.templateResolver,
       escalations: new DrizzleBusinessEscalationRepository(c.database.db),
       uow: c.uow,
@@ -435,6 +443,79 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   });
 
   // --- get_subscription_link ----------------------------------------------------------------
+
+  it('invites a bare Business follow-up without sending another request to a provider', async () => {
+    tools = { ...tools, followupInvite: true };
+    const id = await turn('ممنون، یه سؤال دیگه دارم');
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent_clarifying']);
+    expect(transport.sent[0]?.text).toContain('سؤال بعدی‌تان را همین‌جا بپرسید');
+    expect(calls).toBe(0);
+    expect((await conversation(id)).state).toBe('AI_ACTIVE');
+  });
+
+  it('answers a stated Business follow-up after rejecting an incorrect silent response', async () => {
+    tools = { ...tools, followupInvite: true };
+    const connection = {
+      ...reply,
+      topic: 'CONNECTION_TROUBLESHOOTING',
+      replyText: 'برای شروع نام برنامه و متن خطا را بگویید.',
+      factRefs: [],
+    };
+    const id = await turn(
+      'یه سؤال دیگه: چرا برنامه خطای اتصال می‌دهد؟',
+      {
+        ...connection,
+        decision: 'NO_ACTION',
+        replyText: '',
+      },
+      connection,
+    );
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent']);
+    expect(transport.sent[0]?.text).toContain(connection.replyText);
+    expect(calls).toBe(2);
+  });
+
+  it('answers the next Business turn and supersedes an invitation still waiting for dispatch', async () => {
+    tools = { ...tools, followupInvite: true };
+    const id = await turn('یه سؤال دیگه دارم');
+    const answer = {
+      ...reply,
+      topic: 'CONNECTION_TROUBLESHOOTING',
+      factRefs: [],
+      replyText: 'لطفاً متن خطای اتصال را بنویسید.',
+    };
+    await turn(
+      'چرا برنامه خطای اتصال می‌دهد؟',
+      {
+        ...answer,
+        decision: 'NO_ACTION',
+        replyText: '',
+      },
+      answer,
+    );
+    await deliver();
+
+    expect(await outcomes(id)).toEqual(['sent_clarifying', 'sent']);
+    expect(transport.sent).toHaveLength(1);
+    expect(transport.sent[0]?.text).toContain(answer.replyText);
+    expect(transport.sent[0]?.text).not.toContain('سؤال بعدی‌تان را همین‌جا بپرسید');
+    expect(calls).toBe(2);
+  });
+
+  it('supersedes a queued Business invitation when its feature switch is turned off', async () => {
+    tools = { ...tools, followupInvite: true };
+    await turn('یه سؤال دیگه دارم');
+    tools = { ...tools, followupInvite: false };
+
+    const delivery = await deliver();
+    expect(delivery.superseded).toBe(1);
+    expect(transport.sent).toEqual([]);
+    expect(calls).toBe(0);
+  });
 
   it('sends a linked customer their own link, logged by service username, with the human and 👍/👎 buttons bound to the row', async () => {
     const service = await liveService();
@@ -654,6 +735,47 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
 
   // --- check-before-handoff («paid but not received») -------------------------------------
 
+  it.each([
+    'پرداخت کردم ولی سرویس نیومد، لطفاً به کارشناس وصلم کنید',
+    'پرداخت کردم ولی سرویس نیومد پشتیبان انسانی می‌خوام',
+    'پرداخت کردم و سرویس نیومد\nپشتیبان انسانی می‌خوام',
+    'پرداخت کردم ولی سرویس نیومد\nلطفا به کارشناس\nوصلم کنید',
+    'یه آدم واقعی می‌خوام، پول دادم و سرویس نیومده',
+  ])(
+    'honors an explicit human request before automated payment investigation (%s)',
+    async (text) => {
+      const service = await liveService();
+      await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+
+      const id = await turn(text);
+      await deliver();
+
+      expect(await autoJobs(id)).toMatchObject([
+        { outcome: 'guard_human_requested', handoff_reason: 'HUMAN_REQUESTED', tool_action: null },
+      ]);
+      expect(await conversation(id)).toMatchObject({
+        state: 'HANDOFF_REQUIRED',
+        handoffKind: 'HARD',
+      });
+      expect(transport.sent.every((message) => !message.text.includes(service.url))).toBe(true);
+      expect(calls).toBe(0);
+    },
+  );
+
+  it('continues normal troubleshooting when a customer declines a human transfer', async () => {
+    const id = await turn('نمی‌خوام به کارشناس وصلم کنید، فقط بگید چطور کانفیگ رو وارد کنم', {
+      ...reply,
+      decision: 'ASK_CLARIFYING_QUESTION',
+      topic: 'CONNECTION_TROUBLESHOOTING',
+      factRefs: [],
+      replyText: 'برای اتصال از کدام برنامه استفاده می‌کنید؟',
+    });
+
+    expect(await outcomes(id)).toEqual(['sent_clarifying']);
+    expect(await conversation(id)).toMatchObject({ state: 'AI_ACTIVE' });
+    expect(calls).toBe(1);
+  });
+
   it('under review: the facts in ONE message (the handoff’s notice), then a HARD handoff with the Persian summary', async () => {
     await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
     const id = await turn('پرداخت کردم ولی هنوز سرویس نیومد');
@@ -722,6 +844,28 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect((await conversation(id)).handoffKind).toBe('HARD');
     expect((await lastEscalation(id))?.summary).toContain('DKV34567');
     expect((await lastEscalation(id))?.summary).toContain('تأیید نکرد');
+  });
+
+  it('passes verified evidence to a requested human during an open payment check', async () => {
+    const service = await liveService();
+    await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV34567' });
+    const id = await turn('پرداخت کردم ولی نیومد');
+    await deliver();
+    const sentBeforeHandoff = transport.sent.length;
+
+    await turn('I need a human agent.');
+    await deliver();
+
+    expect(await autoJobs(id)).toMatchObject([
+      { outcome: 'sent_payment_delivered' },
+      { outcome: 'guard_human_requested', handoff_reason: 'HUMAN_REQUESTED' },
+    ]);
+    expect((await conversation(id)).handoffKind).toBe('HARD');
+    expect((await lastEscalation(id))?.summary).toContain('DKV34567');
+    expect(
+      transport.sent.slice(sentBeforeHandoff).every((item) => !item.text.includes(service.url)),
+    ).toBe(true);
+    expect(calls).toBe(0);
   });
 
   it('nothing found: ONE question; the answer goes to a person, HARD, and no second question', async () => {

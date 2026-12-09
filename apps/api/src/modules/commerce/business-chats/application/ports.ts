@@ -696,7 +696,11 @@ export interface InboundAutoTrigger {
 
 /** Whether a tenant's mode currently allows an AUTO row to be sent (read at the final check). */
 export interface AutoReplyModeReader {
-  autoReplyEnabled(scope: ScopeContext, tx: unknown): Promise<boolean>;
+  autoReplyEnabled(
+    scope: ScopeContext,
+    tx: unknown,
+    row?: BusinessOutboundRecord,
+  ): Promise<boolean>;
 }
 
 /** What a handoff carries beyond its reason: the AI's note, when the AI produced one. */
