@@ -497,7 +497,6 @@ async function currentTurn(
     : null;
 }
 
-
 async function ownedService(
   tx: TransactionScope,
   tenantId: string,
