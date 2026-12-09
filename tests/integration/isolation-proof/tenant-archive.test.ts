@@ -32,7 +32,11 @@ import {
   type TenantArchiveEngineDeps,
 } from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-engine';
 import { decodeCopyLine } from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-copy';
-import { exportTenant } from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-export';
+import {
+  exportTenant,
+  migrationHead,
+} from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-export';
+import { archiveExportMigrations } from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-export-migrations';
 import {
   canonicalDigests,
   compareArchiveHead,
@@ -1183,6 +1187,62 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
     // pin the test to being the last one.
     expect(last.tag).toMatch(/^\d{4}_/);
     expect(expected.some((m) => /_tenant_archive$/.test(m.tag))).toBe(true);
+  });
+
+  it('names the reviewed forward export ledger while preserving restore and divergence guards', async () => {
+    const folder = migrationsFolder();
+    const expected = expectedMigrations(folder);
+    const baseline = expected.filter((migration) => Number(migration.tag.slice(0, 4)) <= 369);
+    const future = archiveExportMigrations(baseline)[baseline.length];
+    expect(future?.tag).toBe('0370_ticket_reply_intent_shadow');
+    const rollbackFolder = await mkdtemp(join(root, 'export-rollback-'));
+    await mkdir(join(rollbackFolder, 'meta'));
+    await writeFile(
+      join(rollbackFolder, 'meta', '_journal.json'),
+      JSON.stringify({ entries: baseline }),
+    );
+    await Promise.all(
+      baseline.map(({ tag }) =>
+        copyFile(join(folder, `${tag}.sql`), join(rollbackFolder, `${tag}.sql`)),
+      ),
+    );
+
+    const rollback = new Error('roll back synthetic ledger updates');
+    await expect(
+      target.owner.db.transaction(async (tx) => {
+        await tx.execute(
+          sql`DELETE FROM drizzle.__drizzle_migrations WHERE created_at > ${baseline.at(-1)!.when}`,
+        );
+        await tx.execute(
+          sql`INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES (${future!.hash}, ${future!.when})`,
+        );
+        const actual = await migrationHead(tx, rollbackFolder);
+        expect(actual).toEqual({
+          count: baseline.length + 1,
+          lastTag: future!.tag,
+          lastHash: future!.hash,
+          lastWhen: future!.when,
+        });
+        expect(compareArchiveHead(actual, baseline)).toBe('NEWER');
+
+        await tx.execute(
+          sql`UPDATE drizzle.__drizzle_migrations SET hash = ${'d'.repeat(64)} WHERE created_at = ${future!.when}`,
+        );
+        await expect(migrationHead(tx, rollbackFolder)).rejects.toMatchObject({
+          code: TENANT_ARCHIVE_ERROR_CODES.HEAD_DIVERGED,
+        });
+        await tx.execute(
+          sql`UPDATE drizzle.__drizzle_migrations SET hash = ${future!.hash} WHERE created_at = ${future!.when}`,
+        );
+        await tx.execute(
+          sql`DELETE FROM drizzle.__drizzle_migrations WHERE created_at = ${baseline.at(-2)!.when}`,
+        );
+        await expect(migrationHead(tx, rollbackFolder)).rejects.toMatchObject({
+          code: TENANT_ARCHIVE_ERROR_CODES.HEAD_DIVERGED,
+        });
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
   });
 
   describe('across releases', () => {

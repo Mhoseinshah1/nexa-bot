@@ -34,6 +34,7 @@ import {
   tenantLoadOrder,
   type SqlExecutor,
 } from './tenant-archive-copy.js';
+import { archiveExportMigrations } from './tenant-archive-export-migrations.js';
 import { resealRow, secretSlots } from './tenant-archive-secrets.js';
 
 /**
@@ -130,9 +131,8 @@ async function hostFacts(input: TenantExportInput): Promise<HostFacts> {
 }
 
 /**
- * The applied migration head, as `migration-state.ts` reads the ledger: the newest applied
- * migration, named by this release's journal. A ledger whose newest entry the journal does not
- * name (a newer or diverged database) is refused: the manifest would not say what it is.
+ * The ledger must be a prefix of the release journal and its reviewed export-only rollout tail.
+ * The manifest always identifies the actual applied head. Restore still uses its own journal.
  */
 export async function migrationHead(
   executor: SqlExecutor,
@@ -142,16 +142,16 @@ export async function migrationHead(
     executor,
     sql`SELECT hash, created_at::text AS created_at FROM drizzle.__drizzle_migrations ORDER BY created_at`,
   );
-  const last = applied.at(-1);
-  const expected = expectedMigrations(folder);
-  const named =
-    last === undefined
-      ? undefined
-      : expected.find((m) => m.when === Number(last.created_at) && m.hash === last.hash);
-  if (last === undefined || named === undefined) {
+  const expected = archiveExportMigrations(expectedMigrations(folder));
+  const named = expected[applied.length - 1];
+  const diverged = applied.some((row, index) => {
+    const entry = expected[index];
+    return entry === undefined || entry.when !== Number(row.created_at) || entry.hash !== row.hash;
+  });
+  if (named === undefined || diverged) {
     throw refuse(
       TENANT_ARCHIVE_ERROR_CODES.HEAD_DIVERGED,
-      "The database's migration head is not one this release's journal names.",
+      "The database's migration ledger does not match this release's approved export history.",
     );
   }
   return {

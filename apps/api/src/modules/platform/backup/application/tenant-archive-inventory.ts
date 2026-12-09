@@ -32,6 +32,7 @@ export const SUPPORT_AI_ARCHIVE_RESERVATIONS = {
     'short-lived support observations and selection challenges',
   ],
   support_ai_image_notes: ['NEVER', 'short-lived descriptions of customer images'],
+  support_knowledge_generations: ['NEVER', 'installation-local cache invalidation cursors'],
 } as const satisfies Record<string, readonly [Exclude<TenantArchiveClass, 'TENANT'>, string]>;
 
 function supportAiArchiveReservation(table: string) {
