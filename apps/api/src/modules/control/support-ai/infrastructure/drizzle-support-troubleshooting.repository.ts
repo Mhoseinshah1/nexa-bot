@@ -692,7 +692,12 @@ export class DrizzleSupportTroubleshootingRepository {
       ...observed,
       customerTurn: source,
       ownedServiceChoices: kind,
-      shadowAssessment: { account, next: question },
+      shadowAssessment: {
+        // Preserve the deployed evidence vocabulary. The local absence signal
+        // selects account review, and historical readers still see the full turn.
+        account: account === 'MISSING_ON_PANEL' ? 'UNKNOWN_USAGE' : account,
+        next: question,
+      },
     });
     if (!parsed.success) return false;
     await this.writeEpisode(episode, { evidence: parsed.data, lastActivityAt: now }, tx);

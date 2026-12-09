@@ -138,7 +138,7 @@ describe('durable troubleshooting service selection', () => {
       missing: true,
       usageAge: 1,
       maxAge: 5,
-      account: 'MISSING_ON_PANEL',
+      account: 'UNKNOWN_USAGE',
       question: 'ACCOUNT',
     },
     {

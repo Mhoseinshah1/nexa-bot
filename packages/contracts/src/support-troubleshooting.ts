@@ -55,7 +55,6 @@ export const supportTroubleshootingEvidenceSchema = z
           'NO_SELECTION',
           'CURRENT_ACCOUNT',
           'UNKNOWN_USAGE',
-          'MISSING_ON_PANEL',
           'EXPIRED',
           'EXHAUSTED',
           'SUSPENDED',
