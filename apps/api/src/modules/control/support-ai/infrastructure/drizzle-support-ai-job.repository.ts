@@ -15,6 +15,7 @@ import {
   type SupportAiJobKind,
   type SupportAiJobState,
   type SupportAiProvider,
+  type SupportKnowledgeVersionRef,
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
@@ -57,6 +58,7 @@ export interface SupportAiJobRecord {
   readonly factLabels: readonly string[];
   /** D3: the knowledge entries the draft cited, by title; empty for none. */
   readonly knowledgeLabels: readonly string[];
+  readonly reviewDueKnowledge?: true;
   readonly provider: SupportAiProvider | null;
   readonly model: string | null;
   readonly sentOutboundId: string | null;
@@ -107,6 +109,7 @@ function toRecord(row: Row): SupportAiJobRecord {
     suggestedReply: row.suggestedReply,
     factLabels: row.factLabels ?? [],
     knowledgeLabels: row.knowledgeLabels ?? [],
+    ...(row.reviewDueKnowledge === true ? { reviewDueKnowledge: true as const } : {}),
     provider: row.provider as SupportAiProvider | null,
     model: row.model,
     sentOutboundId: row.sentOutboundId,
@@ -532,12 +535,14 @@ export class DrizzleSupportAiJobRepository {
     scope: ScopeContext,
     outboundId: string,
     tx?: unknown,
+    jobId?: string,
   ): Promise<{
     readonly id: string;
     readonly outcome: string | null;
     readonly topic: string | null;
     readonly intent: string | null;
     readonly summary: string | null;
+    readonly knowledgeVersions?: unknown;
   } | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await exec(this.db, tx)
@@ -547,6 +552,7 @@ export class DrizzleSupportAiJobRepository {
         topic: supportAiJobs.topic,
         intent: supportAiJobs.intent,
         summary: supportAiJobs.summary,
+        knowledgeVersions: supportAiJobs.knowledgeVersions,
       })
       .from(supportAiJobs)
       .where(
@@ -554,6 +560,7 @@ export class DrizzleSupportAiJobRepository {
           eq(supportAiJobs.tenantId, tenantId),
           eq(supportAiJobs.kind, 'AUTO_DECISION'),
           eq(supportAiJobs.sentOutboundId, outboundId),
+          jobId === undefined ? undefined : eq(supportAiJobs.id, jobId),
         ),
       )
       .limit(1);
@@ -889,6 +896,7 @@ export class DrizzleSupportAiJobRepository {
       readonly failureClass?: SupportAiFailureClass | null;
       /** A8 review N2: the titles the decision cited (`resolveKnowledgeLabels`), as Assist records. */
       readonly knowledgeLabels?: readonly string[];
+      readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
       /** Phase 4 PR-3: the tool this job used or asked for (the tool-call limit's count). */
       readonly toolAction?: Exclude<SupportAiActionKind, 'NONE'> | null;
       readonly now: Date;
@@ -921,6 +929,7 @@ export class DrizzleSupportAiJobRepository {
         provider: result.provider ?? null,
         model: result.model?.slice(0, 128) ?? null,
         sentOutboundId: result.sentOutboundId ?? null,
+        knowledgeVersions: result.knowledgeVersions ?? null,
         toolAction: result.toolAction ?? null,
         failureCode: result.state === 'SENT' ? null : result.outcome,
         failureClass: result.state === 'SENT' ? null : (result.failureClass ?? null),
@@ -1041,6 +1050,7 @@ export class DrizzleSupportAiJobRepository {
       readonly factLabels: readonly string[];
       /** D3: resolved knowledge citations; omitted is none. */
       readonly knowledgeLabels?: readonly string[];
+      readonly reviewDueKnowledge?: boolean;
       readonly provider: SupportAiProvider;
       readonly model: string;
       /** TB6: images the answering model was given, and images it did not see. */
@@ -1067,6 +1077,7 @@ export class DrizzleSupportAiJobRepository {
         factRefs: [...result.decision.factRefs],
         factLabels: [...result.factLabels],
         knowledgeLabels: [...(result.knowledgeLabels ?? [])],
+        reviewDueKnowledge: result.reviewDueKnowledge === true ? true : null,
         provider: result.provider,
         model: result.model.slice(0, 128),
         imagesSeen: result.imagesSeen,
@@ -1371,6 +1382,7 @@ export class DrizzleSupportAiJobRepository {
         factLabels: [],
         knowledgeLabels: [],
         textPurgedAt: now,
+        reviewDueKnowledge: null,
         updatedAt: now,
       })
       .where(and(eq(supportAiJobs.tenantId, tenantId), inArray(supportAiJobs.id, due)))

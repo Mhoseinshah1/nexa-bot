@@ -151,6 +151,7 @@ describe('the tenant archive inventory', () => {
     expect(tenantArchiveClassOf('support_ai_budget_reservations')).toBe('NEVER');
     // A model description is temporary customer content, scoped to a message version.
     expect(tenantArchiveClassOf('support_ai_image_notes')).toBe('NEVER');
+    expect(tenantArchiveClassOf('support_knowledge_generations')).toBe('NEVER');
   });
 
   it('keeps the foreign-key graph among TENANT tables acyclic apart from self-references', () => {

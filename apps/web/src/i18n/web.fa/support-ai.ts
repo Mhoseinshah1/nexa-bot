@@ -459,6 +459,12 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sk_review_changed':
     'نسخهٔ بعضی مقاله‌ها تغییر کرده است. پیش از انتشار، نسخهٔ تازه را دوباره انتخاب و بازبینی کنید.',
   'web.sk_review_retry_failed': 'تلاش دوباره فقط برای موارد ناموفق',
+  'web.sk_review_due': 'نیازمند بازبینی',
+  'web.assist_knowledge_review_due':
+    'بعضی منابع این پیش‌نویس نیازمند بازبینی‌اند. پیش از ارسال، درستی آن‌ها را بررسی کنید.',
+  'web.sk_confirm_review': 'بازبینی درستی مقاله',
+  'web.sk_last_review': 'آخرین بازبینی',
+  'web.sk_still_correct': 'محتوای این نسخه همچنان درست است',
   'web.sk_review_cancel_remaining': 'توقف بعد از درخواست جاری',
   'web.sk_review_progress': 'تعداد درخواست‌های انجام‌شده',
   'web.sk_draft_reviewed': 'این پیش‌نویس را برای انتشار انتخاب می‌کنم',

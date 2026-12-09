@@ -1,4 +1,18 @@
 import { z } from 'zod';
+
+export const supportKnowledgeVersionRefsSchema = z
+  .array(
+    z
+      .object({
+        source: z.enum(['KNOWLEDGE', 'FAQ']),
+        // PostgreSQL UUID accepts imported IDs without RFC version or variant bits.
+        id: z.string().regex(/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/iu),
+        version: z.number().int().nonnegative(),
+      })
+      .strict(),
+  )
+  .max(8);
+export type SupportKnowledgeVersionRef = z.infer<typeof supportKnowledgeVersionRefsSchema>[number];
 import { SUPPORT_AI_CONFIDENCES, SUPPORT_AI_PROVIDERS } from './support-ai.js';
 
 /**
@@ -273,6 +287,8 @@ export const supportKnowledgeArticleViewSchema = z.object({
   /** The current published revision; 0 for a draft never published. */
   revision: z.number().int().min(0),
   version: z.number().int().min(1),
+  reviewedAt: z.iso.datetime().optional(),
+  reviewDue: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -349,6 +365,7 @@ export const SUPPORT_KNOWLEDGE_ROUTES = {
   article: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}`,
   revisions: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/revisions`,
   publish: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/publish`,
+  review: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/review`,
   retire: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/retire`,
   enabled: (id: string) => `/support-knowledge/articles/${encodeURIComponent(id)}/enabled`,
   candidates: '/support-knowledge/candidates',

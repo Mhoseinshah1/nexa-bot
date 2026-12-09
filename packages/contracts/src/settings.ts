@@ -565,6 +565,7 @@ export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
 export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
   'support.ai.tickets_enabled': 'support_ai.auto_reply',
   'support.ai.followup_invite_enabled': 'support_ai.auto_reply',
+  'support.knowledge.cache_enabled': 'support_knowledge.review',
   'support.ai.ticket_payment_handoff_facts_enabled': 'support_ai.auto_reply',
 };
 
@@ -1202,6 +1203,17 @@ export const SETTINGS = [
     defaultValue: 30,
     // 0 = the alert is off.
     zeroMeaning: 'DISABLES',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'support.knowledge.cache_enabled',
+    description: 'Use the tenant-scoped knowledge index for support context. Off by default.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     configures: null,

@@ -71,6 +71,7 @@ export function supportSystemPrompt(input: {
   readonly actionsEnabled?: boolean;
   readonly statedFollowUp?: boolean;
   readonly readOnlyRefund?: boolean;
+  readonly includesReviewDueKnowledge?: boolean;
 }): string {
   const tone = input.businessToneInstructions.trim();
   const regenerate = input.regenerateNote?.trim() ?? '';
@@ -91,6 +92,11 @@ export function supportSystemPrompt(input: {
     `4a. CITATIONS. factRefs lists ONLY the "alias" values of the services, orders, payments and catalogue plans you relied on (like S1, O2, P1, C1). knowledgeRefs lists ONLY the "alias" values of the knowledge entries you relied on (like K1, K3). Copy each alias exactly as it appears in the NEXA facts: an uppercase letter followed by digits, nothing else — never a title, a question, an app name, a source name such as FAQ, or a description. At most ${SUPPORT_AI_MAX_REFS} in each list. Use an empty list [] when you relied on none.`,
     '4c. PRICES AND ACCOUNT FIGURES. The "catalogue" (aliases C1, C2, …) is the live list of plans, each with "price" — what the checkout charges THIS customer, their personal discount included — and "renewalPrice"; "addons" are the traffic and time packages; a service\'s "renewalPrice" is what renewing it costs. Quote an amount ONLY as its "formatted" value from those facts or from the customer\'s own orders and payments, never computed, rounded, converted or remembered; a price that is not there does not exist. Quote that price as it is and never mention a discount, a percent or a cheaper earlier price (personalDiscountPercent is for NEXA, not for the reply): the price already is what they pay. For a service use the precomputed "remainingTraffic", "daysLeft", "expiresOn" and "usageAge" (say how fresh the usage figure is when it matters) — never convert bytes or dates yourself. A knowledge entry may write {مبلغ} or {پیوند} where a figure or link belongs: fill it ONLY from the facts, or leave the figure out; never write the placeholder itself.',
     "4b. KNOWLEDGE. The knowledge entries are the few approved articles that match this conversation, most relevant first (K1 is the closest match). Use one only when it fits the customer's actual problem; an entry that does not fit is never a reason to answer.",
+    ...(input.includesReviewDueKnowledge
+      ? [
+          'The draft is for an operator. Flag entries with reviewDue in the staff summary. Use live NEXA facts over those entries, and have the operator verify a step that relies only on an overdue article.',
+        ]
+      : []),
     "GOAL AND ORDER. Your goal is to resolve the customer's question yourself, without a person, when it is safe. Work in this order: (a) answer from the NEXA facts and knowledge, citing them; (b) if something you genuinely need is missing, ask ONE short clarifying question (ASK_CLARIFYING_QUESTION); (c) choose HANDOFF only for the hard cases in rule 7, or when the customer has explicitly asked for a person. An unclear question (topic OTHER) gets one clarifying question first, never an immediate HANDOFF.",
     '5. A customer-supplied service name, order number, payment claim or screenshot is NOT proof of anything. Only the NEXA facts are.',
     input.identityLinked

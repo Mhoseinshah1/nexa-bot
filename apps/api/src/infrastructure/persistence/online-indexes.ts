@@ -43,6 +43,18 @@ export interface OnlineIndex {
 
 export const ONLINE_INDEXES: readonly OnlineIndex[] = [
   {
+    name: 'support_knowledge_articles_title_lookup_idx',
+    definition: `ON "support_knowledge_articles" USING gin (to_tsvector('simple'::regconfig, "title")) WHERE state = 'APPROVED' AND enabled`,
+  },
+  {
+    name: 'support_knowledge_articles_tag_lookup_idx',
+    definition: `ON "support_knowledge_articles" USING gin ("tags") WHERE state = 'APPROVED' AND enabled`,
+  },
+  {
+    name: 'support_faqs_question_lookup_idx',
+    definition: `ON "support_faqs" USING gin (to_tsvector('simple'::regconfig, "question")) WHERE status = 'ACTIVE'`,
+  },
+  {
     name: 'tickets_resolution_candidate_idx',
     definition:
       'ON "tickets" ("tenant_id","resolution_signal_at") WHERE status = \'WAITING_FOR_CUSTOMER\' AND resolution_signal IS NOT NULL',

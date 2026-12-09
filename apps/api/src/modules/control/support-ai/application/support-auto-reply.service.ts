@@ -21,6 +21,7 @@ import {
   type SupportAiActionKind,
   type OperationalEventRecorder,
   type SupportAiAutoGuard,
+  type SupportKnowledgeVersionRef,
   type Clock,
   type IdGenerator,
   type Logger,
@@ -813,6 +814,16 @@ export class SupportAutoReplyService {
         return this.handOff(scope, job, fail('content', 'UNSUPPORTED_CONTENT'), null, null, images);
       }
       if (result.outcome.outcome !== 'OK' || result.step === null) {
+        if (result.exhausted === 'KNOWLEDGE_CHANGED') {
+          return this.handOff(
+            scope,
+            job,
+            failVerdict('grounding', 'INSUFFICIENT_GROUNDING'),
+            null,
+            null,
+            images,
+          );
+        }
         // A provider that refused or produced something unparseable is not "unavailable".
         const invalid =
           result.outcome.outcome === 'INVALID_OUTPUT' ||
@@ -1068,6 +1079,9 @@ export class SupportAutoReplyService {
           ...(context.knowledgeStillCurrent === undefined
             ? {}
             : { knowledgeStillCurrent: context.knowledgeStillCurrent }),
+          ...(context.knowledgeVersions === undefined
+            ? {}
+            : { knowledgeVersions: context.knowledgeVersions }),
           ...(message === null ? {} : { message }),
           ...(tool === null ? {} : { tool }),
         },
@@ -1255,6 +1269,7 @@ export class SupportAutoReplyService {
       readonly tool?: PreparedTool;
       readonly followupInvite?: boolean;
       readonly knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
+      readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
     } = {
       link: null,
       citedLabels: [],
@@ -1521,6 +1536,8 @@ export class SupportAutoReplyService {
           model: produced?.model ?? null,
           sentOutboundId: queued.row.id,
           knowledgeLabels,
+          knowledgeVersions:
+            extra.tool?.toolAction === 'PAYMENT_STATUS' ? null : (extra.knowledgeVersions ?? null),
           toolAction: extra.tool?.toolAction ?? null,
           now,
         },

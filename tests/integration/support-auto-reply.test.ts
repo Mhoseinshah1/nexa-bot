@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_AUTO_STALE_SECONDS,
@@ -134,6 +134,9 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
   /** The knowledge aliases (`K…`) the scripted context carries, as the real source builds them. */
   let knowledgeAliases: Map<string, string>;
   let knowledgeStillCurrent: ((tx?: unknown) => Promise<boolean>) | undefined;
+  let knowledgeVersions: Awaited<
+    ReturnType<TestContext['container']['supportContext']['build']>
+  >['knowledgeVersions'];
   let offset: number;
   // TB6: what the image source returns, whether a configured step can see, and whether the
   // step that answered was actually given the images.
@@ -333,6 +336,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     offset = 0;
     knowledgeAliases = new Map([['K1', 'خطای اتصال در Sing-box']]);
     knowledgeStillCurrent = undefined;
+    knowledgeVersions = undefined;
     flags = {
       identityLinked: true,
       customerBlocked: false,
@@ -393,6 +397,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
             aliases: new Map([['S1', 'سرویس user123']]),
             knowledgeAliases,
             ...(knowledgeStillCurrent === undefined ? {} : { knowledgeStillCurrent }),
+            ...(knowledgeVersions === undefined ? {} : { knowledgeVersions }),
             linked: flags.identityLinked,
             flags,
             unreconciledAliases,
@@ -430,6 +435,10 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       control: c.businessConversations,
       transport,
       autoMode: new SupportAutoEnqueuer({ configs, jobs, ids: c.ids }),
+      autoKnowledgeStillCurrent: async (scope, row, tx) => {
+        const saved = await jobs.autoJobOfOutbound(scope, row.id, tx);
+        return c.supportContext.queuedKnowledgeStillCurrent(tenantA, saved?.knowledgeVersions, tx);
+      },
       templates: c.templateResolver,
       escalations: new DrizzleBusinessEscalationRepository(c.database.db),
       uow: c.uow,
@@ -1125,6 +1134,90 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     ]);
     expect(await autoRows(first.conversationId)).toEqual([]);
     expect(transport.sent).toEqual([]);
+  });
+
+  it('supersedes the queued Business reply at the send stamp when its article is retired', async () => {
+    const c = ctx.container;
+    const article = await c.supportKnowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('stamp-article'),
+      content: {
+        title: 'خطای اتصال در Sing-box',
+        body: grounded.replyText,
+        category: 'CONNECTION',
+        tags: ['Sing-box'],
+      },
+      publish: true,
+    });
+    const snapshot = await c.supportContext.build(tenantA, null, { query: article.title });
+    knowledgeStillCurrent = snapshot.knowledgeStillCurrent;
+    knowledgeVersions = snapshot.knowledgeVersions;
+    expect(knowledgeVersions).toContainEqual({
+      source: 'KNOWLEDGE',
+      id: article.id,
+      version: article.version,
+    });
+    next = {
+      outcome: 'OK',
+      output: { ...grounded, knowledgeRefs: ['K1'] },
+      usage: { inputTokens: 1, outputTokens: 1 },
+      model: 'gpt-5.5',
+    };
+    const first = await record(message());
+    await tick();
+    const [queued] = await autoRows(first.conversationId);
+    expect(queued).toMatchObject({ state: 'PENDING' });
+    expect((await jobs.autoJobOfOutbound(scopeA, queued!.id))?.knowledgeVersions).toEqual(
+      knowledgeVersions,
+    );
+    await c.supportKnowledge.retireArticle(tenantA, owner, article.id, {
+      idempotencyKey: key('retire-before-stamp'),
+      expectedVersion: article.version,
+    });
+    c.setInstallationTenant(tenantA.tenantId);
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 910,
+      sentAt: null,
+    });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send.mock.calls.map(([, , message]) => message.text)).not.toContain(
+        grounded.replyText,
+      );
+    } finally {
+      send.mockRestore();
+    }
+    const stamp = await db().execute(
+      sql`SELECT state, failure_code, send_started_at FROM business_outbound_messages WHERE id = ${queued!.id}`,
+    );
+    expect(stamp.rows).toEqual([
+      { state: 'SUPERSEDED', failure_code: 'support_ai.knowledge_changed', send_started_at: null },
+    ]);
+    expect((await conversation(first.conversationId)).handoffReason).toBe('INSUFFICIENT_GROUNDING');
+  });
+
+  it('supersedes a reserved Business reply at the send stamp when its job is absent', async () => {
+    const c = ctx.container;
+    const first = await record(message());
+    await tick();
+    const [queued] = await autoRows(first.conversationId);
+    expect(queued).toMatchObject({ state: 'PENDING' });
+    await db().execute(
+      sql`DELETE FROM support_ai_jobs WHERE id = ${(await jobs.autoJobOfOutbound(scopeA, queued!.id))!.id}`,
+    );
+    c.setInstallationTenant(tenantA.tenantId);
+    const send = vi
+      .spyOn(c.businessTransport, 'sendText')
+      .mockResolvedValue({ outcome: 'DELIVERED', messageId: 911, sentAt: null });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send.mock.calls).toEqual([]);
+      expect(await autoRows(first.conversationId)).toMatchObject([
+        { state: 'SUPERSEDED', failure_code: 'support_ai.knowledge_changed' },
+      ]);
+    } finally {
+      send.mockRestore();
+    }
   });
 
   // Agent audit D6: a connection without the reply right never gets a transcript sent to a

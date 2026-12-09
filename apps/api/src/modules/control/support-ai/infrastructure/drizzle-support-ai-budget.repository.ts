@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import type { TenantContext } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import {
@@ -79,28 +79,30 @@ export class DrizzleSupportAiBudgetRepository {
               throw new BudgetReconciliationRequired();
 
             const table = supportAiBudgetPeriods;
-            for (const [index, period] of periods.entries()) {
-              await tx
-                .insert(table)
-                .values({ ...period, capMicros: caps[index] ?? null })
-                .onConflictDoNothing();
-              const held = await tx
-                .update(table)
-                .set({
-                  reservedMicros: sql`${table.reservedMicros} + ${reservation.reservedMicros}::bigint`,
-                })
-                .where(
-                  and(
-                    periodMatches(period),
-                    sql`
+            await tx
+              .insert(table)
+              .values(
+                periods.map((period, index) => ({ ...period, capMicros: caps[index] ?? null })),
+              )
+              .onConflictDoNothing();
+            // Admission, settlement, and reconciliation share the control lock. Update
+            // all four periods together and roll back the reservation if any cap refuses it.
+            const held = await tx
+              .update(table)
+              .set({
+                reservedMicros: sql`${table.reservedMicros} + ${reservation.reservedMicros}::bigint`,
+              })
+              .where(
+                and(
+                  or(...periods.map(periodMatches)),
+                  sql`
                   (${table.capMicros} IS NULL OR
                   ${table.spentMicros} + ${table.reservedMicros} + ${reservation.reservedMicros}::bigint <= ${table.capMicros})
               `,
-                  ),
-                )
-                .returning({ scopeKey: table.scopeKey });
-              if (held.length !== 1) throw new BudgetCapacityExceeded();
-            }
+                ),
+              )
+              .returning({ scopeKey: table.scopeKey });
+            if (held.length !== periods.length) throw new BudgetCapacityExceeded();
             return 'RESERVED';
           }),
       );
@@ -178,18 +180,17 @@ export class DrizzleSupportAiBudgetRepository {
         .where(eq(supportAiBudgetControl.singleton, true));
     }
     const table = supportAiBudgetPeriods;
-    for (const period of budgetPeriodsOf(held.tenantId, held)) {
-      const changed = await tx
-        .update(table)
-        .set({
-          reservedMicros: sql`${table.reservedMicros} - ${releasedMicros}::bigint`,
-          spentMicros: sql`${table.spentMicros} + ${spendChangeMicros}::bigint`,
-        })
-        .where(periodMatches(period))
-        .returning({ scopeKey: table.scopeKey });
-      if (changed.length !== 1)
-        throw new Error('Support AI budget period missing during settlement.');
-    }
+    const periods = budgetPeriodsOf(held.tenantId, held);
+    const changed = await tx
+      .update(table)
+      .set({
+        reservedMicros: sql`${table.reservedMicros} - ${releasedMicros}::bigint`,
+        spentMicros: sql`${table.spentMicros} + ${spendChangeMicros}::bigint`,
+      })
+      .where(or(...periods.map(periodMatches)))
+      .returning({ scopeKey: table.scopeKey });
+    if (changed.length !== periods.length)
+      throw new Error('Support AI budget period missing during settlement.');
     await tx
       .update(supportAiBudgetReservations)
       .set({ state: outcome.state, chargedMicros, completedAt: sql`statement_timestamp()` })
@@ -202,12 +203,16 @@ export class DrizzleSupportAiBudgetRepository {
 
   private async lockControl(tx: Transaction) {
     const table = supportAiBudgetControl;
+    const lock = () =>
+      tx
+        .select({ haltedAt: table.haltedAt })
+        .from(table)
+        .where(eq(table.singleton, true))
+        .for('update');
+    const [existing] = await lock();
+    if (existing !== undefined) return existing;
     await tx.insert(table).values({ singleton: true }).onConflictDoNothing();
-    const [control] = await tx
-      .select({ haltedAt: table.haltedAt })
-      .from(table)
-      .where(eq(table.singleton, true))
-      .for('update');
+    const [control] = await lock();
     if (control === undefined) throw new Error('Support AI budget admission control is missing.');
     return control;
   }

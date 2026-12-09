@@ -99,6 +99,7 @@ export interface SupportAiChainResult {
     /** TB6: an image was required and no usable step could see it; no step was called. */
     | 'NO_VISION_STEP'
     | 'LOCAL_EGRESS_REFUSED'
+    | 'KNOWLEDGE_CHANGED'
     | null;
   /** TB6: images the step that produced `outcome` was given (0 when it was text-only). */
   readonly imagesSent: number;
@@ -317,7 +318,7 @@ export class SupportAiChain {
           outcome: { outcome: 'TEMPORARY', code: 'support_ai.knowledge_changed' },
           step: null,
           attempts,
-          exhausted: 'LOCAL_EGRESS_REFUSED',
+          exhausted: 'KNOWLEDGE_CHANGED',
           imagesSent: 0,
           sight: NO_SIGHT,
         };

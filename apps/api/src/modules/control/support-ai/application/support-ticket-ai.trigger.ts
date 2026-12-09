@@ -32,6 +32,11 @@ export interface SupportTicketAiTriggerDeps {
   readonly resume: Pick<AutoResumePolicy, 'resumeAfterMinutes'>;
   readonly ids: IdGenerator;
   readonly clock: { now(): Date };
+  readonly queuedKnowledgeStillCurrent?: (
+    scope: TenantContext,
+    versions: unknown,
+    tx: unknown,
+  ) => Promise<boolean>;
   readonly paymentHandoffFacts?: (
     scope: TenantContext,
     ticket: TicketRecord,
@@ -116,7 +121,31 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
       hold?.state === 'HANDOFF_REQUIRED'
     )
       return false;
-    if (key?.[1] !== 'followup') return true;
+    if (key?.[1] !== 'followup') {
+      if (
+        job.knowledgeVersions == null ||
+        (await this.deps.queuedKnowledgeStillCurrent?.(scope, job.knowledgeVersions, tx)) === true
+      )
+        return true;
+      const activity = await this.deps.tickets.activity(scope, ticket.id, tx);
+      if (activity.newest?.id === message.id) {
+        const now = this.deps.clock.now();
+        await this.deps.tickets.writeHold(
+          scope,
+          {
+            ticketId: ticket.id,
+            state: 'HANDOFF_REQUIRED',
+            epoch: job.epoch + 1,
+            handoffKind: 'SOFT',
+            handoffReason: 'INSUFFICIENT_GROUNDING',
+            heldAt: now,
+          },
+          now,
+          tx,
+        );
+      }
+      return false;
+    }
     if (job.outcome !== 'sent_clarifying' || job.topic !== 'GREETING' || job.provider !== null)
       return false;
     const invitationEnabled = await this.deps.settings.valueOf<boolean>(

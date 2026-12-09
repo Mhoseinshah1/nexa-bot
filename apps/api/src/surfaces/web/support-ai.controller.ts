@@ -225,6 +225,7 @@ function draftView(job: SupportAiDraftRecord): SupportAiDraftView {
     ticketAction: job.ticketAction,
     factLabels: [...job.factLabels],
     knowledgeLabels: [...job.knowledgeLabels],
+    ...(job.reviewDueKnowledge === true ? { reviewDueKnowledge: true as const } : {}),
     provider: job.provider,
     model: job.model,
     imagesSeen: job.imagesSeen,
