@@ -1725,6 +1725,95 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       expect((await conversation(first.conversationId)).state).toBe('HANDOFF_REQUIRED');
     });
 
+    it('requeues an edited trigger only while its previous reply is unstamped', async () => {
+      const input = message();
+      const first = await record(input);
+      await tick();
+      expect(await autoRows(first.conversationId)).toMatchObject([{ state: 'PENDING' }]);
+      await recordEdit(input, 'اینترنت روی دستگاه جدیدم وصل نمی‌شود.');
+      expect(await autoJobs(first.conversationId)).toMatchObject([
+        { state: 'SENT' },
+        { state: 'QUEUED' },
+      ]);
+      await deliver();
+      expect(await autoRows(first.conversationId)).toMatchObject([
+        { state: 'SUPERSEDED', failure_code: 'support_ai.trigger_superseded' },
+      ]);
+      expect(transport.sent).toEqual([]);
+    });
+
+    it('does not requeue an edit after Telegram has already accepted its reply', async () => {
+      const input = message();
+      const first = await record(input);
+      await tick();
+      await deliver();
+      expect(await autoRows(first.conversationId)).toMatchObject([{ state: 'DELIVERED' }]);
+      await recordEdit(input, 'ویرایش توضیحات اتصال');
+      expect(await autoJobs(first.conversationId)).toMatchObject([{ state: 'SENT' }]);
+      expect(transport.sent).toHaveLength(1);
+    });
+
+    it('withholds an unstamped reply if deletion has already purged the source', async () => {
+      const input = message();
+      const first = await record(input);
+      await tick();
+      expect(await autoRows(first.conversationId)).toMatchObject([{ state: 'PENDING' }]);
+      expect(await recordDeletion([input.messageId])).toBe(1);
+      await deliver();
+      expect(await autoRows(first.conversationId)).toMatchObject([
+        { state: 'SUPERSEDED', failure_code: 'support_ai.trigger_superseded' },
+      ]);
+      expect(transport.sent).toEqual([]);
+    });
+
+    it('waits on the conversation lock before stamping a reply during deletion', async () => {
+      const input = message();
+      const first = await record(input);
+      await tick();
+      const markDeleted = DrizzleBusinessMessageRepository.prototype.markDeleted;
+      let purged!: () => void;
+      let release!: () => void;
+      const sourcePurged = new Promise<void>((resolve) => {
+        purged = resolve;
+      });
+      const finishDeletion = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const pause = vi.spyOn(DrizzleBusinessMessageRepository.prototype, 'markDeleted');
+      pause.mockImplementationOnce(async function (...args) {
+        const count = await markDeleted.apply(this, args);
+        purged();
+        await finishDeletion;
+        return count;
+      });
+      const deletion = recordDeletion([input.messageId]);
+      let delivery: ReturnType<typeof deliver> | undefined;
+      try {
+        await sourcePurged;
+        delivery = deliver();
+        await vi.waitFor(
+          async () => {
+            const { rows } = await db().execute(sql`
+            SELECT EXISTS (
+              SELECT 1 FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'
+                AND query ILIKE '%business_conversations%for update%'
+            ) AS waiting
+          `);
+            expect(rows).toEqual([{ waiting: true }]);
+          },
+          { timeout: 5_000, interval: 25 },
+        );
+      } finally {
+        release();
+        await deletion;
+        await delivery;
+        pause.mockRestore();
+      }
+      expect(await autoRows(first.conversationId)).toMatchObject([{ state: 'SUPERSEDED' }]);
+      expect(transport.sent).toEqual([]);
+    });
+
     it('nit: a trigger deleted before the job runs, or during its provider call, is never answered', async () => {
       const first = await record(message());
       await recordDeletion([messageSeq]);
