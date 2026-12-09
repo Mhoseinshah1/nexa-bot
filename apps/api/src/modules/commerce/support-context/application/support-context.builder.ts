@@ -173,7 +173,7 @@ export class SupportContextBuilder {
       alias: aliasFor('K', index),
       ...entry,
     }));
-    const supportAccounts = accounts.slice(0, 10).map((handle) => clip(handle, 64));
+    const supportAccounts = boundedSupportAccounts(accounts);
 
     if (customer === null) {
       const catalogue = await this.catalogueFor(scope, null, [], now);
@@ -291,16 +291,21 @@ export class SupportContextBuilder {
   /** Learning needs the scoped redaction inputs without loading knowledge or pricing. */
   async protectedValuesForCustomer(
     scope: TenantContext,
-    customerId: string,
+    customerId: string | null,
   ): Promise<readonly string[]> {
+    const accounts = boundedSupportAccounts(
+      await this.deps.settings.valueOf<readonly string[]>(scope, 'support.accounts'),
+    ).flatMap((handle) => [handle, handle.replace(/^@/u, '')]);
+    if (customerId === null) return accounts;
     const userId = customerId as UserId;
     const [customer, services, payments] = await Promise.all([
       this.deps.customers.findById(scope, userId),
       this.deps.services.supportServicesForCustomer(scope, userId, SUPPORT_CONTEXT_LIMITS.services),
       this.deps.reader.recentPayments(scope, userId, SUPPORT_CONTEXT_LIMITS.payments),
     ]);
-    if (customer === null) return [];
-    return redactionValues(customer, services, payments.protectedValues?.());
+    return customer === null
+      ? accounts
+      : [...accounts, ...redactionValues(customer, services, payments.protectedValues?.())];
   }
 
   /** Phase 4 PR-2: the live catalogue, or an empty one without a reader. */
@@ -354,6 +359,10 @@ export class SupportContextBuilder {
       },
     };
   }
+}
+
+function boundedSupportAccounts(accounts: readonly string[]): readonly string[] {
+  return accounts.slice(0, 10).map((handle) => clip(handle, 64));
 }
 
 function redactionValues(

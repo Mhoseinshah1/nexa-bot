@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_DEFAULT_CONFIG,
@@ -464,23 +464,101 @@ describe('controlled learning (TB8)', () => {
     expect(await knowledgeInContext(tenantA as never)).toEqual([]);
   });
 
-  it('passes scoped known values only to the egress guard and rejects them in a proposed lesson', async () => {
-    const secret = 'fixtureaccount72';
-    const fixtures = new AudienceFixtures(ctx, tenantA.tenantId);
-    const customer = await fixtures.customer({ telegramUserId: '7000001' });
-    await ctx.container.database.db.execute(
-      sql`UPDATE customers SET last_name = ${secret} WHERE id = ${customer}`,
-    );
+  it.each([
+    ['fixtureaccount72', 'fixture . account–۷۲'],
+    ['حسن زاده', 'حسن\u200Cزاده'],
+  ])(
+    'passes scoped known values only to the egress guard and rejects them in a proposed lesson (%s)',
+    async (secret, rendered) => {
+      const fixtures = new AudienceFixtures(ctx, tenantA.tenantId);
+      const customer = await fixtures.customer({ telegramUserId: '7000001' });
+      await ctx.container.database.db.execute(
+        sql`UPDATE customers SET last_name = ${secret} WHERE id = ${customer}`,
+      );
+      next = {
+        ...next,
+        output: { ...lesson, body: `هشدار: ${rendered}` },
+      } as SupportAiOutcome;
+
+      const { candidate } = await pendingCandidate();
+      expect(requests[0]?.protectedValues?.()).toContain(secret);
+      expect(JSON.stringify(requests[0])).not.toContain(secret);
+      expect(candidate).toMatchObject({ state: 'REJECTED', rejectReason: 'SENSITIVE_CONTENT' });
+      expect(JSON.stringify(candidate)).not.toContain(secret);
+      expect(JSON.stringify(candidate)).not.toContain(rendered);
+    },
+  );
+
+  it('screens configured support handles for an unlinked conversation', async () => {
+    const handle = 'fixtureNexaHelp';
+    await ctx.container.settingsService.set(tenantA, owner, {
+      idempotencyKey: key('accounts'),
+      key: 'support.accounts',
+      value: [`@${handle}`],
+      expectedVersion: null,
+    });
     next = {
       ...next,
-      output: { ...lesson, body: 'هشدار: fixture . account–۷۲' },
+      output: { ...lesson, body: `اطلاعات تماس: ${handle}` },
     } as SupportAiOutcome;
 
     const { candidate } = await pendingCandidate();
-    expect(requests[0]?.protectedValues?.()).toContain(secret);
-    expect(JSON.stringify(requests[0])).not.toContain(secret);
+    expect(requests[0]?.protectedValues?.()).toEqual(
+      expect.arrayContaining([`@${handle}`, handle]),
+    );
     expect(candidate).toMatchObject({ state: 'REJECTED', rejectReason: 'SENSITIVE_CONTENT' });
-    expect(JSON.stringify(candidate)).not.toMatch(/fixtureaccount|fixture \. account/u);
+    expect(JSON.stringify(candidate)).not.toContain(handle);
+  });
+
+  it('keeps a learning transcript tied to the identity captured before a concurrent link', async () => {
+    const c = ctx.container;
+    const chat = '7000007';
+    const lateText = 'lateFixtureAccount72';
+    const { conversationId } = await conversationWithReply(scopeA, BOT, support, chat, 'آزمایش');
+    await handBack(scopeA, support, conversationId);
+    const load = c.supportContext.protectedValuesForCustomer.bind(c.supportContext);
+    const observe = vi.spyOn(c.supportContext, 'protectedValuesForCustomer');
+    observe.mockImplementationOnce(async (scope, customerId) => {
+      expect(customerId).toBeNull();
+      const fixtures = new AudienceFixtures(ctx, tenantA.tenantId);
+      const customer = await fixtures.customer({ telegramUserId: chat });
+      await c.database.db.execute(
+        sql`UPDATE customers SET last_name = ${lateText} WHERE id = ${customer}`,
+      );
+      await c.businessConversations.recordMessage(scopeA, system(), {
+        idempotencyKey: key('msg'),
+        botInstanceId: BOT,
+        edited: false,
+        message: {
+          connectionId: `conn-${BOT}`,
+          chatId: chat,
+          chatType: 'private',
+          messageId: 32,
+          fromUserId: chat,
+          senderBusinessBotId: null,
+          isFromOffline: false,
+          sentAt: new Date(),
+          editedAt: null,
+          kind: 'TEXT',
+          text: lateText,
+          photo: null,
+        },
+      });
+      const current = await new DrizzleBusinessConversationRepository(c.database.db).findById(
+        scopeA,
+        conversationId,
+      );
+      expect(current?.customerId).toBe(customer);
+      return load(scope, customerId);
+    });
+    try {
+      await loop.tick();
+      expect(observe).toHaveBeenCalledOnce();
+      expect(requests).toHaveLength(1);
+      expect(JSON.stringify(requests[0])).not.toContain(lateText);
+    } finally {
+      observe.mockRestore();
+    }
   });
 
   it('AI OFF: a handback enqueues nothing, a proposal is refused, and a queued job extracts nothing', async () => {
