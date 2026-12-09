@@ -736,7 +736,7 @@ describe('reported cache and reasoning usage', () => {
     });
     const outcome = await adapter.generate(
       { apiKey: KEY, region: null },
-      { ...request, model: 'claude-sonnet-5-5' },
+      { ...request, model: 'claude-sonnet-5-5', timeoutMs: 2000 },
     );
     expect(outcome).toMatchObject({
       outcome: 'OK',
