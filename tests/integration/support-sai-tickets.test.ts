@@ -592,6 +592,15 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect((await aiMessages(ticketId))[0]?.body).toBe(answer.replyText);
   });
 
+  it('refuses an embedded unverified network health claim in a ticket question', async () => {
+    await enable();
+    const claim = { ...answer, replyText: 'آیا اتصال درست است، چون سرور مشکلی نداره؟' };
+    const ticketId = await run('اتصال برقرار نمی‌شود', claim, claim);
+    expect(calls).toBe(2);
+    expect(await aiMessages(ticketId)).toEqual([]);
+    expect(await outcomes(ticketId)).toEqual(['guard_output_policy']);
+  });
+
   it('a promise of money back is refused by the validator', async () => {
     await enable();
     const promise = { ...answer, replyText: 'مبلغ شما را برمی‌گردانیم و تخفیف هم می‌دهیم' };

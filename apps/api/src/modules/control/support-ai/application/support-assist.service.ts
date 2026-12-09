@@ -43,7 +43,7 @@ import {
   type TranscriptLine,
 } from '../domain/prompt.js';
 import { planVision } from '../domain/vision.js';
-import { containsProviderPrivacyMarker, type OutputPriceFamily } from '../domain/output-policy.js';
+import { assertsNetworkHealth, containsProviderPrivacyMarker, type OutputPriceFamily } from '../domain/output-policy.js';
 import type { SupportTranscriptLine } from '../domain/transcript.js';
 import {
   decisionOutputTokens,
@@ -590,6 +590,9 @@ export class SupportAssistService {
       return this.fail(scope, job, 'decision.invalid', images, parsed.failure.failureClass);
     }
     const decision = parsed.decision;
+    if ([decision.replyText, decision.summary, decision.intent].some(assertsNetworkHealth)) {
+      return this.fail(scope, job, 'decision.invalid', images, 'refused');
+    }
     // A citation the payload did not contain is dropped: it is not evidence of anything.
     const factLabels = decision.factRefs.flatMap((ref) => {
       const label = context.aliases.get(ref);

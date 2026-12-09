@@ -70,10 +70,11 @@ import {
 } from '../domain/auto-reply-guards.js';
 import { planVision } from '../domain/vision.js';
 import {
-  OUTPUT_POLICY_REGENERATE_NOTE,
+  outputPolicyRegenerationNote,
   REPEATED_ADVICE_REGENERATE_NOTE,
   checkOutputPolicy,
   outputPolicyAllowanceFromContext,
+  withoutUngroundedNetworkEvidence,
 } from '../domain/output-policy.js';
 import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
 import {
@@ -844,7 +845,7 @@ export class SupportAutoReplyService {
           parsed.failure.failureClass,
         );
       }
-      const decision = parsed.decision;
+      const decision = withoutUngroundedNetworkEvidence(parsed.decision);
       const paymentNeedsTool =
         asksPaymentStatus &&
         (decision.decision === 'NO_ACTION' ||
@@ -908,7 +909,7 @@ export class SupportAutoReplyService {
         ),
       };
       const guards = autoDecisionGuards({
-        decision,
+        decision: parsed.decision,
         config,
         flags,
         actionsEnabled: tools.actions,
@@ -1015,8 +1016,8 @@ export class SupportAutoReplyService {
       // holds that one link only because this reply sends it.
       const policy = checkOutputPolicy(
         tool?.validated === true && tool.extra !== null
-          ? `${decision.replyText}\n\n${tool.extra}`
-          : decision.replyText,
+          ? `${parsed.decision.replyText}\n\n${tool.extra}`
+          : parsed.decision.replyText,
         allowanceWith(tool?.allowLinks ?? []),
         this.deps.clock.now(),
       );
@@ -1026,7 +1027,7 @@ export class SupportAutoReplyService {
         if (attempt === 0) {
           regenerateNote = policy.ok
             ? REPEATED_ADVICE_REGENERATE_NOTE
-            : OUTPUT_POLICY_REGENERATE_NOTE;
+            : outputPolicyRegenerationNote(policy.violation);
           continue;
         }
         return this.handOff(scope, job, refused, decision, produced, images);

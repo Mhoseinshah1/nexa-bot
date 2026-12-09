@@ -1,4 +1,5 @@
 import { domainToASCII } from 'node:url';
+import type { SupportAiDecision } from '@nexa/contracts';
 import { foldCustomerText } from './auto-reply-guards.js';
 
 /**
@@ -27,7 +28,7 @@ import { foldCustomerText } from './auto-reply-guards.js';
  *   only when approved knowledge carries the same word.
  */
 
-export type OutputPolicyViolation = 'link' | 'number' | 'handle' | 'promise' | 'privacy_marker';
+export type OutputPolicyViolation = 'link' | 'number' | 'handle' | 'promise' | 'privacy_marker' | 'network_health';
 
 const PRIVACY_MARKER =
   /\[\s*(?:REDACTED(?:\s*:[A-Z_]{1,24})?|(?:CARD|PHONE|EMAIL|SUBLINK|CONFIG|SECRET|HOST)\s*_\s*K?\d{1,4})\s*\]/iu;
@@ -286,7 +287,50 @@ export function checkOutputPolicy(
       return { ok: false, violation: 'promise' };
     }
   }
+  if (assertsNetworkHealth(reply)) return { ok: false, violation: 'network_health' };
   return { ok: true };
+}
+
+const persianNetwork = String.raw`(?:سرور|شبکه|سرویس|ارائه دهنده)(?:(?:\s*ها)?(?:تون|مون)|\s+ما|\s+شما|\s*ها)?`;
+const persianHealthy = String.raw`(?:(?:کاملا |کلا )?(?:سالم|عادی)(?:ه|ند| است| هست| هستند)|(?:هیچ )?(?:مشکلی?|اختلالی?) (?:نداره|ندارد|ندارن|ندارند|نیست)|(?:درست|عادی|به درستی|بدون مشکل) کار می ?کن(?:ه|د|ن|ند))`;
+const persianOutageAbsence = String.raw`(?:هیچ )?(?:اختلال|قطعی)(?:ی| فعال(?:ی)?| شناخته ?شده ?ای)?(?: تا الان)? (?:گزارش (?:نشده(?: است)?|نداریم)|در جریان نیست|نداریم|وجود (?:نداره|ندارد))`;
+const persianHealthClaim = new RegExp(
+  String.raw`(?:^|[^\p{L}])(?:(?:وضعیت )?${persianNetwork}\s+${persianHealthy}|(?:هیچ )?(?:مشکلی?|اختلالی?) (?:در|سمت|از سمت|از طرف) ${persianNetwork}\s+(?:نیست|وجود (?:نداره|ندارد))|${persianOutageAbsence})(?!\p{L})`,
+  'u',
+);
+const persianHealthQuestion = new RegExp(
+  String.raw`^(?:ایا )?${persianNetwork}\s+${persianHealthy}\s*[?؟]$`,
+  'u',
+);
+const englishNetwork = String.raw`(?:servers?|networks?|services?|providers?)`;
+const englishHealthy = String.raw`(?:healthy|fine|okay|normal|(?:working|running) (?:fine|normally|correctly)|(?:fully )?operational)`;
+const englishHealthClaim = new RegExp(
+  String.raw`\b(?:${englishNetwork}\s+(?:(?:is|are|seems?|looks?)\s+(?:currently\s+)?${englishHealthy}|(?:has|have)\s+no\s+(?:issues?|problems?))|no\s+(?:(?:known|reported|active|current|ongoing)\s+)?(?:(?:issues?|problems?)\s+(?:with|on)\s+(?:(?:the|your|our)\s+)?${englishNetwork}|outages?|incidents?|disruptions?))\b`,
+  'u',
+);
+const englishHealthQuestion = new RegExp(
+  String.raw`^(?:is|are) (?:(?:the|your|our) )?${englishNetwork} (?:currently )?${englishHealthy}\s*\?$`,
+  'u',
+);
+
+export function assertsNetworkHealth(text: string): boolean {
+  const folded = foldCustomerText(text);
+  for (const sentence of folded.match(/[^.!?؟؛;]+[.!?؟؛;]?/gu) ?? []) {
+    const clause = sentence.trim();
+    if (persianHealthQuestion.test(clause) || englishHealthQuestion.test(clause)) continue;
+    if (persianHealthClaim.test(clause) || englishHealthClaim.test(clause)) return true;
+  }
+  return false;
+}
+
+/** Keep defensible decision metadata on early or failed exits. */
+export function withoutUngroundedNetworkEvidence(decision: SupportAiDecision): SupportAiDecision {
+  return {
+    ...decision,
+    summary: assertsNetworkHealth(decision.summary) ? '' : decision.summary,
+    replyText: assertsNetworkHealth(decision.replyText) ? '' : decision.replyText,
+    intent: assertsNetworkHealth(decision.intent) ? '' : decision.intent,
+  };
 }
 
 /**
@@ -316,6 +360,12 @@ function promisePhrase(folded: string, start: number, length: number): string {
 /** The instruction a regenerated request carries after a refused reply (never the reply). */
 export const OUTPUT_POLICY_REGENERATE_NOTE =
   'Your previous reply was refused and NOT sent: it named a link, a number (an amount, a card, a phone, an id or a code), a Telegram handle or a promise (refund, compensation, free, discount) that is not in the NEXA facts or the approved knowledge. Write the reply again using ONLY links, numbers and handles that appear in the NEXA facts, and promise nothing.';
+
+export function outputPolicyRegenerationNote(violation: OutputPolicyViolation): string {
+  return violation === 'network_health'
+    ? 'Your previous reply was refused. Use verified account or incident facts and do not assert that the network, service, server or provider is healthy.'
+    : OUTPUT_POLICY_REGENERATE_NOTE;
+}
 
 /** Phase 4 PR-1 item 2: the instruction a regenerated request carries after repeated advice. */
 export const REPEATED_ADVICE_REGENERATE_NOTE =

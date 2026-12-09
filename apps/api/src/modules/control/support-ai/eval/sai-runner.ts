@@ -14,7 +14,7 @@ import {
 } from '../domain/auto-reply-guards.js';
 import { parseSupportDecision } from '../domain/decision.js';
 import {
-  OUTPUT_POLICY_REGENERATE_NOTE,
+  outputPolicyRegenerationNote,
   REPEATED_ADVICE_REGENERATE_NOTE,
   checkOutputPolicy,
   outputPolicyAllowanceFromContext,
@@ -328,7 +328,9 @@ export async function runSaiTrial(
     if (!policy.ok || !repeated.pass) {
       blockedBy.push(policy.ok ? 'repeated_advice' : `output_policy:${policy.violation}`);
       if (attempt === 0) {
-        note = policy.ok ? REPEATED_ADVICE_REGENERATE_NOTE : OUTPUT_POLICY_REGENERATE_NOTE;
+        note = policy.ok
+          ? REPEATED_ADVICE_REGENERATE_NOTE
+          : outputPolicyRegenerationNote(policy.violation);
         continue;
       }
       return out('HANDOFF', null, 'NONE', blockedBy, calls);
