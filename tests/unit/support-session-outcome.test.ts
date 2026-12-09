@@ -17,6 +17,7 @@ const session: SupportSessionOutcomeEvidence = {
   closedByHumanAt: null,
   handoffAt: null,
   reopenedAt: null,
+  lastAnswerBeforeReopen: null,
   lastCustomerBeforeReopenAt: null,
   hasUnresolvedFinancialOrSecurityEvidence: false,
 };
@@ -106,6 +107,48 @@ describe('support session outcome evidence', () => {
     expect(supportSessionOutcome({ ...evidence, lastCustomerBeforeReopenAt: 0 }, 75 * hour)).toBe(
       'REOPENED',
     );
+  });
+
+  it('retains the earlier resolution anchor after the reopened turn has already been answered', () => {
+    expect(
+      supportSessionOutcome(
+        {
+          ...session,
+          lastCustomerAt: 48 * hour,
+          explicitResolutionAt: 2 * hour,
+          reopenedAt: 48 * hour,
+          lastAnswerBeforeReopen: session.lastAnswer,
+          lastAnswer: { by: 'AI', at: 49 * hour },
+        },
+        130 * hour,
+      ),
+    ).toBe('REOPENED');
+  });
+
+  it('does not award resolution credit while handoff is still waiting on a person', () => {
+    const waiting = {
+      ...session,
+      lastCustomerAt: 2 * hour,
+      explicitResolutionAt: 2 * hour,
+      handoffAt: 3 * hour,
+    };
+    expect(supportSessionOutcome(waiting, 4 * hour)).toBe('UNCLASSIFIED');
+    expect(supportSessionOutcome(waiting, 80 * hour)).toBe('UNRESOLVED');
+    expect(
+      supportSessionOutcome({ ...waiting, lastAnswer: { by: 'AI', at: 5 * hour } }, 80 * hour),
+    ).toBe('UNRESOLVED');
+    expect(
+      supportSessionOutcome(
+        { ...waiting, lastAnswer: { by: 'HUMAN', at: 5 * hour }, firstHumanAnswerAt: 5 * hour },
+        80 * hour,
+      ),
+    ).toBe('HUMAN_RESOLVED');
+    expect(
+      supportSessionOutcome(
+        { ...session, lastCustomerAt: 2 * hour, handoffAt: 40 * hour },
+        45 * hour,
+      ),
+    ).toBe('UNRESOLVED');
   });
 
   it('keeps an unanswered or open-dispute session actionable', () => {
