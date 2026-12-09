@@ -52,9 +52,12 @@ import { resealRow, secretSlots } from './tenant-archive-secrets.js';
  * pipeline seals and verifies what this wrote.
  */
 
-// Finance selections and send proofs are live claims. Keep the column shape so
-// verification can restore the archive, without restoring a claim to authority.
-const transientPaymentColumns = new Set(['payment_choice', 'payment_dispatch_proof']);
+// Keep the schema, clear transient choices, and retain only the fact that a proof
+// once existed. JSON null fails this reader's dispatch gate after a restore.
+const transientPaymentColumns = new Map([
+  ['payment_choice', 'NULL'],
+  ['payment_dispatch_proof', 'JSON_NULL_IF_PRESENT'],
+] as const);
 
 export interface TenantExportInput {
   /** `nexa_app` (enforcing). The owner role is refused. */

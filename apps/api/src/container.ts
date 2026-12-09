@@ -8631,7 +8631,7 @@ export function createContainer(
           tx,
         );
         return (
-          dispatch === null ||
+          dispatch !== null &&
           readPaymentDispatchProof(dispatch.paymentDispatchProof, dispatch.paymentDispatchSqlNull)
             .kind === 'LEGACY'
         );

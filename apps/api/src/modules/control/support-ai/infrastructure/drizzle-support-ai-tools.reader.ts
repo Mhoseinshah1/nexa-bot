@@ -168,8 +168,10 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         : 'since' in lookup
           ? gte(payments.createdAt, lookup.since)
           : eq(payments.code, lookup.code);
-    const cursor = !(lookup instanceof Date) && 'since' in lookup ? lookup.beforePaymentId : undefined;
-    const limit = lookup instanceof Date ? CHECK_PAYMENTS : 'since' in lookup ? CHECK_PAYMENTS + 1 : 2;
+    const cursor =
+      !(lookup instanceof Date) && 'since' in lookup ? lookup.beforePaymentId : undefined;
+    const limit =
+      lookup instanceof Date ? CHECK_PAYMENTS : 'since' in lookup ? CHECK_PAYMENTS + 1 : 2;
     const rows = await this.executor(tx)
       .select({
         id: payments.id,

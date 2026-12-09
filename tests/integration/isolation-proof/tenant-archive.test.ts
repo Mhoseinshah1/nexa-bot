@@ -31,6 +31,7 @@ import {
   PostgresTenantArchiveEngine,
   type TenantArchiveEngineDeps,
 } from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-engine';
+import { readPaymentDispatchProof } from '../../../apps/api/src/modules/control/support-ai/domain/payment-dispatch-proof';
 import { decodeCopyLine } from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-copy';
 import { exportTenant } from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-export';
 import {
@@ -351,7 +352,11 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
     if (table === undefined || row === undefined)
       throw new Error('Synthetic job was missing from the export.');
     expect(row[table.columns.indexOf('payment_choice')]).toBeNull();
-    expect(row[table.columns.indexOf('payment_dispatch_proof')]).toBeNull();
+    const projectedProof = row[table.columns.indexOf('payment_dispatch_proof')];
+    expect(projectedProof).toBe('null');
+    expect(readPaymentDispatchProof(JSON.parse(projectedProof!), false)).toEqual({
+      kind: 'INVALID',
+    });
     expect(parts.bytes).not.toContain('archive-live-payment-claim');
     const unchanged = await owner.db.execute(sql`
       SELECT payment_choice::text AS proof
