@@ -1532,6 +1532,7 @@ export const SUPPORT_AI_TEMPLATE_KEYS = {
   paymentTelegramDeliveryConfirmed: 'bot.support.ai_payment_telegram_delivery_confirmed',
   paymentSettledPending: 'bot.support.ai_payment_settled_pending',
   paymentNotFound: 'bot.support.ai_payment_not_found',
+  paymentOlderChoices: 'bot.support.ai_payment_older_choices',
   paymentUnlinked: 'bot.support.ai_payment_unlinked',
   unsupportedContent: 'bot.support.ai_unsupported_content',
   followupInvite: 'bot.support.ai_followup_invite',

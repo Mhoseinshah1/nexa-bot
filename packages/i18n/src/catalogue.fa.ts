@@ -1355,6 +1355,8 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     'پرداخت شما با کد پیگیری {code} به مبلغ {amount} تأیید شده است. وضعیت سرویس آن را همکاران پشتیبانی بررسی می‌کنند و در همین گفتگو اطلاع می‌دهند.',
   'bot.support.ai_payment_not_found':
     'برای مشخص شدن پرداخت، لطفاً کد پیگیری پرداخت در ربات یا مبلغ و زمان تقریبی پرداخت را بفرستید.',
+  'bot.support.ai_payment_older_choices':
+    'برای دیدن موارد بیشتر، عبارت «پرداخت‌های قدیمی‌تر» را همین‌جا بفرستید.',
   'bot.support.ai_payment_unlinked':
     'برای بررسی پرداخت، حساب شما در ربات لازم است:\n{botLink}\nپیام شما برای بررسی به همکاران پشتیبانی هم ارجاع شد و پاسخ در همین گفتگو داده می‌شود.',
   'bot.support.ai_unsupported_content':
