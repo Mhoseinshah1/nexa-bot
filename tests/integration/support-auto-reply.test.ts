@@ -2001,7 +2001,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
           usage: { inputTokens: 1, outputTokens: 1 },
           model: 'm',
         };
-        await tick();
+        await tick(30_000);
         await deliver();
         expect(transport.sent).toHaveLength(1);
         expect(transport.sent[0]?.text).not.toBe(original?.body);
