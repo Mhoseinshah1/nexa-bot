@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  estimateAttemptReservationMicros,
   estimatedTokenCostMicros,
   type ProviderPriceRates,
+  type ProviderReservationRates,
 } from '../../apps/api/src/modules/control/support-ai/domain/provider-cost.js';
 
 const rates: ProviderPriceRates = {
@@ -86,6 +88,80 @@ describe('estimatedTokenCostMicros', () => {
         { inputTokens: 2, outputTokens: 1 },
         { ...rates, inputMicrosPerMillion: 10n ** 25n },
       ),
+    ).toBeNull();
+  });
+});
+
+describe('estimateAttemptReservationMicros', () => {
+  const price: ProviderReservationRates = {
+    ...rates,
+    audioMicrosPerMinute: 6_001n,
+  };
+  const request = {
+    kind: 'generation',
+    inputTokens: 3,
+    outputTokens: 10,
+    cacheWrite: 'NONE',
+  } as const;
+
+  it('rounds the charge up and takes no assumed cache discount', () => {
+    expect(estimateAttemptReservationMicros(request, price)).toBe(43n);
+    expect(
+      estimateAttemptReservationMicros({ ...request, cacheWrite: 'FIVE_MINUTES' }, price),
+    ).toBe(46n);
+    expect(estimateAttemptReservationMicros({ ...request, cacheWrite: 'ONE_HOUR' }, price)).toBe(
+      49n,
+    );
+    expect(
+      estimateAttemptReservationMicros(request, {
+        ...price,
+        inputMicrosPerMillion: 1n,
+        outputMicrosPerMillion: 1n,
+        cachedInputMicrosPerMillion: null,
+      }),
+    ).toBe(1n);
+  });
+
+  it('covers the applicable premium tier when the full payload can cross it', () => {
+    const tiered = {
+      ...price,
+      longPrompt: {
+        thresholdTokens: 100,
+        rates: { ...rates, inputMicrosPerMillion: 8_000_000n },
+      },
+    };
+    expect(estimateAttemptReservationMicros(request, tiered)).toBe(43n);
+    expect(estimateAttemptReservationMicros({ ...request, inputTokens: 123 }, tiered)).toBe(1024n);
+  });
+
+  it('refuses unpriced or invalid sizes and values that cannot be stored', () => {
+    expect(estimateAttemptReservationMicros({ ...request, inputTokens: null }, price)).toBeNull();
+    expect(
+      estimateAttemptReservationMicros(
+        { ...request, cacheWrite: 'ONE_HOUR' },
+        { ...price, cacheWriteOneHourMicrosPerMillion: null },
+      ),
+    ).toBeNull();
+    expect(
+      estimateAttemptReservationMicros({ ...request, outputTokens: Infinity }, price),
+    ).toBeNull();
+    expect(
+      estimateAttemptReservationMicros(request, { ...price, outputMicrosPerMillion: 10n ** 28n }),
+    ).toBeNull();
+  });
+
+  it('prices transcription duration independently and rejects missing or fractional duration', () => {
+    expect(
+      estimateAttemptReservationMicros({ kind: 'transcription', audioSeconds: 61 }, price),
+    ).toBe(6102n);
+    expect(
+      estimateAttemptReservationMicros(
+        { kind: 'transcription', audioSeconds: 61 },
+        { ...price, audioMicrosPerMinute: null },
+      ),
+    ).toBeNull();
+    expect(
+      estimateAttemptReservationMicros({ kind: 'transcription', audioSeconds: 0.1 }, price),
     ).toBeNull();
   });
 });

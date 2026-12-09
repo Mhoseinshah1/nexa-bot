@@ -19,6 +19,12 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   'reason: acquire assistant capacity for a job attempt',
   'reason: release the current assistant capacity claim',
   'reason: renew the current assistant capacity claim',
+  // One reservation affects installation and tenant limits atomically. Live settlement
+  // selects by tenant and attempt; the sweep selects one expired reservation with no content.
+  'reason: reserve support AI attempt cost in installation and tenant periods',
+  'reason: settle support AI attempt cost in its original periods',
+  'DrizzleSupportAiBudgetRepository.settleNextExpired',
+  'reason: account for one expired support AI attempt as uncertain',
   // Hosted renames by an entered installation owner are stored in the installation's audit log.
   // This projection matches the tenant-owned button and effective audit tenant, and returns labels.
   'reason: historical menu label projection',

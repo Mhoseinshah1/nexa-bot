@@ -56,6 +56,13 @@ export interface SupportAiUsage {
 }
 
 export const SUPPORT_AI_USAGE_SOURCES = ['REPORTED', 'ESTIMATED', 'UNKNOWN'] as const;
+export const SUPPORT_AI_BUDGET_CADENCES = ['MONTH', 'DAY'] as const;
+export const SUPPORT_AI_BUDGET_RESERVATION_STATES = [
+  'RESERVED',
+  'SETTLED',
+  'UNCERTAIN',
+  'RELEASED',
+] as const;
 export const SUPPORT_AI_USAGE_CHANNELS = [
   'CHAT',
   'TICKET',

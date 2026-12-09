@@ -7,10 +7,12 @@ import {
   bigint,
   boolean,
   check,
+  date,
   foreignKey,
   index,
   integer,
   jsonb,
+  numeric,
   pgPolicy,
   pgTable,
   primaryKey,
@@ -27,6 +29,8 @@ import {
   SUPPORT_AI_FAILURE_CLASSES,
   SUPPORT_AI_OPERATIONS,
   SUPPORT_AI_CACHE_ACCOUNTING,
+  SUPPORT_AI_BUDGET_CADENCES,
+  SUPPORT_AI_BUDGET_RESERVATION_STATES,
   SUPPORT_AI_USAGE_CHANNELS,
   SUPPORT_AI_USAGE_ROUTES,
   SUPPORT_AI_USAGE_SOURCES,
@@ -262,6 +266,101 @@ export const supportAiSlots = pgTable(
     check(
       'support_ai_slots_lease_shape_check',
       sql`num_nonnulls(holder, job_id, claim_token, lease_until) IN (0, 4)`,
+    ),
+  ],
+).enableRLS();
+
+/** Installation-local USD micro estimates and caps; these are never customer wallet balances. */
+export const supportAiBudgetPeriods = pgTable(
+  'support_ai_budget_periods',
+  {
+    scopeKey: text('scope_key').notNull(),
+    cadence: text('cadence', { enum: SUPPORT_AI_BUDGET_CADENCES }).notNull(),
+    periodStart: date('period_start').notNull(),
+    capMicros: bigint('cap_micros', { mode: 'bigint' }),
+    spentMicros: numeric('spent_micros', { precision: 30, scale: 0 }).notNull().default('0'),
+    reservedMicros: numeric('reserved_micros', { precision: 30, scale: 0 }).notNull().default('0'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scopeKey, table.cadence, table.periodStart] }),
+    pgPolicy('support_ai_budget_periods_system_path', {
+      using: sql`(SELECT nexa_rls_system_path())`,
+      withCheck: sql`(SELECT nexa_rls_system_path())`,
+    }),
+    check(
+      'support_ai_budget_periods_scope_check',
+      sql`scope_key = 'installation' OR scope_key ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'`,
+    ),
+    check(
+      'support_ai_budget_periods_cadence_check',
+      sql`${enumCheck('cadence', SUPPORT_AI_BUDGET_CADENCES)} AND (cadence = 'DAY' OR extract(day from period_start) = 1)`,
+    ),
+    check(
+      'support_ai_budget_periods_amounts_check',
+      sql`spent_micros >= 0 AND reserved_micros >= 0 AND (cap_micros IS NULL OR cap_micros >= 0)`,
+    ),
+  ],
+).enableRLS();
+
+/** Stops new admissions across period and tenant boundaries pending owner reconciliation. */
+export const supportAiBudgetControl = pgTable(
+  'support_ai_budget_control',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    haltedAt: timestamptz('halted_at'),
+    haltedByAttempt: uuid('halted_by_attempt'),
+  },
+  () => [
+    pgPolicy('support_ai_budget_control_system_path', {
+      using: sql`(SELECT nexa_rls_system_path())`,
+      withCheck: sql`(SELECT nexa_rls_system_path())`,
+    }),
+    check(
+      'support_ai_budget_control_shape_check',
+      sql`singleton AND num_nonnulls(halted_at, halted_by_attempt) IN (0, 2)`,
+    ),
+  ],
+).enableRLS();
+
+/** One admission per provider attempt. Old workers never create or read these rows. */
+export const supportAiBudgetReservations = pgTable(
+  'support_ai_budget_reservations',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    priceId: uuid('price_id')
+      .notNull()
+      .references(() => supportAiModelPrices.id),
+    installationLocalDay: date('installation_local_day').notNull(),
+    tenantLocalDay: date('tenant_local_day').notNull(),
+    reservedMicros: bigint('reserved_micros', { mode: 'bigint' }).notNull(),
+    chargedMicros: bigint('charged_micros', { mode: 'bigint' }),
+    state: text('state', { enum: SUPPORT_AI_BUDGET_RESERVATION_STATES })
+      .notNull()
+      .default('RESERVED'),
+    expiresAt: timestamptz('expires_at').notNull(),
+    completedAt: timestamptz('completed_at'),
+  },
+  (table) => [
+    index('support_ai_budget_reservations_tenant_idx').on(table.tenantId, table.id),
+    index('support_ai_budget_reservations_expiry_idx')
+      .on(table.expiresAt, table.id)
+      .where(sql`state = 'RESERVED'`),
+    pgPolicy('support_ai_budget_reservations_system_path', {
+      using: sql`(SELECT nexa_rls_system_path())`,
+      withCheck: sql`(SELECT nexa_rls_system_path())`,
+    }),
+    check(
+      'support_ai_budget_reservations_amounts_check',
+      sql`reserved_micros >= 0 AND charged_micros >= 0`,
+    ),
+    check(
+      'support_ai_budget_reservations_state_check',
+      sql`(state = 'RESERVED' AND charged_micros IS NULL AND completed_at IS NULL)
+        OR (completed_at IS NOT NULL AND charged_micros IS NOT NULL AND (
+          state = 'SETTLED' OR (state = 'UNCERTAIN' AND charged_micros = reserved_micros)
+          OR (state = 'RELEASED' AND charged_micros = 0)
+        ))`,
     ),
   ],
 ).enableRLS();

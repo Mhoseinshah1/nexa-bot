@@ -40,6 +40,8 @@ export const INSTALLATION_TABLES: Readonly<Record<string, string>> = {
   process_runs: 'process state (no tenant)',
   support_ai_model_prices: 'installation-owned rates; tenant estimates retain their provenance',
   support_ai_slots: 'live assistant leases are never copied to a tenant archive',
+  support_ai_budget_periods: 'installation-local caps and spending counters',
+  support_ai_budget_control: 'installation-wide paid-attempt reconciliation hold',
   hosted_bots: "the owner's register; carried as host facts",
   hosted_bot_activations: "the owner's register; carried as host facts",
   hosted_bot_activation_links: 'one-time links the owner issued; an unused one must not travel',
@@ -72,6 +74,8 @@ export const NEVER_TABLES: Readonly<Record<string, string>> = {
   ops_log_connect_codes: 'ten-minute group-connect codes',
   heavy_job_tickets: "this server's live queue (leases)",
   panel_probe_claims: 'connection-test cooldowns (also excluded from the installation dump)',
+  support_ai_budget_reservations:
+    'paid attempt state tied to this installation; tenant run history travels separately',
   tenant_capacity_limits: "the host's policy for this tenant; carried as host facts",
   product_description_captures:
     'ten-minute «ارسال توضیح از تلگرام» requests; a live one means nothing after a restore',
