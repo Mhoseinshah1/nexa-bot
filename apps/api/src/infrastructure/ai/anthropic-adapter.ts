@@ -9,6 +9,10 @@ import type {
   SupportAiRequest,
 } from '../../modules/control/support-ai/application/ports.js';
 import {
+  SUPPORT_AI_CONFIGURATION_MARKER,
+  SUPPORT_AI_DYNAMIC_MARKER,
+} from '../../modules/control/support-ai/domain/prompt.js';
+import {
   providerTokenCount,
   aiHttpRequest,
   failureDetail,
@@ -23,6 +27,34 @@ import { networkOutcome, rejectionClass, stripFence } from './openai-adapter.js'
 
 export const ANTHROPIC_BASE_URL = 'https://api.anthropic.com/v1';
 export const ANTHROPIC_VERSION = '2023-06-01';
+
+/** Cache only the policy and tenant configuration in the already-minimised system text. */
+function systemBlocks(request: SupportAiRequest) {
+  const text = request.system;
+  if (request.cacheLayeredSystem !== true) return text;
+  const configuration = `\n${SUPPORT_AI_CONFIGURATION_MARKER}\n`;
+  const dynamic = `\n${SUPPORT_AI_DYNAMIC_MARKER}\n`;
+  const configurationAt = text.indexOf(configuration);
+  const dynamicAt = text.indexOf(dynamic);
+  // An ambiguous marker is ordinary text. Keep it outside explicit provider caching.
+  if (
+    configurationAt <= 0 ||
+    dynamicAt <= configurationAt ||
+    text.lastIndexOf(configuration) !== configurationAt ||
+    text.lastIndexOf(dynamic) !== dynamicAt
+  )
+    return text;
+
+  return [
+    { type: 'text', text: text.slice(0, configurationAt), cache_control: { type: 'ephemeral' } },
+    {
+      type: 'text',
+      text: text.slice(configurationAt, dynamicAt),
+      cache_control: { type: 'ephemeral' },
+    },
+    { type: 'text', text: text.slice(dynamicAt) },
+  ];
+}
 
 /**
  * TB4 — Anthropic Claude over the Messages API.
@@ -63,7 +95,7 @@ export class AnthropicAdapter implements SupportAiAdapter {
         body: {
           model: request.model,
           max_tokens: outputTokenBudget(request.maxOutputTokens),
-          system: request.system,
+          system: systemBlocks(request),
           messages: request.messages.map((message) => ({
             role: message.role,
             content: [

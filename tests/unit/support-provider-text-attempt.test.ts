@@ -1,8 +1,9 @@
-import { SUPPORT_AI_DECISION_JSON_SCHEMA } from '@nexa/contracts';
+import { SUPPORT_AI_DECISION_JSON_SCHEMA, supportContextPayloadSchema } from '@nexa/contracts';
 import { formatMoney } from '@nexa/i18n';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CAPABILITY_TEST_PNG_BASE64,
+  CAPABILITY_TEST_CONTEXT,
   capabilityTestRequest,
 } from '../../apps/api/src/modules/control/support-ai/application/capability-test.js';
 import {
@@ -14,6 +15,7 @@ import type {
   SupportAiAdapter,
   SupportAiRequest,
 } from '../../apps/api/src/modules/control/support-ai/application/ports.js';
+import { supportSystemPrompt } from '../../apps/api/src/modules/control/support-ai/domain/prompt.js';
 
 const credential = { apiKey: 'fixture-only', region: null } as const;
 const request: SupportAiRequest = {
@@ -46,6 +48,37 @@ function testAdapter() {
 }
 
 describe('final provider text attempt', () => {
+  it.each(['HANDOFF', 'customer'])(
+    'refuses a layered attempt when screening altered its policy (%s)',
+    async (firstName) => {
+      const { adapter, generate } = testAdapter();
+      const context = {
+        ...CAPABILITY_TEST_CONTEXT,
+        customer: {
+          status: 'ACTIVE',
+          username: null,
+          firstName,
+          languageCode: 'fa',
+          lastSeenAt: '2026-01-01T10:00:00Z',
+        },
+      };
+      expect(supportContextPayloadSchema.safeParse(context).success).toBe(true);
+      await expect(
+        generateProviderText(adapter, credential, {
+          ...request,
+          cacheLayeredSystem: true,
+          system: supportSystemPrompt({
+            layeredPolicy: true,
+            businessToneInstructions: '',
+            maxReplyChars: 500,
+            identityLinked: true,
+            contextJson: JSON.stringify(context),
+          }),
+        }),
+      ).resolves.toMatchObject({ code: 'support_ai.egress_blocked' });
+      expect(generate).not.toHaveBeenCalled();
+    },
+  );
   it('passes sanitised final text and the trusted schema to a mocked adapter', async () => {
     const { adapter, generate } = testAdapter();
     await expect(generateProviderText(adapter, credential, request)).resolves.toEqual({
