@@ -1,0 +1,271 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DrizzleUnitOfWork } from '../../apps/api/src/infrastructure/persistence/unit-of-work';
+import { UNGATED } from '../../apps/api/src/infrastructure/persistence/write-gate';
+import {
+  DrizzleSupportTroubleshootingRepository,
+  type TroubleshootingThread,
+} from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository';
+import { AudienceFixtures } from './audience-fixtures';
+import { createTestContext, SEED_IDS, tenantA, tenantB, type TestContext } from './harness';
+
+describe('durable troubleshooting service selection', () => {
+  let ctx: TestContext;
+  let uow: DrizzleUnitOfWork;
+  let fixture: AudienceFixtures;
+  let customerId: string;
+  let connectionId: string;
+  let thread: TroubleshootingThread;
+  let panelId: string;
+  const repo = new DrizzleSupportTroubleshootingRepository();
+
+  beforeAll(async () => {
+    ctx = await createTestContext();
+    uow = new DrizzleUnitOfWork(ctx.applicationDatabase.db, UNGATED);
+  }, 120_000);
+  beforeEach(async () => {
+    await ctx.reset();
+    fixture = new AudienceFixtures(ctx, SEED_IDS.tenantA);
+    customerId = await fixture.customer({ telegramUserId: '791001' });
+    panelId = await fixture.panel();
+    connectionId = randomUUID();
+    thread = { channel: 'BUSINESS', threadId: randomUUID(), customerId, epoch: 1 };
+    const db = ctx.container.database.db;
+    await db.execute(sql`
+      INSERT INTO telegram_business_connections
+        (id, tenant_id, bot_instance_id, connection_id, owner_telegram_user_id, owner_user_chat_id,
+         is_enabled, rights, connected_at, last_confirmed_at)
+      VALUES (${connectionId}, ${SEED_IDS.tenantA}, ${SEED_IDS.botA1}, ${connectionId},
+              '501001', '501001', true, ARRAY['can_reply'], now(), now())
+    `);
+    await db.execute(sql`
+      INSERT INTO business_conversations
+        (id, tenant_id, bot_instance_id, owner_telegram_user_id, chat_id, connection_row_id,
+         peer_telegram_user_id, customer_id, control_epoch)
+      VALUES (${thread.threadId}, ${SEED_IDS.tenantA}, ${SEED_IDS.botA1}, '501001',
+              '791001', ${connectionId}, '791001', ${customerId}, ${thread.epoch})
+    `);
+  });
+  afterAll(async () => ctx?.close());
+
+  it('shows only owned real labels, pages choices, and fences replays and other tenants', async () => {
+    const stranger = await fixture.customer({ telegramUserId: '791002' });
+    await fixture.service({ customerId: stranger, panelId });
+    for (let n = 0; n < 6; n += 1) {
+      const serviceId = await fixture.service({
+        customerId,
+        panelId,
+        state: n === 1 ? 'EXPIRED' : 'ACTIVE',
+        ...(n === 2 ? { orderPurpose: 'TRIAL' } : {}),
+      });
+      // All six creation instants fall in one JavaScript millisecond.
+      await ctx.container.database.db.execute(sql`
+        UPDATE services SET created_at = '2026-01-02T00:00:00Z'::timestamptz + ${n + 1}::int * interval '100 microseconds',
+          traffic_used_bytes = CASE WHEN ${n}::int IN (3, 4) THEN traffic_limit_bytes ELSE traffic_used_bytes END,
+          usage_synced_at = CASE WHEN ${n}::int = 3 THEN now() WHEN ${n}::int = 4 THEN now() - interval '1 day' ELSE NULL END
+        WHERE id = ${serviceId}
+      `);
+    }
+    const id = randomUUID();
+    const now = new Date();
+    expect(await uow.run(tenantA, (tx) => repo.open(tenantA, thread, id, now, tx))).not.toBeNull();
+    const page = await uow.run(tenantA, (tx) =>
+      repo.offer(tenantA, thread, id, now, tx, { maximumUsageAgeMs: 600_000 }),
+    );
+    expect(page?.choices).toHaveLength(5);
+    expect(page?.choices.map((one) => one.status)).toEqual(
+      expect.arrayContaining(['EXHAUSTED', 'EXPIRED', 'UNKNOWN_USAGE']),
+    );
+    expect(page?.choices.some((one) => one.trial)).toBe(true);
+    expect(page?.choices.every((one) => one.label.startsWith('nx') && one.plan === 'plan')).toBe(
+      true,
+    );
+    expect(page?.cursor).not.toBeNull();
+    const later = new Date(now.getTime() + 600_001);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.offer(tenantA, thread, id, later, tx, { before: page!.cursor! }),
+      ),
+    ).toBeNull();
+    const renewed = await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, later, tx));
+    expect(renewed?.choices.map((one) => one.label)).toEqual(page?.choices.map((one) => one.label));
+    expect(renewed?.cursor).not.toBe(page?.cursor);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.offer(tenantA, thread, id, later, tx, { before: page!.cursor! }),
+      ),
+    ).toBeNull();
+    const next = await uow.run(tenantA, (tx) =>
+      repo.offer(tenantA, thread, id, later, tx, { before: renewed!.cursor! }),
+    );
+    expect(next?.choices).toHaveLength(1);
+    expect(page?.choices.map((one) => one.label)).not.toContain(next?.choices[0]?.label);
+    const old = { challenge: page!.challenge!, number: 1 };
+    expect(await uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, old, later, tx))).toBe(
+      false,
+    );
+    const choice = { challenge: next!.challenge!, number: 1 };
+    expect(
+      await uow.run(tenantB, (tx) => repo.choose(tenantB, thread, id, choice, later, tx)),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.choose(tenantA, { ...thread, customerId: stranger }, id, choice, later, tx),
+      ),
+    ).toBe(false);
+    const attempts = await Promise.all(
+      Array.from({ length: 2 }, () =>
+        uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, choice, later, tx)),
+      ),
+    );
+    expect(attempts.sort()).toEqual([false, true]);
+    const selected = await uow.run(tenantA, (tx) => repo.selectedService(tenantA, thread, id, tx));
+    expect(selected?.state).toBe('ACTIVE');
+  });
+
+  it('returns no selection for an empty list, and expires a choice on the control epoch boundary', async () => {
+    const id = randomUUID();
+    const now = new Date();
+    await uow.run(tenantA, (tx) => repo.open(tenantA, thread, id, now, tx));
+    expect(await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, now, tx))).toEqual({
+      challenge: null,
+      choices: [],
+      cursor: null,
+    });
+    await fixture.service({ customerId, panelId });
+    const page = await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, now, tx));
+    expect(page?.choices).toHaveLength(1);
+    const expires = new Date(now.getTime() + 600_001);
+    const choice = { challenge: page!.challenge!, number: 1 };
+    expect(
+      await uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, choice, expires, tx)),
+    ).toBe(false);
+    await ctx.container.database.db.execute(sql`
+      UPDATE business_conversations SET control_epoch = control_epoch + 1 WHERE id = ${thread.threadId}
+    `);
+    expect(await uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, choice, now, tx))).toBe(
+      false,
+    );
+    expect(await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, now, tx))).toBeNull();
+  });
+
+  it('shows the current verified Mirza title and keeps the ordinary paid order snapshot', async () => {
+    const productId = await fixture.product(panelId, 'Renamed Mirza plan');
+    const adoptedOrder = randomUUID();
+    const adoptedService = randomUUID();
+    const db = ctx.container.database.db;
+    await db.execute(sql`UPDATE products SET audience = 'HIDDEN' WHERE id = ${productId}`);
+    await db.execute(sql`
+      INSERT INTO legacy_product_shapes
+        (id, tenant_id, shape_key, duration_days, traffic_bytes, is_custom, product_id)
+      VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, 'test-service-selection-shape', 30, 53687091200,
+              false, ${productId})
+    `);
+    await db.execute(sql`
+      INSERT INTO orders
+        (id, tenant_id, customer_id, state, purpose, origin, product_id, panel_id, line_title,
+         line_duration_days, line_traffic_bytes, line_unit_price_amount, line_quantity,
+         subtotal_amount, discount_amount, total_amount, currency, quote, settled_at, confirmed_at,
+         source, source_ref)
+      VALUES (${adoptedOrder}, ${SEED_IDS.tenantA}, ${customerId}, 'PAID', 'NEW_SERVICE',
+              'LEGACY_ADOPTION', ${productId}, ${panelId}, 'Original imported plan', 30,
+              53687091200, 0, 1, 0, 0, 0, 'IRT', '{}'::jsonb, now(), now(), 'MIRZA', 'invoice:791003')
+    `);
+    await db.execute(sql`
+      INSERT INTO services
+        (id, tenant_id, customer_id, order_id, panel_id, product_id, provider_username, state,
+         delivery_state, traffic_limit_bytes, traffic_used_bytes, expires_at, provisioned_at,
+         delivered_at, source, source_ref)
+      VALUES (${adoptedService}, ${SEED_IDS.tenantA}, ${customerId}, ${adoptedOrder}, ${panelId},
+              ${productId}, 'mirza_owned', 'ACTIVE', 'DELIVERED', 53687091200, 0,
+              now() + interval '10 days', now(), now(), 'MIRZA', 'invoice:791003')
+    `);
+    await fixture.service({ customerId, panelId, productId });
+    const id = randomUUID();
+    const now = new Date();
+    await uow.run(tenantA, (tx) => repo.open(tenantA, thread, id, now, tx));
+    const page = await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, now, tx));
+    expect(page?.choices).toHaveLength(2);
+    expect(page?.choices.find((choice) => choice.label === 'mirza_owned')?.plan).toBe(
+      'Renamed Mirza plan',
+    );
+    expect(page?.choices.find((choice) => choice.label.startsWith('nx'))?.plan).toBe('plan');
+  });
+
+  it('moves a transferable selection with service ownership and keeps the original order private', async () => {
+    const recipient = await fixture.customer({ telegramUserId: '791004' });
+    const productId = await fixture.product(panelId, 'Current product label');
+    const serviceId = await fixture.service({ customerId, panelId, productId });
+    const previousEpisode = randomUUID();
+    const now = new Date();
+    await uow.run(tenantA, (tx) => repo.open(tenantA, thread, previousEpisode, now, tx));
+    const before = await uow.run(tenantA, (tx) =>
+      repo.offer(tenantA, thread, previousEpisode, now, tx),
+    );
+    expect(before?.choices[0]?.plan).toBe('plan');
+    const db = ctx.container.database.db;
+    await db.transaction(async (tx) => {
+      // Use the same durable ownership record required by the production transfer trigger.
+      await tx.execute(sql`
+        INSERT INTO service_ownership_transfers
+          (id, tenant_id, service_id, from_customer_id, to_customer_id, bot_instance_id,
+           idempotency_key, actor_type, correlation_id)
+        VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, ${serviceId}, ${customerId}, ${recipient},
+                ${SEED_IDS.botA1}, 'test-selection-transfer', 'CUSTOMER', 'test-selection-transfer')
+      `);
+      await tx.execute(sql`UPDATE services SET customer_id = ${recipient} WHERE id = ${serviceId}`);
+    });
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.choose(
+          tenantA,
+          thread,
+          previousEpisode,
+          {
+            challenge: before!.challenge!,
+            number: 1,
+          },
+          now,
+          tx,
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      (await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, previousEpisode, now, tx)))
+        ?.choices,
+    ).toEqual([]);
+    const newThread = { ...thread, threadId: randomUUID(), customerId: recipient };
+    await db.execute(sql`
+      INSERT INTO business_conversations
+        (id, tenant_id, bot_instance_id, owner_telegram_user_id, chat_id, connection_row_id,
+         peer_telegram_user_id, customer_id, control_epoch)
+      VALUES (${newThread.threadId}, ${SEED_IDS.tenantA}, ${SEED_IDS.botA1}, '501001',
+              '791004', ${connectionId}, '791004', ${recipient}, ${thread.epoch})
+    `);
+    const episode = randomUUID();
+    await uow.run(tenantA, (tx) => repo.open(tenantA, newThread, episode, now, tx));
+    const offered = await uow.run(tenantA, (tx) =>
+      repo.offer(tenantA, newThread, episode, now, tx),
+    );
+    expect(offered?.choices.map((one) => one.plan)).toEqual(['Current product label']);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.choose(
+          tenantA,
+          newThread,
+          episode,
+          {
+            challenge: offered!.challenge!,
+            number: 1,
+          },
+          now,
+          tx,
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      (await uow.run(tenantA, (tx) => repo.selectedService(tenantA, newThread, episode, tx)))?.id,
+    ).toBe(serviceId);
+  });
+});

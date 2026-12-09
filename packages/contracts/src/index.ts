@@ -211,6 +211,7 @@ export * from './support-knowledge.js';
 export * from './support-knowledge-portable.js';
 /** TB10: read-only support analytics over a half-open report window. */
 export * from './support-analytics.js';
+export * from './support-troubleshooting.js';
 /** Phase 4 PR-5: readiness card, test console (sends nothing), handoff-text reports. */
 export * from './support-ai-console.js';
 /** FIX-04/05: the one taxonomy of reportable operational events and their group presentation. */

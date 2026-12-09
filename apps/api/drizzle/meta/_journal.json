@@ -2619,6 +2619,48 @@
       "when": 1796768659050,
       "tag": "0373_support_price_rollback_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 374,
+      "version": "7",
+      "when": 1796768957299,
+      "tag": "0374_support_ai_capacity_slots",
+      "breakpoints": true
+    },
+    {
+      "idx": 375,
+      "version": "7",
+      "when": 1796769075108,
+      "tag": "0375_support_slots_rollback_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 376,
+      "version": "7",
+      "when": 1796778873401,
+      "tag": "0376_support_ai_budget_reservations",
+      "breakpoints": true
+    },
+    {
+      "idx": 377,
+      "version": "7",
+      "when": 1796779703701,
+      "tag": "0377_support_ai_budget_reconciliation",
+      "breakpoints": true
+    },
+    {
+      "idx": 378,
+      "version": "7",
+      "when": 1796780431008,
+      "tag": "0378_support_troubleshooting_episodes",
+      "breakpoints": true
+    },
+    {
+      "idx": 379,
+      "version": "7",
+      "when": 1796781214924,
+      "tag": "0379_support_troubleshooting_rls",
+      "breakpoints": true
     }
   ]
 }
