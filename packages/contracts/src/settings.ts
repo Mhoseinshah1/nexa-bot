@@ -544,6 +544,7 @@ export const SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY = 'support.knowledge.ste
 export const SUPPORT_AI_TROUBLESHOOTING_STATE_KEY = 'support.ai.troubleshooting_state';
 export const SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY =
   'support.ai.troubleshooting_usage_age_minutes';
+export const SUPPORT_AI_SERVICE_DISPATCH_KEY = 'support.ai.service_dispatch_checks';
 export const SUPPORT_AI_TROUBLESHOOTING_STATES = ['OFF', 'SHADOW', 'ON'] as const;
 export type SupportAiTroubleshootingState = (typeof SUPPORT_AI_TROUBLESHOOTING_STATES)[number];
 
@@ -555,6 +556,7 @@ export const SUPPORT_AI_BUDGET_SETTING_KEYS = {
 
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   'support.ai.payment_selection_enabled',
+  SUPPORT_AI_SERVICE_DISPATCH_KEY,
   SUPPORT_AI_BUDGET_SETTING_KEYS.required,
   SUPPORT_AI_BUDGET_SETTING_KEYS.day,
   SUPPORT_AI_BUDGET_SETTING_KEYS.month,
@@ -597,6 +599,7 @@ export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
   'support.ai.ticket_payment_handoff_facts_enabled': 'support_ai.auto_reply',
   'support.ai.payment_selection_enabled': 'support_ai.auto_reply',
   'support.ai.payment_dispatch_checks': 'support_ai.auto_reply',
+  [SUPPORT_AI_SERVICE_DISPATCH_KEY]: 'support_ai.auto_reply',
 };
 
 export const SETTINGS = [
@@ -1465,6 +1468,18 @@ export const SETTINGS = [
     key: 'support.ai.payment_dispatch_checks',
     description:
       'Recheck the exact owned payment and refund facts before sending a queued support reply. Enable after the compatible Support AI reader release and owner acceptance.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: SUPPORT_AI_SERVICE_DISPATCH_KEY,
+    description:
+      'Allow guarded service selection and link replies after the compatible Support AI reader release and owner acceptance. Off by default.',
     schema: z.boolean(),
     defaultValue: false,
     zeroMeaning: 'NOT_APPLICABLE',
