@@ -63,33 +63,38 @@ export class DrizzleSupportAiImageNoteRepository {
     origin: {
       readonly provider: SupportAiProvider;
       readonly model: string;
-      readonly controlEpoch?: number;
     },
     now: Date,
     tx: TransactionScope,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const model = safeProviderToken(origin.model);
-    if (model === null || !isValidatedImageNote(note)) return false;
-    if (origin.controlEpoch !== undefined) {
-      const [conversation] = await tx.tx
-        .select({ id: businessConversations.id })
-        .from(businessConversations)
-        .where(
-          and(
-            eq(businessConversations.tenantId, tenantId),
-            eq(businessConversations.id, conversationId),
-            eq(businessConversations.controlEpoch, origin.controlEpoch),
-            eq(businessConversations.state, 'AI_ACTIVE'),
-            isNotNull(businessConversations.customerId),
-            scope.botInstanceId === null
-              ? undefined
-              : eq(businessConversations.botInstanceId, scope.botInstanceId),
-          ),
-        )
-        .for('share');
-      if (conversation === undefined) return false;
-    }
+    const observed = note.observation;
+    if (
+      model === null ||
+      !isValidatedImageNote(note) ||
+      observed === undefined ||
+      observed.tenantId !== tenantId ||
+      observed.conversationId !== conversationId
+    )
+      return false;
+    const [conversation] = await tx.tx
+      .select({ id: businessConversations.id })
+      .from(businessConversations)
+      .where(
+        and(
+          eq(businessConversations.tenantId, tenantId),
+          eq(businessConversations.id, conversationId),
+          eq(businessConversations.controlEpoch, observed.controlEpoch),
+          eq(businessConversations.state, 'AI_ACTIVE'),
+          eq(businessConversations.customerId, observed.customerId),
+          scope.botInstanceId === null
+            ? undefined
+            : eq(businessConversations.botInstanceId, scope.botInstanceId),
+        ),
+      )
+      .for('share');
+    if (conversation === undefined) return false;
     const source = {
       conversationId,
       messageId: note.messageId,
@@ -103,30 +108,29 @@ export class DrizzleSupportAiImageNoteRepository {
     if (photo === undefined) return false;
     const table = supportAiImageNotes;
     const description = {
-      controlEpoch: origin.controlEpoch ?? null,
+      controlEpoch: observed.controlEpoch,
       note: note.text,
       model,
       provider: origin.provider,
       createdAt: now,
     };
-    const insert = tx.tx.insert(table).values({
-      tenantId,
-      messageId: note.messageId,
-      contentVersion: note.contentVersion,
-      ...description,
-    });
-    const stored = await (
-      origin.controlEpoch === undefined
-        ? insert.onConflictDoNothing()
-        : insert.onConflictDoUpdate({
-            target: [table.tenantId, table.messageId],
-            set: description,
-            setWhere: and(
-              eq(table.contentVersion, note.contentVersion),
-              or(isNull(table.controlEpoch), lt(table.controlEpoch, origin.controlEpoch)),
-            ),
-          })
-    ).returning({ messageId: table.messageId });
+    const stored = await tx.tx
+      .insert(table)
+      .values({
+        tenantId,
+        messageId: note.messageId,
+        contentVersion: note.contentVersion,
+        ...description,
+      })
+      .onConflictDoUpdate({
+        target: [table.tenantId, table.messageId],
+        set: description,
+        setWhere: and(
+          eq(table.contentVersion, note.contentVersion),
+          or(isNull(table.controlEpoch), lt(table.controlEpoch, observed.controlEpoch)),
+        ),
+      })
+      .returning({ messageId: table.messageId });
     return stored.length === 1;
   }
 

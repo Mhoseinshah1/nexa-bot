@@ -1,11 +1,19 @@
 import { supportAiImageNotesSchema } from '@nexa/contracts';
 import { providerTextContainsKnownValue, screenProviderText } from './provider-egress.js';
 
+interface ImageObservationScope {
+  readonly tenantId: string;
+  readonly conversationId: string;
+  readonly customerId: string;
+  readonly controlEpoch: number;
+}
+
 interface ViewedImage {
   /** Local reference from the final screened, actually attached request. */
   readonly ref: string;
   readonly messageId: string;
   readonly contentVersion: number;
+  readonly observation?: ImageObservationScope;
 }
 
 export interface ImageNoteDescription {
@@ -17,6 +25,7 @@ export interface ImageNoteDescription {
 declare const screenedNote: unique symbol;
 const screenedNotes = new WeakSet<ValidatedImageNote>();
 export interface ValidatedImageNote extends ImageNoteDescription {
+  readonly observation?: ImageObservationScope;
   readonly [screenedNote]: true;
 }
 
@@ -93,6 +102,9 @@ export function validateImageNotes(
       messageId: actual.messageId,
       contentVersion: actual.contentVersion,
       text,
+      ...(actual.observation === undefined
+        ? {}
+        : { observation: Object.freeze({ ...actual.observation }) }),
     }) as ValidatedImageNote;
     screenedNotes.add(validated);
     return [validated];
