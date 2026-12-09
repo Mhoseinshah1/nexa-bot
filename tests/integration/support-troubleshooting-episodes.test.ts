@@ -16,6 +16,7 @@ import {
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository';
 import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
 import { SupportTroubleshootingObserver } from '../../apps/api/src/modules/control/support-ai/application/support-troubleshooting-observer';
+import { SupportTroubleshootingOperatorViewService } from '../../apps/api/src/modules/control/support-ai/application/support-troubleshooting-operator-view';
 import { AudienceFixtures } from './audience-fixtures';
 import {
   adminActorFor,
@@ -36,6 +37,21 @@ describe('durable troubleshooting service selection', () => {
   let thread: TroubleshootingThread;
   let panelId: string;
   let repo: DrizzleSupportTroubleshootingRepository;
+
+  function frozenOperatorView() {
+    const { container: c } = ctx;
+    const frozenUow = new DrizzleUnitOfWork(ctx.applicationDatabase.db, {
+      quiescedBy: async () => 'synthetic-recovery',
+    });
+    const view = new SupportTroubleshootingOperatorViewService({
+      reader: repo,
+      settings: c.settingsResolver,
+      guard: c.guard,
+      uow: frozenUow,
+      clock: c.clock,
+    });
+    return { view, frozenUow };
+  }
 
   beforeAll(async () => {
     ctx = await createTestContext();
@@ -338,10 +354,17 @@ describe('durable troubleshooting service selection', () => {
       observedAt: expect.any(String),
       platform: 'ANDROID',
       symptom: 'NO_CONNECT',
-      shadowAssessment: { account: 'NO_SELECTION', next: 'ACCOUNT' },
+      nextCheck: 'ACCOUNT',
       steps: [],
       errorsMatched: 0,
     });
+    const frozen = frozenOperatorView();
+    await expect(frozen.frozenUow.run(tenantA, async () => null)).rejects.toMatchObject({
+      code: 'recovery.quiesced',
+    });
+    expect(await frozen.view.read(tenantA, owner, 'BUSINESS', thread.threadId)).toEqual(
+      await read(),
+    );
     const foreign = { ...tenantA, botInstanceId: randomUUID() as BotInstanceId };
     expect(
       await uow.run(foreign, (tx) =>
@@ -654,6 +677,9 @@ describe('durable troubleshooting service selection', () => {
     });
     const read = () => c.supportTroubleshootingView.read(tenantA, owner, 'TICKET', ticket.id);
     expect(await read()).toMatchObject({ platform: 'WINDOWS', symptom: 'NO_CONNECT', steps: [] });
+    expect(await frozenOperatorView().view.read(tenantA, owner, 'TICKET', ticket.id)).toEqual(
+      await read(),
+    );
     await c.tickets.reply(tenantA, owner, {
       ticketId: ticket.id,
       text: 'همکار پشتیبانی بررسی می‌کند.',

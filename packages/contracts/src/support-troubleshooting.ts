@@ -82,9 +82,13 @@ export type SupportTroubleshootingEvidence = z.infer<typeof supportTroubleshooti
 
 /** Staff-only shadow results. No customer text, identifiers, service references or selections. */
 export const supportTroubleshootingOperatorViewSchema = supportTroubleshootingEvidenceSchema
-  .pick({ platform: true, network: true, symptom: true, shadowAssessment: true })
+  .pick({ platform: true, network: true, symptom: true })
   .extend({
     observedAt: z.iso.datetime(),
+    nextCheck: supportTroubleshootingEvidenceSchema.shape.shadowAssessment
+      .unwrap()
+      .shape.next.unwrap()
+      .optional(),
     app: z.string().min(1).max(120).optional(),
     errorsMatched: z.number().int().min(0).max(8),
     steps: z.array(approvedStepSchema.pick({ number: true, author: true, result: true })).max(20),

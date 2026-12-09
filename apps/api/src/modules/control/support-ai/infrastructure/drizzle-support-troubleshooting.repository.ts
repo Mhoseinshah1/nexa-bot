@@ -106,7 +106,15 @@ export class DrizzleSupportTroubleshootingRepository {
 
   /** Disable and evidence writes serialize on the same owner setting row. */
   async lockShadowMode(scope: TenantContext, tx: TransactionScope): Promise<boolean> {
-    const [setting] = await tx.tx
+    return this.shadowModeIsActive(scope, tx, true);
+  }
+
+  private async shadowModeIsActive(
+    scope: TenantContext,
+    tx: TransactionScope,
+    lock: boolean,
+  ): Promise<boolean> {
+    const query = tx.tx
       .select({ value: settingValues.value })
       .from(settingValues)
       .where(
@@ -114,8 +122,8 @@ export class DrizzleSupportTroubleshootingRepository {
           eq(settingValues.tenantId, requireTenantId(scope)),
           eq(settingValues.settingKey, SUPPORT_AI_TROUBLESHOOTING_STATE_KEY),
         ),
-      )
-      .for('share');
+      );
+    const [setting] = await (lock ? query.for('share') : query);
     return setting?.value === 'SHADOW';
   }
 
@@ -224,6 +232,7 @@ export class DrizzleSupportTroubleshootingRepository {
     now: Date,
     tx: TransactionScope,
   ) {
+    if (!(await this.shadowModeIsActive(scope, tx, false))) return null;
     const tenantId = requireTenantId(scope);
     const episodes = supportTroubleshootingEpisodes;
     const c = businessConversations;
@@ -306,10 +315,18 @@ export class DrizzleSupportTroubleshootingRepository {
       epoch: episode.controlEpoch,
     };
     const source = parsed.data.customerTurn;
-    const current = await currentTurn(tx, tenantId, thread, {
-      messageId: source.messageId,
-      ...(source.businessVersion === undefined ? {} : { businessVersion: source.businessVersion }),
-    });
+    const current = await currentTurn(
+      tx,
+      tenantId,
+      thread,
+      {
+        messageId: source.messageId,
+        ...(source.businessVersion === undefined
+          ? {}
+          : { businessVersion: source.businessVersion }),
+      },
+      false,
+    );
     if (current?.text == null) return null;
     const app =
       parsed.data.clientAppId === undefined
@@ -327,7 +344,7 @@ export class DrizzleSupportTroubleshootingRepository {
               )
               .limit(1)
           )[0]?.name;
-    return { evidence: parsed.data, observedAt: episode.lastActivityAt, app };
+    return { evidence: parsed.data, observedAt: current.at, app };
   }
 
   async open(
@@ -875,10 +892,11 @@ async function currentTurn(
   tenantId: string,
   thread: TroubleshootingThread,
   source: { readonly messageId: string; readonly businessVersion?: number },
+  lockSource = true,
 ): Promise<CustomerTurn | null> {
   if (thread.channel === 'BUSINESS') {
     const table = businessMessages;
-    const [line] = await tx.tx
+    const query = tx.tx
       .select({
         id: table.id,
         telegramId: table.telegramMessageId,
@@ -897,8 +915,8 @@ async function currentTurn(
         ),
       )
       .orderBy(desc(table.sentAt), desc(table.telegramMessageId))
-      .limit(1)
-      .for('share');
+      .limit(1);
+    const [line] = await (lockSource ? query.for('share') : query);
     return line?.id === source.messageId &&
       line.version === source.businessVersion &&
       line.deletedAt === null

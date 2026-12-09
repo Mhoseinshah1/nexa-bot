@@ -48,7 +48,7 @@ export function SupportTroubleshootingView({
 }: {
   evidence: SupportTroubleshootingOperatorView;
 }) {
-  const next = evidence.shadowAssessment?.next;
+  const next = evidence.nextCheck;
   const values = [
     evidence.platform === undefined ? undefined : t(platforms[evidence.platform]),
     evidence.app,

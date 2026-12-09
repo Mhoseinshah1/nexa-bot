@@ -51,10 +51,9 @@ export class SupportTroubleshootingOperatorViewService {
       SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
     );
     if (mode !== 'SHADOW') return undefined;
-    const result = await this.deps.uow.run(scope, async (tx) => {
-      if (!(await this.deps.reader.lockShadowMode(scope, tx))) return null;
-      return this.deps.reader.operatorEvidence(scope, channel, threadId, this.deps.clock.now(), tx);
-    });
+    const result = await this.deps.uow.runSnapshot(scope, (tx) =>
+      this.deps.reader.operatorEvidence(scope, channel, threadId, this.deps.clock.now(), tx),
+    );
     if (result === null) return undefined;
     const { evidence, app, observedAt } = result;
     const view = supportTroubleshootingOperatorViewSchema.safeParse({
@@ -62,7 +61,7 @@ export class SupportTroubleshootingOperatorViewService {
       platform: evidence.platform,
       network: evidence.network,
       symptom: evidence.symptom,
-      shadowAssessment: evidence.shadowAssessment,
+      nextCheck: evidence.shadowAssessment?.next ?? undefined,
       app:
         app !== undefined &&
         app.trim().length > 0 &&
