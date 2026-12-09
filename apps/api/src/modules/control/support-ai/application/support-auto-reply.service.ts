@@ -307,8 +307,8 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
           },
           tx,
         );
-        if (retryAt === null) return;
-        notBefore = retryAt.getTime();
+        if (retryAt === undefined) return;
+        notBefore = retryAt?.getTime() ?? 0;
       }
     }
     if (pending !== null) {
