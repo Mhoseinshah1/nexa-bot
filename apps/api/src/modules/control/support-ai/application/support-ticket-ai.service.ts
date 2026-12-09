@@ -47,6 +47,7 @@ import {
   REPEATED_ADVICE_REGENERATE_NOTE,
   checkOutputPolicy,
   outputPolicyAllowanceFromContext,
+  withoutUngroundedNetworkEvidence,
 } from '../domain/output-policy.js';
 import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
 import { planAction, toolCallLimitReached, type ActionPlan } from '../domain/actions.js';
@@ -321,7 +322,7 @@ export class SupportTicketAiService {
           parsed.failure.failureClass,
         );
       }
-      const decision = parsed.decision;
+      const decision = withoutUngroundedNetworkEvidence(parsed.decision);
       const unreconciledCited = decision.factRefs.some(
         (ref) => context.unreconciledAliases?.has(ref) === true,
       );
@@ -340,7 +341,7 @@ export class SupportTicketAiService {
         knownKnowledgeAliases: new Set(context.knowledgeAliases?.keys() ?? []),
       };
       const guards = autoDecisionGuards({
-        decision,
+        decision: parsed.decision,
         config,
         flags,
         ...grounding,
@@ -417,8 +418,8 @@ export class SupportTicketAiService {
       const body = bodyOf(decision.replyText, tool);
       const policy = checkOutputPolicy(
         tool?.validated === true && tool.extra !== null
-          ? `${decision.replyText}\n\n${tool.extra}`
-          : decision.replyText,
+          ? `${parsed.decision.replyText}\n\n${tool.extra}`
+          : parsed.decision.replyText,
         allowanceWith(tool?.allowLinks ?? []),
         this.deps.clock.now(),
       );
@@ -431,8 +432,7 @@ export class SupportTicketAiService {
             : outputPolicyRegenerationNote(policy.violation);
           continue;
         }
-        const evidence = !policy.ok && policy.violation === 'network_health' ? null : decision;
-        return this.handOff(scope, job, refused, evidence, produced);
+        return this.handOff(scope, job, refused, decision, produced);
       }
       if (Array.from(body).length > TICKET_MESSAGE_MAX_LENGTH) {
         return this.handOff(

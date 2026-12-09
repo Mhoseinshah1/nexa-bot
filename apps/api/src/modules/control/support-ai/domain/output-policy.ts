@@ -1,4 +1,5 @@
 import { domainToASCII } from 'node:url';
+import type { SupportAiDecision } from '@nexa/contracts';
 import { foldCustomerText } from './auto-reply-guards.js';
 
 /**
@@ -280,19 +281,44 @@ export function checkOutputPolicy(
   return { ok: true };
 }
 
-const persianHealthClaim =
-  /(?:^|[^\p{L}])(?:سرور|شبکه|سرویس|ارائه دهنده)(?:\s*(?:ما|شما|تون|هاتون|ها))?\s+(?:سالم(?:ه| است| هست|ند| هستند)?|(?:هیچ )?(?:مشکل(?:ی)?|اختلال(?:ی)?) (?:نداره|ندارد|ندارند|نیست)|بدون مشکل کار می ?کن(?:ه|د))(?![\p{L}])/u;
-const englishHealthClaim =
-  /\b(?:(?:server|network|service|provider)s?\s+(?:(?:is|are)\s+(?:currently\s+)?(?:healthy|fine|working normally|fully operational)|(?:has|have)\s+no\s+(?:issues?|problems?))|(?:there (?:is|are)\s+)?no\s+(?:issues?|problems?)\s+with\s+(?:the\s+|your\s+)?(?:server|network|service|provider)s?)\b/u;
+const persianNetwork = String.raw`(?:سرور|شبکه|سرویس|ارائه دهنده)(?:(?:\s*ها)?(?:تون|مون)|\s+ما|\s+شما|\s*ها)?`;
+const persianHealthy = String.raw`(?:سالم(?:ه|ند| است| هست| هستند)|(?:هیچ )?(?:مشکلی?|اختلالی?) (?:نداره|ندارد|ندارن|ندارند|نیست)|(?:درست|عادی|به درستی|بدون مشکل) کار می ?کن(?:ه|د|ن|ند))`;
+const persianHealthClaim = new RegExp(
+  String.raw`(?:^|[^\p{L}])(?:${persianNetwork}\s+${persianHealthy}|(?:هیچ )?(?:مشکلی?|اختلالی?) (?:در|سمت|از سمت|از طرف) ${persianNetwork}\s+(?:نیست|وجود (?:نداره|ندارد)))(?!\p{L})`,
+  'u',
+);
+const persianHealthQuestion = new RegExp(
+  String.raw`^(?:ایا )?${persianNetwork}\s+${persianHealthy}\s*[?؟]$`,
+  'u',
+);
+const englishNetwork = String.raw`(?:servers?|networks?|services?|providers?)`;
+const englishHealthy = String.raw`(?:healthy|fine|okay|normal|working (?:fine|normally|correctly)|(?:fully )?operational)`;
+const englishHealthClaim = new RegExp(
+  String.raw`\b(?:${englishNetwork}\s+(?:(?:is|are|seems?|looks?)\s+(?:currently\s+)?${englishHealthy}|(?:has|have)\s+no\s+(?:issues?|problems?))|no\s+(?:issues?|problems?)\s+(?:with|on)\s+(?:(?:the|your|our)\s+)?${englishNetwork})\b`,
+  'u',
+);
+const englishHealthQuestion = new RegExp(
+  String.raw`^(?:is|are) (?:(?:the|your|our) )?${englishNetwork} (?:currently )?${englishHealthy}\s*\?$`,
+  'u',
+);
 
 export function assertsNetworkHealth(text: string): boolean {
   const folded = foldCustomerText(text);
   for (const sentence of folded.match(/[^.!?؟؛;]+[.!?؟؛;]?/gu) ?? []) {
-    if (/[?؟]\s*$/u.test(sentence) && /^(?:ایا|is|are|do|does)(?:\s|$)/u.test(sentence.trim()))
-      continue;
-    if (persianHealthClaim.test(sentence) || englishHealthClaim.test(sentence)) return true;
+    const clause = sentence.trim();
+    if (persianHealthQuestion.test(clause) || englishHealthQuestion.test(clause)) continue;
+    if (persianHealthClaim.test(clause) || englishHealthClaim.test(clause)) return true;
   }
   return false;
+}
+
+/** Keep defensible decision metadata on early or failed exits. */
+export function withoutUngroundedNetworkEvidence(decision: SupportAiDecision): SupportAiDecision {
+  return {
+    ...decision,
+    summary: assertsNetworkHealth(decision.summary) ? '' : decision.summary,
+    replyText: assertsNetworkHealth(decision.replyText) ? '' : decision.replyText,
+  };
 }
 
 /**

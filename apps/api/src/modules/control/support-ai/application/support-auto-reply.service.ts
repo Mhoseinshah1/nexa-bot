@@ -65,6 +65,7 @@ import {
   REPEATED_ADVICE_REGENERATE_NOTE,
   checkOutputPolicy,
   outputPolicyAllowanceFromContext,
+  withoutUngroundedNetworkEvidence,
 } from '../domain/output-policy.js';
 import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
 import {
@@ -692,7 +693,7 @@ export class SupportAutoReplyService {
           parsed.failure.failureClass,
         );
       }
-      const decision = parsed.decision;
+      const decision = withoutUngroundedNetworkEvidence(parsed.decision);
 
       // 5b. Roadmap A6 — «مرسی», «حل شد»: a NO_ACTION on an allowlisted, non-sensitive topic, when
       // every customer line it would answer only thanks or says it is solved, ends the job
@@ -734,7 +735,7 @@ export class SupportAutoReplyService {
         ),
       };
       const guards = autoDecisionGuards({
-        decision,
+        decision: parsed.decision,
         config,
         flags,
         actionsEnabled: tools.actions,
@@ -835,8 +836,8 @@ export class SupportAutoReplyService {
       // holds that one link only because this reply sends it.
       const policy = checkOutputPolicy(
         tool?.validated === true && tool.extra !== null
-          ? `${decision.replyText}\n\n${tool.extra}`
-          : decision.replyText,
+          ? `${parsed.decision.replyText}\n\n${tool.extra}`
+          : parsed.decision.replyText,
         allowanceWith(tool?.allowLinks ?? []),
         this.deps.clock.now(),
       );
@@ -849,8 +850,7 @@ export class SupportAutoReplyService {
             : outputPolicyRegenerationNote(policy.violation);
           continue;
         }
-        const evidence = !policy.ok && policy.violation === 'network_health' ? null : decision;
-        return this.handOff(scope, job, refused, evidence, produced, images);
+        return this.handOff(scope, job, refused, decision, produced, images);
       }
       // A8 review N2: the titles it cited, so the next request's knowledge query can read them.
       const knowledgeLabels = resolveKnowledgeLabels(
