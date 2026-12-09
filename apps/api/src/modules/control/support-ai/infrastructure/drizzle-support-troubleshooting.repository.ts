@@ -1081,7 +1081,8 @@ export class DrizzleSupportTroubleshootingRepository {
     }));
     const preceding = changedSelection
       ? null
-      : await priorDeliveredAdvice(tx, tenantId, thread, turn);
+      : ((await priorDeliveredAdvice(tx, tenantId, thread, turn, true)) ??
+        (await priorDeliveredAdvice(tx, tenantId, thread, turn)));
     const step =
       preceding === null || preceding.at < episode.openedAt || preceding.at >= turn.originalAt
         ? null

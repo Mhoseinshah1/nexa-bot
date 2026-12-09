@@ -882,6 +882,7 @@ describe('durable troubleshooting service selection', () => {
     await db.execute(sql`UPDATE services SET usage_synced_at = now() WHERE id = ${service}`);
     const started = new Date();
     const advisedAt = new Date(started.getTime() + 1_000);
+    const acceptedAt = new Date(advisedAt.getTime() + 100);
     const now = new Date(started.getTime() + 2_000);
     await uow.run(tenantA, (tx) => repo.open(tenantA, thread, episodeId, started, tx));
     const initial = randomUUID();
@@ -914,7 +915,7 @@ describe('durable troubleshooting service selection', () => {
          state, attempts, body, telegram_message_id, created_at, send_started_at, resolved_at)
       VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, ${thread.threadId}, 'AUTO', ${thread.epoch},
         ${randomUUID()}, ${randomUUID()}, 'DELIVERED', 1, ${adviceText}, 5, ${started.toISOString()}::timestamptz,
-        ${started.toISOString()}::timestamptz, ${advisedAt.toISOString()}::timestamptz)
+        ${started.toISOString()}::timestamptz, ${acceptedAt.toISOString()}::timestamptz)
     `);
     await db.execute(sql`
         INSERT INTO business_messages
@@ -968,7 +969,7 @@ describe('durable troubleshooting service selection', () => {
             articleId,
             revision: 1,
             number: 1,
-            recordedAt: advisedAt.toISOString(),
+            recordedAt: (accepted ? acceptedAt : advisedAt).toISOString(),
             ...customerTurn,
           }
         : null,
@@ -982,11 +983,96 @@ describe('durable troubleshooting service selection', () => {
               number: 1,
               author: variant === 'staff match' ? 'STAFF' : 'AI',
               result: 'FAILED',
-              recordedAt: advisedAt.toISOString(),
+              recordedAt: (accepted ? acceptedAt : advisedAt).toISOString(),
             },
           ]
         : null,
     );
+  });
+
+  it('keeps a native Ticket failure after accepted refund instructions on the configured model', async () => {
+    const c = ctx.container;
+    const db = c.database.db;
+    const system = systemJobActor('support-technical-route-fixture', 'episode' as CorrelationId);
+    await c.ticketCategories.ensureSeeded(tenantA);
+    const [category] = await c.ticketCategories.activeForCustomer(tenantA);
+    const botInstanceId = SEED_IDS.botA1 as BotInstanceId;
+    const { ticket } = await c.tickets.openByCustomer(tenantA, system, {
+      customerId: customerId as never,
+      botInstanceId,
+      categoryId: category!.id,
+      text: 'روی ویندوز وصل نمیشه',
+      file: null,
+      idempotencyKey: randomUUID(),
+    });
+    const current = { channel: 'TICKET', threadId: ticket.id, customerId, epoch: 0 } as const;
+    const service = await fixture.service({ customerId, panelId });
+    await db.execute(sql`UPDATE services SET usage_synced_at = now() WHERE id = ${service}`);
+    const [first] = (
+      await db.execute<{ id: string }>(sql`
+      SELECT id FROM ticket_messages WHERE ticket_id = ${ticket.id} AND sender_type = 'CUSTOMER'
+    `)
+    ).rows;
+    const liveSince = new Date(c.clock.now().getTime() - 60_000);
+    const episode = randomUUID();
+    const scope = { ...tenantA, botInstanceId };
+    await uow.run(scope, async (tx) => {
+      const now = c.clock.now();
+      expect(
+        await repo.open(scope, current, episode, now, tx, { messageId: first!.id }),
+      ).not.toBeNull();
+      expect(
+        await repo.recordCustomerTurn(
+          scope,
+          current,
+          episode,
+          { messageId: first!.id },
+          1,
+          now,
+          tx,
+        ),
+      ).toBe(true);
+    });
+    const advice = 'فرم بازپرداخت را باز کنید.';
+    const posted = await uow.run(scope, (tx) =>
+      c.tickets.postAiReply(
+        scope,
+        {
+          ticketId: ticket.id,
+          customerId,
+          body: advice,
+          jobId: randomUUID(),
+          now: c.clock.now(),
+        },
+        tx,
+      ),
+    );
+    if (posted.outcome !== 'POSTED') throw new Error('Expected the synthetic Ticket reply.');
+    const accepted = await db.execute(sql`
+      UPDATE customer_notifications SET state = 'DELIVERED', resolved_at = statement_timestamp()
+      WHERE tenant_id = ${tenantA.tenantId} AND subject_id = ${posted.message.id} AND kind = 'TICKET_REPLY'
+      RETURNING id
+    `);
+    expect(accepted.rows).toHaveLength(1);
+    const { message } = await c.tickets.replyByCustomer(tenantA, system, {
+      customerId: customerId as never,
+      botInstanceId,
+      ticketId: ticket.id,
+      text: 'نشد',
+      file: null,
+      idempotencyKey: randomUUID(),
+    });
+    const source = { messageId: message.id };
+    await uow.run(scope, async (tx) => {
+      const now = c.clock.now();
+      expect(await repo.recordCustomerTurn(scope, current, episode, source, 2, now, tx)).toBe(true);
+      expect(
+        await repo.matchesCurrentFailedAdvice(scope, current, source, advice, null, now, tx),
+      ).toBe(true);
+      expect(
+        await repo.verifiedTechnicalFollowup(scope, current, source, liveSince, 60_000, now, tx),
+      ).toBe(false);
+    });
   });
 
   it('uses the current ticket customer and refuses a turn after a staff reply or epoch change', async () => {

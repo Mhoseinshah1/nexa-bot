@@ -225,8 +225,8 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sa_attempt_cost_priced': 'برآورد بخش نرخ‌گذاری‌شده',
   'web.sa_business_outcomes': 'پیامد گفتگوهای تجاری',
   'web.sa_business_outcomes_hint':
-    'آمار از پیام ورودی، تحویل پاسخ و بازخورد همان گفتگو به دست می‌آید. برآورد حل‌شدن جای تأیید مشتری را نمی‌گیرد.',
-  'web.sa_business_outcomes_eligible': 'گفتگوهای این بازه',
+    'پس از 24 ساعت بی‌پاسخی، وضعیت باز می‌ماند. برای پاسخ‌های ثبت‌شده، دورهٔ مشاهده تا 72 ساعت است. شواهد ناکامل در ردیف «نامشخص» دیده می‌شوند.',
+  'web.sa_business_outcomes_eligible': 'نوبت‌های گفتگوی تجاری در این بازه',
   'web.sa_budget_configured': 'سقف تنظیم‌شده',
   'web.sa_budget_counted': 'هزینهٔ ثبت‌شده',
   'web.sa_budget_reserved': 'رزرو برای درخواست‌های در حال اجرا',

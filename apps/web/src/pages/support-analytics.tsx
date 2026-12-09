@@ -445,6 +445,7 @@ function AnalyticsBody({
       {data.businessFeedback !== undefined && <BusinessFeedbackCard data={data.businessFeedback} />}
       {data.businessOutcomes !== undefined && (
         <Card title={t('web.sa_business_outcomes')} hint={t('web.sa_business_outcomes_hint')}>
+          <p className="muted small">{formatTimestamp(data.businessOutcomes.asOf)}</p>
           <KV
             items={[
               [

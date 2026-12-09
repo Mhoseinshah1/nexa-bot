@@ -6,6 +6,7 @@ import {
   AUTH_ROUTES,
   BUSINESS_CHAT_ROUTES,
   SESSION_COOKIE_NAME,
+  SUPPORT_AI_CALLBACK_ACTIONS,
   SUPPORT_ANALYTICS_ROUTES,
   TICKET_ROUTES,
   businessChatDetailResponseSchema,
@@ -1029,6 +1030,22 @@ describe('TB10 — support polish against the database', () => {
         );
       expect((await cited(1)).eligible).toBe(1);
       expect((await cited(2)).eligible).toBe(0);
+      await db.execute(sql`
+        UPDATE business_outbound_messages SET feedback = 'UP', buttons = jsonb_build_array(
+          jsonb_build_array(jsonb_build_object('callbackData', ${`sai:${SUPPORT_AI_CALLBACK_ACTIONS.yes}:`} || id::text),
+                            jsonb_build_object('callbackData', ${`sai:${SUPPORT_AI_CALLBACK_ACTIONS.no}:`} || id::text)))
+        WHERE tenant_id = ${SEED_IDS.tenantA} AND conversation_id = ${owned}
+      `);
+      const count = async (outcome: string) =>
+        (await cited(1)).counts.find((row) => row.outcome === outcome)?.count;
+      expect(await count('POSITIVE_FEEDBACK_ONLY')).toBe(1);
+      await db.execute(sql`
+        INSERT INTO business_messages (id, tenant_id, conversation_id, telegram_message_id, origin, kind, sent_at)
+        VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, ${owned}, 11, 'INBOUND', 'TEXT', ${inside.toISOString()}::timestamptz - interval '10 hours'),
+               (${randomUUID()}, ${SEED_IDS.tenantA}, ${owned}, 12, 'INBOUND', 'TEXT', ${inside.toISOString()}::timestamptz - interval '5 hours');
+      `);
+      expect(await count('POSITIVE_FEEDBACK_ONLY')).toBe(0);
+      expect(await count('UNCLASSIFIED')).toBe(1);
     });
 
     it('counts each figure in [start, end), tenant by tenant', async () => {

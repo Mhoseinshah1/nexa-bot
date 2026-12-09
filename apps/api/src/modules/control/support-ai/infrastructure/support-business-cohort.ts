@@ -63,12 +63,20 @@ export async function readBusinessCohort(
         AND sent_at >= ${earliest} - ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second'
         AND sent_at < least(${end}::timestamptz + interval '144 hours', transaction_timestamp())
     ), partitions AS (
-      SELECT conversation_id, sent_at AS opened_at,
+      SELECT conversation_id, sent_at AS opened_at, telegram_message_id AS opening_id,
+             prior IS NULL AS first_observed,
              lead(sent_at) OVER (PARTITION BY conversation_id ORDER BY sent_at, telegram_message_id) AS next_opened
       FROM inbound
       WHERE prior IS NULL OR sent_at - prior >= ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second'
     ), classified AS (
     SELECT CASE
+      WHEN s.first_observed AND EXISTS (
+        SELECT 1 FROM business_messages prior
+        WHERE prior.tenant_id = ${tenantId}::uuid AND prior.conversation_id = s.conversation_id
+          AND prior.origin = 'INBOUND' AND prior.deleted_at IS NULL
+          AND (prior.sent_at, prior.telegram_message_id) < (s.opened_at, s.opening_id)
+          AND prior.sent_at > s.opened_at - ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second'
+      ) THEN 'UNCLASSIFIED'
       WHEN handoff.handoff_at IS NOT NULL AND
         (reply.accepted_at IS NULL OR reply.answered_by <> 'HUMAN' OR reply.accepted_at <= handoff.handoff_at)
         THEN CASE WHEN transaction_timestamp() - handoff.handoff_at >= interval '24 hours'
