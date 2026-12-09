@@ -12,6 +12,8 @@ import {
   type SupportAiConfigInput,
   type SupportAiOutcome,
 } from '@nexa/contracts';
+import { SupportAiAttemptCapacity } from '../../apps/api/src/modules/control/support-ai/application/support-ai-attempt-capacity';
+import { DrizzleSupportAiSlotRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-slot.repository';
 import { AssistantLoop } from '../../apps/api/src/modules/control/support-ai/application/assistant-loop';
 import { SupportAutoResumePolicy } from '../../apps/api/src/modules/control/support-ai/infrastructure/support-auto-resume.policy';
 import { SupportTicketAiService } from '../../apps/api/src/modules/control/support-ai/application/support-ticket-ai.service';
@@ -64,11 +66,15 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   let telegram: Server;
   let telegramSent: { url: string; body: Record<string, unknown> }[];
   let owner: ActorContext;
+  let queuedKnowledge:
+    Awaited<ReturnType<TestContext['container']['supportContext']['build']>> | undefined;
   let loop: AssistantLoop;
   let service: SupportTicketAiService;
   let outputs: Record<string, unknown>[];
   let disableActionsOnGeneration: boolean;
   let calls: number;
+  let capacityUnavailable: boolean;
+  let beforeCapacityRefusal: (() => Promise<void>) | undefined;
   let builtFor: (string | null)[];
   let flags: AutoContextFlags;
   let observeToolSettings: (() => void) | undefined;
@@ -77,8 +83,8 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     label: boolean;
     feedback: boolean;
     followupInvite?: boolean;
-    paymentSelection?: boolean;
     paymentDispatchChecks?: boolean;
+    paymentSelection?: boolean;
   };
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
   let contextJson: string;
@@ -286,6 +292,9 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     outputs = [answer];
     disableActionsOnGeneration = false;
     calls = 0;
+    capacityUnavailable = false;
+    beforeCapacityRefusal = undefined;
+    queuedKnowledge = undefined;
     offset = 0;
     builtFor = [];
     observeToolSettings = undefined;
@@ -305,6 +314,17 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       configs,
       chain: {
         generate: async () => {
+          if (capacityUnavailable) {
+            await beforeCapacityRefusal?.();
+            return {
+              outcome: { outcome: 'TEMPORARY', code: 'support_ai.local_capacity' },
+              step: null,
+              attempts: 0,
+              exhausted: 'LOCAL_CAPACITY',
+              imagesSent: 0,
+              sight: { seen: [], unseen: new Map() },
+            };
+          }
           calls += 1;
           if (disableActionsOnGeneration) tools = { ...tools, actions: false };
           const output = outputs[Math.min(calls - 1, outputs.length - 1)] ?? answer;
@@ -328,14 +348,23 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
         build: async (_scope, forCustomer) => {
           builtFor.push(forCustomer);
           return {
-            json: contextJson,
+            json:
+              queuedKnowledge === undefined ? contextJson : JSON.stringify(queuedKnowledge.payload),
             aliases: new Map(
               [...references.services.keys()].map((alias) => [
                 alias,
                 aliasLabels.get(alias) ?? alias,
               ]),
             ),
-            knowledgeAliases: new Map(),
+            knowledgeAliases: new Map(
+              queuedKnowledge?.payload.knowledge.map((entry) => [entry.alias, entry.question]),
+            ),
+            ...(queuedKnowledge?.knowledgeVersions === undefined
+              ? {}
+              : { knowledgeVersions: queuedKnowledge.knowledgeVersions }),
+            ...(queuedKnowledge?.knowledgeStillCurrent === undefined
+              ? {}
+              : { knowledgeStillCurrent: queuedKnowledge.knowledgeStillCurrent }),
             linked: flags.identityLinked,
             flags,
             references,
@@ -515,6 +544,248 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     ).toEqual([{ claimed_when_due: true, decision_recorded: true, accepted_by_telegram: true }]);
   });
 
+  it.each(['finished', 'expired'])(
+    'excludes a second ticket worker until the coalesced claim is %s',
+    async (resolution) => {
+      await enable();
+      const ticketId = await open();
+      const due = new Date(ctx.container.clock.now().getTime() + DUE);
+      const ready = new Date(due.getTime() + DUE);
+      const expiry = new Date(ready.getTime() + 60_000);
+      const claim = (at: Date) => service.claimNext(tenantA, at, expiry);
+      const claims = (await Promise.all([claim(due), claim(due)])).filter((job) => job !== null);
+      expect(claims).toHaveLength(1);
+      const [old] = claims;
+      await write(ticketId, 'اتصال همچنان قطع است');
+      expect(await Promise.all([claim(ready), claim(ready)])).toEqual([null, null]);
+      expect(await service.produce(tenantA, old!)).toBe('GONE');
+      expect(calls).toBe(0);
+      await service.releaseFinishedClaim(tenantA, { ...old!, attempts: old!.attempts + 1 });
+      expect(await claim(ready)).toBeNull();
+      if (resolution === 'finished') await service.releaseFinishedClaim(tenantA, old!);
+      else
+        await db().execute(
+          sql`UPDATE support_ai_ticket_jobs SET updated_at = clock_timestamp() - interval '31 seconds' WHERE id = ${old!.id}`,
+        );
+      const next = await claim(ready);
+      expect(next).toMatchObject({ ticketId, attempts: 1 });
+      expect(next?.id).not.toBe(old?.id);
+    },
+  );
+
+  it.each(['reply', 'retry'])(
+    'reclaims a shutdown-interrupted Ticket job during %s',
+    async (stage) => {
+      await enable();
+      const id = await open();
+      const at = new Date(ctx.container.clock.now().getTime() + DUE);
+      const claim = (ms: number) => service.claimNext(tenantA, at, new Date(at.getTime() + ms));
+      const first = await claim(30_000);
+      if (first === null) throw new Error('Expected the initial claim');
+      const c = ctx.container;
+      const stop = new AbortController();
+      const capacity = new SupportAiAttemptCapacity(
+        new DrizzleSupportAiSlotRepository(ctx.applicationDatabase.db),
+        c.ids,
+        Buffer.alloc(32, 7),
+      );
+      const realWrite = c.tickets.postAiReply.bind(c.tickets);
+      const interruptedReply = vi
+        .spyOn(c.tickets, 'postAiReply')
+        .mockImplementationOnce(async (...args) => {
+          const posted = await realWrite(...args);
+          expect(posted.outcome).toBe('POSTED');
+          stop.abort();
+          return posted;
+        });
+      const prototype = DrizzleSupportAiTicketRepository.prototype;
+      const realRetry = prototype.releaseLease;
+      const interruptedRetry = vi
+        .spyOn(prototype, 'releaseLease')
+        .mockImplementationOnce(async function (this: DrizzleSupportAiTicketRepository, ...args) {
+          const released = await realRetry.apply(this, args);
+          expect(released).toBe(true);
+          stop.abort();
+          return released;
+        });
+      try {
+        await capacity.runDispatch(
+          tenantA,
+          async () => {
+            const result =
+              stage === 'reply'
+                ? await service.produce(tenantA, first)
+                : await service.recoverFromException(tenantA, first);
+            expect(result).toBe('GONE');
+          },
+          stop.signal,
+        );
+        expect(stage === 'reply' ? interruptedReply : interruptedRetry).toHaveBeenCalledOnce();
+        expect(await aiMessages(id)).toHaveLength(0);
+        expect(await hold(id)).toBeUndefined();
+        expect(await outcomes(id)).toEqual([null]);
+      } finally {
+        interruptedReply.mockRestore();
+        interruptedRetry.mockRestore();
+      }
+      await service.releaseInterruptedClaim(tenantA, first);
+      await service.releaseInterruptedClaim(tenantA, first);
+      const [reclaimed] = (await Promise.all([claim(35_000), claim(36_000)])).filter(
+        (row) => row !== null,
+      );
+      if (reclaimed == null) throw new Error('Expected a replacement claim');
+      expect(reclaimed).toMatchObject({ id: first.id, attempts: first.attempts });
+      await service.releaseInterruptedClaim(tenantA, first);
+      expect(await claim(37_000)).toBeNull();
+      expect(await service.produce(tenantA, reclaimed)).toBe('sent');
+      expect(await aiMessages(id)).toHaveLength(1);
+    },
+  );
+
+  it('backs off a saturated ticket claim without an attempt, handoff or stale recovery', async () => {
+    await enable();
+    const ticketId = await open();
+    const c = ctx.container;
+    const due = new Date(c.clock.now().getTime() + DUE);
+    const claim = (at: Date) => service.claimNext(tenantA, at, new Date(at.getTime() + 30_000));
+    const job = await claim(due);
+    if (job === null) throw new Error('Expected the ticket job to be claimed.');
+    capacityUnavailable = true;
+    expect(await service.produce(tenantA, job)).toBe('DEFERRED');
+    expect(await claim(c.clock.now())).toBeNull();
+    expect(
+      (
+        await db().execute(
+          sql`SELECT attempts, state FROM support_ai_ticket_jobs WHERE id = ${job.id}`,
+        )
+      ).rows,
+    ).toEqual([{ attempts: 0, state: 'QUEUED' }]);
+    expect(await hold(ticketId)).toBeUndefined();
+    expect(await aiMessages(ticketId)).toEqual([]);
+    expect(calls).toBe(0);
+    const newer = await claim(new Date(due.getTime() + 1000));
+    if (newer === null) throw new Error('Expected the deferred ticket job to be reclaimed.');
+    expect(newer).toMatchObject({ id: job.id, attempts: job.attempts });
+    expect(await service.recoverFromException(tenantA, job)).toBe('GONE');
+    capacityUnavailable = false;
+    expect(await service.produce(tenantA, newer)).toBe('sent');
+    expect(await aiMessages(ticketId)).toHaveLength(1);
+    expect(calls).toBe(1);
+  });
+
+  it('refuses to defer a ticket claim that expires behind its row lock', async () => {
+    await enable();
+    const ticketId = await open();
+    const c = ctx.container;
+    const due = new Date(c.clock.now().getTime() + DUE);
+    const expires = new Date(c.clock.now().getTime() + 2_500);
+    const job = await service.claimNext(tenantA, due, expires);
+    if (job === null) throw new Error('Expected the job to be claimed.');
+    capacityUnavailable = true;
+    let work: Promise<string> | undefined;
+    let releaseProducer: () => void = () => undefined;
+    const producerBlocked = new Promise<void>((resolve) => {
+      releaseProducer = resolve;
+    });
+    let producerEntered: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => {
+      producerEntered = resolve;
+    });
+    beforeCapacityRefusal = async () => {
+      producerEntered();
+      await producerBlocked;
+    };
+    try {
+      work = service.produce(tenantA, job);
+      await Promise.race([
+        running,
+        work.then((outcome) => {
+          throw new Error(`The job did not reach local admission: ${outcome}`);
+        }),
+      ]);
+      await db().transaction(async (writer) => {
+        await writer.execute(
+          sql`SELECT id FROM support_ai_ticket_jobs WHERE id = ${job.id} FOR UPDATE`,
+        );
+        releaseProducer();
+        await vi.waitFor(async () => {
+          const [current] = (
+            await writer.execute(sql`
+              SELECT EXISTS (
+                SELECT 1 FROM pg_stat_activity WHERE pid <> pg_backend_pid()
+                  AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+              ) AS waiting
+            `)
+          ).rows;
+          expect(current?.waiting).toBe(true);
+        });
+        await writer.execute(sql`
+          SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM (claimed_until - clock_timestamp()))) + 0.02)
+          FROM support_ai_ticket_jobs WHERE id = ${job.id}
+        `);
+      });
+    } finally {
+      releaseProducer();
+      expect(await work).toBe('GONE');
+    }
+    expect(
+      (
+        await db().execute(
+          sql`SELECT attempts, state FROM support_ai_ticket_jobs WHERE id = ${job.id}`,
+        )
+      ).rows,
+    ).toEqual([{ attempts: 1, state: 'QUEUED' }]);
+    expect(await aiMessages(ticketId)).toEqual([]);
+  });
+
+  it('records checked analytics evidence after an actually accepted AI reply and keeps the ticket actionable', async () => {
+    await enable();
+    await setSetting('tickets.intent_routing', true);
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const ticketId = await run('اتصال برقرار نمی‌شود');
+    const [reply] = await aiMessages(ticketId);
+    const beforeDelivery = await open('اتصال همچنان برقرار نمی‌شود');
+    await tick();
+    const unchecked = await write(beforeDelivery, 'حل شد');
+    expect(unchecked.message.evidenceOpen).toBeNull();
+    await db().execute(sql`
+      UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
+      WHERE kind = 'TICKET_REPLY' AND subject_id = ${reply!.id} AND state = 'PENDING'
+    `);
+    await c.customerNotificationLoop.tick();
+    const accepted = await db().execute(sql`
+      SELECT state FROM customer_notifications WHERE kind = 'TICKET_REPLY' AND subject_id = ${reply!.id}
+    `);
+    expect(accepted.rows).toEqual([{ state: 'DELIVERED' }]);
+    expect(
+      (
+        await db().execute(sql`
+      SELECT evidence_open, alert_suppressed FROM ticket_messages WHERE id = ${reply!.id}
+    `)
+      ).rows,
+    ).toEqual([{ evidence_open: [], alert_suppressed: false }]);
+    const confirmation = await write(ticketId, 'الان درست شد');
+    expect(confirmation.message).toMatchObject({
+      replyIntent: 'CONFIRMED_RESOLUTION',
+      evidenceOpen: [],
+      alertSuppressed: false,
+    });
+    expect(confirmation.ticket.status).toBe('OPEN');
+    const acknowledgement = await write(ticketId, 'ممنون ازتون');
+    expect(acknowledgement.message).toMatchObject({
+      replyIntent: 'ACKNOWLEDGEMENT',
+      evidenceOpen: [],
+      alertSuppressed: false,
+    });
+    const question = await write(ticketId, 'چرا دوباره قطع شد؟');
+    expect(question.message).toMatchObject({ replyIntent: 'ACTIONABLE', evidenceOpen: null });
+    const routing = await db().execute(
+      sql`SELECT resolution_signal FROM tickets WHERE id = ${ticketId}`,
+    );
+    expect(routing.rows).toEqual([{ resolution_signal: null }]);
+  });
+
   it('the customer gets nothing before the job is due (the settle delay)', async () => {
     await enable();
     const ticketId = await open();
@@ -604,6 +875,15 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     const ticketId = await run('اتصال برقرار نمی‌شود', leaked, answer);
     expect(calls).toBe(2);
     expect((await aiMessages(ticketId))[0]?.body).toBe(answer.replyText);
+  });
+
+  it('refuses an embedded unverified network health claim in a ticket question', async () => {
+    await enable();
+    const claim = { ...answer, replyText: 'آیا اتصال درست است، چون سرور مشکلی نداره؟' };
+    const ticketId = await run('اتصال برقرار نمی‌شود', claim, claim);
+    expect(calls).toBe(2);
+    expect(await aiMessages(ticketId)).toEqual([]);
+    expect(await outcomes(ticketId)).toEqual(['guard_output_policy']);
   });
 
   it('a promise of money back is refused by the validator', async () => {
@@ -758,6 +1038,48 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       return (original as (...a: never[]) => unknown)(...args);
     };
     await tick();
+    expect(await aiMessages(ticketId)).toEqual([]);
+    expect(await outcomes(ticketId)).toEqual(['dropped_state']);
+  });
+
+  it('never calls a fallback adapter after a staff reply during the primary attempt', async () => {
+    await enable();
+    await configure({ fallbacks: [{ provider: 'ANTHROPIC', model: 'claude-test-model' }] });
+    const c = ctx.container;
+    const { payload } = await c.supportContext.build(tenantA, customerId);
+    contextJson = JSON.stringify(payload);
+    for (const provider of ['OPENAI', 'ANTHROPIC'] as const) {
+      await c.supportAiConfig.setCredential(tenantA, owner, provider, {
+        idempotencyKey: key('fake-key'),
+        apiKey: 'synthetic-test-fixture-key',
+      });
+    }
+    const ticketId = await open('اتصال برقرار نمی‌شود');
+    const chain = c.supportAiChain;
+    const adapters = chain['deps'].adapters;
+    const primary = vi.spyOn(adapters.get('OPENAI')!, 'generate').mockImplementation(async () => {
+      await adminReplies(ticketId);
+      return { outcome: 'TIMEOUT' };
+    });
+    const fallback = vi.spyOn(adapters.get('ANTHROPIC')!, 'generate').mockResolvedValue({
+      outcome: 'TIMEOUT',
+    });
+    const original = service['deps'].chain.generate;
+    const exhausted: unknown[] = [];
+    service['deps'].chain.generate = async (scope, input) => {
+      const result = await chain.generate(scope, input);
+      exhausted.push([result.exhausted, result.autoJobStop]);
+      return result;
+    };
+    try {
+      await tick();
+      expect(primary.mock.calls, JSON.stringify(exhausted)).toHaveLength(1);
+      expect(fallback.mock.calls).toEqual([]);
+    } finally {
+      service['deps'].chain.generate = original;
+      primary.mockRestore();
+      fallback.mockRestore();
+    }
     expect(await aiMessages(ticketId)).toEqual([]);
     expect(await outcomes(ticketId)).toEqual(['dropped_state']);
   });
@@ -1260,6 +1582,59 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       }
     },
   );
+
+  it('supersedes the queued ticket reply at the send stamp when its article is disabled', async () => {
+    await enable();
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const article = await c.supportKnowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('stamp-article'),
+      content: {
+        title: 'به‌روزرسانی برنامه اتصال',
+        body: answer.replyText,
+        category: 'CONNECTION',
+        tags: ['اتصال'],
+      },
+      publish: true,
+    });
+    queuedKnowledge = await c.supportContext.build(tenantA, null, { query: article.title });
+    const ticketId = await run(article.title, { ...answer, knowledgeRefs: ['K1'] });
+    const [reply] = await aiMessages(ticketId);
+    expect(reply).toBeDefined();
+    const persisted = await db().execute(
+      sql`SELECT knowledge_versions FROM support_ai_ticket_jobs WHERE ticket_id = ${ticketId}`,
+    );
+    expect(persisted.rows).toEqual([{ knowledge_versions: queuedKnowledge.knowledgeVersions }]);
+    const facts = c.tickets.notificationFacts.bind(c.tickets);
+    const beforeStamp = vi
+      .spyOn(c.tickets, 'notificationFacts')
+      .mockImplementationOnce(async (...args) => {
+        const loaded = await facts(...args);
+        await c.supportKnowledge.setEnabled(tenantA, owner, article.id, {
+          idempotencyKey: key('disable-before-stamp'),
+          expectedVersion: article.version,
+          enabled: false,
+        });
+        return loaded;
+      });
+    try {
+      await db().execute(
+        sql`UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second' WHERE state = 'PENDING' AND subject_id = ${reply!.id}`,
+      );
+      await c.customerNotificationLoop.tick();
+      expect(telegramSent.filter((one) => one.url.endsWith('/sendMessage'))).toEqual([]);
+      const delivery = await db().execute(
+        sql`SELECT state, send_started_at FROM customer_notifications WHERE kind = 'TICKET_REPLY' AND subject_id = ${reply!.id}`,
+      );
+      expect(delivery.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+      expect(await hold(ticketId)).toMatchObject({
+        state: 'HANDOFF_REQUIRED',
+        handoff_reason: 'INSUFFICIENT_GROUNDING',
+      });
+    } finally {
+      beforeStamp.mockRestore();
+    }
+  });
 
   it('withholds a queued AI Telegram reply after a new customer question', async () => {
     await enable();

@@ -115,8 +115,8 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     label: boolean;
     feedback: boolean;
     followupInvite?: boolean;
-    paymentSelection?: boolean;
     paymentDispatchChecks?: boolean;
+    paymentSelection?: boolean;
   };
   let trialEligible: boolean;
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
@@ -2304,34 +2304,6 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(text).not.toContain(service.url);
   });
 
-  it.each([false, true])(
-    'requires Telegram acceptance before acknowledging a paid service (delivered: %s)',
-    async (deliverFirst) => {
-      const service = await liveService();
-      await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
-      const id = await turn('پرداخت کردم ولی سرویس نیومد');
-      expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
-      if (deliverFirst) {
-        await deliver();
-        expect(transport.sent[0]?.text).toContain(service.url);
-      }
-      await turn('مرسی');
-      expect((await outcomes(id)).at(-1)).toBe(
-        deliverFirst ? 'no_action' : 'handoff_payment_checked',
-      );
-      expect((await conversation(id)).state).toBe(deliverFirst ? 'AI_ACTIVE' : 'HANDOFF_REQUIRED');
-      const escalation = await lastEscalation(id);
-      if (deliverFirst) expect(escalation).toBeUndefined();
-      else {
-        expect(escalation?.summary).toContain('پذیرش پیام لینک سرویس توسط تلگرام');
-        expect(escalation?.summary).not.toContain('لینک سرویس فرستاده شد');
-      }
-      await deliver();
-      expect(transport.sent.some(({ text }) => text.includes(service.url))).toBe(deliverFirst);
-      expect(calls).toBe(0);
-    },
-  );
-
   it.each(['unchanged', 'changed refund', 'revoked switch', 'altered keyboard'])(
     'checks exact Business refund facts against the actual outbound stamp (%s)',
     async (change) => {
@@ -2503,6 +2475,34 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       expect(queued.rows).toEqual([
         { state: change === 'unchanged' || filesOnly ? 'DELIVERED' : 'SUPERSEDED' },
       ]);
+    },
+  );
+
+  it.each([false, true])(
+    'requires Telegram acceptance before acknowledging a paid service (delivered: %s)',
+    async (deliverFirst) => {
+      const service = await liveService();
+      await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+      const id = await turn('پرداخت کردم ولی سرویس نیومد');
+      expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
+      if (deliverFirst) {
+        await deliver();
+        expect(transport.sent[0]?.text).toContain(service.url);
+      }
+      await turn('مرسی');
+      expect((await outcomes(id)).at(-1)).toBe(
+        deliverFirst ? 'no_action' : 'handoff_payment_checked',
+      );
+      expect((await conversation(id)).state).toBe(deliverFirst ? 'AI_ACTIVE' : 'HANDOFF_REQUIRED');
+      const escalation = await lastEscalation(id);
+      if (deliverFirst) expect(escalation).toBeUndefined();
+      else {
+        expect(escalation?.summary).toContain('پذیرش پیام لینک سرویس توسط تلگرام');
+        expect(escalation?.summary).not.toContain('لینک سرویس فرستاده شد');
+      }
+      await deliver();
+      expect(transport.sent.some(({ text }) => text.includes(service.url))).toBe(deliverFirst);
+      expect(calls).toBe(0);
     },
   );
 

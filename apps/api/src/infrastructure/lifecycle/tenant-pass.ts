@@ -138,9 +138,19 @@ export class TenantFanOut {
       readonly budgetMs: number;
       readonly noTenant?: 'idle' | 'throw';
       readonly tenants?: 'active' | 'all';
+      /** Rotate every active tenant, including the installation, within the same budget. */
+      readonly rotateInstallation?: boolean;
+      readonly prioritizeDue?: (active: readonly TenantId[]) => Promise<readonly TenantId[]>;
+      /** Bounded independent tenant work, currently used only by the assistant. */
+      readonly parallelism?: number;
     },
   ): TenantPass {
+    const parallelism = options.parallelism ?? 1;
+    if (!Number.isInteger(parallelism) || parallelism < 1 || parallelism > 8) {
+      throw new RangeError('Invalid tenant pass parallelism.');
+    }
     let cursor = 0;
+    let nextPassPrioritizesDue = true;
     return {
       kind: 'tenant-pass',
       each: async (body) => {
@@ -155,44 +165,72 @@ export class TenantFanOut {
           options.tenants === 'all' && this.deps.allTenants !== undefined
             ? await this.deps.allTenants()
             : await this.active();
-        const others = [...new Set(active)].filter((id) => id !== primary).sort();
-        const start = others.length === 0 ? 0 : cursor % others.length;
-        const order = [
-          ...(active.includes(primary) ? [primary] : []),
-          ...others.slice(start),
-          ...others.slice(0, start),
+        const rotateInstallation = options.rotateInstallation === true;
+        const rotation = [...new Set(active)]
+          .filter((id) => rotateInstallation || id !== primary)
+          .sort();
+        const start = rotation.length === 0 ? 0 : cursor % rotation.length;
+        const ordinaryOrder = [
+          ...(!rotateInstallation && active.includes(primary) ? [primary] : []),
+          ...rotation.slice(start),
+          ...rotation.slice(0, start),
         ];
+        const ordinaryTenants = new Set(ordinaryOrder);
         const startedAt = this.deps.now();
+        // Alternate ranked customer work with normal rotation, which guarantees a turn
+        // for tenants that need housekeeping but have no eligible customer work.
+        const rank = nextPassPrioritizesDue ? options.prioritizeDue : undefined;
+        nextPassPrioritizesDue = !nextPassPrioritizesDue;
+        const priority = await rank?.(ordinaryOrder).catch((error: unknown) => {
+          this.deps.logger.error(
+            { loop: name, err: String(error) },
+            'background pass could not prioritize due work',
+          );
+          return undefined;
+        });
+        const ranked = priority?.filter((id) => ordinaryTenants.has(id)) ?? [];
+        const order =
+          ranked.length === 0 ? ordinaryOrder : [...new Set([...ranked, ...ordinaryOrder])];
         let served = 0;
         let failed = 0;
         let primaryFailed = false;
         let firstError: unknown = undefined;
         let servedOthers = 0;
-        for (const tenantId of order) {
-          // The budget is checked only once ONE other bot has been served too, so an owner's
-          // pass that outlasts the budget cannot starve every hosted bot: the rotation still
-          // advances by at least one bot per pass.
-          if (servedOthers > 0 && this.deps.now() - startedAt >= options.budgetMs) break;
-          served += 1;
-          if (tenantId !== primary) servedOthers += 1;
-          try {
-            await body({ tenantId, botInstanceId: null });
-          } catch (error: unknown) {
-            failed += 1;
-            if (tenantId === primary) primaryFailed = true;
-            firstError ??= error;
-            // An unreadable stored secret is reported once, by `UnreadableSecretReporter`
-            // (one log line, one Web Admin alert per kind), never once per tenant per tick.
-            if (!isReportedTenantFailure(error) && !isUnreadableSecretError(error)) {
-              this.deps.logger.error(
-                { loop: name, tenantId, err: String(error) },
-                'background pass failed for one tenant; the others are still served',
-              );
+        const serve = async () => {
+          while (served < order.length) {
+            const tenantId = order[served]!;
+            // The budget is checked only once ONE other bot has been served too, so an owner's
+            // pass that outlasts the budget cannot starve every hosted bot: the rotation still
+            // advances by at least one bot per pass.
+            if (
+              (rotateInstallation ? served : servedOthers) > 0 &&
+              this.deps.now() - startedAt >= options.budgetMs
+            )
+              break;
+            served += 1;
+            if (tenantId !== primary) servedOthers += 1;
+            try {
+              await body({ tenantId, botInstanceId: null });
+            } catch (error: unknown) {
+              failed += 1;
+              if (tenantId === primary) primaryFailed = true;
+              firstError ??= error;
+              // An unreadable stored secret is reported once, by `UnreadableSecretReporter`
+              // (one log line, one Web Admin alert per kind), never once per tenant per tick.
+              if (!isReportedTenantFailure(error) && !isUnreadableSecretError(error)) {
+                this.deps.logger.error(
+                  { loop: name, tenantId, err: String(error) },
+                  'background pass failed for one tenant; the others are still served',
+                );
+              }
             }
           }
-        }
+        };
+        await Promise.all(Array.from({ length: Math.min(parallelism, order.length) }, serve));
         // The next pass starts with the first bot this one did not reach.
-        if (others.length > 0) cursor = (start + servedOthers) % others.length;
+        if (rotation.length > 0 && ranked.length === 0) {
+          cursor = (start + (rotateInstallation ? served : servedOthers)) % rotation.length;
+        }
         if (served > 0 && (primaryFailed || failed === served)) throw firstError;
         return { served, failed, deferred: order.length - served };
       },

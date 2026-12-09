@@ -451,7 +451,7 @@ export function autoHumanRequestGuard(customerTexts: readonly (string | null)[])
     // Preserve starts of lines for direct commands. Phrase whitespace also accepts line wraps.
     return unquoted
       .split(/[^\S\r\n]*(?:\r\n|\r|\n)\s*/u)
-      .map(foldCustomerText)
+      .map((text) => foldCustomerText(text))
       .join('\n')
       .split(/[.!?؟؛،,;]+/u)
       .some((clause) => {

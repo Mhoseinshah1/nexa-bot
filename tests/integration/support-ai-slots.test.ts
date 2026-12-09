@@ -1,0 +1,389 @@
+import { randomUUID } from 'node:crypto';
+import {
+  systemJobActor,
+  type BotInstanceId,
+  type CorrelationId,
+  type IdGenerator,
+} from '@nexa/contracts';
+import { SupportAiAttemptCapacity } from '../../apps/api/src/modules/control/support-ai/application/support-ai-attempt-capacity';
+import { sql } from 'drizzle-orm';
+import { aiHttpRequest } from '../../apps/api/src/infrastructure/ai/ai-http';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
+import { DrizzleSupportAiSlotRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-slot.repository';
+import { AudienceFixtures } from './audience-fixtures';
+import { createTestContext, SEED_IDS, tenantA, tenantB, type TestContext } from './harness';
+
+const scope = { kind: 'INSTALLATION', key: 'installation' } as const;
+const leaseMs = 60_000;
+const claimant = () => ({ holder: randomUUID(), jobId: randomUUID(), claimToken: randomUUID() });
+
+let context: TestContext;
+let first: DrizzleSupportAiSlotRepository;
+let second: DrizzleSupportAiSlotRepository;
+
+beforeAll(async () => {
+  context = await createTestContext();
+  first = new DrizzleSupportAiSlotRepository(context.applicationDatabase.db);
+  second = new DrizzleSupportAiSlotRepository(context.applicationDatabase.db);
+}, 120_000);
+beforeEach(async () => {
+  await context.reset();
+  // This private fixture also populates provider and tenant slots, which are installation state.
+  await context.container.database.db.execute(sql`DELETE FROM support_ai_slots`);
+});
+afterAll(async () => context?.close());
+
+describe('durable support assistant capacity', () => {
+  it('admits one actual attempt across two tenant scopes and releases only its own leases', async () => {
+    const ids = { uuid: randomUUID } as IdGenerator;
+    const key = Buffer.alloc(32, 7);
+    const workerOne = new SupportAiAttemptCapacity(first, ids, key);
+    const workerTwo = new SupportAiAttemptCapacity(second, ids, key);
+    const simulated = 'synthetic-only-provider-key';
+    let began: () => void = () => undefined;
+    let settle: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => {
+      began = resolve;
+    });
+    const accepted = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    const one = workerOne.run(tenantA, 'OPENAI', simulated, null, async (held) => {
+      expect(await held()).toBe(true);
+      began();
+      await accepted;
+      return 'answer-one';
+    });
+    try {
+      await Promise.race([
+        started,
+        one.then(() => {
+          throw new Error('Attempt was not admitted.');
+        }),
+      ]);
+      const denied = await workerTwo.run(tenantB, 'OPENAI', simulated, null, async () => {
+        throw new Error('A saturated attempt reached provider code.');
+      });
+      expect(denied).toEqual({ kind: 'UNAVAILABLE' });
+      const stored = await context.container.database.db.execute(sql`
+        SELECT scope_kind, scope_key FROM support_ai_slots WHERE lease_until IS NOT NULL
+      `);
+      expect(stored.rows.map((row) => row.scope_kind).sort()).toEqual([
+        'INSTALLATION',
+        'PROVIDER',
+        'TENANT',
+      ]);
+      expect(JSON.stringify(stored.rows)).not.toContain(simulated);
+    } finally {
+      settle();
+      expect(await one).toEqual({ kind: 'COMPLETED', value: 'answer-one' });
+    }
+    expect(
+      await workerTwo.run(tenantB, 'OPENAI', simulated, null, async () => 'answer-two'),
+    ).toEqual({ kind: 'COMPLETED', value: 'answer-two' });
+  });
+
+  it('holds parallel whole-tenant worker slots across replicas and rejects a duplicate tenant', async () => {
+    const ids = { uuid: randomUUID } as IdGenerator;
+    const key = Buffer.alloc(32, 7);
+    const workerOne = new SupportAiAttemptCapacity(first, ids, key, 2);
+    const workerTwo = new SupportAiAttemptCapacity(second, ids, key, 2);
+    let resolveHold: () => void = () => undefined;
+    const hold = new Promise<void>((resolve) => {
+      resolveHold = resolve;
+    });
+    let resolveBeganA: () => void = () => undefined;
+    const beganA = new Promise<void>((resolve) => {
+      resolveBeganA = resolve;
+    });
+    let resolveBeganB: () => void = () => undefined;
+    const beganB = new Promise<void>((resolve) => {
+      resolveBeganB = resolve;
+    });
+    const processTenant = (began: () => void) => async (stillHeld: () => Promise<boolean>) => {
+      expect(await stillHeld()).toBe(true);
+      began();
+      await hold;
+    };
+    const a = workerOne.runDispatch(tenantA, processTenant(resolveBeganA));
+    await Promise.race([
+      beganA,
+      a.then(() => {
+        throw new Error('Tenant A did not start');
+      }),
+    ]);
+    const b = workerTwo.runDispatch(tenantB, processTenant(resolveBeganB));
+    try {
+      await Promise.race([
+        beganB,
+        b.then(() => {
+          throw new Error('Tenant B did not start');
+        }),
+      ]);
+      const denied = vi.fn(async () => {});
+      await workerTwo.runDispatch(tenantA, denied);
+      expect(denied).not.toHaveBeenCalled();
+      const held = await context.container.database.db.execute(sql`
+        SELECT count(*)::int AS n FROM support_ai_slots
+        WHERE scope_kind = 'DISPATCH_INSTALLATION' AND scope_key = 'installation' AND lease_until IS NOT NULL
+      `);
+      expect(held.rows).toEqual([{ n: 2 }]);
+    } finally {
+      resolveHold();
+      await Promise.all([a, b]);
+    }
+    const after = vi.fn(async () => {});
+    await workerTwo.runDispatch(tenantA, after);
+    expect(after).toHaveBeenCalledOnce();
+  });
+
+  it('orders due tenant work across repositories using only completed dispatch stamps', async () => {
+    const c = context.container;
+    const actor = systemJobActor('private-support-slots', 'slots' as CorrelationId);
+    async function enqueue(tenant: typeof tenantA, botId: string, phone: string) {
+      const fixture = new AudienceFixtures(context, tenant.tenantId);
+      const customer = await fixture.customer({ telegramUserId: phone });
+      await c.ticketCategories.ensureSeeded(tenant);
+      const [category] = await c.ticketCategories.activeForCustomer(tenant);
+      if (category === undefined) throw new Error('Expected the seeded ticket category.');
+      const { ticket } = await c.tickets.openByCustomer(tenant, actor, {
+        customerId: customer as never,
+        botInstanceId: botId as BotInstanceId,
+        categoryId: category.id,
+        text: 'Synthetic due work',
+        file: null,
+        idempotencyKey: randomUUID(),
+      });
+      const job = randomUUID();
+      await c.database.db.execute(sql`
+        INSERT INTO support_ai_ticket_jobs (id, tenant_id, ticket_id, trigger_message_id, idempotency_key, due_at)
+        SELECT ${job}, tenant_id, ticket_id, id, ${randomUUID()}, '2026-01-01'::timestamptz
+        FROM ticket_messages WHERE ticket_id = ${ticket.id} AND sender_type = 'CUSTOMER'
+      `);
+      return job;
+    }
+    const a = await enqueue(tenantA, SEED_IDS.botA1, '771201');
+    await enqueue(tenantB, SEED_IDS.botB1, '771202');
+    const active = [tenantA.tenantId, tenantB.tenantId];
+    expect(await first.dueTenants(active)).toEqual(active);
+    await first.noteDispatch(tenantA);
+    expect(await second.dueTenants(active)).toEqual([tenantB.tenantId, tenantA.tenantId]);
+    expect(await second.dueTenants([tenantA.tenantId])).toEqual([tenantA.tenantId]);
+    await c.database.db.execute(sql`
+      UPDATE support_ai_ticket_jobs SET claimed_until = now() + interval '1 minute' WHERE id = ${a}
+    `);
+    expect(await second.dueTenants(active)).toEqual([tenantB.tenantId]);
+  });
+
+  it('lets only one overlapping claim acquire the installation slot', async () => {
+    const claims = await Promise.all(
+      Array.from({ length: 10 }, (_, index) =>
+        (index % 2 === 0 ? first : second).acquire(scope, claimant(), 1, leaseMs),
+      ),
+    );
+    expect(claims.filter((claim) => claim !== null)).toHaveLength(1);
+    expect(claims.find((claim) => claim !== null)).toMatchObject({ slot: 1 });
+  });
+
+  it('fences old attempts even when the new claim is for the same worker and job', async () => {
+    const owner = claimant();
+    const old = await first.acquire(scope, owner, 1, leaseMs);
+    expect(old).not.toBeNull();
+    if (old === null) throw new Error('Expected the original claim.');
+    await context.container.database.db.execute(sql`
+      UPDATE support_ai_slots SET lease_until = statement_timestamp() - interval '1 second'
+      WHERE claim_token = ${old.claimToken}
+    `);
+    expect(await first.renew(old, leaseMs)).toBe(false);
+    const next = await second.acquire(scope, { ...owner, claimToken: randomUUID() }, 1, leaseMs);
+    expect(next).not.toBeNull();
+    if (next === null) throw new Error('Expected the replacement claim.');
+    expect(await first.renew(old, leaseMs)).toBe(false);
+    expect(await first.release(old)).toBe(false);
+    expect(await second.renew(next, leaseMs)).toBe(true);
+    expect(await second.release(next)).toBe(true);
+    expect(await second.release(next)).toBe(false);
+  });
+
+  it('does not renew a lease that expires while its row lock is blocked', async () => {
+    const acquired = await first.acquire(scope, claimant(), 1, leaseMs);
+    if (acquired === null) throw new Error('Expected the original claim.');
+    const database = context.container.database;
+    await database.db.execute(sql`
+      UPDATE support_ai_slots SET lease_until = clock_timestamp() + interval '2 seconds'
+      WHERE claim_token = ${acquired.claimToken}
+    `);
+    let renewal: Promise<boolean> | undefined;
+    await database.withClient(async (client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query('SELECT slot FROM support_ai_slots WHERE claim_token = $1 FOR UPDATE', [
+          acquired.claimToken,
+        ]);
+        renewal = first.renew(acquired, leaseMs);
+        await vi.waitFor(async () => {
+          const [current] = (
+            await client.query(`
+              SELECT EXISTS (
+                SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock'
+                AND query LIKE '%WITH held AS MATERIALIZED%'
+                AND pid <> pg_backend_pid()
+              ) AS waiting
+            `)
+          ).rows;
+          expect(current?.waiting).toBe(true);
+        });
+        await client.query(
+          `
+          SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM (lease_until - clock_timestamp()))) + 0.02)
+          FROM support_ai_slots WHERE claim_token = $1
+        `,
+          [acquired.claimToken],
+        );
+      } finally {
+        await client.query('ROLLBACK');
+      }
+    });
+    expect(await renewal).toBe(false);
+    expect(await second.acquire(scope, claimant(), 1, leaseMs)).not.toBeNull();
+  });
+
+  it.each(['lease loss', 'shutdown'])(
+    'aborts an in-flight provider HTTP request on %s',
+    async (cause) => {
+      const capacity = new SupportAiAttemptCapacity(
+        first,
+        { uuid: randomUUID } as IdGenerator,
+        Buffer.alloc(32, 7),
+      );
+      const aborted = vi.fn();
+      const stop = new AbortController();
+      const attempt = () =>
+        capacity.run(
+          tenantA,
+          'OPENAI',
+          'synthetic-only-provider-key',
+          null,
+          async (held, signal) => {
+            let start: () => void = () => undefined;
+            const started = new Promise<void>((resolve) => {
+              start = resolve;
+            });
+            const outbound = aiHttpRequest(
+              {
+                url: 'https://provider.invalid',
+                method: 'GET',
+                headers: {},
+                timeoutMs: 2000,
+                signal,
+              },
+              async (_url, init) =>
+                new Promise<Response>((_resolve, reject) => {
+                  init.signal?.addEventListener(
+                    'abort',
+                    () => {
+                      aborted();
+                      reject(new Error('Synthetic aborted HTTP request.'));
+                    },
+                    { once: true },
+                  );
+                  start();
+                }),
+            );
+            await started;
+            if (cause === 'shutdown') {
+              stop.abort();
+            } else {
+              await context.container.database.db.execute(sql`
+            UPDATE support_ai_slots SET lease_until = clock_timestamp() - interval '1 second'
+            WHERE scope_kind = 'INSTALLATION'
+          `);
+            }
+            expect(await held()).toBe(false);
+            expect(await outbound).toEqual({ kind: 'TIMEOUT' });
+          },
+        );
+      if (cause === 'shutdown') {
+        await capacity.runDispatch(
+          tenantA,
+          async () => {
+            expect(await attempt()).toEqual({ kind: 'LOST' });
+          },
+          stop.signal,
+        );
+        expect(
+          (
+            await context.container.database.db.execute(sql`
+        SELECT count(*)::int AS held FROM support_ai_slots WHERE lease_until IS NOT NULL
+      `)
+          ).rows,
+        ).toEqual([{ held: 0 }]);
+        const afterStop = vi.fn(async () => {});
+        await capacity.runDispatch(tenantA, afterStop, stop.signal);
+        expect(afterStop).not.toHaveBeenCalled();
+      } else {
+        expect(await attempt()).toEqual({ kind: 'LOST' });
+      }
+      expect(aborted).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('waits for a higher occupied slot to drain when the caller uses a lower cap', async () => {
+    const low = await first.acquire(scope, claimant(), 2, leaseMs);
+    expect(low?.slot).toBe(1);
+    const available = await context.container.database.db.execute(sql`
+      SELECT slot, lease_until IS NULL AS free FROM support_ai_slots
+      WHERE scope_kind = 'INSTALLATION' AND scope_key = 'installation' ORDER BY slot
+    `);
+    expect(available.rows).toEqual([
+      { slot: 1, free: false },
+      { slot: 2, free: true },
+    ]);
+    const high = await second.acquire(scope, claimant(), 2, leaseMs);
+    expect(high?.slot).toBe(2);
+    if (low === null || high === null) throw new Error('Expected two claims.');
+    expect(await first.release(low)).toBe(true);
+    expect(await first.acquire(scope, claimant(), 1, leaseMs)).toBeNull();
+    expect(await second.release(high)).toBe(true);
+    expect(await first.acquire(scope, claimant(), 1, leaseMs)).toMatchObject({ slot: 1 });
+  });
+
+  it('refuses tenant-scoped reads of installation capacity rows', async () => {
+    expect(await first.acquire(scope, claimant(), 1, leaseMs)).not.toBeNull();
+    await expect(
+      withDatabaseScope(tenantA, () =>
+        context.applicationDatabase.db.execute(sql`SELECT slot FROM support_ai_slots`),
+      ),
+    ).rejects.toMatchObject({ cause: { code: '42501' } });
+  });
+
+  it('keeps the previous migrator’s blanket grant confined to the system path', async () => {
+    expect(await first.acquire(scope, claimant(), 1, leaseMs)).not.toBeNull();
+    await context.container.database.withClient(async (client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON support_ai_slots TO nexa_app');
+        await client.query('SET LOCAL ROLE nexa_app');
+        expect((await client.query('SELECT slot FROM support_ai_slots')).rows).toEqual([]);
+        expect((await client.query('DELETE FROM support_ai_slots')).rowCount).toBe(0);
+
+        await client.query('SET LOCAL ROLE nexa_system');
+        await client.query(`SELECT set_config('app.system_reason', '', true)`);
+        await client.query('SAVEPOINT missing_system_reason');
+        await expect(client.query('SELECT slot FROM support_ai_slots')).rejects.toMatchObject({
+          code: '42501',
+        });
+        await client.query('ROLLBACK TO SAVEPOINT missing_system_reason');
+        await client.query(
+          `SELECT set_config('app.system_reason', 'lease rollback fixture', true)`,
+        );
+        expect((await client.query('SELECT slot FROM support_ai_slots')).rows).toEqual([
+          { slot: 1 },
+        ]);
+      } finally {
+        await client.query('ROLLBACK');
+      }
+    });
+  });
+});

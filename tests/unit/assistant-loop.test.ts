@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { once } from 'node:events';
 import {
   SUPPORT_AI_GENERATIONS_PER_JOB,
   SUPPORT_AI_LIMITS,
@@ -111,6 +112,41 @@ describe('AssistantLoop', () => {
     await h.loop.tick();
     expect(h.logger.info).toHaveBeenCalledTimes(1);
     expect(h.assist.claimNext).not.toHaveBeenCalled();
+  });
+
+  it('drains the current dispatch and cancels it at shutdown without starting the next claim', async () => {
+    const h = harness([job(1), job(1)]);
+    let started: () => void = () => undefined;
+    const inFlight = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const drained = vi.fn();
+    let signal: AbortSignal;
+    h.assist.produce.mockImplementationOnce(async () => {
+      const stopped = once(signal, 'abort');
+      started();
+      await stopped;
+      drained();
+      return 'READY';
+    });
+    const loop = new AssistantLoop(h.assist, {
+      scope: () => scope,
+      intervalMs: 2_000,
+      drainTimeoutMs: 1,
+      now: () => new Date(h.now()),
+      logger: h.logger,
+      runDispatch: (_scope, invoke, stop) => {
+        signal = stop;
+        return invoke(async () => !stop.aborted);
+      },
+    });
+    const pass = loop.tick();
+    await inFlight;
+    await loop.stop();
+    await pass;
+    expect(drained).toHaveBeenCalledOnce();
+    expect(h.assist.claimNext).toHaveBeenCalledOnce();
+    expect(h.assist.purgeExpired).not.toHaveBeenCalled();
   });
 
   /*

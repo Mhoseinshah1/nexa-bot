@@ -1,8 +1,25 @@
+import { alias } from 'drizzle-orm/pg-core';
 import {
   paymentDispatchProofCutoff,
   type PaymentDispatchProof,
 } from '../domain/payment-dispatch-proof.js';
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { currentPaymentChoice, type PaymentChoice } from '../domain/payment-choice.js';
 import {
   SUPPORT_AI_DRAFT_RETENTION_DAYS,
@@ -20,6 +37,7 @@ import {
   type SupportAiJobKind,
   type SupportAiJobState,
   type SupportAiProvider,
+  type SupportKnowledgeVersionRef,
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
@@ -49,6 +67,7 @@ export interface SupportAiJobRecord {
   readonly requestHash: string | null;
   readonly state: SupportAiJobState;
   readonly attempts: number;
+  readonly claimedUntil?: Date | null;
   readonly readyAt: Date | null;
   readonly failureCode: string | null;
   /** Why the AI produced nothing usable (`SUPPORT_AI_FAILURE_CLASSES`); null otherwise. */
@@ -63,6 +82,7 @@ export interface SupportAiJobRecord {
   readonly factLabels: readonly string[];
   /** D3: the knowledge entries the draft cited, by title; empty for none. */
   readonly knowledgeLabels: readonly string[];
+  readonly reviewDueKnowledge?: true;
   readonly provider: SupportAiProvider | null;
   readonly model: string | null;
   readonly sentOutboundId: string | null;
@@ -101,6 +121,7 @@ function toRecord(row: Row): SupportAiJobRecord {
     requestHash: row.requestHash,
     state: row.state as SupportAiJobState,
     attempts: row.attempts,
+    claimedUntil: row.claimedUntil,
     readyAt: row.readyAt,
     failureCode: row.failureCode,
     failureClass: row.failureClass as SupportAiFailureClass | null,
@@ -113,6 +134,7 @@ function toRecord(row: Row): SupportAiJobRecord {
     suggestedReply: row.suggestedReply,
     factLabels: row.factLabels ?? [],
     knowledgeLabels: row.knowledgeLabels ?? [],
+    ...(row.reviewDueKnowledge === true ? { reviewDueKnowledge: true as const } : {}),
     provider: row.provider as SupportAiProvider | null,
     model: row.model,
     sentOutboundId: row.sentOutboundId,
@@ -228,6 +250,49 @@ export class DrizzleSupportAiJobRepository {
     return row ? toRecord(row) : null;
   }
 
+  /** Lock only the current queued draft's worker claim before egress or result writes. */
+  async lockDraftClaim(scope: ScopeContext, job: SupportAiJobRecord, tx: TransactionScope) {
+    if (job.claimedUntil == null) return null;
+    const [row] = await exec(this.db, tx)
+      .select({ expiresAt: supportAiJobs.claimedUntil })
+      .from(supportAiJobs)
+      .where(
+        and(
+          eq(supportAiJobs.tenantId, requireTenantId(scope)),
+          eq(supportAiJobs.id, job.id),
+          eq(supportAiJobs.kind, 'ASSIST_DRAFT'),
+          eq(supportAiJobs.state, 'QUEUED'),
+          eq(supportAiJobs.attempts, job.attempts),
+          eq(supportAiJobs.claimedUntil, job.claimedUntil),
+        ),
+      )
+      .for('update');
+    return row?.expiresAt ?? null;
+  }
+
+  /** Locks the exact claim after the conversation lock. Read the expiry after the lock waits. */
+  async lockAutoClaim(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+    tx: TransactionScope,
+  ): Promise<Date | null> {
+    const [row] = await exec(this.db, tx)
+      .select({ expiresAt: supportAiJobs.claimedUntil })
+      .from(supportAiJobs)
+      .where(
+        and(
+          eq(supportAiJobs.tenantId, requireTenantId(scope)),
+          eq(supportAiJobs.id, job.id),
+          eq(supportAiJobs.kind, 'AUTO_DECISION'),
+          eq(supportAiJobs.state, 'QUEUED'),
+          eq(supportAiJobs.attempts, job.attempts),
+          job.claimedUntil == null ? undefined : eq(supportAiJobs.claimedUntil, job.claimedUntil),
+        ),
+      )
+      .for('update');
+    return row?.expiresAt ?? null;
+  }
+
   async findByIdempotencyKey(
     scope: ScopeContext,
     key: string,
@@ -328,6 +393,7 @@ export class DrizzleSupportAiJobRepository {
     conversationId: string,
     now: Date,
     tx: unknown,
+    clearText = false,
   ): Promise<number> {
     const tenantId = requireTenantId(scope);
     const rows = await exec(this.db, tx)
@@ -335,7 +401,17 @@ export class DrizzleSupportAiJobRepository {
       .set({
         state: 'DISCARDED',
         failureCode: SUPPORT_AI_DRAFT_SUPERSEDED_CODE,
-        claimedUntil: null,
+        ...(clearText
+          ? {
+              summary: null,
+              intent: null,
+              suggestedReply: null,
+              factRefs: [],
+              factLabels: [],
+              knowledgeLabels: [],
+              textPurgedAt: now,
+            }
+          : {}),
         updatedAt: now,
       })
       .where(
@@ -597,8 +673,9 @@ export class DrizzleSupportAiJobRepository {
     readonly topic: string | null;
     readonly intent: string | null;
     readonly summary: string | null;
-    readonly paymentChoice: unknown;
+    readonly knowledgeVersions?: unknown;
     readonly paymentDispatchProof: unknown;
+    readonly paymentChoice: unknown;
     readonly updatedAt: Date;
     readonly paymentDispatchSqlNull: boolean;
   } | null> {
@@ -611,6 +688,7 @@ export class DrizzleSupportAiJobRepository {
         topic: supportAiJobs.topic,
         intent: supportAiJobs.intent,
         summary: supportAiJobs.summary,
+        knowledgeVersions: supportAiJobs.knowledgeVersions,
         paymentChoice: supportAiJobs.paymentChoice,
         paymentDispatchProof: supportAiJobs.paymentDispatchProof,
         updatedAt: supportAiJobs.updatedAt,
@@ -886,19 +964,33 @@ export class DrizzleSupportAiJobRepository {
   async releaseLease(
     scope: ScopeContext,
     id: string,
-    retryAt: Date,
+    retryAt: Date | null,
     now: Date,
     tx: unknown,
+    expectedAttempt?: number,
+    expectedClaimedUntil?: Date | null,
+    unusedAttempt = false,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await exec(this.db, tx)
       .update(supportAiJobs)
-      .set({ claimedUntil: retryAt, updatedAt: now })
+      .set({
+        claimedUntil: retryAt,
+        updatedAt: now,
+        ...(unusedAttempt ? { attempts: sql`${supportAiJobs.attempts} - 1` } : {}),
+      })
       .where(
         and(
           eq(supportAiJobs.tenantId, tenantId),
           eq(supportAiJobs.id, id),
           eq(supportAiJobs.state, 'QUEUED'),
+          expectedClaimedUntil == null
+            ? undefined
+            : eq(supportAiJobs.claimedUntil, expectedClaimedUntil),
+          unusedAttempt
+            ? sql`${supportAiJobs.attempts} > 0 AND ${supportAiJobs.claimedUntil} > clock_timestamp()`
+            : undefined,
+          expectedAttempt === undefined ? undefined : eq(supportAiJobs.attempts, expectedAttempt),
         ),
       )
       .returning({ id: supportAiJobs.id });
@@ -1086,6 +1178,9 @@ export class DrizzleSupportAiJobRepository {
     scope: ScopeContext,
     id: string,
     result: {
+      /** Workers may finish only their own still-live claim. Enqueuers can supersede any claim. */
+      readonly expectedAttempt?: number;
+      readonly expectedClaimedUntil?: Date | null | undefined;
       readonly state: 'SENT' | 'DISCARDED' | 'FAILED';
       readonly outcome: SupportAiAutoOutcome;
       readonly handoffReason?: BusinessHandoffReason | null;
@@ -1097,6 +1192,7 @@ export class DrizzleSupportAiJobRepository {
       readonly failureClass?: SupportAiFailureClass | null;
       /** A8 review N2: the titles the decision cited (`resolveKnowledgeLabels`), as Assist records. */
       readonly knowledgeLabels?: readonly string[];
+      readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
       readonly paymentChoice?: PaymentChoice | null;
       readonly paymentDispatchProof?: PaymentDispatchProof | null;
       /** Phase 4 PR-3: the tool this job used or asked for (the tool-call limit's count). */
@@ -1113,7 +1209,7 @@ export class DrizzleSupportAiJobRepository {
         state: result.state,
         outcome: result.outcome,
         handoffReason: result.handoffReason ?? null,
-        claimedUntil: null,
+        claimedUntil: result.outcome === 'dropped_coalesced' ? supportAiJobs.claimedUntil : null,
         readyAt: decision === null ? null : result.now,
         ...(decision === null
           ? {}
@@ -1131,6 +1227,7 @@ export class DrizzleSupportAiJobRepository {
         provider: result.provider ?? null,
         model: result.model?.slice(0, 128) ?? null,
         sentOutboundId: result.sentOutboundId ?? null,
+        knowledgeVersions: result.knowledgeVersions ?? null,
         paymentChoice: result.paymentChoice ?? null,
         paymentDispatchProof: result.paymentDispatchProof ?? null,
         toolAction: result.toolAction ?? null,
@@ -1144,6 +1241,15 @@ export class DrizzleSupportAiJobRepository {
           eq(supportAiJobs.id, id),
           eq(supportAiJobs.kind, 'AUTO_DECISION'),
           eq(supportAiJobs.state, 'QUEUED'),
+          result.expectedAttempt === undefined
+            ? undefined
+            : and(
+                eq(supportAiJobs.attempts, result.expectedAttempt),
+                result.expectedClaimedUntil == null
+                  ? undefined
+                  : eq(supportAiJobs.claimedUntil, result.expectedClaimedUntil),
+                sql`${supportAiJobs.claimedUntil} > statement_timestamp()`,
+              ),
         ),
       )
       .returning({ id: supportAiJobs.id });
@@ -1165,10 +1271,19 @@ export class DrizzleSupportAiJobRepository {
     now: Date,
     leaseUntil: Date,
     kinds: readonly SupportAiJobKind[],
-    tx: unknown,
+    tx: TransactionScope,
   ): Promise<SupportAiJobRecord | null> {
     const tenantId = requireTenantId(scope);
-    const db = exec(this.db, tx);
+    const db = tx.tx;
+    // Serialise claim decisions in the tenant and channel, then read a fresh snapshot.
+    // The per-thread lease remains visible even when the claimed job is superseded.
+    const [lock] = (
+      await db.execute(sql`
+      SELECT pg_try_advisory_xact_lock(hashtextextended(${`support-ai-business-claim:${tenantId}`}, 0)) AS held
+    `)
+    ).rows;
+    if (lock?.held !== true) return null;
+    const live = alias(supportAiJobs, 'live_support_thread_claim');
     const free = and(
       or(isNull(supportAiJobs.claimedUntil), lte(supportAiJobs.claimedUntil, now)),
       or(isNull(supportAiJobs.dueAt), lte(supportAiJobs.dueAt, now)),
@@ -1182,6 +1297,25 @@ export class DrizzleSupportAiJobRepository {
           eq(supportAiJobs.state, 'QUEUED'),
           inArray(supportAiJobs.kind, [...kinds]),
           free,
+          notExists(
+            db
+              .select({ id: live.id })
+              .from(live)
+              .where(
+                and(
+                  eq(live.tenantId, tenantId),
+                  eq(live.conversationId, supportAiJobs.conversationId),
+                  ne(live.id, supportAiJobs.id),
+                  gt(live.claimedUntil, now),
+                  // A superseded worker can still release its exact lease. A crash cannot
+                  // make the next turn wait out the former job's full processing deadline.
+                  or(
+                    eq(live.state, 'QUEUED'),
+                    sql`${live.updatedAt} + interval '30 seconds' > clock_timestamp()`,
+                  ),
+                ),
+              ),
+          ),
         ),
       )
       .orderBy(asc(supportAiJobs.createdAt), asc(supportAiJobs.id))
@@ -1208,6 +1342,28 @@ export class DrizzleSupportAiJobRepository {
       )
       .returning();
     return row ? toRecord(row) : null;
+  }
+
+  /** A superseded worker releases only the lease it acquired. Active retries stay queued. */
+  async releaseFinishedClaim(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+    tx: TransactionScope,
+  ): Promise<void> {
+    if (job.claimedUntil == null) return;
+    const tenantId = requireTenantId(scope);
+    await tx.tx
+      .update(supportAiJobs)
+      .set({ claimedUntil: null })
+      .where(
+        and(
+          eq(supportAiJobs.tenantId, tenantId),
+          eq(supportAiJobs.id, job.id),
+          ne(supportAiJobs.state, 'QUEUED'),
+          eq(supportAiJobs.attempts, job.attempts),
+          eq(supportAiJobs.claimedUntil, job.claimedUntil),
+        ),
+      );
   }
 
   /**
@@ -1253,6 +1409,7 @@ export class DrizzleSupportAiJobRepository {
       readonly factLabels: readonly string[];
       /** D3: resolved knowledge citations; omitted is none. */
       readonly knowledgeLabels?: readonly string[];
+      readonly reviewDueKnowledge?: boolean;
       readonly provider: SupportAiProvider;
       readonly model: string;
       /** TB6: images the answering model was given, and images it did not see. */
@@ -1279,6 +1436,7 @@ export class DrizzleSupportAiJobRepository {
         factRefs: [...result.decision.factRefs],
         factLabels: [...result.factLabels],
         knowledgeLabels: [...(result.knowledgeLabels ?? [])],
+        reviewDueKnowledge: result.reviewDueKnowledge === true ? true : null,
         provider: result.provider,
         model: result.model.slice(0, 128),
         imagesSeen: result.imagesSeen,
@@ -1539,7 +1697,7 @@ export class DrizzleSupportAiJobRepository {
     const tenantId = requireTenantId(scope);
     const rows = await exec(this.db, tx)
       .update(supportAiJobs)
-      .set({ state: 'DISCARDED', claimedUntil: null, updatedAt: now })
+      .set({ state: 'DISCARDED', updatedAt: now })
       .where(
         and(
           eq(supportAiJobs.tenantId, tenantId),
@@ -1623,6 +1781,7 @@ export class DrizzleSupportAiJobRepository {
         factLabels: [],
         knowledgeLabels: [],
         textPurgedAt: now,
+        reviewDueKnowledge: null,
         updatedAt: now,
       })
       .where(and(eq(supportAiJobs.tenantId, tenantId), inArray(supportAiJobs.id, due)))

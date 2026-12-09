@@ -404,6 +404,119 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
     ).rejects.toMatchObject({ code: TENANT_ARCHIVE_ERROR_CODES.NOT_HOSTED });
   });
 
+  it('lets the older archiver omit only the reviewed future Support AI catalog tables', async () => {
+    const directory = join(root, 'archive-read-before-write');
+    const marker = 'synthetic-private-screen-description';
+    const archiveKey = randomBytes(32);
+    const exportAt = (path: string) =>
+      exportTenant({
+        app,
+        tenantId: HOSTED_1,
+        installationTenantId: SEED_IDS.tenantA,
+        directory: path,
+        archiveId: 'archive-read-before-write',
+        archiveKeyId: 'archive-read-before-write',
+        createdAt: new Date(),
+        source: { installationId: 'test', release: 'test' },
+        sourceCipher: world.api.container.cipher,
+        archiveCipher: archiveCipher('archive-read-before-write', archiveKey),
+        migrationsFolder: migrationsFolder(),
+      });
+    await mkdir(directory, { recursive: true });
+    const alreadyMigrated = (await readCatalogue(owner.db)).has('support_ai_image_notes');
+    const fixtures: { connectionId: string; conversationId: string; messageId: string }[] = [];
+    if (!alreadyMigrated) {
+      await owner.db.execute(sql`
+        CREATE TABLE support_ai_image_notes (tenant_id uuid NOT NULL, note text NOT NULL);
+        ALTER TABLE support_ai_image_notes ENABLE ROW LEVEL SECURITY;
+        CREATE POLICY test_image_note_tenant ON support_ai_image_notes
+          USING (tenant_id = (SELECT nexa_current_tenant_id()));
+      `);
+    }
+    try {
+      if (alreadyMigrated) {
+        for (const [slot, label] of (['HOSTED_1', 'HOSTED_2'] as const).entries()) {
+          const { botId, tenantId } = world.tenants[label];
+          const { connectionId, conversationId, messageId } = {
+            connectionId: uuidv7Like(),
+            conversationId: uuidv7Like(),
+            messageId: uuidv7Like(),
+          };
+          fixtures.push({ connectionId, conversationId, messageId });
+          const peer = String(77330001 + slot);
+          await owner.db.transaction(async (tx) => {
+            await tx.execute(sql`
+              INSERT INTO telegram_business_connections (id, tenant_id, bot_instance_id, connection_id,
+                owner_telegram_user_id, owner_user_chat_id, is_enabled, rights, connected_at, last_confirmed_at)
+              VALUES (${connectionId}, ${tenantId}, ${botId}, ${connectionId}, '501001', '501001',
+                true, ARRAY['can_reply'], now(), now())
+            `);
+            await tx.execute(sql`
+              INSERT INTO business_conversations (id, tenant_id, bot_instance_id, owner_telegram_user_id,
+                chat_id, connection_row_id, peer_telegram_user_id, control_epoch)
+              VALUES (${conversationId}, ${tenantId}, ${botId}, '501001', ${peer}, ${connectionId}, ${peer}, 1)
+            `);
+            await tx.execute(sql`
+              INSERT INTO business_messages (id, tenant_id, conversation_id, telegram_message_id,
+                origin, kind, sent_at, photo_file_id, photo_file_unique_id)
+              VALUES (${messageId}, ${tenantId}, ${conversationId}, 1, 'INBOUND', 'PHOTO', now(),
+                'synthetic-photo', 'synthetic-photo-unique')
+            `);
+            await tx.execute(sql`
+              INSERT INTO support_ai_image_notes (tenant_id, message_id, content_version, note, provider, model, created_at)
+              VALUES (${tenantId}, ${messageId}, 1, ${slot === 0 ? marker : 'synthetic-other-tenant'},
+                'OPENAI', 'synthetic-model', now())
+            `);
+          });
+        }
+      } else {
+        await owner.db.execute(sql`
+          INSERT INTO support_ai_image_notes (tenant_id, note)
+          VALUES (${HOSTED_1}, ${marker}), (${HOSTED_2}, 'synthetic-other-tenant')
+        `);
+      }
+      const manifest = await exportAt(directory);
+      expect(manifest.tables.some((table) => table.name === 'support_ai_image_notes')).toBe(false);
+      expect(manifest.notExported).toContainEqual({
+        name: 'support_ai_image_notes',
+        rows: 1,
+        reason: expect.any(String),
+      });
+      await writeFile(join(directory, 'manifest.json'), JSON.stringify(manifest));
+      expect((await readdir(join(directory, 'data'))).map((name) => `data/${name}`).sort()).toEqual(
+        manifest.tables.map((table) => table.file).sort(),
+      );
+      expect((await partsOf(directory)).bytes).not.toContain(marker);
+
+      const unknownDirectory = join(root, 'archive-unknown-table');
+      await mkdir(unknownDirectory, { recursive: true });
+      await owner.db.execute(
+        sql`CREATE TABLE support_ai_unclassified_fixture (tenant_id uuid NOT NULL)`,
+      );
+      try {
+        await expect(exportAt(unknownDirectory)).rejects.toMatchObject({
+          code: TENANT_ARCHIVE_ERROR_CODES.UNCLASSIFIED_TABLE,
+        });
+      } finally {
+        await owner.db.execute(sql`DROP TABLE support_ai_unclassified_fixture`);
+      }
+    } finally {
+      if (alreadyMigrated) {
+        for (const { connectionId, conversationId, messageId } of fixtures) {
+          await owner.db.execute(sql`DELETE FROM business_messages WHERE id = ${messageId}`);
+          await owner.db.execute(
+            sql`DELETE FROM business_conversations WHERE id = ${conversationId}`,
+          );
+          await owner.db.execute(
+            sql`DELETE FROM telegram_business_connections WHERE id = ${connectionId}`,
+          );
+        }
+      } else {
+        await owner.db.execute(sql`DROP TABLE support_ai_image_notes`);
+      }
+    }
+  });
+
   it('runs the six stages through the queue: DELIVER only after a VERIFY_RESTORE that passed', async () => {
     const runs = new DrizzleBackupRunRepository(world.api.container.database.db);
     const gate = new HeavyJobGate({

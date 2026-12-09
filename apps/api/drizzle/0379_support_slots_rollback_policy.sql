@@ -1,0 +1,2 @@
+ALTER TABLE "support_ai_slots" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE POLICY "support_ai_slots_system_path" ON "support_ai_slots" AS PERMISSIVE FOR ALL TO public USING ((SELECT nexa_rls_system_path())) WITH CHECK ((SELECT nexa_rls_system_path()));

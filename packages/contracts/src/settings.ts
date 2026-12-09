@@ -538,14 +538,30 @@ export const TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY =
  * `settings.destructive` (CRITICAL), which the owner role holds and an operator with only
  * `settings.edit` does not. A key here is one that widens what the installation will reach.
  */
+export const SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY = 'support.knowledge.steps_import_enabled';
+export const SUPPORT_AI_TROUBLESHOOTING_STATE_KEY = 'support.ai.troubleshooting_state';
+export const SUPPORT_AI_TROUBLESHOOTING_STATES = ['OFF', 'SHADOW', 'ON'] as const;
+export type SupportAiTroubleshootingState = (typeof SUPPORT_AI_TROUBLESHOOTING_STATES)[number];
+
+export const SUPPORT_AI_BUDGET_SETTING_KEYS = {
+  required: 'support.ai.budget_required',
+  day: 'support.ai.daily_budget_micros',
+  month: 'support.ai.monthly_budget_micros',
+} as const;
+
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   'support.ai.payment_selection_enabled',
+  SUPPORT_AI_BUDGET_SETTING_KEYS.required,
+  SUPPORT_AI_BUDGET_SETTING_KEYS.day,
+  SUPPORT_AI_BUDGET_SETTING_KEYS.month,
+  TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
+  SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
   'support.ai.payment_dispatch_checks',
   'tickets.intent_routing',
   'tickets.auto_close_enabled',
   'tickets.auto_close_hours',
   'tickets.reopen_window_days',
-  TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
+  SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
   OUTBOUND_PRIVATE_TARGETS_SETTING_KEY,
   // NEXA v096 PR-1: how far an import may depart from the plan the owner approved.
   LEGACY_IMPORT_DEMOTION_CAP_SETTING_KEYS.minServices,
@@ -571,6 +587,7 @@ export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
 export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
   'support.ai.tickets_enabled': 'support_ai.auto_reply',
   'support.ai.followup_invite_enabled': 'support_ai.auto_reply',
+  'support.knowledge.cache_enabled': 'support_knowledge.review',
   'support.ai.ticket_payment_handoff_facts_enabled': 'support_ai.auto_reply',
   'support.ai.payment_selection_enabled': 'support_ai.auto_reply',
   'support.ai.payment_dispatch_checks': 'support_ai.auto_reply',
@@ -1263,6 +1280,29 @@ export const SETTINGS = [
     consumer: 'ACTIVE',
   },
   {
+    key: 'support.knowledge.cache_enabled',
+    description: 'Use the tenant-scoped knowledge index for support context. Off by default.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+    description:
+      'Allow imports with structured troubleshooting steps after every reader and the rollback target support them. Off by default.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
     key: 'support.knowledge.auto_refresh',
     description:
       'Phase 4 PR-2: whether the support knowledge built from NEXA\u2019s own content (plans, FAQ, ' +
@@ -1293,6 +1333,32 @@ export const SETTINGS = [
     consumer: 'ACTIVE',
   },
   {
+    key: SUPPORT_AI_BUDGET_SETTING_KEYS.required,
+    description:
+      'Require budget admission and a reviewed pricing ceiling before any configured provider call. The installation setting applies across all of its tenants.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  ...([SUPPORT_AI_BUDGET_SETTING_KEYS.day, SUPPORT_AI_BUDGET_SETTING_KEYS.month] as const).map(
+    (key) => ({
+      key,
+      description:
+        'Maximum estimated AI expenditure in USD micros for the applicable local budget period. Zero denies provider calls when admission is required.',
+      schema: z.number().int().min(0).max(1_000_000_000_000),
+      defaultValue: 0,
+      zeroMeaning: 'DISABLES' as const,
+      mutability: 'RUNTIME' as const,
+      classification: 'PUBLIC' as const,
+      configures: null,
+      consumer: 'ACTIVE' as const,
+    }),
+  ),
+  {
     key: 'support.ai.actions_enabled',
     description:
       'Phase 4 PR-3: whether the support AI\u2019s automatic Telegram Business replies may use its ' +
@@ -1305,6 +1371,19 @@ export const SETTINGS = [
       'changes itself. Off by default: replies are text only, as before.',
     schema: z.boolean(),
     defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+    description:
+      'Owner-controlled troubleshooting rollout. OFF is the default. SHADOW records only ' +
+      'scoped observations. ON is reserved for the evaluated customer-facing rollout.',
+    schema: z.enum(SUPPORT_AI_TROUBLESHOOTING_STATES),
+    defaultValue: 'OFF',
     zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',

@@ -361,6 +361,7 @@ export interface BusinessMessageRepository {
       /** TB6: a PHOTO's largest-size reference; never bytes, never a URL. */
       readonly photo: BusinessPhotoReference | null;
       readonly sentAt: Date;
+      readonly editedAt?: Date | null;
       readonly now: Date;
     },
     tx: unknown,

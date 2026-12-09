@@ -181,6 +181,26 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sa_runs': 'فراخوانی',
   'web.sa_p50': 'میانهٔ تأخیر (میلی‌ثانیه)',
   'web.sa_p95': 'صدک 95 تأخیر (میلی‌ثانیه)',
+  'web.sa_ticket_outcomes': 'نتیجهٔ تیکت‌ها',
+  'web.sa_ticket_outcomes_hint':
+    'تیکت‌های ایجادشده در بازهٔ انتخابی. تأییدها پس از ۷۲ ساعت بررسی می‌شوند؛ سکوت، تأیید مشتری محسوب نمی‌شود.',
+  'web.sa_ticket_outcomes_total': 'کل تیکت‌های این بازه',
+  'web.sa_ticket_outcomes_ai': 'حل‌شده با پاسخ هوش مصنوعی و تأیید مشتری',
+  'web.sa_ticket_outcomes_human_confirmed': 'حل‌شده با پاسخ همکار و تأیید مشتری',
+  'web.sa_ticket_outcomes_feedback': 'قدردانی بدون تأیید حل مشکل',
+  'web.sa_ticket_outcomes_inferred': 'احتمالاً حل‌شده',
+  'web.sa_ticket_outcomes_human_closed': 'پایان‌یافته با پیگیری همکار، بدون تأیید مشتری',
+  'web.sa_ticket_outcomes_unresolved': 'حل‌نشده',
+  'web.sa_ticket_outcomes_reopened': 'بازگشایی‌شده یا دارای تیکت ادامه',
+  'web.sa_ticket_outcomes_maturing': 'در بازهٔ مشاهده',
+  'web.sa_ticket_outcomes_unknown': 'شواهد ناکافی',
+  'web.sa_business_latency': 'زمان‌بندی پاسخ خودکار در گفت‌وگوهای کسب‌وکار',
+  'web.sa_business_latency_hint':
+    'کارهایی که در بازهٔ انتخاب‌شده ایجاد شدند، با داده‌های ثبت‌شده تا زمان گزارش.',
+  'web.sa_business_latency_phase': 'بخش',
+  'web.sa_business_queue': 'از موعد پردازش تا اولین دریافت کار',
+  'web.sa_business_outbound': 'از تصمیم تا ثبت پذیرش پیام در تلگرام',
+  'web.sa_business_latency_coverage': 'اندازه‌گیری‌شده از کل',
   'web.sa_cost_title': 'هزینه محاسبه نمی‌شود',
   'web.sa_cost_hint':
     'قیمت سرویس‌ها تغییر می‌کند و هنوز جدول قیمتی برای هر مدل ثبت نشده است؛ به‌جای مبلغ، شمار توکن‌ها نمایش داده می‌شود.',
@@ -307,7 +327,8 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sai_prices_add': 'ثبت تعرفهٔ تازه',
   'web.sai_prices_empty': 'هنوز تعرفه‌ای ثبت نشده است.',
   'web.sai_prices_effective': 'زمان اجرا',
-  'web.sai_prices_effective_hint': 'خالی بگذارید تا تعرفه از همین حالا اجرا شود.',
+  'web.sai_prices_effective_hint':
+    'زمان اجرا باید دست‌کم ۳۰ ثانیه بعد باشد. اگر خالی بگذارید، تعرفه پس از این فاصله اعمال می‌شود.',
   'web.sai_prices_input': 'ورودی به‌ازای یک میلیون توکن',
   'web.sai_prices_output': 'خروجی به‌ازای یک میلیون توکن',
   'web.sai_prices_cache_read': 'خواندن کش به‌ازای یک میلیون توکن',
@@ -477,6 +498,12 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sk_review_changed':
     'نسخهٔ بعضی مقاله‌ها تغییر کرده است. پیش از انتشار، نسخهٔ تازه را دوباره انتخاب و بازبینی کنید.',
   'web.sk_review_retry_failed': 'تلاش دوباره فقط برای موارد ناموفق',
+  'web.sk_review_due': 'نیازمند بازبینی',
+  'web.assist_knowledge_review_due':
+    'بعضی منابع این پیش‌نویس نیازمند بازبینی‌اند. پیش از ارسال، درستی آن‌ها را بررسی کنید.',
+  'web.sk_confirm_review': 'بازبینی درستی مقاله',
+  'web.sk_last_review': 'آخرین بازبینی',
+  'web.sk_still_correct': 'محتوای این نسخه همچنان درست است',
   'web.sk_review_cancel_remaining': 'توقف بعد از درخواست جاری',
   'web.sk_review_progress': 'تعداد درخواست‌های انجام‌شده',
   'web.sk_draft_reviewed': 'این پیش‌نویس را برای انتشار انتخاب می‌کنم',
@@ -563,6 +590,14 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sk_approve': 'تأیید',
   'web.sk_edit_approve': 'ویرایش و تأیید',
   'web.sk_edit_approve_hint': 'آنچه اینجا می‌نویسید منتشر می‌شود، نه متن پیشنهادی.',
+  'web.sk_related_review_article': 'مقالهٔ منتشرشدهٔ مرتبط',
+  'web.sk_comparison_loading': 'در حال بررسی مقاله‌های مرتبط…',
+  'web.sk_comparison_unavailable':
+    'بررسی مقاله‌های مرتبط در دسترس نیست. پیش از انتشار، متن پیشنهاد را بررسی کنید.',
+  'web.sk_candidate_different_steps':
+    'مراحل شماره‌دار این پیشنهاد با مراحل مقالهٔ مرتبط فرق دارند. پیش از تأیید، هر دو را بررسی کنید.',
+  'web.sk_candidate_different_app':
+    'این پیشنهاد برای همان خطا برنامهٔ دیگری را نام می‌برد. پیش از تأیید، هر دو متن را بررسی کنید.',
   'web.sk_approve_edited': 'تأیید متن ویرایش‌شده',
   'web.sk_reject': 'رد',
   'web.sk_approved': 'تأیید و منتشر شد.',

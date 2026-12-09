@@ -365,6 +365,13 @@ export interface TicketRepository {
     ticketId: TicketId,
     tx: unknown,
   ): Promise<readonly TicketMessageRecord[]>;
+  hasAcceptedAiReply(
+    scope: TenantContext,
+    ticket: TicketRecord,
+    reply: TicketMessageRecord,
+    before: Date,
+    tx: unknown,
+  ): Promise<boolean>;
   countMessages(scope: TenantContext, ticketId: TicketId, tx: unknown): Promise<number>;
   /**
    * Every message, oldest first, with its author and delivery state — or, given `only`, that

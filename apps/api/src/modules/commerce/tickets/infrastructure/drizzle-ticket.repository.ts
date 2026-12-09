@@ -42,6 +42,7 @@ import {
   admins,
   customerNotifications,
   customers,
+  supportAiTicketJobs,
   ticketMessages,
   ticketReplyFiles,
   tickets,
@@ -694,6 +695,48 @@ export class DrizzleTicketRepository implements TicketRepository {
       )
       .orderBy(asc(ticketMessages.seq));
     return rows.map(toMessage);
+  }
+
+  async hasAcceptedAiReply(
+    scope: TenantContext,
+    ticket: TicketRecord,
+    reply: TicketMessageRecord,
+    before: Date,
+    tx: unknown,
+  ): Promise<boolean> {
+    if (
+      reply.ticketId !== ticket.id ||
+      reply.senderType !== 'AI' ||
+      reply.idempotencyKey?.startsWith('support-ai:ticket-reply:') !== true
+    )
+      return false;
+    const [accepted] = await this.exec(tx)
+      .select({ id: customerNotifications.id })
+      .from(customerNotifications)
+      .innerJoin(
+        supportAiTicketJobs,
+        and(
+          eq(supportAiTicketJobs.tenantId, customerNotifications.tenantId),
+          eq(supportAiTicketJobs.ticketId, ticket.id),
+          eq(supportAiTicketJobs.replyMessageId, customerNotifications.subjectId),
+          eq(supportAiTicketJobs.outcome, 'sent'),
+          eq(supportAiTicketJobs.decision, 'REPLY'),
+        ),
+      )
+      .where(
+        and(
+          eq(customerNotifications.tenantId, requireTenantId(scope)),
+          eq(customerNotifications.customerId, ticket.customerId),
+          eq(customerNotifications.botInstanceId, ticket.botInstanceId),
+          eq(customerNotifications.subjectId, reply.id),
+          eq(customerNotifications.kind, 'TICKET_REPLY'),
+          eq(customerNotifications.state, 'DELIVERED'),
+          lte(customerNotifications.resolvedAt, before),
+          sql`${customerNotifications.resolvedAt} >= ${reply.createdAt}`,
+        ),
+      )
+      .limit(1);
+    return accepted !== undefined;
   }
 
   async countMessages(scope: TenantContext, ticketId: TicketId, tx: unknown): Promise<number> {

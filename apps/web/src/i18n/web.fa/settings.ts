@@ -118,15 +118,36 @@ export const WEB_FA_SETTINGS = {
   'web.setting_sales_currency_refused':
     'تا وقتی پرداخت‌های قابل بازپرداختی به واحد پول فعلی وجود دارد، واحد پول فروشگاه را نمی‌توان تغییر داد. ابتدا آن پرداخت‌ها را تسویه یا بازپرداخت کنید.',
   'web.setting_support_accounts': 'حساب‌های پشتیبانی',
+  'web.setting_support_ai_troubleshooting': 'ثبت نشانه‌های عیب‌یابی',
+  'web.setting_support_ai_troubleshooting_desc':
+    'در حالت ثبت آزمایشی، نشانه‌های ساختاریافته در پروندهٔ پشتیبانی ذخیره می‌شوند و پاسخ مشتری تغییر نمی‌کند.',
+  'web.setting_support_ai_troubleshooting_off': 'خاموش',
+  'web.setting_support_ai_troubleshooting_shadow': 'ثبت آزمایشی',
   'web.setting_support_ai_resume_after_minutes': 'بازگشت خودکار به هوش مصنوعی (دقیقه)',
   'web.setting_support_ai_resume_after_minutes_desc':
     'اگر پس از ارجاع عادی یا پیام شما در گفتگو، این مدت کسی از پشتیبانی چیزی ننویسد، هوش مصنوعی دوباره پاسخ می‌دهد. ارجاع‌های حساس (بازپرداخت، اختلاف پرداخت، امنیت، درخواست پشتیبان انسانی) هرگز خودکار برنمی‌گردند. 0 یعنی هرگز.',
   'web.setting_support_ai_handoff_alert_pct': 'آستانهٔ هشدار نرخ ارجاع (درصد)',
   'web.setting_support_ai_handoff_alert_pct_desc':
     'اگر سهم ارجاع‌های عادی در 50 پاسخ خودکار اخیر از این درصد بیشتر شود، در گروه گزارش‌ها هشدار داده می‌شود (حداکثر هر 6 ساعت یک بار). 0 یعنی خاموش.',
+  'web.setting_support_knowledge_steps_import': 'ورود مراحل عیب‌یابی در مقاله‌ها',
+  'web.setting_support_knowledge_steps_import_desc':
+    'تنها پس از به‌روزرسانی همهٔ برنامه‌های خواننده و نسخهٔ قابل بازگشت فعال کنید.',
   'web.setting_support_knowledge_auto_refresh': 'به‌روزرسانی خودکار دانش پشتیبان',
+  'web.setting_support_knowledge_cache': 'نمایهٔ جست‌وجوی دانش پشتیبان',
+  'web.setting_support_knowledge_cache_desc':
+    'نمایهٔ مقاله‌های تأییدشده و پرسش‌های رایج در همین فروشگاه را برای جست‌وجوی سریع استفاده می‌کند. محتوای تغییرکرده پیش از استفاده بازبینی می‌شود.',
   'web.setting_support_knowledge_auto_refresh_desc':
     'اگر روشن باشد، دانش ساخته‌شده از اطلاعات خود فروشگاه (پلن‌ها، پرسش‌های متداول، راهنماهای اتصال، برنامه‌ها، موقعیت‌ها، قوانین، حساب‌های پشتیبانی و راهنمای روش‌های پرداخت) دو دقیقه پس از آخرین تغییر و هر شب یک بار خودکار به‌روز می‌شود. مقاله‌ای که خودتان ویرایش کرده‌اید به‌عنوان تعارض برای بررسی می‌ماند و درس‌های آموخته از گفتگوها همچنان به تأیید شما نیاز دارند.',
+  'web.setting_support_ai_payment_dispatch_checks': 'بازبینی پرداخت پیش از ارسال پاسخ',
+  'web.setting_support_ai_payment_dispatch_checks_desc':
+    'وضعیت پرداخت و بازپرداخت را درست پیش از ارسال دوباره بررسی می‌کند. پس از نصب نسخهٔ سازگار و تأیید مالک فعال کنید.',
+  'web.setting_support_budget_required': 'الزام سقف هزینهٔ هوش مصنوعی',
+  'web.setting_support_budget_required_desc':
+    'پیش از هر تماس با مدل، تعرفهٔ معتبر و ظرفیت باقی‌ماندهٔ بودجه بررسی می‌شود. در نصب اصلی، این محافظ برای همهٔ فروشگاه‌ها اعمال می‌شود.',
+  'web.setting_support_budget_daily': 'سقف روزانهٔ برآورد هزینه',
+  'web.setting_support_budget_monthly': 'سقف ماهانهٔ برآورد هزینه',
+  'web.setting_support_budget_cap_desc':
+    'به میلیونیم دلار آمریکا. وقتی سقف الزامی است، صفر یعنی تماس با مدل انجام نمی‌شود.',
   'web.setting_ticket_intent_routing': 'تشخیص بازخورد در تیکت‌ها',
   'web.setting_ticket_intent_routing_desc':
     'تشکر تأییدشده را بدون ایجاد کار تکراری ثبت می‌کند. پس از نصب نسخهٔ سازگار و تأیید مالک فعال کنید.',
@@ -137,9 +158,6 @@ export const WEB_FA_SETTINGS = {
   'web.setting_ticket_auto_close_hours_desc': 'تعداد ساعت از آخرین تأیید معتبر مشتری.',
   'web.setting_ticket_reopen_days': 'مهلت باز کردن دوبارهٔ تیکت',
   'web.setting_ticket_reopen_days_desc': 'تعداد روز پس از بسته شدن. صفر این امکان را خاموش می‌کند.',
-  'web.setting_support_ai_payment_dispatch_checks': 'بازبینی پرداخت پیش از ارسال پاسخ',
-  'web.setting_support_ai_payment_dispatch_checks_desc':
-    'وضعیت پرداخت و بازپرداخت را درست پیش از ارسال دوباره بررسی می‌کند. پس از نصب نسخهٔ سازگار و تأیید مالک فعال کنید.',
   'web.setting_support_ai_actions_enabled': 'ابزارها و دکمه‌های هوش مصنوعی',
   'web.setting_support_ai_actions_enabled_desc':
     'اگر روشن باشد، هوش مصنوعی در گفتگوی حساب تجاری می‌تواند لینک اشتراک خود مشتری را بفرستد، وضعیت پرداخت‌های خودش را بگوید، دکمهٔ ورود به خرید، تمدید، حجم و زمان اضافه، تغییر لوکیشن، سرویس تست، تغییر لینک و شارژ کیف پول در ربات را بگذارد، پیش از ارجاع «پرداخت کردم ولی نیومد» پرداخت‌ها را بررسی کند، دکمهٔ «👤 پشتیبان انسانی» را زیر پاسخ‌ها بگذارد و به پیام صوتی یا فایل با درخواست نوشتن پاسخ دهد. هوش مصنوعی هیچ‌کدام از این کارها را خودش انجام نمی‌دهد؛ مشتری در ربات انجام می‌دهد.',

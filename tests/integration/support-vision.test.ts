@@ -278,6 +278,7 @@ describe('Vision in Assist Mode (TB6)', () => {
         clearRejected: async () => false,
         rejection: async () => null,
         claimProbe: async () => true,
+        releaseUnusedProbe: async () => undefined,
       },
       configs,
       runs: { record: async () => undefined },

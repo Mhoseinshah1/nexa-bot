@@ -8,7 +8,7 @@ import {
 import {
   exportedKnowledgeReference,
   knowledgeFingerprint,
-  permitsPortableAutomaticReply,
+  portableKnowledgeAllowsAutomaticReply,
   portableKnowledgeSensitive,
   sensitiveKnowledgeReference,
 } from '../domain/portable-knowledge.js';
@@ -20,6 +20,7 @@ type Preview = PortableKnowledgeImportResult['rows'][number];
 export function prepareKnowledgeImport(
   document: unknown[] | { articles: unknown[] },
   existing: readonly KnowledgeArticleRecord[],
+  stepsImportEnabled: boolean,
 ): { result: Preview[]; entries: Map<number, PortableKnowledgeRow> } {
   const legacy = Array.isArray(document);
   const rows = legacy ? document : document.articles;
@@ -38,6 +39,9 @@ export function prepareKnowledgeImport(
       };
     }
     const entry: PortableKnowledgeRow = parsed.data;
+    if (entry.metadata?.steps !== undefined && !stepsImportEnabled) {
+      return { row, status: 'INVALID' as const, fields: ['metadata.steps'] };
+    }
     const unicodeFields = [
       entry.content.title,
       entry.content.body,
@@ -45,6 +49,7 @@ export function prepareKnowledgeImport(
       entry.metadata?.app,
       ...(entry.metadata?.errorSignatures ?? []),
       ...(entry.metadata?.aliases ?? []),
+      ...(entry.metadata?.steps ?? []).map((step) => step.text),
     ];
     if (
       unicodeFields.some(
@@ -117,14 +122,10 @@ export function prepareKnowledgeImport(
 
 function reviewedMetadata(entry: PortableKnowledgeRow): PortableKnowledgeMetadata {
   const metadata = entry.metadata ?? { automation: 'HUMAN_REVIEW' };
-  const text = [
-    entry.content.title,
-    entry.content.body,
-    ...entry.content.tags,
-    ...(metadata.errorSignatures ?? []),
-    ...(metadata.aliases ?? []),
-  ].join('\n');
-  if (metadata.automation === 'AUTOMATIC' && !permitsPortableAutomaticReply(text)) {
+  if (
+    metadata.automation === 'AUTOMATIC' &&
+    !portableKnowledgeAllowsAutomaticReply(entry.content, metadata)
+  ) {
     return { ...metadata, automation: 'OPERATOR_ONLY' };
   }
   return metadata;
@@ -142,5 +143,6 @@ function versionFingerprint(
     metadata?.errorSignatures ?? [],
     metadata?.aliases ?? [],
     metadata?.related ?? [],
+    metadata?.steps ?? [],
   ])}`;
 }
