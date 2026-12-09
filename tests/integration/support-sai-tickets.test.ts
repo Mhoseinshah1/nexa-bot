@@ -1240,6 +1240,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   it.each([
     'invite',
     'assignment during render',
+    'newer customer turn',
     'unverified finance proof',
     'JSON null finance proof',
     'OFF',
@@ -1285,6 +1286,8 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
           UPDATE support_ai_ticket_jobs SET payment_dispatch_proof = ${proof}::jsonb
           WHERE ticket_id = ${ticketId} AND reply_message_id = ${reply!.id}
         `);
+      } else if (change === 'newer customer turn') {
+        await write(ticketId, 'یه سؤال دیگه دارم، چطور تنظیمات آیفون را باز کنم؟');
       } else {
         await configure({ mode: 'OFF' });
       }
