@@ -61,13 +61,11 @@ describe('Support AI cost reservations', () => {
 
   it('shares an installation limit across tenants and keeps settlement per tenant', async () => {
     const one = { ...admission(), initialCaps: { ...caps, installationDay: 10n } };
-    expect(await repo.reserve(tenantA, one)).toBe('RESERVED');
+    const held = await repo.admitAttempt(tenantA, one);
+    if (held.kind !== 'RESERVED') throw new Error('Expected the installation period reservation.');
     expect(await repo.reserve(tenantB, admission())).toBe('EXHAUSTED');
-    expect(await repo.settle(tenantB, one.id, { state: 'RELEASED' })).toBeNull();
-    expect(await repo.settle(tenantA, one.id, { state: 'RELEASED' })).toEqual({
-      chargedMicros: 0n,
-      overageMicros: 0n,
-    });
+    expect(await repo.settle(tenantB, one.id, { state: 'SETTLED', actualMicros: 0n })).toBeNull();
+    await held.abandonBeforeEgress();
     expect(await repo.reserve(tenantB, admission())).toBe('RESERVED');
   });
 
@@ -125,9 +123,12 @@ describe('Support AI cost reservations', () => {
     if (held.kind !== 'RESERVED' || active.kind !== 'RESERVED')
       throw new Error('Expected both reservations to be admitted.');
     expect(active.beginEgress()).toBe(true);
+    // Exercise the runtime boundary through the shape an untyped caller could pass.
+    const invalidRelease = { state: 'RELEASED' } as unknown as Parameters<typeof repo.settle>[2];
+    expect(await repo.settle(tenantA, sent.id, invalidRelease)).toBeNull();
     expect(await repo.settleNextExpired()).toBe(true);
     expect(await repo.settleNextExpired()).toBe(true);
-    expect(await repo.settle(tenantA, neverSent.id, { state: 'RELEASED' })).toBeNull();
+    expect(await repo.settle(tenantA, sent.id, invalidRelease)).toBeNull();
     await active.abandonBeforeEgress();
     await Promise.all([held.abandonBeforeEgress(), held.abandonBeforeEgress()]);
     expect(held.beginEgress()).toBe(false);

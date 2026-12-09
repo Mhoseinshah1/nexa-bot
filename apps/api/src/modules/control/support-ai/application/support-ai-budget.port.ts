@@ -26,8 +26,6 @@ export type BudgetAdmissionBlocked = 'DUPLICATE' | 'EXHAUSTED' | 'RECONCILIATION
 export type BudgetAttemptSettlement =
   { readonly state: 'SETTLED'; readonly actualMicros: bigint } | { readonly state: 'UNCERTAIN' };
 
-export type BudgetSettlement = BudgetAttemptSettlement | { readonly state: 'RELEASED' };
-
 export type BudgetAttemptAdmission =
   | { readonly kind: BudgetAdmissionBlocked }
   | {

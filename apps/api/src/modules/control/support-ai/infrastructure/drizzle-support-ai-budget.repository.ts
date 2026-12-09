@@ -16,9 +16,11 @@ import type {
   BudgetAdmissionBlocked,
   BudgetAttemptAdmission,
   BudgetCalendars,
-  BudgetSettlement,
+  BudgetAttemptSettlement,
   SupportAiBudgetPort,
 } from '../application/support-ai-budget.port.js';
+
+type BudgetSettlement = BudgetAttemptSettlement | { readonly state: 'RELEASED' };
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
 type Period = Pick<
@@ -102,6 +104,7 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
   ): Promise<BudgetAttemptAdmission> {
     const admission = await this.reserve(scope, attempt);
     if (admission !== 'RESERVED') return { kind: admission };
+    const expiry = new Date(attempt.expiresAt.getTime());
     let available = true;
     const take = () => {
       const wasAvailable = available;
@@ -113,21 +116,22 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
       beginEgress: take,
       abandonBeforeEgress: async () => {
         if (!take()) return;
-        await this.settleHeld(scope, attempt.id, { state: 'RELEASED' }, attempt.expiresAt);
+        await this.#settleHeld(scope, attempt.id, { state: 'RELEASED' }, expiry);
       },
     };
   }
 
-  async settle(scope: TenantContext, id: string, outcome: BudgetSettlement) {
-    return this.settleHeld(scope, id, outcome);
+  async settle(scope: TenantContext, id: string, outcome: BudgetAttemptSettlement) {
+    return this.#settleHeld(scope, id, outcome);
   }
 
-  private async settleHeld(
+  async #settleHeld(
     scope: TenantContext,
     id: string,
     outcome: BudgetSettlement,
     unstartedReservationExpiry?: Date,
   ): Promise<{ readonly chargedMicros: bigint; readonly overageMicros: bigint } | null> {
+    if (outcome.state === 'RELEASED' && unstartedReservationExpiry === undefined) return null;
     return withSystemScope('settle support AI attempt cost in its original periods', async () =>
       this.db.transaction(async (tx) => {
         const table = supportAiBudgetReservations;
