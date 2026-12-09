@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { currentPaymentChoice, type PaymentChoice } from '../domain/payment-choice.js';
 import {
   SUPPORT_AI_DRAFT_RETENTION_DAYS,
   SUPPORT_AI_FREE_GREETING_MAX_CHARS,
@@ -644,6 +645,67 @@ export class DrizzleSupportAiJobRepository {
     };
   }
 
+  /** The last automatic decision in this epoch must have actually delivered this offer. */
+  async pendingPaymentChoice(
+    scope: ScopeContext,
+    input: {
+      readonly conversationId: string;
+      readonly customerId: string;
+      readonly epoch: number;
+      readonly now: Date;
+      readonly triggerTelegramId: number;
+    },
+    tx?: unknown,
+  ): Promise<PaymentChoice | null> {
+    const tenantId = requireTenantId(scope);
+    const [row] = await exec(this.db, tx)
+      .select({
+        choice: supportAiJobs.paymentChoice,
+        delivery: businessOutboundMessages.state,
+        resolvedAt: businessOutboundMessages.resolvedAt,
+        offeredAfter: supportAiJobs.triggerTelegramMessageId,
+      })
+      .from(supportAiJobs)
+      .leftJoin(
+        businessOutboundMessages,
+        and(
+          eq(businessOutboundMessages.tenantId, tenantId),
+          eq(businessOutboundMessages.id, supportAiJobs.sentOutboundId),
+        ),
+      )
+      .where(
+        and(
+          eq(supportAiJobs.tenantId, tenantId),
+          eq(supportAiJobs.conversationId, input.conversationId),
+          eq(supportAiJobs.kind, 'AUTO_DECISION'),
+          eq(supportAiJobs.controlEpoch, input.epoch),
+          or(
+            inArray(supportAiJobs.state, ['SENT', 'FAILED']),
+            eq(supportAiJobs.outcome, 'no_action'),
+          ),
+        ),
+      )
+      .orderBy(desc(supportAiJobs.updatedAt), desc(supportAiJobs.id))
+      .limit(1);
+    if (row?.delivery !== 'DELIVERED') return null;
+    const choice = currentPaymentChoice(row.choice, input.customerId, row.resolvedAt, input.now);
+    if (choice === null) return null;
+    const [prior] = await exec(this.db, tx)
+      .select({ telegramId: businessMessages.telegramMessageId })
+      .from(businessMessages)
+      .where(
+        and(
+          eq(businessMessages.tenantId, tenantId),
+          eq(businessMessages.conversationId, input.conversationId),
+          eq(businessMessages.origin, 'INBOUND'),
+          lt(businessMessages.telegramMessageId, input.triggerTelegramId),
+        ),
+      )
+      .orderBy(desc(businessMessages.telegramMessageId))
+      .limit(1);
+    return prior?.telegramId === row.offeredAfter ? choice : null;
+  }
+
   /**
    * Phase 4 PR-1 item 9 — the newest finished automatic jobs (handed off or sent; drops are not
    * the AI's answer), for the handoff-rate alert. Reasons and topics only, never text.
@@ -897,6 +959,7 @@ export class DrizzleSupportAiJobRepository {
       /** A8 review N2: the titles the decision cited (`resolveKnowledgeLabels`), as Assist records. */
       readonly knowledgeLabels?: readonly string[];
       readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
+      readonly paymentChoice?: PaymentChoice | null;
       /** Phase 4 PR-3: the tool this job used or asked for (the tool-call limit's count). */
       readonly toolAction?: Exclude<SupportAiActionKind, 'NONE'> | null;
       readonly now: Date;
@@ -930,6 +993,7 @@ export class DrizzleSupportAiJobRepository {
         model: result.model?.slice(0, 128) ?? null,
         sentOutboundId: result.sentOutboundId ?? null,
         knowledgeVersions: result.knowledgeVersions ?? null,
+        paymentChoice: result.paymentChoice ?? null,
         toolAction: result.toolAction ?? null,
         failureCode: result.state === 'SENT' ? null : result.outcome,
         failureClass: result.state === 'SENT' ? null : (result.failureClass ?? null),

@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, gt, gte, isNull, lte, notExists, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, isNull, lt, lte, notExists, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
+import { currentPaymentChoice, type PaymentChoice } from '../domain/payment-choice.js';
 import {
   type BusinessHandoffKind,
   type BusinessHandoffReason,
@@ -14,6 +15,7 @@ import {
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
+  customerNotifications,
   supportAiTicketHolds,
   supportAiTicketJobs,
   ticketMessages,
@@ -82,6 +84,7 @@ export interface SupportAiTicketJobResult {
   readonly toolAction?: Exclude<SupportAiActionKind, 'NONE'> | null;
   readonly replyMessageId?: string | null;
   readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
+  readonly paymentChoice?: PaymentChoice | null;
   readonly now: Date;
 }
 
@@ -301,6 +304,74 @@ export class DrizzleSupportAiTicketRepository {
     return row === undefined ? null : toJob(row);
   }
 
+  /** The immediately previous ticket message must be a delivered offer from this epoch. */
+  async pendingPaymentChoice(
+    scope: ScopeContext,
+    input: {
+      readonly ticketId: string;
+      readonly triggerMessageId: string;
+      readonly customerId: string;
+      readonly epoch: number;
+      readonly now: Date;
+    },
+    tx?: unknown,
+  ): Promise<PaymentChoice | null> {
+    const tenantId = requireTenantId(scope);
+    const db = this.exec(tx);
+    const trigger = alias(ticketMessages, 'payment_choice_trigger');
+    const [prior] = await db
+      .select({ id: ticketMessages.id })
+      .from(ticketMessages)
+      .innerJoin(
+        trigger,
+        and(
+          eq(trigger.tenantId, tenantId),
+          eq(trigger.ticketId, input.ticketId),
+          eq(trigger.id, input.triggerMessageId),
+          eq(trigger.senderType, 'CUSTOMER'),
+        ),
+      )
+      .where(
+        and(
+          eq(ticketMessages.tenantId, tenantId),
+          eq(ticketMessages.ticketId, input.ticketId),
+          lt(ticketMessages.seq, trigger.seq),
+        ),
+      )
+      .orderBy(desc(ticketMessages.seq))
+      .limit(1);
+    if (prior === undefined) return null;
+    const [offer] = await db
+      .select({
+        choice: supportAiTicketJobs.paymentChoice,
+        resolvedAt: customerNotifications.resolvedAt,
+      })
+      .from(supportAiTicketJobs)
+      .innerJoin(
+        customerNotifications,
+        and(
+          eq(customerNotifications.tenantId, tenantId),
+          eq(customerNotifications.customerId, input.customerId),
+          eq(customerNotifications.subjectId, prior.id),
+          eq(customerNotifications.kind, 'TICKET_REPLY'),
+          eq(customerNotifications.state, 'DELIVERED'),
+        ),
+      )
+      .where(
+        and(
+          eq(supportAiTicketJobs.tenantId, tenantId),
+          eq(supportAiTicketJobs.ticketId, input.ticketId),
+          eq(supportAiTicketJobs.epoch, input.epoch),
+          eq(supportAiTicketJobs.replyMessageId, prior.id),
+          eq(supportAiTicketJobs.state, 'DONE'),
+        ),
+      )
+      .limit(1);
+    return offer === undefined
+      ? null
+      : currentPaymentChoice(offer.choice, input.customerId, offer.resolvedAt, input.now);
+  }
+
   /** Inserts a job; false when this message already has one (a redelivery enqueues nothing). */
   async insert(
     scope: ScopeContext,
@@ -426,6 +497,7 @@ export class DrizzleSupportAiTicketRepository {
         toolAction: result.toolAction ?? null,
         replyMessageId: result.replyMessageId ?? null,
         knowledgeVersions: result.knowledgeVersions ?? null,
+        paymentChoice: result.paymentChoice ?? null,
         updatedAt: result.now,
       })
       .where(
