@@ -609,7 +609,7 @@ export class SupportAutoReplyService {
     if (!person.pass) {
       return activePaymentCheck === null
         ? this.handOff(scope, job, person, null, null)
-        : this.paymentCheckFollowUp(scope, job, conversation, activePaymentCheck.outcome, person);
+        : this.paymentCheckFollowUp(scope, job, conversation, activePaymentCheck, person);
     }
     const money = autoMoneyGuard(moneyWindow, tools.actions);
     const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(trigger?.text ?? null);
@@ -659,7 +659,7 @@ export class SupportAutoReplyService {
         // Review of PR #369: decided BEFORE the unsupported-content reply — a receipt sent as a
         // PDF, a voice note or a file in answer to the ONE question goes to a person with the
         // payment summary, never «please type», and the pending check is not lost.
-        return this.paymentCheckFollowUp(scope, job, conversation, activePaymentCheck.outcome);
+        return this.paymentCheckFollowUp(scope, job, conversation, activePaymentCheck);
       }
       // 3b'. A voice message, sticker or non-image file gets ONE templated request to type the
       // question; the conversation stays with the AI (no handoff, no provider call).
@@ -2088,7 +2088,10 @@ export class SupportAutoReplyService {
     scope: ScopeContext,
     job: SupportAiJobRecord,
     conversation: BusinessConversationRecord,
-    pending: 'sent_payment_delivered' | 'sent_payment_ask',
+    pending: {
+      readonly outcome: 'sent_payment_delivered' | 'sent_payment_ask';
+      readonly acceptedBeforeTrigger: boolean;
+    },
     verdict: Extract<AutoVerdict, { pass: false }> = PAYMENT_CHECKED,
   ): Promise<AutoJobResult> {
     const payments =
@@ -2103,9 +2106,17 @@ export class SupportAutoReplyService {
       customerId: conversation.customerId,
       payments,
       told:
-        pending === 'sent_payment_ask'
+        pending.outcome === 'sent_payment_ask'
           ? PAYMENT_CHECK_SUMMARY_WORDS.afterAsk
           : PAYMENT_CHECK_SUMMARY_WORDS.afterLink,
+      ...(pending.acceptedBeforeTrigger
+        ? {}
+        : {
+            deliveryUnconfirmed:
+              pending.outcome === 'sent_payment_ask'
+                ? PAYMENT_CHECK_SUMMARY_WORDS.beforeAskDelivery
+                : PAYMENT_CHECK_SUMMARY_WORDS.beforeLinkDelivery,
+          }),
       max: BUSINESS_ESCALATION_SUMMARY_MAX,
     });
     return this.handOff(scope, job, verdict, null, null, undefined, null, {
