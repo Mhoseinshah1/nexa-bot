@@ -71,7 +71,7 @@ export class DrizzleSupportTroubleshootingRepository {
     tx: TransactionScope,
     tenantId: string,
     thread: TroubleshootingThread,
-    botInstanceId: string | null = null,
+    botInstanceId: string | null,
   ): Promise<boolean> {
     if (thread.channel === 'BUSINESS') {
       const table = businessConversations;
@@ -186,7 +186,7 @@ export class DrizzleSupportTroubleshootingRepository {
     tx: TransactionScope,
   ): Promise<Episode | null> {
     const tenantId = requireTenantId(scope);
-    if (!(await this.lockCurrentThread(tx, tenantId, thread))) return null;
+    if (!(await this.lockCurrentThread(tx, tenantId, thread, scope.botInstanceId))) return null;
     const table = supportTroubleshootingEpisodes;
     const [episode] = await tx.tx
       .select()
@@ -216,7 +216,7 @@ export class DrizzleSupportTroubleshootingRepository {
     initialSource?: { readonly messageId: string; readonly businessVersion?: number },
   ): Promise<Episode | null> {
     const tenantId = requireTenantId(scope);
-    if (!(await this.lockCurrentThread(tx, tenantId, thread))) return null;
+    if (!(await this.lockCurrentThread(tx, tenantId, thread, scope.botInstanceId))) return null;
     const initial =
       initialSource === undefined ? null : await currentTurn(tx, tenantId, thread, initialSource);
     if (
@@ -275,7 +275,7 @@ export class DrizzleSupportTroubleshootingRepository {
     options: { readonly before?: string; readonly maximumUsageAgeMs?: number } = {},
   ) {
     const tenantId = requireTenantId(scope);
-    const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
+    const episode = await this.lockEpisode(scope, thread, episodeId, tx);
     if (episode === null) return null;
     const { before, maximumUsageAgeMs = 0 } = options;
     const anchor = episode.offeredServiceIds.at(-1);
@@ -363,7 +363,7 @@ export class DrizzleSupportTroubleshootingRepository {
     if (!Number.isInteger(choice.number) || choice.number < 1 || choice.number > PAGE_SIZE)
       return false;
     const tenantId = requireTenantId(scope);
-    const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
+    const episode = await this.lockEpisode(scope, thread, episodeId, tx);
     if (episode === null || !matchesOffer(episode, choice.challenge, now)) return false;
     const id = episode.offeredServiceIds[choice.number - 1];
     if (id === undefined || !(await ownedService(tx, tenantId, thread.customerId, id)))
@@ -398,7 +398,7 @@ export class DrizzleSupportTroubleshootingRepository {
     const parsed = supportTroubleshootingEvidenceSchema.safeParse(evidence);
     if (!parsed.success) return false;
     const tenantId = requireTenantId(scope);
-    const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
+    const episode = await this.lockEpisode(scope, thread, episodeId, tx);
     if (
       episode === null ||
       episode.version !== version ||
@@ -430,7 +430,7 @@ export class DrizzleSupportTroubleshootingRepository {
     tx: TransactionScope,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
-    const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
+    const episode = await this.lockEpisode(scope, thread, episodeId, tx);
     if (
       episode === null ||
       episode.version !== version ||
@@ -498,7 +498,7 @@ export class DrizzleSupportTroubleshootingRepository {
     tx: TransactionScope,
   ) {
     const tenantId = requireTenantId(scope);
-    const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
+    const episode = await this.lockEpisode(scope, thread, episodeId, tx);
     if (episode?.selectedServiceId == null) return null;
     return ownedService(tx, tenantId, thread.customerId, episode.selectedServiceId);
   }
@@ -521,12 +521,13 @@ export class DrizzleSupportTroubleshootingRepository {
   }
 
   private async lockEpisode(
-    tenantId: string,
+    scope: TenantContext,
     thread: TroubleshootingThread,
     id: string,
     tx: TransactionScope,
   ) {
-    if (!(await this.lockCurrentThread(tx, tenantId, thread))) return null;
+    const tenantId = requireTenantId(scope);
+    if (!(await this.lockCurrentThread(tx, tenantId, thread, scope.botInstanceId))) return null;
     const table = supportTroubleshootingEpisodes;
     const [episode] = await tx.tx
       .select()

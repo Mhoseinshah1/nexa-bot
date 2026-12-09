@@ -230,6 +230,19 @@ describe('durable troubleshooting service selection', () => {
     ).toEqual([]);
   });
 
+  it('never opens or reads an episode from a different bot in the same tenant', async () => {
+    const otherBot = { ...tenantA, botInstanceId: randomUUID() as BotInstanceId };
+    const ownBot = { ...tenantA, botInstanceId: SEED_IDS.botA1 as BotInstanceId };
+    const now = new Date();
+    expect(
+      await uow.run(otherBot, (tx) => repo.open(otherBot, thread, randomUUID(), now, tx)),
+    ).toBeNull();
+    expect(
+      await uow.run(ownBot, (tx) => repo.open(ownBot, thread, randomUUID(), now, tx)),
+    ).not.toBeNull();
+    expect(await uow.run(otherBot, (tx) => repo.active(otherBot, thread, now, tx))).toBeNull();
+  });
+
   it('records only structured evidence from the latest owned message at its exact revision', async () => {
     const episode = randomUUID();
     const now = new Date();
