@@ -540,7 +540,7 @@ export class SupportKnowledgeService {
               ? {
                   review: {
                     adminId: this.reviewerOf(actor),
-                    intervalDays: before.reviewIntervalDays ?? reviewInterval(command.content),
+                    intervalDays: reviewInterval(command.content),
                   },
                 }
               : {}),
@@ -741,7 +741,7 @@ export class SupportKnowledgeService {
               publish: true,
               review: {
                 adminId: this.reviewerOf(actor),
-                intervalDays: replaced.reviewIntervalDays ?? reviewInterval(content),
+                intervalDays: reviewInterval(content),
               },
               now,
             },
@@ -955,7 +955,7 @@ export class SupportKnowledgeService {
               ? {
                   review: {
                     adminId: this.reviewerOf(actor),
-                    intervalDays: before.reviewIntervalDays ?? reviewInterval(before),
+                    intervalDays: reviewInterval(before),
                   },
                 }
               : {}),
@@ -1147,7 +1147,7 @@ export class SupportKnowledgeService {
         publish: true,
         review: {
           adminId: this.reviewerOf(actor),
-          intervalDays: target.reviewIntervalDays ?? reviewInterval(draft),
+          intervalDays: reviewInterval(draft),
         },
         now,
       },
@@ -1277,7 +1277,10 @@ export function assertClean(
   }
 }
 
-function reviewInterval(content: { readonly category: string; readonly body: string }): number {
+export function reviewInterval(content: {
+  readonly category: string;
+  readonly body: string;
+}): number {
   return content.category === 'APPS' ||
     content.category === 'PAYMENTS' ||
     /\{[^{}]{1,48}\}/u.test(content.body)

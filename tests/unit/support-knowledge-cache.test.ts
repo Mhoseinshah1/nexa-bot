@@ -13,20 +13,26 @@ describe('bounded tenant knowledge index', () => {
   it('discards an in-flight generation for both callers and builds a new index', async () => {
     const tenant = 'synthetic-one' as TenantId;
     const cache = new SupportKnowledgeCache<{ estimatedBytes: number; value: string }>();
-    const started = Promise.withResolvers<void>();
-    const resume = Promise.withResolvers<void>();
+    let started!: () => void;
+    const startedBuilding = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let resume!: () => void;
+    const continueBuilding = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
     let generation = 1n;
     const read = async () => generation;
     const build = vi.fn(async () => {
-      started.resolve();
-      await resume.promise;
+      started();
+      await continueBuilding;
       return { estimatedBytes: 64, value: 'old' };
     });
     const original = cache.read(tenant, read, build);
-    await started.promise;
+    await startedBuilding;
     generation = 2n;
     const concurrent = cache.read(tenant, read, build);
-    resume.resolve();
+    resume();
     await expect(Promise.all([original, concurrent])).resolves.toEqual([null, null]);
     expect(build).toHaveBeenCalledTimes(1);
     const replacement = { estimatedBytes: 64, value: 'current' };

@@ -621,6 +621,7 @@ export const supportAiJobs = pgTable(
     model: text('model'),
     sentOutboundId: uuid('sent_outbound_id'),
     knowledgeVersions: jsonb('knowledge_versions'),
+    reviewDueKnowledge: boolean('review_due_knowledge'),
     /** TB6: images the answering model was given, and images in the transcript it did not see. */
     imagesSeen: integer('images_seen').notNull().default(0),
     imagesUnseen: integer('images_unseen').notNull().default(0),

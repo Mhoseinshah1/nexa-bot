@@ -624,6 +624,7 @@ export class SupportAssistService {
             decision,
             factLabels,
             knowledgeLabels,
+            reviewDueKnowledge: context.includesReviewDueKnowledge === true,
             provider: step.provider,
             model,
             imagesSeen: seen,

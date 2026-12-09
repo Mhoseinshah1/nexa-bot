@@ -300,8 +300,7 @@ export class DrizzleSupportKnowledgeRepository {
       .where(
         and(
           eq(supportKnowledgeArticles.tenantId, tenantId),
-          eq(supportKnowledgeArticles.state, 'APPROVED'),
-          eq(supportKnowledgeArticles.enabled, true),
+          sql`${supportKnowledgeArticles.state} = 'APPROVED' AND ${supportKnowledgeArticles.enabled}`,
           includeOverdue
             ? undefined
             : or(
@@ -312,12 +311,18 @@ export class DrizzleSupportKnowledgeRepository {
                 ),
               ),
           ids === undefined ? undefined : inArray(supportKnowledgeArticles.id, ids),
-          or(
-            ...terms.map((term) => {
-              const pattern = `%${escapeLike(term)}%`;
-              return sql`(${supportKnowledgeArticles.title} ILIKE ${pattern} OR ${supportKnowledgeArticles.tags}::text ILIKE ${pattern})`;
-            }),
-          ),
+          terms.length === 0
+            ? undefined
+            : or(
+                ...terms.map(
+                  (term) =>
+                    sql`to_tsvector('simple'::regconfig, ${supportKnowledgeArticles.title}) @@ plainto_tsquery('simple'::regconfig, ${term})`,
+                ),
+                sql`${supportKnowledgeArticles.tags} && ARRAY[${sql.join(
+                  terms.flatMap((term) => [sql`${term}`, sql`${term.toUpperCase()}`]),
+                  sql`, `,
+                )}]::text[]`,
+              ),
           sql`(${supportKnowledgeArticles.portableMetadata} IS NULL OR ${supportKnowledgeArticles.portableMetadata}->>'automation' = 'AUTOMATIC')`,
         ),
       )
@@ -1196,6 +1201,7 @@ export class DrizzleSupportKnowledgeRepository {
       readonly content: SupportKnowledgeContent;
       readonly hash: string;
       readonly now: Date;
+      readonly review?: { readonly adminId: string; readonly intervalDays: number };
     },
     tx: unknown,
   ): Promise<KnowledgeArticleRecord | null> {
@@ -1209,6 +1215,14 @@ export class DrizzleSupportKnowledgeRepository {
         tags: [...input.content.tags],
         revision: sql`${supportKnowledgeArticles.revision} + 1`,
         builtRevision: sql`${supportKnowledgeArticles.revision} + 1`,
+        ...(input.review === undefined
+          ? {}
+          : {
+              reviewedAt: input.now,
+              reviewedByAdminId: input.review.adminId,
+              reviewedRevision: sql`${supportKnowledgeArticles.revision} + 1`,
+              reviewIntervalDays: input.review.intervalDays,
+            }),
         builtHash: input.hash,
         version: sql`${supportKnowledgeArticles.version} + 1`,
         updatedAt: input.now,

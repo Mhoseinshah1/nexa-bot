@@ -8,7 +8,6 @@ import {
 import { supportFaqSeeds, supportFaqs } from '../../../../infrastructure/persistence/schema.js';
 import type { SupportFaqRecord, SupportFaqRepository } from '../application/ports.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
-import { escapeLike } from '../../../../infrastructure/persistence/list-search.js';
 
 /** The columns the record is built from. Selected explicitly, in one place. */
 const COLUMNS = {
@@ -122,8 +121,13 @@ export class DrizzleSupportFaqRepository implements SupportFaqRepository {
       .where(
         and(
           eq(supportFaqs.tenantId, requireTenantId(scope)),
-          eq(supportFaqs.status, 'ACTIVE'),
-          or(...terms.map((term) => sql`${supportFaqs.question} ILIKE ${`%${escapeLike(term)}%`}`)),
+          sql`${supportFaqs.status} = 'ACTIVE'`,
+          or(
+            ...terms.map(
+              (term) =>
+                sql`to_tsvector('simple'::regconfig, ${supportFaqs.question}) @@ plainto_tsquery('simple'::regconfig, ${term})`,
+            ),
+          ),
         ),
       )
       .orderBy(asc(supportFaqs.sortOrder), asc(supportFaqs.createdAt), asc(supportFaqs.id))

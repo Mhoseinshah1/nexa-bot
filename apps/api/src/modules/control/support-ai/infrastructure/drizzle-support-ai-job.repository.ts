@@ -58,6 +58,7 @@ export interface SupportAiJobRecord {
   readonly factLabels: readonly string[];
   /** D3: the knowledge entries the draft cited, by title; empty for none. */
   readonly knowledgeLabels: readonly string[];
+  readonly reviewDueKnowledge?: true;
   readonly provider: SupportAiProvider | null;
   readonly model: string | null;
   readonly sentOutboundId: string | null;
@@ -108,6 +109,7 @@ function toRecord(row: Row): SupportAiJobRecord {
     suggestedReply: row.suggestedReply,
     factLabels: row.factLabels ?? [],
     knowledgeLabels: row.knowledgeLabels ?? [],
+    ...(row.reviewDueKnowledge === true ? { reviewDueKnowledge: true as const } : {}),
     provider: row.provider as SupportAiProvider | null,
     model: row.model,
     sentOutboundId: row.sentOutboundId,
@@ -1048,6 +1050,7 @@ export class DrizzleSupportAiJobRepository {
       readonly factLabels: readonly string[];
       /** D3: resolved knowledge citations; omitted is none. */
       readonly knowledgeLabels?: readonly string[];
+      readonly reviewDueKnowledge?: boolean;
       readonly provider: SupportAiProvider;
       readonly model: string;
       /** TB6: images the answering model was given, and images it did not see. */
@@ -1074,6 +1077,7 @@ export class DrizzleSupportAiJobRepository {
         factRefs: [...result.decision.factRefs],
         factLabels: [...result.factLabels],
         knowledgeLabels: [...(result.knowledgeLabels ?? [])],
+        reviewDueKnowledge: result.reviewDueKnowledge === true ? true : null,
         provider: result.provider,
         model: result.model.slice(0, 128),
         imagesSeen: result.imagesSeen,
@@ -1378,6 +1382,7 @@ export class DrizzleSupportAiJobRepository {
         factLabels: [],
         knowledgeLabels: [],
         textPurgedAt: now,
+        reviewDueKnowledge: null,
         updatedAt: now,
       })
       .where(and(eq(supportAiJobs.tenantId, tenantId), inArray(supportAiJobs.id, due)))
