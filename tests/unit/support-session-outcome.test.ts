@@ -169,20 +169,24 @@ describe('support session outcome evidence', () => {
   });
 
   it('retains the previous confirmation when a reopened issue is confirmed again', () => {
+    const reconfirmed = {
+      ...session,
+      lastCustomerAt: 8 * hour,
+      explicitResolutionAt: 8 * hour,
+      confirmationBeforeReopenAt: 2 * hour,
+      reopenedAt: 5 * hour,
+      lastAnswerBeforeReopen: session.lastAnswer,
+      lastAnswer: { by: 'AI', at: 6 * hour },
+    } as const;
+    expect(supportSessionOutcome(reconfirmed, 90 * hour)).toBe('REOPENED');
+    const negativeAfterReopen = { ...reconfirmed, negativeFeedbackAt: 7 * hour };
+    expect(supportSessionOutcome(negativeAfterReopen, 90 * hour)).toBe('REOPENED');
     expect(
       supportSessionOutcome(
-        {
-          ...session,
-          lastCustomerAt: 8 * hour,
-          explicitResolutionAt: 8 * hour,
-          confirmationBeforeReopenAt: 2 * hour,
-          reopenedAt: 5 * hour,
-          lastAnswerBeforeReopen: session.lastAnswer,
-          lastAnswer: { by: 'AI', at: 6 * hour },
-        },
+        { ...negativeAfterReopen, negativeFeedbackBeforeReopenAt: 3 * hour },
         90 * hour,
       ),
-    ).toBe('REOPENED');
+    ).toBe('CONFIRMED_RESOLVED_AI');
   });
 
   it('keeps an unanswered or open-dispute session actionable', () => {

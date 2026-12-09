@@ -26,6 +26,7 @@ export interface SupportSessionOutcomeEvidence {
   readonly lastCustomerBeforeReopenAt: number | null;
   readonly confirmationBeforeReopenAt?: number;
   readonly praiseBeforeReopenAt?: number;
+  readonly negativeFeedbackBeforeReopenAt?: number;
   readonly closeBeforeReopenAt?: number;
   readonly hasUnresolvedFinancialOrSecurityEvidence: boolean;
 }
@@ -52,6 +53,7 @@ export function supportSessionOutcome(
     evidence.lastCustomerBeforeReopenAt,
     evidence.confirmationBeforeReopenAt,
     evidence.praiseBeforeReopenAt,
+    evidence.negativeFeedbackBeforeReopenAt,
     evidence.closeBeforeReopenAt,
   ];
   if (
@@ -69,11 +71,7 @@ export function supportSessionOutcome(
     lastAnswer !== null &&
     lastAnswer.at < confirmation &&
     (evidence.negativeFeedbackAt ?? -Infinity) < confirmation;
-  if (
-    evidence.hasUnresolvedFinancialOrSecurityEvidence ||
-    (evidence.negativeFeedbackAt !== null && !confirmedAnswer)
-  )
-    return 'UNRESOLVED';
+  if (evidence.hasUnresolvedFinancialOrSecurityEvidence) return 'UNRESOLVED';
 
   const positive = evidence.positiveFeedbackAt;
   const handoff = evidence.handoffAt;
@@ -106,11 +104,15 @@ export function supportSessionOutcome(
   const oldConfirmation = evidence.confirmationBeforeReopenAt ?? confirmation;
   const oldPraise = evidence.praiseBeforeReopenAt ?? positive;
   const oldClose = evidence.closeBeforeReopenAt ?? closed;
+  const negative = evidence.negativeFeedbackAt;
+  const oldNegative =
+    evidence.negativeFeedbackBeforeReopenAt ??
+    (reopened !== null && negative !== null && negative < reopened ? negative : null);
   const earlierConfirmation =
     oldConfirmation !== null &&
     priorAnswer !== null &&
     priorAnswer.at < oldConfirmation &&
-    (evidence.negativeFeedbackAt ?? -Infinity) < oldConfirmation &&
+    (oldNegative ?? -Infinity) < oldConfirmation &&
     previousHandoffResolved;
   const earlierPraise =
     oldPraise !== null &&
@@ -126,6 +128,8 @@ export function supportSessionOutcome(
     earlierAnswer
   )
     return 'REOPENED';
+
+  if (negative !== null && !confirmedAnswer) return 'UNRESOLVED';
 
   const unanswered = lastAnswer === null || lastCustomerAt >= lastAnswer.at;
   if (activeHandoff) {
