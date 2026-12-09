@@ -23,8 +23,11 @@ describe('verified ticket intent routing', () => {
       recordsDisagree: false,
     });
     expect(
-      routeTicketReply({ ...waiting, intents: ['CONFIRMED_RESOLUTION', 'ACKNOWLEDGEMENT'] }),
+      routeTicketReply({ ...waiting, intents: ['ACKNOWLEDGEMENT', 'CONFIRMED_RESOLUTION'] }),
     ).toMatchObject({ signal: 'CUSTOMER_CONFIRMED', suppressAlert: true });
+    expect(
+      routeTicketReply({ ...waiting, intents: ['CONFIRMED_RESOLUTION', 'ACKNOWLEDGEMENT'] }),
+    ).toMatchObject({ signal: 'POSITIVE_FEEDBACK', suppressAlert: true });
     expect(
       routeTicketReply({
         ...waiting,

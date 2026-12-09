@@ -30,7 +30,7 @@ function ticketErrorText(error: unknown): string {
 }
 
 /** The new-ticket form: a category and the first message, as the bot's ticket flow asks for them. */
-export function NewTicket({ previousTicketId }: { readonly previousTicketId: string | undefined }) {
+export function NewTicket({ previousTicketId }: { readonly previousTicketId?: string }) {
   const { api, replace } = useApp();
   const { loaded, reload } = useLoad(
     () => api.get(MINIAPP_ROUTES.ticketCategories, {}, miniAppTicketCategoriesResponseSchema),

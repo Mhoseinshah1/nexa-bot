@@ -3673,6 +3673,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'نشانهٔ پیوست در گفتگو',
     'کنار پیامی می‌آید که فایل یا عکس پیوست دارد.',
   ],
+  'bot.ticket.reopen_button': [
+    'دکمهٔ بازگشایی تیکت',
+    'تیکت بسته‌شدهٔ همین مشتری را در مهلت مجاز دوباره باز می‌کند.',
+  ],
   'bot.ticket.reply_button': [
     'دکمهٔ ارسال پاسخ به تیکت',
     'پنجرهٔ پاسخ مشتری به تیکت را باز می‌کند.',

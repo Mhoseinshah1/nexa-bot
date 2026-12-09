@@ -208,7 +208,13 @@ export function App() {
           {route.name === 'referral' && <Referral />}
           {route.name === 'trial' && <Trial />}
           {route.name === 'support' && <Support />}
-          {route.name === 'ticket-new' && <NewTicket previousTicketId={route.previousTicketId} />}
+          {route.name === 'ticket-new' && (
+            <NewTicket
+              {...(route.previousTicketId === undefined
+                ? {}
+                : { previousTicketId: route.previousTicketId })}
+            />
+          )}
           {route.name === 'ticket' && <Ticket ticketId={route.ticketId} />}
           {route.name === 'apps' && <Apps />}
           {route.name === 'notifications' && <Notifications />}
