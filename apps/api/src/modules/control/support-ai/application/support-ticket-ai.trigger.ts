@@ -1,3 +1,4 @@
+import { readPaymentDispatchProof } from '../domain/payment-dispatch-proof.js';
 import type { IdGenerator, ScopeContext, SettingKey, TenantContext } from '@nexa/contracts';
 import type {
   TicketMessageRecord,
@@ -76,7 +77,10 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
     const jobId = key?.[2];
     if (jobId === undefined) return false;
     const job = await this.deps.tickets.notificationJob(scope, ticket.id, jobId, message.id, tx);
-    if (job === null) return false;
+    // This release reads the nullable proof before any producer can emit it.
+    // A row carrying proof needs a verifier even if its legacy fields look sendable.
+    if (job === null || readPaymentDispatchProof(job.paymentDispatchProof).kind !== 'LEGACY')
+      return false;
     const ticketsEnabled = await this.deps.settings.valueOf<boolean>(
       scope,
       SUPPORT_AI_TICKETS_ENABLED_KEY,

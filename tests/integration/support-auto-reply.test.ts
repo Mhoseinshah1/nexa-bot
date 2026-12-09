@@ -1084,6 +1084,64 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     expect(await failureClassOf(first.conversationId)).toBeNull();
   });
 
+  it('withholds a queued Business reply with unverified finance proof at the send stamp', async () => {
+    const c = ctx.container;
+    const first = await record(message());
+    await tick();
+    const [queued] = await autoRows(first.conversationId);
+    expect(queued).toMatchObject({ state: 'PENDING' });
+    const proof = JSON.stringify({
+      version: 1,
+      kind: 'PAYMENT_STATUS',
+      customerId: '00000000-0000-0000-0000-000000000001',
+      paymentId: '00000000-0000-0000-0000-000000000002',
+    });
+    await db().execute(sql`
+      UPDATE support_ai_jobs SET payment_dispatch_proof = ${proof}::jsonb
+      WHERE sent_outbound_id = ${queued!.id}
+    `);
+    c.setInstallationTenant(tenantA.tenantId);
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 910,
+      sentAt: null,
+    });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+    }
+    const stamp = await db().execute(
+      sql`SELECT state, send_started_at FROM business_outbound_messages WHERE id = ${queued!.id}`,
+    );
+    expect(stamp.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+  });
+
+  it('supersedes a reserved Business reply at the send stamp when its job is absent', async () => {
+    const c = ctx.container;
+    const first = await record(message());
+    await tick();
+    const [queued] = await autoRows(first.conversationId);
+    expect(queued).toMatchObject({ state: 'PENDING' });
+    await db().execute(
+      sql`DELETE FROM support_ai_jobs WHERE id = ${(await jobs.autoJobOfOutbound(scopeA, queued!.id))!.id}`,
+    );
+    c.setInstallationTenant(tenantA.tenantId);
+    const send = vi
+      .spyOn(c.businessTransport, 'sendText')
+      .mockResolvedValue({ outcome: 'DELIVERED', messageId: 911, sentAt: null });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send.mock.calls).toEqual([]);
+      expect(await autoRows(first.conversationId)).toMatchObject([
+        { state: 'SUPERSEDED', failure_code: 'support_ai.knowledge_changed' },
+      ]);
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   // Agent audit D6: a connection without the reply right never gets a transcript sent to a
   // provider, nor a provider paid, for a reply it could not send.
   it('a connection without can_reply: no provider call, no AUTO row', async () => {
