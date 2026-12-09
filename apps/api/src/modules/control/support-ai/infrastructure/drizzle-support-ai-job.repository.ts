@@ -568,6 +568,7 @@ export class DrizzleSupportAiJobRepository {
     readonly intent: string | null;
     readonly summary: string | null;
     readonly knowledgeVersions?: unknown;
+    readonly paymentDispatchProof: unknown;
   } | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await exec(this.db, tx)
@@ -578,6 +579,7 @@ export class DrizzleSupportAiJobRepository {
         intent: supportAiJobs.intent,
         summary: supportAiJobs.summary,
         knowledgeVersions: supportAiJobs.knowledgeVersions,
+        paymentDispatchProof: supportAiJobs.paymentDispatchProof,
       })
       .from(supportAiJobs)
       .where(

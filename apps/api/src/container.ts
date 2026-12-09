@@ -1009,6 +1009,7 @@ import { BusinessTransport } from './modules/commerce/business-chats/application
 import { DrizzleBusinessConnectionRepository } from './modules/commerce/business-chats/infrastructure/drizzle-business-connection.repository.js';
 import { TelegramBusinessGateway } from './modules/commerce/business-chats/infrastructure/telegram-business.gateway.js';
 import type { SupportAiProvider } from '@nexa/contracts';
+import { readPaymentDispatchProof } from './modules/control/support-ai/domain/payment-dispatch-proof.js';
 import { SupportAiChain } from './modules/control/support-ai/application/support-ai-chain.js';
 import { SupportAssistService } from './modules/control/support-ai/application/support-assist.service.js';
 import {
@@ -8616,6 +8617,7 @@ export function createContainer(
         const job = await supportAiJobs.autoJobOfOutbound(scope, row.id, tx, jobId);
         return (
           job !== null &&
+          readPaymentDispatchProof(job.paymentDispatchProof).kind === 'LEGACY' &&
           supportContext.queuedKnowledgeStillCurrent(scope, job.knowledgeVersions, tx)
         );
       },

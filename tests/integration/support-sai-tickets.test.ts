@@ -1237,7 +1237,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(calls).toBe(2);
   });
 
-  it.each(['invite', 'assignment during render', 'OFF'])(
+  it.each(['invite', 'assignment during render', 'unverified finance proof', 'OFF'])(
     'supersedes a queued AI ticket notice when ownership changes before its send stamp (%s)',
     async (change) => {
       await enable();
@@ -1265,6 +1265,17 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
         });
       } else if (change === 'invite') {
         await assign();
+      } else if (change === 'unverified finance proof') {
+        const proof = JSON.stringify({
+          version: 1,
+          kind: 'PAYMENT_STATUS',
+          customerId: '00000000-0000-0000-0000-000000000001',
+          paymentId: '00000000-0000-0000-0000-000000000002',
+        });
+        await db().execute(sql`
+          UPDATE support_ai_ticket_jobs SET payment_dispatch_proof = ${proof}::jsonb
+          WHERE ticket_id = ${ticketId} AND reply_message_id = ${reply!.id}
+        `);
       } else {
         await configure({ mode: 'OFF' });
       }

@@ -623,6 +623,8 @@ export const supportAiJobs = pgTable(
     knowledgeVersions: jsonb('knowledge_versions'),
     /** Local, short-lived proof of the offered payment rows. It carries no codes or amounts. */
     paymentChoice: jsonb('payment_choice'),
+    /** Optional versioned local proof for the final finance check before sending. */
+    paymentDispatchProof: jsonb('payment_dispatch_proof'),
     reviewDueKnowledge: boolean('review_due_knowledge'),
     /** TB6: images the answering model was given, and images in the transcript it did not see. */
     imagesSeen: integer('images_seen').notNull().default(0),
@@ -818,6 +820,8 @@ export const supportAiTicketJobs = pgTable(
     knowledgeVersions: jsonb('knowledge_versions'),
     /** Local, short-lived proof of the offered payment rows. It carries no codes or amounts. */
     paymentChoice: jsonb('payment_choice'),
+    /** Optional versioned local proof for the final finance check before sending. */
+    paymentDispatchProof: jsonb('payment_dispatch_proof'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
   },
