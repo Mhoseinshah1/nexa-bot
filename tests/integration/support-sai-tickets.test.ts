@@ -1463,7 +1463,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(calls).toBe(0);
   });
 
-  it.each(['unchanged', 'actions disabled', 'staff reply'])(
+  it.each(['unchanged', 'actions disabled', 'notice disabled', 'staff reply', 'refund changed'])(
     'delivers authorized ticket payment facts only while the hard handoff can still send (%s)',
     async (change) => {
       await enable();
@@ -1497,7 +1497,16 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       expect(calls).toBe(0);
 
       if (change === 'actions disabled') await setSetting('support.ai.actions_enabled', false);
+      if (change === 'notice disabled')
+        await setSetting('support.ai.ticket_payment_handoff_facts_enabled', false);
       if (change === 'staff reply') await adminReplies(ticketId);
+      if (change === 'refund changed') {
+        const moved = await db().execute(sql`
+          UPDATE refunds SET state = 'FAILED' WHERE payment_id = ${paymentId} AND state = 'AWAITING_EXTERNAL'
+          RETURNING state
+        `);
+        expect(moved.rows).toEqual([{ state: 'FAILED' }]);
+      }
       await db().execute(sql`
         UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second'
         WHERE state = 'PENDING' AND subject_id = ${message!.id}
