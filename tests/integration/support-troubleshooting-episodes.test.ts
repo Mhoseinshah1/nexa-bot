@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+  SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
   systemJobActor,
   type BotInstanceId,
   type CorrelationId,
@@ -473,9 +474,6 @@ describe('durable troubleshooting service selection', () => {
   it.each(['staff match', 'deleted advice', 'queued without echo', 'intervening message'])(
     'attributes failure only to an adjacent delivered approved step (%s)',
     async (variant) => {
-      const now = new Date();
-      const started = new Date(now.getTime() - 10_000);
-      const advisedAt = new Date(now.getTime() - 5_000);
       const episodeId = randomUUID();
       const customerTurn = { messageId: randomUUID(), businessVersion: 1 };
       const advice = 'صفحه تنظیمات برنامه را دوباره باز کنید.';
@@ -484,6 +482,12 @@ describe('durable troubleshooting service selection', () => {
       const owner = adminActorFor(
         await createAdmin(c, tenantA, { username: 'step-fixture-owner', roleKeys: ['owner'] }),
       );
+      await c.settingsService.set(tenantA, owner, {
+        key: SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+        value: true,
+        expectedVersion: null,
+        idempotencyKey: randomUUID(),
+      });
       await c.supportKnowledge.importDrafts(tenantA, owner, {
         document: {
           version: 1,
@@ -519,6 +523,9 @@ describe('durable troubleshooting service selection', () => {
             enabled: true,
           });
       const articleId = active.id;
+      const started = new Date();
+      const advisedAt = new Date(started.getTime() + 1_000);
+      const now = new Date(started.getTime() + 2_000);
       await uow.run(tenantA, (tx) => repo.open(tenantA, thread, episodeId, started, tx));
       const origin = variant === 'queued without echo' ? 'OWN_ECHO' : 'HUMAN';
       await db.execute(sql`
@@ -533,7 +540,7 @@ describe('durable troubleshooting service selection', () => {
           INSERT INTO business_messages
             (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at)
           VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, ${thread.threadId}, 6, 'INBOUND',
-            'TEXT', 'پیام دیگر', ${new Date(now.getTime() - 2_000).toISOString()}::timestamptz)
+            'TEXT', 'پیام دیگر', ${new Date(advisedAt.getTime() + 500).toISOString()}::timestamptz)
         `);
       }
       await db.execute(sql`

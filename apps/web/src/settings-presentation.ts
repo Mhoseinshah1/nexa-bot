@@ -603,6 +603,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },
+  'support.knowledge.steps_import_enabled': {
+    title: 'web.setting_support_knowledge_steps_import',
+    description: 'web.setting_support_knowledge_steps_import_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
   'support.knowledge.auto_refresh': {
     title: 'web.setting_support_knowledge_auto_refresh',
     description: 'web.setting_support_knowledge_auto_refresh_desc',

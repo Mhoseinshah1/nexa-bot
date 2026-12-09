@@ -38,7 +38,7 @@ import {
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import { escapeLike } from '../../../../infrastructure/persistence/list-search.js';
-import { permitsPortableAutomaticReply } from '../domain/portable-knowledge.js';
+import { portableKnowledgeAllowsAutomaticReply } from '../domain/portable-knowledge.js';
 
 /** `pg_advisory_xact_lock` class of the learning enqueue ('LJ'), keyed by the tenant. */
 export const SUPPORT_LEARNING_ENQUEUE_LOCK_CLASS = 0x4c4a;
@@ -277,7 +277,7 @@ export class DrizzleSupportKnowledgeRepository {
         return (
           parsed.success &&
           parsed.data.automation === 'AUTOMATIC' &&
-          permitsPortableAutomaticReply([row.title, row.body, ...row.tags].join('\n'))
+          portableKnowledgeAllowsAutomaticReply(row, parsed.data)
         );
       })
       .map(article);

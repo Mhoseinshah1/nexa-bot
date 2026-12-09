@@ -535,12 +535,14 @@ export const BULK_READ_WINDOW_MINUTES_DEFAULT = 10;
  * `settings.destructive` (CRITICAL), which the owner role holds and an operator with only
  * `settings.edit` does not. A key here is one that widens what the installation will reach.
  */
+export const SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY = 'support.knowledge.steps_import_enabled';
 export const SUPPORT_AI_TROUBLESHOOTING_STATE_KEY = 'support.ai.troubleshooting_state';
 export const SUPPORT_AI_TROUBLESHOOTING_STATES = ['OFF', 'SHADOW', 'ON'] as const;
 export type SupportAiTroubleshootingState = (typeof SUPPORT_AI_TROUBLESHOOTING_STATES)[number];
 
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+  SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
   OUTBOUND_PRIVATE_TARGETS_SETTING_KEY,
   // NEXA v096 PR-1: how far an import may depart from the plan the owner approved.
   LEGACY_IMPORT_DEMOTION_CAP_SETTING_KEYS.minServices,
@@ -1201,6 +1203,18 @@ export const SETTINGS = [
     defaultValue: 30,
     // 0 = the alert is off.
     zeroMeaning: 'DISABLES',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+    description:
+      'Allow imports with structured troubleshooting steps after every reader and the rollback target support them. Off by default.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     configures: null,

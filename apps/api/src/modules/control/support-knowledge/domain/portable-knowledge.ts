@@ -61,11 +61,15 @@ function withoutPublicDocumentation(text: string): string {
   });
 }
 
-export function portableKnowledgeSensitive(
-  content: Pick<SupportKnowledgeContent, 'title' | 'body'> & { readonly tags: readonly string[] },
+type PortableKnowledgeText = Pick<SupportKnowledgeContent, 'title' | 'body'> & {
+  readonly tags: readonly string[];
+};
+
+function portableKnowledgeText(
+  content: PortableKnowledgeText,
   metadata?: PortableKnowledgeMetadata,
-): boolean {
-  const text = [
+): string {
+  return [
     content.title,
     content.body,
     ...content.tags,
@@ -76,6 +80,20 @@ export function portableKnowledgeSensitive(
   ]
     .filter((part) => part !== undefined)
     .join('\n');
+}
+
+export function portableKnowledgeAllowsAutomaticReply(
+  content: PortableKnowledgeText,
+  metadata?: PortableKnowledgeMetadata,
+): boolean {
+  return permitsPortableAutomaticReply(portableKnowledgeText(content, metadata));
+}
+
+export function portableKnowledgeSensitive(
+  content: PortableKnowledgeText,
+  metadata?: PortableKnowledgeMetadata,
+): boolean {
+  const text = portableKnowledgeText(content, metadata);
   return (
     detectSensitive(withoutPublicDocumentation(text)).length > 0 ||
     [metadata?.reference, ...(metadata?.related ?? [])].some(

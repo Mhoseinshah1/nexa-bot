@@ -3,6 +3,7 @@ import {
   SUPPORT_KNOWLEDGE_LIMITS,
   portableKnowledgeExportFilterSchema,
   portableKnowledgeImportSchema,
+  SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
   portableKnowledgeSelectionSchema,
   supportKnowledgeMatchQuerySchema,
   errors,
@@ -41,7 +42,7 @@ import type { TransactionScope } from '../../../../infrastructure/persistence/un
 import { detectSensitive, scrubSensitive } from '../domain/scrubber.js';
 import {
   exportedKnowledgeReference,
-  permitsPortableAutomaticReply,
+  portableKnowledgeAllowsAutomaticReply,
   portableKnowledgeSensitive,
   sensitiveKnowledgeReference,
 } from '../domain/portable-knowledge.js';
@@ -175,7 +176,11 @@ export class SupportKnowledgeService {
       {},
       SUPPORT_KNOWLEDGE_LIMITS.articles,
     );
-    return { rows: prepareKnowledgeImport(document, existing).result };
+    const stepsImportEnabled = await this.deps.settings.valueOf<boolean>(
+      scope,
+      SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+    );
+    return { rows: prepareKnowledgeImport(document, existing, stepsImportEnabled).result };
   }
 
   async importDrafts(
@@ -220,7 +225,16 @@ export class SupportKnowledgeService {
           SUPPORT_KNOWLEDGE_LIMITS.articles,
           tx,
         );
-        const { result, entries } = prepareKnowledgeImport(command.document, existing);
+        const stepsImportEnabled = await this.deps.settings.valueOf<boolean>(
+          scope,
+          SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+          tx,
+        );
+        const { result, entries } = prepareKnowledgeImport(
+          command.document,
+          existing,
+          stepsImportEnabled,
+        );
         const replacements = new Map(
           command.replacements.map((replacement) => [replacement.row, replacement]),
         );
@@ -996,7 +1010,7 @@ export class SupportKnowledgeService {
     }
     if (
       article.portableMetadata.automation === 'AUTOMATIC' &&
-      !permitsPortableAutomaticReply([content.title, content.body, ...content.tags].join('\n'))
+      !portableKnowledgeAllowsAutomaticReply(content, article.portableMetadata)
     ) {
       throw errors.conflict(
         SUPPORT_KNOWLEDGE_ERROR_CODES.NOT_IN_STATE,

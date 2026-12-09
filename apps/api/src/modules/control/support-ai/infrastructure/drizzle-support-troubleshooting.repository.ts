@@ -478,6 +478,7 @@ export class DrizzleSupportTroubleshootingRepository {
       .select({
         id: supportKnowledgeArticles.id,
         revision: supportKnowledgeArticles.revision,
+        updatedAt: supportKnowledgeArticles.updatedAt,
         portableMetadata: supportKnowledgeArticles.portableMetadata,
       })
       .from(supportKnowledgeArticles)
@@ -499,7 +500,16 @@ export class DrizzleSupportTroubleshootingRepository {
     const step =
       preceding === null || preceding.at < episode.openedAt || preceding.at >= turn.originalAt
         ? null
-        : deliveredTroubleshootingStep(preceding, approvedArticles);
+        : deliveredTroubleshootingStep(
+            preceding,
+            articles
+              .filter((article) => article.updatedAt <= preceding.at)
+              .map(({ id, revision, portableMetadata }) => ({
+                id,
+                revision,
+                portableMetadata: portableMetadata ?? undefined,
+              })),
+          );
     const previousSteps = episode.evidence.steps ?? [];
     const last = previousSteps.at(-1);
     const canAttribute = step !== null && (last === undefined || last.recordedAt < step.recordedAt);

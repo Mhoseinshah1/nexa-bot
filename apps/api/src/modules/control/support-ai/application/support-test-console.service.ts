@@ -21,7 +21,7 @@ import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzl
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { SupportKnowledgeService } from '../../support-knowledge/application/support-knowledge.service.js';
 import {
-  permitsPortableAutomaticReply,
+  portableKnowledgeAllowsAutomaticReply,
   portableKnowledgeSensitive,
 } from '../../support-knowledge/domain/portable-knowledge.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
@@ -156,9 +156,7 @@ export class SupportTestConsoleService {
           (article) =>
             article.portableMetadata?.automation === 'OPERATOR_ONLY' ||
             portableKnowledgeSensitive(article, article.portableMetadata) ||
-            !permitsPortableAutomaticReply(
-              [article.title, article.body, ...article.tags].join('\n'),
-            ),
+            !portableKnowledgeAllowsAutomaticReply(article, article.portableMetadata),
         ))
     ) {
       throw errors.conflict(

@@ -1,3 +1,4 @@
+import { SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY } from '@nexa/contracts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
@@ -159,6 +160,11 @@ describe('portable support knowledge', () => {
       },
       { externalId: 'out-of-order', content, metadata: { steps: [{ no: 2, text: safeText }] } },
       {
+        externalId: 'review-step',
+        content: { ...content, title: 'مراحل بازبینی دیگر' },
+        metadata: { steps: [{ no: 1, text: 'Execute netsh winsock reset.' }] },
+      },
+      {
         externalId: 'operator-step',
         content: { ...content, title: 'راهنمای دیگر شبکه' },
         metadata: {
@@ -167,15 +173,33 @@ describe('portable support knowledge', () => {
         },
       },
     ];
+    expect(
+      await service().previewImport(tenantA, owner, { version: 1, articles: [valid] }),
+    ).toMatchObject({ rows: [{ status: 'INVALID', fields: ['metadata.steps'] }] });
+    expect(
+      await service().importDrafts(tenantA, owner, {
+        document: { version: 1, articles: [valid] },
+        rows: [0],
+        idempotencyKey: 'steps-read-first',
+      }),
+    ).toMatchObject({ rows: [{ status: 'INVALID', fields: ['metadata.steps'] }] });
+    expect(await service().listArticles(tenantA, owner, {})).toEqual([]);
+    await context.container.settingsService.set(tenantA, owner, {
+      key: SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+      value: true,
+      expectedVersion: null,
+      idempotencyKey: 'steps-reader-floor-enabled',
+    });
     const result = await service().importDrafts(tenantA, owner, {
       document: { version: 1, articles: documents },
-      rows: [0, 1, 2, 3],
+      rows: [0, 1, 2, 3, 4],
       idempotencyKey: 'steps-review',
     });
     expect(result.rows.map(({ status }) => status)).toEqual([
       'IMPORTED',
       'INVALID',
       'INVALID',
+      'IMPORTED',
       'IMPORTED',
     ]);
     expect(result.rows[1]?.fields).toEqual(['privacy']);
@@ -184,6 +208,16 @@ describe('portable support knowledge', () => {
       state: 'DRAFT',
       portableMetadata: { automation: 'OPERATOR_ONLY' },
     });
+    const unsafeDraft = drafts.find(({ externalRef }) => externalRef === 'review-step');
+    if (unsafeDraft === undefined) throw new Error('Expected the human-review step draft.');
+    await expect(
+      service().updateArticle(tenantA, owner, unsafeDraft.id, {
+        idempotencyKey: 'promote-risky-step',
+        expectedVersion: unsafeDraft.version,
+        content: { ...content, title: unsafeDraft.title },
+        automation: 'AUTOMATIC',
+      }),
+    ).rejects.toThrow('This knowledge requires human handling.');
     const draft = drafts.find(({ externalRef }) => externalRef === valid.externalId);
     expect(draft).toMatchObject({
       state: 'DRAFT',
