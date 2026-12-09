@@ -46,6 +46,14 @@ export const supportTroubleshootingEvidenceSchema = z
       .optional(),
     steps: z.array(approvedStepSchema).max(20).optional(),
     evidenceAsked: z.enum(['ERROR_TEXT', 'SCREENSHOT']).optional(),
+    /** Local replay fence for the exact customer message and optional edit revision. */
+    customerTurn: z
+      .object({
+        messageId: z.uuid(),
+        businessVersion: z.number().int().positive().optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
