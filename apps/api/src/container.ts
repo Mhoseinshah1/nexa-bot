@@ -8468,6 +8468,8 @@ export function createContainer(
     resume: ticketAiResume,
     ids,
     clock,
+    queuedKnowledgeStillCurrent: (scope, versions, tx) =>
+      supportContext.queuedKnowledgeStillCurrent(scope, versions, tx),
     paymentHandoffFacts: (scope, ticket, triggerMessageId, tx) =>
       supportTicketAi.paymentHandoffFacts(scope, ticket, triggerMessageId, tx),
   });
@@ -8588,6 +8590,18 @@ export function createContainer(
       control: businessConversations,
       transport: businessTransport,
       autoMode: supportAutoEnqueuer,
+      autoKnowledgeStillCurrent: async (scope, row, tx) => {
+        if (isSystemContext(scope)) return false;
+        const jobId = row.idempotencyKey.match(
+          /^support-ai:auto(?:-followup)?:([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/iu,
+        )?.[1];
+        if (jobId === undefined) return true;
+        const job = await supportAiJobs.autoJobOfOutbound(scope, row.id, tx, jobId);
+        return (
+          job !== null &&
+          supportContext.queuedKnowledgeStillCurrent(scope, job.knowledgeVersions, tx)
+        );
+      },
       // Roadmap A4: the handoff notice is a template, rendered at the send.
       templates: templateResolver,
       escalations: businessEscalationRepository,

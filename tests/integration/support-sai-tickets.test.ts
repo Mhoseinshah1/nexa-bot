@@ -64,6 +64,8 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   let telegram: Server;
   let telegramSent: { url: string; body: Record<string, unknown> }[];
   let owner: ActorContext;
+  let queuedKnowledge:
+    Awaited<ReturnType<TestContext['container']['supportContext']['build']>> | undefined;
   let loop: AssistantLoop;
   let service: SupportTicketAiService;
   let outputs: Record<string, unknown>[];
@@ -278,6 +280,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     outputs = [answer];
     disableActionsOnGeneration = false;
     calls = 0;
+    queuedKnowledge = undefined;
     offset = 0;
     builtFor = [];
     tools = { actions: true, label: false, feedback: true };
@@ -319,14 +322,23 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
         build: async (_scope, forCustomer) => {
           builtFor.push(forCustomer);
           return {
-            json: contextJson,
+            json:
+              queuedKnowledge === undefined ? contextJson : JSON.stringify(queuedKnowledge.payload),
             aliases: new Map(
               [...references.services.keys()].map((alias) => [
                 alias,
                 aliasLabels.get(alias) ?? alias,
               ]),
             ),
-            knowledgeAliases: new Map(),
+            knowledgeAliases: new Map(
+              queuedKnowledge?.payload.knowledge.map((entry) => [entry.alias, entry.question]),
+            ),
+            ...(queuedKnowledge?.knowledgeVersions === undefined
+              ? {}
+              : { knowledgeVersions: queuedKnowledge.knowledgeVersions }),
+            ...(queuedKnowledge?.knowledgeStillCurrent === undefined
+              ? {}
+              : { knowledgeStillCurrent: queuedKnowledge.knowledgeStillCurrent }),
             linked: flags.identityLinked,
             flags,
             references,
@@ -1223,6 +1235,59 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       }
     },
   );
+
+  it('supersedes the queued ticket reply at the send stamp when its article is disabled', async () => {
+    await enable();
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const article = await c.supportKnowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('stamp-article'),
+      content: {
+        title: 'به‌روزرسانی برنامه اتصال',
+        body: answer.replyText,
+        category: 'CONNECTION',
+        tags: ['اتصال'],
+      },
+      publish: true,
+    });
+    queuedKnowledge = await c.supportContext.build(tenantA, null, { query: article.title });
+    const ticketId = await run(article.title, { ...answer, knowledgeRefs: ['K1'] });
+    const [reply] = await aiMessages(ticketId);
+    expect(reply).toBeDefined();
+    const persisted = await db().execute(
+      sql`SELECT knowledge_versions FROM support_ai_ticket_jobs WHERE ticket_id = ${ticketId}`,
+    );
+    expect(persisted.rows).toEqual([{ knowledge_versions: queuedKnowledge.knowledgeVersions }]);
+    const facts = c.tickets.notificationFacts.bind(c.tickets);
+    const beforeStamp = vi
+      .spyOn(c.tickets, 'notificationFacts')
+      .mockImplementationOnce(async (...args) => {
+        const loaded = await facts(...args);
+        await c.supportKnowledge.setEnabled(tenantA, owner, article.id, {
+          idempotencyKey: key('disable-before-stamp'),
+          expectedVersion: article.version,
+          enabled: false,
+        });
+        return loaded;
+      });
+    try {
+      await db().execute(
+        sql`UPDATE customer_notifications SET next_attempt_at = NOW() - INTERVAL '1 second' WHERE state = 'PENDING' AND subject_id = ${reply!.id}`,
+      );
+      await c.customerNotificationLoop.tick();
+      expect(telegramSent.filter((one) => one.url.endsWith('/sendMessage'))).toEqual([]);
+      const delivery = await db().execute(
+        sql`SELECT state, send_started_at FROM customer_notifications WHERE kind = 'TICKET_REPLY' AND subject_id = ${reply!.id}`,
+      );
+      expect(delivery.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+      expect(await hold(ticketId)).toMatchObject({
+        state: 'HANDOFF_REQUIRED',
+        handoff_reason: 'INSUFFICIENT_GROUNDING',
+      });
+    } finally {
+      beforeStamp.mockRestore();
+    }
+  });
 
   it('keeps the staff reply and supersedes the queued AI notice when staff reply before the stamp', async () => {
     await enable();

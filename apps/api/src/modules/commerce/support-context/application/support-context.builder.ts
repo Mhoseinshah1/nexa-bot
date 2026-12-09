@@ -8,6 +8,8 @@ import {
   SUPPORT_CONTEXT_LIMITS,
   SUPPORT_KNOWLEDGE_LIMITS,
   supportContextPayloadSchema,
+  supportKnowledgeVersionRefsSchema,
+  type SupportKnowledgeVersionRef as KnowledgeVersion,
   type Clock,
   type PaymentGatewayProvider,
   type Money,
@@ -103,6 +105,7 @@ export interface SupportContextBuild {
   readonly protectedValues?: () => readonly string[];
   /** Recheck the knowledge actually sent, with locks when in the final reply transaction. */
   readonly knowledgeStillCurrent?: (tx?: unknown) => Promise<boolean>;
+  readonly knowledgeVersions?: readonly KnowledgeVersion[];
   /**
    * D2 telemetry: how many knowledge entries (approved articles and live FAQ entries, a built
    * FAQ counted once) this tenant had to choose from. `payload.knowledge.length` is how many
@@ -361,12 +364,14 @@ export class SupportContextBuilder {
      * Only the aliases that SURVIVED the byte budget are resolvable: an alias the model was
      * never shown must not name a row a later tool could act on.
      */
+    const selectedVersions = versions.slice(0, parsed.knowledge.length);
+    const verifiedVersions = supportKnowledgeVersionRefsSchema.safeParse(selectedVersions);
     return {
       payload: parsed,
       knowledgeAvailable,
       ...(protectedValues.length === 0 ? {} : { protectedValues: () => protectedValues }),
-      knowledgeStillCurrent: (tx) =>
-        this.knowledgeStillCurrent(scope, versions.slice(0, parsed.knowledge.length), tx),
+      ...(verifiedVersions.success ? { knowledgeVersions: verifiedVersions.data } : {}),
+      knowledgeStillCurrent: (tx) => this.knowledgeStillCurrent(scope, selectedVersions, tx),
       references: {
         services: survivingReferences('S', ids.services, parsed.services),
         orders: survivingReferences('O', ids.orders, parsed.orders),
@@ -374,6 +379,16 @@ export class SupportContextBuilder {
         catalogue: survivingReferences('C', ids.catalogue, parsed.catalogue),
       },
     };
+  }
+
+  async queuedKnowledgeStillCurrent(
+    scope: TenantContext,
+    stored: unknown,
+    tx: unknown,
+  ): Promise<boolean> {
+    if (stored === null || stored === undefined) return true;
+    const parsed = supportKnowledgeVersionRefsSchema.safeParse(stored);
+    return parsed.success && this.knowledgeStillCurrent(scope, parsed.data, tx);
   }
 
   private async knowledgeStillCurrent(
@@ -463,12 +478,6 @@ function survivingReferences(
  * `CLIENT_APP` article), so the app's own entry goes without its guide and the same text is not
  * sent twice. Selection only — aliases, if any, are assigned to the result afterwards.
  */
-interface KnowledgeVersion {
-  readonly source: 'KNOWLEDGE' | 'FAQ';
-  readonly id: string;
-  readonly version: number;
-}
-
 export function selectKnowledge(
   articles: readonly KnowledgeArticleFact[],
   faqRows: readonly {

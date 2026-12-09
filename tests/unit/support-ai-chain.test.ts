@@ -200,6 +200,7 @@ describe('final provider payload on runtime support paths', () => {
 
     await expect(generate(input)).resolves.toMatchObject({
       outcome: { code: 'support_ai.knowledge_changed' },
+      exhausted: 'KNOWLEDGE_CHANGED',
       attempts: 1,
       step: null,
     });

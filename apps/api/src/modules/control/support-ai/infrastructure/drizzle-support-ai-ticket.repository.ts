@@ -10,6 +10,7 @@ import {
   type SupportAiFailureClass,
   type SupportAiProvider,
   type SupportAiTicketHoldState,
+  type SupportKnowledgeVersionRef,
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
@@ -80,6 +81,7 @@ export interface SupportAiTicketJobResult {
   readonly failureClass?: SupportAiFailureClass | null;
   readonly toolAction?: Exclude<SupportAiActionKind, 'NONE'> | null;
   readonly replyMessageId?: string | null;
+  readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
   readonly now: Date;
 }
 
@@ -423,6 +425,7 @@ export class DrizzleSupportAiTicketRepository {
         failureClass: result.failureClass ?? null,
         toolAction: result.toolAction ?? null,
         replyMessageId: result.replyMessageId ?? null,
+        knowledgeVersions: result.knowledgeVersions ?? null,
         updatedAt: result.now,
       })
       .where(
@@ -492,6 +495,7 @@ export class DrizzleSupportAiTicketRepository {
         provider: supportAiTicketJobs.provider,
         toolAction: supportAiTicketJobs.toolAction,
         triggerMessageId: supportAiTicketJobs.triggerMessageId,
+        knowledgeVersions: supportAiTicketJobs.knowledgeVersions,
       })
       .from(supportAiTicketJobs)
       .innerJoin(

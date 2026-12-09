@@ -46,6 +46,11 @@ export interface BusinessOutboundServiceDeps {
    * read inside the stamp's transaction — leaving AUTO_REPLY_SAFE silences what is queued.
    */
   readonly autoMode: AutoReplyModeReader;
+  readonly autoKnowledgeStillCurrent?: (
+    scope: ScopeContext,
+    row: BusinessOutboundRecord,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
   /**
    * Roadmap A4: a `HANDOFF_NOTICE` row carries a template key, never a body; its text is
    * rendered here, in the stamp's transaction, and never stored.
@@ -254,6 +259,33 @@ export class BusinessOutboundService {
           },
           tx,
         );
+        return null;
+      }
+      if (
+        row.origin === 'AUTO' &&
+        this.deps.autoKnowledgeStillCurrent !== undefined &&
+        !(await this.deps.autoKnowledgeStillCurrent(scope, row, tx))
+      ) {
+        const superseded = await this.deps.outbound.resolve(
+          scope,
+          row.id,
+          {
+            state: 'SUPERSEDED',
+            fromStamped: false,
+            failureCode: 'support_ai.knowledge_changed',
+            attempted: false,
+            now,
+          },
+          tx,
+        );
+        if (superseded)
+          await this.deps.control.handOff(
+            scope,
+            row.conversationId,
+            'INSUFFICIENT_GROUNDING',
+            now,
+            tx,
+          );
         return null;
       }
       // A4 (review of PR #246, n3): a notice is still true while the handoff stands, but one held

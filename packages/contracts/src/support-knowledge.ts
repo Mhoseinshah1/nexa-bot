@@ -1,4 +1,17 @@
 import { z } from 'zod';
+
+export const supportKnowledgeVersionRefsSchema = z
+  .array(
+    z
+      .object({
+        source: z.enum(['KNOWLEDGE', 'FAQ']),
+        id: z.string().uuid(),
+        version: z.number().int().nonnegative(),
+      })
+      .strict(),
+  )
+  .max(8);
+export type SupportKnowledgeVersionRef = z.infer<typeof supportKnowledgeVersionRefsSchema>[number];
 import { SUPPORT_AI_CONFIDENCES, SUPPORT_AI_PROVIDERS } from './support-ai.js';
 
 /**
