@@ -1001,11 +1001,12 @@ describe('the support AI configuration (TB4)', () => {
     });
     const read = await store.read(tenantA, 'OPENAI');
     const now = new Date();
+    const previous = { trip: new Date(now.getTime() - 1_000), failures: 3 };
     await ctx.container.database.db.execute(
-      sql`UPDATE support_ai_provider_credentials SET consecutive_failures = 3, tripped_until = ${new Date(now.getTime() - 1_000).toISOString()}::timestamptz`,
+      sql`UPDATE support_ai_provider_credentials SET consecutive_failures = ${previous.failures}, tripped_until = ${previous.trip.toISOString()}::timestamptz`,
     );
-    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now)).toBe(true);
-    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now)).toBe(false);
+    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now, previous)).toBe(true);
+    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now, previous)).toBe(false);
   });
 
   it('sends two concurrent calls after the window to the provider once', async () => {
