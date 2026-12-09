@@ -2004,7 +2004,10 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
         release = resolve;
       });
       const pause = vi.spyOn(DrizzleBusinessMessageRepository.prototype, 'markDeleted');
-      pause.mockImplementationOnce(async function (...args) {
+      pause.mockImplementationOnce(async function (
+        this: DrizzleBusinessMessageRepository,
+        ...args
+      ) {
         const count = await markDeleted.apply(this, args);
         purged();
         await finishDeletion;
