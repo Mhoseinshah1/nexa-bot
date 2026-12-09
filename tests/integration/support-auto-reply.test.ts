@@ -4035,6 +4035,20 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       expect(transport.sent.map((m) => m.text).join('\n')).not.toContain('evil.example');
     });
 
+    it('does not send an unverified network health claim after regeneration', async () => {
+      const id = await turnOf('اینترنت وصل نمی‌شود', out({ replyText: 'سرور مشکلی نداره.' }));
+      expect(calls).toBe(2);
+      expect((await autoJobs(id)).at(-1)).toMatchObject({
+        state: 'FAILED',
+        outcome: 'guard_output_policy',
+        handoff_reason: 'OUTPUT_POLICY',
+      });
+      await deliver();
+      expect(transport.sent.map((message) => message.text).join('\n')).not.toContain(
+        'سرور مشکلی نداره',
+      );
+    });
+
     /*
      * Lead D8 (review of PR #367): the auto-reply service really hands the context's live price
      * family to the validator. The catalogue's 150,000 تومان written as 1,500,000 ریال is in

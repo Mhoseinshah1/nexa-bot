@@ -46,6 +46,7 @@ import { planVision } from '../domain/vision.js';
 import type { OutputPriceFamily } from '../domain/output-policy.js';
 import type { SupportTranscriptLine } from '../domain/transcript.js';
 import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
+import { assertsNetworkHealth } from '../domain/output-policy.js';
 import type {
   DrizzleSupportAiConfigRepository,
   DrizzleSupportAiRunRecorder,
@@ -568,6 +569,9 @@ export class SupportAssistService {
       return this.fail(scope, job, 'decision.invalid', images, parsed.failure.failureClass);
     }
     const decision = parsed.decision;
+    if (assertsNetworkHealth(decision.replyText ?? '') || assertsNetworkHealth(decision.summary)) {
+      return this.fail(scope, job, 'decision.invalid', images, 'refused');
+    }
     // A citation the payload did not contain is dropped: it is not evidence of anything.
     const factLabels = decision.factRefs.flatMap((ref) => {
       const label = context.aliases.get(ref);

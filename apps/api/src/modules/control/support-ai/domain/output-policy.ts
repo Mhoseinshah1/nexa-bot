@@ -27,7 +27,7 @@ import { foldCustomerText } from './auto-reply-guards.js';
  *   only when approved knowledge carries the same word.
  */
 
-export type OutputPolicyViolation = 'link' | 'number' | 'handle' | 'promise';
+export type OutputPolicyViolation = 'link' | 'number' | 'handle' | 'promise' | 'network_health';
 
 export type OutputPolicyVerdict =
   { readonly ok: true } | { readonly ok: false; readonly violation: OutputPolicyViolation };
@@ -276,7 +276,23 @@ export function checkOutputPolicy(
       return { ok: false, violation: 'promise' };
     }
   }
+  if (assertsNetworkHealth(reply)) return { ok: false, violation: 'network_health' };
   return { ok: true };
+}
+
+const persianHealthClaim =
+  /(?:^|[^\p{L}])(?:سرور|شبکه|سرویس|ارائه دهنده)(?:\s*(?:ما|شما|تون|هاتون|ها))?\s+(?:سالم(?:ه| است| هست|ند| هستند)?|(?:هیچ )?(?:مشکل(?:ی)?|اختلال(?:ی)?) (?:نداره|ندارد|ندارند|نیست)|بدون مشکل کار می ?کن(?:ه|د))(?![\p{L}])/u;
+const englishHealthClaim =
+  /\b(?:(?:server|network|service|provider)s?\s+(?:(?:is|are)\s+(?:currently\s+)?(?:healthy|fine|working normally|fully operational)|(?:has|have)\s+no\s+(?:issues?|problems?))|(?:there (?:is|are)\s+)?no\s+(?:issues?|problems?)\s+with\s+(?:the\s+|your\s+)?(?:server|network|service|provider)s?)\b/u;
+
+export function assertsNetworkHealth(text: string): boolean {
+  const folded = foldCustomerText(text);
+  for (const sentence of folded.match(/[^.!?؟؛;]+[.!?؟؛;]?/gu) ?? []) {
+    if (/[?؟]\s*$/u.test(sentence) && /^(?:ایا|is|are|do|does)(?:\s|$)/u.test(sentence.trim()))
+      continue;
+    if (persianHealthClaim.test(sentence) || englishHealthClaim.test(sentence)) return true;
+  }
+  return false;
 }
 
 /**
@@ -306,6 +322,12 @@ function promisePhrase(folded: string, start: number, length: number): string {
 /** The instruction a regenerated request carries after a refused reply (never the reply). */
 export const OUTPUT_POLICY_REGENERATE_NOTE =
   'Your previous reply was refused and NOT sent: it named a link, a number (an amount, a card, a phone, an id or a code), a Telegram handle or a promise (refund, compensation, free, discount) that is not in the NEXA facts or the approved knowledge. Write the reply again using ONLY links, numbers and handles that appear in the NEXA facts, and promise nothing.';
+
+export function outputPolicyRegenerationNote(violation: OutputPolicyViolation): string {
+  return violation === 'network_health'
+    ? 'Your previous reply was refused. Use verified account or incident facts and do not assert that the network, service, server or provider is healthy.'
+    : OUTPUT_POLICY_REGENERATE_NOTE;
+}
 
 /** Phase 4 PR-1 item 2: the instruction a regenerated request carries after repeated advice. */
 export const REPEATED_ADVICE_REGENERATE_NOTE =

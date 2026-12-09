@@ -61,7 +61,7 @@ import {
 } from '../domain/auto-reply-guards.js';
 import { planVision } from '../domain/vision.js';
 import {
-  OUTPUT_POLICY_REGENERATE_NOTE,
+  outputPolicyRegenerationNote,
   REPEATED_ADVICE_REGENERATE_NOTE,
   checkOutputPolicy,
   outputPolicyAllowanceFromContext,
@@ -846,10 +846,11 @@ export class SupportAutoReplyService {
         if (attempt === 0) {
           regenerateNote = policy.ok
             ? REPEATED_ADVICE_REGENERATE_NOTE
-            : OUTPUT_POLICY_REGENERATE_NOTE;
+            : outputPolicyRegenerationNote(policy.violation);
           continue;
         }
-        return this.handOff(scope, job, refused, decision, produced, images);
+        const evidence = !policy.ok && policy.violation === 'network_health' ? null : decision;
+        return this.handOff(scope, job, refused, evidence, produced, images);
       }
       // A8 review N2: the titles it cited, so the next request's knowledge query can read them.
       const knowledgeLabels = resolveKnowledgeLabels(

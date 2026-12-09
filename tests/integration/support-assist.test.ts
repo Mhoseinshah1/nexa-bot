@@ -601,6 +601,26 @@ describe('Assist Mode (TB5)', () => {
     });
   });
 
+  it('does not retain a model draft that asserts unverified network health', async () => {
+    next = {
+      outcome: 'OK',
+      output: { ...valid, replyText: 'سرور مشکلی نداره.' },
+      usage: { inputTokens: 1, outputTokens: 1 },
+      model: 'm',
+    };
+    const job = await service.request(scopeA, operator, {
+      conversationId,
+      idempotencyKey: key('draft'),
+    });
+    await loop.tick();
+    expect(await jobs.findById(scopeA, job.id)).toMatchObject({
+      state: 'FAILED',
+      failureClass: 'refused',
+      suggestedReply: null,
+    });
+    expect(await outboundCount()).toBe(0);
+  });
+
   // Shapes no database CHECK would refuse: only the decision schema does.
   it('records a decision with an extra key as FAILED, with its class', async () => {
     next = {

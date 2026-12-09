@@ -43,7 +43,7 @@ import {
   type AutoVerdict,
 } from '../domain/auto-reply-guards.js';
 import {
-  OUTPUT_POLICY_REGENERATE_NOTE,
+  outputPolicyRegenerationNote,
   REPEATED_ADVICE_REGENERATE_NOTE,
   checkOutputPolicy,
   outputPolicyAllowanceFromContext,
@@ -428,10 +428,11 @@ export class SupportTicketAiService {
         if (attempt === 0) {
           regenerateNote = policy.ok
             ? REPEATED_ADVICE_REGENERATE_NOTE
-            : OUTPUT_POLICY_REGENERATE_NOTE;
+            : outputPolicyRegenerationNote(policy.violation);
           continue;
         }
-        return this.handOff(scope, job, refused, decision, produced);
+        const evidence = !policy.ok && policy.violation === 'network_health' ? null : decision;
+        return this.handOff(scope, job, refused, evidence, produced);
       }
       if (Array.from(body).length > TICKET_MESSAGE_MAX_LENGTH) {
         return this.handOff(

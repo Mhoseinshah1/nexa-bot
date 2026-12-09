@@ -102,6 +102,26 @@ describe('the output validator (cross-cutting item 3)', () => {
   });
   const check = (reply: string) => checkOutputPolicy(reply, allowance, NOW);
 
+  it.each([
+    'سرویس سالمه.',
+    'سرور مشکلی نداره.',
+    'شبکه سالم است.',
+    'The server is fine.',
+    'The provider is currently operational. The service is fine, isn’t it?',
+  ])('refuses unsupported network health assertions %s', (reply) => {
+    expect(check(reply)).toEqual({ ok: false, violation: 'network_health' });
+  });
+
+  it.each([
+    'سرویس شما فعال است.',
+    'اختلال شناخته‌شده‌ای گزارش نشده است.',
+    'آیا سرور سالم است؟',
+    'Is the server healthy?',
+    'There are no known problems with the server.',
+  ])('preserves account facts, incident wording and actual questions %s', (reply) => {
+    expect(check(reply)).toEqual({ ok: true });
+  });
+
   it('passes what the context holds', () => {
     for (const reply of [
       'برنامه v2rayNG را از https://github.com/2dust/v2rayNG/releases نصب کنید.',
