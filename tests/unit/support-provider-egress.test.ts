@@ -24,6 +24,21 @@ describe('support provider text minimisation', () => {
     expect(providerTextContainsKnownValue('Aclient . token–۸۱b', known)).toBe(false);
     expect(providerTextContainsKnownValue('10050', ['005'])).toBe(true);
   });
+  it('screens wrapped payment references and Persian names written with half-spaces', () => {
+    const known = ['AB12-CD34', 'محمد زاده'];
+    const prefix = 'v2rayNG HTTP 403 0x800704cf';
+    const text = `${prefix}\nAB12\r\nCD34 و محمد\u200Cزاده`;
+    const result = minimiseProviderText(
+      { system: text, messages: [{ role: 'user', text }] },
+      known,
+    );
+    for (const outbound of [result?.system, result?.messages[0]?.text]) {
+      expect(outbound).toContain(prefix);
+      expect(outbound?.match(/\[REDACTED:[A-Z_]+\]/gu)).toHaveLength(2);
+    }
+    expect(providerTextContainsKnownValue('AB12\nCD34', known)).toBe(true);
+    expect(providerTextContainsKnownValue('محمد\u200Cزاده', known)).toBe(true);
+  });
   it.each([
     '۶۰۳۷ ۹۹۷۵ ۱۲۳۴ ۵۶۷۸',
     '6037997512345678',

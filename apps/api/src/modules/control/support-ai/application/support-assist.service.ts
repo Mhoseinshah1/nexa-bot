@@ -43,9 +43,13 @@ import {
   type TranscriptLine,
 } from '../domain/prompt.js';
 import { planVision } from '../domain/vision.js';
-import type { OutputPriceFamily } from '../domain/output-policy.js';
+import { containsProviderPrivacyMarker, type OutputPriceFamily } from '../domain/output-policy.js';
 import type { SupportTranscriptLine } from '../domain/transcript.js';
-import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
+import {
+  decisionOutputTokens,
+  parseSupportDecision,
+  type DecisionParse,
+} from '../domain/decision.js';
 import type {
   DrizzleSupportAiConfigRepository,
   DrizzleSupportAiRunRecorder,
@@ -493,8 +497,20 @@ export class SupportAssistService {
     // Assist's parse (`ASSIST`): a malformed citation is dropped and an over-long operator note
     // is cut (the draft is a suggestion a person reads), and a reply over the tenant's limit is shown with a warning rather than thrown away — the
     // operator edits it, and the send is bounded by the ordinary outbound limit.
-    const parse = (output: unknown) =>
-      parseSupportDecision(output, { maxReplyChars: null, mode: 'ASSIST' });
+    const parse = (output: unknown): DecisionParse => {
+      const parsed = parseSupportDecision(output, { maxReplyChars: null, mode: 'ASSIST' });
+      if (parsed.ok && containsProviderPrivacyMarker(parsed.decision.replyText)) {
+        return {
+          ok: false,
+          failure: {
+            failureClass: 'schema_invalid',
+            issuePath: 'replyText',
+            issueCode: 'privacy_marker',
+          },
+        };
+      }
+      return parsed;
+    };
     const result = await this.deps.chain.generate(scope, {
       ...(context.protectedValues === undefined
         ? {}
@@ -751,6 +767,7 @@ export class SupportAssistService {
     // asked. SENT passes, so a replay of the operator's key reaches the lane's own replay. The
     // DECISION is the conditional write inside the lane's transaction, below.
     if (draft.state !== 'READY' && draft.state !== 'SENT') throw this.notReady();
+    if (containsProviderPrivacyMarker(command.text)) throw this.notReady();
     // The ordinary operator send: `business_chats.reply`, the connection check, the human
     // signal and the lane. The draft moves READY→SENT in the SAME transaction as the outbound
     // row (PR #200 review, finding 2): two sends under different keys, or a send racing a

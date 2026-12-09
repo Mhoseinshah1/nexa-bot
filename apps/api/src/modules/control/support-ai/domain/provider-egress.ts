@@ -168,7 +168,7 @@ function normalizeProviderText(text: string): string {
 
 // Every gap accepts only separators and is capped. No quantifier can consume a literal letter
 // or digit in the next segment. The matcher cannot be supplied by a tenant.
-const KNOWN_VALUE_SEPARATORS = String.raw`[\t ._\/\-\u2010-\u2015\u066b\u066c]`;
+const KNOWN_VALUE_SEPARATORS = String.raw`[\t\r\n ._\/\-\u2010-\u2015\u066b\u066c]`;
 const knownValueSeparators = new RegExp(KNOWN_VALUE_SEPARATORS, 'gu');
 
 function knownValueMatchers(
@@ -184,7 +184,7 @@ function knownValueMatchers(
           ? `(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`
           : escaped;
       const folded = literal.replace(knownValueSeparators, '');
-      if (!/^[a-z0-9]{8,128}$/iu.test(folded)) return new RegExp(exact, 'giu');
+      if (!/^[\p{L}\p{Nd}]{8,128}$/u.test(folded)) return new RegExp(exact, 'giu');
       const segmented = [...folded].join(`${KNOWN_VALUE_SEPARATORS}{0,3}`);
       return new RegExp(`${exact}|(?<![\\p{L}\\p{N}])${segmented}(?![\\p{L}\\p{N}])`, 'giu');
     });
