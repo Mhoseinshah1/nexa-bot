@@ -3,22 +3,26 @@ import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
   SUPPORT_AI_SESSION_INACTIVITY_SECONDS,
+  SUPPORT_KNOWLEDGE_LIMITS,
   supportTroubleshootingEvidenceSchema,
   type SupportTroubleshootingEvidence,
   type ServiceState,
   type TenantContext,
 } from '@nexa/contracts';
-import { troubleshootingAccount } from '../domain/troubleshooting.js';
+import { observeTroubleshootingTurn, troubleshootingAccount } from '../domain/troubleshooting.js';
 import { serviceTitleSql } from '../../../commerce/provisioning/infrastructure/service-title-sql.js';
+import type { DrizzleSupportAiTicketRepository } from './drizzle-support-ai-ticket.repository.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   businessConversations,
+  businessMessages,
+  clientApps,
   orders,
   products,
   services,
-  supportAiTicketHolds,
+  supportKnowledgeArticles,
   supportTroubleshootingEpisodes,
-  tickets,
+  ticketMessages,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -44,15 +48,60 @@ const emptyOffer = {
 
 @ScopeBound()
 export class DrizzleSupportTroubleshootingRepository {
+  constructor(
+    private readonly ticketRepository: Pick<
+      DrizzleSupportAiTicketRepository,
+      'lockTroubleshootingThread'
+    >,
+  ) {}
+
+  private async lockCurrentThread(
+    tx: TransactionScope,
+    tenantId: string,
+    thread: TroubleshootingThread,
+    botInstanceId: string | null = null,
+  ): Promise<boolean> {
+    if (thread.channel === 'BUSINESS') {
+      const table = businessConversations;
+      const [row] = await tx.tx
+        .select({ id: table.id })
+        .from(table)
+        .where(
+          and(
+            eq(table.tenantId, tenantId),
+            eq(table.id, thread.threadId),
+            eq(table.customerId, thread.customerId),
+            eq(table.controlEpoch, thread.epoch),
+            eq(table.state, 'AI_ACTIVE'),
+            botInstanceId === null ? undefined : eq(table.botInstanceId, botInstanceId),
+          ),
+        )
+        .for('update');
+      return row !== undefined;
+    }
+    return this.ticketRepository.lockTroubleshootingThread(tenantId, thread, botInstanceId, tx);
+  }
+
   async open(
     scope: TenantContext,
     thread: TroubleshootingThread,
     id: string,
     now: Date,
     tx: TransactionScope,
+    initialSource?: { readonly messageId: string; readonly businessVersion?: number },
   ): Promise<Episode | null> {
     const tenantId = requireTenantId(scope);
-    if (!(await lockCurrentThread(tx, tenantId, thread))) return null;
+    if (!(await this.lockCurrentThread(tx, tenantId, thread))) return null;
+    const initial =
+      initialSource === undefined ? null : await currentTurn(tx, tenantId, thread, initialSource);
+    if (
+      initialSource !== undefined &&
+      (initial === null ||
+        initial.at > now ||
+        now.getTime() - initial.originalAt.getTime() >=
+          SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000)
+    )
+      return null;
     const table = supportTroubleshootingEpisodes;
     const [current] = await tx.tx
       .select()
@@ -80,7 +129,7 @@ export class DrizzleSupportTroubleshootingRepository {
         ...(thread.channel === 'BUSINESS'
           ? { conversationId: thread.threadId }
           : { ticketId: thread.threadId }),
-        openedAt: now,
+        openedAt: initial?.originalAt ?? now,
         lastActivityAt: now,
       })
       .returning();
@@ -195,7 +244,12 @@ export class DrizzleSupportTroubleshootingRepository {
       {
         ...emptyOffer,
         selectedServiceId: id,
-        evidence: id === episode.selectedServiceId ? episode.evidence : {},
+        evidence:
+          id === episode.selectedServiceId
+            ? episode.evidence
+            : episode.evidence.customerTurn === undefined
+              ? {}
+              : { customerTurn: episode.evidence.customerTurn },
         lastActivityAt: now,
       },
       tx,
@@ -223,6 +277,87 @@ export class DrizzleSupportTroubleshootingRepository {
         !(await ownedService(tx, tenantId, thread.customerId, episode.selectedServiceId)))
     )
       return false;
+    const { customerTurn: _callerTurn, ...fields } = parsed.data;
+    const customerTurn = episode.evidence.customerTurn;
+    await this.writeEpisode(
+      episode,
+      {
+        evidence: { ...fields, ...(customerTurn === undefined ? {} : { customerTurn }) },
+        lastActivityAt: now,
+      },
+      tx,
+    );
+    return true;
+  }
+
+  /** Accept only the latest customer turn in the active episode and exact observed revision. */
+  async recordCustomerTurn(
+    scope: TenantContext,
+    thread: TroubleshootingThread,
+    episodeId: string,
+    source: { readonly messageId: string; readonly businessVersion?: number },
+    version: number,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
+    if (
+      episode === null ||
+      episode.version !== version ||
+      now.getTime() - episode.lastActivityAt.getTime() >=
+        SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000 ||
+      (episode.selectedServiceId !== null &&
+        !(await ownedService(tx, tenantId, thread.customerId, episode.selectedServiceId)))
+    )
+      return false;
+    const turn = await currentTurn(tx, tenantId, thread, source);
+    const consumed = episode.evidence.customerTurn;
+    if (
+      turn?.text == null ||
+      turn.originalAt < episode.openedAt ||
+      turn.at > now ||
+      (consumed?.messageId === source.messageId &&
+        (source.businessVersion ?? 0) <= (consumed.businessVersion ?? 0))
+    )
+      return false;
+    const apps = await tx.tx
+      .select({ id: clientApps.id, displayName: clientApps.name })
+      .from(clientApps)
+      .where(and(eq(clientApps.tenantId, tenantId), eq(clientApps.status, 'ENABLED')))
+      .orderBy(asc(clientApps.sortOrder), asc(clientApps.id))
+      .limit(100);
+    const articles = await tx.tx
+      .select({
+        id: supportKnowledgeArticles.id,
+        revision: supportKnowledgeArticles.revision,
+        portableMetadata: supportKnowledgeArticles.portableMetadata,
+      })
+      .from(supportKnowledgeArticles)
+      .where(
+        and(
+          eq(supportKnowledgeArticles.tenantId, tenantId),
+          eq(supportKnowledgeArticles.state, 'APPROVED'),
+          eq(supportKnowledgeArticles.enabled, true),
+        ),
+      )
+      .orderBy(desc(supportKnowledgeArticles.updatedAt), desc(supportKnowledgeArticles.id))
+      .limit(SUPPORT_KNOWLEDGE_LIMITS.articles);
+    const observed = observeTroubleshootingTurn(episode.evidence, {
+      latestCustomerText: turn.text,
+      customerAt: turn.at,
+      clientApps: apps,
+      approvedArticles: articles.map(({ id, revision, portableMetadata }) => ({
+        id,
+        revision,
+        portableMetadata: portableMetadata ?? undefined,
+      })),
+    });
+    const parsed = supportTroubleshootingEvidenceSchema.safeParse({
+      ...observed,
+      customerTurn: source,
+    });
+    if (!parsed.success) return false;
     await this.writeEpisode(episode, { evidence: parsed.data, lastActivityAt: now }, tx);
     return true;
   }
@@ -262,7 +397,7 @@ export class DrizzleSupportTroubleshootingRepository {
     id: string,
     tx: TransactionScope,
   ) {
-    if (!(await lockCurrentThread(tx, tenantId, thread))) return null;
+    if (!(await this.lockCurrentThread(tx, tenantId, thread))) return null;
     const table = supportTroubleshootingEpisodes;
     const [episode] = await tx.tx
       .select()
@@ -315,47 +450,51 @@ function threadWhere(thread: TroubleshootingThread) {
   );
 }
 
-async function lockCurrentThread(
+async function currentTurn(
   tx: TransactionScope,
   tenantId: string,
   thread: TroubleshootingThread,
-): Promise<boolean> {
+  source: { readonly messageId: string; readonly businessVersion?: number },
+): Promise<{ readonly text: string | null; readonly at: Date; readonly originalAt: Date } | null> {
   if (thread.channel === 'BUSINESS') {
-    const table = businessConversations;
-    const [row] = await tx.tx
-      .select({ id: table.id })
+    const table = businessMessages;
+    const [line] = await tx.tx
+      .select({
+        id: table.id,
+        text: table.text,
+        originalAt: table.sentAt,
+        at: sql<Date>`coalesce(${table.editedAt}, ${table.sentAt})`.mapWith(table.sentAt),
+        version: table.contentVersion,
+        deletedAt: table.deletedAt,
+      })
       .from(table)
       .where(
         and(
           eq(table.tenantId, tenantId),
-          eq(table.id, thread.threadId),
-          eq(table.customerId, thread.customerId),
-          eq(table.controlEpoch, thread.epoch),
-          eq(table.state, 'AI_ACTIVE'),
+          eq(table.conversationId, thread.threadId),
+          eq(table.origin, 'INBOUND'),
         ),
       )
-      .for('update');
-    return row !== undefined;
+      .orderBy(desc(table.sentAt), desc(table.telegramMessageId))
+      .limit(1)
+      .for('share');
+    return line?.id === source.messageId &&
+      line.version === source.businessVersion &&
+      line.deletedAt === null
+      ? { text: line.text, at: line.at, originalAt: line.originalAt }
+      : null;
   }
-  const [ticket] = await tx.tx
-    .select({ status: tickets.status, assigned: tickets.assignedAdminId })
-    .from(tickets)
-    .where(
-      and(
-        eq(tickets.tenantId, tenantId),
-        eq(tickets.id, thread.threadId),
-        eq(tickets.customerId, thread.customerId),
-        eq(tickets.origin, 'BOT'),
-      ),
-    )
-    .for('update');
-  if (ticket === undefined || ticket.status === 'CLOSED' || ticket.assigned !== null) return false;
-  const holds = supportAiTicketHolds;
-  const [hold] = await tx.tx
-    .select({ epoch: holds.epoch, state: holds.state })
-    .from(holds)
-    .where(and(eq(holds.tenantId, tenantId), eq(holds.ticketId, thread.threadId)));
-  return (hold?.epoch ?? 0) === thread.epoch && (hold === undefined || hold.state === 'AI_ACTIVE');
+  if (source.businessVersion !== undefined) return null;
+  const table = ticketMessages;
+  const [line] = await tx.tx
+    .select({ id: table.id, text: table.body, sender: table.senderType, at: table.createdAt })
+    .from(table)
+    .where(and(eq(table.tenantId, tenantId), eq(table.ticketId, thread.threadId)))
+    .orderBy(desc(table.seq))
+    .limit(1);
+  return line?.id === source.messageId && line.sender === 'CUSTOMER'
+    ? { text: line.text, at: line.at, originalAt: line.at }
+    : null;
 }
 
 async function ownedService(

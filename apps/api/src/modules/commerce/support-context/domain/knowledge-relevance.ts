@@ -114,8 +114,9 @@ function queryText(query: KnowledgeQuery): string {
   return typeof query === 'string' ? query : (query[0]?.text ?? '');
 }
 
-function queryPlatform(text: string): PortableKnowledgeMetadata['platform'] {
-  const named = Object.entries(PLATFORM_TERMS).filter(([, pattern]) => pattern.test(text));
+export function knowledgePlatformInText(text: string): PortableKnowledgeMetadata['platform'] {
+  const folded = normalizePersian(text);
+  const named = Object.entries(PLATFORM_TERMS).filter(([, pattern]) => pattern.test(folded));
   return named.length === 1 ? (named[0]?.[0] as PortableKnowledgeMetadata['platform']) : undefined;
 }
 
@@ -123,7 +124,7 @@ export function knowledgePlatformCompatible(
   entry: KnowledgeRankInput,
   query: KnowledgeQuery,
 ): boolean {
-  const platform = queryPlatform(normalizePersian(queryText(query)));
+  const platform = knowledgePlatformInText(queryText(query));
   return (
     platform === undefined ||
     entry.portableMetadata?.platform === undefined ||
@@ -135,7 +136,10 @@ function foldedPhrase(text: string): string {
   return normalizePersian(text).replace(/\s+/gu, ' ').trim();
 }
 
-function exactSignature(entry: KnowledgeRankInput, text: string): string | undefined {
+function exactSignature(
+  entry: Pick<KnowledgeRankInput, 'portableMetadata'>,
+  text: string,
+): string | undefined {
   if (entry.portableMetadata?.errorSignatures === undefined) return undefined;
   return entry.portableMetadata.errorSignatures.find((signature) => {
     const term = foldedPhrase(signature);
@@ -152,7 +156,7 @@ function exactSignature(entry: KnowledgeRankInput, text: string): string | undef
 }
 
 export function matchingErrorSignature(
-  entry: KnowledgeRankInput,
+  entry: Pick<KnowledgeRankInput, 'portableMetadata'>,
   query: KnowledgeQuery,
 ): string | undefined {
   return exactSignature(entry, foldedPhrase(queryText(query)));
@@ -395,7 +399,7 @@ export function selectRelevantKnowledge<T extends KnowledgeRankInput>(
   limit: number,
 ): T[] {
   const text = foldedPhrase(queryText(query));
-  const platform = queryPlatform(text);
+  const platform = knowledgePlatformInText(text);
   const compatible =
     platform === undefined
       ? entries
