@@ -1,0 +1,43 @@
+import { z } from 'zod';
+import { KNOWLEDGE_PLATFORMS } from './support-knowledge-portable.js';
+
+export const SUPPORT_TROUBLESHOOTING_SYMPTOMS = [
+  'NO_CONNECT',
+  'NO_TRAFFIC',
+  'ONE_DESTINATION',
+  'SLOW',
+  'DISCONNECTS',
+  'IMPORT_FAILED',
+  'APP_ERROR',
+  'ACCOUNT',
+] as const;
+
+const approvedStepSchema = z
+  .object({
+    articleId: z.uuid(),
+    revision: z.number().int().positive(),
+    number: z.number().int().min(1).max(32),
+    author: z.enum(['AI', 'STAFF']),
+    result: z.enum(['FAILED', 'WORKED', 'UNKNOWN']),
+    recordedAt: z.iso.datetime(),
+  })
+  .strict();
+
+/** Only structured reviewed or observed information goes in the episode record. */
+export const supportTroubleshootingEvidenceSchema = z
+  .object({
+    platform: z.enum(KNOWLEDGE_PLATFORMS).optional(),
+    clientAppId: z.uuid().optional(),
+    network: z.enum(['CELLULAR', 'WIFI', 'WIRED']).optional(),
+    symptom: z.enum(SUPPORT_TROUBLESHOOTING_SYMPTOMS).optional(),
+    /** Exact codes or signatures already present in approved knowledge. */
+    errorReferences: z
+      .array(z.object({ articleId: z.uuid(), ordinal: z.number().int().min(0).max(7) }).strict())
+      .max(8)
+      .optional(),
+    steps: z.array(approvedStepSchema).max(20).optional(),
+    evidenceAsked: z.enum(['ERROR_TEXT', 'SCREENSHOT']).optional(),
+  })
+  .strict();
+
+export type SupportTroubleshootingEvidence = z.infer<typeof supportTroubleshootingEvidenceSchema>;

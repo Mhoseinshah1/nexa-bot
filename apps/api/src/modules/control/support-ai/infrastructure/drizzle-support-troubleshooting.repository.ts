@@ -1,0 +1,386 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
+import {
+  SUPPORT_AI_SESSION_INACTIVITY_SECONDS,
+  supportTroubleshootingEvidenceSchema,
+  type SupportTroubleshootingEvidence,
+  type ServiceState,
+  type TenantContext,
+} from '@nexa/contracts';
+import { troubleshootingAccount } from '../domain/troubleshooting.js';
+import { serviceTitleSql } from '../../../commerce/provisioning/infrastructure/service-title-sql.js';
+import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import {
+  businessConversations,
+  orders,
+  products,
+  services,
+  supportAiTicketHolds,
+  supportTroubleshootingEpisodes,
+  tickets,
+} from '../../../../infrastructure/persistence/schema.js';
+import {
+  requireTenantId,
+  type TransactionScope,
+} from '../../../../infrastructure/persistence/unit-of-work.js';
+
+type Episode = typeof supportTroubleshootingEpisodes.$inferSelect;
+
+export interface TroubleshootingThread {
+  readonly channel: 'BUSINESS' | 'TICKET';
+  readonly threadId: string;
+  readonly customerId: string;
+  readonly epoch: number;
+}
+
+const PAGE_SIZE = 5;
+const SELECTION_LIFETIME_MS = 10 * 60_000;
+const emptyOffer = {
+  offeredServiceIds: [] as string[],
+  selectionHash: null,
+  selectionExpiresAt: null,
+};
+
+@ScopeBound()
+export class DrizzleSupportTroubleshootingRepository {
+  async open(
+    scope: TenantContext,
+    thread: TroubleshootingThread,
+    id: string,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<Episode | null> {
+    const tenantId = requireTenantId(scope);
+    if (!(await lockCurrentThread(tx, tenantId, thread))) return null;
+    const table = supportTroubleshootingEpisodes;
+    const [current] = await tx.tx
+      .select()
+      .from(table)
+      .where(and(eq(table.tenantId, tenantId), threadWhere(thread), isNull(table.closedAt)));
+    if (current !== undefined) {
+      const age = now.getTime() - current.lastActivityAt.getTime();
+      if (
+        current.customerId === thread.customerId &&
+        age < SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000
+      )
+        return current;
+      await tx.tx
+        .update(table)
+        .set({ ...emptyOffer, closedAt: now })
+        .where(and(eq(table.tenantId, tenantId), eq(table.id, current.id)));
+    }
+    const [created] = await tx.tx
+      .insert(table)
+      .values({
+        id,
+        tenantId,
+        customerId: thread.customerId,
+        controlEpoch: thread.epoch,
+        ...(thread.channel === 'BUSINESS'
+          ? { conversationId: thread.threadId }
+          : { ticketId: thread.threadId }),
+        openedAt: now,
+        lastActivityAt: now,
+      })
+      .returning();
+    return created ?? null;
+  }
+
+  /** Only the locally rendered DTO carries real service labels or the one-use choice challenge. */
+  async offer(
+    scope: TenantContext,
+    thread: TroubleshootingThread,
+    episodeId: string,
+    now: Date,
+    tx: TransactionScope,
+    options: { readonly before?: string; readonly maximumUsageAgeMs?: number } = {},
+  ) {
+    const tenantId = requireTenantId(scope);
+    const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
+    if (episode === null) return null;
+    const { before, maximumUsageAgeMs = 0 } = options;
+    const anchor = episode.offeredServiceIds.at(-1);
+    if (
+      before !== undefined &&
+      (episode.offeredServiceIds.length !== PAGE_SIZE || !matchesOffer(episode, before, now))
+    )
+      return null;
+    const s = alias(services, 's');
+    const o = alias(orders, 'o');
+    const p = alias(products, 'p');
+    const rows = await tx.tx
+      .select({
+        id: s.id,
+        label: s.providerUsername,
+        plan: sql<string | null>`COALESCE(${serviceTitleSql}, ${p.title})`,
+        code: s.code,
+        state: s.state,
+        isTrial: s.isTrial,
+        expiresAt: s.expiresAt,
+        trafficLimitBytes: s.trafficLimitBytes,
+        trafficUsedBytes: s.trafficUsedBytes,
+        usageSyncedAt: s.usageSyncedAt,
+      })
+      .from(s)
+      // Transferred services still point to the prior purchaser's immutable order.
+      .leftJoin(
+        o,
+        and(eq(o.tenantId, s.tenantId), eq(o.id, s.orderId), eq(o.customerId, s.customerId)),
+      )
+      .leftJoin(p, and(eq(p.tenantId, s.tenantId), eq(p.id, s.productId)))
+      .where(
+        and(
+          eq(s.tenantId, tenantId),
+          eq(s.customerId, thread.customerId),
+          before === undefined
+            ? undefined
+            : sql`(${s.createdAt}, ${s.id}) < (
+                SELECT anchor.created_at, anchor.id FROM services AS anchor
+                WHERE anchor.tenant_id = ${tenantId}::uuid
+                  AND anchor.customer_id = ${thread.customerId}::uuid AND anchor.id = ${anchor}::uuid
+              )`,
+        ),
+      )
+      .orderBy(desc(s.createdAt), desc(s.id))
+      .limit(PAGE_SIZE + 1);
+    if (before !== undefined && rows.length === 0) return null;
+    const offered = rows.slice(0, PAGE_SIZE);
+    const challenge = offered.length === 0 ? null : randomBytes(12).toString('base64url');
+    const selection =
+      challenge === null
+        ? emptyOffer
+        : {
+            offeredServiceIds: offered.map((row) => row.id),
+            selectionHash: challengeHash(challenge),
+            selectionExpiresAt: new Date(now.getTime() + SELECTION_LIFETIME_MS),
+          };
+    await this.writeEpisode(episode, { ...selection, lastActivityAt: now }, tx);
+    return {
+      challenge,
+      choices: offered.map((row, index) => ({
+        number: index + 1,
+        label: row.label,
+        plan: row.plan,
+        code: row.code,
+        trial: row.isTrial,
+        status: troubleshootingAccount(
+          { ...row, state: row.state as ServiceState, now },
+          maximumUsageAgeMs,
+        ),
+      })),
+      cursor: rows.length > PAGE_SIZE ? challenge : null,
+    };
+  }
+
+  /** Consume precisely the displayed page's challenge under the thread and episode locks. */
+  async choose(
+    scope: TenantContext,
+    thread: TroubleshootingThread,
+    episodeId: string,
+    choice: { readonly challenge: string; readonly number: number },
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    if (!Number.isInteger(choice.number) || choice.number < 1 || choice.number > PAGE_SIZE)
+      return false;
+    const tenantId = requireTenantId(scope);
+    const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
+    if (episode === null || !matchesOffer(episode, choice.challenge, now)) return false;
+    const id = episode.offeredServiceIds[choice.number - 1];
+    if (id === undefined || !(await ownedService(tx, tenantId, thread.customerId, id)))
+      return false;
+    await this.writeEpisode(
+      episode,
+      {
+        ...emptyOffer,
+        selectedServiceId: id,
+        evidence: id === episode.selectedServiceId ? episode.evidence : {},
+        lastActivityAt: now,
+      },
+      tx,
+    );
+    return true;
+  }
+
+  async recordEvidence(
+    scope: TenantContext,
+    thread: TroubleshootingThread,
+    episodeId: string,
+    version: number,
+    evidence: SupportTroubleshootingEvidence,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const parsed = supportTroubleshootingEvidenceSchema.safeParse(evidence);
+    if (!parsed.success) return false;
+    const tenantId = requireTenantId(scope);
+    const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
+    if (
+      episode === null ||
+      episode.version !== version ||
+      (episode.selectedServiceId !== null &&
+        !(await ownedService(tx, tenantId, thread.customerId, episode.selectedServiceId)))
+    )
+      return false;
+    await this.writeEpisode(episode, { evidence: parsed.data, lastActivityAt: now }, tx);
+    return true;
+  }
+
+  async selectedService(
+    scope: TenantContext,
+    thread: TroubleshootingThread,
+    episodeId: string,
+    tx: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
+    if (episode?.selectedServiceId == null) return null;
+    return ownedService(tx, tenantId, thread.customerId, episode.selectedServiceId);
+  }
+
+  async purgeExpired(scope: TenantContext, cutoff: Date, tx: TransactionScope): Promise<number> {
+    const table = supportTroubleshootingEpisodes;
+    const tenantId = requireTenantId(scope);
+    const expired = tx.tx
+      .select({ id: table.id })
+      .from(table)
+      .where(and(eq(table.tenantId, tenantId), lt(table.lastActivityAt, cutoff)))
+      .orderBy(asc(table.lastActivityAt), asc(table.id))
+      .limit(200)
+      .for('update', { skipLocked: true });
+    const removed = await tx.tx
+      .delete(table)
+      .where(and(eq(table.tenantId, tenantId), inArray(table.id, expired)))
+      .returning({ id: table.id });
+    return removed.length;
+  }
+
+  private async lockEpisode(
+    tenantId: string,
+    thread: TroubleshootingThread,
+    id: string,
+    tx: TransactionScope,
+  ) {
+    if (!(await lockCurrentThread(tx, tenantId, thread))) return null;
+    const table = supportTroubleshootingEpisodes;
+    const [episode] = await tx.tx
+      .select()
+      .from(table)
+      .where(
+        and(
+          eq(table.tenantId, tenantId),
+          eq(table.id, id),
+          eq(table.customerId, thread.customerId),
+          threadWhere(thread),
+          isNull(table.closedAt),
+          sql`${table.lastActivityAt} > statement_timestamp() - ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS}::int * interval '1 second'`,
+        ),
+      )
+      .for('update');
+    return episode ?? null;
+  }
+
+  private async writeEpisode(
+    episode: Episode,
+    changes: Partial<typeof supportTroubleshootingEpisodes.$inferInsert>,
+    tx: TransactionScope,
+  ): Promise<void> {
+    const table = supportTroubleshootingEpisodes;
+    await tx.tx
+      .update(table)
+      .set({ ...changes, version: episode.version + 1 })
+      .where(and(eq(table.tenantId, episode.tenantId), eq(table.id, episode.id)));
+  }
+}
+
+function challengeHash(challenge: string): string {
+  return createHash('sha256').update(challenge).digest('hex');
+}
+
+function matchesOffer(episode: Episode, challenge: string, now: Date): boolean {
+  return (
+    /^[A-Za-z0-9_-]{16}$/u.test(challenge) &&
+    episode.selectionHash === challengeHash(challenge) &&
+    episode.selectionExpiresAt !== null &&
+    episode.selectionExpiresAt > now
+  );
+}
+
+function threadWhere(thread: TroubleshootingThread) {
+  const table = supportTroubleshootingEpisodes;
+  return and(
+    eq(table.controlEpoch, thread.epoch),
+    eq(thread.channel === 'BUSINESS' ? table.conversationId : table.ticketId, thread.threadId),
+  );
+}
+
+async function lockCurrentThread(
+  tx: TransactionScope,
+  tenantId: string,
+  thread: TroubleshootingThread,
+): Promise<boolean> {
+  if (thread.channel === 'BUSINESS') {
+    const table = businessConversations;
+    const [row] = await tx.tx
+      .select({ id: table.id })
+      .from(table)
+      .where(
+        and(
+          eq(table.tenantId, tenantId),
+          eq(table.id, thread.threadId),
+          eq(table.customerId, thread.customerId),
+          eq(table.controlEpoch, thread.epoch),
+          eq(table.state, 'AI_ACTIVE'),
+        ),
+      )
+      .for('update');
+    return row !== undefined;
+  }
+  const [ticket] = await tx.tx
+    .select({ status: tickets.status, assigned: tickets.assignedAdminId })
+    .from(tickets)
+    .where(
+      and(
+        eq(tickets.tenantId, tenantId),
+        eq(tickets.id, thread.threadId),
+        eq(tickets.customerId, thread.customerId),
+        eq(tickets.origin, 'BOT'),
+      ),
+    )
+    .for('update');
+  if (ticket === undefined || ticket.status === 'CLOSED' || ticket.assigned !== null) return false;
+  const holds = supportAiTicketHolds;
+  const [hold] = await tx.tx
+    .select({ epoch: holds.epoch, state: holds.state })
+    .from(holds)
+    .where(and(eq(holds.tenantId, tenantId), eq(holds.ticketId, thread.threadId)));
+  return (hold?.epoch ?? 0) === thread.epoch && (hold === undefined || hold.state === 'AI_ACTIVE');
+}
+
+async function ownedService(
+  tx: TransactionScope,
+  tenantId: string,
+  customerId: string,
+  serviceId: string,
+) {
+  const [row] = await tx.tx
+    .select({
+      id: services.id,
+      state: services.state,
+      expiresAt: services.expiresAt,
+      trafficLimitBytes: services.trafficLimitBytes,
+      trafficUsedBytes: services.trafficUsedBytes,
+      usageSyncedAt: services.usageSyncedAt,
+    })
+    .from(services)
+    .where(
+      and(
+        eq(services.tenantId, tenantId),
+        eq(services.customerId, customerId),
+        eq(services.id, serviceId),
+      ),
+    )
+    .for('share');
+  return row === undefined ? null : { ...row, state: row.state as ServiceState };
+}

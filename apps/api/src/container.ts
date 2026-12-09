@@ -1032,6 +1032,7 @@ import {
   SupportAssistantWatchLoop,
 } from './modules/control/support-ai/application/assistant-watch.js';
 import { DrizzleSupportAiJobRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository.js';
+import { DrizzleSupportTroubleshootingRepository } from './modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository.js';
 import { TelegramSupportImageSource } from './modules/control/support-ai/infrastructure/telegram-support-image-source.js';
 import { TbSupportContextSource } from './modules/control/support-ai/infrastructure/support-context-source.js';
 import { SupportAnalyticsService } from './modules/control/support-ai/application/support-analytics.service.js';
@@ -8500,11 +8501,14 @@ export function createContainer(
     scopeActivity: tenants,
     clock,
   });
+  const troubleshooting = new DrizzleSupportTroubleshootingRepository();
   const supportAssist = new SupportAssistService({
     jobs: supportAiJobs,
     runs: supportAiRuns,
     configs: supportAiConfigs,
     chain: supportAiChain,
+    purgeTroubleshooting: (scope, cutoff, tx) =>
+      isSystemContext(scope) ? Promise.resolve(0) : troubleshooting.purgeExpired(scope, cutoff, tx),
     context: supportContextSource,
     /*
      * TB6: a customer's photo, by the token of the bot the conversation belongs to, through
