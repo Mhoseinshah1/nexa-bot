@@ -1,4 +1,9 @@
 import {
+  subscriptionReferenceDigest,
+  subscriptionServiceProof,
+  type SubscriptionServiceProof,
+} from '../domain/payment-dispatch-proof.js';
+import {
   SUPPORT_AI_PAYMENT_CHECK_WINDOW_DAYS,
   SUPPORT_AI_TEMPLATE_KEYS,
   type BusinessOutboundButton,
@@ -16,6 +21,7 @@ import {
   type ActionPlan,
   type PaymentCheckFact,
   type PaymentReferenceSelection,
+  subscriptionRequestFrom,
 } from '../domain/actions.js';
 import { isReadOnlyRefundQuestion } from '../domain/auto-reply-guards.js';
 import {
@@ -48,6 +54,8 @@ export interface PreparedTool {
   };
   /** Whether `extra` goes through the output validator with the reply (a subscription link). */
   readonly validated: boolean;
+  /** The authenticated Bot list is presented without any model text or selected service. */
+  readonly serviceChoice?: true;
   /** The links the validator may let through for THIS reply: the customer's own link only. */
   readonly allowLinks: readonly string[];
   readonly button: BusinessOutboundButton | null;
@@ -89,6 +97,118 @@ export class SupportToolPreparer {
       readonly clock: Clock;
     },
   ) {}
+
+  async prepareCustomerTool(
+    scope: ScopeContext,
+    customerId: string | null,
+    plan: Exclude<ActionPlan, { kind: 'none' } | { kind: 'refused' }>,
+    botUsername: string | null,
+    customerText: string | null,
+    delivery: 'INLINE' | 'BOT_SERVICE' = 'INLINE',
+  ): Promise<PreparedTool | null> {
+    return this.prepare(
+      scope,
+      customerId,
+      plan,
+      botUsername,
+      customerText,
+      undefined,
+      delivery,
+      true,
+    );
+  }
+
+  private async prepareSubscriptionMenu(
+    scope: ScopeContext,
+    botUsername: string | null,
+    tx?: TransactionScope,
+  ): Promise<PreparedTool | null> {
+    if (botUsername === null) return null;
+    const extra = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.chooseSubscription, {}, tx);
+    const button = await this.button(
+      scope,
+      SUPPORT_AI_TEMPLATE_KEYS.buttonOpenBot,
+      {
+        url: deepLinkUrl(botUsername, 'services', null),
+      },
+      tx,
+    );
+    if (extra === null || button === null) return null;
+    return {
+      toolAction: 'SEND_SUBSCRIPTION_LINK',
+      extra,
+      button,
+      serviceChoice: true,
+      validated: true,
+      allowLinks: [],
+      linkSent: null,
+    };
+  }
+
+  subscriptionDispatchProof(
+    customerId: string | null,
+    tool: PreparedTool | null | undefined,
+    customerText: string | null,
+  ): SubscriptionServiceProof | null {
+    if (customerId === null || tool?.toolAction !== 'SEND_SUBSCRIPTION_LINK') return null;
+    if (tool.serviceChoice === true)
+      return { version: 1, kind: 'SUBSCRIPTION_OPTIONS', customerId };
+    const request = subscriptionRequestFrom(customerText);
+    return tool.linkSent === null || request === null
+      ? null
+      : subscriptionServiceProof(
+          customerId,
+          tool.linkSent,
+          subscriptionReferenceDigest(request.reference),
+        );
+  }
+
+  async subscriptionChoiceStillCurrent(
+    scope: ScopeContext,
+    proof: SubscriptionServiceProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    return (
+      proof.kind === 'SUBSCRIPTION_OPTIONS' ||
+      (await this.deps.reader?.needsSubscriptionChoice(
+        scope,
+        proof.customerId,
+        proof.serviceId,
+        proof.referenceDigest,
+        tx,
+        true,
+      )) === false
+    );
+  }
+
+  async subscriptionStillCurrent(
+    scope: ScopeContext,
+    customerId: string | null,
+    proof: SubscriptionServiceProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    if (customerId === null || customerId !== proof.customerId) return false;
+    if (proof.kind === 'SUBSCRIPTION_OPTIONS') return true;
+    const subscription = await this.deps.reader?.subscriptionOf(
+      scope,
+      customerId,
+      proof.serviceId,
+      tx,
+      true,
+    );
+    if (subscription == null || (subscription.link === null && !subscription.filesOnly))
+      return false;
+    const current = subscriptionServiceProof(
+      customerId,
+      {
+        serviceId: proof.serviceId,
+        username: subscription.username,
+        link: subscription.link,
+      },
+      proof.referenceDigest,
+    );
+    return current.contentHash === proof.contentHash;
+  }
 
   /** A template rendered for the customer, or null when it cannot render (or is empty). */
   async render(
@@ -142,6 +262,8 @@ export class SupportToolPreparer {
     botUsername: string | null,
     customerText: string | null = null,
     tx?: TransactionScope,
+    subscriptionDelivery: 'INLINE' | 'BOT_SERVICE' = 'INLINE',
+    requireCustomerChoice = false,
   ): Promise<PreparedTool | null> {
     const reader = this.deps.reader;
     if (reader === undefined) return null;
@@ -151,7 +273,22 @@ export class SupportToolPreparer {
         if (customerId === null) return null;
         const subscription = await reader.subscriptionOf(scope, customerId, plan.serviceId, tx);
         if (subscription === null) return null;
-        if (subscription.link !== null) {
+        if (requireCustomerChoice) {
+          const request = subscriptionRequestFrom(customerText);
+          if (
+            request === null ||
+            (await reader.needsSubscriptionChoice(
+              scope,
+              customerId,
+              plan.serviceId,
+              subscriptionReferenceDigest(request.reference),
+              tx,
+            ))
+          )
+            return this.prepareSubscriptionMenu(scope, botUsername, tx);
+        }
+
+        if (subscription.link !== null && subscriptionDelivery === 'INLINE') {
           const extra = await this.render(
             scope,
             keys.subscriptionLink,
@@ -175,14 +312,14 @@ export class SupportToolPreparer {
             },
           };
         }
-        // R11 A4 «فقط فایل»: never the link — the bot's service card, where «فایل‌ها» sends them.
-        if (!subscription.filesOnly || botUsername === null) return null;
-        const extra = await this.render(
-          scope,
-          keys.filesInBot,
-          { service: subscription.username },
-          tx,
-        );
+        // A ticket transcript is permanent. Its route can reauthorize the
+        // customer in the bot without persisting the subscription credential.
+        // Files-only panels use that same route in every channel.
+        if ((subscription.link === null && !subscription.filesOnly) || botUsername === null)
+          return null;
+        const extra = subscription.filesOnly
+          ? await this.render(scope, keys.filesInBot, { service: subscription.username }, tx)
+          : null;
         const button = await this.button(
           scope,
           keys.buttonServiceInBot,
@@ -191,14 +328,18 @@ export class SupportToolPreparer {
           },
           tx,
         );
-        if (extra === null || button === null) return null;
+        if ((subscription.filesOnly && extra === null) || button === null) return null;
         return {
           toolAction: 'SEND_SUBSCRIPTION_LINK',
           extra,
           validated: false,
           allowLinks: [],
           button,
-          linkSent: { serviceId: plan.serviceId, username: subscription.username, link: null },
+          linkSent: {
+            serviceId: plan.serviceId,
+            username: subscription.username,
+            link: subscription.link,
+          },
         };
       }
       case 'payment_status':

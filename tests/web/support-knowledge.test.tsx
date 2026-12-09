@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { onlineManager } from '@tanstack/react-query';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
   LearningCandidatesPage,
@@ -134,6 +135,21 @@ describe('the knowledge page', () => {
     expect(screen.getByText(t('web.sk_only_approved'))).toBeInTheDocument();
     expect(screen.getAllByText(t('web.sk_source_learned')).length).toBeGreaterThan(0);
     expect(screen.getAllByText(t('web.sk_state_draft')).length).toBeGreaterThan(0);
+  });
+
+  it('filters for approved articles due for review without changing the server query', async () => {
+    const api = page(false, [
+      article({ reviewDue: true, reviewSuggestion: { count: 3, at: '2026-10-04T09:00:00Z' } }),
+      article({ id: `${ARTICLE_ID.slice(0, -2)}02`, title: 'مقاله بازبینی شده', reviewDue: false }),
+    ]);
+    expect(await screen.findByText('مقاله بازبینی شده')).toBeInTheDocument();
+    fireEvent.change(
+      within(openFilterPanel()).getByRole('combobox', { name: t('web.sk_review_filter') }),
+      { target: { value: 'DUE' } },
+    );
+    expect(screen.getByText('چطور لینک را وارد کنم؟')).toBeInTheDocument();
+    expect(screen.queryByText('مقاله بازبینی شده')).not.toBeInTheDocument();
+    expect(calls(api, 'GET', '/support-knowledge/articles')).toHaveLength(1);
   });
 
   it('previews Persian JSON and submits only the selected draft rows', async () => {
@@ -320,8 +336,13 @@ describe('the knowledge page', () => {
 });
 
 describe('the learning-candidate queue', () => {
-  function queue(mayReview = true, rows: unknown[] = [candidate()]) {
+  function queue(mayReview = true, rows: unknown[] = [candidate()], comparison: unknown = null) {
     const api = stubApi([
+      {
+        url: `/support-knowledge/candidates/${CANDIDATE_ID}/comparison`,
+        method: 'GET',
+        body: { comparison },
+      },
       { url: '/support-knowledge/candidates', method: 'GET', body: { candidates: rows } },
       {
         url: '/approve',
@@ -354,16 +375,52 @@ describe('the learning-candidate queue', () => {
     expect(calls(api, 'GET', 'state=PENDING')).toHaveLength(1);
   });
 
+  it('displays the related published body beside the proposal and leaves publishing to the reviewer', async () => {
+    const api = queue(true, [candidate()], {
+      articleId: ARTICLE_ID,
+      title: 'راهنمای فعلی',
+      body: 'متن تأییدشده برای این خطا',
+      differentApp: true,
+    });
+    expect(calls(api, 'GET', '/comparison')).toHaveLength(0);
+    await screen.findByText('پیشنهاد: اتصال در اندروید');
+    fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+    expect(await screen.findByText('متن تأییدشده برای این خطا')).toBeInTheDocument();
+    expect(screen.getByText(t('web.sk_candidate_different_app'))).toBeInTheDocument();
+    expect(calls(api, 'POST', '/approve')).toHaveLength(0);
+  });
+
   it('approve sends edit null and the version the reviewer read', async () => {
     const api = queue();
     await screen.findByText('پیشنهاد: اتصال در اندروید');
     fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+    expect(calls(api, 'POST', '/approve')).toHaveLength(0);
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', {
+      name: t('web.sk_approve'),
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     await waitFor(() => expect(calls(api, 'POST', '/approve')).toHaveLength(1));
     expect(calls(api, 'POST', '/approve')[0]!.body).toMatchObject({
       expectedVersion: 3,
       edit: null,
     });
     expect(calls(api, 'POST', '/approve')[0]!.url).toContain(CANDIDATE_ID);
+  });
+
+  it('cannot submit approval while the comparison request is paused offline', async () => {
+    const api = queue();
+    await screen.findByText('پیشنهاد: اتصال در اندروید');
+    onlineManager.setOnline(false);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+      expect(await screen.findByText(t('web.sk_comparison_loading'))).toBeInTheDocument();
+      const dialog = within(await screen.findByRole('dialog'));
+      expect(dialog.getByRole('button', { name: t('web.sk_approve') })).toBeDisabled();
+      expect(calls(api, 'POST', '/approve')).toHaveLength(0);
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it('edit then approve sends the EDITED text, not the proposal', async () => {
@@ -373,7 +430,9 @@ describe('the learning-candidate queue', () => {
     fireEvent.change(await screen.findByLabelText(t('web.sk_field_body')), {
       target: { value: 'متن بازبینی‌شده' },
     });
-    fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve_edited') }));
+    const confirm = screen.getByRole('button', { name: t('web.sk_approve_edited') });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     await waitFor(() => expect(calls(api, 'POST', '/approve')).toHaveLength(1));
     expect(calls(api, 'POST', '/approve')[0]!.body).toMatchObject({
       expectedVersion: 3,
@@ -417,6 +476,11 @@ describe('the learning-candidate queue', () => {
 
   it('the server’s sensitive-content refusal is shown as that', async () => {
     stubApi([
+      {
+        url: `/support-knowledge/candidates/${CANDIDATE_ID}/comparison`,
+        method: 'GET',
+        body: { comparison: null },
+      },
       { url: '/support-knowledge/candidates', method: 'GET', body: { candidates: [candidate()] } },
       {
         url: '/approve',
@@ -436,6 +500,11 @@ describe('the learning-candidate queue', () => {
     renderPage(<LearningCandidatesPage denied={false} mayReview />);
     await screen.findByText('پیشنهاد: اتصال در اندروید');
     fireEvent.click(screen.getByRole('button', { name: t('web.sk_approve') }));
+    const confirm = within(await screen.findByRole('dialog')).getByRole('button', {
+      name: t('web.sk_approve'),
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
     expect(await screen.findByText(t('web.sk_fault_sensitive'))).toBeInTheDocument();
   });
 
@@ -515,6 +584,26 @@ describe('demo parity: the state is a filter of the panel', () => {
       { target: { value: 'RETIRED' } },
     );
     await waitFor(() => expect(calls(api, 'GET', 'state=RETIRED')).toHaveLength(1));
+  });
+});
+
+it('shows an overdue article and requires confirmation of its exact current revision', async () => {
+  const row = article({ reviewedAt: '2026-10-01T09:00:00.000Z', reviewDue: true });
+  const api = stubApi([
+    { url: '/support-knowledge/articles', method: 'GET', body: { articles: [row] } },
+    { url: '/review', method: 'POST', body: article({ ...row, reviewDue: false, version: 5 }) },
+  ]);
+  renderPage(<SupportKnowledgePage denied={false} mayReview />);
+  expect(await screen.findByText(t('web.sk_review_due'))).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: t('web.sk_confirm_review') }));
+  expect(calls(api, 'POST', '/review')).toHaveLength(0);
+  const form = within(screen.getByRole('dialog'));
+  expect(form.getByText(row.body)).toBeInTheDocument();
+  fireEvent.click(form.getByRole('button', { name: t('web.sk_still_correct') }));
+  await waitFor(() => expect(calls(api, 'POST', '/review')).toHaveLength(1));
+  expect(calls(api, 'POST', '/review')[0]?.body).toEqual({
+    expectedVersion: row.version,
+    idempotencyKey: expect.any(String),
   });
 });
 

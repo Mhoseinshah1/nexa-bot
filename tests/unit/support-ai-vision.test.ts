@@ -38,6 +38,8 @@ import type {
   SupportAiMessage,
   SupportAiRequest,
 } from '../../apps/api/src/modules/control/support-ai/application/ports';
+import { crc32 } from 'node:zlib';
+import { encodeRgbPng } from '../../apps/api/src/infrastructure/qr/png-codec';
 import { TelegramSupportImageSource } from '../../apps/api/src/modules/control/support-ai/infrastructure/telegram-support-image-source';
 import { telegramFetchFile } from '../../apps/api/src/infrastructure/telegram/fetch-file';
 import { OpenAiAdapter } from '../../apps/api/src/infrastructure/ai/openai-adapter';
@@ -53,6 +55,30 @@ import { ZaiAdapter } from '../../apps/api/src/infrastructure/ai/zai-adapter';
 
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+const SCREENSHOT = Buffer.from(
+  encodeRgbPng({ width: 128, height: 128, rgb: Buffer.alloc(128 * 128 * 3, 0x7f) }),
+);
+const PRIVATE_METADATA = Buffer.from('Comment\0fixture-private-location', 'utf8');
+function withScreenshotChunk(kind: string, value: Buffer): Buffer {
+  const section = Buffer.concat([Buffer.from(kind, 'ascii'), value]);
+  const chunk = Buffer.alloc(section.length + 8);
+  chunk.writeUInt32BE(value.length, 0);
+  section.copy(chunk, 4);
+  chunk.writeUInt32BE(crc32(section) >>> 0, section.length + 4);
+  return Buffer.concat([SCREENSHOT.subarray(0, 33), chunk, SCREENSHOT.subarray(33)]);
+}
+
+const SCREENSHOT_WITH_METADATA = withScreenshotChunk('tEXt', PRIVATE_METADATA);
+// This colour key would hide the entire synthetic RGB screenshot in a conforming renderer.
+const TRANSPARENT_SCREENSHOT = withScreenshotChunk(
+  'tRNS',
+  Buffer.from([0, 0x7f, 0, 0x7f, 0, 0x7f]),
+);
+const ANIMATED_SCREENSHOT = withScreenshotChunk('acTL', Buffer.from([0, 0, 0, 1, 0, 0, 0, 0]));
+const oversizedPixels = Buffer.from(SCREENSHOT);
+oversizedPixels.writeUInt32BE(20000, 16);
+oversizedPixels.writeUInt32BE(20000, 20);
+oversizedPixels.writeUInt32BE(crc32(oversizedPixels.subarray(12, 29)) >>> 0, 29);
 const WEBP = Uint8Array.from([
   0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
 ]);
@@ -184,7 +210,18 @@ describe('fetching a customer image', () => {
         return;
       }
       response.writeHead(200, { 'content-type': 'application/octet-stream' });
-      response.end(Buffer.from(JPEG));
+      const localFixtures = {
+        screenshot: SCREENSHOT_WITH_METADATA,
+        truncated: SCREENSHOT.subarray(0, SCREENSHOT.length - 4),
+        oversized: oversizedPixels,
+        transparent: TRANSPARENT_SCREENSHOT,
+        animated: ANIMATED_SCREENSHOT,
+        colorProfile: withScreenshotChunk('iCCP', Buffer.from('synthetic-profile')),
+        customGamma: withScreenshotChunk('gAMA', Buffer.from([0, 0, 0x55, 0x55])),
+        trailing: Buffer.concat([SCREENSHOT, Buffer.from('extra')]),
+      };
+      const requestedFile = url.split('/').at(-1) as keyof typeof localFixtures;
+      response.end(localFixtures[requestedFile] ?? Buffer.from(JPEG));
     });
     await new Promise<void>((resolve) => telegram.listen(0, '127.0.0.1', resolve));
     const address = telegram.address();
@@ -264,18 +301,39 @@ describe('fetching a customer image', () => {
     expect(tokenForBotInstance).not.toHaveBeenCalled();
   });
 
-  it('loads a JPEG by its magic bytes, whatever the server declared', async () => {
-    const { images } = source({ fileId: 'ok', fileSize: 10 });
+  it('loads only the re-encoded screenshot pixels, without the original metadata', async () => {
+    const { images } = source({ fileId: 'screenshot', fileSize: null });
     const load = await images.load(scopeA, { conversationId: 'conv-a', messageId: 'msg-a' });
     expect(load).toEqual({
       outcome: 'LOADED',
-      image: { mediaType: 'image/jpeg', base64: b64(JPEG) },
-      byteSize: JPEG.byteLength,
+      image: { mediaType: 'image/png', base64: b64(SCREENSHOT) },
+      byteSize: SCREENSHOT.byteLength,
     });
     expect(JSON.stringify(load)).not.toContain(TOKEN);
+    expect(SCREENSHOT_WITH_METADATA.includes(PRIVATE_METADATA)).toBe(true);
+    if (load.outcome === 'LOADED') {
+      expect(Buffer.from(load.image.base64, 'base64').includes(PRIVATE_METADATA)).toBe(false);
+    }
   });
 
-  it('refuses bytes that are not JPEG, PNG or WEBP even when declared as image/jpeg', async () => {
+  it.each([
+    ['ok', 'UNSUPPORTED_TYPE'],
+    ['truncated', 'UNSUPPORTED_TYPE'],
+    ['oversized', 'TOO_LARGE'],
+    ['transparent', 'UNSUPPORTED_TYPE'],
+    ['animated', 'UNSUPPORTED_TYPE'],
+    ['colorProfile', 'UNSUPPORTED_TYPE'],
+    ['customGamma', 'UNSUPPORTED_TYPE'],
+    ['trailing', 'UNSUPPORTED_TYPE'],
+  ])('refuses malformed or unsupported screenshot input %s', async (fileId, reason) => {
+    const { images } = source({ fileId, fileSize: null });
+    expect(await images.load(scopeA, { conversationId: 'conv-a', messageId: 'msg-a' })).toEqual({
+      outcome: 'SKIPPED',
+      reason,
+    });
+  });
+
+  it('ignores a declared image content type on unsupported bytes', async () => {
     const { images } = source({ fileId: 'gif', fileSize: null });
     expect(await images.load(scopeA, { conversationId: 'conv-a', messageId: 'msg-a' })).toEqual({
       outcome: 'SKIPPED',
@@ -305,6 +363,19 @@ describe('fetching a customer image', () => {
       await tokenless.images.load(scopeA, { conversationId: 'conv-a', messageId: 'msg-a' }),
     ).toEqual({ outcome: 'SKIPPED', reason: 'DOWNLOAD_FAILED' });
     expect(requested.length).toBe(before);
+  });
+
+  it('refuses a second bot in the same tenant before resolving a file reference', async () => {
+    const { images, photoReference, tokenForBotInstance } = source({
+      fileId: 'screenshot',
+      fileSize: null,
+    });
+    const scopedToOtherBot = { tenantId: 'tenant-a', botInstanceId: 'bot-b' } as never;
+    expect(
+      await images.load(scopedToOtherBot, { conversationId: 'conv-a', messageId: 'msg-a' }),
+    ).toEqual({ outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' });
+    expect(photoReference).not.toHaveBeenCalled();
+    expect(tokenForBotInstance).not.toHaveBeenCalled();
   });
 
   it('asks for the file with the token of the conversation’s own bot, by tenant scope', async () => {
@@ -508,6 +579,7 @@ function visionChain(adapters: SupportAiAdapter[], visionEnabled = true) {
       clearRejected: async () => false,
       rejection: async () => null,
       claimProbe: async () => true,
+      releaseUnusedProbe: async () => undefined,
     },
     configs: { get: async () => ({ version: 1, config }) },
     runs: { record: async () => undefined },

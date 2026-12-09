@@ -1,3 +1,4 @@
+import { SupportTroubleshootingView } from './support-troubleshooting-view';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -1258,6 +1259,12 @@ export function TicketDetailPage({
               }
             />
             {data.ticket.code !== null && <TechnicalIds id={data.ticket.id} />}
+            {data.troubleshooting !== undefined && (
+              <SupportTroubleshootingView
+                evidence={data.troubleshooting}
+                account={data.troubleshootingAccount}
+              />
+            )}
             <AttentionStrip
               items={[
                 ...(data.ticket.status === 'WAITING_FOR_SUPPORT'

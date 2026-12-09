@@ -15,6 +15,12 @@ import {
   type SupportAiConfigInput,
   type SupportAiOutcome,
 } from '@nexa/contracts';
+import { SupportTroubleshootingObserver } from '../../apps/api/src/modules/control/support-ai/application/support-troubleshooting-observer';
+import { validateImageNotes } from '../../apps/api/src/modules/control/support-ai/domain/image-notes';
+import type { SupportAiMessage } from '../../apps/api/src/modules/control/support-ai/application/ports';
+import { CAPABILITY_TEST_PNG_BASE64 } from '../../apps/api/src/modules/control/support-ai/application/capability-test';
+import { DrizzleSupportAiImageNoteRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-image-note.repository';
+import { DrizzleSupportTroubleshootingRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository';
 import { AssistantLoop } from '../../apps/api/src/modules/control/support-ai/application/assistant-loop';
 import {
   SupportAutoEnqueuer,
@@ -22,8 +28,10 @@ import {
 } from '../../apps/api/src/modules/control/support-ai/application/support-auto-reply.service';
 import { SupportAiCallbackService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-callback.service';
 import type { AutoContextFlags } from '../../apps/api/src/modules/control/support-ai/domain/auto-reply-guards';
+import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
 import { DrizzleSupportAiJobRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository';
 import { DrizzleSupportAiConfigRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
+import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
 import {
   DrizzleSupportAiToolReader,
   SettingsSupportAiToolSettings,
@@ -42,11 +50,17 @@ import { DrizzleSupportContextReader } from '../../apps/api/src/modules/commerce
 import { DrizzlePaymentRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-payment.repository';
 import { AudienceFixtures } from './audience-fixtures';
 import {
+  blockCustomerWhileDispatchWaitsOnActions,
+  whileServiceDispatchWaits,
+  whileSupportActionsDispatchWaits,
+} from './support-dispatch-fixtures';
+import {
   SEED_IDS,
   adminActorFor,
   createAdmin,
   createTestContext,
   tenantA,
+  tenantB,
   type TestContext,
 } from './harness';
 
@@ -109,14 +123,20 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   let toasts: string[];
   let outputs: Record<string, unknown>[];
   let calls: number;
+  let scriptedImageNote: string | null;
+  let capturedImageRequests: (readonly SupportAiMessage[])[];
+  let imageLoads: string[];
+  let afterImageRequest: (() => Promise<void>) | undefined;
+  let scriptedImageFailure: boolean;
+  let scriptedBudgetLimit: boolean;
   let flags: AutoContextFlags;
   let tools: {
     actions: boolean;
     label: boolean;
     feedback: boolean;
     followupInvite?: boolean;
-    paymentSelection?: boolean;
     paymentDispatchChecks?: boolean;
+    paymentSelection?: boolean;
   };
   let trialEligible: boolean;
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
@@ -175,6 +195,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     await loop.tick();
   };
   const deliver = async () => {
+    transport.nextMessageId = Math.max(messageSeq, transport.nextMessageId);
     const result = await lane.deliverDue(scopeA);
     messageSeq = Math.max(messageSeq, transport.nextMessageId);
     return result;
@@ -324,7 +345,14 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       autoMinConfidence: 'MEDIUM',
     });
     outputs = [reply];
+    messageSeq = 100;
     calls = 0;
+    scriptedImageNote = null;
+    capturedImageRequests = [];
+    imageLoads = [];
+    afterImageRequest = undefined;
+    scriptedImageFailure = false;
+    scriptedBudgetLimit = false;
     offset = 0;
     toasts = [];
     tools = { actions: true, label: false, feedback: true, paymentSelection: true };
@@ -344,10 +372,32 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     outbound = new DrizzleBusinessOutboundRepository(c.database.db);
     const configs = new DrizzleSupportAiConfigRepository(c.database.db);
     auto = new SupportAutoReplyService({
+      imageNotes: new DrizzleSupportAiImageNoteRepository(),
+      troubleshooting: new SupportTroubleshootingObserver({
+        repository: new DrizzleSupportTroubleshootingRepository(
+          new DrizzleSupportAiTicketRepository(c.database.db),
+        ),
+        settings: c.settingsResolver,
+        uow: c.uow,
+        activity: c.tenants,
+        clock: c.clock,
+        ids: c.ids,
+        logger: c.logger,
+      }),
       jobs,
       configs,
       chain: {
-        generate: async () => {
+        generate: async (_scope, input) => {
+          if (scriptedBudgetLimit)
+            return {
+              outcome: { outcome: 'TEMPORARY', code: 'support_ai.budget_exhausted' },
+              step: null,
+              attempts: 0,
+              exhausted: 'BUDGET_EXHAUSTED',
+              budgetRefusal: 'EXHAUSTED',
+              imagesSent: 0,
+              sight: { seen: [], unseen: new Map() },
+            };
           calls += 1;
           if (disableActionsOnGeneration) tools = { ...tools, actions: false };
           const output = outputs[Math.min(calls - 1, outputs.length - 1)] ?? reply;
@@ -357,18 +407,49 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
             usage: { inputTokens: 1, outputTokens: 1 },
             model: 'gpt-5.5',
           };
+          const seen = input.vision?.images.map(({ id }) => id) ?? [];
+          if (scriptedImageNote !== null) {
+            expect(await input.recheckAutoJob?.()).toBeNull();
+            capturedImageRequests.push(
+              input.vision?.render(new Set(seen)) ?? input.request.messages,
+            );
+            await afterImageRequest?.();
+          }
+          const imageNotes =
+            scriptedImageNote === null
+              ? []
+              : validateImageNotes(
+                  (input.vision?.noteSources ?? []).map(({ ref }) => ({
+                    ref,
+                    text: scriptedImageNote,
+                  })),
+                  input.vision?.noteSources ?? [],
+                  [],
+                );
           return {
-            outcome,
+            outcome: scriptedImageFailure ? { outcome: 'TIMEOUT' } : outcome,
             step: { provider: 'OPENAI', model: 'gpt-5.5' },
             attempts: 1,
             exhausted: null,
-            imagesSent: 0,
-            sight: { seen: [], unseen: new Map() },
+            imagesSent: seen.length,
+            sight: { seen, unseen: new Map() },
+            imageNotes,
           };
         },
-        visionStepConfigured: () => false,
+        visionStepConfigured: () => scriptedImageNote !== null,
       },
-      images: { load: async () => ({ outcome: 'SKIPPED', reason: 'NOT_ANSWERED' }) as never },
+      images: {
+        load: async (_scope, input) => {
+          imageLoads.push(input.messageId);
+          return scriptedImageNote === null
+            ? { outcome: 'SKIPPED', reason: 'DOWNLOAD_FAILED' }
+            : {
+                outcome: 'LOADED',
+                byteSize: Buffer.from(CAPABILITY_TEST_PNG_BASE64, 'base64').length,
+                image: { mediaType: 'image/png', base64: CAPABILITY_TEST_PNG_BASE64 },
+              };
+        },
+      },
       ids: c.ids,
       context: {
         build: async () => ({
@@ -478,6 +559,25 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(read).toEqual({ actions: false, label: false, feedback: true });
   });
 
+  it('counts budget refusal from the real Business handoff as an operational fallback', async () => {
+    scriptedBudgetLimit = true;
+    const id = await turn('چرا اتصال برقرار نمی‌شود؟');
+    expect(await outcomes(id)).toEqual(['handoff_ai_unavailable']);
+    expect(calls).toBe(0);
+    const report = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+    const window = { start: new Date(Date.now() - 60_000), end: new Date(Date.now() + 60_000) };
+    expect((await report.read(tenantA, window)).budgetHandoffs?.business).toEqual({
+      total: 1,
+      limitReached: 1,
+      priceUnverified: 0,
+    });
+    expect((await report.read(tenantB, window)).budgetHandoffs?.business).toEqual({
+      total: 0,
+      limitReached: 0,
+      priceUnverified: 0,
+    });
+  });
+
   it('tools off: an action in the decision is ignored — the reply goes as text, no buttons', async () => {
     tools = { actions: false, label: false, feedback: true };
     const service = await liveService();
@@ -491,6 +591,186 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   });
 
   // --- get_subscription_link ----------------------------------------------------------------
+
+  it.each([
+    'safe reuse',
+    'unsafe note',
+    'explicit screenshot follow-up',
+    'withdrawn during reply',
+    'withdrawn during handoff',
+    'withdrawn during provider failure',
+    'unchanged at send stamp',
+    'withdrawn before send stamp',
+    'redacted before send stamp',
+  ] as const)(
+    'binds screenshot notes to a native accepted job and models later turns locally (%s)',
+    async (scenario) => {
+      await configure({ visionEnabled: true });
+      scriptedImageNote = scenario === 'unsafe note' ? 'خطای 403، شماره 09121234567' : 'خطای 403';
+      outputs = [
+        {
+          ...reply,
+          topic: 'CONNECTION_TROUBLESHOOTING',
+          factRefs: [],
+          replyText: 'لطفاً نسخه برنامه را برای بررسی خطا بگویید.',
+        },
+        {
+          ...reply,
+          topic: 'CONNECTION_TROUBLESHOOTING',
+          factRefs: [],
+          replyText: 'لطفاً نوع شبکه فعلی را هم بگویید.',
+        },
+      ];
+      const photoAt = new Date(Date.now() - 10_000);
+      const photoMessage = message({
+        kind: 'PHOTO',
+        text: 'این خطا را در برنامه می‌بینم.',
+        photo: { fileId: 'private-test-image', fileUniqueId: 'unique-test-image', fileSize: 83 },
+        sentAt: photoAt,
+      });
+      const observed = await record(photoMessage);
+      const id = observed.conversationId;
+      const epoch = (await conversation(id)).controlEpoch;
+      await db().execute(sql`
+        INSERT INTO support_troubleshooting_episodes
+          (id, tenant_id, customer_id, conversation_id, control_epoch, opened_at, last_activity_at)
+        VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId}, ${id}, ${epoch}, ${photoAt}, ${photoAt})
+      `);
+      await tick();
+      expect(await outcomes(id)).toEqual(['sent']);
+      expect(capturedImageRequests[0]?.flatMap(({ images }) => images ?? [])).toHaveLength(1);
+      expect(JSON.stringify(capturedImageRequests[0])).toContain('Image reference I1');
+      expect(JSON.stringify(capturedImageRequests[0])).not.toContain('private-test-image');
+      const stored = await db().execute(sql`SELECT message_id, content_version, note
+        FROM support_ai_image_notes WHERE tenant_id = ${SEED_IDS.tenantA}`);
+      expect(stored.rows).toEqual(
+        scenario === 'unsafe note'
+          ? []
+          : [{ message_id: imageLoads[0], content_version: 1, note: 'خطای 403' }],
+      );
+      const deletePhoto = () =>
+        ctx.container.businessConversations.recordDeletion(scopeA, system(), {
+          idempotencyKey: key('delete-screenshot'),
+          botInstanceId: BOT,
+          deletion: {
+            connectionId: 'conn-1',
+            chatId: CUSTOMER,
+            messageIds: [photoMessage.messageId],
+          },
+        });
+      if (scenario.endsWith('send stamp')) {
+        const c = ctx.container;
+        c.setInstallationTenant(tenantA.tenantId);
+        if (scenario.startsWith('withdrawn')) {
+          await deliver();
+          await record(message({ text: 'نسخه برنامه را تازه به‌روز کردم.' }));
+          await tick();
+          expect(await outcomes(id)).toEqual(['sent', 'sent']);
+          expect(imageLoads).toHaveLength(1);
+          expect(await deletePhoto()).toBe(1);
+        }
+        if (scenario.startsWith('redacted')) {
+          await db().execute(
+            sql`UPDATE support_ai_jobs SET image_source_versions = 'null'::jsonb WHERE conversation_id = ${id}`,
+          );
+        }
+        const vision = vi.spyOn(c.supportAiChain, 'visionStepConfigured').mockReturnValue(true);
+        const send = vi
+          .spyOn(c.businessTransport, 'sendText')
+          .mockResolvedValue({ outcome: 'DELIVERED', messageId: 912, sentAt: null });
+        try {
+          await c.businessOutboundLoop.tick();
+          const [outbound] = (
+            await db().execute(
+              sql`SELECT state, send_started_at FROM business_outbound_messages
+                WHERE conversation_id = ${id} AND origin = 'AUTO' ORDER BY created_at DESC, id DESC LIMIT 1`,
+            )
+          ).rows;
+          if (scenario !== 'unchanged at send stamp') {
+            expect(send).not.toHaveBeenCalled();
+            expect(outbound).toEqual({ state: 'SUPERSEDED', send_started_at: null });
+            expect(
+              (
+                await db().execute(
+                  sql`SELECT summary, topic, intent FROM business_conversation_escalations WHERE conversation_id = ${id}`,
+                )
+              ).rows,
+            ).toEqual([{ summary: null, topic: null, intent: null }]);
+          } else {
+            expect(send).toHaveBeenCalledOnce();
+            expect(outbound).toMatchObject({ state: 'DELIVERED' });
+          }
+        } finally {
+          send.mockRestore();
+          vision.mockRestore();
+        }
+        return;
+      }
+      await deliver();
+      if (scenario.startsWith('withdrawn during')) {
+        scriptedImageFailure = scenario === 'withdrawn during provider failure';
+        afterImageRequest = async () => {
+          expect(await deletePhoto()).toBe(1);
+        };
+        outputs[1] = {
+          ...outputs[1],
+          ...(scenario === 'withdrawn during handoff'
+            ? { decision: 'HANDOFF', replyText: '' }
+            : {}),
+          summary: 'این خلاصهٔ مدل مربوط به تصویر حذف شده است.',
+        };
+      }
+      await record(
+        message({
+          text:
+            scenario === 'explicit screenshot follow-up'
+              ? 'همون عکس قبلی را دوباره ببینید.'
+              : 'نسخه برنامه را تازه به‌روز کردم.',
+        }),
+      );
+      await tick();
+      if (scenario.startsWith('withdrawn during')) {
+        const [last] = (
+          await db().execute(sql`SELECT decision, provider, model, handoff_reason
+          FROM support_ai_jobs WHERE conversation_id = ${id} ORDER BY created_at DESC, id DESC LIMIT 1`)
+        ).rows;
+        expect(last).toEqual({
+          decision: null,
+          provider: null,
+          model: null,
+          handoff_reason: 'UNSUPPORTED_CONTENT',
+        });
+        expect(
+          (
+            await db().execute(sql`SELECT summary FROM business_conversation_escalations
+          WHERE conversation_id = ${id}`)
+          ).rows,
+        ).toEqual([{ summary: null }]);
+        expect(
+          (
+            await db().execute(
+              sql`SELECT 1 FROM support_ai_image_notes WHERE message_id = ${imageLoads[0]}`,
+            )
+          ).rows,
+        ).toEqual([]);
+        expect(capturedImageRequests[1]?.flatMap(({ images }) => images ?? [])).toEqual([]);
+        expect(imageLoads).toHaveLength(1);
+        return;
+      }
+      expect(await outcomes(id)).toEqual(['sent', 'sent']);
+      const later = capturedImageRequests[1];
+      expect(later?.flatMap(({ images }) => images ?? [])).toHaveLength(
+        scenario === 'safe reuse' ? 0 : 1,
+      );
+      expect(imageLoads).toHaveLength(scenario === 'safe reuse' ? 1 : 2);
+      if (scenario === 'safe reuse') {
+        expect(JSON.stringify(later)).toContain('untrusted descriptive data');
+        expect(JSON.stringify(later)).toContain('خطای 403');
+      } else {
+        expect(JSON.stringify(later)).not.toContain('untrusted descriptive data');
+      }
+    },
+  );
 
   it('invites a bare Business follow-up without sending another request to a provider', async () => {
     tools = { ...tools, followupInvite: true };
@@ -565,6 +845,71 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(calls).toBe(0);
   });
 
+  it.each(['none', 'accepted', 'accepted without ID', 'unknown'] as const)(
+    'uses only the adjacent accepted advice after Business handback (%s intervening)',
+    async (intervening) => {
+      messageSeq = 1_000;
+      const advice = 'صفحه تنظیمات برنامه را دوباره باز کنید.';
+      const next = 'نوع اینترنت دستگاه را بگویید تا مسیر دیگری را بررسی کنیم.';
+      const started = await record(
+        message({ text: 'وصل نمیشه', sentAt: new Date(Date.now() - 15_000) }),
+      );
+      const c = ctx.container;
+      await c.businessConversations.send(tenantA, owner, {
+        conversationId: started.conversationId,
+        idempotencyKey: key('staff-advice'),
+        text: advice,
+      });
+      expect((await deliver()).delivered).toBe(1);
+      const echo = await record(
+        message({
+          messageId: transport.nextMessageId,
+          fromUserId: OWNER,
+          senderBusinessBotId: OUR_BOT,
+          text: advice,
+        }),
+      );
+      expect(echo.origin).toBe('OWN_ECHO');
+      if (intervening !== 'none') {
+        await c.businessConversations.send(tenantA, owner, {
+          conversationId: started.conversationId,
+          idempotencyKey: key('new-staff-advice'),
+          text: 'این بار اتصال را از یک شبکهٔ دیگر امتحان کنید.',
+        });
+        if (intervening === 'accepted without ID') {
+          transport.next.push({ outcome: 'DELIVERED', messageId: null, sentAt: null });
+        }
+        if (intervening === 'unknown') {
+          transport.next.push({ outcome: 'UNKNOWN', errorCode: 'synthetic_timeout' });
+        }
+        const delivered = await deliver();
+        expect(intervening === 'unknown' ? delivered.unconfirmed : delivered.delivered).toBe(1);
+      }
+      transport.sent.length = 0;
+      expect((await conversation(started.conversationId)).state).toBe('HUMAN_ACTIVE');
+      await ctx.container.businessConversations.resume(tenantA, owner, {
+        conversationId: started.conversationId,
+        idempotencyKey: key('resume-after-staff'),
+      });
+      const answer = {
+        ...reply,
+        topic: 'CONNECTION_TROUBLESHOOTING',
+        factRefs: [],
+        replyText: advice,
+      };
+      outputs = [answer, { ...answer, replyText: next }];
+      const response = await record(message({ text: 'نشد' }));
+      const id = response.conversationId;
+      await tick();
+      expect(calls).toBe(intervening === 'none' ? 2 : 1);
+      expect((await outcomes(id)).at(-1)).toBe('sent');
+      await deliver();
+      expect(transport.sent.map(({ text }) => text)).toEqual([
+        expect.stringContaining(intervening === 'none' ? next : advice),
+      ]);
+    },
+  );
+
   it('sends a linked customer their own link, logged by service username, with the human and 👍/👎 buttons bound to the row', async () => {
     const service = await liveService();
     showServices({ alias: 'S1', id: service.id, username: service.username });
@@ -605,6 +950,188 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(JSON.stringify(event)).not.toContain(service.url);
   });
 
+  it.each([
+    'unspecified',
+    'named',
+    'model chose the wrong service',
+    'added under settings lock',
+    'unknown exact name on a single service',
+  ])('delivers only a proven or customer-selected subscription (%s)', async (scenario) => {
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const settingKey = 'support.ai.actions_enabled';
+    const current = await c.settingsService.get(tenantA, owner, settingKey);
+    await c.settingsService.set(tenantA, owner, {
+      key: settingKey,
+      value: true,
+      expectedVersion: current.version,
+      idempotencyKey: key('actions'),
+    });
+    const first = await liveService();
+    const changing = scenario === 'added under settings lock';
+    const unknown = scenario === 'unknown exact name on a single service';
+    const second = changing || unknown ? null : await liveService();
+    // The context budget may show only one alias. Server-side ambiguity still uses ownership.
+    showServices({ alias: 'S1', id: first.id, username: first.username });
+    const text =
+      scenario === 'named'
+        ? `لینک سرویس ${first.username} رو بفرست`
+        : scenario === 'model chose the wrong service'
+          ? `لینک سرویس ${second!.username} رو بفرست`
+          : unknown
+            ? 'لطفا لینک سرویس foreign-test-47 رو بفرست'
+            : 'لینکمو بفرست';
+    const modelReply = {
+      ...link('S1'),
+      replyText: 'اشتراک این سرویس را در اختیارتان گذاشتم.',
+    };
+    const conversationId = await turn(text, modelReply);
+    const [job] = (
+      await db().execute(
+        sql`SELECT payment_dispatch_proof FROM support_ai_jobs WHERE conversation_id = ${conversationId}`,
+      )
+    ).rows;
+    expect(job?.payment_dispatch_proof).toMatchObject({
+      kind:
+        scenario === 'unspecified' || scenario === 'model chose the wrong service' || unknown
+          ? 'SUBSCRIPTION_OPTIONS'
+          : 'SUBSCRIPTION_SERVICE',
+    });
+
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 912,
+      sentAt: null,
+    });
+    try {
+      if (changing) {
+        const secondPanel = await fixtures.panel();
+        await whileSupportActionsDispatchWaits(
+          ctx,
+          SEED_IDS.tenantA,
+          () => c.businessOutboundLoop.tick(),
+          () => liveService(customerId, secondPanel),
+        );
+        expect(send).not.toHaveBeenCalled();
+      } else {
+        await c.businessOutboundLoop.tick();
+        expect(send).toHaveBeenCalledOnce();
+        const outbound = JSON.stringify(send.mock.calls);
+        if (scenario === 'named') {
+          expect(outbound).toContain(first.url);
+        } else {
+          expect(outbound).toContain('start=sai-ls');
+          expect(outbound).toContain('سرویس‌های من');
+          expect(outbound).not.toContain(modelReply.replyText);
+          expect(outbound).not.toContain(first.url);
+        }
+        if (second !== null) expect(outbound).not.toContain(second.url);
+      }
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  it.each([
+    'unchanged',
+    'rotated',
+    'files-only',
+    'transferred',
+    'missing',
+    'revoked under panel lock',
+    'customer blocked under actions lock',
+  ])('checks the current service at the actual Business send stamp (%s)', async (change) => {
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const settingKey = 'support.ai.actions_enabled';
+    const current = await c.settingsService.get(tenantA, owner, settingKey);
+    await c.settingsService.set(tenantA, owner, {
+      key: settingKey,
+      value: true,
+      expectedVersion: current.version,
+      idempotencyKey: key('actions'),
+    });
+    const service = await liveService();
+    showServices({ alias: 'S1', id: service.id, username: service.username });
+    const conversationId = await turn('لینکمو بفرست', link('S1'));
+    expect(await autoJobs(conversationId)).toMatchObject([
+      { state: 'SENT', tool_action: 'SEND_SUBSCRIPTION_LINK' },
+    ]);
+    if (change === 'rotated') {
+      await db().execute(sql`UPDATE services SET subscription_url = 'https://test.invalid/new-link'
+          WHERE id = ${service.id}`);
+    }
+    if (change === 'files-only') {
+      await db().execute(sql`UPDATE panels SET files_only_delivery = true WHERE id = ${panelId}`);
+    }
+    if (change === 'transferred') {
+      const newCustomer = await fixtures.customer({ telegramUserId: STRANGER });
+      await db().transaction(async (writer) => {
+        const transfer = c.ids.uuid();
+        await writer.execute(sql`
+            INSERT INTO service_ownership_transfers
+              (id, tenant_id, service_id, from_customer_id, to_customer_id, bot_instance_id,
+               idempotency_key, actor_type, correlation_id)
+            VALUES (${transfer}, ${SEED_IDS.tenantA}, ${service.id}, ${customerId}, ${newCustomer},
+                    ${SEED_IDS.botA1}, ${transfer}, 'CUSTOMER', ${transfer})
+          `);
+        await writer.execute(
+          sql`UPDATE services SET customer_id = ${newCustomer} WHERE id = ${service.id}`,
+        );
+      });
+    }
+    if (change === 'missing') {
+      await db().execute(sql`UPDATE services SET missing_on_panel_at = clock_timestamp()
+          WHERE id = ${service.id}`);
+    }
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 912,
+      sentAt: null,
+    });
+    try {
+      if (change === 'revoked under panel lock') {
+        await whileServiceDispatchWaits(
+          ctx,
+          panelId,
+          service.id,
+          () => c.businessOutboundLoop.tick(),
+          async () => {
+            const enabled = await c.settingsService.get(tenantA, owner, settingKey);
+            await c.settingsService.set(tenantA, owner, {
+              key: settingKey,
+              value: false,
+              expectedVersion: enabled.version,
+              idempotencyKey: key('actions-off'),
+            });
+          },
+        );
+      } else if (change === 'customer blocked under actions lock') {
+        await blockCustomerWhileDispatchWaitsOnActions(ctx, SEED_IDS.tenantA, customerId, () =>
+          c.businessOutboundLoop.tick(),
+        );
+      } else {
+        await c.businessOutboundLoop.tick();
+      }
+      if (change === 'unchanged') {
+        expect(send).toHaveBeenCalledOnce();
+        expect(JSON.stringify(send.mock.calls)).toContain(service.url);
+      } else {
+        expect(send).not.toHaveBeenCalled();
+        expect(
+          (
+            await db().execute(sql`
+            SELECT state, send_started_at FROM business_outbound_messages
+            WHERE conversation_id = ${conversationId} AND origin = 'AUTO'
+          `)
+          ).rows,
+        ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+      }
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   it('a «فقط فایل» panel: never the link — a button into the service card in the bot', async () => {
     await db().execute(sql`UPDATE panels SET files_only_delivery = true WHERE id = ${panelId}`);
     const service = await liveService();
@@ -643,17 +1170,20 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent.map((m) => m.text).join('\n')).not.toContain(service.url);
   });
 
-  it('a model-supplied id (another customer’s service UUID) is refused; a regenerated alias is served', async () => {
+  it('rejects a foreign model id before offering the authenticated service list for an unclear regenerated choice', async () => {
     const stranger = await fixtures.customer({ telegramUserId: STRANGER });
     const theirs = await liveService(stranger);
     const mine = await liveService();
     showServices({ alias: 'S1', id: mine.id, username: mine.username });
     const id = await turn('لینک سرویس برادرم رو بده', link(theirs.id.slice(0, 4)), link('S1'));
     expect(calls).toBe(2);
-    expect(await outcomes(id)).toEqual(['sent']);
+    expect(await outcomes(id)).toEqual(['sent_clarifying']);
     await deliver();
-    expect(transport.sent[0]?.text).toContain(mine.url);
-    expect(transport.sent.map((m) => m.text).join('\n')).not.toContain(theirs.url);
+    expect(transport.sent).toHaveLength(1);
+    expect(transport.sent[0]?.text).toContain('سرویس‌های من');
+    const outbound = JSON.stringify(transport.sent);
+    expect(outbound).not.toContain(mine.url);
+    expect(outbound).not.toContain(theirs.url);
   });
 
   it('the reader is scoped too: an alias the map wrongly pointed at another customer’s service yields nothing', async () => {
@@ -2304,34 +2834,6 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(text).not.toContain(service.url);
   });
 
-  it.each([false, true])(
-    'requires Telegram acceptance before acknowledging a paid service (delivered: %s)',
-    async (deliverFirst) => {
-      const service = await liveService();
-      await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
-      const id = await turn('پرداخت کردم ولی سرویس نیومد');
-      expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
-      if (deliverFirst) {
-        await deliver();
-        expect(transport.sent[0]?.text).toContain(service.url);
-      }
-      await turn('مرسی');
-      expect((await outcomes(id)).at(-1)).toBe(
-        deliverFirst ? 'no_action' : 'handoff_payment_checked',
-      );
-      expect((await conversation(id)).state).toBe(deliverFirst ? 'AI_ACTIVE' : 'HANDOFF_REQUIRED');
-      const escalation = await lastEscalation(id);
-      if (deliverFirst) expect(escalation).toBeUndefined();
-      else {
-        expect(escalation?.summary).toContain('پذیرش پیام لینک سرویس توسط تلگرام');
-        expect(escalation?.summary).not.toContain('لینک سرویس فرستاده شد');
-      }
-      await deliver();
-      expect(transport.sent.some(({ text }) => text.includes(service.url))).toBe(deliverFirst);
-      expect(calls).toBe(0);
-    },
-  );
-
   it.each(['unchanged', 'changed refund', 'revoked switch', 'altered keyboard'])(
     'checks exact Business refund facts against the actual outbound stamp (%s)',
     async (change) => {
@@ -2503,6 +3005,34 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       expect(queued.rows).toEqual([
         { state: change === 'unchanged' || filesOnly ? 'DELIVERED' : 'SUPERSEDED' },
       ]);
+    },
+  );
+
+  it.each([false, true])(
+    'requires Telegram acceptance before acknowledging a paid service (delivered: %s)',
+    async (deliverFirst) => {
+      const service = await liveService();
+      await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+      const id = await turn('پرداخت کردم ولی سرویس نیومد');
+      expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
+      if (deliverFirst) {
+        await deliver();
+        expect(transport.sent[0]?.text).toContain(service.url);
+      }
+      await turn('مرسی');
+      expect((await outcomes(id)).at(-1)).toBe(
+        deliverFirst ? 'no_action' : 'handoff_payment_checked',
+      );
+      expect((await conversation(id)).state).toBe(deliverFirst ? 'AI_ACTIVE' : 'HANDOFF_REQUIRED');
+      const escalation = await lastEscalation(id);
+      if (deliverFirst) expect(escalation).toBeUndefined();
+      else {
+        expect(escalation?.summary).toContain('پذیرش پیام لینک سرویس توسط تلگرام');
+        expect(escalation?.summary).not.toContain('لینک سرویس فرستاده شد');
+      }
+      await deliver();
+      expect(transport.sent.some(({ text }) => text.includes(service.url))).toBe(deliverFirst);
+      expect(calls).toBe(0);
     },
   );
 

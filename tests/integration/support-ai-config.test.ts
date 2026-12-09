@@ -26,6 +26,7 @@ import {
   DrizzleSupportAiCredentialStore,
   DrizzleSupportAiRunRecorder,
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
+import { DrizzleSupportAiPriceRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-price.repository';
 import { DrizzleOperationalConditionReader } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-event.reader';
 import {
   SEED_IDS,
@@ -385,6 +386,38 @@ describe('the support AI configuration (TB4)', () => {
     });
   });
 
+  it('releases an unused claim without undoing a provider failure recorded at the same clock instant', async () => {
+    await service.setCredential(tenantA, owner, 'ZAI', {
+      idempotencyKey: key('probe'),
+      apiKey: KEY,
+    });
+    const now = new Date();
+    const keySetAt = (await store.read(tenantA, 'ZAI'))!.keySetAt;
+    for (let index = 0; index < 3; index += 1)
+      await store.recordResult(tenantA, 'ZAI', keySetAt, 'TRANSIENT_FAILURE', now);
+    const initial = (await store.states(tenantA)).find((row) => row.provider === 'ZAI')!;
+    const previous = { trip: initial.trippedUntil!, failures: initial.consecutiveFailures };
+    const claimedAt = new Date(previous.trip.getTime() + 1);
+    expect(await store.claimProbe(tenantA, 'ZAI', keySetAt, claimedAt, previous)).toBe(true);
+    await store.releaseUnusedProbe(tenantA, 'ZAI', keySetAt, claimedAt, previous);
+    expect(
+      (await store.states(tenantA)).find((row) => row.provider === 'ZAI')?.trippedUntil,
+    ).toEqual(previous.trip);
+    expect(await store.claimProbe(tenantA, 'ZAI', keySetAt, claimedAt, previous)).toBe(true);
+    const failure = await store.recordResult(
+      tenantA,
+      'ZAI',
+      keySetAt,
+      'TRANSIENT_FAILURE',
+      claimedAt,
+    );
+    await store.releaseUnusedProbe(tenantA, 'ZAI', keySetAt, claimedAt, previous);
+    expect((await store.states(tenantA)).find((row) => row.provider === 'ZAI')).toMatchObject(
+      failure!,
+    );
+    expect(failure?.consecutiveFailures).toBe(previous.failures + 1);
+  });
+
   it('appends a price version only through the audited installation owner path', async () => {
     const c = ctx.container;
     c.setInstallationTenant(tenantA.tenantId);
@@ -450,7 +483,16 @@ describe('the support AI configuration (TB4)', () => {
     ).rejects.toMatchObject({
       kind: 'VALIDATION',
     });
+    const previousPrices = (await c.supportAiPricing.list(tenantA, owner)).rows;
+    const requestedNow = c.clock.now();
+    await expect(
+      c.supportAiPricing.put(tenantA, owner, {
+        ...command,
+        effectiveFrom: new Date(requestedNow.getTime() + 10_000).toISOString(),
+      }),
+    ).rejects.toMatchObject({ kind: 'VALIDATION' });
     const first = await c.supportAiPricing.put(tenantA, owner, command);
+    expect(Date.parse(first.effectiveFrom)).toBeGreaterThanOrEqual(requestedNow.getTime() + 30_000);
     expect(first).toMatchObject({ provider: 'ANTHROPIC', model: 'claude-fixture', rates });
     await expect(c.supportAiPricing.put(tenantA, owner, command)).resolves.toEqual(first);
     const future = new Date(c.clock.now().getTime() + 86_400_000).toISOString();
@@ -461,7 +503,10 @@ describe('the support AI configuration (TB4)', () => {
       rates: { ...rates, inputMicrosPerMillion: '3000000' },
     });
     expect(next.id).not.toBe(first.id);
-    expect(await c.supportAiPricing.list(tenantA, owner)).toEqual({ rows: [next, first] });
+    const published = (await c.supportAiPricing.list(tenantA, owner)).rows;
+    const appendedIds = new Set([next.id, first.id]);
+    expect(published.filter(({ id }) => appendedIds.has(id))).toEqual([next, first]);
+    expect(published.filter(({ id }) => !appendedIds.has(id))).toEqual(previousPrices);
     const audit = await c.database.db.execute(sql`
       SELECT count(*)::int AS n FROM audit_logs
       WHERE action = 'support_ai.price.append' AND result = 'SUCCESS'
@@ -472,6 +517,48 @@ describe('the support AI configuration (TB4)', () => {
         (SELECT count(*) FROM audit_logs WHERE after::text LIKE ${'%' + KEY + '%'})::int AS audit
     `);
     expect(leaked.rows).toEqual([{ rates: 0, audit: 0 }]);
+  });
+
+  it('rejects a reviewed rate that lost its activation window before commit', async () => {
+    const c = ctx.container;
+    const rates = new DrizzleSupportAiPriceRepository(c.database.db);
+    const model = 'fixture-commit-delay';
+    const id = c.ids.uuid();
+    const command = {
+      provider: 'OPENAI' as const,
+      idempotencyKey: key('price'),
+      model,
+      imageInputTokens: null,
+      audioMicrosPerMinute: null,
+      longPrompt: null,
+      rates: {
+        inputMicrosPerMillion: '1000',
+        outputMicrosPerMillion: '5000',
+        cachedInputMicrosPerMillion: null,
+        cacheWriteMicrosPerMillion: null,
+        cacheWriteFiveMinuteMicrosPerMillion: null,
+        cacheWriteOneHourMicrosPerMillion: null,
+      },
+    };
+    // Start just beyond the commit floor and hold the transaction open after the INSERT.
+    const effectiveFrom = new Date(Date.now() + 16_000);
+    let inserted = false;
+    await expect(
+      c.uow.run(tenantA, async (tx) => {
+        expect(await rates.append(tx, id, effectiveFrom, command)).toMatchObject({ id });
+        inserted = true;
+        await tx.tx.execute(
+          sql`SELECT pg_sleep(greatest(0, extract(epoch FROM (${effectiveFrom.toISOString()}::timestamptz - clock_timestamp())) - 14))`,
+        );
+      }),
+    ).rejects.toMatchObject({
+      cause: { code: '23514', constraint: 'support_ai_price_activation_window' },
+    });
+    expect(inserted).toBe(true);
+    const after = await c.database.db.execute(
+      sql`SELECT id FROM support_ai_model_prices WHERE id = ${id}`,
+    );
+    expect(after.rows).toEqual([]);
   });
 
   it('records a telemetry row for a connection test, with no prompt and no key', async () => {
@@ -1155,11 +1242,12 @@ describe('the support AI configuration (TB4)', () => {
     });
     const read = await store.read(tenantA, 'OPENAI');
     const now = new Date();
+    const previous = { trip: new Date(now.getTime() - 1_000), failures: 3 };
     await ctx.container.database.db.execute(
-      sql`UPDATE support_ai_provider_credentials SET consecutive_failures = 3, tripped_until = ${new Date(now.getTime() - 1_000).toISOString()}::timestamptz`,
+      sql`UPDATE support_ai_provider_credentials SET consecutive_failures = ${previous.failures}, tripped_until = ${previous.trip.toISOString()}::timestamptz`,
     );
-    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now)).toBe(true);
-    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now)).toBe(false);
+    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now, previous)).toBe(true);
+    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now, previous)).toBe(false);
   });
 
   it('sends two concurrent calls after the window to the provider once', async () => {

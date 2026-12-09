@@ -63,6 +63,7 @@ export interface SupportTranscriptLine {
   readonly kind: BusinessMessageKind;
   readonly text: string | null;
   readonly sentAt: Date;
+  readonly contentVersion?: number;
 }
 
 export interface TranscriptMessageInput extends Omit<SupportTranscriptLine, 'author'> {
@@ -132,6 +133,7 @@ export function mergeTranscript(
         kind: message.kind,
         text: message.text,
         sentAt: message.sentAt,
+        ...(message.contentVersion === undefined ? {} : { contentVersion: message.contentVersion }),
       },
       rank: 0,
     });

@@ -1,4 +1,18 @@
-import { and, count, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  sql,
+} from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import {
   SUPPORT_AI_BREAKER_OPEN_MS,
   SUPPORT_AI_BREAKER_THRESHOLD,
@@ -117,9 +131,10 @@ export class DrizzleSupportAiCredentialStore {
     scope: ScopeContext,
     provider: SupportAiProvider,
     tx?: TransactionScope,
+    lock = false,
   ): Promise<SupportAiReadCredential | null> {
     const tenantId = requireTenantId(scope);
-    const [row] = await exec(this.db, tx)
+    const query = exec(this.db, tx)
       .select({
         id: supportAiProviderCredentials.id,
         ciphertext: supportAiProviderCredentials.apiKeyCiphertext,
@@ -135,6 +150,7 @@ export class DrizzleSupportAiCredentialStore {
         ),
       )
       .limit(1);
+    const [row] = await (lock && tx !== undefined ? query.for('share') : query);
     if (row === undefined) return null;
     const apiKey = this.cipher.decrypt(
       { keyId: row.keyId, ciphertext: row.ciphertext },
@@ -361,6 +377,7 @@ export class DrizzleSupportAiCredentialStore {
     provider: SupportAiProvider,
     keySetAt: Date,
     now: Date,
+    expected: { readonly trip: Date; readonly failures: number },
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.db
@@ -374,10 +391,36 @@ export class DrizzleSupportAiCredentialStore {
           sameKey(tenantId, provider, keySetAt),
           isNotNull(supportAiProviderCredentials.trippedUntil),
           lte(supportAiProviderCredentials.trippedUntil, now),
+          eq(supportAiProviderCredentials.trippedUntil, expected.trip),
+          eq(supportAiProviderCredentials.consecutiveFailures, expected.failures),
         ),
       )
       .returning({ id: supportAiProviderCredentials.id });
     return rows.length > 0;
+  }
+
+  /** Undo an unused probe if this exact key and breaker claim still own the row. */
+  async releaseUnusedProbe(
+    scope: ScopeContext,
+    provider: SupportAiProvider,
+    keySetAt: Date,
+    claimedAt: Date,
+    previous: { readonly trip: Date; readonly failures: number },
+  ): Promise<void> {
+    await this.db
+      .update(supportAiProviderCredentials)
+      .set({ trippedUntil: previous.trip })
+      .where(
+        and(
+          sameKey(requireTenantId(scope), provider, keySetAt),
+          eq(supportAiProviderCredentials.updatedAt, claimedAt),
+          eq(supportAiProviderCredentials.consecutiveFailures, previous.failures),
+          eq(
+            supportAiProviderCredentials.trippedUntil,
+            new Date(claimedAt.getTime() + SUPPORT_AI_BREAKER_OPEN_MS),
+          ),
+        ),
+      );
   }
 
   /**
@@ -464,13 +507,14 @@ export interface StoredSupportAiConfig {
 export class DrizzleSupportAiConfigRepository {
   constructor(private readonly db: Database) {}
 
-  async get(scope: ScopeContext, tx?: unknown): Promise<StoredSupportAiConfig> {
+  async get(scope: ScopeContext, tx?: unknown, lock = false): Promise<StoredSupportAiConfig> {
     const tenantId = requireTenantId(scope);
-    const [row] = await exec(this.db, tx)
+    const query = exec(this.db, tx)
       .select()
       .from(supportAiConfigs)
       .where(eq(supportAiConfigs.tenantId, tenantId))
       .limit(1);
+    const [row] = await (lock && tx !== undefined ? query.for('share') : query);
     if (row === undefined) {
       return {
         config: SUPPORT_AI_DEFAULT_CONFIG,
@@ -601,27 +645,7 @@ export class DrizzleSupportAiRunRecorder {
     const estimatedCostMicros =
       price === null || run.usageDetail == null
         ? null
-        : estimatedTokenCostMicros(run.usageDetail, {
-            ...price,
-            longPrompt:
-              price.longPromptThreshold === null ||
-              price.longInputMicrosPerMillion === null ||
-              price.longOutputMicrosPerMillion === null
-                ? null
-                : {
-                    thresholdTokens: price.longPromptThreshold,
-                    rates: {
-                      inputMicrosPerMillion: price.longInputMicrosPerMillion,
-                      outputMicrosPerMillion: price.longOutputMicrosPerMillion,
-                      cachedInputMicrosPerMillion: price.longCachedInputMicrosPerMillion,
-                      cacheWriteMicrosPerMillion: price.longCacheWriteMicrosPerMillion,
-                      cacheWriteFiveMinuteMicrosPerMillion:
-                        price.longCacheWriteFiveMinuteMicrosPerMillion,
-                      cacheWriteOneHourMicrosPerMillion:
-                        price.longCacheWriteOneHourMicrosPerMillion,
-                    },
-                  },
-          });
+        : estimatedTokenCostMicros(run.usageDetail, priceRatesOf(price));
     await this.db.insert(supportAiRuns).values({
       id: run.id,
       tenantId,
@@ -662,6 +686,46 @@ export class DrizzleSupportAiRunRecorder {
       failureCode: run.failureCode?.slice(0, 200) ?? null,
       createdAt: run.now,
     });
+  }
+
+  async runtimeBudgetPrice(scope: ScopeContext, step: SupportAiProviderStep, at: Date) {
+    requireTenantId(scope);
+    const prices = supportAiModelPrices;
+    const future = alias(prices, 'next_support_ai_rate');
+    const nextEffectiveFrom = this.db
+      .select({ effectiveFrom: future.effectiveFrom })
+      .from(future)
+      .where(
+        and(
+          eq(future.provider, step.provider),
+          eq(future.model, step.model),
+          gt(future.effectiveFrom, at),
+        ),
+      )
+      .orderBy(asc(future.effectiveFrom))
+      .limit(1);
+    const [window] = await this.db
+      .select({
+        price: prices,
+        validUntil: sql<Date | null>`(${nextEffectiveFrom})`.mapWith(prices.effectiveFrom),
+      })
+      .from(prices)
+      .where(
+        and(
+          eq(prices.provider, step.provider),
+          eq(prices.model, step.model),
+          lte(prices.effectiveFrom, at),
+        ),
+      )
+      .orderBy(desc(prices.effectiveFrom))
+      .limit(1);
+    return window === undefined
+      ? null
+      : {
+          id: window.price.id,
+          rate: priceRatesOf(window.price),
+          validUntil: window.validUntil,
+        };
   }
 
   private async priceFor(provider: SupportAiProvider, model: string, callStartedAt: Date) {
@@ -774,4 +838,26 @@ export class DrizzleSupportAiRunRecorder {
       pricedCalls: row.pricedCalls,
     }));
   }
+}
+
+function priceRatesOf(price: typeof supportAiModelPrices.$inferSelect) {
+  return {
+    ...price,
+    longPrompt:
+      price.longPromptThreshold === null ||
+      price.longInputMicrosPerMillion === null ||
+      price.longOutputMicrosPerMillion === null
+        ? null
+        : {
+            thresholdTokens: price.longPromptThreshold,
+            rates: {
+              inputMicrosPerMillion: price.longInputMicrosPerMillion,
+              outputMicrosPerMillion: price.longOutputMicrosPerMillion,
+              cachedInputMicrosPerMillion: price.longCachedInputMicrosPerMillion,
+              cacheWriteMicrosPerMillion: price.longCacheWriteMicrosPerMillion,
+              cacheWriteFiveMinuteMicrosPerMillion: price.longCacheWriteFiveMinuteMicrosPerMillion,
+              cacheWriteOneHourMicrosPerMillion: price.longCacheWriteOneHourMicrosPerMillion,
+            },
+          },
+  };
 }

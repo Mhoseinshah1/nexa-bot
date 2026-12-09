@@ -1328,6 +1328,8 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   /* Phase 4 PR-3: the support AI's tools, deep links, check-before-handoff and buttons. */
   'bot.support.ai_subscription_link':
     '{icon:link} لینک اشتراک سرویس {service}:\n{link}\n\nاین لینک را در برنامهٔ اتصال وارد کنید. لطفاً آن را در اختیار کس دیگری نگذارید.',
+  'bot.support.ai_choose_subscription':
+    'سرویس موردنظرتان را در بخش «سرویس‌های من» انتخاب کنید تا اشتراک همان سرویس را ببینید.',
   'bot.support.ai_files_in_bot':
     'فایل‌های اتصال سرویس {service} فقط از داخل ربات دریافت می‌شوند. با دکمهٔ زیر سرویس را در ربات باز کنید و «فایل‌ها» را بزنید.',
   'bot.support.ai_payment_provisioning_pending': 'سرویس این سفارش هنوز در صف آماده‌سازی است.',

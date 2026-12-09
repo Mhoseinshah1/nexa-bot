@@ -361,6 +361,7 @@ export interface BusinessMessageRepository {
       /** TB6: a PHOTO's largest-size reference; never bytes, never a URL. */
       readonly photo: BusinessPhotoReference | null;
       readonly sentAt: Date;
+      readonly editedAt?: Date | null;
       readonly now: Date;
     },
     tx: unknown,
@@ -436,7 +437,11 @@ export interface BusinessMessageRepository {
    */
   photoReference(
     scope: ScopeContext,
-    input: { readonly conversationId: string; readonly messageId: string },
+    input: {
+      readonly conversationId: string;
+      readonly messageId: string;
+      readonly contentVersion?: number;
+    },
   ): Promise<BusinessPhotoReference | null>;
 
   /**
@@ -715,6 +720,8 @@ export interface AutoReplyModeReader {
 export interface HandoffDetail {
   readonly summary: string | null;
   readonly jobId: string | null;
+  /** Source withdrawal makes any earlier model context from this epoch unsuitable. */
+  readonly excludePriorDecision?: boolean;
   /** Roadmap A5: the deciding AI decision's topic and intent, when the handoff had one. */
   readonly topic?: string | null;
   readonly intent?: string | null;

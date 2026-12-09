@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { SUPPORT_AI_CALLBACK_ACTIONS } from '@nexa/contracts';
 import type {
   BusinessConversationState,
   BusinessHandoffReason,
@@ -17,20 +18,23 @@ import type {
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { SupportAnalyticsFacts, SupportAnalyticsWindow } from '../domain/support-analytics.js';
+import {
+  readTicketBudgetHandoffs,
+  readTicketCohort,
+} from './drizzle-support-ai-ticket.repository.js';
 import { SUPPORT_AI_DRAFT_SUPERSEDED_CODE } from './drizzle-support-ai-job.repository.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 /**
- * TB10 — the support analytics, read (program §46–§47). Seven grouped statements, each
- * TENANT-LEADING and each served by a `(tenant_id, …)` index: the two snapshots by the
- * table's tenant index, the five windowed counts by a `(tenant_id, created_at)` range,
+ * TB10 — the support analytics, read (program §46–§47). Snapshot queries lead with each
+ * table's tenant index. Windowed queries lead with a `(tenant_id, created_at)` range,
  * half-open — `created_at >= start AND created_at < end`.
  *
  * Counts and token sums only. No statement here selects a text column — not a message, a
  * prompt, a draft, a summary or a title — so nothing a customer wrote can leave through
  * this read.
  *
- * ONE SNAPSHOT (PR #205 review, N3). The seven statements run inside one `REPEATABLE READ,
+ * ONE SNAPSHOT (PR #205 review, N3). All statements run inside one `REPEATABLE READ,
  * READ ONLY` transaction, so the page's figures are one observation: a handoff committed
  * between two statements cannot appear in the handoffs by reason and be missing from the
  * conversations by state beside it. Read-only, so it takes no lock and writes nothing.
@@ -76,14 +80,74 @@ export class DrizzleSupportAnalyticsReader {
       outcome: string | null;
       superseded: boolean;
       n: number;
+      budget_limit: number;
+      budget_price_count: number;
+      handoffs: number;
     }>(sql`
       SELECT kind, state, outcome,
              (failure_code IS NOT DISTINCT FROM ${SUPPORT_AI_DRAFT_SUPERSEDED_CODE}) AS superseded,
-             count(*)::int AS n
+             count(*)::int AS n,
+             count(*) FILTER (WHERE kind = 'AUTO_DECISION' AND state = 'FAILED' AND handoff_reason IS NOT NULL)::int AS handoffs,
+             count(*) FILTER (WHERE kind = 'AUTO_DECISION' AND state = 'FAILED' AND handoff_reason IS NOT NULL AND budget_handoff_reason = 'LIMIT_REACHED')::int AS budget_limit,
+             count(*) FILTER (WHERE kind = 'AUTO_DECISION' AND state = 'FAILED' AND handoff_reason IS NOT NULL AND budget_handoff_reason = 'PRICE_UNVERIFIED')::int AS budget_price_count
         FROM support_ai_jobs
        WHERE tenant_id = ${tenantId}::uuid
          AND created_at >= ${start}::timestamptz AND created_at < ${end}::timestamptz
        GROUP BY kind, state, outcome, superseded`);
+    const [businessLatency] = await rows<{
+      queue_eligible: number;
+      queue_measured: number;
+      queue_p50: number | null;
+      queue_p95: number | null;
+      outbound_eligible: number;
+      outbound_measured: number;
+      outbound_p50: number | null;
+      outbound_p95: number | null;
+      offered: number;
+      positive: number;
+      negative: number;
+    }>(sql`
+      WITH samples AS (
+        SELECT (j.kind = 'AUTO_DECISION') AS queue_eligible,
+               CASE WHEN j.kind = 'AUTO_DECISION' AND j.first_claimed_at >= j.due_at
+                    THEN extract(epoch FROM j.first_claimed_at - j.due_at) * 1000 END AS queue_ms,
+               (j.kind = 'AUTO_DECISION' AND j.sent_outbound_id IS NOT NULL) AS outbound_eligible,
+               CASE WHEN o.state = 'DELIVERED' AND o.telegram_message_id IS NOT NULL
+                         AND o.resolved_at >= j.ready_at
+                    THEN extract(epoch FROM o.resolved_at - j.ready_at) * 1000 END AS outbound_ms,
+               o.id AS outbound_id,
+               o.feedback,
+               (o.state = 'DELIVERED' AND o.telegram_message_id IS NOT NULL
+                 AND o.resolved_at <= transaction_timestamp()
+                 AND o.control_epoch = j.control_epoch AND j.state = 'SENT'
+                 AND j.outcome IN ('sent', 'sent_payment_delivered')
+                 AND o.buttons @> jsonb_build_array(jsonb_build_array(
+                   jsonb_build_object('callbackData', ${'sai:' + SUPPORT_AI_CALLBACK_ACTIONS.yes + ':'} || o.id::text)
+                 ))
+                 AND o.buttons @> jsonb_build_array(jsonb_build_array(
+                   jsonb_build_object('callbackData', ${'sai:' + SUPPORT_AI_CALLBACK_ACTIONS.no + ':'} || o.id::text)
+                 ))) AS feedback_offered
+          FROM support_ai_jobs j
+          LEFT JOIN business_outbound_messages o ON o.tenant_id = j.tenant_id
+           AND o.id = j.sent_outbound_id AND o.conversation_id = j.conversation_id
+           AND o.origin = 'AUTO' AND j.kind = 'AUTO_DECISION'
+         WHERE j.tenant_id = ${tenantId}::uuid
+           AND j.created_at >= ${start}::timestamptz AND j.created_at < ${end}::timestamptz
+      )
+      SELECT count(*) FILTER (WHERE queue_eligible)::int AS queue_eligible,
+             count(queue_ms)::int AS queue_measured,
+             percentile_cont(0.5) WITHIN GROUP (ORDER BY queue_ms) AS queue_p50,
+             percentile_cont(0.95) WITHIN GROUP (ORDER BY queue_ms) AS queue_p95,
+             count(*) FILTER (WHERE outbound_eligible)::int AS outbound_eligible,
+             count(outbound_ms)::int AS outbound_measured,
+             percentile_cont(0.5) WITHIN GROUP (ORDER BY outbound_ms) AS outbound_p50,
+             percentile_cont(0.95) WITHIN GROUP (ORDER BY outbound_ms) AS outbound_p95,
+             count(DISTINCT outbound_id) FILTER (WHERE feedback_offered)::int AS offered,
+             count(DISTINCT outbound_id) FILTER (WHERE feedback_offered AND feedback = 'UP')::int AS positive,
+             count(DISTINCT outbound_id) FILTER (WHERE feedback_offered AND feedback = 'DOWN')::int AS negative
+        FROM samples`);
+    const ticketOutcomes = await readTicketCohort(q, tenantId, start, end);
+    const ticketBudgetHandoffs = await readTicketBudgetHandoffs(q, tenantId, start, end);
     const runs = await rows<{
       provider: string;
       outcome: string;
@@ -143,6 +207,41 @@ export class DrizzleSupportAnalyticsReader {
         superseded: row.superseded === true,
         count: Number(row.n),
       })),
+      ...(businessLatency === undefined
+        ? {}
+        : {
+            businessFeedback: {
+              offered: businessLatency.offered,
+              positive: businessLatency.positive,
+              negative: businessLatency.negative,
+            },
+            businessLatency: {
+              queue: {
+                eligible: businessLatency.queue_eligible,
+                measured: businessLatency.queue_measured,
+                p50Ms: roundOptional(businessLatency.queue_p50),
+                p95Ms: roundOptional(businessLatency.queue_p95),
+              },
+              outbound: {
+                eligible: businessLatency.outbound_eligible,
+                measured: businessLatency.outbound_measured,
+                p50Ms: roundOptional(businessLatency.outbound_p50),
+                p95Ms: roundOptional(businessLatency.outbound_p95),
+              },
+            },
+          }),
+      ticketOutcomes,
+      budgetHandoffs: {
+        business: jobs.reduce(
+          (totals, row) => ({
+            total: totals.total + row.handoffs,
+            limitReached: totals.limitReached + row.budget_limit,
+            priceUnverified: totals.priceUnverified + row.budget_price_count,
+          }),
+          { total: 0, limitReached: 0, priceUnverified: 0 },
+        ),
+        ticket: ticketBudgetHandoffs,
+      },
       runs: runs.map((row) => ({
         provider: row.provider as SupportAiProvider,
         outcome: row.outcome as SupportAiOutcomeKind,
@@ -171,3 +270,6 @@ export class DrizzleSupportAnalyticsReader {
     };
   }
 }
+
+const roundOptional = (value: number | null): number | null =>
+  value === null ? null : Math.round(value);

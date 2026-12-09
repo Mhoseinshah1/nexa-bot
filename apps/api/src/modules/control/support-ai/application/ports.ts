@@ -25,6 +25,8 @@ export interface SupportAiMessage {
 }
 
 export interface SupportAiRequest {
+  /** Requested only by the explicitly configured layered prompt route. */
+  readonly cacheLayeredSystem?: boolean;
   readonly model: string;
   /** The fixed system policy and the bounded context. Customer text never goes here. */
   readonly system: string;
@@ -43,12 +45,17 @@ export interface SupportAiRequest {
 export interface SupportAiAdapter {
   readonly provider: SupportAiProvider;
   readonly capabilities: SupportAiCapabilities;
-  generate(credential: SupportAiCredential, request: SupportAiRequest): Promise<SupportAiOutcome>;
+  generate(
+    credential: SupportAiCredential,
+    request: SupportAiRequest,
+    signal?: AbortSignal,
+  ): Promise<SupportAiOutcome>;
   /** The cheapest authenticated call the provider offers. Never a customer's data. */
   testConnection(
     credential: SupportAiCredential,
     model: string,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<SupportAiOutcome>;
 }
 
@@ -82,6 +89,10 @@ export type SupportImageLoad =
 export interface SupportImageSource {
   load(
     scope: ScopeContext,
-    input: { readonly conversationId: string; readonly messageId: string },
+    input: {
+      readonly conversationId: string;
+      readonly messageId: string;
+      readonly contentVersion?: number;
+    },
   ): Promise<SupportImageLoad>;
 }

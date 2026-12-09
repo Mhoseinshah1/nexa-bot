@@ -93,6 +93,12 @@ export class BusinessChatsController {
   ): Promise<BusinessChatDetailResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const found = await this.container.businessConversations.detail(scope, actor, conversationId);
+    const troubleshooting = await this.container.supportTroubleshootingView.read(
+      scope,
+      actor,
+      'BUSINESS',
+      conversationId,
+    );
     const summary = toSummary(found.item);
     // Why the AI failed, beside each handoff an automatic job made (classes, never text).
     const aiFailures = await this.container.supportAssist.failureDiagnostics(
@@ -102,6 +108,7 @@ export class BusinessChatsController {
       ),
     );
     return {
+      ...troubleshooting,
       conversation: {
         ...summary,
         controlEpoch: found.item.conversation.controlEpoch,

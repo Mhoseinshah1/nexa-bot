@@ -1,3 +1,4 @@
+import { SupportTroubleshootingView } from './support-troubleshooting-view';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -739,6 +740,19 @@ function ConversationView({
       : []),
   ];
   const rows = [
+    ...(data.troubleshooting === undefined
+      ? []
+      : [
+          {
+            key: 'troubleshooting',
+            main: (
+              <SupportTroubleshootingView
+                evidence={data.troubleshooting}
+                account={data.troubleshootingAccount}
+              />
+            ),
+          },
+        ]),
     ...(mayAssist || data.escalations.length > 0
       ? [
           {

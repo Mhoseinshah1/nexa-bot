@@ -61,7 +61,12 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
       readonly db: Database;
       /** R11 A4: «فقط فایل، بدون لینک ساب» — the one reader every link-showing place asks. */
       readonly filesOnly: {
-        isFilesOnly(scope: TenantContext, panelId: string, tx?: unknown): Promise<boolean>;
+        isFilesOnly(
+          scope: TenantContext,
+          panelId: string,
+          tx?: unknown,
+          lock?: boolean,
+        ): Promise<boolean>;
       };
       readonly trials: {
         eligibleForSupportOffer(scope: TenantContext, customerId: UserId): Promise<boolean>;
@@ -73,31 +78,83 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
     },
   ) {}
 
+  async needsSubscriptionChoice(
+    scope: ScopeContext,
+    customerId: string,
+    proposedServiceId: string,
+    referenceDigest: string | null,
+    tx?: unknown,
+    lock = false,
+  ): Promise<boolean> {
+    if (lock && tx === undefined) return true;
+    const visible = () =>
+      this.executor(tx)
+        .select({
+          id: services.id,
+          state: services.state,
+          referenceMatches:
+            referenceDigest === null
+              ? sql<boolean>`false`
+              : sql<boolean>`encode(sha256(convert_to(lower(${services.providerUsername}), 'UTF8')), 'hex') = ${referenceDigest}
+                OR encode(sha256(convert_to(lower(${services.code}), 'UTF8')), 'hex') = ${referenceDigest}`,
+        })
+        .from(services)
+        .where(
+          and(eq(services.tenantId, requireTenantId(scope)), eq(services.customerId, customerId)),
+        )
+        .orderBy(services.id)
+        .limit(17);
+    const candidates = await visible();
+    // Large owned lists are always picked in the bot, which already supports pagination.
+    if (candidates.length > 16) return true;
+    const current = lock ? await visible().for('share', { skipLocked: true }) : candidates;
+    if (current.length !== candidates.length) return true;
+    const matching = current.filter(
+      ({ state, referenceMatches }) =>
+        state !== 'TERMINATED' && (referenceDigest === null || referenceMatches),
+    );
+    return matching.length !== 1 || matching[0]?.id !== proposedServiceId;
+  }
+
   async subscriptionOf(
     scope: ScopeContext,
     customerId: string,
     serviceId: string,
     tx?: unknown,
+    lock = false,
   ): ReturnType<SupportAiToolReader['subscriptionOf']> {
     const tenantId = requireTenantId(scope);
-    const [row] = await this.executor(tx)
-      .select({
-        username: services.providerUsername,
-        panelId: services.panelId,
-        state: services.state,
-        link: services.subscriptionUrl,
-      })
-      .from(services)
-      .where(
-        and(
-          eq(services.tenantId, tenantId),
-          eq(services.id, serviceId),
-          eq(services.customerId, customerId),
-        ),
-      )
-      .limit(1);
-    if (row === undefined) return null;
-    const filesOnly = await this.deps.filesOnly.isFilesOnly(tenantOf(scope), row.panelId, tx);
+    const owned = (panelId?: string) =>
+      this.executor(tx)
+        .select({
+          username: services.providerUsername,
+          panelId: services.panelId,
+          state: services.state,
+          missingOnPanelAt: services.missingOnPanelAt,
+          link: services.subscriptionUrl,
+        })
+        .from(services)
+        .where(
+          and(
+            eq(services.tenantId, tenantId),
+            eq(services.id, serviceId),
+            eq(services.customerId, customerId),
+            panelId === undefined ? undefined : eq(services.panelId, panelId),
+          ),
+        )
+        .limit(1);
+    const [initial] = await owned();
+    if (initial === undefined || initial.missingOnPanelAt !== null) return null;
+    // Provisioning holds the panel before the service row. Use that order at
+    // the send stamp, and refuse a service that moved to another panel.
+    const filesOnly = await this.deps.filesOnly.isFilesOnly(
+      tenantOf(scope),
+      initial.panelId,
+      tx,
+      lock,
+    );
+    const [row] = lock && tx !== undefined ? await owned(initial.panelId).for('share') : [initial];
+    if (row === undefined || row.missingOnPanelAt !== null) return null;
     const deliverable =
       (DELIVERABLE_STATES as readonly string[]).includes(row.state) && row.link !== null;
     return {
@@ -379,14 +436,14 @@ export const SUPPORT_AI_FEEDBACK_ENABLED_KEY = 'support.ai.feedback_enabled' sat
 export class SettingsSupportAiToolSettings implements SupportAiToolSettings {
   constructor(
     private readonly settings: {
-      valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown): Promise<T>;
+      valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown, lock?: boolean): Promise<T>;
     },
   ) {}
 
-  async read(scope: ScopeContext, tx?: unknown) {
+  async read(scope: ScopeContext, tx?: unknown, lockActions = false) {
     const [actions, label, feedback, followupInvite, paymentSelection, paymentDispatchChecks] =
       await Promise.all([
-        this.settings.valueOf<boolean>(scope, SUPPORT_AI_ACTIONS_ENABLED_KEY, tx),
+        this.settings.valueOf<boolean>(scope, SUPPORT_AI_ACTIONS_ENABLED_KEY, tx, lockActions),
         this.settings.valueOf<boolean>(scope, SUPPORT_AI_LABEL_ENABLED_KEY, tx),
         this.settings.valueOf<boolean>(scope, SUPPORT_AI_FEEDBACK_ENABLED_KEY, tx),
         this.settings.valueOf<boolean>(scope, 'support.ai.followup_invite_enabled', tx),

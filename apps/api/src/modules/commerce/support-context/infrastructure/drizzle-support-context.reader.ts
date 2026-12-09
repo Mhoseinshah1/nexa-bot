@@ -27,7 +27,6 @@ import type {
   SupportContextReader,
   SupportIncidentFact,
   SupportOrderFact,
-  SupportPaymentFact,
   SupportServiceCardFact,
 } from '../application/ports.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
@@ -60,8 +59,8 @@ export function underReviewCondition(): SQL {
 /**
  * TB3's customer-scoped reads, in PostgreSQL. One statement each; the tenant AND the
  * customer in every WHERE; newest first; bounded. Each SELECT names its columns, so a
- * column the payload does not carry is never even fetched — a payment's `reference`,
- * `external_reference` and notes, an order's quote and discount code.
+ * Payment references are kept in a memory-only reader for provider egress redaction.
+ * Notes, order quotes and discount codes are never fetched here.
  */
 @ScopeBound()
 export class DrizzleSupportContextReader implements SupportContextReader {
@@ -140,6 +139,7 @@ export class DrizzleSupportContextReader implements SupportContextReader {
      * panel username) counts whatever its age. Absent: every one, as before.
      */
     scoping?: { readonly since: Date; readonly serviceLabels: readonly string[] },
+    lockCustomer = false,
   ): Promise<{
     readonly identityLinked: boolean;
     readonly customerBlocked: boolean;
@@ -154,10 +154,10 @@ export class DrizzleSupportContextReader implements SupportContextReader {
       hasUnreconciledService: false,
       unreconciledCited: false,
     };
-    if (customerId === null) return none;
+    if (customerId === null || (lockCustomer && tx === undefined)) return none;
     const tenantId = requireTenantId(scope);
     const executor: Executor = (tx as TransactionScope | undefined)?.tx ?? this.db;
-    const [row] = await executor
+    const query = executor
       .select({
         status: customers.status,
         underReview: sql<boolean>`EXISTS (
@@ -181,6 +181,11 @@ export class DrizzleSupportContextReader implements SupportContextReader {
       })
       .from(customers)
       .where(and(eq(customers.tenantId, tenantId), eq(customers.id, customerId)));
+    // Pin membership through the send stamp. FOR UPDATE excludes new service references;
+    // SKIP LOCKED refuses an ongoing customer writer without reversing a commerce lock.
+    const [row] = await (lockCustomer
+      ? query.for('update', { of: customers, skipLocked: true })
+      : query);
     if (row === undefined) return none;
     return {
       identityLinked: true,
@@ -196,13 +201,16 @@ export class DrizzleSupportContextReader implements SupportContextReader {
     customerId: UserId,
     limit: number,
     reviewSince?: Date,
-  ): Promise<{ readonly items: readonly SupportPaymentFact[]; readonly anyUnderReview: boolean }> {
+  ): ReturnType<SupportContextReader['recentPayments']> {
     const tenantId = requireTenantId(scope);
     const underReview = underReviewCondition();
     const owned = and(eq(payments.tenantId, tenantId), eq(payments.customerId, customerId));
     const recent = this.db
       .select({
         id: payments.id,
+        code: payments.code,
+        reference: payments.reference,
+        externalReference: payments.externalReference,
         amountMinor: payments.amount,
         currency: payments.currency,
         method: payments.method,
@@ -234,6 +242,9 @@ export class DrizzleSupportContextReader implements SupportContextReader {
       )
       .limit(1);
     const [rows, anyRows] = await Promise.all([recent, flagged]);
+    const privateReferences = rows.flatMap(({ code, reference, externalReference }) =>
+      [code, reference, externalReference].filter((value): value is string => value !== null),
+    );
     return {
       items: rows.map((row) => ({
         id: row.id,
@@ -247,6 +258,7 @@ export class DrizzleSupportContextReader implements SupportContextReader {
         confirmedAt: row.confirmedAt,
       })),
       anyUnderReview: anyRows.length > 0,
+      ...(privateReferences.length === 0 ? {} : { protectedValues: () => privateReferences }),
     };
   }
 

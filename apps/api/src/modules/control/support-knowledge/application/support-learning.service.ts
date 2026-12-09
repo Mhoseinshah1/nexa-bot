@@ -1,10 +1,16 @@
 import {
+  assistantDispatchCanWrite,
+  assistantDispatchEnded,
+} from '../../support-ai/application/support-ai-attempt-capacity.js';
+import {
   SUPPORT_KNOWLEDGE_ERROR_CODES,
   SUPPORT_LEARNING_CONVERSATION_WINDOW_HOURS,
   SUPPORT_LEARNING_EXTRACTION_JSON_SCHEMA,
   SUPPORT_LEARNING_MAX_JOBS_PER_HOUR,
+  SUPPORT_KNOWLEDGE_LIMITS,
   SUPPORT_LEARNING_TEXT_RETENTION_DAYS,
   errors,
+  isSystemContext,
   supportLearningExtractionSchema,
   supportLearningProposeRequestSchema,
   type ActorContext,
@@ -40,8 +46,11 @@ import type {
   HandbackLearningTrigger,
 } from '../../../commerce/business-chats/application/ports.js';
 import type { SupportAiChain } from '../../support-ai/application/support-ai-chain.js';
+import { screenProviderText } from '../../support-ai/domain/provider-egress.js';
+import type { SupportContextBuilder } from '../../../commerce/support-context/application/support-context.builder.js';
 import type { DrizzleSupportAiConfigRepository } from '../../support-ai/infrastructure/drizzle-support-ai.repository.js';
 import { findDuplicate, normalizeTitle, titleKeys } from '../domain/dedupe.js';
+import { learningComparison } from '../domain/learning-comparison.js';
 import { learningSystemPrompt, learningUserMessage } from '../domain/learning-prompt.js';
 import { scrubSensitive } from '../domain/scrubber.js';
 import { normalizePersian } from '../../../commerce/support-context/domain/persian-text.js';
@@ -71,7 +80,8 @@ export interface SupportLearningServiceDeps {
   readonly repository: DrizzleSupportKnowledgeRepository;
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
   readonly chain: Pick<SupportAiChain, 'generate'>;
-  readonly conversations: Pick<BusinessConversationRepository, 'findById'>;
+  readonly privacy: Pick<SupportContextBuilder, 'protectedValuesForCustomer'>;
+  readonly conversations: Pick<BusinessConversationRepository, 'findById' | 'lockById'>;
   /** The transcript, and (D8) a message the owner typed, proposed as a source. */
   readonly messages: Pick<BusinessMessageRepository, 'recent' | 'findById'>;
   readonly outbound: Pick<BusinessOutboundRepository, 'findById' | 'recent' | 'deliveredSince'>;
@@ -509,21 +519,42 @@ export class SupportLearningService implements HandbackLearningTrigger {
   /** One pass over due learning jobs. Called by the `assistant` role's loop. */
   async runDue(
     scope: ScopeContext,
-    input: { readonly now: Date; readonly leaseUntil: Date; readonly limit: number },
+    input: {
+      readonly now: Date;
+      readonly leaseUntil: Date;
+      readonly limit: number;
+      readonly stop?: AbortSignal;
+    },
   ): Promise<Record<string, number>> {
+    const interrupted = () => input.stop?.aborted === true || assistantDispatchEnded();
+    if (interrupted()) return {};
     // Claimed in a transaction that checks scope activity (docs/conventions.md, "Refusing is
     // not ending"): a stopped tenant's learning jobs are not leased, counted or produced, and
     // are left exactly as they are.
     const claimed = await this.deps.uow.run(scope, async (tx) => {
-      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return [];
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx)) || interrupted()) return [];
       return this.deps.repository.claimDue(scope, input.now, input.leaseUntil, input.limit, tx);
     });
     const counts: Record<string, number> = {};
     for (const job of claimed) {
-      const outcome =
-        job.attempts > SUPPORT_LEARNING_MAX_ATTEMPTS
-          ? await this.finish(scope, job.id, 'FAILED', 'attempts_exhausted')
-          : await this.produce(scope, job);
+      let outcome: LearningRunResult = 'gone';
+      try {
+        if (!interrupted()) {
+          outcome =
+            job.attempts > SUPPORT_LEARNING_MAX_ATTEMPTS
+              ? await this.finish(scope, job, 'FAILED', 'attempts_exhausted')
+              : await this.produce(scope, job);
+        }
+      } catch (error) {
+        if (!(error instanceof JobGone) && !interrupted()) throw error;
+      } finally {
+        if (interrupted()) {
+          await this.deps.uow.run(scope, async (tx) => {
+            if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return;
+            await this.deps.repository.releaseInterruptedLearningClaim(scope, job, tx);
+          });
+        }
+      }
       const label = `learning_${outcome}`;
       counts[label] = (counts[label] ?? 0) + 1;
     }
@@ -545,24 +576,48 @@ export class SupportLearningService implements HandbackLearningTrigger {
    * the outcome recorded, or `gone` when the job was resolved elsewhere meanwhile.
    */
   async produce(scope: ScopeContext, job: LearningJobRecord): Promise<LearningRunResult> {
-    const { config } = await this.deps.configs.get(scope);
-    if (config.mode === 'OFF') return this.finish(scope, job.id, 'DONE', 'dropped_mode');
-
-    const reply = await this.loadSource(
-      scope,
-      job.conversationId,
+    if (isSystemContext(scope)) {
+      throw errors.internal('support_ai.scope', 'Support learning needs a tenant scope.');
+    }
+    if (assistantDispatchEnded()) return 'gone';
+    // Inbound delivery takes this same lock before linking a customer and writing their message.
+    // Capture the source and transcript while the identity they belong to cannot change.
+    const reference: LearningSourceRefInput =
       job.sourceMessageId !== null
         ? { kind: 'MESSAGE', id: job.sourceMessageId }
-        : { kind: 'OUTBOUND', id: job.sourceOutboundId ?? '' },
-    );
-    if (reply === null) return this.finish(scope, job.id, 'DONE', 'dropped_source');
-    // The decision to send a transcript to a provider is business work: checked in a
-    // transaction first, and a stopped tenant's job is left untouched.
-    const active = await this.deps.uow.run(scope, (tx) =>
-      this.deps.scopeActivity.scopeIsActive(scope, tx),
-    );
-    if (!active) return 'inactive';
-    const transcript = await readSupportTranscript(this.deps, scope, job.conversationId);
+        : { kind: 'OUTBOUND', id: job.sourceOutboundId ?? '' };
+    const snapshot = await this.deps.uow.run(scope, async (tx) => {
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'inactive' as const;
+      const { config } = await this.deps.configs.get(scope, tx);
+      if (config.mode === 'OFF') return 'dropped_mode' as const;
+      const conversation = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+      if (conversation === null) return 'dropped_source' as const;
+      const reply = await this.loadSource(scope, conversation.id, reference, tx);
+      if (reply === null) return 'dropped_source' as const;
+      const transcript = await readSupportTranscript(
+        this.deps,
+        scope,
+        conversation.id,
+        undefined,
+        tx,
+      );
+      return { reply, transcript, customerId: conversation.customerId };
+    });
+    if (assistantDispatchEnded()) return 'gone';
+    if (snapshot === 'inactive') return snapshot;
+    if (typeof snapshot === 'string') return this.finish(scope, job, 'DONE', snapshot);
+    const { reply, transcript, customerId } = snapshot;
+    const protectedValues = await this.deps.privacy.protectedValuesForCustomer(scope, customerId);
+    const validateSource = async (tx: TransactionScope) => {
+      const current = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+      if (current === null || current.customerId !== customerId) return false;
+      const source = await this.loadSource(scope, current.id, reference, tx);
+      return (
+        source?.text === reply.text &&
+        source.authorAdminId === reply.authorAdminId &&
+        source.assisted === reply.assisted
+      );
+    };
     const message = learningUserMessage({
       transcript: transcript.map((line) => ({
         side: line.origin === 'INBOUND' ? 'customer' : 'support',
@@ -571,6 +626,19 @@ export class SupportLearningService implements HandbackLearningTrigger {
       reply: reply.text,
     });
     const result = await this.deps.chain.generate(scope, {
+      protectedValues: () => protectedValues,
+      recheckAutoJob: (authorize) =>
+        this.deps.uow.run(scope, async (tx) => {
+          if (assistantDispatchEnded()) return 'GONE';
+          if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE';
+          if (!(await validateSource(tx))) return 'GONE';
+          const expiresAt = await this.deps.repository.lockLearningClaim(scope, job, tx);
+          if (expiresAt === null || expiresAt <= this.deps.clock.now()) return 'GONE';
+          const stop = await authorize?.(tx);
+          if (stop != null) return stop;
+          if (!(await assistantDispatchCanWrite(tx))) return 'GONE';
+          return expiresAt <= this.deps.clock.now() ? 'GONE' : null;
+        }),
       operation: 'LEARNING_EXTRACT',
       conversationId: job.conversationId,
       request: {
@@ -581,22 +649,30 @@ export class SupportLearningService implements HandbackLearningTrigger {
         maxOutputTokens: 3_000,
       },
     });
+    if (result.autoJobStop === 'INACTIVE') return 'inactive';
+    if (result.autoJobStop === 'GONE') return 'gone';
     if (result.outcome.outcome !== 'OK' || result.step === null) {
       const invalid =
         result.outcome.outcome === 'INVALID_OUTPUT' ||
         result.outcome.outcome === 'REFUSED_BY_PROVIDER';
-      return this.finish(scope, job.id, 'FAILED', invalid ? 'output_invalid' : 'ai_unavailable');
+      return this.finish(scope, job, 'FAILED', invalid ? 'output_invalid' : 'ai_unavailable');
     }
     const parsed = supportLearningExtractionSchema.safeParse(result.outcome.output);
-    if (!parsed.success) return this.finish(scope, job.id, 'FAILED', 'output_invalid');
+    if (!parsed.success) return this.finish(scope, job, 'FAILED', 'output_invalid');
     const proposal = parsed.data;
-    if (proposal.proposal === 'NONE') return this.finish(scope, job.id, 'DONE', 'declined');
+    if (proposal.proposal === 'NONE') return this.finish(scope, job, 'DONE', 'declined');
 
     // The second scrub: over everything the model wrote, the rationale included.
-    const title = scrubSensitive(proposal.title.trim());
-    const bodyText = scrubSensitive(proposal.body.trim());
-    const rationale = scrubSensitive(proposal.rationale.trim());
-    const tags = proposal.tags.map((tag) => scrubSensitive(tag.trim()));
+    const redact = (value: string) => {
+      const text = value.trim();
+      const screened = screenProviderText(text, protectedValues);
+      // Provider normalization is for detection. Keep the approved Persian rendering intact.
+      return screened.detected ? screened : scrubSensitive(text);
+    };
+    const title = redact(proposal.title);
+    const bodyText = redact(proposal.body);
+    const rationale = redact(proposal.rationale);
+    const tags = proposal.tags.map(redact);
     const kinds = [
       ...new Set([
         ...title.kinds,
@@ -606,28 +682,39 @@ export class SupportLearningService implements HandbackLearningTrigger {
       ]),
     ];
     const normalizedTitle = normalizeTitle(title.text);
-    if (normalizedTitle.length === 0) return this.finish(scope, job.id, 'FAILED', 'output_invalid');
+    if (normalizedTitle.length === 0) return this.finish(scope, job, 'FAILED', 'output_invalid');
 
     const at = this.deps.clock.now().toISOString();
     const source: LearningSourceRef =
       reply.kind === 'OUTBOUND'
         ? { conversationId: job.conversationId, outboundId: reply.id, at }
         : { conversationId: job.conversationId, messageId: reply.id, at };
-    const recent = await this.deps.repository.recentTitles(scope, SUPPORT_LEARNING_DEDUPE_WINDOW);
+    const rejected = kinds.length > 0;
+    const recent = rejected
+      ? []
+      : await this.deps.repository.recentDedupeCandidates(scope, SUPPORT_LEARNING_DEDUPE_WINDOW);
     // Phase 4 PR-2: a merge only into a PENDING candidate. The same lesson APPROVED before makes
     // this one «جایگزین پاسخ تأییدشده» — a new candidate naming the article it would replace —
     // and a REJECTED one is never matched (the reviewer's decision was about that text).
-    const duplicate = findDuplicate(
-      titleKeys(title.text),
-      recent.filter((row) => row.state === 'PENDING'),
-    );
+    const pending = recent.filter((row) => row.state === 'PENDING');
+    const titleDuplicate = findDuplicate(titleKeys(title.text), pending);
     const approvedTwin =
-      duplicate === null
+      titleDuplicate === null
         ? findDuplicate(
             titleKeys(title.text),
             recent.filter((row) => row.state === 'APPROVED' && row.articleId !== null),
           )
         : null;
+    // Preserve case, punctuation, words and ordering. Lexical overlap is reviewer advice only.
+    const bodyKey = bodyText.text.normalize('NFC').trim();
+    const bodyDuplicate =
+      titleDuplicate === null && approvedTwin === null && bodyKey.length > 0
+        ? pending.find(
+            (row) =>
+              row.category === proposal.category && row.body?.normalize('NFC').trim() === bodyKey,
+          )
+        : undefined;
+    const duplicateId = titleDuplicate?.id ?? bodyDuplicate?.id ?? null;
     const replaces =
       approvedTwin === null || approvedTwin.articleId === null
         ? null
@@ -638,21 +725,55 @@ export class SupportLearningService implements HandbackLearningTrigger {
         // Refusing is not ending (docs/conventions.md): a tenant stopped during the call
         // writes nothing, and its job is left QUEUED under its lease.
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'inactive';
+        if (!(await validateSource(tx))) return 'gone';
+        const expiry = await this.deps.repository.lockLearningClaim(scope, job, tx);
+        if (expiry === null || expiry <= this.deps.clock.now()) return 'gone';
         let replacesNow = replaces;
-        if (duplicate !== null) {
+        if (duplicateId !== null) {
           // Review of PR #367: the merge is conditional on the candidate still being PENDING.
-          if (await this.deps.repository.mergeSource(scope, duplicate.id, source, now, tx)) {
-            return this.finishIn(scope, job.id, 'DONE', 'merged', duplicate.id, now, tx);
+          const expectedBody =
+            bodyDuplicate?.body == null
+              ? undefined
+              : {
+                  body: bodyDuplicate.body,
+                  cutoff: new Date(
+                    now.getTime() - SUPPORT_LEARNING_TEXT_RETENTION_DAYS * 86_400_000,
+                  ),
+                };
+          if (
+            await this.deps.repository.mergeSource(
+              scope,
+              duplicateId,
+              source,
+              now,
+              tx,
+              expectedBody,
+            )
+          ) {
+            return this.finishIn(scope, job.id, 'DONE', 'merged', duplicateId, now, tx);
           }
-          // A reviewer decided it between the read and now: the lesson is its own candidate —
-          // the replacement of the article an approval published, or new after a rejection.
-          const decided = await this.deps.repository.findCandidate(scope, duplicate.id, tx);
-          replacesNow =
-            decided !== null && decided.state === 'APPROVED' && decided.articleId !== null
-              ? await this.replaceableArticle(scope, decided.articleId, tx)
-              : null;
+          // Only the existing title-based review path can propose replacing a published article.
+          if (titleDuplicate !== null) {
+            const decided = await this.deps.repository.findCandidate(scope, duplicateId, tx);
+            replacesNow =
+              decided !== null && decided.state === 'APPROVED' && decided.articleId !== null
+                ? await this.replaceableArticle(scope, decided.articleId, tx)
+                : null;
+          }
         }
-        const rejected = kinds.length > 0;
+        const related = rejected
+          ? null
+          : learningComparison(
+              { body: bodyText.text, category: proposal.category },
+              (
+                await this.deps.repository.listArticles(
+                  scope,
+                  { state: 'APPROVED' },
+                  SUPPORT_KNOWLEDGE_LIMITS.articles,
+                  tx,
+                )
+              ).filter((article) => article.enabled),
+            );
         const inserted = await this.deps.repository.insertCandidate(
           scope,
           {
@@ -672,6 +793,8 @@ export class SupportLearningService implements HandbackLearningTrigger {
             provider: result.step?.provider ?? null,
             model: result.outcome.outcome === 'OK' ? result.outcome.model : null,
             replacesArticleId: rejected ? null : replacesNow,
+            relatedArticleId: related?.articleId ?? null,
+            contradictionFlag: related?.differentApp === true || related?.differentSteps === true,
             assisted: reply.assisted,
             now,
           },
@@ -740,26 +863,30 @@ export class SupportLearningService implements HandbackLearningTrigger {
       tx,
     );
     // Someone else resolved it: roll back whatever this transaction wrote.
-    if (!ok) throw new JobGone();
+    if (!ok || !(await assistantDispatchCanWrite(tx))) throw new JobGone();
     return outcome;
   }
 
   private async finish(
     scope: ScopeContext,
-    jobId: string,
+    job: LearningJobRecord,
     state: 'DONE' | 'FAILED',
     outcome: SupportLearningJobOutcome,
   ): Promise<LearningRunResult> {
     // Every write checks scope activity in its own transaction; a stopped tenant's job is left
     // as it is.
     return this.deps.uow.run(scope, async (tx) => {
+      if (assistantDispatchEnded()) return 'gone';
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'inactive';
+      const expiry = await this.deps.repository.lockLearningClaim(scope, job, tx);
+      if (expiry === null || expiry <= this.deps.clock.now()) return 'gone';
       const ok = await this.deps.repository.finishJob(
         scope,
-        jobId,
+        job.id,
         { state, outcome, now: this.deps.clock.now() },
         tx,
       );
+      if (!(await assistantDispatchCanWrite(tx))) throw new JobGone();
       return ok ? outcome : 'gone';
     });
   }

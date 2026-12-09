@@ -84,13 +84,19 @@ export class DrizzleSettingRepository implements SettingRepository {
     return rows.map(toStored);
   }
 
-  async find(scope: ScopeContext, key: SettingKey, tx?: unknown): Promise<StoredSetting | null> {
+  async find(
+    scope: ScopeContext,
+    key: SettingKey,
+    tx?: unknown,
+    lock = false,
+  ): Promise<StoredSetting | null> {
     const tenantId = requireTenantId(scope);
-    const [row] = await executorOf(this.db, tx)
+    const query = executorOf(this.db, tx)
       .select(SELECTION)
       .from(settingValues)
       .where(and(eq(settingValues.tenantId, tenantId), eq(settingValues.settingKey, key)))
       .limit(1);
+    const [row] = await (lock && tx !== undefined ? query.for('share') : query);
     return row ? toStored(row) : null;
   }
 

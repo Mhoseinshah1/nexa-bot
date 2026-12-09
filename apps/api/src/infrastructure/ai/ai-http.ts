@@ -40,11 +40,15 @@ export async function aiHttpRequest(
     readonly headers: Readonly<Record<string, string>>;
     readonly body?: unknown;
     readonly timeoutMs: number;
+    readonly signal?: AbortSignal;
   },
   doFetch: AiFetch = (url, init) => fetch(url, init),
 ): Promise<AiHttpResult> {
   assertOutsideTransaction('An AI provider call');
+  if (request.signal?.aborted === true) return { kind: 'TIMEOUT' };
   const controller = new AbortController();
+  const cancel = () => controller.abort();
+  request.signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => controller.abort(), request.timeoutMs);
   try {
     let response: Response;
@@ -79,6 +83,7 @@ export async function aiHttpRequest(
     };
   } finally {
     clearTimeout(timer);
+    request.signal?.removeEventListener('abort', cancel);
   }
 }
 

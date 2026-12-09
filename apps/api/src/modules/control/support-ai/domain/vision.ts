@@ -64,6 +64,16 @@ export interface VisionPlan {
   readonly latestInboundImageId: string | null;
 }
 
+/** An explicit reference to an earlier screenshot requires seeing it again. */
+export function refersToPriorSupportImage(text: string | null): boolean {
+  return (
+    text !== null &&
+    /(?:(?:همان|همون) (?:عکس|تصویر|اسکرین)|(?:عکس|تصویر|اسکرین) قبل[یي]|(?:عکس|تصویر|اسکرین)(?:ی|ي) که فرستادم|(?:عکس|تصویر|اسکرین(?: شات)?) (?:را|رو) (?:دوباره )?(?:ببین(?:ید)?|بررسی کن(?:ید)?)|\b(?:(?:same|previous|earlier) (?:screenshot|photo|image)|(?:look at|check|review) (?:the|my|this) (?:screenshot|photo|image))\b)/iu.test(
+      text.normalize('NFKC').replace(/[\s\u200c]+/gu, ' '),
+    )
+  );
+}
+
 /**
  * Which of the transcript's customer images a request may carry.
  *

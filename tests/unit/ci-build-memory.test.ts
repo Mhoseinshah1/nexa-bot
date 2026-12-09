@@ -19,9 +19,10 @@ const compatibility = parse(
   readFileSync(join(root, '.github/workflows/mirza-compatibility.yml'), 'utf8'),
 ) as Workflow;
 const budget = '--max-old-space-size=4096';
+const typecheckBudget = '--max-old-space-size=6144';
 
 describe('the measured Node compilation budget', () => {
-  it('applies a working 4 GiB heap option only to build and typecheck steps', () => {
+  it('limits each measured compiler heap budget to its compilation step', () => {
     expect(workflow.env?.NODE_OPTIONS).toBeUndefined();
     expect(compatibility.env?.NODE_OPTIONS).toBeUndefined();
     const configured: string[] = [];
@@ -29,7 +30,7 @@ describe('the measured Node compilation budget', () => {
       expect(job.env?.NODE_OPTIONS, jobName).toBeUndefined();
       for (const step of job.steps ?? []) {
         if (jobName === 'static' && step.name === 'Typecheck') {
-          expect(step.env?.NODE_OPTIONS).toBe(budget);
+          expect(step.env?.NODE_OPTIONS).toBe(typecheckBudget);
           expect(step.run).toContain('pnpm typecheck');
         } else if (jobName === 'build' && step.name === 'Build all workspaces') {
           expect(step.env?.NODE_OPTIONS).toBe(budget);
@@ -52,8 +53,9 @@ describe('the measured Node compilation budget', () => {
               { env: { ...process.env, NODE_OPTIONS: step.env.NODE_OPTIONS }, encoding: 'utf8' },
             ).trim(),
           );
-          expect(limit).toBeGreaterThanOrEqual(4096);
-          expect(limit).toBeLessThan(4352);
+          const expectedMiB = jobName === 'static' ? 6144 : 4096;
+          expect(limit).toBeGreaterThanOrEqual(expectedMiB);
+          expect(limit).toBeLessThan(expectedMiB + 256);
           expect(step.run).toContain('heapLimitMiB');
           expect(step.run).toContain('constrainedMemoryMiB');
         }

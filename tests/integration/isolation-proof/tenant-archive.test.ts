@@ -91,9 +91,9 @@ function cipherWith(keyId: string): SecretCipher {
 }
 
 function urlFor(database: string, user?: 'nexa_app'): string {
-  const url = new URL(testOwnerDatabaseUrl());
+  const url = new URL(user === 'nexa_app' ? testAppDatabaseUrl() : testOwnerDatabaseUrl());
   url.pathname = `/${database}`;
-  return user === undefined ? url.toString() : testAppDatabaseUrl(url.toString());
+  return url.toString();
 }
 
 async function admin(statement: string): Promise<void> {
@@ -160,6 +160,8 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
   let engine: PostgresTenantArchiveEngine;
   let archivePath: string;
   let paymentProofJobId: string;
+  let imageProofJobId: string;
+  let legacyImageJobId: string;
   const targetName = `nexa_tarc_target_${randomBytes(4).toString('hex')}`;
   let target: { app: DatabaseHandle; owner: DatabaseHandle; cipher: SecretCipher; actor: string };
 
@@ -193,6 +195,7 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       cipher: targetCipher,
       actor,
     };
+    expect(await target.app.scopeEnforcement()).toBe('enforcing');
   }, 600_000);
 
   afterAll(async () => {
@@ -317,16 +320,17 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
     expect(await foreignRows(forged, HOSTED_1)).toEqual(['customers']);
   });
 
-  it('retains tenant job rows without exporting live support payment claims', async () => {
+  it('retains tenant job rows without exporting live support payment, dispatch or image proofs', async () => {
     const id = uuidv7Like();
     paymentProofJobId = id;
     const marker = JSON.stringify({ synthetic: 'archive-live-payment-claim' });
+    const dispatchToken = uuidv7Like();
     const seed = await owner.db.execute(sql`
       INSERT INTO support_ai_ticket_jobs (
         id, tenant_id, ticket_id, trigger_message_id, idempotency_key, due_at,
-        payment_choice, payment_dispatch_proof
+        payment_choice, payment_dispatch_proof, dispatch_claim_token
       )
-      SELECT ${id}, t.tenant_id, t.id, m.id, ${id}, now(), ${marker}::jsonb, ${marker}::jsonb
+      SELECT ${id}, t.tenant_id, t.id, m.id, ${id}, now(), ${marker}::jsonb, ${marker}::jsonb, ${dispatchToken}
       FROM tickets t
       JOIN ticket_messages m ON m.tenant_id = t.tenant_id AND m.ticket_id = t.id
       WHERE t.tenant_id = ${HOSTED_1}
@@ -334,6 +338,43 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       RETURNING id
     `);
     expect(seed.rows).toEqual([{ id }]);
+    imageProofJobId = uuidv7Like();
+    legacyImageJobId = uuidv7Like();
+    const businessId = uuidv7Like();
+    const connectionId = uuidv7Like();
+    const photoId = uuidv7Like();
+    await owner.db.transaction(async (tx) => {
+      await tx.execute(sql`
+        INSERT INTO telegram_business_connections (id, tenant_id, bot_instance_id, connection_id,
+          owner_telegram_user_id, owner_user_chat_id, is_enabled, rights, connected_at, last_confirmed_at)
+        VALUES (${connectionId}, ${HOSTED_1}, ${world.tenants.HOSTED_1.botId}, ${connectionId},
+          '501001', '501001', true, ARRAY['can_reply'], now(), now())
+      `);
+      await tx.execute(sql`
+        INSERT INTO business_conversations (id, tenant_id, bot_instance_id, owner_telegram_user_id,
+          chat_id, connection_row_id, peer_telegram_user_id, control_epoch, customer_id)
+        SELECT ${businessId}, ${HOSTED_1}, ${world.tenants.HOSTED_1.botId}, '501001',
+          c.telegram_user_id, ${connectionId}, c.telegram_user_id, 1, c.id
+        FROM customers c WHERE c.tenant_id = ${HOSTED_1} ORDER BY id LIMIT 1
+      `);
+      await tx.execute(sql`
+        INSERT INTO business_messages (id, tenant_id, conversation_id, telegram_message_id,
+          origin, kind, sent_at, photo_file_id, photo_file_unique_id)
+        VALUES (${photoId}, ${HOSTED_1}, ${businessId}, 1, 'INBOUND', 'PHOTO', now(),
+          'synthetic-photo', 'synthetic-photo-unique')
+      `);
+      await tx.execute(sql`
+        INSERT INTO support_ai_jobs (id, tenant_id, kind, conversation_id, idempotency_key, due_at, state,
+          trigger_telegram_message_id, trigger_content_version, control_epoch, image_source_versions)
+        SELECT variants.id, b.tenant_id, 'AUTO_DECISION', b.id, variants.id::text, now(), variants.state,
+          variants.telegram_id, 1, 1, CASE WHEN variants.telegram_id = 1 THEN
+            jsonb_build_object('customerId', b.customer_id, 'controlEpoch', 1, 'configVersion', 1,
+              'sources', jsonb_build_array(jsonb_build_object('messageId', ${photoId}::uuid, 'contentVersion', 1))) END
+        FROM business_conversations b
+        CROSS JOIN (VALUES (${imageProofJobId}::uuid, 1, 'QUEUED'), (${legacyImageJobId}::uuid, 2, 'DISCARDED')) AS variants(id, telegram_id, state)
+        WHERE b.id = ${businessId}
+      `);
+    });
     const directory = join(root, 'export-volatile');
     await mkdir(directory, { recursive: true });
     const manifest = await exportTenant({
@@ -356,17 +397,29 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
     if (table === undefined || row === undefined)
       throw new Error('Synthetic job was missing from the export.');
     expect(row[table.columns.indexOf('payment_choice')]).toBeNull();
+    expect(row[table.columns.indexOf('dispatch_claim_token')]).toBeNull();
     const projectedProof = row[table.columns.indexOf('payment_dispatch_proof')];
     expect(projectedProof).toBe('null');
     expect(readPaymentDispatchProof(JSON.parse(projectedProof!), false)).toEqual({
       kind: 'INVALID',
     });
     expect(parts.bytes).not.toContain('archive-live-payment-claim');
+    expect(parts.bytes).not.toContain(dispatchToken);
     const unchanged = await owner.db.execute(sql`
-      SELECT payment_choice::text AS proof
+      SELECT payment_choice::text AS proof, dispatch_claim_token
       FROM support_ai_ticket_jobs WHERE id = ${id}
     `);
     expect(unchanged.rows[0]?.['proof']).toContain('archive-live-payment-claim');
+    expect(unchanged.rows[0]?.['dispatch_claim_token']).toBe(dispatchToken);
+    const businessJobs = parts.rows.get('support_ai_jobs');
+    expect(businessJobs?.rows).toHaveLength(2);
+    const columns = businessJobs!.columns;
+    const exportedProof = (jobId: string) =>
+      businessJobs!.rows.find((job) => job[columns.indexOf('id')] === jobId)?.[
+        columns.indexOf('image_source_versions')
+      ];
+    expect(exportedProof(imageProofJobId)).toBe('null');
+    expect(exportedProof(legacyImageJobId)).toBeNull();
   });
 
   it('refuses an export on a connection that bypasses row-level security', async () => {
@@ -402,6 +455,119 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
         migrationsFolder: migrationsFolder(),
       }),
     ).rejects.toMatchObject({ code: TENANT_ARCHIVE_ERROR_CODES.NOT_HOSTED });
+  });
+
+  it('lets the older archiver omit only the reviewed future Support AI catalog tables', async () => {
+    const directory = join(root, 'archive-read-before-write');
+    const marker = 'synthetic-private-screen-description';
+    const archiveKey = randomBytes(32);
+    const exportAt = (path: string) =>
+      exportTenant({
+        app,
+        tenantId: HOSTED_1,
+        installationTenantId: SEED_IDS.tenantA,
+        directory: path,
+        archiveId: 'archive-read-before-write',
+        archiveKeyId: 'archive-read-before-write',
+        createdAt: new Date(),
+        source: { installationId: 'test', release: 'test' },
+        sourceCipher: world.api.container.cipher,
+        archiveCipher: archiveCipher('archive-read-before-write', archiveKey),
+        migrationsFolder: migrationsFolder(),
+      });
+    await mkdir(directory, { recursive: true });
+    const alreadyMigrated = (await readCatalogue(owner.db)).has('support_ai_image_notes');
+    const fixtures: { connectionId: string; conversationId: string; messageId: string }[] = [];
+    if (!alreadyMigrated) {
+      await owner.db.execute(sql`
+        CREATE TABLE support_ai_image_notes (tenant_id uuid NOT NULL, note text NOT NULL);
+        ALTER TABLE support_ai_image_notes ENABLE ROW LEVEL SECURITY;
+        CREATE POLICY test_image_note_tenant ON support_ai_image_notes
+          USING (tenant_id = (SELECT nexa_current_tenant_id()));
+      `);
+    }
+    try {
+      if (alreadyMigrated) {
+        for (const [slot, label] of (['HOSTED_1', 'HOSTED_2'] as const).entries()) {
+          const { botId, tenantId } = world.tenants[label];
+          const { connectionId, conversationId, messageId } = {
+            connectionId: uuidv7Like(),
+            conversationId: uuidv7Like(),
+            messageId: uuidv7Like(),
+          };
+          fixtures.push({ connectionId, conversationId, messageId });
+          const peer = String(77330001 + slot);
+          await owner.db.transaction(async (tx) => {
+            await tx.execute(sql`
+              INSERT INTO telegram_business_connections (id, tenant_id, bot_instance_id, connection_id,
+                owner_telegram_user_id, owner_user_chat_id, is_enabled, rights, connected_at, last_confirmed_at)
+              VALUES (${connectionId}, ${tenantId}, ${botId}, ${connectionId}, '501001', '501001',
+                true, ARRAY['can_reply'], now(), now())
+            `);
+            await tx.execute(sql`
+              INSERT INTO business_conversations (id, tenant_id, bot_instance_id, owner_telegram_user_id,
+                chat_id, connection_row_id, peer_telegram_user_id, control_epoch)
+              VALUES (${conversationId}, ${tenantId}, ${botId}, '501001', ${peer}, ${connectionId}, ${peer}, 1)
+            `);
+            await tx.execute(sql`
+              INSERT INTO business_messages (id, tenant_id, conversation_id, telegram_message_id,
+                origin, kind, sent_at, photo_file_id, photo_file_unique_id)
+              VALUES (${messageId}, ${tenantId}, ${conversationId}, 1, 'INBOUND', 'PHOTO', now(),
+                'synthetic-photo', 'synthetic-photo-unique')
+            `);
+            await tx.execute(sql`
+              INSERT INTO support_ai_image_notes (tenant_id, message_id, content_version, note, provider, model, created_at)
+              VALUES (${tenantId}, ${messageId}, 1, ${slot === 0 ? marker : 'synthetic-other-tenant'},
+                'OPENAI', 'synthetic-model', now())
+            `);
+          });
+        }
+      } else {
+        await owner.db.execute(sql`
+          INSERT INTO support_ai_image_notes (tenant_id, note)
+          VALUES (${HOSTED_1}, ${marker}), (${HOSTED_2}, 'synthetic-other-tenant')
+        `);
+      }
+      const manifest = await exportAt(directory);
+      expect(manifest.tables.some((table) => table.name === 'support_ai_image_notes')).toBe(false);
+      expect(manifest.notExported).toContainEqual({
+        name: 'support_ai_image_notes',
+        rows: 1,
+        reason: expect.any(String),
+      });
+      await writeFile(join(directory, 'manifest.json'), JSON.stringify(manifest));
+      expect((await readdir(join(directory, 'data'))).map((name) => `data/${name}`).sort()).toEqual(
+        manifest.tables.map((table) => table.file).sort(),
+      );
+      expect((await partsOf(directory)).bytes).not.toContain(marker);
+
+      const unknownDirectory = join(root, 'archive-unknown-table');
+      await mkdir(unknownDirectory, { recursive: true });
+      await owner.db.execute(
+        sql`CREATE TABLE support_ai_unclassified_fixture (tenant_id uuid NOT NULL)`,
+      );
+      try {
+        await expect(exportAt(unknownDirectory)).rejects.toMatchObject({
+          code: TENANT_ARCHIVE_ERROR_CODES.UNCLASSIFIED_TABLE,
+        });
+      } finally {
+        await owner.db.execute(sql`DROP TABLE support_ai_unclassified_fixture`);
+      }
+    } finally {
+      if (alreadyMigrated) {
+        for (const { connectionId, conversationId, messageId } of fixtures) {
+          await owner.db.execute(sql`DELETE FROM business_messages WHERE id = ${messageId}`);
+          await owner.db.execute(
+            sql`DELETE FROM business_conversations WHERE id = ${conversationId}`,
+          );
+          await owner.db.execute(
+            sql`DELETE FROM telegram_business_connections WHERE id = ${connectionId}`,
+          );
+        }
+      } else {
+        await owner.db.execute(sql`DROP TABLE support_ai_image_notes`);
+      }
+    }
   });
 
   it('runs the six stages through the queue: DELIVER only after a VERIFY_RESTORE that passed', async () => {
@@ -605,16 +771,29 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
     expect(restored).toEqual({
       ...source,
       support_ai_ticket_jobs: archiveDigests.support_ai_ticket_jobs,
+      support_ai_jobs: archiveDigests.support_ai_jobs,
     });
     const proof = await target.owner.db.execute(sql`
-      SELECT payment_choice IS NULL AS "choiceCleared",
+      SELECT payment_choice IS NULL AS "choiceCleared", dispatch_claim_token IS NULL AS "dispatchCleared",
         payment_dispatch_proof IS NULL AS "sqlNull", payment_dispatch_proof::text AS "storedProof"
       FROM support_ai_ticket_jobs WHERE tenant_id = ${HOSTED_1} AND id = ${paymentProofJobId}
     `);
-    expect(proof.rows).toEqual([{ choiceCleared: true, sqlNull: false, storedProof: 'null' }]);
+    expect(proof.rows).toEqual([
+      { choiceCleared: true, dispatchCleared: true, sqlNull: false, storedProof: 'null' },
+    ]);
     expect(
       readPaymentDispatchProof(JSON.parse(String(proof.rows[0]?.['storedProof'])), false),
     ).toEqual({ kind: 'INVALID' });
+    const imageProofs = await target.owner.db.execute(sql`
+      SELECT id, image_source_versions IS NULL AS "sqlNull", image_source_versions::text AS proof
+      FROM support_ai_jobs WHERE tenant_id = ${HOSTED_1} AND id IN (${imageProofJobId}, ${legacyImageJobId})
+    `);
+    expect(imageProofs.rows).toEqual(
+      expect.arrayContaining([
+        { id: imageProofJobId, sqlNull: false, proof: 'null' },
+        { id: legacyImageJobId, sqlNull: true, proof: null },
+      ]),
+    );
     // The source's unpublished messages (the suite runs no relay, so there are some) land
     // EXHAUSTED here, with the restore's reason: the target's relay never sends them.
     const pending = (

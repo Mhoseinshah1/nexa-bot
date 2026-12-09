@@ -86,9 +86,10 @@ run, and `ci-workflow.test.ts` lists them.
 
 ### Compilation memory budget
 
-Build and Typecheck set `NODE_OPTIONS=--max-old-space-size=4096` on their
-individual steps only. Docker uses the same option on the builder's single
-`RUN ... pnpm build` command, not an `ENV` inherited by production. Tests,
+Build and the Docker builder use a 4096 MiB old-space ceiling. The Typecheck
+step uses 6144 MiB on the same hosted runner after the full test type graph
+reached the 4096 MiB limit in PR #595. Each limit applies to its compiler step.
+Docker sets its limit on the builder's single `RUN ... pnpm build` command. Tests,
 dependency installation, deployment and runtime keep their existing settings.
 This is a per-process old-space ceiling, not a reservation or a total RSS limit.
 The two CI steps log Node, effective heap limit, host RAM and cgroup limit so a

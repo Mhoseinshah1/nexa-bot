@@ -7,10 +7,12 @@ import {
   bigint,
   boolean,
   check,
+  date,
   foreignKey,
   index,
   integer,
   jsonb,
+  numeric,
   pgPolicy,
   pgTable,
   primaryKey,
@@ -27,6 +29,9 @@ import {
   SUPPORT_AI_FAILURE_CLASSES,
   SUPPORT_AI_OPERATIONS,
   SUPPORT_AI_CACHE_ACCOUNTING,
+  SUPPORT_AI_BUDGET_CADENCES,
+  SUPPORT_AI_BUDGET_HANDOFF_REASONS,
+  SUPPORT_AI_BUDGET_RESERVATION_STATES,
   SUPPORT_AI_USAGE_CHANNELS,
   SUPPORT_AI_USAGE_ROUTES,
   SUPPORT_AI_USAGE_SOURCES,
@@ -230,6 +235,136 @@ export const supportAiProviderCredentials = pgTable(
     check('support_ai_provider_credentials_failures_check', sql`consecutive_failures >= 0`),
   ],
 );
+
+/** System-only assistant capacity. No transcript, customer identifier or provider secret is stored. */
+export const supportAiSlots = pgTable(
+  'support_ai_slots',
+  {
+    scopeKind: text('scope_kind').notNull(),
+    scopeKey: text('scope_key').notNull(),
+    slot: integer('slot').notNull(),
+    holder: uuid('holder'),
+    jobId: uuid('job_id'),
+    claimToken: uuid('claim_token'),
+    leaseUntil: timestamptz('lease_until'),
+    lastDispatchAt: timestamptz('last_dispatch_at'),
+  },
+  (table) => [
+    pgPolicy('support_ai_slots_system_path', {
+      using: sql`(SELECT nexa_rls_system_path())`,
+      withCheck: sql`(SELECT nexa_rls_system_path())`,
+    }),
+    primaryKey({ columns: [table.scopeKind, table.scopeKey, table.slot] }),
+    check(
+      'support_ai_slots_scope_check',
+      sql`
+      (scope_kind IN ('INSTALLATION', 'DISPATCH_INSTALLATION') AND scope_key = 'installation')
+      OR (scope_kind IN ('TENANT', 'DISPATCH_TENANT') AND scope_key ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+      OR (scope_kind = 'PROVIDER' AND scope_key ~ '^[0-9a-f]{64}$')
+    `,
+    ),
+    check('support_ai_slots_slot_check', sql`slot BETWEEN 1 AND 32`),
+    check(
+      'support_ai_slots_lease_shape_check',
+      sql`num_nonnulls(holder, job_id, claim_token, lease_until) IN (0, 4)`,
+    ),
+  ],
+).enableRLS();
+
+/** Installation-local USD micro estimates and caps; these are never customer wallet balances. */
+export const supportAiBudgetPeriods = pgTable(
+  'support_ai_budget_periods',
+  {
+    scopeKey: text('scope_key').notNull(),
+    cadence: text('cadence', { enum: SUPPORT_AI_BUDGET_CADENCES }).notNull(),
+    periodStart: date('period_start').notNull(),
+    capMicros: bigint('cap_micros', { mode: 'bigint' }),
+    spentMicros: numeric('spent_micros', { precision: 30, scale: 0 }).notNull().default('0'),
+    reservedMicros: numeric('reserved_micros', { precision: 30, scale: 0 }).notNull().default('0'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scopeKey, table.cadence, table.periodStart] }),
+    pgPolicy('support_ai_budget_periods_system_path', {
+      using: sql`(SELECT nexa_rls_system_path())`,
+      withCheck: sql`(SELECT nexa_rls_system_path())`,
+    }),
+    check(
+      'support_ai_budget_periods_scope_check',
+      sql`scope_key = 'installation' OR scope_key ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'`,
+    ),
+    check(
+      'support_ai_budget_periods_cadence_check',
+      sql`${enumCheck('cadence', SUPPORT_AI_BUDGET_CADENCES)} AND (cadence = 'DAY' OR extract(day from period_start) = 1)`,
+    ),
+    check(
+      'support_ai_budget_periods_amounts_check',
+      sql`spent_micros >= 0 AND reserved_micros >= 0 AND (cap_micros IS NULL OR cap_micros >= 0)`,
+    ),
+  ],
+).enableRLS();
+
+/** Stops new admissions across period and tenant boundaries pending owner reconciliation. */
+export const supportAiBudgetControl = pgTable(
+  'support_ai_budget_control',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    haltedAt: timestamptz('halted_at'),
+    haltedByAttempt: uuid('halted_by_attempt'),
+  },
+  () => [
+    pgPolicy('support_ai_budget_control_system_path', {
+      using: sql`(SELECT nexa_rls_system_path())`,
+      withCheck: sql`(SELECT nexa_rls_system_path())`,
+    }),
+    check(
+      'support_ai_budget_control_shape_check',
+      sql`singleton AND num_nonnulls(halted_at, halted_by_attempt) IN (0, 2)`,
+    ),
+  ],
+).enableRLS();
+
+/** One admission per provider attempt. Old workers never create or read these rows. */
+export const supportAiBudgetReservations = pgTable(
+  'support_ai_budget_reservations',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id').notNull(),
+    priceId: uuid('price_id')
+      .notNull()
+      .references(() => supportAiModelPrices.id),
+    installationLocalDay: date('installation_local_day').notNull(),
+    tenantLocalDay: date('tenant_local_day').notNull(),
+    reservedMicros: bigint('reserved_micros', { mode: 'bigint' }).notNull(),
+    chargedMicros: bigint('charged_micros', { mode: 'bigint' }),
+    state: text('state', { enum: SUPPORT_AI_BUDGET_RESERVATION_STATES })
+      .notNull()
+      .default('RESERVED'),
+    expiresAt: timestamptz('expires_at').notNull(),
+    completedAt: timestamptz('completed_at'),
+  },
+  (table) => [
+    index('support_ai_budget_reservations_tenant_idx').on(table.tenantId, table.id),
+    index('support_ai_budget_reservations_expiry_idx')
+      .on(table.expiresAt, table.id)
+      .where(sql`state = 'RESERVED'`),
+    pgPolicy('support_ai_budget_reservations_system_path', {
+      using: sql`(SELECT nexa_rls_system_path())`,
+      withCheck: sql`(SELECT nexa_rls_system_path())`,
+    }),
+    check(
+      'support_ai_budget_reservations_amounts_check',
+      sql`reserved_micros >= 0 AND charged_micros >= 0`,
+    ),
+    check(
+      'support_ai_budget_reservations_state_check',
+      sql`(state = 'RESERVED' AND charged_micros IS NULL AND completed_at IS NULL)
+        OR (completed_at IS NOT NULL AND charged_micros IS NOT NULL AND (
+          state = 'SETTLED' OR (state = 'UNCERTAIN' AND charged_micros = reserved_micros)
+          OR (state = 'RELEASED' AND charged_micros = 0)
+        ))`,
+    ),
+  ],
+).enableRLS();
 
 /** Installation-wide, append-only estimate rates. Values are USD micros. */
 export const supportAiModelPrices = pgTable(
@@ -464,6 +599,8 @@ export const supportAiJobs = pgTable(
     state: text('state').notNull().default('QUEUED'),
     attempts: integer('attempts').notNull().default(0),
     claimedUntil: timestamptz('claimed_until'),
+    /** Exact tenant dispatch generation; null for an unleased job or an older worker. */
+    dispatchClaimToken: uuid('dispatch_claim_token'),
     readyAt: timestamptz('ready_at'),
     failureCode: text('failure_code'),
     decision: text('decision'),
@@ -489,10 +626,14 @@ export const supportAiJobs = pgTable(
     provider: text('provider'),
     model: text('model'),
     sentOutboundId: uuid('sent_outbound_id'),
+    knowledgeVersions: jsonb('knowledge_versions'),
+    /** Exact message versions needed by the last outbound authorization. */
+    imageSourceVersions: jsonb('image_source_versions'),
     /** Local, short-lived proof of the offered payment rows. It carries no codes or amounts. */
     paymentChoice: jsonb('payment_choice'),
     /** Optional versioned local proof for the final finance check before sending. */
     paymentDispatchProof: jsonb('payment_dispatch_proof'),
+    reviewDueKnowledge: boolean('review_due_knowledge'),
     /** TB6: images the answering model was given, and images in the transcript it did not see. */
     imagesSeen: integer('images_seen').notNull().default(0),
     imagesUnseen: integer('images_unseen').notNull().default(0),
@@ -514,6 +655,7 @@ export const supportAiJobs = pgTable(
     /** TB7: what became of an automatic job (`SUPPORT_AI_AUTO_OUTCOMES`). */
     outcome: text('outcome'),
     handoffReason: text('handoff_reason'),
+    budgetHandoffReason: text('budget_handoff_reason'),
     /**
      * Why the AI did not produce a usable result (`SUPPORT_AI_FAILURE_CLASSES`): a FAILED draft,
      * or an automatic job handed off as `AI_OUTPUT_INVALID` / `AI_UNAVAILABLE`. The handoff
@@ -624,6 +766,10 @@ export const supportAiJobs = pgTable(
       'support_ai_jobs_handoff_reason_check',
       nullableEnumCheck('handoff_reason', BUSINESS_HANDOFF_REASONS),
     ),
+    check(
+      'support_ai_jobs_budget_handoff_reason_check',
+      nullableEnumCheck('budget_handoff_reason', SUPPORT_AI_BUDGET_HANDOFF_REASONS),
+    ),
     // An automatic job names its trigger, its epoch and when it is due, and no person.
     check(
       'support_ai_jobs_auto_shape_check',
@@ -665,6 +811,8 @@ export const supportAiTicketJobs = pgTable(
     state: text('state').notNull().default('QUEUED'),
     attempts: integer('attempts').notNull().default(0),
     claimedUntil: timestamptz('claimed_until'),
+    /** Exact tenant dispatch generation; null for an unleased job or an older worker. */
+    dispatchClaimToken: uuid('dispatch_claim_token'),
     /** Not claimed before this instant (the settle delay). */
     dueAt: timestamptz('due_at').notNull(),
     /** First successful claim; null for jobs already claimed before timing was recorded. */
@@ -678,12 +826,14 @@ export const supportAiTicketJobs = pgTable(
     confidence: text('confidence'),
     handoffReason: text('handoff_reason'),
     failureClass: text('failure_class'),
+    budgetHandoffReason: text('budget_handoff_reason'),
     /** The tool this job used or asked for (never `NONE`) — what the tool-call limit counts. */
     toolAction: text('tool_action'),
     provider: text('provider'),
     model: text('model'),
     /** The AI's message in the ticket (`ticket_messages.id`), when one was written. */
     replyMessageId: uuid('reply_message_id'),
+    knowledgeVersions: jsonb('knowledge_versions'),
     /** Local, short-lived proof of the offered payment rows. It carries no codes or amounts. */
     paymentChoice: jsonb('payment_choice'),
     /** Optional versioned local proof for the final finance check before sending. */
@@ -736,6 +886,10 @@ export const supportAiTicketJobs = pgTable(
     check(
       'support_ai_ticket_jobs_failure_class_check',
       nullableEnumCheck('failure_class', SUPPORT_AI_FAILURE_CLASSES),
+    ),
+    check(
+      'support_ai_ticket_jobs_budget_handoff_reason_check',
+      nullableEnumCheck('budget_handoff_reason', SUPPORT_AI_BUDGET_HANDOFF_REASONS),
     ),
     check(
       'support_ai_ticket_jobs_tool_action_check',

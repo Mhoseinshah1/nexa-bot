@@ -50,19 +50,24 @@ export class TbSupportContextSource implements SupportContextSource {
       readonly query?: string | null;
       readonly previewArticles?: readonly KnowledgeArticleFact[];
       readonly conversationId?: string;
+      readonly assist?: boolean;
       readonly transcript?: readonly SupportTranscriptLine[];
     } = {},
   ) {
-    const { payload, knowledgeAvailable, references } = await this.builder.build(
-      tenantOf(scope),
-      customerId,
-      {
-        query: await this.queryFor(scope, options),
-        ...(options.previewArticles === undefined
-          ? {}
-          : { previewArticles: options.previewArticles }),
-      },
-    );
+    const {
+      payload,
+      knowledgeAvailable,
+      references,
+      protectedValues,
+      knowledgeStillCurrent,
+      knowledgeVersions,
+    } = await this.builder.build(tenantOf(scope), customerId, {
+      query: await this.queryFor(scope, options),
+      ...(options.assist === true ? { assist: true } : {}),
+      ...(options.previewArticles === undefined
+        ? {}
+        : { previewArticles: options.previewArticles }),
+    });
     const aliases = new Map<string, string>();
     for (const service of payload.services) aliases.set(service.alias, service.label);
     for (const order of payload.orders) aliases.set(order.alias, order.title);
@@ -77,8 +82,14 @@ export class TbSupportContextSource implements SupportContextSource {
     );
     return {
       json: JSON.stringify(payload),
+      ...(protectedValues === undefined ? {} : { protectedValues }),
       aliases,
       knowledgeAliases,
+      ...(payload.knowledge.some((entry) => entry.reviewDue === true)
+        ? { includesReviewDueKnowledge: true }
+        : {}),
+      ...(knowledgeStillCurrent === undefined ? {} : { knowledgeStillCurrent }),
+      ...(knowledgeVersions === undefined ? {} : { knowledgeVersions }),
       unreconciledAliases: new Set(
         payload.services.filter((service) => service.unreconciled).map((service) => service.alias),
       ),

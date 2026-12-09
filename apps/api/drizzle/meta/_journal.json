@@ -2647,6 +2647,167 @@
       "when": 1796813737380,
       "tag": "0377_support_ai_payment_dispatch_proof",
       "breakpoints": true
+    },
+    {
+      "idx": 378,
+      "version": "7",
+      "when": 1796813797380,
+      "tag": "0378_support_ai_capacity_slots",
+      "breakpoints": true
+    },
+    {
+      "idx": 379,
+      "version": "7",
+      "when": 1796813857380,
+      "tag": "0379_support_slots_rollback_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 380,
+      "version": "7",
+      "when": 1796813917380,
+      "tag": "0380_support_ai_budget_reservations",
+      "breakpoints": true
+    },
+    {
+      "idx": 381,
+      "version": "7",
+      "when": 1796813977380,
+      "tag": "0381_support_ai_budget_reconciliation",
+      "breakpoints": true
+    },
+    {
+      "idx": 382,
+      "version": "7",
+      "when": 1796814037380,
+      "tag": "0382_support_troubleshooting_episodes",
+      "breakpoints": true
+    },
+    {
+      "idx": 383,
+      "version": "7",
+      "when": 1796814097380,
+      "tag": "0383_support_troubleshooting_rls",
+      "breakpoints": true
+    },
+    {
+      "idx": 384,
+      "version": "7",
+      "when": 1796814157380,
+      "tag": "0384_support_ai_image_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 385,
+      "version": "7",
+      "when": 1796814217380,
+      "tag": "0385_support_ai_image_note_retention",
+      "breakpoints": true
+    },
+    {
+      "idx": 386,
+      "version": "7",
+      "when": 1796814277380,
+      "tag": "0386_support_knowledge_generations",
+      "breakpoints": true
+    },
+    {
+      "idx": 387,
+      "version": "7",
+      "when": 1796814337380,
+      "tag": "0387_support_knowledge_generation_backstops",
+      "breakpoints": true
+    },
+    {
+      "idx": 388,
+      "version": "7",
+      "when": 1796814397380,
+      "tag": "0388_support_ai_budget_reservations_system_only",
+      "breakpoints": true
+    },
+    {
+      "idx": 389,
+      "version": "7",
+      "when": 1796814457380,
+      "tag": "0389_defer_support_knowledge_generations",
+      "breakpoints": true
+    },
+    {
+      "idx": 390,
+      "version": "7",
+      "when": 1796814517380,
+      "tag": "0390_support_ai_queued_knowledge_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 391,
+      "version": "7",
+      "when": 1796814577380,
+      "tag": "0391_support_knowledge_review_freshness",
+      "breakpoints": true
+    },
+    {
+      "idx": 392,
+      "version": "7",
+      "when": 1796814637380,
+      "tag": "0392_support_assist_review_due_flag",
+      "breakpoints": true
+    },
+    {
+      "idx": 393,
+      "version": "7",
+      "when": 1796814697380,
+      "tag": "0393_support_learning_article_associations",
+      "breakpoints": true
+    },
+    {
+      "idx": 394,
+      "version": "7",
+      "when": 1796814757380,
+      "tag": "0394_support_ai_image_note_epoch",
+      "breakpoints": true
+    },
+    {
+      "idx": 395,
+      "version": "7",
+      "when": 1796814817380,
+      "tag": "0395_guard_support_ai_price_commit",
+      "breakpoints": true
+    },
+    {
+      "idx": 396,
+      "version": "7",
+      "when": 1796814877380,
+      "tag": "0396_support_ai_dispatch_slot_scopes",
+      "breakpoints": true
+    },
+    {
+      "idx": 397,
+      "version": "7",
+      "when": 1796824596735,
+      "tag": "0397_support_claim_dispatch",
+      "breakpoints": true
+    },
+    {
+      "idx": 398,
+      "version": "7",
+      "when": 1796826638911,
+      "tag": "0398_support_failed_step_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 399,
+      "version": "7",
+      "when": 1796832686220,
+      "tag": "0399_support_ai_image_source_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 400,
+      "version": "7",
+      "when": 1796833552180,
+      "tag": "0400_support_ai_budget_handoff_analytics",
+      "breakpoints": true
     }
   ]
 }

@@ -500,6 +500,7 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
         photoFileUniqueId: row.photo?.fileUniqueId ?? null,
         photoFileSize: row.photo?.fileSize ?? null,
         sentAt: row.sentAt,
+        editedAt: row.editedAt ?? null,
         createdAt: row.now,
       })
       .onConflictDoNothing({
@@ -651,7 +652,11 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
 
   async photoReference(
     scope: ScopeContext,
-    input: { readonly conversationId: string; readonly messageId: string },
+    input: {
+      readonly conversationId: string;
+      readonly messageId: string;
+      readonly contentVersion?: number;
+    },
   ): Promise<BusinessPhotoReference | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await this.db
@@ -667,6 +672,10 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
           eq(businessMessages.conversationId, input.conversationId),
           eq(businessMessages.id, input.messageId),
           eq(businessMessages.kind, 'PHOTO'),
+          eq(businessMessages.origin, 'INBOUND'),
+          input.contentVersion === undefined
+            ? undefined
+            : eq(businessMessages.contentVersion, input.contentVersion),
           isNull(businessMessages.deletedAt),
         ),
       )
@@ -1069,6 +1078,38 @@ export class DrizzleBusinessOutboundRepository implements BusinessOutboundReposi
     now: Date,
     tx: unknown,
   ): Promise<number> {
+    return this.supersedePending(
+      scope,
+      conversationId,
+      now,
+      tx,
+      lt(businessOutboundMessages.controlEpoch, epoch),
+    );
+  }
+
+  /** A change of linked customer invalidates Assist text queued for the previous customer. */
+  async supersedePendingAssist(
+    scope: ScopeContext,
+    conversationId: string,
+    now: Date,
+    tx: unknown,
+  ): Promise<number> {
+    return this.supersedePending(
+      scope,
+      conversationId,
+      now,
+      tx,
+      eq(businessOutboundMessages.origin, 'ASSIST'),
+    );
+  }
+
+  private async supersedePending(
+    scope: ScopeContext,
+    conversationId: string,
+    now: Date,
+    tx: unknown,
+    predicate: SQL,
+  ): Promise<number> {
     const tenantId = requireTenantId(scope);
     const rows = await executorOf(this.db, tx)
       .update(businessOutboundMessages)
@@ -1085,7 +1126,7 @@ export class DrizzleBusinessOutboundRepository implements BusinessOutboundReposi
           eq(businessOutboundMessages.conversationId, conversationId),
           eq(businessOutboundMessages.state, 'PENDING'),
           isNull(businessOutboundMessages.sendStartedAt),
-          lt(businessOutboundMessages.controlEpoch, epoch),
+          predicate,
         ),
       )
       .returning({ id: businessOutboundMessages.id });

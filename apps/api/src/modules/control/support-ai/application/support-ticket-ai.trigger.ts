@@ -1,3 +1,4 @@
+import type { SubscriptionServiceProof } from '../domain/payment-dispatch-proof.js';
 import {
   isPaymentStatusProof,
   paymentDispatchProofCutoff,
@@ -40,6 +41,17 @@ export interface SupportTicketAiTriggerDeps {
   readonly resume: Pick<AutoResumePolicy, 'resumeAfterMinutes'>;
   readonly ids: IdGenerator;
   readonly clock: { now(): Date };
+  readonly queuedKnowledgeStillCurrent?: (
+    scope: TenantContext,
+    versions: unknown,
+    tx: unknown,
+  ) => Promise<boolean>;
+  readonly subscriptionStillCurrent?: (
+    scope: TenantContext,
+    customerId: string,
+    proof: SubscriptionServiceProof,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
   readonly paymentStatusStillCurrent?: (
     scope: TenantContext,
     customerId: string,
@@ -151,6 +163,25 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
       hold?.state === 'HANDOFF_REQUIRED'
     )
       return false;
+    if (job.toolAction === 'SEND_SUBSCRIPTION_LINK') {
+      return (
+        key?.[1] === 'reply' &&
+        dispatch.kind === 'PRESENT' &&
+        (dispatch.proof.kind === 'SUBSCRIPTION_SERVICE' ||
+          dispatch.proof.kind === 'SUBSCRIPTION_OPTIONS') &&
+        job.updatedAt > paymentDispatchProofCutoff(this.deps.clock.now()) &&
+        (job.knowledgeVersions == null ||
+          (await this.deps.queuedKnowledgeStillCurrent?.(scope, job.knowledgeVersions, tx)) ===
+            true) &&
+        (await this.deps.subscriptionStillCurrent?.(
+          scope,
+          ticket.customerId,
+          dispatch.proof,
+          tx as TransactionScope,
+        )) === true &&
+        job.updatedAt > paymentDispatchProofCutoff(this.deps.clock.now())
+      );
+    }
     if (dispatch.kind === 'PRESENT') {
       if (
         key?.[1] !== 'reply' ||
@@ -193,7 +224,31 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
       }
       return decision?.kind === 'VERIFIED';
     }
-    if (key?.[1] !== 'followup') return true;
+    if (key?.[1] !== 'followup') {
+      if (
+        job.knowledgeVersions == null ||
+        (await this.deps.queuedKnowledgeStillCurrent?.(scope, job.knowledgeVersions, tx)) === true
+      )
+        return true;
+      const activity = await this.deps.tickets.activity(scope, ticket.id, tx);
+      if (activity.newest?.id === message.id) {
+        const now = this.deps.clock.now();
+        await this.deps.tickets.writeHold(
+          scope,
+          {
+            ticketId: ticket.id,
+            state: 'HANDOFF_REQUIRED',
+            epoch: job.epoch + 1,
+            handoffKind: 'SOFT',
+            handoffReason: 'INSUFFICIENT_GROUNDING',
+            heldAt: now,
+          },
+          now,
+          tx,
+        );
+      }
+      return false;
+    }
     if (job.outcome !== 'sent_clarifying' || job.topic !== 'GREETING' || job.provider !== null)
       return false;
     const invitationEnabled = await this.deps.settings.valueOf<boolean>(

@@ -1,4 +1,4 @@
-import { and, asc, count, eq, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, or, sql } from 'drizzle-orm';
 import type { ScopeContext, SupportFaqInput, SupportFaqStatus } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
@@ -90,6 +90,70 @@ export class DrizzleSupportFaqRepository implements SupportFaqRepository {
       .limit(1);
     const row = rows[0];
     return row === undefined ? null : toRecord(row);
+  }
+
+  async activeForContextIds(
+    scope: ScopeContext,
+    ids: readonly string[],
+  ): Promise<readonly SupportFaqRecord[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db
+      .select(COLUMNS)
+      .from(supportFaqs)
+      .where(
+        and(
+          eq(supportFaqs.tenantId, requireTenantId(scope)),
+          eq(supportFaqs.status, 'ACTIVE'),
+          inArray(supportFaqs.id, ids),
+        ),
+      );
+    return rows.map(toRecord);
+  }
+
+  async prefilterForContext(
+    scope: ScopeContext,
+    terms: readonly string[],
+    limit: number,
+  ): Promise<readonly SupportFaqRecord[]> {
+    const rows = await this.db
+      .select(COLUMNS)
+      .from(supportFaqs)
+      .where(
+        and(
+          eq(supportFaqs.tenantId, requireTenantId(scope)),
+          sql`${supportFaqs.status} = 'ACTIVE'`,
+          or(
+            ...terms.map(
+              (term) =>
+                sql`to_tsvector('simple'::regconfig, ${supportFaqs.question}) @@ plainto_tsquery('simple'::regconfig, ${term})`,
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(supportFaqs.sortOrder), asc(supportFaqs.createdAt), asc(supportFaqs.id))
+      .limit(limit);
+    return rows.map(toRecord);
+  }
+
+  async activeVersionsForContext(
+    scope: ScopeContext,
+    ids: readonly string[],
+    tx?: unknown,
+  ): Promise<ReadonlyMap<string, number>> {
+    if (ids.length === 0) return new Map();
+    const query = this.exec(tx)
+      .select({ id: supportFaqs.id, version: supportFaqs.version })
+      .from(supportFaqs)
+      .where(
+        and(
+          eq(supportFaqs.tenantId, requireTenantId(scope)),
+          eq(supportFaqs.status, 'ACTIVE'),
+          inArray(supportFaqs.id, ids),
+        ),
+      )
+      .orderBy(asc(supportFaqs.id));
+    const rows = tx === undefined ? await query : await query.for('share');
+    return new Map(rows.map(({ id, version }) => [id, version]));
   }
 
   async insert(
