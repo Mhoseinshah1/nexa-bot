@@ -967,6 +967,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   );
 
   it('does not guess which owned payment or service was meant when several match', async () => {
+    tools = { ...tools, paymentDispatchChecks: true };
     const service = await liveService();
     await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
     await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
@@ -981,6 +982,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   });
 
   it('re-reads the exact owned payment selected in response to the clarification', async () => {
+    tools = { ...tools, paymentDispatchChecks: true };
     const service = await liveService();
     await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
     await payment({ state: 'PENDING', code: 'RVW23456', signalled: true });
@@ -1661,6 +1663,75 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[1]?.text).not.toContain('نتیجهٔ پیگیری:');
   });
 
+  it('keeps an overdue selected TonPays handoff hard and its notice generic after revocation', async () => {
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    async function set(settingKey: string, value: number | boolean) {
+      const current = await c.settingsService.get(tenantA, owner, settingKey);
+      await c.settingsService.set(tenantA, owner, {
+        key: settingKey,
+        value,
+        expectedVersion: current.version,
+        idempotencyKey: key('setting'),
+      });
+    }
+    await set('support.ai.actions_enabled', true);
+    await set('support.ai.payment_dispatch_checks', true);
+    await set('support.ai.payment_selection_enabled', true);
+    await set(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 30);
+    tools = await new SettingsSupportAiToolSettings(c.settingsResolver).read(scopeA);
+    const paymentId = await payment({
+      state: 'PENDING',
+      code: 'TNP23456',
+      gateway: 'TONPAYS_TELEGRAM',
+      receiptAgeMinutes: 12,
+    });
+    await payment({ state: 'FAILED', code: 'FVD23456' });
+    const id = await turn('وضعیت پرداخت من چیه؟', {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    const send = vi
+      .spyOn(c.businessTransport, 'sendText')
+      .mockResolvedValue({ outcome: 'DELIVERED', messageId: 912, sentAt: null });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send.mock.calls[0]?.[2].text).toContain('TNP23456');
+      send.mockClear();
+      messageSeq = Math.max(messageSeq, 912);
+      await set(TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY, 1);
+      await turn('TNP23456');
+      expect((await outcomes(id)).at(-1)).toBe('handoff_payment_checked');
+      expect((await lastEscalation(id))?.summary).toContain('TNP23456');
+      expect(
+        (
+          await db().execute(sql`
+        SELECT body, template_key FROM business_outbound_messages
+        WHERE conversation_id = ${id} AND origin = 'HANDOFF_NOTICE'
+      `)
+        ).rows,
+      ).toEqual([{ body: null, template_key: 'bot.support.handoff_notice' }]);
+      await set('support.ai.payment_selection_enabled', false);
+      await db().execute(
+        sql`UPDATE payments SET state = 'FAILED', resolved_at = NOW() WHERE id = ${paymentId}`,
+      );
+      await db()
+        .execute(sql`UPDATE business_outbound_messages SET next_attempt_at = '2000-01-01T00:00:00Z'::timestamptz
+        WHERE conversation_id = ${id} AND origin = 'HANDOFF_NOTICE'`);
+      await c.businessOutboundLoop.tick();
+      expect(send).toHaveBeenCalledOnce();
+      expect(send.mock.calls[0]?.[2].text).not.toMatch(/TNP23456|FVD23456/u);
+      expect(await conversation(id)).toMatchObject({
+        state: 'HANDOFF_REQUIRED',
+        handoffKind: 'HARD',
+      });
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   it('hands off verified TonPays delay that crosses the estimate before the outbound stamp', async () => {
     const c = ctx.container;
     c.setInstallationTenant(tenantA.tenantId);
@@ -1892,7 +1963,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   });
 
   it.each([false, true])(
-    'keeps stateful payment choices off in the compatibility reader (%s)',
+    'keeps stateful payment choices off without guarded dispatch (%s)',
     async (configured) => {
       const c = ctx.container;
       expect(
@@ -1936,6 +2007,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   it.each(['FVD23456', 'XTH23456'])(
     'offers only owned payment choices and handles a bare code locally (%s)',
     async (code) => {
+      tools = { ...tools, paymentDispatchChecks: true };
       const stranger = await fixtures.customer({ telegramUserId: STRANGER });
       await payment({ owner: stranger, state: 'PENDING', code: 'XTH23456' });
       await payment({ state: 'FAILED', code: 'FVD23456' });
@@ -2125,6 +2197,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   );
 
   it('pages older scoped payment choices and selects one without a new model call', async () => {
+    tools = { ...tools, paymentDispatchChecks: true };
     await configure({ maxOutputChars: 200 });
     const codes = Array.from('23456789ABCD', (suffix) => `PAG2345${suffix}`);
     for (const [index, code] of codes.entries()) {
@@ -2178,6 +2251,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   });
 
   it('does not treat a Business code received before offer delivery as a selection', async () => {
+    tools = { ...tools, paymentDispatchChecks: true };
     await payment({ state: 'FAILED', code: 'FVD23456' });
     await payment({ state: 'PENDING', code: 'RVW23456' });
     const status = {

@@ -71,6 +71,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   let calls: number;
   let builtFor: (string | null)[];
   let flags: AutoContextFlags;
+  let observeToolSettings: (() => void) | undefined;
   let tools: {
     actions: boolean;
     label: boolean;
@@ -287,6 +288,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     calls = 0;
     offset = 0;
     builtFor = [];
+    observeToolSettings = undefined;
     tools = { actions: true, label: false, feedback: true, paymentSelection: true };
     references = { services: new Map(), catalogue: new Map() };
     contextJson = '{"services":[]}';
@@ -366,7 +368,12 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
           products: { findById: async () => null },
           settings: c.settingsResolver,
         }),
-        settings: { read: async () => tools },
+        settings: {
+          read: async (_scope, tx) => {
+            if (tx !== undefined) observeToolSettings?.();
+            return tools;
+          },
+        },
       },
       uow: c.uow,
       scopeActivity: c.tenants,
@@ -1350,7 +1357,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(message?.body).not.toContain('RVW23456');
   });
 
-  it.each(['accepted', 'early', 'revoked after selection'])(
+  it.each(['accepted', 'early', 'revoked before queue', 'revoked after selection'])(
     'uses a ticket refund choice only after its Telegram delivery (%s)',
     async (scenario) => {
       const early = scenario === 'early';
@@ -1404,8 +1411,20 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       ]);
       const callsBeforeSelection = calls;
       if (!early) await write(id, 'DKV23456');
+      let settingsReads = 0;
+      if (scenario === 'revoked before queue') {
+        observeToolSettings = () => {
+          settingsReads += 1;
+          if (settingsReads === 2) tools = { ...tools, paymentDispatchChecks: false };
+        };
+      }
       await tick();
-      if (early) {
+      if (scenario === 'revoked before queue') {
+        expect(settingsReads).toBe(2);
+        expect(calls).toBe(callsBeforeSelection);
+        expect(await aiMessages(id)).toHaveLength(1);
+        expect((await outcomes(id)).at(-1)).toBe('dropped_mode');
+      } else if (early) {
         expect(await aiMessages(id)).toHaveLength(1);
       } else {
         expect(calls).toBe(callsBeforeSelection);

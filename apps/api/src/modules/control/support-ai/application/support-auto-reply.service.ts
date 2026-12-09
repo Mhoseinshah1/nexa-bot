@@ -1539,8 +1539,10 @@ export class SupportAutoReplyService {
           );
         }
         const customerId = conversation?.customerId ?? null;
+        const paymentSelection =
+          tools.paymentDispatchChecks === true && tools.paymentSelection === true;
         const choice =
-          tools.paymentSelection === true &&
+          paymentSelection &&
           extra.paymentChoiceSelection === true &&
           customerId !== null &&
           trigger !== null
@@ -1570,7 +1572,7 @@ export class SupportAutoReplyService {
                 tx,
                 extra.tool.paymentStatus?.paymentId,
                 choice ?? undefined,
-                tools.paymentSelection === true,
+                paymentSelection,
                 tools.paymentDispatchChecks === true,
               )
             : null;
@@ -1595,6 +1597,16 @@ export class SupportAutoReplyService {
         if (tools.paymentDispatchChecks === true) {
           paymentDispatchProof = paymentStatusProof(paymentStatus, choice !== null);
         }
+        if (extra.paymentChoiceSelection === true || paymentChoice !== null) {
+          const currentTools = await this.toolSettings(scope, tx);
+          if (
+            paymentDispatchProof === null ||
+            !currentTools.actions ||
+            currentTools.paymentDispatchChecks !== true ||
+            currentTools.paymentSelection !== true
+          )
+            return this.finish(scope, job, 'dropped_mode', now, tx);
+        }
         if (
           paymentStatus?.overdueSummary != null &&
           paymentStatus.paymentId === extra.tool.paymentStatus?.paymentId &&
@@ -1613,7 +1625,9 @@ export class SupportAutoReplyService {
               summary: paymentStatus.overdueSummary.slice(0, BUSINESS_ESCALATION_SUMMARY_MAX),
               kind: 'HARD',
               toolAction: 'PAYMENT_STATUS',
-              notice: { body: fresh.extra, buttons: null },
+              ...(tools.paymentDispatchChecks === true
+                ? {}
+                : { notice: { body: fresh.extra, buttons: null } }),
             },
           );
         }
@@ -2703,7 +2717,7 @@ export class SupportAutoReplyService {
     );
     if (payment?.orderId !== proof.orderId || payment.delivered?.serviceId !== proof.serviceId)
       return false;
-    const botUsername = botUsernameOf(await this.botLinkOf(scope, current.botInstanceId));
+    const botUsername = botUsernameOf(await this.botLinkOf(scope, current.botInstanceId, tx));
     const tool = await this.preparer.prepare(
       scope,
       current.customerId,

@@ -872,7 +872,7 @@ export class SupportTicketAiService {
       let paymentChoice = null;
       let paymentDispatchProof = null;
       if (tool?.toolAction === 'PAYMENT_STATUS') {
-        const dispatchChecks = (await this.toolSettings(scope, tx)).paymentDispatchChecks === true;
+        const dispatchChecks = tools.paymentDispatchChecks === true;
         if (!actionsEnabled) {
           return this.handOffChecked(
             scope,
@@ -891,7 +891,7 @@ export class SupportTicketAiService {
             kind: 'HARD',
           });
         }
-        const paymentSelection = tools.paymentSelection === true;
+        const paymentSelection = dispatchChecks && tools.paymentSelection === true;
         const choice =
           paymentChoiceSelection && paymentSelection
             ? await this.deps.tickets.pendingPaymentChoice(
@@ -939,6 +939,16 @@ export class SupportTicketAiService {
         paymentChoice = paymentStatus?.offer ?? null;
         if (dispatchChecks) {
           paymentDispatchProof = paymentStatusProof(paymentStatus, choice !== null);
+        }
+        if (paymentChoiceSelection || paymentChoice !== null) {
+          const currentTools = await this.toolSettings(scope, tx);
+          if (
+            paymentDispatchProof === null ||
+            !currentTools.actions ||
+            currentTools.paymentDispatchChecks !== true ||
+            currentTools.paymentSelection !== true
+          )
+            return this.finish(scope, job, 'dropped_mode', now, tx);
         }
         if (
           paymentStatus?.overdueSummary != null &&
