@@ -5,6 +5,22 @@ import {
 } from '../../apps/api/src/modules/control/support-ai/domain/provider-egress.js';
 
 describe('support provider text minimisation', () => {
+  it.each([
+    'Authorization: Bearer DryRunOnlyAbcDxyWzTest',
+    'Authorization: Basic c3ludGhldGljOmZpeHR1cmU=',
+    'Basic c3ludGhldGljOmZpeHR1cmU=',
+    'مصاحبه.ایران',
+    'nexa.ایران',
+  ])(
+    'redacts synthetic credentials and internationalised addresses before provider projection %s',
+    (value) => {
+      const text = `${value} | v2rayNG HTTP 403 0x800704cf`;
+      const result = minimiseProviderText({ system: text, messages: [{ role: 'user', text }] });
+      expect(result?.system).toBe('[REDACTED:REDACTION_MARK] | v2rayNG HTTP 403 0x800704cf');
+      expect(result?.messages[0]?.text).toBe(result?.system);
+    },
+  );
+
   it('matches known values across Persian digits and common separators without opening adjacent words', () => {
     const known = ['sample-account72', 'clienttoken81'];
     const text = 'sample / account ـ۷۲ و client . token–۸۱ | v2rayNG HTTP 403 0x800704cf';
