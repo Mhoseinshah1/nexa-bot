@@ -2731,6 +2731,13 @@
       "when": 1796789913358,
       "tag": "0389_support_learning_article_associations",
       "breakpoints": true
+    },
+    {
+      "idx": 390,
+      "version": "7",
+      "when": 1796792263144,
+      "tag": "0390_support_ai_payment_choice_state",
+      "breakpoints": true
     }
   ]
 }

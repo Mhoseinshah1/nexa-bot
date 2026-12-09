@@ -1666,6 +1666,129 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     }
   });
 
+  it.each(['FVD23456', 'XTH23456'])(
+    'offers only owned payment choices and handles a bare code locally (%s)',
+    async (code) => {
+      const stranger = await fixtures.customer({ telegramUserId: STRANGER });
+      await payment({ owner: stranger, state: 'PENDING', code: 'XTH23456' });
+      await payment({ state: 'FAILED', code: 'FVD23456' });
+      await payment({
+        state: 'PENDING',
+        code: 'TNP23456',
+        gateway: 'TONPAYS_TELEGRAM',
+        receiptAgeMinutes: 2,
+      });
+      const status = {
+        ...reply,
+        topic: 'PAYMENT_STATUS',
+        factRefs: [],
+        replyText: 'نتیجهٔ پیگیری:',
+        action: { kind: 'PAYMENT_STATUS', target: '' },
+      };
+      await turn('وضعیت پرداخت من چیه؟', status);
+      await deliver();
+      expect(transport.sent[0]?.text).toContain('FVD23456');
+      expect(transport.sent[0]?.text).toContain('TNP23456');
+      expect(transport.sent[0]?.text).toContain('مبلغ و زمان تقریبی');
+      expect(transport.sent[0]?.text).not.toMatch(
+        /XTH23456|نتیجهٔ پیگیری|زمان معمول بررسی|بازپرداخت/u,
+      );
+      const callsBeforeSelection = calls;
+      messageSeq = Math.max(messageSeq, transport.nextMessageId);
+      const conversationId = await turn(code);
+      await deliver();
+      expect(calls).toBe(callsBeforeSelection);
+      if (code === 'FVD23456') {
+        expect(transport.sent[1]?.text).toContain('FVD23456');
+        expect(transport.sent[1]?.text).not.toMatch(/TNP23456|مبلغ و زمان تقریبی/u);
+      } else {
+        expect(await outcomes(conversationId)).toEqual(['sent', 'guard_handoff_topic']);
+        expect(transport.sent[1]?.text).toContain('پشتیبان');
+        expect(transport.sent[1]?.text).not.toMatch(/FVD23456|TNP23456|XTH23456/u);
+      }
+    },
+  );
+
+  it('pages older scoped payment choices and selects one without a new model call', async () => {
+    await configure({ maxOutputChars: 200 });
+    const codes = Array.from('23456789ABCD', (suffix) => `PAG2345${suffix}`);
+    for (const [index, code] of codes.entries()) {
+      const id = await payment({ state: 'FAILED', code });
+      await db().execute(sql`
+        UPDATE payments SET created_at = NOW() - ${codes.length - index}::int * INTERVAL '1 minute'
+        WHERE id = ${id}
+      `);
+    }
+    const status = {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+    const conversationId = await turn('وضعیت پرداخت من چیه؟', status);
+    await deliver();
+    expect(transport.sent[0]?.text).toContain('پرداخت‌های قدیمی‌تر');
+    expect(transport.sent[0]?.text).toContain(codes[7]);
+    expect(transport.sent[0]?.text).not.toContain(codes[6]);
+    const callsBeforeSelection = calls;
+    messageSeq = Math.max(messageSeq, transport.nextMessageId);
+    await turn('پرداخت‌های قدیمی‌تر');
+    await deliver();
+    expect(transport.sent[1]?.text).toContain(codes[2]);
+    expect(transport.sent[1]?.text).toContain(codes[6]);
+    expect(transport.sent[1]?.text).not.toContain(codes[7]);
+    expect(transport.sent[1]?.text).toContain('پرداخت‌های قدیمی‌تر');
+    messageSeq = Math.max(messageSeq, transport.nextMessageId);
+    await turn('پرداخت‌های قدیمی‌تر');
+    await deliver();
+    expect(transport.sent[2]?.text).toContain(codes[0]);
+    expect(transport.sent[2]?.text).toContain(codes[1]);
+    expect(transport.sent[2]?.text).not.toContain('پرداخت‌های قدیمی‌تر');
+    messageSeq = Math.max(messageSeq, transport.nextMessageId);
+    await turn(codes[0]!);
+    await deliver();
+    expect(calls).toBe(callsBeforeSelection);
+    expect(transport.sent[3]?.text).toContain(codes[0]);
+    expect(transport.sent[3]?.text).not.toContain(codes[1]);
+    const stored = await db().execute(sql`
+      SELECT suggested_reply FROM support_ai_jobs WHERE conversation_id = ${conversationId}
+    `);
+    expect(JSON.stringify(stored.rows)).not.toContain('PAG2345');
+    await ctx.container.supportAssist.purgeExpired(scopeA, new Date(Date.now() + 11 * 60_000));
+    const remaining = await db().execute(sql`
+      SELECT count(*)::int AS n FROM support_ai_jobs WHERE payment_choice IS NOT NULL
+    `);
+    expect(remaining.rows).toEqual([{ n: 0 }]);
+  });
+
+  it('does not treat a Business code received before offer delivery as a selection', async () => {
+    await payment({ state: 'FAILED', code: 'FVD23456' });
+    await payment({ state: 'PENDING', code: 'RVW23456' });
+    const status = {
+      ...reply,
+      topic: 'PAYMENT_STATUS',
+      factRefs: [],
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+    const id = await turn('وضعیت پرداخت من چیه؟', status);
+    await record(message({ text: 'FVD23456', sentAt: new Date(Date.now() - 5_000) }));
+    expect(transport.sent).toEqual([]);
+    await deliver();
+    expect(transport.sent[0]?.text).toContain('FVD23456');
+    outputs = [status];
+    await tick();
+    await deliver();
+    expect((await outcomes(id)).at(-1)).not.toBe('sent');
+    expect(
+      transport.sent
+        .slice(1)
+        .map(({ text }) => text)
+        .join('\n'),
+    ).not.toMatch(/FVD23456|RVW23456/u);
+  });
+
   it('reports the recorded refund on an exact Business status question without promising a return', async () => {
     const service = await liveService();
     const paymentId = await payment({

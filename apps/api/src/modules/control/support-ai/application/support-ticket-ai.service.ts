@@ -61,7 +61,13 @@ import {
   withoutUngroundedNetworkEvidence,
 } from '../domain/output-policy.js';
 import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
-import { planAction, toolCallLimitReached, type ActionPlan } from '../domain/actions.js';
+import {
+  paymentReferencesFrom,
+  planAction,
+  toolCallLimitReached,
+  type ActionPlan,
+} from '../domain/actions.js';
+import { asksForOlderPayments, paymentChoiceDecision } from '../domain/payment-choice.js';
 import { supportSystemPrompt, transcriptMessages } from '../domain/prompt.js';
 import type { SupportTranscriptLine } from '../domain/transcript.js';
 import type { DrizzleSupportAiConfigRepository } from '../infrastructure/drizzle-support-ai.repository.js';
@@ -114,6 +120,7 @@ export interface SupportTicketAiServiceDeps {
     | 'activity'
     | 'transcript'
     | 'queued'
+    | 'pendingPaymentChoice'
     | 'insert'
     | 'finish'
     | 'releaseLease'
@@ -268,6 +275,58 @@ export class SupportTicketAiService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
+    if (
+      tools.actions &&
+      context.linked &&
+      !newest.hasAttachment &&
+      (asksForOlderPayments(triggerText) ||
+        paymentReferencesFrom(triggerText, { referenceOnly: true }).codes.length === 1)
+    ) {
+      const choice = await this.deps.tickets.pendingPaymentChoice(scope, {
+        ticketId: ticket.id,
+        triggerMessageId: job.triggerMessageId,
+        epoch: job.epoch,
+        customerId: ticket.customerId,
+        now,
+      });
+      if (choice !== null) {
+        const tool = await this.preparer.preparePaymentStatus(
+          scope,
+          ticket.customerId,
+          triggerText,
+          undefined,
+          undefined,
+          choice,
+        );
+        if (tool?.extra != null && tool.paymentStatus !== undefined) {
+          return this.reply(
+            scope,
+            job,
+            ticket,
+            paymentChoiceDecision(
+              tool.paymentStatus.needsReference && !asksForOlderPayments(triggerText),
+            ),
+            null,
+            { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+            since,
+            tool.extra,
+            tool,
+            [],
+            false,
+            undefined,
+            undefined,
+            true,
+          );
+        }
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+          null,
+          null,
+        );
+      }
+    }
     const previousCustomer = rows
       .slice(0, -1)
       .findLast(
@@ -736,6 +795,7 @@ export class SupportTicketAiService {
     followupInvite = false,
     knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
     knowledgeVersions?: readonly SupportKnowledgeVersionRef[],
+    paymentChoiceSelection = false,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
       const { config } = await this.deps.configs.get(scope, tx);
@@ -791,6 +851,7 @@ export class SupportTicketAiService {
             config,
             flags,
             ...grounding,
+            serverRenderedPayment: paymentChoiceSelection,
             clarifyingStreak: clarifyingStreakOf(sentRows),
             otherStreak: otherStreakOf(sentRows),
             // The switch as it is NOW, read in this transaction.
@@ -834,6 +895,7 @@ export class SupportTicketAiService {
         );
       }
       let currentBody = body;
+      let paymentChoice = null;
       if (tool?.toolAction === 'PAYMENT_STATUS') {
         if (!actionsEnabled) {
           return this.handOffChecked(
@@ -853,14 +915,29 @@ export class SupportTicketAiService {
             kind: 'HARD',
           });
         }
+        const choice = paymentChoiceSelection
+          ? await this.deps.tickets.pendingPaymentChoice(
+              scope,
+              {
+                ticketId: ticket.id,
+                triggerMessageId: job.triggerMessageId,
+                epoch: job.epoch,
+                customerId: ticket.customerId,
+                now,
+              },
+              tx,
+            )
+          : null;
         const fresh =
-          ticket.customerId === tool.paymentStatus?.customerId
+          ticket.customerId === tool.paymentStatus?.customerId &&
+          (!paymentChoiceSelection || choice !== null)
             ? await this.preparer.preparePaymentStatus(
                 scope,
                 ticket.customerId,
                 trigger?.body ?? null,
                 tx,
                 tool.paymentStatus?.paymentId,
+                choice ?? undefined,
               )
             : null;
         if (
@@ -879,6 +956,7 @@ export class SupportTicketAiService {
           );
         }
         const paymentStatus = fresh.paymentStatus;
+        paymentChoice = paymentStatus?.offer ?? null;
         if (
           paymentStatus?.overdueSummary != null &&
           paymentStatus.paymentId === tool.paymentStatus?.paymentId
@@ -946,6 +1024,7 @@ export class SupportTicketAiService {
           replyMessageId: posted.message.id,
           knowledgeVersions:
             tool?.toolAction === 'PAYMENT_STATUS' ? null : (knowledgeVersions ?? null),
+          paymentChoice,
           now,
         },
         tx,

@@ -162,6 +162,16 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
     tx?: unknown,
   ): Promise<readonly PaymentCheckFact[]> {
     const tenantId = requireTenantId(scope);
+    const filter =
+      lookup instanceof Date
+        ? gte(payments.createdAt, lookup)
+        : 'since' in lookup
+          ? gte(payments.createdAt, lookup.since)
+          : eq(payments.code, lookup.code);
+    const cursor =
+      !(lookup instanceof Date) && 'since' in lookup ? lookup.beforePaymentId : undefined;
+    const limit =
+      lookup instanceof Date ? CHECK_PAYMENTS : 'since' in lookup ? CHECK_PAYMENTS + 1 : 2;
     const rows = await this.executor(tx)
       .select({
         id: payments.id,
@@ -202,11 +212,18 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         and(
           eq(payments.tenantId, tenantId),
           eq(payments.customerId, customerId),
-          lookup instanceof Date ? gte(payments.createdAt, lookup) : eq(payments.code, lookup.code),
+          filter,
+          cursor !== undefined
+            ? sql`(${payments.createdAt}, ${payments.id}) < (
+                SELECT anchor.created_at, anchor.id FROM payments AS anchor
+                WHERE anchor.tenant_id = ${tenantId}::uuid
+                  AND anchor.customer_id = ${customerId}::uuid AND anchor.id = ${cursor}::uuid
+              )`
+            : undefined,
         ),
       )
       .orderBy(desc(payments.createdAt), desc(payments.id))
-      .limit(lookup instanceof Date ? CHECK_PAYMENTS : 2);
+      .limit(limit);
     // Read the customer's own service for the settled order regardless of provisioning outcome.
     const orderIds = rows
       .filter((row) => row.state === 'CONFIRMED' && row.orderId !== null)

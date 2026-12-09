@@ -8514,7 +8514,9 @@ export function createContainer(
     scopeActivity: tenants,
     clock,
   });
-  const troubleshooting = new DrizzleSupportTroubleshootingRepository();
+  const troubleshooting = new DrizzleSupportTroubleshootingRepository(
+    new DrizzleSupportAiTicketRepository(database.db),
+  );
   const supportAssist = new SupportAssistService({
     jobs: supportAiJobs,
     runs: supportAiRuns,
@@ -8522,6 +8524,10 @@ export function createContainer(
     chain: supportAiChain,
     purgeTroubleshooting: (scope, cutoff, tx) =>
       isSystemContext(scope) ? Promise.resolve(0) : troubleshooting.purgeExpired(scope, cutoff, tx),
+    purgePaymentChoices: async (scope, now, tx) => {
+      await supportAiJobs.purgeExpiredPaymentChoices(scope, now, tx);
+      await supportAiTickets.purgeExpiredPaymentChoices(scope, now, tx);
+    },
     context: supportContextSource,
     /*
      * TB6: a customer's photo, by the token of the bot the conversation belongs to, through

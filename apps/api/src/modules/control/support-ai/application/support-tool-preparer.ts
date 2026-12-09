@@ -18,6 +18,11 @@ import {
   type PaymentReferenceSelection,
 } from '../domain/actions.js';
 import { isReadOnlyRefundQuestion } from '../domain/auto-reply-guards.js';
+import {
+  asksForOlderPayments,
+  newPaymentChoice,
+  type PaymentChoice,
+} from '../domain/payment-choice.js';
 import type { SupportAiToolReader } from './support-ai-tools.js';
 
 /** Phase 4 PR-3: what a tool adds to one reply, prepared before the enqueue. */
@@ -31,7 +36,9 @@ export interface PreparedTool {
     readonly paymentId: string | null;
     readonly overdueSummary: string | null;
     readonly selectionChanged: boolean;
+    readonly needsReference: boolean;
     readonly refundInquiry: boolean;
+    readonly offer: PaymentChoice | null;
   };
   /** Whether `extra` goes through the output validator with the reply (a subscription link). */
   readonly validated: boolean;
@@ -241,10 +248,39 @@ export class SupportToolPreparer {
     customerText: string | null,
     tx?: TransactionScope,
     expectedPaymentId?: string | null,
+    choice?: PaymentChoice,
   ): Promise<PreparedTool | null> {
     if (customerId === null || this.deps.reader === undefined) return null;
-    const selection = paymentReferencesFrom(customerText);
-    const readPayments = () => this.paymentsForSelection(scope, customerId, selection, tx);
+    if (choice !== undefined && choice.customerId !== customerId) return null;
+    if (
+      choice === undefined &&
+      paymentReferencesFrom(customerText, { referenceOnly: true }).codes.length > 0
+    )
+      return null;
+    const paging = choice !== undefined && asksForOlderPayments(customerText);
+    if (paging && choice.olderAfter == null) return null;
+    const selection = paymentReferencesFrom(customerText, { referenceOnly: choice !== undefined });
+    const pageRead = paging || (choice === undefined && !selection.supplied);
+    const readPayments = async () => {
+      if (pageRead) {
+        return this.deps.reader!.paymentsForCheck(
+          scope,
+          customerId,
+          {
+            since: this.checkSince(),
+            ...(paging && choice.olderAfter != null ? { beforePaymentId: choice.olderAfter } : {}),
+          },
+          tx,
+        );
+      }
+      if (choice !== undefined && selection.codes.length !== 1) return [];
+      const found = await this.paymentsForSelection(scope, customerId, selection, tx);
+      return choice === undefined
+        ? found
+        : found.length === 1 && choice.paymentIds.includes(found[0]!.paymentId)
+          ? found
+          : [];
+    };
     let payments = await readPayments();
     if (
       tx !== undefined &&
@@ -261,18 +297,30 @@ export class SupportToolPreparer {
         ? await readPayments()
         : [];
     }
-    const selected = payments.length === 1 ? payments[0] : undefined;
+    const olderAfter = payments.length > 5 ? (payments[4]?.paymentId ?? null) : null;
+    if (pageRead) payments = payments.slice(0, 5);
+    const selected = !paging && payments.length === 1 ? payments[0] : undefined;
     const selectedId = selected?.paymentId ?? null;
     const selectionChanged = expectedPaymentId !== undefined && expectedPaymentId !== selectedId;
     const keys = SUPPORT_AI_TEMPLATE_KEYS;
-    const refundInquiry = isReadOnlyRefundQuestion(customerText);
-    let extra =
-      selectionChanged || ((selection.supplied || refundInquiry) && payments.length !== 1)
-        ? await this.render(scope, keys.paymentNotFound, {}, tx)
-        : payments.length === 0
-          ? await this.render(scope, keys.paymentStatusNone, {}, tx)
-          : await this.paymentLines(scope, payments, tx);
+    const refundInquiry = choice?.refundInquiry ?? isReadOnlyRefundQuestion(customerText);
+    const listChoices =
+      !selectionChanged && (paging || (!selection.supplied && payments.length > 1));
+    const needsReference =
+      selectionChanged ||
+      listChoices ||
+      ((selection.supplied || refundInquiry) && payments.length !== 1);
+    let extra = needsReference
+      ? await this.paymentReferencePrompt(scope, listChoices ? payments : [], tx)
+      : payments.length === 0
+        ? await this.render(scope, keys.paymentStatusNone, {}, tx)
+        : await this.paymentLines(scope, payments, tx);
     if (extra === null) return null;
+    if (listChoices && olderAfter !== null) {
+      const older = await this.render(scope, keys.paymentOlderChoices, {}, tx);
+      if (older === null) return null;
+      extra = `${extra}\n${older}`;
+    }
     if (refundInquiry && !selectionChanged && selected !== undefined && !selected.refunds?.length) {
       const noRefund = await this.render(scope, keys.paymentRefundNone, {}, tx);
       if (noRefund === null) return null;
@@ -297,7 +345,18 @@ export class SupportToolPreparer {
         paymentId: selectedId,
         overdueSummary,
         selectionChanged,
+        needsReference,
         refundInquiry,
+        offer: listChoices
+          ? newPaymentChoice(
+              customerId,
+              payments.flatMap(({ code, paymentId }) => (code === null ? [] : [paymentId])),
+              refundInquiry,
+              this.deps.clock.now(),
+              olderAfter,
+              choice?.expiresAt,
+            )
+          : null,
       },
       validated: false,
       allowLinks: [],
@@ -394,11 +453,23 @@ export class SupportToolPreparer {
     return lines;
   }
 
+  private async paymentReferencePrompt(
+    scope: ScopeContext,
+    choices: readonly PaymentCheckFact[],
+    tx?: TransactionScope,
+  ): Promise<string | null> {
+    const prompt = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.paymentNotFound, {}, tx);
+    if (prompt === null || choices.length === 0) return prompt;
+    const lines = await this.paymentLines(scope, choices, tx, false);
+    return lines === null ? prompt : `${lines}\n${prompt}`;
+  }
+
   /** The customer's payments as status lines (`bot.support.ai_payment_status_line`). */
   private async paymentLines(
     scope: ScopeContext,
     payments: readonly PaymentCheckFact[],
     tx?: TransactionScope,
+    includeEvidence = true,
   ): Promise<string | null> {
     const lines: string[] = [];
     for (const payment of payments) {
@@ -415,9 +486,11 @@ export class SupportToolPreparer {
       );
       if (line === null) return null;
       lines.push(line);
-      const guidance = await this.paymentReviewGuidance(scope, payment, tx);
-      if (guidance !== null) lines.push(guidance);
-      lines.push(...(await this.paymentRefundLines(scope, payment, tx)));
+      if (includeEvidence) {
+        const guidance = await this.paymentReviewGuidance(scope, payment, tx);
+        if (guidance !== null) lines.push(guidance);
+        lines.push(...(await this.paymentRefundLines(scope, payment, tx)));
+      }
     }
     return lines.join('\n');
   }
