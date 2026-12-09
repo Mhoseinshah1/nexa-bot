@@ -382,8 +382,9 @@ export class BusinessConnectionService {
     connection: BusinessConnectionRecord,
     message: BusinessMessageFacts,
     knownOwnMessage = false,
+    tx?: unknown,
   ): Promise<BusinessMessageOrigin> {
-    const ownBotId = await this.deps.repository.ownBotId(scope, connection.botInstanceId);
+    const ownBotId = await this.deps.repository.ownBotId(scope, connection.botInstanceId, tx);
     return classifyBusinessMessage({
       fromUserId: message.fromUserId,
       ownerUserId: connection.ownerTelegramUserId,

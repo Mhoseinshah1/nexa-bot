@@ -1,6 +1,8 @@
 import type { ScopeContext } from '@nexa/contracts';
 import type { PaymentCheckFact } from '../domain/actions.js';
 
+export type PaymentCheckLookup = Date | { readonly code: string };
+
 /**
  * Phase 4 PR-3 — the support AI's read-only tools: the ports the automatic-reply service reads
  * through. Every method is a READ that takes the customer id from the CONVERSATION row (never
@@ -26,11 +28,19 @@ export interface SupportAiToolReader {
     readonly filesOnly: boolean;
   } | null>;
 
-  /** THIS customer's payments created at or after `since`, newest first, at most five. */
+  /** Serialize final support-link enqueue with refund writers on this owned payment. */
+  lockPaymentForDelivery(
+    scope: ScopeContext,
+    customerId: string,
+    paymentId: string,
+    tx: unknown,
+  ): Promise<boolean>;
+
+  /** An exact owned public code, or a bounded recent list starting at the supplied date. */
   paymentsForCheck(
     scope: ScopeContext,
     customerId: string,
-    since: Date,
+    lookup: PaymentCheckLookup,
     tx?: unknown,
   ): Promise<readonly PaymentCheckFact[]>;
 

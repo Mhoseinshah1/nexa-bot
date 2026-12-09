@@ -555,6 +555,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'handle_list' },
   },
+  'payment.tonpays_telegram.support_review_minutes': {
+    title: 'web.tonpays_telegram_review_estimate_title',
+    description: 'web.tonpays_telegram_review_estimate_desc',
+    group: 'sales',
+    control: { kind: 'integer', unit: 'web.unit_minutes' },
+  },
   'support.ai.resume_after_minutes': {
     title: 'web.setting_support_ai_resume_after_minutes',
     description: 'web.setting_support_ai_resume_after_minutes_desc',

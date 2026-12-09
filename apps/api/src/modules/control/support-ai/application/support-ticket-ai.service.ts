@@ -6,6 +6,7 @@ import {
   SUPPORT_AI_TEMPLATE_KEYS,
   SUPPORT_AI_REFUSAL_LIMIT,
   SUPPORT_AI_SUSPICIOUS_PROBING_CODE,
+  SUPPORT_AI_SUMMARY_MAX_CHARS,
   SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS,
   SUPPORT_AI_AUTO_WINDOW,
   TICKET_MESSAGE_MAX_LENGTH,
@@ -41,6 +42,7 @@ import {
   customerTextsSinceReply,
   followUpInviteDecision,
   followUpQuestionOf,
+  isReadOnlyRefundQuestion,
   moneyGuardWindow,
   otherStreakOf,
   type AutoContextFlags,
@@ -240,8 +242,9 @@ export class SupportTicketAiService {
     const window = moneyGuardWindow(transcript, triggerText);
     const person = autoHumanRequestGuard(customerTexts);
     if (!person.pass) return this.handOff(scope, job, person, null, null);
-    const money = autoMoneyGuard(window);
+    const money = autoMoneyGuard(window, tools.actions);
     if (!money.pass) return this.handOff(scope, job, money, null, null);
+    const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(triggerText);
     const since = await this.deps.tickets.epochStartedAt(scope, {
       ticketId: ticket.id,
       epoch: job.epoch,
@@ -333,6 +336,7 @@ export class SupportTicketAiService {
             regenerateNote,
             actionsEnabled: tools.actions,
             statedFollowUp: followUp === 'STATED',
+            readOnlyRefund,
           }),
           messages: turns,
           jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -368,10 +372,15 @@ export class SupportTicketAiService {
         );
       }
       const decision = parsed.decision;
-      if (followUp === 'STATED' && decision.decision === 'NO_ACTION') {
+      const refundNeedsTool = readOnlyRefund &&
+        (decision.decision === 'NO_ACTION' ||
+          ((decision.decision === 'REPLY' || decision.decision === 'ASK_CLARIFYING_QUESTION') &&
+            decision.action?.kind !== 'PAYMENT_STATUS'));
+      if (refundNeedsTool || (followUp === 'STATED' && decision.decision === 'NO_ACTION')) {
         if (attempt === 0) {
-          regenerateNote =
-            'Address the newly stated support question; it is not a closing acknowledgement.';
+          regenerateNote = refundNeedsTool
+            ? 'Use the read-only PAYMENT_STATUS tool for the requested recorded refund status.'
+            : 'Address the newly stated support question; it is not a closing acknowledgement.';
           continue;
         }
         return this.handOff(
@@ -455,7 +464,7 @@ export class SupportTicketAiService {
           tool =
             plan.kind === 'refused'
               ? null
-              : await this.prepareTool(scope, ticket.customerId, plan, botUsername);
+              : await this.prepareTool(scope, ticket.customerId, plan, botUsername, triggerText);
           if (tool === null) {
             if (attempt === 0) {
               regenerateNote = TOOL_SCOPE_REGENERATE_NOTE;
@@ -630,8 +639,15 @@ export class SupportTicketAiService {
     customerId: string,
     plan: Exclude<ActionPlan, { kind: 'none' } | { kind: 'refused' }>,
     botUsername: string | null,
+    customerText: string | null,
   ): Promise<PreparedTool | null> {
-    const prepared = await this.preparer.prepare(scope, customerId, plan, botUsername);
+    const prepared = await this.preparer.prepare(
+      scope,
+      customerId,
+      plan,
+      botUsername,
+      customerText,
+    );
     if (prepared === null || prepared.button === null) return prepared;
     const url = prepared.button.url;
     if (url === null) return null;
@@ -730,6 +746,7 @@ export class SupportTicketAiService {
       const sentRows = epochJobs.filter(
         (row) => row.outcome === 'sent' || row.outcome === 'sent_clarifying',
       );
+      const actionsEnabled = tools.actions;
       const recheck: AutoVerdict = !preflight.pass
         ? preflight
         : autoDecisionGuards({
@@ -740,7 +757,7 @@ export class SupportTicketAiService {
             clarifyingStreak: clarifyingStreakOf(sentRows),
             otherStreak: otherStreakOf(sentRows),
             // The switch as it is NOW, read in this transaction.
-            actionsEnabled: tools.actions,
+            actionsEnabled,
           });
       if (!recheck.pass) {
         const failed =
@@ -768,12 +785,89 @@ export class SupportTicketAiService {
           { toolAction: tool?.toolAction ?? null },
         );
       }
+      let currentBody = body;
+      if (tool?.toolAction === 'PAYMENT_STATUS') {
+        if (!actionsEnabled) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('handoff_topic', 'HANDOFF_TOPIC'),
+            decision,
+            produced,
+            now,
+            tx,
+            { kind: 'HARD' },
+          );
+        }
+        const money = autoMoneyGuard([trigger?.body ?? null], true);
+        if (!money.pass) {
+          return this.handOffChecked(scope, job, money, decision, produced, now, tx, {
+            kind: 'HARD',
+          });
+        }
+        const fresh =
+          ticket.customerId === tool.paymentStatus?.customerId
+            ? await this.preparer.preparePaymentStatus(
+                scope,
+                ticket.customerId,
+                trigger?.body ?? null,
+                tx,
+                tool.paymentStatus?.paymentId,
+              )
+            : null;
+        if (
+          fresh === null ||
+          fresh.paymentStatus?.refundInquiry !== tool.paymentStatus?.refundInquiry
+        ) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+            decision,
+            produced,
+            now,
+            tx,
+            { toolAction: 'PAYMENT_STATUS' },
+          );
+        }
+        const paymentStatus = fresh.paymentStatus;
+        if (
+          paymentStatus?.overdueSummary != null &&
+          paymentStatus.paymentId === tool.paymentStatus?.paymentId
+        ) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('handoff_topic', 'HANDOFF_TOPIC'),
+            {
+              ...decision,
+              summary: paymentStatus.overdueSummary.slice(0, SUPPORT_AI_SUMMARY_MAX_CHARS),
+            },
+            produced,
+            now,
+            tx,
+            { toolAction: 'PAYMENT_STATUS', kind: 'HARD' },
+          );
+        }
+        currentBody = bodyOf('', fresh);
+        if (Array.from(currentBody).length > TICKET_MESSAGE_MAX_LENGTH) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('reply_bounds', 'REPLY_OUT_OF_BOUNDS'),
+            decision,
+            produced,
+            now,
+            tx,
+          );
+        }
+      }
       const posted = await this.deps.ticketService.postAiReply(
         scope as TenantContext,
         {
           ticketId: ticket.id,
           customerId: ticket.customerId,
-          body,
+          body: currentBody,
           jobId: job.id,
           now,
           ...(followupInvite ? { purpose: 'FOLLOWUP_INVITE' } : {}),
@@ -958,7 +1052,11 @@ export class SupportTicketAiService {
     produced: { readonly provider: SupportAiProvider; readonly model: string } | null,
     now: Date,
     tx: TransactionScope,
-    extra: { readonly toolAction?: PreparedTool['toolAction'] | null } = {},
+    extra: {
+      readonly toolAction?: PreparedTool['toolAction'] | null;
+      /** Server-authorized escalation can require a staff hold regardless of model topic. */
+      readonly kind?: 'HARD';
+    } = {},
     failureClass: SupportAiFailureClass | null = null,
   ): Promise<TicketAiJobResult> {
     // Under the ticket's row lock, as the reply path: closed, moved on (a hold at another epoch),
@@ -966,7 +1064,7 @@ export class SupportTicketAiService {
     // decision is stale and writes no hold — a stale HARD handoff must not silence the ticket.
     const stale = await this.stillOurs(scope, job, tx);
     if (stale !== null) return this.finish(scope, job, stale, now, tx);
-    const kind = businessHandoffKindOf(failed.reason, decision?.topic ?? null);
+    const kind = extra.kind ?? businessHandoffKindOf(failed.reason, decision?.topic ?? null);
     const ok = await this.deps.tickets.finish(
       scope,
       job.id,
