@@ -1,6 +1,7 @@
 import {
   CONTROL_ERROR_CODES,
   PLATFORM_ERROR_CODES,
+  SUPPORT_AI_PROVIDERS,
   errors,
   supportAiPricePutSchema,
   type ActorContext,
@@ -21,6 +22,8 @@ import {
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import type { DrizzleSupportAiCredentialStore } from '../infrastructure/drizzle-support-ai.repository.js';
+import { providerTextContainsKnownValue } from '../domain/provider-egress.js';
 import type { DrizzleSupportAiPriceRepository } from '../infrastructure/drizzle-support-ai-price.repository.js';
 import { SUPPORT_AI_ERROR_CODES } from './support-ai-config.service.js';
 import { providerModelIsSafe } from './provider-text-attempt.js';
@@ -31,6 +34,7 @@ export class SupportAiPricingService {
     private readonly deps: AuthorizedMutationDeps & {
       readonly owner: Pick<HostingOwnerGuard, 'check' | 'checkAudited'>;
       readonly rates: Pick<DrizzleSupportAiPriceRepository, 'list' | 'append'>;
+      readonly credentials: Pick<DrizzleSupportAiCredentialStore, 'read'>;
       readonly idempotency: IdempotencyStore;
       readonly scopeActivity: ScopeActivityReader;
       readonly ids: IdGenerator;
@@ -64,6 +68,12 @@ export class SupportAiPricingService {
             PLATFORM_ERROR_CODES.TENANT_NOT_FOUND,
             'This scope is not accepting work.',
           );
+        }
+        for (const provider of SUPPORT_AI_PROVIDERS) {
+          const key = await this.deps.credentials.read(installation, provider, tx);
+          if (key !== null && providerTextContainsKnownValue(command.model, [key.apiKey])) {
+            throw errors.validation(CONTROL_ERROR_CODES.INVALID_VALUE, 'Invalid support AI model.');
+          }
         }
         const previous = await this.deps.idempotency.find<SupportAiPriceView>(
           installation,

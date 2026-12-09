@@ -8203,6 +8203,7 @@ export function createContainer(
   const supportAiConditions = new DrizzleOperationalConditionReader(database.db);
   const supportAiPricing = new SupportAiPricingService({
     owner: hostingOwner,
+    credentials: supportAiCredentials,
     rates: new DrizzleSupportAiPriceRepository(database.db),
     uow,
     guard,

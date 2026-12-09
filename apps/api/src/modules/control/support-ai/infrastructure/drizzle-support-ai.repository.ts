@@ -116,9 +116,10 @@ export class DrizzleSupportAiCredentialStore {
   async read(
     scope: ScopeContext,
     provider: SupportAiProvider,
+    tx?: TransactionScope,
   ): Promise<SupportAiReadCredential | null> {
     const tenantId = requireTenantId(scope);
-    const [row] = await this.db
+    const [row] = await exec(this.db, tx)
       .select({
         id: supportAiProviderCredentials.id,
         ciphertext: supportAiProviderCredentials.apiKeyCiphertext,

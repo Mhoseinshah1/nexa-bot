@@ -441,6 +441,15 @@ describe('the support AI configuration (TB4)', () => {
         effectiveFrom: '2001-01-01T00:00:00.000Z',
       }),
     ).rejects.toMatchObject({ kind: 'VALIDATION' });
+    await c.supportAiConfig.setCredential(tenantA, owner, 'ZAI', {
+      idempotencyKey: key('price-privacy'),
+      apiKey: KEY,
+    });
+    await expect(
+      c.supportAiPricing.put(tenantA, owner, { ...command, model: KEY }),
+    ).rejects.toMatchObject({
+      kind: 'VALIDATION',
+    });
     const first = await c.supportAiPricing.put(tenantA, owner, command);
     expect(first).toMatchObject({ provider: 'ANTHROPIC', model: 'claude-fixture', rates });
     await expect(c.supportAiPricing.put(tenantA, owner, command)).resolves.toEqual(first);
@@ -458,6 +467,11 @@ describe('the support AI configuration (TB4)', () => {
       WHERE action = 'support_ai.price.append' AND result = 'SUCCESS'
     `);
     expect(audit.rows).toEqual([{ n: 2 }]);
+    const leaked = await c.database.db.execute(sql`
+      SELECT (SELECT count(*) FROM support_ai_model_prices WHERE model = ${KEY})::int AS rates,
+        (SELECT count(*) FROM audit_logs WHERE after::text LIKE ${'%' + KEY + '%'})::int AS audit
+    `);
+    expect(leaked.rows).toEqual([{ rates: 0, audit: 0 }]);
   });
 
   it('records a telemetry row for a connection test, with no prompt and no key', async () => {
