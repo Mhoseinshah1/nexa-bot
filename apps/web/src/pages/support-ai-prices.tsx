@@ -11,12 +11,14 @@ import { ApiError, appendSupportAiPrice, fetchSupportAiPrices } from '../api/cli
 import { formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
+import { DateField } from '../ui/date-field';
 import {
   Banner,
   Card,
   DataTable,
   Disclosure,
   Empty,
+  ErrorRef,
   Field,
   Ltr,
   StateSwitch,
@@ -83,6 +85,7 @@ export function SupportAiPriceCard({
   const submission = useSubmissionKey();
   const toast = useToast();
   const [invalid, setInvalid] = useState(false);
+  const [effectiveFrom, setEffectiveFrom] = useState('');
   const append = useMutation({
     mutationFn: appendSupportAiPrice,
     onSuccess: () => {
@@ -102,8 +105,7 @@ export function SupportAiPriceCard({
     const optionalInt = (field: string) => (read(field) === '' ? null : Number(read(field)));
     const rates = (prefix = '') =>
       Object.fromEntries(allRates.map((key) => [key, read(`${prefix}${key}`) || null]));
-    const instant = read('effectiveFrom');
-    const scheduled = instant === '' ? null : new Date(instant);
+    const scheduled = effectiveFrom === '' ? null : new Date(effectiveFrom);
     if (scheduled !== null && !Number.isFinite(scheduled.getTime())) {
       setInvalid(true);
       return;
@@ -170,11 +172,11 @@ export function SupportAiPriceCard({
               label={t('web.sai_prices_effective')}
               hint={t('web.sai_prices_effective_hint')}
             >
-              <input
+              <DateField
                 id="support-price-effectiveFrom"
-                name="effectiveFrom"
-                type="datetime-local"
-                dir="ltr"
+                mode="datetime"
+                value={effectiveFrom}
+                onChange={setEffectiveFrom}
               />
             </Field>
             {tokenInputs(allRates.slice(0, 2))}
@@ -202,7 +204,11 @@ export function SupportAiPriceCard({
               {tokenInputs(allRates, 'long_')}
             </Disclosure>
             {invalid && <Banner tone="warn">{t('web.sai_prices_invalid')}</Banner>}
-            {append.error !== null && <Banner tone="danger">{messageFor(append.error)}</Banner>}
+            {append.error !== null && (
+              <Banner tone="danger">
+                {messageFor(append.error)} <ErrorRef error={append.error} />
+              </Banner>
+            )}
             <button type="submit" className="btn primary" disabled={append.isPending}>
               {t('web.save')}
             </button>
