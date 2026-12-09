@@ -36,7 +36,7 @@ import {
 import { formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
-import { queryState } from '../view-state';
+import { queryState, staleAfterError } from '../view-state';
 import { messageFor } from './settings';
 import {
   Badge,
@@ -840,6 +840,10 @@ export function LearningCandidatesPage({
     staleTime: 0,
   });
   const comparisonPending = editing !== null && (comparison.isPending || comparison.isFetching);
+  const comparisonState = queryState(comparison);
+  const comparisonData = comparisonState === 'ready' ? comparison.data : undefined;
+  const comparisonUnavailable =
+    editing !== null && (comparisonState === 'error' || staleAfterError(comparison));
   const [form, setForm] = useState<ContentForm>(EMPTY_CONTENT);
 
   const refresh = () => {
@@ -1070,15 +1074,15 @@ export function LearningCandidatesPage({
       >
         {editable && <p className="muted small">{t('web.sk_edit_approve_hint')}</p>}
         {comparisonPending && <p role="status">{t('web.sk_comparison_loading')}</p>}
-        {comparison.isError && <Banner tone="warn">{t('web.sk_comparison_unavailable')}</Banner>}
-        {!editable && editing !== null && comparison.data == null && (
+        {comparisonUnavailable && <Banner tone="warn">{t('web.sk_comparison_unavailable')}</Banner>}
+        {!editable && editing !== null && comparisonData == null && (
           <Card title={editing.title ?? t('web.sk_cand_title')}>
             <p dir="auto">{editing.body}</p>
           </Card>
         )}
-        {editing !== null && comparison.data != null && (
+        {editing !== null && comparisonData != null && (
           <div className="stack">
-            {comparison.data.differentApp && (
+            {comparisonData.differentApp && (
               <Banner tone="warn">{t('web.sk_candidate_different_app')}</Banner>
             )}
             <div className="grid-2">
@@ -1086,8 +1090,8 @@ export function LearningCandidatesPage({
                 <p dir="auto">{editing.body}</p>
               </Card>
               <Card title={t('web.sk_related_review_article')}>
-                <strong dir="auto">{comparison.data.title}</strong>
-                <p dir="auto">{comparison.data.body}</p>
+                <strong dir="auto">{comparisonData.title}</strong>
+                <p dir="auto">{comparisonData.body}</p>
               </Card>
             </div>
           </div>
