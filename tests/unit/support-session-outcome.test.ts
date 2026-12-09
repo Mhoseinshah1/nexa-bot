@@ -17,6 +17,7 @@ const session: SupportSessionOutcomeEvidence = {
   closedByHumanAt: null,
   handoffAt: null,
   reopenedAt: null,
+  lastCustomerBeforeReopenAt: null,
   hasUnresolvedFinancialOrSecurityEvidence: false,
 };
 
@@ -33,9 +34,32 @@ describe('support session outcome evidence', () => {
     const confirmation = { ...session, explicitResolutionAt: 2 * hour, lastCustomerAt: 2 * hour };
     expect(supportSessionOutcome(confirmation, 24 * hour)).toBe('UNCLASSIFIED');
     expect(supportSessionOutcome(confirmation, 75 * hour)).toBe('CONFIRMED_RESOLVED_AI');
-    expect(supportSessionOutcome({ ...confirmation, reopenedAt: 50 * hour }, 75 * hour)).toBe(
+    expect(
+      supportSessionOutcome(
+        { ...confirmation, reopenedAt: 50 * hour, lastCustomerAt: 50 * hour },
+        75 * hour,
+      ),
+    ).toBe('REOPENED');
+  });
+
+  it('recognizes a real same-issue reopen after praise or a staff close with a newer customer reply', () => {
+    const reopened = { ...session, lastCustomerAt: 50 * hour, reopenedAt: 50 * hour };
+    expect(supportSessionOutcome({ ...reopened, positiveFeedbackAt: 2 * hour }, 75 * hour)).toBe(
       'REOPENED',
     );
+    expect(supportSessionOutcome({ ...reopened, closedByHumanAt: 2 * hour }, 75 * hour)).toBe(
+      'REOPENED',
+    );
+    expect(
+      supportSessionOutcome(
+        {
+          ...reopened,
+          explicitResolutionAt: 2 * hour,
+          hasUnresolvedFinancialOrSecurityEvidence: true,
+        },
+        75 * hour,
+      ),
+    ).toBe('UNRESOLVED');
   });
 
   it('credits the confirmed human answer without requiring that the AI was absent', () => {
@@ -53,6 +77,35 @@ describe('support session outcome evidence', () => {
         5 * hour,
       ),
     ).toBe('HUMAN_RESOLVED');
+  });
+
+  it('recognizes praise after a person answers a prior handoff', () => {
+    const evidence = {
+      ...session,
+      handoffAt: hour,
+      firstHumanAnswerAt: 2 * hour,
+      lastAnswer: { by: 'HUMAN', at: 2 * hour },
+      positiveFeedbackAt: 3 * hour,
+      lastCustomerAt: 3 * hour,
+    } as const;
+    expect(supportSessionOutcome(evidence, 75 * hour)).toBe('POSITIVE_FEEDBACK_ONLY');
+    expect(
+      supportSessionOutcome(
+        { ...evidence, hasUnresolvedFinancialOrSecurityEvidence: true },
+        75 * hour,
+      ),
+    ).toBe('UNRESOLVED');
+  });
+
+  it('requires evidence of an answered earlier exchange before replacing an inferred outcome', () => {
+    const evidence = { ...session, reopenedAt: 50 * hour, lastCustomerAt: 50 * hour };
+    expect(supportSessionOutcome(evidence, 75 * hour)).toBe('UNRESOLVED');
+    expect(
+      supportSessionOutcome({ ...evidence, lastCustomerBeforeReopenAt: 48 * hour }, 75 * hour),
+    ).toBe('UNRESOLVED');
+    expect(supportSessionOutcome({ ...evidence, lastCustomerBeforeReopenAt: 0 }, 75 * hour)).toBe(
+      'REOPENED',
+    );
   });
 
   it('keeps an unanswered or open-dispute session actionable', () => {

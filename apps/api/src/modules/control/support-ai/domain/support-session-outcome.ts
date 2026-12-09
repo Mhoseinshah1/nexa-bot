@@ -17,6 +17,8 @@ export interface SupportSessionOutcomeEvidence {
   readonly handoffAt: number | null;
   /** A verified reopen of this session or a later session about the same issue. */
   readonly reopenedAt: number | null;
+  /** Last customer message in the earlier exchange, excluding the qualifying reopen. */
+  readonly lastCustomerBeforeReopenAt: number | null;
   readonly hasUnresolvedFinancialOrSecurityEvidence: boolean;
 }
 
@@ -37,6 +39,7 @@ export function supportSessionOutcome(
     evidence.closedByHumanAt,
     evidence.handoffAt,
     evidence.reopenedAt,
+    evidence.lastCustomerBeforeReopenAt,
   ];
   if (
     !Number.isSafeInteger(observedThrough) ||
@@ -59,8 +62,35 @@ export function supportSessionOutcome(
   )
     return 'UNRESOLVED';
 
+  const positive = evidence.positiveFeedbackAt;
+  const positiveAnswer =
+    positive !== null &&
+    lastAnswer !== null &&
+    lastAnswer.at < positive &&
+    (evidence.handoffAt === null || lastAnswer.at > evidence.handoffAt);
+  const closed = evidence.closedByHumanAt;
+  const reopened = evidence.reopenedAt;
+  const previousCustomer = evidence.lastCustomerBeforeReopenAt;
+  const earlierAnswer =
+    lastAnswer !== null &&
+    reopened !== null &&
+    previousCustomer !== null &&
+    previousCustomer < lastAnswer.at &&
+    reopenedWithin(lastAnswer.at, reopened) &&
+    (evidence.handoffAt === null || evidence.handoffAt < lastAnswer.at) &&
+    (lastAnswer.by === 'HUMAN' ||
+      (evidence.handoffAt === null && reopened - lastAnswer.at >= HOURS_24));
+  // A fresh customer message can itself be the verified reopen. Resolve that link before using
+  // the latest customer timestamp to assess whether the currently open exchange is unanswered.
+  if (
+    (confirmedAnswer && reopenedWithin(confirmation, reopened)) ||
+    (positiveAnswer && reopenedWithin(positive, reopened)) ||
+    (closed !== null && reopenedWithin(closed, reopened)) ||
+    earlierAnswer
+  )
+    return 'REOPENED';
+
   if (confirmedAnswer && lastCustomerAt <= confirmation) {
-    if (reopenedWithin(confirmation, evidence.reopenedAt)) return 'REOPENED';
     if (evidence.firstHumanAnswerAt !== null && evidence.firstHumanAnswerAt < confirmation)
       return 'CONFIRMED_RESOLVED_HUMAN';
     if (
@@ -72,19 +102,9 @@ export function supportSessionOutcome(
     return 'UNCLASSIFIED';
   }
 
-  const positive = evidence.positiveFeedbackAt;
-  if (
-    positive !== null &&
-    lastAnswer !== null &&
-    lastAnswer.at < positive &&
-    lastCustomerAt <= positive &&
-    evidence.handoffAt === null
-  )
-    return 'POSITIVE_FEEDBACK_ONLY';
+  if (positiveAnswer && lastCustomerAt <= positive) return 'POSITIVE_FEEDBACK_ONLY';
 
-  const closed = evidence.closedByHumanAt;
-  if (closed !== null && closed >= lastCustomerAt)
-    return reopenedWithin(closed, evidence.reopenedAt) ? 'REOPENED' : 'HUMAN_RESOLVED';
+  if (closed !== null && closed >= lastCustomerAt) return 'HUMAN_RESOLVED';
 
   if (
     lastAnswer === null ||
@@ -94,10 +114,8 @@ export function supportSessionOutcome(
     const waitingSince = Math.max(lastCustomerAt, evidence.handoffAt ?? lastCustomerAt);
     return observedThrough - waitingSince >= HOURS_24 ? 'UNRESOLVED' : 'UNCLASSIFIED';
   }
-  if (lastAnswer.by === 'HUMAN')
-    return reopenedWithin(lastAnswer.at, evidence.reopenedAt) ? 'REOPENED' : 'HUMAN_RESOLVED';
-  if (evidence.reopenedAt !== null && reopenedWithin(lastAnswer.at, evidence.reopenedAt))
-    return evidence.reopenedAt - lastAnswer.at >= HOURS_24 ? 'REOPENED' : 'UNCLASSIFIED';
+  if (lastAnswer.by === 'HUMAN') return 'HUMAN_RESOLVED';
+  if (reopenedWithin(lastAnswer.at, reopened)) return 'UNCLASSIFIED';
   if (evidence.handoffAt === null && observedThrough - lastAnswer.at >= HOURS_72)
     return 'INFERRED_RESOLVED';
   return 'UNCLASSIFIED';
