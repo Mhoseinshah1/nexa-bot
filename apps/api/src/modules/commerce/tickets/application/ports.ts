@@ -505,7 +505,11 @@ export interface TicketContextReader {
 export interface TicketSupportAiHooks {
   customerMessagePosted(
     scope: TenantContext,
-    input: { readonly ticket: TicketRecord; readonly message: TicketMessageRecord },
+    input: {
+      readonly ticket: TicketRecord;
+      readonly message: TicketMessageRecord;
+      readonly previousTicket?: Pick<TicketRecord, 'id' | 'assignedAdminId'>;
+    },
     tx: unknown,
   ): Promise<void>;
   shouldNotifyAiReply?(

@@ -1321,6 +1321,27 @@ describe('WP-A7 — support tickets', () => {
       sql`UPDATE tickets SET closed_at = NOW() - INTERVAL '8 days' WHERE id = ${ticketId}`,
     );
     expect((await handle(tap(`tku:${ticketId}`))).replyKey).toBe('bot.ticket.already_closed');
+    await c.database.db.execute(sql`
+      INSERT INTO support_ai_ticket_holds (tenant_id, ticket_id, state, epoch, handoff_kind, handoff_reason, held_at)
+      VALUES (${tenantA.tenantId}, ${ticketId}, 'HANDOFF_REQUIRED', 1, 'HARD', 'HUMAN_REQUESTED', NOW())
+    `);
+    await c.settingsService.set(tenantA, actor, {
+      key: 'support.ai.tickets_enabled',
+      value: true,
+      expectedVersion: null,
+      idempotencyKey: 'offline-ticket-ai-on',
+    });
+    const config = await c.supportAiConfig.view(tenantA, actor);
+    await c.supportAiConfig.update(tenantA, actor, {
+      idempotencyKey: 'offline-ticket-ai-config',
+      expectedVersion: config.version === 0 ? null : config.version,
+      config: {
+        ...config.config,
+        mode: 'AUTO_REPLY_SAFE',
+        autoTopics: ['CONNECTION_TROUBLESHOOTING'],
+        primary: { provider: 'OPENAI', model: 'gpt-test' },
+      },
+    });
     expect(callbacksOf(lastSent())).toContain(`tkf:${ticketId}`);
     expect((await handle(tap(`tkf:${ticketId}`, OTHER_TG))).replyKey).toBe('bot.ticket.not_found');
     expect((await handle(tap(`tkf:${ticketId}`))).replyKey).toBe('bot.ticket.message_prompt');
@@ -1330,7 +1351,23 @@ describe('WP-A7 — support tickets', () => {
       SELECT id, status FROM tickets WHERE previous_ticket_id = ${ticketId}
     `);
     expect(followUp?.status).toBe('OPEN');
+    expect(
+      await rows(sql`SELECT state, handoff_kind, handoff_reason FROM support_ai_ticket_holds
+      WHERE ticket_id = ${followUp!.id}`),
+    ).toEqual([
+      { state: 'HANDOFF_REQUIRED', handoff_kind: 'HARD', handoff_reason: 'HUMAN_REQUESTED' },
+    ]);
+    expect(
+      await count(sql`SELECT count(*)::int AS n FROM support_ai_ticket_jobs
+      WHERE ticket_id = ${followUp!.id}`),
+    ).toBe(0);
     await handle(followUpMessage);
+    await handle(tap(`tkr:${followUp!.id}`));
+    await handle(text('لطفاً مشکل را دوباره بررسی کنید'));
+    expect(
+      await count(sql`SELECT count(*)::int AS n FROM support_ai_ticket_jobs
+      WHERE ticket_id = ${followUp!.id}`),
+    ).toBe(0);
     expect(
       await count(sql`SELECT count(*)::int AS n FROM tickets
       WHERE previous_ticket_id = ${ticketId}`),

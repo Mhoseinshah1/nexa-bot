@@ -38,7 +38,8 @@ export interface SupportTicketAiTriggerDeps {
  * transaction after their message is written.
  *
  *   - **Off means nothing.** With `support.ai.tickets_enabled` off (the default), or the support
- *     AI not in the automatic mode, this returns before it reads or writes anything else.
+ *     AI not in the automatic mode, no reply is scheduled. A linked continuation still
+ *     preserves its existing human control for later owner mode changes.
  *   - Only a ticket the customer opened themselves (`BOT`) is answered: a ticket the support
  *     agent escalated from a Business chat was handed to a person on purpose.
  *   - The gate (`ticketAiGate`, the Business chats' resume rule) decides whether the AI may
@@ -98,10 +99,31 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
 
   async customerMessagePosted(
     scope: TenantContext,
-    input: { readonly ticket: TicketRecord; readonly message: TicketMessageRecord },
+    input: Parameters<TicketSupportAiHooks['customerMessagePosted']>[1],
     tx: unknown,
   ): Promise<void> {
-    const { ticket, message } = input;
+    const { ticket, message, previousTicket } = input;
+    if (previousTicket !== undefined) {
+      const prior = await this.deps.tickets.hold(scope, previousTicket.id, tx);
+      if (previousTicket.assignedAdminId !== null || prior?.state === 'HANDOFF_REQUIRED') {
+        const now = this.deps.clock.now();
+        await this.deps.tickets.writeHold(
+          scope,
+          {
+            ticketId: ticket.id,
+            state: 'HANDOFF_REQUIRED',
+            epoch: 1,
+            handoffKind:
+              previousTicket.assignedAdminId !== null ? 'HARD' : (prior?.handoffKind ?? 'HARD'),
+            handoffReason: prior?.handoffReason ?? 'HUMAN_REQUESTED',
+            heldAt: now,
+          },
+          now,
+          tx,
+        );
+        return;
+      }
+    }
     if (!(await this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_TICKETS_ENABLED_KEY, tx))) {
       return;
     }

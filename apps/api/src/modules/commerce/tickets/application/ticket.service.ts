@@ -569,7 +569,11 @@ export class TicketService {
           },
           tx,
         );
-        await this.deps.supportAi?.customerMessagePosted(scope, { ticket, message }, tx);
+        await this.deps.supportAi?.customerMessagePosted(
+          scope,
+          { ticket, message, ...(previous === null ? {} : { previousTicket: previous }) },
+          tx,
+        );
         return { ticket, message, replayed: false };
       },
     );
