@@ -108,6 +108,7 @@ import {
 } from './support-ai-chain.js';
 import type { SupportImageSource } from './ports.js';
 import { SUPPORT_TRANSCRIPT_READ_LINES, readSupportTranscript } from './support-transcript.js';
+import type { SupportTroubleshootingObserver } from './support-troubleshooting-observer.js';
 import { withKnowledgeCounts } from './knowledge-telemetry.js';
 import { SupportToolPreparer, type PreparedTool } from './support-tool-preparer.js';
 
@@ -270,6 +271,7 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
 }
 
 export interface SupportAutoReplyServiceDeps {
+  readonly troubleshooting?: Pick<SupportTroubleshootingObserver, 'observe'>;
   readonly jobs: Pick<
     DrizzleSupportAiJobRepository,
     | 'finishAuto'
@@ -513,6 +515,26 @@ export class SupportAutoReplyService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
+    if (
+      context.linked &&
+      conversation.customerId !== null &&
+      trigger?.kind === 'TEXT' &&
+      trigger.text !== null
+    ) {
+      await this.deps.troubleshooting?.observe(scope, {
+        thread: {
+          channel: 'BUSINESS',
+          threadId: conversation.id,
+          customerId: conversation.customerId,
+          epoch,
+        },
+        jobId: job.id,
+        messageId: trigger.id,
+        attempts: job.attempts,
+        claimedUntil: job.claimedUntil,
+        business: { telegramId: trigger.telegramMessageId, version: trigger.contentVersion },
+      });
+    }
     // 4. TB6 — vision: the customer images the request may carry, fetched OUTSIDE any
     // transaction through the tenant-scoped source.
     const plan = planVision(transcript, {

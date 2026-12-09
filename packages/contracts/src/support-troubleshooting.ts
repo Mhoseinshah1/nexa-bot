@@ -46,6 +46,27 @@ export const supportTroubleshootingEvidenceSchema = z
       .optional(),
     steps: z.array(approvedStepSchema).max(20).optional(),
     evidenceAsked: z.enum(['ERROR_TEXT', 'SCREENSHOT']).optional(),
+    /** A shadow observation of the owned service list; never a durable selection. */
+    ownedServiceChoices: z.enum(['NONE', 'UNIQUE', 'MULTIPLE']).optional(),
+    /** Outcome of a same-scope shadow check at the time of this observation. */
+    shadowAssessment: z
+      .strictObject({
+        account: z.enum([
+          'NO_SELECTION',
+          'CURRENT_ACCOUNT',
+          'UNKNOWN_USAGE',
+          'EXPIRED',
+          'EXHAUSTED',
+          'SUSPENDED',
+          'PENDING',
+          'UNRECONCILED',
+          'TERMINATED',
+        ]),
+        next: z
+          .enum(['ACCOUNT', 'CHOOSE_SERVICE', 'PLATFORM', 'APP', 'SYMPTOM', 'ERROR_TEXT'])
+          .nullable(),
+      })
+      .optional(),
     /** Local replay fence for the exact customer message and optional edit revision. */
     customerTurn: z
       .object({

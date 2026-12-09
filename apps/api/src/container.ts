@@ -3,6 +3,7 @@ import { SupportAutoResumePolicy } from './modules/control/support-ai/infrastruc
 import { DrizzleSupportAiTicketRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository.js';
 import { SupportTicketAiTrigger } from './modules/control/support-ai/application/support-ticket-ai.trigger.js';
 import { SupportTicketAiService } from './modules/control/support-ai/application/support-ticket-ai.service.js';
+import { SupportTroubleshootingObserver } from './modules/control/support-ai/application/support-troubleshooting-observer.js';
 import { CustomerDirectMessageService } from './modules/commerce/direct-messages/application/customer-direct-message.service.js';
 import { LegacyMaterializeService } from './modules/platform/legacy-materialize/application/materialize.service.js';
 import { CustomerSourceStep } from './modules/platform/legacy-materialize/application/customers-source.step.js';
@@ -8377,7 +8378,19 @@ export function createContainer(
     apiBaseUrl: config.TELEGRAM_API_BASE_URL,
     fileBaseUrl: config.TELEGRAM_API_BASE_URL,
   });
+  const supportAiTickets = new DrizzleSupportAiTicketRepository(database.db);
+  const troubleshooting = new DrizzleSupportTroubleshootingRepository(supportAiTickets);
+  const troubleshootingObserver = new SupportTroubleshootingObserver({
+    repository: troubleshooting,
+    settings: settingsResolver,
+    uow,
+    activity: tenants,
+    clock,
+    ids,
+    logger,
+  });
   const supportAutoReply = new SupportAutoReplyService({
+    troubleshooting: troubleshootingObserver,
     jobs: supportAiJobs,
     configs: supportAiConfigs,
     chain: supportAiChain,
@@ -8417,7 +8430,6 @@ export function createContainer(
    * and producer; the pipeline's pieces — the chain, the context, the guards' facts, the tool
    * reader and the settings — are the Business auto-reply's own instances.
    */
-  const supportAiTickets = new DrizzleSupportAiTicketRepository(database.db);
   const ticketAiResume = new SupportAutoResumePolicy({
     db: database.db,
     configs: supportAiConfigs,
@@ -8432,6 +8444,7 @@ export function createContainer(
     clock,
   });
   const supportTicketAi = new SupportTicketAiService({
+    troubleshooting: troubleshootingObserver,
     tickets: supportAiTickets,
     configs: supportAiConfigs,
     chain: supportAiChain,
@@ -8501,9 +8514,6 @@ export function createContainer(
     scopeActivity: tenants,
     clock,
   });
-  const troubleshooting = new DrizzleSupportTroubleshootingRepository(
-    new DrizzleSupportAiTicketRepository(database.db),
-  );
   const supportAssist = new SupportAssistService({
     jobs: supportAiJobs,
     runs: supportAiRuns,

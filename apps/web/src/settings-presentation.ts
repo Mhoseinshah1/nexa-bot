@@ -561,6 +561,18 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'integer' },
   },
+  'support.ai.troubleshooting_state': {
+    title: 'web.setting_support_ai_troubleshooting',
+    description: 'web.setting_support_ai_troubleshooting_desc',
+    group: 'support',
+    control: {
+      kind: 'select',
+      options: options({
+        OFF: 'web.setting_support_ai_troubleshooting_off',
+        SHADOW: 'web.setting_support_ai_troubleshooting_shadow',
+      }),
+    },
+  },
   'support.ai.handoff_alert_pct': {
     title: 'web.setting_support_ai_handoff_alert_pct',
     description: 'web.setting_support_ai_handoff_alert_pct_desc',
@@ -588,6 +600,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
   'support.ai.feedback_enabled': {
     title: 'web.setting_support_ai_feedback_enabled',
     description: 'web.setting_support_ai_feedback_enabled_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
+  'support.knowledge.steps_import_enabled': {
+    title: 'web.setting_support_knowledge_steps_import',
+    description: 'web.setting_support_knowledge_steps_import_desc',
     group: 'support',
     control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },

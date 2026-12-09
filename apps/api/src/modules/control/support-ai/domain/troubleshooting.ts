@@ -99,6 +99,35 @@ export function observeTroubleshootingTurn(
   };
 }
 
+type ObservedStep = NonNullable<SupportTroubleshootingEvidence['steps']>[number];
+
+/** An adjacent delivered message must uniquely match a step in the current approved revision. */
+export function deliveredTroubleshootingStep(
+  advice: { readonly text: string; readonly at: Date; readonly author: ObservedStep['author'] },
+  articles: Parameters<typeof observeTroubleshootingTurn>[1]['approvedArticles'],
+): ObservedStep | null {
+  const fold = (text: string) => normalizePersian(text).replace(/\s+/gu, ' ').trim();
+  if (advice.text.length > 600) return null;
+  const text = fold(advice.text);
+  if (text.length < 12) return null;
+  let match: ObservedStep | null = null;
+  for (const article of articles) {
+    for (const step of article.portableMetadata?.steps ?? []) {
+      if (text !== fold(step.text)) continue;
+      if (match !== null) return null;
+      match = {
+        articleId: article.id,
+        revision: article.revision,
+        number: step.no,
+        author: advice.author,
+        result: 'UNKNOWN',
+        recordedAt: advice.at.toISOString(),
+      };
+    }
+  }
+  return match;
+}
+
 function observedStepResult(
   steps: SupportTroubleshootingEvidence['steps'],
   customerAt: Date | undefined,

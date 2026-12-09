@@ -1,3 +1,4 @@
+import { SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY } from '@nexa/contracts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
@@ -140,6 +141,104 @@ describe('portable support knowledge', () => {
       { status: 'INVALID', fields: ['privacy'] },
     ]);
     expect((await service().exportArticles(tenantA, owner, {})).articles).toHaveLength(1);
+  });
+
+  it('reviews, validates and versions troubleshooting step metadata with portable knowledge', async () => {
+    const safeText = 'صفحه تنظیمات برنامه را باز کنید.';
+    const content = row.content;
+    const valid = {
+      externalId: 'approved-steps',
+      content,
+      metadata: { steps: [{ no: 1, text: safeText }] },
+    };
+    const documents = [
+      valid,
+      {
+        externalId: 'private-step',
+        content,
+        metadata: { steps: [{ no: 1, text: 'https://support.apple.com/private/access' }] },
+      },
+      { externalId: 'out-of-order', content, metadata: { steps: [{ no: 2, text: safeText }] } },
+      {
+        externalId: 'review-step',
+        content: { ...content, title: 'مراحل بازبینی دیگر' },
+        metadata: { steps: [{ no: 1, text: 'Execute netsh winsock reset.' }] },
+      },
+      {
+        externalId: 'operator-step',
+        content: { ...content, title: 'راهنمای دیگر شبکه' },
+        metadata: {
+          automation: 'AUTOMATIC',
+          steps: [{ no: 1, text: 'Execute netsh winsock reset.' }],
+        },
+      },
+    ];
+    expect(
+      await service().previewImport(tenantA, owner, { version: 1, articles: [valid] }),
+    ).toMatchObject({ rows: [{ status: 'INVALID', fields: ['metadata.steps'] }] });
+    expect(
+      await service().importDrafts(tenantA, owner, {
+        document: { version: 1, articles: [valid] },
+        rows: [0],
+        idempotencyKey: 'steps-read-first',
+      }),
+    ).toMatchObject({ rows: [{ status: 'INVALID', fields: ['metadata.steps'] }] });
+    expect(await service().listArticles(tenantA, owner, {})).toEqual([]);
+    await context.container.settingsService.set(tenantA, owner, {
+      key: SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+      value: true,
+      expectedVersion: null,
+      idempotencyKey: 'steps-reader-floor-enabled',
+    });
+    const result = await service().importDrafts(tenantA, owner, {
+      document: { version: 1, articles: documents },
+      rows: [0, 1, 2, 3, 4],
+      idempotencyKey: 'steps-review',
+    });
+    expect(result.rows.map(({ status }) => status)).toEqual([
+      'IMPORTED',
+      'INVALID',
+      'INVALID',
+      'IMPORTED',
+      'IMPORTED',
+    ]);
+    expect(result.rows[1]?.fields).toEqual(['privacy']);
+    const drafts = await service().listArticles(tenantA, owner, {});
+    expect(drafts.find(({ externalRef }) => externalRef === 'operator-step')).toMatchObject({
+      state: 'DRAFT',
+      portableMetadata: { automation: 'OPERATOR_ONLY' },
+    });
+    const unsafeDraft = drafts.find(({ externalRef }) => externalRef === 'review-step');
+    if (unsafeDraft === undefined) throw new Error('Expected the human-review step draft.');
+    await expect(
+      service().updateArticle(tenantA, owner, unsafeDraft.id, {
+        idempotencyKey: 'promote-risky-step',
+        expectedVersion: unsafeDraft.version,
+        content: { ...content, title: unsafeDraft.title },
+        automation: 'AUTOMATIC',
+      }),
+    ).rejects.toThrow('This knowledge requires human handling.');
+    const draft = drafts.find(({ externalRef }) => externalRef === valid.externalId);
+    expect(draft).toMatchObject({
+      state: 'DRAFT',
+      portableMetadata: { steps: valid.metadata.steps },
+    });
+    if (draft === undefined) throw new Error('Expected the review draft.');
+    await service().publishArticle(tenantA, owner, draft.id, {
+      idempotencyKey: 'approve-steps',
+      expectedVersion: draft.version,
+    });
+    const exported = await service().exportArticles(tenantA, owner, { state: 'APPROVED' });
+    expect(exported.articles).toMatchObject([
+      { externalId: valid.externalId, metadata: { steps: valid.metadata.steps } },
+    ]);
+    const preview = await service().previewImport(tenantA, owner, {
+      version: 1,
+      articles: [
+        { ...valid, metadata: { steps: [{ no: 1, text: 'صفحه برنامه را دوباره بررسی کنید.' }] } },
+      ],
+    });
+    expect(preview.rows[0]).toMatchObject({ status: 'CONFLICT' });
   });
 
   it('round-trips approved knowledge as a draft and enforces review policies immediately', async () => {
