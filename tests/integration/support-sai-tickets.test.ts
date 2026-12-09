@@ -1195,7 +1195,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(calls).toBe(2);
   });
 
-  it.each(['invite', 'assignment during render', 'OFF'])(
+  it.each(['invite', 'assignment during render', 'newer customer turn', 'OFF'])(
     'supersedes a queued AI ticket notice when ownership changes before its send stamp (%s)',
     async (change) => {
       await enable();
@@ -1223,6 +1223,8 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
         });
       } else if (change === 'invite') {
         await assign();
+      } else if (change === 'newer customer turn') {
+        await write(ticketId, 'یه سؤال دیگه دارم، چطور تنظیمات آیفون را باز کنم؟');
       } else {
         await configure({ mode: 'OFF' });
       }
