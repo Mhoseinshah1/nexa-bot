@@ -1308,19 +1308,24 @@ export class SupportAutoReplyService {
             },
           );
         }
-        const refreshed = await this.composeMessage(scope, tools, {
-          reply:
-            paymentStatus?.selectionChanged || paymentStatus?.refundInquiry
-              ? ''
-              : decision.replyText,
-          extra: fresh.extra,
-          actionButton: null,
-          feedback:
-            !paymentStatus?.selectionChanged &&
-            !paymentStatus?.refundInquiry &&
-            tools.feedback &&
-            decision.decision === 'REPLY',
-        }, tx);
+        const refreshed = await this.composeMessage(
+          scope,
+          tools,
+          {
+            reply:
+              paymentStatus?.selectionChanged || paymentStatus?.refundInquiry
+                ? ''
+                : decision.replyText,
+            extra: fresh.extra,
+            actionButton: null,
+            feedback:
+              !paymentStatus?.selectionChanged &&
+              !paymentStatus?.refundInquiry &&
+              tools.feedback &&
+              decision.decision === 'REPLY',
+          },
+          tx,
+        );
         if (refreshed === 'TOO_LONG') {
           return this.handOffChecked(
             scope,
