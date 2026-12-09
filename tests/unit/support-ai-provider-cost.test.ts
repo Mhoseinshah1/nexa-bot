@@ -54,6 +54,12 @@ describe('estimatedTokenCostMicros', () => {
   });
 
   it('keeps unknown and unpriced components out of the cost ledger', () => {
+    expect(
+      estimatedTokenCostMicros(
+        { inputTokens: 10, outputTokens: 5, incompleteCacheUsage: true },
+        rates,
+      ),
+    ).toBeNull();
     expect(estimatedTokenCostMicros({ inputTokens: null, outputTokens: 1 }, rates)).toBeNull();
     expect(
       estimatedTokenCostMicros(

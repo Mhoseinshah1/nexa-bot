@@ -591,17 +591,29 @@ export class SupportAiConfigService {
       );
     }
     const { config } = await this.deps.configs.get(scope);
+    const otherProviders = new Set(
+      [config.primary, ...config.fallbacks].flatMap((step) =>
+        step === null || step.provider === provider ? [] : [step.provider],
+      ),
+    );
+    const others = await Promise.all(
+      [...otherProviders].map((other) => this.deps.credentials.read(scope, other)),
+    );
+    const knownCredentialValues = others.flatMap((other) => (other === null ? [] : [other.apiKey]));
     const accessAttempt = prepareProviderConnectionTest(
       adapter,
       credential,
       model,
       config.timeoutMs,
+      knownCredentialValues,
     );
     const generationAttempt = prepareProviderAttempt(
       adapter,
       credential,
       capabilityTestRequest(config, model, false),
       'runtime',
+      undefined,
+      knownCredentialValues,
     );
     const visionAttempt =
       config.visionEnabled && adapter.capabilities.vision
@@ -610,6 +622,8 @@ export class SupportAiConfigService {
             credential,
             capabilityTestRequest(config, model, true),
             'synthetic-capability',
+            undefined,
+            knownCredentialValues,
           )
         : null;
     if (accessAttempt === null || generationAttempt === null) {

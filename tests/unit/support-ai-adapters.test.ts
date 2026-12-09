@@ -717,6 +717,33 @@ describe('reported cache and reasoning usage', () => {
     });
   });
 
+  it.each([
+    { cache_creation: { ephemeral_1h_input_tokens: 10 } },
+    {
+      cache_creation_input_tokens: 10,
+      cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 12 },
+    },
+  ])('marks explicitly incomplete Anthropic cache evidence unknown for pricing', async (cache) => {
+    const response = anthropicWire.ok(decision);
+    const adapter = new AnthropicAdapter({
+      fetch: fetchAnswering({
+        ...response,
+        body: {
+          ...(response.body as object),
+          usage: { input_tokens: 10, output_tokens: 5, ...cache },
+        },
+      }),
+    });
+    const outcome = await adapter.generate(
+      { apiKey: KEY, region: null },
+      { ...request, model: 'claude-sonnet-5-5' },
+    );
+    expect(outcome).toMatchObject({
+      outcome: 'OK',
+      usage: { inputTokens: 10, outputTokens: 5, incompleteCacheUsage: true },
+    });
+  });
+
   it('leaves unsafe, negative and impossible subset counts unknown', async () => {
     const open = openAiWire.ok(decision);
     const openAi = new OpenAiAdapter({

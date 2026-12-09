@@ -737,6 +737,7 @@ export class DrizzleSupportAiRunRecorder {
         provider: supportAiRuns.provider,
         model: supportAiRuns.model,
         operation: supportAiRuns.operation,
+        channel: supportAiRuns.channel,
         calls: count(),
         failures: sql<number>`count(*) FILTER (WHERE ${supportAiRuns.outcome} <> 'OK')`.mapWith(
           Number,
@@ -751,12 +752,18 @@ export class DrizzleSupportAiRunRecorder {
       })
       .from(supportAiRuns)
       .where(and(eq(supportAiRuns.tenantId, tenantId), gte(supportAiRuns.createdAt, since)))
-      .groupBy(supportAiRuns.provider, supportAiRuns.model, supportAiRuns.operation)
+      .groupBy(
+        supportAiRuns.provider,
+        supportAiRuns.model,
+        supportAiRuns.operation,
+        supportAiRuns.channel,
+      )
       .orderBy(desc(count()));
     return rows.map((row) => ({
       provider: row.provider as SupportAiProvider,
       model: row.model,
       operation: row.operation as SupportAiOperation,
+      channel: row.channel as SupportAiUsageChannel | null,
       calls: Number(row.calls),
       failures: row.failures,
       inputTokens: row.inputTokens,

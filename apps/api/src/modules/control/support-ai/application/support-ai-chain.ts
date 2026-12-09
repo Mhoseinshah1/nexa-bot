@@ -265,6 +265,8 @@ export class SupportAiChain {
     let skippedBlind = 0;
     let last: SupportAiChainResult | null = null;
 
+    const configuredProviders = [...new Set(steps.map(({ provider }) => provider))];
+    const knownCredentialValues = new Set<string>();
     for (const [index, step] of steps.entries()) {
       const adapter = this.deps.adapters.get(step.provider);
       const state = states.get(step.provider);
@@ -284,8 +286,19 @@ export class SupportAiChain {
         skippedBlind += 1;
         continue;
       }
-      const credential = await this.deps.credentials.read(scope, step.provider);
-      if (credential === null) continue;
+      // Each request is assembled anew. Screen other configured provider keys too, keeping
+      // earlier reads in scope when a credential rotates between a primary and fallback.
+      const currentCredentials = await Promise.all(
+        configuredProviders.map(
+          async (provider) =>
+            [provider, await this.deps.credentials.read(scope, provider)] as const,
+        ),
+      );
+      for (const [, current] of currentCredentials) {
+        if (current !== null) knownCredentialValues.add(current.apiKey);
+      }
+      const credential = currentCredentials.find(([provider]) => provider === step.provider)?.[1];
+      if (credential == null) continue;
       const messages =
         sight.seen.length > 0 && input.vision !== undefined
           ? input.vision.render(new Set(sight.seen))
@@ -296,6 +309,7 @@ export class SupportAiChain {
         { ...input.request, messages, model: step.model, timeoutMs: config.timeoutMs },
         'runtime',
         this.deps.formatMoney,
+        [...knownCredentialValues],
       );
       if (attempt === null) {
         return {

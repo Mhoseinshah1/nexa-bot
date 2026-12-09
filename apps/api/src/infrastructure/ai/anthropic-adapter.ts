@@ -126,9 +126,9 @@ export function readMessage(result: AiHttpResult, nowMs: number): SupportAiOutco
     const error = (
       body?.error !== null && typeof body?.error === 'object' ? body.error : null
     ) as Record<string, unknown> | null;
-    // The provider's own type goes into our `code`, which is stored and shown: only as a
-    // short machine token (`safeProviderToken`), never arbitrary text from the body.
-    const type = safeProviderToken(error?.type) ?? '';
+    // Remote text can resemble a machine token while carrying a secret. Only known
+    // protocol types can affect the stored code.
+    const type = safeProviderToken(error?.type);
     const from = { httpStatus: status, error };
     if (status === 402 || type === 'billing_error') {
       const detail = failureDetail('quota', from);
@@ -136,7 +136,15 @@ export function readMessage(result: AiHttpResult, nowMs: number): SupportAiOutco
     }
     if (status === 401 || status === 403) {
       const detail = failureDetail('auth', from);
-      return { outcome: 'AUTH_FAILED', quota: false, code: `anthropic.${type || status}`, detail };
+      return {
+        outcome: 'AUTH_FAILED',
+        quota: false,
+        code:
+          type === 'authentication_error'
+            ? 'anthropic.authentication_error'
+            : `anthropic.${status}`,
+        detail,
+      };
     }
     if (status === 429) {
       const retryAfterMs = retryAfterMsOf(result.headers, nowMs);
@@ -146,7 +154,7 @@ export function readMessage(result: AiHttpResult, nowMs: number): SupportAiOutco
     if (status === 504) return { outcome: 'TIMEOUT', detail: failureDetail('timeout', from) };
     if (status === 529 || status >= 500) {
       const detail = failureDetail('provider_error', from);
-      return { outcome: 'TEMPORARY', code: `anthropic.${type || status}`, detail };
+      return { outcome: 'TEMPORARY', code: `anthropic.${status}`, detail };
     }
     // Anthropic's errors carry a type and no param; a rejection is told apart from a missing
     // capability only where the machine fields say so.
@@ -204,10 +212,15 @@ function usageOf(raw: unknown) {
     fiveMinutes !== null &&
     oneHour !== null &&
     fiveMinutes + oneHour === written;
+  const incompleteCacheUsage =
+    (usage.cache_read_input_tokens !== undefined && cached === null) ||
+    (usage.cache_creation_input_tokens !== undefined && written === null) ||
+    (usage.cache_creation !== undefined && !reconciledTiers);
   return {
     inputTokens: providerTokenCount(usage.input_tokens),
     outputTokens: providerTokenCount(usage.output_tokens),
     ...(cached === null && written === null ? {} : { cacheAccounting: 'SEPARATE_INPUT' as const }),
+    ...(incompleteCacheUsage ? { incompleteCacheUsage: true as const } : {}),
     ...(cached === null ? {} : { cachedInputTokens: cached }),
     ...(written === null ? {} : { cacheWriteInputTokens: written }),
     ...(reconciledTiers

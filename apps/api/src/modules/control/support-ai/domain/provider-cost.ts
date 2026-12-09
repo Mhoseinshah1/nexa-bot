@@ -30,6 +30,7 @@ export function estimatedTokenCostMicros(
   const fiveMinutes = usage.cacheWriteFiveMinuteTokens;
   const oneHour = usage.cacheWriteOneHourTokens;
   if (
+    usage.incompleteCacheUsage === true ||
     inputTokens === null ||
     outputTokens === null ||
     [inputTokens, outputTokens, cached, written, fiveMinutes ?? 0, oneHour ?? 0].some(

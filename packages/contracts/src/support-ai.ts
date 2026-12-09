@@ -47,6 +47,8 @@ export interface SupportAiUsage {
   readonly outputTokens: number | null;
   /** A subset of input for OpenAI and Gemini, a separate billed component for Anthropic. */
   readonly cachedInputTokens?: number;
+  /** Reported cache evidence is incomplete or internally inconsistent. */
+  readonly incompleteCacheUsage?: true;
   readonly cacheAccounting?: 'INPUT_SUBSET' | 'SEPARATE_INPUT';
   readonly cacheWriteInputTokens?: number;
   readonly cacheWriteFiveMinuteTokens?: number;
@@ -872,6 +874,7 @@ export const supportAiUsageResponseSchema = z.object({
       provider: z.enum(SUPPORT_AI_PROVIDERS),
       model: z.string(),
       operation: z.enum(SUPPORT_AI_OPERATIONS),
+      channel: z.enum(SUPPORT_AI_USAGE_CHANNELS).nullish(),
       calls: z.number().int(),
       failures: z.number().int(),
       inputTokens: z.number().int(),

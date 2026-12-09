@@ -436,6 +436,7 @@ describe('the support AI configuration (TB4)', () => {
       expect.objectContaining({
         provider: 'OPENAI',
         operation: 'CONNECTION_TEST',
+        channel: 'PROBE',
         calls: 2,
         failures: 0,
         estimatedCostMicros: '42',
@@ -479,6 +480,26 @@ describe('the support AI configuration (TB4)', () => {
     expect((leaks.rows[0] as { n: number }).n).toBe(0);
   });
 
+  it('groups the same operation separately by channel and preserves legacy telemetry', async () => {
+    await ctx.container.database.db.execute(sql`
+      INSERT INTO support_ai_runs (
+        id, tenant_id, provider, model, operation, outcome, attempt_index, latency_ms, channel, created_at
+      ) VALUES
+        (gen_random_uuid(), ${tenantA.tenantId}, 'OPENAI', 'fixture-model', 'AUTO_DECISION', 'OK', 0, 40, 'CHAT', now()),
+        (gen_random_uuid(), ${tenantA.tenantId}, 'OPENAI', 'fixture-model', 'AUTO_DECISION', 'OK', 0, 20, 'TICKET', now()),
+        (gen_random_uuid(), ${tenantA.tenantId}, 'OPENAI', 'fixture-model', 'AUTO_DECISION', 'OK', 0, 30, null, now())
+    `);
+    const usage = await service.usage(tenantA, owner);
+    expect(usage.rows).toHaveLength(3);
+    expect(usage.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ channel: 'CHAT', calls: 1, avgLatencyMs: 40 }),
+        expect.objectContaining({ channel: 'TICKET', calls: 1, avgLatencyMs: 20 }),
+        expect.objectContaining({ channel: null, calls: 1, avgLatencyMs: 30 }),
+      ]),
+    );
+  });
+
   // ---------------------------------------------------------------------------------------
   // Program §11 — the capability test runs the runtime request, and says which check failed.
   // ---------------------------------------------------------------------------------------
@@ -491,6 +512,63 @@ describe('the support AI configuration (TB4)', () => {
               FROM support_ai_runs ORDER BY created_at, id`,
       )
     ).rows as Record<string, unknown>[];
+
+  it('keeps credential echoes out of probe and runtime diagnostics', async () => {
+    await service.setCredential(tenantA, owner, 'OPENAI', {
+      idempotencyKey: key('a'),
+      apiKey: KEY,
+    });
+    const config = assist();
+    await service.update(tenantA, owner, {
+      idempotencyKey: key('c'),
+      expectedVersion: null,
+      config,
+    });
+    const code = `adapter.${KEY}`;
+    openai.next = {
+      outcome: 'AUTH_FAILED',
+      quota: false,
+      code,
+      detail: {
+        failureClass: 'auth',
+        httpStatus: 401,
+        providerErrorCode: KEY,
+        providerErrorType: code,
+        providerErrorParam: KEY,
+      },
+    };
+    const probe = await service.test(tenantA, owner, 'OPENAI', {
+      model: 'gpt-5.5',
+      idempotencyKey: key('t'),
+    });
+    expect(probe).toMatchObject({ outcome: 'AUTH_FAILED', code: 'support_ai.provider_error' });
+    expect(JSON.stringify(probe)).not.toContain(KEY);
+
+    openai.generated = [{ outcome: 'TEMPORARY', code }];
+    const generated = await generate();
+    expect(generated.outcome).toMatchObject({
+      outcome: 'TEMPORARY',
+      code: 'support_ai.provider_error',
+    });
+    const stored = await ctx.container.database.db.execute(sql`
+      SELECT failure_code, provider_error_code, provider_error_type, provider_error_param
+      FROM support_ai_runs
+    `);
+    expect(stored.rows).toHaveLength(2);
+    expect(stored.rows).toEqual(
+      Array.from({ length: 2 }, () => ({
+        failure_code: 'support_ai.provider_error',
+        provider_error_code: null,
+        provider_error_type: null,
+        provider_error_param: null,
+      })),
+    );
+    const operations = await ctx.container.database.db.execute(sql`
+      SELECT context FROM operational_events WHERE code = ${SUPPORT_AI_CREDENTIAL_REJECTED_CODE}
+    `);
+    expect(operations.rows.length).toBeGreaterThan(0);
+    expect(JSON.stringify(operations.rows)).not.toContain(KEY);
+  });
 
   // The field failure: «Test Connection: OK», yet every draft failed. A model that can be
   // LISTED but rejects strict structured output must never read as OK again.
@@ -613,6 +691,11 @@ describe('the support AI configuration (TB4)', () => {
       idempotencyKey: key('a'),
       apiKey: KEY,
     });
+    const fallbackKey = 'nexa-other-provider-fixture';
+    await service.setCredential(tenantA, owner, 'ANTHROPIC', {
+      idempotencyKey: key('a'),
+      apiKey: fallbackKey,
+    });
     openai.generated = [decided()];
     const plain = await service.test(tenantA, owner, 'OPENAI', {
       model: 'gpt-5.5',
@@ -633,7 +716,8 @@ describe('the support AI configuration (TB4)', () => {
       expectedVersion: null,
       config: assist({
         visionEnabled: true,
-        toneInstructions: `Never echo ${KEY} or probe@example.test`,
+        fallbacks: [{ provider: 'ANTHROPIC', model: 'claude-haiku-4-5' }],
+        toneInstructions: `Never echo ${KEY}, ${fallbackKey} or probe@example.test`,
       }),
     });
     // This scripted adapter declares no vision: the image is never sent.
@@ -659,6 +743,7 @@ describe('the support AI configuration (TB4)', () => {
     expect(openai.requests.at(-1)?.messages[0]?.images?.length).toBe(1);
     expect(JSON.stringify(openai.requests)).not.toContain(KEY);
     expect(JSON.stringify(openai.requests)).not.toContain('probe@example.test');
+    expect(JSON.stringify(openai.requests)).not.toContain(fallbackKey);
     expect(seeing).toMatchObject({ outcome: 'TIMEOUT', failureClass: 'timeout' });
     expect(seeing.checks[3]).toMatchObject({ check: 'VISION', result: 'FAIL' });
   });

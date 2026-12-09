@@ -1467,6 +1467,13 @@ function UsageCard() {
   const usage = useQuery({ queryKey: ['support-ai-usage'], queryFn: fetchSupportAiUsage });
   type Row = SupportAiUsageResponse['rows'][number];
   const rows = usage.data?.rows ?? [];
+  const channels = {
+    CHAT: 'web.sai_usage_chat',
+    TICKET: 'web.sai_usage_ticket',
+    CONSOLE: 'web.sai_operation_test_console',
+    LEARNING: 'web.sai_operation_learning_extract',
+    PROBE: 'web.sai_operation_connection_test',
+  } as const;
   const columns: readonly Column<Row>[] = [
     {
       key: 'provider',
@@ -1478,6 +1485,11 @@ function UsageCard() {
       key: 'operation',
       header: t('web.sai_operation'),
       render: (row) => t(OPERATION_LABELS[row.operation]),
+    },
+    {
+      key: 'channel',
+      header: t('web.sai_usage_channel'),
+      render: (row) => (row.channel == null ? '—' : t(channels[row.channel])),
     },
     { key: 'calls', header: t('web.sai_calls'), render: (row) => <Num value={row.calls} /> },
     {
@@ -1539,7 +1551,7 @@ function UsageCard() {
           caption={t('web.sai_usage')}
           columns={columns}
           rows={rows}
-          rowKey={(row) => `${row.provider}:${row.model}:${row.operation}`}
+          rowKey={(row) => `${row.provider}:${row.model}:${row.operation}:${row.channel ?? ''}`}
           dense
         />
       </StateSwitch>
