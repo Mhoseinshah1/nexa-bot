@@ -360,6 +360,7 @@ export class DrizzleSupportAiCredentialStore {
     provider: SupportAiProvider,
     keySetAt: Date,
     now: Date,
+    expected: { readonly trip: Date; readonly failures: number },
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.db
@@ -373,10 +374,36 @@ export class DrizzleSupportAiCredentialStore {
           sameKey(tenantId, provider, keySetAt),
           isNotNull(supportAiProviderCredentials.trippedUntil),
           lte(supportAiProviderCredentials.trippedUntil, now),
+          eq(supportAiProviderCredentials.trippedUntil, expected.trip),
+          eq(supportAiProviderCredentials.consecutiveFailures, expected.failures),
         ),
       )
       .returning({ id: supportAiProviderCredentials.id });
     return rows.length > 0;
+  }
+
+  /** Undo an unused probe if this exact key and breaker claim still own the row. */
+  async releaseUnusedProbe(
+    scope: ScopeContext,
+    provider: SupportAiProvider,
+    keySetAt: Date,
+    claimedAt: Date,
+    previous: { readonly trip: Date; readonly failures: number },
+  ): Promise<void> {
+    await this.db
+      .update(supportAiProviderCredentials)
+      .set({ trippedUntil: previous.trip })
+      .where(
+        and(
+          sameKey(requireTenantId(scope), provider, keySetAt),
+          eq(supportAiProviderCredentials.updatedAt, claimedAt),
+          eq(supportAiProviderCredentials.consecutiveFailures, previous.failures),
+          eq(
+            supportAiProviderCredentials.trippedUntil,
+            new Date(claimedAt.getTime() + SUPPORT_AI_BREAKER_OPEN_MS),
+          ),
+        ),
+      );
   }
 
   /**

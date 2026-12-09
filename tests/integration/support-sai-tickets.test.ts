@@ -769,6 +769,48 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(await outcomes(ticketId)).toEqual(['dropped_state']);
   });
 
+  it('never calls a fallback adapter after a staff reply during the primary attempt', async () => {
+    await enable();
+    await configure({ fallbacks: [{ provider: 'ANTHROPIC', model: 'claude-test-model' }] });
+    const c = ctx.container;
+    const { payload } = await c.supportContext.build(tenantA, customerId);
+    contextJson = JSON.stringify(payload);
+    for (const provider of ['OPENAI', 'ANTHROPIC'] as const) {
+      await c.supportAiConfig.setCredential(tenantA, owner, provider, {
+        idempotencyKey: key('fake-key'),
+        apiKey: 'synthetic-test-fixture-key',
+      });
+    }
+    const ticketId = await open('اتصال برقرار نمی‌شود');
+    const chain = c.supportAiChain;
+    const adapters = chain['deps'].adapters;
+    const primary = vi.spyOn(adapters.get('OPENAI')!, 'generate').mockImplementation(async () => {
+      await adminReplies(ticketId);
+      return { outcome: 'TIMEOUT' };
+    });
+    const fallback = vi.spyOn(adapters.get('ANTHROPIC')!, 'generate').mockResolvedValue({
+      outcome: 'TIMEOUT',
+    });
+    const original = service['deps'].chain.generate;
+    const exhausted: unknown[] = [];
+    service['deps'].chain.generate = async (scope, input) => {
+      const result = await chain.generate(scope, input);
+      exhausted.push([result.exhausted, result.autoJobStop]);
+      return result;
+    };
+    try {
+      await tick();
+      expect(primary.mock.calls, JSON.stringify(exhausted)).toHaveLength(1);
+      expect(fallback.mock.calls).toEqual([]);
+    } finally {
+      service['deps'].chain.generate = original;
+      primary.mockRestore();
+      fallback.mockRestore();
+    }
+    expect(await aiMessages(ticketId)).toEqual([]);
+    expect(await outcomes(ticketId)).toEqual(['dropped_state']);
+  });
+
   it('a ticket closed before the job runs is not answered', async () => {
     await enable();
     const ticketId = await open();

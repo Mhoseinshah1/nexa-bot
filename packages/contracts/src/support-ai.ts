@@ -654,6 +654,8 @@ export const SUPPORT_AI_AUTO_WINDOW = { windowSeconds: 3_600 } as const;
  * resume a person — not a reply about a conversation that moved on — answers them.
  */
 export const SUPPORT_AI_AUTO_STALE_SECONDS = 600;
+/** Wall budget shared by all generations and fallback steps for one automatic job. */
+export const SUPPORT_AI_AUTO_JOB_BUDGET_MS = 90_000;
 
 /**
  * Roadmap A3 — `no_progress`: this many failure-feedback messages in a row («نشد», «هنوز وصل
