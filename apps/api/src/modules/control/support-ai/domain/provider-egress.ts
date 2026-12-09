@@ -4,7 +4,7 @@ import {
   supportContextPayloadSchema,
   type Money,
 } from '@nexa/contracts';
-import { scrubSensitive } from '../../support-knowledge/domain/scrubber.js';
+import { foldDigits, scrubSensitive } from '../../support-knowledge/domain/scrubber.js';
 
 export type ProviderMoneyFormatter = (value: Money) => string;
 
@@ -21,6 +21,7 @@ export function minimiseProviderText(
   credentialValues: readonly string[] = [],
   formatMoney?: ProviderMoneyFormatter,
   requireTypedFacts = false,
+  protectedValues: readonly string[] = [],
 ): {
   readonly system: string;
   readonly messages: readonly { readonly role: 'user' | 'assistant'; readonly text: string }[];
@@ -38,13 +39,14 @@ export function minimiseProviderText(
     credentialValues,
     formatMoney,
     requireTypedFacts,
+    protectedValues,
   );
   if (projection === null) return null;
   return {
     system: projection.system,
     messages: input.messages.map(({ role, text }) => ({
       role,
-      text: screenProviderText(text, projection.known).text,
+      text: screenWithKnownValues(text, projection.known).text,
     })),
   };
 }
@@ -54,10 +56,14 @@ function minimiseSystemText(
   initialKnown: readonly string[],
   formatMoney: ProviderMoneyFormatter | undefined,
   requireTypedFacts: boolean,
-): { readonly system: string; readonly known: readonly string[] } | null {
+  protectedValues: readonly string[],
+): { readonly system: string; readonly known: readonly RegExp[] } | null {
   const offset = system.lastIndexOf(SUPPORT_PROVIDER_FACTS_MARKER);
+  const credentials = knownValueMatchers(initialKnown);
+  const scopedValues = knownValueMatchers(protectedValues);
+  const locallyKnown = [...credentials, ...scopedValues];
   if (offset === -1)
-    return { system: screenProviderText(system, initialKnown).text, known: initialKnown };
+    return { system: screenWithKnownValues(system, locallyKnown).text, known: locallyKnown };
 
   const prefix = system.slice(0, offset);
   const json = system.slice(offset + SUPPORT_PROVIDER_FACTS_MARKER.length);
@@ -75,14 +81,22 @@ function minimiseSystemText(
     }
     const known = context.success
       ? [
-          ...initialKnown,
-          context.data.customer?.username,
-          context.data.customer?.firstName,
-          ...context.data.services.map((service) => service.label),
-          ...context.data.supportAccounts.flatMap((handle) => [handle, handle.replace(/^@/u, '')]),
-        ].filter((value): value is string => typeof value === 'string' && value.trim() !== '')
-      : initialKnown;
+          ...locallyKnown,
+          ...knownValueMatchers(
+            [
+              context.data.customer?.username,
+              context.data.customer?.firstName,
+              ...context.data.services.map((service) => service.label),
+              ...context.data.supportAccounts.flatMap((handle) => [
+                handle,
+                handle.replace(/^@/u, ''),
+              ]),
+            ].filter((value): value is string => typeof value === 'string'),
+          ),
+        ]
+      : locallyKnown;
     const safeAmounts = new Set<object>();
+    const amountCheck = [...knownValueMatchers(initialKnown, true), ...scopedValues];
     if (context.success) {
       const { customer, services, orders, payments, catalogue, addons } = context.data;
       if (customer !== null) {
@@ -103,7 +117,7 @@ function minimiseSystemText(
     }
     function project(value: unknown, key: string, depth: number): unknown {
       if (depth > 24) throw new Error('Support facts are too deeply nested');
-      if (screenProviderText(key, initialKnown).detected)
+      if (screenWithKnownValues(key, credentials).detected)
         throw new Error('Invalid support facts key');
       if (key === 'lastSeenAt' || key === 'supportAccounts') return undefined;
       if (safeAmounts.has(value as object)) {
@@ -111,17 +125,17 @@ function minimiseSystemText(
         if (amount.amountMinor.length > 12) return null;
         const formatted = formatMoney?.(money(BigInt(amount.amountMinor), amount.currency));
         if (
-          (formatted !== undefined && providerTextContainsKnownValue(formatted, initialKnown)) ||
-          providerTextContainsKnownValue(amount.amountMinor, initialKnown)
+          (formatted !== undefined && matchesKnownValue(formatted, amountCheck)) ||
+          matchesKnownValue(amount.amountMinor, amountCheck)
         )
           return null;
         return { amountMinor: amount.amountMinor, currency: amount.currency, formatted };
       }
       if (typeof value === 'string') {
         if (context.success && key === 'alias' && /^[SOPCK][1-9][0-9]?$/u.test(value)) return value;
-        return screenProviderText(value, known).text;
+        return screenWithKnownValues(value, known).text;
       }
-      if (typeof value === 'number' && screenProviderText(String(value), known).detected)
+      if (typeof value === 'number' && screenWithKnownValues(String(value), known).detected)
         return null;
       if (Array.isArray(value)) return value.map((entry) => project(entry, '', depth + 1));
       if (value !== null && typeof value === 'object') {
@@ -133,7 +147,7 @@ function minimiseSystemText(
     }
     const facts = JSON.stringify(project(context.success ? context.data : raw, '', 0));
     return {
-      system: `${screenProviderText(prefix, known).text}${SUPPORT_PROVIDER_FACTS_MARKER}${facts}`,
+      system: `${screenWithKnownValues(prefix, known).text}${SUPPORT_PROVIDER_FACTS_MARKER}${facts}`,
       known,
     };
   } catch {
@@ -142,35 +156,82 @@ function minimiseSystemText(
 }
 
 const jwt = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/gu;
+const authorization =
+  /\b(?:authorization[ \t]{0,4}:[ \t\r\n]{0,8}(?:basic|bearer)[ \t\r\n]{1,8}[A-Za-z0-9+/=._~%\-]+|bearer[ \t\r\n]{1,8}[A-Za-z0-9+/=._~%\-]{12,})(?![A-Za-z0-9+/=._~%\-])/giu;
+const standaloneBasic = /\bbasic[ \t\r\n]{1,8}([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])/giu;
+
+/** Read each locator once, including malformed or oversized userinfo and its full suffix. */
+function screenInternationalLocator(token: string): string {
+  const locator = token.replace(/^[([{«]+/u, '');
+  const authority =
+    locator.replace(/^(?:[a-z][a-z0-9+.-]{0,20}:)?\/\//iu, '').split(/[/?#]/u, 1)[0] ?? '';
+  const host = authority.slice(authority.lastIndexOf('@') + 1).replace(/[\u3002\uff61]/gu, '.');
+  const hasInternationalLabel =
+    /[^\x00-\x7f]/u.test(host) && /[\p{L}\p{N}][.-]*\.[\p{L}]{2}/u.test(host);
+  return hasInternationalLabel ? '[REDACTED:HOST]' : token;
+}
 
 function normalizeProviderText(text: string): string {
-  return text
-    .normalize('NFKC')
-    .replace(/\p{Cf}/gu, '')
-    .replace(/\\\//gu, '/');
+  return foldDigits(
+    text
+      .normalize('NFKC')
+      .replace(/[\p{Cf}\u0640]/gu, '')
+      .replace(/\\\//gu, '/'),
+  );
+}
+
+// Every gap accepts only separators and is capped. No quantifier can consume a literal letter
+// or digit in the next segment. The matcher cannot be supplied by a tenant.
+const KNOWN_VALUE_SEPARATORS = String.raw`[\t\r\n ._\/\-\u2010-\u2015\u066b\u066c]`;
+const knownValueSeparators = new RegExp(KNOWN_VALUE_SEPARATORS, 'gu');
+
+function knownValueMatchers(
+  values: readonly string[],
+  matchShortSubstrings = false,
+): readonly RegExp[] {
+  return [...new Set(values.map((value) => normalizeProviderText(value).trim()).filter(Boolean))]
+    .sort((left, right) => right.length - left.length)
+    .map((literal) => {
+      const escaped = literal.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+      const exact =
+        literal.length < 4 && !matchShortSubstrings
+          ? `(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`
+          : escaped;
+      const folded = literal.replace(knownValueSeparators, '');
+      if (!/^[\p{L}\p{Nd}]{4,128}$/u.test(folded)) return new RegExp(exact, 'giu');
+      const segmented = [...folded].join(`${KNOWN_VALUE_SEPARATORS}{0,3}`);
+      return new RegExp(`${exact}|(?<![\\p{L}\\p{N}])${segmented}(?![\\p{L}\\p{N}])`, 'giu');
+    });
+}
+
+function matchesKnownValue(text: string, known: readonly RegExp[]): boolean {
+  const normalized = normalizeProviderText(text);
+  return known.some((matcher) => normalized.search(matcher) !== -1);
 }
 
 export function providerTextContainsKnownValue(text: string, known: readonly string[]): boolean {
-  const folded = normalizeProviderText(text).toLowerCase();
-  return known.some((value) => {
-    const literal = normalizeProviderText(value).trim().toLowerCase();
-    return literal !== '' && folded.includes(literal);
-  });
+  return matchesKnownValue(text, knownValueMatchers(known, true));
 }
 
 export function screenProviderText(text: string, known: readonly string[] = []) {
+  return screenWithKnownValues(text, knownValueMatchers(known));
+}
+
+function screenWithKnownValues(text: string, known: readonly RegExp[]) {
   const normalized = normalizeProviderText(text);
-  let stripped = normalized.replace(jwt, '[REDACTED:SECRET]');
-  for (const value of known) {
-    const literal = normalizeProviderText(value).trim();
-    if (literal === '') continue;
-    const escaped = literal.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-    const matcher = new RegExp(
-      literal.length < 4 ? `(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])` : escaped,
-      'giu',
-    );
-    stripped = stripped.replace(matcher, '[REDACTED:SECRET]');
-  }
+  let stripped = normalized
+    .replace(jwt, '[REDACTED:SECRET]')
+    .replace(authorization, '[REDACTED:SECRET]')
+    .replace(standaloneBasic, (whole, token: string) => {
+      if (token.length > 1024) return '[REDACTED:SECRET]';
+      const bytes = Buffer.from(token, 'base64');
+      const canonical = bytes.toString('base64').replace(/=+$/u, '');
+      return bytes.indexOf(0x3a) > 0 && canonical === token.replace(/=+$/u, '')
+        ? '[REDACTED:SECRET]'
+        : whole;
+    })
+    .replace(/[^\s<>"']+/gu, screenInternationalLocator);
+  for (const matcher of known) stripped = stripped.replace(matcher, '[REDACTED:SECRET]');
   const screened = scrubSensitive(stripped);
   return { text: screened.text, detected: screened.kinds.length > 0 || stripped !== normalized };
 }

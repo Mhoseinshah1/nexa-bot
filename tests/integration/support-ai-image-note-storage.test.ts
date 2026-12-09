@@ -1,0 +1,200 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DrizzleUnitOfWork } from '../../apps/api/src/infrastructure/persistence/unit-of-work';
+import { UNGATED } from '../../apps/api/src/infrastructure/persistence/write-gate';
+import { DrizzleBusinessMessageRepository } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/drizzle-business-conversation.repository';
+import {
+  validateImageNotes,
+  type ValidatedImageNote,
+} from '../../apps/api/src/modules/control/support-ai/domain/image-notes';
+import { DrizzleSupportAiImageNoteRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-image-note.repository';
+import { createTestContext, SEED_IDS, tenantA, tenantB, type TestContext } from './harness';
+
+describe('screened Business image note storage', () => {
+  let ctx: TestContext;
+  let uow: DrizzleUnitOfWork;
+  let messages: DrizzleBusinessMessageRepository;
+  let conversationId: string;
+  let messageId: string;
+  const repo = new DrizzleSupportAiImageNoteRepository();
+  const model = { provider: 'OPENAI', model: 'synthetic-vision-model' } as const;
+  const photo = { fileId: 'fake-photo', fileUniqueId: 'fake-photo-unique', fileSize: 123 };
+  const content = 'پنجره برنامه v2rayNG خطای 403 را نشان می‌دهد.';
+  const now = new Date();
+
+  beforeAll(async () => {
+    ctx = await createTestContext();
+    const db = ctx.applicationDatabase.db;
+    uow = new DrizzleUnitOfWork(db, UNGATED);
+    messages = new DrizzleBusinessMessageRepository(db);
+  }, 120_000);
+  beforeEach(async () => {
+    await ctx.reset();
+    conversationId = randomUUID();
+    messageId = randomUUID();
+    const connectionId = randomUUID();
+    const db = ctx.container.database.db;
+    await db.execute(sql`
+      INSERT INTO telegram_business_connections
+        (id, tenant_id, bot_instance_id, connection_id, owner_telegram_user_id, owner_user_chat_id,
+         is_enabled, rights, connected_at, last_confirmed_at)
+      VALUES (${connectionId}, ${SEED_IDS.tenantA}, ${SEED_IDS.botA1}, ${connectionId},
+              '501001', '501001', true, ARRAY['can_reply'], now(), now())
+    `);
+    await db.execute(sql`
+      INSERT INTO business_conversations
+        (id, tenant_id, bot_instance_id, owner_telegram_user_id, chat_id, connection_row_id,
+         peer_telegram_user_id, control_epoch)
+      VALUES (${conversationId}, ${SEED_IDS.tenantA}, ${SEED_IDS.botA1}, '501001',
+              '791001', ${connectionId}, '791001', 1)
+    `);
+    await uow.run(tenantA, (tx) =>
+      messages.insertIfAbsent(
+        tenantA,
+        {
+          id: messageId,
+          conversationId,
+          telegramMessageId: 1,
+          origin: 'INBOUND',
+          kind: 'PHOTO',
+          text: null,
+          photo,
+          sentAt: now,
+          now,
+        },
+        tx,
+      ),
+    );
+  });
+  afterAll(async () => ctx?.close());
+
+  function note(version = 1) {
+    const [validated] = validateImageNotes(
+      [{ ref: 'I1', text: content }],
+      [{ ref: 'I1', messageId, contentVersion: version }],
+      [],
+      ['v2rayNG'],
+    );
+    if (validated === undefined) throw new Error('Synthetic note did not pass screening.');
+    return validated;
+  }
+
+  function read(version = 1) {
+    return uow.run(tenantA, (tx) =>
+      repo.read(tenantA, { conversationId, messageId, contentVersion: version }, now, tx),
+    );
+  }
+
+  async function count() {
+    const result = await ctx.container.database.db.execute(
+      sql`SELECT count(*)::int AS n FROM support_ai_image_notes`,
+    );
+    return result.rows[0]?.['n'];
+  }
+
+  it('binds a note to its tenant, conversation and exact inbound photo version', async () => {
+    const source = note();
+    const unvalidated = {
+      messageId,
+      contentVersion: 1,
+      text: content,
+    } as unknown as ValidatedImageNote;
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.record(tenantA, conversationId, unvalidated, model, now, tx),
+      ),
+    ).toBe(false);
+    const copy = { ...source, text: 'synthetic data never screened' };
+    expect(
+      await uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, copy, model, now, tx)),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantB, (tx) => repo.record(tenantB, conversationId, source, model, now, tx)),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) => repo.record(tenantA, randomUUID(), source, model, now, tx)),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, note(2), model, now, tx)),
+    ).toBe(false);
+    const attempts = await Promise.all(
+      Array.from({ length: 2 }, () =>
+        uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, source, model, now, tx)),
+      ),
+    );
+    expect(attempts.sort()).toEqual([false, true]);
+    expect(await count()).toBe(1);
+    expect(await read()).toEqual({ messageId, contentVersion: 1, text: source.text });
+    expect(
+      await uow.run(tenantB, (tx) =>
+        repo.read(tenantB, { conversationId, messageId, contentVersion: 1 }, now, tx),
+      ),
+    ).toBeNull();
+    expect(await read(2)).toBeNull();
+  });
+
+  it('purges old versions and immediately removes the note when the original is deleted', async () => {
+    expect(
+      await uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, note(), model, now, tx)),
+    ).toBe(true);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        messages.applyEdit(
+          tenantA,
+          {
+            conversationId,
+            telegramMessageId: 1,
+            text: null,
+            photo,
+            editedAt: now,
+          },
+          tx,
+        ),
+      ),
+    ).toBe(2);
+    expect(await count()).toBe(0);
+    expect(await read()).toBeNull();
+    expect(
+      await uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, note(), model, now, tx)),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, note(2), model, now, tx)),
+    ).toBe(true);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        messages.markDeleted(
+          tenantA,
+          {
+            conversationId,
+            telegramMessageIds: [1],
+            now,
+          },
+          tx,
+        ),
+      ),
+    ).toBe(1);
+    expect(await count()).toBe(0);
+    expect(await read(2)).toBeNull();
+    expect(
+      await uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, note(2), model, now, tx)),
+    ).toBe(false);
+  });
+
+  it('expires at the retention window and follows the existing media purge', async () => {
+    expect(
+      await uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, note(), model, now, tx)),
+    ).toBe(true);
+    const later = new Date(now.getTime() + 31 * 86_400_000);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.read(tenantA, { conversationId, messageId, contentVersion: 1 }, later, tx),
+      ),
+    ).toBeNull();
+    const cutoff = new Date(later.getTime() - 30 * 86_400_000);
+    expect(await uow.run(tenantA, (tx) => messages.purgeText(tenantA, cutoff, later, 50, tx))).toBe(
+      1,
+    );
+    expect(await count()).toBe(0);
+  });
+});

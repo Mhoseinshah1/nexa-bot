@@ -43,9 +43,13 @@ import {
   type TranscriptLine,
 } from '../domain/prompt.js';
 import { planVision } from '../domain/vision.js';
-import type { OutputPriceFamily } from '../domain/output-policy.js';
+import { containsProviderPrivacyMarker, type OutputPriceFamily } from '../domain/output-policy.js';
 import type { SupportTranscriptLine } from '../domain/transcript.js';
-import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
+import {
+  decisionOutputTokens,
+  parseSupportDecision,
+  type DecisionParse,
+} from '../domain/decision.js';
 import type {
   DrizzleSupportAiConfigRepository,
   DrizzleSupportAiRunRecorder,
@@ -100,6 +104,8 @@ export interface SupportContextSource {
     },
   ): Promise<{
     readonly json: string;
+    /** Live, tenant-scoped values for destructive redaction in the provider boundary. */
+    readonly protectedValues?: () => readonly string[];
     /** The FACT aliases (`S…`, `O…`, `P…`) — the only ones a fact ref may name. */
     readonly aliases: ReadonlyMap<string, string>;
     /**
@@ -496,9 +502,24 @@ export class SupportAssistService {
     // Assist's parse (`ASSIST`): a malformed citation is dropped and an over-long operator note
     // is cut (the draft is a suggestion a person reads), and a reply over the tenant's limit is shown with a warning rather than thrown away — the
     // operator edits it, and the send is bounded by the ordinary outbound limit.
-    const parse = (output: unknown) =>
-      parseSupportDecision(output, { maxReplyChars: null, mode: 'ASSIST' });
+    const parse = (output: unknown): DecisionParse => {
+      const parsed = parseSupportDecision(output, { maxReplyChars: null, mode: 'ASSIST' });
+      if (parsed.ok && containsProviderPrivacyMarker(parsed.decision.replyText)) {
+        return {
+          ok: false,
+          failure: {
+            failureClass: 'schema_invalid',
+            issuePath: 'replyText',
+            issueCode: 'privacy_marker',
+          },
+        };
+      }
+      return parsed;
+    };
     const result = await this.deps.chain.generate(scope, {
+      ...(context.protectedValues === undefined
+        ? {}
+        : { protectedValues: context.protectedValues }),
       operation: 'ASSIST_DRAFT',
       conversationId: conversation.id,
       jobId: job.id,
@@ -767,6 +788,9 @@ export class SupportAssistService {
         origin: 'ASSIST',
       },
       async (outbound, tx) => {
+        // This callback only runs on insertion. An original send can still be replayed
+        // across an upgrade without producing another outbound row.
+        if (containsProviderPrivacyMarker(command.text)) throw this.notReady();
         const now = this.deps.clock.now();
         if (!(await this.deps.jobs.markSent(scope, draft.id, outbound.id, now, tx))) {
           throw this.notReady();

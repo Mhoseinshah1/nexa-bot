@@ -224,6 +224,8 @@ export class SupportAiChain {
       /** The AI job the call is for; its runs carry it, so a failed job can say why. */
       readonly jobId?: string | null;
       readonly request: Omit<SupportAiRequest, 'model' | 'timeoutMs'>;
+      /** Server-owned redaction inputs, consumed locally on every outbound attempt. */
+      readonly protectedValues?: () => readonly string[];
       /** TB6: the image variant, when the conversation has processed images. */
       readonly vision?: SupportAiVisionVariant;
       /**
@@ -296,6 +298,7 @@ export class SupportAiChain {
         { ...input.request, messages, model: step.model, timeoutMs: config.timeoutMs },
         'runtime',
         this.deps.formatMoney,
+        input.protectedValues?.(),
       );
       if (attempt === null) {
         return {
