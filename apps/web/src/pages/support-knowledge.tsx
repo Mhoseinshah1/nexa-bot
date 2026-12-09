@@ -839,6 +839,7 @@ export function LearningCandidatesPage({
     enabled: !denied && mayReview && editing !== null,
     staleTime: 0,
   });
+  const comparisonPending = editing !== null && (comparison.isPending || comparison.isFetching);
   const [form, setForm] = useState<ContentForm>(EMPTY_CONTENT);
 
   const refresh = () => {
@@ -1068,7 +1069,7 @@ export function LearningCandidatesPage({
         title={t(editable ? 'web.sk_edit_approve' : 'web.sk_approve')}
       >
         {editable && <p className="muted small">{t('web.sk_edit_approve_hint')}</p>}
-        {comparison.isFetching && <p role="status">{t('web.sk_comparison_loading')}</p>}
+        {comparisonPending && <p role="status">{t('web.sk_comparison_loading')}</p>}
         {comparison.isError && <Banner tone="warn">{t('web.sk_comparison_unavailable')}</Banner>}
         {!editable && editing !== null && comparison.data == null && (
           <Card title={editing.title ?? t('web.sk_cand_title')}>
@@ -1095,7 +1096,7 @@ export function LearningCandidatesPage({
           className="stack"
           onSubmit={(event) => {
             event.preventDefault();
-            if (editing === null || comparison.isFetching || decide.isPending) return;
+            if (editing === null || comparisonPending || decide.isPending) return;
             if (editable && editContent === null) return;
             run(editing, 'approve', editable ? editContent : null);
           }}
@@ -1111,9 +1112,7 @@ export function LearningCandidatesPage({
             <button
               type="submit"
               className="btn primary"
-              disabled={
-                decide.isPending || comparison.isFetching || (editable && editContent === null)
-              }
+              disabled={decide.isPending || comparisonPending || (editable && editContent === null)}
             >
               {t(editable ? 'web.sk_approve_edited' : 'web.sk_approve')}
             </button>
