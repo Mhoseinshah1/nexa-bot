@@ -57,7 +57,11 @@ async function main(): Promise<void> {
       heartbeat.stop();
       // A clean stop is an operator's, not a crash: it must not count towards a storm.
       const draining = container.assistantLoop.stop();
-      await Promise.all([draining, restartWatch.stop()]);
+      try {
+        await restartWatch.stop();
+      } finally {
+        await draining;
+      }
       await container.shutdown();
     },
   });

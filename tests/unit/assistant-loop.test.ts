@@ -164,7 +164,7 @@ describe('AssistantLoop', () => {
               throw new Error('synthetic unavailable database');
             return !lost;
           },
-          release: async () => {},
+          release: async () => true,
           lockDispatch: async () => true,
         },
         { uuid: () => 'synthetic-slot-token', callbackRef: () => 'synthetic' },

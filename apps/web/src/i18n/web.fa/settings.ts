@@ -137,7 +137,7 @@ export const WEB_FA_SETTINGS = {
     'تنها پس از به‌روزرسانی همهٔ برنامه‌های خواننده و نسخهٔ قابل بازگشت فعال کنید.',
   'web.setting_support_knowledge_review_signal_threshold': 'حد نصاب پیشنهاد بازبینی دانش',
   'web.setting_support_knowledge_review_signal_threshold_desc':
-    'تعداد پاسخ‌های متفاوت پشتیبان در ۱۴ روز که باعث پیشنهاد بازبینی مقاله می‌شود.',
+    'تعداد پاسخ‌های متفاوت پشتیبان در 14 روز که باعث پیشنهاد بازبینی مقاله می‌شود.',
   'web.setting_support_knowledge_auto_refresh': 'به‌روزرسانی خودکار دانش پشتیبان',
   'web.setting_support_knowledge_cache': 'نمایهٔ جست‌وجوی دانش پشتیبان',
   'web.setting_support_knowledge_cache_desc':
