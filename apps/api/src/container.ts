@@ -8260,7 +8260,7 @@ export function createContainer(
     configs: supportAiConfigs,
     jobs: supportAiJobs,
     ids,
-    followup: {
+    dispatch: {
       messages: businessMessageRepository,
       settings: new SettingsSupportAiToolSettings(settingsResolver),
     },

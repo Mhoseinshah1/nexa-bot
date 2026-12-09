@@ -44,6 +44,7 @@ import type {
   BusinessConversationRepository,
   BusinessMessageRecord,
   BusinessMessageRepository,
+  BusinessOutboundRecord,
   BusinessOutboundRepository,
   InboundAutoTrigger,
 } from '../../../commerce/business-chats/application/ports.js';
@@ -150,9 +151,9 @@ export interface SupportAutoEnqueuerDeps {
     | 'findById'
   >;
   readonly ids: IdGenerator;
-  readonly followup?: {
+  readonly dispatch?: {
     readonly messages: Pick<BusinessMessageRepository, 'recent'>;
-    readonly settings: SupportAiToolSettings;
+    readonly settings?: SupportAiToolSettings;
   };
 }
 
@@ -179,30 +180,40 @@ export interface SupportAutoEnqueuerDeps {
 export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeReader {
   constructor(private readonly deps: SupportAutoEnqueuerDeps) {}
 
-  async autoReplyEnabled(
-    scope: ScopeContext,
-    tx: unknown,
-    row?: Parameters<AutoReplyModeReader['autoReplyEnabled']>[2],
-  ): Promise<boolean> {
+  async autoReplyEnabled(scope: ScopeContext, tx: unknown): Promise<boolean> {
     const { config } = await this.deps.configs.get(scope, tx);
-    if (config.mode !== 'AUTO_REPLY_SAFE') return false;
-    if (row?.origin !== 'AUTO') return true;
-    const jobId = row.idempotencyKey.match(
-      /^support-ai:auto-followup:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
-    )?.[1];
+    return config.mode === 'AUTO_REPLY_SAFE';
+  }
+
+  async autoSourceStillCurrent(
+    scope: ScopeContext,
+    row: BusinessOutboundRecord,
+    tx: unknown,
+  ): Promise<boolean> {
+    const key = row.idempotencyKey.match(
+      /^support-ai:auto(-followup)?:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/iu,
+    );
+    const jobId = key?.[2];
     if (jobId === undefined) return true;
     const job = await this.deps.jobs.findById(scope, jobId, tx);
     if (
-      job?.outcome !== 'sent_clarifying' ||
+      job === null ||
+      job.kind !== 'AUTO_DECISION' ||
       job.sentOutboundId !== row.id ||
       job.conversationId !== row.conversationId ||
-      job.topic !== 'GREETING' ||
-      job.provider !== null ||
-      job.intent !== SUPPORT_FOLLOWUP_INVITE_INTENT
+      job.controlEpoch !== row.controlEpoch
     )
       return false;
-    const check = this.deps.followup;
-    if (check === undefined || (await check.settings.read(scope, tx)).followupInvite !== true)
+    const check = this.deps.dispatch;
+    if (check === undefined) return false;
+    if (
+      key?.[1] !== undefined &&
+      (job.outcome !== 'sent_clarifying' ||
+        job.topic !== 'GREETING' ||
+        job.provider !== null ||
+        job.intent !== SUPPORT_FOLLOWUP_INVITE_INTENT ||
+        (await check.settings?.read(scope, tx))?.followupInvite !== true)
+    )
       return false;
     const newest = (
       await check.messages.recent(scope, row.conversationId, SUPPORT_TRANSCRIPT_READ_LINES, tx)
