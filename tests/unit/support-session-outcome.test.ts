@@ -16,6 +16,7 @@ const session: SupportSessionOutcomeEvidence = {
   negativeFeedbackAt: null,
   closedByHumanAt: null,
   handoffAt: null,
+  handoffResolvedAt: null,
   reopenedAt: null,
   lastAnswerBeforeReopen: null,
   lastCustomerBeforeReopenAt: null,
@@ -84,6 +85,7 @@ describe('support session outcome evidence', () => {
     const evidence = {
       ...session,
       handoffAt: hour,
+      handoffResolvedAt: 2 * hour,
       firstHumanAnswerAt: 2 * hour,
       lastAnswer: { by: 'HUMAN', at: 2 * hour },
       positiveFeedbackAt: 3 * hour,
@@ -137,18 +139,50 @@ describe('support session outcome evidence', () => {
     expect(
       supportSessionOutcome({ ...waiting, lastAnswer: { by: 'AI', at: 5 * hour } }, 80 * hour),
     ).toBe('UNRESOLVED');
+    const answered = {
+      ...waiting,
+      lastAnswer: { by: 'HUMAN', at: 5 * hour } as const,
+      firstHumanAnswerAt: 5 * hour,
+    };
+    expect(supportSessionOutcome(answered, 80 * hour)).toBe('UNRESOLVED');
+    expect(supportSessionOutcome({ ...answered, handoffResolvedAt: 5 * hour }, 80 * hour)).toBe(
+      'HUMAN_RESOLVED',
+    );
     expect(
       supportSessionOutcome(
-        { ...waiting, lastAnswer: { by: 'HUMAN', at: 5 * hour }, firstHumanAnswerAt: 5 * hour },
+        {
+          ...answered,
+          handoffResolvedAt: 5 * hour,
+          lastAnswer: { by: 'AI', at: 6 * hour },
+          explicitResolutionAt: 7 * hour,
+          lastCustomerAt: 7 * hour,
+        },
         80 * hour,
       ),
-    ).toBe('HUMAN_RESOLVED');
+    ).toBe('CONFIRMED_RESOLVED_HUMAN');
     expect(
       supportSessionOutcome(
         { ...session, lastCustomerAt: 2 * hour, handoffAt: 40 * hour },
         45 * hour,
       ),
     ).toBe('UNRESOLVED');
+  });
+
+  it('retains the previous confirmation when a reopened issue is confirmed again', () => {
+    expect(
+      supportSessionOutcome(
+        {
+          ...session,
+          lastCustomerAt: 8 * hour,
+          explicitResolutionAt: 8 * hour,
+          confirmationBeforeReopenAt: 2 * hour,
+          reopenedAt: 5 * hour,
+          lastAnswerBeforeReopen: session.lastAnswer,
+          lastAnswer: { by: 'AI', at: 6 * hour },
+        },
+        90 * hour,
+      ),
+    ).toBe('REOPENED');
   });
 
   it('keeps an unanswered or open-dispute session actionable', () => {

@@ -16,12 +16,17 @@ export interface SupportSessionOutcomeEvidence {
   readonly negativeFeedbackAt: number | null;
   readonly closedByHumanAt: number | null;
   readonly handoffAt: number | null;
+  /** Verified end of this handoff from the channel's control history. */
+  readonly handoffResolvedAt: number | null;
   /** A verified reopen of this session or a later session about the same issue. */
   readonly reopenedAt: number | null;
   /** Historical answer supported by the event sequence, retained when a newer answer arrives. */
   readonly lastAnswerBeforeReopen: SessionAnswer | null;
   /** Last customer message in the earlier exchange, excluding the qualifying reopen. */
   readonly lastCustomerBeforeReopenAt: number | null;
+  readonly confirmationBeforeReopenAt?: number;
+  readonly praiseBeforeReopenAt?: number;
+  readonly closeBeforeReopenAt?: number;
   readonly hasUnresolvedFinancialOrSecurityEvidence: boolean;
 }
 
@@ -41,9 +46,13 @@ export function supportSessionOutcome(
     evidence.negativeFeedbackAt,
     evidence.closedByHumanAt,
     evidence.handoffAt,
+    evidence.handoffResolvedAt,
     evidence.reopenedAt,
     evidence.lastAnswerBeforeReopen?.at,
     evidence.lastCustomerBeforeReopenAt,
+    evidence.confirmationBeforeReopenAt,
+    evidence.praiseBeforeReopenAt,
+    evidence.closeBeforeReopenAt,
   ];
   if (
     !Number.isSafeInteger(observedThrough) ||
@@ -69,10 +78,9 @@ export function supportSessionOutcome(
   const positive = evidence.positiveFeedbackAt;
   const handoff = evidence.handoffAt;
   const closed = evidence.closedByHumanAt;
+  const handoffResolved = evidence.handoffResolvedAt;
   const activeHandoff =
-    handoff !== null &&
-    !(lastAnswer?.by === 'HUMAN' && lastAnswer.at > handoff) &&
-    !(closed !== null && closed > handoff);
+    handoff !== null && (handoffResolved === null || handoffResolved <= handoff);
   const positiveAnswer =
     positive !== null && lastAnswer !== null && lastAnswer.at < positive && !activeHandoff;
   const reopened = evidence.reopenedAt;
@@ -80,6 +88,12 @@ export function supportSessionOutcome(
   const previousCustomer = evidence.lastCustomerBeforeReopenAt;
   const previousHandoff =
     reopened !== null && handoff !== null && handoff < reopened ? handoff : null;
+  const previousHandoffResolved =
+    previousHandoff === null ||
+    (reopened !== null &&
+      handoffResolved !== null &&
+      handoffResolved > previousHandoff &&
+      handoffResolved < reopened);
   const earlierAnswer =
     priorAnswer !== null &&
     reopened !== null &&
@@ -87,25 +101,28 @@ export function supportSessionOutcome(
     previousCustomer < priorAnswer.at &&
     reopenedWithin(priorAnswer.at, reopened) &&
     (priorAnswer.by === 'HUMAN'
-      ? previousHandoff === null || previousHandoff < priorAnswer.at
+      ? previousHandoffResolved
       : previousHandoff === null && reopened - priorAnswer.at >= HOURS_24);
+  const oldConfirmation = evidence.confirmationBeforeReopenAt ?? confirmation;
+  const oldPraise = evidence.praiseBeforeReopenAt ?? positive;
+  const oldClose = evidence.closeBeforeReopenAt ?? closed;
   const earlierConfirmation =
-    confirmation !== null &&
+    oldConfirmation !== null &&
     priorAnswer !== null &&
-    priorAnswer.at < confirmation &&
-    (evidence.negativeFeedbackAt ?? -Infinity) < confirmation &&
-    (previousHandoff === null || (priorAnswer.by === 'HUMAN' && previousHandoff < priorAnswer.at));
+    priorAnswer.at < oldConfirmation &&
+    (evidence.negativeFeedbackAt ?? -Infinity) < oldConfirmation &&
+    previousHandoffResolved;
   const earlierPraise =
-    positive !== null &&
+    oldPraise !== null &&
     priorAnswer !== null &&
-    priorAnswer.at < positive &&
-    (previousHandoff === null || (priorAnswer.by === 'HUMAN' && previousHandoff < priorAnswer.at));
+    priorAnswer.at < oldPraise &&
+    previousHandoffResolved;
   // A fresh customer message can itself be the verified reopen. Resolve that link before using
   // the latest customer timestamp to assess whether the currently open exchange is unanswered.
   if (
-    (earlierConfirmation && reopenedWithin(confirmation, reopened)) ||
-    (earlierPraise && reopenedWithin(positive, reopened)) ||
-    (closed !== null && reopenedWithin(closed, reopened)) ||
+    (earlierConfirmation && reopenedWithin(oldConfirmation, reopened)) ||
+    (earlierPraise && reopenedWithin(oldPraise, reopened)) ||
+    (oldClose !== null && reopenedWithin(oldClose, reopened)) ||
     earlierAnswer
   )
     return 'REOPENED';
