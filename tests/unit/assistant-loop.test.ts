@@ -16,6 +16,7 @@ import {
   ASSISTANT_MAX_ATTEMPTS,
   AssistantLoop,
 } from '../../apps/api/src/modules/control/support-ai/application/assistant-loop';
+import { SupportAiAttemptCapacity } from '../../apps/api/src/modules/control/support-ai/application/support-ai-attempt-capacity';
 import type { SupportAiJobRecord } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository';
 
 /**
@@ -148,6 +149,57 @@ describe('AssistantLoop', () => {
     expect(h.assist.claimNext).toHaveBeenCalledOnce();
     expect(h.assist.purgeExpired).not.toHaveBeenCalled();
   });
+
+  it.each(['missing lease', 'renewal error'])(
+    'releases the exact interrupted job after a %s and stops maintenance',
+    async (failure) => {
+      const first = job(1);
+      const h = harness([first, job(2)]);
+      let lost = false;
+      const capacity = new SupportAiAttemptCapacity(
+        {
+          acquire: async (target, owner) => ({ ...target, ...owner, slot: 1 }),
+          renew: async () => {
+            if (lost && failure === 'renewal error')
+              throw new Error('synthetic unavailable database');
+            return !lost;
+          },
+          release: async () => {},
+        },
+        { uuid: () => 'synthetic-slot-token', callbackRef: () => 'synthetic' },
+        new Uint8Array(32),
+      );
+      let stillHeld: () => Promise<boolean> = async () => true;
+      const released = vi.fn(async () => {});
+      h.assist.produce.mockImplementationOnce(async () => {
+        lost = true;
+        expect(await stillHeld()).toBe(false);
+        return 'READY';
+      });
+      const loop = new AssistantLoop(
+        { ...h.assist, releaseInterruptedClaim: released },
+        {
+          scope: () => scope,
+          intervalMs: 2000,
+          now: () => new Date(h.now()),
+          logger: h.logger,
+          runDispatch: (tenant, invoke, stop) =>
+            capacity.runDispatch(
+              tenant,
+              (lease) => {
+                stillHeld = lease;
+                return invoke(lease);
+              },
+              stop,
+            ),
+        },
+      );
+      await loop.tick();
+      expect(released).toHaveBeenCalledExactlyOnceWith(scope, first);
+      expect(h.assist.claimNext).toHaveBeenCalledOnce();
+      expect(h.assist.purgeExpired).not.toHaveBeenCalled();
+    },
+  );
 
   /*
    * PR #201 review, N2: TB6 downloads up to two images before the chain is called, each in two

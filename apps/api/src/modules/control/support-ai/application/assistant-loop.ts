@@ -8,6 +8,7 @@ import {
   type TenantId,
 } from '@nexa/contracts';
 import { LoopProgress } from '../../../../infrastructure/lifecycle/loop-progress.js';
+import { assistantDispatchEnded } from './support-ai-attempt-capacity.js';
 import type { SupportAssistService } from './support-assist.service.js';
 import type { SupportAutoReplyService } from './support-auto-reply.service.js';
 import type { SupportTicketAiService } from './support-ticket-ai.service.js';
@@ -244,7 +245,9 @@ export class AssistantLoop {
       const report = await forEachLoopTenant(this.options.scope, async (scope) => {
         if (this.stopping) return;
         const run = async (lease: () => Promise<boolean>) => {
-          const canClaim = async () => !this.stopping && (await lease()) && !this.stopping;
+          const interrupted = () => this.drain.signal.aborted || assistantDispatchEnded();
+          const canClaim = async () =>
+            !this.stopping && !interrupted() && (await lease()) && !this.stopping && !interrupted();
           const state = this.stateOf(scope.tenantId);
           const auto = this.options.auto;
           // TB7: an AUTO_DECISION job is claimed only when its producer is wired.
@@ -288,7 +291,7 @@ export class AssistantLoop {
               }
               result = 'exception';
               if (
-                !this.drain.signal.aborted &&
+                !interrupted() &&
                 job.kind === 'AUTO_DECISION' &&
                 auto?.recoverFromException !== undefined
               ) {
@@ -302,7 +305,7 @@ export class AssistantLoop {
                 }
               }
             }
-            if (this.drain.signal.aborted) {
+            if (interrupted()) {
               await this.release(() => this.assist.releaseInterruptedClaim?.(scope, job));
               await this.release(() => this.assist.releaseFinishedClaim?.(scope, job));
             } else if (result === 'GONE' || result === 'exception') {
@@ -341,7 +344,7 @@ export class AssistantLoop {
                 );
                 result = 'exception';
                 try {
-                  if (!this.drain.signal.aborted) await tickets.recoverFromException(scope, job);
+                  if (!interrupted()) await tickets.recoverFromException(scope, job);
                 } catch (recovery: unknown) {
                   this.options.logger.error(
                     { err: recovery, jobId: job.id },
@@ -349,7 +352,7 @@ export class AssistantLoop {
                   );
                 }
               }
-              if (this.drain.signal.aborted) {
+              if (interrupted()) {
                 await this.release(() => tickets.releaseInterruptedClaim?.(scope, job));
                 await this.release(() => tickets.releaseFinishedClaim?.(scope, job));
               } else if (result === 'GONE' || result === 'exception') {
@@ -388,7 +391,7 @@ export class AssistantLoop {
               this.progress.record(this.options.now().getTime());
             }
           }
-          if (this.stopping) return;
+          if (this.stopping || interrupted()) return;
           const now = this.options.now();
           if (
             this.options.handoffRate !== undefined &&

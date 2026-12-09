@@ -14,6 +14,8 @@ import { SupportKnowledgeService } from '../../apps/api/src/modules/control/supp
 import { DrizzleSupportKnowledgeRepository } from '../../apps/api/src/modules/control/support-knowledge/infrastructure/drizzle-support-knowledge.repository';
 import { DrizzleSupportAiConfigRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
 import { AssistantLoop } from '../../apps/api/src/modules/control/support-ai/application/assistant-loop';
+import { SupportAiAttemptCapacity } from '../../apps/api/src/modules/control/support-ai/application/support-ai-attempt-capacity';
+import { DrizzleSupportAiSlotRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-slot.repository';
 import {
   DrizzleBusinessConversationRepository,
   DrizzleBusinessMessageRepository,
@@ -309,6 +311,52 @@ describe('controlled learning (TB8)', () => {
     expect(await knowledgeInContext(tenantA as never)).toEqual([]);
     // A candidate is never reachable by the agent's retrieval, whatever its state.
     expect(await repo.activeForContext(tenantA, 20)).toEqual([]);
+  });
+
+  it('losing the dispatch lease releases Learning work before egress for one reclaim', async () => {
+    const c = ctx.container;
+    const source = await conversationWithReply(
+      scopeA,
+      BOT,
+      support,
+      '7000001',
+      'در تنظیمات برنامه اتصال را دوباره بررسی کنید.',
+    );
+    await handBack(scopeA, support, source.conversationId);
+    const capacity = new SupportAiAttemptCapacity(
+      new DrizzleSupportAiSlotRepository(ctx.applicationDatabase.db),
+      c.ids,
+      new Uint8Array(32),
+    );
+    let counts = {};
+    await capacity.runDispatch(tenantA, async (stillHeld) => {
+      beforeProvider = async () => {
+        await c.database.db.execute(sql`
+          UPDATE support_ai_slots SET lease_until = clock_timestamp() - interval '1 second'
+          WHERE scope_kind = 'DISPATCH_TENANT' AND scope_key = ${tenantA.tenantId}
+        `);
+        expect(await stillHeld()).toBe(false);
+      };
+      const now = c.clock.now();
+      counts = await learning.runDue(scopeA, {
+        now,
+        leaseUntil: new Date(now.getTime() + 60_000),
+        limit: 1,
+      });
+    });
+    expect(counts).toEqual({ learning_gone: 1 });
+    expect(requests).toEqual([]);
+    expect(
+      (
+        await c.database.db.execute(sql`
+      SELECT state, attempts, claimed_until FROM support_learning_jobs
+    `)
+      ).rows,
+    ).toEqual([{ state: 'QUEUED', attempts: 0, claimed_until: null }]);
+    beforeProvider = undefined;
+    await loop.tick();
+    expect(requests).toHaveLength(1);
+    expect(await c.supportKnowledge.listCandidates(tenantA, owner, {})).toHaveLength(1);
   });
 
   it('the provider never reads the customer’s phone, and the job ran as LEARNING_EXTRACT', async () => {

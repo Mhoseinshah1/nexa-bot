@@ -523,27 +523,29 @@ export class SupportLearningService implements HandbackLearningTrigger {
       readonly stop?: AbortSignal;
     },
   ): Promise<Record<string, number>> {
+    const interrupted = () => input.stop?.aborted === true || assistantDispatchEnded();
+    if (interrupted()) return {};
     // Claimed in a transaction that checks scope activity (docs/conventions.md, "Refusing is
     // not ending"): a stopped tenant's learning jobs are not leased, counted or produced, and
     // are left exactly as they are.
     const claimed = await this.deps.uow.run(scope, async (tx) => {
-      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return [];
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx)) || interrupted()) return [];
       return this.deps.repository.claimDue(scope, input.now, input.leaseUntil, input.limit, tx);
     });
     const counts: Record<string, number> = {};
     for (const job of claimed) {
       let outcome: LearningRunResult = 'gone';
       try {
-        if (input.stop?.aborted !== true) {
+        if (!interrupted()) {
           outcome =
             job.attempts > SUPPORT_LEARNING_MAX_ATTEMPTS
               ? await this.finish(scope, job, 'FAILED', 'attempts_exhausted')
               : await this.produce(scope, job);
         }
       } catch (error) {
-        if (!(error instanceof JobGone) && input.stop?.aborted !== true) throw error;
+        if (!(error instanceof JobGone) && !interrupted()) throw error;
       } finally {
-        if (input.stop?.aborted === true) {
+        if (interrupted()) {
           await this.deps.uow.run(scope, async (tx) => {
             if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return;
             await this.deps.repository.releaseInterruptedLearningClaim(scope, job, tx);
@@ -574,6 +576,7 @@ export class SupportLearningService implements HandbackLearningTrigger {
     if (isSystemContext(scope)) {
       throw errors.internal('support_ai.scope', 'Support learning needs a tenant scope.');
     }
+    if (assistantDispatchEnded()) return 'gone';
     // Inbound delivery takes this same lock before linking a customer and writing their message.
     // Capture the source and transcript while the identity they belong to cannot change.
     const reference: LearningSourceRefInput =
@@ -597,6 +600,7 @@ export class SupportLearningService implements HandbackLearningTrigger {
       );
       return { reply, transcript, customerId: conversation.customerId };
     });
+    if (assistantDispatchEnded()) return 'gone';
     if (snapshot === 'inactive') return snapshot;
     if (typeof snapshot === 'string') return this.finish(scope, job, 'DONE', snapshot);
     const { reply, transcript, customerId } = snapshot;
@@ -622,10 +626,15 @@ export class SupportLearningService implements HandbackLearningTrigger {
       protectedValues: () => protectedValues,
       recheckAutoJob: () =>
         this.deps.uow.run(scope, async (tx) => {
+          if (assistantDispatchEnded()) return 'GONE';
           if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE';
           if (!(await validateSource(tx))) return 'GONE';
           const expiresAt = await this.deps.repository.lockLearningClaim(scope, job, tx);
-          return expiresAt === null || expiresAt <= this.deps.clock.now() ? 'GONE' : null;
+          return assistantDispatchEnded() ||
+            expiresAt === null ||
+            expiresAt <= this.deps.clock.now()
+            ? 'GONE'
+            : null;
         }),
       operation: 'LEARNING_EXTRACT',
       conversationId: job.conversationId,

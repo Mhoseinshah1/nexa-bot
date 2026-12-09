@@ -104,8 +104,12 @@ export class SupportAiAttemptCapacity {
       parent === undefined ? controller.signal : AbortSignal.any([controller.signal, parent]);
     const lost = () => signal.aborted;
     const renew = async () => {
-      const current = await Promise.all(claims.map((claim) => this.slots.renew(claim, leaseMs)));
-      if (current.some((held) => !held)) controller.abort();
+      try {
+        const current = await Promise.all(claims.map((claim) => this.slots.renew(claim, leaseMs)));
+        if (current.some((held) => !held)) controller.abort();
+      } catch {
+        controller.abort();
+      }
     };
     try {
       for (const target of targets) {
@@ -118,13 +122,9 @@ export class SupportAiAttemptCapacity {
       if (lost()) return { kind: 'LOST' };
       heartbeat = setInterval(() => {
         if (lost() || renewing !== null) return;
-        renewing = renew()
-          .catch(() => {
-            controller.abort();
-          })
-          .finally(() => {
-            renewing = null;
-          });
+        renewing = renew().finally(() => {
+          renewing = null;
+        });
       }, leaseMs / 3);
       heartbeat.unref();
       const value = await invoke(async () => {
