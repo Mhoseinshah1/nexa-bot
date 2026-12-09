@@ -8514,7 +8514,9 @@ export function createContainer(
     scopeActivity: tenants,
     clock,
   });
-  const troubleshooting = new DrizzleSupportTroubleshootingRepository();
+  const troubleshooting = new DrizzleSupportTroubleshootingRepository(
+    new DrizzleSupportAiTicketRepository(database.db),
+  );
   const supportAssist = new SupportAssistService({
     jobs: supportAiJobs,
     runs: supportAiRuns,
