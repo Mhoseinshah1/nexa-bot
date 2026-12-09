@@ -966,6 +966,56 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(calls).toBe(0);
   });
 
+  it('allows a service-first refund writer to take the payment lock while the support check waits', async () => {
+    const service = await liveService();
+    const paymentId = await payment({
+      state: 'CONFIRMED',
+      orderId: service.orderId,
+      code: 'DKV23456',
+    });
+    const reader = new DrizzleSupportAiToolReader({
+      db: db(),
+      filesOnly: { isFilesOnly: async () => false },
+      trials: { eligibleForSupportOffer: async () => false },
+      products: { findById: async () => null },
+      settings: ctx.container.settingsResolver,
+    });
+    let lookup: Promise<boolean> | undefined;
+    try {
+      await db().transaction(async (writer) => {
+        await writer.execute(sql`
+          SELECT id FROM services WHERE tenant_id = ${SEED_IDS.tenantA}
+            AND id = ${service.id} FOR UPDATE
+        `);
+        lookup = ctx.container.uow.run(tenantA, (tx) =>
+          reader.lockPaymentForDelivery(tenantA, customerId, paymentId, tx),
+        );
+        const until = Date.now() + 5000;
+        let waiting = false;
+        while (!waiting && Date.now() < until) {
+          const result = await writer.execute(sql`
+            SELECT EXISTS (
+              SELECT 1 FROM pg_stat_activity
+              WHERE pid <> pg_backend_pid() AND datname = current_database()
+                AND wait_event_type = 'Lock' AND query LIKE 'select "id" from "services"%for share%'
+            ) AS waiting
+          `);
+          waiting = result.rows[0]?.waiting === true;
+          if (!waiting) await new Promise<void>((resume) => setTimeout(resume, 20));
+        }
+        expect(waiting).toBe(true);
+        await writer.execute(sql`
+          SELECT id FROM payments WHERE tenant_id = ${SEED_IDS.tenantA}
+            AND id = ${paymentId} FOR NO KEY UPDATE NOWAIT
+        `);
+      });
+    } finally {
+      // Release the service writer first, even if an assertion fails.
+      await lookup;
+    }
+    await expect(lookup).resolves.toBe(true);
+  });
+
   it('confirmed and provisioned without delivery evidence: send the link, then a thanks closes it', async () => {
     const service = await liveService();
     await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });

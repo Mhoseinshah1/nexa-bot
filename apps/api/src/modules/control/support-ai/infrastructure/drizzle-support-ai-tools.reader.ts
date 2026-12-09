@@ -116,22 +116,21 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
     const tenantId = requireTenantId(scope);
     const transaction = (tx as TransactionScope | undefined)?.tx;
     if (transaction === undefined) return false;
-    const [row] = await transaction
-      .select({ orderId: payments.orderId })
-      .from(payments)
-      .where(
-        and(
-          eq(payments.tenantId, tenantId),
-          eq(payments.customerId, customerId),
-          eq(payments.id, paymentId),
-        ),
-      )
-      // Conflicts with the refund writers' NO KEY UPDATE, and permits FK checks.
-      .for('share');
+    const ownedPayment = () =>
+      transaction
+        .select({ orderId: payments.orderId })
+        .from(payments)
+        .where(
+          and(
+            eq(payments.tenantId, tenantId),
+            eq(payments.customerId, customerId),
+            eq(payments.id, paymentId),
+          ),
+        );
+    const [row] = await ownedPayment();
     if (row === undefined) return false;
     if (row.orderId !== null) {
-      // Provisioning and Telegram delivery can change independently of the payment.
-      // Lock their owned evidence after the payment and before rebuilding the notice.
+      // Use the service-then-payment order established by refund approval and provisioning.
       await transaction
         .select({ id: services.id })
         .from(services)
@@ -145,7 +144,9 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
         .orderBy(services.id)
         .for('share');
     }
-    return true;
+    // Conflicts with the refund writers' NO KEY UPDATE, and permits FK checks.
+    const [locked] = await ownedPayment().for('share');
+    return locked !== undefined && locked.orderId === row.orderId;
   }
 
   async paymentsForCheck(
