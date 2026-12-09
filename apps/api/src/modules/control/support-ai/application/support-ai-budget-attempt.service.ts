@@ -14,7 +14,6 @@ import type {
 
 interface VerifiedBudgetQuote extends Pick<
   BudgetAdmission,
-  BudgetAdmissionBlocked,
   'priceId' | 'installationLocalDay' | 'tenantLocalDay' | 'initialCaps'
 > {
   readonly rate: ProviderReservationRates;
