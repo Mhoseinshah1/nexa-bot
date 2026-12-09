@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { SUPPORT_AI_SESSION_INACTIVITY_SECONDS } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DrizzleUnitOfWork } from '../../apps/api/src/infrastructure/persistence/unit-of-work';
@@ -137,11 +138,6 @@ describe('screened Business image note storage', () => {
 
   it('reuses only an older live note in the same epoch and re-screens against current protected values', async () => {
     const recorded = note();
-    expect(
-      await uow.run(tenantA, (tx) =>
-        repo.record(tenantA, conversationId, recorded, { ...model, controlEpoch: 1 }, now, tx),
-      ),
-    ).toBe(true);
     const current = new Date(now.getTime() + 5_000);
     const source = { conversationId, messageId, contentVersion: 1 };
     const db = ctx.container.database.db;
@@ -156,6 +152,11 @@ describe('screened Business image note storage', () => {
     await db.execute(
       sql`UPDATE business_conversations SET customer_id = ${customer} WHERE id = ${conversationId}`,
     );
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.record(tenantA, conversationId, recorded, { ...model, controlEpoch: 1 }, now, tx),
+      ),
+    ).toBe(true);
     const openEpisode = (id: string, epoch: number, openedAt: Date) =>
       db.execute(sql`
       INSERT INTO support_troubleshooting_episodes
@@ -193,13 +194,43 @@ describe('screened Business image note storage', () => {
     expect(reusablePriorImageDescription(prior!, [], [])).not.toContain('v2rayNG');
     expect(await readIn({ ...proof, targetMessageId: messageId })).toBeNull();
     expect(await readIn({ ...proof, targetVersion: 2 })).toBeNull();
+    const expired = new Date(current.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000);
     await db.execute(
-      sql`UPDATE business_conversations SET control_epoch = 2 WHERE id = ${conversationId}`,
+      sql`UPDATE support_troubleshooting_episodes SET last_activity_at = ${expired},
+          opened_at = ${expired} WHERE id = ${epochOne}`,
+    );
+    expect(await readIn(proof)).toBeNull();
+    await db.execute(
+      sql`UPDATE support_troubleshooting_episodes SET last_activity_at = ${targetAt},
+          opened_at = ${now} WHERE id = ${epochOne}`,
+    );
+    expect(await readIn(proof)).toMatchObject({ messageId });
+    const otherCustomer = randomUUID();
+    await db.execute(sql`
+      INSERT INTO customers (id, tenant_id, telegram_user_id, status)
+      VALUES (${otherCustomer}, ${SEED_IDS.tenantA}, '791002', 'ACTIVE')
+    `);
+    await db.execute(
+      sql`UPDATE business_conversations SET customer_id = ${otherCustomer}
+          WHERE id = ${conversationId}`,
+    );
+    expect(await readIn(proof)).toBeNull();
+    await db.execute(
+      sql`UPDATE business_conversations SET customer_id = ${customer}, control_epoch = 2
+          WHERE id = ${conversationId}`,
     );
     expect(await readIn(proof)).toBeNull();
     const second = randomUUID();
     await openEpisode(second, 2, now);
     expect(await readIn({ ...proof, episodeId: second })).toBeNull();
+    const recordIn = (controlEpoch: number, time: Date) =>
+      uow.run(tenantA, (tx) =>
+        repo.record(tenantA, conversationId, recorded, { ...model, controlEpoch }, time, tx),
+      );
+    expect(await recordIn(1, now)).toBe(false);
+    expect(await recordIn(2, new Date(now.getTime() + 1))).toBe(true);
+    expect(await recordIn(2, new Date(now.getTime() + 2))).toBe(false);
+    expect(await readIn({ ...proof, episodeId: second })).toMatchObject({ messageId });
   });
 
   it('purges old versions and immediately removes the note when the original is deleted', async () => {

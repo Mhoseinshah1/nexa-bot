@@ -1,10 +1,11 @@
 import {
   BUSINESS_MESSAGE_TEXT_RETENTION_DAYS,
+  SUPPORT_AI_SESSION_INACTIVITY_SECONDS,
   safeProviderToken,
   type SupportAiProvider,
   type TenantContext,
 } from '@nexa/contracts';
-import { and, desc, eq, gte, isNotNull, isNull, lt, lte } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, isNotNull, isNull, lt, lte, or } from 'drizzle-orm';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   businessMessages,
@@ -79,6 +80,8 @@ export class DrizzleSupportAiImageNoteRepository {
             eq(businessConversations.tenantId, tenantId),
             eq(businessConversations.id, conversationId),
             eq(businessConversations.controlEpoch, origin.controlEpoch),
+            eq(businessConversations.state, 'AI_ACTIVE'),
+            isNotNull(businessConversations.customerId),
             scope.botInstanceId === null
               ? undefined
               : eq(businessConversations.botInstanceId, scope.botInstanceId),
@@ -98,20 +101,32 @@ export class DrizzleSupportAiImageNoteRepository {
       .where(visiblePhoto(tenantId, source, now))
       .for('update');
     if (photo === undefined) return false;
-    const stored = await tx.tx
-      .insert(supportAiImageNotes)
-      .values({
-        tenantId,
-        messageId: note.messageId,
-        contentVersion: note.contentVersion,
-        controlEpoch: origin.controlEpoch ?? null,
-        note: note.text,
-        model,
-        provider: origin.provider,
-        createdAt: now,
-      })
-      .onConflictDoNothing()
-      .returning({ messageId: supportAiImageNotes.messageId });
+    const table = supportAiImageNotes;
+    const description = {
+      controlEpoch: origin.controlEpoch ?? null,
+      note: note.text,
+      model,
+      provider: origin.provider,
+      createdAt: now,
+    };
+    const insert = tx.tx.insert(table).values({
+      tenantId,
+      messageId: note.messageId,
+      contentVersion: note.contentVersion,
+      ...description,
+    });
+    const stored = await (
+      origin.controlEpoch === undefined
+        ? insert.onConflictDoNothing()
+        : insert.onConflictDoUpdate({
+            target: [table.tenantId, table.messageId],
+            set: description,
+            setWhere: and(
+              eq(table.contentVersion, note.contentVersion),
+              or(isNull(table.controlEpoch), lt(table.controlEpoch, origin.controlEpoch)),
+            ),
+          })
+    ).returning({ messageId: table.messageId });
     return stored.length === 1;
   }
 
@@ -135,19 +150,23 @@ export class DrizzleSupportAiImageNoteRepository {
     const tenantId = requireTenantId(scope);
     const episode = supportTroubleshootingEpisodes;
     const [conversation] = await tx.tx
-      .select({ controlEpoch: businessConversations.controlEpoch })
+      .select({
+        controlEpoch: businessConversations.controlEpoch,
+        customerId: businessConversations.customerId,
+      })
       .from(businessConversations)
       .where(
         and(
           eq(businessConversations.tenantId, tenantId),
           eq(businessConversations.id, source.conversationId),
+          eq(businessConversations.state, 'AI_ACTIVE'),
           scope.botInstanceId === null
             ? undefined
             : eq(businessConversations.botInstanceId, scope.botInstanceId),
         ),
       )
       .for('share');
-    if (conversation === undefined) return null;
+    if (conversation?.customerId == null) return null;
     const [current] = await tx.tx
       .select({ openedAt: episode.openedAt, controlEpoch: episode.controlEpoch })
       .from(episode)
@@ -157,6 +176,12 @@ export class DrizzleSupportAiImageNoteRepository {
           eq(episode.conversationId, source.conversationId),
           eq(episode.id, proof.episodeId),
           eq(episode.controlEpoch, conversation.controlEpoch),
+          eq(episode.customerId, conversation.customerId),
+          gt(
+            episode.lastActivityAt,
+            new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
+          ),
+          lte(episode.lastActivityAt, now),
           isNull(episode.closedAt),
         ),
       )
@@ -242,6 +267,7 @@ export class DrizzleSupportAiImageNoteRepository {
                 eq(businessConversations.controlEpoch, reuse.controlEpoch),
                 eq(table.controlEpoch, reuse.controlEpoch),
                 gte(businessMessages.sentAt, reuse.openedAt),
+                gte(table.createdAt, reuse.openedAt),
                 lt(businessMessages.sentAt, reuse.targetAt),
                 lt(table.createdAt, reuse.targetAt),
               ),
