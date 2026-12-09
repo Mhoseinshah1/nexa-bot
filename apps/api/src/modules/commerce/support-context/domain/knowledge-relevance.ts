@@ -345,9 +345,12 @@ export function knowledgeScores(
   query: KnowledgeQuery,
 ): readonly number[] {
   const terms = queryTerms(query);
-  const words = [...terms.keys()];
-  if (words.length === 0 || entries.length === 0) return entries.map(() => 0);
-  const indexed = entries.map((entry) => ({
+  if (terms.size === 0 || entries.length === 0) return entries.map(() => 0);
+  return indexedKnowledgeScores(entries.map(indexKnowledge), terms);
+}
+
+function indexKnowledge(entry: KnowledgeRankInput) {
+  return {
     title: matchTerms(entry.title),
     tags: matchTerms(
       [
@@ -357,7 +360,15 @@ export function knowledgeScores(
       ].join(' '),
     ),
     body: matchTerms(entry.body),
-  }));
+  };
+}
+
+function indexedKnowledgeScores(
+  indexed: readonly ReturnType<typeof indexKnowledge>[],
+  terms: ReadonlyMap<string, QueryTerm>,
+): readonly number[] {
+  const words = [...terms.keys()];
+  if (words.length === 0 || indexed.length === 0) return indexed.map(() => 0);
   const rarity = new Map<string, number>();
   for (const term of words) {
     const df = indexed.filter(
@@ -366,7 +377,7 @@ export function knowledgeScores(
         termMatches(term, entry.tags) ||
         termMatches(term, entry.body),
     ).length;
-    rarity.set(term, Math.log(1 + entries.length / (1 + df)));
+    rarity.set(term, Math.log(1 + indexed.length / (1 + df)));
   }
   return indexed.map((entry) => {
     let score = 0;
@@ -382,6 +393,19 @@ export function knowledgeScores(
   });
 }
 
+/** Precompute lexical vocabulary for one fixed knowledge snapshot. Freshness is checked by its caller. */
+export function prepareKnowledgeRanking<T extends KnowledgeRankInput>(entries: readonly T[]) {
+  const snapshot = entries.slice();
+  const indexed = new Map(snapshot.map((entry) => [entry, indexKnowledge(entry)] as const));
+  return (query: KnowledgeQuery, limit: number): T[] =>
+    rankKnowledge(snapshot, query, limit, (compatible) =>
+      indexedKnowledgeScores(
+        compatible.map((entry) => indexed.get(entry)!),
+        queryTerms(query),
+      ),
+    );
+}
+
 /**
  * `entries` most relevant first, at most `limit`, and ONLY entries the query matched (A8): an
  * entry scoring zero is never sent, so an empty query or a question nothing matches selects
@@ -394,6 +418,15 @@ export function selectRelevantKnowledge<T extends KnowledgeRankInput>(
   query: KnowledgeQuery,
   limit: number,
 ): T[] {
+  return rankKnowledge(entries, query, limit, (compatible) => knowledgeScores(compatible, query));
+}
+
+function rankKnowledge<T extends KnowledgeRankInput>(
+  entries: readonly T[],
+  query: KnowledgeQuery,
+  limit: number,
+  score: (compatible: readonly T[]) => readonly number[],
+): T[] {
   const text = foldedPhrase(queryText(query));
   const platform = queryPlatform(text);
   const compatible =
@@ -404,7 +437,7 @@ export function selectRelevantKnowledge<T extends KnowledgeRankInput>(
             entry.portableMetadata?.platform === undefined ||
             entry.portableMetadata.platform === platform,
         );
-  const scores = knowledgeScores(compatible, query);
+  const scores = score(compatible);
   return compatible
     .map((entry, index) => ({
       entry,
