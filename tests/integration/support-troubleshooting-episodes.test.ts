@@ -58,20 +58,23 @@ describe('durable troubleshooting service selection', () => {
         state: n === 1 ? 'EXPIRED' : 'ACTIVE',
         ...(n === 2 ? { orderPurpose: 'TRIAL' } : {}),
       });
-      if (n === 3) {
-        await ctx.container.database.db.execute(sql`
-          UPDATE services SET traffic_used_bytes = traffic_limit_bytes, usage_synced_at = now()
-          WHERE id = ${serviceId}
-        `);
-      }
+      // All six creation instants fall in one JavaScript millisecond.
+      await ctx.container.database.db.execute(sql`
+        UPDATE services SET created_at = '2026-01-02T00:00:00Z'::timestamptz + ${n + 1}::int * interval '100 microseconds',
+          traffic_used_bytes = CASE WHEN ${n}::int IN (3, 4) THEN traffic_limit_bytes ELSE traffic_used_bytes END,
+          usage_synced_at = CASE WHEN ${n}::int = 3 THEN now() WHEN ${n}::int = 4 THEN now() - interval '1 day' ELSE NULL END
+        WHERE id = ${serviceId}
+      `);
     }
     const id = randomUUID();
     const now = new Date();
     expect(await uow.run(tenantA, (tx) => repo.open(tenantA, thread, id, now, tx))).not.toBeNull();
-    const page = await uow.run(tenantA, (tx) => repo.offer(tenantA, thread, id, now, tx));
+    const page = await uow.run(tenantA, (tx) =>
+      repo.offer(tenantA, thread, id, now, tx, { maximumUsageAgeMs: 600_000 }),
+    );
     expect(page?.choices).toHaveLength(5);
     expect(page?.choices.map((one) => one.status)).toEqual(
-      expect.arrayContaining(['EXHAUSTED', 'EXPIRED']),
+      expect.arrayContaining(['EXHAUSTED', 'EXPIRED', 'UNKNOWN_USAGE']),
     );
     expect(page?.choices.some((one) => one.trial)).toBe(true);
     expect(page?.choices.every((one) => one.label.startsWith('nx') && one.plan === 'plan')).toBe(
@@ -79,9 +82,10 @@ describe('durable troubleshooting service selection', () => {
     );
     expect(page?.cursor).not.toBeNull();
     const next = await uow.run(tenantA, (tx) =>
-      repo.offer(tenantA, thread, id, now, tx, page!.cursor!),
+      repo.offer(tenantA, thread, id, now, tx, { before: page!.cursor! }),
     );
     expect(next?.choices).toHaveLength(1);
+    expect(page?.choices.map((one) => one.label)).not.toContain(next?.choices[0]?.label);
     const old = { challenge: page!.challenge!, number: 1 };
     expect(await uow.run(tenantA, (tx) => repo.choose(tenantA, thread, id, old, now, tx))).toBe(
       false,

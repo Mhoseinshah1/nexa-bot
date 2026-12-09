@@ -4,6 +4,7 @@ import {
   index,
   integer,
   jsonb,
+  pgPolicy,
   pgTable,
   text,
   uniqueIndex,
@@ -11,6 +12,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import type { SupportTroubleshootingEvidence } from '@nexa/contracts';
+import { TENANT_POLICY, TENANT_POLICY_PREDICATE } from '../row-level-security.js';
 import { timestamptz } from './_shared.js';
 import { businessConversations } from './business-chats.js';
 import { customers } from './customers.js';
@@ -42,6 +44,10 @@ export const supportTroubleshootingEpisodes = pgTable(
     closedAt: timestamptz('closed_at'),
   },
   (table) => [
+    pgPolicy(TENANT_POLICY, {
+      using: sql.raw(TENANT_POLICY_PREDICATE),
+      withCheck: sql.raw(TENANT_POLICY_PREDICATE),
+    }),
     uniqueIndex('support_troubleshooting_episodes_business_open_idx')
       .on(table.tenantId, table.conversationId, table.controlEpoch)
       .where(sql`conversation_id IS NOT NULL AND closed_at IS NULL`),
@@ -85,4 +91,4 @@ export const supportTroubleshootingEpisodes = pgTable(
       sql`last_activity_at >= opened_at AND (closed_at IS NULL OR closed_at >= opened_at)`,
     ),
   ],
-);
+).enableRLS();

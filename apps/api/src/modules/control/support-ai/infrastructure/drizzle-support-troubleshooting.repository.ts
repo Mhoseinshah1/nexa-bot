@@ -7,7 +7,7 @@ import {
   type ServiceState,
   type TenantContext,
 } from '@nexa/contracts';
-import { serviceDisplayStatus } from '../../../commerce/provisioning/domain/service-display-status.js';
+import { troubleshootingAccount } from '../domain/troubleshooting.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   businessConversations,
@@ -32,7 +32,6 @@ export interface TroubleshootingThread {
 }
 
 interface ChoiceCursor {
-  readonly createdAt: Date;
   readonly id: string;
 }
 
@@ -96,11 +95,13 @@ export class DrizzleSupportTroubleshootingRepository {
     episodeId: string,
     now: Date,
     tx: TransactionScope,
-    before?: ChoiceCursor,
+    options: { readonly before?: ChoiceCursor; readonly maximumUsageAgeMs?: number } = {},
   ) {
     const tenantId = requireTenantId(scope);
     const episode = await this.lockEpisode(tenantId, thread, episodeId, tx);
     if (episode === null) return null;
+    const { before, maximumUsageAgeMs = 0 } = options;
+    if (before !== undefined && episode.offeredServiceIds.at(-1) !== before.id) return null;
     const rows = await tx.tx
       .select({
         id: services.id,
@@ -113,7 +114,6 @@ export class DrizzleSupportTroubleshootingRepository {
         trafficLimitBytes: services.trafficLimitBytes,
         trafficUsedBytes: services.trafficUsedBytes,
         usageSyncedAt: services.usageSyncedAt,
-        createdAt: services.createdAt,
       })
       .from(services)
       .innerJoin(
@@ -126,7 +126,11 @@ export class DrizzleSupportTroubleshootingRepository {
           eq(services.customerId, thread.customerId),
           before === undefined
             ? undefined
-            : sql`(${services.createdAt}, ${services.id}) < (${before.createdAt.toISOString()}::timestamptz, ${before.id}::uuid)`,
+            : sql`(${services.createdAt}, ${services.id}) < (
+                SELECT anchor.created_at, anchor.id FROM services AS anchor
+                WHERE anchor.tenant_id = ${tenantId}::uuid
+                  AND anchor.customer_id = ${thread.customerId}::uuid AND anchor.id = ${before.id}::uuid
+              )`,
         ),
       )
       .orderBy(desc(services.createdAt), desc(services.id))
@@ -151,12 +155,12 @@ export class DrizzleSupportTroubleshootingRepository {
         plan: row.plan,
         code: row.code,
         trial: row.isTrial,
-        status: serviceDisplayStatus({ ...row, state: row.state as ServiceState, now }),
+        status: troubleshootingAccount(
+          { ...row, state: row.state as ServiceState, now },
+          maximumUsageAgeMs,
+        ),
       })),
-      cursor:
-        rows.length > PAGE_SIZE && last !== undefined
-          ? { createdAt: last.createdAt, id: last.id }
-          : null,
+      cursor: rows.length > PAGE_SIZE && last !== undefined ? { id: last.id } : null,
     };
   }
 
