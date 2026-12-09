@@ -731,11 +731,17 @@ export class DrizzleSupportAiJobRepository {
    */
   async pendingPaymentCheck(
     scope: ScopeContext,
-    input: { readonly conversationId: string; readonly epoch: number; readonly since: Date },
+    input: {
+      readonly conversationId: string;
+      readonly epoch: number;
+      readonly since: Date;
+      readonly triggerTelegramId: number | null;
+    },
     tx?: unknown,
   ): Promise<{
     readonly outcome: 'sent_payment_delivered' | 'sent_payment_ask';
     readonly feedback: 'UP' | 'DOWN' | null;
+    readonly acceptedBeforeTrigger: boolean;
   } | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await exec(this.db, tx)
@@ -743,6 +749,17 @@ export class DrizzleSupportAiJobRepository {
         outcome: supportAiJobs.outcome,
         updatedAt: supportAiJobs.updatedAt,
         feedback: businessOutboundMessages.feedback,
+        acceptedBeforeTrigger: sql<boolean>`COALESCE(
+          ${businessOutboundMessages.state} = 'DELIVERED'
+          AND ${businessOutboundMessages.telegramMessageId} < ${input.triggerTelegramId}
+          AND ${businessOutboundMessages.resolvedAt} < (
+            SELECT ${businessMessages.createdAt} FROM ${businessMessages}
+            WHERE ${businessMessages.tenantId} = ${tenantId}
+              AND ${businessMessages.conversationId} = ${input.conversationId}
+              AND ${businessMessages.telegramMessageId} = ${input.triggerTelegramId}
+              AND ${businessMessages.origin} = 'INBOUND'
+          ), false
+        )`,
       })
       .from(supportAiJobs)
       .leftJoin(
@@ -771,6 +788,7 @@ export class DrizzleSupportAiJobRepository {
     if (row.outcome !== 'sent_payment_delivered' && row.outcome !== 'sent_payment_ask') return null;
     return {
       outcome: row.outcome,
+      acceptedBeforeTrigger: row.acceptedBeforeTrigger,
       feedback: row.feedback === 'UP' || row.feedback === 'DOWN' ? row.feedback : null,
     };
   }

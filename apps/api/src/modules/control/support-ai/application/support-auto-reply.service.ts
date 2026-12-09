@@ -453,7 +453,11 @@ export interface SupportAutoReplyServiceDeps {
   readonly templates?: Pick<TemplateResolver, 'render'>;
   /** Phase 4 PR-1 item 5: the bot's username, for its start link. */
   readonly bots?: {
-    usernameOf(scope: ScopeContext, botInstanceId: string): Promise<string | null>;
+    usernameOf(
+      scope: ScopeContext,
+      botInstanceId: string,
+      tx?: TransactionScope,
+    ): Promise<string | null>;
   };
   /**
    * Phase 4 PR-3: the read-only tools, the deep links and check-before-handoff. Absent (or
@@ -610,11 +614,16 @@ export class SupportAutoReplyService {
             conversationId: conversation.id,
             epoch,
             since: new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
+            triggerTelegramId: job.triggerTelegramMessageId,
           })
         : null;
     const activePaymentCheck =
       pending !== null &&
-      !(pending.outcome === 'sent_payment_delivered' && pending.feedback === 'UP')
+      !(
+        pending.outcome === 'sent_payment_delivered' &&
+        pending.acceptedBeforeTrigger &&
+        pending.feedback === 'UP'
+      )
         ? pending
         : null;
     if (!person.pass) {
@@ -639,6 +648,7 @@ export class SupportAutoReplyService {
       if (activePaymentCheck !== null) {
         if (
           activePaymentCheck.outcome === 'sent_payment_delivered' &&
+          activePaymentCheck.acceptedBeforeTrigger &&
           activePaymentCheck.feedback === null &&
           money.pass &&
           customerTexts.length > 0 &&
@@ -650,6 +660,7 @@ export class SupportAutoReplyService {
         // unsupported attachment or financial dispute still goes to a person.
         const selectedPayment =
           activePaymentCheck.outcome === 'sent_payment_ask' &&
+          activePaymentCheck.acceptedBeforeTrigger &&
           trigger?.kind === 'TEXT' &&
           moneyMatterOf(moneyWindow) !== 'DISPUTE'
             ? paymentReferencesFrom(trigger.text, { referenceOnly: true })
@@ -2054,12 +2065,13 @@ export class SupportAutoReplyService {
         code: SUPPORT_AI_LINK_SENT_CODE,
         severity: 'INFO',
         message:
-          'The support AI sent a customer the subscription link (or files button) of their own service in a Telegram Business chat.',
+          'The support AI queued an owned subscription link or files button for Telegram Business delivery.',
         dedupeKey: `${SUPPORT_AI_LINK_SENT_CODE}:${job.id}`,
         context: {
           customerId: conversation.customerId,
           conversationId: conversation.id,
           serviceUsername: username,
+          deliveryStatus: 'QUEUED',
         },
       },
       tx,
@@ -2190,6 +2202,22 @@ export class SupportAutoReplyService {
       }
       if (conversation.state !== 'AI_ACTIVE')
         return this.finish(scope, job, 'dropped_state', now, tx);
+      const pending = await this.deps.tools?.jobs.pendingPaymentCheck(
+        scope,
+        {
+          conversationId: conversation.id,
+          epoch: conversation.controlEpoch,
+          since: new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
+          triggerTelegramId: job.triggerTelegramMessageId,
+        },
+        tx,
+      );
+      if (pending?.outcome !== 'sent_payment_delivered' || !pending.acceptedBeforeTrigger) {
+        return this.handOffChecked(scope, job, PAYMENT_CHECKED, null, null, now, tx, null, {
+          kind: 'HARD',
+          toolAction: 'PAYMENT_STATUS',
+        });
+      }
       await this.deps.conversations.touch(scope, conversation.id, { lastAiAt: now, now }, tx);
       return this.finish(scope, job, 'no_action', now, tx);
     });
@@ -2654,7 +2682,7 @@ export class SupportAutoReplyService {
     );
     if (payment?.orderId !== proof.orderId || payment.delivered?.serviceId !== proof.serviceId)
       return false;
-    const botUsername = botUsernameOf(await this.botLinkOf(scope, current.botInstanceId));
+    const botUsername = botUsernameOf(await this.botLinkOf(scope, current.botInstanceId, tx));
     const tool = await this.preparer.prepare(
       scope,
       current.customerId,
@@ -2764,8 +2792,12 @@ export class SupportAutoReplyService {
   }
 
   /** The bot's start link for this conversation's bot; null when its username is unknown. */
-  private async botLinkOf(scope: ScopeContext, botInstanceId: string): Promise<string | null> {
-    const username = (await this.deps.bots?.usernameOf(scope, botInstanceId)) ?? null;
+  private async botLinkOf(
+    scope: ScopeContext,
+    botInstanceId: string,
+    tx?: TransactionScope,
+  ): Promise<string | null> {
+    const username = (await this.deps.bots?.usernameOf(scope, botInstanceId, tx)) ?? null;
     if (username === null || !/^[A-Za-z][A-Za-z0-9_]{3,31}$/u.test(username)) return null;
     return `https://t.me/${username}?start=support`;
   }

@@ -173,7 +173,11 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     offset = DUE;
     await loop.tick();
   };
-  const deliver = () => lane.deliverDue(scopeA);
+  const deliver = async () => {
+    const result = await lane.deliverDue(scopeA);
+    messageSeq = Math.max(messageSeq, transport.nextMessageId);
+    return result;
+  };
   /** One customer message, answered by the scripted outputs (the last one repeats). */
   const turn = async (text: string, ...answers: Record<string, unknown>[]) => {
     outputs = answers;
@@ -2106,7 +2110,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     },
   );
 
-  it.each(['unchanged', 'rotated', 'refunded'])(
+  it.each(['unchanged', 'rotated', 'refunded', 'files-only with a single-connection pool'])(
     'delivers the exact authorized service only while its payment and link still match (%s)',
     async (change) => {
       const c = ctx.container;
@@ -2125,6 +2129,13 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       }
       tools = { actions: true, label: false, feedback: true, paymentDispatchChecks: true };
       const service = await liveService();
+      const filesOnly = change === 'files-only with a single-connection pool';
+      if (filesOnly) {
+        await db().execute(sql`UPDATE panels SET files_only_delivery = true WHERE id = ${panelId}`);
+        await db().execute(
+          sql`UPDATE bot_instances SET username = 'nexa_test_bot' WHERE id = ${BOT}`,
+        );
+      }
       const paymentId = await payment({
         state: 'CONFIRMED',
         orderId: service.orderId,
@@ -2162,7 +2173,13 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       });
       try {
         await c.businessOutboundLoop.tick();
-        if (change === 'unchanged') {
+        if (filesOnly) {
+          expect(send).toHaveBeenCalledOnce();
+          expect(JSON.stringify(send.mock.calls)).toContain(
+            `https://t.me/nexa_test_bot?start=sai-sv-${service.id}`,
+          );
+          expect(JSON.stringify(send.mock.calls)).not.toContain(service.url);
+        } else if (change === 'unchanged') {
           expect(send).toHaveBeenCalledOnce();
           expect(JSON.stringify(send.mock.calls)).toContain(service.url);
         } else {
@@ -2175,7 +2192,31 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       }
       const queued = await db().execute(sql`SELECT state FROM business_outbound_messages
         WHERE conversation_id = ${conversationId} AND origin = 'AUTO'`);
-      expect(queued.rows).toEqual([{ state: change === 'unchanged' ? 'DELIVERED' : 'SUPERSEDED' }]);
+      expect(queued.rows).toEqual([
+        { state: change === 'unchanged' || filesOnly ? 'DELIVERED' : 'SUPERSEDED' },
+      ]);
+    },
+  );
+
+  it.each([false, true])(
+    'requires Telegram acceptance before acknowledging a paid service (delivered: %s)',
+    async (deliverFirst) => {
+      const service = await liveService();
+      await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+      const id = await turn('پرداخت کردم ولی سرویس نیومد');
+      expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
+      if (deliverFirst) {
+        await deliver();
+        expect(transport.sent[0]?.text).toContain(service.url);
+      }
+      await turn('مرسی');
+      expect((await outcomes(id)).at(-1)).toBe(
+        deliverFirst ? 'no_action' : 'handoff_payment_checked',
+      );
+      expect((await conversation(id)).state).toBe(deliverFirst ? 'AI_ACTIVE' : 'HANDOFF_REQUIRED');
+      await deliver();
+      expect(transport.sent.some(({ text }) => text.includes(service.url))).toBe(deliverFirst);
+      expect(calls).toBe(0);
     },
   );
 
