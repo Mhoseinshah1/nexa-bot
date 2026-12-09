@@ -131,6 +131,8 @@ export interface LearningCandidateRecord {
   readonly articleId: string | null;
   /** Phase 4 PR-2: the approved LEARNED article this lesson would replace, if any. */
   readonly replacesArticleId: string | null;
+  readonly relatedArticleId: string | null;
+  readonly contradictionFlag: boolean;
   /** Phase 4 PR-2: the source reply was an AI draft a person sent (Assist). */
   readonly assisted: boolean;
   readonly reviewedByAdminId: string | null;
@@ -230,6 +232,8 @@ function candidate(row: CandidateRow): LearningCandidateRecord {
     model: row.model,
     articleId: row.articleId,
     replacesArticleId: row.replacesArticleId,
+    relatedArticleId: row.relatedArticleId,
+    contradictionFlag: row.contradictionFlag,
     assisted: row.assisted,
     reviewedByAdminId: row.reviewedByAdminId,
     reviewedAt: row.reviewedAt,
@@ -710,11 +714,11 @@ export class DrizzleSupportKnowledgeRepository {
   }
 
   /**
-   * The most recent PENDING and APPROVED candidates' normalised titles, for the duplicate check
+   * The most recent PENDING and APPROVED candidates for the duplicate check
    * (Phase 4 PR-2): a PENDING one takes a merge, an APPROVED one makes the new lesson a
    * replacement of its article. A rejected lesson is never matched.
    */
-  async recentTitles(
+  async recentDedupeCandidates(
     scope: ScopeContext,
     limit: number,
   ): Promise<
@@ -723,6 +727,8 @@ export class DrizzleSupportKnowledgeRepository {
       readonly normalizedTitle: string;
       readonly state: SupportLearningCandidateState;
       readonly articleId: string | null;
+      readonly body: string | null;
+      readonly category: SupportKnowledgeCategory;
     }[]
   > {
     const tenantId = requireTenantId(scope);
@@ -732,6 +738,10 @@ export class DrizzleSupportKnowledgeRepository {
         normalizedTitle: supportLearningCandidates.normalizedTitle,
         state: supportLearningCandidates.state,
         articleId: supportLearningCandidates.articleId,
+        body: sql<
+          string | null
+        >`CASE WHEN ${supportLearningCandidates.state} = 'PENDING' THEN ${supportLearningCandidates.body} ELSE NULL END`,
+        category: supportLearningCandidates.category,
       })
       .from(supportLearningCandidates)
       .where(
@@ -740,9 +750,13 @@ export class DrizzleSupportKnowledgeRepository {
           inArray(supportLearningCandidates.state, ['PENDING', 'APPROVED']),
         ),
       )
-      .orderBy(desc(supportLearningCandidates.createdAt))
+      .orderBy(desc(supportLearningCandidates.createdAt), desc(supportLearningCandidates.id))
       .limit(limit);
-    return rows.map((row) => ({ ...row, state: row.state as SupportLearningCandidateState }));
+    return rows.map((row) => ({
+      ...row,
+      state: row.state as SupportLearningCandidateState,
+      category: row.category as SupportKnowledgeCategory,
+    }));
   }
 
   /**
@@ -770,6 +784,8 @@ export class DrizzleSupportKnowledgeRepository {
       readonly model: string | null;
       /** Phase 4 PR-2. */
       readonly replacesArticleId?: string | null;
+      readonly relatedArticleId?: string | null;
+      readonly contradictionFlag?: boolean;
       readonly assisted?: boolean;
       readonly now: Date;
     },
@@ -800,6 +816,8 @@ export class DrizzleSupportKnowledgeRepository {
         provider: row.provider,
         model: row.model?.slice(0, 128) ?? null,
         replacesArticleId: row.replacesArticleId ?? null,
+        relatedArticleId: row.relatedArticleId ?? null,
+        contradictionFlag: row.contradictionFlag ?? false,
         assisted: row.assisted ?? false,
         reviewedAt: row.state === 'REJECTED' ? row.now : null,
         createdAt: row.now,
@@ -844,6 +862,7 @@ export class DrizzleSupportKnowledgeRepository {
     source: LearningSourceRef,
     now: Date,
     tx: unknown,
+    expectedBody?: { readonly body: string; readonly cutoff: Date },
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const updated = await exec(this.db, tx)
@@ -861,6 +880,13 @@ export class DrizzleSupportKnowledgeRepository {
           eq(supportLearningCandidates.id, id),
           // Review of PR #367: only into a candidate still PENDING, decided atomically here.
           eq(supportLearningCandidates.state, 'PENDING'),
+          expectedBody === undefined
+            ? undefined
+            : and(
+                isNull(supportLearningCandidates.textPurgedAt),
+                eq(supportLearningCandidates.body, expectedBody.body),
+                gte(supportLearningCandidates.createdAt, expectedBody.cutoff),
+              ),
         ),
       )
       .returning({ id: supportLearningCandidates.id });
@@ -969,6 +995,8 @@ export class DrizzleSupportKnowledgeRepository {
         title: null,
         body: null,
         rationale: null,
+        relatedArticleId: null,
+        contradictionFlag: false,
         tags: sql`'{}'::text[]`,
         textPurgedAt: now,
         updatedAt: now,

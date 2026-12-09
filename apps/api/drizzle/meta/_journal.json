@@ -2724,6 +2724,13 @@
       "when": 1796789324762,
       "tag": "0388_support_assist_review_due_flag",
       "breakpoints": true
+    },
+    {
+      "idx": 389,
+      "version": "7",
+      "when": 1796789913358,
+      "tag": "0389_support_learning_article_associations",
+      "breakpoints": true
     }
   ]
 }

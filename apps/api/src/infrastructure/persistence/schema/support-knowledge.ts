@@ -136,6 +136,8 @@ export const supportLearningCandidates = pgTable(
      * (the same normalised title was approved before). Approval writes a new revision of it.
      */
     replacesArticleId: uuid('replaces_article_id'),
+    relatedArticleId: uuid('related_article_id'),
+    contradictionFlag: boolean('contradiction_flag').notNull().default(false),
     /** Phase 4 PR-2: the source reply was an AI draft a person sent (Assist). */
     assisted: boolean('assisted').notNull().default(false),
     reviewedByAdminId: uuid('reviewed_by_admin_id'),

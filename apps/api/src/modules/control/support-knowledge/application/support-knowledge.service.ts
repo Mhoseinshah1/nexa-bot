@@ -182,9 +182,13 @@ export class SupportKnowledgeService {
       { state: 'APPROVED' },
       SUPPORT_KNOWLEDGE_LIMITS.articles,
     );
+    const enabled = articles.filter((article) => article.enabled);
+    const priorMatch = enabled.find((article) => article.id === candidate.relatedArticleId);
     return learningComparison(
       { body: candidate.body, category: candidate.category },
-      articles.filter((article) => article.enabled),
+      priorMatch === undefined
+        ? enabled
+        : [priorMatch, ...enabled.filter((article) => article !== priorMatch)],
     );
   }
 
