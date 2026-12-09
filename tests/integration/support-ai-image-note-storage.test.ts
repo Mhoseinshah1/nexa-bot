@@ -161,7 +161,8 @@ describe('screened Business image note storage', () => {
     const db = ctx.container.database.db;
     const epochOne = randomUUID();
     const targetAt = new Date(now.getTime() + 1_000);
-    const proof = { episodeId: epochOne, targetMessageId: randomUUID(), targetVersion: 1 };
+    const targetMessageId: string = randomUUID();
+    const proof = { episodeId: epochOne, targetMessageId, targetVersion: 1 };
     expect(
       await uow.run(tenantA, (tx) =>
         repo.record(tenantA, conversationId, recorded, model, now, tx),
