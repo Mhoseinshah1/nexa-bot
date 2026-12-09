@@ -425,6 +425,21 @@ export class MiniAppAccountController {
     return this.ticketDetail(call, ticketId);
   }
 
+  @Post(MINIAPP_ROUTES.ticketReopen)
+  async reopenTicket(
+    @Req() request: FastifyRequest,
+    @Param('ticketId') ticketId: string,
+  ): Promise<MiniAppTicketDetail> {
+    const call = await miniAppCall(this.container, request, { gated: true });
+    await this.container.tickets.reopenByCustomer(call.context.scope, call.actor, {
+      customerId: call.context.customer.id,
+      botInstanceId: call.context.botInstanceId,
+      ticketId,
+      idempotencyKey: miniAppKey(request, call, 'ticket-reopen'),
+    });
+    return this.ticketDetail(call, ticketId);
+  }
+
   /** The platforms the guide offers this customer (`OTHER` only when something is filed there). */
   @Get(MINIAPP_ROUTES.guide)
   async guide(@Req() request: FastifyRequest) {
@@ -517,6 +532,7 @@ export class MiniAppAccountController {
     }
     return {
       ...ticketSummary(found.ticket),
+      ...(found.canReopen ? { canReopen: true } : {}),
       messages,
       ...(systemUpdates.length === 0 ? {} : { systemUpdates }),
     };

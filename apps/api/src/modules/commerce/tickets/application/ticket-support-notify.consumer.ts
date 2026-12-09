@@ -118,6 +118,7 @@ export class TicketSupportNotifyConsumer implements EventConsumer {
     const ticket = await this.deps.tickets.findById(scope, ticketId, tx);
     if (ticket === null) return;
     const message = await this.deps.tickets.findMessageById(scope, messageId, tx);
+    if (reply && message?.ticketId === ticket.id && message.alertSuppressed === true) return;
     const fact = await this.deps.facts.ticket(scope, ticketId, messageId, tx);
     if (fact === null) return;
     /*

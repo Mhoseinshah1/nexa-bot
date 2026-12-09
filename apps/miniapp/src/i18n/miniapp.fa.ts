@@ -283,6 +283,7 @@ export const MINIAPP_FA = {
   'miniapp.ticket_author_SUPPORT': 'پشتیبانی',
   'miniapp.ticket_author_AI': 'هوش مصنوعی',
   'miniapp.ticket_attachment': 'این پیام پیوست دارد؛ پیوست در ربات دیده می‌شود.',
+  'miniapp.ticket_reopen': 'باز کردن دوبارهٔ تیکت',
   'miniapp.ticket_closed': 'این تیکت بسته شده است. برای ادامه یک تیکت تازه ثبت کنید.',
   'miniapp.ticket_open_limit':
     'شما به سقف تیکت‌های باز رسیده‌اید. ابتدا یکی از تیکت‌های باز را به نتیجه برسانید.',

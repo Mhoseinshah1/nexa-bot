@@ -1020,3 +1020,5 @@ export function decodeTransferConfirm(data: string): {
     ownershipVersion: Number.parseInt(version, 36),
   };
 }
+
+export const TICKET_REOPEN_CALLBACK_PREFIX = 'tku:';

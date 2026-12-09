@@ -4642,6 +4642,7 @@ export function testAppearance(input: {
 /** The inbox's filters, as the page holds them; each is optional and sent only when set. */
 export interface TicketFilters {
   readonly status?: TicketStatus;
+  readonly feedback?: 'feedback' | 'disagreement';
   /** Review N1: only the tickets whose next word is support's (OPEN, WAITING_FOR_SUPPORT). */
   readonly awaiting?: 'support';
   /** Only rows from this source (the source filter). */
@@ -4662,6 +4663,7 @@ export interface TicketFilters {
 export function fetchTickets(filters: TicketFilters = {}): Promise<TicketListResponse> {
   const params = new URLSearchParams();
   if (filters.status !== undefined) params.set('status', filters.status);
+  if (filters.feedback !== undefined) params.set('feedback', filters.feedback);
   if (filters.awaiting !== undefined) params.set('awaiting', filters.awaiting);
   if (filters.source !== undefined) params.set('source', filters.source);
   if (filters.categoryId !== undefined) params.set('categoryId', filters.categoryId);
@@ -4709,6 +4711,17 @@ export function replyToTicket(input: {
       ...(input.attachment === undefined ? {} : { attachment: input.attachment }),
     },
     ticketReplyResponseSchema,
+  );
+}
+
+export function setTicketKeepOpen(input: {
+  readonly ticketId: string;
+  readonly keepOpen: boolean;
+}): Promise<TicketMutationResponse> {
+  return post(
+    TICKET_ROUTES.keepOpen(input.ticketId),
+    { keepOpen: input.keepOpen },
+    ticketMutationResponseSchema,
   );
 }
 

@@ -17,6 +17,7 @@ import {
   type CorrelationId,
   type UserId,
 } from '@nexa/contracts';
+import { AudienceFixtures } from './audience-fixtures';
 import { CATALOGUE_FA } from '@nexa/i18n';
 import { TicketsController } from '../../apps/api/src/surfaces/web/tickets.controller';
 import { RECEIPT_CAPTURE_LOCK_CLASS } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-receipt.repository';
@@ -1110,6 +1111,189 @@ describe('WP-A7 — support tickets', () => {
     const sent = JSON.stringify(queued);
     expect(sent).toContain('متن خصوصی مشتری');
     expect(sent).toContain('ممنون ازتون');
+  });
+
+  it.each([
+    'technical courtesy',
+    'unknown purchase',
+    'delivered purchase',
+    'pending delivery',
+    'open refund',
+  ])(
+    'routes customer feedback using owned evidence and preserves actionable work (%s)',
+    async (scenario) => {
+      const c = ctx.container;
+      await c.settingsService.set(tenantA, adminActorFor(owner), {
+        key: 'tickets.intent_routing',
+        value: true,
+        expectedVersion: null,
+        idempotencyKey: 'enable-ticket-intent',
+      });
+      await createAdmin(c, tenantA, {
+        username: 'operator-feedback',
+        roleKeys: ['support'],
+        telegramUserId: ADMIN_TG,
+      });
+      const ticketId = await openThroughBot(
+        scenario === 'technical courtesy' ? 'دستگاه وصل نمی‌شود' : 'پرداخت کردم ولی سرویس نیامد',
+      );
+      const web = await webAs(owner);
+      if (scenario !== 'technical courtesy' && scenario !== 'unknown purchase') {
+        const fixtures = new AudienceFixtures(ctx, tenantA.tenantId);
+        const panelId = await fixtures.panel();
+        const serviceId = await fixtures.service({ customerId: customer, panelId });
+        const [service] = await rows<{ order_id: string }>(
+          sql`SELECT order_id FROM services WHERE id = ${serviceId}`,
+        );
+        const orderId = service!.order_id;
+        const paymentId = c.ids.uuid();
+        await c.database.db.execute(sql`
+          INSERT INTO payments (
+            id, tenant_id, customer_id, order_id, method, state, amount, currency, reference,
+            confirmed_at, evidence_kind
+          ) VALUES (
+            ${paymentId}, ${tenantA.tenantId}, ${customer}, ${orderId}, 'MANUAL_TRANSFER',
+            'CONFIRMED', 250000, 'IRT', 'fixture-ticket-payment', NOW(), 'OPERATOR_REVIEW'
+          )
+        `);
+        if (scenario === 'pending delivery') {
+          await c.database.db.execute(sql`
+            UPDATE services SET delivery_state = 'PENDING', delivered_at = NULL WHERE id = ${serviceId}
+          `);
+        }
+        if (scenario === 'open refund') {
+          await c.database.db.execute(sql`
+            INSERT INTO refunds (id, tenant_id, payment_id, customer_id, order_id, state, channel, amount, currency, reason)
+            VALUES (${c.ids.uuid()}, ${tenantA.tenantId}, ${paymentId}, ${customer}, ${orderId},
+              'AWAITING_EXTERNAL', 'EXTERNAL_MANUAL', 7000, 'IRT', 'fixture')
+          `);
+        }
+        await web.controller.links(web.request, ticketId, { orderId, serviceId, paymentId });
+      }
+      await web.controller.reply(web.request, ticketId, {
+        idempotencyKey: 'operator-answer',
+        text: 'لطفاً دوباره بررسی کنید.',
+      });
+      await c.relay.processBatch();
+      const courtesyText = scenario === 'open refund' ? 'الان درست شد' : 'واقعاً عالی بود 💕';
+      const replyInput = {
+        customerId: customer,
+        botInstanceId: BOT_A,
+        ticketId,
+        text: courtesyText,
+        file: null,
+        idempotencyKey: 'customer-feedback',
+      };
+      const posted = await c.tickets.replyByCustomer(
+        tenantA,
+        systemActor('customer-feedback'),
+        replyInput,
+      );
+      const replay = await c.tickets.replyByCustomer(
+        tenantA,
+        systemActor('replay-feedback'),
+        replyInput,
+      );
+      expect(replay.replayed).toBe(true);
+      await c.relay.processBatch();
+      const clear = scenario === 'technical courtesy' || scenario === 'delivered purchase';
+      const [ticket] = await rows<{
+        status: string;
+        resolution_signal: string | null;
+        resolution_message_id: string | null;
+      }>(
+        sql`SELECT status, resolution_signal, resolution_message_id FROM tickets WHERE id = ${ticketId}`,
+      );
+      expect(ticket).toEqual(
+        clear
+          ? {
+              status: 'WAITING_FOR_CUSTOMER',
+              resolution_signal: 'POSITIVE_FEEDBACK',
+              resolution_message_id: posted.message.id,
+            }
+          : {
+              status: 'WAITING_FOR_SUPPORT',
+              resolution_signal: null,
+              resolution_message_id: null,
+            },
+      );
+      expect(posted.message.alertSuppressed).toBe(clear);
+      expect(
+        await count(sql`SELECT count(*)::int AS n FROM notifications
+        WHERE template_key = 'ops.support.customer_replied'`),
+      ).toBe(clear ? 0 : 1);
+      if (clear) {
+        const followUp = await c.tickets.replyByCustomer(tenantA, systemActor('new-ticket-issue'), {
+          ...replyInput,
+          text: 'مرسی بازم قطع میشه',
+          idempotencyKey: 'new-ticket-issue',
+        });
+        expect(followUp.ticket.status).toBe('WAITING_FOR_SUPPORT');
+        expect(followUp.message.alertSuppressed).toBe(false);
+        const [updated] = await rows(
+          sql`SELECT resolution_signal FROM tickets WHERE id = ${ticketId}`,
+        );
+        expect(updated).toEqual({ resolution_signal: null });
+      }
+    },
+  );
+
+  it('closes only an explicitly confirmed ticket and reopens it once through the owned bot', async () => {
+    const c = ctx.container;
+    const actor = adminActorFor(owner);
+    for (const key of ['tickets.intent_routing', 'tickets.auto_close_enabled']) {
+      await c.settingsService.set(tenantA, actor, {
+        key,
+        value: true,
+        expectedVersion: null,
+        idempotencyKey: `owner:${key}`,
+      });
+    }
+    const ticketId = await openThroughBot('اتصال برقرار نمی‌شود');
+    const web = await webAs(owner);
+    await web.controller.reply(web.request, ticketId, {
+      idempotencyKey: 'answer-for-explicit-resolution',
+      text: 'لطفاً دوباره امتحان کنید.',
+    });
+    await handle(tap(`tkr:${ticketId}`));
+    await handle(text('الان درست شد'));
+    const matured = await c.database.db.execute(sql`
+      UPDATE tickets SET resolution_signal_at = NOW() - INTERVAL '73 hours'
+      WHERE id = ${ticketId} AND resolution_signal = 'CUSTOMER_CONFIRMED' RETURNING id
+    `);
+    expect(matured.rows).toHaveLength(1);
+    await web.controller.keepOpen(web.request, ticketId, { keepOpen: true });
+    expect(await c.tickets.autoCloseWaiting(tenantA)).toBe(0);
+    await web.controller.keepOpen(web.request, ticketId, { keepOpen: false });
+    const closures = await Promise.all([
+      c.tickets.autoCloseWaiting(tenantA),
+      c.tickets.autoCloseWaiting(tenantA),
+    ]);
+    expect(closures.sort()).toEqual([0, 1]);
+    expect(
+      await count(sql`SELECT count(*)::int AS n FROM ticket_messages
+      WHERE ticket_id = ${ticketId} AND system_event = 'AUTO_CLOSED'`),
+    ).toBe(1);
+    await handle(tap(`tkv:${ticketId}`));
+    expect(callbacksOf(lastSent())).toContain(`tku:${ticketId}`);
+    expect((await handle(tap(`tku:${ticketId}`, OTHER_TG))).replyKey).toBe('bot.ticket.not_found');
+
+    const callback = tap(`tku:${ticketId}`);
+    expect((await handle(callback)).replyKey).toBe('bot.ticket.view');
+    const [reopened] = await rows(
+      sql`SELECT status, resolution_signal FROM tickets WHERE id = ${ticketId}`,
+    );
+    expect(reopened).toEqual({ status: 'WAITING_FOR_SUPPORT', resolution_signal: null });
+    await c.tickets.setStatus(tenantA, actor, { ticketId, status: 'CLOSED' });
+    await handle(callback);
+    expect(
+      await count(sql`SELECT count(*)::int AS n FROM ticket_messages
+      WHERE ticket_id = ${ticketId} AND system_event = 'REOPENED_BY_CUSTOMER'`),
+    ).toBe(1);
+    await c.database.db.execute(
+      sql`UPDATE tickets SET closed_at = NOW() - INTERVAL '8 days' WHERE id = ${ticketId}`,
+    );
+    expect((await handle(tap(`tku:${ticketId}`))).replyKey).toBe('bot.ticket.already_closed');
   });
 
   it('reads a future system event and renders a generic Telegram label', async () => {

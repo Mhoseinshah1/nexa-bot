@@ -11,6 +11,7 @@ import {
   TICKET_REPLY_CALLBACK_PREFIX,
   TICKET_CLOSE_ASK_CALLBACK_PREFIX,
   TICKET_CLOSE_CALLBACK_PREFIX,
+  TICKET_REOPEN_CALLBACK_PREFIX,
 } from './callbacks.js';
 import type { PendingReply } from './replies.js';
 import {
@@ -74,11 +75,18 @@ export function ticketNotFound(): PendingReply {
 }
 
 /** WP-A7: a closed ticket refuses a reply and a close; a new ticket is the way on. */
-export function ticketAlreadyClosed(): PendingReply {
+function ticketReopenButton(ticketId: string) {
+  return { ...inlineLabel('tickets.reopen'), data: `${TICKET_REOPEN_CALLBACK_PREFIX}${ticketId}` };
+}
+
+export function ticketAlreadyClosed(reopenableTicketId?: string): PendingReply {
   return {
     key: 'bot.ticket.already_closed',
     values: {},
-    buttons: [newTicketButton(), ticketsButton()],
+    buttons: [
+      reopenableTicketId === undefined ? newTicketButton() : ticketReopenButton(reopenableTicketId),
+      ticketsButton(),
+    ],
     orderId: null,
   };
 }
@@ -124,6 +132,23 @@ export async function ticketTurn(
       return id === null
         ? null
         : ticketClose(rt, scope, actor, desk, customer, input.botInstanceId, id);
+    case 'TICKET_REOPEN':
+      if (id === null) return null;
+      try {
+        await desk.service.reopenByCustomer(scope, actor, {
+          customerId: customer.id,
+          botInstanceId: input.botInstanceId,
+          ticketId: id,
+          idempotencyKey: `${input.idempotencyKey}:ticket-reopen`,
+        });
+        return ticketView(rt, scope, desk, customer, input.botInstanceId, id);
+      } catch (error) {
+        if (isNexaError(error) && error.code === TICKET_ERROR_CODES.TICKET_NOT_FOUND)
+          return ticketNotFound();
+        if (isNexaError(error) && error.code === TICKET_ERROR_CODES.TICKET_CLOSED)
+          return ticketAlreadyClosed();
+        return refusal(error);
+      }
     default:
       return null;
   }
@@ -287,7 +312,7 @@ export async function ticketView(
               data: `${TICKET_CLOSE_ASK_CALLBACK_PREFIX}${ticket.id}`,
             },
           ]
-        : [newTicketButton()]),
+        : [found.canReopen ? ticketReopenButton(ticket.id) : newTicketButton()]),
       ticketsButton(),
     ],
     orderId: null,
@@ -316,7 +341,8 @@ export async function ticketReplyOpen(
     1,
   );
   if (found === null) return ticketNotFound();
-  if (found.ticket.status === 'CLOSED') return ticketAlreadyClosed();
+  if (found.ticket.status === 'CLOSED')
+    return ticketAlreadyClosed(found.canReopen ? found.ticket.id : undefined);
   const updateId = updateIdOf(input.update);
   try {
     await rt.deps.captures.open(scope, actor, {

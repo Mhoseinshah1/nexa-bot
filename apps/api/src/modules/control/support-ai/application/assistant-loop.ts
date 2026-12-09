@@ -4,6 +4,7 @@ import {
   SUPPORT_AI_VISION_FETCH_TIMEOUT_MS,
   SUPPORT_AI_VISION_MAX_IMAGES,
   type SupportAiJobKind,
+  type TenantContext,
   type TenantId,
 } from '@nexa/contracts';
 import { LoopProgress } from '../../../../infrastructure/lifecycle/loop-progress.js';
@@ -132,6 +133,7 @@ export class AssistantLoop {
       readonly liveness?: Pick<SupportAssistantLiveness, 'alive'>;
       /** Phase 6A PR-6: every active tenant's pass (`TenantFanOut`), or one fixed scope. */
       readonly scope: LoopTenantScope;
+      readonly autoCloseTickets?: (scope: TenantContext) => Promise<number>;
       readonly intervalMs: number;
       readonly now: () => Date;
       readonly logger: {
@@ -323,6 +325,7 @@ export class AssistantLoop {
         if (now.getTime() - state.lastRetentionAt >= RETENTION_INTERVAL_MS) {
           counts.purged = await this.assist.purgeExpired(scope, now);
           if (learning !== undefined) counts.purged_candidates = await learning.purge(scope, now);
+          await this.options.autoCloseTickets?.(scope);
           state.lastRetentionAt = now.getTime();
         }
         if (claimed > 0 || learned > 0)

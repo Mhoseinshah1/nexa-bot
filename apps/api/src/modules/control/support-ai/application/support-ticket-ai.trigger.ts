@@ -50,6 +50,11 @@ export interface SupportTicketAiTriggerDeps {
 export class SupportTicketAiTrigger implements TicketSupportAiHooks {
   constructor(private readonly deps: SupportTicketAiTriggerDeps) {}
 
+  async pendingHumanWork(scope: TenantContext, ticketId: string, tx: unknown): Promise<boolean> {
+    const hold = await this.deps.tickets.hold(scope, ticketId, tx);
+    return hold?.state === 'HANDOFF_REQUIRED';
+  }
+
   async shouldNotifyAiReply(
     scope: TenantContext,
     { ticket, message }: { readonly ticket: TicketRecord; readonly message: TicketMessageRecord },

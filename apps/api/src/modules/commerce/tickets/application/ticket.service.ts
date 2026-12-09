@@ -33,7 +33,10 @@ import {
   type Clock,
   type CorrelationId,
   type IdGenerator,
+  type IdempotencyStore,
   type OperationalEventRecorder,
+  type TicketReplyIntent,
+  type OpenFinancialEvidence,
   type PermissionKey,
   type TemplateValues,
   type TenantContext,
@@ -46,6 +49,7 @@ import {
   type TicketReplyAttachment,
   type TicketReplyFileMimeType,
   type RecordSource,
+  type TicketFeedbackFilter,
   type TicketStatus,
   type TicketSystemEvent,
   type UnitOfWork,
@@ -61,6 +65,7 @@ import {
   runAuthorizedMutation,
   type MutationDenial,
 } from '../../../platform/access/application/authorized-mutation.js';
+import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type {
   AdminRepository,
@@ -85,6 +90,7 @@ import type {
   TicketSupportAiHooks,
 } from './ports.js';
 import { TICKETS_VIEW_PERMISSION } from './ticket-category.service.js';
+import { routeTicketReply, ticketMayAutoClose } from './ticket-intent-routing.js';
 
 const REPLY_PERMISSION = 'tickets.reply' satisfies PermissionKey;
 const ASSIGN_PERMISSION = 'tickets.assign' satisfies PermissionKey;
@@ -141,6 +147,17 @@ export interface TicketServiceDeps {
   readonly categorySeeder: { seedIn(scope: TenantContext, tx: TransactionScope): Promise<void> };
   readonly customers: Pick<CustomerRepository, 'findById' | 'list'>;
   readonly context: TicketContextReader;
+  readonly intentRouting?: {
+    enabled(scope: TenantContext, tx: TransactionScope): Promise<boolean>;
+    autoCloseHours(scope: TenantContext, tx: TransactionScope): Promise<number | null>;
+    reopenWindowDays(scope: TenantContext, tx?: TransactionScope): Promise<number>;
+    pendingHumanWork(
+      scope: TenantContext,
+      ticketId: string,
+      tx: TransactionScope,
+    ): Promise<boolean>;
+    moneyMatter(texts: readonly (string | null)[]): 'NONE' | 'DISPUTE' | 'PAID_NOT_RECEIVED';
+  };
   readonly admins: Pick<AdminRepository, 'findById' | 'list'>;
   readonly permissions: Pick<PermissionResolver, 'resolve'>;
   readonly notifier: Pick<CustomerNotifier, 'notifyThrough'>;
@@ -161,6 +178,7 @@ export interface TicketServiceDeps {
   readonly scopeActivity: ScopeActivityReader;
   readonly clock: Clock;
   readonly ids: IdGenerator;
+  readonly idempotency: IdempotencyStore;
   /**
    * Phase 4 PR-4: the support AI, told of a customer's message in the customer's own
    * transaction (it enqueues a job when the owner's switch is on and nothing holds the ticket).
@@ -591,7 +609,7 @@ export class TicketService {
           requestHash,
           audit: 'ticket.customer_message',
         });
-        if (!posted.replayed) {
+        if (!posted.replayed && posted.message.alertSuppressed !== true) {
           await this.deps.supportAi?.customerMessagePosted(
             scope,
             { ticket: posted.ticket, message: posted.message },
@@ -638,6 +656,200 @@ export class TicketService {
     );
   }
 
+  async reopenByCustomer(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: {
+      readonly customerId: UserId;
+      readonly botInstanceId: BotInstanceId;
+      readonly ticketId: string;
+      readonly idempotencyKey: string;
+    },
+  ): Promise<TicketChanged> {
+    return runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      CUSTOMER_PERMISSION,
+      { action: 'ticket.customer_reopen', entityType: 'Ticket', entityId: null },
+      async (tx) => {
+        await this.assertScopeActive(scope, tx);
+        await this.assertCustomerActive(scope, input.customerId, tx);
+        await this.deps.tickets.lockCustomer(scope, input.customerId, tx);
+        const ticket = await this.ownedForUpdate(
+          scope,
+          input.customerId,
+          input.botInstanceId,
+          input.ticketId,
+          tx,
+        );
+        const hash = hashRequest({ op: 'ticket-reopen', id: ticket.id, bot: ticket.botInstanceId });
+        const replay = await this.deps.idempotency.find<{ readonly changed: boolean }>(
+          scope,
+          actor.surface,
+          input.idempotencyKey,
+          hash,
+          tx,
+        );
+        if (replay !== null) return { ticket, changed: false };
+        if (ticket.status !== 'CLOSED') {
+          await rememberOnce(
+            this.deps.idempotency,
+            scope,
+            actor.surface,
+            input.idempotencyKey,
+            hash,
+            { changed: false },
+            tx,
+          );
+          return { ticket, changed: false };
+        }
+        if (!(await this.customerCanReopen(scope, ticket, tx))) throw this.closed();
+        if (
+          (await this.deps.tickets.countActiveForCustomer(
+            scope,
+            input.customerId,
+            input.botInstanceId,
+            tx,
+          )) >= TICKET_OPEN_MAX_PER_CUSTOMER
+        ) {
+          throw errors.conflict(
+            TICKET_ERROR_CODES.TICKET_OPEN_LIMIT,
+            'This customer already has the most open tickets allowed.',
+            {
+              max: TICKET_OPEN_MAX_PER_CUSTOMER,
+            },
+          );
+        }
+        const moved = await this.move(
+          scope,
+          actor,
+          tx,
+          ticket,
+          'WAITING_FOR_SUPPORT',
+          'REOPENED_BY_CUSTOMER',
+        );
+        await rememberOnce(
+          this.deps.idempotency,
+          scope,
+          actor.surface,
+          input.idempotencyKey,
+          hash,
+          { changed: true },
+          tx,
+        );
+        return { ticket: moved, changed: true };
+      },
+    );
+  }
+
+  private async customerCanReopen(
+    scope: TenantContext,
+    ticket: TicketRecord,
+    tx?: TransactionScope,
+  ): Promise<boolean> {
+    if (ticket.status !== 'CLOSED' || ticket.source !== 'NEXA' || ticket.closedAt === null)
+      return false;
+    const window = (await this.deps.intentRouting?.reopenWindowDays(scope, tx)) ?? 0;
+    return (
+      window > 0 &&
+      this.deps.clock.now().getTime() <= ticket.closedAt.getTime() + window * 86_400_000
+    );
+  }
+
+  async setKeepOpen(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: { readonly ticketId: string; readonly keepOpen: boolean },
+  ): Promise<TicketChanged> {
+    return runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      CLOSE_PERMISSION,
+      { action: 'ticket.keep_open', entityType: 'Ticket', entityId: null },
+      async (tx) => {
+        await this.assertScopeActive(scope, tx);
+        const id = uuidV7Schema.safeParse(input.ticketId);
+        if (!id.success) throw this.notFound();
+        const ticket = await this.deps.tickets.findByIdForUpdate(scope, id.data, tx);
+        if (ticket === null) throw this.notFound();
+        const previous = ticket.lifecycle?.keepOpen ?? false;
+        if (previous === input.keepOpen) return { ticket, changed: false };
+        const moved = await this.deps.tickets.setKeepOpen(
+          scope,
+          ticket.id,
+          input.keepOpen,
+          this.deps.clock.now(),
+          tx,
+        );
+        await this.deps.audit.record(
+          scope,
+          actor,
+          {
+            action: 'ticket.keep_open',
+            entityType: 'Ticket',
+            entityId: ticket.id,
+            before: { keepOpen: previous },
+            after: { keepOpen: input.keepOpen },
+            result: 'SUCCESS',
+          },
+          tx,
+        );
+        return { ticket: moved, changed: true };
+      },
+    );
+  }
+
+  async autoCloseWaiting(scope: TenantContext): Promise<number> {
+    const policy = this.deps.intentRouting;
+    if (policy === undefined) return 0;
+    const passId = this.deps.ids.uuid();
+    const actor = systemJobActor(`ticket-auto-close:${passId}`, passId as CorrelationId);
+    return this.deps.uow.run(scope, async (tx) => {
+      if (
+        !(await this.deps.scopeActivity.scopeIsActive(scope, tx)) ||
+        !(await policy.enabled(scope, tx))
+      )
+        return 0;
+      const hours = await policy.autoCloseHours(scope, tx);
+      if (hours === null) return 0;
+      await this.deps.guard.check(scope, actor, CUSTOMER_PERMISSION, tx);
+      const now = this.deps.clock.now();
+      const cutoff = new Date(now.getTime() - hours * 3_600_000);
+      const candidates = await this.deps.tickets.autoCloseCandidates(scope, cutoff, 25, tx);
+      let closed = 0;
+      for (const ticket of candidates) {
+        const lifecycle = ticket.lifecycle;
+        if (lifecycle === undefined || (await policy.pendingHumanWork(scope, ticket.id, tx)))
+          continue;
+        const history = await this.deps.tickets.routingHistory(scope, ticket.id, tx);
+        const latest = history.at(-1);
+        if (latest?.senderType !== 'CUSTOMER' || latest.replyIntent !== 'CONFIRMED_RESOLUTION')
+          continue;
+        const evidence = await this.ticketFinancialEvidence(scope, tx, ticket, history);
+        if (
+          !ticketMayAutoClose({
+            enabled: true,
+            status: ticket.status,
+            nativeTicket: ticket.source === 'NEXA',
+            keepOpen: lifecycle.keepOpen,
+            pendingHumanWork: ticket.assignedAdminId !== null,
+            financial: evidence.length === 0 ? { state: 'CLEAR' } : { state: 'UNKNOWN' },
+            signal: lifecycle.signal,
+            signalAt: lifecycle.signalAt,
+            latestCustomerMessageIsSignal: latest.id === lifecycle.messageId,
+            cutoff,
+          })
+        )
+          continue;
+        await this.move(scope, actor, tx, ticket, 'CLOSED', 'AUTO_CLOSED');
+        closed++;
+      }
+      return closed;
+    });
+  }
+
   /**
    * The customer's own tickets opened through THIS bot, for its list: active first, then the
    * newest. Every customer-facing read and write names the bot and matches the ticket's —
@@ -670,6 +882,7 @@ export class TicketService {
     readonly ticket: TicketRecord;
     readonly messages: readonly TicketMessageRecord[];
     readonly messageCount: number;
+    readonly canReopen: boolean;
     /** Which of `messages` carry a file from support (HF-A7). */
     readonly filed: ReadonlySet<string>;
   } | null> {
@@ -688,6 +901,7 @@ export class TicketService {
       ticket,
       messages: latest.messages,
       messageCount: latest.messageCount,
+      canReopen: await this.customerCanReopen(scope, ticket),
       filed: latest.filed,
     };
   }
@@ -799,6 +1013,7 @@ export class TicketService {
     actor: ActorContext,
     query: {
       readonly status?: TicketStatus;
+      readonly feedback?: TicketFeedbackFilter;
       readonly source?: RecordSource;
       /** Roadmap B5/B6 (review N1): only tickets whose next word is support's. */
       readonly awaitingSupport?: boolean;
@@ -825,6 +1040,7 @@ export class TicketService {
             : (query.assigned as AdminId);
     return this.deps.tickets.list(scope, {
       ...(query.status === undefined ? {} : { status: query.status }),
+      ...(query.feedback === undefined ? {} : { feedback: query.feedback }),
       ...(query.source === undefined ? {} : { source: query.source }),
       ...(query.awaitingSupport === true ? { statuses: TICKET_AWAITING_SUPPORT_STATUSES } : {}),
       ...(query.categoryId === undefined
@@ -1483,8 +1699,8 @@ export class TicketService {
       };
     },
   ): Promise<TicketPosted> {
-    const next = ticketStatusAfterMessage(ticket.status, input.senderType);
-    if (next === null) throw this.closed();
+    const defaultNext = ticketStatusAfterMessage(ticket.status, input.senderType);
+    if (defaultNext === null) throw this.closed();
     if (
       (await this.deps.tickets.countMessages(scope, ticket.id, tx)) >=
       TICKET_MESSAGES_MAX_PER_TICKET
@@ -1496,6 +1712,15 @@ export class TicketService {
       );
     }
     const now = this.deps.clock.now();
+    const intent =
+      input.senderType === 'CUSTOMER'
+        ? classifyTicketReply({ text: input.body, hasAttachment: input.attachment !== null })
+        : undefined;
+    const routing =
+      intent === undefined
+        ? null
+        : await this.routeCustomerReply(scope, tx, ticket, intent.intent, now);
+    const next = routing?.result.next ?? defaultNext;
     const message = await this.deps.tickets.insertMessage(
       scope,
       {
@@ -1506,14 +1731,15 @@ export class TicketService {
         body: input.body,
         systemEvent: null,
         attachment: input.attachment,
-        ...(input.senderType === 'CUSTOMER'
-          ? {
-              intent: classifyTicketReply({
-                text: input.body,
-                hasAttachment: input.attachment !== null,
-              }),
-            }
-          : {}),
+        ...(intent === undefined ? {} : { intent }),
+        ...(routing === null
+          ? {}
+          : {
+              routing: {
+                alertSuppressed: routing.result.suppressAlert,
+                evidenceOpen: routing.evidence,
+              },
+            }),
         idempotencyKey: input.idempotencyKey,
         requestHash: input.requestHash,
         now,
@@ -1539,7 +1765,16 @@ export class TicketService {
       ticket.status,
       next,
       now,
-      { touch: true },
+      {
+        touch: true,
+        resolution:
+          routing?.result.signal == null
+            ? null
+            : {
+                signal: routing.result.signal,
+                messageId: message.id,
+              },
+      },
       tx,
     );
     /* istanbul ignore next -- the row lock is held; nothing else can move it. */
@@ -1569,6 +1804,7 @@ export class TicketService {
         after: {
           status: next,
           messageId: message.id,
+          ...(routing?.result.recordsDisagree === true ? { recordsDisagree: true } : {}),
           attachment: message.attachment?.kind ?? input.auditFile?.kind ?? null,
           ...(input.auditFile === undefined ? {} : { file: input.auditFile }),
         },
@@ -1577,6 +1813,68 @@ export class TicketService {
       tx,
     );
     return { ticket: moved, message, replayed: false };
+  }
+
+  private async routeCustomerReply(
+    scope: TenantContext,
+    tx: TransactionScope,
+    ticket: TicketRecord,
+    intent: TicketReplyIntent,
+    now: Date,
+  ) {
+    const policy = this.deps.intentRouting;
+    if (
+      policy === undefined ||
+      ticket.source !== 'NEXA' ||
+      ticket.origin !== 'BOT' ||
+      intent === 'ACTIONABLE' ||
+      intent === 'UNCERTAIN' ||
+      !(await policy.enabled(scope, tx))
+    )
+      return null;
+    const history = await this.deps.tickets.routingHistory(scope, ticket.id, tx);
+    const lastHuman = history.findLastIndex((message) => message.senderType === 'ADMIN');
+    const afterHuman = history.slice(lastHuman + 1);
+    if (afterHuman.some((message) => message.senderType !== 'CUSTOMER')) return null;
+    const evidence = await this.ticketFinancialEvidence(scope, tx, ticket, history);
+    const result = routeTicketReply({
+      enabled: true,
+      status: ticket.status,
+      supportAnsweredLast: lastHuman !== -1,
+      intents: [
+        ...afterHuman.flatMap((message) =>
+          message.senderType === 'CUSTOMER' ? [message.replyIntent ?? 'UNCERTAIN'] : [],
+        ),
+        intent,
+      ],
+      financial: evidence.length === 0 ? { state: 'CLEAR' } : { state: 'UNKNOWN' },
+      now,
+    });
+    return { result, evidence };
+  }
+
+  private async ticketFinancialEvidence(
+    scope: TenantContext,
+    tx: TransactionScope,
+    ticket: TicketRecord,
+    history: readonly TicketMessageRecord[],
+  ): Promise<readonly OpenFinancialEvidence[]> {
+    const customerTurns = history.filter((message) => message.senderType === 'CUSTOMER');
+    const customerTexts = customerTurns.map((message) => message.body);
+    const matter = this.deps.intentRouting?.moneyMatter(customerTexts) ?? 'DISPUTE';
+    const linked =
+      ticket.paymentId !== null || ticket.serviceId !== null || ticket.orderId !== null;
+    const evidence: OpenFinancialEvidence[] = [];
+    if (matter === 'DISPUTE') evidence.push('ACTIVE_DISPUTE');
+    else if (!linked && customerTurns.some((message) => message.attachment !== null)) {
+      evidence.push('FINANCIAL_EVIDENCE_UNKNOWN');
+    } else if (
+      (linked || matter === 'PAID_NOT_RECEIVED') &&
+      !(await this.deps.context.hasDeliveredPurchase(scope, ticket, tx))
+    ) {
+      evidence.push('FINANCIAL_EVIDENCE_UNKNOWN');
+    }
+    return evidence;
   }
 
   /** A status change on a locked ticket, with the system fact it records, if any. */
@@ -1607,7 +1905,7 @@ export class TicketService {
       ticket.status,
       to,
       now,
-      { touch: recordsFact },
+      { touch: recordsFact, ...(fact === 'AUTO_CLOSED' ? {} : { resolution: null }) },
       tx,
     );
     /* istanbul ignore next -- the row lock is held; nothing else can move it. */
@@ -1640,7 +1938,14 @@ export class TicketService {
       scope,
       actor,
       {
-        action: fact === 'CLOSED_BY_CUSTOMER' ? 'ticket.close' : 'ticket.status',
+        action:
+          fact === 'CLOSED_BY_CUSTOMER'
+            ? 'ticket.close'
+            : fact === 'AUTO_CLOSED'
+              ? 'ticket.auto_close'
+              : fact === 'REOPENED_BY_CUSTOMER'
+                ? 'ticket.customer_reopen'
+                : 'ticket.status',
         entityType: 'Ticket',
         entityId: ticket.id,
         before: { status: ticket.status },

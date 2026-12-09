@@ -5,6 +5,7 @@ import {
   TICKET_ERROR_CODES,
   TICKET_PAGE_MAX,
   TICKET_ROUTES,
+  ticketKeepOpenRequestSchema,
   businessHandoffWireReason,
   errors,
   routePattern,
@@ -62,6 +63,7 @@ export class TicketsController {
     // One row past the page, so "there is another page" is read, never guessed.
     const items = await this.container.tickets.list(scope, actor, {
       ...(input.status === undefined ? {} : { status: input.status }),
+      ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
       ...(input.source === undefined ? {} : { source: input.source }),
       ...(input.awaiting === 'support' ? { awaitingSupport: true } : {}),
       ...(input.categoryId === undefined ? {} : { categoryId: input.categoryId }),
@@ -174,6 +176,18 @@ export class TicketsController {
       ticketId,
       status: input.status,
     });
+    return this.mutation(scope, actor, result);
+  }
+
+  @Post(routePattern(TICKET_ROUTES.keepOpen, 'ticketId'))
+  async keepOpen(
+    @Req() request: FastifyRequest,
+    @Param('ticketId') ticketId: string,
+    @Body() body: unknown,
+  ): Promise<TicketMutationResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const input = ticketKeepOpenRequestSchema.parse(body);
+    const result = await this.container.tickets.setKeepOpen(scope, actor, { ticketId, ...input });
     return this.mutation(scope, actor, result);
   }
 
@@ -343,6 +357,8 @@ function toSummary(item: TicketListItem, labels: PublicLabels | null = null): Ti
     number: ticket.number,
     status: ticket.status,
     priority: ticket.priority,
+    keepOpen: ticket.lifecycle?.keepOpen ?? false,
+    resolutionSignal: ticket.lifecycle?.signal ?? null,
     categoryId: ticket.categoryId,
     categoryTitle: ticket.categoryTitle,
     subject: ticket.subject,
@@ -374,6 +390,9 @@ function toMessageView(item: TicketMessageListItem): TicketMessageView {
     systemEvent: message.systemEvent,
     replyIntent: message.replyIntent ?? null,
     intentVersion: message.intentVersion ?? null,
+    ...(message.replyIntent === 'CONFIRMED_RESOLUTION' && (message.evidenceOpen?.length ?? 0) > 0
+      ? { recordsDisagree: true }
+      : {}),
     attachment:
       message.attachment !== null
         ? {

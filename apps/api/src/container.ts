@@ -691,6 +691,7 @@ import { ResellerRequestLogConsumer } from './modules/commerce/reseller-requests
 import { DrizzleResellerRequestRepository } from './modules/commerce/reseller-requests/infrastructure/drizzle-reseller-request.repository.js';
 import { DrizzleTicketRepository } from './modules/commerce/tickets/infrastructure/drizzle-ticket.repository.js';
 import { DrizzleTicketCategoryRepository } from './modules/commerce/tickets/infrastructure/drizzle-ticket-category.repository.js';
+import { moneyMatterOf } from './modules/control/support-ai/domain/auto-reply-guards.js';
 import { DrizzleTicketContextReader } from './modules/commerce/tickets/infrastructure/drizzle-ticket-context.reader.js';
 import {
   notificationButtons,
@@ -6448,6 +6449,20 @@ export function createContainer(
       shouldNotifyAiReply: async (scope, input, tx) =>
         (await ticketAiRef.current?.shouldNotifyAiReply(scope, input, tx)) ?? false,
     },
+    intentRouting: {
+      enabled: (scope, tx) => settingsResolver.valueOf(scope, 'tickets.intent_routing', tx),
+      autoCloseHours: async (scope, tx) =>
+        (await settingsResolver.valueOf<boolean>(scope, 'tickets.auto_close_enabled', tx))
+          ? settingsResolver.valueOf<number>(scope, 'tickets.auto_close_hours', tx)
+          : null,
+      reopenWindowDays: async (scope, tx) =>
+        (await settingsResolver.valueOf<boolean>(scope, 'tickets.intent_routing', tx))
+          ? settingsResolver.valueOf<number>(scope, 'tickets.reopen_window_days', tx)
+          : 0,
+      pendingHumanWork: async (scope, ticketId, tx) =>
+        (await ticketAiRef.current?.pendingHumanWork(scope, ticketId, tx)) ?? true,
+      moneyMatter: moneyMatterOf,
+    },
     tickets: ticketRepository,
     categories: ticketCategoryRepository,
     escalations: businessEscalationRepository,
@@ -6466,6 +6481,7 @@ export function createContainer(
     scopeActivity: tenants,
     clock,
     ids,
+    idempotency,
   });
   const ticketScreens = new TicketScreenComposer(templateResolver);
   const resellerRequestService = new ResellerRequestService({
@@ -8549,6 +8565,7 @@ export function createContainer(
       uow,
       scopeActivity: tenants,
     }),
+    autoCloseTickets: (scope) => ticketService.autoCloseWaiting(scope),
     scope: tenantFanOut.pass('assistant', { budgetMs: ASSISTANT_INTERVAL_MS }),
     intervalMs: ASSISTANT_INTERVAL_MS,
     now: () => clock.now(),

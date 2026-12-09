@@ -39,6 +39,7 @@ import {
   setTicketLinks,
   setTicketPriority,
   setTicketStatus,
+  setTicketKeepOpen,
   updateTicketCategory,
   type TicketFilters,
 } from '../api/client';
@@ -351,6 +352,9 @@ export function TicketsPage({
 }) {
   const onLink = useLinkHandler();
   const status = statusOf(route.query.get('status'));
+  const signalFilter = route.query.get('feedback');
+  const feedback =
+    signalFilter === 'feedback' || signalFilter === 'disagreement' ? signalFilter : null;
   // Review N1: the "awaiting support" facet the sidebar's and Customer 360's counts open.
   const awaiting = route.query.get('awaiting') === 'support' ? ('support' as const) : null;
   const categoryId = route.query.get('categoryId') ?? '';
@@ -377,6 +381,7 @@ export function TicketsPage({
 
   const filters: TicketFilters = {
     ...(status === null ? {} : { status }),
+    ...(feedback === null ? {} : { feedback }),
     ...(awaiting === null ? {} : { awaiting }),
     ...(categoryId === '' ? {} : { categoryId }),
     ...(customer === '' ? {} : { customer }),
@@ -456,6 +461,12 @@ export function TicketsPage({
                 <CodeText code={row.code} />
               </span>
               <SourceBadge source={row.source} />
+              {row.resolutionSignal === 'POSITIVE_FEEDBACK' && (
+                <Badge tone="info">{t('web.ticket_feedback')}</Badge>
+              )}
+              {row.resolutionSignal === 'CUSTOMER_CONFIRMED' && (
+                <Badge tone="ok">{t('web.ticket_resolution_confirmed')}</Badge>
+              )}
             </>
           }
           secondary={row.subject ?? <Dash />}
@@ -668,6 +679,32 @@ export function TicketsPage({
                         {category.title}
                       </option>
                     ))}
+                  </select>
+                ),
+              },
+              {
+                key: 'feedback',
+                label: t('web.ticket_feedback'),
+                active:
+                  feedback === null
+                    ? null
+                    : t(
+                        feedback === 'feedback'
+                          ? 'web.ticket_feedback'
+                          : 'web.ticket_records_disagree',
+                      ),
+                onClear: () => setQuery(route, 'feedback', null),
+                control: (
+                  <select
+                    id="tickets-feedback"
+                    className="input sm"
+                    aria-label={t('web.ticket_feedback')}
+                    value={feedback ?? ''}
+                    onChange={(event) => setQuery(route, 'feedback', event.target.value || null)}
+                  >
+                    <option value="">{t('web.ticket_filter_all')}</option>
+                    <option value="feedback">{t('web.ticket_feedback')}</option>
+                    <option value="disagreement">{t('web.ticket_records_disagree')}</option>
                   </select>
                 ),
               },
@@ -1531,6 +1568,12 @@ function TicketActionsBar({
     onSuccess: done,
     onError: failed,
   });
+  const keepOpen = useMutation({
+    mutationFn: (selected: boolean) =>
+      setTicketKeepOpen({ ticketId: ticket.id, keepOpen: selected }),
+    onSuccess: done,
+    onError: failed,
+  });
   const assign = useMutation({
     mutationFn: (adminId: string | null) => assignTicket({ ticketId: ticket.id, adminId }),
     onSuccess: done,
@@ -1554,6 +1597,25 @@ function TicketActionsBar({
       <ActionPanel
         title={t('web.ticket_actions')}
         groups={[
+          {
+            key: 'keep-open',
+            title: t('web.ticket_keep_open'),
+            actions:
+              !mayClose || ticket.status === 'CLOSED'
+                ? []
+                : [
+                    <QuickAction
+                      key="keep-open"
+                      label={t(
+                        ticket.keepOpen === true
+                          ? 'web.ticket_keep_open_remove'
+                          : 'web.ticket_keep_open_set',
+                      )}
+                      disabled={keepOpen.isPending}
+                      onClick={() => keepOpen.mutate(ticket.keepOpen !== true)}
+                    />,
+                  ],
+          },
           {
             key: 'status',
             title: t('web.status'),
@@ -1730,6 +1792,13 @@ function TicketMessageItem({ message }: { message: TicketMessageView }) {
           ))}
       </div>
       {message.body !== null && <p className="ticket-body">{message.body}</p>}
+      {message.recordsDisagree === true ? (
+        <Badge tone="warn">{t('web.ticket_records_disagree')}</Badge>
+      ) : message.replyIntent === 'ACKNOWLEDGEMENT' ? (
+        <Badge tone="info">{t('web.ticket_feedback')}</Badge>
+      ) : message.replyIntent === 'CONFIRMED_RESOLUTION' ? (
+        <Badge tone="ok">{t('web.ticket_resolution_confirmed')}</Badge>
+      ) : null}
       {message.attachment !== null && <TicketAttachment message={message} />}
     </li>
   );

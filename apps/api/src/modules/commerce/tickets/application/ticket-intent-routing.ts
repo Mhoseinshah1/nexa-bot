@@ -50,7 +50,7 @@ export function routeTicketReply(input: {
   )
     return keepActionable;
 
-  const confirmed = intents.includes('CONFIRMED_RESOLUTION');
+  const confirmed = intents.at(-1) === 'CONFIRMED_RESOLUTION';
   if (financial.state !== 'CLEAR') {
     const independentlyActionable =
       financial.state === 'OPEN' &&

@@ -152,6 +152,25 @@ function Conversation({ initial }: { initial: MiniAppTicketDetail }) {
     }
   };
 
+  const reopen = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setTicket(
+        await api.post(
+          MINIAPP_ROUTES.ticketReopen,
+          { ticketId: ticket.id },
+          miniAppTicketDetailSchema,
+          {},
+        ),
+      );
+    } catch (failure) {
+      setError(ticketErrorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const updates = new Map<number, string[]>();
   for (const update of ticket.systemUpdates ?? []) {
     const group = updates.get(update.beforeMessage) ?? [];
@@ -199,9 +218,16 @@ function Conversation({ initial }: { initial: MiniAppTicketDetail }) {
       {ticket.status === 'CLOSED' ? (
         <>
           <p className="muted">{t('miniapp.ticket_closed')}</p>
-          <Button primary onClick={() => replace({ name: 'ticket-new' })}>
-            {t('miniapp.support_new_ticket')}
-          </Button>
+          {error !== null && <p className="error">{error}</p>}
+          {ticket.canReopen === true ? (
+            <Button primary disabled={busy} onClick={() => void reopen()}>
+              {t('miniapp.ticket_reopen')}
+            </Button>
+          ) : (
+            <Button primary onClick={() => replace({ name: 'ticket-new' })}>
+              {t('miniapp.support_new_ticket')}
+            </Button>
+          )}
         </>
       ) : (
         <form className="compose" onSubmit={(event) => void send(event)}>

@@ -567,6 +567,30 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'integer' },
   },
+  'tickets.intent_routing': {
+    title: 'web.setting_ticket_intent_routing',
+    description: 'web.setting_ticket_intent_routing_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
+  'tickets.auto_close_enabled': {
+    title: 'web.setting_ticket_auto_close',
+    description: 'web.setting_ticket_auto_close_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
+  'tickets.auto_close_hours': {
+    title: 'web.setting_ticket_auto_close_hours',
+    description: 'web.setting_ticket_auto_close_hours_desc',
+    group: 'support',
+    control: { kind: 'integer' },
+  },
+  'tickets.reopen_window_days': {
+    title: 'web.setting_ticket_reopen_days',
+    description: 'web.setting_ticket_reopen_days_desc',
+    group: 'support',
+    control: { kind: 'integer' },
+  },
   'support.ai.actions_enabled': {
     title: 'web.setting_support_ai_actions_enabled',
     description: 'web.setting_support_ai_actions_enabled_desc',
