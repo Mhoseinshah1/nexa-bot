@@ -35,6 +35,57 @@ beforeEach(async () => {
 afterAll(async () => context?.close());
 
 describe('durable support assistant capacity', () => {
+  it('locks only exact scoped dispatch proofs and restores the tenant role', async () => {
+    const c = context.container;
+    expect(await context.applicationDatabase.scopeEnforcement()).toBe('enforcing');
+    const owner = claimant();
+    const install = await first.acquire(
+      { kind: 'DISPATCH_INSTALLATION', key: 'installation' },
+      owner,
+      1,
+      leaseMs,
+    );
+    const tenant = await first.acquire(
+      { kind: 'DISPATCH_TENANT', key: tenantA.tenantId },
+      owner,
+      1,
+      leaseMs,
+    );
+    if (install === null || tenant === null) throw new Error('Expected the dispatch pair.');
+    const pair = [install, tenant];
+    expect(await c.uow.run(tenantB, (tx) => first.lockDispatch(tenantA, pair, tx))).toBe(false);
+    await c.uow.run(tenantA, async (tx) => {
+      expect(
+        await first.lockDispatch(tenantA, [{ ...install, claimToken: randomUUID() }, tenant], tx),
+      ).toBe(false);
+      expect(
+        await first.lockDispatch(
+          tenantA,
+          [
+            { ...install, claimToken: '00000000-0000-0000-0000-000000000001' },
+            { ...tenant, claimToken: '00000000-0000-0000-0000-000000000001' },
+          ],
+          tx,
+        ),
+      ).toBe(false);
+      expect(await first.lockDispatch(tenantA, pair, tx)).toBe(true);
+      expect(
+        (
+          await tx.tx.execute(sql`
+        SELECT current_setting('role') AS role,
+          current_setting('app.current_tenant_id') AS tenant,
+          coalesce(current_setting('app.system_reason', true), '') AS system_reason
+      `)
+        ).rows,
+      ).toEqual([{ role: 'none', tenant: tenantA.tenantId, system_reason: '' }]);
+      await expect(
+        tx.tx.transaction((savepoint) => savepoint.execute(sql`SELECT 1 FROM support_ai_slots`)),
+      ).rejects.toMatchObject({ cause: { code: '42501' } });
+    });
+    await first.release(tenant);
+    await first.release(install);
+  });
+
   it('admits one actual attempt across two tenant scopes and releases only its own leases', async () => {
     const ids = { uuid: randomUUID } as IdGenerator;
     const key = Buffer.alloc(32, 7);

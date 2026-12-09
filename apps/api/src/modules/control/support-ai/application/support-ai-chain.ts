@@ -33,7 +33,10 @@ import {
 } from './provider-text-attempt.js';
 import { SupportAiCredentialAlert } from './credential-alert.js';
 import { base64ByteLength } from '../domain/vision.js';
-import type { SupportAiAttemptCapacity } from './support-ai-attempt-capacity.js';
+import {
+  assistantDispatchEnded,
+  type SupportAiAttemptCapacity,
+} from './support-ai-attempt-capacity.js';
 import type { SupportAiRuntimeBudget } from './support-ai-runtime-budget.js';
 import type { DecisionValidationFailure } from '../domain/decision.js';
 import type { ProviderMoneyFormatter } from '../domain/provider-egress.js';
@@ -560,7 +563,10 @@ export class SupportAiChain {
           );
         }
       }
-      if (invocation.kind === 'LOST') return stoppedAutoJob('GONE', attempts);
+      if (invocation.kind === 'LOST' && assistantDispatchEnded())
+        return stoppedAutoJob('GONE', attempts);
+      // The parent still controls the job when only a provider-attempt slot was lost.
+      // Return the local failure so the producer can resolve or defer its exact job claim.
       if (invocation.kind !== 'COMPLETED') return localCapacity(attempts);
       const resolution = invocation.value;
       if ('refused' in resolution) {

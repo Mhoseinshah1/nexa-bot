@@ -24,6 +24,7 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   'reason: acquire assistant capacity for a job attempt',
   'reason: release the current assistant capacity claim',
   'reason: renew the current assistant capacity claim',
+  'reason: lock exact assistant dispatch ownership for a tenant result',
   // One reservation affects installation and tenant limits atomically. Live settlement
   // selects by tenant and attempt; the sweep selects one expired reservation with no content.
   'reason: reserve support AI attempt cost in installation and tenant periods',

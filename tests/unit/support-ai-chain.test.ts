@@ -201,23 +201,26 @@ function chainWith(options: {
 }
 
 describe('final provider payload on runtime support paths', () => {
-  it('refuses local capacity without touching the provider or trying fallback', async () => {
-    const primary = adapter('OPENAI', [ok()]);
-    const fallback = adapter('ANTHROPIC', [ok()]);
-    const refused = vi.fn(async () => ({ kind: 'UNAVAILABLE' as const }));
-    const kit = chainWith({
-      adapters: [primary, fallback],
-      halfOpen: ['OPENAI'],
-      capacity: { run: refused },
-    });
-    expect(await kit.generate()).toMatchObject({ exhausted: 'LOCAL_CAPACITY', attempts: 0 });
-    expect(primary.calls).toBe(0);
-    expect(fallback.calls).toBe(0);
-    expect(refused).toHaveBeenCalledOnce();
-    expect(kit.released).toHaveBeenCalledOnce();
-    expect(kit.codes()).toEqual([]);
-    expect(kit.runs.record).not.toHaveBeenCalled();
-  });
+  it.each(['UNAVAILABLE', 'LOST'] as const)(
+    'refuses a local slot that is %s without touching the provider or trying fallback',
+    async (state) => {
+      const primary = adapter('OPENAI', [ok()]);
+      const fallback = adapter('ANTHROPIC', [ok()]);
+      const refused = vi.fn(async () => ({ kind: state }));
+      const kit = chainWith({
+        adapters: [primary, fallback],
+        halfOpen: ['OPENAI'],
+        capacity: { run: refused },
+      });
+      expect(await kit.generate()).toMatchObject({ exhausted: 'LOCAL_CAPACITY', attempts: 0 });
+      expect(primary.calls).toBe(0);
+      expect(fallback.calls).toBe(0);
+      expect(refused).toHaveBeenCalledOnce();
+      expect(kit.released).toHaveBeenCalledOnce();
+      expect(kit.codes()).toEqual([]);
+      expect(kit.runs.record).not.toHaveBeenCalled();
+    },
+  );
 
   it('rechecks the exact credential and job after a blocked capacity renewal', async () => {
     const primary = adapter('OPENAI', [ok()]);
@@ -250,7 +253,7 @@ describe('final provider payload on runtime support paths', () => {
     expect(kit.runs.record).not.toHaveBeenCalled();
   });
 
-  it('abandons results after a running attempt loses its dispatch lease without using fallback', async () => {
+  it('discards local provider results if the attempt slot is lost after egress', async () => {
     const primary = adapter('OPENAI', [ok()]);
     const fallback = adapter('ANTHROPIC', [ok()]);
     const kit = chainWith({
@@ -262,11 +265,13 @@ describe('final provider payload on runtime support paths', () => {
         },
       },
     });
-    expect(await kit.generate()).toMatchObject({
-      exhausted: 'AUTO_JOB_STOPPED',
-      autoJobStop: 'GONE',
+    const result = await kit.generate();
+    expect(result).toMatchObject({
+      exhausted: 'LOCAL_CAPACITY',
+      step: null,
       attempts: 1,
     });
+    expect(result.autoJobStop).toBeUndefined();
     expect(primary.calls).toBe(1);
     expect(fallback.calls).toBe(0);
     expect(kit.results).toEqual([]);
