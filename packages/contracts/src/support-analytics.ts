@@ -284,6 +284,14 @@ const articleUseWindowSchema = z.strictObject({
       count: z.number().int().nonnegative(),
     }),
   ),
+  businessOutcomes: z
+    .array(
+      z.strictObject({
+        outcome: z.enum(SUPPORT_TICKET_OUTCOME_CLASSES),
+        count: z.number().int().nonnegative(),
+      }),
+    )
+    .optional(),
 });
 export const supportKnowledgeEffectivenessSchema = z.strictObject({
   revision: z.number().int().positive(),
