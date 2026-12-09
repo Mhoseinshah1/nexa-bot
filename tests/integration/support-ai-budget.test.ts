@@ -38,6 +38,7 @@ describe('Support AI cost reservations', () => {
   beforeEach(async () => {
     await ctx.container.database.db.execute(sql`DELETE FROM support_ai_budget_reservations`);
     await ctx.container.database.db.execute(sql`DELETE FROM support_ai_budget_periods`);
+    await ctx.container.database.db.execute(sql`DELETE FROM support_ai_budget_control`);
   });
   afterAll(async () => ctx?.close());
 
@@ -94,7 +95,16 @@ describe('Support AI cost reservations', () => {
     expect(
       await repo.settle(tenantA, yesterday.id, { state: 'SETTLED', actualMicros: 111n }),
     ).toBeNull();
-    expect(await repo.reserve(tenantA, { ...yesterday, id: randomUUID() })).toBe('EXHAUSTED');
+    expect(await repo.reserve(tenantA, { ...yesterday, id: randomUUID() })).toBe(
+      'RECONCILIATION_REQUIRED',
+    );
+    expect(
+      await repo.reserve(tenantB, {
+        ...admission(),
+        installationLocalDay: '2027-01-01',
+        tenantLocalDay: '2027-01-01',
+      }),
+    ).toBe('RECONCILIATION_REQUIRED');
     const counters = await ctx.container.database.db.execute(sql`
       SELECT period_start::text, spent_micros::text, reserved_micros::text FROM support_ai_budget_periods
       WHERE scope_key = ${tenantA.tenantId} AND cadence = 'DAY' ORDER BY period_start
@@ -110,6 +120,7 @@ describe('Support AI cost reservations', () => {
     const masked = await withDatabaseScope(tenantB, () =>
       ctx.applicationDatabase.db.execute(sql`
         SELECT 'period' FROM support_ai_budget_periods
+        UNION ALL SELECT 'control' FROM support_ai_budget_control
         UNION ALL SELECT 'reservation' FROM support_ai_budget_reservations
       `),
     );

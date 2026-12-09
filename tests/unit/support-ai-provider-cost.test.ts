@@ -95,18 +95,16 @@ describe('estimatedTokenCostMicros', () => {
 describe('estimateAttemptReservationMicros', () => {
   const price: ProviderReservationRates = {
     ...rates,
-    imageInputTokens: 120,
     audioMicrosPerMinute: 6_001n,
   };
   const request = {
     kind: 'generation',
-    textBytes: 6,
-    outputTokenLimit: 10,
-    images: 0,
+    inputTokens: 3,
+    outputTokens: 10,
     cacheWrite: 'NONE',
   } as const;
 
-  it('rounds token and monetary estimates up and takes no assumed cache discount', () => {
+  it('rounds the charge up and takes no assumed cache discount', () => {
     expect(estimateAttemptReservationMicros(request, price)).toBe(43n);
     expect(
       estimateAttemptReservationMicros({ ...request, cacheWrite: 'FIVE_MINUTES' }, price),
@@ -124,7 +122,7 @@ describe('estimateAttemptReservationMicros', () => {
     ).toBe(1n);
   });
 
-  it('covers the applicable premium tier after adding image tokens', () => {
+  it('covers the applicable premium tier when the full payload can cross it', () => {
     const tiered = {
       ...price,
       longPrompt: {
@@ -133,16 +131,11 @@ describe('estimateAttemptReservationMicros', () => {
       },
     };
     expect(estimateAttemptReservationMicros(request, tiered)).toBe(43n);
-    expect(estimateAttemptReservationMicros({ ...request, images: 1 }, tiered)).toBe(1024n);
+    expect(estimateAttemptReservationMicros({ ...request, inputTokens: 123 }, tiered)).toBe(1024n);
   });
 
   it('refuses unpriced or invalid sizes and values that cannot be stored', () => {
-    expect(
-      estimateAttemptReservationMicros(
-        { ...request, images: 1 },
-        { ...price, imageInputTokens: null },
-      ),
-    ).toBeNull();
+    expect(estimateAttemptReservationMicros({ ...request, inputTokens: null }, price)).toBeNull();
     expect(
       estimateAttemptReservationMicros(
         { ...request, cacheWrite: 'ONE_HOUR' },
@@ -150,7 +143,7 @@ describe('estimateAttemptReservationMicros', () => {
       ),
     ).toBeNull();
     expect(
-      estimateAttemptReservationMicros({ ...request, outputTokenLimit: Infinity }, price),
+      estimateAttemptReservationMicros({ ...request, outputTokens: Infinity }, price),
     ).toBeNull();
     expect(
       estimateAttemptReservationMicros(request, { ...price, outputMicrosPerMillion: 10n ** 28n }),

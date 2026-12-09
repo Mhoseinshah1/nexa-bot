@@ -1,8 +1,12 @@
 import { and, eq, sql } from 'drizzle-orm';
 import type { TenantContext } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
-import { withSystemScope } from '../../../../infrastructure/persistence/database-scope.js';
 import {
+  ScopeBound,
+  withSystemScope,
+} from '../../../../infrastructure/persistence/database-scope.js';
+import {
+  supportAiBudgetControl,
   supportAiBudgetPeriods,
   supportAiBudgetReservations,
 } from '../../../../infrastructure/persistence/schema.js';
@@ -40,15 +44,17 @@ type Period = Pick<
 >;
 
 class BudgetCapacityExceeded extends Error {}
+class BudgetReconciliationRequired extends Error {}
 
 /** Stores installation and tenant estimates in a single, system-scoped transaction per attempt. */
+@ScopeBound()
 export class DrizzleSupportAiBudgetRepository {
   constructor(private readonly db: Pick<Database, 'transaction'>) {}
 
   async reserve(
     scope: TenantContext,
     admission: BudgetAdmission,
-  ): Promise<'RESERVED' | 'DUPLICATE' | 'EXHAUSTED'> {
+  ): Promise<'RESERVED' | 'DUPLICATE' | 'EXHAUSTED' | 'RECONCILIATION_REQUIRED'> {
     const { initialCaps, ...reservation } = admission;
     const periods = budgetPeriodsOf(scope.tenantId, reservation);
     const caps = [
@@ -68,6 +74,9 @@ export class DrizzleSupportAiBudgetRepository {
               .onConflictDoNothing({ target: supportAiBudgetReservations.id })
               .returning({ id: supportAiBudgetReservations.id });
             if (inserted.length === 0) return 'DUPLICATE';
+            // The reservation row comes first on both paths, including duplicate admissions.
+            if ((await this.lockControl(tx)).haltedAt !== null)
+              throw new BudgetReconciliationRequired();
 
             const table = supportAiBudgetPeriods;
             for (const [index, period] of periods.entries()) {
@@ -97,6 +106,7 @@ export class DrizzleSupportAiBudgetRepository {
       );
     } catch (error) {
       if (error instanceof BudgetCapacityExceeded) return 'EXHAUSTED';
+      if (error instanceof BudgetReconciliationRequired) return 'RECONCILIATION_REQUIRED';
       throw error;
     }
   }
@@ -158,6 +168,15 @@ export class DrizzleSupportAiBudgetRepository {
     // A late usage record replaces the conservative charge without releasing the reserve twice.
     const releasedMicros = held.state === 'RESERVED' ? held.reservedMicros : 0n;
     const spendChangeMicros = chargedMicros - (held.chargedMicros ?? 0n);
+    const overageMicros =
+      chargedMicros > held.reservedMicros ? chargedMicros - held.reservedMicros : 0n;
+    const control = await this.lockControl(tx);
+    if (overageMicros > 0n && control.haltedAt === null) {
+      await tx
+        .update(supportAiBudgetControl)
+        .set({ haltedAt: sql`statement_timestamp()`, haltedByAttempt: held.id })
+        .where(eq(supportAiBudgetControl.singleton, true));
+    }
     const table = supportAiBudgetPeriods;
     for (const period of budgetPeriodsOf(held.tenantId, held)) {
       const changed = await tx
@@ -177,8 +196,20 @@ export class DrizzleSupportAiBudgetRepository {
       .where(eq(supportAiBudgetReservations.id, held.id));
     return {
       chargedMicros,
-      overageMicros: chargedMicros > held.reservedMicros ? chargedMicros - held.reservedMicros : 0n,
+      overageMicros,
     };
+  }
+
+  private async lockControl(tx: Transaction) {
+    const table = supportAiBudgetControl;
+    await tx.insert(table).values({ singleton: true }).onConflictDoNothing();
+    const [control] = await tx
+      .select({ haltedAt: table.haltedAt })
+      .from(table)
+      .where(eq(table.singleton, true))
+      .for('update');
+    if (control === undefined) throw new Error('Support AI budget admission control is missing.');
+    return control;
   }
 }
 

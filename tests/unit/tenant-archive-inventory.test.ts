@@ -110,6 +110,7 @@ describe('the tenant archive inventory', () => {
       'installation_keys',
       'process_runs',
       'processed_messages',
+      'support_ai_budget_control',
       'support_ai_budget_periods',
       'support_ai_model_prices',
       'support_ai_slots',
@@ -122,6 +123,7 @@ describe('the tenant archive inventory', () => {
     // These rows enforce spending on the host that made the calls. Restoring an active
     // reservation somewhere else can charge or reserve again; run history remains portable.
     expect(tenantArchiveClassOf('support_ai_budget_periods')).toBe('INSTALLATION');
+    expect(tenantArchiveClassOf('support_ai_budget_control')).toBe('INSTALLATION');
     expect(tenantArchiveClassOf('support_ai_budget_reservations')).toBe('NEVER');
   });
 

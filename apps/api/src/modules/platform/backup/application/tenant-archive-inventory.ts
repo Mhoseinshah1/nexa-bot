@@ -41,6 +41,7 @@ export const INSTALLATION_TABLES: Readonly<Record<string, string>> = {
   support_ai_model_prices: 'installation-owned rates; tenant estimates retain their provenance',
   support_ai_slots: 'live assistant leases are never copied to a tenant archive',
   support_ai_budget_periods: 'installation-local caps and spending counters',
+  support_ai_budget_control: 'installation-wide paid-attempt reconciliation hold',
   hosted_bots: "the owner's register; carried as host facts",
   hosted_bot_activations: "the owner's register; carried as host facts",
   hosted_bot_activation_links: 'one-time links the owner issued; an unused one must not travel',

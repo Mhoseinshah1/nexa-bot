@@ -302,6 +302,26 @@ export const supportAiBudgetPeriods = pgTable(
   ],
 ).enableRLS();
 
+/** Stops new admissions across period and tenant boundaries pending owner reconciliation. */
+export const supportAiBudgetControl = pgTable(
+  'support_ai_budget_control',
+  {
+    singleton: boolean('singleton').primaryKey().default(true),
+    haltedAt: timestamptz('halted_at'),
+    haltedByAttempt: uuid('halted_by_attempt'),
+  },
+  () => [
+    pgPolicy('support_ai_budget_control_system_path', {
+      using: sql`(SELECT nexa_rls_system_path())`,
+      withCheck: sql`(SELECT nexa_rls_system_path())`,
+    }),
+    check(
+      'support_ai_budget_control_shape_check',
+      sql`singleton AND num_nonnulls(halted_at, halted_by_attempt) IN (0, 2)`,
+    ),
+  ],
+).enableRLS();
+
 /** One admission per provider attempt. Old workers never create or read these rows. */
 export const supportAiBudgetReservations = pgTable(
   'support_ai_budget_reservations',
