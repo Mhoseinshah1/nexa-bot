@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { systemJobActor, type CorrelationId } from '@nexa/contracts';
 import { DrizzleUnitOfWork } from '../../apps/api/src/infrastructure/persistence/unit-of-work';
 import { UNGATED } from '../../apps/api/src/infrastructure/persistence/write-gate';
 import {
@@ -8,7 +9,15 @@ import {
   type TroubleshootingThread,
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository';
 import { AudienceFixtures } from './audience-fixtures';
-import { createTestContext, SEED_IDS, tenantA, tenantB, type TestContext } from './harness';
+import {
+  adminActorFor,
+  createAdmin,
+  createTestContext,
+  SEED_IDS,
+  tenantA,
+  tenantB,
+  type TestContext,
+} from './harness';
 
 describe('durable troubleshooting service selection', () => {
   let ctx: TestContext;
@@ -48,6 +57,188 @@ describe('durable troubleshooting service selection', () => {
     `);
   });
   afterAll(async () => ctx?.close());
+
+  it('records only structured evidence from the latest owned message at its exact revision', async () => {
+    const episode = randomUUID();
+    const now = new Date();
+    await uow.run(tenantA, (tx) => repo.open(tenantA, thread, episode, now, tx));
+    const db = ctx.container.database.db;
+    const earlier = randomUUID();
+    const latest = randomUUID();
+    await db.execute(sql`
+      INSERT INTO business_messages
+        (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at, content_version)
+      VALUES
+        (${earlier}, ${SEED_IDS.tenantA}, ${thread.threadId}, 1, 'INBOUND', 'TEXT',
+         'iOS', ${now.toISOString()}::timestamptz, 1),
+        (${latest}, ${SEED_IDS.tenantA}, ${thread.threadId}, 2, 'INBOUND', 'TEXT',
+         'اندروید، مرسی بازم قطع میشه. متن خصوصی آزمایشی', ${now.toISOString()}::timestamptz, 2)
+    `);
+    const earlierSource = { messageId: earlier, businessVersion: 1 };
+    const actual = { messageId: latest, businessVersion: 2 };
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(tenantA, thread, episode, earlierSource, 1, now, tx),
+      ),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(
+          tenantA,
+          thread,
+          episode,
+          { ...actual, businessVersion: 1 },
+          1,
+          now,
+          tx,
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantB, (tx) =>
+        repo.recordCustomerTurn(tenantB, thread, episode, actual, 1, now, tx),
+      ),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(tenantA, thread, episode, actual, 1, now, tx),
+      ),
+    ).toBe(true);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(tenantA, thread, episode, actual, 1, now, tx),
+      ),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(
+          tenantA,
+          thread,
+          episode,
+          actual,
+          2,
+          new Date(now.getTime() + 1),
+          tx,
+        ),
+      ),
+    ).toBe(false);
+    await db.execute(
+      sql`UPDATE business_messages SET text = NULL, deleted_at = now() WHERE id = ${latest}`,
+    );
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(tenantA, thread, episode, actual, 2, now, tx),
+      ),
+    ).toBe(false);
+    const { rows } = await db.execute(sql`
+      SELECT evidence, version FROM support_troubleshooting_episodes WHERE id = ${episode}
+    `);
+    expect(rows).toEqual([
+      {
+        evidence: { platform: 'ANDROID', symptom: 'DISCONNECTS', customerTurn: actual },
+        version: 2,
+      },
+    ]);
+    const sameSecond = { messageId: randomUUID(), businessVersion: 1 };
+    await db.execute(sql`
+      INSERT INTO business_messages
+        (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at, content_version)
+      VALUES (${sameSecond.messageId}, ${SEED_IDS.tenantA}, ${thread.threadId}, 3, 'INBOUND', 'TEXT',
+              'روی وای‌فای', ${now.toISOString()}::timestamptz, 1)
+    `);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(
+          tenantA,
+          thread,
+          episode,
+          sameSecond,
+          2,
+          new Date(now.getTime() + 5_000),
+          tx,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it('uses the current ticket customer and refuses a turn after a staff reply or epoch change', async () => {
+    const c = ctx.container;
+    const system = systemJobActor('support-episode-test', 'episode' as CorrelationId);
+    const openedAt = c.clock.now();
+    await c.ticketCategories.ensureSeeded(tenantA);
+    const [category] = await c.ticketCategories.activeForCustomer(tenantA);
+    const { ticket } = await c.tickets.openByCustomer(tenantA, system, {
+      customerId: customerId as never,
+      botInstanceId: SEED_IDS.botA1,
+      categoryId: category!.id,
+      text: 'روی ویندوز وصل نمیشه',
+      file: null,
+      idempotencyKey: `episode:${randomUUID()}`,
+    });
+    const current = { channel: 'TICKET', threadId: ticket.id, customerId, epoch: 0 } as const;
+    const episode = randomUUID();
+    const now = c.clock.now();
+    await uow.run(tenantA, (tx) => repo.open(tenantA, current, episode, openedAt, tx));
+    const db = c.database.db;
+    const [first] = (
+      await db.execute(sql`
+      SELECT id FROM ticket_messages WHERE ticket_id = ${ticket.id} AND sender_type = 'CUSTOMER'
+    `)
+    ).rows as { id: string }[];
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(tenantA, current, episode, { messageId: first!.id }, 1, now, tx),
+      ),
+    ).toBe(true);
+    const owner = adminActorFor(
+      await createAdmin(c, tenantA, { username: 'episode-owner', roleKeys: ['owner'] }),
+    );
+    await c.tickets.reply(tenantA, owner, {
+      ticketId: ticket.id,
+      text: 'همکار پشتیبانی بررسی می‌کند.',
+      idempotencyKey: `episode:${randomUUID()}`,
+    });
+    const replyTime = c.clock.now();
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(
+          tenantA,
+          current,
+          episode,
+          { messageId: first!.id },
+          2,
+          replyTime,
+          tx,
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.recordCustomerTurn(
+          tenantA,
+          { ...current, epoch: 1 },
+          episode,
+          { messageId: first!.id },
+          2,
+          replyTime,
+          tx,
+        ),
+      ),
+    ).toBe(false);
+    const { rows } = await db.execute(sql`
+      SELECT evidence, version FROM support_troubleshooting_episodes WHERE id = ${episode}
+    `);
+    expect(rows).toEqual([
+      {
+        evidence: {
+          platform: 'WINDOWS',
+          symptom: 'NO_CONNECT',
+          customerTurn: { messageId: first!.id },
+        },
+        version: 2,
+      },
+    ]);
+  });
 
   it('shows only owned real labels, pages choices, and fences replays and other tenants', async () => {
     const stranger = await fixture.customer({ telegramUserId: '791002' });

@@ -142,8 +142,9 @@ function queryText(query: KnowledgeQuery): string {
   return typeof query === 'string' ? query : (query[0]?.text ?? '');
 }
 
-function queryPlatform(text: string): PortableKnowledgeMetadata['platform'] {
-  const named = Object.entries(PLATFORM_TERMS).filter(([, pattern]) => pattern.test(text));
+export function knowledgePlatformInText(text: string): PortableKnowledgeMetadata['platform'] {
+  const folded = normalizePersian(text);
+  const named = Object.entries(PLATFORM_TERMS).filter(([, pattern]) => pattern.test(folded));
   return named.length === 1 ? (named[0]?.[0] as PortableKnowledgeMetadata['platform']) : undefined;
 }
 
@@ -151,7 +152,7 @@ export function knowledgePlatformCompatible(
   entry: KnowledgeRankMetadata,
   query: KnowledgeQuery,
 ): boolean {
-  const platform = queryPlatform(normalizePersian(queryText(query)));
+  const platform = knowledgePlatformInText(queryText(query));
   return (
     platform === undefined ||
     entry.portableMetadata?.platform === undefined ||
@@ -180,7 +181,7 @@ function exactSignature(entry: KnowledgeRankMetadata, text: string): string | un
 }
 
 export function matchingErrorSignature(
-  entry: KnowledgeRankInput,
+  entry: Pick<KnowledgeRankInput, 'portableMetadata'>,
   query: KnowledgeQuery,
 ): string | undefined {
   return exactSignature(entry, foldedPhrase(queryText(query)));
@@ -485,7 +486,7 @@ function rankKnowledge<T extends KnowledgeRankMetadata>(
   score: (compatible: readonly T[]) => readonly number[],
 ): T[] {
   const text = foldedPhrase(queryText(query));
-  const platform = queryPlatform(text);
+  const platform = knowledgePlatformInText(text);
   const compatible =
     platform === undefined
       ? entries
