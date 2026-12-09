@@ -138,7 +138,7 @@ export interface SupportAutoEnqueuerDeps {
     DrizzleSupportAiJobRepository,
     | 'insertAuto'
     | 'queuedAuto'
-    | 'hasUnstartedReplyForEdit'
+    | 'unstartedReplyRetryAt'
     | 'finishAuto'
     | 'findByIdempotencyKey'
     | 'insertAutoDraft'
@@ -275,20 +275,27 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
     const key = autoJobKey(conversation.id, input.telegramMessageId, input.contentVersion);
     if ((await this.deps.jobs.findByIdempotencyKey(scope, key, tx)) !== null) return;
     const pending = await this.deps.jobs.queuedAuto(scope, conversation.id, tx);
-    if (input.edited && pending === null) {
-      const newest = (
-        await this.deps.dispatch?.messages.recent(
-          scope,
-          conversation.id,
-          SUPPORT_TRANSCRIPT_READ_LINES,
-          tx,
+    let notBefore = 0;
+    if (input.edited) {
+      if (pending !== null) {
+        if (pending.triggerTelegramMessageId !== input.telegramMessageId) return;
+        notBefore = pending.dueAt?.getTime() ?? 0;
+      } else {
+        const newest = (
+          await this.deps.dispatch?.messages.recent(
+            scope,
+            conversation.id,
+            SUPPORT_TRANSCRIPT_READ_LINES,
+            tx,
+          )
+        )?.findLast((message) => message.origin === 'INBOUND');
+        if (
+          newest?.telegramMessageId !== input.telegramMessageId ||
+          newest.contentVersion !== input.contentVersion ||
+          newest.deletedAt !== null
         )
-      )?.findLast((message) => message.origin === 'INBOUND');
-      if (
-        newest?.telegramMessageId !== input.telegramMessageId ||
-        newest.contentVersion !== input.contentVersion ||
-        newest.deletedAt !== null ||
-        !(await this.deps.jobs.hasUnstartedReplyForEdit(
+          return;
+        const retryAt = await this.deps.jobs.unstartedReplyRetryAt(
           scope,
           {
             conversationId: conversation.id,
@@ -297,16 +304,10 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
             version: input.contentVersion,
           },
           tx,
-        ))
-      )
-        return;
-    }
-    if (
-      input.edited &&
-      pending !== null &&
-      pending.triggerTelegramMessageId !== input.telegramMessageId
-    ) {
-      return;
+        );
+        if (retryAt === null) return;
+        notBefore = retryAt.getTime();
+      }
     }
     if (pending !== null) {
       await this.deps.jobs.finishAuto(
@@ -333,7 +334,7 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
         triggerTelegramMessageId: input.telegramMessageId,
         triggerContentVersion: input.contentVersion,
         controlEpoch: conversation.controlEpoch,
-        dueAt: new Date(Math.max(settle, cooled)),
+        dueAt: new Date(Math.max(settle, cooled, notBefore)),
         now: input.now,
       },
       tx,
