@@ -12,7 +12,6 @@ import {
   SUPPORT_AI_TEMPLATE_KEYS,
   SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS,
   BUSINESS_ESCALATION_SUMMARY_MAX,
-  publicCodeFromSearch,
   supportAiCallbackData,
   type BusinessHandoffReason,
   type BusinessOutboundButton,
@@ -487,15 +486,15 @@ export class SupportAutoReplyService {
         ) {
           return this.closeAcknowledged(scope, job);
         }
-        // Only a standalone reference answers the pending selection. A mixed message,
+        // Only a standalone or labelled reference answers the pending selection. A mixed message,
         // unsupported attachment or financial dispute still goes to a person.
         const selectedPayment =
           pending.outcome === 'sent_payment_ask' &&
           trigger?.kind === 'TEXT' &&
           moneyMatterOf(moneyWindow) !== 'DISPUTE'
-            ? publicCodeFromSearch(trigger.text ?? '')
+            ? paymentReferencesFrom(trigger.text, { referenceOnly: true })
             : null;
-        if (selectedPayment !== null) {
+        if (selectedPayment?.codes.length === 1) {
           return this.paymentCheck(
             scope,
             job,
@@ -503,7 +502,7 @@ export class SupportAutoReplyService {
             context.linked,
             botLink,
             tools,
-            { supplied: true, codes: [selectedPayment] },
+            selectedPayment,
             false,
           );
         }

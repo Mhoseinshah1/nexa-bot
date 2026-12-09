@@ -256,16 +256,21 @@ export interface PaymentReferenceSelection {
 }
 
 /** Labelled tracking codes or an exact standalone reply. No fuzzy code correction. */
-export function paymentReferencesFrom(text: string | null): PaymentReferenceSelection {
+export function paymentReferencesFrom(
+  text: string | null,
+  options: { readonly referenceOnly?: boolean } = {},
+): PaymentReferenceSelection {
   const normalized = text?.normalize('NFKC').trim().toUpperCase() ?? '';
   const standalone = publicCodeFromSearch(normalized);
   if (standalone !== null) return { supplied: true, codes: [standalone] };
   const codes = new Set<string>();
   let firstLabel: number | undefined;
   for (const match of normalized.matchAll(
-    /(?:کد(?:\s+پیگیری)?|TRACKING CODE)\s*[:：]?\s*(#?[A-Z0-9]+)/gu,
+    /(?<![\p{L}\p{N}])(?:کد\s+پیگیری(?:\s+پرداخت)?|TRACKING\s+CODE|کد(?=\s*:|\s+#?[A-Z0-9]))(?!\p{L})\s*:?\s*([#\p{L}\p{N}_-]+)?/gu,
   )) {
     firstLabel ??= match.index;
+    if (options.referenceOnly === true && match[0] !== normalized)
+      return { supplied: true, codes: [] };
     const code = publicCodeFromSearch(match[1] ?? '');
     if (code === null) return { supplied: true, codes: [] };
     codes.add(code);

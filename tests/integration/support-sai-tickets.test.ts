@@ -1106,7 +1106,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       action: { kind: 'PAYMENT_STATUS', target: '' },
     };
 
-    const ticketId = await run('وضعیت پرداخت با کد پیگیری DKV23456 چیست؟', status);
+    const ticketId = await run('وضعیت پرداخت با کد پیگیری پرداخت: DKV23456 چیست؟', status);
 
     expect(await jobs(ticketId)).toMatchObject([
       { outcome: 'sent', tool_action: 'PAYMENT_STATUS' },
@@ -1151,6 +1151,30 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     ]);
     expect(await hold(ticketId)).toMatchObject({ state: 'HANDOFF_REQUIRED', handoff_kind: 'HARD' });
     expect(await aiMessages(ticketId)).toEqual([]);
+  });
+
+  it('does not fall back to recent payment facts for a malformed ticket reference', async () => {
+    await enable();
+    await db().execute(sql`
+      INSERT INTO payments
+        (id, tenant_id, customer_id, method, state, amount, currency, reference, code)
+      VALUES
+        (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId}, 'MANUAL_TRANSFER', 'PENDING',
+          250000, 'IRT', 'ticket-recent-payment', 'RVW23456')
+    `);
+    const status = {
+      ...answer,
+      topic: 'PAYMENT_STATUS',
+      replyText: 'وضعیت ثبت‌شده:',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    };
+    const ticketId = await run('وضعیت پرداخت با کد پیگیری پرداخت: ۱۲۳۴ چیست؟', status);
+    expect(await jobs(ticketId)).toMatchObject([
+      { outcome: 'sent', tool_action: 'PAYMENT_STATUS' },
+    ]);
+    const [message] = await aiMessages(ticketId);
+    expect(message?.body).toBeTruthy();
+    expect(message?.body).not.toContain('RVW23456');
   });
 
   it('with the tools off the same answer is a hard handoff, as before', async () => {
