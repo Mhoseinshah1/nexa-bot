@@ -36,7 +36,7 @@ export type PaymentStatusProof =
 
 export type PaymentHandoffProof = Extract<
   PaymentDispatchProof,
-  { readonly kind: 'VERIFIED_HANDOFF' }
+  { readonly kind: 'VERIFIED_HANDOFF' | 'CHECKED_HANDOFF' }
 >;
 
 export type PaymentServiceProof = Extract<
