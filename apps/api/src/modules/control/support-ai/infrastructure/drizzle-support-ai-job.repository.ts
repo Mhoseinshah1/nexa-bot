@@ -43,6 +43,7 @@ export interface SupportAiJobRecord {
   readonly requestHash: string | null;
   readonly state: SupportAiJobState;
   readonly attempts: number;
+  readonly claimedUntil?: Date | null;
   readonly readyAt: Date | null;
   readonly failureCode: string | null;
   /** Why the AI produced nothing usable (`SUPPORT_AI_FAILURE_CLASSES`); null otherwise. */
@@ -95,6 +96,7 @@ function toRecord(row: Row): SupportAiJobRecord {
     requestHash: row.requestHash,
     state: row.state as SupportAiJobState,
     attempts: row.attempts,
+    claimedUntil: row.claimedUntil,
     readyAt: row.readyAt,
     failureCode: row.failureCode,
     failureClass: row.failureClass as SupportAiFailureClass | null,

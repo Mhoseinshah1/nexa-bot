@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { systemJobActor, type CorrelationId } from '@nexa/contracts';
+import {
+  SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+  systemJobActor,
+  type BotInstanceId,
+  type CorrelationId,
+} from '@nexa/contracts';
 import { DrizzleUnitOfWork } from '../../apps/api/src/infrastructure/persistence/unit-of-work';
 import { UNGATED } from '../../apps/api/src/infrastructure/persistence/write-gate';
 import {
   DrizzleSupportTroubleshootingRepository,
   type TroubleshootingThread,
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository';
-import { DrizzleSupportAiJobRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository';
 import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
 import { SupportTroubleshootingObserver } from '../../apps/api/src/modules/control/support-ai/application/support-troubleshooting-observer';
 import { AudienceFixtures } from './audience-fixtures';
@@ -30,11 +34,14 @@ describe('durable troubleshooting service selection', () => {
   let connectionId: string;
   let thread: TroubleshootingThread;
   let panelId: string;
-  const repo = new DrizzleSupportTroubleshootingRepository();
+  let repo: DrizzleSupportTroubleshootingRepository;
 
   beforeAll(async () => {
     ctx = await createTestContext();
     uow = new DrizzleUnitOfWork(ctx.applicationDatabase.db, UNGATED);
+    repo = new DrizzleSupportTroubleshootingRepository(
+      new DrizzleSupportAiTicketRepository(ctx.applicationDatabase.db),
+    );
   }, 120_000);
   beforeEach(async () => {
     await ctx.reset();
@@ -80,17 +87,30 @@ describe('durable troubleshooting service selection', () => {
       VALUES (${jobId}, ${SEED_IDS.tenantA}, ${thread.threadId}, 'AUTO_DECISION', 'QUEUED',
               ${`shadow:${jobId}`}, 7, 1, ${thread.epoch}, now(), 1)
     `);
-    let mode: 'OFF' | 'ON' | 'SHADOW' = 'OFF';
+    const owner = adminActorFor(
+      await createAdmin(c, tenantA, { username: 'shadow-owner', roleKeys: ['owner'] }),
+    );
+    const support = adminActorFor(
+      await createAdmin(c, tenantA, { username: 'shadow-support', roleKeys: ['support'] }),
+    );
+    const setting = (value: 'OFF' | 'ON' | 'SHADOW', expectedVersion: number | null) => ({
+      key: SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
+      value,
+      expectedVersion,
+      idempotencyKey: randomUUID(),
+    });
+    await expect(
+      c.settingsService.set(tenantA, support, setting('SHADOW', null)),
+    ).rejects.toThrow();
+    const lease = new Date(Date.now() + 60_000);
     const warnings: unknown[] = [];
     const observer = new SupportTroubleshootingObserver({
       repository: repo,
-      jobs: new DrizzleSupportAiJobRepository(ctx.applicationDatabase.db),
-      tickets: new DrizzleSupportAiTicketRepository(ctx.applicationDatabase.db),
-      settings: { valueOf: async <T>() => mode as T },
+      settings: c.settingsResolver,
       activity: c.tenants,
       clock: c.clock,
       ids: c.ids,
-      logger: { warn: ({ err }) => warnings.push(err) },
+      logger: { warn: (context) => warnings.push(context) },
       uow,
     });
     const input = {
@@ -98,20 +118,48 @@ describe('durable troubleshooting service selection', () => {
       jobId,
       messageId,
       attempts: 1,
-      text,
+      claimedUntil: lease,
       business: { telegramId: 7, version: 1 },
     };
     await observer.observe(tenantA, input);
-    mode = 'ON';
+    await c.settingsService.set(tenantA, owner, setting('ON', null));
     await observer.observe(tenantA, input);
-    mode = 'SHADOW';
+    await c.settingsService.set(tenantA, owner, setting('SHADOW', 1));
     await observer.observe(tenantB, input);
+    await observer.observe(tenantA, input);
+    const expired = new Date(Date.now() - 1_000);
+    const leaseAt = (value: Date) =>
+      db.execute(sql`UPDATE support_ai_jobs SET claimed_until = ${value.toISOString()}::timestamptz
+        WHERE id = ${jobId}`);
+    await leaseAt(expired);
+    await observer.observe(tenantA, { ...input, claimedUntil: expired });
+    await leaseAt(lease);
+    await observer.observe(tenantA, { ...input, claimedUntil: expired });
     await observer.observe(tenantA, { ...input, attempts: 2 });
+    const forcedFailure = new SupportTroubleshootingObserver({
+      repository: {
+        lockShadowMode: repo.lockShadowMode.bind(repo),
+        lockObservationJob: repo.lockObservationJob.bind(repo),
+        active: async () => {
+          throw new Error(`synthetic private evidence: ${messageId} ${text}`);
+        },
+        open: repo.open.bind(repo),
+        recordCustomerTurn: repo.recordCustomerTurn.bind(repo),
+      },
+      settings: c.settingsResolver,
+      activity: c.tenants,
+      clock: c.clock,
+      ids: c.ids,
+      logger: { warn: (context) => warnings.push(context) },
+      uow,
+    });
+    await forcedFailure.observe(tenantA, input);
+    expect(warnings).toEqual([{ code: 'support.troubleshooting_observation_failed' }]);
     expect(
       (await db.execute(sql`SELECT evidence FROM support_troubleshooting_episodes`)).rows,
     ).toEqual([]);
     await observer.observe(tenantA, input);
-    expect(warnings).toEqual([]);
+    expect(warnings).toHaveLength(1);
     const { rows } = await db.execute(sql`SELECT evidence FROM support_troubleshooting_episodes`);
     expect(rows).toEqual([
       {
@@ -122,6 +170,21 @@ describe('durable troubleshooting service selection', () => {
         },
       },
     ]);
+    await c.settingsService.set(tenantA, owner, setting('OFF', 2));
+    const stalePreflight = new SupportTroubleshootingObserver({
+      repository: repo,
+      settings: { valueOf: async <T>() => 'SHADOW' as T },
+      activity: c.tenants,
+      clock: c.clock,
+      ids: c.ids,
+      logger: { warn: (context) => warnings.push(context) },
+      uow,
+    });
+    await db.execute(sql`DELETE FROM support_troubleshooting_episodes`);
+    await stalePreflight.observe(tenantA, input);
+    expect(
+      (await db.execute(sql`SELECT evidence FROM support_troubleshooting_episodes`)).rows,
+    ).toEqual([]);
   });
 
   it('records only structured evidence from the latest owned message at its exact revision', async () => {
@@ -235,7 +298,7 @@ describe('durable troubleshooting service selection', () => {
     const [category] = await c.ticketCategories.activeForCustomer(tenantA);
     const { ticket } = await c.tickets.openByCustomer(tenantA, system, {
       customerId: customerId as never,
-      botInstanceId: SEED_IDS.botA1,
+      botInstanceId: SEED_IDS.botA1 as BotInstanceId,
       categoryId: category!.id,
       text: 'روی ویندوز وصل نمیشه',
       file: null,

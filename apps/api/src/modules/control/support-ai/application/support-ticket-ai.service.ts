@@ -252,7 +252,7 @@ export class SupportTicketAiService {
         jobId: job.id,
         messageId: job.triggerMessageId,
         attempts: job.attempts,
-        text: triggerText,
+        claimedUntil: job.claimedUntil,
       });
     }
 

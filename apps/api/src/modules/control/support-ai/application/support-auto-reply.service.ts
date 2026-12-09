@@ -531,7 +531,7 @@ export class SupportAutoReplyService {
         jobId: job.id,
         messageId: trigger.id,
         attempts: job.attempts,
-        text: trigger.text,
+        claimedUntil: job.claimedUntil,
         business: { telegramId: trigger.telegramMessageId, version: trigger.contentVersion },
       });
     }
