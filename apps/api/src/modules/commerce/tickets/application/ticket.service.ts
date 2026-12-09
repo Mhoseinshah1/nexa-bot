@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  classifyTicketReply,
   COMMERCE_ERROR_CODES,
   PLATFORM_ERROR_CODES,
   TICKET_ATTACHMENT_FILE_NAME_MAX_LENGTH,
@@ -487,6 +488,10 @@ export class TicketService {
             body: content.body,
             systemEvent: null,
             attachment: content.attachment,
+            intent: classifyTicketReply({
+              text: content.body,
+              hasAttachment: content.attachment !== null,
+            }),
             idempotencyKey: input.idempotencyKey,
             requestHash,
             now,
@@ -719,6 +724,22 @@ export class TicketService {
       // Phase 4 PR-4: an AI answer is labelled as the assistant's, never as support's.
       ...(message.senderType === 'AI' ? { templateKey: 'bot.ticket.ai_replied' as const } : {}),
     };
+  }
+
+  /** Authorize queued AI notices under the same ticket lock as staff assignment. */
+  async canStampReplyNotification(
+    scope: TenantContext,
+    messageId: string,
+    tx: unknown,
+  ): Promise<boolean> {
+    const message = await this.deps.tickets.findMessageById(scope, messageId, tx);
+    if (message === null) return false;
+    if (message.senderType !== 'AI') return true;
+    const ticket = await this.deps.tickets.findByIdForUpdate(scope, message.ticketId, tx);
+    if (ticket === null) return false;
+    return (
+      (await this.deps.supportAi?.shouldNotifyAiReply?.(scope, { ticket, message }, tx)) === true
+    );
   }
 
   /**
@@ -1058,6 +1079,7 @@ export class TicketService {
       readonly body: string;
       readonly jobId: string;
       readonly now: Date;
+      readonly followupInvite?: boolean;
     },
     tx: unknown,
   ): Promise<TicketAiReplyResult> {
@@ -1082,7 +1104,10 @@ export class TicketService {
     const customer = await this.deps.customers.findById(scope, ticket.customerId, scoped);
     if (customer === null) return { outcome: 'REFUSED', reason: 'NOT_FOUND' };
     if (customer.status === 'BLOCKED') return { outcome: 'REFUSED', reason: 'BLOCKED' };
-    const key = `support-ai:ticket-reply:${input.jobId}`;
+    const key =
+      input.followupInvite === true
+        ? `support-ai:ticket-followup:${input.jobId}`
+        : `support-ai:ticket-reply:${input.jobId}`;
     const requestHash = hashRequest({ op: 'ai-reply', ticketId: ticket.id, body });
     const written = await this.deps.tickets.findMessageByKey(scope, key, scoped);
     if (written !== null) {
@@ -1481,6 +1506,14 @@ export class TicketService {
         body: input.body,
         systemEvent: null,
         attachment: input.attachment,
+        ...(input.senderType === 'CUSTOMER'
+          ? {
+              intent: classifyTicketReply({
+                text: input.body,
+                hasAttachment: input.attachment !== null,
+              }),
+            }
+          : {}),
         idempotencyKey: input.idempotencyKey,
         requestHash: input.requestHash,
         now,

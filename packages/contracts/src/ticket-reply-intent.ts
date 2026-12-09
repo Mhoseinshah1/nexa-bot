@@ -5,8 +5,13 @@ import type { TicketId } from './tickets.js';
 
 export const TICKET_REPLY_LEXICON_VERSION = 2;
 
-export type TicketReplyIntent =
-  'ACKNOWLEDGEMENT' | 'CONFIRMED_RESOLUTION' | 'ACTIONABLE' | 'UNCERTAIN';
+export const TICKET_REPLY_INTENTS = [
+  'ACKNOWLEDGEMENT',
+  'CONFIRMED_RESOLUTION',
+  'ACTIONABLE',
+  'UNCERTAIN',
+] as const;
+export type TicketReplyIntent = (typeof TICKET_REPLY_INTENTS)[number];
 
 const positiveEmoji = new Set(Array.from('🙏❤💕💖💙💚🤍👍👌😍🥰😊🌹🌷💐✅🌸'));
 const acknowledgementWords = new Set(

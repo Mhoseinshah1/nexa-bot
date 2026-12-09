@@ -33,7 +33,9 @@ import {
   TICKET_PRIORITIES,
   TICKET_STATUSES,
   TICKET_SUBJECT_MAX_LENGTH,
-  TICKET_SYSTEM_EVENTS,
+  TICKET_PERSISTED_SYSTEM_EVENTS,
+  TICKET_REPLY_INTENTS,
+  TICKET_RESOLUTION_SIGNALS,
   TICKET_ORIGINS,
 } from '@nexa/contracts';
 import {
@@ -203,6 +205,10 @@ export const tickets = pgTable(
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
     lastMessageAt: timestamptz('last_message_at').notNull().defaultNow(),
     closedAt: timestamptz('closed_at'),
+    resolutionSignal: text('resolution_signal'),
+    resolutionSignalAt: timestamptz('resolution_signal_at'),
+    resolutionMessageId: uuid('resolution_message_id'),
+    keepOpen: boolean('keep_open').notNull().default(false),
     /**
      * Round 9, C5: the surface whose actor created this row (`SOURCE_SURFACES`), so the
      * operations log can say «منبع: مینی‌اپ» for what the Mini App created. Null for every row
@@ -213,6 +219,10 @@ export const tickets = pgTable(
     ...publicCodeColumns(),
   },
   (table) => [
+    check(
+      'tickets_resolution_signal_check',
+      nullableEnumCheck('resolution_signal', TICKET_RESOLUTION_SIGNALS),
+    ),
     ...recordSourceChecks('tickets', table),
     ...publicCodeChecks('tickets'),
     check(
@@ -301,6 +311,11 @@ export const ticketMessages = pgTable(
     authorAdminId: uuid('author_admin_id'),
     body: text('body'),
     systemEvent: text('system_event'),
+    replyIntent: text('reply_intent'),
+    intentRule: text('intent_rule'),
+    intentVersion: integer('intent_version'),
+    evidenceOpen: text('evidence_open').array(),
+    alertSuppressed: boolean('alert_suppressed').notNull().default(false),
     attachmentKind: text('attachment_kind'),
     attachmentBotInstanceId: uuid('attachment_bot_instance_id').references(() => botInstances.id),
     /** What `getFile` takes. Bot-scoped, and never returned to a browser. */
@@ -335,10 +350,22 @@ export const ticketMessages = pgTable(
       foreignColumns: [admins.tenantId, admins.id],
       name: 'ticket_messages_author_fk',
     }),
+    check(
+      'ticket_messages_reply_intent_check',
+      nullableEnumCheck('reply_intent', TICKET_REPLY_INTENTS),
+    ),
+    check(
+      'ticket_messages_intent_version_check',
+      sql`
+      (reply_intent IS NULL AND intent_version IS NULL AND intent_rule IS NULL) OR
+      (sender_type = 'CUSTOMER' AND reply_intent IS NOT NULL AND intent_version > 0
+        AND intent_version IS NOT NULL AND intent_rule IS NOT NULL)
+    `,
+    ),
     check('ticket_messages_sender_check', enumCheck('sender_type', TICKET_MESSAGE_SENDERS)),
     check(
       'ticket_messages_system_event_check',
-      nullableEnumCheck('system_event', TICKET_SYSTEM_EVENTS),
+      nullableEnumCheck('system_event', TICKET_PERSISTED_SYSTEM_EVENTS),
     ),
     check(
       'ticket_messages_attachment_kind_check',

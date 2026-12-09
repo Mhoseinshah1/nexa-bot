@@ -1331,6 +1331,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.support.ai_files_in_bot':
     'فایل‌های اتصال سرویس {service} فقط از داخل ربات دریافت می‌شوند. با دکمهٔ زیر سرویس را در ربات باز کنید و «فایل‌ها» را بزنید.',
   'bot.support.ai_payment_status_line': '• کد پیگیری {code} — {amount} — {route}: {state}',
+  'bot.support.ai_followup_invite': 'حتماً، لطفاً سؤال بعدی‌تان را همین‌جا بپرسید.',
   'bot.support.ai_payment_status_none': 'در دو هفتهٔ گذشته پرداختی برای حساب شما ثبت نشده است.',
   'bot.support.ai_payment_under_review':
     'پرداخت شما با کد پیگیری {code} به مبلغ {amount} ثبت شده و در حال بررسی است. نتیجهٔ بررسی را همکاران پشتیبانی در همین گفتگو اطلاع می‌دهند؛ نیازی به ارسال دوبارهٔ پیام نیست.',
@@ -1769,6 +1770,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.ticket.line_closed_by_customer': '🔒 {at} — تیکت را بستید.',
   'bot.ticket.line_closed_by_support': '🔒 {at} — پشتیبانی تیکت را بست.',
   'bot.ticket.line_reopened': '🔓 {at} — پشتیبانی تیکت را دوباره باز کرد.',
+  'bot.ticket.line_system': '{at} — رویداد تیکت.',
   'bot.ticket.line_escalated': '🧑‍💼 {at} — گفتگوی شما در تلگرام به پشتیبانی ارجاع شد.',
   'bot.ticket.attachment_marker': '📎 پیوست',
   'bot.ticket.reply_button': '✍️ ارسال پاسخ',

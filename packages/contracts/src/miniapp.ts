@@ -1112,6 +1112,10 @@ export const miniAppTicketDetailSchema = miniAppTicketSummarySchema.extend({
       createdAt: isoSchema,
     }),
   ),
+  /** Ordered positions before the ordinary message at the same index, for additive compatibility. */
+  systemUpdates: z
+    .array(z.object({ beforeMessage: z.number().int().nonnegative(), createdAt: isoSchema }))
+    .optional(),
 });
 export type MiniAppTicketDetail = z.infer<typeof miniAppTicketDetailSchema>;
 

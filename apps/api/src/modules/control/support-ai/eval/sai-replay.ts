@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve } from 'node:path';
 import { z } from 'zod';
+import { screenProviderText } from '../domain/provider-egress.js';
 import { c, ai, evalService, staff, type EvalLine, type EvalScenario } from './corpus.js';
 import type { EvalProvider } from './runner.js';
 import { runSaiTrial, type SaiConfigChoice, type SaiObserved } from './sai-runner.js';
@@ -148,6 +149,16 @@ export async function replayChats(
   config: SaiConfigChoice,
   provider: EvalProvider | null,
 ): Promise<ReplayReport> {
+  if (provider?.paid === true) {
+    for (const [index, chat] of chats.entries()) {
+      if (
+        screenProviderText(chat.id).detected ||
+        chat.lines.some(({ text }) => screenProviderText(text).detected)
+      ) {
+        throw new ReplayError(`chat #${String(index + 1)}: protected data detected in paid replay`);
+      }
+    }
+  }
   const rows: ReplayRow[] = [];
   for (const chat of chats) {
     const trial = await runSaiTrial(scenarioOfChat(chat), provider ?? PIPELINE_ONLY, {

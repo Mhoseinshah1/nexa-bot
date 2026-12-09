@@ -9416,6 +9416,12 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.support.ai_followup_invite',
+    description: 'Invites the customer to state an additional support question.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.support.ai_payment_status_line',
     description:
       'Phase 4 PR-3: one of the customer’s own latest payments, as the support AI reports it (payment_status): tracking code, amount, state and route, never a promise.',
@@ -14881,6 +14887,20 @@ export const TEMPLATES = [
         token: 'at',
         type: 'DATETIME',
         description: 'When it was reopened.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.ticket.line_system',
+    description: 'A ticket event whose type this installation does not yet display by name.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'at',
+        type: 'DATETIME',
+        description: 'When the event occurred.',
         required: true,
         repeatable: false,
       },

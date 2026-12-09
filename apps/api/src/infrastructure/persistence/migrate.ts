@@ -8,6 +8,7 @@ import {
   type MigrationVerdict,
 } from './migration-state.js';
 import { ensureOnlineIndexes } from './online-indexes.js';
+import { validateOnlineConstraints } from './online-constraints.js';
 import { MigrationPreflightError, preflightMigrations } from './preflight.js';
 import { backfillPublicCodes } from './public-code-backfill.js';
 import { ensureRowLevelSecurity } from './row-level-security.js';
@@ -37,6 +38,7 @@ export async function runMigrations(databaseUrl: string): Promise<void> {
   const handle = createDatabase(databaseUrl, 1);
   try {
     await migrate(handle.db, { migrationsFolder: migrationsFolder() });
+    await validateOnlineConstraints(handle);
     // Row-level security on every tenant table (ADR-0037), after the migrator for the
     // same reason as the indexes below: one ACCESS EXCLUSIVE lock per table, each in its
     // own short transaction under a lock_timeout, never two hundred of them held at once.
