@@ -194,6 +194,12 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sa_ticket_outcomes_reopened': 'بازگشایی‌شده یا دارای تیکت ادامه',
   'web.sa_ticket_outcomes_maturing': 'در بازهٔ مشاهده',
   'web.sa_ticket_outcomes_unknown': 'شواهد ناکافی',
+  'web.sa_business_feedback': 'بازخورد پاسخ خودکار در گفت‌وگوهای کسب‌وکار',
+  'web.sa_business_feedback_hint':
+    'شمارش مربوط به پیام‌های تحویل‌شده‌ای است که هر دو دکمهٔ بازخوردشان هنوز ثبت شده است.',
+  'web.sa_feedback_positive': 'بازخورد مثبت',
+  'web.sa_feedback_negative': 'بازخورد منفی',
+  'web.sa_feedback_offered': 'سؤال بازخورد تحویل‌شده',
   'web.sa_business_latency': 'زمان‌بندی پاسخ خودکار در گفت‌وگوهای کسب‌وکار',
   'web.sa_business_latency_hint':
     'کارهایی که در بازهٔ انتخاب‌شده ایجاد شدند، با داده‌های ثبت‌شده تا زمان گزارش.',

@@ -15,6 +15,7 @@ import {
   businessUnansweredSince,
   isNexaError,
   supportAnalyticsResponseSchema,
+  supportAiCallbackData,
   supportAutoOutcomeCountsOf,
   supportHandoffCountsOf,
   systemJobActor,
@@ -855,6 +856,75 @@ describe('TB10 — support polish against the database', () => {
       await article(tenantId, 'APPROVED', false);
       await article(tenantId, 'DRAFT', true);
     }
+
+    it('counts only retained satisfaction prompts actually delivered by the exact owned Business job', async () => {
+      const owned = await conversationIn(SEED_IDS.tenantA, SEED_IDS.botA1);
+      const foreign = await conversationIn(SEED_IDS.tenantB, SEED_IDS.botB1);
+      let messageId = 100;
+      async function sentPrompt(
+        tenantId: string,
+        threadId: string,
+        {
+          feedback,
+          delivered = true,
+          correctButtons = true,
+          epoch = 1,
+          date = inside,
+        }: {
+          feedback: 'UP' | 'DOWN' | null;
+          delivered?: boolean;
+          correctButtons?: boolean;
+          epoch?: number;
+          date?: Date;
+        },
+      ) {
+        const outbound = randomUUID();
+        const buttonsFor = correctButtons ? outbound : randomUUID();
+        const buttons = JSON.stringify([
+          [
+            { label: 'بله', url: null, callbackData: supportAiCallbackData('yes', buttonsFor) },
+            { label: 'خیر', url: null, callbackData: supportAiCallbackData('no', buttonsFor) },
+          ],
+        ]);
+        await ctx.container.database.db.execute(sql`
+          INSERT INTO business_outbound_messages
+            (id, tenant_id, conversation_id, origin, control_epoch, idempotency_key, request_hash,
+             state, body, buttons, feedback, telegram_message_id, resolved_at, created_at)
+          VALUES (${outbound}, ${tenantId}, ${threadId}, 'AUTO', ${epoch}, ${randomUUID()}, ${randomUUID()},
+                  ${delivered ? 'DELIVERED' : 'PENDING'}, 'fixture answer', ${buttons}::jsonb, ${feedback},
+                  ${delivered ? messageId++ : null}, ${delivered ? date.toISOString() : null}::timestamptz,
+                  ${date.toISOString()}::timestamptz)
+        `);
+        await ctx.container.database.db.execute(sql`
+          INSERT INTO support_ai_jobs
+            (id, tenant_id, conversation_id, kind, state, outcome, control_epoch, idempotency_key,
+             sent_outbound_id, created_at, ready_at, decision, trigger_telegram_message_id,
+             trigger_content_version, due_at)
+          VALUES (${randomUUID()}, ${tenantId}, ${threadId}, 'AUTO_DECISION', 'SENT', 'sent', 1,
+                  ${randomUUID()}, ${outbound}, ${date.toISOString()}::timestamptz, ${date.toISOString()}::timestamptz,
+                  'REPLY', 1, 1, ${date.toISOString()}::timestamptz)
+        `);
+      }
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP' });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'DOWN' });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: null });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: null, delivered: false });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP', correctButtons: false });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP', epoch: 2 });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP', date: atEnd });
+      await sentPrompt(SEED_IDS.tenantB, foreign, { feedback: 'DOWN' });
+      const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+      expect((await reader.read(tenantA, { start, end })).businessFeedback).toEqual({
+        offered: 3,
+        positive: 1,
+        negative: 1,
+      });
+      expect((await reader.read(tenantB, { start, end })).businessFeedback).toEqual({
+        offered: 1,
+        positive: 0,
+        negative: 1,
+      });
+    });
 
     it('counts each figure in [start, end), tenant by tenant', async () => {
       await seedTenant(SEED_IDS.tenantA, SEED_IDS.botA1);

@@ -321,6 +321,7 @@ function AnalyticsBody({
 
       {data.ticketOutcomes !== undefined && <TicketOutcomesCard data={data.ticketOutcomes} />}
       {data.businessLatency !== undefined && <BusinessLatencyCard data={data.businessLatency} />}
+      {data.businessFeedback !== undefined && <BusinessFeedbackCard data={data.businessFeedback} />}
       <ProviderRunsCard rows={data.providerRuns} />
       <AiFailuresCard rows={data.aiFailures} />
 
@@ -363,6 +364,24 @@ function TicketOutcomesCard({
           count,
           tone: outcome === 'CONFIRMED_RESOLVED_AI' ? 'ok' : 'info',
         }))}
+      />
+    </Card>
+  );
+}
+
+function BusinessFeedbackCard({
+  data,
+}: {
+  data: NonNullable<SupportAnalyticsResponse['businessFeedback']>;
+}) {
+  return (
+    <Card title={t('web.sa_business_feedback')} hint={t('web.sa_business_feedback_hint')}>
+      <KV
+        items={[
+          [t('web.sa_feedback_positive'), <Num key="positive" value={data.positive} />],
+          [t('web.sa_feedback_negative'), <Num key="negative" value={data.negative} />],
+          [t('web.sa_feedback_offered'), <Num key="offered" value={data.offered} />],
+        ]}
       />
     </Card>
   );

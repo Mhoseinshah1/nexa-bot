@@ -1,5 +1,9 @@
 import { sql } from 'drizzle-orm';
-import { SUPPORT_TICKET_OUTCOME_CLASSES, type SupportTicketOutcomeClass } from '@nexa/contracts';
+import {
+  SUPPORT_AI_CALLBACK_ACTIONS,
+  SUPPORT_TICKET_OUTCOME_CLASSES,
+  type SupportTicketOutcomeClass,
+} from '@nexa/contracts';
 import type {
   BusinessConversationState,
   BusinessHandoffReason,
@@ -94,6 +98,9 @@ export class DrizzleSupportAnalyticsReader {
       outbound_measured: number;
       outbound_p50: number | null;
       outbound_p95: number | null;
+      offered: number;
+      positive: number;
+      negative: number;
     }>(sql`
       WITH samples AS (
         SELECT (j.kind = 'AUTO_DECISION') AS queue_eligible,
@@ -102,7 +109,17 @@ export class DrizzleSupportAnalyticsReader {
                (j.kind = 'AUTO_DECISION' AND j.sent_outbound_id IS NOT NULL) AS outbound_eligible,
                CASE WHEN o.state = 'DELIVERED' AND o.telegram_message_id IS NOT NULL
                          AND o.resolved_at >= j.ready_at
-                    THEN extract(epoch FROM o.resolved_at - j.ready_at) * 1000 END AS outbound_ms
+                    THEN extract(epoch FROM o.resolved_at - j.ready_at) * 1000 END AS outbound_ms,
+               o.id AS outbound_id,
+               o.feedback,
+               (o.state = 'DELIVERED' AND o.telegram_message_id IS NOT NULL AND o.resolved_at IS NOT NULL
+                 AND o.control_epoch = j.control_epoch AND j.state = 'SENT' AND j.outcome = 'sent'
+                 AND o.buttons @> jsonb_build_array(jsonb_build_array(
+                   jsonb_build_object('callbackData', ${'sai:' + SUPPORT_AI_CALLBACK_ACTIONS.yes + ':'} || o.id::text)
+                 ))
+                 AND o.buttons @> jsonb_build_array(jsonb_build_array(
+                   jsonb_build_object('callbackData', ${'sai:' + SUPPORT_AI_CALLBACK_ACTIONS.no + ':'} || o.id::text)
+                 ))) AS feedback_offered
           FROM support_ai_jobs j
           LEFT JOIN business_outbound_messages o ON o.tenant_id = j.tenant_id
            AND o.id = j.sent_outbound_id AND o.conversation_id = j.conversation_id
@@ -117,7 +134,10 @@ export class DrizzleSupportAnalyticsReader {
              count(*) FILTER (WHERE outbound_eligible)::int AS outbound_eligible,
              count(outbound_ms)::int AS outbound_measured,
              percentile_cont(0.5) WITHIN GROUP (ORDER BY outbound_ms) AS outbound_p50,
-             percentile_cont(0.95) WITHIN GROUP (ORDER BY outbound_ms) AS outbound_p95
+             percentile_cont(0.95) WITHIN GROUP (ORDER BY outbound_ms) AS outbound_p95,
+             count(DISTINCT outbound_id) FILTER (WHERE feedback_offered)::int AS offered,
+             count(DISTINCT outbound_id) FILTER (WHERE feedback_offered AND feedback = 'UP')::int AS positive,
+             count(DISTINCT outbound_id) FILTER (WHERE feedback_offered AND feedback = 'DOWN')::int AS negative
         FROM samples`);
     const ticketOutcomes = await this.ticketOutcomes(q, tenantId, start, end);
     const runs = await rows<{
@@ -182,6 +202,11 @@ export class DrizzleSupportAnalyticsReader {
       ...(businessLatency === undefined
         ? {}
         : {
+            businessFeedback: {
+              offered: businessLatency.offered,
+              positive: businessLatency.positive,
+              negative: businessLatency.negative,
+            },
             businessLatency: {
               queue: {
                 eligible: businessLatency.queue_eligible,

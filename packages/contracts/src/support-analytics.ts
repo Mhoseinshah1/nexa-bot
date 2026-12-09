@@ -346,6 +346,8 @@ export const supportAnalyticsResponseSchema = z.object({
       outbound: supportLatencyDistributionSchema,
     })
     .optional(),
+  /** Delivered Business satisfaction prompts whose exact two callbacks are still retained. */
+  businessFeedback: z.object({ offered: count, positive: count, negative: count }).optional(),
   /**
    * `support_ai_runs` created in the window, by provider and outcome: one row per provider
    * CALL (a fallback is a second run). Latency percentiles are continuous (`percentile_cont`)
