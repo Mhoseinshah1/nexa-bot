@@ -490,6 +490,8 @@ export const supportLearningJobs = pgTable(
     outcome: text('outcome'),
     attempts: integer('attempts').notNull().default(0),
     claimedUntil: timestamptz('claimed_until'),
+    /** Exact tenant dispatch generation; null for an unleased job or an older worker. */
+    dispatchClaimToken: uuid('dispatch_claim_token'),
     candidateId: uuid('candidate_id'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),

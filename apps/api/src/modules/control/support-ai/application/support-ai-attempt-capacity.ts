@@ -16,6 +16,7 @@ import type { TransactionScope } from '../../../../infrastructure/persistence/un
 const leaseMs = 30_000;
 const dispatchLease = new AsyncLocalStorage<{
   readonly signal: AbortSignal;
+  readonly token: string;
   readonly lockForWrite: (tx: TransactionScope) => Promise<boolean>;
 }>();
 
@@ -29,6 +30,19 @@ export async function assistantDispatchCanWrite(tx: TransactionScope): Promise<b
     lease === undefined ||
     (!lease.signal.aborted && (await lease.lockForWrite(tx)) && !lease.signal.aborted)
   );
+}
+
+/**
+ * Managed claims use the tenant slot generation only after its durable owner is
+ * checked. An unmanaged caller keeps ordinary job expiry and cannot age out an
+ * earlier worker's claim.
+ */
+export async function assistantDispatchClaimToken(
+  tx: TransactionScope,
+): Promise<string | null | false> {
+  const lease = dispatchLease.getStore();
+  if (lease === undefined) return null;
+  return (await assistantDispatchCanWrite(tx)) ? lease.token : false;
 }
 
 export type CapacityAttempt<T> =
@@ -98,6 +112,7 @@ export class SupportAiAttemptCapacity {
         dispatchLease.run(
           {
             signal,
+            token: claims[0]!.claimToken,
             lockForWrite: async (tx) => {
               try {
                 const held = await this.slots.lockDispatch(scope, claims, tx);

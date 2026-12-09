@@ -54,7 +54,9 @@ import { resealRow, secretSlots } from './tenant-archive-secrets.js';
 
 // Keep the schema, clear transient choices, and retain only the fact that a proof
 // once existed. JSON null fails this reader's dispatch gate after a restore.
+const transientDispatchColumn = new Map([['dispatch_claim_token', 'NULL']] as const);
 const transientPaymentColumns = new Map([
+  ...transientDispatchColumn,
   ['payment_choice', 'NULL'],
   ['payment_dispatch_proof', 'JSON_NULL_IF_PRESENT'],
 ] as const);
@@ -249,7 +251,9 @@ export async function exportTenant(input: TenantExportInput): Promise<TenantArch
                 input.tenantId,
                 table === 'support_ai_jobs' || table === 'support_ai_ticket_jobs'
                   ? transientPaymentColumns
-                  : undefined,
+                  : table === 'support_learning_jobs'
+                    ? transientDispatchColumn
+                    : undefined,
               ),
               columns.length,
               async (rows) => {

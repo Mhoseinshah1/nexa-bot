@@ -1,4 +1,5 @@
-import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { assistantDispatchClaimToken } from '../../support-ai/application/support-ai-attempt-capacity.js';
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import {
   SUPPORT_LEARNING_MAX_SOURCES,
   portableKnowledgeMetadataSchema,
@@ -1134,7 +1135,11 @@ export class DrizzleSupportKnowledgeRepository {
     if (job.claimedUntil == null) return;
     await exec(this.db, tx)
       .update(supportLearningJobs)
-      .set({ claimedUntil: null, attempts: sql`${supportLearningJobs.attempts} - 1` })
+      .set({
+        claimedUntil: null,
+        dispatchClaimToken: null,
+        attempts: sql`${supportLearningJobs.attempts} - 1`,
+      })
       .where(
         and(
           eq(supportLearningJobs.tenantId, requireTenantId(scope)),
@@ -1205,13 +1210,18 @@ export class DrizzleSupportKnowledgeRepository {
     now: Date,
     leaseUntil: Date,
     limit: number,
-    tx?: unknown,
+    tx?: TransactionScope,
   ): Promise<readonly LearningJobRecord[]> {
     const tenantId = requireTenantId(scope);
+    const dispatchClaimToken = tx === undefined ? null : await assistantDispatchClaimToken(tx);
+    if (dispatchClaimToken === false) return [];
     const db = exec(this.db, tx);
     const free = or(
       isNull(supportLearningJobs.claimedUntil),
       lte(supportLearningJobs.claimedUntil, now),
+      dispatchClaimToken === null
+        ? undefined
+        : ne(supportLearningJobs.dispatchClaimToken, dispatchClaimToken),
     );
     const selected = await db
       .select({ id: supportLearningJobs.id })
@@ -1230,6 +1240,7 @@ export class DrizzleSupportKnowledgeRepository {
       .update(supportLearningJobs)
       .set({
         claimedUntil: leaseUntil,
+        dispatchClaimToken,
         attempts: sql`${supportLearningJobs.attempts} + 1`,
         updatedAt: now,
       })
@@ -1268,6 +1279,7 @@ export class DrizzleSupportKnowledgeRepository {
         outcome: result.outcome,
         candidateId: result.candidateId ?? null,
         claimedUntil: null,
+        dispatchClaimToken: null,
         updatedAt: result.now,
       })
       .where(

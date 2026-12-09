@@ -1,3 +1,4 @@
+import { assistantDispatchClaimToken } from '../application/support-ai-attempt-capacity.js';
 import {
   paymentDispatchProofCutoff,
   type PaymentDispatchProof,
@@ -566,6 +567,8 @@ export class DrizzleSupportAiTicketRepository {
     tx: TransactionScope,
   ): Promise<SupportAiTicketJobRecord | null> {
     const tenantId = requireTenantId(scope);
+    const dispatchClaimToken = await assistantDispatchClaimToken(tx);
+    if (dispatchClaimToken === false) return null;
     const db = tx.tx;
     // Serialise claim decisions in the tenant and channel, then read a fresh snapshot.
     // The per-thread lease remains visible even when the claimed job is superseded.
@@ -577,7 +580,15 @@ export class DrizzleSupportAiTicketRepository {
     if (lock?.held !== true) return null;
     const live = alias(supportAiTicketJobs, 'live_support_thread_claim');
     const free = and(
-      or(isNull(supportAiTicketJobs.claimedUntil), lte(supportAiTicketJobs.claimedUntil, now)),
+      or(
+        isNull(supportAiTicketJobs.claimedUntil),
+        lte(supportAiTicketJobs.claimedUntil, now),
+        // The current tenant slot is exclusive. A different recorded token
+        // belongs to a released or expired dispatch, even if its job lease is long.
+        dispatchClaimToken === null
+          ? undefined
+          : ne(supportAiTicketJobs.dispatchClaimToken, dispatchClaimToken),
+      ),
       lte(supportAiTicketJobs.dueAt, now),
     );
     const next = db
@@ -598,6 +609,12 @@ export class DrizzleSupportAiTicketRepository {
                   eq(live.ticketId, supportAiTicketJobs.ticketId),
                   ne(live.id, supportAiTicketJobs.id),
                   gt(live.claimedUntil, now),
+                  dispatchClaimToken === null
+                    ? undefined
+                    : or(
+                        isNull(live.dispatchClaimToken),
+                        eq(live.dispatchClaimToken, dispatchClaimToken),
+                      ),
                   // A superseded worker can still release its exact lease. A crash cannot
                   // make the next turn wait out the former job's full processing deadline.
                   or(
@@ -616,6 +633,7 @@ export class DrizzleSupportAiTicketRepository {
       .update(supportAiTicketJobs)
       .set({
         claimedUntil: leaseUntil,
+        dispatchClaimToken,
         attempts: sql`${supportAiTicketJobs.attempts} + 1`,
         firstClaimedAt: sql`case when ${supportAiTicketJobs.attempts} = 0 then ${now} else ${supportAiTicketJobs.firstClaimedAt} end`,
         updatedAt: now,
@@ -643,7 +661,7 @@ export class DrizzleSupportAiTicketRepository {
     const tenantId = requireTenantId(scope);
     await tx.tx
       .update(supportAiTicketJobs)
-      .set({ claimedUntil: null })
+      .set({ claimedUntil: null, dispatchClaimToken: null })
       .where(
         and(
           eq(supportAiTicketJobs.tenantId, tenantId),
@@ -670,6 +688,7 @@ export class DrizzleSupportAiTicketRepository {
       .update(supportAiTicketJobs)
       .set({
         claimedUntil: retryAt,
+        dispatchClaimToken: null,
         updatedAt: now,
         ...(unusedAttempt ? { attempts: sql`${supportAiTicketJobs.attempts} - 1` } : {}),
       })
@@ -709,6 +728,8 @@ export class DrizzleSupportAiTicketRepository {
         outcome: result.outcome,
         claimedUntil:
           result.outcome === 'dropped_coalesced' ? supportAiTicketJobs.claimedUntil : null,
+        dispatchClaimToken:
+          result.outcome === 'dropped_coalesced' ? supportAiTicketJobs.dispatchClaimToken : null,
         decision: decision?.decision ?? null,
         decidedAt: decision === null ? null : result.now,
         topic: decision?.topic ?? null,

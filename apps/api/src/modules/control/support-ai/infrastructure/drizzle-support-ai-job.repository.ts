@@ -1,3 +1,4 @@
+import { assistantDispatchClaimToken } from '../application/support-ai-attempt-capacity.js';
 import { alias } from 'drizzle-orm/pg-core';
 import {
   paymentDispatchProofCutoff,
@@ -976,6 +977,7 @@ export class DrizzleSupportAiJobRepository {
       .update(supportAiJobs)
       .set({
         claimedUntil: retryAt,
+        dispatchClaimToken: null,
         updatedAt: now,
         ...(unusedAttempt ? { attempts: sql`${supportAiJobs.attempts} - 1` } : {}),
       })
@@ -1210,6 +1212,8 @@ export class DrizzleSupportAiJobRepository {
         outcome: result.outcome,
         handoffReason: result.handoffReason ?? null,
         claimedUntil: result.outcome === 'dropped_coalesced' ? supportAiJobs.claimedUntil : null,
+        dispatchClaimToken:
+          result.outcome === 'dropped_coalesced' ? supportAiJobs.dispatchClaimToken : null,
         readyAt: decision === null ? null : result.now,
         ...(decision === null
           ? {}
@@ -1274,6 +1278,8 @@ export class DrizzleSupportAiJobRepository {
     tx: TransactionScope,
   ): Promise<SupportAiJobRecord | null> {
     const tenantId = requireTenantId(scope);
+    const dispatchClaimToken = await assistantDispatchClaimToken(tx);
+    if (dispatchClaimToken === false) return null;
     const db = tx.tx;
     // Serialise claim decisions in the tenant and channel, then read a fresh snapshot.
     // The per-thread lease remains visible even when the claimed job is superseded.
@@ -1285,7 +1291,15 @@ export class DrizzleSupportAiJobRepository {
     if (lock?.held !== true) return null;
     const live = alias(supportAiJobs, 'live_support_thread_claim');
     const free = and(
-      or(isNull(supportAiJobs.claimedUntil), lte(supportAiJobs.claimedUntil, now)),
+      or(
+        isNull(supportAiJobs.claimedUntil),
+        lte(supportAiJobs.claimedUntil, now),
+        // The current tenant slot is exclusive. A different recorded token
+        // belongs to a released or expired dispatch, even if its job lease is long.
+        dispatchClaimToken === null
+          ? undefined
+          : ne(supportAiJobs.dispatchClaimToken, dispatchClaimToken),
+      ),
       or(isNull(supportAiJobs.dueAt), lte(supportAiJobs.dueAt, now)),
     );
     const next = db
@@ -1307,6 +1321,12 @@ export class DrizzleSupportAiJobRepository {
                   eq(live.conversationId, supportAiJobs.conversationId),
                   ne(live.id, supportAiJobs.id),
                   gt(live.claimedUntil, now),
+                  dispatchClaimToken === null
+                    ? undefined
+                    : or(
+                        isNull(live.dispatchClaimToken),
+                        eq(live.dispatchClaimToken, dispatchClaimToken),
+                      ),
                   // A superseded worker can still release its exact lease. A crash cannot
                   // make the next turn wait out the former job's full processing deadline.
                   or(
@@ -1325,6 +1345,7 @@ export class DrizzleSupportAiJobRepository {
       .update(supportAiJobs)
       .set({
         claimedUntil: leaseUntil,
+        dispatchClaimToken,
         attempts: sql`${supportAiJobs.attempts} + 1`,
         firstClaimedAt: sql`case when ${supportAiJobs.attempts} = 0 then ${now} else ${supportAiJobs.firstClaimedAt} end`,
         updatedAt: now,
@@ -1354,7 +1375,7 @@ export class DrizzleSupportAiJobRepository {
     const tenantId = requireTenantId(scope);
     await tx.tx
       .update(supportAiJobs)
-      .set({ claimedUntil: null })
+      .set({ claimedUntil: null, dispatchClaimToken: null })
       .where(
         and(
           eq(supportAiJobs.tenantId, tenantId),
@@ -1426,6 +1447,7 @@ export class DrizzleSupportAiJobRepository {
         state: 'READY',
         readyAt: result.now,
         claimedUntil: null,
+        dispatchClaimToken: null,
         decision: result.decision.decision,
         topic: result.decision.topic,
         confidence: result.decision.confidence,
@@ -1476,6 +1498,7 @@ export class DrizzleSupportAiJobRepository {
         state: 'READY',
         readyAt: input.now,
         claimedUntil: null,
+        dispatchClaimToken: null,
         decision: 'HANDOFF',
         topic: 'OTHER',
         confidence: 'LOW',
@@ -1658,6 +1681,7 @@ export class DrizzleSupportAiJobRepository {
         failureCode: failureCode.slice(0, 200),
         failureClass,
         claimedUntil: null,
+        dispatchClaimToken: null,
         updatedAt: now,
       })
       .where(

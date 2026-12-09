@@ -598,6 +598,8 @@ export const supportAiJobs = pgTable(
     state: text('state').notNull().default('QUEUED'),
     attempts: integer('attempts').notNull().default(0),
     claimedUntil: timestamptz('claimed_until'),
+    /** Exact tenant dispatch generation; null for an unleased job or an older worker. */
+    dispatchClaimToken: uuid('dispatch_claim_token'),
     readyAt: timestamptz('ready_at'),
     failureCode: text('failure_code'),
     decision: text('decision'),
@@ -801,6 +803,8 @@ export const supportAiTicketJobs = pgTable(
     state: text('state').notNull().default('QUEUED'),
     attempts: integer('attempts').notNull().default(0),
     claimedUntil: timestamptz('claimed_until'),
+    /** Exact tenant dispatch generation; null for an unleased job or an older worker. */
+    dispatchClaimToken: uuid('dispatch_claim_token'),
     /** Not claimed before this instant (the settle delay). */
     dueAt: timestamptz('due_at').notNull(),
     /** First successful claim; null for jobs already claimed before timing was recorded. */

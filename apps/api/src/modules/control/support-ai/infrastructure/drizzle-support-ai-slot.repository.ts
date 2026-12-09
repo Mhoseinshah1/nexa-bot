@@ -42,18 +42,28 @@ export class DrizzleSupportAiSlotRepository {
         await tx.execute(sql`SET LOCAL statement_timeout = '250ms'`);
         return tx.execute(sql`
         WITH active(tenant_id) AS (SELECT unnest(ARRAY[${tenantList}])),
+        live_dispatch AS (
+          SELECT scope_key, claim_token FROM support_ai_slots
+          WHERE scope_kind = 'DISPATCH_TENANT' AND slot = 1
+            AND scope_key IN (SELECT tenant_id::text FROM active)
+            AND lease_until > statement_timestamp()
+        ),
         due AS (
           SELECT tenant_id, min(coalesce(due_at, created_at)) AS oldest
-          FROM support_ai_jobs JOIN active USING (tenant_id)
+          FROM support_ai_jobs AS work JOIN active USING (tenant_id)
+          LEFT JOIN live_dispatch AS live ON live.scope_key = work.tenant_id::text
           WHERE state = 'QUEUED' AND kind IN ('AUTO_DECISION', 'ASSIST_DRAFT')
             AND coalesce(due_at, created_at) <= statement_timestamp()
-            AND (claimed_until IS NULL OR claimed_until <= statement_timestamp())
+            AND (claimed_until IS NULL OR claimed_until <= statement_timestamp()
+              OR (work.dispatch_claim_token IS NOT NULL AND live.claim_token IS DISTINCT FROM work.dispatch_claim_token))
           GROUP BY tenant_id
           UNION ALL
           SELECT tenant_id, min(due_at)
-          FROM support_ai_ticket_jobs JOIN active USING (tenant_id)
+          FROM support_ai_ticket_jobs AS work JOIN active USING (tenant_id)
+          LEFT JOIN live_dispatch AS live ON live.scope_key = work.tenant_id::text
           WHERE state = 'QUEUED' AND due_at <= statement_timestamp()
-            AND (claimed_until IS NULL OR claimed_until <= statement_timestamp())
+            AND (claimed_until IS NULL OR claimed_until <= statement_timestamp()
+              OR (work.dispatch_claim_token IS NOT NULL AND live.claim_token IS DISTINCT FROM work.dispatch_claim_token))
           GROUP BY tenant_id
           ), waiting AS (
           SELECT tenant_id, min(oldest) AS oldest FROM due GROUP BY tenant_id
