@@ -859,11 +859,52 @@ export const supportAiTestResponseSchema = z.object({
 });
 export type SupportAiTestResponse = z.infer<typeof supportAiTestResponseSchema>;
 
+const modelPriceMicros = z
+  .string()
+  .regex(/^(?:0|[1-9][0-9]{0,18})$/u)
+  .refine((value) => value.length < 19 || (value.length === 19 && value <= '9223372036854775807'));
+const modelPriceRates = z.strictObject({
+  inputMicrosPerMillion: modelPriceMicros,
+  outputMicrosPerMillion: modelPriceMicros,
+  cachedInputMicrosPerMillion: modelPriceMicros.nullable(),
+  cacheWriteMicrosPerMillion: modelPriceMicros.nullable(),
+  cacheWriteFiveMinuteMicrosPerMillion: modelPriceMicros.nullable(),
+  cacheWriteOneHourMicrosPerMillion: modelPriceMicros.nullable(),
+});
+const supportAiModelPriceSchema = z.strictObject({
+  provider: z.enum(SUPPORT_AI_PROVIDERS),
+  model: supportAiProviderStepSchema.shape.model,
+  rates: modelPriceRates,
+  imageInputTokens: z.number().int().positive().max(2_147_483_647).nullable(),
+  audioMicrosPerMinute: modelPriceMicros.nullable(),
+  longPrompt: z
+    .strictObject({
+      thresholdTokens: z.number().int().positive().max(2_147_483_647),
+      rates: modelPriceRates,
+    })
+    .nullable(),
+});
+export const supportAiPricePutSchema = supportAiModelPriceSchema.extend({
+  effectiveFrom: z.iso.datetime().optional(),
+  idempotencyKey: supportAiControlRequestSchema.shape.idempotencyKey,
+});
+export const supportAiPriceViewSchema = supportAiModelPriceSchema.extend({
+  id: z.uuid(),
+  effectiveFrom: z.iso.datetime(),
+});
+export const supportAiPricesResponseSchema = z.strictObject({
+  rows: z.array(supportAiPriceViewSchema),
+});
+export type SupportAiPricePut = z.infer<typeof supportAiPricePutSchema>;
+export type SupportAiPriceView = z.infer<typeof supportAiPriceViewSchema>;
+export type SupportAiPricesResponse = z.infer<typeof supportAiPricesResponseSchema>;
+
 export const SUPPORT_AI_ROUTES = {
   config: '/support-ai/config',
   credential: (provider: string) => `/support-ai/credentials/${encodeURIComponent(provider)}`,
   test: (provider: string) => `/support-ai/credentials/${encodeURIComponent(provider)}/test`,
   usage: '/support-ai/usage',
+  prices: '/support-ai/prices',
 } as const;
 
 export const supportAiUsageQuerySchema = z.object({
