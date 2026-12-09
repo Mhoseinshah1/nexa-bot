@@ -35,7 +35,9 @@ import { readPaymentDispatchProof } from '../../../apps/api/src/modules/control/
 import { decodeCopyLine } from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-copy';
 import { exportTenant } from '../../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-export';
 import {
+  archiveCanonicalDigests,
   canonicalDigests,
+  openTenantArchive,
   compareArchiveHead,
   migrateScratchTo,
   TENANT_ARCHIVE_HEAD_NEWER_REASON,
@@ -157,6 +159,7 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
   let root: string;
   let engine: PostgresTenantArchiveEngine;
   let archivePath: string;
+  let paymentProofJobId: string;
   const targetName = `nexa_tarc_target_${randomBytes(4).toString('hex')}`;
   let target: { app: DatabaseHandle; owner: DatabaseHandle; cipher: SecretCipher; actor: string };
 
@@ -316,6 +319,7 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
 
   it('retains tenant job rows without exporting live support payment claims', async () => {
     const id = uuidv7Like();
+    paymentProofJobId = id;
     const marker = JSON.stringify({ synthetic: 'archive-live-payment-claim' });
     const seed = await owner.db.execute(sql`
       INSERT INTO support_ai_ticket_jobs (
@@ -582,7 +586,35 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
     // Identical row counts and canonical checksums, table by table.
     const source = await digestsOf(owner, HOSTED_1, world.api.container.cipher);
     const restored = await digestsOf(target.owner, HOSTED_1, target.cipher);
-    expect(restored).toEqual(source);
+    // The exported support job deliberately discards live choice authority. Verify its
+    // portable digest independently of the unredacted source, and keep the original
+    // source digests as the stronger oracle for every other table.
+    const opened = await openTenantArchive({
+      archivePath,
+      password: PASSWORD,
+      directory: join(root, 'restore-verify-proofs'),
+      sevenZip: SEVEN_ZIP,
+      limits: {
+        maxExtractedBytes: 64 * 1024 * 1024,
+        headroomBytes: 0,
+        freeBytes: async () => null,
+      },
+    });
+    const archiveDigests = await archiveCanonicalDigests(opened);
+    expect(archiveDigests.support_ai_ticket_jobs).toMatch(/^1:[a-f0-9]{64}$/u);
+    expect(restored).toEqual({
+      ...source,
+      support_ai_ticket_jobs: archiveDigests.support_ai_ticket_jobs,
+    });
+    const proof = await target.owner.db.execute(sql`
+      SELECT payment_choice IS NULL AS "choiceCleared",
+        payment_dispatch_proof IS NULL AS "sqlNull", payment_dispatch_proof::text AS "storedProof"
+      FROM support_ai_ticket_jobs WHERE tenant_id = ${HOSTED_1} AND id = ${paymentProofJobId}
+    `);
+    expect(proof.rows).toEqual([{ choiceCleared: true, sqlNull: false, storedProof: 'null' }]);
+    expect(
+      readPaymentDispatchProof(JSON.parse(String(proof.rows[0]?.['storedProof'])), false),
+    ).toEqual({ kind: 'INVALID' });
     // The source's unpublished messages (the suite runs no relay, so there are some) land
     // EXHAUSTED here, with the restore's reason: the target's relay never sends them.
     const pending = (
