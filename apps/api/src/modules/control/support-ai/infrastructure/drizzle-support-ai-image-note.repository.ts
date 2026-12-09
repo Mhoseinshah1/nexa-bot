@@ -1,10 +1,11 @@
 import {
   BUSINESS_MESSAGE_TEXT_RETENTION_DAYS,
+  SUPPORT_AI_SESSION_INACTIVITY_SECONDS,
   safeProviderToken,
   type SupportAiProvider,
   type TenantContext,
 } from '@nexa/contracts';
-import { and, desc, eq, gte, isNotNull, isNull, lt, lte } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, isNotNull, isNull, lt, lte, or } from 'drizzle-orm';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   businessMessages,
@@ -62,31 +63,38 @@ export class DrizzleSupportAiImageNoteRepository {
     origin: {
       readonly provider: SupportAiProvider;
       readonly model: string;
-      readonly controlEpoch?: number;
     },
     now: Date,
     tx: TransactionScope,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const model = safeProviderToken(origin.model);
-    if (model === null || !isValidatedImageNote(note)) return false;
-    if (origin.controlEpoch !== undefined) {
-      const [conversation] = await tx.tx
-        .select({ id: businessConversations.id })
-        .from(businessConversations)
-        .where(
-          and(
-            eq(businessConversations.tenantId, tenantId),
-            eq(businessConversations.id, conversationId),
-            eq(businessConversations.controlEpoch, origin.controlEpoch),
-            scope.botInstanceId === null
-              ? undefined
-              : eq(businessConversations.botInstanceId, scope.botInstanceId),
-          ),
-        )
-        .for('share');
-      if (conversation === undefined) return false;
-    }
+    const observed = note.observation;
+    if (
+      model === null ||
+      !isValidatedImageNote(note) ||
+      observed === undefined ||
+      observed.tenantId !== tenantId ||
+      observed.conversationId !== conversationId
+    )
+      return false;
+    const [conversation] = await tx.tx
+      .select({ id: businessConversations.id })
+      .from(businessConversations)
+      .where(
+        and(
+          eq(businessConversations.tenantId, tenantId),
+          eq(businessConversations.id, conversationId),
+          eq(businessConversations.controlEpoch, observed.controlEpoch),
+          eq(businessConversations.state, 'AI_ACTIVE'),
+          eq(businessConversations.customerId, observed.customerId),
+          scope.botInstanceId === null
+            ? undefined
+            : eq(businessConversations.botInstanceId, scope.botInstanceId),
+        ),
+      )
+      .for('share');
+    if (conversation === undefined) return false;
     const source = {
       conversationId,
       messageId: note.messageId,
@@ -98,20 +106,31 @@ export class DrizzleSupportAiImageNoteRepository {
       .where(visiblePhoto(tenantId, source, now))
       .for('update');
     if (photo === undefined) return false;
+    const table = supportAiImageNotes;
+    const description = {
+      controlEpoch: observed.controlEpoch,
+      note: note.text,
+      model,
+      provider: origin.provider,
+      createdAt: now,
+    };
     const stored = await tx.tx
-      .insert(supportAiImageNotes)
+      .insert(table)
       .values({
         tenantId,
         messageId: note.messageId,
         contentVersion: note.contentVersion,
-        controlEpoch: origin.controlEpoch ?? null,
-        note: note.text,
-        model,
-        provider: origin.provider,
-        createdAt: now,
+        ...description,
       })
-      .onConflictDoNothing()
-      .returning({ messageId: supportAiImageNotes.messageId });
+      .onConflictDoUpdate({
+        target: [table.tenantId, table.messageId],
+        set: description,
+        setWhere: and(
+          eq(table.contentVersion, note.contentVersion),
+          or(isNull(table.controlEpoch), lt(table.controlEpoch, observed.controlEpoch)),
+        ),
+      })
+      .returning({ messageId: table.messageId });
     return stored.length === 1;
   }
 
@@ -135,19 +154,23 @@ export class DrizzleSupportAiImageNoteRepository {
     const tenantId = requireTenantId(scope);
     const episode = supportTroubleshootingEpisodes;
     const [conversation] = await tx.tx
-      .select({ controlEpoch: businessConversations.controlEpoch })
+      .select({
+        controlEpoch: businessConversations.controlEpoch,
+        customerId: businessConversations.customerId,
+      })
       .from(businessConversations)
       .where(
         and(
           eq(businessConversations.tenantId, tenantId),
           eq(businessConversations.id, source.conversationId),
+          eq(businessConversations.state, 'AI_ACTIVE'),
           scope.botInstanceId === null
             ? undefined
             : eq(businessConversations.botInstanceId, scope.botInstanceId),
         ),
       )
       .for('share');
-    if (conversation === undefined) return null;
+    if (conversation?.customerId == null) return null;
     const [current] = await tx.tx
       .select({ openedAt: episode.openedAt, controlEpoch: episode.controlEpoch })
       .from(episode)
@@ -157,6 +180,12 @@ export class DrizzleSupportAiImageNoteRepository {
           eq(episode.conversationId, source.conversationId),
           eq(episode.id, proof.episodeId),
           eq(episode.controlEpoch, conversation.controlEpoch),
+          eq(episode.customerId, conversation.customerId),
+          gt(
+            episode.lastActivityAt,
+            new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
+          ),
+          lte(episode.lastActivityAt, now),
           isNull(episode.closedAt),
         ),
       )
@@ -242,6 +271,7 @@ export class DrizzleSupportAiImageNoteRepository {
                 eq(businessConversations.controlEpoch, reuse.controlEpoch),
                 eq(table.controlEpoch, reuse.controlEpoch),
                 gte(businessMessages.sentAt, reuse.openedAt),
+                gte(table.createdAt, reuse.openedAt),
                 lt(businessMessages.sentAt, reuse.targetAt),
                 lt(table.createdAt, reuse.targetAt),
               ),

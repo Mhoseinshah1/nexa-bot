@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { SUPPORT_AI_SESSION_INACTIVITY_SECONDS } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DrizzleUnitOfWork } from '../../apps/api/src/infrastructure/persistence/unit-of-work';
@@ -17,6 +18,7 @@ describe('screened Business image note storage', () => {
   let uow: DrizzleUnitOfWork;
   let messages: DrizzleBusinessMessageRepository;
   let conversationId: string;
+  let customer: string;
   let messageId: string;
   const repo = new DrizzleSupportAiImageNoteRepository();
   const model = { provider: 'OPENAI', model: 'synthetic-vision-model' } as const;
@@ -34,6 +36,7 @@ describe('screened Business image note storage', () => {
     await ctx.reset();
     conversationId = randomUUID();
     messageId = randomUUID();
+    customer = randomUUID();
     const connectionId = randomUUID();
     const db = ctx.container.database.db;
     await db.execute(sql`
@@ -44,11 +47,15 @@ describe('screened Business image note storage', () => {
               '501001', '501001', true, ARRAY['can_reply'], now(), now())
     `);
     await db.execute(sql`
+      INSERT INTO customers (id, tenant_id, telegram_user_id, status)
+      VALUES (${customer}, ${SEED_IDS.tenantA}, '791001', 'ACTIVE')
+    `);
+    await db.execute(sql`
       INSERT INTO business_conversations
         (id, tenant_id, bot_instance_id, owner_telegram_user_id, chat_id, connection_row_id,
-         peer_telegram_user_id, control_epoch)
+         peer_telegram_user_id, control_epoch, customer_id)
       VALUES (${conversationId}, ${SEED_IDS.tenantA}, ${SEED_IDS.botA1}, '501001',
-              '791001', ${connectionId}, '791001', 1)
+              '791001', ${connectionId}, '791001', 1, ${customer})
     `);
     await uow.run(tenantA, (tx) =>
       messages.insertIfAbsent(
@@ -70,10 +77,22 @@ describe('screened Business image note storage', () => {
   });
   afterAll(async () => ctx?.close());
 
-  function note(version = 1) {
+  function note(version = 1, controlEpoch = 1) {
     const [validated] = validateImageNotes(
       [{ ref: 'I1', text: content }],
-      [{ ref: 'I1', messageId, contentVersion: version }],
+      [
+        {
+          ref: 'I1',
+          messageId,
+          contentVersion: version,
+          observation: {
+            tenantId: SEED_IDS.tenantA,
+            conversationId,
+            customerId: customer,
+            controlEpoch,
+          },
+        },
+      ],
       [],
       ['v2rayNG'],
     );
@@ -137,25 +156,17 @@ describe('screened Business image note storage', () => {
 
   it('reuses only an older live note in the same epoch and re-screens against current protected values', async () => {
     const recorded = note();
-    expect(
-      await uow.run(tenantA, (tx) =>
-        repo.record(tenantA, conversationId, recorded, { ...model, controlEpoch: 1 }, now, tx),
-      ),
-    ).toBe(true);
     const current = new Date(now.getTime() + 5_000);
     const source = { conversationId, messageId, contentVersion: 1 };
     const db = ctx.container.database.db;
-    const customer = randomUUID();
     const epochOne = randomUUID();
     const targetAt = new Date(now.getTime() + 1_000);
     const proof = { episodeId: epochOne, targetMessageId: randomUUID(), targetVersion: 1 };
-    await db.execute(sql`
-      INSERT INTO customers (id, tenant_id, telegram_user_id, status)
-      VALUES (${customer}, ${SEED_IDS.tenantA}, '791001', 'ACTIVE')
-    `);
-    await db.execute(
-      sql`UPDATE business_conversations SET customer_id = ${customer} WHERE id = ${conversationId}`,
-    );
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.record(tenantA, conversationId, recorded, model, now, tx),
+      ),
+    ).toBe(true);
     const openEpisode = (id: string, epoch: number, openedAt: Date) =>
       db.execute(sql`
       INSERT INTO support_troubleshooting_episodes
@@ -193,13 +204,42 @@ describe('screened Business image note storage', () => {
     expect(reusablePriorImageDescription(prior!, [], [])).not.toContain('v2rayNG');
     expect(await readIn({ ...proof, targetMessageId: messageId })).toBeNull();
     expect(await readIn({ ...proof, targetVersion: 2 })).toBeNull();
+    const expired = new Date(current.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000);
     await db.execute(
-      sql`UPDATE business_conversations SET control_epoch = 2 WHERE id = ${conversationId}`,
+      sql`UPDATE support_troubleshooting_episodes SET last_activity_at = ${expired},
+          opened_at = ${expired} WHERE id = ${epochOne}`,
+    );
+    expect(await readIn(proof)).toBeNull();
+    await db.execute(
+      sql`UPDATE support_troubleshooting_episodes SET last_activity_at = ${targetAt},
+          opened_at = ${now} WHERE id = ${epochOne}`,
+    );
+    expect(await readIn(proof)).toMatchObject({ messageId });
+    const otherCustomer = randomUUID();
+    await db.execute(sql`
+      INSERT INTO customers (id, tenant_id, telegram_user_id, status)
+      VALUES (${otherCustomer}, ${SEED_IDS.tenantA}, '791002', 'ACTIVE')
+    `);
+    await db.execute(
+      sql`UPDATE business_conversations SET customer_id = ${otherCustomer}
+          WHERE id = ${conversationId}`,
+    );
+    expect(await readIn(proof)).toBeNull();
+    await db.execute(
+      sql`UPDATE business_conversations SET customer_id = ${customer}, control_epoch = 2
+          WHERE id = ${conversationId}`,
     );
     expect(await readIn(proof)).toBeNull();
     const second = randomUUID();
     await openEpisode(second, 2, now);
     expect(await readIn({ ...proof, episodeId: second })).toBeNull();
+    const recordIn = (observed: ValidatedImageNote, time: Date) =>
+      uow.run(tenantA, (tx) => repo.record(tenantA, conversationId, observed, model, time, tx));
+    const observedAgain = note(1, 2);
+    expect(await recordIn(recorded, now)).toBe(false);
+    expect(await recordIn(observedAgain, new Date(now.getTime() + 1))).toBe(true);
+    expect(await recordIn(observedAgain, new Date(now.getTime() + 2))).toBe(false);
+    expect(await readIn({ ...proof, episodeId: second })).toMatchObject({ messageId });
   });
 
   it('purges old versions and immediately removes the note when the original is deleted', async () => {
