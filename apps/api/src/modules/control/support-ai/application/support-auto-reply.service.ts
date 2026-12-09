@@ -207,7 +207,7 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
       proof.message.contentVersion <= proof.job.triggerContentVersion
     )
       return;
-    await this.onInbound(
+    await this.enqueueInbound(
       scope,
       {
         conversation,
@@ -217,6 +217,7 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
         now,
       },
       tx,
+      row.id,
     );
   }
 
@@ -256,16 +257,19 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
       : null;
   }
 
-  async onInbound(
+  onInbound(
     scope: ScopeContext,
-    input: {
-      readonly conversation: BusinessConversationRecord;
-      readonly telegramMessageId: number;
-      readonly contentVersion: number;
-      readonly edited: boolean;
-      readonly now: Date;
-    },
+    input: Parameters<InboundAutoTrigger['onInbound']>[1],
     tx: unknown,
+  ): Promise<void> {
+    return this.enqueueInbound(scope, input, tx);
+  }
+
+  private async enqueueInbound(
+    scope: ScopeContext,
+    input: Parameters<InboundAutoTrigger['onInbound']>[1],
+    tx: unknown,
+    readyOutboundId?: string,
   ): Promise<void> {
     const conversation = input.conversation;
     const { config } = await this.deps.configs.get(scope, tx);
@@ -304,6 +308,7 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
             epoch: conversation.controlEpoch,
             telegramMessageId: input.telegramMessageId,
             version: input.contentVersion,
+            readyOutboundId,
           },
           tx,
         );
