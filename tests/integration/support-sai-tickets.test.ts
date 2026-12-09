@@ -67,6 +67,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   let loop: AssistantLoop;
   let service: SupportTicketAiService;
   let outputs: Record<string, unknown>[];
+  let disableActionsOnGeneration: boolean;
   let calls: number;
   let builtFor: (string | null)[];
   let flags: AutoContextFlags;
@@ -275,6 +276,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       autoMinConfidence: 'MEDIUM',
     });
     outputs = [answer];
+    disableActionsOnGeneration = false;
     calls = 0;
     offset = 0;
     builtFor = [];
@@ -295,6 +297,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       chain: {
         generate: async () => {
           calls += 1;
+          if (disableActionsOnGeneration) tools = { ...tools, actions: false };
           const output = outputs[Math.min(calls - 1, outputs.length - 1)] ?? answer;
           const outcome: SupportAiOutcome = {
             outcome: 'OK',
@@ -1208,6 +1211,41 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     const [message] = await aiMessages(ticketId);
     expect(message?.body).toBeTruthy();
     expect(message?.body).not.toContain('RVW23456');
+  });
+
+  it('removes unsupported bank claims from an ordinary payment status in a ticket', async () => {
+    await enable();
+    await db().execute(sql`
+      INSERT INTO payments
+        (id, tenant_id, customer_id, method, state, amount, currency, reference, code)
+      VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId},
+              'MANUAL_TRANSFER', 'PENDING', 250000, 'IRT', 'ticket-recent-payment', 'RVW23456')
+    `);
+    const id = await run('وضعیت پرداخت با کد پیگیری RVW23456 چیست؟', {
+      ...answer,
+      topic: 'PAYMENT_STATUS',
+      replyText: 'بانک تأیید کرد و پول به حسابتان واریز شد. دوباره پرداخت کنید.',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    expect(await jobs(id)).toMatchObject([{ outcome: 'sent', tool_action: 'PAYMENT_STATUS' }]);
+    const [message] = await aiMessages(id);
+    expect(message?.body).toContain('RVW23456');
+    expect(message?.body).not.toMatch(/بانک تأیید کرد|دوباره پرداخت کنید/u);
+  });
+
+  it('does not post prepared payment facts in a ticket after actions are disabled during generation', async () => {
+    await enable();
+    disableActionsOnGeneration = true;
+    const id = await run('وضعیت پرداخت با کد پیگیری RVW23456 چیست؟', {
+      ...answer,
+      decision: 'ASK_CLARIFYING_QUESTION',
+      topic: 'OTHER',
+      replyText: 'آیا پرداخت را ثبت کردید؟',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    expect(await jobs(id)).toMatchObject([{ outcome: 'guard_handoff_topic' }]);
+    expect(await hold(id)).toMatchObject({ handoff_kind: 'HARD' });
+    expect(await aiMessages(id)).toEqual([]);
   });
 
   it('reports an exactly referenced refund and hides model commentary in a ticket', async () => {

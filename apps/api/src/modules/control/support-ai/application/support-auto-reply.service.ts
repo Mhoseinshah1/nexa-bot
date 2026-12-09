@@ -12,6 +12,8 @@ import {
   SUPPORT_AI_TEMPLATE_KEYS,
   SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS,
   BUSINESS_ESCALATION_SUMMARY_MAX,
+  BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY,
+  BUSINESS_MESSAGE_TEXT_MAX,
   supportAiCallbackData,
   type BusinessHandoffReason,
   type BusinessOutboundButton,
@@ -54,6 +56,7 @@ import {
   autoPreflight,
   autoRepeatedAdviceGuard,
   customerTextsSinceReply,
+  exactPaymentStatusClause,
   isClosingAcknowledgement,
   isReadOnlyRefundQuestion,
   moneyGuardWindow,
@@ -484,6 +487,12 @@ export class SupportAutoReplyService {
     }
     const money = autoMoneyGuard(moneyWindow, tools.actions);
     const readOnlyRefund = tools.actions && isReadOnlyRefundQuestion(trigger?.text ?? null);
+    if (!money.pass && tools.actions && context.linked && trigger?.kind === 'TEXT') {
+      const statusQuestion = exactPaymentStatusClause(trigger.text);
+      if (statusQuestion !== null && conversation.customerId !== null) {
+        return this.handOffMixedPayment(scope, job, conversation.customerId, statusQuestion, money);
+      }
+    }
     if (tools.actions && this.deps.tools !== undefined) {
       // Phase 4 PR-3 — a check-before-handoff waiting on this customer: the ONE question was
       // asked (any answer goes to a person, with it), or the delivered service's link was sent
@@ -1254,6 +1263,17 @@ export class SupportAutoReplyService {
       }
       let message = extra.message;
       if (extra.tool?.toolAction === 'PAYMENT_STATUS') {
+        if (!tools.actions) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('handoff_topic', 'HANDOFF_TOPIC'),
+            decision,
+            produced,
+            now,
+            tx,
+          );
+        }
         const customerId = conversation?.customerId ?? null;
         const money = autoMoneyGuard([trigger?.text ?? null], true);
         if (!money.pass) {
@@ -1312,10 +1332,7 @@ export class SupportAutoReplyService {
           scope,
           tools,
           {
-            reply:
-              paymentStatus?.selectionChanged || paymentStatus?.refundInquiry
-                ? ''
-                : decision.replyText,
+            reply: '',
             extra: fresh.extra,
             actionButton: null,
             feedback:
@@ -1326,7 +1343,7 @@ export class SupportAutoReplyService {
           },
           tx,
         );
-        if (refreshed === 'TOO_LONG') {
+        if (refreshed === null || refreshed === 'TOO_LONG') {
           return this.handOffChecked(
             scope,
             job,
@@ -1337,7 +1354,7 @@ export class SupportAutoReplyService {
             tx,
           );
         }
-        message = refreshed ?? undefined;
+        message = refreshed;
       }
       const queued = await this.deps.control.enqueueAutoSend(
         scope,
@@ -1829,6 +1846,62 @@ export class SupportAutoReplyService {
    * The handoff note always carries the Persian summary. Never a promise that money comes back,
    * never a credit, a re-provisioning or a cancellation: the AI only reads.
    */
+  private async handOffMixedPayment(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+    customerId: string,
+    statusQuestion: string,
+    failed: Extract<AutoVerdict, { pass: false }>,
+  ): Promise<AutoJobResult> {
+    return this.inJobTransaction(scope, job, undefined, async (tx, now) => {
+      const { config } = await this.deps.configs.get(scope, tx);
+      if (config.mode !== 'AUTO_REPLY_SAFE')
+        return this.finish(scope, job, 'dropped_mode', now, tx);
+      const conversation = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+      if (conversation === null || conversation.controlEpoch !== job.controlEpoch)
+        return this.finish(scope, job, 'dropped_epoch', now, tx);
+      if (conversation.state !== 'AI_ACTIVE')
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      const tools = await this.toolSettings(scope, tx);
+      const flags = await this.deps.facts.autoGuardFlags(scope, customerId, tx);
+      const { verdict, trigger } = await this.preflight(
+        scope,
+        job,
+        conversation.id,
+        config,
+        flags.customerBlocked,
+        now,
+        tx,
+      );
+      const facts =
+        tools.actions &&
+        verdict.pass &&
+        flags.identityLinked &&
+        conversation.customerId === customerId &&
+        trigger?.contentVersion === job.triggerContentVersion &&
+        exactPaymentStatusClause(trigger.text) === statusQuestion
+          ? await this.preparer.prepareOwnedStatusForHandoff(scope, customerId, statusQuestion, tx)
+          : null;
+      const note =
+        facts === null
+          ? null
+          : await this.render(scope, BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY, {}, tx);
+      const body = note === null || facts === null ? null : `${facts}\n${note}`;
+      return this.handOffChecked(scope, job, failed, null, null, now, tx, null, {
+        kind: 'HARD',
+        ...(facts === null
+          ? {}
+          : {
+              summary: facts.slice(0, BUSINESS_ESCALATION_SUMMARY_MAX),
+              toolAction: 'PAYMENT_STATUS',
+            }),
+        ...(body !== null && Array.from(body).length <= BUSINESS_MESSAGE_TEXT_MAX
+          ? { notice: { body, buttons: null } }
+          : {}),
+      });
+    });
+  }
+
   private async paymentCheck(
     scope: ScopeContext,
     job: SupportAiJobRecord,

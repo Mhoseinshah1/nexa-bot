@@ -693,6 +693,7 @@ export class SupportTicketAiService {
       const sentRows = epochJobs.filter(
         (row) => row.outcome === 'sent' || row.outcome === 'sent_clarifying',
       );
+      const actionsEnabled = (await this.toolSettings(scope, tx)).actions;
       const recheck: AutoVerdict = !preflight.pass
         ? preflight
         : autoDecisionGuards({
@@ -703,7 +704,7 @@ export class SupportTicketAiService {
             clarifyingStreak: clarifyingStreakOf(sentRows),
             otherStreak: otherStreakOf(sentRows),
             // The switch as it is NOW, read in this transaction.
-            actionsEnabled: (await this.toolSettings(scope, tx)).actions,
+            actionsEnabled,
           });
       if (!recheck.pass) {
         const failed =
@@ -733,6 +734,18 @@ export class SupportTicketAiService {
       }
       let currentBody = body;
       if (tool?.toolAction === 'PAYMENT_STATUS') {
+        if (!actionsEnabled) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('handoff_topic', 'HANDOFF_TOPIC'),
+            decision,
+            produced,
+            now,
+            tx,
+            { kind: 'HARD' },
+          );
+        }
         const money = autoMoneyGuard([trigger?.body ?? null], true);
         if (!money.pass) {
           return this.handOffChecked(scope, job, money, decision, produced, now, tx, {
@@ -783,10 +796,7 @@ export class SupportTicketAiService {
             { toolAction: 'PAYMENT_STATUS', kind: 'HARD' },
           );
         }
-        currentBody = bodyOf(
-          paymentStatus?.selectionChanged || paymentStatus?.refundInquiry ? '' : decision.replyText,
-          fresh,
-        );
+        currentBody = bodyOf('', fresh);
         if (Array.from(currentBody).length > TICKET_MESSAGE_MAX_LENGTH) {
           return this.handOffChecked(
             scope,

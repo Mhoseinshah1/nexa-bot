@@ -118,6 +118,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   let customerId: string;
   let panelId: string;
   let beforeFilesOnly: (() => Promise<void>) | undefined;
+  let disableActionsOnGeneration: boolean;
   let constrainedPool = false;
   let offset: number;
   let messageSeq = 100;
@@ -318,6 +319,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     tools = { actions: true, label: false, feedback: true };
     trialEligible = true;
     beforeFilesOnly = undefined;
+    disableActionsOnGeneration = false;
     references = { services: new Map(), catalogue: new Map() };
     contextJson = '{"services":[]}';
     flags = {
@@ -336,6 +338,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       chain: {
         generate: async () => {
           calls += 1;
+          if (disableActionsOnGeneration) tools = { ...tools, actions: false };
           const output = outputs[Math.min(calls - 1, outputs.length - 1)] ?? reply;
           const outcome: SupportAiOutcome = {
             outcome: 'OK',
@@ -1396,7 +1399,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       ...reply,
       topic: 'PAYMENT_STATUS',
       factRefs: [],
-      replyText: 'وضعیت پرداخت‌های اخیر شما:',
+      replyText: 'بانک تأیید کرد و پول به حسابتان واریز شد. دوباره پرداخت کنید.',
       action: { kind: 'PAYMENT_STATUS', target: '' },
     };
     const id = await turn('وضعیت پرداخت من چیه؟', status);
@@ -1408,6 +1411,24 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent[0]?.text).toContain('STA23456');
     expect(transport.sent[0]?.text).toContain('در حال بررسی');
     expect(transport.sent[0]?.text).not.toMatch(/برمی‌گرد|بازگشت وجه|عودت/u);
+    expect(transport.sent[0]?.text).not.toMatch(/بانک تأیید کرد|دوباره پرداخت کنید/u);
+  });
+
+  it('does not use a planned payment tool after actions are disabled during generation', async () => {
+    await payment({ state: 'PENDING', code: 'STA23456', signalled: true });
+    disableActionsOnGeneration = true;
+    const id = await turn('وضعیت پرداخت با کد پیگیری STA23456 چیست؟', {
+      ...reply,
+      decision: 'ASK_CLARIFYING_QUESTION',
+      topic: 'OTHER',
+      factRefs: [],
+      replyText: 'آیا پرداخت را ثبت کردید؟',
+      action: { kind: 'PAYMENT_STATUS', target: '' },
+    });
+    expect(await outcomes(id)).toEqual(['guard_handoff_topic']);
+    await deliver();
+    expect(transport.sent[0]?.text).not.toContain('STA23456');
+    expect(transport.sent[0]?.text).not.toContain('آیا پرداخت را ثبت کردید');
   });
 
   it('reports only the explicitly referenced payment on a read-only status request', async () => {
@@ -1584,6 +1605,26 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(await outcomes(id)).toEqual(['guard_handoff_topic']);
     expect((await conversation(id)).handoffKind).toBe('HARD');
     expect(calls).toBe(0);
+  });
+
+  it('keeps a mixed refund actionable and sends only the exact owned refund facts', async () => {
+    const service = await liveService();
+    const paymentId = await payment({
+      state: 'CONFIRMED',
+      orderId: service.orderId,
+      code: 'RFD23456',
+    });
+    await recordRefund(paymentId, service.orderId);
+    const id = await turn('وضعیت بازپرداخت با کد پیگیری پرداخت: RFD23456 چیست؟ پولم را پس بدید.');
+    expect(await outcomes(id)).toEqual(['guard_handoff_topic']);
+    expect((await conversation(id)).handoffKind).toBe('HARD');
+    expect(calls).toBe(0);
+    await deliver();
+    expect(transport.sent).toHaveLength(1);
+    expect(transport.sent[0]?.text).toContain('در انتظار پردازش بیرون از نکسا');
+    expect(transport.sent[0]?.text).toContain('7,000');
+    expect(transport.sent[0]?.text).not.toContain(service.url);
+    expect((await lastEscalation(id))?.summary).toContain('RFD23456');
   });
 
   it('tools off: the same payment-status question hands off as before', async () => {

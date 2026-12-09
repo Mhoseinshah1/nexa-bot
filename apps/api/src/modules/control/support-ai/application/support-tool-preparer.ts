@@ -306,6 +306,30 @@ export class SupportToolPreparer {
     };
   }
 
+  /** An owned exact-match status only, rechecked under the finance reader's locks. */
+  async prepareOwnedStatusForHandoff(
+    scope: ScopeContext,
+    customerId: string,
+    statusQuestion: string,
+    tx: TransactionScope,
+  ): Promise<string | null> {
+    const selection = paymentReferencesFrom(statusQuestion);
+    if (selection.codes.length !== 1) return null;
+    const [candidate] = await this.paymentsForSelection(scope, customerId, selection, tx);
+    if (candidate === undefined) return null;
+    const confirmed = await this.preparePaymentStatus(
+      scope,
+      customerId,
+      statusQuestion,
+      tx,
+      candidate.paymentId,
+    );
+    return confirmed?.paymentStatus?.paymentId === candidate.paymentId &&
+      !confirmed.paymentStatus.selectionChanged
+      ? confirmed.extra
+      : null;
+  }
+
   /** A supplied reference never falls back to another payment or to a recent list. */
   async paymentsForSelection(
     scope: ScopeContext,
