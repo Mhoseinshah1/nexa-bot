@@ -5,6 +5,7 @@ import { DrizzleUnitOfWork } from '../../apps/api/src/infrastructure/persistence
 import { UNGATED } from '../../apps/api/src/infrastructure/persistence/write-gate';
 import { DrizzleBusinessMessageRepository } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/drizzle-business-conversation.repository';
 import {
+  reusablePriorImageDescription,
   validateImageNotes,
   type ValidatedImageNote,
 } from '../../apps/api/src/modules/control/support-ai/domain/image-notes';
@@ -132,6 +133,32 @@ describe('screened Business image note storage', () => {
       ),
     ).toBeNull();
     expect(await read(2)).toBeNull();
+  });
+
+  it('reuses only an older live note in the same epoch and re-screens against current protected values', async () => {
+    const recorded = note();
+    expect(
+      await uow.run(tenantA, (tx) =>
+        repo.record(tenantA, conversationId, recorded, model, now, tx),
+      ),
+    ).toBe(true);
+    const current = new Date(now.getTime() + 5_000);
+    const source = { conversationId, messageId, contentVersion: 1 };
+    const window = {
+      openedAt: new Date(now.getTime() - 5_000),
+      sourceTurnAt: new Date(now.getTime() + 1_000),
+      controlEpoch: 1,
+    };
+    const readIn = (reuse: typeof window) =>
+      uow.run(tenantA, (tx) => repo.read(tenantA, source, current, tx, reuse));
+    const prior = await readIn(window);
+    expect(prior).toMatchObject({ messageId, contentVersion: 1 });
+    expect(reusablePriorImageDescription(prior!, [])).toMatch(/untrusted descriptive data.*403/u);
+    expect(reusablePriorImageDescription(prior!, ['v2rayNG'])).toBeNull();
+    expect(await readIn({ ...window, controlEpoch: 2 })).toBeNull();
+    expect(await readIn({ ...window, sourceTurnAt: now })).toBeNull();
+    expect(await readIn({ ...window, openedAt: new Date(now.getTime() + 1) })).toBeNull();
+    expect(await readIn({ ...window, sourceTurnAt: new Date(current.getTime() + 1) })).toBeNull();
   });
 
   it('purges old versions and immediately removes the note when the original is deleted', async () => {

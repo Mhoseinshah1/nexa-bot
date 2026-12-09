@@ -4,10 +4,11 @@ import {
   type SupportAiProvider,
   type TenantContext,
 } from '@nexa/contracts';
-import { and, eq, gte, isNotNull, isNull, lte } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, isNull, lt, lte } from 'drizzle-orm';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   businessMessages,
+  businessConversations,
   supportAiImageNotes,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
@@ -24,6 +25,13 @@ interface SourceImage {
   readonly conversationId: string;
   readonly messageId: string;
   readonly contentVersion: number;
+}
+
+interface ImageReuseWindow {
+  readonly controlEpoch: number;
+  readonly openedAt: Date;
+  /** The newest distinct customer turn, which must occur after the note was made. */
+  readonly sourceTurnAt: Date;
 }
 
 function visiblePhoto(tenantId: string, source: SourceImage, now: Date) {
@@ -90,8 +98,11 @@ export class DrizzleSupportAiImageNoteRepository {
     source: SourceImage,
     now: Date,
     tx: TransactionScope,
+    reuse?: ImageReuseWindow,
   ): Promise<ImageNoteDescription | null> {
     const tenantId = requireTenantId(scope);
+    if (reuse !== undefined && !(reuse.openedAt < reuse.sourceTurnAt && reuse.sourceTurnAt <= now))
+      return null;
     const table = supportAiImageNotes;
     const [note] = await tx.tx
       .select({
@@ -108,7 +119,29 @@ export class DrizzleSupportAiImageNoteRepository {
           eq(businessMessages.contentVersion, table.contentVersion),
         ),
       )
-      .where(visiblePhoto(tenantId, source, now));
+      .innerJoin(
+        businessConversations,
+        and(
+          eq(businessConversations.tenantId, table.tenantId),
+          eq(businessConversations.id, businessMessages.conversationId),
+        ),
+      )
+      .where(
+        and(
+          visiblePhoto(tenantId, source, now),
+          scope.botInstanceId === null
+            ? undefined
+            : eq(businessConversations.botInstanceId, scope.botInstanceId),
+          reuse === undefined
+            ? undefined
+            : and(
+                eq(businessConversations.controlEpoch, reuse.controlEpoch),
+                gte(businessMessages.sentAt, reuse.openedAt),
+                lt(businessMessages.sentAt, reuse.sourceTurnAt),
+                lt(table.createdAt, reuse.sourceTurnAt),
+              ),
+        ),
+      );
     return note ?? null;
   }
 }
