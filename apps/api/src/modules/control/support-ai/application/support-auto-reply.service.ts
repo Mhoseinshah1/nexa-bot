@@ -989,8 +989,28 @@ export class SupportAutoReplyService {
         ? null
         : reusablePriorImageDescription(note, context.protectedValues?.() ?? [], []);
     };
+    // The image the reply would be about must be SEEN, or nobody answers it automatically.
+    const required = [
+      ...(trigger !== null && trigger.kind === 'PHOTO' ? [trigger.id] : []),
+      ...(plan.latestInboundImageId === null ? [] : [plan.latestInboundImageId]),
+    ];
+    if (trigger?.kind === 'TEXT' && refersToPriorSupportImage(trigger.text)) {
+      const recentPhoto = currentVisionEpisode(transcript).findLast(
+        (line) =>
+          line.origin === 'INBOUND' &&
+          line.kind === 'PHOTO' &&
+          line.sentAt < trigger.sentAt &&
+          trigger.sentAt.getTime() - line.sentAt.getTime() <
+            SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000,
+      );
+      if (recentPhoto === undefined) {
+        return this.handOff(scope, job, fail('content', 'UNSUPPORTED_CONTENT'), null, null);
+      }
+      required.push(recentPhoto.id);
+    }
     if (photoScope !== null && target !== null) {
-      const candidates = new Set(plan.fetch);
+      // An explicit recheck requires fresh sight of the source image.
+      const candidates = new Set(plan.fetch.filter((id) => !required.includes(id)));
       if (candidates.size > 0) {
         await this.deps.uow.run(scope, async (tx) => {
           for (const line of transcript) {
@@ -1030,25 +1050,6 @@ export class SupportAutoReplyService {
           });
         }
       } else skipped.set(messageId, load.reason);
-    }
-    // The image the reply would be about must be SEEN, or nobody answers it automatically.
-    const required = [
-      ...(trigger !== null && trigger.kind === 'PHOTO' ? [trigger.id] : []),
-      ...(plan.latestInboundImageId === null ? [] : [plan.latestInboundImageId]),
-    ];
-    if (trigger?.kind === 'TEXT' && refersToPriorSupportImage(trigger.text)) {
-      const recentPhoto = currentVisionEpisode(transcript).findLast(
-        (line) =>
-          line.origin === 'INBOUND' &&
-          line.kind === 'PHOTO' &&
-          line.sentAt < trigger.sentAt &&
-          trigger.sentAt.getTime() - line.sentAt.getTime() <
-            SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000,
-      );
-      if (recentPhoto === undefined) {
-        return this.handOff(scope, job, fail('content', 'UNSUPPORTED_CONTENT'), null, null);
-      }
-      required.push(recentPhoto.id);
     }
     const unseen = autoImageGuard({ required, loaded: new Set(loaded.keys()) });
     if (!unseen.pass) {
