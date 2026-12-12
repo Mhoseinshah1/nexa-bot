@@ -405,6 +405,16 @@ jobs:
           REPO: ${{ github.repository }}
         run: bash scripts/release-installer-assets.sh build "$TAG" "$REPO" "$SHA" release-assets
 
+      # On dispatch the requested tag can predate the workflow's verifier.
+      - name: Check out verification code from the workflow commit
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-workflow-tools
+          sparse-checkout: scripts/release-verify-assets.sh
+          sparse-checkout-cone-mode: false
+
       - name: Require the tag to still name the gate SHA
         # Before the attestation: a tag that moved leaves no attestation behind.
         env:
@@ -453,15 +463,20 @@ jobs:
           # release and never replace an existing asset, even on a draft.
           lookup="$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" |
             jq -s -r --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] |
-              if length == 0 then "absent" elif length == 1 and .[0].draft == true then "draft" else "refuse" end')"
+              if length == 0 then "absent" elif length == 1 and .[0].draft == true and .[0].assets == [] then "draft" else "refuse" end')"
           case "$lookup" in
             draft) gh release upload "$TAG" "${assets[@]}" ;;
             absent)
               notes="$(printf 'Install on a fresh Ubuntu 22.04 or 24.04 server (bash):\n\n```\ncurl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --remote-name-all https://github.com/%s/releases/download/%s/install.sh{,.sha256} && sha256sum -c install.sh.sha256 && sudo bash install.sh\n```\n\nSee docs/deployment.md.\n' "$GH_REPO" "$TAG")"
               gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes "$notes" "${assets[@]}"
               ;;
-            *) printf 'refusing to change assets for a published or ambiguous release %s.\n' "$TAG" >&2; exit 1 ;;
+            *) printf 'refusing to change assets for a published or ambiguous release, or a draft that has assets (%s).\n' "$TAG" >&2; exit 1 ;;
           esac
+          source release-workflow-tools/scripts/release-verify-assets.sh
+          draft="$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" |
+            jq -s -e -c --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] |
+              if length == 1 then .[0] else error("expected one release draft") end')"
+          verify_release_assets "$draft" draft
           object="$(gh api "repos/${GH_REPO}/git/ref/tags/${TAG}" --jq '.object.type + " " + .object.sha')"
           while [ "${object%% *}" = "tag" ]; do
             object="$(gh api "repos/${GH_REPO}/git/tags/${object#* }" --jq '.object.type + " " + .object.sha')"
@@ -472,8 +487,28 @@ jobs:
           fi
           gh release edit "$TAG" --tag "$TAG" --verify-tag --draft=false
 
+      - name: Verify the published immutable release and asset digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          source release-workflow-tools/scripts/release-verify-assets.sh
+          release="$(gh api "repos/${GH_REPO}/releases/tags/${TAG}")"
+          verify_release_assets "$release" published
+          object="$(gh api "repos/${GH_REPO}/git/ref/tags/${TAG}" --jq '.object.type + " " + .object.sha')"
+          while [ "${object%% *}" = "tag" ]; do
+            object="$(gh api "repos/${GH_REPO}/git/tags/${object#* }" --jq '.object.type + " " + .object.sha')"
+          done
+          if [ "$object" != "commit ${SHA}" ]; then
+            printf 'published tag %s does not point to the verified commit.\n' "$TAG" >&2
+            exit 1
+          fi
+
           {
             printf '### Installer for %s\n\n```\n' "$TAG"
-            (cd release-assets && sha256sum install.sh "nexa-deploy-${TAG}.tar.gz")
+            (cd release-assets && sha256sum install.sh install.sh.sha256 "nexa-deploy-${TAG}.tar.gz")
             printf '```\n'
           } >>"$GITHUB_STEP_SUMMARY"

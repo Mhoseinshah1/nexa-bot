@@ -3180,10 +3180,10 @@ For a GitHub-immutable release, a repository administrator must confirm
 **Enable release immutability** in the repository's settings before pushing
 the release tag. The workflow token cannot read this administration setting.
 Release notes can be prepared in a GitHub draft for the version. Leave that draft
-unpublished so the installer job can attach the attested files and publish it
-together with the assets. The workflow refuses existing published releases and
-never overwrites a release asset. After publication, verify the release API
-reports `immutable: true` before advertising the release as immutable.
+unpublished and without attachments. The installer job compares the three draft
+asset digests with its local files before publication. After GitHub freezes the
+release, the job verifies `immutable: true`, those three digests and the exact
+tag commit again. It refuses to modify an existing published release.
 
 A `pull_request` run does **not** satisfy the gate, even a green one for the same
 SHA: it tested `refs/pull/N/merge`, the commit merged into its base, not the

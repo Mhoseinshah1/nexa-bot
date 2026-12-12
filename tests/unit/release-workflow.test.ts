@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -34,6 +35,14 @@ describe('the release workflow', () => {
     const needs = workflow.jobs[job]?.needs;
     return needs === undefined ? [] : Array.isArray(needs) ? needs : [needs];
   };
+  const assetVerifier = join(__dirname, '../../scripts/release-verify-assets.sh');
+  const tag = 'v1.8.0';
+  const releaseAssets = () =>
+    ['install.sh', 'install.sh.sha256', `nexa-deploy-${tag}.tar.gz`].map((name) => ({
+      name,
+      state: 'uploaded',
+      digest: `sha256:${createHash('sha256').digest('hex')}`,
+    }));
 
   it('publishes only after the gate job', () => {
     // The gate proves the exact source commit passed CI and that the version
@@ -59,11 +68,15 @@ describe('the release workflow', () => {
     ['published', 1],
     ['unavailable', 1],
     ['moved', 1],
+    ['unverified-assets', 1],
+    ['staging-mismatch', 1],
   ])('publishes the installer only after staging assets (%s)', (scenario, status) => {
     const attach = workflow.jobs.installer?.steps.find(
       ({ name }) => name === 'Attach the assets to the release',
     )?.run;
     expect(attach).toBeDefined();
+    const assets = releaseAssets();
+    if (scenario === 'staging-mismatch') assets[0]!.digest = 'sha256:wrong';
     // Use real files and shell control flow with a fake CLI that never accesses GitHub.
     const result = spawnSync(
       'bash',
@@ -72,17 +85,23 @@ describe('the release workflow', () => {
         `scratch="$(mktemp -d)"
         trap 'rm -rf "$scratch"' EXIT
         cd "$scratch"
-        mkdir release-assets
+        mkdir -p release-assets release-workflow-tools/scripts
+        cp "$VERIFY_SCRIPT" release-workflow-tools/scripts/release-verify-assets.sh
         touch release-assets/install.sh release-assets/install.sh.sha256 "release-assets/nexa-deploy-$TAG.tar.gz"
-        sha256sum() { :; }
         gh() {
+          if [[ "$2" == --paginate && -f staged ]]; then
+            printf '%s\\n' "$STAGED_RELEASE"
+            return
+          fi
           case "$2:$SCENARIO" in
-            --paginate:draft|--paginate:moved) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":true}]" ;;
+            --paginate:draft|--paginate:moved|--paginate:staging-mismatch) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":true,\\"assets\\":[]}]" ;;
+            --paginate:unverified-assets) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":true,\\"assets\\":[{}]}]" ;;
             --paginate:published) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":false}]" ;;
             --paginate:absent) printf '%s\\n' '[]' ;;
             --paginate:unavailable) printf '%s\\n' 'upstream unavailable' >&2; return 1 ;;
             repos/*/git/ref/tags/*:moved) printf '%s\\n' 'commit other' ;;
             repos/*/git/ref/tags/*:*) printf 'commit %s\\n' "$SHA" ;;
+            upload:*|create:*) touch staged; printf '%s\\n' "$2" >&2 ;;
             *) printf '%s\\n' "$2" >&2 ;;
           esac
         }
@@ -92,17 +111,19 @@ describe('the release workflow', () => {
         encoding: 'utf8',
         env: {
           ...process.env,
-          TAG: 'v1.8.0',
+          TAG: tag,
           SHA: 'verified',
           GH_REPO: 'example/nexa',
           GITHUB_STEP_SUMMARY: '/dev/null',
           SCENARIO: scenario,
+          VERIFY_SCRIPT: assetVerifier,
+          STAGED_RELEASE: JSON.stringify([{ tag_name: tag, draft: true, assets }]),
         },
       },
     );
     expect(result.status).toBe(status);
     expect(result.stderr.match(/^(?:upload|create|edit)$/gmu) ?? []).toEqual(
-      scenario === 'moved'
+      scenario === 'moved' || scenario === 'staging-mismatch'
         ? ['upload']
         : status !== 0
           ? []
@@ -119,6 +140,68 @@ describe('the release workflow', () => {
     // The gate reads workflow runs; that is the whole reason it exists.
     expect(workflow.jobs.gate?.permissions?.actions).toBe('read');
   });
+
+  it.each([
+    'verified',
+    'mutable',
+    'extra digest',
+    'wrong digest',
+    'missing checksum',
+    'wrong tag',
+    'still draft',
+    'moved commit',
+  ])(
+    'verifies GitHub immutable release assets with a real checksum calculation (%s)',
+    (scenario) => {
+      const step = workflow.jobs.installer?.steps.find(
+        ({ name }) => name === 'Verify the published immutable release and asset digests',
+      );
+      expect(step?.run).toBeDefined();
+      const assets = releaseAssets();
+      if (scenario === 'extra digest') assets.push({ ...assets[0]! });
+      if (scenario === 'wrong digest') assets[0]!.digest = 'sha256:wrong';
+      if (scenario === 'missing checksum') assets.splice(1, 1);
+      const release = JSON.stringify({
+        tag_name: scenario === 'wrong tag' ? 'v1.8.1' : tag,
+        draft: scenario === 'still draft',
+        immutable: scenario !== 'mutable',
+        assets,
+      });
+      const result = spawnSync(
+        'bash',
+        [
+          '-c',
+          `scratch="$(mktemp -d)"
+        trap 'rm -rf "$scratch"' EXIT
+        cd "$scratch"
+        mkdir -p release-assets release-workflow-tools/scripts
+        cp "$VERIFY_SCRIPT" release-workflow-tools/scripts/release-verify-assets.sh
+        touch release-assets/install.sh release-assets/install.sh.sha256 "release-assets/nexa-deploy-$TAG.tar.gz"
+        gh() {
+          case "$2" in
+            repos/*/git/ref/tags/*) printf 'commit %s\\n' "$TAG_COMMIT" ;;
+            *) printf '%s\\n' "$RELEASE_RESPONSE" ;;
+          esac
+        }
+        ${step?.run ?? ''}`,
+        ],
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            TAG: tag,
+            SHA: 'verified',
+            TAG_COMMIT: scenario === 'moved commit' ? 'other' : 'verified',
+            GH_REPO: 'example/nexa',
+            VERIFY_SCRIPT: assetVerifier,
+            RELEASE_RESPONSE: release,
+            GITHUB_STEP_SUMMARY: '/dev/null',
+          },
+        },
+      );
+      expect(result.status).toBe(scenario === 'verified' ? 0 : 1);
+    },
+  );
 
   it('requires a SUCCESSFUL run of the authoritative workflow for the exact SHA', () => {
     // The decision itself lives in scripts/release-ci-gate.mjs and is tested
@@ -302,6 +385,15 @@ describe('the release workflow', () => {
     const checkout = steps.find((s) => s.uses?.startsWith('actions/checkout'));
     expect(checkout?.with?.ref).toBe('${{ needs.gate.outputs.sha }}');
     expect(checkout?.with?.['persist-credentials']).toBe(false);
+    const verifierCheckout = steps.find(
+      ({ name }) => name === 'Check out verification code from the workflow commit',
+    );
+    expect(verifierCheckout?.with).toMatchObject({
+      ref: '${{ github.workflow_sha }}',
+      'persist-credentials': false,
+      path: 'release-workflow-tools',
+      'sparse-checkout': 'scripts/release-verify-assets.sh',
+    });
 
     const build = steps.findIndex((s) => s.name === 'Build the installer assets');
     expect(build, 'no build step').toBeGreaterThan(-1);
@@ -334,7 +426,9 @@ describe('the release workflow', () => {
       expect(run, `${asset} is not attached`).toContain(asset);
     }
     // Both paths stage the files on a draft. The owner can pre-populate its notes.
-    expect(run).toContain('elif length == 1 and .[0].draft == true then "draft"');
+    expect(run).toContain(
+      'elif length == 1 and .[0].draft == true and .[0].assets == [] then "draft"',
+    );
     expect(run).toContain('gh release upload "$TAG" "${assets[@]}"');
     expect(run).not.toContain('--clobber');
     expect(run).toMatch(/gh release create "\$TAG" --draft --verify-tag [^\n]*"\$\{assets\[@\]\}"/);
