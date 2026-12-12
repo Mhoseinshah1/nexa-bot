@@ -31,6 +31,7 @@ import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/contro
 import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
 import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
 import { TelegramSupportImageSource } from '../../apps/api/src/modules/control/support-ai/infrastructure/telegram-support-image-source';
+import type { TicketSupportPhotoIdentity } from '../../apps/api/src/modules/control/support-ai/application/ports';
 import { encodeRgbPng } from '../../apps/api/src/infrastructure/qr/png-codec';
 import {
   DrizzleSupportAiToolReader,
@@ -1288,7 +1289,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(await ctx.applicationDatabase.scopeEnforcement()).toBe('enforcing');
     const repo = new DrizzleSupportAiTicketRepository(ctx.applicationDatabase.db);
     const source = { ticketId: ticket.id, messageId: message.id, customerId };
-    const read = (scope: typeof tenantA, target = source) =>
+    const read = (scope: typeof tenantA, target: TicketSupportPhotoIdentity = source) =>
       withDatabaseScope(scope, () => repo.photoReference(scope, target));
     const reference = await read(tenantA);
     expect(reference).toMatchObject({
