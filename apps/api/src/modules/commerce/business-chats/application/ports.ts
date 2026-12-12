@@ -361,10 +361,27 @@ export interface BusinessMessageRepository {
       /** TB6: a PHOTO's largest-size reference; never bytes, never a URL. */
       readonly photo: BusinessPhotoReference | null;
       readonly sentAt: Date;
+      readonly editedAt?: Date | null;
       readonly now: Date;
     },
     tx: unknown,
   ): Promise<boolean>;
+
+  /** Bind a native inbound or staff message to the conversation's final control epoch. */
+  stampAnalyticsControlEpoch(
+    scope: ScopeContext,
+    conversationId: string,
+    telegramMessageId: number,
+    tx: unknown,
+  ): Promise<void>;
+
+  /** Same transaction as a newly inserted, authenticated inbound photo. */
+  markPhotoIngress(
+    scope: ScopeContext,
+    conversationId: string,
+    telegramMessageId: number,
+    tx: unknown,
+  ): Promise<void>;
 
   /**
    * Applies an edit: the new text, `content_version + 1`, `edited_at`. Null when the
@@ -436,7 +453,11 @@ export interface BusinessMessageRepository {
    */
   photoReference(
     scope: ScopeContext,
-    input: { readonly conversationId: string; readonly messageId: string },
+    input: {
+      readonly conversationId: string;
+      readonly messageId: string;
+      readonly contentVersion?: number;
+    },
   ): Promise<BusinessPhotoReference | null>;
 
   /**
@@ -524,6 +545,7 @@ export interface BusinessOutboundRepository {
     feedback: BusinessOutboundFeedback,
     now: Date,
     tx: unknown,
+    resolutionEvidence?: boolean,
   ): Promise<boolean>;
 
   findByIdempotencyKey(
@@ -715,6 +737,8 @@ export interface AutoReplyModeReader {
 export interface HandoffDetail {
   readonly summary: string | null;
   readonly jobId: string | null;
+  /** Source withdrawal makes any earlier model context from this epoch unsuitable. */
+  readonly excludePriorDecision?: boolean;
   /** Roadmap A5: the deciding AI decision's topic and intent, when the handoff had one. */
   readonly topic?: string | null;
   readonly intent?: string | null;

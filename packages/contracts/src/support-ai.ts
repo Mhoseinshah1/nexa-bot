@@ -58,6 +58,13 @@ export interface SupportAiUsage {
 }
 
 export const SUPPORT_AI_USAGE_SOURCES = ['REPORTED', 'ESTIMATED', 'UNKNOWN'] as const;
+export const SUPPORT_AI_BUDGET_CADENCES = ['MONTH', 'DAY'] as const;
+export const SUPPORT_AI_BUDGET_RESERVATION_STATES = [
+  'RESERVED',
+  'SETTLED',
+  'UNCERTAIN',
+  'RELEASED',
+] as const;
 export const SUPPORT_AI_USAGE_CHANNELS = [
   'CHAT',
   'TICKET',
@@ -147,6 +154,8 @@ export type SupportAiOutcome =
       readonly output: unknown;
       readonly usage: SupportAiUsage;
       readonly model: string;
+      /** Present when the provider did not establish the model that will be billed. */
+      readonly billingModelUnverified?: true;
     }
   | {
       readonly outcome: 'RATE_LIMITED';
@@ -649,6 +658,8 @@ export const SUPPORT_AI_AUTO_WINDOW = { windowSeconds: 3_600 } as const;
  * resume a person — not a reply about a conversation that moved on — answers them.
  */
 export const SUPPORT_AI_AUTO_STALE_SECONDS = 600;
+/** Wall budget shared by all generations and fallback steps for one automatic job. */
+export const SUPPORT_AI_AUTO_JOB_BUDGET_MS = 90_000;
 
 /**
  * Roadmap A3 — `no_progress`: this many failure-feedback messages in a row («نشد», «هنوز وصل
@@ -1240,6 +1251,7 @@ export const supportAiDraftViewSchema = z.object({
    * reads empty.
    */
   knowledgeLabels: z.array(z.string()),
+  reviewDueKnowledge: z.literal(true).optional(),
   provider: z.enum(SUPPORT_AI_PROVIDERS).nullable(),
   model: z.string().nullable(),
   /** TB6: images the answering model was actually given (at most `SUPPORT_AI_VISION_MAX_IMAGES`). */
@@ -1517,6 +1529,7 @@ export const SUPPORT_AI_PAYMENT_CHECK_WINDOW_DAYS = 14;
 export const SUPPORT_AI_TEMPLATE_KEYS = {
   subscriptionLink: 'bot.support.ai_subscription_link',
   filesInBot: 'bot.support.ai_files_in_bot',
+  chooseSubscription: 'bot.support.ai_choose_subscription',
   paymentReviewEstimate: 'bot.support.ai_payment_review_estimate',
   paymentReviewExceeded: 'bot.support.ai_payment_review_exceeded',
   paymentProvisioningPending: 'bot.support.ai_payment_provisioning_pending',
@@ -1580,6 +1593,8 @@ export const SUPPORT_AI_DEEP_LINK_FLOWS = {
   changeLocation: 'lc',
   /** The rotation's confirmation question (`SERVICE_ROTATE_ASK`) — the bot asks before acting. */
   rotate: 'ro',
+  /** The authenticated customer's own service list (`SERVICES`). */
+  services: 'ls',
   /** The service card (`SERVICE`), where «📄 فایل‌ها» sends a «فقط فایل» panel's files. */
   service: 'sv',
   /**

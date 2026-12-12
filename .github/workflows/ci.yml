@@ -139,10 +139,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Typecheck
-        # The API compiler exceeds V8's ~2 GiB default on some hosted runners.
-        # Scope the measured budget to compilation, not tests or runtime processes.
+        # The complete test type graph exceeded 4 GiB on the standard hosted runner.
+        # Only the compiler step needs the larger heap.
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           node -e 'console.log({node: process.version, heapLimitMiB: require("node:v8").getHeapStatistics().heap_size_limit / 1024 ** 2, totalMemoryMiB: require("node:os").totalmem() / 1024 ** 2, constrainedMemoryMiB: process.constrainedMemory() / 1024 ** 2})'
           pnpm typecheck

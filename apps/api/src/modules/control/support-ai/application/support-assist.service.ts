@@ -1,4 +1,8 @@
 import {
+  assistantDispatchCanWrite,
+  assistantDispatchEnded,
+} from './support-ai-attempt-capacity.js';
+import {
   SUPPORT_AI_DECISION_JSON_SCHEMA,
   SUPPORT_AI_DRAFT_RETENTION_DAYS,
   SUPPORT_AI_DRAFT_UNCLAIMED_SECONDS,
@@ -16,6 +20,8 @@ import {
   type SupportAiFailureDiagnostic,
   type SupportAiImageSkipReason,
   type SupportAiJobKind,
+  type SupportKnowledgeVersionRef,
+  type SupportKnowledgeRevisionRef,
   type UnitOfWork,
 } from '@nexa/contracts';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
@@ -43,9 +49,17 @@ import {
   type TranscriptLine,
 } from '../domain/prompt.js';
 import { planVision } from '../domain/vision.js';
-import type { OutputPriceFamily } from '../domain/output-policy.js';
+import {
+  assertsNetworkHealth,
+  containsProviderPrivacyMarker,
+  type OutputPriceFamily,
+} from '../domain/output-policy.js';
 import type { SupportTranscriptLine } from '../domain/transcript.js';
-import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
+import {
+  decisionOutputTokens,
+  parseSupportDecision,
+  type DecisionParse,
+} from '../domain/decision.js';
 import type {
   DrizzleSupportAiConfigRepository,
   DrizzleSupportAiRunRecorder,
@@ -95,11 +109,14 @@ export interface SupportContextSource {
     options?: {
       readonly query?: string | null;
       readonly previewArticles?: readonly KnowledgeArticleFact[];
+      readonly assist?: boolean;
       readonly conversationId?: string;
       readonly transcript?: readonly SupportTranscriptLine[];
     },
   ): Promise<{
     readonly json: string;
+    /** Live, tenant-scoped values for destructive redaction in the provider boundary. */
+    readonly protectedValues?: () => readonly string[];
     /** The FACT aliases (`S…`, `O…`, `P…`) — the only ones a fact ref may name. */
     readonly aliases: ReadonlyMap<string, string>;
     /**
@@ -109,6 +126,11 @@ export interface SupportContextSource {
      * `knowledgeRefs` alias in these (hotfix 2026-10-06).
      */
     readonly knowledgeAliases?: ReadonlyMap<string, string>;
+    readonly knowledgeStillCurrent?: (tx?: TransactionScope) => Promise<boolean>;
+    readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
+    readonly knowledgeArticleRevisions?: readonly SupportKnowledgeRevisionRef[];
+    readonly knowledgeRevisionsByAlias?: ReadonlyMap<string, SupportKnowledgeRevisionRef>;
+    readonly includesReviewDueKnowledge?: boolean;
     /** Phase 4 PR-1: the service aliases (`S…`) whose service is UNRECONCILED. */
     readonly unreconciledAliases?: ReadonlySet<string>;
     readonly linked: boolean;
@@ -134,6 +156,8 @@ export interface SupportContextSource {
 }
 
 /** What `produce` did with a claimed job. `INACTIVE`: the scope stopped; nothing was written. */
+class DispatchEnded extends Error {}
+
 export type SupportAssistProduceResult = 'READY' | 'FAILED' | 'GONE' | 'INACTIVE';
 
 /** TB6: the per-image outcome rows of one request, written inside the result's transaction. */
@@ -214,7 +238,7 @@ export interface SupportAssistServiceDeps {
   /** TB6: the one way a customer's image is read (tenant-scoped, bounded, sniffed). */
   readonly images: SupportImageSource;
   readonly context: SupportContextSource;
-  readonly conversations: Pick<BusinessConversationRepository, 'findById'>;
+  readonly conversations: Pick<BusinessConversationRepository, 'findById' | 'lockById'>;
   readonly messages: Pick<BusinessMessageRepository, 'recent'>;
   /** D7: NEXA's delivered replies, which the transcript carries whether or not they echoed. */
   readonly outbound: Pick<BusinessOutboundRepository, 'deliveredSince'>;
@@ -227,6 +251,11 @@ export interface SupportAssistServiceDeps {
   readonly scopeActivity: ScopeActivityReader;
   readonly clock: Clock;
   readonly ids: IdGenerator;
+  readonly purgeTroubleshooting?: (
+    scope: ScopeContext,
+    cutoff: Date,
+    tx: TransactionScope,
+  ) => Promise<number>;
   readonly purgePaymentChoices?: (
     scope: ScopeContext,
     now: Date,
@@ -413,6 +442,7 @@ export class SupportAssistService {
     const context = await this.deps.context.build(scope, conversation.customerId, {
       conversationId: conversation.id,
       transcript,
+      assist: true,
     });
 
     /*
@@ -462,7 +492,7 @@ export class SupportAssistService {
     if (latestImage !== null && !loaded.has(latestImage)) {
       return this.unseenImageHandoff(
         scope,
-        job.id,
+        job,
         skipped.get(latestImage) ?? 'DOWNLOAD_FAILED',
         imagesInWindow,
         skipped,
@@ -496,12 +526,42 @@ export class SupportAssistService {
     // Assist's parse (`ASSIST`): a malformed citation is dropped and an over-long operator note
     // is cut (the draft is a suggestion a person reads), and a reply over the tenant's limit is shown with a warning rather than thrown away — the
     // operator edits it, and the send is bounded by the ordinary outbound limit.
-    const parse = (output: unknown) =>
-      parseSupportDecision(output, { maxReplyChars: null, mode: 'ASSIST' });
+    const parse = (output: unknown): DecisionParse => {
+      const parsed = parseSupportDecision(output, { maxReplyChars: null, mode: 'ASSIST' });
+      if (parsed.ok && containsProviderPrivacyMarker(parsed.decision.replyText)) {
+        return {
+          ok: false,
+          failure: {
+            failureClass: 'schema_invalid',
+            issuePath: 'replyText',
+            issueCode: 'privacy_marker',
+          },
+        };
+      }
+      return parsed;
+    };
     const result = await this.deps.chain.generate(scope, {
+      ...(context.protectedValues === undefined
+        ? {}
+        : { protectedValues: context.protectedValues }),
+      ...(context.knowledgeStillCurrent === undefined
+        ? {}
+        : { knowledgeStillCurrent: context.knowledgeStillCurrent }),
       operation: 'ASSIST_DRAFT',
       conversationId: conversation.id,
       jobId: job.id,
+      recheckAutoJob: (authorize) =>
+        this.deps.uow.run(scope, async (tx) => {
+          if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE';
+          const current = await this.deps.conversations.lockById(scope, conversation.id, tx);
+          if (current === null || current.customerId !== conversation.customerId) return 'GONE';
+          const expiresAt = await this.deps.jobs.lockDraftClaim(scope, job, tx);
+          if (expiresAt === null || expiresAt <= this.deps.clock.now()) return 'GONE';
+          const stop = await authorize?.(tx);
+          if (stop != null) return stop;
+          if (!(await assistantDispatchCanWrite(tx))) return 'GONE';
+          return expiresAt <= this.deps.clock.now() ? 'GONE' : null;
+        }),
       validate: (output) => {
         const parsed = parse(output);
         return parsed.ok ? null : parsed.failure;
@@ -512,6 +572,9 @@ export class SupportAssistService {
           maxReplyChars: config.maxOutputChars,
           contextJson: context.json,
           identityLinked: context.linked,
+          ...(context.includesReviewDueKnowledge === true
+            ? { includesReviewDueKnowledge: true }
+            : {}),
         }),
         messages: turns,
         jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -521,10 +584,12 @@ export class SupportAssistService {
       },
       ...(vision === null ? {} : { vision }),
     });
+    if (result.autoJobStop === 'GONE' || result.autoJobStop === 'INACTIVE')
+      return result.autoJobStop;
     if (result.exhausted === 'NO_VISION_STEP') {
       return this.unseenImageHandoff(
         scope,
-        job.id,
+        job,
         'NO_VISION_CAPABILITY',
         imagesInWindow,
         skipped,
@@ -568,6 +633,9 @@ export class SupportAssistService {
       return this.fail(scope, job, 'decision.invalid', images, parsed.failure.failureClass);
     }
     const decision = parsed.decision;
+    if ([decision.replyText, decision.summary, decision.intent].some(assertsNetworkHealth)) {
+      return this.fail(scope, job, 'decision.invalid', images, 'refused');
+    }
     // A citation the payload did not contain is dropped: it is not evidence of anything.
     const factLabels = decision.factRefs.flatMap((ref) => {
       const label = context.aliases.get(ref);
@@ -582,6 +650,7 @@ export class SupportAssistService {
     const model = result.outcome.model;
     return this.record(
       scope,
+      job,
       'READY',
       (now, tx) =>
         this.deps.jobs.markReady(
@@ -591,6 +660,7 @@ export class SupportAssistService {
             decision,
             factLabels,
             knowledgeLabels,
+            reviewDueKnowledge: context.includesReviewDueKnowledge === true,
             provider: step.provider,
             model,
             imagesSeen: seen,
@@ -600,6 +670,7 @@ export class SupportAssistService {
           tx,
         ),
       images,
+      conversation,
     );
   }
 
@@ -620,6 +691,22 @@ export class SupportAssistService {
     });
   }
 
+  async releaseInterruptedClaim(scope: ScopeContext, job: SupportAiJobRecord): Promise<void> {
+    if (job.claimedUntil == null) return;
+    await this.deps.uow.run(scope, async (tx) => {
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return;
+      await this.deps.jobs.releaseLease(scope, job, null, this.deps.clock.now(), tx, true);
+    });
+  }
+
+  async releaseFinishedClaim(scope: ScopeContext, job: SupportAiJobRecord): Promise<void> {
+    await this.deps.uow.run(scope, async (tx) => {
+      if (await this.deps.scopeActivity.scopeIsActive(scope, tx)) {
+        await this.deps.jobs.releaseFinishedClaim(scope, job, tx);
+      }
+    });
+  }
+
   /** A job claimed too many times without a result is failed rather than retried for ever. */
   abandon(scope: ScopeContext, job: SupportAiJobRecord): Promise<SupportAssistProduceResult> {
     return this.fail(scope, job, 'job.attempts_exhausted');
@@ -631,6 +718,7 @@ export class SupportAssistService {
     return this.deps.uow.run(scope, async (tx) => {
       // A stopped tenant is a pass that did nothing (the TB2 lane's rule, retention included).
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 0;
+      await this.deps.purgeTroubleshooting?.(scope, cutoff, tx);
       await this.deps.purgePaymentChoices?.(scope, now, tx);
       return this.deps.jobs.purgeText(scope, cutoff, now, 500, tx);
     });
@@ -645,6 +733,7 @@ export class SupportAssistService {
   ): Promise<SupportAssistProduceResult> {
     return this.record(
       scope,
+      job,
       'FAILED',
       (now, tx) => this.deps.jobs.markFailed(scope, job.id, code, now, tx, failureClass),
       images,
@@ -659,23 +748,38 @@ export class SupportAssistService {
    */
   private async record(
     scope: ScopeContext,
+    job: SupportAiJobRecord,
     to: 'READY' | 'FAILED',
     write: (now: Date, tx: TransactionScope) => Promise<boolean>,
     images?: ImageWrite,
+    source?: { readonly id: string; readonly customerId: string | null },
   ): Promise<SupportAssistProduceResult> {
-    return this.deps.uow.run(scope, async (tx) => {
-      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE';
-      const now = this.deps.clock.now();
-      if (!(await write(now, tx))) return 'GONE';
-      if (images !== undefined) await images(now, tx);
-      return to;
-    });
+    return this.deps.uow
+      .run(scope, async (tx) => {
+        if (assistantDispatchEnded()) return 'GONE';
+        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE';
+        if (source !== undefined) {
+          const current = await this.deps.conversations.lockById(scope, source.id, tx);
+          if (current === null || current.customerId !== source.customerId) return 'GONE';
+        }
+        const expiresAt = await this.deps.jobs.lockDraftClaim(scope, job, tx);
+        const now = this.deps.clock.now();
+        if (expiresAt === null || expiresAt <= now) return 'GONE';
+        if (!(await write(now, tx))) return 'GONE';
+        if (images !== undefined) await images(now, tx);
+        if (!(await assistantDispatchCanWrite(tx))) throw new DispatchEnded();
+        return to;
+      })
+      .catch((error: unknown) => {
+        if (error instanceof DispatchEnded) return 'GONE';
+        throw error;
+      });
   }
 
   /** TB6: the fail-closed HANDOFF draft, and its telemetry, in one transaction. No model was asked. */
   private unseenImageHandoff(
     scope: ScopeContext,
-    jobId: string,
+    job: SupportAiJobRecord,
     reason: SupportAiImageSkipReason,
     imagesInWindow: number,
     skipped: ReadonlyMap<string, SupportAiImageSkipReason>,
@@ -683,15 +787,16 @@ export class SupportAssistService {
   ): Promise<SupportAssistProduceResult> {
     return this.record(
       scope,
+      job,
       'READY',
       (now, tx) =>
         this.deps.jobs.markUnseenImageHandoff(
           scope,
-          jobId,
+          job.id,
           { reason, imagesUnseen: imagesInWindow, now },
           tx,
         ),
-      this.imageWriter(scope, jobId, skipped, loaded, () => 'NOT_ANSWERED'),
+      this.imageWriter(scope, job.id, skipped, loaded, () => 'NOT_ANSWERED'),
     );
   }
 
@@ -767,6 +872,9 @@ export class SupportAssistService {
         origin: 'ASSIST',
       },
       async (outbound, tx) => {
+        // This callback only runs on insertion. An original send can still be replayed
+        // across an upgrade without producing another outbound row.
+        if (containsProviderPrivacyMarker(command.text)) throw this.notReady();
         const now = this.deps.clock.now();
         if (!(await this.deps.jobs.markSent(scope, draft.id, outbound.id, now, tx))) {
           throw this.notReady();

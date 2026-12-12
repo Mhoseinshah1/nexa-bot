@@ -12,6 +12,7 @@ import {
   type KnowledgeAutomationPolicy,
   type SupportKnowledgeArticleState,
   type SupportKnowledgeArticleView,
+  type SupportKnowledgeEffectiveness,
   type SupportKnowledgeCategory,
   type SupportKnowledgeContent,
   type SupportKnowledgeSource,
@@ -25,21 +26,24 @@ import {
   controlSupportKnowledge,
   createSupportKnowledge,
   fetchLearningCandidates,
+  fetchLearningComparison,
   fetchSupportKnowledge,
   fetchSupportKnowledgeRevisions,
+  fetchSupportKnowledgeEffectiveness,
   proposeAsKnowledge,
   rejectLearningCandidate,
   setSupportKnowledgeEnabled,
   updateSupportKnowledge,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatNumber, formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
-import { queryState } from '../view-state';
+import { queryState, staleAfterError } from '../view-state';
 import { messageFor } from './settings';
 import {
   Badge,
   Banner,
+  Button,
   Card,
   CellMain,
   DataTable,
@@ -58,6 +62,7 @@ import {
 } from '../ui/kit';
 import { Icon } from '../ui/icons';
 import { ErrorRef } from '../ui/technical-details';
+import { TICKET_OUTCOME_LABELS } from './support-ticket-outcome-labels';
 import { SupportKnowledgeTransfer } from './support-knowledge-transfer';
 import { SupportKnowledgeTest } from './support-knowledge-test';
 import { SupportKnowledgeReview } from './support-knowledge-review';
@@ -290,11 +295,13 @@ export function SupportKnowledgePage({
   const submission = useSubmissionKey();
   const [source, setSource] = useState<AnyFilter<SupportKnowledgeSource>>('ALL');
   const [state, setState] = useState<AnyFilter<SupportKnowledgeArticleState>>('ALL');
+  const [reviewDueOnly, setReviewDueOnly] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [search, setSearch] = useState('');
   const [transfer, setTransfer] = useState<'import' | 'export' | null>(null);
   const [testing, setTesting] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const [reviewTarget, setReviewTarget] = useState<SupportKnowledgeArticleView | null>(null);
   const filter = {
     ...(source === 'ALL' ? {} : { source }),
     ...(state === 'ALL' ? {} : { state }),
@@ -305,9 +312,12 @@ export function SupportKnowledgePage({
     queryFn: () => fetchSupportKnowledge(filter),
     enabled: !denied,
   });
-  const rows = articles.data ?? [];
+  const rows =
+    (reviewDueOnly
+      ? articles.data?.filter((row) => row.state === 'APPROVED' && row.reviewDue === true)
+      : articles.data) ?? [];
   // W1.8: the server sends the whole list; it is drawn ten at a time.
-  const paging = usePagedRows(rows, `${source}|${state}|${search}`);
+  const paging = usePagedRows(rows, `${source}|${state}|${search}|${reviewDueOnly}`);
   const prefill = !denied && mayReview && route?.query.get('new') === '1';
   const [editor, setEditor] = useState<Editor>(prefill ? { kind: 'create' } : { kind: 'closed' });
   const [form, setForm] = useState<ContentForm>(
@@ -370,7 +380,7 @@ export function SupportKnowledgePage({
   const control = useMutation({
     mutationFn: (input: {
       id: string;
-      action: 'publish' | 'retire' | 'enable' | 'disable';
+      action: 'publish' | 'retire' | 'enable' | 'disable' | 'review';
       expectedVersion: number;
     }) => {
       const idempotencyKey = submission.current({ control: input });
@@ -388,8 +398,9 @@ export function SupportKnowledgePage({
             expectedVersion: input.expectedVersion,
           });
     },
-    onSuccess: () => {
+    onSuccess: (_result, input) => {
       setControlFault(null);
+      if (input.action === 'review') setReviewTarget(null);
       submission.settle();
       notify({ tone: 'ok', message: t('web.sk_saved') });
       refresh();
@@ -444,6 +455,23 @@ export function SupportKnowledgePage({
             {t(KNOWLEDGE_STATE_LABELS[row.state])}
           </Badge>{' '}
           {!row.enabled && <Badge tone="neutral">{t('web.sk_disabled')}</Badge>}
+          {row.reviewDue && <Badge tone="warn">{t('web.sk_review_due')}</Badge>}
+          {row.reviewSuggestion && (
+            <Badge tone="warn">
+              {t('web.sk_review_suggested').replace(
+                '{count}',
+                row.reviewSuggestion.count.toLocaleString('fa-IR'),
+              )}
+            </Badge>
+          )}
+          {row.failedStepReviewSuggestion && (
+            <Badge tone="warn">
+              {t('web.sk_review_failed_steps').replace(
+                '{count}',
+                row.failedStepReviewSuggestion.count.toLocaleString('fa-IR'),
+              )}
+            </Badge>
+          )}
         </span>
       ),
     },
@@ -516,6 +544,19 @@ export function SupportKnowledgePage({
                 {t(row.enabled ? 'web.sk_disable' : 'web.sk_enable')}
               </button>
             )}
+          {mayReview && row.state === 'APPROVED' && (
+            <button
+              type="button"
+              className="btn ghost sm"
+              disabled={busy}
+              onClick={() => {
+                setControlFault(null);
+                setReviewTarget(row);
+              }}
+            >
+              {t('web.sk_confirm_review')}
+            </button>
+          )}
           {mayReview && row.state !== 'RETIRED' && (
             <button
               type="button"
@@ -651,6 +692,24 @@ export function SupportKnowledgePage({
                 </Select>
               ),
             },
+            {
+              key: 'review',
+              label: t('web.sk_review_filter'),
+              active: reviewDueOnly ? t('web.sk_review_due') : null,
+              onClear: () => setReviewDueOnly(false),
+              control: (
+                <Select
+                  id="sk-review-filter"
+                  size="sm"
+                  aria-label={t('web.sk_review_filter')}
+                  value={reviewDueOnly ? 'DUE' : 'ALL'}
+                  onChange={(event) => setReviewDueOnly(event.target.value === 'DUE')}
+                >
+                  <option value="ALL">{t('web.sk_all')}</option>
+                  <option value="DUE">{t('web.sk_review_due')}</option>
+                </Select>
+              ),
+            },
           ]}
         />
       </Card>
@@ -679,6 +738,44 @@ export function SupportKnowledgePage({
           </Disclosure>
         </Card>
       </StateSwitch>
+
+      <Drawer
+        open={reviewTarget !== null && mayReview}
+        onClose={() => {
+          if (!control.isPending) setReviewTarget(null);
+        }}
+        title={t('web.sk_confirm_review')}
+      >
+        {reviewTarget !== null && (
+          <div className="stack">
+            <strong>{reviewTarget.title}</strong>
+            <p className="support-answer">{reviewTarget.body}</p>
+            {reviewTarget.reviewedAt !== undefined && (
+              <p>
+                {t('web.sk_last_review')} {formatTimestamp(reviewTarget.reviewedAt)}
+              </p>
+            )}
+            {controlFault != null && (
+              <Banner tone="danger" role="alert">
+                {knowledgeFault(controlFault)} <ErrorRef error={controlFault} />
+              </Banner>
+            )}
+            <Button
+              type="button"
+              disabled={control.isPending}
+              onClick={() =>
+                control.mutate({
+                  id: reviewTarget.id,
+                  action: 'review',
+                  expectedVersion: reviewTarget.version,
+                })
+              }
+            >
+              {t('web.sk_still_correct')}
+            </Button>
+          </div>
+        )}
+      </Drawer>
 
       <Drawer
         open={mayReview && editor.kind !== 'closed'}
@@ -743,7 +840,14 @@ export function SupportKnowledgePage({
         onClose={() => setHistory(null)}
         title={t('web.sk_revisions')}
       >
-        {history !== null && <RevisionList article={history} />}
+        {history !== null && (
+          <>
+            {mayRunModel && history.state === 'APPROVED' && (
+              <ArticleEffectiveness article={history} />
+            )}
+            <RevisionList article={history} />
+          </>
+        )}
       </Drawer>
       {transfer !== null && (
         <SupportKnowledgeTransfer
@@ -769,6 +873,94 @@ export function SupportKnowledgePage({
         />
       )}
     </>
+  );
+}
+
+function ArticleEffectiveness({ article }: { article: SupportKnowledgeArticleView }) {
+  const effectiveness = useQuery({
+    queryKey: ['support-knowledge-effectiveness', article.id, article.version],
+    queryFn: () => fetchSupportKnowledgeEffectiveness(article.id),
+  });
+  const result = effectiveness.data;
+  if (result === null) return null;
+  type Window = SupportKnowledgeEffectiveness['before'];
+  const labels = result?.before.ticketOutcomes ?? [];
+  const businessLabels = result?.before.businessOutcomes ?? [];
+  const metrics: { label: string; value: (window: Window) => string }[] = [
+    { label: t('web.sk_effectiveness_offers'), value: (w) => formatNumber(w.recordedOffers) },
+    {
+      label: t('web.sk_effectiveness_coverage'),
+      value: (w) => `${formatNumber(w.recordedRuns)} / ${formatNumber(w.eligibleRuns)}`,
+    },
+    { label: t('web.sk_effectiveness_citations'), value: (w) => formatNumber(w.acceptedCitations) },
+    {
+      label: t('web.sk_effectiveness_business_positive'),
+      value: (w) => formatNumber(w.businessPositive),
+    },
+    {
+      label: t('web.sk_effectiveness_business_negative'),
+      value: (w) => formatNumber(w.businessNegative),
+    },
+    {
+      label: t('web.sk_effectiveness_ticket_count'),
+      value: (w) => formatNumber(w.ticketOutcomes.reduce((sum, entry) => sum + entry.count, 0)),
+    },
+    ...(result?.before.businessOutcomes === undefined
+      ? []
+      : [
+          {
+            label: t('web.sk_effectiveness_business_count'),
+            value: (w: Window) =>
+              formatNumber(w.businessOutcomes?.reduce((sum, entry) => sum + entry.count, 0) ?? 0),
+          },
+        ]),
+    ...labels.map(({ outcome }) => ({
+      label: `${t('web.sa_attempt_cost_ticket')} · ${t(TICKET_OUTCOME_LABELS[outcome])}`,
+      value: (w: Window) =>
+        formatNumber(w.ticketOutcomes.find((entry) => entry.outcome === outcome)?.count ?? 0),
+    })),
+    ...businessLabels.map(({ outcome }) => ({
+      label: `${t('web.sa_attempt_cost_business')} · ${t(TICKET_OUTCOME_LABELS[outcome])}`,
+      value: (w: Window) =>
+        formatNumber(w.businessOutcomes?.find((entry) => entry.outcome === outcome)?.count ?? 0),
+    })),
+  ];
+  return (
+    <StateSwitch query={effectiveness}>
+      {result !== undefined && (
+        <Card title={t('web.sk_effectiveness')} hint={t('web.sk_effectiveness_hint')}>
+          <p className="muted small">{formatTimestamp(result.revisionAt)}</p>
+          <dl className="muted small">
+            <dt>{t('web.sk_effectiveness_before')}</dt>
+            <dd>
+              {formatTimestamp(result.before.start)} – {formatTimestamp(result.before.end)}
+            </dd>
+            <dt>{t('web.sk_effectiveness_after')}</dt>
+            <dd>
+              {formatTimestamp(result.after.start)} – {formatTimestamp(result.after.end)}
+            </dd>
+          </dl>
+          <DataTable
+            rows={metrics}
+            rowKey={(row) => row.label}
+            caption={t('web.sk_effectiveness')}
+            columns={[
+              { key: 'name', header: t('web.sk_effectiveness_metric'), render: (row) => row.label },
+              {
+                key: 'before',
+                header: t('web.sk_effectiveness_before'),
+                render: (row) => row.value(result.before),
+              },
+              {
+                key: 'after',
+                header: t('web.sk_effectiveness_after'),
+                render: (row) => row.value(result.after),
+              },
+            ]}
+          />
+        </Card>
+      )}
+    </StateSwitch>
   );
 }
 
@@ -827,7 +1019,23 @@ export function LearningCandidatesPage({
   });
   const rows = candidates.data ?? [];
   const paging = usePagedRows(rows, state);
-  const [editing, setEditing] = useState<SupportLearningCandidateView | null>(null);
+  const [review, setReview] = useState<{
+    candidate: SupportLearningCandidateView;
+    editable: boolean;
+  } | null>(null);
+  const editing = review?.candidate ?? null;
+  const editable = review?.editable ?? false;
+  const comparison = useQuery({
+    queryKey: ['learning-comparison', editing?.id, editing?.version],
+    queryFn: () => fetchLearningComparison(editing?.id ?? ''),
+    enabled: !denied && mayReview && editing !== null,
+    staleTime: 0,
+  });
+  const comparisonPending = editing !== null && (comparison.isPending || comparison.isFetching);
+  const comparisonState = queryState(comparison);
+  const comparisonData = comparisonState === 'ready' ? comparison.data : undefined;
+  const comparisonUnavailable =
+    editing !== null && (comparisonState === 'error' || staleAfterError(comparison));
   const [form, setForm] = useState<ContentForm>(EMPTY_CONTENT);
 
   const refresh = () => {
@@ -860,7 +1068,7 @@ export function LearningCandidatesPage({
         tone: 'ok',
         message: t(command.decision === 'approve' ? 'web.sk_approved' : 'web.sk_rejected'),
       });
-      setEditing(null);
+      setReview(null);
       refresh();
     },
     onError: (error) => {
@@ -961,7 +1169,7 @@ export function LearningCandidatesPage({
               type="button"
               className="btn primary sm"
               disabled={decide.isPending || row.body === null}
-              onClick={() => run(row, 'approve', null)}
+              onClick={() => setReview({ candidate: row, editable: false })}
             >
               {t('web.sk_approve')}
             </button>
@@ -970,7 +1178,7 @@ export function LearningCandidatesPage({
               className="btn ghost sm"
               disabled={decide.isPending}
               onClick={() => {
-                setEditing(row);
+                setReview({ candidate: row, editable: true });
                 setForm(formOf(row));
               }}
             >
@@ -1053,18 +1261,46 @@ export function LearningCandidatesPage({
 
       <Drawer
         open={mayReview && editing !== null}
-        onClose={() => setEditing(null)}
-        title={t('web.sk_edit_approve')}
+        onClose={() => setReview(null)}
+        title={t(editable ? 'web.sk_edit_approve' : 'web.sk_approve')}
       >
-        <p className="muted small">{t('web.sk_edit_approve_hint')}</p>
+        {editable && <p className="muted small">{t('web.sk_edit_approve_hint')}</p>}
+        {comparisonPending && <p role="status">{t('web.sk_comparison_loading')}</p>}
+        {comparisonUnavailable && <Banner tone="warn">{t('web.sk_comparison_unavailable')}</Banner>}
+        {!editable && editing !== null && comparisonData == null && (
+          <Card title={editing.title ?? t('web.sk_cand_title')}>
+            <p dir="auto">{editing.body}</p>
+          </Card>
+        )}
+        {editing !== null && comparisonData != null && (
+          <div className="stack">
+            {comparisonData.differentApp && (
+              <Banner tone="warn">{t('web.sk_candidate_different_app')}</Banner>
+            )}
+            {comparisonData.differentSteps && (
+              <Banner tone="warn">{t('web.sk_candidate_different_steps')}</Banner>
+            )}
+            <div className="grid-2">
+              <Card title={editing.title ?? t('web.sk_cand_title')}>
+                <p dir="auto">{editing.body}</p>
+              </Card>
+              <Card title={t('web.sk_related_review_article')}>
+                <strong dir="auto">{comparisonData.title}</strong>
+                <p dir="auto">{comparisonData.body}</p>
+              </Card>
+            </div>
+          </div>
+        )}
         <form
           className="stack"
           onSubmit={(event) => {
             event.preventDefault();
-            if (editing !== null && editContent !== null) run(editing, 'approve', editContent);
+            if (editing === null || comparisonPending || decide.isPending) return;
+            if (editable && editContent === null) return;
+            run(editing, 'approve', editable ? editContent : null);
           }}
         >
-          <ContentFields idPrefix="cand" form={form} onChange={setForm} />
+          {editable && <ContentFields idPrefix="cand" form={form} onChange={setForm} />}
           {decide.error != null && (
             <Banner tone="danger" role="alert">
               {knowledgeFault(decide.error)}
@@ -1075,11 +1311,11 @@ export function LearningCandidatesPage({
             <button
               type="submit"
               className="btn primary"
-              disabled={decide.isPending || editContent === null}
+              disabled={decide.isPending || comparisonPending || (editable && editContent === null)}
             >
-              {t('web.sk_approve_edited')}
+              {t(editable ? 'web.sk_approve_edited' : 'web.sk_approve')}
             </button>
-            <button type="button" className="btn" onClick={() => setEditing(null)}>
+            <button type="button" className="btn" onClick={() => setReview(null)}>
               {t('web.sk_cancel')}
             </button>
           </div>

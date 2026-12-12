@@ -1,3 +1,8 @@
+import { type SubscriptionServiceProof } from '../domain/payment-dispatch-proof.js';
+import {
+  assistantDispatchCanWrite,
+  assistantDispatchEnded,
+} from './support-ai-attempt-capacity.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   paymentStatusProof,
@@ -7,8 +12,11 @@ import {
   type PaymentServiceProof,
   type PaymentDispatchProof,
   type PaymentHandoffProof,
+  type TroubleshootingDispatchProof,
 } from '../domain/payment-dispatch-proof.js';
+import { randomInt } from 'node:crypto';
 import {
+  SUPPORT_AI_AUTO_JOB_BUDGET_MS,
   SUPPORT_AI_AUTO_STALE_SECONDS,
   SUPPORT_AI_AUTO_WINDOW,
   SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -24,6 +32,7 @@ import {
   BUSINESS_ESCALATION_SUMMARY_MAX,
   BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY,
   BUSINESS_MESSAGE_TEXT_MAX,
+  isSystemContext,
   supportAiCallbackData,
   type BusinessHandoffReason,
   type BusinessOutboundButton,
@@ -31,11 +40,14 @@ import {
   type SupportAiActionKind,
   type OperationalEventRecorder,
   type SupportAiAutoGuard,
+  type SupportKnowledgeVersionRef,
+  type SupportKnowledgeRevisionRef,
   type Clock,
   type IdGenerator,
   type Logger,
   type ScopeContext,
   type SupportAiAutoOutcome,
+  type SupportAiBudgetHandoffReason,
   type SupportAiDecision,
   type SupportAiFailureClass,
   type SupportAiImageSkipReason,
@@ -79,13 +91,29 @@ import {
   type AutoContextFlags,
   type AutoVerdict,
 } from '../domain/auto-reply-guards.js';
-import { planVision } from '../domain/vision.js';
 import {
-  OUTPUT_POLICY_REGENERATE_NOTE,
+  currentVisionEpisode,
+  planVision,
+  refersToPriorSupportImage,
+  isStandaloneScreenshotErrorCaption,
+} from '../domain/vision.js';
+import {
+  outputPolicyRegenerationNote,
   REPEATED_ADVICE_REGENERATE_NOTE,
   checkOutputPolicy,
   outputPolicyAllowanceFromContext,
+  withoutUngroundedNetworkEvidence,
 } from '../domain/output-policy.js';
+import { privateTroubleshootingDesignations } from '../domain/troubleshooting.js';
+import { subscriptionRequestFrom } from '../domain/actions.js';
+import { TROUBLESHOOTING_TOPICS } from '../domain/knowledge-query.js';
+import {
+  outboundImageSourceVersionsSchema,
+  reusablePriorImageDescription,
+  type OutboundImageSourceVersions,
+  type ViewedImage,
+} from '../domain/image-notes.js';
+import type { DrizzleSupportAiImageNoteRepository } from '../infrastructure/drizzle-support-ai-image-note.repository.js';
 import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
 import {
   PAYMENT_CHECK_SUMMARY_WORDS,
@@ -124,13 +152,17 @@ import {
 } from './support-assist.service.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import {
+  budgetHandoffReason,
   chainFailureClass,
+  type AutoAttemptInterruption,
+  type FinalSupportAiAuthorization,
   type SupportAiChain,
   type SupportAiVisionVariant,
 } from './support-ai-chain.js';
 import type { SupportImageSource } from './ports.js';
 import { SUPPORT_TRANSCRIPT_READ_LINES, readSupportTranscript } from './support-transcript.js';
-import { withKnowledgeCounts } from './knowledge-telemetry.js';
+import type { SupportTroubleshootingObserver } from './support-troubleshooting-observer.js';
+import { citedKnowledgeRevisions, withKnowledgeCounts } from './knowledge-telemetry.js';
 import { SupportToolPreparer, type PreparedTool } from './support-tool-preparer.js';
 
 /** The key that makes an automatic job idempotent on its message (and content version). */
@@ -402,10 +434,22 @@ export class SupportAutoEnqueuer implements InboundAutoTrigger, AutoReplyModeRea
 }
 
 export interface SupportAutoReplyServiceDeps {
+  readonly imageNotes?: Pick<
+    DrizzleSupportAiImageNoteRepository,
+    'record' | 'readReusable' | 'sourceIsCurrent' | 'reserveTransfer'
+  >;
+  readonly troubleshooting?: Pick<
+    SupportTroubleshootingObserver,
+    'observe' | 'matchesFailedAdvice' | 'replyStillCurrent' | 'priorReplyMayHaveArrived'
+  > &
+    Partial<
+      Pick<SupportTroubleshootingObserver, 'technicalFollowup' | 'allowsCustomerErrorTextQuestion'>
+    >;
   readonly jobs: Pick<
     DrizzleSupportAiJobRepository,
     | 'finishAuto'
     | 'pendingPaymentChoice'
+    | 'lockAutoClaim'
     | 'recordImageOutcomes'
     | 'recordKnowledgeCounts'
     | 'clarifyingStreak'
@@ -416,7 +460,7 @@ export interface SupportAutoReplyServiceDeps {
     | 'releaseLease'
   >;
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
-  readonly chain: Pick<SupportAiChain, 'generate' | 'visionStepConfigured'>;
+  readonly chain: Pick<SupportAiChain, 'generate' | 'customerVisionStepConfigured'>;
   /** TB6: the one way a customer's image is read (tenant-scoped, bounded, sniffed). */
   readonly images: SupportImageSource;
   readonly ids: IdGenerator;
@@ -467,6 +511,10 @@ export interface SupportAutoReplyServiceDeps {
 
 /** Phase 4 PR-3: what a handoff carries beyond the verdict. */
 interface HandoffExtra {
+  readonly diagnosis?: TroubleshootingDispatchProof;
+  readonly budgetHandoffReason?: SupportAiBudgetHandoffReason | null;
+  readonly imageEvidenceStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
+  readonly excludePriorDecision?: boolean;
   readonly toolAction?: Exclude<SupportAiActionKind, 'NONE'>;
   /** Check-before-handoff's Persian summary for the person (replaces the model's). */
   readonly summary?: string;
@@ -495,6 +543,8 @@ export interface AutoGuardFacts {
     tx?: unknown,
     /** Phase 4 PR-1: the review window and the services the reply cites (their labels). */
     scoping?: { readonly since: Date; readonly serviceLabels: readonly string[] },
+    /** Final private delivery pins the eligible customer without waiting on commerce. */
+    lockCustomer?: boolean,
   ): Promise<AutoContextFlags>;
 }
 
@@ -503,7 +553,7 @@ export interface AutoGuardFacts {
  * tenant is stopped — the job is left exactly as it is (no write: a stopped scope takes none,
  * ours included), and on resume it is claimed again and judged by the staleness rule.
  */
-export type AutoJobResult = SupportAiAutoOutcome | 'GONE' | 'INACTIVE';
+export type AutoJobResult = SupportAiAutoOutcome | 'GONE' | 'INACTIVE' | 'DEFERRED';
 
 class JobGone extends Error {}
 class ScopeStopped extends Error {}
@@ -544,8 +594,11 @@ export class SupportAutoReplyService {
   }
 
   async produce(scope: ScopeContext, job: SupportAiJobRecord): Promise<AutoJobResult> {
+    const autoDeadlineAt = new Date(
+      this.deps.clock.now().getTime() + SUPPORT_AI_AUTO_JOB_BUDGET_MS,
+    );
     const epoch = job.controlEpoch ?? -1;
-    const [conversation, { config }] = await Promise.all([
+    const [conversation, { config, version: configVersion }] = await Promise.all([
       this.deps.conversations.findById(scope, job.conversationId),
       this.deps.configs.get(scope),
     ]);
@@ -760,10 +813,36 @@ export class SupportAutoReplyService {
         line.id !== trigger?.id &&
         line.sentAt >= new Date(now.getTime() - SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000),
     );
-    const followUp =
-      tools.followupInvite === true && trigger?.kind === 'TEXT'
-        ? followUpQuestionOf(trigger.text, previousCustomer?.text)
-        : null;
+    const newQuestion =
+      trigger?.kind === 'TEXT' ? followUpQuestionOf(trigger.text, previousCustomer?.text) : null;
+    const followUp = tools.followupInvite === true ? newQuestion : null;
+    let diagnosis: TroubleshootingDispatchProof | null = null;
+    if (
+      context.linked &&
+      conversation.customerId !== null &&
+      trigger?.kind === 'TEXT' &&
+      trigger.text !== null &&
+      !asksPaymentStatus &&
+      subscriptionRequestFrom(trigger.text) === null
+    ) {
+      diagnosis =
+        (await this.deps.troubleshooting?.observe(scope, {
+          thread: {
+            channel: 'BUSINESS',
+            threadId: conversation.id,
+            customerId: conversation.customerId,
+            epoch,
+          },
+          jobId: job.id,
+          messageId: trigger.id,
+          attempts: job.attempts,
+          claimedUntil: job.claimedUntil,
+          dispatchClaimToken: job.dispatchClaimToken,
+          ...(newQuestion === null ? {} : { newQuestion: true }),
+          text: trigger.text,
+          business: { telegramId: trigger.telegramMessageId, version: trigger.contentVersion },
+        })) ?? null;
+    }
     if (followUp === 'INVITE') {
       const text = await this.render(scope, SUPPORT_AI_TEMPLATE_KEYS.followupInvite);
       if (text === null)
@@ -806,30 +885,208 @@ export class SupportAutoReplyService {
         },
       );
     }
+    if (diagnosis !== null && tools.actions) {
+      if (diagnosis.replyKind === 'ACCOUNT_UNVERIFIED') {
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('account_review', 'ACCOUNT_UNDER_REVIEW'),
+          null,
+          null,
+          undefined,
+          null,
+          { diagnosis },
+        );
+      }
+      const prepared = await this.preparer.prepareTroubleshootingReply(
+        scope,
+        diagnosis.replyKind,
+        botUsernameOf(botLink),
+        false,
+      );
+      if (prepared === null) {
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+          null,
+          null,
+          undefined,
+          null,
+          { diagnosis },
+        );
+      }
+      const message = await this.composeMessage(scope, tools, {
+        reply: prepared.decision.replyText,
+        extra: null,
+        actionButton: prepared.button,
+        feedback: false,
+      });
+      if (message === 'TOO_LONG') {
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('reply_bounds', 'REPLY_OUT_OF_BOUNDS'),
+          null,
+          null,
+          undefined,
+          null,
+          { diagnosis },
+        );
+      }
+      return this.enqueue(
+        scope,
+        job,
+        prepared.decision,
+        null,
+        { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+        since,
+        undefined,
+        [],
+        {
+          link: null,
+          citedLabels: [],
+          diagnosis,
+          ...(message === null ? {} : { message }),
+        },
+      );
+    }
     // 4. TB6 — vision: the customer images the request may carry, fetched OUTSIDE any
     // transaction through the tenant-scoped source.
+    const visionStepConfigured = await this.deps.chain.customerVisionStepConfigured(scope, config);
     const plan = planVision(transcript, {
       visionEnabled: config.visionEnabled,
-      visionStepConfigured: this.deps.chain.visionStepConfigured(config),
+      visionStepConfigured,
     });
     const skipped = new Map<string, SupportAiImageSkipReason>(plan.skipped);
-    const loaded = new Map<string, { image: TranscriptImage; byteSize: number }>();
-    for (const messageId of plan.fetch) {
-      const load = await this.deps.images.load(scope, {
-        conversationId: conversation.id,
-        messageId,
-      });
-      if (load.outcome === 'LOADED')
-        loaded.set(messageId, { image: load.image, byteSize: load.byteSize });
-      else skipped.set(messageId, load.reason);
-    }
+    const priorDescriptions = new Map<string, string>();
+    const sourceProofs = new Map<string, number>();
+    const noteSources: ViewedImage[] = [];
+    const notes = this.deps.imageNotes;
+    const photoScope =
+      notes !== undefined &&
+      config.visionEnabled &&
+      visionStepConfigured &&
+      context.linked &&
+      conversation.customerId !== null &&
+      !isSystemContext(scope)
+        ? { scope, customerId: conversation.customerId }
+        : null;
+    const target =
+      trigger?.kind === 'TEXT'
+        ? {
+            targetMessageId: trigger.id,
+            targetVersion: trigger.contentVersion,
+          }
+        : null;
+    const describe = async (id: string, version: number, at: Date, tx: TransactionScope) => {
+      if (notes === undefined || photoScope === null || target === null) return null;
+      const note = await notes.readReusable(
+        photoScope.scope,
+        {
+          conversationId: conversation.id,
+          messageId: id,
+          contentVersion: version,
+        },
+        target,
+        at,
+        tx,
+      );
+      return note === null
+        ? null
+        : reusablePriorImageDescription(note, context.protectedValues?.() ?? [], []);
+    };
     // The image the reply would be about must be SEEN, or nobody answers it automatically.
     const required = [
       ...(trigger !== null && trigger.kind === 'PHOTO' ? [trigger.id] : []),
       ...(plan.latestInboundImageId === null ? [] : [plan.latestInboundImageId]),
     ];
+    if (trigger?.kind === 'TEXT' && refersToPriorSupportImage(trigger.text)) {
+      const recentPhoto = currentVisionEpisode(transcript).findLast(
+        (line) =>
+          line.origin === 'INBOUND' &&
+          line.kind === 'PHOTO' &&
+          line.sentAt < trigger.sentAt &&
+          trigger.sentAt.getTime() - line.sentAt.getTime() <
+            SUPPORT_AI_SESSION_INACTIVITY_SECONDS * 1000,
+      );
+      if (recentPhoto === undefined) {
+        return this.handOff(scope, job, fail('content', 'UNSUPPORTED_CONTENT'), null, null);
+      }
+      required.push(recentPhoto.id);
+    }
+    if (photoScope !== null && target !== null) {
+      // An explicit recheck requires fresh sight of the source image.
+      const candidates = new Set(plan.fetch.filter((id) => !required.includes(id)));
+      if (candidates.size > 0) {
+        await this.deps.uow.run(scope, async (tx) => {
+          for (const line of transcript) {
+            if (line.contentVersion === undefined || !candidates.has(line.id)) continue;
+            const description = await describe(line.id, line.contentVersion, now, tx);
+            if (description === null) continue;
+            priorDescriptions.set(line.id, description);
+            sourceProofs.set(line.id, line.contentVersion);
+            skipped.delete(line.id);
+          }
+        });
+      }
+    }
+    const loaded = new Map<string, { image: TranscriptImage; byteSize: number }>();
+    for (const messageId of plan.fetch) {
+      if (priorDescriptions.has(messageId)) continue;
+      const contentVersion = transcript.find((line) => line.id === messageId)?.contentVersion;
+      const load = await this.deps.images.load(scope, {
+        conversationId: conversation.id,
+        messageId,
+        ...(contentVersion === undefined ? {} : { contentVersion }),
+      });
+      if (load.outcome === 'LOADED') {
+        loaded.set(messageId, { image: load.image, byteSize: load.byteSize });
+        if (photoScope !== null && contentVersion !== undefined) {
+          sourceProofs.set(messageId, contentVersion);
+          noteSources.push({
+            ref: `I${String(noteSources.length + 1)}`,
+            messageId,
+            contentVersion,
+            observation: {
+              tenantId: photoScope.scope.tenantId,
+              conversationId: conversation.id,
+              customerId: photoScope.customerId,
+              controlEpoch: epoch,
+            },
+          });
+        }
+      } else skipped.set(messageId, load.reason);
+    }
     const unseen = autoImageGuard({ required, loaded: new Set(loaded.keys()) });
     if (!unseen.pass) {
+      if (
+        tools.actions &&
+        context.linked &&
+        trigger?.kind === 'PHOTO' &&
+        isStandaloneScreenshotErrorCaption(trigger.text) &&
+        (await this.deps.troubleshooting?.allowsCustomerErrorTextQuestion?.(scope)) === true
+      ) {
+        const prepared = await this.preparer.prepareTroubleshootingReply(
+          scope,
+          'ERROR_TEXT',
+          null,
+          false,
+        );
+        if (prepared !== null) {
+          return this.enqueue(
+            scope,
+            job,
+            prepared.decision,
+            null,
+            { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+            since,
+            this.imageWriter(scope, job.id, skipped, loaded, () => 'NOT_ANSWERED'),
+            [],
+            { link: null, citedLabels: [], screenshotTextQuestion: true },
+          );
+        }
+      }
       return this.handOff(
         scope,
         job,
@@ -839,18 +1096,63 @@ export class SupportAutoReplyService {
         this.imageWriter(scope, job.id, skipped, loaded, () => 'NOT_ANSWERED'),
       );
     }
-    const lines: TranscriptLine[] = transcript.map((m) => ({
-      origin: m.origin,
-      author: m.author,
-      text: m.text,
-      kind: m.kind,
-      image: loaded.get(m.id)?.image ?? null,
-    }));
+    const references = new Map(noteSources.map(({ messageId, ref }) => [messageId, ref]));
+    const linesFor = (seen: ReadonlySet<string>): TranscriptLine[] =>
+      transcript.map((m) => ({
+        origin: m.origin,
+        author: m.author,
+        text: m.text,
+        kind: m.kind,
+        image: seen.has(m.id) ? (loaded.get(m.id)?.image ?? null) : null,
+        ...(references.has(m.id) ? { imageRef: references.get(m.id)! } : {}),
+        ...(priorDescriptions.has(m.id)
+          ? { priorImageDescription: priorDescriptions.get(m.id)! }
+          : {}),
+      }));
+    const knowledgeStillCurrent = context.knowledgeStillCurrent;
+    const imageEvidenceStillCurrent =
+      sourceProofs.size === 0 || notes === undefined || photoScope === null
+        ? undefined
+        : async (tx: TransactionScope) => {
+            const current = await this.deps.configs.get(scope, tx, true);
+            if (
+              current.version !== configVersion ||
+              !(await this.deps.chain.customerVisionStepConfigured(scope, current.config, tx))
+            )
+              return false;
+            const at = this.deps.clock.now();
+            for (const [messageId, contentVersion] of sourceProofs) {
+              const prior = priorDescriptions.get(messageId);
+              if (prior !== undefined) {
+                if ((await describe(messageId, contentVersion, at, tx)) !== prior) return false;
+              } else if (
+                !(await notes.sourceIsCurrent(
+                  photoScope.scope,
+                  {
+                    conversationId: conversation.id,
+                    messageId,
+                    contentVersion,
+                    customerId: photoScope.customerId,
+                    controlEpoch: epoch,
+                  },
+                  at,
+                  tx,
+                ))
+              )
+                return false;
+            }
+            return true;
+          };
+    const factsStillCurrent = async (tx: TransactionScope) =>
+      (await knowledgeStillCurrent?.(tx)) !== false &&
+      (await imageEvidenceStillCurrent?.(tx)) !== false;
+    const imageHandoff =
+      imageEvidenceStillCurrent === undefined ? {} : { imageEvidenceStillCurrent };
 
     // 5. The model proposes — at most twice (Phase 4 PR-1): a reply the output validator refuses,
     // or one that repeats advice already given, is asked for ONCE more with a note saying why;
     // a second refusal hands off. Nothing refused is ever sent.
-    const turns = transcriptMessages(lines, { attachImages: false });
+    const turns = transcriptMessages(linesFor(new Set()), { attachImages: false });
     if (turns.length === 0) {
       const unreadable = {
         pass: false,
@@ -874,17 +1176,26 @@ export class SupportAutoReplyService {
               return image === undefined ? [] : [{ id: m.id, image }];
             }),
             requiredId: requiredId !== null && loaded.has(requiredId) ? requiredId : null,
-            render: (seen) =>
-              transcriptMessages(
-                transcript.map((m) => ({
-                  origin: m.origin,
-                  author: m.author,
-                  text: m.text,
-                  kind: m.kind,
-                  image: seen.has(m.id) ? (loaded.get(m.id)?.image ?? null) : null,
-                })),
-                { attachImages: true },
-              ),
+            noteSources,
+            reserveTransfer: async (seen, tx) => {
+              if (notes === undefined || photoScope === null) return false;
+              const selected = noteSources.filter(({ messageId }) => seen.includes(messageId));
+              return (
+                selected.length === seen.length &&
+                notes.reserveTransfer(
+                  photoScope.scope,
+                  {
+                    conversationId: conversation.id,
+                    customerId: photoScope.customerId,
+                    controlEpoch: epoch,
+                  },
+                  selected,
+                  this.deps.clock.now(),
+                  tx,
+                )
+              );
+            },
+            render: (seen) => transcriptMessages(linesFor(seen), { attachImages: true }),
           };
     // The automatic reply's parse is STRICT (ADR-0034 §1): an operator note over its bound or
     // any malformed citation is invalid output, and hands off. The reply's length is the
@@ -903,12 +1214,39 @@ export class SupportAutoReplyService {
         ...(context.priceFamily === undefined ? {} : { priceFamily: context.priceFamily }),
       });
     const botUsername = botUsernameOf(botLink);
+    const technicalNames = privateTroubleshootingDesignations(transcript);
+    const troubleshooting = this.deps.troubleshooting;
+    const verify = troubleshooting?.technicalFollowup?.bind(troubleshooting);
+    const customerId = conversation.customerId;
+    const technicalFollowup =
+      verify === undefined ||
+      !context.linked ||
+      customerId === null ||
+      trigger?.kind !== 'TEXT' ||
+      asksPaymentStatus ||
+      newQuestion !== null
+        ? undefined
+        : (tx?: TransactionScope) =>
+            verify(
+              scope,
+              { channel: 'BUSINESS', threadId: conversation.id, customerId, epoch },
+              { messageId: trigger.id, businessVersion: trigger.contentVersion },
+              tx,
+            );
     let regenerateNote: string | null = null;
     for (let attempt = 0; ; attempt += 1) {
       const result = await this.deps.chain.generate(scope, {
+        ...(technicalFollowup === undefined ? {} : { technicalFollowup }),
+        protectedValues: () => [...(context.protectedValues?.() ?? []), ...technicalNames],
+        ...(context.knowledgeArticleRevisions === undefined
+          ? {}
+          : { knowledgeArticleRevisions: context.knowledgeArticleRevisions }),
         operation: 'AUTO_DECISION',
         conversationId: conversation.id,
         jobId: job.id,
+        autoDeadlineAt,
+        recheckAutoJob: (authorize) =>
+          this.recheckBeforeAttempt(scope, job, factsStillCurrent, authorize),
         validate: (output) => {
           const parsed = parse(output);
           return parsed.ok ? null : parsed.failure;
@@ -931,6 +1269,9 @@ export class SupportAutoReplyService {
         },
         ...(vision === null ? {} : { vision }),
       });
+      if (result.autoJobStop !== undefined) return result.autoJobStop;
+      if (attempt === 0 && result.exhausted === 'LOCAL_CAPACITY' && result.attempts === 0)
+        return this.deferForCapacity(scope, job);
       const answered = result.outcome.outcome === 'OK' && result.step !== null;
       const seenIds = new Set(answered ? result.sight.seen : []);
       // A loaded image is PROCESSED only when the step that ANSWERED was given it. The rows are
@@ -954,9 +1295,30 @@ export class SupportAutoReplyService {
         result.exhausted === 'NO_VISION_STEP' ||
         (answered && !required.every((id) => seenIds.has(id)))
       ) {
-        return this.handOff(scope, job, fail('content', 'UNSUPPORTED_CONTENT'), null, null, images);
+        return this.handOff(
+          scope,
+          job,
+          fail('content', 'UNSUPPORTED_CONTENT'),
+          null,
+          null,
+          images,
+          null,
+          imageHandoff,
+        );
       }
       if (result.outcome.outcome !== 'OK' || result.step === null) {
+        if (result.exhausted === 'KNOWLEDGE_CHANGED') {
+          return this.handOff(
+            scope,
+            job,
+            failVerdict('grounding', 'INSUFFICIENT_GROUNDING'),
+            null,
+            null,
+            images,
+            null,
+            imageHandoff,
+          );
+        }
         // A provider that refused or produced something unparseable is not "unavailable".
         const invalid =
           result.outcome.outcome === 'INVALID_OUTPUT' ||
@@ -973,6 +1335,7 @@ export class SupportAutoReplyService {
           null,
           images,
           chainFailureClass(result),
+          { ...imageHandoff, budgetHandoffReason: budgetHandoffReason(result) },
         );
       }
       const parsed = parse(result.outcome.output);
@@ -986,9 +1349,19 @@ export class SupportAutoReplyService {
           produced,
           images,
           parsed.failure.failureClass,
+          imageHandoff,
         );
       }
-      const decision = parsed.decision;
+      let decision = withoutUngroundedNetworkEvidence(parsed.decision);
+      const handOffAnswer = (
+        failed: Extract<AutoVerdict, { pass: false }>,
+        write = images,
+        extra: HandoffExtra = {},
+      ) =>
+        this.handOff(scope, job, failed, decision, produced, write, null, {
+          ...extra,
+          ...imageHandoff,
+        });
       const paymentNeedsTool =
         asksPaymentStatus &&
         (decision.decision === 'NO_ACTION' ||
@@ -1002,14 +1375,7 @@ export class SupportAutoReplyService {
             : 'Address the newly stated support question; it is not a closing acknowledgement.';
           continue;
         }
-        return this.handOff(
-          scope,
-          job,
-          failVerdict('decision', 'DECISION_NOT_REPLY'),
-          decision,
-          produced,
-          images,
-        );
+        return handOffAnswer(failVerdict('decision', 'DECISION_NOT_REPLY'));
       }
 
       // 5b. Roadmap A6 — «مرسی», «حل شد»: a NO_ACTION on an allowlisted, non-sensitive topic, when
@@ -1026,7 +1392,7 @@ export class SupportAutoReplyService {
       // A NO_ACTION that may not close hands off with the most specific reason (an account under
       // review, a blocked customer…), as the in-transaction recheck of a silent close does.
       if (decision.decision === 'NO_ACTION' && !silence.pass) {
-        return this.handOff(scope, job, silence, decision, produced, images);
+        return handOffAnswer(silence);
       }
       if (silence.pass) {
         return this.closeSilently(
@@ -1037,6 +1403,7 @@ export class SupportAutoReplyService {
           customerTexts,
           citedServiceLabels(decision, context.aliases),
           images,
+          imageEvidenceStillCurrent,
         );
       }
 
@@ -1052,7 +1419,7 @@ export class SupportAutoReplyService {
         ),
       };
       const guards = autoDecisionGuards({
-        decision,
+        decision: parsed.decision,
         config,
         flags,
         actionsEnabled: tools.actions,
@@ -1072,13 +1439,14 @@ export class SupportAutoReplyService {
         return this.enqueue(scope, job, decision, produced, grounding, since, images, [], {
           link: botLink,
           citedLabels,
+          ...(imageEvidenceStillCurrent === undefined ? {} : { imageEvidenceStillCurrent }),
         });
       }
       if (!guards.pass) {
         // No start link to send (the bot's username is unknown): the identity handoff as before.
         const failed =
           guards.sendLink === true ? failVerdict('identity', 'IDENTITY_UNVERIFIED') : guards;
-        return this.handOff(scope, job, failed, decision, produced, images);
+        return handOffAnswer(failed);
       }
       // 6a. Cross-cutting item 7: the third polite refusal in an epoch is somebody probing.
       if (
@@ -1087,12 +1455,8 @@ export class SupportAutoReplyService {
           1 >=
           SUPPORT_AI_REFUSAL_LIMIT
       ) {
-        return this.handOff(
-          scope,
-          job,
+        return handOffAnswer(
           failVerdict('refusal_abuse', 'SUSPICIOUS_PROBING'),
-          decision,
-          produced,
           this.withProbingSignal(scope, conversation, epoch, images),
         );
       }
@@ -1109,19 +1473,19 @@ export class SupportAutoReplyService {
         });
         if (plan.kind !== 'none') {
           const toolAction = plan.kind === 'refused' ? plan.action : toolActionOf(plan);
+          if (toolAction === 'SEND_SUBSCRIPTION_LINK' && tools.serviceDispatchChecks !== true) {
+            return handOffAnswer(failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'), images, {
+              toolAction,
+            });
+          }
           const used = await this.deps.tools.jobs.toolCallCount(scope, {
             conversationId: conversation.id,
             epoch,
           });
           if (toolCallLimitReached(used)) {
-            return this.handOff(
-              scope,
-              job,
+            return handOffAnswer(
               failVerdict('tool_rate_limit', 'SUSPICIOUS_PROBING'),
-              decision,
-              produced,
               this.withProbingSignal(scope, conversation, epoch, images),
-              null,
               { toolAction },
             );
           }
@@ -1140,16 +1504,9 @@ export class SupportAutoReplyService {
               regenerateNote = TOOL_SCOPE_REGENERATE_NOTE;
               continue;
             }
-            return this.handOff(
-              scope,
-              job,
-              failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
-              decision,
-              produced,
-              images,
-              null,
-              { toolAction },
-            );
+            return handOffAnswer(failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'), images, {
+              toolAction,
+            });
           }
         }
       }
@@ -1157,23 +1514,44 @@ export class SupportAutoReplyService {
       // received in this epoch is not sent again. Either is asked for once more, then hands off.
       // Phase 4 PR-3: a subscription link is validated WITH the reply, against an allowance that
       // holds that one link only because this reply sends it.
+      if (tool?.serviceChoice === true) {
+        decision = {
+          ...decision,
+          decision: 'ASK_CLARIFYING_QUESTION',
+          replyText: tool.extra ?? '',
+        };
+      }
       const policy = checkOutputPolicy(
-        tool?.validated === true && tool.extra !== null
-          ? `${decision.replyText}\n\n${tool.extra}`
-          : decision.replyText,
+        tool?.serviceChoice === true
+          ? decision.replyText
+          : tool?.validated === true && tool.extra !== null
+            ? `${parsed.decision.replyText}\n\n${tool.extra}`
+            : parsed.decision.replyText,
         allowanceWith(tool?.allowLinks ?? []),
         this.deps.clock.now(),
       );
-      const repeated = autoRepeatedAdviceGuard(decision, transcript, since);
+      const repeated = autoRepeatedAdviceGuard(
+        decision,
+        transcript,
+        since,
+        await this.repeatsFailedNativeAdvice(
+          scope,
+          conversation.customerId,
+          job,
+          trigger,
+          decision,
+          since,
+        ),
+      );
       const refused = !policy.ok ? failVerdict('output_policy', 'OUTPUT_POLICY') : repeated;
       if (!refused.pass) {
         if (attempt === 0) {
           regenerateNote = policy.ok
             ? REPEATED_ADVICE_REGENERATE_NOTE
-            : OUTPUT_POLICY_REGENERATE_NOTE;
+            : outputPolicyRegenerationNote(policy.violation);
           continue;
         }
-        return this.handOff(scope, job, refused, decision, produced, images);
+        return handOffAnswer(refused);
       }
       // A8 review N2: the titles it cited, so the next request's knowledge query can read them.
       const knowledgeLabels = resolveKnowledgeLabels(
@@ -1182,20 +1560,17 @@ export class SupportAutoReplyService {
       );
       // Phase 4 PR-3: the label, the tool's text and buttons, «مشکل حل شد؟», «👤 پشتیبان انسانی».
       const message = await this.composeMessage(scope, tools, {
-        reply: decision.replyText,
+        reply: tool?.serviceChoice === true ? '' : decision.replyText,
         extra: tool?.extra ?? null,
         actionButton: tool?.button ?? null,
-        feedback: tools.actions && tools.feedback && decision.decision === 'REPLY',
+        feedback:
+          tool?.serviceChoice !== true &&
+          tools.actions &&
+          tools.feedback &&
+          decision.decision === 'REPLY',
       });
       if (message === 'TOO_LONG') {
-        return this.handOff(
-          scope,
-          job,
-          failVerdict('reply_bounds', 'REPLY_OUT_OF_BOUNDS'),
-          decision,
-          produced,
-          images,
-        );
+        return handOffAnswer(failVerdict('reply_bounds', 'REPLY_OUT_OF_BOUNDS'));
       }
       return this.enqueue(
         scope,
@@ -1209,6 +1584,37 @@ export class SupportAutoReplyService {
         {
           link: null,
           citedLabels,
+          ...(knowledgeStillCurrent === undefined ? {} : { knowledgeStillCurrent }),
+          ...(imageEvidenceStillCurrent === undefined ? {} : { imageEvidenceStillCurrent }),
+          ...(photoScope === null || sourceProofs.size === 0
+            ? {}
+            : {
+                imageSourceVersions: {
+                  customerId: photoScope.customerId,
+                  controlEpoch: epoch,
+                  configVersion,
+                  sources: [...sourceProofs].map(([messageId, contentVersion]) => ({
+                    messageId,
+                    contentVersion,
+                  })),
+                },
+              }),
+          ...(notes === undefined || photoScope === null || result.imageNotes === undefined
+            ? {}
+            : {
+                recordViewedNotes: async (at: Date, tx: TransactionScope) => {
+                  for (const note of result.imageNotes ?? []) {
+                    await notes.record(photoScope.scope, conversation.id, note, produced, at, tx);
+                  }
+                },
+              }),
+          knowledgeCited:
+            tool?.serviceChoice === true || tool?.toolAction === 'PAYMENT_STATUS'
+              ? null
+              : citedKnowledgeRevisions(decision.knowledgeRefs, context.knowledgeRevisionsByAlias),
+          ...(context.knowledgeVersions === undefined
+            ? {}
+            : { knowledgeVersions: context.knowledgeVersions }),
           ...(message === null ? {} : { message }),
           ...(tool === null ? {} : { tool }),
         },
@@ -1311,6 +1717,38 @@ export class SupportAutoReplyService {
     return (now, tx) => this.deps.jobs.recordImageOutcomes(scope, jobId, rows, now, tx);
   }
 
+  private async repeatsFailedNativeAdvice(
+    scope: ScopeContext,
+    customerId: string | null,
+    job: SupportAiJobRecord,
+    trigger: BusinessMessageRecord | null,
+    decision: SupportAiDecision,
+    since: Date | null,
+    tx?: TransactionScope,
+  ): Promise<boolean> {
+    if (
+      customerId === null ||
+      trigger?.kind !== 'TEXT' ||
+      !TROUBLESHOOTING_TOPICS.has(decision.topic)
+    )
+      return false;
+    return (
+      (await this.deps.troubleshooting?.matchesFailedAdvice(
+        scope,
+        {
+          channel: 'BUSINESS',
+          threadId: job.conversationId,
+          customerId,
+          epoch: job.controlEpoch ?? -1,
+        },
+        { messageId: trigger.id, businessVersion: trigger.contentVersion, text: trigger.text },
+        decision.replyText,
+        since,
+        tx,
+      )) === true
+    );
+  }
+
   /** A job claimed too many times without a result: repeated failure hands off. */
   async giveUp(scope: ScopeContext, job: SupportAiJobRecord): Promise<AutoJobResult> {
     return this.handOff(
@@ -1334,16 +1772,15 @@ export class SupportAutoReplyService {
     job: SupportAiJobRecord,
   ): Promise<AutoJobResult | 'RETRY'> {
     if (job.attempts >= 2) return this.giveUp(scope, job);
-    return this.deps.uow.run(scope, async (tx) => {
-      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE' as const;
-      const now = this.deps.clock.now();
-      await this.deps.jobs.releaseLease(
+    return this.inJobTransaction(scope, job, undefined, async (tx, now) => {
+      const released = await this.deps.jobs.releaseLease(
         scope,
-        job.id,
+        job,
         new Date(now.getTime() + SUPPORT_AI_JOB_RETRY_DELAY_MS),
         now,
         tx,
       );
+      if (!released) return 'GONE' as const;
       await this.deps.opsLog?.record(
         scope,
         {
@@ -1395,7 +1832,15 @@ export class SupportAutoReplyService {
       readonly message?: ComposedMessage;
       readonly tool?: PreparedTool;
       readonly followupInvite?: boolean;
+      readonly screenshotTextQuestion?: boolean;
+      readonly diagnosis?: TroubleshootingDispatchProof;
       readonly paymentChoiceSelection?: boolean;
+      readonly knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
+      readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
+      readonly knowledgeCited?: readonly SupportKnowledgeRevisionRef[] | null;
+      readonly recordViewedNotes?: ImageWrite;
+      readonly imageEvidenceStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
+      readonly imageSourceVersions?: OutboundImageSourceVersions;
     } = {
       link: null,
       citedLabels: [],
@@ -1408,6 +1853,9 @@ export class SupportAutoReplyService {
       // The conversation's lock first, so the facts below are read against a conversation no
       // human signal can move until this commits (`enqueueAutoSend` re-takes the same lock).
       const conversation = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+      if ((await extra.imageEvidenceStillCurrent?.(tx)) === false) {
+        return this.handOffWithdrawnImage(scope, job, now, tx);
+      }
       const flags = await this.deps.facts.autoGuardFlags(
         scope,
         conversation?.customerId ?? null,
@@ -1427,6 +1875,41 @@ export class SupportAutoReplyService {
         tx,
       );
       const tools = await this.toolSettings(scope, tx);
+      if (
+        extra.diagnosis !== undefined &&
+        !(await this.troubleshootingStillCurrent(scope, job.conversationId, extra.diagnosis, tx))
+      )
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      if (
+        extra.diagnosis !== undefined &&
+        (await this.deps.troubleshooting?.priorReplyMayHaveArrived(
+          scope,
+          'BUSINESS',
+          job.conversationId,
+          extra.diagnosis,
+          tx,
+        )) === true
+      ) {
+        return this.handOffChecked(
+          scope,
+          job,
+          failVerdict('repeated_advice', 'REPEATED_ADVICE'),
+          null,
+          null,
+          now,
+          tx,
+        );
+      }
+      if (extra.screenshotTextQuestion === true) {
+        if (
+          !tools.actions ||
+          (await this.deps.troubleshooting?.allowsCustomerErrorTextQuestion?.(scope, tx)) !== true
+        )
+          return this.finish(scope, job, 'dropped_mode', now, tx);
+        if (trigger?.kind !== 'PHOTO' || !isStandaloneScreenshotErrorCaption(trigger.text)) {
+          return this.finish(scope, job, 'dropped_state', now, tx);
+        }
+      }
       if (extra.followupInvite === true) {
         if (tools.followupInvite !== true) return this.finish(scope, job, 'dropped_mode', now, tx);
         if (followUpQuestionOf(trigger?.text ?? null) !== 'INVITE') {
@@ -1503,7 +1986,20 @@ export class SupportAutoReplyService {
         text: row.body,
         sentAt: row.createdAt,
       }));
-      const repeated = autoRepeatedAdviceGuard(decision, [...deliveredNow, ...onItsWay], since);
+      const repeated = autoRepeatedAdviceGuard(
+        decision,
+        [...deliveredNow, ...onItsWay],
+        since,
+        await this.repeatsFailedNativeAdvice(
+          scope,
+          conversation?.customerId ?? null,
+          job,
+          trigger,
+          decision,
+          since,
+          tx,
+        ),
+      );
       if (!repeated.pass)
         return this.handOffChecked(scope, job, repeated, decision, produced, now, tx);
       // Phase 4 PR-3: the service a link is sent for is read again in THIS transaction — still
@@ -1523,9 +2019,43 @@ export class SupportAutoReplyService {
           extra.tool === undefined ? {} : { toolAction: extra.tool.toolAction },
         );
       }
+      if (extra.knowledgeStillCurrent !== undefined && !(await extra.knowledgeStillCurrent(tx))) {
+        // Stale output and its summary are no longer suitable evidence for handoff.
+        return this.handOffChecked(
+          scope,
+          job,
+          failVerdict('grounding', 'INSUFFICIENT_GROUNDING'),
+          null,
+          produced,
+          now,
+          tx,
+        );
+      }
+      if (extra.tool?.toolAction === 'SEND_SUBSCRIPTION_LINK') {
+        const currentTools = await this.toolSettings(scope, tx, true);
+        if (!currentTools.actions || currentTools.serviceDispatchChecks !== true) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+            null,
+            produced,
+            now,
+            tx,
+            null,
+            { toolAction: extra.tool.toolAction },
+          );
+        }
+      }
       let message = extra.message;
       let paymentChoice = null;
-      let paymentDispatchProof = null;
+      let paymentDispatchProof: PaymentDispatchProof | null =
+        extra.diagnosis ??
+        this.preparer.subscriptionDispatchProof(
+          conversation?.customerId ?? null,
+          extra.tool,
+          trigger?.text ?? null,
+        );
       if (extra.tool?.toolAction === 'PAYMENT_STATUS') {
         if (!tools.actions) {
           return this.handOffChecked(
@@ -1685,6 +2215,9 @@ export class SupportAutoReplyService {
         scope,
         job.id,
         {
+          expectedAttempt: job.attempts,
+          expectedClaimedUntil: job.claimedUntil,
+          expectedDispatchClaimToken: job.dispatchClaimToken,
           state: 'SENT',
           outcome,
           decision,
@@ -1692,6 +2225,12 @@ export class SupportAutoReplyService {
           model: produced?.model ?? null,
           sentOutboundId: queued.row.id,
           knowledgeLabels,
+          knowledgeVersions:
+            extra.tool?.toolAction === 'PAYMENT_STATUS' ? null : (extra.knowledgeVersions ?? null),
+          knowledgeCited: extra.knowledgeCited ?? null,
+          ...(extra.imageSourceVersions === undefined
+            ? {}
+            : { imageSourceVersions: extra.imageSourceVersions }),
           paymentChoice,
           paymentDispatchProof,
           toolAction: extra.tool?.toolAction ?? null,
@@ -1700,11 +2239,44 @@ export class SupportAutoReplyService {
         tx,
       );
       if (!ok) throw new JobGone();
+      if (config.visionEnabled) await extra.recordViewedNotes?.(now, tx);
       if (linkSent !== null && conversation !== null) {
         await this.recordLinkSent(scope, job, conversation, linkSent.username, tx);
       }
       return outcome;
     });
+  }
+
+  /** Recheck a screenshot-derived reply inside the native Business send stamp. */
+  async dispatchImageSourcesStillCurrent(
+    scope: ScopeContext,
+    conversationId: string,
+    imageSourceVersions: unknown,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const notes = this.deps.imageNotes;
+    const proof = outboundImageSourceVersionsSchema.safeParse(imageSourceVersions);
+    if (notes === undefined || !proof.success || isSystemContext(scope)) return false;
+    const { customerId, controlEpoch, configVersion, sources } = proof.data;
+    const { config, version } = await this.deps.configs.get(scope, tx, true);
+    if (
+      version !== configVersion ||
+      !(await this.deps.chain.customerVisionStepConfigured(scope, config, tx))
+    )
+      return false;
+    const now = this.deps.clock.now();
+    for (const source of sources) {
+      if (
+        !(await notes.sourceIsCurrent(
+          scope,
+          { ...source, conversationId, customerId, controlEpoch, transferred: true },
+          now,
+          tx,
+        ))
+      )
+        return false;
+    }
+    return true;
   }
 
   /**
@@ -1788,6 +2360,9 @@ export class SupportAutoReplyService {
       scope,
       job.id,
       {
+        expectedAttempt: job.attempts,
+        expectedClaimedUntil: job.claimedUntil,
+        expectedDispatchClaimToken: job.dispatchClaimToken,
         state: 'SENT',
         outcome: 'sent_link',
         decision,
@@ -1811,12 +2386,13 @@ export class SupportAutoReplyService {
   private async toolSettings(
     scope: ScopeContext,
     tx?: unknown,
+    lockActions = false,
   ): ReturnType<SupportAiToolSettings['read']> {
     if (this.deps.tools === undefined) {
       // The label is the one switch that does not need the tools; without the wiring, none.
       return SUPPORT_AI_TOOLS_OFF;
     }
-    return this.deps.tools.settings.read(scope, tx);
+    return this.deps.tools.settings.read(scope, tx, lockActions);
   }
 
   /** A template rendered for the customer, or null when it cannot render (or is empty). */
@@ -1847,7 +2423,13 @@ export class SupportAutoReplyService {
     botUsername: string | null,
     customerText?: string | null,
   ): Promise<PreparedTool | null> {
-    return this.preparer.prepare(scope, customerId, plan, botUsername, customerText);
+    return this.preparer.prepareCustomerTool(
+      scope,
+      customerId,
+      plan,
+      botUsername,
+      customerText ?? null,
+    );
   }
 
   /** Where the payments a check reads begin: `SUPPORT_AI_PAYMENT_CHECK_WINDOW_DAYS` back. */
@@ -2120,6 +2702,9 @@ export class SupportAutoReplyService {
       scope,
       job.id,
       {
+        expectedAttempt: job.attempts,
+        expectedClaimedUntil: job.claimedUntil,
+        expectedDispatchClaimToken: job.dispatchClaimToken,
         state: 'SENT',
         outcome,
         sentOutboundId: queued.row.id,
@@ -2694,6 +3279,89 @@ export class SupportAutoReplyService {
     );
   }
 
+  async troubleshootingStillCurrent(
+    scope: ScopeContext,
+    conversationId: string,
+    proof: TroubleshootingDispatchProof,
+    tx: TransactionScope,
+    options: { readonly forHandoff?: boolean; readonly finalSend?: boolean } = {},
+  ): Promise<boolean> {
+    const current = await this.deps.conversations.findById(scope, conversationId, tx);
+    if (current?.customerId !== proof.customerId || current.controlEpoch !== proof.epoch)
+      return false;
+    const tools = await this.toolSettings(scope, tx, true);
+    const { config } = await this.deps.configs.get(scope, tx, true);
+    if (
+      !tools.actions ||
+      config.mode !== 'AUTO_REPLY_SAFE' ||
+      !config.autoTopics.includes('CONNECTION_TROUBLESHOOTING')
+    )
+      return false;
+    const fresh = await this.deps.troubleshooting?.replyStillCurrent(
+      scope,
+      {
+        channel: 'BUSINESS',
+        threadId: conversationId,
+        customerId: proof.customerId,
+        epoch: proof.epoch,
+      },
+      proof,
+      tx,
+    );
+    if (fresh !== true) return false;
+    const flags = await this.deps.facts.autoGuardFlags(
+      scope,
+      proof.customerId,
+      tx,
+      undefined,
+      true,
+    );
+    return (
+      flags.identityLinked &&
+      !flags.customerBlocked &&
+      (options.forHandoff === true ||
+        (!flags.hasUnderReviewPayment && !flags.hasUnreconciledService)) &&
+      (options.finalSend !== true ||
+        (await this.deps.troubleshooting?.priorReplyMayHaveArrived(
+          scope,
+          'BUSINESS',
+          conversationId,
+          proof,
+          tx,
+        )) !== true)
+    );
+  }
+
+  async subscriptionStillCurrent(
+    scope: ScopeContext,
+    conversationId: string,
+    proof: SubscriptionServiceProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const current = await this.deps.conversations.findById(scope, conversationId, tx);
+    if (
+      current === null ||
+      !(await this.preparer.subscriptionStillCurrent(scope, current.customerId, proof, tx)) ||
+      (await this.deps.configs.get(scope, tx, true)).config.mode !== 'AUTO_REPLY_SAFE' ||
+      !(await this.deps.scopeActivity.scopeIsActive(scope, tx))
+    )
+      return false;
+    const tools = await this.toolSettings(scope, tx, true);
+    if (!tools.actions || tools.serviceDispatchChecks !== true) return false;
+    const flags = await this.deps.facts.autoGuardFlags(
+      scope,
+      current.customerId,
+      tx,
+      undefined,
+      true,
+    );
+    return (
+      flags.identityLinked &&
+      !flags.customerBlocked &&
+      (await this.preparer.subscriptionChoiceStillCurrent(scope, proof, tx))
+    );
+  }
+
   async paymentServiceStillCurrent(
     scope: ScopeContext,
     row: BusinessOutboundRecord,
@@ -2886,13 +3554,24 @@ export class SupportAutoReplyService {
     /** The panel usernames of the services the decision cites (the in-transaction recheck). */
     citedLabels: readonly string[],
     images?: ImageWrite,
+    imageEvidenceStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
   ): Promise<AutoJobResult> {
     return this.inJobTransaction(scope, job, images, async (tx, now) => {
       const { config } = await this.deps.configs.get(scope, tx);
       if (config.mode !== 'AUTO_REPLY_SAFE') {
-        return this.finish(scope, job, 'dropped_mode', now, tx, { decision, produced });
+        return this.finish(
+          scope,
+          job,
+          'dropped_mode',
+          now,
+          tx,
+          imageEvidenceStillCurrent === undefined ? { decision, produced } : undefined,
+        );
       }
       const conversation = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+      if ((await imageEvidenceStillCurrent?.(tx)) === false) {
+        return this.handOffWithdrawnImage(scope, job, now, tx);
+      }
       if (conversation === null || conversation.controlEpoch !== job.controlEpoch) {
         return this.finish(scope, job, 'dropped_epoch', now, tx, { decision, produced });
       }
@@ -2926,8 +3605,56 @@ export class SupportAutoReplyService {
     failureClass: SupportAiFailureClass | null = null,
     extra: HandoffExtra = {},
   ): Promise<AutoJobResult> {
-    return this.inJobTransaction(scope, job, images, (tx, now) =>
-      this.handOffChecked(scope, job, failed, decision, produced, now, tx, failureClass, extra),
+    return this.inJobTransaction(scope, job, undefined, async (tx, now) => {
+      if (extra.diagnosis !== undefined) {
+        await this.deps.conversations.lockById(scope, job.conversationId, tx);
+        if (
+          !(await this.troubleshootingStillCurrent(scope, job.conversationId, extra.diagnosis, tx, {
+            forHandoff: true,
+          }))
+        )
+          return this.finish(scope, job, 'dropped_state', now, tx);
+      }
+      if (extra.imageEvidenceStillCurrent !== undefined) {
+        await this.deps.conversations.lockById(scope, job.conversationId, tx);
+        if (!(await extra.imageEvidenceStillCurrent(tx))) {
+          return this.handOffWithdrawnImage(scope, job, now, tx);
+        }
+      }
+      const result = await this.handOffChecked(
+        scope,
+        job,
+        failed,
+        decision,
+        produced,
+        now,
+        tx,
+        failureClass,
+        extra,
+      );
+      await images?.(now, tx);
+      return result;
+    });
+  }
+
+  private handOffWithdrawnImage(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+    now: Date,
+    tx: TransactionScope,
+  ) {
+    return this.handOffChecked(
+      scope,
+      job,
+      fail('content', 'UNSUPPORTED_CONTENT'),
+      null,
+      null,
+      now,
+      tx,
+      null,
+      {
+        excludePriorDecision: true,
+      },
     );
   }
 
@@ -2946,7 +3673,7 @@ export class SupportAutoReplyService {
     tx: TransactionScope,
     failureClass: SupportAiFailureClass | null = null,
     extra: HandoffExtra = {},
-  ): Promise<AutoJobResult> {
+  ): Promise<Exclude<AutoJobResult, 'DEFERRED'>> {
     const conversation = await this.deps.conversations.lockById(scope, job.conversationId, tx);
     if (conversation === null || conversation.controlEpoch !== job.controlEpoch) {
       return this.finish(scope, job, 'dropped_epoch', now, tx, { decision, produced });
@@ -2966,11 +3693,15 @@ export class SupportAutoReplyService {
         intent: decision === null || decision.intent.trim() === '' ? null : decision.intent,
         ...(extra.kind === undefined ? {} : { kind: extra.kind }),
         ...(extra.notice === undefined ? {} : { notice: extra.notice }),
+        ...(extra.excludePriorDecision === true ? { excludePriorDecision: true } : {}),
       });
       const ok = await this.deps.jobs.finishAuto(
         scope,
         job.id,
         {
+          expectedAttempt: job.attempts,
+          expectedClaimedUntil: job.claimedUntil,
+          expectedDispatchClaimToken: job.dispatchClaimToken,
           state: 'FAILED',
           outcome: failed.outcome,
           handoffReason: failed.reason,
@@ -2978,6 +3709,7 @@ export class SupportAutoReplyService {
           provider: produced?.provider ?? null,
           model: produced?.model ?? null,
           failureClass,
+          budgetHandoffReason: extra.budgetHandoffReason ?? null,
           toolAction: extra.toolAction ?? null,
           paymentDispatchProof: extra.paymentDispatchProof ?? null,
           now,
@@ -2988,6 +3720,56 @@ export class SupportAutoReplyService {
       if (!ok) throw new JobGone();
       return failed.outcome;
     }
+  }
+
+  private async recheckBeforeAttempt(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+    knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
+    authorize?: FinalSupportAiAuthorization,
+  ): Promise<AutoAttemptInterruption | null> {
+    return this.inJobTransaction(scope, job, undefined, async (tx) => {
+      const conversation = await this.deps.conversations.lockById(scope, job.conversationId, tx);
+      const expiry = await this.deps.jobs.lockAutoClaim(scope, job, tx);
+      if (expiry === null) return 'GONE';
+      const { config } = await this.deps.configs.get(scope, tx);
+      const trigger = await this.deps.messages.findByTelegramId(
+        scope,
+        job.conversationId,
+        job.triggerTelegramMessageId ?? -1,
+        tx,
+      );
+      // This connection read deliberately takes no lock. Inbound takes connection first.
+      const canSend = await this.deps.control.autoSendPossible(scope, job.conversationId, tx);
+      const now = this.deps.clock.now();
+      if (expiry <= now) return 'GONE';
+      if (config.mode !== 'AUTO_REPLY_SAFE') {
+        return this.finish(scope, job, 'dropped_mode', now, tx);
+      }
+      if (conversation === null || conversation.controlEpoch !== job.controlEpoch) {
+        return this.finish(scope, job, 'dropped_epoch', now, tx);
+      }
+      if (conversation.state !== 'AI_ACTIVE') {
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      }
+      if (!canSend) return this.finish(scope, job, 'dropped_connection', now, tx);
+      if (
+        trigger === null ||
+        trigger.origin !== 'INBOUND' ||
+        trigger.contentVersion !== job.triggerContentVersion ||
+        trigger.deletedAt !== null
+      )
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      const knowledgeCurrent =
+        knowledgeStillCurrent === undefined || (await knowledgeStillCurrent(tx));
+      const authorizedAt = this.deps.clock.now();
+      if (expiry <= authorizedAt) return 'GONE';
+      if (isStale(job, authorizedAt))
+        return this.handOffChecked(scope, job, STALE, null, null, authorizedAt, tx);
+      if (!knowledgeCurrent) return 'KNOWLEDGE_CHANGED';
+      const stop = await authorize?.(tx);
+      return expiry <= this.deps.clock.now() ? 'GONE' : (stop ?? null);
+    });
   }
 
   private async drop(
@@ -3012,11 +3794,14 @@ export class SupportAutoReplyService {
       readonly decision: SupportAiDecision | null;
       readonly produced: { readonly provider: SupportAiProvider; readonly model: string } | null;
     },
-  ): Promise<AutoJobResult> {
+  ): Promise<Exclude<AutoJobResult, 'DEFERRED'>> {
     const ok = await this.deps.jobs.finishAuto(
       scope,
       job.id,
       {
+        expectedAttempt: job.attempts,
+        expectedClaimedUntil: job.claimedUntil,
+        expectedDispatchClaimToken: job.dispatchClaimToken,
         state: 'DISCARDED',
         outcome,
         decision: result?.decision ?? null,
@@ -3041,18 +3826,36 @@ export class SupportAutoReplyService {
    * under its lease exactly as TB5 leaves an Assist draft. On resume it is claimed again, and a
    * job that waited past `SUPPORT_AI_AUTO_STALE_SECONDS` hands off rather than answering.
    */
-  private async inJobTransaction(
+  private async deferForCapacity(
+    scope: ScopeContext,
+    job: SupportAiJobRecord,
+  ): Promise<AutoJobResult> {
+    const lease = job.claimedUntil;
+    if (lease == null) return 'GONE';
+    return this.inJobTransaction(scope, job, undefined, async (tx) => {
+      if ((await this.deps.jobs.lockAutoClaim(scope, job, tx)) === null) return 'GONE';
+      const deferredAt = this.deps.clock.now();
+      const retryAt = new Date(deferredAt.getTime() + randomInt(5_000, 15_001));
+      return (await this.deps.jobs.releaseLease(scope, job, retryAt, deferredAt, tx, true))
+        ? 'DEFERRED'
+        : 'GONE';
+    });
+  }
+
+  private async inJobTransaction<T extends AutoAttemptInterruption | 'DEFERRED' | 'RETRY' | null>(
     scope: ScopeContext,
     job: SupportAiJobRecord,
     images: ImageWrite | undefined,
-    work: (tx: TransactionScope, now: Date) => Promise<AutoJobResult>,
-  ): Promise<AutoJobResult> {
+    work: (tx: TransactionScope, now: Date) => Promise<T>,
+  ): Promise<T | 'GONE' | 'INACTIVE'> {
     try {
       return await this.deps.uow.run(scope, async (tx) => {
+        if (assistantDispatchEnded()) throw new JobGone();
         const now = this.deps.clock.now();
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw new ScopeStopped();
         const result = await work(tx, now);
         if (images !== undefined) await images(now, tx);
+        if (!(await assistantDispatchCanWrite(tx))) throw new JobGone();
         return result;
       });
     } catch (error) {

@@ -1,8 +1,15 @@
+import {
+  SupportSessionOutcomeLoop,
+  SUPPORT_OUTCOMES_INTERVAL_MS,
+} from './modules/control/support-ai/application/support-session-outcome-loop.js';
+import { refreshSupportSessionOutcomes } from './modules/control/support-ai/infrastructure/drizzle-support-session-outcomes.js';
 import { SupportHandoffRateAlert } from './modules/control/support-ai/application/handoff-rate-alert.js';
 import { SupportAutoResumePolicy } from './modules/control/support-ai/infrastructure/support-auto-resume.policy.js';
 import { DrizzleSupportAiTicketRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository.js';
 import { SupportTicketAiTrigger } from './modules/control/support-ai/application/support-ticket-ai.trigger.js';
 import { SupportTicketAiService } from './modules/control/support-ai/application/support-ticket-ai.service.js';
+import { SupportTroubleshootingOperatorViewService } from './modules/control/support-ai/application/support-troubleshooting-operator-view.js';
+import { SupportTroubleshootingObserver } from './modules/control/support-ai/application/support-troubleshooting-observer.js';
 import { CustomerDirectMessageService } from './modules/commerce/direct-messages/application/customer-direct-message.service.js';
 import { LegacyMaterializeService } from './modules/platform/legacy-materialize/application/materialize.service.js';
 import { CustomerSourceStep } from './modules/platform/legacy-materialize/application/customers-source.step.js';
@@ -14,6 +21,7 @@ import {
 import { DrizzleDirectMessageRepository } from './modules/commerce/direct-messages/infrastructure/drizzle-direct-message.repository.js';
 import { fileURLToPath } from 'node:url';
 import {
+  SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   type ConnectionFileCaptionMode,
   type ConnectionFileCaptionPlacement,
   ADMIN_MENU_BUTTON,
@@ -1015,6 +1023,11 @@ import {
   readPaymentDispatchProof,
 } from './modules/control/support-ai/domain/payment-dispatch-proof.js';
 import { SupportAiChain } from './modules/control/support-ai/application/support-ai-chain.js';
+import { SupportAiBudgetAttemptService } from './modules/control/support-ai/application/support-ai-budget-attempt.service.js';
+import { SupportAiRuntimeBudget } from './modules/control/support-ai/application/support-ai-runtime-budget.js';
+import { DrizzleSupportAiBudgetRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-budget.repository.js';
+import { SupportAiAttemptCapacity } from './modules/control/support-ai/application/support-ai-attempt-capacity.js';
+import { DrizzleSupportAiSlotRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-slot.repository.js';
 import { SupportAssistService } from './modules/control/support-ai/application/support-assist.service.js';
 import {
   SupportAutoEnqueuer,
@@ -1038,12 +1051,15 @@ import {
   SupportAssistantWatchLoop,
 } from './modules/control/support-ai/application/assistant-watch.js';
 import { DrizzleSupportAiJobRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository.js';
+import { DrizzleSupportTroubleshootingRepository } from './modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository.js';
+import { DrizzleSupportAiImageNoteRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-image-note.repository.js';
 import { TelegramSupportImageSource } from './modules/control/support-ai/infrastructure/telegram-support-image-source.js';
 import { TbSupportContextSource } from './modules/control/support-ai/infrastructure/support-context-source.js';
 import { SupportAnalyticsService } from './modules/control/support-ai/application/support-analytics.service.js';
 import { SupportInsightsService } from './modules/control/support-ai/application/support-insights.service.js';
 import { SupportTestConsoleService } from './modules/control/support-ai/application/support-test-console.service.js';
 import { DrizzleSupportInsightsReader } from './modules/control/support-ai/infrastructure/drizzle-support-insights.reader.js';
+import { DrizzleSupportKnowledgeEffectivenessReader } from './modules/control/support-ai/infrastructure/drizzle-support-knowledge-effectiveness.reader.js';
 import { DrizzleSupportAnalyticsReader } from './modules/control/support-ai/infrastructure/drizzle-support-analytics.reader.js';
 import { SupportAiPricingService } from './modules/control/support-ai/application/support-ai-pricing.service.js';
 import { DrizzleSupportAiPriceRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-price.repository.js';
@@ -1375,6 +1391,7 @@ export interface Container {
   readonly serviceReminderLoop: ServiceReminderLoop;
   /** Round 4 PR-D: the nightly reports (L27-L30), posted to the REPORTS topic. */
   readonly nightlyReportLoop: NightlyReportLoop;
+  readonly supportSessionOutcomeLoop: SupportSessionOutcomeLoop;
   /** The sweep itself, so a test runs one pass instead of starting a timer. */
   readonly serviceReminderSweep: ServiceReminderService;
   /**
@@ -1950,6 +1967,7 @@ export interface Container {
   readonly assistantLoop: AssistantLoop;
   /** TB7: AUTO_REPLY_SAFE's producer (the `assistant` role runs it through the loop). */
   readonly supportAutoReply: SupportAutoReplyService;
+  readonly supportTroubleshootingView: SupportTroubleshootingOperatorViewService;
   /** Phase 4 PR-4: the support AI's producer for tickets, and its trigger. */
   readonly supportTicketAi: SupportTicketAiService;
   readonly supportAiTickets: DrizzleSupportAiTicketRepository;
@@ -5744,6 +5762,22 @@ export function createContainer(
     clock,
     ids,
   });
+  const supportSessionOutcomeLoop = new SupportSessionOutcomeLoop({
+    scope: tenantFanOut.pass('support-session-outcomes', {
+      budgetMs: SUPPORT_OUTCOMES_INTERVAL_MS,
+    }),
+    now: () => clock.now().getTime(),
+    refresh: (scope) =>
+      uow.run(
+        scope,
+        async (tx) => {
+          if (await tenants.scopeIsActive(scope, tx))
+            await refreshSupportSessionOutcomes(scope, tx);
+        },
+        { isolationLevel: 'repeatable read' },
+      ),
+    logger,
+  });
   const nightlyReportLoop = new NightlyReportLoop(
     new NightlyReportService({
       scheduleOffsetMs: (scope) =>
@@ -8222,6 +8256,25 @@ export function createContainer(
   const supportAiConfigs = new DrizzleSupportAiConfigRepository(database.db);
   const supportAiRuns = new DrizzleSupportAiRunRecorder(database.db);
   const supportAiConditions = new DrizzleOperationalConditionReader(database.db);
+  const supportAiSlots = new DrizzleSupportAiSlotRepository(database.db);
+  const supportAiCapacity = new SupportAiAttemptCapacity(
+    supportAiSlots,
+    ids,
+    providerSessionKey,
+    config.ASSISTANT_CONCURRENCY,
+  );
+  const supportAiBudgetRepository = new DrizzleSupportAiBudgetRepository(database.db);
+  const supportAiRuntimeBudget = new SupportAiRuntimeBudget({
+    installation: () => installationTenantId,
+    requireAutoBudget: config.NODE_ENV === 'production',
+    policy: supportAiBudgetRepository,
+    tenants,
+    settings: settingsResolver,
+    prices: supportAiRuns,
+    attempts: new SupportAiBudgetAttemptService(supportAiBudgetRepository, clock),
+    clock,
+    ids,
+  });
   const supportAiPricing = new SupportAiPricingService({
     owner: hostingOwner,
     credentials: supportAiCredentials,
@@ -8237,6 +8290,8 @@ export function createContainer(
     ids,
   });
   const supportAiConfig = new SupportAiConfigService({
+    budget: supportAiRuntimeBudget,
+    capacity: supportAiCapacity,
     configs: supportAiConfigs,
     credentials: supportAiCredentials,
     runs: supportAiRuns,
@@ -8256,6 +8311,10 @@ export function createContainer(
   const supportAnalytics = new SupportAnalyticsService({
     guard,
     reader: new DrizzleSupportAnalyticsReader(database.db),
+    budget: {
+      clock,
+      tenantTotals: (scope, now) => supportAiBudgetRepository.tenantTotals(scope, now),
+    },
     windows: {
       resolve: async (scope, query) => {
         const resolved = paymentOpsPeriods.resolve(
@@ -8268,6 +8327,16 @@ export function createContainer(
     },
   });
   const supportAiChain = new SupportAiChain({
+    screenshotTransferConsented: (scope, tx) =>
+      settingsResolver.valueOf<boolean>(
+        scope,
+        SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+        tx,
+        tx !== undefined,
+      ),
+    budget: supportAiRuntimeBudget,
+    capacity: supportAiCapacity,
+    scopeActivity: tenants,
     adapters: supportAiAdapters,
     credentials: supportAiCredentials,
     configs: supportAiConfigs,
@@ -8317,6 +8386,7 @@ export function createContainer(
     repository: supportKnowledgeRepository,
     configs: supportAiConfigs,
     chain: supportAiChain,
+    privacy: supportContext,
     conversations: businessConversationRepository,
     messages: businessMessageRepository,
     outbound: businessOutboundRepository,
@@ -8333,6 +8403,7 @@ export function createContainer(
     ids,
   });
   const supportKnowledge = new SupportKnowledgeService({
+    effectiveness: new DrizzleSupportKnowledgeEffectivenessReader(database.db),
     repository: supportKnowledgeRepository,
     settings: settingsResolver,
     guard,
@@ -8401,6 +8472,10 @@ export function createContainer(
     clock,
     ids,
     autoTrigger: supportAutoEnqueuer,
+    onCustomerChange: async (scope, conversationId, now, tx) => {
+      await supportAiJobs.discardOpen(scope, conversationId, now, tx, true);
+      await businessOutboundRepository.supersedePendingAssist(scope, conversationId, now, tx);
+    },
     escalation: businessEscalation,
     escalations: businessEscalationRepository,
     learning: supportLearning,
@@ -8420,7 +8495,27 @@ export function createContainer(
     apiBaseUrl: config.TELEGRAM_API_BASE_URL,
     fileBaseUrl: config.TELEGRAM_API_BASE_URL,
   });
+  const supportAiTickets = new DrizzleSupportAiTicketRepository(database.db);
+  const troubleshooting = new DrizzleSupportTroubleshootingRepository(supportAiTickets);
+  const supportTroubleshootingView = new SupportTroubleshootingOperatorViewService({
+    reader: troubleshooting,
+    settings: settingsResolver,
+    guard,
+    uow,
+    clock,
+  });
+  const troubleshootingObserver = new SupportTroubleshootingObserver({
+    repository: troubleshooting,
+    settings: settingsResolver,
+    uow,
+    activity: tenants,
+    clock,
+    ids,
+    logger,
+  });
   const supportAutoReply = new SupportAutoReplyService({
+    troubleshooting: troubleshootingObserver,
+    imageNotes: new DrizzleSupportAiImageNoteRepository(),
     jobs: supportAiJobs,
     configs: supportAiConfigs,
     chain: supportAiChain,
@@ -8461,13 +8556,13 @@ export function createContainer(
    * and producer; the pipeline's pieces — the chain, the context, the guards' facts, the tool
    * reader and the settings — are the Business auto-reply's own instances.
    */
-  const supportAiTickets = new DrizzleSupportAiTicketRepository(database.db);
   const ticketAiResume = new SupportAutoResumePolicy({
     db: database.db,
     configs: supportAiConfigs,
     settings: settingsResolver,
   });
   const supportTicketAi = new SupportTicketAiService({
+    troubleshooting: troubleshootingObserver,
     tickets: supportAiTickets,
     configs: supportAiConfigs,
     chain: supportAiChain,
@@ -8504,6 +8599,14 @@ export function createContainer(
     resume: ticketAiResume,
     ids,
     clock,
+    queuedKnowledgeStillCurrent: (scope, versions, tx) =>
+      supportContext.queuedKnowledgeStillCurrent(scope, versions, tx),
+    troubleshootingStillCurrent: (scope, ticketId, replyId, proof, tx) =>
+      supportTicketAi.troubleshootingStillCurrent(scope, ticketId, proof, tx, {
+        postedReplyId: replyId,
+      }),
+    subscriptionStillCurrent: (scope, customerId, proof, tx) =>
+      supportTicketAi.subscriptionStillCurrent(scope, customerId, proof, tx),
     paymentStatusStillCurrent: (scope, customerId, body, proof, choice, tx) =>
       supportTicketAi.paymentStatusStillCurrent(scope, customerId, body, proof, choice, tx),
     recordPaymentReviewAtDispatch: (scope, ticketId, jobId, evidence, tx) =>
@@ -8557,6 +8660,8 @@ export function createContainer(
     runs: supportAiRuns,
     configs: supportAiConfigs,
     chain: supportAiChain,
+    purgeTroubleshooting: (scope, cutoff, tx) =>
+      isSystemContext(scope) ? Promise.resolve(0) : troubleshooting.purgeExpired(scope, cutoff, tx),
     purgePaymentChoices: async (scope, now, tx) => {
       await supportAiJobs.purgeExpiredPaymentEvidence(scope, now, tx);
       await supportAiTickets.purgeExpiredPaymentEvidence(scope, now, tx);
@@ -8582,6 +8687,10 @@ export function createContainer(
     ids,
   });
   const assistantLoop = new AssistantLoop(supportAssist, {
+    settleExpiredBudget: () => supportAiBudgetRepository.settleNextExpired(),
+    noteDispatch: (scope) => supportAiSlots.noteDispatch(scope),
+    runDispatch: (scope, invoke, stop) => supportAiCapacity.runDispatch(scope, invoke, stop),
+    drainTimeoutMs: Math.min(5_000, Math.floor(config.SHUTDOWN_TIMEOUT_MS / 2)),
     auto: supportAutoReply,
     tickets: supportTicketAi,
     handoffRate: new SupportHandoffRateAlert({
@@ -8600,7 +8709,13 @@ export function createContainer(
       scopeActivity: tenants,
     }),
     autoCloseTickets: (scope) => ticketService.autoCloseWaiting(scope),
-    scope: tenantFanOut.pass('assistant', { budgetMs: ASSISTANT_INTERVAL_MS }),
+    scope: tenantFanOut.pass('assistant', {
+      budgetMs: ASSISTANT_INTERVAL_MS,
+      rotateInstallation: true,
+      prioritizeDue: (ids) => supportAiSlots.dueTenants(ids),
+      parallelism: config.ASSISTANT_CONCURRENCY,
+    }),
+    perChannelBatch: 1,
     intervalMs: ASSISTANT_INTERVAL_MS,
     now: () => clock.now(),
     logger,
@@ -8630,35 +8745,85 @@ export function createContainer(
       control: businessConversations,
       transport: businessTransport,
       autoMode: supportAutoEnqueuer,
-      autoFinanceProofAccepted: async (scope, row, tx) => {
-        if (isSystemContext(scope)) return false;
+      autoKnowledgeStillCurrent: async (scope, row, tx) => {
+        const financeRejected = { financeRejected: true } as const;
+        if (isSystemContext(scope)) return financeRejected;
         const jobId = row.idempotencyKey.match(
           /^support-ai:auto(?:-followup)?:([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/iu,
         )?.[1];
         if (jobId === undefined)
           return !row.idempotencyKey.toLowerCase().startsWith('support-ai:auto');
         const job = await supportAiJobs.autoJobOfOutbound(scope, row.id, tx, jobId);
-        if (job === null) return false;
+        if (job === null) return financeRejected;
+        if (
+          job.imageSourceVersionsSqlNull === false &&
+          !(await supportAutoReply.dispatchImageSourcesStillCurrent(
+            scope,
+            row.conversationId,
+            job.imageSourceVersions,
+            tx,
+          ))
+        ) {
+          return { imageRejected: true } as const;
+        }
         const dispatch = readPaymentDispatchProof(
           job.paymentDispatchProof,
           job.paymentDispatchSqlNull,
         );
+        if (dispatch.kind === 'PRESENT' && dispatch.proof.kind === 'TROUBLESHOOTING') {
+          return (
+            (job.updatedAt > paymentDispatchProofCutoff(clock.now()) &&
+              (await supportAutoReply.troubleshootingStillCurrent(
+                scope,
+                row.conversationId,
+                dispatch.proof,
+                tx,
+                { finalSend: true },
+              )) &&
+              job.updatedAt > paymentDispatchProofCutoff(clock.now())) ||
+            financeRejected
+          );
+        }
+        if (job.toolAction === 'SEND_SUBSCRIPTION_LINK') {
+          return (
+            (dispatch.kind === 'PRESENT' &&
+              (dispatch.proof.kind === 'SUBSCRIPTION_SERVICE' ||
+                dispatch.proof.kind === 'SUBSCRIPTION_OPTIONS') &&
+              job.updatedAt > paymentDispatchProofCutoff(clock.now()) &&
+              (await supportContext.queuedKnowledgeStillCurrent(
+                scope,
+                job.knowledgeVersions,
+                tx,
+              )) &&
+              (await supportAutoReply.subscriptionStillCurrent(
+                scope,
+                row.conversationId,
+                dispatch.proof,
+                tx,
+              )) &&
+              job.updatedAt > paymentDispatchProofCutoff(clock.now())) ||
+            financeRejected
+          );
+        }
         if (dispatch.kind === 'LEGACY') {
-          return job.paymentChoice == null;
+          return job.paymentChoice == null
+            ? supportContext.queuedKnowledgeStillCurrent(scope, job.knowledgeVersions, tx)
+            : financeRejected;
         }
         if (
           dispatch.kind !== 'PRESENT' ||
           job.updatedAt <= paymentDispatchProofCutoff(clock.now()) ||
           job.toolAction !== 'PAYMENT_STATUS'
         )
-          return false;
+          return financeRejected;
         if (dispatch.proof.kind === 'PAYMENT_SERVICE')
           return (
-            job.outcome === 'sent_payment_delivered' &&
-            (await supportAutoReply.paymentServiceStillCurrent(scope, row, dispatch.proof, tx)) &&
-            job.updatedAt > paymentDispatchProofCutoff(clock.now())
+            (job.outcome === 'sent_payment_delivered' &&
+              (await supportAutoReply.paymentServiceStillCurrent(scope, row, dispatch.proof, tx)) &&
+              job.updatedAt > paymentDispatchProofCutoff(clock.now())) ||
+            financeRejected
           );
-        if (!isPaymentStatusProof(dispatch.proof)) return false;
+        if (!isPaymentStatusProof(dispatch.proof)) return financeRejected;
         const decision = await supportAutoReply.paymentStatusStillCurrent(
           scope,
           row,
@@ -8667,7 +8832,7 @@ export function createContainer(
           job.outcome,
           tx,
         );
-        if (job.updatedAt <= paymentDispatchProofCutoff(clock.now())) return false;
+        if (job.updatedAt <= paymentDispatchProofCutoff(clock.now())) return financeRejected;
         if (decision.kind === 'REVIEW') {
           return {
             paymentReview: Object.values(decision.evidence)
@@ -8677,7 +8842,7 @@ export function createContainer(
             jobId: job.id,
           };
         }
-        return decision.kind === 'VERIFIED';
+        return decision.kind === 'VERIFIED' || financeRejected;
       },
       handoffFinanceProofAccepted: async (scope, row, tx) => {
         if (isSystemContext(scope)) return false;
@@ -10564,6 +10729,7 @@ export function createContainer(
     usernameNamespace: serviceUsernameRepository,
     serviceReminderLoop,
     nightlyReportLoop,
+    supportSessionOutcomeLoop,
     serviceReminderSweep,
     customerReminderLoop,
     pendingPaymentReminderSweep,
@@ -11107,6 +11273,7 @@ export function createContainer(
     supportTestConsole,
     assistantLoop,
     supportAutoReply,
+    supportTroubleshootingView,
     supportTicketAi,
     supportAiTickets,
     supportAiCallbacks,
@@ -11267,6 +11434,7 @@ export function createContainer(
       await gatewayPaymentLoop.stop();
       await serviceReminderLoop.stop();
       await nightlyReportLoop.stop();
+      await supportSessionOutcomeLoop.stop();
       await dataCompactionLoop.stop();
       await customerReminderLoop.stop();
       await campaignScheduleLoop.stop();

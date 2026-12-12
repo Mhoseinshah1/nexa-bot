@@ -205,11 +205,13 @@ export * from './business-chats.js';
 export * from './support-context.js';
 /** TB4: the support AI's provider foundation (ADR-0034). */
 export * from './support-ai.js';
+export * from './support-ai-image-notes.js';
 /** TB8: support knowledge and controlled learning (ADR-0035). */
 export * from './support-knowledge.js';
 export * from './support-knowledge-portable.js';
 /** TB10: read-only support analytics over a half-open report window. */
 export * from './support-analytics.js';
+export * from './support-troubleshooting.js';
 /** Phase 4 PR-5: readiness card, test console (sends nothing), handoff-text reports. */
 export * from './support-ai-console.js';
 /** FIX-04/05: the one taxonomy of reportable operational events and their group presentation. */

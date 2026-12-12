@@ -299,6 +299,7 @@ export const supportContextKnowledgeSchema = z
     source: z.enum(SUPPORT_CONTEXT_KNOWLEDGE_SOURCES),
     question: text(512),
     answer: text(4096),
+    reviewDue: z.literal(true).optional(),
   })
   .strict();
 

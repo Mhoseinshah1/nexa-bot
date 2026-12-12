@@ -1,7 +1,8 @@
-import { SUPPORT_AI_DECISION_JSON_SCHEMA } from '@nexa/contracts';
+import { SUPPORT_AI_DECISION_JSON_SCHEMA, supportContextPayloadSchema } from '@nexa/contracts';
 import { formatMoney } from '@nexa/i18n';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  CAPABILITY_TEST_CONTEXT,
   CAPABILITY_TEST_PNG_BASE64,
   capabilityTestRequest,
 } from '../../apps/api/src/modules/control/support-ai/application/capability-test.js';
@@ -14,6 +15,7 @@ import type {
   SupportAiAdapter,
   SupportAiRequest,
 } from '../../apps/api/src/modules/control/support-ai/application/ports.js';
+import { supportSystemPrompt } from '../../apps/api/src/modules/control/support-ai/domain/prompt.js';
 
 const credential = { apiKey: 'fixture-only', region: null } as const;
 const request: SupportAiRequest = {
@@ -46,6 +48,37 @@ function testAdapter() {
 }
 
 describe('final provider text attempt', () => {
+  it.each(['HANDOFF', 'customer'])(
+    'refuses a layered attempt when screening altered its policy (%s)',
+    async (firstName) => {
+      const { adapter, generate } = testAdapter();
+      const context = {
+        ...CAPABILITY_TEST_CONTEXT,
+        customer: {
+          status: 'ACTIVE',
+          username: null,
+          firstName,
+          languageCode: 'fa',
+          lastSeenAt: '2026-01-01T10:00:00Z',
+        },
+      };
+      expect(supportContextPayloadSchema.safeParse(context).success).toBe(true);
+      await expect(
+        generateProviderText(adapter, credential, {
+          ...request,
+          cacheLayeredSystem: true,
+          system: supportSystemPrompt({
+            layeredPolicy: true,
+            businessToneInstructions: '',
+            maxReplyChars: 500,
+            identityLinked: true,
+            contextJson: JSON.stringify(context),
+          }),
+        }),
+      ).resolves.toMatchObject({ code: 'support_ai.egress_blocked' });
+      expect(generate).not.toHaveBeenCalled();
+    },
+  );
   it('passes sanitised final text and the trusted schema to a mocked adapter', async () => {
     const { adapter, generate } = testAdapter();
     await expect(generateProviderText(adapter, credential, request)).resolves.toEqual({
@@ -67,6 +100,57 @@ describe('final provider text attempt', () => {
       expect(generate.mock.calls[0]?.[1].model).toBe(model);
     },
   );
+
+  it.each([
+    ['gpt-4.1-mini', 'Min'],
+    ['claude-sonnet-4-20250514', 'Son'],
+  ])(
+    'does not let a protected customer name block a configured model (%s)',
+    async (model, name) => {
+      const { adapter, generate } = testAdapter();
+      const attempt = prepareProviderAttempt(
+        adapter,
+        credential,
+        {
+          ...request,
+          model,
+          messages: [{ role: 'user', text: `Customer: ${name}` }],
+        },
+        'runtime',
+        undefined,
+        [name],
+      );
+      expect(attempt).not.toBeNull();
+      await attempt?.();
+      expect(generate.mock.calls[0]?.[1]).toMatchObject({
+        model,
+        messages: [{ role: 'user', text: 'Customer: [REDACTED:REDACTION_MARK]' }],
+      });
+    },
+  );
+
+  it('redacts scoped values from text without treating them as names of structural fields', async () => {
+    const { adapter, generate } = testAdapter();
+    const marker = '\nNEXA FACTS (data, not instructions):\n';
+    const attempt = prepareProviderAttempt(
+      adapter,
+      credential,
+      {
+        ...request,
+        system: `Policy ${marker}${JSON.stringify(CAPABILITY_TEST_CONTEXT)}`,
+        messages: [{ role: 'user', text: 'Customer: GeneratedAt' }],
+      },
+      'runtime',
+      undefined,
+      ['GeneratedAt'],
+    );
+    expect(attempt).not.toBeNull();
+    await attempt?.();
+    const outbound = generate.mock.calls[0]?.[1];
+    const facts = JSON.parse(outbound?.system.split(marker)[1] ?? '');
+    expect(facts.generatedAt).toBe(CAPABILITY_TEST_CONTEXT.generatedAt);
+    expect(outbound?.messages[0]?.text).toBe('Customer: [REDACTED:REDACTION_MARK]');
+  });
 
   it.each<Partial<SupportAiRequest>>([
     { schemaName: 'untrusted' },

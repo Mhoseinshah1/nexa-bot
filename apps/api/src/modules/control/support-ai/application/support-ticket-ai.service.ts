@@ -1,11 +1,26 @@
 import {
+  type PaymentDispatchProof,
+  type SubscriptionServiceProof,
+  type TroubleshootingDispatchProof,
+} from '../domain/payment-dispatch-proof.js';
+import {
+  assistantDispatchCanWrite,
+  assistantDispatchEnded,
+} from './support-ai-attempt-capacity.js';
+import { randomInt } from 'node:crypto';
+import {
   paymentStatusProof,
   requiresPaymentSelection,
   type PaymentStatusProof,
   type PaymentStatusDispatch,
   type PaymentReviewAtDispatch,
 } from '../domain/payment-dispatch-proof.js';
+import { citedKnowledgeRevisions } from './knowledge-telemetry.js';
+import { privateTroubleshootingDesignations } from '../domain/troubleshooting.js';
+import { subscriptionRequestFrom } from '../domain/actions.js';
+import { TROUBLESHOOTING_TOPICS } from '../domain/knowledge-query.js';
 import {
+  SUPPORT_AI_AUTO_JOB_BUDGET_MS,
   BUSINESS_HANDOFF_NOTICE_TEMPLATE_KEY,
   normalizeTicketText,
   SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -28,9 +43,12 @@ import {
   type ScopeContext,
   type SettingKey,
   type SupportAiAutoOutcome,
+  type SupportAiBudgetHandoffReason,
   type SupportAiDecision,
   type SupportAiFailureClass,
   type SupportAiProvider,
+  type SupportKnowledgeVersionRef,
+  type SupportKnowledgeRevisionRef,
   type TenantContext,
   type UnitOfWork,
 } from '@nexa/contracts';
@@ -60,10 +78,11 @@ import {
   type AutoVerdict,
 } from '../domain/auto-reply-guards.js';
 import {
-  OUTPUT_POLICY_REGENERATE_NOTE,
+  outputPolicyRegenerationNote,
   REPEATED_ADVICE_REGENERATE_NOTE,
   checkOutputPolicy,
   outputPolicyAllowanceFromContext,
+  withoutUngroundedNetworkEvidence,
 } from '../domain/output-policy.js';
 import { decisionOutputTokens, parseSupportDecision } from '../domain/decision.js';
 import {
@@ -82,7 +101,13 @@ import type {
   SupportAiTicketJobRecord,
   SupportAiTicketLine,
 } from '../infrastructure/drizzle-support-ai-ticket.repository.js';
-import { chainFailureClass, type SupportAiChain } from './support-ai-chain.js';
+import {
+  budgetHandoffReason,
+  chainFailureClass,
+  type AutoAttemptInterruption,
+  type FinalSupportAiAuthorization,
+  type SupportAiChain,
+} from './support-ai-chain.js';
 import {
   SUPPORT_AI_TOOLS_OFF,
   type SupportAiToolReader,
@@ -101,11 +126,13 @@ import {
   type AutoGuardFacts,
 } from './support-auto-reply.service.js';
 import { SupportToolPreparer, type PreparedTool } from './support-tool-preparer.js';
+import { isStandaloneScreenshotErrorCaption } from '../domain/vision.js';
 import { SUPPORT_AI_TICKETS_ENABLED_KEY } from './support-ticket-ai.trigger.js';
+import type { SupportTroubleshootingObserver } from './support-troubleshooting-observer.js';
 import type { AutoResumePolicy } from '../../../commerce/business-chats/application/ports.js';
 
 /** What one ticket job came to; `GONE` when a newer message replaced it, `INACTIVE` when stopped. */
-export type TicketAiJobResult = SupportAiAutoOutcome | 'GONE' | 'INACTIVE';
+export type TicketAiJobResult = SupportAiAutoOutcome | 'GONE' | 'INACTIVE' | 'DEFERRED';
 
 class JobGone extends Error {}
 class ScopeStopped extends Error {}
@@ -116,10 +143,19 @@ const TICKET_TRANSCRIPT_READ_LINES = 60;
 const STALE = verdict('handoff_stale', 'REPLY_STALE');
 
 export interface SupportTicketAiServiceDeps {
+  readonly troubleshooting?: Pick<
+    SupportTroubleshootingObserver,
+    'observe' | 'matchesFailedAdvice' | 'replyStillCurrent' | 'priorReplyMayHaveArrived'
+  > &
+    Partial<
+      Pick<SupportTroubleshootingObserver, 'technicalFollowup' | 'allowsCustomerErrorTextQuestion'>
+    >;
   readonly tickets: Pick<
     DrizzleSupportAiTicketRepository,
     | 'ticket'
     | 'claimNext'
+    | 'releaseFinishedClaim'
+    | 'lockAutoClaim'
     | 'hold'
     | 'writeHold'
     | 'activity'
@@ -141,7 +177,7 @@ export interface SupportTicketAiServiceDeps {
   /** Writes the answer into the ticket (sender AI) and queues the customer notification. */
   readonly ticketService: Pick<TicketService, 'postAiReply'>;
   readonly settings: {
-    valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown): Promise<T>;
+    valueOf<T>(scope: ScopeContext, key: SettingKey, tx?: unknown, lock?: boolean): Promise<T>;
   };
   readonly resume: Pick<AutoResumePolicy, 'resumeAfterMinutes'>;
   readonly audit: AuditWriter;
@@ -199,7 +235,26 @@ export class SupportTicketAiService {
     });
   }
 
+  async releaseInterruptedClaim(scope: ScopeContext, job: SupportAiTicketJobRecord): Promise<void> {
+    if (job.claimedUntil == null) return;
+    await this.deps.uow.run(scope, async (tx) => {
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return;
+      await this.deps.tickets.releaseLease(scope, job, null, this.deps.clock.now(), tx, true);
+    });
+  }
+
+  async releaseFinishedClaim(scope: ScopeContext, job: SupportAiTicketJobRecord): Promise<void> {
+    await this.deps.uow.run(scope, async (tx) => {
+      if (await this.deps.scopeActivity.scopeIsActive(scope, tx)) {
+        await this.deps.tickets.releaseFinishedClaim(scope, job, tx);
+      }
+    });
+  }
+
   async produce(scope: ScopeContext, job: SupportAiTicketJobRecord): Promise<TicketAiJobResult> {
+    const autoDeadlineAt = new Date(
+      this.deps.clock.now().getTime() + SUPPORT_AI_AUTO_JOB_BUDGET_MS,
+    );
     const [ticket, hold, { config }, enabled] = await Promise.all([
       this.deps.tickets.ticket(scope, job.ticketId),
       this.deps.tickets.hold(scope, job.ticketId),
@@ -232,8 +287,14 @@ export class SupportTicketAiService {
     const triggerText = newest.body;
     const context = await this.deps.context.build(scope, ticket.customerId, { transcript });
     const tools = await this.toolSettings(scope);
-    // 2b. Preflight: a customer's own readable text, not blocked, the loop guard has room. A
-    // file cannot be read (no vision in tickets): fail closed to a person.
+    // A native photo with an unambiguous technical caption may receive the deterministic
+    // error-text question. All other unreadable attachments retain the existing handoff.
+    const screenshotTextQuestion =
+      tools.actions &&
+      context.linked &&
+      newest.hasPhoto &&
+      isStandaloneScreenshotErrorCaption(triggerText) &&
+      (await this.deps.troubleshooting?.allowsCustomerErrorTextQuestion?.(scope)) === true;
     const epochJobs = await this.deps.tickets.epochJobs(scope, {
       ticketId: ticket.id,
       epoch: job.epoch,
@@ -246,6 +307,8 @@ export class SupportTicketAiService {
       context.flags.customerBlocked,
       newest,
       now,
+      undefined,
+      screenshotTextQuestion,
     );
     if (!preflight.pass) return this.handOff(scope, job, preflight, null, null);
 
@@ -280,6 +343,35 @@ export class SupportTicketAiService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
+    if (screenshotTextQuestion) {
+      const prepared = await this.preparer.prepareTroubleshootingReply(
+        scope,
+        'ERROR_TEXT',
+        null,
+        true,
+      );
+      return prepared === null
+        ? this.handOff(scope, job, failVerdict('content', 'UNSUPPORTED_CONTENT'), null, null)
+        : this.reply(
+            scope,
+            job,
+            ticket,
+            prepared.decision,
+            null,
+            { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+            since,
+            prepared.decision.replyText,
+            null,
+            [],
+            false,
+            undefined,
+            undefined,
+            false,
+            undefined,
+            undefined,
+            true,
+          );
+    }
     if (
       tools.actions &&
       tools.paymentSelection === true &&
@@ -320,6 +412,8 @@ export class SupportTicketAiService {
             tool,
             [],
             false,
+            undefined,
+            undefined,
             true,
           );
         }
@@ -337,10 +431,36 @@ export class SupportTicketAiService {
       .findLast(
         (line) => line.senderType === 'CUSTOMER' && (since === null || line.createdAt >= since),
       );
-    const followUp =
-      tools.followupInvite === true && !newest.hasAttachment
-        ? followUpQuestionOf(triggerText, previousCustomer?.body)
-        : null;
+    const newQuestion = !newest.hasAttachment
+      ? followUpQuestionOf(triggerText, previousCustomer?.body)
+      : null;
+    const followUp = tools.followupInvite === true ? newQuestion : null;
+    let diagnosis: TroubleshootingDispatchProof | null = null;
+    if (
+      context.linked &&
+      !newest.hasAttachment &&
+      triggerText !== null &&
+      !asksPaymentStatus &&
+      subscriptionRequestFrom(triggerText) === null
+    ) {
+      diagnosis =
+        (await this.deps.troubleshooting?.observe(scope, {
+          thread: {
+            channel: 'TICKET',
+            threadId: ticket.id,
+            customerId: ticket.customerId,
+            epoch: job.epoch,
+          },
+          jobId: job.id,
+          messageId: job.triggerMessageId,
+          attempts: job.attempts,
+          claimedUntil: job.claimedUntil,
+          dispatchClaimToken: job.dispatchClaimToken,
+          text: triggerText,
+          ...(newQuestion === null ? {} : { newQuestion: true }),
+        })) ?? null;
+    }
+
     if (followUp === 'INVITE') {
       const text = await this.preparer.render(scope, SUPPORT_AI_TEMPLATE_KEYS.followupInvite);
       if (text === null)
@@ -365,7 +485,53 @@ export class SupportTicketAiService {
         true,
       );
     }
-
+    if (diagnosis !== null && tools.actions) {
+      if (diagnosis.replyKind === 'ACCOUNT_UNVERIFIED') {
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('account_review', 'ACCOUNT_UNDER_REVIEW'),
+          null,
+          null,
+          null,
+          { diagnosis },
+        );
+      }
+      const prepared = await this.preparer.prepareTroubleshootingReply(
+        scope,
+        diagnosis.replyKind,
+        botUsernameOf(botLink),
+        true,
+      );
+      if (prepared === null) {
+        return this.handOff(
+          scope,
+          job,
+          failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+          null,
+          null,
+          null,
+          { diagnosis },
+        );
+      }
+      return this.reply(
+        scope,
+        job,
+        ticket,
+        prepared.decision,
+        null,
+        { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+        since,
+        prepared.decision.replyText,
+        null,
+        [],
+        false,
+        undefined,
+        undefined,
+        false,
+        diagnosis,
+      );
+    }
     const turns = transcriptMessages(
       transcript.map((line) => ({
         origin: line.origin,
@@ -396,12 +562,42 @@ export class SupportTicketAiService {
     const refusals = sentRows.filter((row) => row.topic === 'POLICY_REFUSAL').length;
     const toolCalls = epochJobs.filter((row) => row.toolAction !== null).length;
 
+    const technicalNames = privateTroubleshootingDesignations(transcript);
+    const troubleshooting = this.deps.troubleshooting;
+    const verify = troubleshooting?.technicalFollowup?.bind(troubleshooting);
+    const technicalFollowup =
+      verify === undefined ||
+      !context.linked ||
+      newest.hasAttachment ||
+      asksPaymentStatus ||
+      newQuestion !== null
+        ? undefined
+        : (tx?: TransactionScope) =>
+            verify(
+              scope,
+              {
+                channel: 'TICKET',
+                threadId: ticket.id,
+                customerId: ticket.customerId,
+                epoch: job.epoch,
+              },
+              { messageId: job.triggerMessageId },
+              tx,
+            );
     let regenerateNote: string | null = null;
     for (let attempt = 0; ; attempt += 1) {
       const result = await this.deps.chain.generate(scope, {
+        ...(technicalFollowup === undefined ? {} : { technicalFollowup }),
+        protectedValues: () => [...(context.protectedValues?.() ?? []), ...technicalNames],
+        ...(context.knowledgeArticleRevisions === undefined
+          ? {}
+          : { knowledgeArticleRevisions: context.knowledgeArticleRevisions }),
         operation: 'AUTO_DECISION',
         conversationId: null,
-        jobId: null,
+        ticketJobId: job.id,
+        autoDeadlineAt,
+        recheckAutoJob: (authorize) =>
+          this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent, authorize),
         validate: (output) => {
           const parsed = parse(output);
           return parsed.ok ? null : parsed.failure;
@@ -423,7 +619,19 @@ export class SupportTicketAiService {
           maxOutputTokens: decisionOutputTokens(config.maxOutputChars),
         },
       });
+      if (result.autoJobStop !== undefined) return result.autoJobStop;
+      if (attempt === 0 && result.exhausted === 'LOCAL_CAPACITY' && result.attempts === 0)
+        return this.deferForCapacity(scope, job);
       if (result.outcome.outcome !== 'OK' || result.step === null) {
+        if (result.exhausted === 'KNOWLEDGE_CHANGED') {
+          return this.handOff(
+            scope,
+            job,
+            failVerdict('grounding', 'INSUFFICIENT_GROUNDING'),
+            null,
+            null,
+          );
+        }
         const invalid =
           result.outcome.outcome === 'INVALID_OUTPUT' ||
           result.outcome.outcome === 'REFUSED_BY_PROVIDER';
@@ -436,6 +644,7 @@ export class SupportTicketAiService {
           null,
           null,
           chainFailureClass(result),
+          { budgetHandoffReason: budgetHandoffReason(result) },
         );
       }
       const parsed = parse(result.outcome.output);
@@ -450,7 +659,7 @@ export class SupportTicketAiService {
           parsed.failure.failureClass,
         );
       }
-      const decision = parsed.decision;
+      let decision = withoutUngroundedNetworkEvidence(parsed.decision);
       const paymentNeedsTool =
         asksPaymentStatus &&
         (decision.decision === 'NO_ACTION' ||
@@ -490,7 +699,7 @@ export class SupportTicketAiService {
         knownKnowledgeAliases: new Set(context.knowledgeAliases?.keys() ?? []),
       };
       const guards = autoDecisionGuards({
-        decision,
+        decision: parsed.decision,
         config,
         flags,
         ...grounding,
@@ -530,6 +739,17 @@ export class SupportTicketAiService {
         });
         if (plan.kind !== 'none') {
           const toolAction = plan.kind === 'refused' ? plan.action : toolActionOf(plan);
+          if (toolAction === 'SEND_SUBSCRIPTION_LINK' && tools.serviceDispatchChecks !== true) {
+            return this.handOff(
+              scope,
+              job,
+              failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+              null,
+              produced,
+              null,
+              { toolAction },
+            );
+          }
           if (toolCallLimitReached(toolCalls)) {
             return this.handOff(
               scope,
@@ -564,21 +784,35 @@ export class SupportTicketAiService {
         }
       }
       // 5c. Cross-cutting item 3: the output validator, with the tool's text; repeated advice.
-      const body = bodyOf(decision.replyText, tool);
+      if (tool?.serviceChoice === true) {
+        decision = {
+          ...decision,
+          decision: 'ASK_CLARIFYING_QUESTION',
+          replyText: tool.extra ?? '',
+        };
+      }
+      const body = bodyOf(tool?.serviceChoice === true ? '' : decision.replyText, tool);
       const policy = checkOutputPolicy(
-        tool?.validated === true && tool.extra !== null
-          ? `${decision.replyText}\n\n${tool.extra}`
-          : decision.replyText,
+        tool?.serviceChoice === true
+          ? body
+          : tool?.validated === true && tool.extra !== null
+            ? `${parsed.decision.replyText}\n\n${tool.extra}`
+            : parsed.decision.replyText,
         allowanceWith(tool?.allowLinks ?? []),
         this.deps.clock.now(),
       );
-      const repeated = autoRepeatedAdviceGuard(decision, transcript, since);
+      const repeated = autoRepeatedAdviceGuard(
+        decision,
+        transcript,
+        since,
+        await this.repeatsFailedNativeAdvice(scope, ticket, job, triggerText, decision, since),
+      );
       const refused = !policy.ok ? failVerdict('output_policy', 'OUTPUT_POLICY') : repeated;
       if (!refused.pass) {
         if (attempt === 0) {
           regenerateNote = policy.ok
             ? REPEATED_ADVICE_REGENERATE_NOTE
-            : OUTPUT_POLICY_REGENERATE_NOTE;
+            : outputPolicyRegenerationNote(policy.violation);
           continue;
         }
         return this.handOff(scope, job, refused, decision, produced);
@@ -603,6 +837,14 @@ export class SupportTicketAiService {
         body,
         tool,
         citedServiceLabels(decision, context.aliases),
+        false,
+        context.knowledgeStillCurrent,
+        context.knowledgeVersions,
+        false,
+        undefined,
+        tool?.serviceChoice === true || tool?.toolAction === 'PAYMENT_STATUS'
+          ? null
+          : citedKnowledgeRevisions(decision.knowledgeRefs, context.knowledgeRevisionsByAlias),
       );
     }
   }
@@ -624,16 +866,15 @@ export class SupportTicketAiService {
     job: SupportAiTicketJobRecord,
   ): Promise<TicketAiJobResult | 'RETRY'> {
     if (job.attempts >= 2) return this.giveUp(scope, job);
-    return this.deps.uow.run(scope, async (tx) => {
-      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'INACTIVE' as const;
-      const now = this.deps.clock.now();
-      await this.deps.tickets.releaseLease(
+    return this.inJobTransaction(scope, async (tx, now) => {
+      const released = await this.deps.tickets.releaseLease(
         scope,
-        job.id,
+        job,
         new Date(now.getTime() + SUPPORT_AI_JOB_RETRY_DELAY_MS),
         now,
         tx,
       );
+      if (!released) return 'GONE' as const;
       await this.deps.opsLog?.record(
         scope,
         {
@@ -652,16 +893,17 @@ export class SupportTicketAiService {
 
   // --- the pieces -------------------------------------------------------------------------
 
-  private async enabled(scope: ScopeContext, tx?: unknown): Promise<boolean> {
-    return this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_TICKETS_ENABLED_KEY, tx);
+  private async enabled(scope: ScopeContext, tx?: unknown, lock = false): Promise<boolean> {
+    return this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_TICKETS_ENABLED_KEY, tx, lock);
   }
 
   private async toolSettings(
     scope: ScopeContext,
     tx?: unknown,
+    lockActions = false,
   ): ReturnType<SupportAiToolSettings['read']> {
     if (this.deps.tools === undefined) return SUPPORT_AI_TOOLS_OFF;
-    return this.deps.tools.settings.read(scope, tx);
+    return this.deps.tools.settings.read(scope, tx, lockActions);
   }
 
   private async botLinkOf(scope: ScopeContext, botInstanceId: string): Promise<string | null> {
@@ -680,6 +922,7 @@ export class SupportTicketAiService {
     trigger: SupportAiTicketLine,
     now: Date,
     tx?: unknown,
+    screenshotTextQuestion = false,
   ): Promise<AutoVerdict> {
     const [epochJobs, inWindow] = await Promise.all([
       this.deps.tickets.epochJobs(scope, { ticketId: ticket.id, epoch: job.epoch }, tx),
@@ -697,8 +940,14 @@ export class SupportTicketAiService {
     return autoPreflight({
       trigger: {
         origin: 'INBOUND',
-        // A file in the message cannot be read here: not 'TEXT', so it fails the content guard.
-        kind: trigger.hasAttachment ? 'OTHER' : 'TEXT',
+        kind:
+          trigger.hasPhoto &&
+          screenshotTextQuestion &&
+          isStandaloneScreenshotErrorCaption(trigger.body)
+            ? 'PHOTO'
+            : trigger.hasAttachment
+              ? 'OTHER'
+              : 'TEXT',
         text: trigger.body,
         deleted: false,
       },
@@ -708,6 +957,28 @@ export class SupportTicketAiService {
       sessionReplyBudget: config.sessionReplyBudget,
       maxPerWindow: config.maxAutoRepliesPerHour,
     });
+  }
+
+  private async repeatsFailedNativeAdvice(
+    scope: ScopeContext,
+    ticket: SupportAiTicketFacts,
+    job: SupportAiTicketJobRecord,
+    triggerText: string | null,
+    decision: SupportAiDecision,
+    since: Date | null,
+    tx?: TransactionScope,
+  ): Promise<boolean> {
+    if (triggerText === null || !TROUBLESHOOTING_TOPICS.has(decision.topic)) return false;
+    return (
+      (await this.deps.troubleshooting?.matchesFailedAdvice(
+        scope,
+        { channel: 'TICKET', threadId: ticket.id, customerId: ticket.customerId, epoch: job.epoch },
+        { messageId: job.triggerMessageId, text: triggerText },
+        decision.replyText,
+        since,
+        tx,
+      )) === true
+    );
   }
 
   /**
@@ -722,12 +993,13 @@ export class SupportTicketAiService {
     botUsername: string | null,
     customerText: string | null,
   ): Promise<PreparedTool | null> {
-    const prepared = await this.preparer.prepare(
+    const prepared = await this.preparer.prepareCustomerTool(
       scope,
       customerId,
       plan,
       botUsername,
       customerText,
+      'BOT_SERVICE',
     );
     if (prepared === null || prepared.button === null) return prepared;
     const url = prepared.button.url;
@@ -780,7 +1052,12 @@ export class SupportTicketAiService {
     /** The panel usernames of the services the decision cites, from THIS payload's alias map. */
     citedLabels: readonly string[],
     followupInvite = false,
+    knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
+    knowledgeVersions?: readonly SupportKnowledgeVersionRef[],
     paymentChoiceSelection = false,
+    diagnosis?: TroubleshootingDispatchProof,
+    knowledgeCited?: readonly SupportKnowledgeRevisionRef[] | null,
+    screenshotTextQuestion = false,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
       const { config } = await this.deps.configs.get(scope, tx);
@@ -801,6 +1078,31 @@ export class SupportTicketAiService {
       );
       const trigger = rows.at(-1);
       const tools = await this.toolSettings(scope, tx);
+      if (
+        diagnosis !== undefined &&
+        !(await this.troubleshootingStillCurrent(scope, ticket.id, diagnosis, tx))
+      )
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      if (
+        diagnosis !== undefined &&
+        (await this.deps.troubleshooting?.priorReplyMayHaveArrived(
+          scope,
+          'TICKET',
+          job.ticketId,
+          diagnosis,
+          tx,
+        )) === true
+      ) {
+        return this.handOffChecked(
+          scope,
+          job,
+          failVerdict('repeated_advice', 'REPEATED_ADVICE'),
+          null,
+          null,
+          now,
+          tx,
+        );
+      }
       if (followupInvite) {
         if (tools.followupInvite !== true) return this.finish(scope, job, 'dropped_mode', now, tx);
         if (followUpQuestionOf(trigger?.body ?? null) !== 'INVITE') {
@@ -819,6 +1121,10 @@ export class SupportTicketAiService {
               trigger,
               now,
               tx,
+              screenshotTextQuestion &&
+                tools.actions &&
+                (await this.deps.troubleshooting?.allowsCustomerErrorTextQuestion?.(scope, tx)) ===
+                  true,
             );
       const epochJobs = await this.deps.tickets.epochJobs(
         scope,
@@ -847,7 +1153,20 @@ export class SupportTicketAiService {
           recheck.sendLink === true ? failVerdict('identity', 'IDENTITY_UNVERIFIED') : recheck;
         return this.handOffChecked(scope, job, failed, decision, produced, now, tx);
       }
-      const repeated = autoRepeatedAdviceGuard(decision, linesOf(rows), since);
+      const repeated = autoRepeatedAdviceGuard(
+        decision,
+        linesOf(rows),
+        since,
+        await this.repeatsFailedNativeAdvice(
+          scope,
+          ticket,
+          job,
+          trigger?.body ?? null,
+          decision,
+          since,
+          tx,
+        ),
+      );
       if (!repeated.pass)
         return this.handOffChecked(scope, job, repeated, decision, produced, now, tx);
       // The service a link is sent for is read again HERE: a transfer or rotation during the
@@ -868,9 +1187,37 @@ export class SupportTicketAiService {
           { toolAction: tool?.toolAction ?? null },
         );
       }
+      if (knowledgeStillCurrent !== undefined && !(await knowledgeStillCurrent(tx))) {
+        return this.handOffChecked(
+          scope,
+          job,
+          failVerdict('grounding', 'INSUFFICIENT_GROUNDING'),
+          null,
+          produced,
+          now,
+          tx,
+        );
+      }
+      if (tool?.toolAction === 'SEND_SUBSCRIPTION_LINK') {
+        const currentTools = await this.toolSettings(scope, tx, true);
+        if (!currentTools.actions || currentTools.serviceDispatchChecks !== true) {
+          return this.handOffChecked(
+            scope,
+            job,
+            failVerdict('tool_scope', 'INSUFFICIENT_GROUNDING'),
+            null,
+            produced,
+            now,
+            tx,
+            { toolAction: tool.toolAction },
+          );
+        }
+      }
       let currentBody = body;
       let paymentChoice = null;
-      let paymentDispatchProof = null;
+      let paymentDispatchProof: PaymentDispatchProof | null =
+        diagnosis ??
+        this.preparer.subscriptionDispatchProof(ticket.customerId, tool, trigger?.body ?? null);
       if (tool?.toolAction === 'PAYMENT_STATUS') {
         const dispatchChecks = tools.paymentDispatchChecks === true;
         if (!actionsEnabled) {
@@ -989,6 +1336,11 @@ export class SupportTicketAiService {
           body: currentBody,
           jobId: job.id,
           now,
+          observeTechnicalOutcome:
+            !followupInvite &&
+            tool == null &&
+            decision.decision === 'REPLY' &&
+            TROUBLESHOOTING_TOPICS.has(decision.topic),
           ...(followupInvite ? { purpose: 'FOLLOWUP_INVITE' } : {}),
         },
         tx,
@@ -1009,12 +1361,18 @@ export class SupportTicketAiService {
         scope,
         job.id,
         {
+          expectedAttempt: job.attempts,
+          expectedClaimedUntil: job.claimedUntil,
+          expectedDispatchClaimToken: job.dispatchClaimToken,
           outcome,
           decision,
           provider: produced?.provider ?? null,
           model: produced?.model ?? null,
           toolAction: tool?.toolAction ?? null,
           replyMessageId: posted.message.id,
+          knowledgeVersions:
+            tool?.toolAction === 'PAYMENT_STATUS' ? null : (knowledgeVersions ?? null),
+          knowledgeCited: knowledgeCited ?? null,
           paymentChoice,
           paymentDispatchProof,
           now,
@@ -1083,6 +1441,36 @@ export class SupportTicketAiService {
     return sent.link === null ? now.filesOnly && now.link === null : now.link === sent.link;
   }
 
+  private async recheckBeforeAttempt(
+    scope: ScopeContext,
+    job: SupportAiTicketJobRecord,
+    knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
+    authorize?: FinalSupportAiAuthorization,
+  ): Promise<AutoAttemptInterruption | null> {
+    return this.inJobTransaction(scope, async (tx) => {
+      const stale = await this.stillOurs(scope, job, tx);
+      const expiry = await this.deps.tickets.lockAutoClaim(scope, job, tx);
+      if (expiry === null) return 'GONE';
+      const { config } = await this.deps.configs.get(scope, tx);
+      const enabled = await this.enabled(scope, tx);
+      const now = this.deps.clock.now();
+      if (expiry <= now) return 'GONE';
+      if (!enabled || config.mode !== 'AUTO_REPLY_SAFE') {
+        return this.finish(scope, job, 'dropped_mode', now, tx);
+      }
+      if (stale !== null) return this.finish(scope, job, stale, now, tx);
+      const knowledgeCurrent =
+        knowledgeStillCurrent === undefined || (await knowledgeStillCurrent(tx));
+      const authorizedAt = this.deps.clock.now();
+      if (expiry <= authorizedAt) return 'GONE';
+      if (isStale(job, authorizedAt))
+        return this.handOffChecked(scope, job, STALE, null, null, authorizedAt, tx);
+      if (!knowledgeCurrent) return 'KNOWLEDGE_CHANGED';
+      const stop = await authorize?.(tx);
+      return expiry <= this.deps.clock.now() ? 'GONE' : (stop ?? null);
+    });
+  }
+
   private async drop(
     scope: ScopeContext,
     job: SupportAiTicketJobRecord,
@@ -1101,11 +1489,14 @@ export class SupportTicketAiService {
       readonly decision: SupportAiDecision | null;
       readonly produced: { readonly provider: SupportAiProvider; readonly model: string } | null;
     },
-  ): Promise<TicketAiJobResult> {
+  ): Promise<Exclude<TicketAiJobResult, 'DEFERRED'>> {
     const ok = await this.deps.tickets.finish(
       scope,
       job.id,
       {
+        expectedAttempt: job.attempts,
+        expectedClaimedUntil: job.claimedUntil,
+        expectedDispatchClaimToken: job.dispatchClaimToken,
         outcome,
         decision: result?.decision ?? null,
         provider: result?.produced?.provider ?? null,
@@ -1129,10 +1520,19 @@ export class SupportTicketAiService {
     extra: {
       readonly toolAction?: PreparedTool['toolAction'] | null;
       readonly includePaymentFacts?: boolean;
+      readonly diagnosis?: TroubleshootingDispatchProof;
+      readonly budgetHandoffReason?: SupportAiBudgetHandoffReason | null;
     } = {},
     probing = false,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
+      if (
+        extra.diagnosis !== undefined &&
+        !(await this.troubleshootingStillCurrent(scope, job.ticketId, extra.diagnosis, tx, {
+          forHandoff: true,
+        }))
+      )
+        return this.finish(scope, job, 'dropped_state', now, tx);
       const result = await this.handOffChecked(
         scope,
         job,
@@ -1181,9 +1581,10 @@ export class SupportTicketAiService {
       /** Server-authorized escalation can require a staff hold regardless of model topic. */
       readonly kind?: 'HARD';
       readonly includePaymentFacts?: boolean;
+      readonly budgetHandoffReason?: SupportAiBudgetHandoffReason | null;
     } = {},
     failureClass: SupportAiFailureClass | null = null,
-  ): Promise<TicketAiJobResult> {
+  ): Promise<Exclude<TicketAiJobResult, 'DEFERRED'>> {
     // Under the ticket's row lock, as the reply path: closed, moved on (a hold at another epoch),
     // or no longer the newest message (a person replied, or the customer wrote again) means this
     // decision is stale and writes no hold — a stale HARD handoff must not silence the ticket.
@@ -1198,12 +1599,16 @@ export class SupportTicketAiService {
       scope,
       job.id,
       {
+        expectedAttempt: job.attempts,
+        expectedClaimedUntil: job.claimedUntil,
+        expectedDispatchClaimToken: job.dispatchClaimToken,
         outcome: failed.outcome,
         decision,
         provider: produced?.provider ?? null,
         model: produced?.model ?? null,
         handoffReason: failed.reason,
         failureClass,
+        budgetHandoffReason: extra.budgetHandoffReason ?? null,
         toolAction: replyMessageId === null ? (extra.toolAction ?? null) : 'PAYMENT_STATUS',
         replyMessageId,
         now,
@@ -1275,6 +1680,76 @@ export class SupportTicketAiService {
       tx,
     );
     return result.outcome === 'POSTED' ? result.message.id : null;
+  }
+
+  async troubleshootingStillCurrent(
+    scope: ScopeContext,
+    ticketId: string,
+    proof: TroubleshootingDispatchProof,
+    tx: TransactionScope,
+    options: { readonly forHandoff?: boolean; readonly postedReplyId?: string } = {},
+  ): Promise<boolean> {
+    const tools = await this.toolSettings(scope, tx, true);
+    const { config } = await this.deps.configs.get(scope, tx, true);
+    if (
+      !tools.actions ||
+      config.mode !== 'AUTO_REPLY_SAFE' ||
+      !config.autoTopics.includes('CONNECTION_TROUBLESHOOTING') ||
+      !(await this.enabled(scope, tx, true))
+    )
+      return false;
+    const fresh = await this.deps.troubleshooting?.replyStillCurrent(
+      scope,
+      { channel: 'TICKET', threadId: ticketId, customerId: proof.customerId, epoch: proof.epoch },
+      proof,
+      tx,
+      options.postedReplyId,
+    );
+    if (fresh !== true) return false;
+    const flags = await this.deps.facts.autoGuardFlags(
+      scope,
+      proof.customerId,
+      tx,
+      undefined,
+      true,
+    );
+    return (
+      flags.identityLinked &&
+      !flags.customerBlocked &&
+      (options.forHandoff === true ||
+        (!flags.hasUnderReviewPayment && !flags.hasUnreconciledService)) &&
+      (options.postedReplyId === undefined ||
+        (await this.deps.troubleshooting?.priorReplyMayHaveArrived(
+          scope,
+          'TICKET',
+          ticketId,
+          proof,
+          tx,
+        )) !== true)
+    );
+  }
+
+  async subscriptionStillCurrent(
+    scope: TenantContext,
+    customerId: string,
+    proof: SubscriptionServiceProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    if (
+      !(await this.preparer.subscriptionStillCurrent(scope, customerId, proof, tx)) ||
+      (await this.deps.configs.get(scope, tx, true)).config.mode !== 'AUTO_REPLY_SAFE' ||
+      !(await this.enabled(scope, tx, true)) ||
+      !(await this.deps.scopeActivity.scopeIsActive(scope, tx))
+    )
+      return false;
+    const tools = await this.toolSettings(scope, tx, true);
+    if (!tools.actions || tools.serviceDispatchChecks !== true) return false;
+    const flags = await this.deps.facts.autoGuardFlags(scope, customerId, tx, undefined, true);
+    return (
+      flags.identityLinked &&
+      !flags.customerBlocked &&
+      (await this.preparer.subscriptionChoiceStillCurrent(scope, proof, tx))
+    );
   }
 
   async paymentStatusStillCurrent(
@@ -1385,15 +1860,34 @@ export class SupportTicketAiService {
    * (`JobGone`), a stopped scope writes nothing (`INACTIVE`) and the job is claimed again on
    * resume.
    */
-  private async inJobTransaction(
+  private async deferForCapacity(
     scope: ScopeContext,
-    work: (tx: TransactionScope, now: Date) => Promise<TicketAiJobResult>,
+    job: SupportAiTicketJobRecord,
   ): Promise<TicketAiJobResult> {
+    const lease = job.claimedUntil;
+    if (lease == null) return 'GONE';
+    return this.inJobTransaction(scope, async (tx) => {
+      if ((await this.deps.tickets.lockAutoClaim(scope, job, tx)) === null) return 'GONE';
+      const deferredAt = this.deps.clock.now();
+      const retryAt = new Date(deferredAt.getTime() + randomInt(5_000, 15_001));
+      return (await this.deps.tickets.releaseLease(scope, job, retryAt, deferredAt, tx, true))
+        ? 'DEFERRED'
+        : 'GONE';
+    });
+  }
+
+  private async inJobTransaction<T extends AutoAttemptInterruption | 'DEFERRED' | 'RETRY' | null>(
+    scope: ScopeContext,
+    work: (tx: TransactionScope, now: Date) => Promise<T>,
+  ): Promise<T | 'GONE' | 'INACTIVE'> {
     try {
       return await this.deps.uow.run(scope, async (tx) => {
+        if (assistantDispatchEnded()) throw new JobGone();
         const now = this.deps.clock.now();
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw new ScopeStopped();
-        return work(tx, now);
+        const result = await work(tx, now);
+        if (!(await assistantDispatchCanWrite(tx))) throw new JobGone();
+        return result;
       });
     } catch (error) {
       if (error instanceof JobGone) return 'GONE';

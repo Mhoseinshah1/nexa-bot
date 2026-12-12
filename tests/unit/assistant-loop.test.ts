@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { once } from 'node:events';
 import {
   SUPPORT_AI_GENERATIONS_PER_JOB,
   SUPPORT_AI_LIMITS,
@@ -15,6 +16,7 @@ import {
   ASSISTANT_MAX_ATTEMPTS,
   AssistantLoop,
 } from '../../apps/api/src/modules/control/support-ai/application/assistant-loop';
+import { SupportAiAttemptCapacity } from '../../apps/api/src/modules/control/support-ai/application/support-ai-attempt-capacity';
 import type { SupportAiJobRecord } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository';
 
 /**
@@ -112,6 +114,93 @@ describe('AssistantLoop', () => {
     expect(h.logger.info).toHaveBeenCalledTimes(1);
     expect(h.assist.claimNext).not.toHaveBeenCalled();
   });
+
+  it('drains the current dispatch and cancels it at shutdown without starting the next claim', async () => {
+    const h = harness([job(1), job(1)]);
+    let started: () => void = () => undefined;
+    const inFlight = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const drained = vi.fn();
+    let signal: AbortSignal;
+    h.assist.produce.mockImplementationOnce(async () => {
+      const stopped = once(signal, 'abort');
+      started();
+      await stopped;
+      drained();
+      return 'READY';
+    });
+    const loop = new AssistantLoop(h.assist, {
+      scope: () => scope,
+      intervalMs: 2_000,
+      drainTimeoutMs: 1,
+      now: () => new Date(h.now()),
+      logger: h.logger,
+      runDispatch: (_scope, invoke, stop) => {
+        signal = stop;
+        return invoke(async () => !stop.aborted);
+      },
+    });
+    const pass = loop.tick();
+    await inFlight;
+    await loop.stop();
+    await pass;
+    expect(drained).toHaveBeenCalledOnce();
+    expect(h.assist.claimNext).toHaveBeenCalledOnce();
+    expect(h.assist.purgeExpired).not.toHaveBeenCalled();
+  });
+
+  it.each(['missing lease', 'renewal error'])(
+    'releases the exact interrupted job after a %s and stops maintenance',
+    async (failure) => {
+      const first = job(1);
+      const h = harness([first, job(2)]);
+      let lost = false;
+      const capacity = new SupportAiAttemptCapacity(
+        {
+          acquire: async (target, owner) => ({ ...target, ...owner, slot: 1 }),
+          renew: async () => {
+            if (lost && failure === 'renewal error')
+              throw new Error('synthetic unavailable database');
+            return !lost;
+          },
+          release: async () => true,
+          lockDispatch: async () => true,
+        },
+        { uuid: () => 'synthetic-slot-token', callbackRef: () => 'synthetic' },
+        new Uint8Array(32),
+      );
+      let stillHeld: () => Promise<boolean> = async () => true;
+      const released = vi.fn(async () => {});
+      h.assist.produce.mockImplementationOnce(async () => {
+        lost = true;
+        expect(await stillHeld()).toBe(false);
+        return 'READY';
+      });
+      const loop = new AssistantLoop(
+        { ...h.assist, releaseInterruptedClaim: released },
+        {
+          scope: () => scope,
+          intervalMs: 2000,
+          now: () => new Date(h.now()),
+          logger: h.logger,
+          runDispatch: (tenant, invoke, stop) =>
+            capacity.runDispatch(
+              tenant,
+              (lease) => {
+                stillHeld = lease;
+                return invoke(lease);
+              },
+              stop,
+            ),
+        },
+      );
+      await loop.tick();
+      expect(released).toHaveBeenCalledExactlyOnceWith(scope, first);
+      expect(h.assist.claimNext).toHaveBeenCalledOnce();
+      expect(h.assist.purgeExpired).not.toHaveBeenCalled();
+    },
+  );
 
   /*
    * PR #201 review, N2: TB6 downloads up to two images before the chain is called, each in two

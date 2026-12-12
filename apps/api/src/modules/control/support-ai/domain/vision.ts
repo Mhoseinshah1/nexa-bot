@@ -3,7 +3,9 @@ import {
   type BusinessMessageOrigin,
   type SupportAiImageSkipReason,
 } from '@nexa/contracts';
+import { followUpQuestionOf } from './auto-reply-guards.js';
 import { promptWindow } from './prompt.js';
+import { normalizePersian } from '../../../commerce/support-context/domain/persian-text.js';
 
 /**
  * TB6 — the pure half of vision (program §28, §36): which bytes are an image, and which of a
@@ -55,6 +57,19 @@ export interface VisionLine {
   readonly kind: 'TEXT' | 'PHOTO' | 'OTHER';
 }
 
+/** Media from the preceding customer question cannot follow a new issue. */
+export function currentVisionEpisode<T extends VisionLine>(lines: readonly T[]): readonly T[] {
+  let first = 0;
+  let previous: string | null = null;
+  for (const [index, line] of lines.entries()) {
+    if (line.origin !== 'INBOUND') continue;
+    const text = line.kind === 'TEXT' ? (line.text ?? null) : null;
+    if (followUpQuestionOf(text, previous) !== null) first = index;
+    previous = text;
+  }
+  return lines.slice(first);
+}
+
 export interface VisionPlan {
   /** The customer images to fetch, most recent first — at most `SUPPORT_AI_VISION_MAX_IMAGES`. */
   readonly fetch: readonly string[];
@@ -62,6 +77,27 @@ export interface VisionPlan {
   readonly skipped: ReadonlyMap<string, SupportAiImageSkipReason>;
   /** The customer's latest message, when it is an image; null otherwise. */
   readonly latestInboundImageId: string | null;
+}
+
+/**
+ * An unviewable image warrants a text question only with a standalone technical caption.
+ * Mixed or ambiguous captions keep the normal handoff. No claim is made about the pixels.
+ */
+export function isStandaloneScreenshotErrorCaption(text: string | null): boolean {
+  if (text === null || text.length > 120) return false;
+  return /^(?:اتصال برقرار نمیشود|وصل نمیش(?:ه|ود)|خطای برنامه|ارور برنامه|برنامه خطا میدهد|app error|cannot connect|connection error)[.!]?$/u.test(
+    normalizePersian(text).replace(/\s+/gu, ' ').trim(),
+  );
+}
+
+/** An explicit reference to an earlier screenshot requires seeing it again. */
+export function refersToPriorSupportImage(text: string | null): boolean {
+  return (
+    text !== null &&
+    /(?:(?:همان|همون) (?:عکس|تصویر|اسکرین)|(?:عکس|تصویر|اسکرین) قبل[یي]|(?:عکس|تصویر|اسکرین)(?:ی|ي) که فرستادم|(?:عکس|تصویر|اسکرین(?: شات)?) (?:را|رو) (?:دوباره )?(?:ببین(?:ید)?|بررسی کن(?:ید)?)|\b(?:(?:same|previous|earlier) (?:screenshot|photo|image)|(?:look at|check|review) (?:the|my|this) (?:screenshot|photo|image))\b)/iu.test(
+      text.normalize('NFKC').replace(/[\s\u200c]+/gu, ' '),
+    )
+  );
 }
 
 /**
@@ -78,7 +114,7 @@ export function planVision(
   lines: readonly VisionLine[],
   options: { readonly visionEnabled: boolean; readonly visionStepConfigured: boolean },
 ): VisionPlan {
-  const window = promptWindow(lines);
+  const window = promptWindow(currentVisionEpisode(lines));
   const images = window.filter((line) => line.origin === 'INBOUND' && line.kind === 'PHOTO');
   const latestInbound = [...window].reverse().find((line) => line.origin === 'INBOUND');
   const latestInboundImageId =

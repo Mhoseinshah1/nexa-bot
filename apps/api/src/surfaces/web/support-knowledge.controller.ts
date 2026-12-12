@@ -16,6 +16,7 @@ import {
   type SupportKnowledgeProposalView,
   type SupportKnowledgeRevisionView,
   type SupportLearningCandidateView,
+  type SupportLearningComparison,
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
@@ -98,6 +99,12 @@ export class SupportKnowledgeController {
     return articleView(await this.container.supportKnowledge.updateArticle(scope, actor, id, body));
   }
 
+  @Get(routePattern(SUPPORT_KNOWLEDGE_ROUTES.effectiveness, 'id'))
+  async effectiveness(@Req() request: FastifyRequest, @Param('id') id: string) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.supportKnowledge.articleEffectiveness(scope, actor, id);
+  }
+
   @Get(routePattern(SUPPORT_KNOWLEDGE_ROUTES.revisions, 'id'))
   async revisions(
     @Req() request: FastifyRequest,
@@ -128,6 +135,18 @@ export class SupportKnowledgeController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     return articleView(
       await this.container.supportKnowledge.publishArticle(scope, actor, id, body),
+    );
+  }
+
+  @Post(routePattern(SUPPORT_KNOWLEDGE_ROUTES.review, 'id'))
+  async confirmReview(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<SupportKnowledgeArticleView> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return articleView(
+      await this.container.supportKnowledge.confirmArticleReview(scope, actor, id, body),
     );
   }
 
@@ -172,6 +191,21 @@ export class SupportKnowledgeController {
     return candidateView(
       await this.container.supportKnowledge.approveCandidate(scope, actor, id, body),
     );
+  }
+
+  @Get(routePattern(SUPPORT_KNOWLEDGE_ROUTES.comparison, 'id'))
+  async comparison(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+  ): Promise<{ comparison: SupportLearningComparison | null }> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return {
+      comparison: await this.container.supportKnowledge.comparison(
+        scope,
+        actor,
+        z.uuid().parse(id),
+      ),
+    };
   }
 
   @Post(routePattern(SUPPORT_KNOWLEDGE_ROUTES.reject, 'id'))
@@ -240,6 +274,8 @@ export class SupportKnowledgeController {
 }
 
 export function articleView(row: KnowledgeArticleRecord): SupportKnowledgeArticleView {
+  const reviewSuggested =
+    row.reviewSuggestion !== undefined || row.failedStepReviewSuggestion !== undefined;
   return {
     id: row.id,
     source: row.source,
@@ -252,6 +288,32 @@ export function articleView(row: KnowledgeArticleRecord): SupportKnowledgeArticl
     tags: [...row.tags],
     revision: row.revision,
     version: row.version,
+    ...(row.reviewSuggestion === undefined
+      ? {}
+      : {
+          reviewSuggestion: {
+            count: row.reviewSuggestion.count,
+            at: row.reviewSuggestion.at.toISOString(),
+          },
+        }),
+    ...(row.failedStepReviewSuggestion === undefined
+      ? {}
+      : {
+          failedStepReviewSuggestion: {
+            count: row.failedStepReviewSuggestion.count,
+            at: row.failedStepReviewSuggestion.at.toISOString(),
+          },
+        }),
+    ...(row.reviewedAt === null ? {} : { reviewedAt: row.reviewedAt.toISOString() }),
+    ...(reviewSuggested || row.reviewedAt !== null
+      ? {
+          reviewDue:
+            reviewSuggested ||
+            row.reviewedRevision !== row.revision ||
+            row.reviewDueAt === null ||
+            row.reviewDueAt.getTime() <= Date.now(),
+        }
+      : {}),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

@@ -3,6 +3,8 @@ import {
   SUPPORT_KNOWLEDGE_LIMITS,
   portableKnowledgeExportFilterSchema,
   portableKnowledgeImportSchema,
+  SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+  SUPPORT_KNOWLEDGE_REVIEW_SIGNAL_SETTING_KEY,
   portableKnowledgeSelectionSchema,
   supportKnowledgeMatchQuerySchema,
   errors,
@@ -22,10 +24,12 @@ import {
   type PortableKnowledgeImportResult,
   type ScopeContext,
   type SupportKnowledgeArticleState,
+  type SupportKnowledgeEffectiveness,
   type SupportKnowledgeBuildSourceType,
   type SupportKnowledgeContent,
   type SupportKnowledgeSource,
   type SupportLearningCandidateState,
+  type SupportLearningComparison,
   type UnitOfWork,
 } from '@nexa/contracts';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
@@ -39,9 +43,10 @@ import type { SessionRepository } from '../../../platform/identity/application/p
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { detectSensitive, scrubSensitive } from '../domain/scrubber.js';
+import { learningComparison } from '../domain/learning-comparison.js';
 import {
   exportedKnowledgeReference,
-  permitsPortableAutomaticReply,
+  portableKnowledgeAllowsAutomaticReply,
   portableKnowledgeSensitive,
   sensitiveKnowledgeReference,
 } from '../domain/portable-knowledge.js';
@@ -67,6 +72,9 @@ export const SUPPORT_KNOWLEDGE_LIST_LIMIT = 500;
 
 export interface SupportKnowledgeServiceDeps {
   readonly repository: DrizzleSupportKnowledgeRepository;
+  readonly effectiveness?: {
+    read(scope: ScopeContext, articleId: string): Promise<SupportKnowledgeEffectiveness | null>;
+  };
   readonly guard: PermissionGuard;
   readonly uow: UnitOfWork<TransactionScope>;
   readonly audit: AuditWriter;
@@ -138,7 +146,91 @@ export class SupportKnowledgeService {
     },
   ): Promise<readonly KnowledgeArticleRecord[]> {
     await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_VIEW_PERMISSION);
-    return this.deps.repository.listArticles(scope, filter, SUPPORT_KNOWLEDGE_LIMITS.articles);
+    const rows = await this.deps.repository.listArticles(
+      scope,
+      filter,
+      SUPPORT_KNOWLEDGE_LIMITS.articles,
+    );
+    const approved = rows.filter(({ state, enabled }) => state === 'APPROVED' && enabled);
+    if (approved.length === 0) return rows;
+    const threshold = await this.deps.settings.valueOf<number>(
+      scope,
+      SUPPORT_KNOWLEDGE_REVIEW_SIGNAL_SETTING_KEY,
+    );
+    const cutoff = new Date(this.deps.clock.now().getTime() - 14 * 86_400_000);
+    const [sources, failedSteps] = await Promise.all([
+      this.deps.repository.articleReviewSources(scope, cutoff),
+      this.deps.repository.failedArticleStepObservations(scope, cutoff),
+    ]);
+    if (sources.length < threshold && failedSteps.length < threshold) return rows;
+    // Use the same article set regardless of the visible filters. Each accepted reply can
+    // corroborate at most one suggestion, even if several articles share an error or app.
+    const allApproved = (
+      await this.deps.repository.listArticles(
+        scope,
+        { state: 'APPROVED' },
+        SUPPORT_KNOWLEDGE_LIMITS.articles,
+      )
+    ).filter(({ enabled }) => enabled);
+    const technicalArticles = allApproved.filter(
+      ({ portableMetadata }) => portableMetadata?.steps?.length || portableMetadata?.app,
+    );
+    const apps = allApproved.flatMap(({ portableMetadata }) =>
+      portableMetadata?.app === undefined ? [] : [portableMetadata.app],
+    );
+    const suggestions = new Map<string, { count: number; at: Date }>();
+    for (const source of sources) {
+      if (detectSensitive(source.body).length > 0) continue;
+      const comparison = learningComparison(
+        { body: source.body, category: null },
+        technicalArticles.filter(
+          ({ updatedAt, reviewedAt, reviewedRevision, revision }) =>
+            updatedAt <= source.at &&
+            (reviewedRevision !== revision || reviewedAt === null || source.at > reviewedAt),
+        ),
+        apps,
+      );
+      if (!comparison?.differentApp && !comparison?.differentSteps) continue;
+      const previous = suggestions.get(comparison.articleId);
+      const at = previous !== undefined && previous.at > source.at ? previous.at : source.at;
+      suggestions.set(comparison.articleId, { count: (previous?.count ?? 0) + 1, at });
+    }
+    return rows.map((row) => {
+      if (row.state !== 'APPROVED' || !row.enabled) return row;
+      const suggestion = suggestions.get(row.id);
+      const failures = failedSteps.filter(
+        ({ articleId, revision, at }) =>
+          articleId === row.id &&
+          revision === row.revision &&
+          (row.reviewedRevision !== revision || row.reviewedAt === null || at > row.reviewedAt),
+      );
+      const count = new Set(failures.map(({ thread }) => thread)).size;
+      return {
+        ...row,
+        ...(suggestion === undefined || suggestion.count < threshold
+          ? {}
+          : { reviewSuggestion: suggestion }),
+        ...(count < threshold
+          ? {}
+          : {
+              failedStepReviewSuggestion: {
+                count,
+                at: new Date(Math.max(...failures.map(({ at }) => at.getTime()))),
+              },
+            }),
+      };
+    });
+  }
+
+  async articleEffectiveness(
+    scope: ScopeContext,
+    actor: ActorContext,
+    articleId: string,
+  ): Promise<SupportKnowledgeEffectiveness | null> {
+    await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_VIEW_PERMISSION);
+    await this.deps.guard.check(scope, actor, 'support_ai.configure');
+    if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(articleId)) throw articleNotFound();
+    return (await this.deps.effectiveness?.read(scope, articleId)) ?? null;
   }
 
   async revisions(
@@ -161,6 +253,35 @@ export class SupportKnowledgeService {
     return this.deps.repository.listCandidates(scope, filter, SUPPORT_KNOWLEDGE_LIST_LIMIT);
   }
 
+  async comparison(
+    scope: ScopeContext,
+    actor: ActorContext,
+    candidateId: string,
+  ): Promise<SupportLearningComparison | null> {
+    await this.deps.guard.check(scope, actor, SUPPORT_KNOWLEDGE_REVIEW_PERMISSION);
+    const candidate = await this.deps.repository.findCandidate(scope, candidateId);
+    if (
+      candidate === null ||
+      candidate.state !== 'PENDING' ||
+      candidate.body === null ||
+      candidate.sensitiveKinds.length > 0
+    )
+      return null;
+    const articles = await this.deps.repository.listArticles(
+      scope,
+      { state: 'APPROVED' },
+      SUPPORT_KNOWLEDGE_LIMITS.articles,
+    );
+    const enabled = articles.filter((article) => article.enabled);
+    const priorMatch = enabled.find((article) => article.id === candidate.relatedArticleId);
+    return learningComparison(
+      { body: candidate.body, category: candidate.category },
+      priorMatch === undefined
+        ? enabled
+        : [priorMatch, ...enabled.filter((article) => article !== priorMatch)],
+    );
+  }
+
   // --- articles --------------------------------------------------------------------
 
   async previewImport(
@@ -175,7 +296,11 @@ export class SupportKnowledgeService {
       {},
       SUPPORT_KNOWLEDGE_LIMITS.articles,
     );
-    return { rows: prepareKnowledgeImport(document, existing).result };
+    const stepsImportEnabled = await this.deps.settings.valueOf<boolean>(
+      scope,
+      SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+    );
+    return { rows: prepareKnowledgeImport(document, existing, stepsImportEnabled).result };
   }
 
   async importDrafts(
@@ -220,7 +345,16 @@ export class SupportKnowledgeService {
           SUPPORT_KNOWLEDGE_LIMITS.articles,
           tx,
         );
-        const { result, entries } = prepareKnowledgeImport(command.document, existing);
+        const stepsImportEnabled = await this.deps.settings.valueOf<boolean>(
+          scope,
+          SUPPORT_KNOWLEDGE_STEPS_IMPORT_SETTING_KEY,
+          tx,
+        );
+        const { result, entries } = prepareKnowledgeImport(
+          command.document,
+          existing,
+          stepsImportEnabled,
+        );
         const replacements = new Map(
           command.replacements.map((replacement) => [replacement.row, replacement]),
         );
@@ -424,6 +558,14 @@ export class SupportKnowledgeService {
             revision: command.publish ? 1 : 0,
             candidateId: null,
             createdByAdminId: actor.id,
+            ...(command.publish
+              ? {
+                  review: {
+                    adminId: this.reviewerOf(actor),
+                    intervalDays: reviewInterval(command.content),
+                  },
+                }
+              : {}),
             now,
           },
           tx,
@@ -501,6 +643,14 @@ export class SupportKnowledgeService {
             ...(metadata === undefined ? {} : { metadata }),
             ...(before.portableReplacement === undefined ? {} : { enabled: false }),
             publish,
+            ...(publish
+              ? {
+                  review: {
+                    adminId: this.reviewerOf(actor),
+                    intervalDays: reviewInterval(command.content),
+                  },
+                }
+              : {}),
             now,
           },
           tx,
@@ -529,6 +679,55 @@ export class SupportKnowledgeService {
       to: 'APPROVED',
       publish: true,
     });
+  }
+
+  /** Confirm one existing revision without editing its content. */
+  async confirmArticleReview(
+    scope: ScopeContext,
+    actor: ActorContext,
+    articleId: string,
+    body: unknown,
+  ): Promise<KnowledgeArticleRecord> {
+    const command = supportKnowledgeControlRequestSchema.parse(body);
+    return this.command(
+      scope,
+      actor,
+      {
+        action: 'support_knowledge.article.review',
+        entityType: 'SupportKnowledgeArticle',
+        entityId: articleId,
+        idempotencyKey: command.idempotencyKey,
+        request: { articleId, expectedVersion: command.expectedVersion },
+      },
+      (rid) => this.articleOrNull(scope, rid),
+      async (tx, now) => {
+        const before = await this.requireArticle(scope, articleId, tx);
+        assertVersion(before.version, command.expectedVersion);
+        if (before.state !== 'APPROVED') throw notInState(before.state);
+        await this.assertReviewable(scope, before, before);
+        const after = await this.deps.repository.rewrite(
+          scope,
+          articleId,
+          {
+            expectedVersion: before.version,
+            from: ['APPROVED'],
+            publish: false,
+            now,
+            review: {
+              adminId: this.reviewerOf(actor),
+              intervalDays: before.reviewIntervalDays ?? reviewInterval(before),
+            },
+          },
+          tx,
+        );
+        if (after === null) throw await this.articleMoved(scope, articleId, tx);
+        return {
+          result: after,
+          id: articleId,
+          audit: { entityId: articleId, before: articleAudit(before), after: articleAudit(after) },
+        };
+      },
+    );
   }
 
   /** DRAFT | APPROVED → RETIRED. The revisions stay; the agent stops reading the article. */
@@ -647,6 +846,10 @@ export class SupportKnowledgeService {
               from: ['APPROVED'],
               content,
               publish: true,
+              review: {
+                adminId: this.reviewerOf(actor),
+                intervalDays: reviewInterval(content),
+              },
               now,
             },
             tx,
@@ -705,6 +908,7 @@ export class SupportKnowledgeService {
             revision: 1,
             candidateId,
             createdByAdminId: actor.id,
+            review: { adminId: this.reviewerOf(actor), intervalDays: reviewInterval(content) },
             now,
           },
           tx,
@@ -854,6 +1058,14 @@ export class SupportKnowledgeService {
             from: spec.from,
             to: spec.to,
             publish: spec.publish,
+            ...(spec.publish
+              ? {
+                  review: {
+                    adminId: this.reviewerOf(actor),
+                    intervalDays: reviewInterval(before),
+                  },
+                }
+              : {}),
             now,
           },
           tx,
@@ -996,7 +1208,7 @@ export class SupportKnowledgeService {
     }
     if (
       article.portableMetadata.automation === 'AUTOMATIC' &&
-      !permitsPortableAutomaticReply([content.title, content.body, ...content.tags].join('\n'))
+      !portableKnowledgeAllowsAutomaticReply(content, article.portableMetadata)
     ) {
       throw errors.conflict(
         SUPPORT_KNOWLEDGE_ERROR_CODES.NOT_IN_STATE,
@@ -1040,6 +1252,10 @@ export class SupportKnowledgeService {
         metadata,
         enabled: target.state === 'DRAFT' || target.enabled,
         publish: true,
+        review: {
+          adminId: this.reviewerOf(actor),
+          intervalDays: reviewInterval(draft),
+        },
         now,
       },
       tx,
@@ -1168,6 +1384,17 @@ export function assertClean(
   }
 }
 
+export function reviewInterval(content: {
+  readonly category: string;
+  readonly body: string;
+}): number {
+  return content.category === 'APPS' ||
+    content.category === 'PAYMENTS' ||
+    /\{[^{}]{1,48}\}/u.test(content.body)
+    ? 30
+    : 90;
+}
+
 export function articleAudit(row: KnowledgeArticleRecord): Record<string, unknown> {
   return {
     source: row.source,
@@ -1178,6 +1405,9 @@ export function articleAudit(row: KnowledgeArticleRecord): Record<string, unknow
     tags: [...row.tags],
     revision: row.revision,
     version: row.version,
+    ...(row.reviewedAt === null
+      ? {}
+      : { reviewedAt: row.reviewedAt.toISOString(), reviewedRevision: row.reviewedRevision }),
   };
 }
 

@@ -25,6 +25,7 @@ export const LOOP_LABELS_FA: Readonly<Record<string, string>> = {
   'fx-refresh': 'به‌روزرسانی نرخ ارز',
   'service-reminders': 'یادآوری به مشتریان سرویس‌دار',
   'nightly-reports': 'گزارش‌های شبانه',
+  'support-session-outcomes': 'آمار شبانهٔ نتیجهٔ پشتیبانی',
   'data-compaction': 'فشرده‌سازی داده‌ها',
   'customer-reminders': 'یادآوری پرداخت و موجودی کیف پول',
   'campaign-schedule': 'زمان‌بندی کمپین‌ها',

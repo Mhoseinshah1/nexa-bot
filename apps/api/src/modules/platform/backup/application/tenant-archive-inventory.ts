@@ -17,6 +17,31 @@ import { AGGREGATE_OWNERSHIP } from '@nexa/contracts';
 export type TenantArchiveClass = 'TENANT' | 'INSTALLATION' | 'NEVER';
 
 /**
+ * Exact catalog names reserved for the upcoming Support AI migrations. Install
+ * these classifications before introducing the tables. The migration journal still
+ * independently gates archive export and restore. Reserved tables are never exported.
+ */
+export const SUPPORT_AI_ARCHIVE_RESERVATIONS = {
+  support_ai_model_prices: ['INSTALLATION', 'installation owner model rates'],
+  support_ai_slots: ['INSTALLATION', 'installation provider concurrency leases'],
+  support_ai_budget_periods: ['INSTALLATION', 'budget state tied to this installation'],
+  support_ai_budget_control: ['INSTALLATION', 'installation-wide reconciliation state'],
+  support_ai_budget_reservations: ['NEVER', 'short-lived installation paid attempt reservations'],
+  support_troubleshooting_episodes: [
+    'NEVER',
+    'short-lived support observations and selection challenges',
+  ],
+  support_ai_image_attempts: ['NEVER', 'local photo ingress and transfer counters'],
+  support_ai_image_notes: ['NEVER', 'short-lived descriptions of customer images'],
+} as const satisfies Record<string, readonly [Exclude<TenantArchiveClass, 'TENANT'>, string]>;
+
+function supportAiArchiveReservation(table: string) {
+  return Object.hasOwn(SUPPORT_AI_ARCHIVE_RESERVATIONS, table)
+    ? SUPPORT_AI_ARCHIVE_RESERVATIONS[table as keyof typeof SUPPORT_AI_ARCHIVE_RESERVATIONS]
+    : undefined;
+}
+
+/**
  * The aggregate types whose counter is the INSTALLATION's, shared by every tenant
  * (`AGGREGATE_OWNERSHIP`): their `aggregate_sequences` rows are never exported, and a restore
  * renumbers the archive's outbox messages of them after the target's own counter.
@@ -39,6 +64,9 @@ export const INSTALLATION_TABLES: Readonly<Record<string, string>> = {
   installation_keys: 'key management (no tenant)',
   process_runs: 'process state (no tenant)',
   support_ai_model_prices: 'installation-owned rates; tenant estimates retain their provenance',
+  support_ai_slots: 'live assistant leases are never copied to a tenant archive',
+  support_ai_budget_periods: 'installation-local caps and spending counters',
+  support_ai_budget_control: 'installation-wide paid-attempt reconciliation hold',
   hosted_bots: "the owner's register; carried as host facts",
   hosted_bot_activations: "the owner's register; carried as host facts",
   hosted_bot_activation_links: 'one-time links the owner issued; an unused one must not travel',
@@ -71,6 +99,16 @@ export const NEVER_TABLES: Readonly<Record<string, string>> = {
   ops_log_connect_codes: 'ten-minute group-connect codes',
   heavy_job_tickets: "this server's live queue (leases)",
   panel_probe_claims: 'connection-test cooldowns (also excluded from the installation dump)',
+  support_ai_budget_reservations:
+    'paid attempt state tied to this installation; tenant run history travels separately',
+  support_troubleshooting_episodes: 'short-lived support evidence and selection challenges',
+  support_ai_image_attempts: 'local photo ingress provenance and bounded transfer counters',
+  support_ai_image_notes:
+    'short-lived descriptions of customer images; excluded with support evidence',
+  support_session_outcomes: 'rebuildable local support analytics evidence',
+  support_session_outcome_watermarks:
+    'local completion checkpoint for the nightly support analytics pass',
+  support_knowledge_generations: 'installation-local cache invalidation cursors',
   tenant_capacity_limits: "the host's policy for this tenant; carried as host facts",
   product_description_captures:
     'ten-minute «ارسال توضیح از تلگرام» requests; a live one means nothing after a restore',
@@ -515,12 +553,17 @@ export function tenantArchiveClassOf(table: string): TenantArchiveClass | null {
   if (TENANT_SET.has(table)) return 'TENANT';
   if (Object.hasOwn(INSTALLATION_TABLES, table)) return 'INSTALLATION';
   if (Object.hasOwn(NEVER_TABLES, table)) return 'NEVER';
-  return null;
+  return supportAiArchiveReservation(table)?.[0] ?? null;
 }
 
 /** Why a classified table is left out of a tenant archive, or null for a TENANT table. */
 export function notExportedReason(table: string): string | null {
-  return INSTALLATION_TABLES[table] ?? NEVER_TABLES[table] ?? null;
+  return (
+    INSTALLATION_TABLES[table] ??
+    NEVER_TABLES[table] ??
+    supportAiArchiveReservation(table)?.[1] ??
+    null
+  );
 }
 
 /** The fixed SQL predicate selecting the tenant's rows of a TENANT table (`$1` the tenant). */

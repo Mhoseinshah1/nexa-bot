@@ -712,6 +712,7 @@ import {
   type SupportAiUsageResponse,
   // TB8: support knowledge and the learning-candidate queue.
   SUPPORT_KNOWLEDGE_ROUTES,
+  supportKnowledgeEffectivenessSchema,
   SUPPORT_KNOWLEDGE_PORTABLE_ROUTES,
   portableKnowledgeImportResultSchema,
   portableKnowledgePackageSchema,
@@ -721,6 +722,7 @@ import {
   supportKnowledgeArticleViewSchema,
   supportKnowledgeRevisionViewSchema,
   supportLearningCandidateViewSchema,
+  supportLearningComparisonResultSchema,
   type SupportKnowledgeArticleState,
   type SupportKnowledgeArticleView,
   type SupportKnowledgeContent,
@@ -728,6 +730,7 @@ import {
   type SupportKnowledgeSource,
   type SupportLearningCandidateState,
   type SupportLearningCandidateView,
+  type SupportLearningComparison,
   // TB9: the knowledge build.
   SUPPORT_KNOWLEDGE_BUILD_ROUTES,
   supportKnowledgeBuildApplyResponseSchema,
@@ -5174,6 +5177,13 @@ export function fetchSupportKnowledgeRevisions(
   );
 }
 
+export function fetchSupportKnowledgeEffectiveness(articleId: string) {
+  return authedGet(
+    SUPPORT_KNOWLEDGE_ROUTES.effectiveness(articleId),
+    supportKnowledgeEffectivenessSchema.nullable(),
+  );
+}
+
 export function previewKnowledgeImport(document: unknown) {
   return post(
     SUPPORT_KNOWLEDGE_PORTABLE_ROUTES.preview,
@@ -5227,17 +5237,14 @@ export function updateSupportKnowledge(input: {
   return put(SUPPORT_KNOWLEDGE_ROUTES.article(id), body, supportKnowledgeArticleViewSchema);
 }
 
-/** Publish a draft, or retire an article. */
+/** Publish, review or retire an article. */
 export function controlSupportKnowledge(input: {
   readonly id: string;
-  readonly action: 'publish' | 'retire';
+  readonly action: 'publish' | 'retire' | 'review';
   readonly idempotencyKey: string;
   readonly expectedVersion: number;
 }): Promise<SupportKnowledgeArticleView> {
-  const path =
-    input.action === 'publish'
-      ? SUPPORT_KNOWLEDGE_ROUTES.publish(input.id)
-      : SUPPORT_KNOWLEDGE_ROUTES.retire(input.id);
+  const path = SUPPORT_KNOWLEDGE_ROUTES[input.action](input.id);
   return post(
     path,
     { idempotencyKey: input.idempotencyKey, expectedVersion: input.expectedVersion },
@@ -5264,6 +5271,16 @@ export function fetchLearningCandidates(
     `${SUPPORT_KNOWLEDGE_ROUTES.candidates}${queryOf(filter)}`,
     listOf('candidates', supportLearningCandidateViewSchema),
   );
+}
+
+export async function fetchLearningComparison(
+  id: string,
+): Promise<SupportLearningComparison | null> {
+  const result = await authedGet(
+    SUPPORT_KNOWLEDGE_ROUTES.comparison(id),
+    supportLearningComparisonResultSchema,
+  );
+  return result.comparison;
 }
 
 /** Approve as proposed (`edit` null) or «edit then approve». `support_knowledge.review`. */

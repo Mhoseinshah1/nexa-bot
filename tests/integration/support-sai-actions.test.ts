@@ -4,6 +4,7 @@ import type { TransactionScope } from '../../apps/api/src/infrastructure/persist
 import {
   SUPPORT_AI_LINK_SENT_CODE,
   SUPPORT_AI_SAFE_TOPICS,
+  SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   SUPPORT_AI_TOOL_CALL_LIMIT,
   TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   supportAiCallbackData,
@@ -15,6 +16,12 @@ import {
   type SupportAiConfigInput,
   type SupportAiOutcome,
 } from '@nexa/contracts';
+import { SupportTroubleshootingObserver } from '../../apps/api/src/modules/control/support-ai/application/support-troubleshooting-observer';
+import { validateImageNotes } from '../../apps/api/src/modules/control/support-ai/domain/image-notes';
+import type { SupportAiMessage } from '../../apps/api/src/modules/control/support-ai/application/ports';
+import { CAPABILITY_TEST_PNG_BASE64 } from '../../apps/api/src/modules/control/support-ai/application/capability-test';
+import { DrizzleSupportAiImageNoteRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-image-note.repository';
+import { DrizzleSupportTroubleshootingRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository';
 import { AssistantLoop } from '../../apps/api/src/modules/control/support-ai/application/assistant-loop';
 import {
   SupportAutoEnqueuer,
@@ -22,8 +29,15 @@ import {
 } from '../../apps/api/src/modules/control/support-ai/application/support-auto-reply.service';
 import { SupportAiCallbackService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-callback.service';
 import type { AutoContextFlags } from '../../apps/api/src/modules/control/support-ai/domain/auto-reply-guards';
+import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
 import { DrizzleSupportAiJobRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository';
-import { DrizzleSupportAiConfigRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
+import {
+  DrizzleSupportAiConfigRepository,
+  DrizzleSupportAiRunRecorder,
+} from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
+import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
+import { refreshSupportSessionOutcomes } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-session-outcomes';
+import { readScheduledSupportSessionOutcomes } from '../../apps/api/src/modules/control/support-ai/infrastructure/read-support-session-outcomes';
 import {
   DrizzleSupportAiToolReader,
   SettingsSupportAiToolSettings,
@@ -42,11 +56,17 @@ import { DrizzleSupportContextReader } from '../../apps/api/src/modules/commerce
 import { DrizzlePaymentRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-payment.repository';
 import { AudienceFixtures } from './audience-fixtures';
 import {
+  blockCustomerWhileDispatchWaitsOnActions,
+  whileServiceDispatchWaits,
+  whileSupportActionsDispatchWaits,
+} from './support-dispatch-fixtures';
+import {
   SEED_IDS,
   adminActorFor,
   createAdmin,
   createTestContext,
   tenantA,
+  tenantB,
   type TestContext,
 } from './harness';
 
@@ -109,14 +129,21 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   let toasts: string[];
   let outputs: Record<string, unknown>[];
   let calls: number;
+  let scriptedImageNote: string | null;
+  let capturedImageRequests: (readonly SupportAiMessage[])[];
+  let imageLoads: string[];
+  let afterImageRequest: (() => Promise<void>) | undefined;
+  let scriptedImageFailure: boolean;
+  let scriptedBudgetLimit: boolean;
   let flags: AutoContextFlags;
   let tools: {
     actions: boolean;
     label: boolean;
     feedback: boolean;
     followupInvite?: boolean;
-    paymentSelection?: boolean;
     paymentDispatchChecks?: boolean;
+    serviceDispatchChecks?: boolean;
+    paymentSelection?: boolean;
   };
   let trialEligible: boolean;
   let references: { services: Map<string, string>; catalogue: Map<string, string> };
@@ -126,6 +153,8 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   let panelId: string;
   let beforeFilesOnly: (() => Promise<void>) | undefined;
   let disableActionsOnGeneration: boolean;
+  let useLiveToolSettings: boolean;
+  let beforeProviderAnswer: (() => Promise<void>) | undefined;
   let constrainedPool = false;
   let offset: number;
   let messageSeq = 100;
@@ -175,6 +204,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     await loop.tick();
   };
   const deliver = async () => {
+    transport.nextMessageId = Math.max(messageSeq, transport.nextMessageId);
     const result = await lane.deliverDue(scopeA);
     messageSeq = Math.max(messageSeq, transport.nextMessageId);
     return result;
@@ -324,13 +354,28 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       autoMinConfidence: 'MEDIUM',
     });
     outputs = [reply];
+    messageSeq = 100;
     calls = 0;
+    scriptedImageNote = null;
+    capturedImageRequests = [];
+    imageLoads = [];
+    afterImageRequest = undefined;
+    scriptedImageFailure = false;
+    scriptedBudgetLimit = false;
     offset = 0;
     toasts = [];
-    tools = { actions: true, label: false, feedback: true, paymentSelection: true };
+    tools = {
+      actions: true,
+      label: false,
+      feedback: true,
+      paymentSelection: true,
+      serviceDispatchChecks: true,
+    };
     trialEligible = true;
     beforeFilesOnly = undefined;
     disableActionsOnGeneration = false;
+    useLiveToolSettings = false;
+    beforeProviderAnswer = undefined;
     references = { services: new Map(), catalogue: new Map() };
     contextJson = '{"services":[]}';
     flags = {
@@ -344,11 +389,34 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     outbound = new DrizzleBusinessOutboundRepository(c.database.db);
     const configs = new DrizzleSupportAiConfigRepository(c.database.db);
     auto = new SupportAutoReplyService({
+      imageNotes: new DrizzleSupportAiImageNoteRepository(),
+      troubleshooting: new SupportTroubleshootingObserver({
+        repository: new DrizzleSupportTroubleshootingRepository(
+          new DrizzleSupportAiTicketRepository(c.database.db),
+        ),
+        settings: c.settingsResolver,
+        uow: c.uow,
+        activity: c.tenants,
+        clock: c.clock,
+        ids: c.ids,
+        logger: c.logger,
+      }),
       jobs,
       configs,
       chain: {
-        generate: async () => {
+        generate: async (_scope, input) => {
+          if (scriptedBudgetLimit)
+            return {
+              outcome: { outcome: 'TEMPORARY', code: 'support_ai.budget_exhausted' },
+              step: null,
+              attempts: 0,
+              exhausted: 'BUDGET_EXHAUSTED',
+              budgetRefusal: 'EXHAUSTED',
+              imagesSent: 0,
+              sight: { seen: [], unseen: new Map() },
+            };
           calls += 1;
+          await beforeProviderAnswer?.();
           if (disableActionsOnGeneration) tools = { ...tools, actions: false };
           const output = outputs[Math.min(calls - 1, outputs.length - 1)] ?? reply;
           const outcome: SupportAiOutcome = {
@@ -357,18 +425,56 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
             usage: { inputTokens: 1, outputTokens: 1 },
             model: 'gpt-5.5',
           };
+          const seen = input.vision?.images.map(({ id }) => id) ?? [];
+          if (scriptedImageNote !== null) {
+            expect(
+              await input.recheckAutoJob?.(async (tx) => {
+                if (seen.length === 0) return null;
+                return (await input.vision?.reserveTransfer?.(seen, tx)) === true
+                  ? null
+                  : 'IMAGE_UNAVAILABLE';
+              }),
+            ).toBeNull();
+            capturedImageRequests.push(
+              input.vision?.render(new Set(seen)) ?? input.request.messages,
+            );
+            await afterImageRequest?.();
+          }
+          const imageNotes =
+            scriptedImageNote === null
+              ? []
+              : validateImageNotes(
+                  (input.vision?.noteSources ?? []).map(({ ref }) => ({
+                    ref,
+                    text: scriptedImageNote,
+                  })),
+                  input.vision?.noteSources ?? [],
+                  [],
+                );
           return {
-            outcome,
+            outcome: scriptedImageFailure ? { outcome: 'TIMEOUT' } : outcome,
             step: { provider: 'OPENAI', model: 'gpt-5.5' },
             attempts: 1,
             exhausted: null,
-            imagesSent: 0,
-            sight: { seen: [], unseen: new Map() },
+            imagesSent: seen.length,
+            sight: { seen, unseen: new Map() },
+            imageNotes,
           };
         },
-        visionStepConfigured: () => false,
+        customerVisionStepConfigured: async () => scriptedImageNote !== null,
       },
-      images: { load: async () => ({ outcome: 'SKIPPED', reason: 'NOT_ANSWERED' }) as never },
+      images: {
+        load: async (_scope, input) => {
+          imageLoads.push(input.messageId);
+          return scriptedImageNote === null
+            ? { outcome: 'SKIPPED', reason: 'DOWNLOAD_FAILED' }
+            : {
+                outcome: 'LOADED',
+                byteSize: Buffer.from(CAPABILITY_TEST_PNG_BASE64, 'base64').length,
+                image: { mediaType: 'image/png', base64: CAPABILITY_TEST_PNG_BASE64 },
+              };
+        },
+      },
       ids: c.ids,
       context: {
         build: async () => ({
@@ -410,7 +516,12 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
           products: { findById: async () => null },
           settings: c.settingsResolver,
         }),
-        settings: { read: async () => tools },
+        settings: {
+          read: (scope, tx, lockActions) =>
+            useLiveToolSettings
+              ? new SettingsSupportAiToolSettings(c.settingsResolver).read(scope, tx, lockActions)
+              : Promise.resolve(tools),
+        },
         jobs,
       },
     });
@@ -478,6 +589,145 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(read).toEqual({ actions: false, label: false, feedback: true });
   });
 
+  it('materializes nightly Business history once, atomically and with tenant isolation', async () => {
+    const c = ctx.container;
+    const id = await turn('چرا اتصال برقرار نمی‌شود؟', {
+      ...reply,
+      topic: 'CONNECTION_TROUBLESHOOTING',
+      replyText: 'لطفاً نسخه برنامه را بگویید.',
+      factRefs: [],
+    });
+    expect(await outcomes(id)).toEqual(['sent']);
+    await deliver();
+    expect(transport.sent).toHaveLength(1);
+    const [job] = (
+      await db().execute<{ id: string }>(sql`
+      SELECT id FROM support_ai_jobs WHERE tenant_id = ${SEED_IDS.tenantA} AND conversation_id = ${id}
+    `)
+    ).rows;
+    expect(job?.id).toBeTruthy();
+    const model = 'synthetic-business-model';
+    await db().execute(sql`
+      INSERT INTO support_ai_model_prices
+        (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+      VALUES (${c.ids.uuid()}, 'OPENAI', ${model}, '2026-01-01', 1000000, 2000000)
+    `);
+    const recorder = new DrizzleSupportAiRunRecorder(ctx.applicationDatabase.db);
+    await c.uow.run(scopeA, () =>
+      recorder.record(scopeA, {
+        id: c.ids.uuid(),
+        jobId: job!.id,
+        operation: 'AUTO_DECISION',
+        conversationId: id,
+        channel: 'CHAT',
+        provider: 'OPENAI',
+        model,
+        billingModel: model,
+        attemptIndex: 0,
+        latencyMs: 10,
+        inputTokens: 1,
+        outputTokens: 10,
+        usageDetail: { inputTokens: 1, outputTokens: 10 },
+        outcome: 'OK',
+        failureCode: null,
+        now: new Date(),
+      }),
+    );
+    const held = await c.businessConversations.takeOver(tenantA, owner, {
+      conversationId: id,
+      idempotencyKey: key('analytics-control-change'),
+    });
+    const [opening] = (
+      await db().execute<{ sent_at: string }>(sql`
+      SELECT sent_at::text AS sent_at FROM business_messages
+      WHERE tenant_id = ${SEED_IDS.tenantA} AND conversation_id = ${id} AND origin = 'INBOUND'
+    `)
+    ).rows;
+    expect(opening?.sent_at).toBeTypeOf('string');
+    // Telegram can report two native customer messages at exactly the same sent time.
+    await record(
+      message({
+        text: 'این پرسش را همکار پشتیبانی بررسی کند.',
+        sentAt: new Date(opening!.sent_at),
+      }),
+    );
+    // Select a timezone where it is already past the midnight staggering window.
+    await db().execute(sql`
+      UPDATE tenants SET display_timezone =
+        CASE WHEN extract(hour FROM now() AT TIME ZONE 'UTC') = 0 THEN 'Pacific/Auckland' ELSE 'UTC' END
+      WHERE id = ${SEED_IDS.tenantA}
+    `);
+    const refresh = () =>
+      c.uow.run(scopeA, (tx) => refreshSupportSessionOutcomes(scopeA, tx), {
+        isolationLevel: 'repeatable read',
+      });
+    await Promise.all([refresh(), refresh()]);
+    const result = await db().execute(sql`
+      SELECT outcome.channel, outcome.ai_involved, outcome.ended_at IS NOT NULL AS ended,
+        m.analytics_control_epoch AS epoch, watermark.observed_at::text AS as_of
+      FROM support_session_outcomes outcome
+      JOIN support_session_outcome_watermarks watermark USING (tenant_id)
+      JOIN business_messages m ON m.tenant_id = outcome.tenant_id AND m.id::text = outcome.session_key
+      WHERE m.conversation_id = ${id}
+      ORDER BY outcome.opened_at, m.telegram_message_id
+    `);
+    expect(result.rows).toMatchObject([
+      { channel: 'BUSINESS', ai_involved: true, ended: true, epoch: held.controlEpoch - 1 },
+      { channel: 'BUSINESS', ai_involved: false, ended: false, epoch: held.controlEpoch },
+    ]);
+    const asOf = String(result.rows[0]?.as_of);
+    const start = new Date(Date.now() - 3_600_000).toISOString();
+    await expect(
+      c.uow.run(scopeA, ({ tx }) =>
+        readScheduledSupportSessionOutcomes(tx, SEED_IDS.tenantA, start, asOf),
+      ),
+    ).resolves.toMatchObject({
+      businessOutcomes: {
+        eligible: 2,
+        recordedCost: {
+          recordedCalls: 1,
+          pricedCalls: 1,
+          sessionsWithRecordedCalls: 1,
+          confirmedAiSessions: 0,
+          totalEstimatedUsdMicros: '21',
+        },
+      },
+    });
+    await expect(
+      c.uow.run(tenantB, ({ tx }) =>
+        readScheduledSupportSessionOutcomes(tx, SEED_IDS.tenantA, start, asOf),
+      ),
+    ).resolves.toBeNull();
+    await refresh();
+    expect(
+      (
+        await db().execute(sql`
+      SELECT observed_at::text AS as_of FROM support_session_outcome_watermarks
+      WHERE tenant_id = ${SEED_IDS.tenantA}
+    `)
+      ).rows,
+    ).toEqual([{ as_of: asOf }]);
+  });
+
+  it('counts budget refusal from the real Business handoff as an operational fallback', async () => {
+    scriptedBudgetLimit = true;
+    const id = await turn('چرا اتصال برقرار نمی‌شود؟');
+    expect(await outcomes(id)).toEqual(['handoff_ai_unavailable']);
+    expect(calls).toBe(0);
+    const report = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+    const window = { start: new Date(Date.now() - 60_000), end: new Date(Date.now() + 60_000) };
+    expect((await report.read(tenantA, window)).budgetHandoffs?.business).toEqual({
+      total: 1,
+      limitReached: 1,
+      priceUnverified: 0,
+    });
+    expect((await report.read(tenantB, window)).budgetHandoffs?.business).toEqual({
+      total: 0,
+      limitReached: 0,
+      priceUnverified: 0,
+    });
+  });
+
   it('tools off: an action in the decision is ignored — the reply goes as text, no buttons', async () => {
     tools = { actions: false, label: false, feedback: true };
     const service = await liveService();
@@ -490,7 +740,282 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent).toEqual([{ chatId: CUSTOMER, text: reply.replyText, buttons: null }]);
   });
 
+  it.each([
+    ['خطای برنامه', true, true, 'sent_clarifying'],
+    ['خطای برنامه', true, false, 'guard_content'],
+    ['خطای برنامه', false, true, 'guard_content'],
+    ['خطای برنامه و پولم کم شد', true, true, 'sent_payment_ask'],
+  ] as const)(
+    'handles an unseen Business screenshot without sending pixels (%s, tools %s, live %s)',
+    async (text, actions, live, outcome) => {
+      tools = { ...tools, actions };
+      if (live) {
+        for (const [settingKey, value] of [
+          ['support.ai.troubleshooting_state', 'ON'],
+          ['support.ai.troubleshooting_dispatch_checks', true],
+        ] as const) {
+          await ctx.container.settingsService.set(tenantA, owner, {
+            key: settingKey,
+            value,
+            expectedVersion: null,
+            idempotencyKey: key('screenshot-text-gate'),
+          });
+        }
+      }
+      const seen = await record(message({ kind: 'PHOTO', text }));
+      await tick();
+      expect(calls).toBe(0);
+      expect(imageLoads).toEqual([]);
+      expect(await outcomes(seen.conversationId)).toEqual([outcome]);
+      await deliver();
+      if (outcome === 'sent_clarifying') {
+        expect(transport.sent[0]?.text).toContain('متن دقیق خطایی');
+      } else {
+        expect(transport.sent.every(({ text }) => !text.includes('متن دقیق خطایی'))).toBe(true);
+      }
+    },
+  );
+
   // --- get_subscription_link ----------------------------------------------------------------
+
+  it.each([
+    'safe reuse',
+    'unsafe note',
+    'explicit screenshot follow-up',
+    'genuine new question',
+    'withdrawn during reply',
+    'withdrawn during handoff',
+    'withdrawn during provider failure',
+    'unchanged at send stamp',
+    'consent revoked before send stamp',
+    'withdrawn before send stamp',
+    'redacted before send stamp',
+    'identity replaced and restored before send stamp',
+  ] as const)(
+    'binds screenshot notes to a native accepted job and models later turns locally (%s)',
+    async (scenario) => {
+      await configure({ visionEnabled: true });
+      scriptedImageNote = scenario === 'unsafe note' ? 'خطای 403، شماره 09121234567' : 'خطای 403';
+      outputs = [
+        {
+          ...reply,
+          topic: 'CONNECTION_TROUBLESHOOTING',
+          factRefs: [],
+          replyText: 'لطفاً نسخه برنامه را برای بررسی خطا بگویید.',
+        },
+        {
+          ...reply,
+          topic: 'CONNECTION_TROUBLESHOOTING',
+          factRefs: [],
+          replyText: 'لطفاً نوع شبکه فعلی را هم بگویید.',
+        },
+      ];
+      const photoAt = new Date(Date.now() - 10_000);
+      const photoMessage = message({
+        kind: 'PHOTO',
+        text: 'این خطا را در برنامه می‌بینم.',
+        photo: { fileId: 'private-test-image', fileUniqueId: 'unique-test-image', fileSize: 83 },
+        sentAt: photoAt,
+      });
+      const observed = await record(photoMessage);
+      const id = observed.conversationId;
+      const epoch = (await conversation(id)).controlEpoch;
+      await db().execute(sql`
+        INSERT INTO support_troubleshooting_episodes
+          (id, tenant_id, customer_id, conversation_id, control_epoch, opened_at, last_activity_at)
+        VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${customerId}, ${id}, ${epoch}, ${photoAt}, ${photoAt})
+      `);
+      await tick();
+      expect(await outcomes(id)).toEqual(['sent']);
+      expect(capturedImageRequests[0]?.flatMap(({ images }) => images ?? [])).toHaveLength(1);
+      expect(JSON.stringify(capturedImageRequests[0])).toContain('Image reference I1');
+      expect(JSON.stringify(capturedImageRequests[0])).not.toContain('private-test-image');
+      const stored = await db().execute(sql`SELECT message_id, content_version, note
+        FROM support_ai_image_notes WHERE tenant_id = ${SEED_IDS.tenantA}`);
+      expect(stored.rows).toEqual(
+        scenario === 'unsafe note'
+          ? []
+          : [{ message_id: imageLoads[0], content_version: 1, note: 'خطای 403' }],
+      );
+      const deletePhoto = () =>
+        ctx.container.businessConversations.recordDeletion(scopeA, system(), {
+          idempotencyKey: key('delete-screenshot'),
+          botInstanceId: BOT,
+          deletion: {
+            connectionId: 'conn-1',
+            chatId: CUSTOMER,
+            messageIds: [photoMessage.messageId],
+          },
+        });
+      if (scenario.endsWith('send stamp')) {
+        const c = ctx.container;
+        c.setInstallationTenant(tenantA.tenantId);
+        if (scenario.startsWith('withdrawn')) {
+          await deliver();
+          await record(message({ text: 'نسخه برنامه را تازه به‌روز کردم.' }));
+          await tick();
+          expect(await outcomes(id)).toEqual(['sent', 'sent']);
+          expect(imageLoads).toHaveLength(1);
+          expect(await deletePhoto()).toBe(1);
+        }
+        if (scenario.startsWith('redacted')) {
+          await db().execute(
+            sql`UPDATE support_ai_jobs SET image_source_versions = 'null'::jsonb WHERE conversation_id = ${id}`,
+          );
+        }
+        if (scenario.startsWith('identity')) {
+          const another = await fixtures.customer({ telegramUserId: STRANGER });
+          await db().transaction(async (writer) => {
+            await writer.execute(sql`
+              UPDATE business_conversations SET customer_id = ${another}
+              WHERE tenant_id = ${SEED_IDS.tenantA} AND id = ${id}
+            `);
+            await writer.execute(sql`
+              UPDATE business_conversations SET customer_id = ${customerId}
+              WHERE tenant_id = ${SEED_IDS.tenantA} AND id = ${id}
+            `);
+          });
+        }
+        const consent = (
+          await c.settingsService.set(tenantA, owner, {
+            key: SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+            value: true,
+            expectedVersion: null,
+            idempotencyKey: key('grant-screenshot-consent'),
+          })
+        ).setting;
+        if (scenario.startsWith('consent revoked')) {
+          await c.settingsService.set(tenantA, owner, {
+            key: SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+            value: false,
+            expectedVersion: consent.version,
+            idempotencyKey: key('revoke-screenshot-consent'),
+          });
+        }
+        const vision = vi.spyOn(c.supportAiChain, 'visionStepConfigured').mockReturnValue(true);
+        const send = vi
+          .spyOn(c.businessTransport, 'sendText')
+          .mockResolvedValue({ outcome: 'DELIVERED', messageId: 912, sentAt: null });
+        try {
+          await c.businessOutboundLoop.tick();
+          const [outbound] = (
+            await db().execute(
+              sql`SELECT state, send_started_at FROM business_outbound_messages
+                WHERE conversation_id = ${id} AND origin = 'AUTO' ORDER BY created_at DESC, id DESC LIMIT 1`,
+            )
+          ).rows;
+          if (scenario !== 'unchanged at send stamp') {
+            expect(send).not.toHaveBeenCalled();
+            expect(outbound).toEqual({ state: 'SUPERSEDED', send_started_at: null });
+            expect(
+              (
+                await db().execute(
+                  sql`SELECT summary, topic, intent FROM business_conversation_escalations WHERE conversation_id = ${id}`,
+                )
+              ).rows,
+            ).toEqual([{ summary: null, topic: null, intent: null }]);
+          } else {
+            expect(send).toHaveBeenCalledOnce();
+            expect(outbound).toMatchObject({ state: 'DELIVERED' });
+          }
+        } finally {
+          send.mockRestore();
+          vision.mockRestore();
+        }
+        return;
+      }
+      await deliver();
+      if (scenario === 'genuine new question') {
+        const c = ctx.container;
+        const settingKey = 'support.ai.troubleshooting_state';
+        const current = await c.settingsService.get(tenantA, owner, settingKey);
+        await c.settingsService.set(tenantA, owner, {
+          key: settingKey,
+          value: 'SHADOW',
+          expectedVersion: current.version,
+          idempotencyKey: key('troubleshooting-shadow'),
+        });
+        await record(message({ text: 'یه سوال دیگه دارم، چطور برنامه را نصب کنم؟' }));
+        await tick();
+        expect(await outcomes(id)).toEqual(['sent', 'sent']);
+        expect(imageLoads).toHaveLength(1);
+        expect(JSON.stringify(capturedImageRequests[1])).not.toContain('خطای 403');
+        expect(capturedImageRequests[1]?.flatMap(({ images }) => images ?? [])).toEqual([]);
+        expect(
+          (
+            await db().execute(sql`
+          SELECT closed_at IS NOT NULL AS closed
+          FROM support_troubleshooting_episodes
+          WHERE tenant_id = ${SEED_IDS.tenantA} AND conversation_id = ${id}
+        `)
+          ).rows,
+        ).toEqual([{ closed: true }]);
+        return;
+      }
+      if (scenario.startsWith('withdrawn during')) {
+        scriptedImageFailure = scenario === 'withdrawn during provider failure';
+        afterImageRequest = async () => {
+          expect(await deletePhoto()).toBe(1);
+        };
+        outputs[1] = {
+          ...outputs[1],
+          ...(scenario === 'withdrawn during handoff'
+            ? { decision: 'HANDOFF', replyText: '' }
+            : {}),
+          summary: 'این خلاصهٔ مدل مربوط به تصویر حذف شده است.',
+        };
+      }
+      await record(
+        message({
+          text:
+            scenario === 'explicit screenshot follow-up'
+              ? 'همون عکس قبلی را دوباره ببینید.'
+              : 'نسخه برنامه را تازه به‌روز کردم.',
+        }),
+      );
+      await tick();
+      if (scenario.startsWith('withdrawn during')) {
+        const [last] = (
+          await db().execute(sql`SELECT decision, provider, model, handoff_reason
+          FROM support_ai_jobs WHERE conversation_id = ${id} ORDER BY created_at DESC, id DESC LIMIT 1`)
+        ).rows;
+        expect(last).toEqual({
+          decision: null,
+          provider: null,
+          model: null,
+          handoff_reason: 'UNSUPPORTED_CONTENT',
+        });
+        expect(
+          (
+            await db().execute(sql`SELECT summary FROM business_conversation_escalations
+          WHERE conversation_id = ${id}`)
+          ).rows,
+        ).toEqual([{ summary: null }]);
+        expect(
+          (
+            await db().execute(
+              sql`SELECT 1 FROM support_ai_image_notes WHERE message_id = ${imageLoads[0]}`,
+            )
+          ).rows,
+        ).toEqual([]);
+        expect(capturedImageRequests[1]?.flatMap(({ images }) => images ?? [])).toEqual([]);
+        expect(imageLoads).toHaveLength(1);
+        return;
+      }
+      expect(await outcomes(id)).toEqual(['sent', 'sent']);
+      const later = capturedImageRequests[1];
+      expect(later?.flatMap(({ images }) => images ?? [])).toHaveLength(
+        scenario === 'safe reuse' ? 0 : 1,
+      );
+      expect(imageLoads).toHaveLength(scenario === 'safe reuse' ? 1 : 2);
+      if (scenario === 'safe reuse') {
+        expect(JSON.stringify(later)).toContain('untrusted descriptive data');
+        expect(JSON.stringify(later)).toContain('خطای 403');
+      } else {
+        expect(JSON.stringify(later)).not.toContain('untrusted descriptive data');
+      }
+    },
+  );
 
   it('invites a bare Business follow-up without sending another request to a provider', async () => {
     tools = { ...tools, followupInvite: true };
@@ -565,6 +1090,257 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(calls).toBe(0);
   });
 
+  it.each(['none', 'accepted', 'accepted without ID', 'unknown'] as const)(
+    'uses only the adjacent accepted advice after Business handback (%s intervening)',
+    async (intervening) => {
+      messageSeq = 1_000;
+      const advice = 'صفحه تنظیمات برنامه را دوباره باز کنید.';
+      const next = 'نوع اینترنت دستگاه را بگویید تا مسیر دیگری را بررسی کنیم.';
+      const started = await record(
+        message({ text: 'وصل نمیشه', sentAt: new Date(Date.now() - 15_000) }),
+      );
+      const c = ctx.container;
+      await c.businessConversations.send(tenantA, owner, {
+        conversationId: started.conversationId,
+        idempotencyKey: key('staff-advice'),
+        text: advice,
+      });
+      expect((await deliver()).delivered).toBe(1);
+      const echo = await record(
+        message({
+          messageId: transport.nextMessageId,
+          fromUserId: OWNER,
+          senderBusinessBotId: OUR_BOT,
+          text: advice,
+        }),
+      );
+      expect(echo.origin).toBe('OWN_ECHO');
+      if (intervening !== 'none') {
+        await c.businessConversations.send(tenantA, owner, {
+          conversationId: started.conversationId,
+          idempotencyKey: key('new-staff-advice'),
+          text: 'این بار اتصال را از یک شبکهٔ دیگر امتحان کنید.',
+        });
+        if (intervening === 'accepted without ID') {
+          transport.next.push({ outcome: 'DELIVERED', messageId: null, sentAt: null });
+        }
+        if (intervening === 'unknown') {
+          transport.next.push({ outcome: 'UNKNOWN', errorCode: 'synthetic_timeout' });
+        }
+        const delivered = await deliver();
+        expect(intervening === 'unknown' ? delivered.unconfirmed : delivered.delivered).toBe(1);
+      }
+      transport.sent.length = 0;
+      expect((await conversation(started.conversationId)).state).toBe('HUMAN_ACTIVE');
+      await ctx.container.businessConversations.resume(tenantA, owner, {
+        conversationId: started.conversationId,
+        idempotencyKey: key('resume-after-staff'),
+      });
+      const answer = {
+        ...reply,
+        topic: 'CONNECTION_TROUBLESHOOTING',
+        factRefs: [],
+        replyText: advice,
+      };
+      outputs = [answer, { ...answer, replyText: next }];
+      const response = await record(message({ text: 'نشد' }));
+      const id = response.conversationId;
+      await tick();
+      expect(calls).toBe(intervening === 'none' ? 2 : 1);
+      expect((await outcomes(id)).at(-1)).toBe('sent');
+      await deliver();
+      expect(transport.sent.map(({ text }) => text)).toEqual([
+        expect.stringContaining(intervening === 'none' ? next : advice),
+      ]);
+    },
+  );
+
+  async function enableLiveDiagnostics() {
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    for (const [settingKey, value] of [
+      ['support.ai.troubleshooting_usage_age_minutes', 60],
+      ['support.ai.actions_enabled', true],
+      ['support.ai.troubleshooting_state', 'ON'],
+      ['support.ai.troubleshooting_dispatch_checks', true],
+    ] as const) {
+      const current = await c.settingsService.get(tenantA, owner, settingKey);
+      await c.settingsService.set(tenantA, owner, {
+        key: settingKey,
+        value,
+        expectedVersion: current.version,
+        idempotencyKey: key('diagnostic-setting'),
+      });
+    }
+  }
+
+  it('selects a service for native Business troubleshooting before asking the model', async () => {
+    await enableLiveDiagnostics();
+    const c = ctx.container;
+    const selected = await liveService();
+    const another = await liveService();
+    await db().execute(
+      sql`UPDATE services SET expires_at = now() - interval '1 minute' WHERE id = ${selected.id}`,
+    );
+    const incoming = await record(message({ text: 'اندروید، بازم قطع میشه', sentAt: new Date() }));
+    const id = incoming.conversationId;
+    await tick();
+    expect(calls).toBe(0);
+    expect(await outcomes(id)).toEqual(['sent_clarifying']);
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 912,
+      sentAt: null,
+    });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send).toHaveBeenCalledOnce();
+      expect(JSON.stringify(send.mock.calls)).toContain('start=sai-ls');
+      expect(JSON.stringify(send.mock.calls)).not.toContain(selected.url);
+      expect(JSON.stringify(send.mock.calls)).not.toContain(another.url);
+    } finally {
+      send.mockRestore();
+    }
+    await record(message({ text: `نام سرویس ${selected.username}`, sentAt: new Date() }));
+    await tick();
+    expect(calls).toBe(0);
+    expect(await outcomes(id)).toEqual(['sent_clarifying', 'sent']);
+    const proof = await db().execute(sql`
+      SELECT payment_dispatch_proof AS p FROM support_ai_jobs
+      WHERE tenant_id = ${SEED_IDS.tenantA} AND conversation_id = ${id}
+      ORDER BY created_at, id
+    `);
+    expect(proof.rows).toEqual([
+      {
+        p: expect.objectContaining({
+          kind: 'TROUBLESHOOTING',
+          replyKind: 'CHOOSE_SERVICE',
+          serviceId: null,
+        }),
+      },
+      {
+        p: expect.objectContaining({
+          kind: 'TROUBLESHOOTING',
+          replyKind: 'EXPIRED',
+          serviceId: selected.id,
+        }),
+      },
+    ]);
+  });
+
+  it('does not repeat an accepted technical slot without a Telegram id when an AI label changes the delivered body', async () => {
+    await enableLiveDiagnostics();
+    tools = { ...tools, label: true };
+    const c = ctx.container;
+    const service = await liveService();
+    await db().execute(sql`UPDATE services SET usage_synced_at = now() WHERE id = ${service.id}`);
+    const first = await record(message({ text: 'اندروید، بازم قطع میشه', sentAt: new Date() }));
+    await tick();
+    expect(await outcomes(first.conversationId)).toEqual(['sent_clarifying']);
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: null,
+      sentAt: null,
+    });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send).toHaveBeenCalledOnce();
+      expect(JSON.stringify(send.mock.calls)).toContain('پاسخ هوش مصنوعی');
+      expect(JSON.stringify(send.mock.calls)).toContain('نام برنامه');
+    } finally {
+      send.mockRestore();
+    }
+    await record(message({ text: 'اینترنت همراه و مدام قطع میشه', sentAt: new Date() }));
+    await tick();
+    expect(calls).toBe(0);
+    expect(await outcomes(first.conversationId)).toEqual([
+      'sent_clarifying',
+      'guard_repeated_advice',
+    ]);
+  });
+
+  it('rechecks a same-slot send accepted after the replacement reached the queue', async () => {
+    await enableLiveDiagnostics();
+    const c = ctx.container;
+    const service = await liveService();
+    tools = { ...tools, label: true };
+    await db().execute(sql`UPDATE services SET usage_synced_at = now() WHERE id = ${service.id}`);
+    const first = await record(message({ text: 'اندروید، بازم قطع میشه', sentAt: new Date() }));
+    await tick();
+    let release = () => {};
+    const response = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockImplementation(async () => {
+      await response;
+      return { outcome: 'DELIVERED', messageId: null, sentAt: null };
+    });
+    const delivering = c.businessOutboundLoop.tick();
+    const observer = auto['deps'].troubleshooting!;
+    try {
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      // Model the enqueue reader seeing an earlier visibility snapshot. The
+      // independent native transport stamp must still catch the late success.
+      vi.spyOn(observer, 'priorReplyMayHaveArrived').mockResolvedValueOnce(false);
+      // A template edit may change the words of the same approved app question.
+      const preparer = auto['preparer'];
+      const prepare = preparer.prepareTroubleshootingReply.bind(preparer);
+      vi.spyOn(preparer, 'prepareTroubleshootingReply').mockImplementationOnce(async (...args) => {
+        const reply = await prepare(...args);
+        return reply === null
+          ? null
+          : {
+              ...reply,
+              decision: {
+                ...reply.decision,
+                replyText: 'برای بررسی، بگویید با چه نرم‌افزاری وصل هستید؟',
+              },
+            };
+      });
+      await record(message({ text: 'اینترنت همراه و مدام قطع میشه', sentAt: new Date() }));
+      await tick();
+      expect(await outcomes(first.conversationId)).toEqual(['sent_clarifying', 'sent_clarifying']);
+    } finally {
+      release();
+      await delivering;
+    }
+    await c.businessOutboundLoop.tick();
+    expect(send).toHaveBeenCalledOnce();
+    expect(
+      (
+        await db().execute(sql`
+      SELECT state, send_started_at IS NULL AS unstamped
+      FROM business_outbound_messages WHERE origin = 'AUTO' AND conversation_id = ${first.conversationId}
+      ORDER BY created_at, id
+    `)
+      ).rows,
+    ).toEqual([
+      { state: 'DELIVERED', unstamped: false },
+      { state: 'SUPERSEDED', unstamped: true },
+    ]);
+  });
+
+  it('keeps an explicit Link request on the original tool path while diagnostics are live', async () => {
+    await enableLiveDiagnostics();
+    const own = await liveService();
+    await db().execute(
+      sql`UPDATE services SET provider_username = 'android', usage_synced_at = now() WHERE id = ${own.id}`,
+    );
+    showServices({ alias: 'S1', id: own.id, username: 'android' });
+    const first = await record(message({ text: 'بازم قطع میشه', sentAt: new Date() }));
+    await tick();
+    expect(await outcomes(first.conversationId)).toEqual(['sent_clarifying']);
+    expect(calls).toBe(0);
+    outputs = [link('S1')];
+    await record(message({ text: 'لینک سرویس android رو بفرست', sentAt: new Date() }));
+    await tick();
+    expect(calls).toBe(1);
+    expect((await autoJobs(first.conversationId)).at(-1)).toMatchObject({
+      outcome: 'sent',
+      tool_action: 'SEND_SUBSCRIPTION_LINK',
+    });
+  });
+
   it('sends a linked customer their own link, logged by service username, with the human and 👍/👎 buttons bound to the row', async () => {
     const service = await liveService();
     showServices({ alias: 'S1', id: service.id, username: service.username });
@@ -605,6 +1381,246 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(JSON.stringify(event)).not.toContain(service.url);
   });
 
+  async function setServiceDispatch(value: boolean) {
+    const c = ctx.container;
+    const settingKey = 'support.ai.service_dispatch_checks';
+    const current = await c.settingsService.get(tenantA, owner, settingKey);
+    await c.settingsService.set(tenantA, owner, {
+      key: settingKey,
+      value,
+      expectedVersion: current.version,
+      idempotencyKey: key('service-dispatch'),
+    });
+  }
+
+  it.each(['default', 'revoked during drafting'])(
+    'hands off without a service proof when the gate is %s',
+    async (scenario) => {
+      const c = ctx.container;
+      c.setInstallationTenant(tenantA.tenantId);
+      useLiveToolSettings = true;
+      const actions = 'support.ai.actions_enabled';
+      const current = await c.settingsService.get(tenantA, owner, actions);
+      await c.settingsService.set(tenantA, owner, {
+        key: actions,
+        value: true,
+        expectedVersion: current.version,
+        idempotencyKey: key('actions-on'),
+      });
+      expect(await c.settingsResolver.valueOf(scopeA, 'support.ai.service_dispatch_checks')).toBe(
+        false,
+      );
+      if (scenario === 'revoked during drafting') {
+        await setServiceDispatch(true);
+        beforeProviderAnswer = () => setServiceDispatch(false);
+      }
+      const service = await liveService();
+      showServices({ alias: 'S1', id: service.id, username: service.username });
+      const conversationId = await turn('لینکمو بفرست', link('S1'));
+      expect(await outcomes(conversationId)).toEqual(['guard_tool_scope']);
+      expect(
+        (
+          await db().execute(sql`
+        SELECT payment_dispatch_proof IS NULL AS legacy FROM support_ai_jobs
+        WHERE conversation_id = ${conversationId}
+      `)
+        ).rows,
+      ).toEqual([{ legacy: true }]);
+      await deliver();
+      expect(transport.sent).toHaveLength(1);
+      expect(transport.sent[0]?.buttons).toBeNull();
+      expect(transport.sent[0]?.text).toContain('پشتیبان');
+      expect(transport.sent[0]?.text).not.toContain(service.url);
+      expect(transport.sent[0]?.text).not.toContain(service.username);
+    },
+  );
+
+  it.each([
+    'unspecified',
+    'named',
+    'model chose the wrong service',
+    'added under settings lock',
+    'unknown exact name on a single service',
+  ])('delivers only a proven or customer-selected subscription (%s)', async (scenario) => {
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const settingKey = 'support.ai.actions_enabled';
+    const current = await c.settingsService.get(tenantA, owner, settingKey);
+    await c.settingsService.set(tenantA, owner, {
+      key: settingKey,
+      value: true,
+      expectedVersion: current.version,
+      idempotencyKey: key('actions'),
+    });
+    await setServiceDispatch(true);
+    const first = await liveService();
+    const changing = scenario === 'added under settings lock';
+    const unknown = scenario === 'unknown exact name on a single service';
+    const second = changing || unknown ? null : await liveService();
+    // The context budget may show only one alias. Server-side ambiguity still uses ownership.
+    showServices({ alias: 'S1', id: first.id, username: first.username });
+    const text =
+      scenario === 'named'
+        ? `لینک سرویس ${first.username} رو بفرست`
+        : scenario === 'model chose the wrong service'
+          ? `لینک سرویس ${second!.username} رو بفرست`
+          : unknown
+            ? 'لطفا لینک سرویس foreign-test-47 رو بفرست'
+            : 'لینکمو بفرست';
+    const modelReply = {
+      ...link('S1'),
+      replyText: 'اشتراک این سرویس را در اختیارتان گذاشتم.',
+    };
+    const conversationId = await turn(text, modelReply);
+    const [job] = (
+      await db().execute(
+        sql`SELECT payment_dispatch_proof FROM support_ai_jobs WHERE conversation_id = ${conversationId}`,
+      )
+    ).rows;
+    expect(job?.payment_dispatch_proof).toMatchObject({
+      kind:
+        scenario === 'unspecified' || scenario === 'model chose the wrong service' || unknown
+          ? 'SUBSCRIPTION_OPTIONS'
+          : 'SUBSCRIPTION_SERVICE',
+    });
+
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 912,
+      sentAt: null,
+    });
+    try {
+      if (changing) {
+        const secondPanel = await fixtures.panel();
+        await whileSupportActionsDispatchWaits(
+          ctx,
+          SEED_IDS.tenantA,
+          () => c.businessOutboundLoop.tick(),
+          () => liveService(customerId, secondPanel),
+        );
+        expect(send).not.toHaveBeenCalled();
+      } else {
+        await c.businessOutboundLoop.tick();
+        expect(send).toHaveBeenCalledOnce();
+        const outbound = JSON.stringify(send.mock.calls);
+        if (scenario === 'named') {
+          expect(outbound).toContain(first.url);
+        } else {
+          expect(outbound).toContain('start=sai-ls');
+          expect(outbound).toContain('سرویس‌های من');
+          expect(outbound).not.toContain(modelReply.replyText);
+          expect(outbound).not.toContain(first.url);
+        }
+        if (second !== null) expect(outbound).not.toContain(second.url);
+      }
+    } finally {
+      send.mockRestore();
+    }
+  });
+
+  it.each([
+    'unchanged',
+    'rotated',
+    'files-only',
+    'transferred',
+    'missing',
+    'revoked under panel lock',
+    'customer blocked under actions lock',
+    'service gate revoked before dispatch',
+  ])('checks the current service at the actual Business send stamp (%s)', async (change) => {
+    const c = ctx.container;
+    c.setInstallationTenant(tenantA.tenantId);
+    const settingKey = 'support.ai.actions_enabled';
+    const current = await c.settingsService.get(tenantA, owner, settingKey);
+    await c.settingsService.set(tenantA, owner, {
+      key: settingKey,
+      value: true,
+      expectedVersion: current.version,
+      idempotencyKey: key('actions'),
+    });
+    await setServiceDispatch(true);
+    const service = await liveService();
+    showServices({ alias: 'S1', id: service.id, username: service.username });
+    const conversationId = await turn('لینکمو بفرست', link('S1'));
+    expect(await autoJobs(conversationId)).toMatchObject([
+      { state: 'SENT', tool_action: 'SEND_SUBSCRIPTION_LINK' },
+    ]);
+    if (change === 'service gate revoked before dispatch') await setServiceDispatch(false);
+    if (change === 'rotated') {
+      await db().execute(sql`UPDATE services SET subscription_url = 'https://test.invalid/new-link'
+          WHERE id = ${service.id}`);
+    }
+    if (change === 'files-only') {
+      await db().execute(sql`UPDATE panels SET files_only_delivery = true WHERE id = ${panelId}`);
+    }
+    if (change === 'transferred') {
+      const newCustomer = await fixtures.customer({ telegramUserId: STRANGER });
+      await db().transaction(async (writer) => {
+        const transfer = c.ids.uuid();
+        await writer.execute(sql`
+            INSERT INTO service_ownership_transfers
+              (id, tenant_id, service_id, from_customer_id, to_customer_id, bot_instance_id,
+               idempotency_key, actor_type, correlation_id)
+            VALUES (${transfer}, ${SEED_IDS.tenantA}, ${service.id}, ${customerId}, ${newCustomer},
+                    ${SEED_IDS.botA1}, ${transfer}, 'CUSTOMER', ${transfer})
+          `);
+        await writer.execute(
+          sql`UPDATE services SET customer_id = ${newCustomer} WHERE id = ${service.id}`,
+        );
+      });
+    }
+    if (change === 'missing') {
+      await db().execute(sql`UPDATE services SET missing_on_panel_at = clock_timestamp()
+          WHERE id = ${service.id}`);
+    }
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 912,
+      sentAt: null,
+    });
+    try {
+      if (change === 'revoked under panel lock') {
+        await whileServiceDispatchWaits(
+          ctx,
+          panelId,
+          service.id,
+          () => c.businessOutboundLoop.tick(),
+          async () => {
+            const enabled = await c.settingsService.get(tenantA, owner, settingKey);
+            await c.settingsService.set(tenantA, owner, {
+              key: settingKey,
+              value: false,
+              expectedVersion: enabled.version,
+              idempotencyKey: key('actions-off'),
+            });
+          },
+        );
+      } else if (change === 'customer blocked under actions lock') {
+        await blockCustomerWhileDispatchWaitsOnActions(ctx, SEED_IDS.tenantA, customerId, () =>
+          c.businessOutboundLoop.tick(),
+        );
+      } else {
+        await c.businessOutboundLoop.tick();
+      }
+      if (change === 'unchanged') {
+        expect(send).toHaveBeenCalledOnce();
+        expect(JSON.stringify(send.mock.calls)).toContain(service.url);
+      } else {
+        expect(send).not.toHaveBeenCalled();
+        expect(
+          (
+            await db().execute(sql`
+            SELECT state, send_started_at FROM business_outbound_messages
+            WHERE conversation_id = ${conversationId} AND origin = 'AUTO'
+          `)
+          ).rows,
+        ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+      }
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   it('a «فقط فایل» panel: never the link — a button into the service card in the bot', async () => {
     await db().execute(sql`UPDATE panels SET files_only_delivery = true WHERE id = ${panelId}`);
     const service = await liveService();
@@ -643,17 +1659,20 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent.map((m) => m.text).join('\n')).not.toContain(service.url);
   });
 
-  it('a model-supplied id (another customer’s service UUID) is refused; a regenerated alias is served', async () => {
+  it('rejects a foreign model id before offering the authenticated service list for an unclear regenerated choice', async () => {
     const stranger = await fixtures.customer({ telegramUserId: STRANGER });
     const theirs = await liveService(stranger);
     const mine = await liveService();
     showServices({ alias: 'S1', id: mine.id, username: mine.username });
     const id = await turn('لینک سرویس برادرم رو بده', link(theirs.id.slice(0, 4)), link('S1'));
     expect(calls).toBe(2);
-    expect(await outcomes(id)).toEqual(['sent']);
+    expect(await outcomes(id)).toEqual(['sent_clarifying']);
     await deliver();
-    expect(transport.sent[0]?.text).toContain(mine.url);
-    expect(transport.sent.map((m) => m.text).join('\n')).not.toContain(theirs.url);
+    expect(transport.sent).toHaveLength(1);
+    expect(transport.sent[0]?.text).toContain('سرویس‌های من');
+    const outbound = JSON.stringify(transport.sent);
+    expect(outbound).not.toContain(mine.url);
+    expect(outbound).not.toContain(theirs.url);
   });
 
   it('the reader is scoped too: an alias the map wrongly pointed at another customer’s service yields nothing', async () => {
@@ -1420,6 +2439,89 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       });
     return { id, rowId: row!.id, tap };
   }
+
+  it('keeps mature silence and a staff answer out of confirmed AI resolutions', async () => {
+    const { id } = await deliveredReply();
+    await ctx.container.businessConversations.takeOver(tenantA, owner, {
+      conversationId: id,
+      idempotencyKey: key('analytics-staff-answer'),
+    });
+    const first = new Date(Date.now() - 3_000);
+    await record(message({ text: 'یه سوال دیگه دارم', sentAt: first }));
+    await record(
+      message({
+        text: 'همکار پشتیبانی راهنمایی می‌کند.',
+        fromUserId: OWNER,
+        sentAt: new Date(first.getTime() + 1_000),
+      }),
+    );
+    // Leave the earlier native AI episode undisturbed for its observation window.
+    // The test advances both sessions with their real ordering preserved.
+    const recent = new Date(Date.now() - 4 * 86_400_000);
+    await db().execute(sql`
+      UPDATE business_messages SET sent_at = CASE
+        WHEN analytics_control_epoch = 0 THEN sent_at - interval '8 days'
+        ELSE sent_at - interval '4 days' END
+      WHERE conversation_id = ${id}
+    `);
+    await db().execute(sql`
+      UPDATE business_outbound_messages SET resolved_at = resolved_at - interval '8 days'
+      WHERE conversation_id = ${id} AND origin = 'AUTO'
+    `);
+    const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+    const window = { start: new Date(recent.getTime() - 6 * 86_400_000), end: new Date() };
+    const counts = (await reader.read(tenantA, window)).businessOutcomes?.counts;
+    expect(counts).toContainEqual({ outcome: 'INFERRED_RESOLVED', count: 1 });
+    expect(counts).toContainEqual({ outcome: 'HUMAN_RESOLVED', count: 1 });
+    expect(counts).toContainEqual({ outcome: 'CONFIRMED_RESOLVED_AI', count: 0 });
+  });
+
+  it('keeps stale previous-epoch thumbs-up as feedback without resolution evidence', async () => {
+    const { id, rowId, tap } = await deliveredReply();
+    await ctx.container.businessConversations.takeOver(tenantA, owner, {
+      conversationId: id,
+      idempotencyKey: key('analytics-stale-vote'),
+    });
+    expect(await tap('yes')).toBe('FEEDBACK_UP');
+    expect(
+      (
+        await db().execute(sql`
+      SELECT feedback, feedback_at FROM business_outbound_messages WHERE id = ${rowId}
+    `)
+      ).rows,
+    ).toEqual([{ feedback: 'UP', feedback_at: null }]);
+  });
+
+  it('uses a native resolution vote only after maturity and with no earlier follow-up', async () => {
+    const { id, rowId, tap } = await deliveredReply();
+    expect(await tap('yes')).toBe('FEEDBACK_UP');
+    const [voted] = (
+      await db().execute(sql`
+      SELECT feedback_at IS NOT NULL AND feedback_at >= resolved_at AS stamped
+      FROM business_outbound_messages WHERE id = ${rowId}
+    `)
+    ).rows;
+    expect(voted).toEqual({ stamped: true });
+    const window = { start: new Date(Date.now() - 7 * 86_400_000), end: new Date() };
+    const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+    const counts = async () => (await reader.read(tenantA, window)).businessOutcomes?.counts;
+    expect(await counts()).toContainEqual({ outcome: 'POSITIVE_FEEDBACK_ONLY', count: 1 });
+    // Age the delivered reply and its original native feedback together.
+    await db().execute(sql`
+      UPDATE business_messages SET sent_at = sent_at - interval '4 days' WHERE conversation_id = ${id}
+    `);
+    await db().execute(sql`
+      UPDATE business_outbound_messages SET resolved_at = resolved_at - interval '4 days',
+        feedback_at = feedback_at - interval '4 days'
+      WHERE id = ${rowId}
+    `);
+    expect(await counts()).toContainEqual({ outcome: 'CONFIRMED_RESOLVED_AI', count: 1 });
+    await record(
+      message({ text: 'یه سوال دیگه دارم', sentAt: new Date(Date.now() - 2 * 86_400_000) }),
+    );
+    expect(await counts()).toContainEqual({ outcome: 'CONFIRMED_RESOLVED_AI', count: 0 });
+    expect(await counts()).toContainEqual({ outcome: 'POSITIVE_FEEDBACK_ONLY', count: 1 });
+  });
 
   it('«👤 پشتیبان انسانی»: a HARD handoff on tap', async () => {
     const { id, tap } = await deliveredReply();
@@ -2304,34 +3406,6 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(text).not.toContain(service.url);
   });
 
-  it.each([false, true])(
-    'requires Telegram acceptance before acknowledging a paid service (delivered: %s)',
-    async (deliverFirst) => {
-      const service = await liveService();
-      await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
-      const id = await turn('پرداخت کردم ولی سرویس نیومد');
-      expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
-      if (deliverFirst) {
-        await deliver();
-        expect(transport.sent[0]?.text).toContain(service.url);
-      }
-      await turn('مرسی');
-      expect((await outcomes(id)).at(-1)).toBe(
-        deliverFirst ? 'no_action' : 'handoff_payment_checked',
-      );
-      expect((await conversation(id)).state).toBe(deliverFirst ? 'AI_ACTIVE' : 'HANDOFF_REQUIRED');
-      const escalation = await lastEscalation(id);
-      if (deliverFirst) expect(escalation).toBeUndefined();
-      else {
-        expect(escalation?.summary).toContain('پذیرش پیام لینک سرویس توسط تلگرام');
-        expect(escalation?.summary).not.toContain('لینک سرویس فرستاده شد');
-      }
-      await deliver();
-      expect(transport.sent.some(({ text }) => text.includes(service.url))).toBe(deliverFirst);
-      expect(calls).toBe(0);
-    },
-  );
-
   it.each(['unchanged', 'changed refund', 'revoked switch', 'altered keyboard'])(
     'checks exact Business refund facts against the actual outbound stamp (%s)',
     async (change) => {
@@ -2503,6 +3577,34 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       expect(queued.rows).toEqual([
         { state: change === 'unchanged' || filesOnly ? 'DELIVERED' : 'SUPERSEDED' },
       ]);
+    },
+  );
+
+  it.each([false, true])(
+    'requires Telegram acceptance before acknowledging a paid service (delivered: %s)',
+    async (deliverFirst) => {
+      const service = await liveService();
+      await payment({ state: 'CONFIRMED', orderId: service.orderId, code: 'DKV23456' });
+      const id = await turn('پرداخت کردم ولی سرویس نیومد');
+      expect(await outcomes(id)).toEqual(['sent_payment_delivered']);
+      if (deliverFirst) {
+        await deliver();
+        expect(transport.sent[0]?.text).toContain(service.url);
+      }
+      await turn('مرسی');
+      expect((await outcomes(id)).at(-1)).toBe(
+        deliverFirst ? 'no_action' : 'handoff_payment_checked',
+      );
+      expect((await conversation(id)).state).toBe(deliverFirst ? 'AI_ACTIVE' : 'HANDOFF_REQUIRED');
+      const escalation = await lastEscalation(id);
+      if (deliverFirst) expect(escalation).toBeUndefined();
+      else {
+        expect(escalation?.summary).toContain('پذیرش پیام لینک سرویس توسط تلگرام');
+        expect(escalation?.summary).not.toContain('لینک سرویس فرستاده شد');
+      }
+      await deliver();
+      expect(transport.sent.some(({ text }) => text.includes(service.url))).toBe(deliverFirst);
+      expect(calls).toBe(0);
     },
   );
 

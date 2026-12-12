@@ -1,23 +1,29 @@
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
   SUPPORT_AI_AVAILABLE_CODE,
   SUPPORT_AI_CONFIG_INVALID_CODE,
   SUPPORT_AI_CONFIG_VALID_CODE,
+  SUPPORT_AI_IMAGE_DECISION_JSON_SCHEMA,
   SUPPORT_AI_UNAVAILABLE_CODE,
   SUPPORT_AI_VISION_MAX_IMAGES,
   SUPPORT_AI_VISION_MAX_TOTAL_BYTES,
+  isSystemContext,
   supportAiFailureDetailOf,
   supportAiOutcomeFallsBack,
   type SupportAiConfigInput,
+  type SupportAiBudgetHandoffReason,
   type SupportAiFailureClass,
   type SupportAiImageSkipReason,
   type Clock,
   type IdGenerator,
   type OperationalEventRecorder,
   type ScopeContext,
+  type SupportAiAutoOutcome,
   type SupportAiOperation,
   type SupportAiOutcome,
   type SupportAiProvider,
   type SupportAiProviderStep,
+  type SupportKnowledgeRevisionRef,
 } from '@nexa/contracts';
 import type {
   SupportAiAdapter,
@@ -32,6 +38,22 @@ import {
 } from './provider-text-attempt.js';
 import { SupportAiCredentialAlert } from './credential-alert.js';
 import { base64ByteLength } from '../domain/vision.js';
+import {
+  splitImageDecision,
+  validateImageNotes,
+  withImageNoteInstructions,
+  type ValidatedImageNote,
+  type ViewedImage,
+} from '../domain/image-notes.js';
+import {
+  assistantDispatchEnded,
+  type SupportAiAttemptCapacity,
+} from './support-ai-attempt-capacity.js';
+import {
+  SUPPORT_AI_STANDARD_OPENAI_MODEL,
+  SUPPORT_AI_TECHNICAL_OPENAI_MODEL,
+  type SupportAiRuntimeBudget,
+} from './support-ai-runtime-budget.js';
 import type { DecisionValidationFailure } from '../domain/decision.js';
 import type { ProviderMoneyFormatter } from '../domain/provider-egress.js';
 import type {
@@ -51,6 +73,7 @@ export interface SupportAiChainDeps {
     | 'clearRejected'
     | 'rejection'
     | 'claimProbe'
+    | 'releaseUnusedProbe'
   >;
   /**
    * Whether the chain-unavailable condition is open, so its recovery is recorded only then;
@@ -61,11 +84,21 @@ export interface SupportAiChainDeps {
     conditionIsOpen(scope: ScopeContext, dedupeKey: string): Promise<boolean>;
   };
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
+  readonly scopeActivity?: {
+    scopeIsActive(scope: ScopeContext, tx?: TransactionScope): Promise<boolean>;
+  };
   readonly runs: Pick<DrizzleSupportAiRunRecorder, 'record'>;
   readonly opsLog: OperationalEventRecorder;
   readonly clock: Clock;
   readonly ids: IdGenerator;
   readonly formatMoney?: ProviderMoneyFormatter;
+  readonly screenshotTransferConsented?: (
+    scope: ScopeContext,
+    tx?: TransactionScope,
+  ) => Promise<boolean>;
+  readonly capacity?: Pick<SupportAiAttemptCapacity, 'run'>;
+  readonly budget?: Pick<SupportAiRuntimeBudget, 'run'> &
+    Partial<Pick<SupportAiRuntimeBudget, 'technicalRoutingEnabled'>>;
   /** Wall time for latency; injectable so a test is not timing-dependent. */
   readonly nowMs?: () => number;
 }
@@ -85,6 +118,20 @@ export function chainFailureClass(result: SupportAiChainResult): SupportAiFailur
   return supportAiFailureDetailOf(result.outcome)?.failureClass ?? null;
 }
 
+export function budgetHandoffReason(
+  result: SupportAiChainResult,
+): SupportAiBudgetHandoffReason | null {
+  if (result.budgetRefusal === 'EXHAUSTED') return 'LIMIT_REACHED';
+  if (result.budgetRefusal === 'PRICE_MISSING') return 'PRICE_UNVERIFIED';
+  return null;
+}
+
+export type AutoAttemptStop = SupportAiAutoOutcome | 'GONE' | 'INACTIVE';
+export type AutoAttemptInterruption = AutoAttemptStop | 'KNOWLEDGE_CHANGED' | 'IMAGE_UNAVAILABLE';
+export type FinalSupportAiAuthorization = (
+  tx: TransactionScope,
+) => Promise<AutoAttemptInterruption | null>;
+
 /** What one call through the chain produced. */
 export interface SupportAiChainResult {
   readonly outcome: SupportAiOutcome;
@@ -99,7 +146,14 @@ export interface SupportAiChainResult {
     /** TB6: an image was required and no usable step could see it; no step was called. */
     | 'NO_VISION_STEP'
     | 'LOCAL_EGRESS_REFUSED'
+    | 'KNOWLEDGE_CHANGED'
+    | 'AUTO_JOB_STOPPED'
+    | 'AUTO_DEADLINE'
+    | 'LOCAL_CAPACITY'
+    | 'BUDGET_EXHAUSTED'
+    | 'BUDGET_PRICE_MISSING'
     | null;
+  readonly autoJobStop?: AutoAttemptStop;
   /** TB6: images the step that produced `outcome` was given (0 when it was text-only). */
   readonly imagesSent: number;
   /**
@@ -108,6 +162,8 @@ export interface SupportAiChainResult {
    * no step was called.
    */
   readonly sight: StepSight;
+  readonly imageNotes?: readonly ValidatedImageNote[];
+  readonly budgetRefusal?: BudgetFailure;
 }
 
 /** One processed image of a vision variant, by the id of the message that carried it. */
@@ -126,6 +182,8 @@ export interface SupportAiVisionImage {
 export interface SupportAiVisionVariant {
   readonly images: readonly SupportAiVisionImage[];
   readonly requiredId: string | null;
+  readonly noteSources?: readonly ViewedImage[];
+  reserveTransfer?(seen: readonly string[], tx: TransactionScope): Promise<boolean>;
   render(seen: ReadonlySet<string>): readonly SupportAiMessage[];
 }
 
@@ -136,6 +194,96 @@ export interface StepSight {
 }
 
 const NO_SIGHT: StepSight = { seen: [], unseen: new Map() };
+
+function stoppedAutoJob(
+  interruption: AutoAttemptInterruption,
+  attempts: number,
+): SupportAiChainResult {
+  if (interruption === 'IMAGE_UNAVAILABLE') {
+    return {
+      outcome: { outcome: 'TEMPORARY', code: 'support_ai.no_vision_step' },
+      step: null,
+      attempts,
+      exhausted: 'NO_VISION_STEP',
+      imagesSent: 0,
+      sight: NO_SIGHT,
+    };
+  }
+  if (interruption === 'KNOWLEDGE_CHANGED') {
+    return {
+      outcome: { outcome: 'TEMPORARY', code: 'support_ai.knowledge_changed' },
+      step: null,
+      attempts,
+      exhausted: 'KNOWLEDGE_CHANGED',
+      imagesSent: 0,
+      sight: NO_SIGHT,
+    };
+  }
+  return {
+    outcome: { outcome: 'TEMPORARY', code: 'support_ai.auto_job_stopped' },
+    step: null,
+    attempts,
+    exhausted: 'AUTO_JOB_STOPPED',
+    autoJobStop: interruption,
+    imagesSent: 0,
+    sight: NO_SIGHT,
+  };
+}
+
+type AttemptRefusal =
+  | { readonly stop: AutoAttemptInterruption }
+  | { readonly refused: 'LOCAL_CAPACITY' | 'AUTO_DEADLINE' };
+
+type BudgetFailure = Exclude<
+  Awaited<ReturnType<SupportAiRuntimeBudget['run']>>,
+  { kind: 'COMPLETED' }
+>['kind'];
+
+type InvokedProvider =
+  | AttemptRefusal
+  | { readonly budget: BudgetFailure }
+  | { readonly answer: SupportAiOutcome; readonly callStartedAt: Date; readonly latencyMs: number };
+
+function localCapacity(attempts: number): SupportAiChainResult {
+  return {
+    outcome: { outcome: 'TEMPORARY', code: 'support_ai.local_capacity' },
+    step: null,
+    attempts,
+    exhausted: 'LOCAL_CAPACITY',
+    imagesSent: 0,
+    sight: NO_SIGHT,
+  };
+}
+
+function budgetBlocked(attempts: number, budgetRefusal: BudgetFailure): SupportAiChainResult {
+  const exhausted = budgetRefusal === 'PRICE_MISSING' ? 'BUDGET_PRICE_MISSING' : 'BUDGET_EXHAUSTED';
+  return {
+    outcome: {
+      outcome: 'TEMPORARY',
+      code:
+        exhausted === 'BUDGET_EXHAUSTED'
+          ? 'support_ai.budget_exhausted'
+          : 'support_ai.budget_price_missing',
+    },
+    step: null,
+    attempts,
+    exhausted,
+    budgetRefusal,
+    imagesSent: 0,
+    sight: NO_SIGHT,
+  };
+}
+
+function autoDeadline(attempts: number): SupportAiChainResult {
+  return {
+    outcome: { outcome: 'TIMEOUT' },
+    step: null,
+    attempts,
+    exhausted: 'AUTO_DEADLINE',
+    imagesSent: 0,
+    sight: NO_SIGHT,
+  };
+}
 
 /**
  * Which images one adapter may be given: the tenant has vision on, the adapter declares it,
@@ -183,6 +331,21 @@ export function stepSight(
   return { seen, unseen };
 }
 
+/** Bind the final render to the same ordered attachments the attempt reserves. */
+export function renderedImagesMatch(
+  expected: readonly SupportAiVisionImage['image'][],
+  messages: SupportAiRequest['messages'],
+): boolean {
+  const rendered = messages.flatMap(({ images }) => images ?? []);
+  return (
+    rendered.length === expected.length &&
+    rendered.every(
+      (image, index) =>
+        image.mediaType === expected[index]?.mediaType && image.base64 === expected[index]?.base64,
+    )
+  );
+}
+
 /**
  * TB4 — one support-AI call through the tenant's configured chain (ADR-0034 §3).
  *
@@ -223,9 +386,23 @@ export class SupportAiChain {
       readonly conversationId: string | null;
       /** The AI job the call is for; its runs carry it, so a failed job can say why. */
       readonly jobId?: string | null;
+      readonly ticketJobId?: string;
+      readonly knowledgeArticleRevisions?: readonly SupportKnowledgeRevisionRef[];
       readonly request: Omit<SupportAiRequest, 'model' | 'timeoutMs'>;
+      /** Local proof of a reported failure on verified native technical advice. */
+      readonly technicalFollowup?: (tx?: TransactionScope) => Promise<boolean>;
+      /** Server-owned redaction inputs, consumed locally on every outbound attempt. */
+      readonly protectedValues?: () => readonly string[];
       /** TB6: the image variant, when the conversation has processed images. */
       readonly vision?: SupportAiVisionVariant;
+      /** Local fact authorizer, called for each potential outbound request. */
+      readonly knowledgeStillCurrent?: (tx?: TransactionScope) => Promise<boolean>;
+      /** The caller's current scope, job claim and conversation controls, checked before each call. */
+      readonly recheckAutoJob?: (
+        authorize?: FinalSupportAiAuthorization,
+      ) => Promise<AutoAttemptInterruption | null>;
+      /** A single absolute cutoff carried through all attempts and regenerations for this job. */
+      readonly autoDeadlineAt?: Date;
       /**
        * The caller's parse of an answer (`parseSupportDecision`), run on an `OK` so the RUN
        * records an answer that is not a decision as what it is — `INVALID_OUTPUT` with the
@@ -235,7 +412,7 @@ export class SupportAiChain {
       readonly validate?: (output: unknown) => DecisionValidationFailure | null;
     },
   ): Promise<SupportAiChainResult> {
-    const { config } = await this.deps.configs.get(scope);
+    const { config, version } = await this.deps.configs.get(scope);
     if (config.mode === 'OFF' || config.primary === null) {
       return {
         outcome: { outcome: 'TEMPORARY', code: 'support_ai.off' },
@@ -246,7 +423,12 @@ export class SupportAiChain {
         sight: NO_SIGHT,
       };
     }
-    if (input.vision?.requiredId != null && !CUSTOMER_MEDIA_EGRESS_ENABLED) {
+    const canTransferScreenshots =
+      input.vision !== undefined &&
+      config.visionEnabled &&
+      CUSTOMER_MEDIA_EGRESS_ENABLED &&
+      (await this.screenshotConsent(scope));
+    if (input.vision?.requiredId != null && !canTransferScreenshots) {
       return {
         outcome: { outcome: 'TEMPORARY', code: 'support_ai.no_vision_step' },
         step: null,
@@ -256,18 +438,41 @@ export class SupportAiChain {
         sight: NO_SIGHT,
       };
     }
-    const steps = [config.primary, ...config.fallbacks];
+    const standardSteps = [config.primary, ...config.fallbacks];
+    const routeTechnical =
+      input.operation === 'AUTO_DECISION' &&
+      input.technicalFollowup !== undefined &&
+      config.primary.provider === 'OPENAI' &&
+      config.primary.model === SUPPORT_AI_STANDARD_OPENAI_MODEL &&
+      !config.fallbacks.some(
+        (step) => step.provider === 'OPENAI' && step.model === SUPPORT_AI_TECHNICAL_OPENAI_MODEL,
+      ) &&
+      (await this.deps.budget?.technicalRoutingEnabled?.(scope)) === true &&
+      (await input.technicalFollowup());
+    const steps = routeTechnical
+      ? [{ ...config.primary, model: SUPPORT_AI_TECHNICAL_OPENAI_MODEL }, ...standardSteps]
+      : standardSteps;
     const states = new Map(
       (await this.deps.credentials.states(scope)).map((state) => [state.provider, state]),
     );
     const now = this.deps.clock.now();
     let attempts = 0;
     let skippedBlind = 0;
+    let skippedPrice = false;
     let last: SupportAiChainResult | null = null;
+    const timeoutRemaining = () => {
+      if (input.autoDeadlineAt === undefined) return config.timeoutMs;
+      return Math.min(
+        config.timeoutMs,
+        input.autoDeadlineAt.getTime() - this.deps.clock.now().getTime(),
+      );
+    };
 
     const configuredProviders = [...new Set(steps.map(({ provider }) => provider))];
     const knownCredentialValues = new Set<string>();
     for (const [index, step] of steps.entries()) {
+      const technical = routeTechnical && index === 0;
+      if (!(timeoutRemaining() > 0)) return autoDeadline(attempts);
       const adapter = this.deps.adapters.get(step.provider);
       const state = states.get(step.provider);
       if (adapter === undefined || state === undefined) continue;
@@ -275,11 +480,7 @@ export class SupportAiChain {
       const sight =
         input.vision === undefined
           ? NO_SIGHT
-          : stepSight(
-              { visionEnabled: config.visionEnabled && CUSTOMER_MEDIA_EGRESS_ENABLED },
-              adapter,
-              input.vision.images,
-            );
+          : stepSight({ visionEnabled: canTransferScreenshots }, adapter, input.vision.images);
       const required = input.vision?.requiredId ?? null;
       if (required !== null && !sight.seen.includes(required)) {
         // The customer's latest message is an image this step cannot see: never call it blind.
@@ -299,18 +500,41 @@ export class SupportAiChain {
       }
       const credential = currentCredentials.find(([provider]) => provider === step.provider)?.[1];
       if (credential == null) continue;
+      const sights = new Set(sight.seen);
+      const expectedImages = (input.vision?.images ?? [])
+        .filter(({ id }) => sights.has(id))
+        .map(({ image }) => ({ ...image }));
       const messages =
         sight.seen.length > 0 && input.vision !== undefined
           ? input.vision.render(new Set(sight.seen))
           : input.request.messages;
-      const attempt = prepareProviderAttempt(
-        adapter,
-        credential,
-        { ...input.request, messages, model: step.model, timeoutMs: config.timeoutMs },
-        'runtime',
-        this.deps.formatMoney,
-        [...knownCredentialValues],
-      );
+      const noteSources =
+        input.vision?.noteSources?.filter(({ messageId }) => sights.has(messageId)) ?? [];
+      const requestNotes = noteSources.length > 0;
+      const attempt =
+        sights.size !== expectedImages.length || !renderedImagesMatch(expectedImages, messages)
+          ? null
+          : prepareProviderAttempt(
+              adapter,
+              credential,
+              {
+                ...input.request,
+                ...(requestNotes
+                  ? {
+                      system: withImageNoteInstructions(input.request.system),
+                      jsonSchema: SUPPORT_AI_IMAGE_DECISION_JSON_SCHEMA,
+                      maxOutputTokens: input.request.maxOutputTokens + 320,
+                    }
+                  : {}),
+                messages,
+                model: step.model,
+                timeoutMs: config.timeoutMs,
+              },
+              'runtime',
+              this.deps.formatMoney,
+              input.protectedValues?.(),
+              [...knownCredentialValues],
+            );
       if (attempt === null) {
         return {
           outcome: PROVIDER_EGRESS_BLOCKED,
@@ -321,21 +545,186 @@ export class SupportAiChain {
           sight: NO_SIGHT,
         };
       }
-      // Half-open: exactly ONE caller probes a provider whose window has passed. The claim is a
-      // conditional write, so every other caller — on this replica or another — skips it as
-      // still tripped instead of sending its own request to a provider that was failing.
+      const autoJobStop = await input.recheckAutoJob?.();
+      if (autoJobStop != null) return stoppedAutoJob(autoJobStop, attempts);
+      if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent()))
+        return stoppedAutoJob('KNOWLEDGE_CHANGED', attempts);
+      if (!(timeoutRemaining() > 0)) return autoDeadline(attempts);
+      // A half-open provider can be tested by one exact claimant. If the local
+      // capacity or final authorization refuses the call, restore that unused claim.
+      const claimedAt = this.deps.clock.now();
+      const expected =
+        state.trippedUntil === null
+          ? null
+          : {
+              trip: state.trippedUntil,
+              failures: state.consecutiveFailures,
+            };
       if (
-        state.trippedUntil !== null &&
-        !(await this.deps.credentials.claimProbe(scope, step.provider, credential.keySetAt, now))
-      ) {
+        expected !== null &&
+        !(await this.deps.credentials.claimProbe(
+          scope,
+          step.provider,
+          credential.keySetAt,
+          claimedAt,
+          expected,
+        ))
+      )
+        continue;
+
+      let began = false;
+      const invoke = async (
+        stillHeld: () => Promise<boolean>,
+        signal?: AbortSignal,
+      ): Promise<InvokedProvider> => {
+        const checkAttempt = async (
+          tx?: TransactionScope,
+        ): Promise<AutoAttemptInterruption | null> => {
+          if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent(tx)))
+            return 'KNOWLEDGE_CHANGED';
+          if (technical && (await input.technicalFollowup?.(tx)) !== true) return 'GONE';
+          if (
+            this.deps.capacity !== undefined ||
+            this.deps.budget !== undefined ||
+            sight.seen.length > 0
+          ) {
+            if ((await this.deps.scopeActivity?.scopeIsActive(scope, tx)) === false)
+              return 'INACTIVE';
+            if ((await this.deps.configs.get(scope, tx, true)).version !== version)
+              return 'dropped_mode';
+            const current = await this.deps.credentials.read(scope, step.provider, tx, true);
+            if (
+              current?.apiKey !== credential.apiKey ||
+              current.region !== credential.region ||
+              current.keySetAt.getTime() !== credential.keySetAt.getTime()
+            )
+              return 'GONE';
+          }
+          if (sight.seen.length === 0) return null;
+          if (
+            tx === undefined ||
+            this.deps.budget === undefined ||
+            signal?.aborted === true ||
+            !(timeoutRemaining() > 0) ||
+            !(await this.screenshotConsent(scope, tx)) ||
+            (await input.vision?.reserveTransfer?.(sight.seen, tx)) !== true
+          )
+            return 'IMAGE_UNAVAILABLE';
+          return null;
+        };
+        const authorize = async (): Promise<AttemptRefusal | null> => {
+          if (!(await stillHeld())) return { refused: 'LOCAL_CAPACITY' } as const;
+          if (
+            this.deps.capacity !== undefined ||
+            this.deps.budget !== undefined ||
+            sight.seen.length > 0 ||
+            expected !== null
+          ) {
+            let checkedInJobTransaction = false;
+            const interrupted = await input.recheckAutoJob?.((tx) => {
+              checkedInJobTransaction = true;
+              return checkAttempt(tx);
+            });
+            if (interrupted != null) return { stop: interrupted } as const;
+            if (!checkedInJobTransaction) {
+              const stop = await checkAttempt();
+              if (stop !== null) return { stop } as const;
+            }
+          }
+          if (signal?.aborted === true) return { refused: 'LOCAL_CAPACITY' } as const;
+          if (!(timeoutRemaining() > 0)) return { refused: 'AUTO_DEADLINE' } as const;
+          return null;
+        };
+        const permission: { interruption: AttemptRefusal | null } = { interruption: null };
+        let callStartedAt = this.deps.clock.now();
+        let started = this.wallMs();
+        const call = () => {
+          callStartedAt = this.deps.clock.now();
+          started = this.wallMs();
+          began = true;
+          attempts += 1;
+          return attempt(timeoutRemaining(), signal);
+        };
+        if (this.deps.budget === undefined) {
+          const interruption = await authorize();
+          if (interruption !== null) return interruption;
+          const answer = await call();
+          return { answer, callStartedAt, latencyMs: this.wallMs() - started } as const;
+        }
+        const deadline = new Date(this.deps.clock.now().getTime() + timeoutRemaining());
+        const budgeted = await this.deps.budget.run(
+          scope,
+          step,
+          deadline,
+          async () => {
+            permission.interruption = await authorize();
+            return permission.interruption === null;
+          },
+          call,
+          {
+            automatic: input.operation === 'AUTO_DECISION',
+            media: sight.seen.length > 0,
+            ...(technical ? { technical: true } : {}),
+          },
+        );
+        if (permission.interruption !== null) return permission.interruption;
+        if (budgeted.kind !== 'COMPLETED') return { budget: budgeted.kind } as const;
+        return {
+          answer: budgeted.outcome,
+          callStartedAt,
+          latencyMs: this.wallMs() - started,
+        } as const;
+      };
+      let invocation;
+      try {
+        invocation =
+          this.deps.capacity === undefined
+            ? ({ kind: 'COMPLETED', value: await invoke(async () => true) } as const)
+            : await this.deps.capacity.run(
+                scope,
+                step.provider,
+                credential.apiKey,
+                input.jobId ?? null,
+                invoke,
+              );
+      } finally {
+        if (!began && expected !== null) {
+          await this.deps.credentials.releaseUnusedProbe(
+            scope,
+            step.provider,
+            credential.keySetAt,
+            claimedAt,
+            expected,
+          );
+        }
+      }
+      if (invocation.kind === 'LOST' && assistantDispatchEnded())
+        return stoppedAutoJob('GONE', attempts);
+      // The parent still controls the job when only a provider-attempt slot was lost.
+      // Return the local failure so the producer can resolve or defer its exact job claim.
+      if (invocation.kind !== 'COMPLETED') return localCapacity(attempts);
+      const resolution = invocation.value;
+      if ('refused' in resolution) {
+        return resolution.refused === 'AUTO_DEADLINE'
+          ? autoDeadline(attempts)
+          : localCapacity(attempts);
+      }
+      if ('stop' in resolution) return stoppedAutoJob(resolution.stop, attempts);
+      if ('budget' in resolution) {
+        if (technical && resolution.budget === 'EXHAUSTED') continue;
+        if (resolution.budget !== 'PRICE_MISSING')
+          return budgetBlocked(attempts, resolution.budget);
+        skippedPrice = true;
         continue;
       }
-
-      const imagesSent = 0;
-      attempts += 1;
-      const callStartedAt = this.deps.clock.now();
-      const started = this.wallMs();
-      const answer = await attempt();
+      const { answer: rawAnswer, callStartedAt, latencyMs } = resolution;
+      const imagesSent = sight.seen.length;
+      const screened =
+        rawAnswer.outcome === 'OK' && requestNotes ? splitImageDecision(rawAnswer.output) : null;
+      const answer =
+        rawAnswer.outcome === 'OK' && screened !== null
+          ? { ...rawAnswer, output: screened.decision }
+          : rawAnswer;
       const invalid =
         answer.outcome === 'OK' && input.validate !== undefined
           ? input.validate(answer.output)
@@ -359,22 +748,42 @@ export class SupportAiChain {
         scope,
         input,
         step,
-        index,
-        this.wallMs() - started,
+        routeTechnical ? Math.max(0, index - 1) : index,
+        latencyMs,
         outcome,
         invalid,
         imagesSent,
         callStartedAt,
+        rawAnswer.outcome === 'OK' && rawAnswer.billingModelUnverified !== true
+          ? rawAnswer.model
+          : null,
+        technical,
       );
       // The breaker and the key's alert read what the PROVIDER did: an answer that is not a
       // decision still proves the key and the provider work.
       await this.observe(scope, step.provider, credential.keySetAt, answer);
+      if (!(timeoutRemaining() > 0)) return autoDeadline(attempts);
       if (answer.outcome === 'OK' && invalid !== null) {
         await this.recoverUnavailable(scope);
         return { outcome, step, attempts, exhausted: null, imagesSent, sight };
       }
 
-      last = { outcome, step, attempts, exhausted: null, imagesSent, sight };
+      const imageNotes =
+        screened === null || outcome.outcome !== 'OK'
+          ? []
+          : validateImageNotes(screened.notes, noteSources, [
+              ...knownCredentialValues,
+              ...(input.protectedValues?.() ?? []),
+            ]);
+      last = {
+        outcome,
+        step,
+        attempts,
+        exhausted: null,
+        imagesSent,
+        sight,
+        ...(imageNotes.length === 0 ? {} : { imageNotes }),
+      };
       if (outcome.outcome === 'OK') {
         await this.recoverUnavailable(scope);
         await this.recoverConfig(scope, step.provider);
@@ -391,6 +800,7 @@ export class SupportAiChain {
       if (!supportAiOutcomeFallsBack(outcome.outcome)) return last;
     }
 
+    if (skippedPrice) return budgetBlocked(attempts, 'PRICE_MISSING');
     if (last === null && skippedBlind > 0) {
       // Not a provider outage: nothing configured can see this image. No alert; the caller
       // hands off.
@@ -422,6 +832,20 @@ export class SupportAiChain {
       };
     }
     return { ...last, exhausted: 'ALL_FAILED' };
+  }
+
+  async customerVisionStepConfigured(
+    scope: ScopeContext,
+    config: SupportAiConfigInput,
+    tx?: TransactionScope,
+  ): Promise<boolean> {
+    return this.visionStepConfigured(config) && (await this.screenshotConsent(scope, tx));
+  }
+
+  private async screenshotConsent(scope: ScopeContext, tx?: TransactionScope): Promise<boolean> {
+    return (
+      !isSystemContext(scope) && (await this.deps.screenshotTransferConsented?.(scope, tx)) === true
+    );
   }
 
   /**
@@ -540,6 +964,8 @@ export class SupportAiChain {
       readonly operation: SupportAiOperation;
       readonly conversationId: string | null;
       readonly jobId?: string | null;
+      readonly ticketJobId?: string;
+      readonly knowledgeArticleRevisions?: readonly SupportKnowledgeRevisionRef[];
     },
     step: SupportAiProviderStep,
     attemptIndex: number,
@@ -548,12 +974,21 @@ export class SupportAiChain {
     invalid: DecisionValidationFailure | null,
     imageCount: number,
     callStartedAt: Date,
+    billingModel: string | null,
+    technical: boolean,
   ): Promise<void> {
     const usage = 'usage' in outcome && outcome.usage !== undefined ? outcome.usage : null;
     await this.deps.runs.record(scope, {
       id: this.deps.ids.uuid(),
       conversationId: input.conversationId,
       jobId: input.jobId ?? null,
+      ...(input.ticketJobId === undefined ? {} : { ticketJobId: input.ticketJobId }),
+      ...(technical ? { technical: true } : {}),
+      ...(input.knowledgeArticleRevisions === undefined
+        ? {}
+        : {
+            knowledgeOffered: input.knowledgeArticleRevisions,
+          }),
       operation: input.operation,
       provider: step.provider,
       model: outcome.outcome === 'OK' ? outcome.model : step.model,
@@ -562,6 +997,7 @@ export class SupportAiChain {
       inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null,
       usageDetail: usage,
+      billingModel,
       imageCount,
       callStartedAt,
       channel:

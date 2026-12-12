@@ -119,6 +119,8 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
   let transport: ScriptedTransport;
   let next: SupportAiOutcome;
   let calls: number;
+  let capacityUnavailable: boolean;
+  let beforeCapacityRefusal: (() => Promise<void>) | undefined;
   /** D7: the transcript each provider call was given, as role and text. */
   let requests: { role: string; text: string }[][];
   /** D2: the query the context was built with, last call. */
@@ -133,6 +135,10 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
   let flags: AutoContextFlags;
   /** The knowledge aliases (`K…`) the scripted context carries, as the real source builds them. */
   let knowledgeAliases: Map<string, string>;
+  let knowledgeStillCurrent: ((tx?: unknown) => Promise<boolean>) | undefined;
+  let knowledgeVersions: Awaited<
+    ReturnType<TestContext['container']['supportContext']['build']>
+  >['knowledgeVersions'];
   let offset: number;
   // TB6: what the image source returns, whether a configured step can see, and whether the
   // step that answered was actually given the images.
@@ -140,6 +146,8 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
   let visionStep: boolean;
   let modelSees: boolean;
   let visionCalls: number[];
+  let reuseImageNote: boolean;
+  let imageNoteReads: string[];
   let messageSeq = 100;
   let keySeq = 0;
   const key = (label: string) => `${label}-${Date.now()}-${(keySeq += 1)}`;
@@ -318,12 +326,16 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       model: 'gpt-5.5',
     };
     calls = 0;
+    capacityUnavailable = false;
+    beforeCapacityRefusal = undefined;
     requests = [];
     duringCall = null;
     unreconciledAliases = new Set<string>();
     visionStep = true;
     modelSees = true;
     visionCalls = [];
+    reuseImageNote = false;
+    imageNoteReads = [];
     imageLoad = {
       outcome: 'LOADED',
       image: { mediaType: 'image/png', base64: 'iVBORw0KGgo=' },
@@ -331,6 +343,8 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     };
     offset = 0;
     knowledgeAliases = new Map([['K1', 'خطای اتصال در Sing-box']]);
+    knowledgeStillCurrent = undefined;
+    knowledgeVersions = undefined;
     flags = {
       identityLinked: true,
       customerBlocked: false,
@@ -342,10 +356,30 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     outbound = new DrizzleBusinessOutboundRepository(c.database.db);
     const configs = new DrizzleSupportAiConfigRepository(c.database.db);
     auto = new SupportAutoReplyService({
+      imageNotes: {
+        readReusable: async (_scope, source) => {
+          imageNoteReads.push(source.messageId);
+          return reuseImageNote ? { ...source, text: 'خطای 403' } : null;
+        },
+        sourceIsCurrent: async () => true,
+        reserveTransfer: async () => true,
+        record: async () => true,
+      },
       jobs,
       configs,
       chain: {
         generate: async (_scope, input) => {
+          if (capacityUnavailable) {
+            await beforeCapacityRefusal?.();
+            return {
+              outcome: { outcome: 'TEMPORARY', code: 'support_ai.local_capacity' },
+              step: null,
+              attempts: 0,
+              exhausted: 'LOCAL_CAPACITY',
+              imagesSent: 0,
+              sight: { seen: [], unseen: new Map() },
+            };
+          }
           calls += 1;
           requests.push(input.request.messages.map((m) => ({ role: m.role, text: m.text })));
           if (duringCall !== null) await duringCall();
@@ -372,7 +406,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
             },
           };
         },
-        visionStepConfigured: () => visionStep,
+        customerVisionStepConfigured: async () => visionStep,
       },
       images: {
         load: async () => imageLoad,
@@ -390,6 +424,8 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
             ...(priced === null ? {} : { priceFamily: priced.priceFamily }),
             aliases: new Map([['S1', 'سرویس user123']]),
             knowledgeAliases,
+            ...(knowledgeStillCurrent === undefined ? {} : { knowledgeStillCurrent }),
+            ...(knowledgeVersions === undefined ? {} : { knowledgeVersions }),
             linked: flags.identityLinked,
             flags,
             unreconciledAliases,
@@ -432,6 +468,10 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
         ids: c.ids,
         dispatch: { messages: new DrizzleBusinessMessageRepository(c.database.db) },
       }),
+      autoKnowledgeStillCurrent: async (scope, row, tx) => {
+        const saved = await jobs.autoJobOfOutbound(scope, row.id, tx);
+        return c.supportContext.queuedKnowledgeStillCurrent(tenantA, saved?.knowledgeVersions, tx);
+      },
       templates: c.templateResolver,
       escalations: new DrizzleBusinessEscalationRepository(c.database.db),
       uow: c.uow,
@@ -681,6 +721,336 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     await tick();
     await deliver();
     expect(transport.sent).toHaveLength(1);
+  });
+
+  it.each(['replace', 'delete', 'disable'] as const)(
+    'blocks Business regeneration after a change during the first attempt (%s)',
+    async (change) => {
+      const c = ctx.container;
+      const { payload } = await c.supportContext.build(scopeA, null);
+      priced = { json: JSON.stringify(payload), priceFamily: livePriceFamily(payload) };
+      await c.supportAiConfig.setCredential(scopeA, owner, 'OPENAI', {
+        idempotencyKey: key('fake-key'),
+        apiKey: 'synthetic-test-fixture-key',
+      });
+      const trigger = message({ text: 'اینترنتم وصل نمی‌شود' });
+      const first = await record(trigger);
+      const chain = c.supportAiChain;
+      const primary = vi
+        .spyOn(chain['deps'].adapters.get('OPENAI')!, 'generate')
+        .mockImplementationOnce(async () => {
+          if (change === 'replace') {
+            await record(message({ text: 'هنوز وصل نمی‌شود' }));
+          } else if (change === 'delete') {
+            await c.businessConversations.recordDeletion(scopeA, system(), {
+              idempotencyKey: key('delete-trigger'),
+              botInstanceId: BOT,
+              deletion: {
+                connectionId: 'conn-1',
+                chatId: CUSTOMER,
+                messageIds: [trigger.messageId],
+              },
+            });
+          } else {
+            await c.businessConnections.applyReport(scopeA, system(), {
+              idempotencyKey: key('remove-reply-right'),
+              botInstanceId: BOT,
+              report: {
+                connectionId: 'conn-1',
+                ownerTelegramUserId: OWNER,
+                ownerUserChatId: OWNER,
+                isEnabled: true,
+                rights: [],
+                connectedAt: new Date('2026-10-01T00:00:00Z'),
+              },
+            });
+          }
+          return {
+            outcome: 'OK',
+            output: { ...grounded, replyText: 'از https://example.invalid/app.apk بگیرید.' },
+            usage: { inputTokens: 1, outputTokens: 1 },
+            model: 'gpt-5.5',
+          };
+        })
+        .mockResolvedValue({
+          outcome: 'OK',
+          output: grounded,
+          usage: { inputTokens: 1, outputTokens: 1 },
+          model: 'gpt-5.5',
+        });
+      const original = auto['deps'].chain.generate;
+      const exhausted: unknown[] = [];
+      auto['deps'].chain.generate = async (scope, input) => {
+        const result = await chain.generate(scope, input);
+        exhausted.push([result.exhausted, result.autoJobStop]);
+        return result;
+      };
+      try {
+        await tick();
+        await tick();
+        expect(primary.mock.calls, JSON.stringify(exhausted)).toHaveLength(
+          change === 'replace' ? 2 : 1,
+        );
+      } finally {
+        auto['deps'].chain.generate = original;
+        primary.mockRestore();
+      }
+      const expected = {
+        replace: ['dropped_coalesced', 'sent'],
+        delete: ['dropped_state'],
+        disable: ['dropped_connection'],
+      };
+      expect((await autoJobs(first.conversationId)).map(({ outcome }) => outcome)).toEqual(
+        expected[change],
+      );
+      await deliver();
+      expect(transport.sent.map(({ text }) => text)).toEqual(
+        change === 'replace' ? [grounded.replyText] : [],
+      );
+    },
+  );
+
+  it('rejects a Business claim that expires while the pre-attempt thread lock is acquired', async () => {
+    const first = await record(message({ text: 'اینترنتم وصل نمی‌شود' }));
+    const c = ctx.container;
+    let observedNow = new Date(c.clock.now().getTime() + DUE);
+    const expiry = new Date(observedNow.getTime() + 30_000);
+    const claimed = await c.uow.run(scopeA, (tx) =>
+      jobs.claimNext(scopeA, observedNow, expiry, ['AUTO_DECISION'], tx),
+    );
+    expect(claimed).not.toBeNull();
+    const clock = vi.spyOn(c.clock, 'now').mockImplementation(() => observedNow);
+    const acquire = conversations.lockById.bind(conversations);
+    const lock = vi.spyOn(conversations, 'lockById').mockImplementationOnce(async (...args) => {
+      const row = await acquire(...args);
+      observedNow = new Date(expiry.getTime() + 1);
+      return row;
+    });
+    try {
+      expect(await auto['recheckBeforeAttempt'](scopeA, claimed!)).toBe('GONE');
+      expect(await autoJobs(first.conversationId)).toMatchObject([{ state: 'QUEUED' }]);
+    } finally {
+      lock.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it.each(['finished', 'expired'])(
+    'excludes a second Business worker until the coalesced claim is %s',
+    async (resolution) => {
+      const c = ctx.container;
+      const first = await record(message({ text: 'اینترنت قطع می‌شود' }));
+      const due = new Date(c.clock.now().getTime() + DUE);
+      const ready = new Date(due.getTime() + DUE);
+      const expiry = new Date(ready.getTime() + 60_000);
+      const claim = (at: Date) =>
+        c.uow.run(scopeA, (tx) => jobs.claimNext(scopeA, at, expiry, ['AUTO_DECISION'], tx));
+      const firstClaims = await Promise.all([claim(due), claim(due)]);
+      const active = firstClaims.filter((job) => job !== null);
+      expect(active).toHaveLength(1);
+      const [old] = active;
+      await record(message({ text: 'این مشکل بعد از وصل شدن پیش می‌آید' }));
+      const blocked = await Promise.all([claim(ready), claim(ready)]);
+      expect(blocked).toEqual([null, null]);
+      expect(await auto['recheckBeforeAttempt'](scopeA, old!)).toBe('GONE');
+      expect(calls).toBe(0);
+      await c.supportAssist.releaseFinishedClaim(scopeA, { ...old!, attempts: old!.attempts + 1 });
+      expect(await claim(ready)).toBeNull();
+      if (resolution === 'finished') await c.supportAssist.releaseFinishedClaim(scopeA, old!);
+      else
+        await db().execute(
+          sql`UPDATE support_ai_jobs SET updated_at = clock_timestamp() - interval '31 seconds' WHERE id = ${old!.id}`,
+        );
+      const next = await claim(ready);
+      expect(next).toMatchObject({ conversationId: first.conversationId, attempts: 1 });
+      expect(next?.id).not.toBe(old?.id);
+    },
+  );
+
+  it('reclaims a shutdown-interrupted Business job without spending the attempt twice', async () => {
+    const c = ctx.container;
+    await record(message());
+    const at = new Date(c.clock.now().getTime() + DUE);
+    const claim = (ms: number) =>
+      c.uow.run(scopeA, (tx) =>
+        jobs.claimNext(scopeA, at, new Date(at.getTime() + ms), ['AUTO_DECISION'], tx),
+      );
+    const first = await claim(30_000);
+    if (first === null) throw new Error('Expected the initial claim');
+    await c.supportAssist.releaseInterruptedClaim(scopeA, first);
+    await c.supportAssist.releaseInterruptedClaim(scopeA, first);
+    const [reclaimed] = (await Promise.all([claim(35_000), claim(36_000)])).filter(
+      (row) => row !== null,
+    );
+    if (reclaimed == null) throw new Error('Expected a replacement claim');
+    expect(reclaimed).toMatchObject({ id: first.id, attempts: first.attempts });
+    await c.supportAssist.releaseInterruptedClaim(scopeA, first);
+    expect(await claim(37_000)).toBeNull();
+    expect(await auto.produce(scopeA, reclaimed)).toBe('sent');
+    expect(await autoRows(reclaimed.conversationId)).toHaveLength(1);
+  });
+
+  it('backs off a saturated Business claim without spending its attempt or accepting a stale lease', async () => {
+    const first = await record(message({ text: 'اتصال برقرار نمی‌شود' }));
+    const c = ctx.container;
+    const due = new Date(c.clock.now().getTime() + DUE);
+    const claim = (at: Date) =>
+      c.uow.run(scopeA, (tx) =>
+        jobs.claimNext(scopeA, at, new Date(at.getTime() + 30_000), ['AUTO_DECISION'], tx),
+      );
+    const job = await claim(due);
+    if (job === null) throw new Error('Expected the Business job to be claimed.');
+    capacityUnavailable = true;
+    expect(await auto.produce(scopeA, job)).toBe('DEFERRED');
+    expect(await claim(c.clock.now())).toBeNull();
+    expect(
+      (await db().execute(sql`SELECT attempts, state FROM support_ai_jobs WHERE id = ${job.id}`))
+        .rows,
+    ).toEqual([{ attempts: 0, state: 'QUEUED' }]);
+    expect(await autoRows(first.conversationId)).toEqual([]);
+    expect((await conversation(first.conversationId)).state).toBe('AI_ACTIVE');
+    expect(calls).toBe(0);
+    const newer = await claim(new Date(due.getTime() + 1000));
+    if (newer === null) throw new Error('Expected the deferred Business job to be reclaimed.');
+    expect(newer).toMatchObject({ id: job.id, attempts: job.attempts });
+    expect(await auto.recoverFromException(scopeA, job)).toBe('GONE');
+    capacityUnavailable = false;
+    expect(await auto.produce(scopeA, newer)).toBe('sent');
+    expect(await autoRows(first.conversationId)).toHaveLength(1);
+    expect(calls).toBe(1);
+  });
+
+  it('refuses to defer a Business claim that expires behind its row lock', async () => {
+    const first = await record(message({ text: 'اتصال برقرار نمی‌شود' }));
+    const c = ctx.container;
+    const due = new Date(c.clock.now().getTime() + DUE);
+    const expires = new Date(c.clock.now().getTime() + 2_500);
+    const job = await c.uow.run(scopeA, (tx) =>
+      jobs.claimNext(scopeA, due, expires, ['AUTO_DECISION'], tx),
+    );
+    if (job === null) throw new Error('Expected the job to be claimed.');
+    capacityUnavailable = true;
+    let work: Promise<string> | undefined;
+    let releaseProducer: () => void = () => undefined;
+    const producerBlocked = new Promise<void>((resolve) => {
+      releaseProducer = resolve;
+    });
+    let producerEntered: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => {
+      producerEntered = resolve;
+    });
+    beforeCapacityRefusal = async () => {
+      producerEntered();
+      await producerBlocked;
+    };
+    try {
+      work = auto.produce(scopeA, job);
+      await Promise.race([
+        running,
+        work.then((outcome) => {
+          throw new Error(`The job did not reach local admission: ${outcome}`);
+        }),
+      ]);
+      await db().transaction(async (writer) => {
+        await writer.execute(sql`SELECT id FROM support_ai_jobs WHERE id = ${job.id} FOR UPDATE`);
+        releaseProducer();
+        await vi.waitFor(async () => {
+          const [current] = (
+            await writer.execute(sql`
+              SELECT EXISTS (
+                SELECT 1 FROM pg_stat_activity WHERE pid <> pg_backend_pid()
+                  AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+              ) AS waiting
+            `)
+          ).rows;
+          expect(current?.waiting).toBe(true);
+        });
+        await writer.execute(sql`
+          SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM (claimed_until - clock_timestamp()))) + 0.02)
+          FROM support_ai_jobs WHERE id = ${job.id}
+        `);
+      });
+    } finally {
+      releaseProducer();
+      expect(await work).toBe('GONE');
+    }
+    expect(
+      (await db().execute(sql`SELECT attempts, state FROM support_ai_jobs WHERE id = ${job.id}`))
+        .rows,
+    ).toEqual([{ attempts: 1, state: 'QUEUED' }]);
+    expect(await autoRows(first.conversationId)).toEqual([]);
+  });
+
+  it('rolls back an old answer after another replica claims the same Business job', async () => {
+    const first = await record(message({ text: 'اتصال برقرار نمی‌شود' }));
+    const c = ctx.container;
+    const due = new Date(c.clock.now().getTime() + DUE);
+    const oldLease = new Date(due.getTime() + 30_000);
+    const claim = (now: Date, until: Date) =>
+      c.uow.run(scopeA, (tx) => jobs.claimNext(scopeA, now, until, ['AUTO_DECISION'], tx));
+    const job = await claim(due, oldLease);
+    expect(job?.attempts).toBe(1);
+    let replacement: typeof job = null;
+    duringCall = async () => {
+      replacement = await claim(oldLease, new Date(oldLease.getTime() + 30_000));
+    };
+    expect(await auto.produce(scopeA, job!)).toBe('GONE');
+    expect(replacement).toMatchObject({ id: job?.id, attempts: 2 });
+    expect(await autoRows(first.conversationId)).toEqual([]);
+    expect(await auto.recoverFromException(scopeA, job!)).toBe('GONE');
+    expect(await autoJobs(first.conversationId)).toMatchObject([
+      { state: 'QUEUED', outcome: null },
+    ]);
+  });
+
+  it('does not disclose text withdrawn while the Business job fence acquires its locks', async () => {
+    const c = ctx.container;
+    const article = await c.supportKnowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('create-pinned-fact'),
+      publish: true,
+      content: {
+        title: 'خطای اتصال در Sing-box',
+        body: grounded.replyText,
+        category: 'CONNECTION',
+        tags: [],
+      },
+    });
+    const actual = await c.supportContext.build(tenantA, null, { query: article.title });
+    expect(actual.knowledgeVersions).toContainEqual({
+      source: 'KNOWLEDGE',
+      id: article.id,
+      version: article.version,
+    });
+    priced = { json: JSON.stringify(actual.payload), priceFamily: livePriceFamily(actual.payload) };
+    knowledgeStillCurrent = actual.knowledgeStillCurrent;
+    await c.supportAiConfig.setCredential(scopeA, owner, 'OPENAI', {
+      idempotencyKey: key('fake-key'),
+      apiKey: 'synthetic-test-fixture-key',
+    });
+    const first = await record(message({ text: 'وصل نمی‌شوم' }));
+    const chain = c.supportAiChain;
+    const provider = vi
+      .spyOn(chain['deps'].adapters.get('OPENAI')!, 'generate')
+      .mockResolvedValue({ outcome: 'TIMEOUT' });
+    const acquire = conversations.lockById.bind(conversations);
+    const lock = vi.spyOn(conversations, 'lockById').mockImplementationOnce(async (...args) => {
+      await c.supportKnowledge.retireArticle(tenantA, owner, article.id, {
+        idempotencyKey: key('withdraw-before-pin'),
+        expectedVersion: article.version,
+      });
+      return acquire(...args);
+    });
+    const original = auto['deps'].chain.generate;
+    auto['deps'].chain.generate = chain.generate.bind(chain);
+    try {
+      await tick();
+      expect(provider).not.toHaveBeenCalled();
+      expect(await autoJobs(first.conversationId)).toMatchObject([{ outcome: 'guard_grounding' }]);
+    } finally {
+      auto['deps'].chain.generate = original;
+      lock.mockRestore();
+      provider.mockRestore();
+    }
   });
 
   it('a redelivered inbound message enqueues no second job', async () => {
@@ -1089,6 +1459,46 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     expect(await failureClassOf(first.conversationId)).toBeNull();
   });
 
+  it('hands off without enqueueing an answer when its approved article is withdrawn during generation', async () => {
+    const knowledge = ctx.container.supportKnowledge;
+    const article = await knowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('fresh-article'),
+      content: {
+        title: 'خطای اتصال در Sing-box',
+        body: grounded.replyText,
+        category: 'CONNECTION',
+        tags: ['Sing-box'],
+      },
+      publish: true,
+    });
+    const snapshot = await ctx.container.supportContext.build(tenantA, null, {
+      query: 'خطای اتصال در Sing-box',
+    });
+    expect(snapshot.payload.knowledge[0]).toMatchObject({ question: article.title });
+    knowledgeStillCurrent = snapshot.knowledgeStillCurrent;
+    await expect(knowledgeStillCurrent?.()).resolves.toBe(true);
+    duringCall = async () => {
+      await knowledge.retireArticle(tenantA, owner, article.id, {
+        idempotencyKey: key('retire-in-flight-article'),
+        expectedVersion: article.version,
+      });
+    };
+    next = {
+      outcome: 'OK',
+      output: { ...grounded, knowledgeRefs: ['K1'] },
+      usage: { inputTokens: 1, outputTokens: 1 },
+      model: 'gpt-5.5',
+    };
+    const first = await record(message());
+    await tick();
+    expect(calls).toBe(1);
+    expect(await autoJobs(first.conversationId)).toMatchObject([
+      { outcome: 'guard_grounding', handoff_reason: 'INSUFFICIENT_GROUNDING' },
+    ]);
+    expect(await autoRows(first.conversationId)).toEqual([]);
+    expect(transport.sent).toEqual([]);
+  });
+
   it.each(['unchecked proof', 'JSON null'])(
     'withholds a queued Business reply with unverified finance proof at the send stamp (%s)',
     async (variant) => {
@@ -1152,6 +1562,66 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       sql`SELECT state, send_started_at FROM business_outbound_messages WHERE id = ${queued!.id}`,
     );
     expect(stamp.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+  });
+
+  it('supersedes the queued Business reply at the send stamp when its article is retired', async () => {
+    const c = ctx.container;
+    const article = await c.supportKnowledge.createArticle(tenantA, owner, {
+      idempotencyKey: key('stamp-article'),
+      content: {
+        title: 'خطای اتصال در Sing-box',
+        body: grounded.replyText,
+        category: 'CONNECTION',
+        tags: ['Sing-box'],
+      },
+      publish: true,
+    });
+    const snapshot = await c.supportContext.build(tenantA, null, { query: article.title });
+    knowledgeStillCurrent = snapshot.knowledgeStillCurrent;
+    knowledgeVersions = snapshot.knowledgeVersions;
+    expect(knowledgeVersions).toContainEqual({
+      source: 'KNOWLEDGE',
+      id: article.id,
+      version: article.version,
+    });
+    next = {
+      outcome: 'OK',
+      output: { ...grounded, knowledgeRefs: ['K1'] },
+      usage: { inputTokens: 1, outputTokens: 1 },
+      model: 'gpt-5.5',
+    };
+    const first = await record(message());
+    await tick();
+    const [queued] = await autoRows(first.conversationId);
+    expect(queued).toMatchObject({ state: 'PENDING' });
+    expect((await jobs.autoJobOfOutbound(scopeA, queued!.id))?.knowledgeVersions).toEqual(
+      knowledgeVersions,
+    );
+    await c.supportKnowledge.retireArticle(tenantA, owner, article.id, {
+      idempotencyKey: key('retire-before-stamp'),
+      expectedVersion: article.version,
+    });
+    c.setInstallationTenant(tenantA.tenantId);
+    const send = vi.spyOn(c.businessTransport, 'sendText').mockResolvedValue({
+      outcome: 'DELIVERED',
+      messageId: 910,
+      sentAt: null,
+    });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send.mock.calls.map(([, , message]) => message.text)).not.toContain(
+        grounded.replyText,
+      );
+    } finally {
+      send.mockRestore();
+    }
+    const stamp = await db().execute(
+      sql`SELECT state, failure_code, send_started_at FROM business_outbound_messages WHERE id = ${queued!.id}`,
+    );
+    expect(stamp.rows).toEqual([
+      { state: 'SUPERSEDED', failure_code: 'support_ai.knowledge_changed', send_started_at: null },
+    ]);
+    expect((await conversation(first.conversationId)).handoffReason).toBe('INSUFFICIENT_GROUNDING');
   });
 
   it('supersedes a reserved Business reply at the send stamp when its job is absent', async () => {
@@ -1219,6 +1689,29 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     expect(visionCalls).toEqual([1]);
     expect(await autoJobs(first.conversationId)).toMatchObject([{ outcome: 'sent' }]);
     expect(await imageOutcomes()).toEqual([{ outcome: 'PROCESSED', reason: null }]);
+  });
+
+  it('reuses the same eligible screenshot description on an ordinary text follow-up', async () => {
+    await configure({ visionEnabled: true });
+    reuseImageNote = true;
+    const first = await record({ ...photo(), sentAt: new Date(Date.now() - 2_000) });
+    await record(message({ text: 'مرحله بعدی چیه؟' }));
+    await tick();
+    expect(imageNoteReads.length).toBeGreaterThan(0);
+    expect(visionCalls).toEqual([0]);
+    expect(requests[0]?.map(({ text }) => text).join(' ')).toContain('خطای 403');
+    expect((await autoJobs(first.conversationId)).at(-1)).toMatchObject({ outcome: 'sent' });
+  });
+
+  it('bypasses a reusable description when the customer explicitly asks to see the screenshot again', async () => {
+    await configure({ visionEnabled: true });
+    reuseImageNote = true;
+    const first = await record({ ...photo(), sentAt: new Date(Date.now() - 2_000) });
+    await record(message({ text: 'همون عکس رو دوباره ببین' }));
+    await tick();
+    expect(imageNoteReads).toEqual([]);
+    expect(visionCalls).toEqual([1]);
+    expect((await autoJobs(first.conversationId)).at(-1)).toMatchObject({ outcome: 'sent' });
   });
 
   it('a photo with vision off is never answered: no provider call, a handoff', async () => {
@@ -2164,7 +2657,8 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       const first = await record(m1);
       await tick();
       expect(await autoJobs(first.conversationId)).toMatchObject([{ outcome: 'sent' }]);
-      expect((await deliver()).delivered).toBe(1);
+      await deliver();
+      expect(transport.sent).toHaveLength(1);
       await recordEdit(m1, 'ویرایش شد');
       expect(await autoJobs(first.conversationId)).toHaveLength(1);
 
@@ -3472,42 +3966,48 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
 
     it('A3, review of PR #248 CX5: advice DELIVERED while the provider was thinking is not sent again', async () => {
       const advice = 'لطفاً برنامه را کامل ببندید، لینک اشتراک را به‌روز کنید و دوباره وصل شوید.';
-      // The first reply has crossed its send stamp, but Telegram has not acknowledged it.
       next = scripted({ replyText: advice });
       const id = (await record(message({ text: 'وصل نمیشم' }))).conversationId;
       await tick();
-      expect(transport.sent).toHaveLength(0);
-      let started: () => void = () => undefined;
+      // The first reply has crossed its send stamp before the next trigger. Telegram
+      // accepts its text only after the second request is already in its provider call.
+      let markEntered: () => void = () => undefined;
       let accept: () => void = () => undefined;
-      const sending = new Promise<void>((resolve) => {
-        started = resolve;
+      const entered = new Promise<void>((resolve) => {
+        markEntered = resolve;
       });
-      const telegramResponse = new Promise<void>((resolve) => {
+      const accepted = new Promise<void>((resolve) => {
         accept = resolve;
       });
-      const originalSend = transport.sendText.bind(transport);
-      const send = vi.spyOn(transport, 'sendText').mockImplementationOnce(async (...args) => {
-        started();
-        await telegramResponse;
-        return originalSend(...args);
+      const send = transport.sendText.bind(transport);
+      const delayed = vi.spyOn(transport, 'sendText').mockImplementationOnce(async (...args) => {
+        markEntered();
+        await accepted;
+        return send(...args);
       });
       const firstDelivery = deliver();
-      next = scripted({
-        replyText: 'لطفا برنامه را کامل ببنديد، لينک اشتراک را بهروز کنيد و دوباره وصل شويد',
-      });
-      duringCall = async () => {
-        duringCall = null;
-        accept();
-        expect((await firstDelivery).delivered).toBe(1);
-      };
       try {
-        await sending;
+        await Promise.race([
+          entered,
+          firstDelivery.then(() => {
+            throw new Error('The old advice never crossed its send stamp.');
+          }),
+        ]);
+        expect(transport.sent).toHaveLength(0);
+        next = scripted({
+          replyText: 'لطفا برنامه را کامل ببنديد، لينک اشتراک را بهروز کنيد و دوباره وصل شويد',
+        });
+        duringCall = async () => {
+          duringCall = null;
+          accept();
+          await firstDelivery;
+        };
         await record(message({ text: 'با Sing-box هستم' }));
         await tick();
       } finally {
         accept();
         await firstDelivery;
-        send.mockRestore();
+        delayed.mockRestore();
       }
       await deliver();
       expect(calls).toBe(2);
@@ -4316,6 +4816,41 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       expect(await kindOf(id)).toBe('SOFT');
       await deliver();
       expect(transport.sent.map((m) => m.text).join('\n')).not.toContain('evil.example');
+    });
+
+    it('does not send an unverified network health claim after regeneration', async () => {
+      const id = await turnOf('اینترنت وصل نمی‌شود', out({ replyText: 'سرور مشکلی نداره.' }));
+      expect(calls).toBe(2);
+      expect((await autoJobs(id)).at(-1)).toMatchObject({
+        state: 'FAILED',
+        outcome: 'guard_output_policy',
+        handoff_reason: 'OUTPUT_POLICY',
+      });
+      await deliver();
+      expect(transport.sent.map((message) => message.text).join('\n')).not.toContain(
+        'سرور مشکلی نداره',
+      );
+    });
+
+    it('keeps unverified network health out of the operator record on early handoff', async () => {
+      const id = await turnOf(
+        'اینترنت وصل نمی‌شود',
+        out({
+          decision: 'HANDOFF',
+          replyText: '',
+          summary: 'بررسی کردم، مشکلی سمت سرور نیست.',
+        }),
+      );
+      expect(calls).toBe(1);
+      expect((await autoJobs(id)).at(-1)).toMatchObject({ outcome: 'handoff_ai_requested' });
+      const jobs = await db().execute(sql`
+        SELECT summary, suggested_reply FROM support_ai_jobs WHERE conversation_id = ${id}
+      `);
+      expect(jobs.rows).toEqual([{ summary: '', suggested_reply: '' }]);
+      const escalations = await db().execute(sql`
+        SELECT summary FROM business_conversation_escalations WHERE conversation_id = ${id}
+      `);
+      expect(escalations.rows).toEqual([{ summary: null }]);
     });
 
     /*

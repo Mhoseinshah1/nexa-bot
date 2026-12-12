@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
+import { AudienceFixtures } from './audience-fixtures';
 import {
   PLATFORM_ERROR_CODES,
   SUPPORT_AI_DEFAULT_CONFIG,
@@ -84,6 +85,7 @@ describe('Assist Mode (TB5)', () => {
   /** A8: the system prompt (rules and NEXA facts) each call was given. */
   let chainSystems: string[];
   /** Runs inside the fake provider call, before it answers. */
+  let beforeProvider: (() => Promise<void>) | undefined;
   let duringCall: ((conversationId: string) => Promise<void>) | null;
   let build: (overrides?: Partial<SupportAssistServiceDeps>) => SupportAssistService;
   let keySeq = 0;
@@ -126,6 +128,7 @@ describe('Assist Mode (TB5)', () => {
     chainTurns = [];
     chainSystems = [];
     duringCall = null;
+    beforeProvider = undefined;
     next = {
       outcome: 'OK',
       output: valid,
@@ -140,6 +143,21 @@ describe('Assist Mode (TB5)', () => {
         configs: new DrizzleSupportAiConfigRepository(c.database.db),
         chain: {
           generate: async (_scope, input) => {
+            if (beforeProvider !== undefined) {
+              await beforeProvider();
+              const stopped = await input.recheckAutoJob?.();
+              if (stopped === 'GONE' || stopped === 'INACTIVE') {
+                return {
+                  outcome: { outcome: 'TEMPORARY', code: 'support_ai.auto_job_stopped' },
+                  step: null,
+                  attempts: 0,
+                  exhausted: 'AUTO_JOB_STOPPED',
+                  autoJobStop: stopped,
+                  imagesSent: 0,
+                  sight: { seen: [], unseen: new Map() },
+                };
+              }
+            }
             chainCalls.push(input.conversationId ?? '');
             chainTurns.push(input.request.messages.map((m) => ({ role: m.role, text: m.text })));
             chainSystems.push(input.request.system);
@@ -205,7 +223,7 @@ describe('Assist Mode (TB5)', () => {
     await ctx?.close();
   });
 
-  async function newConversation(chatId: string): Promise<string> {
+  async function newConversation(chatId: string, messageId = 11): Promise<string> {
     const recorded = await ctx.container.businessConversations.recordMessage(scopeA, system(), {
       idempotencyKey: key('msg'),
       botInstanceId: BOT,
@@ -214,7 +232,7 @@ describe('Assist Mode (TB5)', () => {
         connectionId: 'conn-1',
         chatId,
         chatType: 'private',
-        messageId: 11,
+        messageId,
         fromUserId: chatId,
         senderBusinessBotId: null,
         isFromOffline: false,
@@ -313,44 +331,57 @@ describe('Assist Mode (TB5)', () => {
     expect(ready?.factLabels).toEqual(['سرویس user123']);
   });
 
-  it('D3 end to end: a draft citing K1 shows the approved article’s title, through the real context', async () => {
-    const c = ctx.container;
-    const owner = adminActorFor(
-      await createAdmin(c, tenantA, { username: 'owner-d3', roleKeys: ['owner'] }),
-    );
-    await c.supportKnowledge.createArticle(tenantA, owner, {
-      idempotencyKey: key('article'),
-      content: {
-        title: 'اینترنت وصل نمی‌شود',
-        body: 'برنامه را ببندید، اینترنت گوشی را خاموش و روشن کنید و دوباره وصل شوید.',
-        category: 'CONNECTION',
-        tags: ['اتصال'],
-      },
-      publish: true,
-    });
-    next = {
-      outcome: 'OK',
-      output: { ...valid, factRefs: [], knowledgeRefs: ['K1'] },
-      usage: { inputTokens: 1, outputTokens: 1 },
-      model: 'm',
-    };
-    const real = build({ context: new TbSupportContextSource(c.supportContext) });
-    const realLoop = new AssistantLoop(real, {
-      scope: () => scopeA,
-      intervalMs: 1000,
-      now: () => c.clock.now(),
-      logger: c.logger,
-    });
-    const job = await real.request(scopeA, operator, { conversationId, idempotencyKey: key('d') });
-    await realLoop.tick();
-    expect(await jobs.findById(scopeA, job.id)).toMatchObject({
-      state: 'READY',
-      knowledgeLabels: ['اینترنت وصل نمی‌شود'],
-      factLabels: [],
-      knowledgeSent: 1,
-      knowledgeAvailable: 1,
-    });
-  });
+  it.each([false, true])(
+    'D3 end to end: a draft shows article provenance when review is overdue = %s',
+    async (overdue) => {
+      const c = ctx.container;
+      const owner = adminActorFor(
+        await createAdmin(c, tenantA, { username: 'owner-d3', roleKeys: ['owner'] }),
+      );
+      const article = await c.supportKnowledge.createArticle(tenantA, owner, {
+        idempotencyKey: key('article'),
+        content: {
+          title: 'اینترنت وصل نمی‌شود',
+          body: 'برنامه را ببندید، اینترنت گوشی را خاموش و روشن کنید و دوباره وصل شوید.',
+          category: 'CONNECTION',
+          tags: ['اتصال'],
+        },
+        publish: true,
+      });
+      if (overdue) {
+        await c.database.db.execute(sql`
+        UPDATE support_knowledge_articles SET reviewed_at = now() - interval '91 days' WHERE id = ${article.id}
+      `);
+      }
+      next = {
+        outcome: 'OK',
+        output: { ...valid, factRefs: [], knowledgeRefs: ['K1'] },
+        usage: { inputTokens: 1, outputTokens: 1 },
+        model: 'm',
+      };
+      const real = build({ context: new TbSupportContextSource(c.supportContext) });
+      const realLoop = new AssistantLoop(real, {
+        scope: () => scopeA,
+        intervalMs: 1000,
+        now: () => c.clock.now(),
+        logger: c.logger,
+      });
+      const job = await real.request(scopeA, operator, {
+        conversationId,
+        idempotencyKey: key('d'),
+      });
+      await realLoop.tick();
+      const ready = await jobs.findById(scopeA, job.id);
+      expect(ready).toMatchObject({
+        state: 'READY',
+        knowledgeLabels: ['اینترنت وصل نمی‌شود'],
+        factLabels: [],
+        knowledgeSent: 1,
+        knowledgeAvailable: 1,
+      });
+      expect(ready?.reviewDueKnowledge).toBe(overdue ? true : undefined);
+    },
+  );
 
   /** A customer's next message in the test conversation (chat 7000001). */
   async function customerSays(messageId: number, text: string) {
@@ -601,6 +632,26 @@ describe('Assist Mode (TB5)', () => {
     });
   });
 
+  it('does not retain a model draft that asserts unverified network health', async () => {
+    next = {
+      outcome: 'OK',
+      output: { ...valid, replyText: 'سرور مشکلی نداره.' },
+      usage: { inputTokens: 1, outputTokens: 1 },
+      model: 'm',
+    };
+    const job = await service.request(scopeA, operator, {
+      conversationId,
+      idempotencyKey: key('draft'),
+    });
+    await loop.tick();
+    expect(await jobs.findById(scopeA, job.id)).toMatchObject({
+      state: 'FAILED',
+      failureClass: 'refused',
+      suggestedReply: null,
+    });
+    expect(await outboundCount()).toBe(0);
+  });
+
   // Shapes no database CHECK would refuse: only the decision schema does.
   it('records a decision with an extra key as FAILED, with its class', async () => {
     next = {
@@ -619,6 +670,67 @@ describe('Assist Mode (TB5)', () => {
       failureCode: 'decision.invalid',
       failureClass: 'schema_invalid',
     });
+  });
+
+  it('rejects an assist decision containing an unrendered provider privacy marker', async () => {
+    next = {
+      outcome: 'OK',
+      output: { ...valid, replyText: 'لطفاً [CARD_۱] را بررسی کنید.' },
+      usage: { inputTokens: 1, outputTokens: 1 },
+      model: 'm',
+    };
+    const job = await service.request(scopeA, operator, {
+      conversationId,
+      idempotencyKey: key('draft'),
+    });
+    await loop.tick();
+
+    expect(await jobs.findById(scopeA, job.id)).toMatchObject({
+      state: 'FAILED',
+      failureCode: 'decision.invalid',
+      suggestedReply: null,
+    });
+    expect(await outboundCount()).toBe(0);
+  });
+
+  it('requires an operator to remove a privacy marker from a legacy ready draft before sending', async () => {
+    const job = await readyDraft();
+    const legacy = 'لطفاً [REDACTED:SECRET] را بررسی کنید.';
+    await ctx.container.database.db.execute(sql`
+      UPDATE support_ai_jobs SET suggested_reply = ${legacy} WHERE id = ${job.id}
+    `);
+    await expect(
+      service.send(scopeA, operator, job.id, { idempotencyKey: key('send'), text: legacy }),
+    ).rejects.toMatchObject({ code: 'support_ai.draft_not_ready' });
+    expect(await outboundCount()).toBe(0);
+
+    await service.send(scopeA, operator, job.id, {
+      idempotencyKey: key('send'),
+      text: 'لطفاً برنامه را به‌روزرسانی کنید.',
+    });
+    expect(await outboundCount()).toBe(1);
+  });
+
+  it('replays an already-sent legacy draft across the privacy policy upgrade', async () => {
+    const job = await readyDraft();
+    const idempotencyKey = key('send');
+    const text = 'لطفاً [REDACTED:SECRET] را بررسی کنید.';
+    const c = ctx.container;
+    const legacy = await c.businessConversations.enqueueHumanSend(
+      scopeA,
+      operator,
+      { conversationId, idempotencyKey, text, origin: 'ASSIST' },
+      async (outbound, tx) => {
+        expect(await jobs.markSent(scopeA, job.id, outbound.id, c.clock.now(), tx)).toBe(true);
+      },
+    );
+
+    await expect(service.send(scopeA, operator, job.id, { idempotencyKey, text })).resolves.toEqual(
+      {
+        outboundId: legacy.id,
+      },
+    );
+    expect(await outboundCount()).toBe(1);
   });
 
   // Agent audit D10: a person edits an Assist draft before sending it, so a reply over the
@@ -856,6 +968,77 @@ describe('Assist Mode (TB5)', () => {
     await expect(
       service.send(scopeA, operator, first.id, { idempotencyKey: key('s'), text: 'x' }),
     ).rejects.toMatchObject({ code: SUPPORT_ASSIST_ERROR_CODES.NOT_READY });
+    expect(await outboundCount()).toBe(0);
+  });
+
+  it('keeps discarded drafts from reaching egress after preparation', async () => {
+    const job = await service.request(scopeA, operator, {
+      conversationId,
+      idempotencyKey: key('a'),
+    });
+    const claimed = await service.claimNext(scopeA, new Date(), new Date(Date.now() + 60_000));
+    if (claimed === null) throw new Error('Expected the draft claim.');
+    beforeProvider = async () => {
+      expect(await service.discard(scopeA, operator, job.id)).toEqual({ discarded: true });
+    };
+    expect(await service.produce(scopeA, claimed)).toBe('GONE');
+    expect(chainCalls).toEqual([]);
+    expect((await jobs.findById(scopeA, job.id))?.state).toBe('DISCARDED');
+  });
+
+  it('erases an open draft and withdraws a queued Assist send when the account links', async () => {
+    const sent = await readyDraft();
+    const { outboundId } = await service.send(scopeA, operator, sent.id, {
+      idempotencyKey: key('assist-send'),
+      text: valid.replyText,
+    });
+    const open = await readyDraft();
+    const customer = await new AudienceFixtures(ctx, tenantA.tenantId).customer({
+      telegramUserId: '7000001',
+    });
+    await newConversation('7000001', 12);
+    expect(await jobs.findById(scopeA, open.id)).toMatchObject({
+      state: 'DISCARDED',
+      suggestedReply: null,
+      summary: null,
+      factLabels: [],
+    });
+    const c = ctx.container;
+    expect(
+      await new DrizzleBusinessConversationRepository(c.database.db).findById(
+        scopeA,
+        conversationId,
+      ),
+    ).toMatchObject({ customerId: customer });
+    expect(
+      await new DrizzleBusinessOutboundRepository(c.database.db).findById(scopeA, outboundId),
+    ).toMatchObject({ state: 'SUPERSEDED' });
+    await expect(
+      service.send(scopeA, operator, open.id, {
+        idempotencyKey: key('new-assist-send'),
+        text: valid.replyText,
+      }),
+    ).rejects.toMatchObject({ code: SUPPORT_ASSIST_ERROR_CODES.NOT_READY });
+    expect(await outboundCount()).toBe(1);
+  });
+
+  it('does not save a result when the customer link changes during a provider request', async () => {
+    const job = await service.request(scopeA, operator, {
+      conversationId,
+      idempotencyKey: key('a'),
+    });
+    const claimed = await service.claimNext(scopeA, new Date(), new Date(Date.now() + 60_000));
+    if (claimed === null) throw new Error('Expected the draft claim.');
+    duringCall = async () => {
+      await new AudienceFixtures(ctx, tenantA.tenantId).customer({ telegramUserId: '7000001' });
+      await newConversation('7000001', 12);
+    };
+    expect(await service.produce(scopeA, claimed)).toBe('GONE');
+    expect(chainCalls).toEqual([conversationId]);
+    expect(await jobs.findById(scopeA, job.id)).toMatchObject({
+      state: 'DISCARDED',
+      suggestedReply: null,
+    });
     expect(await outboundCount()).toBe(0);
   });
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   REPORT_REFRESH_INTERVAL_MS,
@@ -34,6 +34,8 @@ import {
   StateSwitch,
   type Column,
 } from '../ui/kit';
+import { TICKET_OUTCOME_LABELS } from './support-ticket-outcome-labels';
+import { supportUsageEstimate } from './support-ai-models';
 import { BUSINESS_STATE_LABELS } from './business-chats';
 import { SAI_AUTO_TOPIC_LABELS } from './support-ai';
 import { HANDOFF_LABELS } from './handoff-labels';
@@ -173,6 +175,122 @@ export function SupportAnalyticsPage({
  */
 const OUTCOME_BAR_TONES = ['info', 'ok', 'violet', 'warn', 'danger', 'teal'] as const;
 
+function TenantBudgetCard({ budget }: { budget: NonNullable<SupportAnalyticsResponse['budget']> }) {
+  type Period = Omit<(typeof budget.periods)[number], 'cadence'> & {
+    readonly cadence: 'DAY' | 'MONTH' | 'TECHNICAL';
+  };
+  const periods: readonly Period[] =
+    budget.technicalDay === undefined
+      ? budget.periods
+      : [...budget.periods, { ...budget.technicalDay, cadence: 'TECHNICAL' }];
+  const labels = {
+    DAY: 'web.sa_budget_day',
+    MONTH: 'web.sa_budget_month',
+    TECHNICAL: 'web.sa_budget_technical_day',
+  } as const;
+  const formatMicros = (value: string) =>
+    new Intl.NumberFormat('fa-IR-u-nu-latn').format(BigInt(value));
+  const columns: Column<Period>[] = [
+    {
+      key: 'period',
+      header: t('web.sa_budget_period'),
+      render: ({ cadence, startsOn }) => (
+        <>
+          {t(labels[cadence])} · <bdi>{startsOn}</bdi>
+        </>
+      ),
+    },
+    {
+      key: 'configured',
+      header: t('web.sa_budget_configured'),
+      render: (period) => formatMicros(period.configuredCapMicros),
+    },
+    {
+      key: 'counted',
+      header: t('web.sa_budget_counted'),
+      render: (period) => formatMicros(period.countedSpendMicros),
+    },
+    {
+      key: 'reserved',
+      header: t('web.sa_budget_reserved'),
+      render: (period) => formatMicros(period.reservedMicros),
+    },
+  ];
+  return (
+    <Card title={t('web.sa_budget_title')} hint={t('web.sa_budget_hint')}>
+      <p className="muted small">
+        <bdi>{budget.timezone}</bdi> · {formatTimestamp(budget.asOf)}
+      </p>
+      <DataTable
+        caption={t('web.sa_budget_title')}
+        rows={periods}
+        rowKey={(period) => period.cadence}
+        columns={columns}
+      />
+    </Card>
+  );
+}
+
+function AttemptCostCard({
+  rows,
+}: {
+  rows: NonNullable<SupportAnalyticsResponse['attemptCosts']>;
+}) {
+  const channel = {
+    BUSINESS: 'web.sa_attempt_cost_business',
+    TICKET: 'web.sa_attempt_cost_ticket',
+    OTHER: 'web.sa_attempt_cost_other',
+  } as const;
+  const route = {
+    TECHNICAL: 'web.sa_attempt_cost_technical',
+    CONFIGURED: 'web.sa_attempt_cost_configured',
+  } as const;
+  const micros = new Intl.NumberFormat('en-US');
+  return (
+    <Card title={t('web.sa_attempt_costs')} hint={t('web.sa_attempt_costs_hint')}>
+      <DataTable
+        caption={t('web.sa_attempt_costs')}
+        rows={rows}
+        rowKey={(row) => `${row.channel}/${row.route}`}
+        columns={[
+          {
+            key: 'channel',
+            header: t('web.sa_attempt_cost_channel'),
+            render: (row) => t(channel[row.channel]),
+          },
+          {
+            key: 'route',
+            header: t('web.sa_attempt_cost_route'),
+            render: (row) => t(route[row.route]),
+          },
+          {
+            key: 'coverage',
+            header: t('web.sa_attempt_cost_coverage'),
+            render: (row) =>
+              `${micros.format(row.pricedCalls)} / ${micros.format(row.recordedCalls)}`,
+          },
+          {
+            key: 'priced',
+            header: t('web.sa_attempt_cost_priced'),
+            render: (row) => <bdi>{micros.format(BigInt(row.pricedSubsetUsdMicros))}</bdi>,
+          },
+          {
+            key: 'total',
+            header: t('web.sa_ticket_cost_total'),
+            render: (row) => (
+              <bdi>
+                {row.totalEstimatedUsdMicros === null
+                  ? '—'
+                  : micros.format(BigInt(row.totalEstimatedUsdMicros))}
+              </bdi>
+            ),
+          },
+        ]}
+      />
+    </Card>
+  );
+}
+
 function AnalyticsBody({
   data,
   mayReadText,
@@ -227,6 +345,10 @@ function AnalyticsBody({
         />
       </div>
 
+      {data.budget !== undefined && <TenantBudgetCard budget={data.budget} />}
+      {data.attemptCosts !== undefined && data.attemptCosts.length > 0 && (
+        <AttemptCostCard rows={data.attemptCosts} />
+      )}
       <CardRows
         rows={[
           {
@@ -318,6 +440,35 @@ function AnalyticsBody({
         ]}
       />
 
+      {data.ticketOutcomes !== undefined && <TicketOutcomesCard data={data.ticketOutcomes} />}
+      {data.businessLatency !== undefined && <BusinessLatencyCard data={data.businessLatency} />}
+      {data.businessFeedback !== undefined && <BusinessFeedbackCard data={data.businessFeedback} />}
+      {data.businessOutcomes !== undefined && (
+        <Card title={t('web.sa_business_outcomes')} hint={t('web.sa_business_outcomes_hint')}>
+          <p className="muted small">{formatTimestamp(data.businessOutcomes.asOf)}</p>
+          <KV
+            items={[
+              [
+                t('web.sa_business_outcomes_eligible'),
+                <Num key="business-cohort" value={data.businessOutcomes.eligible} />,
+              ],
+              ...data.businessOutcomes.counts.map<[ReactNode, ReactNode]>(({ outcome, count }) => [
+                t(TICKET_OUTCOME_LABELS[outcome]),
+                <Num key={outcome} value={count} />,
+              ]),
+            ]}
+          />
+          {data.businessOutcomes.recordedCost !== undefined && (
+            <SessionRecordedCost
+              recorded={data.businessOutcomes.recordedCost}
+              sessions={data.businessOutcomes.recordedCost.sessionsWithRecordedCalls}
+              confirmations={data.businessOutcomes.recordedCost.confirmedAiSessions}
+              channel="BUSINESS"
+            />
+          )}
+        </Card>
+      )}
+      {data.budgetHandoffs !== undefined && <BudgetHandoffsCard data={data.budgetHandoffs} />}
       <ProviderRunsCard rows={data.providerRuns} />
       <AiFailuresCard rows={data.aiFailures} />
 
@@ -326,6 +477,216 @@ function AnalyticsBody({
         <p className="muted small">{t('web.sa_intro_counts_and_text')}</p>
       </Disclosure>
     </div>
+  );
+}
+
+function TicketOutcomesCard({
+  data,
+}: {
+  data: NonNullable<SupportAnalyticsResponse['ticketOutcomes']>;
+}) {
+  return (
+    <Card title={t('web.sa_ticket_outcomes')} hint={t('web.sa_ticket_outcomes_hint')}>
+      <p className="muted small">{formatTimestamp(data.asOf)}</p>
+      <KV
+        items={[[t('web.sa_ticket_outcomes_total'), <Num key="total" value={data.eligible} />]]}
+      />
+      {data.recordedCost !== undefined && (
+        <SessionRecordedCost
+          recorded={data.recordedCost}
+          sessions={data.recordedCost.ticketsWithRecordedCalls}
+          confirmations={data.recordedCost.confirmedAiTickets}
+          channel="TICKET"
+        />
+      )}
+      <Distribution
+        scale="max"
+        slices={data.counts.map(({ outcome, count }) => ({
+          key: outcome,
+          label: t(TICKET_OUTCOME_LABELS[outcome]),
+          count,
+          tone: outcome === 'CONFIRMED_RESOLVED_AI' ? 'ok' : 'info',
+        }))}
+      />
+    </Card>
+  );
+}
+
+function SessionRecordedCost({
+  recorded,
+  sessions,
+  confirmations,
+  channel,
+}: {
+  readonly recorded: {
+    readonly totalEstimatedUsdMicros: string | null;
+    readonly pricedCalls: number;
+    readonly recordedCalls: number;
+  };
+  readonly sessions: number;
+  readonly confirmations: number;
+  readonly channel: 'BUSINESS' | 'TICKET';
+}) {
+  const business = channel === 'BUSINESS';
+  const total = recorded.totalEstimatedUsdMicros;
+  const ratio = (count: number) =>
+    total === null || count === 0 ? undefined : `${supportUsageEstimate(total)} / ${count}`;
+  const estimate = (divisor: number) =>
+    total === null || divisor === 0
+      ? t('web.sa_ticket_cost_unknown')
+      : supportUsageEstimate(((BigInt(total) + BigInt(divisor) / 2n) / BigInt(divisor)).toString());
+
+  return (
+    <>
+      <p className="muted small">
+        {t(business ? 'web.sa_business_cost_coverage_hint' : 'web.sa_ticket_cost_coverage_hint')}
+      </p>
+      <KV
+        items={[
+          [
+            t('web.sa_ticket_cost_calls'),
+            <span key="calls">
+              <Num value={recorded.pricedCalls} /> / <Num value={recorded.recordedCalls} />
+            </span>,
+          ],
+          [t('web.sa_ticket_cost_total'), <bdi key="total">{estimate(1)}</bdi>],
+          [
+            t(
+              business
+                ? 'web.sa_business_cost_linked_sessions'
+                : 'web.sa_ticket_cost_linked_tickets',
+            ),
+            <Num key="linked" value={sessions} />,
+          ],
+          [
+            t(
+              business
+                ? 'web.sa_business_cost_confirmed_sessions'
+                : 'web.sa_ticket_cost_confirmed_tickets',
+            ),
+            <Num key="confirmed" value={confirmations} />,
+          ],
+          [
+            t(business ? 'web.sa_business_cost_per_session' : 'web.sa_ticket_cost_per_ticket'),
+            <span key="per-ticket" title={ratio(sessions)}>
+              <bdi>{estimate(sessions)}</bdi>
+            </span>,
+          ],
+          [
+            t(
+              business
+                ? 'web.sa_business_cost_per_confirmation'
+                : 'web.sa_ticket_cost_per_confirmation',
+            ),
+            <span key="per-confirmation" title={ratio(confirmations)}>
+              <bdi>{estimate(confirmations)}</bdi>
+            </span>,
+          ],
+        ]}
+      />
+    </>
+  );
+}
+
+function BusinessFeedbackCard({
+  data,
+}: {
+  data: NonNullable<SupportAnalyticsResponse['businessFeedback']>;
+}) {
+  return (
+    <Card title={t('web.sa_business_feedback')} hint={t('web.sa_business_feedback_hint')}>
+      <KV
+        items={[
+          [t('web.sa_feedback_positive'), <Num key="positive" value={data.positive} />],
+          [t('web.sa_feedback_negative'), <Num key="negative" value={data.negative} />],
+          [t('web.sa_feedback_offered'), <Num key="offered" value={data.offered} />],
+        ]}
+      />
+    </Card>
+  );
+}
+
+function BudgetHandoffsCard({
+  data,
+}: {
+  data: NonNullable<SupportAnalyticsResponse['budgetHandoffs']>;
+}) {
+  const rows = [
+    { key: 'web.sa_budget_handoffs_business', ...data.business },
+    { key: 'web.sa_budget_handoffs_ticket', ...data.ticket },
+  ] as const;
+  const columns: readonly Column<(typeof rows)[number]>[] = [
+    { key: 'channel', header: t('web.sai_usage_channel'), render: (row) => t(row.key) },
+    {
+      key: 'limit',
+      header: t('web.sa_budget_handoffs_limit'),
+      render: (row) => <Num value={row.limitReached} />,
+    },
+    {
+      key: 'price',
+      header: t('web.sa_budget_handoffs_price'),
+      render: (row) => <Num value={row.priceUnverified} />,
+    },
+    {
+      key: 'total',
+      header: t('web.sa_budget_handoffs_total'),
+      render: (row) => <Num value={row.total} />,
+    },
+  ];
+  return (
+    <Card title={t('web.sa_budget_handoffs')} hint={t('web.sa_budget_handoffs_hint')}>
+      <DataTable
+        caption={t('web.sa_budget_handoffs')}
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.key}
+        dense
+      />
+    </Card>
+  );
+}
+
+function BusinessLatencyCard({
+  data,
+}: {
+  data: NonNullable<SupportAnalyticsResponse['businessLatency']>;
+}) {
+  const rows = [
+    { label: 'web.sa_business_queue', ...data.queue },
+    { label: 'web.sa_business_outbound', ...data.outbound },
+  ] as const;
+  const columns: readonly Column<(typeof rows)[number]>[] = [
+    { key: 'phase', header: t('web.sa_business_latency_phase'), render: (row) => t(row.label) },
+    {
+      key: 'coverage',
+      header: t('web.sa_business_latency_coverage'),
+      render: (row) => (
+        <>
+          <Num value={row.measured} /> / <Num value={row.eligible} />
+        </>
+      ),
+    },
+    {
+      key: 'p50',
+      header: t('web.sa_p50'),
+      render: (row) => (row.p50Ms === null ? '—' : <Num value={row.p50Ms} />),
+    },
+    {
+      key: 'p95',
+      header: t('web.sa_p95'),
+      render: (row) => (row.p95Ms === null ? '—' : <Num value={row.p95Ms} />),
+    },
+  ];
+  return (
+    <Card title={t('web.sa_business_latency')} hint={t('web.sa_business_latency_hint')}>
+      <DataTable
+        caption={t('web.sa_business_latency')}
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.label}
+        dense
+      />
+    </Card>
   );
 }
 

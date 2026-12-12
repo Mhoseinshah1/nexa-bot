@@ -41,6 +41,7 @@ export class OpenAiAdapter implements SupportAiAdapter {
   async generate(
     credential: SupportAiCredential,
     request: SupportAiRequest,
+    signal?: AbortSignal,
   ): Promise<SupportAiOutcome> {
     const result = await aiHttpRequest(
       {
@@ -48,6 +49,7 @@ export class OpenAiAdapter implements SupportAiAdapter {
         url: `${OPENAI_BASE_URL}/chat/completions`,
         headers: { authorization: `Bearer ${credential.apiKey}` },
         timeoutMs: request.timeoutMs,
+        ...(signal === undefined ? {} : { signal }),
         body: {
           model: request.model,
           messages: openAiMessages(request),
@@ -70,6 +72,7 @@ export class OpenAiAdapter implements SupportAiAdapter {
     credential: SupportAiCredential,
     model: string,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<SupportAiOutcome> {
     const result = await aiHttpRequest(
       {
@@ -77,6 +80,7 @@ export class OpenAiAdapter implements SupportAiAdapter {
         url: `${OPENAI_BASE_URL}/models/${encodeURIComponent(model)}`,
         headers: { authorization: `Bearer ${credential.apiKey}` },
         timeoutMs,
+        ...(signal === undefined ? {} : { signal }),
       },
       this.options.fetch,
     );

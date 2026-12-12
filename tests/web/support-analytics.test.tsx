@@ -89,6 +89,142 @@ const analyticsCalls = (api: ReturnType<typeof stubApi>) =>
   api.calls.filter((call) => call.url.includes('/support-ai/analytics'));
 
 describe('the support analytics page', () => {
+  it('distinguishes model routes, estimate coverage, and inferred Business outcomes', async () => {
+    stubApi([
+      {
+        url: '/support-ai/analytics',
+        body: analytics({
+          businessOutcomes: {
+            eligible: 2,
+            asOf: '2026-10-10T00:00:00.000Z',
+            observationHours: 72,
+            counts: [
+              { outcome: 'INFERRED_RESOLVED', count: 1 },
+              { outcome: 'UNRESOLVED', count: 1 },
+            ],
+            recordedCost: {
+              recordedCalls: 2,
+              pricedCalls: 2,
+              sessionsWithRecordedCalls: 2,
+              confirmedAiSessions: 0,
+              totalEstimatedUsdMicros: '40',
+            },
+          },
+          attemptCosts: [
+            {
+              channel: 'BUSINESS',
+              route: 'TECHNICAL',
+              recordedCalls: 2,
+              pricedCalls: 1,
+              pricedSubsetUsdMicros: '40',
+              totalEstimatedUsdMicros: null,
+            },
+          ],
+        }),
+      },
+    ]);
+    renderPage(<SupportAnalyticsPage route={route()} denied={false} />);
+    const report = await screen.findByRole('table', { name: t('web.sa_attempt_costs') });
+    expect(within(report).getByText(t('web.sa_attempt_cost_technical'))).toBeVisible();
+    expect(within(report).getByText('1 / 2')).toBeVisible();
+    expect(within(report).getByText('40')).toBeVisible();
+    expect(within(report).getByText('—')).toBeVisible();
+    expect(screen.getByText(t('web.sa_business_outcomes_eligible'))).toBeVisible();
+    expect(screen.getByText(t('web.sa_business_cost_per_session'))).toBeVisible();
+  });
+  it('shows budget and price fallbacks with the total number of automatic handoffs in each channel', async () => {
+    stubApi([
+      {
+        url: '/support-ai/analytics',
+        body: analytics({
+          budgetHandoffs: {
+            business: { total: 15, limitReached: 4, priceUnverified: 3 },
+            ticket: { total: 20, limitReached: 2, priceUnverified: 6 },
+          },
+        }),
+      },
+    ]);
+    renderPage(<SupportAnalyticsPage route={route()} denied={false} />);
+    const table = await screen.findByRole('table', { name: t('web.sa_budget_handoffs') });
+    const business = within(table).getByRole('row', { name: /گفتگوی حساب تجاری/u });
+    const ticket = within(table).getByRole('row', { name: /تیکت/u });
+    expect(
+      within(business)
+        .getAllByRole('cell')
+        .slice(1)
+        .map((cell) => cell.textContent),
+    ).toEqual([formatNumber(4), formatNumber(3), formatNumber(15)]);
+    expect(
+      within(ticket)
+        .getAllByRole('cell')
+        .slice(1)
+        .map((cell) => cell.textContent),
+    ).toEqual([formatNumber(2), formatNumber(6), formatNumber(20)]);
+  });
+
+  it.each([true, false])(
+    'renders exact Ticket cost coverage and only complete estimates (%s)',
+    async (priced) => {
+      stubApi([
+        {
+          url: '/support-ai/analytics',
+          body: analytics({
+            ticketOutcomes: {
+              eligible: 9,
+              asOf: '2026-10-05T20:30:00.000Z',
+              observationHours: 72,
+              counts: [],
+              recordedCost: {
+                recordedCalls: 7,
+                pricedCalls: priced ? 7 : 6,
+                ticketsWithRecordedCalls: 3,
+                confirmedAiTickets: 2,
+                totalEstimatedUsdMicros: priced ? '30' : null,
+              },
+            },
+          }),
+        },
+      ]);
+      renderPage(<SupportAnalyticsPage route={route()} denied={false} />);
+      expect(await screen.findByText(t('web.sa_ticket_cost_coverage_hint'))).toBeTruthy();
+      expect(screen.getByText(t('web.sa_ticket_cost_calls'))).toBeTruthy();
+      expect(screen.getByText(t('web.sa_ticket_cost_linked_tickets'))).toBeTruthy();
+      expect(screen.getByText(t('web.sa_ticket_cost_confirmed_tickets'))).toBeTruthy();
+      if (priced) {
+        expect(screen.getByText('$0.000030')).toBeTruthy();
+        expect(screen.getByTitle('$0.000030 / 3').textContent).toBe('$0.000010');
+        expect(screen.getByTitle('$0.000030 / 2').textContent).toBe('$0.000015');
+      } else {
+        expect(screen.queryByText('$0.000030')).toBeNull();
+        expect(screen.getAllByText(t('web.sa_ticket_cost_unknown')).length).toBeGreaterThanOrEqual(
+          3,
+        );
+      }
+    },
+  );
+
+  it('shows phase coverage and unknown percentiles from J0 timing evidence', async () => {
+    stubApi([
+      {
+        url: '/support-ai/analytics',
+        body: analytics({
+          businessLatency: {
+            queue: { eligible: 8, measured: 3, p50Ms: 120, p95Ms: 280 },
+            outbound: { eligible: 4, measured: 0, p50Ms: null, p95Ms: null },
+          },
+        }),
+      },
+    ]);
+    renderPage(<SupportAnalyticsPage route={route()} denied={false} />);
+    const table = await screen.findByRole('table', { name: t('web.sa_business_latency') });
+    const queue = within(table).getByRole('row', { name: /اولین دریافت کار/u });
+    expect(queue.textContent).toContain(`${formatNumber(3)} / ${formatNumber(8)}`);
+    expect(within(queue).getByText(formatNumber(280))).toBeTruthy();
+    const outbound = within(table).getByRole('row', { name: /پذیرش پیام در تلگرام/u });
+    expect(outbound.textContent).toContain(`${formatNumber(0)} / ${formatNumber(4)}`);
+    expect(within(outbound).getAllByText('—')).toHaveLength(2);
+  });
+
   it('draws the REAL handoff reasons and outcomes when sent, the folded wire ones otherwise (PR #248 follow-up)', async () => {
     const folded = {
       handoffsByReason: [{ reason: 'LOOP_GUARD', count: 3 }],
