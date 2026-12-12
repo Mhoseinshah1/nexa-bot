@@ -19,6 +19,7 @@ import { testConfig } from './harness';
  * the previous release's code accepts the upgraded schema as `ahead` (the rollback shape).
  */
 const repo = join(__dirname, '../..');
+const releasedTags = ['v1.7.0', 'v1.2.0', 'v1.1.3', 'v1.0.0'];
 const hasTag = (tag: string) =>
   spawnSync('git', ['rev-parse', '--verify', `refs/tags/${tag}`], { cwd: repo }).status === 0;
 
@@ -102,11 +103,11 @@ describe('migration upgrade paths from released schemas', () => {
   }
 
   // CI checks out with tags (ci.yml `fetch-depth: 0`); this fails CI if a path would not run.
-  it.runIf(process.env['CI'] === 'true')('has both released tags in CI, so every path runs', () => {
-    expect(['v1.2.0', 'v1.1.3', 'v1.0.0'].filter((tag) => !hasTag(tag))).toEqual([]);
+  it.runIf(process.env['CI'] === 'true')('has all released tags in CI, so every path runs', () => {
+    expect(releasedTags.filter((tag) => !hasTag(tag))).toEqual([]);
   });
 
-  for (const tag of ['v1.2.0', 'v1.1.3', 'v1.0.0']) {
+  for (const tag of releasedTags) {
     it.skipIf(!hasTag(tag))(
       `${tag} upgrades to this release and ${tag} code accepts the result`,
       async () => {
