@@ -15,6 +15,7 @@ import {
 } from '@nexa/contracts';
 import {
   SupportAiChain,
+  renderedImagesMatch,
   budgetHandoffReason,
   supportAiConfigRejection,
 } from '../../apps/api/src/modules/control/support-ai/application/support-ai-chain';
@@ -210,6 +211,20 @@ function chainWith(options: {
     );
   return { generate, opsLog, runs, results, codes, events, rejected, claims, released };
 }
+
+it('binds rendered media to reserved attachments, rejecting substitutes, omissions and duplicates', () => {
+  const first = { mediaType: 'image/png', base64: 'YWJj' } as const;
+  const second = { mediaType: 'image/png', base64: 'ZGVm' } as const;
+  const rendered = (...images: (typeof first | typeof second)[]) => [
+    { role: 'user' as const, text: '', images },
+  ];
+  expect(renderedImagesMatch([first, second], rendered(first, second))).toBe(true);
+  expect(renderedImagesMatch([first, second], rendered(second, first))).toBe(false);
+  expect(renderedImagesMatch([first], rendered(second))).toBe(false);
+  expect(renderedImagesMatch([first], rendered())).toBe(false);
+  expect(renderedImagesMatch([first], rendered(first, first))).toBe(false);
+  expect(renderedImagesMatch([], rendered(first))).toBe(false);
+});
 
 describe('final provider payload on runtime support paths', () => {
   it('uses the owner-gated technical model only when exact follow-up proof passes again at egress', async () => {

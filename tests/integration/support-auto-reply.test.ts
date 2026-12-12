@@ -146,6 +146,8 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
   let visionStep: boolean;
   let modelSees: boolean;
   let visionCalls: number[];
+  let reuseImageNote: boolean;
+  let imageNoteReads: string[];
   let messageSeq = 100;
   let keySeq = 0;
   const key = (label: string) => `${label}-${Date.now()}-${(keySeq += 1)}`;
@@ -332,6 +334,8 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     visionStep = true;
     modelSees = true;
     visionCalls = [];
+    reuseImageNote = false;
+    imageNoteReads = [];
     imageLoad = {
       outcome: 'LOADED',
       image: { mediaType: 'image/png', base64: 'iVBORw0KGgo=' },
@@ -352,6 +356,15 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     outbound = new DrizzleBusinessOutboundRepository(c.database.db);
     const configs = new DrizzleSupportAiConfigRepository(c.database.db);
     auto = new SupportAutoReplyService({
+      imageNotes: {
+        readReusable: async (_scope, source) => {
+          imageNoteReads.push(source.messageId);
+          return reuseImageNote ? { ...source, text: 'خطای ERR42' } : null;
+        },
+        sourceIsCurrent: async () => true,
+        reserveTransfer: async () => true,
+        record: async () => true,
+      },
       jobs,
       configs,
       chain: {
@@ -1676,6 +1689,17 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     expect(visionCalls).toEqual([1]);
     expect(await autoJobs(first.conversationId)).toMatchObject([{ outcome: 'sent' }]);
     expect(await imageOutcomes()).toEqual([{ outcome: 'PROCESSED', reason: null }]);
+  });
+
+  it('bypasses a reusable description when the customer explicitly asks to see the screenshot again', async () => {
+    await configure({ visionEnabled: true });
+    reuseImageNote = true;
+    const first = await record({ ...photo(), sentAt: new Date(Date.now() - 2_000) });
+    await record(message({ text: 'همون عکس رو دوباره ببین' }));
+    await tick();
+    expect(imageNoteReads).toEqual([]);
+    expect(visionCalls).toEqual([1]);
+    expect((await autoJobs(first.conversationId)).at(-1)).toMatchObject({ outcome: 'sent' });
   });
 
   it('a photo with vision off is never answered: no provider call, a handoff', async () => {

@@ -326,6 +326,21 @@ export function stepSight(
   return { seen, unseen };
 }
 
+/** Bind the final render to the same ordered attachments the attempt reserves. */
+export function renderedImagesMatch(
+  expected: readonly SupportAiVisionImage['image'][],
+  messages: SupportAiRequest['messages'],
+): boolean {
+  const rendered = messages.flatMap(({ images }) => images ?? []);
+  return (
+    rendered.length === expected.length &&
+    rendered.every(
+      (image, index) =>
+        image.mediaType === expected[index]?.mediaType && image.base64 === expected[index]?.base64,
+    )
+  );
+}
+
 /**
  * TB4 — one support-AI call through the tenant's configured chain (ADR-0034 §3).
  *
@@ -479,35 +494,41 @@ export class SupportAiChain {
       }
       const credential = currentCredentials.find(([provider]) => provider === step.provider)?.[1];
       if (credential == null) continue;
+      const sights = new Set(sight.seen);
+      const expectedImages = (input.vision?.images ?? [])
+        .filter(({ id }) => sights.has(id))
+        .map(({ image }) => ({ ...image }));
       const messages =
         sight.seen.length > 0 && input.vision !== undefined
           ? input.vision.render(new Set(sight.seen))
           : input.request.messages;
-      const sights = new Set(sight.seen);
       const noteSources =
         input.vision?.noteSources?.filter(({ messageId }) => sights.has(messageId)) ?? [];
       const requestNotes = noteSources.length > 0;
-      const attempt = prepareProviderAttempt(
-        adapter,
-        credential,
-        {
-          ...input.request,
-          ...(requestNotes
-            ? {
-                system: withImageNoteInstructions(input.request.system),
-                jsonSchema: SUPPORT_AI_IMAGE_DECISION_JSON_SCHEMA,
-                maxOutputTokens: input.request.maxOutputTokens + 320,
-              }
-            : {}),
-          messages,
-          model: step.model,
-          timeoutMs: config.timeoutMs,
-        },
-        'runtime',
-        this.deps.formatMoney,
-        input.protectedValues?.(),
-        [...knownCredentialValues],
-      );
+      const attempt =
+        sights.size !== expectedImages.length || !renderedImagesMatch(expectedImages, messages)
+          ? null
+          : prepareProviderAttempt(
+              adapter,
+              credential,
+              {
+                ...input.request,
+                ...(requestNotes
+                  ? {
+                      system: withImageNoteInstructions(input.request.system),
+                      jsonSchema: SUPPORT_AI_IMAGE_DECISION_JSON_SCHEMA,
+                      maxOutputTokens: input.request.maxOutputTokens + 320,
+                    }
+                  : {}),
+                messages,
+                model: step.model,
+                timeoutMs: config.timeoutMs,
+              },
+              'runtime',
+              this.deps.formatMoney,
+              input.protectedValues?.(),
+              [...knownCredentialValues],
+            );
       if (attempt === null) {
         return {
           outcome: PROVIDER_EGRESS_BLOCKED,
