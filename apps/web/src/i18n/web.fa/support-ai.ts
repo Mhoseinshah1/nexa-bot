@@ -200,10 +200,9 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sa_ticket_cost_calls': 'تماس‌های دارای برآورد / تماس‌های ثبت‌شده',
   'web.sa_ticket_cost_total': 'برآورد کل هزینهٔ ثبت‌شده',
   'web.sa_ticket_cost_linked_tickets': 'تیکت‌های دارای تماس ثبت‌شده',
-  'web.sa_ticket_cost_confirmed_tickets': 'تیکت‌های دارای تأیید حل با هوش مصنوعی و تماس ثبت‌شده',
+  'web.sa_ticket_cost_confirmed_tickets': 'تیکت‌های دارای تأیید حل با هوش مصنوعی',
   'web.sa_ticket_cost_per_ticket': 'برآورد به‌ازای تیکت دارای تماس ثبت‌شده',
-  'web.sa_ticket_cost_per_confirmation':
-    'برآورد به‌ازای تیکت حل‌شده با هوش مصنوعی، تأیید مشتری و تماس ثبت‌شده',
+  'web.sa_ticket_cost_per_confirmation': 'برآورد به‌ازای تیکت حل‌شده با هوش مصنوعی و تأیید مشتری',
   'web.sa_budget_title': 'بودجه فعلی هوش مصنوعی این مجموعه',
   'web.sa_budget_hint':
     'مبالغ به میلیونیم دلار آمریکا هستند. هزینهٔ ثبت‌شده شامل برآورد درخواست‌هایی است که صورتحسابشان هنوز قطعی نشده است.',

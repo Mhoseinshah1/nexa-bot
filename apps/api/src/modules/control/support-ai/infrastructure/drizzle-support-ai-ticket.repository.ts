@@ -1277,9 +1277,9 @@ export async function readTicketCohort(
     for (const row of rows) {
       const outcome = classifyTicketOutcome(row, asOf.getTime(), windowMs);
       counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
+      if (outcome === 'CONFIRMED_RESOLVED_AI') confirmedAiTickets += 1;
       if (row.recorded_calls > 0) {
         ticketsWithRecordedCalls += 1;
-        if (outcome === 'CONFIRMED_RESOLVED_AI') confirmedAiTickets += 1;
         recordedCalls += row.recorded_calls;
         pricedCalls += row.priced_calls;
         estimatedCostMicros += BigInt(row.estimated_cost_micros);
