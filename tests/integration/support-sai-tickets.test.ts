@@ -1267,6 +1267,8 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
 
   it.each([
     ['PHOTO', 'اتصال برقرار نمی‌شود', true, true, true],
+    ['PHOTO', 'خطای اتصال در sing-box روی iPhone', true, true, true],
+    ['PHOTO', 'خطای اتصال در sing-box روی iPhone. رمز: demo-only', true, true, false],
     ['PHOTO', 'اتصال برقرار نمی‌شود', true, false, false],
     ['PHOTO', 'اتصال برقرار نمی‌شود', false, true, false],
     ['PHOTO', 'خطای برنامه و پولم کم شد', true, true, false],
@@ -1300,6 +1302,9 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       expect(await outcomes(ticket.id)).toEqual([clarify ? 'sent_clarifying' : 'guard_content']);
       if (clarify) {
         expect((await aiMessages(ticket.id))[0]?.body).toContain('متن دقیق خطایی');
+        expect((await aiMessages(ticket.id))[0]?.body).toContain(
+          'نام کاربری، رمز و پیوند اتصال را حذف کنید',
+        );
       } else {
         expect(await aiMessages(ticket.id)).toEqual([]);
         expect((await hold(ticket.id))?.state).toBe('HANDOFF_REQUIRED');

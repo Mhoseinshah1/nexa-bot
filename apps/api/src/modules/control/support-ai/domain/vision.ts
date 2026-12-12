@@ -85,8 +85,18 @@ export interface VisionPlan {
  */
 export function isStandaloneScreenshotErrorCaption(text: string | null): boolean {
   if (text === null || text.length > 120) return false;
-  return /^(?:اتصال برقرار نمیشود|وصل نمیش(?:ه|ود)|خطای برنامه|ارور برنامه|برنامه خطا میدهد|app error|cannot connect|connection error)[.!]?$/u.test(
-    normalizePersian(text).replace(/\s+/gu, ' ').trim(),
+  const caption = normalizePersian(text).replace(/\s+/gu, ' ').trim();
+  if (
+    /^(?:اتصال برقرار نمیشود|وصل نمیش(?:ه|ود)|خطای برنامه|ارور برنامه|برنامه خطا میدهد|app error|cannot connect|connection error)[.!]?$/u.test(
+      caption,
+    )
+  )
+    return true;
+
+  // Recognize an app/device diagnosis without treating the caption as a trusted service
+  // setting. Only the exact-error question is allowed and the entire caption must match.
+  return /^(?:خطا(?:ی)?|ارور) (?:اتصال|ایمپورت|وارد کردن) (?:در )?sing[- ]box (?:روی|تو|در) (?:ایفون|iphone|ios)[.!]?$/u.test(
+    caption,
   );
 }
 

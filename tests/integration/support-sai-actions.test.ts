@@ -742,6 +742,8 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
 
   it.each([
     ['خطای برنامه', true, true, 'sent_clarifying'],
+    ['خطای ایمپورت sing-box روی آیفون', true, true, 'sent_clarifying'],
+    ['خطای ایمپورت sing-box روی آیفون. رمز: demo-only', true, true, 'guard_content'],
     ['خطای برنامه', true, false, 'guard_content'],
     ['خطای برنامه', false, true, 'guard_content'],
     ['خطای برنامه و پولم کم شد', true, true, 'sent_payment_ask'],
@@ -770,6 +772,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       await deliver();
       if (outcome === 'sent_clarifying') {
         expect(transport.sent[0]?.text).toContain('متن دقیق خطایی');
+        expect(transport.sent[0]?.text).toContain('نام کاربری، رمز و پیوند اتصال را حذف کنید');
       } else {
         expect(transport.sent.every(({ text }) => !text.includes('متن دقیق خطایی'))).toBe(true);
       }
