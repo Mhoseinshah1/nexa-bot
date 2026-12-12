@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
@@ -28,6 +29,9 @@ import { refreshSupportSessionOutcomes } from '../../apps/api/src/modules/contro
 import { readScheduledSupportSessionOutcomes } from '../../apps/api/src/modules/control/support-ai/infrastructure/read-support-session-outcomes';
 import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
 import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
+import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
+import { TelegramSupportImageSource } from '../../apps/api/src/modules/control/support-ai/infrastructure/telegram-support-image-source';
+import { encodeRgbPng } from '../../apps/api/src/infrastructure/qr/png-codec';
 import {
   DrizzleSupportAiToolReader,
   SettingsSupportAiToolSettings,
@@ -1263,6 +1267,93 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect(await outcomes(opened.ticket.id)).toEqual(['guard_content']);
     expect(await aiMessages(opened.ticket.id)).toEqual([]);
     expect((await hold(opened.ticket.id))?.state).toBe('HANDOFF_REQUIRED');
+  });
+
+  it('resolves only the native customer photo of the exact tenant, ticket, customer and bot', async () => {
+    const { ticket, message } = await ctx.container.tickets.openByCustomer(tenantA, system(), {
+      customerId: customerId as never,
+      botInstanceId: BOT as never,
+      categoryId,
+      text: 'خطای برنامه',
+      file: {
+        kind: 'PHOTO',
+        fileId: 'native-test-photo',
+        fileUniqueId: 'native-test-photo-unique',
+        mimeType: 'image/jpeg',
+        fileName: null,
+        fileSize: 125n,
+      },
+      idempotencyKey: key('scoped-photo-source'),
+    });
+    expect(await ctx.applicationDatabase.scopeEnforcement()).toBe('enforcing');
+    const repo = new DrizzleSupportAiTicketRepository(ctx.applicationDatabase.db);
+    const source = { ticketId: ticket.id, messageId: message.id, customerId };
+    const read = (scope: typeof tenantA, target = source) =>
+      withDatabaseScope(scope, () => repo.photoReference(scope, target));
+    const reference = await read(tenantA);
+    expect(reference).toMatchObject({
+      botInstanceId: BOT,
+      fileId: 'native-test-photo',
+      fileUniqueId: 'native-test-photo-unique',
+      fileSize: 125n,
+    });
+    expect(await read(tenantB)).toBeNull();
+    expect(await read({ ...tenantA, botInstanceId: SEED_IDS.botB1 as never })).toBeNull();
+    expect(await read(tenantA, { ...source, customerId: strangerId })).toBeNull();
+    expect(await read(tenantA, { ...source, ticketId: await open() })).toBeNull();
+    expect(await read(tenantA, { ...source, messageId: 'malformed' })).toBeNull();
+
+    const side = 128;
+    const png = encodeRgbPng({ width: side, height: side, rgb: Buffer.alloc(side * side * 3) });
+    const tokenForBotInstance = vi.fn(async () => 'synthetic-bot-token');
+    const fetchFile = vi.fn(async () => ({
+      outcome: 'SUCCEEDED' as const,
+      bytes: png,
+      mimeType: null,
+    }));
+    const images = new TelegramSupportImageSource({
+      conversations: { findById: vi.fn() },
+      messages: { photoReference: vi.fn() },
+      tickets: repo,
+      bots: { tokenForBotInstance },
+      fetchFile,
+      apiBaseUrl: 'http://localhost',
+      fileBaseUrl: 'http://localhost',
+    });
+    const load = (scope: typeof tenantA) =>
+      withDatabaseScope(scope, () => images.loadTicket(scope, source));
+    expect(await load(tenantB)).toEqual({ outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' });
+    expect(fetchFile).not.toHaveBeenCalled();
+    expect(tokenForBotInstance).not.toHaveBeenCalled();
+    expect(await load(tenantA)).toEqual({
+      outcome: 'LOADED',
+      image: { mediaType: 'image/png', base64: Buffer.from(png).toString('base64') },
+      byteSize: png.length,
+      source: {
+        identity: source,
+        tenantId: tenantA.tenantId,
+        botInstanceId: BOT,
+        fileUniqueId: 'native-test-photo-unique',
+        messageSequence: reference?.messageSequence,
+        normalizedSha256: createHash('sha256').update(png).digest('hex'),
+      },
+    });
+    expect(tokenForBotInstance).toHaveBeenCalledExactlyOnceWith(tenantA, BOT);
+    expect(fetchFile).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ fileId: 'native-test-photo' }),
+    );
+
+    // Model a changed native reference becoming visible on the recheck after download.
+    if (reference === null) throw new Error('Expected the native photo reference.');
+    const refresh = vi
+      .spyOn(repo, 'photoReference')
+      .mockResolvedValueOnce(reference)
+      .mockResolvedValueOnce({ ...reference, fileUniqueId: 'replacement-photo' });
+    try {
+      expect(await load(tenantA)).toEqual({ outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' });
+    } finally {
+      refresh.mockRestore();
+    }
   });
 
   it.each([

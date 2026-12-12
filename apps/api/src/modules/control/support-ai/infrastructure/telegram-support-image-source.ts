@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   SUPPORT_AI_VISION_FETCH_TIMEOUT_MS,
   SUPPORT_AI_VISION_MAX_BYTES,
@@ -14,7 +15,12 @@ import type {
   BusinessConversationRepository,
   BusinessMessageRepository,
 } from '../../../commerce/business-chats/application/ports.js';
-import type { SupportImageLoad, SupportImageSource } from '../application/ports.js';
+import type {
+  SupportImageLoad,
+  SupportImageSource,
+  TicketSupportPhotoIdentity,
+  TicketSupportPhotoReader,
+} from '../application/ports.js';
 import {
   decodePngToRgb,
   encodeRgbPng,
@@ -22,6 +28,20 @@ import {
 } from '../../../../infrastructure/qr/png-codec.js';
 import { sniffSupportImage } from '../domain/vision.js';
 import { normalizeSupportJpeg } from '../../../../infrastructure/support-images/normalize-jpeg.js';
+
+type TicketLocalImageLoad =
+  | Extract<SupportImageLoad, { readonly outcome: 'SKIPPED' }>
+  | (Extract<SupportImageLoad, { readonly outcome: 'LOADED' }> & {
+      /** Local review evidence. Dispatch must revalidate it before any provider transfer. */
+      readonly source: {
+        readonly identity: TicketSupportPhotoIdentity;
+        readonly tenantId: string;
+        readonly botInstanceId: string;
+        readonly messageSequence: bigint;
+        readonly fileUniqueId: string;
+        readonly normalizedSha256: string;
+      };
+    });
 
 /**
  * TB6 — a customer's photo, fetched for a model (program §28).
@@ -49,6 +69,7 @@ export class TelegramSupportImageSource implements SupportImageSource {
     private readonly deps: {
       readonly conversations: Pick<BusinessConversationRepository, 'findById'>;
       readonly messages: Pick<BusinessMessageRepository, 'photoReference'>;
+      readonly tickets?: TicketSupportPhotoReader;
       /** The ONE read this needs: an ACTIVE bot's token, by tenant and id. */
       readonly bots: {
         tokenForBotInstance(scope: ScopeContext, id: BotInstanceId): Promise<string | null>;
@@ -83,13 +104,64 @@ export class TelegramSupportImageSource implements SupportImageSource {
       ...(input.contentVersion === undefined ? {} : { contentVersion: input.contentVersion }),
     });
     if (reference === null) return { outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' };
-    if (reference.fileSize !== null && reference.fileSize > SUPPORT_AI_VISION_MAX_BYTES) {
+    return this.fetchNormalized(scope, conversation.botInstanceId, reference);
+  }
+
+  /** Load an eligible Ticket photo locally. Normalization confers no provider permission. */
+  async loadTicket(
+    scope: ScopeContext,
+    input: TicketSupportPhotoIdentity,
+  ): Promise<TicketLocalImageLoad> {
+    if (isSystemContext(scope)) return { outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' };
+    const identity = {
+      ticketId: input.ticketId,
+      messageId: input.messageId,
+      customerId: input.customerId,
+    };
+    const reference = await this.deps.tickets?.photoReference(scope, identity);
+    if (
+      reference == null ||
+      (scope.botInstanceId !== null && scope.botInstanceId !== reference.botInstanceId)
+    ) {
+      return { outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' };
+    }
+    const loaded = await this.fetchNormalized(scope, reference.botInstanceId, reference);
+    if (loaded.outcome !== 'LOADED') return loaded;
+    const current = await this.deps.tickets?.photoReference(scope, identity);
+    if (
+      current?.botInstanceId !== reference.botInstanceId ||
+      current.fileId !== reference.fileId ||
+      current.fileUniqueId !== reference.fileUniqueId ||
+      current.messageSequence !== reference.messageSequence ||
+      current.fileSize !== reference.fileSize
+    )
+      return { outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' };
+
+    return {
+      ...loaded,
+      source: {
+        identity,
+        tenantId: scope.tenantId,
+        botInstanceId: reference.botInstanceId,
+        messageSequence: reference.messageSequence,
+        fileUniqueId: reference.fileUniqueId,
+        normalizedSha256: createHash('sha256').update(loaded.image.base64, 'base64').digest('hex'),
+      },
+    };
+  }
+
+  private async fetchNormalized(
+    scope: ScopeContext,
+    botInstanceId: string,
+    reference: { readonly fileId: string; readonly fileSize: number | bigint | null },
+  ): Promise<SupportImageLoad> {
+    if (
+      reference.fileSize !== null &&
+      (reference.fileSize < 0 || reference.fileSize > SUPPORT_AI_VISION_MAX_BYTES)
+    ) {
       return { outcome: 'SKIPPED', reason: 'TOO_LARGE' };
     }
-    const token = await this.deps.bots.tokenForBotInstance(
-      scope,
-      conversation.botInstanceId as BotInstanceId,
-    );
+    const token = await this.deps.bots.tokenForBotInstance(scope, botInstanceId as BotInstanceId);
     if (token === null) return { outcome: 'SKIPPED', reason: 'DOWNLOAD_FAILED' };
     const fetched = await (this.deps.fetchFile ?? telegramFetchFile)({
       token,

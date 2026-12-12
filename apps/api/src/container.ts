@@ -8488,14 +8488,15 @@ export function createContainer(
   });
   // A8: the knowledge query also reads the conversation's earlier decisions.
   const supportContextSource = new TbSupportContextSource(supportContext, supportAiJobs);
+  const supportAiTickets = new DrizzleSupportAiTicketRepository(database.db);
   const supportImages = new TelegramSupportImageSource({
     conversations: businessConversationRepository,
     messages: businessMessageRepository,
+    tickets: supportAiTickets,
     bots: botInstances,
     apiBaseUrl: config.TELEGRAM_API_BASE_URL,
     fileBaseUrl: config.TELEGRAM_API_BASE_URL,
   });
-  const supportAiTickets = new DrizzleSupportAiTicketRepository(database.db);
   const troubleshooting = new DrizzleSupportTroubleshootingRepository(supportAiTickets);
   const supportTroubleshootingView = new SupportTroubleshootingOperatorViewService({
     reader: troubleshooting,

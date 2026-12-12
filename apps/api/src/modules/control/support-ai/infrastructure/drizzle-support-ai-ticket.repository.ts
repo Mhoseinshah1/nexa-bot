@@ -1,4 +1,5 @@
 import { assistantDispatchClaimToken } from '../application/support-ai-attempt-capacity.js';
+import type { TicketSupportPhotoIdentity } from '../application/ports.js';
 import {
   paymentDispatchProofCutoff,
   type PaymentDispatchProof,
@@ -34,6 +35,7 @@ import {
   type SupportAiFailureClass,
   type SupportAiProvider,
   SUPPORT_TICKET_OUTCOME_CLASSES,
+  uuidV7Schema,
   type SupportTicketOutcomeClass,
   type TenantContext,
   type SupportAiTicketHoldState,
@@ -465,6 +467,44 @@ export class DrizzleSupportAiTicketRepository {
       hasPhoto: row.attachmentKind === 'PHOTO',
       createdAt: row.createdAt,
     }));
+  }
+
+  /** A native customer photo may only use the token of the bot on the same ticket. */
+  async photoReference(scope: TenantContext, input: TicketSupportPhotoIdentity) {
+    const tenantId = requireTenantId(scope);
+    const identity = [input.ticketId, input.messageId, input.customerId];
+    if (identity.some((id) => !uuidV7Schema.safeParse(id).success)) return null;
+    const [reference] = await this.db
+      .select({
+        botInstanceId: tickets.botInstanceId,
+        fileId: ticketMessages.attachmentFileId,
+        fileUniqueId: ticketMessages.attachmentFileUniqueId,
+        fileSize: ticketMessages.attachmentFileSize,
+        messageSequence: ticketMessages.seq,
+      })
+      .from(ticketMessages)
+      .innerJoin(
+        tickets,
+        and(eq(tickets.tenantId, ticketMessages.tenantId), eq(tickets.id, ticketMessages.ticketId)),
+      )
+      .where(
+        and(
+          eq(tickets.tenantId, tenantId),
+          eq(tickets.id, input.ticketId),
+          eq(tickets.customerId, input.customerId),
+          eq(tickets.origin, 'BOT'),
+          eq(tickets.source, 'NEXA'),
+          eq(ticketMessages.id, input.messageId),
+          eq(ticketMessages.source, 'NEXA'),
+          eq(ticketMessages.senderType, 'CUSTOMER'),
+          eq(ticketMessages.attachmentKind, 'PHOTO'),
+          eq(ticketMessages.attachmentBotInstanceId, tickets.botInstanceId),
+          ...(scope.botInstanceId === null ? [] : [eq(tickets.botInstanceId, scope.botInstanceId)]),
+        ),
+      )
+      .limit(1);
+    if (!reference?.fileId || !reference.fileUniqueId) return null;
+    return { ...reference, fileId: reference.fileId, fileUniqueId: reference.fileUniqueId };
   }
 
   // --- jobs ------------------------------------------------------------------------------

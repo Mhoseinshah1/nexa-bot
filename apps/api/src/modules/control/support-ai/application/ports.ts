@@ -4,6 +4,7 @@ import type {
   SupportAiImageSkipReason,
   SupportAiOutcome,
   SupportAiProvider,
+  TenantContext,
 } from '@nexa/contracts';
 
 /**
@@ -95,4 +96,23 @@ export interface SupportImageSource {
       readonly contentVersion?: number;
     },
   ): Promise<SupportImageLoad>;
+}
+
+export interface TicketSupportPhotoIdentity {
+  readonly ticketId: string;
+  readonly messageId: string;
+  readonly customerId: string;
+}
+
+export interface TicketSupportPhotoReader {
+  photoReference(
+    scope: TenantContext,
+    input: TicketSupportPhotoIdentity,
+  ): Promise<{
+    readonly botInstanceId: string;
+    readonly fileId: string;
+    readonly fileUniqueId: string;
+    readonly fileSize: bigint | null;
+    readonly messageSequence: bigint;
+  } | null>;
 }

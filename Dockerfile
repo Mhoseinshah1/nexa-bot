@@ -81,15 +81,6 @@ RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm build
 RUN pnpm --filter @nexa/api deploy --prod --legacy /deploy \
     && find /deploy/drizzle/meta -maxdepth 1 -type f -name '*_snapshot.json' -delete
 
-# Exercise the packaged native JPEG decoder on each build architecture with synthetic pixels.
-RUN node --input-type=module -e 'import { createRequire } from "node:module"; \
-  import { normalizeSupportJpeg } from "/deploy/dist/infrastructure/support-images/normalize-jpeg.js"; \
-  const sharp = createRequire("/deploy/package.json")("sharp"); \
-  const jpeg = await sharp({ create: { width: 128, height: 128, channels: 3, background: "#123" } }).jpeg().toBuffer(); \
-  const output = await normalizeSupportJpeg(jpeg); \
-  if (output.outcome !== "NORMALIZED") throw new Error("Packaged support JPEG decoder refused synthetic input");'
-
-
 # ---------------------------------------------------------------------------
 # Runtime: artefacts and production dependencies. Nothing else.
 # ---------------------------------------------------------------------------
@@ -228,6 +219,14 @@ RUN mkdir -p /var/lib/nexa/backups /var/lib/nexa/recovery /var/lib/nexa/legacy-m
 # needs to write to its own filesystem, so nothing here is owned by it for
 # writing — only for reading, plus the two artifact directories above.
 USER node
+
+# Exercise the deployed decoder with synthetic pixels on each build architecture,
+# with the same filesystem and user as runtime and no network access.
+RUN --network=none node --input-type=module -e 'import sharp from "sharp"; \
+  import { normalizeSupportJpeg } from "./dist/infrastructure/support-images/normalize-jpeg.js"; \
+  const jpeg = await sharp({ create: { width: 128, height: 128, channels: 3, background: "#123" } }).jpeg().toBuffer(); \
+  const output = await normalizeSupportJpeg(jpeg); \
+  if (output.outcome !== "NORMALIZED") throw new Error("Packaged support JPEG decoder refused synthetic input");'
 
 # Exec form, so the process replaces the shell and receives signals directly.
 # The API and worker both install SIGTERM handlers and drain in-flight work;
