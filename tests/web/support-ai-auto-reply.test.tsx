@@ -260,6 +260,8 @@ describe('Phase 4 PR-1: the recommended preset, the banner and the zero-topic re
   it('suggests the preset while the stored config is restrictive, and applies it to the form only', async () => {
     const api = page({ mode: 'ASSIST_ONLY', autoTopics: [], autoMinConfidence: 'HIGH' });
     expect(await screen.findByText(t('web.sai_preset_banner'))).toBeTruthy();
+    expect(screen.getByText(t('web.sai_vision_unavailable'))).toBeTruthy();
+    expect(screen.getByRole('switch', { name: t('web.sai_vision') })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: t('web.sai_preset_apply') }));
     for (const topic of SUPPORT_AI_SAFE_TOPICS) {
       expect((await topicBox(topic)).checked, topic).toBe(true);
@@ -271,7 +273,18 @@ describe('Phase 4 PR-1: the recommended preset, the banner and the zero-topic re
     const config = await sentConfig(api);
     expect(config.autoTopics).toEqual([...SUPPORT_AI_SAFE_TOPICS]);
     expect(config.autoMinConfidence).toBe('MEDIUM');
-    expect(config.visionEnabled).toBe(true);
+    expect(config.visionEnabled).toBe(false);
+  });
+
+  it('lets the owner turn off an existing image preference while transfer is unavailable', async () => {
+    const api = page({ visionEnabled: true, autoTopics: ['APP_SETUP'] });
+    const control = await screen.findByRole('switch', { name: t('web.sai_vision') });
+    expect(control).toBeChecked();
+    expect(control).toBeEnabled();
+    fireEvent.click(control);
+    expect(control).toBeDisabled();
+    save();
+    expect((await sentConfig(api)).visionEnabled).toBe(false);
   });
 
   it('shows no banner for the preset itself', async () => {

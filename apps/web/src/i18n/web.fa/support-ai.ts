@@ -52,7 +52,8 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sai_provider_zai': 'Z.AI',
   'web.sai_provider_google': 'گوگل جمینای',
   'web.sai_model': 'شناسهٔ مدل',
-  'web.sai_vision': 'اجازهٔ خواندن تصویر (برای مدل‌هایی که پشتیبانی می‌کنند)',
+  'web.sai_vision': 'درخواست بررسی تصویر مشتری',
+  'web.sai_vision_unavailable': 'ارسال تصاویر مشتری به ارائه‌دهندهٔ هوش مصنوعی غیرفعال است.',
   // Hotfix: the automatic-reply allowlist and confidence floor on «دستیار هوشمند پشتیبانی».
   'web.sai_auto_topics': 'موضوعات مجاز برای پاسخ خودکار',
   'web.sai_auto_topics_hint':

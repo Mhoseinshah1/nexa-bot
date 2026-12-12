@@ -188,6 +188,7 @@ describe('the support AI configuration (TB4)', () => {
       maxConsecutiveReplies: SUPPORT_AI_RETIRED_MAX_CONSECUTIVE_REPLIES_DEFAULT,
     });
     expect(view.config.mode).toBe('OFF');
+    expect(view.customerImageTransferAvailable).toBe(false);
     expect(view.version).toBe(0);
     expect(view.credentials.every((credential) => !credential.configured)).toBe(true);
     const rows = await ctx.container.database.db.execute(

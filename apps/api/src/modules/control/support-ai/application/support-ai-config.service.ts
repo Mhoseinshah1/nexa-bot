@@ -48,6 +48,7 @@ import type { SupportAiAdapter } from './ports.js';
 import { SupportAiCredentialAlert, credentialRejectedDedupeKey } from './credential-alert.js';
 import { SUPPORT_AI_UNAVAILABLE_DEDUPE_KEY } from './support-ai-chain.js';
 import {
+  CUSTOMER_MEDIA_EGRESS_ENABLED,
   prepareProviderAttempt,
   prepareProviderConnectionTest,
   providerModelIsSafe,
@@ -237,6 +238,7 @@ export class SupportAiConfigService {
           ];
         }),
       ) as SupportAiConfigResponse['capabilities'],
+      customerImageTransferAvailable: CUSTOMER_MEDIA_EGRESS_ENABLED,
       chainUnavailable,
     };
   }

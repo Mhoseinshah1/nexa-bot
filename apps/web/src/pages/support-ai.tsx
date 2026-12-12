@@ -588,17 +588,13 @@ function ConfigCard({
         ]),
     ...(noTopics ? (['web.sai_fault_auto_topics_required'] as const) : []),
   ];
-  // Phase 4 PR-1: the recommended preset — every safe topic, MEDIUM, vision when the primary
-  // provider can see. Applied to the FORM only; nothing is saved until the owner saves.
+  const imageTransferAvailable = response.customerImageTransferAvailable === true;
+  // The text preset leaves the owner's separate image preference unchanged.
   const applyPreset = () =>
     setDraft((current) => ({
       ...current,
       autoTopics: [...SUPPORT_AI_SAFE_TOPICS],
       autoMinConfidence: 'MEDIUM',
-      visionEnabled:
-        current.visionEnabled ||
-        (current.primary.provider !== '' &&
-          response.capabilities[current.primary.provider as SupportAiProvider]?.vision === true),
     }));
   const restrictive = supportAiConfigIsRestrictive(response.config);
 
@@ -775,7 +771,9 @@ function ConfigCard({
           />
           <SwitchSettingRow
             title={t('web.sai_vision')}
+            {...(imageTransferAvailable ? {} : { description: t('web.sai_vision_unavailable') })}
             checked={draft.visionEnabled}
+            disabled={!imageTransferAvailable && !draft.visionEnabled}
             changed={isChanged('visionEnabled')}
             onChange={(next) => set('visionEnabled', next)}
           />
