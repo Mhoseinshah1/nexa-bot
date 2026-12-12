@@ -458,6 +458,14 @@ function AnalyticsBody({
               ]),
             ]}
           />
+          {data.businessOutcomes.recordedCost !== undefined && (
+            <SessionRecordedCost
+              recorded={data.businessOutcomes.recordedCost}
+              sessions={data.businessOutcomes.recordedCost.sessionsWithRecordedCalls}
+              confirmations={data.businessOutcomes.recordedCost.confirmedAiSessions}
+              channel="BUSINESS"
+            />
+          )}
         </Card>
       )}
       {data.budgetHandoffs !== undefined && <BudgetHandoffsCard data={data.budgetHandoffs} />}
@@ -483,7 +491,14 @@ function TicketOutcomesCard({
       <KV
         items={[[t('web.sa_ticket_outcomes_total'), <Num key="total" value={data.eligible} />]]}
       />
-      {data.recordedCost !== undefined && <TicketRecordedCost data={data.recordedCost} />}
+      {data.recordedCost !== undefined && (
+        <SessionRecordedCost
+          recorded={data.recordedCost}
+          sessions={data.recordedCost.ticketsWithRecordedCalls}
+          confirmations={data.recordedCost.confirmedAiTickets}
+          channel="TICKET"
+        />
+      )}
       <Distribution
         scale="max"
         slices={data.counts.map(({ outcome, count }) => ({
@@ -497,14 +512,25 @@ function TicketOutcomesCard({
   );
 }
 
-function TicketRecordedCost({
-  data,
+function SessionRecordedCost({
+  recorded,
+  sessions,
+  confirmations,
+  channel,
 }: {
-  data: NonNullable<NonNullable<SupportAnalyticsResponse['ticketOutcomes']>['recordedCost']>;
+  readonly recorded: {
+    readonly totalEstimatedUsdMicros: string | null;
+    readonly pricedCalls: number;
+    readonly recordedCalls: number;
+  };
+  readonly sessions: number;
+  readonly confirmations: number;
+  readonly channel: 'BUSINESS' | 'TICKET';
 }) {
-  const total = data.totalEstimatedUsdMicros;
+  const business = channel === 'BUSINESS';
+  const total = recorded.totalEstimatedUsdMicros;
   const ratio = (count: number) =>
-    total === null ? undefined : `${supportUsageEstimate(total)} / ${count}`;
+    total === null || count === 0 ? undefined : `${supportUsageEstimate(total)} / ${count}`;
   const estimate = (divisor: number) =>
     total === null || divisor === 0
       ? t('web.sa_ticket_cost_unknown')
@@ -512,34 +538,48 @@ function TicketRecordedCost({
 
   return (
     <>
-      <p className="muted small">{t('web.sa_ticket_cost_coverage_hint')}</p>
+      <p className="muted small">
+        {t(business ? 'web.sa_business_cost_coverage_hint' : 'web.sa_ticket_cost_coverage_hint')}
+      </p>
       <KV
         items={[
           [
             t('web.sa_ticket_cost_calls'),
             <span key="calls">
-              <Num value={data.pricedCalls} /> / <Num value={data.recordedCalls} />
+              <Num value={recorded.pricedCalls} /> / <Num value={recorded.recordedCalls} />
             </span>,
           ],
           [t('web.sa_ticket_cost_total'), <bdi key="total">{estimate(1)}</bdi>],
           [
-            t('web.sa_ticket_cost_linked_tickets'),
-            <Num key="linked" value={data.ticketsWithRecordedCalls} />,
+            t(
+              business
+                ? 'web.sa_business_cost_linked_sessions'
+                : 'web.sa_ticket_cost_linked_tickets',
+            ),
+            <Num key="linked" value={sessions} />,
           ],
           [
-            t('web.sa_ticket_cost_confirmed_tickets'),
-            <Num key="confirmed" value={data.confirmedAiTickets} />,
+            t(
+              business
+                ? 'web.sa_business_cost_confirmed_sessions'
+                : 'web.sa_ticket_cost_confirmed_tickets',
+            ),
+            <Num key="confirmed" value={confirmations} />,
           ],
           [
-            t('web.sa_ticket_cost_per_ticket'),
-            <span key="per-ticket" title={ratio(data.ticketsWithRecordedCalls)}>
-              <bdi>{estimate(data.ticketsWithRecordedCalls)}</bdi>
+            t(business ? 'web.sa_business_cost_per_session' : 'web.sa_ticket_cost_per_ticket'),
+            <span key="per-ticket" title={ratio(sessions)}>
+              <bdi>{estimate(sessions)}</bdi>
             </span>,
           ],
           [
-            t('web.sa_ticket_cost_per_confirmation'),
-            <span key="per-confirmation" title={ratio(data.confirmedAiTickets)}>
-              <bdi>{estimate(data.confirmedAiTickets)}</bdi>
+            t(
+              business
+                ? 'web.sa_business_cost_per_confirmation'
+                : 'web.sa_ticket_cost_per_confirmation',
+            ),
+            <span key="per-confirmation" title={ratio(confirmations)}>
+              <bdi>{estimate(confirmations)}</bdi>
             </span>,
           ],
         ]}

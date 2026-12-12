@@ -11,6 +11,20 @@ import {
   type KnowledgeUsageWindow,
 } from './support-knowledge-usage-predicate.js';
 import type { Executor } from '../../../../infrastructure/persistence/database.js';
+import type { CollectSessionOutcomeSamples } from '../domain/support-session-outcome.js';
+
+type BusinessCohortRow = {
+  readonly outcome: SupportTicketOutcomeClass;
+  readonly count: number;
+  readonly session_key: string;
+  readonly opened_at: string;
+  readonly ended_at: string | null;
+  readonly ai: boolean;
+  readonly human: boolean;
+  readonly recorded_calls: number;
+  readonly priced_calls: number;
+  readonly priced_cost: string;
+};
 
 const observationHours = 72;
 /** Count only native inbound sessions and accepted replies. No transcript text is selected. */
@@ -20,6 +34,7 @@ export async function readBusinessCohort(
   start: string,
   end: string,
   article?: KnowledgeUsageWindow,
+  collect?: CollectSessionOutcomeSamples,
 ): Promise<NonNullable<SupportAnalyticsResponse['businessOutcomes']>> {
   const snapshot = (
     await q.execute<{ as_of: string }>(sql`SELECT transaction_timestamp()::text AS as_of`)
@@ -54,16 +69,50 @@ export async function readBusinessCohort(
       SELECT 1 FROM cited c WHERE c.conversation_id = s.conversation_id
         AND c.source_at >= s.opened_at AND c.resolved_at < cutoff.until
     )`;
-  const { rows } = await q.execute<{ outcome: SupportTicketOutcomeClass; count: number }>(sql`
+  const metrics =
+    collect === undefined
+      ? sql``
+      : sql`,
+      s.opening_key::text AS session_key, s.opened_at::text AS opened_at,
+      CASE WHEN greatest(activity.last_customer, reply.accepted_at) +
+          ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second' <= transaction_timestamp()
+        THEN least(s.next_opened, greatest(activity.last_customer, reply.accepted_at) +
+          ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second')::text
+      END AS ended_at,
+      (cost.recorded_calls > 0 OR coalesce(reply.any_ai, false)) AS ai,
+      coalesce(reply.any_human, false) AS human,
+      cost.recorded_calls, cost.priced_calls, cost.priced_cost`;
+  const costs =
+    collect === undefined
+      ? sql``
+      : sql`LEFT JOIN LATERAL (
+      SELECT count(*)::int AS recorded_calls,
+             count(*) FILTER (WHERE r.est_cost_micros >= 0)::int AS priced_calls,
+             coalesce(sum(r.est_cost_micros) FILTER (WHERE r.est_cost_micros >= 0), 0)::text AS priced_cost
+      FROM support_ai_jobs j
+      JOIN support_ai_runs r ON r.tenant_id = j.tenant_id AND r.job_id = j.id
+        AND r.conversation_id = j.conversation_id
+      LEFT JOIN business_messages source ON source.tenant_id = j.tenant_id
+        AND source.conversation_id = j.conversation_id
+        AND source.telegram_message_id = j.trigger_telegram_message_id
+        AND source.origin = 'INBOUND'
+      WHERE j.tenant_id = ${tenantId}::uuid AND j.conversation_id = s.conversation_id
+        AND (
+          (j.kind = 'AUTO_DECISION' AND source.sent_at >= s.opened_at AND source.sent_at < cutoff.until)
+          OR (j.kind = 'ASSIST_DRAFT' AND j.created_at >= s.opened_at AND j.created_at < cutoff.until)
+        )
+        AND r.created_at >= j.created_at AND r.created_at <= transaction_timestamp()
+    ) cost ON true`;
+  const { rows } = await q.execute<BusinessCohortRow>(sql`
     WITH ${citedReplies}inbound AS MATERIALIZED (
-      SELECT conversation_id, sent_at, telegram_message_id,
+      SELECT id, conversation_id, sent_at, telegram_message_id,
              lag(sent_at) OVER (PARTITION BY conversation_id ORDER BY sent_at, telegram_message_id) AS prior
       FROM business_messages
       WHERE tenant_id = ${tenantId}::uuid AND origin = 'INBOUND' AND deleted_at IS NULL
         AND sent_at >= ${earliest} - ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second'
         AND sent_at < least(${end}::timestamptz + interval '144 hours', transaction_timestamp())
     ), partitions AS (
-      SELECT conversation_id, sent_at AS opened_at, telegram_message_id AS opening_id,
+      SELECT id AS opening_key, conversation_id, sent_at AS opened_at, telegram_message_id AS opening_id,
              prior IS NULL AS first_observed,
              lead(sent_at) OVER (PARTITION BY conversation_id ORDER BY sent_at, telegram_message_id) AS next_opened
       FROM inbound
@@ -89,7 +138,7 @@ export async function readBusinessCohort(
       WHEN reply.accepted_feedback = 'UP' THEN 'POSITIVE_FEEDBACK_ONLY'
       WHEN transaction_timestamp() - reply.accepted_at < ${observationHours} * interval '1 hour' THEN 'NOT_YET_MATURE'
       ELSE 'UNCLASSIFIED'
-    END AS outcome
+    END AS outcome${metrics}
     FROM partitions s
     CROSS JOIN LATERAL (
       SELECT least(s.next_opened, ${end}::timestamptz + interval '144 hours', transaction_timestamp()) AS until
@@ -107,7 +156,9 @@ export async function readBusinessCohort(
         AND e.created_at >= s.opened_at AND e.created_at < cutoff.until
     ) handoff ON true
     LEFT JOIN LATERAL (
-      SELECT candidate.accepted_at, candidate.accepted_feedback, candidate.answered_by, candidate.telegram_id
+      SELECT candidate.accepted_at, candidate.accepted_feedback, candidate.answered_by, candidate.telegram_id,
+             bool_or(candidate.answered_by = 'AI') OVER () AS any_ai,
+             bool_or(candidate.answered_by = 'HUMAN') OVER () AS any_human
       FROM (
         SELECT o.resolved_at AS accepted_at, o.telegram_message_id AS telegram_id,
                CASE WHEN o.origin = 'AUTO' AND
@@ -140,11 +191,36 @@ export async function readBusinessCohort(
       ) candidate
       ORDER BY candidate.accepted_at DESC, candidate.telegram_id DESC LIMIT 1
     ) reply ON true
+    ${costs}
     WHERE ${membership}
     )
-    SELECT outcome, count(*)::int AS count FROM classified GROUP BY outcome
+    ${
+      collect === undefined
+        ? sql`SELECT outcome, count(*)::int AS count FROM classified GROUP BY outcome`
+        : sql`SELECT *, 1::int AS count FROM classified`
+    }
   `);
-  const counts = new Map(rows.map(({ outcome, count }) => [outcome, count]));
+  const counts = new Map<SupportTicketOutcomeClass, number>();
+  for (const { outcome, count } of rows) counts.set(outcome, (counts.get(outcome) ?? 0) + count);
+  if (collect !== undefined) {
+    for (let i = 0; i < rows.length; i += 250) {
+      await collect(
+        rows.slice(i, i + 250).map((row) => ({
+          channel: 'BUSINESS',
+          sessionKey: row.session_key,
+          openedAt: new Date(row.opened_at),
+          endedAt: row.ended_at === null ? null : new Date(row.ended_at),
+          outcome: row.outcome,
+          aiInvolved: row.ai,
+          humanInvolved: row.human,
+          recordedCalls: row.recorded_calls,
+          pricedCalls: row.priced_calls,
+          pricedCostMicros: BigInt(row.priced_cost),
+          reopenedFrom: null,
+        })),
+      );
+    }
+  }
   return {
     eligible: rows.reduce((total, row) => total + row.count, 0),
     asOf: new Date(snapshot.as_of).toISOString(),

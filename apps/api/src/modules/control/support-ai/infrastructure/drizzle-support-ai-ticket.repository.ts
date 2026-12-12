@@ -41,7 +41,10 @@ import {
   type SupportKnowledgeRevisionRef,
 } from '@nexa/contracts';
 import type { SupportAnalyticsFacts } from '../domain/support-analytics.js';
-import { supportSessionOutcome } from '../domain/support-session-outcome.js';
+import {
+  supportSessionOutcome,
+  type CollectSessionOutcomeSamples,
+} from '../domain/support-session-outcome.js';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
   customerNotifications,
@@ -1079,6 +1082,7 @@ export async function readTicketCohort(
   start: string,
   end: string,
   article?: KnowledgeUsageWindow,
+  collect?: CollectSessionOutcomeSamples,
 ): Promise<NonNullable<SupportAnalyticsFacts['ticketOutcomes']>> {
   const [snapshot] = (await q.execute(sql`SELECT transaction_timestamp() AS as_of`)).rows;
   if (typeof snapshot?.as_of !== 'string') throw new Error('Ticket outcome snapshot has no time.');
@@ -1120,6 +1124,7 @@ export async function readTicketCohort(
         LIMIT ${batchSize}
       )
       SELECT t.id, t.created_at, t.created_at::text AS created_key, t.closed_at, t.last_message_at, t.resolution_signal,
+             ${collect === undefined ? sql`NULL::uuid` : sql`(SELECT previous_ticket_id FROM tickets WHERE tenant_id = t.tenant_id AND id = t.id)`} AS previous_ticket_id,
              t.resolution_signal_at, t.keep_open,
              events.latest_customer, events.last_admin, events.first_admin,
              events.closed_by_support, events.accepted_ai,
@@ -1274,8 +1279,24 @@ export async function readTicketCohort(
       ) prior_answer ON true
       ORDER BY t.created_at, t.id`);
     const rows = page.rows as unknown as readonly TicketOutcomeRow[];
+    const samples = [];
     for (const row of rows) {
       const outcome = classifyTicketOutcome(row, asOf.getTime(), windowMs);
+      if (collect !== undefined) {
+        samples.push({
+          channel: 'TICKET' as const,
+          sessionKey: row.id,
+          openedAt: new Date(row.created_at),
+          endedAt: row.closed_at === null ? null : new Date(row.closed_at),
+          outcome,
+          aiInvolved: row.accepted_ai !== null || row.recorded_calls > 0,
+          humanInvolved: row.first_admin !== null || row.closed_by_support !== null,
+          recordedCalls: row.recorded_calls,
+          pricedCalls: row.priced_calls,
+          pricedCostMicros: BigInt(row.estimated_cost_micros),
+          reopenedFrom: row.previous_ticket_id,
+        });
+      }
       counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
       if (outcome === 'CONFIRMED_RESOLVED_AI') confirmedAiTickets += 1;
       if (row.recorded_calls > 0) {
@@ -1285,6 +1306,7 @@ export async function readTicketCohort(
         estimatedCostMicros += BigInt(row.estimated_cost_micros);
       }
     }
+    if (samples.length > 0) await collect?.(samples);
     eligible += rows.length;
     if (rows.length < batchSize) break;
     cursor = rows.at(-1)!;
@@ -1313,6 +1335,7 @@ interface TicketOutcomeRow {
   readonly priced_calls: number;
   readonly estimated_cost_micros: string;
   readonly id: string;
+  readonly previous_ticket_id: string | null;
   readonly created_key: string;
   readonly created_at: string;
   readonly closed_at: string | null;

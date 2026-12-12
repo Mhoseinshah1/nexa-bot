@@ -25,6 +25,7 @@ import {
 import { SUPPORT_AI_DRAFT_SUPERSEDED_CODE } from './drizzle-support-ai-job.repository.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import { readBusinessCohort } from './support-business-cohort.js';
+import { readScheduledSupportSessionOutcomes } from './read-support-session-outcomes.js';
 
 /**
  * TB10 — the support analytics, read (program §46–§47). Snapshot queries lead with each
@@ -147,8 +148,11 @@ export class DrizzleSupportAnalyticsReader {
              count(DISTINCT outbound_id) FILTER (WHERE feedback_offered AND feedback = 'UP')::int AS positive,
              count(DISTINCT outbound_id) FILTER (WHERE feedback_offered AND feedback = 'DOWN')::int AS negative
         FROM samples`);
-    const ticketOutcomes = await readTicketCohort(q, tenantId, start, end);
-    const businessOutcomes = await readBusinessCohort(q, tenantId, start, end);
+    const scheduled = await readScheduledSupportSessionOutcomes(q, tenantId, start, end);
+    const ticketOutcomes =
+      scheduled?.ticketOutcomes ?? (await readTicketCohort(q, tenantId, start, end));
+    const businessOutcomes =
+      scheduled?.businessOutcomes ?? (await readBusinessCohort(q, tenantId, start, end));
     const ticketBudgetHandoffs = await readTicketBudgetHandoffs(q, tenantId, start, end);
     const attemptCosts = await rows<{
       channel: 'BUSINESS' | 'TICKET' | 'OTHER';

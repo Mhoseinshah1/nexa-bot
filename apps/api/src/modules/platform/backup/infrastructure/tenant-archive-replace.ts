@@ -237,7 +237,13 @@ export async function applyReplace(input: {
           );
         }
       };
-      for (const table of await neverTablesBoundToTenantRows(tx)) {
+      // A replacement invalidates derived reports even when the new tables reference only
+      // the tenant itself. Older supported schemas may not contain the derived tables yet.
+      const derivedSupportReports = [
+        'support_session_outcomes',
+        'support_session_outcome_watermarks',
+      ].filter((table) => liveCatalogue.has(table));
+      for (const table of [...(await neverTablesBoundToTenantRows(tx)), ...derivedSupportReports]) {
         await withTenantScopeIn(tx, tenantScope, () =>
           tx.execute(sql`DELETE FROM ${ident(table)} WHERE tenant_id = ${tenantId}::uuid`),
         );

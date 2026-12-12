@@ -1,3 +1,8 @@
+import {
+  SupportSessionOutcomeLoop,
+  SUPPORT_OUTCOMES_INTERVAL_MS,
+} from './modules/control/support-ai/application/support-session-outcome-loop.js';
+import { refreshSupportSessionOutcomes } from './modules/control/support-ai/infrastructure/drizzle-support-session-outcomes.js';
 import { SupportHandoffRateAlert } from './modules/control/support-ai/application/handoff-rate-alert.js';
 import { SupportAutoResumePolicy } from './modules/control/support-ai/infrastructure/support-auto-resume.policy.js';
 import { DrizzleSupportAiTicketRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository.js';
@@ -1386,6 +1391,7 @@ export interface Container {
   readonly serviceReminderLoop: ServiceReminderLoop;
   /** Round 4 PR-D: the nightly reports (L27-L30), posted to the REPORTS topic. */
   readonly nightlyReportLoop: NightlyReportLoop;
+  readonly supportSessionOutcomeLoop: SupportSessionOutcomeLoop;
   /** The sweep itself, so a test runs one pass instead of starting a timer. */
   readonly serviceReminderSweep: ServiceReminderService;
   /**
@@ -5755,6 +5761,22 @@ export function createContainer(
     secrets: serviceSecrets,
     clock,
     ids,
+  });
+  const supportSessionOutcomeLoop = new SupportSessionOutcomeLoop({
+    scope: tenantFanOut.pass('support-session-outcomes', {
+      budgetMs: SUPPORT_OUTCOMES_INTERVAL_MS,
+    }),
+    now: () => clock.now().getTime(),
+    refresh: (scope) =>
+      uow.run(
+        scope,
+        async (tx) => {
+          if (await tenants.scopeIsActive(scope, tx))
+            await refreshSupportSessionOutcomes(scope, tx);
+        },
+        { isolationLevel: 'repeatable read' },
+      ),
+    logger,
   });
   const nightlyReportLoop = new NightlyReportLoop(
     new NightlyReportService({
@@ -10707,6 +10729,7 @@ export function createContainer(
     usernameNamespace: serviceUsernameRepository,
     serviceReminderLoop,
     nightlyReportLoop,
+    supportSessionOutcomeLoop,
     serviceReminderSweep,
     customerReminderLoop,
     pendingPaymentReminderSweep,
@@ -11411,6 +11434,7 @@ export function createContainer(
       await gatewayPaymentLoop.stop();
       await serviceReminderLoop.stop();
       await nightlyReportLoop.stop();
+      await supportSessionOutcomeLoop.stop();
       await dataCompactionLoop.stop();
       await customerReminderLoop.stop();
       await campaignScheduleLoop.stop();

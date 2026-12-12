@@ -471,6 +471,18 @@ describe('tenant archive REPLACE (Phase 6B) — the same hosted bot, on the same
     expect(await receive(photograph, 1, sentAt)).toBe(true);
     expect(await reserve(photograph, sentAt)).toBe(true);
     expect(await reserve(photograph, sentAt)).toBe(true);
+    for (const tenant of [HOSTED_1, HOSTED_2]) {
+      await owner.db.execute(sql`
+        INSERT INTO support_session_outcomes
+          (tenant_id, channel, session_key, opened_at, outcome, ai_involved, human_involved,
+           recorded_calls, priced_calls, priced_cost_micros)
+        VALUES (${tenant}, 'BUSINESS', 'pre-replace-sample', now(), 'UNCLASSIFIED', false, false, 0, 0, 0)
+      `);
+      await owner.db.execute(sql`
+        INSERT INTO support_session_outcome_watermarks (tenant_id, calendar_day, observed_at, window_start)
+        VALUES (${tenant}, CURRENT_DATE, now(), now() - interval '30 days')
+      `);
+    }
     // Since the archive the host entered the bot: its HOST principal (undeletable outside a
     // replace) and an entered session, which the replace must end.
     const host = uuidv7Like();
@@ -492,6 +504,15 @@ describe('tenant archive REPLACE (Phase 6B) — the same hosted bot, on the same
 
     const { requestId } = await dryThenApply(archivePath);
 
+    expect(
+      await one<{ replaced: number; retained: number }>(sql`
+      SELECT
+        (SELECT count(*)::int FROM support_session_outcomes WHERE tenant_id = ${HOSTED_1})
+        + (SELECT count(*)::int FROM support_session_outcome_watermarks WHERE tenant_id = ${HOSTED_1}) AS replaced,
+        (SELECT count(*)::int FROM support_session_outcomes WHERE tenant_id = ${HOSTED_2})
+        + (SELECT count(*)::int FROM support_session_outcome_watermarks WHERE tenant_id = ${HOSTED_2}) AS retained
+    `),
+    ).toEqual({ replaced: 0, retained: 2 });
     expect(await digestsOf(HOSTED_1)).toEqual(archived);
     expect(
       (

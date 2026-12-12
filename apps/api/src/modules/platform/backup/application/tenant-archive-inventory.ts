@@ -105,6 +105,9 @@ export const NEVER_TABLES: Readonly<Record<string, string>> = {
   support_ai_image_attempts: 'local photo ingress provenance and bounded transfer counters',
   support_ai_image_notes:
     'short-lived descriptions of customer images; excluded with support evidence',
+  support_session_outcomes: 'rebuildable local support analytics evidence',
+  support_session_outcome_watermarks:
+    'local completion checkpoint for the nightly support analytics pass',
   support_knowledge_generations: 'installation-local cache invalidation cursors',
   tenant_capacity_limits: "the host's policy for this tenant; carried as host facts",
   product_description_captures:

@@ -102,6 +102,13 @@ describe('the support analytics page', () => {
               { outcome: 'INFERRED_RESOLVED', count: 1 },
               { outcome: 'UNRESOLVED', count: 1 },
             ],
+            recordedCost: {
+              recordedCalls: 2,
+              pricedCalls: 2,
+              sessionsWithRecordedCalls: 2,
+              confirmedAiSessions: 0,
+              totalEstimatedUsdMicros: '40',
+            },
           },
           attemptCosts: [
             {
@@ -123,6 +130,7 @@ describe('the support analytics page', () => {
     expect(within(report).getByText('40')).toBeVisible();
     expect(within(report).getByText('—')).toBeVisible();
     expect(screen.getByText(t('web.sa_business_outcomes_eligible'))).toBeVisible();
+    expect(screen.getByText(t('web.sa_business_cost_per_session'))).toBeVisible();
   });
   it('shows budget and price fallbacks with the total number of automatic handoffs in each channel', async () => {
     stubApi([

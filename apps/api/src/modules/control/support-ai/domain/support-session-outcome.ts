@@ -1,4 +1,22 @@
-import type { SupportSessionOutcome } from '@nexa/contracts';
+import type { SupportSessionOutcome, SupportTicketOutcomeClass } from '@nexa/contracts';
+
+export interface SupportSessionOutcomeSample {
+  readonly channel: 'BUSINESS' | 'TICKET';
+  readonly sessionKey: string;
+  readonly openedAt: Date;
+  readonly endedAt: Date | null;
+  readonly outcome: SupportTicketOutcomeClass;
+  readonly aiInvolved: boolean;
+  readonly humanInvolved: boolean;
+  readonly recordedCalls: number;
+  readonly pricedCalls: number;
+  readonly pricedCostMicros: bigint;
+  readonly reopenedFrom: string | null;
+}
+
+export type CollectSessionOutcomeSamples = (
+  batch: readonly SupportSessionOutcomeSample[],
+) => Promise<void>;
 
 const HOURS_24 = 24 * 60 * 60_000;
 const HOURS_72 = 3 * HOURS_24;

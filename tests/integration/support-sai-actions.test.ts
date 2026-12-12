@@ -31,8 +31,13 @@ import { SupportAiCallbackService } from '../../apps/api/src/modules/control/sup
 import type { AutoContextFlags } from '../../apps/api/src/modules/control/support-ai/domain/auto-reply-guards';
 import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
 import { DrizzleSupportAiJobRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository';
-import { DrizzleSupportAiConfigRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
+import {
+  DrizzleSupportAiConfigRepository,
+  DrizzleSupportAiRunRecorder,
+} from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
 import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
+import { refreshSupportSessionOutcomes } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-session-outcomes';
+import { readScheduledSupportSessionOutcomes } from '../../apps/api/src/modules/control/support-ai/infrastructure/read-support-session-outcomes';
 import {
   DrizzleSupportAiToolReader,
   SettingsSupportAiToolSettings,
@@ -582,6 +587,104 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       scopeA,
     );
     expect(read).toEqual({ actions: false, label: false, feedback: true });
+  });
+
+  it('materializes nightly Business history once, atomically and with tenant isolation', async () => {
+    const c = ctx.container;
+    const id = await turn('چرا اتصال برقرار نمی‌شود؟', {
+      ...reply,
+      topic: 'CONNECTION_TROUBLESHOOTING',
+      replyText: 'لطفاً نسخه برنامه را بگویید.',
+      factRefs: [],
+    });
+    expect(await outcomes(id)).toEqual(['sent']);
+    await deliver();
+    expect(transport.sent).toHaveLength(1);
+    const [job] = (
+      await db().execute<{ id: string }>(sql`
+      SELECT id FROM support_ai_jobs WHERE tenant_id = ${SEED_IDS.tenantA} AND conversation_id = ${id}
+    `)
+    ).rows;
+    expect(job?.id).toBeTruthy();
+    const model = 'synthetic-business-model';
+    await db().execute(sql`
+      INSERT INTO support_ai_model_prices
+        (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+      VALUES (${c.ids.uuid()}, 'OPENAI', ${model}, '2026-01-01', 1000000, 2000000)
+    `);
+    const recorder = new DrizzleSupportAiRunRecorder(ctx.applicationDatabase.db);
+    await c.uow.run(scopeA, () =>
+      recorder.record(scopeA, {
+        id: c.ids.uuid(),
+        jobId: job!.id,
+        operation: 'AUTO_DECISION',
+        conversationId: id,
+        channel: 'CHAT',
+        provider: 'OPENAI',
+        model,
+        billingModel: model,
+        attemptIndex: 0,
+        latencyMs: 10,
+        inputTokens: 1,
+        outputTokens: 10,
+        usageDetail: { inputTokens: 1, outputTokens: 10 },
+        outcome: 'OK',
+        failureCode: null,
+        now: new Date(),
+      }),
+    );
+    // Select a timezone where it is already past the midnight staggering window.
+    await db().execute(sql`
+      UPDATE tenants SET display_timezone =
+        CASE WHEN extract(hour FROM now() AT TIME ZONE 'UTC') = 0 THEN 'Pacific/Auckland' ELSE 'UTC' END
+      WHERE id = ${SEED_IDS.tenantA}
+    `);
+    const refresh = () =>
+      c.uow.run(scopeA, (tx) => refreshSupportSessionOutcomes(scopeA, tx), {
+        isolationLevel: 'repeatable read',
+      });
+    await Promise.all([refresh(), refresh()]);
+    const result = await db().execute(sql`
+      SELECT outcome.channel, outcome.ai_involved, watermark.observed_at::text AS as_of
+      FROM support_session_outcomes outcome
+      JOIN support_session_outcome_watermarks watermark USING (tenant_id)
+      JOIN business_messages m ON m.tenant_id = outcome.tenant_id AND m.id::text = outcome.session_key
+      WHERE m.conversation_id = ${id}
+    `);
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]).toMatchObject({ channel: 'BUSINESS', ai_involved: true });
+    const asOf = String(result.rows[0]?.as_of);
+    const start = new Date(Date.now() - 3_600_000).toISOString();
+    await expect(
+      c.uow.run(scopeA, ({ tx }) =>
+        readScheduledSupportSessionOutcomes(tx, SEED_IDS.tenantA, start, asOf),
+      ),
+    ).resolves.toMatchObject({
+      businessOutcomes: {
+        eligible: 1,
+        recordedCost: {
+          recordedCalls: 1,
+          pricedCalls: 1,
+          sessionsWithRecordedCalls: 1,
+          confirmedAiSessions: 0,
+          totalEstimatedUsdMicros: '21',
+        },
+      },
+    });
+    await expect(
+      c.uow.run(tenantB, ({ tx }) =>
+        readScheduledSupportSessionOutcomes(tx, SEED_IDS.tenantA, start, asOf),
+      ),
+    ).resolves.toBeNull();
+    await refresh();
+    expect(
+      (
+        await db().execute(sql`
+      SELECT observed_at::text AS as_of FROM support_session_outcome_watermarks
+      WHERE tenant_id = ${SEED_IDS.tenantA}
+    `)
+      ).rows,
+    ).toEqual([{ as_of: asOf }]);
   });
 
   it('counts budget refusal from the real Business handoff as an operational fallback', async () => {

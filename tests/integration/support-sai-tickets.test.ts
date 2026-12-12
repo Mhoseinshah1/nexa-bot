@@ -24,6 +24,8 @@ import {
   DrizzleSupportAiConfigRepository,
   DrizzleSupportAiRunRecorder,
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
+import { refreshSupportSessionOutcomes } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-session-outcomes';
+import { readScheduledSupportSessionOutcomes } from '../../apps/api/src/modules/control/support-ai/infrastructure/read-support-session-outcomes';
 import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
 import { DrizzleSupportAiTicketRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
 import {
@@ -1174,6 +1176,34 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     });
     expect((await scopedReport(tenantB)).ticketOutcomes?.recordedCost).toMatchObject({
       recordedCalls: 0,
+      totalEstimatedUsdMicros: null,
+    });
+    await db().execute(sql`
+      UPDATE tenants SET display_timezone =
+        CASE WHEN extract(hour FROM now() AT TIME ZONE 'UTC') = 0 THEN 'Pacific/Auckland' ELSE 'UTC' END
+      WHERE id = ${SEED_IDS.tenantA}
+    `);
+    await c.uow.run(tenantA, (tx) => refreshSupportSessionOutcomes(tenantA, tx));
+    const [stamp] = (
+      await db().execute(sql`
+      SELECT observed_at::text AS as_of FROM support_session_outcome_watermarks
+      WHERE tenant_id = ${SEED_IDS.tenantA}
+    `)
+    ).rows;
+    expect(stamp?.as_of).toBeTypeOf('string');
+    const scheduled = await c.uow.run(tenantA, ({ tx }) =>
+      readScheduledSupportSessionOutcomes(
+        tx,
+        SEED_IDS.tenantA,
+        window.start.toISOString(),
+        String(stamp?.as_of),
+      ),
+    );
+    expect(scheduled?.ticketOutcomes?.recordedCost).toEqual({
+      recordedCalls: 2,
+      pricedCalls: 1,
+      ticketsWithRecordedCalls: 1,
+      confirmedAiTickets: 0,
       totalEstimatedUsdMicros: null,
     });
     await expect(
