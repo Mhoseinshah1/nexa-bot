@@ -16,6 +16,7 @@ import {
 import { DrizzleDirectMessageRepository } from './modules/commerce/direct-messages/infrastructure/drizzle-direct-message.repository.js';
 import { fileURLToPath } from 'node:url';
 import {
+  SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   type ConnectionFileCaptionMode,
   type ConnectionFileCaptionPlacement,
   ADMIN_MENU_BUTTON,
@@ -8304,6 +8305,13 @@ export function createContainer(
     },
   });
   const supportAiChain = new SupportAiChain({
+    screenshotTransferConsented: (scope, tx) =>
+      settingsResolver.valueOf<boolean>(
+        scope,
+        SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+        tx,
+        tx !== undefined,
+      ),
     budget: supportAiRuntimeBudget,
     capacity: supportAiCapacity,
     scopeActivity: tenants,

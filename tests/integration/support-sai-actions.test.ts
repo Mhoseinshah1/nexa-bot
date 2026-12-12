@@ -4,6 +4,7 @@ import type { TransactionScope } from '../../apps/api/src/infrastructure/persist
 import {
   SUPPORT_AI_LINK_SENT_CODE,
   SUPPORT_AI_SAFE_TOPICS,
+  SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   SUPPORT_AI_TOOL_CALL_LIMIT,
   TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   supportAiCallbackData,
@@ -455,7 +456,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
             imageNotes,
           };
         },
-        visionStepConfigured: () => scriptedImageNote !== null,
+        customerVisionStepConfigured: async () => scriptedImageNote !== null,
       },
       images: {
         load: async (_scope, input) => {
@@ -625,6 +626,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     'withdrawn during handoff',
     'withdrawn during provider failure',
     'unchanged at send stamp',
+    'consent revoked before send stamp',
     'withdrawn before send stamp',
     'redacted before send stamp',
     'identity replaced and restored before send stamp',
@@ -711,6 +713,22 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
               UPDATE business_conversations SET customer_id = ${customerId}
               WHERE tenant_id = ${SEED_IDS.tenantA} AND id = ${id}
             `);
+          });
+        }
+        const consent = (
+          await c.settingsService.set(tenantA, owner, {
+            key: SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+            value: true,
+            expectedVersion: null,
+            idempotencyKey: key('grant-screenshot-consent'),
+          })
+        ).setting;
+        if (scenario.startsWith('consent revoked')) {
+          await c.settingsService.set(tenantA, owner, {
+            key: SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+            value: false,
+            expectedVersion: consent.version,
+            idempotencyKey: key('revoke-screenshot-consent'),
           });
         }
         const vision = vi.spyOn(c.supportAiChain, 'visionStepConfigured').mockReturnValue(true);

@@ -628,6 +628,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'integer' },
   },
+  'support.ai.screenshot_transfer_consent': {
+    title: 'web.setting_support_screenshot_consent',
+    description: 'web.setting_support_screenshot_consent_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
   'support.ai.technical_route_enabled': {
     title: 'web.setting_support_technical_route',
     description: 'web.setting_support_technical_route_desc',

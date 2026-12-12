@@ -73,6 +73,10 @@ const ok = (model = 'm'): SupportAiOutcome => ({
 function chainWith(options: {
   adapters: SupportAiAdapter[];
   openAiModel?: string;
+  visionEnabled?: boolean;
+  screenshotTransferConsented?: NonNullable<
+    ConstructorParameters<typeof SupportAiChain>[0]['screenshotTransferConsented']
+  >;
   capacity?: NonNullable<ConstructorParameters<typeof SupportAiChain>[0]['capacity']>;
   budget?: NonNullable<ConstructorParameters<typeof SupportAiChain>[0]['budget']>;
   keys?: SupportAiProvider[];
@@ -121,6 +125,9 @@ function chainWith(options: {
   const chain = new SupportAiChain({
     ...(options.capacity === undefined ? {} : { capacity: options.capacity }),
     ...(options.budget === undefined ? {} : { budget: options.budget }),
+    ...(options.screenshotTransferConsented === undefined
+      ? {}
+      : { screenshotTransferConsented: options.screenshotTransferConsented }),
     adapters: new Map(options.adapters.map((a) => [a.provider, a])),
     credentials: {
       states: async () =>
@@ -172,6 +179,7 @@ function chainWith(options: {
         config: {
           ...SUPPORT_AI_DEFAULT_CONFIG,
           mode: 'ASSIST_ONLY',
+          visionEnabled: options.visionEnabled ?? false,
           primary: steps[0] ?? null,
           fallbacks: steps.slice(1),
         },
@@ -227,6 +235,41 @@ it('binds rendered media to reserved attachments, rejecting substitutes, omissio
 });
 
 describe('final provider payload on runtime support paths', () => {
+  it('refuses customer screenshots even with owner consent while media readiness is blocked', async () => {
+    const openAi = adapter('OPENAI', [ok()]);
+    const primary = {
+      ...openAi,
+      capabilities: {
+        ...openAi.capabilities,
+        vision: true,
+        maxImageBytes: 100,
+        imageMediaTypes: ['image/png'] as const,
+      },
+    };
+    const run = vi.fn(async () => ({ kind: 'EXHAUSTED' as const }));
+    const render = vi.fn(() => []);
+    const h = chainWith({
+      adapters: [primary],
+      visionEnabled: true,
+      screenshotTransferConsented: async () => true,
+      budget: { run },
+    });
+
+    await expect(
+      h.generate({
+        operation: 'AUTO_DECISION',
+        vision: {
+          images: [{ id: 'source', image: { mediaType: 'image/png', base64: 'YWJj' } }],
+          requiredId: 'source',
+          render,
+        },
+      }),
+    ).resolves.toMatchObject({ exhausted: 'NO_VISION_STEP', attempts: 0, imagesSent: 0 });
+    expect(render).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(openAi.calls).toBe(0);
+  });
+
   it('uses the owner-gated technical model only when exact follow-up proof passes again at egress', async () => {
     const primary = adapter('OPENAI', [
       ok(SUPPORT_AI_TECHNICAL_OPENAI_MODEL),

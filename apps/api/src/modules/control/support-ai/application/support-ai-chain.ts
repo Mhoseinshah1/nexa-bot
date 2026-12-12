@@ -7,6 +7,7 @@ import {
   SUPPORT_AI_UNAVAILABLE_CODE,
   SUPPORT_AI_VISION_MAX_IMAGES,
   SUPPORT_AI_VISION_MAX_TOTAL_BYTES,
+  isSystemContext,
   supportAiFailureDetailOf,
   supportAiOutcomeFallsBack,
   type SupportAiConfigInput,
@@ -91,6 +92,10 @@ export interface SupportAiChainDeps {
   readonly clock: Clock;
   readonly ids: IdGenerator;
   readonly formatMoney?: ProviderMoneyFormatter;
+  readonly screenshotTransferConsented?: (
+    scope: ScopeContext,
+    tx?: TransactionScope,
+  ) => Promise<boolean>;
   readonly capacity?: Pick<SupportAiAttemptCapacity, 'run'>;
   readonly budget?: Pick<SupportAiRuntimeBudget, 'run'> &
     Partial<Pick<SupportAiRuntimeBudget, 'technicalRoutingEnabled'>>;
@@ -418,7 +423,12 @@ export class SupportAiChain {
         sight: NO_SIGHT,
       };
     }
-    if (input.vision?.requiredId != null && !CUSTOMER_MEDIA_EGRESS_ENABLED) {
+    const canTransferScreenshots =
+      input.vision !== undefined &&
+      config.visionEnabled &&
+      CUSTOMER_MEDIA_EGRESS_ENABLED &&
+      (await this.screenshotConsent(scope));
+    if (input.vision?.requiredId != null && !canTransferScreenshots) {
       return {
         outcome: { outcome: 'TEMPORARY', code: 'support_ai.no_vision_step' },
         step: null,
@@ -470,11 +480,7 @@ export class SupportAiChain {
       const sight =
         input.vision === undefined
           ? NO_SIGHT
-          : stepSight(
-              { visionEnabled: config.visionEnabled && CUSTOMER_MEDIA_EGRESS_ENABLED },
-              adapter,
-              input.vision.images,
-            );
+          : stepSight({ visionEnabled: canTransferScreenshots }, adapter, input.vision.images);
       const required = input.vision?.requiredId ?? null;
       if (required !== null && !sight.seen.includes(required)) {
         // The customer's latest message is an image this step cannot see: never call it blind.
@@ -600,6 +606,7 @@ export class SupportAiChain {
             this.deps.budget === undefined ||
             signal?.aborted === true ||
             !(timeoutRemaining() > 0) ||
+            !(await this.screenshotConsent(scope, tx)) ||
             (await input.vision?.reserveTransfer?.(sight.seen, tx)) !== true
           )
             return 'IMAGE_UNAVAILABLE';
@@ -825,6 +832,20 @@ export class SupportAiChain {
       };
     }
     return { ...last, exhausted: 'ALL_FAILED' };
+  }
+
+  async customerVisionStepConfigured(
+    scope: ScopeContext,
+    config: SupportAiConfigInput,
+    tx?: TransactionScope,
+  ): Promise<boolean> {
+    return this.visionStepConfigured(config) && (await this.screenshotConsent(scope, tx));
+  }
+
+  private async screenshotConsent(scope: ScopeContext, tx?: TransactionScope): Promise<boolean> {
+    return (
+      !isSystemContext(scope) && (await this.deps.screenshotTransferConsented?.(scope, tx)) === true
+    );
   }
 
   /**

@@ -359,7 +359,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       imageNotes: {
         readReusable: async (_scope, source) => {
           imageNoteReads.push(source.messageId);
-          return reuseImageNote ? { ...source, text: 'خطای ERR42' } : null;
+          return reuseImageNote ? { ...source, text: 'خطای 403' } : null;
         },
         sourceIsCurrent: async () => true,
         reserveTransfer: async () => true,
@@ -406,7 +406,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
             },
           };
         },
-        visionStepConfigured: () => visionStep,
+        customerVisionStepConfigured: async () => visionStep,
       },
       images: {
         load: async () => imageLoad,
@@ -1689,6 +1689,18 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     expect(visionCalls).toEqual([1]);
     expect(await autoJobs(first.conversationId)).toMatchObject([{ outcome: 'sent' }]);
     expect(await imageOutcomes()).toEqual([{ outcome: 'PROCESSED', reason: null }]);
+  });
+
+  it('reuses the same eligible screenshot description on an ordinary text follow-up', async () => {
+    await configure({ visionEnabled: true });
+    reuseImageNote = true;
+    const first = await record({ ...photo(), sentAt: new Date(Date.now() - 2_000) });
+    await record(message({ text: 'مرحله بعدی چیه؟' }));
+    await tick();
+    expect(imageNoteReads.length).toBeGreaterThan(0);
+    expect(visionCalls).toEqual([0]);
+    expect(requests[0]?.map(({ text }) => text).join(' ')).toContain('خطای 403');
+    expect((await autoJobs(first.conversationId)).at(-1)).toMatchObject({ outcome: 'sent' });
   });
 
   it('bypasses a reusable description when the customer explicitly asks to see the screenshot again', async () => {

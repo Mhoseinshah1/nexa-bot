@@ -453,7 +453,7 @@ export interface SupportAutoReplyServiceDeps {
     | 'releaseLease'
   >;
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
-  readonly chain: Pick<SupportAiChain, 'generate' | 'visionStepConfigured'>;
+  readonly chain: Pick<SupportAiChain, 'generate' | 'customerVisionStepConfigured'>;
   /** TB6: the one way a customer's image is read (tenant-scoped, bounded, sniffed). */
   readonly images: SupportImageSource;
   readonly ids: IdGenerator;
@@ -946,7 +946,7 @@ export class SupportAutoReplyService {
     }
     // 4. TB6 — vision: the customer images the request may carry, fetched OUTSIDE any
     // transaction through the tenant-scoped source.
-    const visionStepConfigured = this.deps.chain.visionStepConfigured(config);
+    const visionStepConfigured = await this.deps.chain.customerVisionStepConfigured(scope, config);
     const plan = planVision(transcript, {
       visionEnabled: config.visionEnabled,
       visionStepConfigured,
@@ -1081,7 +1081,11 @@ export class SupportAutoReplyService {
         ? undefined
         : async (tx: TransactionScope) => {
             const current = await this.deps.configs.get(scope, tx, true);
-            if (!current.config.visionEnabled || current.version !== configVersion) return false;
+            if (
+              current.version !== configVersion ||
+              !(await this.deps.chain.customerVisionStepConfigured(scope, current.config, tx))
+            )
+              return false;
             const at = this.deps.clock.now();
             for (const [messageId, contentVersion] of sourceProofs) {
               const prior = priorDescriptions.get(messageId);
@@ -2212,8 +2216,7 @@ export class SupportAutoReplyService {
     const { config, version } = await this.deps.configs.get(scope, tx, true);
     if (
       version !== configVersion ||
-      !config.visionEnabled ||
-      !this.deps.chain.visionStepConfigured(config)
+      !(await this.deps.chain.customerVisionStepConfigured(scope, config, tx))
     )
       return false;
     const now = this.deps.clock.now();

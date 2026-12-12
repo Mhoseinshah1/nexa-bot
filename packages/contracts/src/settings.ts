@@ -557,6 +557,8 @@ export const SUPPORT_AI_BUDGET_SETTING_KEYS = {
 } as const;
 export const SUPPORT_AI_TECHNICAL_ROUTE_KEY = 'support.ai.technical_route_enabled';
 
+export const SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY = 'support.ai.screenshot_transfer_consent';
+
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   'support.ai.payment_selection_enabled',
   SUPPORT_AI_SERVICE_DISPATCH_KEY,
@@ -566,6 +568,7 @@ export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   SUPPORT_AI_BUDGET_SETTING_KEYS.month,
   SUPPORT_AI_BUDGET_SETTING_KEYS.technicalDay,
   SUPPORT_AI_TECHNICAL_ROUTE_KEY,
+  SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
   SUPPORT_AI_TROUBLESHOOTING_USAGE_AGE_KEY,
@@ -1394,6 +1397,20 @@ export const SETTINGS = [
     key: SUPPORT_AI_TECHNICAL_ROUTE_KEY,
     description:
       'Allow the reviewed stronger text model for verified technical follow-ups after owner evaluation. Its separate daily cap and all existing limits apply.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+    description:
+      'Owner consent for eligible customer screenshots to be sent to a configured AI provider. ' +
+      'Pixels can disclose personal information and the provider controls retention. ' +
+      'Transfer requires all independent privacy, readiness and spending checks.',
     schema: z.boolean(),
     defaultValue: false,
     zeroMeaning: 'NOT_APPLICABLE',
