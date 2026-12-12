@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -40,6 +41,73 @@ describe('the release workflow', () => {
     // the image is pushed while the gate is still deciding.
     expect(needsOf('publish')).toContain('gate');
     expect(Object.keys(workflow.jobs)).toContain('gate');
+  });
+
+  it('refuses a published GitHub release before any image can be published', () => {
+    const step = workflow.jobs.gate?.steps.find(
+      ({ name }) => name === 'Refuse an existing published GitHub release',
+    );
+    expect(step?.env?.TAG).toBe('${{ steps.request.outputs.tag }}');
+    expect(step?.run).toContain('gh api --include "repos/${GH_REPO}/releases/tags/${TAG}"');
+    expect(step?.run).toMatch(/refusing to rebuild the published[^]*?exit 1/);
+    expect(step?.run).toMatch(/\^HTTP\/\[0-9\.\]\+\[\[:space:\]\]404[^]*?exit 1/);
+  });
+
+  it.each([
+    ['draft', 0],
+    ['absent', 0],
+    ['published', 1],
+    ['unavailable', 1],
+    ['moved', 1],
+  ])('publishes the installer only after staging assets (%s)', (scenario, status) => {
+    const attach = workflow.jobs.installer?.steps.find(
+      ({ name }) => name === 'Attach the assets to the release',
+    )?.run;
+    expect(attach).toBeDefined();
+    // Use real files and shell control flow with a fake CLI that never accesses GitHub.
+    const result = spawnSync(
+      'bash',
+      [
+        '-c',
+        `scratch="$(mktemp -d)"
+        trap 'rm -rf "$scratch"' EXIT
+        cd "$scratch"
+        mkdir release-assets
+        touch release-assets/install.sh release-assets/install.sh.sha256 "release-assets/nexa-deploy-$TAG.tar.gz"
+        sha256sum() { :; }
+        gh() {
+          case "$2:$SCENARIO" in
+            --paginate:draft|--paginate:moved) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":true}]" ;;
+            --paginate:published) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":false}]" ;;
+            --paginate:absent) printf '%s\\n' '[]' ;;
+            --paginate:unavailable) printf '%s\\n' 'upstream unavailable' >&2; return 1 ;;
+            repos/*/git/ref/tags/*:moved) printf '%s\\n' 'commit other' ;;
+            repos/*/git/ref/tags/*:*) printf 'commit %s\\n' "$SHA" ;;
+            *) printf '%s\\n' "$2" >&2 ;;
+          esac
+        }
+        ${attach ?? ''}`,
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          TAG: 'v1.8.0',
+          SHA: 'verified',
+          GH_REPO: 'example/nexa',
+          GITHUB_STEP_SUMMARY: '/dev/null',
+          SCENARIO: scenario,
+        },
+      },
+    );
+    expect(result.status).toBe(status);
+    expect(result.stderr.match(/^(?:upload|create|edit)$/gmu) ?? []).toEqual(
+      scenario === 'moved'
+        ? ['upload']
+        : status !== 0
+          ? []
+          : [scenario === 'draft' ? 'upload' : 'create', 'edit'],
+    );
   });
 
   it('gives only the publish job permission to write packages', () => {
@@ -265,14 +333,18 @@ describe('the release workflow', () => {
     ]) {
       expect(run, `${asset} is not attached`).toContain(asset);
     }
-    // An existing release (the owner's) gets its assets added or replaced;
-    // otherwise one is created for the pushed tag, never for a new tag.
-    expect(run).toContain('gh release upload "$TAG" "${assets[@]}" --clobber');
-    expect(run).toMatch(/gh release create "\$TAG" --verify-tag [^\n]*"\$\{assets\[@\]\}"/);
-    // Only a definite "not found" means "create"; anything else stops.
-    const unresolved = run.slice(run.indexOf('could not determine whether release'));
-    expect(run).toContain('*"release not found"*');
-    expect(unresolved.slice(0, unresolved.indexOf(';;'))).toContain('exit 1');
+    // Both paths stage the files on a draft. The owner can pre-populate its notes.
+    expect(run).toContain('elif length == 1 and .[0].draft == true then "draft"');
+    expect(run).toContain('gh release upload "$TAG" "${assets[@]}"');
+    expect(run).not.toContain('--clobber');
+    expect(run).toMatch(/gh release create "\$TAG" --draft --verify-tag [^\n]*"\$\{assets\[@\]\}"/);
+    expect(
+      run.lastIndexOf('gh release edit "$TAG" --tag "$TAG" --verify-tag --draft=false'),
+    ).toBeGreaterThan(run.lastIndexOf('if [ "$object" != "commit ${SHA}" ]'));
+    expect(run.lastIndexOf('if [ "$object" != "commit ${SHA}" ]')).toBeGreaterThan(
+      run.lastIndexOf('gh release create'),
+    );
+    expect(run).toMatch(/refusing to change assets for a published or ambiguous[^\n]*exit 1/u);
     expect(steps[attach]?.env?.SHA).toBe('${{ needs.gate.outputs.sha }}');
     // The tag must still name the commit the assets came from, checked BEFORE
     // the attestation, so a tag that moved leaves no attestation behind.
