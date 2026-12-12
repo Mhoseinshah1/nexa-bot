@@ -5,6 +5,7 @@ import {
 } from '@nexa/contracts';
 import { followUpQuestionOf } from './auto-reply-guards.js';
 import { promptWindow } from './prompt.js';
+import { normalizePersian } from '../../../commerce/support-context/domain/persian-text.js';
 
 /**
  * TB6 — the pure half of vision (program §28, §36): which bytes are an image, and which of a
@@ -76,6 +77,17 @@ export interface VisionPlan {
   readonly skipped: ReadonlyMap<string, SupportAiImageSkipReason>;
   /** The customer's latest message, when it is an image; null otherwise. */
   readonly latestInboundImageId: string | null;
+}
+
+/**
+ * An unviewable image warrants a text question only with a standalone technical caption.
+ * Mixed or ambiguous captions keep the normal handoff. No claim is made about the pixels.
+ */
+export function isStandaloneScreenshotErrorCaption(text: string | null): boolean {
+  if (text === null || text.length > 120) return false;
+  return /^(?:اتصال برقرار نمیشود|وصل نمیش(?:ه|ود)|خطای برنامه|ارور برنامه|برنامه خطا میدهد|app error|cannot connect|connection error)[.!]?$/u.test(
+    normalizePersian(text).replace(/\s+/gu, ' ').trim(),
+  );
 }
 
 /** An explicit reference to an earlier screenshot requires seeing it again. */

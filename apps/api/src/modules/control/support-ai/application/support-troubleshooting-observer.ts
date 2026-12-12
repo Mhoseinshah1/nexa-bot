@@ -109,6 +109,16 @@ export class SupportTroubleshootingObserver {
     return tx === undefined ? this.deps.uow.run(scope, match) : match(tx);
   }
 
+  async allowsCustomerErrorTextQuestion(
+    scope: ScopeContext,
+    tx?: TransactionScope,
+  ): Promise<boolean> {
+    if (isSystemContext(scope)) return false;
+    const enabled = async (current: TransactionScope) =>
+      (await this.deps.repository.lockLiveMode?.(scope, current, tx !== undefined)) != null;
+    return tx === undefined ? this.deps.uow.run(scope, enabled) : enabled(tx);
+  }
+
   async technicalFollowup(
     scope: ScopeContext,
     thread: TroubleshootingThread,

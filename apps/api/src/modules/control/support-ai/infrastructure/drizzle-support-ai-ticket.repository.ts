@@ -106,6 +106,7 @@ export interface SupportAiTicketLine {
   readonly senderType: 'CUSTOMER' | 'ADMIN' | 'SYSTEM' | 'AI';
   readonly body: string | null;
   readonly hasAttachment: boolean;
+  readonly hasPhoto: boolean;
   readonly createdAt: Date;
 }
 
@@ -458,6 +459,7 @@ export class DrizzleSupportAiTicketRepository {
       senderType: row.senderType as SupportAiTicketLine['senderType'],
       body: row.body,
       hasAttachment: row.attachmentKind !== null,
+      hasPhoto: row.attachmentKind === 'PHOTO',
       createdAt: row.createdAt,
     }));
   }

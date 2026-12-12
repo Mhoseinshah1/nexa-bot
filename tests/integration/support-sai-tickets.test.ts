@@ -1235,6 +1235,48 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     expect((await hold(opened.ticket.id))?.state).toBe('HANDOFF_REQUIRED');
   });
 
+  it.each([
+    ['PHOTO', 'اتصال برقرار نمی‌شود', true, true, true],
+    ['PHOTO', 'اتصال برقرار نمی‌شود', true, false, false],
+    ['PHOTO', 'اتصال برقرار نمی‌شود', false, true, false],
+    ['PHOTO', 'خطای برنامه و پولم کم شد', true, true, false],
+    ['DOCUMENT', 'اتصال برقرار نمی‌شود', true, true, false],
+  ] as const)(
+    'handles an unseen Ticket attachment without sending pixels (%s, %s, tools %s, live %s)',
+    async (kind, text, actions, live, clarify) => {
+      await enable();
+      if (live) {
+        await setSetting('support.ai.troubleshooting_state', 'ON');
+        await setSetting('support.ai.troubleshooting_dispatch_checks', true);
+      }
+      tools = { ...tools, actions };
+      const { ticket } = await ctx.container.tickets.openByCustomer(tenantA, system(), {
+        customerId: customerId as never,
+        botInstanceId: BOT as never,
+        categoryId,
+        text,
+        file: {
+          kind,
+          fileId: 'private-test-file',
+          fileUniqueId: 'unique-test-file',
+          mimeType: 'image/jpeg',
+          fileName: kind === 'DOCUMENT' ? 'test.jpg' : null,
+          fileSize: 100n,
+        },
+        idempotencyKey: key('open-unseen-attachment'),
+      });
+      await tick();
+      expect(calls).toBe(0);
+      expect(await outcomes(ticket.id)).toEqual([clarify ? 'sent_clarifying' : 'guard_content']);
+      if (clarify) {
+        expect((await aiMessages(ticket.id))[0]?.body).toContain('متن دقیق خطایی');
+      } else {
+        expect(await aiMessages(ticket.id)).toEqual([]);
+        expect((await hold(ticket.id))?.state).toBe('HANDOFF_REQUIRED');
+      }
+    },
+  );
+
   // --- the guards and the validator, the SAME ones -----------------------------------------
 
   it('a topic off the allowlist hands off (soft), nothing is sent', async () => {

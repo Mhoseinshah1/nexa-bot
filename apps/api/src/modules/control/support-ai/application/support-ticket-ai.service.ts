@@ -126,6 +126,7 @@ import {
   type AutoGuardFacts,
 } from './support-auto-reply.service.js';
 import { SupportToolPreparer, type PreparedTool } from './support-tool-preparer.js';
+import { isStandaloneScreenshotErrorCaption } from '../domain/vision.js';
 import { SUPPORT_AI_TICKETS_ENABLED_KEY } from './support-ticket-ai.trigger.js';
 import type { SupportTroubleshootingObserver } from './support-troubleshooting-observer.js';
 import type { AutoResumePolicy } from '../../../commerce/business-chats/application/ports.js';
@@ -146,7 +147,9 @@ export interface SupportTicketAiServiceDeps {
     SupportTroubleshootingObserver,
     'observe' | 'matchesFailedAdvice' | 'replyStillCurrent' | 'priorReplyMayHaveArrived'
   > &
-    Partial<Pick<SupportTroubleshootingObserver, 'technicalFollowup'>>;
+    Partial<
+      Pick<SupportTroubleshootingObserver, 'technicalFollowup' | 'allowsCustomerErrorTextQuestion'>
+    >;
   readonly tickets: Pick<
     DrizzleSupportAiTicketRepository,
     | 'ticket'
@@ -284,8 +287,14 @@ export class SupportTicketAiService {
     const triggerText = newest.body;
     const context = await this.deps.context.build(scope, ticket.customerId, { transcript });
     const tools = await this.toolSettings(scope);
-    // 2b. Preflight: a customer's own readable text, not blocked, the loop guard has room. A
-    // file cannot be read (no vision in tickets): fail closed to a person.
+    // A native photo with an unambiguous technical caption may receive the deterministic
+    // error-text question. All other unreadable attachments retain the existing handoff.
+    const screenshotTextQuestion =
+      tools.actions &&
+      context.linked &&
+      newest.hasPhoto &&
+      isStandaloneScreenshotErrorCaption(triggerText) &&
+      (await this.deps.troubleshooting?.allowsCustomerErrorTextQuestion?.(scope)) === true;
     const epochJobs = await this.deps.tickets.epochJobs(scope, {
       ticketId: ticket.id,
       epoch: job.epoch,
@@ -298,6 +307,8 @@ export class SupportTicketAiService {
       context.flags.customerBlocked,
       newest,
       now,
+      undefined,
+      screenshotTextQuestion,
     );
     if (!preflight.pass) return this.handOff(scope, job, preflight, null, null);
 
@@ -332,6 +343,35 @@ export class SupportTicketAiService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
+    if (screenshotTextQuestion) {
+      const prepared = await this.preparer.prepareTroubleshootingReply(
+        scope,
+        'ERROR_TEXT',
+        null,
+        true,
+      );
+      return prepared === null
+        ? this.handOff(scope, job, failVerdict('content', 'UNSUPPORTED_CONTENT'), null, null)
+        : this.reply(
+            scope,
+            job,
+            ticket,
+            prepared.decision,
+            null,
+            { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+            since,
+            prepared.decision.replyText,
+            null,
+            [],
+            false,
+            undefined,
+            undefined,
+            false,
+            undefined,
+            undefined,
+            true,
+          );
+    }
     if (
       tools.actions &&
       tools.paymentSelection === true &&
@@ -882,6 +922,7 @@ export class SupportTicketAiService {
     trigger: SupportAiTicketLine,
     now: Date,
     tx?: unknown,
+    screenshotTextQuestion = false,
   ): Promise<AutoVerdict> {
     const [epochJobs, inWindow] = await Promise.all([
       this.deps.tickets.epochJobs(scope, { ticketId: ticket.id, epoch: job.epoch }, tx),
@@ -899,8 +940,14 @@ export class SupportTicketAiService {
     return autoPreflight({
       trigger: {
         origin: 'INBOUND',
-        // A file in the message cannot be read here: not 'TEXT', so it fails the content guard.
-        kind: trigger.hasAttachment ? 'OTHER' : 'TEXT',
+        kind:
+          trigger.hasPhoto &&
+          screenshotTextQuestion &&
+          isStandaloneScreenshotErrorCaption(trigger.body)
+            ? 'PHOTO'
+            : trigger.hasAttachment
+              ? 'OTHER'
+              : 'TEXT',
         text: trigger.body,
         deleted: false,
       },
@@ -1010,6 +1057,7 @@ export class SupportTicketAiService {
     paymentChoiceSelection = false,
     diagnosis?: TroubleshootingDispatchProof,
     knowledgeCited?: readonly SupportKnowledgeRevisionRef[] | null,
+    screenshotTextQuestion = false,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
       const { config } = await this.deps.configs.get(scope, tx);
@@ -1073,6 +1121,10 @@ export class SupportTicketAiService {
               trigger,
               now,
               tx,
+              screenshotTextQuestion &&
+                tools.actions &&
+                (await this.deps.troubleshooting?.allowsCustomerErrorTextQuestion?.(scope, tx)) ===
+                  true,
             );
       const epochJobs = await this.deps.tickets.epochJobs(
         scope,

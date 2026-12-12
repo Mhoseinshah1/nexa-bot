@@ -91,7 +91,12 @@ import {
   type AutoContextFlags,
   type AutoVerdict,
 } from '../domain/auto-reply-guards.js';
-import { currentVisionEpisode, planVision, refersToPriorSupportImage } from '../domain/vision.js';
+import {
+  currentVisionEpisode,
+  planVision,
+  refersToPriorSupportImage,
+  isStandaloneScreenshotErrorCaption,
+} from '../domain/vision.js';
 import {
   outputPolicyRegenerationNote,
   REPEATED_ADVICE_REGENERATE_NOTE,
@@ -437,7 +442,9 @@ export interface SupportAutoReplyServiceDeps {
     SupportTroubleshootingObserver,
     'observe' | 'matchesFailedAdvice' | 'replyStillCurrent' | 'priorReplyMayHaveArrived'
   > &
-    Partial<Pick<SupportTroubleshootingObserver, 'technicalFollowup'>>;
+    Partial<
+      Pick<SupportTroubleshootingObserver, 'technicalFollowup' | 'allowsCustomerErrorTextQuestion'>
+    >;
   readonly jobs: Pick<
     DrizzleSupportAiJobRepository,
     | 'finishAuto'
@@ -1053,6 +1060,33 @@ export class SupportAutoReplyService {
     }
     const unseen = autoImageGuard({ required, loaded: new Set(loaded.keys()) });
     if (!unseen.pass) {
+      if (
+        tools.actions &&
+        context.linked &&
+        trigger?.kind === 'PHOTO' &&
+        isStandaloneScreenshotErrorCaption(trigger.text) &&
+        (await this.deps.troubleshooting?.allowsCustomerErrorTextQuestion?.(scope)) === true
+      ) {
+        const prepared = await this.preparer.prepareTroubleshootingReply(
+          scope,
+          'ERROR_TEXT',
+          null,
+          false,
+        );
+        if (prepared !== null) {
+          return this.enqueue(
+            scope,
+            job,
+            prepared.decision,
+            null,
+            { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+            since,
+            this.imageWriter(scope, job.id, skipped, loaded, () => 'NOT_ANSWERED'),
+            [],
+            { link: null, citedLabels: [], screenshotTextQuestion: true },
+          );
+        }
+      }
       return this.handOff(
         scope,
         job,
@@ -1798,6 +1832,7 @@ export class SupportAutoReplyService {
       readonly message?: ComposedMessage;
       readonly tool?: PreparedTool;
       readonly followupInvite?: boolean;
+      readonly screenshotTextQuestion?: boolean;
       readonly diagnosis?: TroubleshootingDispatchProof;
       readonly paymentChoiceSelection?: boolean;
       readonly knowledgeStillCurrent?: (tx: TransactionScope) => Promise<boolean>;
@@ -1864,6 +1899,16 @@ export class SupportAutoReplyService {
           now,
           tx,
         );
+      }
+      if (extra.screenshotTextQuestion === true) {
+        if (
+          !tools.actions ||
+          (await this.deps.troubleshooting?.allowsCustomerErrorTextQuestion?.(scope, tx)) !== true
+        )
+          return this.finish(scope, job, 'dropped_mode', now, tx);
+        if (trigger?.kind !== 'PHOTO' || !isStandaloneScreenshotErrorCaption(trigger.text)) {
+          return this.finish(scope, job, 'dropped_state', now, tx);
+        }
       }
       if (extra.followupInvite === true) {
         if (tools.followupInvite !== true) return this.finish(scope, job, 'dropped_mode', now, tx);

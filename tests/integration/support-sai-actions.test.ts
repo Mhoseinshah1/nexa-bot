@@ -615,6 +615,42 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     expect(transport.sent).toEqual([{ chatId: CUSTOMER, text: reply.replyText, buttons: null }]);
   });
 
+  it.each([
+    ['خطای برنامه', true, true, 'sent_clarifying'],
+    ['خطای برنامه', true, false, 'guard_content'],
+    ['خطای برنامه', false, true, 'guard_content'],
+    ['خطای برنامه و پولم کم شد', true, true, 'sent_payment_ask'],
+  ] as const)(
+    'handles an unseen Business screenshot without sending pixels (%s, tools %s, live %s)',
+    async (text, actions, live, outcome) => {
+      tools = { ...tools, actions };
+      if (live) {
+        for (const [settingKey, value] of [
+          ['support.ai.troubleshooting_state', 'ON'],
+          ['support.ai.troubleshooting_dispatch_checks', true],
+        ] as const) {
+          await ctx.container.settingsService.set(tenantA, owner, {
+            key: settingKey,
+            value,
+            expectedVersion: null,
+            idempotencyKey: key('screenshot-text-gate'),
+          });
+        }
+      }
+      const seen = await record(message({ kind: 'PHOTO', text }));
+      await tick();
+      expect(calls).toBe(0);
+      expect(imageLoads).toEqual([]);
+      expect(await outcomes(seen.conversationId)).toEqual([outcome]);
+      await deliver();
+      if (outcome === 'sent_clarifying') {
+        expect(transport.sent[0]?.text).toContain('متن دقیق خطایی');
+      } else {
+        expect(transport.sent.every(({ text }) => !text.includes('متن دقیق خطایی'))).toBe(true);
+      }
+    },
+  );
+
   // --- get_subscription_link ----------------------------------------------------------------
 
   it.each([
