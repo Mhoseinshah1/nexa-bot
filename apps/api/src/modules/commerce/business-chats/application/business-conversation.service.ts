@@ -1,4 +1,6 @@
 import {
+  classifyTicketReply,
+  foldCustomerText,
   BUSINESS_CHAT_DETAIL_MESSAGES,
   BUSINESS_CHAT_RESUME_ALL_LIMIT,
   BUSINESS_MESSAGE_SENDER_ORIGINS,
@@ -298,10 +300,24 @@ export class BusinessConversationService {
         }
 
         if (inserted && !input.edited && (origin === 'INBOUND' || origin === 'HUMAN')) {
+          const explicitlyConfirmed =
+            origin === 'INBOUND' &&
+            message.kind === 'TEXT' &&
+            classifyTicketReply({ text: message.text, hasAttachment: false }).intent ===
+              'CONFIRMED_RESOLUTION';
+          const explicitlySameIssue =
+            origin === 'INBOUND' &&
+            message.kind === 'TEXT' &&
+            message.text !== null &&
+            message.text.length <= 120 &&
+            /^(?:(?:همون|همان|این) مشکل دوباره برگشت|مشکل قبلی دوباره پیش اومد|the same issue is back)[.!]?$/u.test(
+              foldCustomerText(message.text).trim(),
+            );
           await this.deps.messages.stampAnalyticsControlEpoch(
             scope,
             conversation.id,
             message.messageId,
+            { explicitlyConfirmed, explicitlySameIssue },
             tx,
           );
         }

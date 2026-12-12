@@ -2413,10 +2413,17 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   // --- buttons and their binding ----------------------------------------------------------
 
   /** A delivered AI message of this chat, and the tap on it, as Telegram would send it. */
-  async function deliveredReply() {
+  async function deliveredReply(technical = false) {
     const service = await liveService();
     showServices({ alias: 'S1', id: service.id, username: service.username });
-    const id = await turn('لینکمو بفرست', link('S1'));
+    const id = technical
+      ? await turn('چرا اتصال برقرار نمی‌شود؟', {
+          ...reply,
+          topic: 'CONNECTION_TROUBLESHOOTING',
+          factRefs: [],
+          replyText: 'لطفاً نسخه برنامه را بگویید.',
+        })
+      : await turn('لینکمو بفرست', link('S1'));
     await deliver();
     const [row] = (
       await db().execute(
@@ -2492,36 +2499,135 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     ).toEqual([{ feedback: 'UP', feedback_at: null }]);
   });
 
-  it('uses a native resolution vote only after maturity and with no earlier follow-up', async () => {
-    const { id, rowId, tap } = await deliveredReply();
-    expect(await tap('yes')).toBe('FEEDBACK_UP');
-    const [voted] = (
+  it.each([
+    ['الان درست شد', true],
+    ['رسید', false],
+  ] as const)(
+    'requires an explicit native textual resolution after an accepted reply (%s)',
+    async (text, explicit) => {
+      const { id, rowId } = await deliveredReply(true);
+      const confirmation = message({ text });
+      await record(confirmation);
+      const evidence = await db().execute(sql`
+      SELECT analytics_text_confirmation
+      FROM business_messages WHERE conversation_id = ${id}
+        AND telegram_message_id = ${confirmation.messageId}
+    `);
+      expect(evidence.rows).toEqual([{ analytics_text_confirmation: explicit ? true : null }]);
       await db().execute(sql`
+      UPDATE business_messages SET sent_at = sent_at - interval '4 days' WHERE conversation_id = ${id}
+    `);
+      await db().execute(sql`
+      UPDATE business_outbound_messages SET resolved_at = resolved_at - interval '4 days' WHERE id = ${rowId}
+    `);
+      const window = { start: new Date(Date.now() - 7 * 86_400_000), end: new Date() };
+      const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+      const counts = async () => (await reader.read(tenantA, window)).businessOutcomes?.counts;
+      expect(await counts()).toContainEqual({
+        outcome: 'CONFIRMED_RESOLVED_AI',
+        count: explicit ? 1 : 0,
+      });
+      if (!explicit) return;
+      await ctx.container.businessConversations.recordMessage(scopeA, system(), {
+        idempotencyKey: key('analytics-confirmation-edit'),
+        botInstanceId: BOT,
+        message: { ...confirmation, text: 'باز قطع شد', editedAt: new Date() },
+        edited: true,
+      });
+      expect(await counts()).toContainEqual({ outcome: 'CONFIRMED_RESOLVED_AI', count: 0 });
+    },
+  );
+
+  it.each(['payment-review', 'unreviewed-receipt', 'unfulfilled-sale'] as const)(
+    'does not stamp textual resolution while an authoritative commerce blocker remains (%s)',
+    async (blocker) => {
+      const { id } = await deliveredReply(true);
+      if (blocker === 'unfulfilled-sale') {
+        await fixtures.order({ customerId, panelId, state: 'PAID' });
+      } else {
+        const paymentId = await payment({
+          state: 'PENDING',
+          code: 'TRV56789',
+          signalled: blocker === 'payment-review',
+        });
+        if (blocker === 'unreviewed-receipt') {
+          await db().execute(sql`
+          INSERT INTO payment_receipts
+            (id, tenant_id, bot_instance_id, customer_id, payment_id, kind, file_id, file_unique_id)
+          VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${BOT}, ${customerId},
+            ${paymentId}, 'PHOTO', 'synthetic-receipt', 'synthetic-receipt')
+        `);
+        }
+      }
+      const text = message({ text: 'الان درست شد' });
+      await record(text);
+      expect(
+        (
+          await db().execute(sql`
+      SELECT analytics_text_confirmation FROM business_messages
+      WHERE conversation_id = ${id} AND telegram_message_id = ${text.messageId}
+    `)
+        ).rows,
+      ).toEqual([{ analytics_text_confirmation: null }]);
+    },
+  );
+
+  it.each([
+    ['یه سوال دیگه دارم', false],
+    ['همون مشکل دوباره برگشت', true],
+  ] as const)(
+    'uses a native resolution vote after maturity and requires explicit same-issue evidence (%s)',
+    async (text, sameIssue) => {
+      const { id, rowId, tap } = await deliveredReply();
+      expect(await tap('yes')).toBe('FEEDBACK_UP');
+      const [voted] = (
+        await db().execute(sql`
       SELECT feedback_at IS NOT NULL AND feedback_at >= resolved_at AS stamped
       FROM business_outbound_messages WHERE id = ${rowId}
     `)
-    ).rows;
-    expect(voted).toEqual({ stamped: true });
-    const window = { start: new Date(Date.now() - 7 * 86_400_000), end: new Date() };
-    const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
-    const counts = async () => (await reader.read(tenantA, window)).businessOutcomes?.counts;
-    expect(await counts()).toContainEqual({ outcome: 'POSITIVE_FEEDBACK_ONLY', count: 1 });
-    // Age the delivered reply and its original native feedback together.
-    await db().execute(sql`
+      ).rows;
+      expect(voted).toEqual({ stamped: true });
+      const window = { start: new Date(Date.now() - 7 * 86_400_000), end: new Date() };
+      const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+      const counts = async () => (await reader.read(tenantA, window)).businessOutcomes?.counts;
+      expect(await counts()).toContainEqual({ outcome: 'POSITIVE_FEEDBACK_ONLY', count: 1 });
+      // Age the delivered reply and its original native feedback together.
+      await db().execute(sql`
       UPDATE business_messages SET sent_at = sent_at - interval '4 days' WHERE conversation_id = ${id}
     `);
-    await db().execute(sql`
+      await db().execute(sql`
       UPDATE business_outbound_messages SET resolved_at = resolved_at - interval '4 days',
         feedback_at = feedback_at - interval '4 days'
       WHERE id = ${rowId}
     `);
-    expect(await counts()).toContainEqual({ outcome: 'CONFIRMED_RESOLVED_AI', count: 1 });
-    await record(
-      message({ text: 'یه سوال دیگه دارم', sentAt: new Date(Date.now() - 2 * 86_400_000) }),
-    );
-    expect(await counts()).toContainEqual({ outcome: 'CONFIRMED_RESOLVED_AI', count: 0 });
-    expect(await counts()).toContainEqual({ outcome: 'POSITIVE_FEEDBACK_ONLY', count: 1 });
-  });
+      expect(await counts()).toContainEqual({ outcome: 'CONFIRMED_RESOLVED_AI', count: 1 });
+      await record(message({ text, sentAt: new Date(Date.now() - 2 * 86_400_000) }));
+      expect(await counts()).toContainEqual({ outcome: 'CONFIRMED_RESOLVED_AI', count: 0 });
+      expect(await counts()).toContainEqual({ outcome: 'REOPENED', count: sameIssue ? 1 : 0 });
+      expect(await counts()).toContainEqual({
+        outcome: 'POSITIVE_FEEDBACK_ONLY',
+        count: sameIssue ? 0 : 1,
+      });
+      if (sameIssue) {
+        await db().execute(sql`
+        UPDATE tenants SET display_timezone =
+          CASE WHEN extract(hour FROM now() AT TIME ZONE 'UTC') = 0 THEN 'Pacific/Auckland' ELSE 'UTC' END
+        WHERE id = ${SEED_IDS.tenantA}
+      `);
+        await ctx.container.uow.run(scopeA, (tx) => refreshSupportSessionOutcomes(scopeA, tx));
+        const rows = (
+          await db().execute(sql`
+        SELECT session_key, outcome, reopened_from FROM support_session_outcomes
+        WHERE tenant_id = ${SEED_IDS.tenantA} AND channel = 'BUSINESS'
+        ORDER BY opened_at
+      `)
+        ).rows;
+        expect(rows).toHaveLength(2);
+        expect(rows[0]?.outcome).toBe('REOPENED');
+        expect(rows[1]?.reopened_from).toBe(rows[0]?.session_key);
+      }
+    },
+  );
 
   it('«👤 پشتیبان انسانی»: a HARD handoff on tap', async () => {
     const { id, tap } = await deliveredReply();

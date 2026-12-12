@@ -14,7 +14,11 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
-import { BUSINESS_ESCALATION_SUMMARY_MAX, businessOutboundButtonsSchema } from '@nexa/contracts';
+import {
+  BUSINESS_ESCALATION_SUMMARY_MAX,
+  SERVICE_REFUND_REQUEST_ATTENTION_STATES,
+  businessOutboundButtonsSchema,
+} from '@nexa/contracts';
 import type {
   BusinessBotRight,
   BusinessConversationState,
@@ -37,6 +41,13 @@ import {
   businessMessages,
   businessOutboundMessages,
   customers,
+  orders,
+  payments,
+  refunds,
+  serviceRefundRequests,
+  services,
+  tickets,
+  provisioningOperations,
   supportAiImageAttempts,
   telegramBusinessConnections,
   tenants,
@@ -60,6 +71,8 @@ import type {
 } from '../application/ports.js';
 import type { BusinessPhotoReference } from '../domain/telegram-business.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import { underReviewCondition } from '../../support-context/infrastructure/drizzle-support-context.reader.js';
+import { receiptReviewCondition } from '../../payments/infrastructure/payment-ops-queue-sql.js';
 
 /**
  * TB2 persistence: conversations, the bounded transcript and the outbound lane, plus the one
@@ -517,12 +530,60 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
     scope: ScopeContext,
     conversationId: string,
     telegramMessageId: number,
+    evidence: { readonly explicitlyConfirmed: boolean; readonly explicitlySameIssue: boolean },
     tx: unknown,
   ): Promise<void> {
     const tenantId = requireTenantId(scope);
     await executorOf(this.db, tx)
       .update(businessMessages)
-      .set({ analyticsControlEpoch: sql`${businessConversations.controlEpoch}` })
+      .set({
+        analyticsControlEpoch: sql`${businessConversations.controlEpoch}`,
+        analyticsTextConfirmation: evidence.explicitlyConfirmed
+          ? sql`CASE WHEN ${businessConversations.customerId} IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM ${tickets} WHERE ${tickets.tenantId} = ${tenantId}
+                AND ${tickets.customerId} = ${businessConversations.customerId}
+                AND ${tickets.status} <> 'CLOSED'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM ${payments} WHERE ${payments.tenantId} = ${tenantId}
+                AND ${payments.customerId} = ${businessConversations.customerId}
+                AND (${underReviewCondition()} OR ${receiptReviewCondition()})
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM ${refunds} WHERE ${refunds.tenantId} = ${tenantId}
+                AND ${refunds.customerId} = ${businessConversations.customerId}
+                AND ${refunds.state} IN ('REQUESTED', 'AWAITING_EXTERNAL')
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM ${serviceRefundRequests} WHERE ${serviceRefundRequests.tenantId} = ${tenantId}
+                AND ${serviceRefundRequests.customerId} = ${businessConversations.customerId}
+                AND ${inArray(serviceRefundRequests.state, SERVICE_REFUND_REQUEST_ATTENTION_STATES)}
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM ${orders} WHERE ${orders.tenantId} = ${tenantId}
+                AND ${orders.customerId} = ${businessConversations.customerId}
+                AND ${orders.state} = 'PAID' AND ${orders.purpose} = 'NEW_SERVICE'
+                AND NOT EXISTS (
+                  SELECT 1 FROM ${services} WHERE ${services.tenantId} = ${tenantId}
+                    AND ${services.customerId} = ${businessConversations.customerId}
+                    AND ${services.orderId} = ${orders.id}
+                )
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM ${services} WHERE ${services.tenantId} = ${tenantId}
+                AND ${services.customerId} = ${businessConversations.customerId}
+                AND (${services.state} IN ('PENDING_PROVISION', 'UNRECONCILED') OR EXISTS (
+                  SELECT 1 FROM ${provisioningOperations}
+                  WHERE ${provisioningOperations.tenantId} = ${tenantId}
+                    AND ${provisioningOperations.serviceId} = ${services.id}
+                    AND ${provisioningOperations.state} IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')
+                    AND ${provisioningOperations.type} IN ('PROVISION', 'RENEW', 'CHANGE_LOCATION', 'ADD_TRAFFIC', 'ADD_TIME', 'ADD_DEVICES')
+                ))
+            ) THEN TRUE END`
+          : null,
+        analyticsSameIssueReturn: evidence.explicitlySameIssue ? true : null,
+      })
       .from(businessConversations)
       .where(
         and(
@@ -595,6 +656,8 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
         text: sql`CASE WHEN ${businessMessages.textPurgedAt} IS NULL THEN ${input.text}::text ELSE NULL END`,
         contentVersion: sql`${businessMessages.contentVersion} + 1`,
         editedAt: input.editedAt,
+        analyticsTextConfirmation: null,
+        analyticsSameIssueReturn: null,
         // TB6: an edit can replace a photo's media; only a PHOTO row ever holds a reference, and
         // a row retention already purged gets none back — the reference is the customer's
         // content exactly as the text is (PR #201 review, S2).

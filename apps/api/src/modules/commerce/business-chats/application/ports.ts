@@ -372,6 +372,7 @@ export interface BusinessMessageRepository {
     scope: ScopeContext,
     conversationId: string,
     telegramMessageId: number,
+    evidence: { readonly explicitlyConfirmed: boolean; readonly explicitlySameIssue: boolean },
     tx: unknown,
   ): Promise<void>;
 

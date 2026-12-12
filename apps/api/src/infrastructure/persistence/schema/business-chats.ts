@@ -433,6 +433,9 @@ export const businessMessages = pgTable(
     contentVersion: integer('content_version').notNull().default(1),
     /** Control at local ingress after any transition. Null for historical or first-seen edits. */
     analyticsControlEpoch: integer('analytics_control_epoch'),
+    /** Native unedited, standalone resolution intent. The report verifies the preceding answer. */
+    analyticsTextConfirmation: boolean('analytics_text_confirmation'),
+    analyticsSameIssueReturn: boolean('analytics_same_issue_return'),
     sentAt: timestamptz('sent_at').notNull(),
     editedAt: timestamptz('edited_at'),
     deletedAt: timestamptz('deleted_at'),

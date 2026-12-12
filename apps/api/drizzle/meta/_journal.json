@@ -2864,6 +2864,13 @@
       "when": 1797060546271,
       "tag": "0408_business_analytics_control_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 409,
+      "version": "7",
+      "when": 1797103376152,
+      "tag": "0409_business_textual_resolution_evidence",
+      "breakpoints": true
     }
   ]
 }
