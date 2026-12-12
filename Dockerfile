@@ -81,6 +81,14 @@ RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm build
 RUN pnpm --filter @nexa/api deploy --prod --legacy /deploy \
     && find /deploy/drizzle/meta -maxdepth 1 -type f -name '*_snapshot.json' -delete
 
+# Exercise the packaged native JPEG decoder on each build architecture with synthetic pixels.
+RUN node --input-type=module -e 'import { createRequire } from "node:module"; \
+  import { normalizeSupportJpeg } from "/deploy/dist/infrastructure/support-images/normalize-jpeg.js"; \
+  const sharp = createRequire("/deploy/package.json")("sharp"); \
+  const jpeg = await sharp({ create: { width: 128, height: 128, channels: 3, background: "#123" } }).jpeg().toBuffer(); \
+  const output = await normalizeSupportJpeg(jpeg); \
+  if (output.outcome !== "NORMALIZED") throw new Error("Packaged support JPEG decoder refused synthetic input");'
+
 
 # ---------------------------------------------------------------------------
 # Runtime: artefacts and production dependencies. Nothing else.

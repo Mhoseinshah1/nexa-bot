@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http';
+import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   SUPPORT_AI_DECISION_JSON_SCHEMA,
@@ -186,6 +187,9 @@ describe('fetching a customer image', () => {
   let streamed = 0;
 
   beforeAll(async () => {
+    const jpegScreenshot = await readFile(
+      new URL('../fixtures/support-images/synthetic-with-exif.jpg', import.meta.url),
+    );
     telegram = createServer((request, response) => {
       const url = request.url ?? '';
       requested.push(url);
@@ -232,6 +236,7 @@ describe('fetching a customer image', () => {
       response.writeHead(200, { 'content-type': 'application/octet-stream' });
       const localFixtures = {
         screenshot: SCREENSHOT_WITH_METADATA,
+        jpegScreenshot,
         truncated: SCREENSHOT.subarray(0, SCREENSHOT.length - 4),
         oversized: oversizedPixels,
         transparent: TRANSPARENT_SCREENSHOT,
@@ -351,6 +356,16 @@ describe('fetching a customer image', () => {
       outcome: 'SKIPPED',
       reason,
     });
+  });
+
+  it('normalizes native Telegram JPEG bytes into a fresh PNG', async () => {
+    const { images } = source({ fileId: 'jpegScreenshot', fileSize: null });
+    const load = await images.load(scopeA, { conversationId: 'conv-a', messageId: 'msg-a' });
+    expect(load).toMatchObject({ outcome: 'LOADED', image: { mediaType: 'image/png' } });
+    if (load.outcome !== 'LOADED') throw new Error('Expected canonical PNG only');
+    const bytes = Buffer.from(load.image.base64, 'base64');
+    expect(bytes.length).toBe(load.byteSize);
+    expect(bytes.includes('SYNTHETIC-EXIF-PRIVATE')).toBe(false);
   });
 
   it('ignores a declared image content type on unsupported bytes', async () => {

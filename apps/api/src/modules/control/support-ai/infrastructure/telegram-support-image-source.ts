@@ -21,6 +21,7 @@ import {
   PngDecodeError,
 } from '../../../../infrastructure/qr/png-codec.js';
 import { sniffSupportImage } from '../domain/vision.js';
+import { normalizeSupportJpeg } from '../../../../infrastructure/support-images/normalize-jpeg.js';
 
 /**
  * TB6 — a customer's photo, fetched for a model (program §28).
@@ -37,9 +38,9 @@ import { sniffSupportImage } from '../domain/vision.js';
  *   fetched with anybody's token.
  * - **The bound is `SUPPORT_AI_VISION_MAX_BYTES`**, and a declared size over it is refused
  *   before any network call.
- * - **Only a bounded PNG raster is prepared.** Decode uses the existing checked pixel and
- *   inflate limits. Re-encoding opaque pixels omits metadata. Other formats require a suitably
- *   bounded decoder. Telegram's declared type is ignored.
+ * - **Only a bounded PNG raster is prepared.** PNG uses checked inflate limits. JPEG uses
+ *   a separate limited decoder and produces a fresh PNG without metadata. Preparing pixels
+ *   does not authorize them for provider transfer. Telegram's declared type is ignored.
  * - **Nothing is logged and nothing is stored.** The URL holds the token; the outcome holds a
  *   closed reason and never the transport's text.
  */
@@ -108,7 +109,17 @@ export class TelegramSupportImageSource implements SupportImageSource {
     if (fetched.bytes.byteLength > SUPPORT_AI_VISION_MAX_BYTES) {
       return { outcome: 'SKIPPED', reason: 'TOO_LARGE' };
     }
-    if (sniffSupportImage(fetched.bytes) !== 'image/png') {
+    const format = sniffSupportImage(fetched.bytes);
+    if (format === 'image/jpeg') {
+      const normalized = await normalizeSupportJpeg(fetched.bytes);
+      if (normalized.outcome === 'SKIPPED') return normalized;
+      return {
+        outcome: 'LOADED',
+        image: { mediaType: 'image/png', base64: normalized.bytes.toString('base64') },
+        byteSize: normalized.bytes.length,
+      };
+    }
+    if (format !== 'image/png') {
       return { outcome: 'SKIPPED', reason: 'UNSUPPORTED_TYPE' };
     }
     let prepared: Uint8Array;
