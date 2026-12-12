@@ -791,6 +791,8 @@ export const supportAiConfigResponseSchema = z.object({
     // A v1.2.1 API replica can still serve the settings page during a rolling update.
     GOOGLE: supportAiCapabilityViewSchema.optional(),
   }),
+  /** Runtime permission to transfer customer images. Missing on older replicas; treat as false. */
+  customerImageTransferAvailable: z.boolean().optional(),
   /**
    * TB10: `support.ai_provider.unavailable` is open — the last chain call found no provider
    * that could answer, and none has answered since. Read from the operational log, which
