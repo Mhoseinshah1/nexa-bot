@@ -17,6 +17,7 @@ import {
   createDatabase,
   type DatabaseHandle,
 } from '../../../apps/api/src/infrastructure/persistence/database';
+import { withDatabaseScope } from '../../../apps/api/src/infrastructure/persistence/database-scope';
 import { runMigrations } from '../../../apps/api/src/infrastructure/persistence/migrate';
 import {
   expectedMigrations,
@@ -1387,13 +1388,15 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
 
   describe('across releases', () => {
     const olderName = `nexa_tarc_older_${randomBytes(4).toString('hex')}`;
+    const releasedName = `nexa_tarc_v170_${randomBytes(4).toString('hex')}`;
     const newerName = `nexa_tarc_newer_${randomBytes(4).toString('hex')}`;
     const olderTenant = '01900000-0000-7000-8000-0000000e0001';
     const newerTenant = '01900000-0000-7000-8000-0000000e0002';
+    const releasedTenant = '01900000-0000-7000-8000-0000000e0003';
     let newerFolder: string;
 
     afterAll(async () => {
-      for (const name of [olderName, newerName]) {
+      for (const name of [olderName, releasedName, newerName]) {
         await admin(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`).catch(() => undefined);
       }
     });
@@ -1509,6 +1512,45 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
           { purpose: 'bot_instance.token', tenantId: olderTenant, entityId: bot.id },
         ),
       ).toBe('123:hosted-token');
+    }, 600_000);
+
+    it('restores a sealed archive from the v1.7.0 schema without crossing tenant boundaries', async () => {
+      const expected = expectedMigrations(migrationsFolder());
+      // The tagged migration upgrade suite verifies this prefix against the published journal.
+      const released = expected.findIndex(
+        ({ tag }) => tag === '0377_support_ai_payment_dispatch_proof',
+      );
+      expect(released).toBeGreaterThanOrEqual(0);
+      const source = await sourceAt(releasedName, releasedTenant, released + 1, migrationsFolder());
+      expect(source.manifest.migrations).toMatchObject({
+        count: 378,
+        lastTag: '0377_support_ai_payment_dispatch_proof',
+      });
+      const service = restoreService(targetEngine(), target.app);
+      const restore = {
+        installationTenantId: SEED_IDS.tenantA,
+        actorAdminId: target.actor,
+        archivePath: source.archive,
+        password: PASSWORD,
+        mode: 'NEW' as const,
+      };
+      const dry = await service.restore({ ...restore, directory: join(root, 'v170-dry') });
+      expect(dry?.summary.head).toBe('OLDER');
+      expect(dry?.summary.counts['bot_instances']).toBe(1);
+      const applied = await service.restore({
+        ...restore,
+        directory: join(root, 'v170-apply'),
+        confirmRequestId: dry!.requestId,
+      });
+      expect(applied?.summary.counts['bot_instances']).toBe(1);
+      const readBot = (tenantId: string) =>
+        withDatabaseScope({ tenantId: tenantId as never, botInstanceId: null }, () =>
+          target.app.db.execute(sql`
+            SELECT tenant_id FROM bot_instances WHERE id = ${`${releasedTenant.slice(0, -4)}b001`}
+          `),
+        );
+      expect((await readBot(releasedTenant)).rows).toEqual([{ tenant_id: releasedTenant }]);
+      expect((await readBot(SEED_IDS.tenantA)).rows).toEqual([]);
     }, 600_000);
 
     it('an archive from a NEWER head is refused: «اول نکسای مقصد را به‌روز کنید»', async () => {
