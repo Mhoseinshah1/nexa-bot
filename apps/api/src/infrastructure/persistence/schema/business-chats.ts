@@ -431,6 +431,8 @@ export const businessMessages = pgTable(
     kind: text('kind').notNull(),
     text: text('text'),
     contentVersion: integer('content_version').notNull().default(1),
+    /** Control at local ingress after any transition. Null for historical or first-seen edits. */
+    analyticsControlEpoch: integer('analytics_control_epoch'),
     sentAt: timestamptz('sent_at').notNull(),
     editedAt: timestamptz('edited_at'),
     deletedAt: timestamptz('deleted_at'),
@@ -536,6 +538,7 @@ export const businessOutboundMessages = pgTable(
     buttons: jsonb('buttons'),
     /** Phase 4 PR-3: the customer's 👍 / 👎 under an automatic answer; the first tap wins. */
     feedback: text('feedback'),
+    feedbackAt: timestamptz('feedback_at'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
   },

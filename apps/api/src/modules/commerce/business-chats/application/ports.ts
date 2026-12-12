@@ -367,6 +367,14 @@ export interface BusinessMessageRepository {
     tx: unknown,
   ): Promise<boolean>;
 
+  /** Bind a native inbound or staff message to the conversation's final control epoch. */
+  stampAnalyticsControlEpoch(
+    scope: ScopeContext,
+    conversationId: string,
+    telegramMessageId: number,
+    tx: unknown,
+  ): Promise<void>;
+
   /** Same transaction as a newly inserted, authenticated inbound photo. */
   markPhotoIngress(
     scope: ScopeContext,
@@ -537,6 +545,7 @@ export interface BusinessOutboundRepository {
     feedback: BusinessOutboundFeedback,
     now: Date,
     tx: unknown,
+    resolutionEvidence?: boolean,
   ): Promise<boolean>;
 
   findByIdempotencyKey(

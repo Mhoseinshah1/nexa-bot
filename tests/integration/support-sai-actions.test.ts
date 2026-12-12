@@ -633,6 +633,24 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
         now: new Date(),
       }),
     );
+    const held = await c.businessConversations.takeOver(tenantA, owner, {
+      conversationId: id,
+      idempotencyKey: key('analytics-control-change'),
+    });
+    const [opening] = (
+      await db().execute<{ sent_at: string }>(sql`
+      SELECT sent_at::text AS sent_at FROM business_messages
+      WHERE tenant_id = ${SEED_IDS.tenantA} AND conversation_id = ${id} AND origin = 'INBOUND'
+    `)
+    ).rows;
+    expect(opening?.sent_at).toBeTypeOf('string');
+    // Telegram can report two native customer messages at exactly the same sent time.
+    await record(
+      message({
+        text: 'این پرسش را همکار پشتیبانی بررسی کند.',
+        sentAt: new Date(opening!.sent_at),
+      }),
+    );
     // Select a timezone where it is already past the midnight staggering window.
     await db().execute(sql`
       UPDATE tenants SET display_timezone =
@@ -645,14 +663,18 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       });
     await Promise.all([refresh(), refresh()]);
     const result = await db().execute(sql`
-      SELECT outcome.channel, outcome.ai_involved, watermark.observed_at::text AS as_of
+      SELECT outcome.channel, outcome.ai_involved, outcome.ended_at IS NOT NULL AS ended,
+        m.analytics_control_epoch AS epoch, watermark.observed_at::text AS as_of
       FROM support_session_outcomes outcome
       JOIN support_session_outcome_watermarks watermark USING (tenant_id)
       JOIN business_messages m ON m.tenant_id = outcome.tenant_id AND m.id::text = outcome.session_key
       WHERE m.conversation_id = ${id}
+      ORDER BY outcome.opened_at, m.telegram_message_id
     `);
-    expect(result.rows).toHaveLength(1);
-    expect(result.rows[0]).toMatchObject({ channel: 'BUSINESS', ai_involved: true });
+    expect(result.rows).toMatchObject([
+      { channel: 'BUSINESS', ai_involved: true, ended: true, epoch: held.controlEpoch - 1 },
+      { channel: 'BUSINESS', ai_involved: false, ended: false, epoch: held.controlEpoch },
+    ]);
     const asOf = String(result.rows[0]?.as_of);
     const start = new Date(Date.now() - 3_600_000).toISOString();
     await expect(
@@ -661,7 +683,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       ),
     ).resolves.toMatchObject({
       businessOutcomes: {
-        eligible: 1,
+        eligible: 2,
         recordedCost: {
           recordedCalls: 1,
           pricedCalls: 1,
@@ -2417,6 +2439,89 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       });
     return { id, rowId: row!.id, tap };
   }
+
+  it('keeps mature silence and a staff answer out of confirmed AI resolutions', async () => {
+    const { id } = await deliveredReply();
+    await ctx.container.businessConversations.takeOver(tenantA, owner, {
+      conversationId: id,
+      idempotencyKey: key('analytics-staff-answer'),
+    });
+    const first = new Date(Date.now() - 3_000);
+    await record(message({ text: 'یه سوال دیگه دارم', sentAt: first }));
+    await record(
+      message({
+        text: 'همکار پشتیبانی راهنمایی می‌کند.',
+        fromUserId: OWNER,
+        sentAt: new Date(first.getTime() + 1_000),
+      }),
+    );
+    // Leave the earlier native AI episode undisturbed for its observation window.
+    // The test advances both sessions with their real ordering preserved.
+    const recent = new Date(Date.now() - 4 * 86_400_000);
+    await db().execute(sql`
+      UPDATE business_messages SET sent_at = CASE
+        WHEN analytics_control_epoch = 0 THEN sent_at - interval '8 days'
+        ELSE sent_at - interval '4 days' END
+      WHERE conversation_id = ${id}
+    `);
+    await db().execute(sql`
+      UPDATE business_outbound_messages SET resolved_at = resolved_at - interval '8 days'
+      WHERE conversation_id = ${id} AND origin = 'AUTO'
+    `);
+    const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+    const window = { start: new Date(recent.getTime() - 6 * 86_400_000), end: new Date() };
+    const counts = (await reader.read(tenantA, window)).businessOutcomes?.counts;
+    expect(counts).toContainEqual({ outcome: 'INFERRED_RESOLVED', count: 1 });
+    expect(counts).toContainEqual({ outcome: 'HUMAN_RESOLVED', count: 1 });
+    expect(counts).toContainEqual({ outcome: 'CONFIRMED_RESOLVED_AI', count: 0 });
+  });
+
+  it('keeps stale previous-epoch thumbs-up as feedback without resolution evidence', async () => {
+    const { id, rowId, tap } = await deliveredReply();
+    await ctx.container.businessConversations.takeOver(tenantA, owner, {
+      conversationId: id,
+      idempotencyKey: key('analytics-stale-vote'),
+    });
+    expect(await tap('yes')).toBe('FEEDBACK_UP');
+    expect(
+      (
+        await db().execute(sql`
+      SELECT feedback, feedback_at FROM business_outbound_messages WHERE id = ${rowId}
+    `)
+      ).rows,
+    ).toEqual([{ feedback: 'UP', feedback_at: null }]);
+  });
+
+  it('uses a native resolution vote only after maturity and with no earlier follow-up', async () => {
+    const { id, rowId, tap } = await deliveredReply();
+    expect(await tap('yes')).toBe('FEEDBACK_UP');
+    const [voted] = (
+      await db().execute(sql`
+      SELECT feedback_at IS NOT NULL AND feedback_at >= resolved_at AS stamped
+      FROM business_outbound_messages WHERE id = ${rowId}
+    `)
+    ).rows;
+    expect(voted).toEqual({ stamped: true });
+    const window = { start: new Date(Date.now() - 7 * 86_400_000), end: new Date() };
+    const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+    const counts = async () => (await reader.read(tenantA, window)).businessOutcomes?.counts;
+    expect(await counts()).toContainEqual({ outcome: 'POSITIVE_FEEDBACK_ONLY', count: 1 });
+    // Age the delivered reply and its original native feedback together.
+    await db().execute(sql`
+      UPDATE business_messages SET sent_at = sent_at - interval '4 days' WHERE conversation_id = ${id}
+    `);
+    await db().execute(sql`
+      UPDATE business_outbound_messages SET resolved_at = resolved_at - interval '4 days',
+        feedback_at = feedback_at - interval '4 days'
+      WHERE id = ${rowId}
+    `);
+    expect(await counts()).toContainEqual({ outcome: 'CONFIRMED_RESOLVED_AI', count: 1 });
+    await record(
+      message({ text: 'یه سوال دیگه دارم', sentAt: new Date(Date.now() - 2 * 86_400_000) }),
+    );
+    expect(await counts()).toContainEqual({ outcome: 'CONFIRMED_RESOLVED_AI', count: 0 });
+    expect(await counts()).toContainEqual({ outcome: 'POSITIVE_FEEDBACK_ONLY', count: 1 });
+  });
 
   it('«👤 پشتیبان انسانی»: a HARD handoff on tap', async () => {
     const { id, tap } = await deliveredReply();

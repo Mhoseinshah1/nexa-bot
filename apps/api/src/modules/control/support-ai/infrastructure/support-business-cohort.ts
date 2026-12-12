@@ -74,7 +74,10 @@ export async function readBusinessCohort(
       ? sql``
       : sql`,
       s.opening_key::text AS session_key, s.opened_at::text AS opened_at,
-      CASE WHEN greatest(activity.last_customer, reply.accepted_at) +
+      CASE WHEN s.next_opened IS NOT NULL AND s.next_opened <= transaction_timestamp()
+        THEN least(s.next_opened, greatest(activity.last_customer, reply.accepted_at) +
+          ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second')::text
+      WHEN greatest(activity.last_customer, reply.accepted_at) +
           ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second' <= transaction_timestamp()
         THEN least(s.next_opened, greatest(activity.last_customer, reply.accepted_at) +
           ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second')::text
@@ -98,31 +101,41 @@ export async function readBusinessCohort(
         AND source.origin = 'INBOUND'
       WHERE j.tenant_id = ${tenantId}::uuid AND j.conversation_id = s.conversation_id
         AND (
-          (j.kind = 'AUTO_DECISION' AND source.sent_at >= s.opened_at AND source.sent_at < cutoff.until)
+          (j.kind = 'AUTO_DECISION'
+            AND (source.sent_at, source.telegram_message_id) >= (s.opened_at, s.opening_id)
+            AND (s.next_opened IS NULL OR (source.sent_at, source.telegram_message_id) < (s.next_opened, s.next_opening_id))
+            AND source.sent_at < least(${end}::timestamptz + interval '144 hours', transaction_timestamp())
+            AND (s.analytics_control_epoch IS NULL OR j.control_epoch = s.analytics_control_epoch))
           OR (j.kind = 'ASSIST_DRAFT' AND j.created_at >= s.opened_at AND j.created_at < cutoff.until)
         )
         AND r.created_at >= j.created_at AND r.created_at <= transaction_timestamp()
     ) cost ON true`;
   const { rows } = await q.execute<BusinessCohortRow>(sql`
     WITH ${citedReplies}inbound AS MATERIALIZED (
-      SELECT id, conversation_id, sent_at, telegram_message_id,
-             lag(sent_at) OVER (PARTITION BY conversation_id ORDER BY sent_at, telegram_message_id) AS prior
+      SELECT id, conversation_id, sent_at, telegram_message_id, analytics_control_epoch,
+             lag(sent_at) OVER ordered AS prior,
+             lag(analytics_control_epoch) OVER ordered AS prior_epoch
       FROM business_messages
       WHERE tenant_id = ${tenantId}::uuid AND origin = 'INBOUND' AND deleted_at IS NULL
         AND sent_at >= ${earliest} - ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second'
         AND sent_at < least(${end}::timestamptz + interval '144 hours', transaction_timestamp())
+      WINDOW ordered AS (PARTITION BY conversation_id ORDER BY sent_at, telegram_message_id)
     ), partitions AS (
-      SELECT id AS opening_key, conversation_id, sent_at AS opened_at, telegram_message_id AS opening_id,
+      SELECT id AS opening_key, conversation_id, sent_at AS opened_at, telegram_message_id AS opening_id, analytics_control_epoch,
              prior IS NULL AS first_observed,
-             lead(sent_at) OVER (PARTITION BY conversation_id ORDER BY sent_at, telegram_message_id) AS next_opened
+             lead(sent_at) OVER openings AS next_opened,
+             lead(telegram_message_id) OVER openings AS next_opening_id
       FROM inbound
       WHERE prior IS NULL OR sent_at - prior >= ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second'
+        OR analytics_control_epoch IS DISTINCT FROM prior_epoch
+      WINDOW openings AS (PARTITION BY conversation_id ORDER BY sent_at, telegram_message_id)
     ), classified AS (
     SELECT CASE
       WHEN s.first_observed AND EXISTS (
         SELECT 1 FROM business_messages prior
         WHERE prior.tenant_id = ${tenantId}::uuid AND prior.conversation_id = s.conversation_id
           AND prior.origin = 'INBOUND' AND prior.deleted_at IS NULL
+          AND prior.analytics_control_epoch IS NOT DISTINCT FROM s.analytics_control_epoch
           AND (prior.sent_at, prior.telegram_message_id) < (s.opened_at, s.opening_id)
           AND prior.sent_at > s.opened_at - ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second'
       ) THEN 'UNCLASSIFIED'
@@ -135,8 +148,67 @@ export async function readBusinessCohort(
         THEN CASE WHEN transaction_timestamp() - activity.last_customer >= interval '24 hours'
           THEN 'UNRESOLVED' ELSE 'NOT_YET_MATURE' END
       WHEN reply.accepted_feedback = 'DOWN' THEN 'UNRESOLVED'
+      WHEN reply.accepted_feedback = 'UP' AND s.analytics_control_epoch IS NOT NULL
+        AND reply.feedback_at >= reply.accepted_at AND reply.feedback_at < cutoff.until
+        AND reply.feedback_at + ${observationHours} * interval '1 hour'
+          <= least(transaction_timestamp(), ${end}::timestamptz + interval '144 hours')
+        AND (s.next_opened IS NULL OR s.next_opened > reply.feedback_at + ${observationHours} * interval '1 hour')
+        AND NOT EXISTS (
+          SELECT 1 FROM business_conversation_escalations later
+          WHERE later.tenant_id = ${tenantId}::uuid AND later.conversation_id = s.conversation_id
+            AND later.created_at >= s.opened_at
+            AND later.created_at <= reply.feedback_at + ${observationHours} * interval '1 hour'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM audit_logs transition
+          WHERE transition.tenant_id = ${tenantId}::uuid
+            AND transition.entity_type = 'BusinessConversation' AND transition.entity_id = s.conversation_id::text
+            AND transition.result = 'SUCCESS'
+            AND transition.action IN ('business_chat.takeover', 'business_chat.human_takeover')
+            AND transition.occurred_at > reply.feedback_at
+            AND transition.occurred_at <= reply.feedback_at + ${observationHours} * interval '1 hour'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM business_conversations c
+          JOIN tickets followup ON followup.tenant_id = c.tenant_id AND followup.customer_id = c.customer_id
+          WHERE c.tenant_id = ${tenantId}::uuid AND c.id = s.conversation_id
+            AND followup.created_at > reply.feedback_at
+            AND followup.created_at <= reply.feedback_at + ${observationHours} * interval '1 hour'
+        )
+        THEN CASE WHEN reply.any_human THEN 'CONFIRMED_RESOLVED_HUMAN' ELSE 'CONFIRMED_RESOLVED_AI' END
       WHEN reply.accepted_feedback = 'UP' THEN 'POSITIVE_FEEDBACK_ONLY'
       WHEN transaction_timestamp() - reply.accepted_at < ${observationHours} * interval '1 hour' THEN 'NOT_YET_MATURE'
+      WHEN s.analytics_control_epoch IS NOT NULL
+        AND reply.answered_by = 'HUMAN' AND handoff.handoff_at IS NULL
+        THEN 'HUMAN_RESOLVED'
+      WHEN s.analytics_control_epoch IS NOT NULL
+        AND reply.answered_by = 'AI' AND handoff.handoff_at IS NULL
+        AND reply.accepted_at + ${observationHours} * interval '1 hour'
+          <= ${end}::timestamptz + interval '144 hours'
+        AND (s.next_opened IS NULL OR s.next_opened > reply.accepted_at + ${observationHours} * interval '1 hour')
+        AND NOT EXISTS (
+          SELECT 1 FROM business_conversation_escalations later
+          WHERE later.tenant_id = ${tenantId}::uuid AND later.conversation_id = s.conversation_id
+            AND later.created_at >= s.opened_at
+            AND later.created_at <= reply.accepted_at + ${observationHours} * interval '1 hour'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM audit_logs transition
+          WHERE transition.tenant_id = ${tenantId}::uuid
+            AND transition.entity_type = 'BusinessConversation' AND transition.entity_id = s.conversation_id::text
+            AND transition.result = 'SUCCESS'
+            AND transition.action IN ('business_chat.takeover', 'business_chat.human_takeover')
+            AND transition.occurred_at > reply.accepted_at
+            AND transition.occurred_at <= reply.accepted_at + ${observationHours} * interval '1 hour'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM business_conversations c
+          JOIN tickets followup ON followup.tenant_id = c.tenant_id AND followup.customer_id = c.customer_id
+          WHERE c.tenant_id = ${tenantId}::uuid AND c.id = s.conversation_id
+            AND followup.created_at > reply.accepted_at
+            AND followup.created_at <= reply.accepted_at + ${observationHours} * interval '1 hour'
+        )
+        THEN 'INFERRED_RESOLVED'
       ELSE 'UNCLASSIFIED'
     END AS outcome${metrics}
     FROM partitions s
@@ -146,17 +218,24 @@ export async function readBusinessCohort(
     CROSS JOIN LATERAL (
       SELECT m.sent_at AS last_customer, m.telegram_message_id AS telegram_id FROM business_messages m
       WHERE m.tenant_id = ${tenantId}::uuid AND m.conversation_id = s.conversation_id
-        AND m.origin = 'INBOUND' AND m.deleted_at IS NULL AND m.sent_at >= s.opened_at
-        AND m.sent_at < cutoff.until
+        AND m.origin = 'INBOUND' AND m.deleted_at IS NULL
+        AND (m.sent_at, m.telegram_message_id) >= (s.opened_at, s.opening_id)
+        AND m.sent_at < least(${end}::timestamptz + interval '144 hours', transaction_timestamp())
+        AND (s.next_opened IS NULL OR (m.sent_at, m.telegram_message_id) < (s.next_opened, s.next_opening_id))
       ORDER BY m.sent_at DESC, m.telegram_message_id DESC LIMIT 1
     ) activity
     LEFT JOIN LATERAL (
       SELECT max(e.created_at) AS handoff_at FROM business_conversation_escalations e
       WHERE e.tenant_id = ${tenantId}::uuid AND e.conversation_id = s.conversation_id
         AND e.created_at >= s.opened_at AND e.created_at < cutoff.until
+        -- A handoff is persisted against the epoch it enters, including a terminal
+        -- handoff that has not yet been followed by another inbound opening.
+        AND (s.analytics_control_epoch IS NULL OR e.control_epoch = s.analytics_control_epoch
+          OR e.control_epoch::bigint = s.analytics_control_epoch::bigint + 1)
     ) handoff ON true
     LEFT JOIN LATERAL (
       SELECT candidate.accepted_at, candidate.accepted_feedback, candidate.answered_by, candidate.telegram_id,
+             candidate.feedback_at,
              bool_or(candidate.answered_by = 'AI') OVER () AS any_ai,
              bool_or(candidate.answered_by = 'HUMAN') OVER () AS any_human
       FROM (
@@ -165,11 +244,13 @@ export async function readBusinessCohort(
                  o.buttons @> jsonb_build_array(jsonb_build_array(jsonb_build_object('callbackData', ${`sai:${SUPPORT_AI_CALLBACK_ACTIONS.yes}:`} || o.id::text))) AND
                  o.buttons @> jsonb_build_array(jsonb_build_array(jsonb_build_object('callbackData', ${`sai:${SUPPORT_AI_CALLBACK_ACTIONS.no}:`} || o.id::text)))
                THEN o.feedback END AS accepted_feedback,
+               o.feedback_at,
                CASE WHEN o.origin = 'AUTO' THEN 'AI' ELSE 'HUMAN' END AS answered_by
         FROM business_outbound_messages o
         WHERE o.tenant_id = ${tenantId}::uuid AND o.conversation_id = s.conversation_id
           AND o.state = 'DELIVERED' AND o.telegram_message_id IS NOT NULL
           AND o.origin IN ('OPERATOR', 'ASSIST', 'AUTO')
+          AND (s.analytics_control_epoch IS NULL OR o.control_epoch = s.analytics_control_epoch)
           AND o.resolved_at >= s.opened_at AND o.resolved_at < cutoff.until
           AND (o.origin <> 'AUTO' OR EXISTS (
             SELECT 1 FROM support_ai_jobs j
@@ -183,10 +264,11 @@ export async function readBusinessCohort(
               AND trigger.sent_at >= s.opened_at AND trigger.sent_at < o.resolved_at
           ))
         UNION ALL
-        SELECT m.sent_at, m.telegram_message_id, NULL::text, 'HUMAN'
+        SELECT m.sent_at, m.telegram_message_id, NULL::text, NULL::timestamptz, 'HUMAN'
         FROM business_messages m
         WHERE m.tenant_id = ${tenantId}::uuid AND m.conversation_id = s.conversation_id
           AND m.origin = 'HUMAN' AND m.deleted_at IS NULL
+          AND (s.analytics_control_epoch IS NULL OR m.analytics_control_epoch = s.analytics_control_epoch)
           AND m.sent_at >= s.opened_at AND m.sent_at < cutoff.until
       ) candidate
       ORDER BY candidate.accepted_at DESC, candidate.telegram_id DESC LIMIT 1

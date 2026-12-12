@@ -513,6 +513,30 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
     return inserted.length > 0;
   }
 
+  async stampAnalyticsControlEpoch(
+    scope: ScopeContext,
+    conversationId: string,
+    telegramMessageId: number,
+    tx: unknown,
+  ): Promise<void> {
+    const tenantId = requireTenantId(scope);
+    await executorOf(this.db, tx)
+      .update(businessMessages)
+      .set({ analyticsControlEpoch: sql`${businessConversations.controlEpoch}` })
+      .from(businessConversations)
+      .where(
+        and(
+          eq(businessMessages.tenantId, tenantId),
+          eq(businessMessages.conversationId, conversationId),
+          eq(businessMessages.telegramMessageId, telegramMessageId),
+          inArray(businessMessages.origin, ['INBOUND', 'HUMAN']),
+          isNull(businessMessages.analyticsControlEpoch),
+          eq(businessConversations.tenantId, businessMessages.tenantId),
+          eq(businessConversations.id, businessMessages.conversationId),
+        ),
+      );
+  }
+
   async markPhotoIngress(
     scope: ScopeContext,
     conversationId: string,
@@ -851,11 +875,12 @@ export class DrizzleBusinessOutboundRepository implements BusinessOutboundReposi
     feedback: BusinessOutboundFeedback,
     now: Date,
     tx: unknown,
+    resolutionEvidence = false,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await executorOf(this.db, tx)
       .update(businessOutboundMessages)
-      .set({ feedback, updatedAt: now })
+      .set({ feedback, feedbackAt: resolutionEvidence ? now : null, updatedAt: now })
       .where(
         and(
           eq(businessOutboundMessages.tenantId, tenantId),

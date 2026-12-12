@@ -297,6 +297,14 @@ export class BusinessConversationService {
           );
         }
 
+        if (inserted && !input.edited && (origin === 'INBOUND' || origin === 'HUMAN')) {
+          await this.deps.messages.stampAnalyticsControlEpoch(
+            scope,
+            conversation.id,
+            message.messageId,
+            tx,
+          );
+        }
         if (inserted && !input.edited && origin === 'INBOUND' && message.kind === 'PHOTO') {
           await this.deps.messages.markPhotoIngress(scope, conversation.id, message.messageId, tx);
         }
