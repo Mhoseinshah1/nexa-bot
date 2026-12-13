@@ -1,0 +1,16 @@
+node_modules
+**/node_modules
+dist
+**/dist
+.git
+.github
+coverage
+load-results
+*.log
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+tests/**
+!tests/integration/
+!tests/integration/harness.ts

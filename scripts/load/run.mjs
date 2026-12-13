@@ -1314,7 +1314,8 @@ try {
     try {
       return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
     } catch {
-      return null;
+      const sourceSha = process.env.LOAD_SOURCE_SHA;
+      return sourceSha && /^[a-f0-9]{40}$/u.test(sourceSha) ? sourceSha : null;
     }
   })();
   const cgroup = (file) => {

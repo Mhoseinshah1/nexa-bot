@@ -166,6 +166,46 @@ for tenants in 3 10 30; do
 done
 ```
 
+### Constrained GitHub Actions runner
+
+Dispatch the existing `CI` workflow on the branch or tag to measure. The
+optional job runs the 3-, 10- and 30-tenant cases in parallel on separate
+Ubuntu runners. Each tenant count runs C=1, 2, 4 and 8 serially in the same
+container. Regular CI runs skip this job.
+
+```bash
+gh workflow run ci.yml --ref <ref> -f support_ai_capacity=true
+# After the skew matrix finishes, optionally compare equal demand with a forced stall.
+gh workflow run ci.yml --ref <ref> -f support_ai_capacity=true -f support_ai_capacity_profile=isolation
+```
+
+The job builds an image before measurement, then disconnects the container
+from external networks. PostgreSQL 16, Redis 7, all three compiled application
+roles, and the synthetic generator and stubs share one private cgroup. The
+entrypoint verifies a four-CPU quota, 8 GiB hard memory limit, zero swap and a
+loopback-only interface before starting the services. Aggregate summaries and
+kernel counter snapshots are attached to the run. Raw application logs,
+fixtures and request records stay in disposable storage.
+
+The job prints paired latency, queue coverage and threshold misses for the
+synthetic text workload. A notification percentile needs the full measured
+cohort. The stall comparison needs complete claim samples from the healthy
+tenants. Image traffic and the queue-wait target at the observed production
+peak need their own evidence before choosing the default.
+
+To reproduce a tenant count on a Docker host with cgroup v2 controllers:
+
+```bash
+reports=$(mktemp -d)
+chmod 0777 "$reports"
+docker build --file scripts/load/target.Dockerfile --tag nexa-capacity:local \
+  --build-arg "SOURCE_SHA=$(git rev-parse HEAD)" .
+docker run --rm --init --network=none --cgroupns=private \
+  --cpus=4 --memory=8g --memory-swap=8g --shm-size=256m \
+  --cap-drop=ALL --security-opt=no-new-privileges \
+  --mount "type=bind,source=$reports,target=/reports" nexa-capacity:local 30 skew
+```
+
 ## Locally
 
 Four cores are enough for 50 tenants x 1 to 2 customers; the load generator, the stub, the API, the
