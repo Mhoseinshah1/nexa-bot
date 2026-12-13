@@ -518,19 +518,24 @@ ticket, before any provider is paid.
 
 ### Enforcing budgets for configured text generations
 
-Before installing the first writer that requires reservations, use the compatible reader’s
-Support AI configuration page to inspect each saved primary and fallback step. Review every
-model used manually for capability checks as well. Choose a provider and exact revision with a
-verified conservative ceiling. Have the installation owner record its approved input and output
-prices, then configure the installation and tenant daily and monthly caps to cover one full
-reservation. The preflight reads configuration without reserving or disclosing shared balances.
-Successful preflight is subject to fresh admission at dispatch.
+Before updating, open **Support AI → Configuration** in every tenant on the current release.
+Record the exact provider and model of each saved primary and fallback step and of any model
+used for manual capability checks. Leave configurations and credentials in place. Plan human
+coverage for routes that lack verified model ceilings, approved prices or configured caps.
 
-The writer preserves existing configurations and permissions. All paid generation requires a
+In the staged reader, keep new writers dormant while the installation owner records the
+approved rates and configures the installation and tenant daily and monthly caps. The reader’s
+preflight checks the model, rate and ordinary configured cap ceilings without reserving spend or
+disclosing shared balances. Current headroom, automatic route eligibility and governed image
+approval are checked separately at dispatch. The technical model is eligible for automatic use
+only through the technical route. Automatic mini generation also requires the route switch.
+
+The staged reader and writer preserve existing configurations and permissions. All paid generation requires a
 reservation even when a legacy enforcement setting is off. Unverified models or rates and
 unauthorized caps block the attempt. The owner can replace an unsupported step with an approved
-revision or leave that step unavailable. Verified model-list GETs remain usable when the
-credential is otherwise eligible. Both workers keep the ordinary human handoff available.
+revision or leave that step unavailable. A combined capability test can run an unbilled
+model-list GET and then report a refused generation check. Both workers keep the ordinary human
+handoff available.
 The pinned technical route still requires its separate route switch, approved long-prompt rate
 and technical cap. Reviewed image transfer still requires the separate owner approval and gates.
 
