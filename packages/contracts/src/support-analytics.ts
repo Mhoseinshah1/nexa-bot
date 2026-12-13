@@ -406,6 +406,8 @@ export const supportAnalyticsResponseSchema = z.object({
         route: z.enum(['TECHNICAL', 'CONFIGURED']),
         recordedCalls: count,
         pricedCalls: count,
+        /** Non-generating model lookups with known zero cost and no model price. */
+        unbilledCalls: count.optional(),
         pricedSubsetUsdMicros: z.string().regex(/^[0-9]+$/u),
         totalEstimatedUsdMicros: z
           .string()

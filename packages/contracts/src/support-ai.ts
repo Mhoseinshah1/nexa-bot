@@ -939,13 +939,15 @@ export const supportAiUsageResponseSchema = z.object({
       inputTokens: z.number().int(),
       outputTokens: z.number().int(),
       avgLatencyMs: z.number().int(),
-      /** NEXA's estimate for priced calls only, in whole USD micros. */
+      /** Known estimated charges, in whole USD micros. Verified lookup calls contribute zero. */
       estimatedCostMicros: z
         .string()
         .regex(/^[0-9]+$/u)
         .nullable()
         .optional(),
       pricedCalls: z.number().int().nonnegative().optional(),
+      /** Calls proved to be non-generating model lookups, separate from priced calls. */
+      unbilledCalls: z.number().int().nonnegative().optional(),
     }),
   ),
 });
