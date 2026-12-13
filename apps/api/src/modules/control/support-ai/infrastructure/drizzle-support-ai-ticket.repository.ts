@@ -1142,7 +1142,7 @@ export async function readTicketCohort(
     const page = await q.execute(sql`
       WITH cohort AS MATERIALIZED (
         SELECT id, tenant_id, customer_id, bot_instance_id, created_at, last_message_at,
-               closed_at, resolution_signal, resolution_signal_at, keep_open, origin
+               closed_at, resolution_signal, resolution_signal_at, keep_open, origin, opening_key
         FROM tickets
         WHERE tenant_id = ${tenantId}::uuid
           AND created_at <= transaction_timestamp()
@@ -1176,9 +1176,9 @@ export async function readTicketCohort(
                ELSE latest.financial_open END AS financial_open,
              confirmation.value AS verified_confirmation, latest.verified_praise,
              prior_close.value AS close_before_reopen,
-             prior_answer.confirmed_at AS confirmed_before_reopen,
-             prior_answer.accepted_at AS accepted_before_reopen,
-             prior_answer.sender AS answering_before_reopen,
+             reopening.confirmed_at AS confirmed_before_reopen,
+             reopening.accepted_at AS accepted_before_reopen,
+             reopening.sender AS answering_before_reopen,
              CASE WHEN h.state = 'HANDOFF_REQUIRED' THEN h.held_at END AS active_handoff,
              reopening.at AS reopened_at
       FROM cohort t
@@ -1274,22 +1274,6 @@ export async function readTicketCohort(
           AND next.created_at > t.closed_at AND next.created_at <= t.closed_at + interval '72 hours'
       ) linked
       CROSS JOIN LATERAL (
-        -- An explicit return in the Ticket can follow confirmation even while it remains open.
-        -- Require the marker after a prior confirmation before passing it to the delivery proof.
-        SELECT min(m.created_at) AS at FROM ticket_messages m
-        WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id
-          AND m.sender_type = 'CUSTOMER' AND m.intent_rule = ${SAME_ISSUE_RETURN_RULE}
-          AND m.created_at <= transaction_timestamp()
-          AND EXISTS (
-            SELECT 1 FROM ticket_messages confirmed
-            WHERE confirmed.tenant_id = t.tenant_id AND confirmed.ticket_id = t.id
-              AND confirmed.sender_type = 'CUSTOMER' AND confirmed.reply_intent = 'CONFIRMED_RESOLUTION'
-              AND cardinality(confirmed.evidence_open) = 0 AND confirmed.seq < m.seq
-              AND confirmed.created_at >= m.created_at - interval '72 hours'
-              AND confirmed.created_at < m.created_at
-          )
-      ) native_return
-      CROSS JOIN LATERAL (
         -- The Business handoff must have created this Ticket for this conversation. Linking an
         -- already-active Ticket can choose any of the customer's tickets and proves no issue match.
         SELECT min(m.sent_at) AS at
@@ -1299,16 +1283,24 @@ export async function readTicketCohort(
         JOIN customers owner ON owner.tenant_id = c.tenant_id AND owner.id = c.customer_id
           AND owner.telegram_user_id = c.peer_telegram_user_id
         JOIN business_messages m ON m.tenant_id = c.tenant_id AND m.conversation_id = c.id
-        WHERE e.tenant_id = t.tenant_id AND e.ticket_id = t.id AND e.created_at <= t.closed_at
-          AND e.ticket_outcome = 'CREATED' AND t.origin = 'BUSINESS_CHAT'
+        WHERE e.tenant_id = t.tenant_id AND e.ticket_id = t.id AND e.created_at = t.created_at
+          AND e.created_at <= t.closed_at AND e.ticket_outcome = 'CREATED' AND t.origin = 'BUSINESS_CHAT'
+          AND t.opening_key = 'business-conversation:' || c.id::text || ':escalation:' || e.control_epoch::text
           AND m.sent_at > t.closed_at AND m.sent_at <= t.closed_at + interval '72 hours'
-          AND m.sent_at <= transaction_timestamp()
+          AND m.sent_at <= transaction_timestamp() AND m.analytics_control_epoch = e.control_epoch
           AND m.origin = 'INBOUND' AND m.deleted_at IS NULL AND m.analytics_same_issue_return IS TRUE
           AND NOT EXISTS (
             SELECT 1 FROM business_messages intervening
             WHERE intervening.tenant_id = m.tenant_id AND intervening.conversation_id = m.conversation_id
-              AND intervening.origin = 'INBOUND' AND intervening.sent_at > e.created_at
+              AND intervening.origin IN ('INBOUND', 'HUMAN', 'OTHER_BOT')
+              AND intervening.sent_at >= e.created_at
               AND (intervening.sent_at, intervening.telegram_message_id) < (m.sent_at, m.telegram_message_id)
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM business_outbound_messages intervening
+            WHERE intervening.tenant_id = m.tenant_id AND intervening.conversation_id = m.conversation_id
+              AND intervening.origin IN ('OPERATOR', 'ASSIST', 'AUTO') AND intervening.state = 'DELIVERED'
+              AND intervening.resolved_at >= e.created_at AND intervening.resolved_at <= m.sent_at
           )
           AND NOT EXISTS (
             SELECT 1 FROM business_conversation_escalations newer
@@ -1317,9 +1309,74 @@ export async function readTicketCohort(
               AND newer.ticket_id IS DISTINCT FROM t.id
           )
       ) business_return
-      CROSS JOIN LATERAL (
-        SELECT LEAST(events.reopened_at, linked.created_at, native_return.at, business_return.at) AS at
-      ) reopening
+      LEFT JOIN LATERAL (
+        -- Qualify each native marker before picking the first return. An earlier unverified
+        -- marker must not hide a later return with accepted evidence that support resolved it.
+        SELECT candidate.at, prior_answer.confirmed_at, prior_answer.accepted_at, prior_answer.sender
+        FROM (
+          SELECT events.reopened_at AS at, false AS needs_confirmation
+          UNION ALL SELECT linked.created_at, false
+          UNION ALL SELECT business_return.at, false
+          UNION ALL
+          SELECT m.created_at, true FROM ticket_messages m
+          WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id
+            AND m.sender_type = 'CUSTOMER' AND m.intent_rule = ${SAME_ISSUE_RETURN_RULE}
+            AND m.created_at <= transaction_timestamp()
+        ) candidate
+        LEFT JOIN LATERAL (
+          SELECT response.created_at AS confirmed_at, n.resolved_at AS accepted_at,
+                 reply.sender_type AS sender
+          FROM ticket_messages response
+          JOIN ticket_messages reply ON reply.tenant_id = t.tenant_id AND reply.ticket_id = t.id
+            AND reply.sender_type IN ('AI','ADMIN') AND reply.seq < response.seq
+          LEFT JOIN support_ai_ticket_jobs j ON j.tenant_id = t.tenant_id AND j.ticket_id = t.id
+            AND reply.sender_type = 'AI' AND j.reply_message_id = reply.id
+            AND j.decision = 'REPLY' AND j.outcome = 'sent'
+          LEFT JOIN ticket_messages source ON source.tenant_id = j.tenant_id AND source.ticket_id = t.id
+            AND source.id = j.trigger_message_id AND source.sender_type = 'CUSTOMER' AND source.seq < reply.seq
+          JOIN customer_notifications n ON n.tenant_id = t.tenant_id AND n.customer_id = t.customer_id
+            AND n.bot_instance_id = t.bot_instance_id AND n.subject_id = reply.id
+            AND n.kind = 'TICKET_REPLY' AND n.state = 'DELIVERED'
+            AND n.resolved_at >= reply.created_at AND n.resolved_at < response.created_at
+          WHERE response.tenant_id = t.tenant_id AND response.ticket_id = t.id
+            AND response.sender_type = 'CUSTOMER' AND response.reply_intent = 'CONFIRMED_RESOLUTION'
+            AND cardinality(response.evidence_open) = 0
+            AND (reply.sender_type = 'ADMIN' OR j.id IS NOT NULL)
+            AND (NOT candidate.needs_confirmation OR reply.sender_type = 'ADMIN' OR (
+              source.id IS NOT NULL AND j.state = 'DONE' AND reply.idempotency_key LIKE 'support-ai:ticket-reply:%'
+              AND NOT EXISTS (
+                SELECT 1 FROM ticket_messages received
+                WHERE received.tenant_id = t.tenant_id AND received.ticket_id = t.id
+                  AND received.sender_type = 'CUSTOMER' AND received.seq > source.seq
+                  AND received.created_at <= n.resolved_at
+              )
+            ))
+            AND response.created_at < candidate.at
+            AND response.created_at >= candidate.at - interval '72 hours'
+            AND NOT EXISTS (
+              SELECT 1 FROM ticket_messages interruption
+              WHERE interruption.tenant_id = t.tenant_id AND interruption.ticket_id = t.id
+                AND interruption.seq > reply.seq
+                AND interruption.created_at < candidate.at
+                AND (
+                  (interruption.seq < response.seq AND interruption.sender_type IN ('AI','ADMIN'))
+                  OR (interruption.seq < response.seq AND interruption.sender_type = 'CUSTOMER'
+                    AND (interruption.reply_intent IS NULL OR
+                      interruption.reply_intent NOT IN ('ACKNOWLEDGEMENT','CONFIRMED_RESOLUTION') OR
+                      cardinality(interruption.evidence_open) IS DISTINCT FROM 0))
+                  OR (interruption.seq > response.seq AND interruption.sender_type = 'CUSTOMER'
+                    AND (interruption.reply_intent IS DISTINCT FROM 'ACKNOWLEDGEMENT'
+                      OR cardinality(interruption.evidence_open) IS DISTINCT FROM 0))
+                )
+            )
+          ORDER BY response.seq DESC, reply.seq DESC
+          LIMIT 1
+        ) prior_answer ON true
+        WHERE candidate.at IS NOT NULL
+          AND (NOT candidate.needs_confirmation OR prior_answer.confirmed_at IS NOT NULL)
+        ORDER BY candidate.at
+        LIMIT 1
+      ) reopening ON true
       CROSS JOIN LATERAL (
         SELECT max(m.created_at) AS value FROM ticket_messages m
         WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id
@@ -1327,44 +1384,6 @@ export async function readTicketCohort(
           AND m.created_at < reopening.at
           AND m.created_at >= reopening.at - interval '72 hours'
       ) prior_close
-      LEFT JOIN LATERAL (
-        SELECT response.created_at AS confirmed_at, n.resolved_at AS accepted_at,
-               reply.sender_type AS sender
-        FROM ticket_messages response
-        JOIN ticket_messages reply ON reply.tenant_id = t.tenant_id AND reply.ticket_id = t.id
-          AND reply.sender_type IN ('AI','ADMIN') AND reply.seq < response.seq
-        LEFT JOIN support_ai_ticket_jobs j ON j.tenant_id = t.tenant_id AND j.ticket_id = t.id
-          AND reply.sender_type = 'AI' AND j.reply_message_id = reply.id
-          AND j.decision = 'REPLY' AND j.outcome = 'sent'
-        JOIN customer_notifications n ON n.tenant_id = t.tenant_id AND n.customer_id = t.customer_id
-          AND n.bot_instance_id = t.bot_instance_id AND n.subject_id = reply.id
-          AND n.kind = 'TICKET_REPLY' AND n.state = 'DELIVERED'
-          AND n.resolved_at >= reply.created_at AND n.resolved_at < response.created_at
-        WHERE response.tenant_id = t.tenant_id AND response.ticket_id = t.id
-          AND response.sender_type = 'CUSTOMER' AND response.reply_intent = 'CONFIRMED_RESOLUTION'
-          AND cardinality(response.evidence_open) = 0
-          AND (reply.sender_type = 'ADMIN' OR j.id IS NOT NULL)
-          AND response.created_at < reopening.at
-          AND response.created_at >= reopening.at - interval '72 hours'
-          AND NOT EXISTS (
-            SELECT 1 FROM ticket_messages interruption
-            WHERE interruption.tenant_id = t.tenant_id AND interruption.ticket_id = t.id
-              AND interruption.seq > reply.seq
-              AND interruption.created_at < reopening.at
-              AND (
-                (interruption.seq < response.seq AND interruption.sender_type IN ('AI','ADMIN'))
-                OR (interruption.seq < response.seq AND interruption.sender_type = 'CUSTOMER'
-                  AND (interruption.reply_intent IS NULL OR
-                    interruption.reply_intent NOT IN ('ACKNOWLEDGEMENT','CONFIRMED_RESOLUTION') OR
-                    cardinality(interruption.evidence_open) IS DISTINCT FROM 0))
-                OR (interruption.seq > response.seq AND interruption.sender_type = 'CUSTOMER'
-                  AND (interruption.reply_intent IS DISTINCT FROM 'ACKNOWLEDGEMENT'
-                    OR cardinality(interruption.evidence_open) IS DISTINCT FROM 0))
-              )
-          )
-        ORDER BY response.seq DESC, reply.seq DESC
-        LIMIT 1
-      ) prior_answer ON true
       ORDER BY t.created_at, t.id`);
     const rows = page.rows as unknown as readonly TicketOutcomeRow[];
     const samples = [];

@@ -617,7 +617,9 @@ describe('TB10 — support polish against the database', () => {
           hoursAgo: number,
           event?: string,
           knownClear = false,
-          intent: 'CONFIRMED_RESOLUTION' | 'ACKNOWLEDGEMENT' | 'ACTIONABLE' | null = null,
+          intent:
+            'CONFIRMED_RESOLUTION' | 'ACKNOWLEDGEMENT' | 'ACTIONABLE' | 'UNCERTAIN' | null = null,
+          intentRule = 'fixture',
         ) {
           const mid = randomUUID();
           await db.execute(sql`
@@ -630,7 +632,7 @@ describe('TB10 — support polish against the database', () => {
               ${sender === 'SYSTEM' ? null : sender === 'AI' ? `support-ai:ticket-reply:${randomUUID()}` : key('message')},
               ${sender === 'SYSTEM' ? null : 'test-fixture'}, ${date(hoursAgo)},
               ${knownClear ? sql`ARRAY[]::text[]` : sql`NULL`}, ${intent},
-              ${intent === null ? null : 2}, ${intent === null ? null : 'fixture'})`);
+              ${intent === null ? null : 2}, ${intent === null ? null : intentRule})`);
           if (sender === 'CUSTOMER') latestTrigger = mid;
           return mid;
         }
@@ -648,12 +650,13 @@ describe('TB10 — support polish against the database', () => {
           accepted: boolean,
           clarifying = false,
           observedClear = false,
+          trigger = latestTrigger,
         ) {
           const subject = await message('AI', hoursAgo, undefined, observedClear);
           await db.execute(sql`
             INSERT INTO support_ai_ticket_jobs (id, tenant_id, ticket_id, trigger_message_id,
               reply_message_id, idempotency_key, state, outcome, decision, due_at, created_at)
-            VALUES (${randomUUID()}, ${tenant.tenantId}, ${id}, ${latestTrigger}, ${subject}, ${key('job')},
+            VALUES (${randomUUID()}, ${tenant.tenantId}, ${id}, ${trigger}, ${subject}, ${key('job')},
               'DONE', ${clarifying ? 'sent_clarifying' : 'sent'},
               ${clarifying ? 'ASK_CLARIFYING_QUESTION' : 'REPLY'}, ${date(hoursAgo)}, ${date(hoursAgo)})
           `);
@@ -745,8 +748,38 @@ describe('TB10 — support polish against the database', () => {
       await clarifying.message('CUSTOMER', 132);
       await makeTicket({ tenant: tenantB, closed: 130, signal: 'POSITIVE_FEEDBACK' });
 
+      const reportReader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+      const window = { start: new Date(date(146)), end: new Date(date(130)) };
       const returnText = 'همون مشکل دوباره برگشت';
       const nativeReturn = await makeTicket({ last: 36, openStatus: 'WAITING_FOR_CUSTOMER' });
+      const staleTrigger = await nativeReturn.message('CUSTOMER', 69);
+      await nativeReturn.message('CUSTOMER', 68);
+      await nativeReturn.aiReply(67, true, false, false, staleTrigger);
+      await nativeReturn.message('CUSTOMER', 66, undefined, true, 'CONFIRMED_RESOLUTION');
+      await nativeReturn.message(
+        'CUSTOMER',
+        65,
+        undefined,
+        false,
+        'UNCERTAIN',
+        SAME_ISSUE_RETURN_RULE,
+      );
+      await nativeReturn.aiReply(64.5, true);
+      await nativeReturn.message('CUSTOMER', 64, undefined, true, 'CONFIRMED_RESOLUTION');
+      await nativeReturn.message('CUSTOMER', 63, undefined, true, 'ACTIONABLE');
+      await nativeReturn.message(
+        'CUSTOMER',
+        62,
+        undefined,
+        false,
+        'UNCERTAIN',
+        SAME_ISSUE_RETURN_RULE,
+      );
+      expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
+        outcome: 'REOPENED',
+        count: 4,
+      });
+      // Earlier invalid markers must not hide a later verified return.
       await nativeReturn.aiReply(38, true);
       await nativeReturn.message('CUSTOMER', 36, undefined, true, 'CONFIRMED_RESOLUTION');
       const posted = await ctx.container.tickets.replyByCustomer(tenantA, system(), {
@@ -766,8 +799,6 @@ describe('TB10 — support polish against the database', () => {
         ).rows,
       ).toEqual([{ intent_rule: SAME_ISSUE_RETURN_RULE }]);
 
-      const reportReader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
-      const window = { start: new Date(date(146)), end: new Date(date(130)) };
       expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
         outcome: 'REOPENED',
         count: 5,
@@ -776,7 +807,10 @@ describe('TB10 — support polish against the database', () => {
       await crossChannel.message('CUSTOMER', 42);
       await crossChannel.message('SYSTEM', 36, 'CLOSED_BY_SUPPORT');
       const chatId = String(customerNumber);
-      const conversationId = await customerWrites(chatId, new Date(date(41)));
+      const conversationId = await customerWrites(chatId, new Date(date(145)));
+      await db.execute(
+        sql`UPDATE business_conversations SET control_epoch = 1 WHERE id = ${conversationId}`,
+      );
       await record(message(chatId, { sentAt: new Date(date(25)), text: returnText }));
       // Account identity alone does not establish that the Ticket and Business conversation
       // handled the same issue. The native escalation relationship is required.
@@ -789,23 +823,39 @@ describe('TB10 — support polish against the database', () => {
         INSERT INTO business_conversation_escalations
           (id, tenant_id, conversation_id, control_epoch, reason, ticket_id, ticket_outcome, created_at)
         VALUES (${escalationId}, ${tenantA.tenantId}, ${conversationId}, 1,
-                'HANDOFF_TOPIC', ${crossChannel.id}, 'LINKED', ${date(40)}::timestamptz)`);
+                'HANDOFF_TOPIC', ${crossChannel.id}, 'LINKED', ${date(144)}::timestamptz)`);
       expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
         outcome: 'REOPENED',
         count: 5,
       });
       // A linked existing ticket may concern any issue. A Business-created ticket supplies
       // the native issue relationship.
-      await db.execute(
-        sql`UPDATE tickets SET origin = 'BUSINESS_CHAT' WHERE id = ${crossChannel.id}`,
-      );
+      await db.execute(sql`
+        UPDATE tickets SET origin = 'BUSINESS_CHAT',
+          opening_key = ${`business-conversation:${conversationId}:escalation:1`}
+        WHERE id = ${crossChannel.id}`);
       await db.execute(sql`
         UPDATE business_conversation_escalations SET ticket_outcome = 'CREATED' WHERE id = ${escalationId}`);
       expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
         outcome: 'REOPENED',
         count: 6,
       });
-      // A newer handoff to a different subject makes the old correlation ambiguous.
+      // A delivered Business answer between the escalation and the return could refer to a
+      // different issue. It makes the older Ticket attribution ambiguous.
+      const outboundId = randomUUID();
+      await db.execute(sql`
+        INSERT INTO business_outbound_messages
+          (id, tenant_id, conversation_id, origin, control_epoch, idempotency_key, request_hash,
+           state, body, telegram_message_id, resolved_at, created_at, created_by_admin_id)
+        VALUES (${outboundId}, ${tenantA.tenantId}, ${conversationId}, 'OPERATOR', 1,
+                ${key('intervening-reply')}, 'synthetic-hash', 'DELIVERED', 'موضوع دیگری', 1234,
+                ${date(30)}::timestamptz, ${date(31)}::timestamptz, ${owner.id})`);
+      expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
+        outcome: 'REOPENED',
+        count: 5,
+      });
+      await db.execute(sql`DELETE FROM business_outbound_messages WHERE id = ${outboundId}`);
+      // A newer handoff to a different subject also makes that attribution ambiguous.
       await escalation(tenantA.tenantId, conversationId, 2, new Date(date(27)));
       const report = await new DrizzleSupportAnalyticsReader(db).read(tenantA, {
         start: new Date(date(146)),
