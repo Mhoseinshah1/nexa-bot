@@ -1,0 +1,36 @@
+name: Support AI two-account synthetic workload
+on:
+  push:
+    branches:
+      - review/support-ai-staged-install-proof
+    paths:
+      - .github/workflows/support-ai-pilot-proof.yml
+      - scripts/support-ai-staged-proof/run-two-account-pilot.sh
+
+permissions:
+  contents: read
+
+jobs:
+  mixed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build exact pilot candidate and measure only concurrency one
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate=f62e7f4075874ff35909114c6148c9431920b9f1
+          git worktree add --detach "$RUNNER_TEMP/nexa-pilot" "$candidate"
+          docker build --file "$RUNNER_TEMP/nexa-pilot/scripts/load/target.Dockerfile" \
+            --tag nexa-pilot:proof --build-arg "SOURCE_SHA=$candidate" "$RUNNER_TEMP/nexa-pilot"
+          pilot_script=$(realpath scripts/support-ai-staged-proof/run-two-account-pilot.sh)
+          docker run --rm --init --network none --cgroupns private \
+            --cpus 4 --memory 8g --memory-swap 8g --shm-size 256m \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,source=$pilot_script,destination=/tmp/prove-pilot.sh,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/nexa-pilot/tests,destination=/workspace/tests,readonly" \
+            --entrypoint bash nexa-pilot:proof /tmp/prove-pilot.sh

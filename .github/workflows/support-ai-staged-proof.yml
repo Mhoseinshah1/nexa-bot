@@ -3,6 +3,11 @@ on:
   push:
     branches:
       - review/support-ai-staged-install-proof
+    paths:
+      - .github/workflows/support-ai-staged-proof.yml
+      - scripts/support-ai-staged-proof/build-and-rehearse.sh
+      - scripts/support-ai-staged-proof/run-installed.sh
+      - scripts/support-ai-staged-proof/staged-install-archive.mjs
 
 permissions:
   contents: read
