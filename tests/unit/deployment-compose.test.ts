@@ -79,6 +79,15 @@ describe('the production compose topology', () => {
     }
   });
 
+  it('pins installed assistant capacity for both paid-request entry points', () => {
+    const resolved = parse(compose, { merge: true }) as {
+      services: Record<string, { environment?: Record<string, string> }>;
+    };
+    for (const role of ['api', 'assistant']) {
+      expect(resolved.services[role]?.environment?.['ASSISTANT_CONCURRENCY'], role).toBe('1');
+    }
+  });
+
   it('gives the api and the worker a route out', () => {
     // The worker calls the Telegram API. On the internal network alone it
     // would start, pass its checks, and fail every send with a DNS error —
