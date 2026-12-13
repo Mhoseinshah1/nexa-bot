@@ -1415,9 +1415,10 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       const ownerHandle = createDatabase(urlFor(name), 2);
       await ensureRowLevelSecurity(ownerHandle);
       const cipher = cipherWith('source-key');
-      const hostedAdmin = `${tenantId.slice(0, -4)}a001`;
-      const installationAdmin = `${tenantId.slice(0, -4)}a002`;
-      const botId = `${tenantId.slice(0, -4)}b001`;
+      // Separate source installs restore into the same target without remapping IDs.
+      const hostedAdmin = uuidv7Like();
+      const installationAdmin = uuidv7Like();
+      const botId = uuidv7Like();
       const token = cipher.encrypt('123:hosted-token', {
         purpose: 'bot_instance.token',
         tenantId,
@@ -1468,7 +1469,7 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       });
       await appHandle.close();
       await ownerHandle.close();
-      return { archive: ws.archivePath, manifest: dumped.manifest };
+      return { archive: ws.archivePath, manifest: dumped.manifest, botId };
     }
 
     it('an archive from an OLDER head restores onto this head, migrated up in scratch', async () => {
@@ -1546,10 +1547,11 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       const readBot = (tenantId: string) =>
         withDatabaseScope({ tenantId: tenantId as never, botInstanceId: null }, () =>
           target.app.db.execute(sql`
-            SELECT tenant_id FROM bot_instances WHERE id = ${`${releasedTenant.slice(0, -4)}b001`}
+            SELECT tenant_id FROM bot_instances WHERE id = ${source.botId}
           `),
         );
       expect((await readBot(releasedTenant)).rows).toEqual([{ tenant_id: releasedTenant }]);
+      expect((await readBot(olderTenant)).rows).toEqual([]);
       expect((await readBot(SEED_IDS.tenantA)).rows).toEqual([]);
     }, 600_000);
 
