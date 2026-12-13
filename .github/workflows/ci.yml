@@ -987,7 +987,7 @@ jobs:
     name: Optional Support AI capacity (${{ matrix.tenants }} tenants)
     if: github.event_name == 'workflow_dispatch' && inputs.support_ai_capacity
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
