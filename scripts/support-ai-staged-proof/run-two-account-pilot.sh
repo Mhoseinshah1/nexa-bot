@@ -44,7 +44,8 @@ export ASSISTANT_CONCURRENCY=1
 ./node_modules/.bin/vitest run --project integration tests/integration/installation-tenant-guard-rls.test.ts
 for concurrency in 0 1; do
   redis-cli -h 127.0.0.1 -p 16380 -n 0 flushdb >/dev/null
-  REDIS_URL=redis://127.0.0.1:16380 node scripts/load/run.mjs \
+  DATABASE_APP_URL=postgres://nexa_app:nexa_test_app@127.0.0.1:5432/nexa_test_pilot_load \
+    REDIS_URL=redis://127.0.0.1:16380 node scripts/load/run.mjs \
     --database-url postgres://nexa:nexa_test@127.0.0.1:5432/nexa_test_pilot_load \
     --application-database-url postgres://nexa_app:nexa_test_app@127.0.0.1:5432/nexa_test_pilot_load \
     --assistant-redis-url redis://127.0.0.1:16380 \
