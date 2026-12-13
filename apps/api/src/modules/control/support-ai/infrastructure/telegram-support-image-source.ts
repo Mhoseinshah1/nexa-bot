@@ -98,13 +98,34 @@ export class TelegramSupportImageSource implements SupportImageSource {
     ) {
       return { outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' };
     }
-    const reference = await this.deps.messages.photoReference(scope, {
+    const identity = {
       conversationId: conversation.id,
       messageId: input.messageId,
       ...(input.contentVersion === undefined ? {} : { contentVersion: input.contentVersion }),
-    });
+    };
+    const reference = await this.deps.messages.photoReference(scope, identity);
     if (reference === null) return { outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' };
-    return this.fetchNormalized(scope, conversation.botInstanceId, reference);
+    const loaded = await this.fetchNormalized(scope, conversation.botInstanceId, reference);
+    if (loaded.outcome !== 'LOADED') return loaded;
+
+    // A Telegram download can outlive an edit, deletion, or change in conversation control.
+    const [current, currentConversation] = await Promise.all([
+      this.deps.messages.photoReference(scope, identity),
+      this.deps.conversations.findById(scope, conversation.id),
+    ]);
+    if (
+      current === null ||
+      current.fileId !== reference.fileId ||
+      current.fileUniqueId !== reference.fileUniqueId ||
+      current.fileSize !== reference.fileSize ||
+      currentConversation === null ||
+      currentConversation.botInstanceId !== conversation.botInstanceId ||
+      currentConversation.customerId !== conversation.customerId ||
+      currentConversation.controlEpoch !== conversation.controlEpoch ||
+      currentConversation.state !== conversation.state
+    )
+      return { outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' };
+    return loaded;
   }
 
   /** Load an eligible Ticket photo locally. Normalization confers no provider permission. */

@@ -125,6 +125,7 @@ describe('Vision in Assist Mode (TB6)', () => {
   let jobs: DrizzleSupportAiJobRepository;
   let messages: DrizzleBusinessMessageRepository;
   let images: TelegramSupportImageSource;
+  let chain: SupportAiChain;
   let adapters: Record<SupportAiProvider, Recording>;
   let conversationId: string;
   let telegram: Server;
@@ -254,7 +255,7 @@ describe('Vision in Assist Mode (TB6)', () => {
       GOOGLE: recordingAdapter('GOOGLE', true),
     };
     const configs = new DrizzleSupportAiConfigRepository(c.database.db);
-    const chain = new SupportAiChain({
+    chain = new SupportAiChain({
       adapters: new Map(
         Object.values(adapters).map((r) => [r.adapter.provider, r.adapter] as const),
       ),
@@ -437,6 +438,42 @@ describe('Vision in Assist Mode (TB6)', () => {
     expect(requests.some((url) => url.includes('/bot000000:seed-token-acme'))).toBe(true);
     expect(requests.some((url) => url.includes('globex'))).toBe(false);
     expect(await count('business_outbound_messages')).toBe(0);
+  });
+
+  it('passes the transcript attachment revision to the scoped local reader in Assist mode', async () => {
+    await configure([{ provider: 'OPENAI', model: 'gpt' }]);
+    const photo = await say(scopeA, BOT_A, { fileId: 'photo-png' });
+    ({ conversationId } = photo);
+    const version = await ctx.container.uow.run(scopeA, (tx) =>
+      messages.applyEdit(
+        scopeA,
+        {
+          conversationId,
+          telegramMessageId: messageSeq,
+          text: 'خطای برنامه',
+          photo: { fileId: 'photo-png', fileUniqueId: 'u-photo-png', fileSize: 10 },
+          editedAt: new Date(Date.now() + 1_000),
+        },
+        tx,
+      ),
+    );
+    expect(version).toBe(2);
+
+    // Exercise local read planning only. The real provider boundary stays closed.
+    const readiness = vi.spyOn(chain, 'customerVisionStepConfigured').mockResolvedValueOnce(true);
+    const load = vi.spyOn(images, 'load').mockResolvedValueOnce({
+      outcome: 'SKIPPED',
+      reason: 'NO_FILE_REFERENCE',
+    });
+    try {
+      expect(await draft()).toMatchObject({ decision: 'HANDOFF', imagesSeen: 0 });
+      expect(load).toHaveBeenCalledExactlyOnceWith(scopeA, { ...photo, contentVersion: version });
+      expect(adapters.OPENAI.seen).toEqual([]);
+      expect(requests).toEqual([]);
+    } finally {
+      load.mockRestore();
+      readiness.mockRestore();
+    }
   });
 
   it('a step without vision never receives the image: the latest image hands off, no model asked', async () => {

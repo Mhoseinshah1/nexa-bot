@@ -452,14 +452,20 @@ export class SupportAssistService {
      */
     const plan = planVision(transcript, {
       visionEnabled: config.visionEnabled,
-      visionStepConfigured: this.deps.chain.visionStepConfigured(config),
+      visionStepConfigured: await this.deps.chain.customerVisionStepConfigured(scope, config),
     });
     const skipped = new Map<string, SupportAiImageSkipReason>(plan.skipped);
     const loaded = new Map<string, LoadedImage>();
     for (const messageId of plan.fetch) {
+      const contentVersion = transcript.find((line) => line.id === messageId)?.contentVersion;
+      if (contentVersion === undefined) {
+        skipped.set(messageId, 'NO_FILE_REFERENCE');
+        continue;
+      }
       const load = await this.deps.images.load(scope, {
         conversationId: conversation.id,
         messageId,
+        contentVersion,
       });
       if (load.outcome === 'LOADED') {
         loaded.set(messageId, { image: load.image, byteSize: load.byteSize });

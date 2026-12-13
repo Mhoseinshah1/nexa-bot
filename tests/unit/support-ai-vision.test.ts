@@ -341,6 +341,45 @@ describe('fetching a customer image', () => {
     }
   });
 
+  it('discards a Business screenshot if its exact revision disappears during the download', async () => {
+    const { images, photoReference } = source({ fileId: 'screenshot', fileSize: null });
+    photoReference
+      .mockResolvedValueOnce({ fileId: 'screenshot', fileUniqueId: 'u', fileSize: null })
+      .mockResolvedValueOnce(null);
+    const identity = { conversationId: 'conv-a', messageId: 'msg-a', contentVersion: 3 };
+
+    await expect(images.load(scopeA, identity)).resolves.toEqual({
+      outcome: 'SKIPPED',
+      reason: 'NO_FILE_REFERENCE',
+    });
+    expect(photoReference).toHaveBeenCalledTimes(2);
+    expect(photoReference).toHaveBeenNthCalledWith(1, scopeA, identity);
+    expect(photoReference).toHaveBeenNthCalledWith(2, scopeA, identity);
+  });
+
+  it('discards a Business screenshot if its file identity changes during the download', async () => {
+    const { images, photoReference } = source({ fileId: 'screenshot', fileSize: null });
+    photoReference
+      .mockResolvedValueOnce({ fileId: 'screenshot', fileUniqueId: 'u', fileSize: null })
+      .mockResolvedValueOnce({ fileId: 'screenshot', fileUniqueId: 'replacement', fileSize: null });
+
+    await expect(
+      images.load(scopeA, { conversationId: 'conv-a', messageId: 'msg-a' }),
+    ).resolves.toEqual({ outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' });
+  });
+
+  it('discards a Business screenshot if the conversation changes control during the download', async () => {
+    const { images, findById } = source({ fileId: 'screenshot', fileSize: null });
+    const original = { id: 'conv-a', botInstanceId: 'bot-a', controlEpoch: 1 };
+    findById
+      .mockResolvedValueOnce(original as never)
+      .mockResolvedValueOnce({ ...original, controlEpoch: 2 } as never);
+
+    await expect(
+      images.load(scopeA, { conversationId: 'conv-a', messageId: 'msg-a' }),
+    ).resolves.toEqual({ outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' });
+  });
+
   it.each([
     ['ok', 'UNSUPPORTED_TYPE'],
     ['truncated', 'UNSUPPORTED_TYPE'],
