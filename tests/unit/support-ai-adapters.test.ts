@@ -13,7 +13,10 @@ import {
   retryAfterMsOf,
 } from '../../apps/api/src/infrastructure/ai/ai-http';
 import { withinTransaction } from '../../apps/api/src/infrastructure/transaction-boundary';
-import { generateProviderText } from '../../apps/api/src/modules/control/support-ai/application/provider-text-attempt';
+import {
+  generateProviderText,
+  prepareProviderConnectionTest,
+} from '../../apps/api/src/modules/control/support-ai/application/provider-text-attempt';
 import { supportSystemPrompt } from '../../apps/api/src/modules/control/support-ai/domain/prompt';
 import type {
   SupportAiAdapter,
@@ -315,19 +318,37 @@ function fetchAnswering(fixture: Fixture) {
 const suites: {
   name: string;
   wire: Wire;
+  probeMethod: 'GET' | 'POST';
   make: (fetch: ReturnType<typeof fetchAnswering>) => SupportAiAdapter;
 }[] = [
-  { name: 'OpenAI', wire: openAiWire, make: (fetch) => new OpenAiAdapter({ fetch, now: () => 0 }) },
+  {
+    name: 'OpenAI',
+    wire: openAiWire,
+    probeMethod: 'GET',
+    make: (fetch) => new OpenAiAdapter({ fetch, now: () => 0 }),
+  },
   {
     name: 'Anthropic',
     wire: anthropicWire,
+    probeMethod: 'GET',
     make: (fetch) => new AnthropicAdapter({ fetch, now: () => 0 }),
   },
-  { name: 'Z.AI', wire: zaiWire, make: (fetch) => new ZaiAdapter({ fetch, now: () => 0 }) },
-  { name: 'Gemini', wire: geminiWire, make: (fetch) => new GeminiAdapter({ fetch, now: () => 0 }) },
+  {
+    name: 'Z.AI',
+    wire: zaiWire,
+    probeMethod: 'POST',
+    make: (fetch) => new ZaiAdapter({ fetch, now: () => 0 }),
+  },
+  {
+    name: 'Gemini',
+    wire: geminiWire,
+    probeMethod: 'GET',
+    make: (fetch) => new GeminiAdapter({ fetch, now: () => 0 }),
+  },
 ];
 
-describe.each(suites)('the $name adapter honours the provider contract', ({ wire, make }) => {
+describe.each(suites)('the $name adapter honours the provider contract', (suite) => {
+  const { wire, make, probeMethod } = suite;
   async function run(fixture: Fixture) {
     const fetch = fetchAnswering(fixture);
     const adapter = make(fetch);
@@ -407,8 +428,19 @@ describe.each(suites)('the $name adapter honours the provider contract', ({ wire
 
   it('never calls a connection test that met a non-JSON 200 a success', async () => {
     const fetch = fetchAnswering({ status: 200, body: '<html>captive portal</html>' });
-    const outcome = await make(fetch).testConnection({ apiKey: KEY, region: null }, 'm', 1000);
-    expect(outcome.outcome).toBe('TEMPORARY');
+    const probe = prepareProviderConnectionTest(
+      make(fetch),
+      { apiKey: KEY, region: null },
+      'm',
+      1000,
+    );
+    expect(probe?.kind).toBe(probeMethod === 'GET' ? 'MODEL_LOOKUP' : 'GENERATION');
+    expect(await probe?.run()).toMatchObject({ outcome: 'TEMPORARY' });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(probeMethod === 'GET' ? /\/models\/m$/u : /\/chat\/completions$/u),
+      expect.objectContaining({ method: probeMethod, redirect: 'error' }),
+    );
+    if (probeMethod === 'GET') expect(fetch.mock.calls[0]?.[1].body).toBeUndefined();
   });
 
   it('sends the key only in a header, never follows a redirect, and never puts the key in the URL', async () => {

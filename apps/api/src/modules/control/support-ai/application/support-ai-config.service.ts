@@ -51,6 +51,7 @@ import {
   CUSTOMER_MEDIA_EGRESS_ENABLED,
   prepareProviderAttempt,
   prepareProviderConnectionTest,
+  type PreparedProviderProbe,
   providerModelIsSafe,
 } from './provider-text-attempt.js';
 import { capabilityTestRequest } from './capability-test.js';
@@ -690,7 +691,7 @@ export class SupportAiConfigService {
         provider,
         model,
         credential,
-        (signal) => generationAttempt(undefined, signal),
+        { kind: 'GENERATION', run: (signal) => generationAttempt(undefined, signal) },
         strict,
       );
       answers.push(generation.outcome);
@@ -716,7 +717,7 @@ export class SupportAiConfigService {
         provider,
         model,
         credential,
-        (signal) => visionAttempt(undefined, signal),
+        { kind: 'GENERATION', run: (signal) => visionAttempt(undefined, signal) },
         strict,
         1,
       );
@@ -789,7 +790,7 @@ export class SupportAiConfigService {
     provider: SupportAiProvider,
     model: string,
     credential: ProbeKey,
-    call: (signal?: AbortSignal) => Promise<SupportAiOutcome>,
+    call: PreparedProviderProbe,
     validate?: (output: unknown) => DecisionParse,
     imageCount = 0,
   ): Promise<{
@@ -811,18 +812,18 @@ export class SupportAiConfigService {
           throw this.versionConflict();
         return signal?.aborted !== true;
       };
-      if (this.deps.budget !== undefined) {
+      if (this.deps.budget !== undefined && call.kind === 'GENERATION') {
         return this.deps.budget.run(
           scope,
           { provider, model },
           new Date(started + 125_000),
           authorize,
-          () => call(signal),
+          () => call.run(signal),
           { media: imageCount > 0 },
         );
       }
       if (!(await authorize())) return { kind: 'EXPIRED' } as const;
-      return { kind: 'COMPLETED', outcome: await call(signal) } as const;
+      return { kind: 'COMPLETED', outcome: await call.run(signal) } as const;
     };
     const invocation =
       this.deps.capacity === undefined

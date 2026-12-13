@@ -66,6 +66,7 @@ function systemBlocks(request: SupportAiRequest) {
  */
 export class AnthropicAdapter implements SupportAiAdapter {
   readonly provider = 'ANTHROPIC' as const;
+  readonly connectionTestKind = 'MODEL_LOOKUP' as const;
   readonly capabilities = {
     structuredOutput: true,
     vision: true,

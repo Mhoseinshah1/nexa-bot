@@ -46,6 +46,8 @@ export interface SupportAiRequest {
 export interface SupportAiAdapter {
   readonly provider: SupportAiProvider;
   readonly capabilities: SupportAiCapabilities;
+  /** Declare only when testConnection always performs a read-only model lookup. */
+  readonly connectionTestKind?: 'MODEL_LOOKUP';
   generate(
     credential: SupportAiCredential,
     request: SupportAiRequest,

@@ -27,6 +27,7 @@ export const OPENAI_BASE_URL = 'https://api.openai.com/v1';
  */
 export class OpenAiAdapter implements SupportAiAdapter {
   readonly provider = 'OPENAI' as const;
+  readonly connectionTestKind = 'MODEL_LOOKUP' as const;
   readonly capabilities = {
     structuredOutput: true,
     vision: true,

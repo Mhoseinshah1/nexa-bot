@@ -138,21 +138,29 @@ export async function generateProviderText(
   return attempt === null ? PROVIDER_EGRESS_BLOCKED : attempt();
 }
 
+export interface PreparedProviderProbe {
+  readonly kind: 'MODEL_LOOKUP' | 'GENERATION';
+  run(signal?: AbortSignal): Promise<SupportAiOutcome>;
+}
+
 export function prepareProviderConnectionTest(
   adapter: SupportAiAdapter,
   credential: SupportAiCredential,
   model: string,
   timeoutMs: number,
   additionalKnownValues: readonly string[] = [],
-): ((signal?: AbortSignal) => Promise<SupportAiOutcome>) | null {
+): PreparedProviderProbe | null {
   const known = [...new Set([credential.apiKey, ...additionalKnownValues])];
   if (!providerModelIsSafe(model) || providerTextContainsKnownValue(model, known)) return null;
-  return async (signal) => {
-    const outcome =
-      signal === undefined
-        ? await adapter.testConnection(credential, model, timeoutMs)
-        : await adapter.testConnection(credential, model, timeoutMs, signal);
-    return safeProviderOutcome(outcome, model, known);
+  return {
+    kind: adapter.connectionTestKind ?? 'GENERATION',
+    async run(signal) {
+      const outcome =
+        signal === undefined
+          ? await adapter.testConnection(credential, model, timeoutMs)
+          : await adapter.testConnection(credential, model, timeoutMs, signal);
+      return safeProviderOutcome(outcome, model, known);
+    },
   };
 }
 

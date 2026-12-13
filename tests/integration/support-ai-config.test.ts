@@ -1,8 +1,9 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import {
   PLATFORM_ERROR_CODES,
+  SUPPORT_AI_BUDGET_SETTING_KEYS,
   SUPPORT_AI_CREDENTIAL_REJECTED_CODE,
   SUPPORT_AI_DECISION_JSON_SCHEMA,
   SUPPORT_AI_DEFAULT_CONFIG,
@@ -15,6 +16,10 @@ import {
 } from '@nexa/contracts';
 import { SupportAiConfigService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-config.service';
 import { SupportAiChain } from '../../apps/api/src/modules/control/support-ai/application/support-ai-chain';
+import { SupportAiBudgetAttemptService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget-attempt.service';
+import { SupportAiRuntimeBudget } from '../../apps/api/src/modules/control/support-ai/application/support-ai-runtime-budget';
+import { OpenAiAdapter } from '../../apps/api/src/infrastructure/ai/openai-adapter';
+import { ZaiAdapter } from '../../apps/api/src/infrastructure/ai/zai-adapter';
 import type {
   SupportAiAdapter,
   SupportAiRequest,
@@ -27,6 +32,7 @@ import {
   DrizzleSupportAiRunRecorder,
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
 import { DrizzleSupportAiPriceRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-price.repository';
+import { DrizzleSupportAiBudgetRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-budget.repository';
 import { DrizzleOperationalConditionReader } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-event.reader';
 import {
   SEED_IDS,
@@ -110,6 +116,7 @@ describe('the support AI configuration (TB4)', () => {
   let testNow: SupportAiConfigService['test'];
   let openai: ScriptedAdapter;
   let store: DrizzleSupportAiCredentialStore;
+  let adapters: Map<SupportAiProvider, SupportAiAdapter>;
   let chain: (clock?: { now: () => Date }) => SupportAiChain;
   let keySeq = 0;
   const key = (label: string) => `${label}-${Date.now()}-${(keySeq += 1)}`;
@@ -121,6 +128,27 @@ describe('the support AI configuration (TB4)', () => {
     ...overrides,
   });
 
+  function configService(budget?: SupportAiRuntimeBudget): SupportAiConfigService {
+    const c = ctx.container;
+    return new SupportAiConfigService({
+      ...(budget === undefined ? {} : { budget }),
+      configs: new DrizzleSupportAiConfigRepository(c.database.db),
+      credentials: store,
+      runs: new DrizzleSupportAiRunRecorder(c.database.db),
+      adapters,
+      guard: c.guard,
+      uow: c.uow,
+      audit: c.audit,
+      opsLog: c.opsLogWriter,
+      sessions: c.sessions,
+      idempotency: c.idempotency,
+      scopeActivity: c.tenants,
+      conditions: new DrizzleOperationalConditionReader(c.database.db),
+      clock: c.clock,
+      ids: c.ids,
+    });
+  }
+
   beforeEach(async () => {
     ctx ??= await createTestContext();
     await ctx.reset();
@@ -130,7 +158,7 @@ describe('the support AI configuration (TB4)', () => {
     );
     openai = new ScriptedAdapter('OPENAI');
     store = new DrizzleSupportAiCredentialStore(c.database.db, c.cipher, () => c.ids.uuid());
-    const adapters = new Map<SupportAiProvider, SupportAiAdapter>([
+    adapters = new Map<SupportAiProvider, SupportAiAdapter>([
       ['OPENAI', openai],
       ['ANTHROPIC', new ScriptedAdapter('ANTHROPIC')],
       ['ZAI', new ScriptedAdapter('ZAI')],
@@ -147,22 +175,7 @@ describe('the support AI configuration (TB4)', () => {
         clock,
         ids: c.ids,
       });
-    service = new SupportAiConfigService({
-      configs: new DrizzleSupportAiConfigRepository(c.database.db),
-      credentials: store,
-      runs: new DrizzleSupportAiRunRecorder(c.database.db),
-      adapters,
-      guard: c.guard,
-      uow: c.uow,
-      audit: c.audit,
-      opsLog: c.opsLogWriter,
-      sessions: c.sessions,
-      idempotency: c.idempotency,
-      scopeActivity: c.tenants,
-      conditions,
-      clock: c.clock,
-      ids: c.ids,
-    });
+    service = configService();
     // The 30-second test cooldown is its own test below. Every other test here presses
     // «آزمون اتصال» as if the previous test were a minute old.
     testNow = service.test.bind(service);
@@ -178,6 +191,98 @@ describe('the support AI configuration (TB4)', () => {
 
   afterAll(async () => {
     await ctx?.close();
+  });
+
+  describe('capability tests under enforced generation budgets', () => {
+    const model = 'gpt-4.1-2025-04-14';
+    const reservations = () =>
+      ctx.container.database.db.execute(sql`
+        SELECT state, charged_micros::int AS charge FROM support_ai_budget_reservations
+      `);
+
+    beforeEach(async () => {
+      const c = ctx.container;
+      await c.database.db.execute(sql`DELETE FROM support_ai_budget_reservations`);
+      await c.database.db.execute(sql`DELETE FROM support_ai_budget_periods`);
+      await c.database.db.execute(sql`DELETE FROM support_ai_budget_control`);
+      for (const [settingKey, value] of [
+        [SUPPORT_AI_BUDGET_SETTING_KEYS.required, true],
+        [SUPPORT_AI_BUDGET_SETTING_KEYS.day, 2_000],
+        [SUPPORT_AI_BUDGET_SETTING_KEYS.month, 10_000],
+      ] as const) {
+        const current = await c.settingsService.get(tenantA, owner, settingKey);
+        await c.settingsService.set(tenantA, owner, {
+          key: settingKey,
+          value,
+          expectedVersion: current.version,
+          idempotencyKey: key('budget-setting'),
+        });
+      }
+      const repository = new DrizzleSupportAiBudgetRepository(c.database.db);
+      service = configService(
+        new SupportAiRuntimeBudget({
+          installation: () => tenantA.tenantId,
+          requireAutoBudget: true,
+          policy: repository,
+          tenants: c.tenants,
+          settings: c.settingsResolver,
+          prices: new DrizzleSupportAiRunRecorder(c.database.db),
+          attempts: new SupportAiBudgetAttemptService(repository, c.clock),
+          clock: c.clock,
+          ids: c.ids,
+        }),
+      );
+    });
+
+    it('uses the cap for one OpenAI generation and leaves the model lookup unreserved', async () => {
+      const c = ctx.container;
+      const effectiveFrom = new Date(c.clock.now().getTime() - 1).toISOString();
+      await c.database.db.execute(sql`
+        INSERT INTO support_ai_model_prices
+          (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+        VALUES (${c.ids.uuid()}, 'OPENAI', ${model}, ${effectiveFrom}, 1000, 1000)
+      `);
+      const ledgerAtDispatch: unknown[] = [];
+      const fetch = vi.fn(async (_url: string, request: RequestInit) => {
+        ledgerAtDispatch.push((await reservations()).rows);
+        return request.method === 'GET'
+          ? Response.json({ id: model })
+          : Response.json({
+              model,
+              choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(DECISION) } }],
+              usage: { prompt_tokens: 900, completion_tokens: 120 },
+            });
+      });
+      adapters.set('OPENAI', new OpenAiAdapter({ fetch }));
+      await service.setCredential(tenantA, owner, 'OPENAI', {
+        idempotencyKey: key('credential'),
+        apiKey: KEY,
+      });
+
+      const result = await service.test(tenantA, owner, 'OPENAI', {
+        model,
+        idempotencyKey: key('probe'),
+      });
+      expect(result.outcome).toBe('OK');
+      expect(fetch.mock.calls.map(([, request]) => request.method)).toEqual(['GET', 'POST']);
+      expect(ledgerAtDispatch).toEqual([[], [{ state: 'RESERVED', charge: null }]]);
+      expect((await reservations()).rows).toEqual([{ state: 'SETTLED', charge: 2 }]);
+    });
+
+    it('blocks the generating Z.AI access probe when the price cannot be verified', async () => {
+      const fetch = vi.fn(async () => Response.json({}));
+      adapters.set('ZAI', new ZaiAdapter({ fetch }));
+      await service.setCredential(tenantA, owner, 'ZAI', {
+        idempotencyKey: key('credential'),
+        apiKey: KEY,
+      });
+
+      await expect(
+        service.test(tenantA, owner, 'ZAI', { model: 'glm', idempotencyKey: key('probe') }),
+      ).rejects.toMatchObject({ code: 'support_ai.test_too_soon' });
+      expect(fetch).not.toHaveBeenCalled();
+      expect((await reservations()).rows).toEqual([]);
+    });
   });
 
   it('starts every tenant OFF with no row and no key', async () => {

@@ -67,6 +67,7 @@ const errorSchema = z.object({
 
 export class GeminiAdapter implements SupportAiAdapter {
   readonly provider = 'GOOGLE' as const;
+  readonly connectionTestKind = 'MODEL_LOOKUP' as const;
   readonly capabilities = {
     structuredOutput: true,
     vision: true,
