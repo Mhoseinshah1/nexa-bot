@@ -21,6 +21,22 @@ describe('offline Support AI retrieval baseline', () => {
     }
   });
 
+  it('honors an exact reviewed phrase before generic words and preserves ambiguous ordering', () => {
+    const phrase = 'گرم کردن مخزن شیشه ای';
+    const article = (title: string, aliases: string[]) => ({
+      title,
+      body: phrase,
+      tags: [phrase],
+      portableMetadata: { automation: 'AUTOMATIC' as const, aliases },
+    });
+    const topical = article('مخزن شیشه ای و روش گرم کردن', []);
+    const reviewed = article('آماده‌سازی ظرف آزمایش', [phrase]);
+    const ambiguous = article('محفظه ظرف', [phrase]);
+    expect(selectRelevantKnowledge([topical, reviewed], `${phrase}؟`, 3)[0]).toBe(reviewed);
+    expect(selectRelevantKnowledge([topical, reviewed, ambiguous], phrase, 3)[0]).toBe(topical);
+    expect(selectRelevantKnowledge([topical, reviewed], `${phrase} کارخانه`, 3)[0]).toBe(topical);
+  });
+
   it('measures relevance and correct-empty separately, without a provider or publication', () => {
     const ids = new Set(RETRIEVAL_ARTICLES.map((article) => article.id));
     expect(RETRIEVAL_CASES.length).toBeGreaterThanOrEqual(300);

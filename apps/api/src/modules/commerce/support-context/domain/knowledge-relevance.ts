@@ -479,6 +479,28 @@ export function selectRelevantKnowledge<T extends KnowledgeRankInput>(
   return rankKnowledge(entries, query, limit, (compatible) => knowledgeScores(compatible, query));
 }
 
+function normalizedAlias(text: string): string {
+  return normalizePersian(text)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function uniqueExactAlias<T extends KnowledgeRankMetadata>(
+  entries: readonly T[],
+  text: string,
+): T | undefined {
+  const request = normalizedAlias(text);
+  if (!request.includes(' ') || request.length < 8) return undefined;
+  let match: T | undefined;
+  for (const entry of entries) {
+    if (!entry.portableMetadata?.aliases?.some((alias) => normalizedAlias(alias) === request))
+      continue;
+    if (match !== undefined) return undefined;
+    match = entry;
+  }
+  return match;
+}
+
 function rankKnowledge<T extends KnowledgeRankMetadata>(
   entries: readonly T[],
   query: KnowledgeQuery,
@@ -496,12 +518,13 @@ function rankKnowledge<T extends KnowledgeRankMetadata>(
             entry.portableMetadata.platform === platform,
         );
   const scores = score(compatible);
+  const reviewAlias = uniqueExactAlias(compatible, text);
   return compatible
     .map((entry, index) => ({
       entry,
       index,
       score: scores[index] ?? 0,
-      exact: Number(exactSignature(entry, text) !== undefined),
+      exact: exactSignature(entry, text) !== undefined ? 2 : Number(entry === reviewAlias),
     }))
     .filter(({ score, exact }) => score > 0 || exact > 0)
     .sort((a, b) => b.exact - a.exact || b.score - a.score || a.index - b.index)
