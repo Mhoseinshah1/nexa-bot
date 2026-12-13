@@ -795,6 +795,15 @@ export const supportAiConfigResponseSchema = z.object({
   customerImageTransferAvailable: z.boolean().optional(),
   /** Whether this tenant has a consented, configured and priced path. Admission is per attempt. */
   customerImageReviewReady: z.boolean().optional(),
+  /** Read-only preflight of configured text-generation routes. Admission is per attempt. */
+  generationBudgetReadiness: z
+    .array(
+      supportAiProviderStepSchema.extend({
+        status: z.enum(['READY', 'MODEL_UNVERIFIED', 'PRICE_UNVERIFIED', 'BUDGET_UNAVAILABLE']),
+      }),
+    )
+    .max(SUPPORT_AI_LIMITS.maxFallbacks + 1)
+    .optional(),
   /**
    * TB10: `support.ai_provider.unavailable` is open — the last chain call found no provider
    * that could answer, and none has answered since. Read from the operational log, which
@@ -803,6 +812,9 @@ export const supportAiConfigResponseSchema = z.object({
   chainUnavailable: z.boolean(),
 });
 export type SupportAiConfigResponse = z.infer<typeof supportAiConfigResponseSchema>;
+export type SupportAiGenerationBudgetStatus = NonNullable<
+  SupportAiConfigResponse['generationBudgetReadiness']
+>[number]['status'];
 
 /**
  * The capability test's checks, in the order they run (program §11). Each one is a separate
