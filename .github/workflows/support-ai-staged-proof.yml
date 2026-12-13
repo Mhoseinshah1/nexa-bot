@@ -29,7 +29,7 @@ jobs:
           bash scripts/support-ai-staged-proof/build-and-rehearse.sh \
             f62e7f4075874ff35909114c6148c9431920b9f1 \
             3a292312bd192fab5f69aa99828bcfb5a7fae2a9 | tee "$RUNNER_TEMP/support-ai-proof.txt"
-          rg '^(local-registry-manifests|installed-ready version|writer-sealed-0413|rollback-preserved-ledger|reader-verified-writer-sealed-archive)' "$RUNNER_TEMP/support-ai-proof.txt" > "$RUNNER_TEMP/support-ai-assertions.txt"
+          grep -E '^(local-registry-manifests|installed-ready version|writer-sealed-0413|rollback-preserved-ledger|reader-verified-writer-sealed-archive)' "$RUNNER_TEMP/support-ai-proof.txt" > "$RUNNER_TEMP/support-ai-assertions.txt"
           test "$(wc -l < "$RUNNER_TEMP/support-ai-assertions.txt")" -eq 8
           while IFS= read -r line; do
             printf '::notice title=Installed package proof::%s\n' "$line"
