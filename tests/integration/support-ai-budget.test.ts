@@ -149,6 +149,16 @@ describe('Support AI cost reservations', () => {
     expect(await run()).toEqual({ kind: 'PRICE_MISSING' });
     expect(calls).toBe(0);
     await insertPrice();
+    expect(await budget.reviewedImageReady(tenantA, step)).toBe(true);
+    expect(await budget.reviewedImageReady(tenantA, { ...step, model: 'gpt-unreviewed' })).toBe(
+      false,
+    );
+    await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.day, 0);
+    expect(await budget.reviewedImageReady(tenantA, step)).toBe(false);
+    await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.day, 10_000);
+    expect(
+      (await c.database.db.execute(sql`SELECT id FROM support_ai_budget_reservations`)).rows,
+    ).toEqual([]);
     expect(await run('gpt-unreviewed')).toEqual({ kind: 'PRICE_MISSING' });
     expect(await run()).toMatchObject({ kind: 'COMPLETED' });
     expect(calls).toBe(1);

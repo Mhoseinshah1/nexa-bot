@@ -184,11 +184,12 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
             const table = supportAiBudgetPeriods;
             const configured = limitsFromInstallationTenant !== undefined;
             const caps = configured
-              ? await this.lockRuntimeCaps(
+              ? await this.runtimeCaps(
                   tx,
                   limitsFromInstallationTenant,
                   scope.tenantId,
                   reservation.technical === true,
+                  true,
                 )
               : initial;
             if (configured && caps.some((cap) => cap === 0n)) throw new BudgetCapacityExceeded();
@@ -233,9 +234,37 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
     }
   }
 
-  private async lockRuntimeCaps(tx: Transaction, root: string, tenant: string, technical: boolean) {
+  async reviewedImageCapsReady(
+    scope: TenantContext,
+    installationId: string,
+    reservedMicros: bigint,
+  ): Promise<boolean> {
+    if (reservedMicros <= 0n) return false;
+    return withSystemScope('check configured reviewed image budget without reserving spend', () =>
+      this.db.transaction(
+        async (tx) => {
+          const [control] = await tx
+            .select({ haltedAt: supportAiBudgetControl.haltedAt })
+            .from(supportAiBudgetControl)
+            .where(eq(supportAiBudgetControl.singleton, true));
+          if (control?.haltedAt != null) return false;
+          const caps = await this.runtimeCaps(tx, installationId, scope.tenantId, false, false);
+          return caps.every((cap) => cap >= reservedMicros);
+        },
+        { accessMode: 'read only' },
+      ),
+    );
+  }
+
+  private async runtimeCaps(
+    tx: Transaction,
+    root: string,
+    tenant: string,
+    technical: boolean,
+    lock: boolean,
+  ) {
     const { day, month, technicalDay } = SUPPORT_AI_BUDGET_SETTING_KEYS;
-    const rows = await tx
+    const query = tx
       .select({
         tenantId: settingValues.tenantId,
         key: settingValues.settingKey,
@@ -251,8 +280,8 @@ export class DrizzleSupportAiBudgetRepository implements SupportAiBudgetPort {
           ),
         ),
       )
-      .orderBy(asc(settingValues.tenantId), asc(settingValues.settingKey))
-      .for('share');
+      .orderBy(asc(settingValues.tenantId), asc(settingValues.settingKey));
+    const rows = await (lock ? query.for('share') : query);
     const cap = (id: string, key: string) =>
       runtimeBudgetCap(rows.find((row) => row.tenantId === id && row.key === key)?.value);
     const standard = [cap(root, month), cap(root, day), cap(tenant, month), cap(tenant, day)];

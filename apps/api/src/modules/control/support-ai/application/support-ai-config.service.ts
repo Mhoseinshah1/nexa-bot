@@ -150,6 +150,7 @@ export const SUPPORT_AI_TEST_COOLDOWN_MS = 30_000;
 
 export interface SupportAiConfigServiceDeps {
   readonly reviewedImageEgressEnabled?: boolean;
+  readonly reviewedImageReady?: (scope: ScopeContext) => Promise<boolean>;
   readonly configs: DrizzleSupportAiConfigRepository;
   readonly credentials: DrizzleSupportAiCredentialStore;
   readonly runs: Pick<DrizzleSupportAiRunRecorder, 'record' | 'usage'>;
@@ -201,6 +202,17 @@ export class SupportAiConfigService {
     ]);
     const now = this.deps.clock.now();
     const byProvider = new Map(states.map((state) => [state.provider, state]));
+    const primary = stored.config.primary;
+    const credential = primary === null ? undefined : byProvider.get(primary.provider);
+    const capability =
+      primary === null ? undefined : this.deps.adapters.get(primary.provider)?.capabilities;
+    const customerImageReviewReady =
+      this.deps.reviewedImageEgressEnabled === true &&
+      credential?.rejectedAt === null &&
+      (credential.trippedUntil === null || credential.trippedUntil <= now) &&
+      capability?.vision === true &&
+      capability.imageMediaTypes.includes('image/png') &&
+      (await this.deps.reviewedImageReady?.(scope)) === true;
     return {
       // Review of PR #241: an older web bundle requires the retired `maxConsecutiveReplies` when
       // it reads the configuration; it is projected here, and ignored on every save.
@@ -240,6 +252,7 @@ export class SupportAiConfigService {
         }),
       ) as SupportAiConfigResponse['capabilities'],
       customerImageTransferAvailable: this.deps.reviewedImageEgressEnabled === true,
+      customerImageReviewReady,
       chainUnavailable,
     };
   }

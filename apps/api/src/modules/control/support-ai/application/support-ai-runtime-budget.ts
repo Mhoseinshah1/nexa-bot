@@ -18,7 +18,11 @@ import type {
   PricedReviewAttempt,
   SupportAiBudgetAttemptService,
 } from './support-ai-budget-attempt.service.js';
-import type { ProviderAttemptCeiling, ProviderPriceRates } from '../domain/provider-cost.js';
+import {
+  estimateAttemptReservationMicros,
+  type ProviderAttemptCeiling,
+  type ProviderPriceRates,
+} from '../domain/provider-cost.js';
 
 // The full context window is a conservative input bound for this pinned OpenAI
 // revision. Keep a margin over the documented 1,047,576 context tokens. Reserve
@@ -51,6 +55,14 @@ const ceilingByModel = new Map<string, ProviderAttemptCeiling>([
   ],
 ]);
 
+function positivePromptRates(rate: ProviderPriceRates): boolean {
+  return (
+    rate.inputMicrosPerMillion > 0n &&
+    rate.outputMicrosPerMillion > 0n &&
+    (rate.cachedInputMicrosPerMillion === null || rate.cachedInputMicrosPerMillion > 0n)
+  );
+}
+
 /** GPT-5.4 charges a higher tier for the entire call above its documented input threshold. */
 function includesTechnicalLongPromptRate(rate: ProviderPriceRates): boolean {
   const tier = rate.longPrompt;
@@ -71,7 +83,8 @@ export class SupportAiRuntimeBudget {
     private readonly deps: {
       readonly installation: () => TenantId | null;
       readonly requireAutoBudget: boolean;
-      readonly policy: Pick<DrizzleSupportAiBudgetRepository, 'installationPolicy'>;
+      readonly policy: Pick<DrizzleSupportAiBudgetRepository, 'installationPolicy'> &
+        Partial<Pick<DrizzleSupportAiBudgetRepository, 'reviewedImageCapsReady'>>;
       readonly tenants: Pick<DrizzleTenantRepository, 'findById'>;
       readonly settings: Pick<SettingsResolver, 'valueOf'>;
       readonly prices: Pick<DrizzleSupportAiRunRecorder, 'runtimeBudgetPrice'>;
@@ -80,6 +93,32 @@ export class SupportAiRuntimeBudget {
       readonly ids: IdGenerator;
     },
   ) {}
+
+  async reviewedImageReady(scope: ScopeContext, step: SupportAiProviderStep): Promise<boolean> {
+    if (isSystemContext(scope) || !supportsReviewedImageBudget(step)) return false;
+    const installationId = this.deps.installation();
+    const ceiling = ceilingByModel.get(step.model);
+    if (installationId === null || ceiling === undefined) return false;
+    const now = this.deps.clock.now();
+    const [root, tenant, price] = await Promise.all([
+      this.deps.policy.installationPolicy(installationId),
+      this.deps.tenants.findById(scope.tenantId),
+      this.deps.prices.runtimeBudgetPrice(scope, step, now),
+    ]);
+    if (
+      root?.status !== 'ACTIVE' ||
+      tenant?.status !== 'ACTIVE' ||
+      price === null ||
+      price.rate.longPrompt !== null ||
+      !positivePromptRates(price.rate)
+    )
+      return false;
+    const reserve = estimateAttemptReservationMicros(ceiling, price.rate);
+    return (
+      reserve !== null &&
+      (await this.deps.policy.reviewedImageCapsReady?.(scope, installationId, reserve)) === true
+    );
+  }
 
   technicalRoutingEnabled(scope: ScopeContext): Promise<boolean> {
     return isSystemContext(scope)
@@ -152,11 +191,7 @@ export class SupportAiRuntimeBudget {
       root.status !== 'ACTIVE' ||
       tenant.status !== 'ACTIVE' ||
       price === null ||
-      ((full || mini || reviewedMedia) &&
-        (price.rate.inputMicrosPerMillion <= 0n ||
-          price.rate.outputMicrosPerMillion <= 0n ||
-          (price.rate.cachedInputMicrosPerMillion !== null &&
-            price.rate.cachedInputMicrosPerMillion <= 0n))) ||
+      ((full || mini || reviewedMedia) && !positivePromptRates(price.rate)) ||
       ((mini || reviewedMedia) && price.rate.longPrompt !== null) ||
       (full && !includesTechnicalLongPromptRate(price.rate))
     )

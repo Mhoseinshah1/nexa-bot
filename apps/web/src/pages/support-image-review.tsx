@@ -15,13 +15,7 @@ export function useSupportImageReviewAvailable(mayReview: boolean): boolean {
     queryFn: fetchSupportAiConfig,
     enabled: mayReview,
   });
-  return (
-    mayReview &&
-    config.isSuccess &&
-    config.data.customerImageTransferAvailable === true &&
-    config.data.config.visionEnabled &&
-    config.data.config.mode === 'AUTO_REPLY_SAFE'
-  );
+  return mayReview && config.isSuccess && config.data.customerImageReviewReady === true;
 }
 
 type Review = Awaited<ReturnType<typeof fetchSupportImagePreview>>;

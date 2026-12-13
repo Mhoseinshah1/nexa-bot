@@ -8300,6 +8300,13 @@ export function createContainer(
   });
   const supportAiConfig = new SupportAiConfigService({
     reviewedImageEgressEnabled: config.SUPPORT_AI_REVIEWED_IMAGE_EGRESS_ENABLED,
+    reviewedImageReady: async (scope) => {
+      if (isSystemContext(scope)) return false;
+      const policy = await supportImageReview.policy(scope);
+      return (
+        policy !== null && (await supportAiRuntimeBudget.reviewedImageReady(scope, policy.step))
+      );
+    },
     budget: supportAiRuntimeBudget,
     capacity: supportAiCapacity,
     configs: supportAiConfigs,
