@@ -20,5 +20,8 @@ jobs:
       - name: Rehearse installed reader and writer, rollback, and archive verification
         run: |
           bash scripts/support-ai-staged-proof/build-and-rehearse.sh \
-            e688602a074aabe5604164c7c6f66e54147f4291 \
-            3a292312bd192fab5f69aa99828bcfb5a7fae2a9
+            f62e7f4075874ff35909114c6148c9431920b9f1 \
+            3a292312bd192fab5f69aa99828bcfb5a7fae2a9 | tee "$RUNNER_TEMP/support-ai-proof.txt"
+          while IFS= read -r line; do
+            printf '::notice title=Installed package proof::%s\n' "$line"
+          done < <(rg '^(local-registry-manifests|installed-ready version|writer-sealed-0413|rollback-preserved-ledger|reader-verified-writer-sealed-archive)' "$RUNNER_TEMP/support-ai-proof.txt")
