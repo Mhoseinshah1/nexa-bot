@@ -129,7 +129,7 @@ interface Context {
   event_name: string;
   ref: string;
   sha: string;
-  event: { pull_request?: { number: number } };
+  event: { pull_request?: { number: number }; inputs?: Readonly<Record<string, string>> };
 }
 
 /**
@@ -257,6 +257,22 @@ describe('the CI workflow', () => {
     const dispatched = context({ event_name: 'workflow_dispatch', ref: 'refs/heads/hotfix/x' });
     expect(cancels(dispatched)).toBe(false);
     expect(group(dispatched)).toContain(dispatched.sha);
+  });
+
+  it('lets separate capacity profiles run on the same head', () => {
+    const dispatch = (profile: string, enabled: string) =>
+      context({
+        event_name: 'workflow_dispatch',
+        event: {
+          inputs: { support_ai_capacity: enabled, support_ai_capacity_profile: profile },
+        },
+      });
+    const skew = dispatch('skew', 'true');
+    const isolation = dispatch('isolation', 'true');
+    expect(group(skew)).toContain(`${skew.sha}-capacity-skew`);
+    expect(group(isolation)).toContain(`${isolation.sha}-capacity-isolation`);
+    expect(group(dispatch('isolation', 'false'))).toBe(group(context({})));
+    expect(cancels(isolation)).toBe(false);
   });
 
   it('cancels a superseded pull-request run, and only that', () => {

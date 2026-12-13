@@ -58,13 +58,13 @@ on:
 #                  the old one's run, which nobody will merge anyway;
 #   push (main)    group per ref AND SHA, never cancelled: each commit has its
 #                  own group, so neither a later merge nor a re-run can touch it;
-#   dispatch       the same per-SHA group, never cancelled.
+#   dispatch       per SHA, with separate groups for independent capacity profiles.
 #
 # Per SHA rather than one shared group with cancel-in-progress off, because a
 # shared group still CANCELS a pending run when a third arrives — GitHub keeps
 # one pending run per group — which is the same lost SHA by another route.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}${{ github.event_name == 'workflow_dispatch' && github.event.inputs.support_ai_capacity == 'true' && format('-capacity-{0}', github.event.inputs.support_ai_capacity_profile) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # CI reads the repository and nothing else. Without this the job token inherits
