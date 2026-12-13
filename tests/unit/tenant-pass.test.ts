@@ -203,6 +203,30 @@ describe('TenantFanOut', () => {
     expect(seen).toEqual([A, C]);
   });
 
+  it('rotates due idle tenants even when the same ranked tenant runs on every fill', async () => {
+    const h = harness({ active: [OWNER, A, B] });
+    const pass = h.fanOut.pass('assistant', {
+      budgetMs: 500,
+      rotateInstallation: true,
+      prioritizeDue: async () => [OWNER],
+    });
+    const seen: TenantId[] = [];
+    const fill = () =>
+      pass.each(
+        async ({ tenantId }) => {
+          seen.push(tenantId);
+        },
+        {
+          availableSlots: 2,
+          runningTenants: new Set(),
+          idleTurnDue: () => true,
+        },
+      );
+    await fill();
+    await fill();
+    expect(seen).toEqual([A, OWNER, B, OWNER]);
+  });
+
   it("a pass with tenants: 'all' serves stopped tenants too; the default does not", async () => {
     const stopped = 'tenant-stopped' as TenantId;
     const fanOut = new TenantFanOut({

@@ -162,6 +162,7 @@ export class TenantFanOut {
       throw new RangeError('Invalid tenant pass parallelism.');
     }
     let cursor = 0;
+    let idleCursor = 0;
     let nextPassPrioritizesDue = true;
     return {
       kind: 'tenant-pass',
@@ -210,7 +211,18 @@ export class TenantFanOut {
         });
         const ranked = new Set(priority?.filter((id) => ordinaryTenants.has(id)));
         const idleTurnDue = priority === undefined ? undefined : dispatch?.idleTurnDue;
-        const idle = eligible.filter((id) => !ranked.has(id) && (idleTurnDue?.(id) ?? true));
+        const idleStart = rotation.length === 0 ? 0 : idleCursor % rotation.length;
+        const idleOrder =
+          idleTurnDue === undefined
+            ? eligible
+            : [
+                ...(!rotateInstallation && ordinaryTenants.has(primary) ? [primary] : []),
+                ...rotation.slice(idleStart),
+                ...rotation.slice(0, idleStart),
+              ];
+        const idle = idleOrder.filter(
+          (id) => ordinaryTenants.has(id) && !ranked.has(id) && (idleTurnDue?.(id) ?? true),
+        );
         const order =
           idleTurnDue === undefined
             ? [...ranked, ...idle]
@@ -260,6 +272,12 @@ export class TenantFanOut {
             }
           } else if ((rotateInstallation ? served : servedOthers) > 0) {
             cursor = (rotation.indexOf(order[served - 1]!) + 1) % rotation.length;
+            // Advance idle rotation from an idle dispatch so a frequently
+            // ranked tenant cannot reset it.
+            if (idleTurnDue !== undefined) {
+              const last = order.slice(0, served).findLast((id) => !ranked.has(id));
+              if (last !== undefined) idleCursor = (rotation.indexOf(last) + 1) % rotation.length;
+            }
           }
         }
         if (served > 0 && (primaryFailed || failed === served)) throw firstError;
