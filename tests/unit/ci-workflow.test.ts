@@ -37,6 +37,7 @@ interface Job {
   needs?: string | string[];
   if?: string;
   outputs?: Record<string, string>;
+  'runs-on'?: string;
   'timeout-minutes'?: number;
   strategy?: { 'fail-fast'?: boolean; matrix?: { shard?: number[]; engine?: unknown } };
   services?: Record<string, unknown>;
@@ -81,6 +82,7 @@ const SCOPED_JOBS: Record<string, string> = {
   'mirza-compatibility': 'integration',
   'deploy-logic': 'deploy_logic',
   deploy: 'deploy',
+  'deploy-arm64': 'deploy',
   'deploy-update': 'deploy',
 };
 const SCOPE_OUTPUTS = [
@@ -854,6 +856,16 @@ describe('the CI workflow', () => {
     ]);
     expect(update.needs).toBe('changes');
     expect(smoke.needs).toBe('changes');
+  });
+
+  it('runs a native ARM64 package before release without publishing it', () => {
+    const job = workflow.jobs['deploy-arm64']!;
+    expect(job['runs-on']).toBe('ubuntu-24.04-arm');
+    const build = job.steps.find((step) => step.uses?.startsWith('docker/build-push-action@'));
+    expect(build?.with).toMatchObject({ platforms: 'linux/arm64', push: false, load: true });
+    const verify = job.steps.find((step) => step.name === 'Run packaged checks on native ARM64');
+    expect(verify?.run).toContain('[ "$(uname -m)" = aarch64 ]');
+    expect(verify?.run).toContain('scripts/check-image.sh nexa-ci:arm64');
   });
 
   it('runs the legacy MySQL source suite against a real MySQL-family engine', () => {

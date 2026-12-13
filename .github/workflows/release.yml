@@ -230,6 +230,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     outputs:
       digest: ${{ steps.build.outputs.digest }}
       version: ${{ needs.gate.outputs.tag }}
@@ -284,6 +286,13 @@ jobs:
           provenance: true
           sbom: true
 
+      - name: Sign the published OCI index provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ needs.gate.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
       # The digest is the release's identity. Printed into the job summary so a
       # human can compare what an installation reports against what was
       # actually published, rather than trusting either in isolation.
@@ -306,12 +315,21 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
 
   verify:
-    name: Verify the published image
-    runs-on: ubuntu-24.04
+    name: Verify the published image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     needs: [gate, publish]
     permissions:
       contents: read
       packages: read
+      attestations: read
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -322,6 +340,19 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify the signed OCI index provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          IMAGE: ${{ needs.publish.outputs.image }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$GH_REPO" \
+            --bundle-from-oci \
+            --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
+            --deny-self-hosted-runners
 
       # NOTE: this runs AFTER the tag is public. A failure here — a missing
       # architecture, metadata that disagrees with the release — does not
@@ -340,6 +371,7 @@ jobs:
           DIGEST: ${{ needs.publish.outputs.digest }}
           VERSION: ${{ needs.publish.outputs.version }}
           COMMIT: ${{ needs.publish.outputs.commit }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           reference="${IMAGE}@${DIGEST}"
@@ -352,24 +384,30 @@ jobs:
           # Read off the manifest that was actually pushed, by digest. If the
           # arm64 build silently did not happen, the release fails here rather
           # than an aarch64 operator discovering it at install time.
-          architectures="$(docker buildx imagetools inspect "$reference" --raw |
-            python3 -c 'import json,sys; d=json.load(sys.stdin); print(" ".join(sorted({m["platform"]["architecture"] for m in d.get("manifests", []) if m.get("platform", {}).get("architecture") not in (None, "unknown")})))')"
-          printf 'published architectures: %s\n' "$architectures"
+          manifest="$(docker buildx imagetools inspect "$reference" --raw)"
           for required in amd64 arm64; do
-            case " $architectures " in
-              *" $required "*) ;;
-              *)
-                printf 'the published manifest has no %s image, but the installer accepts it.\n' "$required" >&2
-                exit 1
-                ;;
-            esac
+            child="$(jq -er --arg arch "$required" '
+              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)]
+              | select(length == 1) | .[0].digest | select(test("^sha256:[0-9a-f]{64}$"))
+            ' <<<"$manifest")" || {
+              printf 'the published manifest has no unambiguous %s image.\n' "$required" >&2
+              exit 1
+            }
+            if [ "$required" = "$TARGET_ARCH" ]; then
+              platform_reference="${IMAGE}@${child}"
+            fi
           done
 
-          docker pull --quiet "$reference"
-          # The image must agree with the release identity. A published image
-          # whose metadata names a different commit is a release nobody can
-          # trace back to source.
-          bash scripts/check-image.sh "$reference" "$VERSION" "$COMMIT"
+          # Runtime execution must use the native runner and the child digest
+          # from the signed index, even if a version tag points elsewhere.
+          platform="linux/$TARGET_ARCH"
+          case "$TARGET_ARCH:$(uname -m)" in
+            amd64:x86_64|arm64:aarch64) ;;
+            *) printf 'runner is not native %s\n' "$TARGET_ARCH" >&2; exit 1 ;;
+          esac
+          docker pull --quiet --platform "$platform" "$platform_reference"
+          DOCKER_DEFAULT_PLATFORM="$platform" bash scripts/check-image.sh "$platform_reference" "$VERSION" "$COMMIT"
+          printf 'verified %s %s\n' "$platform" "$platform_reference" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The installer, attached to the GitHub release for the tag: install.sh,
   # install.sh.sha256, the deploy bundle install.sh fetches when it runs alone,
@@ -436,11 +474,26 @@ jobs:
           fi
 
       - name: Attest the installer's provenance
+        id: attest-installer
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             release-assets/install.sh
             release-assets/nexa-deploy-*.tar.gz
+
+      - name: Verify the signed installer assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          BUNDLE: ${{ steps.attest-installer.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          for asset in release-assets/install.sh "release-assets/nexa-deploy-${TAG}.tar.gz"; do
+            gh attestation verify "$asset" --repo "$GH_REPO" --bundle "$BUNDLE" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
+              --deny-self-hosted-runners
+          done
 
       - name: Attach the assets to the release
         env:

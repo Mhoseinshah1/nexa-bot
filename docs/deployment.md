@@ -3195,9 +3195,22 @@ Run workflow** on that branch. The decision is `scripts/release-ci-gate.mjs`;
 whose release run broke before anything was built (v0.4.4): re-running a tag
 push reuses the broken workflow, a dispatch from main does not.
 
-The image is built for `linux/amd64` and `linux/arm64` — every architecture the
-installer accepts — and the published manifest is read back by digest and
-checked for both before the release is considered done.
+The image is built for `linux/amd64` and `linux/arm64`. The release workflow
+signs the OCI index by digest with GitHub artifact attestations. Each native
+runner verifies that signature and runs the checks, including the packaged JPEG
+decoder, against its platform digest from the signed index. The workflow verifies
+the installer and deployment bundle signatures before attaching either asset.
+To check the same artifacts, use these commands with the index digest recorded
+in the release workflow summary and the installer version shown on GitHub.
+
+```bash
+repo=Mhoseinshah1/nexa-bot
+signer="$repo/.github/workflows/release.yml"
+gh attestation verify "oci://ghcr.io/mhoseinshah1/nexa-bot@$index_digest" --bundle-from-oci --repo "$repo" --signer-workflow "$signer"
+gh attestation verify install.sh --repo "$repo" --signer-workflow "$signer"
+gh attestation verify "nexa-deploy-${version}.tar.gz" --repo "$repo" --signer-workflow "$signer"
+sha256sum -c install.sh.sha256
+```
 
 **A failed verification burns the version.** That read-back runs after the tag
 is public, so a release that fails it is already installable, and the

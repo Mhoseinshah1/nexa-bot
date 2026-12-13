@@ -90,6 +90,16 @@ run node --input-type=module -e "
 " >/dev/null || fail "an entrypoint does not load inside the image"
 pass "every entrypoint loads, with migrations reachable from the image layout"
 
+# Check the native module and its child process in the released container.
+run node --input-type=module -e '
+  import sharp from "sharp";
+  import { normalizeSupportJpeg } from "./dist/infrastructure/support-images/normalize-jpeg.js";
+  const jpeg = await sharp({ create: { width: 128, height: 128, channels: 3, background: "#123" } }).jpeg().toBuffer();
+  const output = await normalizeSupportJpeg(jpeg);
+  if (output.outcome !== "NORMALIZED") process.exit(1);
+' || fail "the packaged support JPEG decoder refused synthetic input"
+pass "the packaged support JPEG decoder runs without network access"
+
 # --- 3. No development tooling ------------------------------------------------
 #
 # Named individually rather than by a wildcard, because a wildcard that matches

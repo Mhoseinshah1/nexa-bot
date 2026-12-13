@@ -692,6 +692,7 @@ jobs:
         mirza-compatibility,
         deploy-logic,
         deploy,
+        deploy-arm64,
         deploy-update,
       ]
     runs-on: ubuntu-24.04
@@ -721,6 +722,8 @@ jobs:
           DEPLOY_LOGIC_SCOPE: ${{ needs.changes.outputs.deploy_logic }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
           DEPLOY_SCOPE: ${{ needs.changes.outputs.deploy }}
+          DEPLOY_ARM64_RESULT: ${{ needs.deploy-arm64.result }}
+          DEPLOY_ARM64_SCOPE: ${{ needs.changes.outputs.deploy }}
           DEPLOY_UPDATE_RESULT: ${{ needs.deploy-update.result }}
           DEPLOY_UPDATE_SCOPE: ${{ needs.changes.outputs.deploy }}
         run: bash scripts/ci-aggregate.sh
@@ -850,6 +853,38 @@ jobs:
       # tampered bundle refused. The transcript is the step's log.
       - name: Standalone installer on a clean Ubuntu 24.04
         run: bash scripts/standalone-installer-smoke.sh
+
+  deploy-arm64:
+    name: ARM64 packaged runtime
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: Stamp the build time
+        id: identity
+        run: printf 'built=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$GITHUB_OUTPUT"
+      - name: Build the native runtime package without publishing it
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          platforms: linux/arm64
+          push: false
+          load: true
+          tags: nexa-ci:arm64
+          build-args: |
+            BUILD_VERSION=0.0.0-ci
+            BUILD_COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ steps.identity.outputs.built }}
+          cache-from: type=gha,scope=nexa-image-arm64
+          cache-to: type=gha,mode=max,scope=nexa-image-arm64
+      - name: Run packaged checks on native ARM64
+        run: |
+          set -euo pipefail
+          [ "$(uname -m)" = aarch64 ]
+          DOCKER_DEFAULT_PLATFORM=linux/arm64 bash scripts/check-image.sh nexa-ci:arm64 0.0.0-ci "$GITHUB_SHA"
 
   # A -> B, a release that never becomes ready, and B -> A, against a real
   # local registry so digests are real. Most of its time is the readiness

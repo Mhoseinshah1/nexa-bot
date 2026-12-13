@@ -21,6 +21,8 @@ describe('the release workflow', () => {
       {
         needs?: string | string[];
         permissions?: Record<string, string>;
+        'runs-on'?: string;
+        strategy?: { matrix: { include: { arch: string; runner: string }[] } };
         steps: {
           name?: string;
           uses?: string;
@@ -350,22 +352,54 @@ describe('the release workflow', () => {
     // prose comment in the same run block, so deleting the entire enforcement
     // loop left this green.
     const verify = workflow.jobs.verify?.steps.map((s) => s.run ?? '').join('\n') ?? '';
-    expect(verify).toContain('published architectures');
+    expect(verify).toContain('imagetools inspect "$reference" --raw');
     expect(verify, 'the manifest is read but nothing is enforced').toMatch(
       /for required in [^\n]*amd64[^\n]*arm64/,
     );
     expect(verify, 'a missing architecture does not fail the release').toMatch(
-      /the published manifest has no %s image/,
+      /the published manifest has no unambiguous %s image/,
     );
     // The loop must be able to fail.
     const loop = verify.slice(verify.indexOf('for required in'));
     expect(loop).toContain('exit 1');
   });
 
+  it('executes each signed platform digest on a native runner', () => {
+    const verify = workflow.jobs.verify;
+    expect(verify?.['runs-on']).toBe('${{ matrix.runner }}');
+    expect(verify?.strategy?.matrix.include).toEqual([
+      { arch: 'amd64', runner: 'ubuntu-24.04' },
+      { arch: 'arm64', runner: 'ubuntu-24.04-arm' },
+    ]);
+    const steps = verify?.steps ?? [];
+    const signature = steps.findIndex(
+      (step) => step.name === 'Verify the signed OCI index provenance',
+    );
+    const runtime = steps.findIndex(
+      (step) => step.name === 'Verify the artefact that was published',
+    );
+    expect(signature).toBeGreaterThan(-1);
+    expect(runtime).toBeGreaterThan(signature);
+    expect(steps[signature]?.run).toContain('gh attestation verify "oci://${IMAGE}@${DIGEST}"');
+    expect(steps[signature]?.run).toContain('--bundle-from-oci');
+    expect(steps[signature]?.run).toContain('--signer-workflow');
+    expect(steps[runtime]?.run).toContain('amd64:x86_64|arm64:aarch64');
+    expect(steps[runtime]?.run).toContain('platform_reference="${IMAGE}@${child}"');
+    expect(steps[runtime]?.run).toContain('scripts/check-image.sh "$platform_reference"');
+    const sign = workflow.jobs.publish?.steps.find(
+      (step) => step.name === 'Sign the published OCI index provenance',
+    );
+    expect(sign?.uses).toMatch(/^actions\/attest-build-provenance@/);
+    expect(sign?.with).toEqual({
+      'subject-name': '${{ needs.gate.outputs.image }}',
+      'subject-digest': '${{ steps.build.outputs.digest }}',
+      'push-to-registry': true,
+    });
+  });
+
   it('attaches the installer only for a verified image, with only the permissions it needs', () => {
     // An installer pointing at an image nobody verified would be the first
-    // thing an operator runs. And nothing but this job may write to the
-    // repository or mint an OIDC token.
+    // thing an operator runs. Only the two attestation jobs may mint an OIDC token.
     expect(needsOf('installer')).toEqual(expect.arrayContaining(['gate', 'publish', 'verify']));
     expect(workflow.jobs.installer?.permissions).toEqual({
       contents: 'write',
@@ -375,8 +409,10 @@ describe('the release workflow', () => {
     for (const [name, job] of Object.entries(workflow.jobs)) {
       if (name === 'installer') continue;
       expect(job.permissions?.contents, `${name} can write to the repository`).not.toBe('write');
-      expect(job.permissions?.['id-token'], `${name} can mint an OIDC token`).toBeUndefined();
-      expect(job.permissions?.attestations, `${name} can write attestations`).toBeUndefined();
+      expect(job.permissions?.['id-token']).toBe(name === 'publish' ? 'write' : undefined);
+      expect(job.permissions?.attestations).toBe(
+        name === 'publish' ? 'write' : name === 'verify' ? 'read' : undefined,
+      );
     }
   });
 
@@ -417,6 +453,10 @@ describe('the release workflow', () => {
 
     const attach = steps.findIndex((s) => s.name === 'Attach the assets to the release');
     expect(attach, 'assets are attached before they are attested').toBeGreaterThan(attest);
+    const verify = steps.findIndex((step) => step.name === 'Verify the signed installer assets');
+    expect(verify).toBeGreaterThan(attest);
+    expect(verify).toBeLessThan(attach);
+    expect(steps[verify]?.run).toContain('gh attestation verify "$asset"');
     const run = steps[attach]?.run ?? '';
     for (const asset of [
       '"release-assets/install.sh"',
