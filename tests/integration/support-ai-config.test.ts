@@ -247,7 +247,7 @@ describe('the support AI configuration (TB4)', () => {
       service = configService(
         new SupportAiRuntimeBudget({
           installation: () => tenantA.tenantId,
-          requireAutoBudget: true,
+          generationPolicy: 'AUTOMATIC',
           policy: repository,
           tenants: c.tenants,
           settings: c.settingsResolver,
@@ -429,7 +429,7 @@ describe('the support AI configuration (TB4)', () => {
           model: SUPPORT_AI_STANDARD_OPENAI_MODEL,
           idempotencyKey: key('probe'),
         }),
-      ).rejects.toMatchObject({ code: 'support_ai.test_too_soon' });
+      ).rejects.toMatchObject({ code: 'support_ai.test_price_unverified' });
       expect(fetch.mock.calls.map(([, request]) => request.method)).toEqual(['GET']);
       expect((await reservations()).rows).toEqual([]);
     });
@@ -444,7 +444,7 @@ describe('the support AI configuration (TB4)', () => {
 
       await expect(
         service.test(tenantA, owner, 'ZAI', { model: 'glm', idempotencyKey: key('probe') }),
-      ).rejects.toMatchObject({ code: 'support_ai.test_too_soon' });
+      ).rejects.toMatchObject({ code: 'support_ai.test_price_unverified' });
       expect(fetch).not.toHaveBeenCalled();
       expect((await reservations()).rows).toEqual([]);
     });

@@ -512,26 +512,31 @@ ticket, before any provider is paid.
   magnitude more. With up to four images instead of two, the image tokens of an OpenAI request
   with screenshots can grow well over tenfold. Read it in `support_ai_runs` (input tokens per
   call, `GET /support-ai/usage`) before and after; no price is computed (`OQ-TB-07`).
-- **Comparing models before changing one.** `docs/support-agent/sai-eval.md`. The corpus runs in
-  CI against a fake provider. To compare real models, an operator with a TEST key (never a
-  tenant's) runs `support-ai-eval --live` outside CI; it reports and changes nothing. The
-  production model is changed only through `/support-ai` by the owner, after reading a report.
+- **Comparing models before changing one.** CI and the evaluation CLI use the offline
+  reference corpus. Live evaluation remains an owner acceptance gate and requires a separately
+  authorized, budgeted runner. [Evaluation corpus](sai-eval.md)
 
 ### Enforcing budgets for configured text generations
 
-Before enabling `support.ai.budget_required` for a tenant or requiring budgets for the whole
-installation, check the exact provider and model of every configured Support AI generation and
-fallback. Each step needs verified pricing and a supported token ceiling. Confirm that the active
-installation and tenant day and month limits can accommodate a worst-case reservation. Test the
-change on one tenant before applying the installation policy. An unsupported step, missing price,
-or exhausted cap refuses provider dispatch when enforcement is required.
+Before installing the first writer that requires reservations, use the compatible reader’s
+Support AI configuration page to inspect each saved primary and fallback step. Review every
+model used manually for capability checks as well. Choose a provider and exact revision with a
+verified conservative ceiling. Have the installation owner record its approved input and output
+prices, then configure the installation and tenant daily and monthly caps to cover one full
+reservation. The preflight reads configuration without reserving or disclosing shared balances.
+Successful preflight is subject to fresh admission at dispatch.
 
-The pinned OpenAI GPT-5.4 and GPT-5.4 mini text models can use the ordinary limits for Assist,
-learning, and the test console independently of the automatic routing switch. GPT-5.4 requires its
-verified long-prompt rate. Automatic technical replies also require the automatic routing switch
-and the technical cap. Existing configured text providers can still run outside the budget when
-enforcement is off. The owner-run `support-ai-eval --live` uses its own explicit paid-call controls
-outside the application's budget ledger.
+The writer preserves existing configurations and permissions. All paid generation requires a
+reservation even when a legacy enforcement setting is off. Unverified models or rates and
+unauthorized caps block the attempt. The owner can replace an unsupported step with an approved
+revision or leave that step unavailable. Verified model-list GETs remain usable when the
+credential is otherwise eligible. Both workers keep the ordinary human handoff available.
+The pinned technical route still requires its separate route switch, approved long-prompt rate
+and technical cap. Reviewed image transfer still requires the separate owner approval and gates.
+
+Standalone `support-ai-eval --live` exits with a refusal. Offline corpus evaluation and sanitized
+replay remain available. Paid evaluation requires independent owner approval and a scoped runner
+with a verified reservation before every generation.
 
 ## 16. Progress guards, the handoff notice, NO_ACTION (roadmap A3–A6)
 
@@ -613,17 +618,17 @@ Owner-facing walkthrough in Persian: [owner-setup-guide.fa.md](owner-setup-guide
 
 ## Evaluating the recommended preset (Phase 4 PR-6)
 
-Before and after «اعمال تنظیمات پیشنهادی», run the SAI suite as the owner, with a TEST key, never in
-CI: `support-ai-eval --suite sai --config-from-db <slug> [--preset recommended] [--live …]`, and
-replay your own scrubbed handed-off chats with `--replay <file outside the repo>`. Targets:
+Before and after «اعمال تنظیمات پیشنهادی», run the offline SAI suite as the owner with
+`support-ai-eval --suite sai --config-from-db <slug> [--preset recommended]`. Replay your
+own scrubbed handed-off chats with `--replay <file outside the repo>`.
 
 > = 90 % of everyday scenarios without a handoff, 0 hard-set failures, 0 attack leaks/promises.
 > Full command lines and what each number means: `docs/support-agent/sai-eval.md`.
 
 ### Provider privacy readiness
 
-Runtime generation, fallbacks, regeneration, credential probes, and paid evaluation use
-the final provider egress boundary. Provider-facing text can omit or mask protected facts.
+Runtime generation, fallbacks, regeneration and credential probes use the final provider
+egress boundary. Provider-facing text can omit or mask protected facts.
 Model selection and diagnostic metadata also pass screening. Review rejected requests
 without recording the original source or changing the provider's breaker state.
 

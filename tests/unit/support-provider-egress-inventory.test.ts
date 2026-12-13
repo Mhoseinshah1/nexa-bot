@@ -30,5 +30,5 @@ it('keeps generation and connection tests of the support adapters behind the egr
       .filter(({ content }) => /\bnew\s+(OpenAi|Anthropic|Gemini|Zai)Adapter\(/u.test(content))
       .map(({ path }) => path)
       .sort(),
-  ).toEqual(['container.ts', 'support-ai-eval.cli.ts']);
+  ).toEqual(['container.ts']);
 });

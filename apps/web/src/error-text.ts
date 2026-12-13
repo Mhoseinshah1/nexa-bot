@@ -796,6 +796,8 @@ export const API_LOCAL_ERROR_TEXT = {
   'support_ai.off': 'web.assist_fault_off',
   'support_ai.region_not_applicable': 'web.sai_fault_region',
   'support_ai.test_too_soon': 'web.sai_fault_test_too_soon',
+  'support_ai.test_price_unverified': 'web.sai_generation_budget_price',
+  'support_ai.test_budget_unavailable': 'web.sai_generation_budget_limits',
   'support_ai.auto_topics_required': 'web.sai_fault_auto_topics_required',
   'support_ai.test_console_off': 'web.sai_fault_test_console_off',
   'support_ai.test_console_replay': 'web.sai_fault_test_console_replay',

@@ -92,7 +92,7 @@ export class SupportAiRuntimeBudget {
   constructor(
     private readonly deps: {
       readonly installation: () => TenantId | null;
-      readonly requireAutoBudget: boolean;
+      readonly generationPolicy: 'ALL' | 'AUTOMATIC' | 'CONFIGURED';
       readonly policy: Pick<DrizzleSupportAiBudgetRepository, 'installationPolicy'> &
         Partial<Pick<DrizzleSupportAiBudgetRepository, 'reviewedImageCapsReady'>>;
       readonly tenants: Pick<DrizzleTenantRepository, 'findById'>;
@@ -175,10 +175,11 @@ export class SupportAiRuntimeBudget {
     const standardCapabilityProbe = mini && options.capabilityProbe === true && !automatic;
     if (technical && !automaticRouteEnabled) return { kind: 'PRICE_MISSING' } as const;
     const enforced =
+      this.deps.generationPolicy === 'ALL' ||
       reviewedMedia ||
       automaticRouteEnabled ||
       standardCapabilityProbe ||
-      (this.deps.requireAutoBudget && automatic) ||
+      (this.deps.generationPolicy === 'AUTOMATIC' && automatic) ||
       root?.required === true ||
       (await this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_BUDGET_SETTING_KEYS.required));
     if (!enforced) {
@@ -206,9 +207,7 @@ export class SupportAiRuntimeBudget {
       root.status !== 'ACTIVE' ||
       tenant.status !== 'ACTIVE' ||
       price === null ||
-      ((full || mini || reviewedMedia) && !positivePromptRates(price.rate)) ||
-      ((mini || reviewedMedia) && price.rate.longPrompt !== null) ||
-      (full && !includesTechnicalLongPromptRate(price.rate))
+      !verifiedGenerationRate(step, price.rate)
     )
       return { kind: 'PRICE_MISSING' } as const;
     const installationLocalDay = supportAiBudgetDay(now, root.displayTimezone);

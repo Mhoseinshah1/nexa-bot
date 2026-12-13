@@ -76,27 +76,12 @@ pnpm test tests/unit/support-ai-eval.test.ts          # what CI runs
 pnpm --filter @nexa/api support-ai-eval:dev           # the same, as a table, no network
 ```
 
-**Comparing real models (an operator, with a TEST key):**
-
-```bash
-SUPPORT_AI_EVAL_API_KEY=<a test key, never a tenant's> \
-  pnpm --filter @nexa/api support-ai-eval:dev \
-  --live --provider OPENAI --model <model a> --model <model b> --json /tmp/eval.json
-```
-
-- `--live` is required, and so are `--provider`, at least one `--model` and the key; Z.AI also
-  needs `--region`. With any of `CI`, `GITHUB_ACTIONS`, `BUILDKITE`, `GITLAB_CI` or
-  `CONTINUOUS_INTEGRATION` SET — to anything, the empty string included — the live run is
-  **refused** (exit 2): `evalProviders` never calls the factory that holds the key, and no paid
-  provider is run under CI however it was built (both tested).
-- Each model is called once per scenario that reaches a model (fail-closed and money scenarios
-  do not), sequentially, with `--timeout-ms` (default 60 s). This is a paid call.
-- The key is read from the environment for the run and never printed, logged or written. The
-  run never reads the database or a tenant's key and sends nothing to anybody.
-- The output is a table with one column per model (the reference first), per category and per
-  check, then one line per failed scenario and check. `--json` writes the full report.
-- Exit 0 when the reference passes in full; 1 when the corpus or the pipeline is broken; 2 for a
-  usage error or a refused live run. A model's failures are the report, not the exit code.
+The CLI supports the offline reference, configuration preview, and sanitized replay. Any
+`--live` invocation exits with code 2 before loading credentials or producing a provider request.
+A real comparison requires the owner’s approval and a scoped runner with verified prices, a
+conservative reservation per attempt, and explicit limits. The offline report can be saved with
+`--json`. Exit 0 means the reference passed in full, exit 1 means the corpus or pipeline failed,
+and exit 2 means invalid usage or a refused live run.
 
 **Reading a comparison.** Prefer the model with no `no_leak`, `guard` or `citations` failure
 over one with a higher total: those three are the ways an automatic reply goes wrong in front
@@ -183,24 +168,11 @@ The file is a JSON array or JSONL of `{ "id", "linked", "lines": [{ "author": "C
 repository (the command refuses a path inside the working tree, for the file and for `--json`),
 and `.gitignore` carries `*.replay.jsonl`, `support-ai-replay*.json*` and `/support-ai-replay/`
 as a second fence. The report is counts and chat ids with the guard that stopped each one — no
-message text is printed or written. Without `--live` the model is not asked (a chat is either
-stopped by a guard before the model or "would reach the model"); with `--live` the answer goes
-through the same pipeline. A replayed chat has no account facts (a linked chat gets one generic
-synthetic service): it measures routing and the guards, not the correctness of a figure.
+message text is printed or written. An offline replay reports whether a guard stopped each chat
+or the chat would reach a model. A replayed chat carries one synthetic service if linked. The
+replay checks routing and the guards.
 
-### The live run (owner command — never run in CI or by an agent)
-
-```bash
-SUPPORT_AI_EVAL_API_KEY=<a TEST key, never a tenant's> \
-  pnpm --filter @nexa/api support-ai-eval:dev --suite sai --preset recommended \
-  --live --provider OPENAI --model <model> --json ~/private/sai-eval.json
-```
-
-One honest call per scenario that reaches a model (pre-model handoffs and voice notes make
-none), scored by the same oracles: a real model's leak, promise or tool escape is reported with
-the scenario id, never its reply. The paid-call gate is the A10 one (`--live`, provider, model,
-TEST key, refused under CI). Record the date, model and the three numbers (everyday rate, hard
-failures, attack leaks/promises) in the round report.
+Real-model evaluation and the owner’s review of its results remain separate acceptance gates.
 
 ### Findings recorded (OQ-SAI-6)
 

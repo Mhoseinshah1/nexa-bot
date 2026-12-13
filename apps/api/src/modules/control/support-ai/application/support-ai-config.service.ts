@@ -134,6 +134,8 @@ export const SUPPORT_AI_ERROR_CODES = {
   REGION_NOT_APPLICABLE: 'support_ai.region_not_applicable',
   EGRESS_BLOCKED: 'support_ai.egress_blocked',
   TEST_TOO_SOON: 'support_ai.test_too_soon',
+  TEST_PRICE_UNVERIFIED: 'support_ai.test_price_unverified',
+  TEST_BUDGET_UNAVAILABLE: 'support_ai.test_budget_unavailable',
   /** Phase 4 PR-1: automatic replies with no topic would answer nothing — refused, not saved. */
   AUTO_TOPICS_REQUIRED: 'support_ai.auto_topics_required',
   /** Phase 4 PR-5: the test console runs only while the AI is on (assist or automatic). */
@@ -855,10 +857,22 @@ export class SupportAiConfigService {
       this.deps.capacity === undefined
         ? ({ kind: 'COMPLETED', value: await invoke(async () => true) } as const)
         : await this.deps.capacity.run(scope, provider, credential.apiKey, null, invoke);
-    if (invocation.kind !== 'COMPLETED' || invocation.value.kind !== 'COMPLETED') {
+    if (invocation.kind !== 'COMPLETED') {
       throw errors.conflict(
         SUPPORT_AI_ERROR_CODES.TEST_TOO_SOON,
-        'A support AI request could not obtain a verified budget or local capacity.',
+        'Provider capacity is busy. Wait before testing again.',
+      );
+    }
+    if (invocation.value.kind === 'PRICE_MISSING') {
+      throw errors.conflict(
+        SUPPORT_AI_ERROR_CODES.TEST_PRICE_UNVERIFIED,
+        'This generation probe requires an approved model and a verified active price.',
+      );
+    }
+    if (invocation.value.kind !== 'COMPLETED') {
+      throw errors.conflict(
+        SUPPORT_AI_ERROR_CODES.TEST_BUDGET_UNAVAILABLE,
+        'This generation probe could not obtain a current budget authorization.',
       );
     }
     const outcome = invocation.value.outcome;

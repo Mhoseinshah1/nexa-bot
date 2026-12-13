@@ -93,24 +93,27 @@ describe('Support AI cost reservations', () => {
     const recorder = new DrizzleSupportAiRunRecorder(ctx.applicationDatabase.db);
     let priceQueries = 0;
     let afterPriceWait: (() => void) | undefined;
-    const budget = new SupportAiRuntimeBudget({
-      installation: () => tenantA.tenantId,
-      requireAutoBudget: true,
-      policy: repo,
-      tenants: c.tenants,
-      settings: c.settingsResolver,
-      prices: {
-        async runtimeBudgetPrice(...args) {
-          const quote = await recorder.runtimeBudgetPrice(...args);
-          priceQueries += 1;
-          if (priceQueries === 2) afterPriceWait?.();
-          return quote;
+    const makeBudget = (generationPolicy: 'ALL' | 'AUTOMATIC') =>
+      new SupportAiRuntimeBudget({
+        installation: () => tenantA.tenantId,
+        generationPolicy,
+        policy: repo,
+        tenants: c.tenants,
+        settings: c.settingsResolver,
+        prices: {
+          async runtimeBudgetPrice(...args) {
+            const quote = await recorder.runtimeBudgetPrice(...args);
+            priceQueries += 1;
+            if (priceQueries === 2) afterPriceWait?.();
+            return quote;
+          },
         },
-      },
-      attempts: new SupportAiBudgetAttemptService(repo, clock),
-      clock,
-      ids: c.ids,
-    });
+        attempts: new SupportAiBudgetAttemptService(repo, clock),
+        clock,
+        ids: c.ids,
+      });
+    const budget = makeBudget('AUTOMATIC');
+    const strict = makeBudget('ALL');
     const completed = async (): Promise<SupportAiOutcome> => ({
       outcome: 'OK',
       model,
@@ -119,6 +122,20 @@ describe('Support AI cost reservations', () => {
     });
     const deadline = () => new Date(now.getTime() + 60_000);
     const step = { provider: 'OPENAI', model } as const;
+    const mustNotInvoke = async (): Promise<never> => {
+      throw new Error('An unpriced generation reached the provider');
+    };
+    expect(await strict.run(tenantA, step, deadline(), async () => true, mustNotInvoke)).toEqual({
+      kind: 'PRICE_MISSING',
+    });
+    await c.database.db.execute(sql`
+      INSERT INTO support_ai_model_prices
+        (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+      VALUES (${randomUUID()}, 'OPENAI', ${model}, '2025-01-01', 0, 0)
+    `);
+    expect(await strict.run(tenantA, step, deadline(), async () => true, mustNotInvoke)).toEqual({
+      kind: 'PRICE_MISSING',
+    });
     expect(await budget.run(tenantA, step, deadline(), async () => true, completed)).toMatchObject({
       kind: 'COMPLETED',
     });
@@ -157,13 +174,18 @@ describe('Support AI cost reservations', () => {
     );
     await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.day, 0);
     expect(await budget.generationReadiness(tenantA, step)).toBe('BUDGET_UNAVAILABLE');
+    expect(await strict.run(tenantA, step, deadline(), async () => true, mustNotInvoke)).toEqual({
+      kind: 'EXHAUSTED',
+    });
     expect(await budget.reviewedImageReady(tenantA, step)).toBe(false);
     await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.day, 10_000);
     expect(
       (await c.database.db.execute(sql`SELECT id FROM support_ai_budget_reservations`)).rows,
     ).toEqual([]);
     expect(await run('gpt-unreviewed')).toEqual({ kind: 'PRICE_MISSING' });
-    expect(await run()).toMatchObject({ kind: 'COMPLETED' });
+    expect(await strict.run(tenantA, step, deadline(), async () => true, invoke)).toMatchObject({
+      kind: 'COMPLETED',
+    });
     expect(calls).toBe(1);
     expect(
       (

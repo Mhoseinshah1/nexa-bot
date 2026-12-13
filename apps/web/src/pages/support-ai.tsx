@@ -192,6 +192,8 @@ const FAULTS: Readonly<Record<string, WebKey>> = {
   'support_ai.region_not_applicable': 'web.sai_fault_region',
   'platform.idempotency_payload_mismatch': 'web.sai_fault_retry',
   'support_ai.test_too_soon': 'web.sai_fault_test_too_soon',
+  'support_ai.test_price_unverified': 'web.sai_generation_budget_price',
+  'support_ai.test_budget_unavailable': 'web.sai_generation_budget_limits',
   'support_ai.auto_topics_required': 'web.sai_fault_auto_topics_required',
   'support_ai.test_console_off': 'web.sai_fault_test_console_off',
   'support_ai.test_console_replay': 'web.sai_fault_test_console_replay',
