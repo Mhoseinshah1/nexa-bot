@@ -16,7 +16,16 @@
  */
 import { writeFileSync } from 'node:fs';
 import { sql } from 'drizzle-orm';
-import { money, type ProductCategoryId, type ProductId } from '@nexa/contracts';
+import {
+  money,
+  SUPPORT_AI_BUDGET_SETTING_KEYS,
+  systemJobActor,
+  type BotInstanceId,
+  type CorrelationId,
+  type ProductCategoryId,
+  type ProductId,
+  type TenantId,
+} from '@nexa/contracts';
 import { EMPTY_PRODUCT_DISPLAY } from '@nexa/contracts';
 import { loadConfig } from '../../apps/api/src/infrastructure/config/load-config';
 import { createContainer } from '../../apps/api/src/container';
@@ -55,9 +64,27 @@ if (!/(^|[_-])(load|test)/i.test(databaseName)) {
 }
 const tenantCount = Number(arg('tenants', '50'));
 const audience = Number(arg('audience', '50000'));
+const supportJobs = Number(arg('support-jobs', '0'));
+const equalSupportDemand = arg('equal-support-demand', 'false') === 'true';
 const out = arg('out', 'fixture.json');
 if (!Number.isInteger(tenantCount) || tenantCount < 1) throw new Error('--tenants must be >= 1');
 if (!Number.isInteger(audience) || audience < 0) throw new Error('--audience must be >= 0');
+if (
+  !Number.isInteger(supportJobs) ||
+  supportJobs < 0 ||
+  supportJobs > 2000 ||
+  (supportJobs > 0 && (tenantCount < 2 || supportJobs < tenantCount * 2))
+)
+  throw new Error(
+    'Support load requires at least twice as many jobs as tenants, up to 2,000 total',
+  );
+if (
+  supportJobs > 0 &&
+  (new URL(config.DATABASE_URL).hostname !== '127.0.0.1' ||
+    new URL(config.REDIS_URL).hostname !== '127.0.0.1' ||
+    Reflect.get(globalThis, Symbol.for('nexa.load.support.loopback')) !== true)
+)
+  throw new Error('Start the support fixture through the guarded local load runner');
 
 const ADMIN_USERNAME = 'load-owner';
 const ADMIN_PASSWORD = 'load-test-owner-password';
@@ -69,6 +96,12 @@ const db = container.database.db;
 // Idempotent: a re-run on the same database drops the previous load rows first, so the
 // fixture is the same every time. The tables are the load database's own.
 await resetDatabase(db);
+if (supportJobs > 0) {
+  // The commerce fixture reset omits the assistant's installation-local state.
+  // A new benchmark must start with empty capacity, budget, and price records.
+  await db.execute(sql`TRUNCATE TABLE support_ai_slots, support_ai_budget_reservations,
+    support_ai_budget_periods, support_ai_budget_control, support_ai_model_prices`);
+}
 await seed(db, container.cipher);
 
 const primary = SEED_IDS.tenantA;
@@ -82,6 +115,7 @@ interface FixtureTenant {
   botToken: string;
   webhookSecret: string;
   productId: string;
+  support?: { connectionId: string; firstCustomerId: number; jobs: number };
 }
 const fixtureTenants: FixtureTenant[] = [];
 
@@ -124,6 +158,66 @@ async function panel(tenantId: string, label: string): Promise<string> {
     VALUES (${id}, ${tenantId}, ${label}, 'sanaei', 'https://panel.example.test', 'ACTIVE')`);
   await makePanelSellable(container, { tenantId: tenantId as never, botInstanceId: null }, id);
   return id;
+}
+
+async function prepareSupport(tenant: FixtureTenant): Promise<void> {
+  const { index, tenantId, botInstanceId, botToken } = tenant;
+  const hotJobs = equalSupportDemand ? 0 : Math.floor(supportJobs / 2);
+  const distributedJobs = supportJobs - hotJobs;
+  const distributedTenants = equalSupportDemand ? tenantCount : tenantCount - 1;
+  const distributedIndex = equalSupportDemand ? index : index - 1;
+  const jobs =
+    !equalSupportDemand && index === 0
+      ? hotJobs
+      : Math.floor(distributedJobs / distributedTenants) +
+        Number(distributedIndex < distributedJobs % distributedTenants);
+  const connectionId = `nexa-load-business-${index}`;
+  const ownerTelegramUserId = String(4_000_000 + index);
+  const firstCustomerId = 3_000_000 + index * 10_000;
+  const timeoutMs = process.env['LOAD_SUPPORT_STALL'] === '1' && index === 1 ? 120_000 : 15_000;
+  const now = container.clock.now();
+  const scope = { tenantId: tenantId as TenantId, botInstanceId: botInstanceId as BotInstanceId };
+
+  await db.execute(sql`UPDATE bot_instances SET telegram_bot_id = ${botToken.split(':')[0]}
+    WHERE tenant_id = ${tenantId} AND id = ${botInstanceId}`);
+  await db.execute(sql`INSERT INTO support_ai_configs
+    (tenant_id, mode, primary_provider, primary_model, timeout_ms, max_output_chars, cooldown_seconds, settle_delay_seconds, auto_topics)
+    VALUES (${tenantId}, 'AUTO_REPLY_SAFE', 'OPENAI', 'gpt-4.1-2025-04-14', ${timeoutMs}, 1000, 0, 3, ARRAY['GREETING'])`);
+  const budget = SUPPORT_AI_BUDGET_SETTING_KEYS;
+  await db.execute(sql`INSERT INTO setting_values (id, tenant_id, setting_key, value)
+    VALUES (gen_random_uuid(), ${tenantId}, ${budget.required}, 'true'::jsonb),
+      (gen_random_uuid(), ${tenantId}, ${budget.day}, '1000000000'::jsonb),
+      (gen_random_uuid(), ${tenantId}, ${budget.month}, '1000000000'::jsonb)
+    ON CONFLICT (tenant_id, setting_key) DO UPDATE SET value = EXCLUDED.value`);
+  const credentialId = container.ids.uuid();
+  const key = container.cipher.encrypt(`nexa-synthetic-capacity-${index}`, {
+    purpose: 'support_ai_provider.api_key',
+    tenantId,
+    entityId: credentialId,
+  });
+  await db.execute(sql`INSERT INTO support_ai_provider_credentials
+    (id, tenant_id, provider, api_key_ciphertext, api_key_key_id, api_key_set_at)
+    VALUES (${credentialId}, ${tenantId}, 'OPENAI', ${key.ciphertext}, ${key.keyId}, ${now})`);
+  await container.businessConnections.applyReport(
+    scope,
+    systemJobActor('load-support', `load-support-${index}` as CorrelationId),
+    {
+      idempotencyKey: `load-support-${index}`,
+      botInstanceId,
+      report: {
+        connectionId,
+        ownerTelegramUserId,
+        ownerUserChatId: ownerTelegramUserId,
+        isEnabled: true,
+        rights: ['can_reply'],
+        connectedAt: now,
+      },
+    },
+  );
+  await db.execute(sql`INSERT INTO customers (id, tenant_id, telegram_user_id, status, first_bot_instance_id)
+    SELECT gen_random_uuid(), ${tenantId}, (${firstCustomerId}::int + i)::text, 'ACTIVE', ${botInstanceId}
+    FROM generate_series(0, ${jobs - 1}) AS i`);
+  tenant.support = { connectionId, firstCustomerId, jobs };
 }
 
 for (let index = 0; index < tenantCount; index += 1) {
@@ -193,6 +287,12 @@ for (let index = 0; index < tenantCount; index += 1) {
     webhookSecret: perBotWebhookSecret(secretMaster, botId),
     productId: await product(tenantId, categoryId, panelId),
   });
+}
+if (supportJobs > 0) {
+  await db.execute(sql`INSERT INTO support_ai_model_prices
+    (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+    VALUES (gen_random_uuid(), 'OPENAI', 'gpt-4.1-2025-04-14', now() - interval '1 day', 1000000, 2000000)`);
+  for (const tenant of fixtureTenants) await prepareSupport(tenant);
 }
 
 // One owner on the installation tenant: the broadcast is launched through the admin API.

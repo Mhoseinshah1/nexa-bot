@@ -24,8 +24,10 @@ import {
   statSync,
 } from 'node:fs';
 import os from 'node:os';
+import { createServer } from 'node:net';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import pg from 'pg';
 
 const execFileAsync = promisify(execFile);
@@ -77,6 +79,14 @@ const SPEC = {
   'skip-setup': { type: 'boolean', default: false }, // reuse <out>/../fixture.json from an earlier run on this database
   fixture: { type: 'string', default: '' },
   'api-url': { type: 'string', default: '' }, // an API that is already running: nothing is spawned
+  'assistant-concurrency': { type: 'number', default: 0 },
+  'assistant-jobs': { type: 'number', default: 120 },
+  'assistant-notifications': { type: 'number', default: 30 },
+  'assistant-provider-latency-ms': { type: 'number', default: 4000 },
+  'assistant-equal-demand': { type: 'boolean', default: false },
+  'assistant-stall': { type: 'boolean', default: false },
+  'application-database-url': { type: 'string', default: '' },
+  'assistant-redis-url': { type: 'string', default: '' },
   docker: { type: 'string', default: '' }, // comma list of containers to sample with `docker stats`
   'out-dir': { type: 'string', default: '' },
   label: { type: 'string', default: 'run' },
@@ -89,12 +99,49 @@ const log = (message) =>
 
 // ------------------------------------------------------------------------------ guards
 
+function parseLocalUrl(value, flag) {
+  try {
+    return new URL(value);
+  } catch {
+    throw new Error(`${flag} must be a valid URL`);
+  }
+}
+
+async function assertSupportDatabaseScope(connectionString, schemaRequired) {
+  const probe = new pg.Client({ connectionString, connectionTimeoutMillis: 3000 });
+  try {
+    await probe.connect();
+    const role = (
+      await probe.query(`
+      SELECT session_user = 'nexa_app' AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
+          AND NOT EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = to_regclass('public.tenants')
+                          AND pg_has_role(session_user, c.relowner, 'USAGE')) AS valid,
+        EXISTS (SELECT 1 FROM pg_roles s WHERE s.rolname = 'nexa_system'
+                AND pg_has_role(session_user, s.oid, 'SET')) AS binds_system,
+        to_regclass('public.tenants') IS NOT NULL AS has_tenants,
+        (SELECT count(*) = 4 FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace
+          AND c.relname IN ('business_conversations', 'business_messages', 'support_ai_jobs', 'notifications')
+          AND c.relrowsecurity AND NOT pg_has_role(session_user, c.relowner, 'USAGE')) AS tenant_rls
+      FROM pg_roles WHERE rolname = session_user`)
+    ).rows[0];
+    if (
+      role?.valid !== true ||
+      ((role.has_tenants || schemaRequired) && (!role.binds_system || !role.tenant_rls))
+    ) {
+      throw new Error('The local nexa_app role must enforce row-level security');
+    }
+  } finally {
+    await probe.end();
+  }
+}
+
 if (args['database-url'] === '') {
   throw new Error(
     '--database-url is required (or LOAD_DATABASE_URL): the load harness writes to the database you name, and only to one named explicitly.',
   );
 }
-const databaseName = decodeURIComponent(new URL(args['database-url']).pathname.replace(/^\//, ''));
+const databaseUrl = parseLocalUrl(args['database-url'], '--database-url');
+const databaseName = decodeURIComponent(databaseUrl.pathname.replace(/^\//, ''));
 if (!/(^|[_-])(load|test)/i.test(databaseName)) {
   throw new Error(
     `refusing database "${databaseName}": the harness resets, seeds and loads it. Its name must contain a word starting "load" or "test" (nexa_load, nexa_test_1).`,
@@ -102,8 +149,57 @@ if (!/(^|[_-])(load|test)/i.test(databaseName)) {
 }
 if (!['steady', 'ramp'].includes(args.mode)) throw new Error('--mode is steady or ramp');
 const spawnLocal = args['api-url'] === '';
+const assistantConcurrency = args['assistant-concurrency'];
+if (![0, 1, 2, 4, 8].includes(assistantConcurrency)) {
+  throw new Error('--assistant-concurrency is 0, 1, 2, 4 or 8');
+}
+const supportLoad = assistantConcurrency > 0;
+const roleNames = supportLoad ? ['api', 'worker', 'assistant'] : ['api', 'worker'];
+if (supportLoad) {
+  if (!spawnLocal || args['skip-setup'] || args['keep-running'] || args.mode !== 'steady') {
+    throw new Error('Assistant load requires a fresh local steady run');
+  }
+  const owner = databaseUrl;
+  const app = parseLocalUrl(args['application-database-url'], '--application-database-url');
+  const redis = parseLocalUrl(args['assistant-redis-url'], '--assistant-redis-url');
+  if (
+    !Number.isSafeInteger(args['assistant-notifications']) ||
+    args['assistant-notifications'] < 1 ||
+    args['assistant-notifications'] > 2000
+  ) {
+    throw new Error('--assistant-notifications must be between 1 and 2,000');
+  }
+  if (
+    owner.protocol !== 'postgres:' ||
+    owner.hostname !== '127.0.0.1' ||
+    app.protocol !== owner.protocol ||
+    app.host !== owner.host ||
+    app.pathname !== owner.pathname ||
+    app.username !== 'nexa_app' ||
+    owner.username === app.username ||
+    redis.protocol !== 'redis:' ||
+    redis.hostname !== '127.0.0.1' ||
+    redis.port === '' ||
+    [owner, app, redis].some((url) => url.search !== '' || url.hash !== '')
+  ) {
+    throw new Error(
+      'Assistant load requires loopback PostgreSQL owner and nexa_app URLs for the same database, and loopback Redis',
+    );
+  }
+  if (!Number.isSafeInteger(args['api-port']) || args['api-port'] < 1 || args['api-port'] > 65535) {
+    throw new Error('Assistant load requires a dedicated API port');
+  }
+  await new Promise((resolvePort, rejectPort) => {
+    const portCheck = createServer();
+    portCheck.once('error', () => rejectPort(new Error('The local API port is unavailable')));
+    portCheck.listen(args['api-port'], '127.0.0.1', () => portCheck.close(resolvePort));
+  });
+  await assertSupportDatabaseScope(app.href, false);
+}
 if (spawnLocal) {
-  for (const entry of ['main.js', 'main.worker.js', 'backup.cli.js']) {
+  const required = ['main.js', 'main.worker.js', 'backup.cli.js'];
+  if (supportLoad) required.push('main.assistant.js');
+  for (const entry of required) {
     if (!existsSync(resolve(root, 'apps/api/dist', entry))) {
       throw new Error(
         `apps/api/dist/${entry} is missing: run \`pnpm build\` first (the harness runs the compiled API, as production does).`,
@@ -137,7 +233,7 @@ log(
 );
 
 const baseEnv = {
-  ...process.env,
+  ...(supportLoad ? { PATH: process.env.PATH } : process.env),
   NODE_ENV: 'development',
   LOG_LEVEL: 'warn',
   DATABASE_URL: args['database-url'],
@@ -161,6 +257,18 @@ const baseEnv = {
   API_HOST: '127.0.0.1',
   API_PORT: String(args['api-port']),
   BACKUP_WORK_DIR: resolve(outDir, 'backup-work'),
+  ...(supportLoad
+    ? {
+        DATABASE_APP_URL: args['application-database-url'],
+        REDIS_URL: args['assistant-redis-url'],
+        ASSISTANT_CONCURRENCY: String(assistantConcurrency),
+        ASSISTANT_HEARTBEAT_PATH: resolve(outDir, 'assistant.heartbeat'),
+        WORKER_HEARTBEAT_PATH: resolve(outDir, 'worker.heartbeat'),
+        LOAD_SUPPORT_PROVIDER_LATENCY_MS: String(args['assistant-provider-latency-ms']),
+        LOAD_SUPPORT_STALL: args['assistant-stall'] ? '1' : '0',
+        NODE_OPTIONS: `--import=${pathToFileURL(resolve(here, 'support-assistant-stub.mjs')).href}`,
+      }
+    : {}),
   ...(args['pool-max'] > 0 ? { DATABASE_POOL_MAX: String(args['pool-max']) } : {}),
 };
 if (
@@ -193,11 +301,20 @@ if (!args['skip-setup']) {
       String(args.audience),
       '--out',
       fixturePath,
+      '--support-jobs',
+      String(supportLoad ? args['assistant-jobs'] : 0),
+      '--equal-support-demand',
+      String(args['assistant-equal-demand']),
     ],
-    { env: baseEnv, stdio: ['ignore', 'inherit', 'inherit'], cwd: root },
+    {
+      env: supportLoad ? { ...baseEnv, DATABASE_APP_URL: undefined } : baseEnv,
+      stdio: ['ignore', 'inherit', 'inherit'],
+      cwd: root,
+    },
   );
   log(`seeded in ${Math.round((Date.now() - t0) / 1000)} s`);
 }
+if (supportLoad) await assertSupportDatabaseScope(args['application-database-url'], true);
 const fixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
 if (fixture.database !== databaseName)
   throw new Error(`fixture is for database ${fixture.database}, not ${databaseName}`);
@@ -211,6 +328,8 @@ const tenants = fixture.tenants.slice(0, args.tenants);
 
 const children = new Map(); // role -> ChildProcess
 const probeFiles = new Map();
+let apiOwnsPort = false;
+const exited = (child) => child.exitCode !== null || child.signalCode !== null;
 function startRole(role, entry) {
   const probeFile = resolve(outDir, `pool-${role}.json`);
   probeFiles.set(role, probeFile);
@@ -219,7 +338,12 @@ function startRole(role, entry) {
     process.execPath,
     ['--import', resolve(here, 'pool-probe.mjs'), resolve(root, 'apps/api/dist', entry)],
     {
-      env: { ...baseEnv, LOAD_PROBE_FILE: probeFile, LOAD_PROBE_ROLE: role },
+      env: {
+        ...baseEnv,
+        LOG_LEVEL: supportLoad && role === 'api' ? 'info' : baseEnv.LOG_LEVEL,
+        LOAD_PROBE_FILE: probeFile,
+        LOAD_PROBE_ROLE: role,
+      },
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
     },
@@ -227,6 +351,22 @@ function startRole(role, entry) {
   child.stdout.pipe(logStream);
   child.stderr.pipe(logStream);
   children.set(role, child);
+  if (supportLoad && role === 'api') {
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      try {
+        const event = JSON.parse(line);
+        if (
+          event.role === 'api' &&
+          event.msg === 'api listening' &&
+          event.port === args['api-port']
+        ) {
+          apiOwnsPort = true;
+        }
+      } catch {
+        // The capability check uses the compiled API's structured listening event.
+      }
+    });
+  }
   child.on('exit', (code) => log(`${role} exited with ${code}`));
   return child;
 }
@@ -234,16 +374,21 @@ function startRole(role, entry) {
 async function waitReady(url, seconds) {
   const probe = makeClient(url, { timeoutMs: 3000 });
   const deadline = Date.now() + seconds * 1000;
-  while (Date.now() < deadline) {
-    const r = await probe.request('/health/ready', { method: 'GET' });
-    if (r.status === 200) {
-      probe.close();
-      return;
+  try {
+    while (Date.now() < deadline) {
+      if (supportLoad && roleNames.some((role) => exited(children.get(role)))) {
+        throw new Error('A local load role exited before readiness');
+      }
+      if (!supportLoad || apiOwnsPort) {
+        const r = await probe.request('/health/ready', { method: 'GET' });
+        if (r.status === 200 && (!supportLoad || !exited(children.get('api')))) return;
+      }
+      await sleep(500);
     }
-    await sleep(500);
+    throw new Error(`${url} was not ready within ${seconds} s`);
+  } finally {
+    probe.close();
   }
-  probe.close();
-  throw new Error(`${url} was not ready within ${seconds} s`);
 }
 
 async function shutdownAll() {
@@ -251,12 +396,10 @@ async function shutdownAll() {
   await Promise.race([
     sleep(8000),
     Promise.all(
-      [...children.values()].map(
-        (c) => new Promise((r) => (c.exitCode !== null ? r() : c.once('exit', r))),
-      ),
+      [...children.values()].map((c) => new Promise((r) => (exited(c) ? r() : c.once('exit', r)))),
     ),
   ]);
-  for (const child of children.values()) if (child.exitCode === null) child.kill('SIGKILL');
+  for (const child of children.values()) if (!exited(child)) child.kill('SIGKILL');
 }
 
 let sampler = null;
@@ -277,6 +420,7 @@ try {
   if (spawnLocal) {
     startRole('api', 'main.js');
     startRole('worker', 'main.worker.js');
+    if (supportLoad) startRole('assistant', 'main.assistant.js');
     log('starting api + worker (the API takes ~20 s to become ready)');
   }
   await waitReady(apiUrl, 180);
@@ -297,6 +441,13 @@ try {
     groups.push(
       new ProcGroup('worker', () =>
         children.get('worker')?.pid ? [children.get('worker').pid] : [],
+      ),
+    );
+  }
+  if (supportLoad) {
+    groups.push(
+      new ProcGroup('assistant', () =>
+        children.get('assistant')?.pid ? [children.get('assistant').pid] : [],
       ),
     );
   }
@@ -344,6 +495,15 @@ try {
     const now = Date.now();
     const row = { t: runStartMs === null ? null : Math.round((now - runStartMs) / 100) / 10 };
     for (const group of groups) row[group.name] = group.sample(now);
+    if (supportLoad) {
+      try {
+        const status = readFileSync(`/proc/${children.get('assistant').pid}/status`, 'utf8');
+        const rss = /^VmRSS:\s+(\d+) kB/mu.exec(status);
+        row.assistantRssMiB = rss ? Number(rss[1]) / 1024 : null;
+      } catch {
+        row.assistantRssMiB = null;
+      }
+    }
     const sys = readSystem();
     const dTotal = sys.total - prevSys.total;
     row.system = {
@@ -381,7 +541,7 @@ try {
     } catch (error) {
       row.dbError = String(error.message ?? error);
     }
-    for (const role of ['api', 'worker']) {
+    for (const role of roleNames) {
       const p = readProbe(role);
       if (p === null) continue;
       row[`pool_${role}`] = {
@@ -447,10 +607,13 @@ try {
   const WALLET = /کیف پول/;
 
   async function send(tenant, update, kind) {
-    const r = await client.request(`/telegram/webhook/${tenant.botInstanceId}`, {
-      headers: { [TELEGRAM_SECRET_TOKEN_HEADER]: tenant.webhookSecret },
-      body: update,
-    });
+    const r =
+      supportLoad && (!apiOwnsPort || exited(children.get('api')))
+        ? { status: 0, ms: 0, error: 'local-api-exited' }
+        : await client.request(`/telegram/webhook/${tenant.botInstanceId}`, {
+            headers: { [TELEGRAM_SECRET_TOKEN_HEADER]: tenant.webhookSecret },
+            body: update,
+          });
     requests.push({
       t: (Date.now() - runStartMs) / 1000,
       ms: r.ms,
@@ -460,6 +623,56 @@ try {
       error: r.error,
     });
     return r;
+  }
+
+  async function sendSupportJobs() {
+    const fixtures = tenants.flatMap((tenant) => {
+      const { connectionId, firstCustomerId, jobs } = tenant.support;
+      return Array.from({ length: jobs }, (_, index) => ({
+        tenant,
+        connectionId,
+        peer: firstCustomerId + index,
+        index,
+      }));
+    });
+    fixtures.sort((a, b) => a.index - b.index);
+    for (let cursor = 0; cursor < fixtures.length; cursor += 16) {
+      await Promise.all(
+        fixtures.slice(cursor, cursor + 16).map(({ tenant, connectionId, peer }) => {
+          const updateId = updateCounters.get(tenant.tenantId) + 1;
+          updateCounters.set(tenant.tenantId, updateId);
+          return send(
+            tenant,
+            {
+              update_id: updateId,
+              business_message: {
+                business_connection_id: connectionId,
+                message_id: updateId % 2_000_000_000,
+                date: now(),
+                chat: { id: peer, type: 'private' },
+                from: { id: peer, is_bot: false, first_name: 'Load', language_code: 'fa' },
+                text: 'سلام، برای تنظیم برنامه راهنمایی می‌خواهم.',
+              },
+            },
+            'support-inbound',
+          );
+        }),
+      );
+    }
+  }
+
+  function queueSupportLoadNotifications() {
+    return pgClient.query(
+      `
+      INSERT INTO notifications (id, tenant_id, kind, dedupe_key, destination, payload, template_key, max_attempts, created_at, next_attempt_at)
+      SELECT gen_random_uuid(), ($1::uuid[])[1 + (number % cardinality($1::uuid[]))],
+        'OPERATIONS_TEST', 'load:notify:' || number::text,
+        '{"transport":"TELEGRAM","chatId":"6000001","topicId":null}'::jsonb,
+        jsonb_build_object('requestedBy', 'Load harness', 'at', now()),
+        'ops.notification.test', 1, now(), now()
+      FROM generate_series(0, $2::integer - 1) AS number`,
+      [tenants.map((tenant) => tenant.tenantId), args['assistant-notifications']],
+    );
   }
 
   class VirtualCustomer {
@@ -771,8 +984,14 @@ try {
     });
     if (broadcast.requested) void sleep(args['broadcast-at'] * 1000).then(launchBroadcast);
     scheduleBackups();
-    await sleep(args.duration * 1000);
-    stages[0].endS = (Date.now() - runStartMs) / 1000;
+    const snapshotWindowEnd = sleep(args.duration * 1000).then(() => {
+      stages[0].endS = (Date.now() - runStartMs) / 1000;
+    });
+    if (supportLoad) {
+      await Promise.all([snapshotWindowEnd, sendSupportJobs(), queueSupportLoadNotifications()]);
+    } else {
+      await snapshotWindowEnd;
+    }
   } else {
     if (broadcast.requested)
       void sleep((warmupS + args['broadcast-at']) * 1000).then(launchBroadcast);
@@ -829,11 +1048,14 @@ try {
   const runEndS = (Date.now() - runStartMs) / 1000;
   // A backup that has started is finished and reported, not cut off.
   if (backupWanted) await Promise.race([backupsRunning, sleep(600_000)]);
+  if (supportLoad && roleNames.some((role) => exited(children.get(role)))) {
+    throw new Error('A local load role exited before the support load completed');
+  }
   await sleep(3000);
   // The broadcast keeps sending at its own pace (20/s per bot) long after the window ends: report where it was.
   stopSampling = true;
   await Promise.all([samplerLoop, dockerLoop]);
-  const probeFinal = { api: readProbe('api'), worker: readProbe('worker') };
+  const probeFinal = Object.fromEntries(roleNames.map((role) => [role, readProbe(role)]));
   const apiLog = spawnLocal ? readFileSync(resolve(outDir, 'api.log'), 'utf8') : '';
   const workerLog = spawnLocal ? readFileSync(resolve(outDir, 'worker.log'), 'utf8') : '';
   client.close();
@@ -841,7 +1063,9 @@ try {
   // ---------------------------------------------------------------------------- results
   const inWindow = (r) =>
     args.mode === 'steady' ? r.t >= stages[0].startS && r.t <= stages[0].endS : r.t >= warmupS;
-  const measured = requests.filter(inWindow);
+  const measured = requests.filter(
+    (request) => request.kind !== 'support-inbound' && inWindow(request),
+  );
   const okReq = measured.filter((r) => r.status >= 200 && r.status < 300);
   const byStatus = {};
   for (const r of measured) {
@@ -881,8 +1105,107 @@ try {
       ? Math.round(((bcLast.sent - bcFirst.sent) / (bcLast.t - bcFirst.t)) * 10) / 10
       : null;
 
+  let assistantLoad = null;
+  if (supportLoad) {
+    const window = [
+      new Date(runStartMs + windowStart * 1000),
+      new Date(runStartMs + windowEnd * 1000),
+    ];
+    const jobStats = (
+      await pgClient.query(
+        `
+      SELECT tenant_id, count(*)::int AS enqueued,
+        count(*) FILTER (WHERE state <> 'QUEUED' AND updated_at <= $2)::int AS finished,
+        count(*) FILTER (WHERE first_claimed_at <= $2)::int AS claimed,
+        array_agg(EXTRACT(EPOCH FROM (first_claimed_at - due_at))::float8 * 1000)
+          FILTER (WHERE first_claimed_at <= $2) AS claim_ms
+      FROM support_ai_jobs WHERE kind = 'AUTO_DECISION' AND created_at >= $1 AND created_at <= $2
+      GROUP BY tenant_id`,
+        window,
+      )
+    ).rows;
+    const perTenant = tenants.map((tenant) => {
+      const observed = jobStats.find((row) => row.tenant_id === tenant.tenantId);
+      return {
+        fixtureTenant: tenant.index,
+        requested: tenant.support.jobs,
+        enqueued: observed?.enqueued ?? 0,
+        claimed: observed?.claimed ?? 0,
+        finished: observed?.finished ?? 0,
+        claimWaitMs: latencySummary(observed?.claim_ms ?? []),
+      };
+    });
+    const claimFractions = perTenant.map((tenant) => tenant.claimed / tenant.requested);
+    const sum = claimFractions.reduce((acc, value) => acc + value, 0);
+    const squares = claimFractions.reduce((acc, value) => acc + value ** 2, 0);
+    const providerRuns = (
+      await pgClient.query(
+        `
+      SELECT outcome, count(*)::int AS count FROM support_ai_runs
+      WHERE created_at >= $1 AND created_at <= $2 GROUP BY outcome`,
+        window,
+      )
+    ).rows;
+    const reservations = (
+      await pgClient.query(
+        'SELECT state, count(*)::int AS count FROM support_ai_budget_reservations GROUP BY state',
+      )
+    ).rows;
+    const outbound = (
+      await pgClient.query(
+        `
+      SELECT count(*)::int AS queued,
+        count(*) FILTER (WHERE state = 'DELIVERED' AND resolved_at <= $2)::int AS accepted,
+        (count(*) - count(DISTINCT (tenant_id, conversation_id)))::int AS duplicates
+      FROM business_outbound_messages WHERE origin = 'AUTO' AND created_at >= $1 AND created_at <= $2`,
+        window,
+      )
+    ).rows[0];
+    const notifications = (
+      await pgClient.query(
+        `
+      SELECT EXTRACT(EPOCH FROM (completed_at - created_at))::float8 * 1000 AS lag_ms
+      FROM notifications WHERE kind = 'OPERATIONS_TEST' AND dedupe_key LIKE 'load:notify:%'
+        AND status = 'SENT' AND created_at >= $1 AND completed_at <= $2`,
+        window,
+      )
+    ).rows;
+    const ingress = requests.filter((request) => request.kind === 'support-inbound');
+    const finished = perTenant.reduce((acc, tenant) => acc + tenant.finished, 0);
+    assistantLoad = {
+      concurrency: assistantConcurrency,
+      equalDemand: args['assistant-equal-demand'],
+      stalledTenant: args['assistant-stall'] ? 1 : null,
+      syntheticMedianMs: args['assistant-provider-latency-ms'],
+      finishedPerMinute: (finished * 60) / Math.max(1, windowEnd - windowStart),
+      jainClaimFraction: squares === 0 ? null : sum ** 2 / (perTenant.length * squares),
+      ingress: {
+        requests: ingress.length,
+        successful: ingress.filter(({ status }) => status === 200 || status === 201).length,
+      },
+      perTenant,
+      providerRuns: Object.fromEntries(providerRuns.map(({ outcome, count }) => [outcome, count])),
+      budgetReservationsAtEnd: Object.fromEntries(
+        reservations.map(({ state, count }) => [state, count]),
+      ),
+      outbound,
+      notificationIntents: args['assistant-notifications'],
+      notificationLagMs: latencySummary(notifications.map(({ lag_ms }) => lag_ms)),
+    };
+    if (
+      providerRuns.length === 0 ||
+      reservations.length === 0 ||
+      assistantLoad.ingress.successful !== args['assistant-jobs'] ||
+      perTenant.some((tenant) => tenant.enqueued !== tenant.requested)
+    ) {
+      throw new Error(
+        'The assistant scenario did not deliver the full synthetic input to the live worker; inspect its logs',
+      );
+    }
+  }
+
   const poolReport = {};
-  for (const role of ['api', 'worker']) {
+  for (const role of roleNames) {
     const p = probeFinal[role];
     if (p === null) continue;
     const agg = {
@@ -1025,6 +1348,13 @@ try {
             cpuPctOfOneCore: series((s) => s.worker?.cpuPct),
           }
         : null,
+      assistant: supportLoad
+        ? {
+            memMb: series((s) => s.assistant?.memMb),
+            rssMiB: series((s) => s.assistantRssMiB),
+            cpuPctOfOneCore: series((s) => s.assistant?.cpuPct),
+          }
+        : null,
       postgres: {
         memMbPss: series((s) => s.postgres?.memMb),
         cpuPctOfOneCore: series((s) => s.postgres?.cpuPct),
@@ -1088,6 +1418,7 @@ try {
           note: 'The broadcast lane sends at most BROADCAST_SENDS_PER_SECOND (20) per bot (contract constant), so one bot takes audience/20 seconds to finish; the run reports progress at the end of the window, not completion.',
         }
       : null,
+    assistantLoad,
     backups,
     logs: spawnLocal
       ? {
@@ -1161,6 +1492,26 @@ function renderMarkdown(r) {
   for (const [k, v] of Object.entries(r.webhook.byStep))
     lines.push(`| ${k} | ${f(v.p50)} | ${f(v.p95)} | ${f(v.p99)} | ${v.count} |`);
   lines.push('');
+  if (r.assistantLoad) {
+    const support = r.assistantLoad;
+    lines.push('## Assistant capacity', '');
+    lines.push(
+      `- Concurrency ${support.concurrency}, ${support.ingress.successful}/${support.ingress.requests} successful support webhooks, ${support.finishedPerMinute.toFixed(1)} jobs finished per minute.`,
+      `- Jain index of claim fractions ${f(support.jainClaimFraction?.toFixed(3))}.`,
+      `- Telegram accepted ${support.outbound.accepted}/${support.outbound.queued} automatic replies, with ${support.outbound.duplicates} duplicate outbox rows.`,
+      `- Assistant RSS peak ${f(r.resources.assistant.rssMiB.max, ' MiB')}.`,
+      `- Notification dispatch lag p50/p95/p99 ${lat(support.notificationLagMs)}. The window includes ${support.notificationLagMs.count}/${support.notificationIntents} accepted notifications.`,
+      '',
+      '| fixture tenant | requested | enqueued | claimed | finished | queue wait p95 (ms) |',
+      '|---|---|---|---|---|---|',
+    );
+    for (const tenant of support.perTenant) {
+      lines.push(
+        `| ${tenant.fixtureTenant} | ${tenant.requested} | ${tenant.enqueued} | ${tenant.claimed} | ${tenant.finished} | ${f(tenant.claimWaitMs.p95)} |`,
+      );
+    }
+    lines.push('');
+  }
   if (r.stages) {
     lines.push(
       '## Ramp',
@@ -1189,6 +1540,7 @@ function renderMarkdown(r) {
   for (const [name, v] of Object.entries({
     api: R.api,
     worker: R.worker,
+    assistant: R.assistant,
     postgres: R.postgres,
     redis: R.redis,
     'load generator + stub (this harness)': R.loadGenerator,

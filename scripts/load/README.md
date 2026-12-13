@@ -86,6 +86,74 @@ for a fixture you have just built yourself).
 
 `node scripts/load/run.mjs` with an unknown flag stops; it never runs a different test than you typed.
 
+## Assistant capacity on local synthetic data
+
+An assistant concurrency of 1, 2, 4 or 8 adds the compiled assistant to a steady
+commerce run. The harness writes synthetic Business updates through the native
+webhook while the commerce clients are active and the worker dispatches synthetic
+notifications to the local Telegram stub. It resets the explicit test database
+for each run. Provision a private PostgreSQL database and a dedicated Redis
+instance with an explicit loopback port. Create the development `nexa_app` login
+as described in the development setup.
+The application connections use that role on the same database as the fixture
+owner. Use the actual private test credentials if they differ from this example.
+
+```bash
+node scripts/load/run.mjs \
+  --database-url postgres://nexa:nexa@127.0.0.1:5432/nexa_test_load \
+  --application-database-url postgres://nexa_app:nexa_app@127.0.0.1:5432/nexa_test_load \
+  --assistant-redis-url redis://127.0.0.1:16380 \
+  --assistant-concurrency 2 --assistant-jobs 120 --assistant-notifications 30 \
+  --tenants 3 --customers 2 --no-backup --audience 0 --duration 180
+```
+
+Each run reports completed jobs per minute, claim-wait percentiles by tenant,
+Jain's index of per-tenant claim fractions, accepted Telegram requests and
+duplicate outbox rows, notification dispatch lag, and assistant CPU and memory.
+The commerce latency series excludes the support webhooks. The PostgreSQL
+resource and queue series include all three roles. Backlogged work remains visible
+through the difference between enqueued, claimed and finished jobs. An accepted
+Telegram request indicates transport acceptance. Synthetic prices and caps
+exercise the budget reservation and settlement path.
+
+Half the Business jobs go to the first tenant by default. Use
+`--assistant-equal-demand` for the equal-demand fairness run. Use
+`--assistant-stall` in a separate run to stall the first call for the second
+tenant for up to 120 seconds. The mock models a log-normal latency distribution
+with 4 seconds median and 12 seconds p95, plus deterministic samples approximating
+2% rate-limit responses and 1% timeouts. `--assistant-provider-latency-ms` adjusts
+the median for a short plumbing check. The mock handles only the synthetic test
+credentials and the application processes are restricted to loopback services.
+
+Repeat the same traffic and baseline at concurrency 1, 2, 4 and 8 for 3, 10 and
+30 tenants on an otherwise idle representative machine. Repeat the baseline and
+chosen concurrency with the same seed profile and a stall. The synthetic workload
+currently covers text only. Mixed-image capacity and production concurrency depend
+on separate image readiness and acceptance.
+
+For a reproducible text matrix, set the three loopback URLs from the example as
+`LOAD_DATABASE_URL`, `LOAD_APPLICATION_DATABASE_URL` and `LOAD_REDIS_URL` in the
+benchmark shell. Run the cases serially because they reset the same database.
+Within each tenant count, use the matching C=1 assistant run as the reference for
+the C2 latency targets. A run with the assistant disabled uses a different load
+profile. Treat isolated smoke results as wiring evidence and measure any
+regression on paired runs with the same resources and offered load.
+
+```bash
+for tenants in 3 10 30; do
+  for concurrency in 1 2 4 8; do
+    node scripts/load/run.mjs \
+      --database-url "$LOAD_DATABASE_URL" \
+      --application-database-url "$LOAD_APPLICATION_DATABASE_URL" \
+      --assistant-redis-url "$LOAD_REDIS_URL" \
+      --assistant-concurrency "$concurrency" \
+      --tenants "$tenants" --customers 2 \
+      --assistant-jobs "$((tenants * 8))" --assistant-notifications "$((tenants * 4))" \
+      --no-backup --audience 0 --duration 180 --label "assistant-c${concurrency}-t${tenants}" || exit
+  done
+done
+```
+
 ## Locally
 
 Four cores are enough for 50 tenants x 1 to 2 customers; the load generator, the stub, the API, the
