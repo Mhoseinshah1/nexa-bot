@@ -1,4 +1,9 @@
-import type { Clock, SupportAiOutcome, TenantContext } from '@nexa/contracts';
+import type {
+  Clock,
+  SupportAiOutcome,
+  SupportAiProviderStep,
+  TenantContext,
+} from '@nexa/contracts';
 import {
   estimateAttemptReservationMicros,
   estimatedTokenCostMicros,
@@ -32,6 +37,25 @@ type AttemptResult =
         'PRICE_MISSING' | 'EXHAUSTED' | 'DUPLICATE' | 'RECONCILIATION_REQUIRED' | 'EXPIRED';
     };
 
+/** A proof owned by the invocation that obtained a real, positively priced reservation. */
+export interface PricedReviewAttempt extends SupportAiProviderStep {
+  readonly tenantId: string;
+  readonly attemptId: string;
+  readonly priceId: string;
+  readonly leaseDeadlineMs: number;
+}
+
+const admittedReviewAttempts = new WeakSet<PricedReviewAttempt>();
+const dispatchingReviewAttempts = new WeakMap<PricedReviewAttempt, () => boolean>();
+
+export function isAdmittedReviewAttempt(attempt: PricedReviewAttempt): boolean {
+  return admittedReviewAttempts.has(attempt);
+}
+
+export function beginReviewedProviderEgress(attempt: PricedReviewAttempt): boolean {
+  return dispatchingReviewAttempts.get(attempt)?.() === true;
+}
+
 /** One reservation per outbound attempt. A blocked or repeated reservation never runs its adapter. */
 export class SupportAiBudgetAttemptService {
   constructor(
@@ -45,7 +69,8 @@ export class SupportAiBudgetAttemptService {
       readonly attemptId: string;
       readonly quote: VerifiedBudgetQuote | null;
       readonly leaseUntil: Date;
-      readonly authorizeEgress?: () => Promise<boolean>;
+      readonly reviewedMedia?: SupportAiProviderStep;
+      readonly authorizeEgress?: (attempt?: PricedReviewAttempt) => Promise<boolean>;
     },
     invoke: () => Promise<SupportAiOutcome>,
   ): Promise<AttemptResult> {
@@ -55,7 +80,12 @@ export class SupportAiBudgetAttemptService {
     if (ceiling.kind === 'generation' && verifiedResponseModels.length === 0)
       return { kind: 'PRICE_MISSING' };
     const reservedMicros = estimateAttemptReservationMicros(ceiling, rate);
-    if (reservedMicros === null) return { kind: 'PRICE_MISSING' };
+    if (
+      reservedMicros === null ||
+      (input.reviewedMedia !== undefined &&
+        (reservedMicros <= 0n || !verifiedResponseModels.includes(input.reviewedMedia.model)))
+    )
+      return { kind: 'PRICE_MISSING' };
     if (!(leaseUntil.getTime() > this.clock.now().getTime())) return { kind: 'EXPIRED' };
     const admission = await this.repository.admitAttempt(scope, {
       ...terms,
@@ -64,25 +94,54 @@ export class SupportAiBudgetAttemptService {
       expiresAt: new Date(leaseUntil.getTime() + 120_000),
     });
     if (admission.kind !== 'RESERVED') return { kind: admission.kind };
+    const reviewedAttempt =
+      input.reviewedMedia !== undefined
+        ? Object.freeze({
+            provider: input.reviewedMedia.provider,
+            model: input.reviewedMedia.model,
+            tenantId: scope.tenantId,
+            attemptId,
+            priceId: quote.priceId,
+            leaseDeadlineMs: leaseUntil.getTime(),
+          })
+        : undefined;
+    if (reviewedAttempt !== undefined) admittedReviewAttempts.add(reviewedAttempt);
     let authorized = false;
     try {
       authorized =
         leaseUntil > this.clock.now() &&
-        (await input.authorizeEgress?.()) !== false &&
+        (reviewedAttempt !== undefined
+          ? (await input.authorizeEgress?.(reviewedAttempt)) === true
+          : (await input.authorizeEgress?.()) !== false) &&
         leaseUntil > this.clock.now();
     } finally {
+      if (reviewedAttempt !== undefined) admittedReviewAttempts.delete(reviewedAttempt);
       if (!authorized) await admission.abandonBeforeEgress();
     }
     if (!authorized) return { kind: 'EXPIRED' };
-    if (!admission.beginEgress()) return { kind: 'DUPLICATE' };
+    let egressBegan = false;
+    const begin = () => {
+      if (egressBegan || !admission.beginEgress()) return false;
+      egressBegan = true;
+      return true;
+    };
+    if (reviewedAttempt === undefined) {
+      if (!begin()) return { kind: 'DUPLICATE' };
+    } else {
+      dispatchingReviewAttempts.set(reviewedAttempt, begin);
+    }
     let outcome: SupportAiOutcome;
     try {
       outcome = await invoke();
     } catch (error) {
-      await this.repository.settle(scope, attemptId, { state: 'UNCERTAIN' });
+      if (egressBegan) await this.repository.settle(scope, attemptId, { state: 'UNCERTAIN' });
+      else await admission.abandonBeforeEgress();
       throw error;
+    } finally {
+      if (reviewedAttempt !== undefined) dispatchingReviewAttempts.delete(reviewedAttempt);
     }
-    await this.repository.settle(scope, attemptId, settlementFor(outcome, quote));
+    if (egressBegan) await this.repository.settle(scope, attemptId, settlementFor(outcome, quote));
+    else await admission.abandonBeforeEgress();
     return { kind: 'COMPLETED', outcome };
   }
 }

@@ -14,7 +14,10 @@ import type { DrizzleSupportAiBudgetRepository } from '../infrastructure/drizzle
 import type { DrizzleTenantRepository } from '../../../platform/tenancy/infrastructure/drizzle-tenant.repository.js';
 import type { SettingsResolver } from '../../settings/application/settings-resolver.js';
 import { supportAiBudgetDay } from './support-ai-budget.port.js';
-import type { SupportAiBudgetAttemptService } from './support-ai-budget-attempt.service.js';
+import type {
+  PricedReviewAttempt,
+  SupportAiBudgetAttemptService,
+} from './support-ai-budget-attempt.service.js';
 import type { ProviderAttemptCeiling, ProviderPriceRates } from '../domain/provider-cost.js';
 
 // The full context window is a conservative input bound for this pinned OpenAI
@@ -28,6 +31,11 @@ const maximumQuoteAgeMs = 5_000;
 export const SUPPORT_AI_STANDARD_OPENAI_MODEL = 'gpt-5.4-mini-2026-03-17';
 export const SUPPORT_AI_TECHNICAL_OPENAI_MODEL = 'gpt-5.4-2026-03-05';
 const legacyOpenAiModel = 'gpt-4.1-2025-04-14';
+
+/** Image tokens use the ordinary input rate and count towards GPT-4.1's context limit. */
+export function supportsReviewedImageBudget(step: SupportAiProviderStep): boolean {
+  return step.provider === 'OPENAI' && step.model === legacyOpenAiModel;
+}
 const ceilingByModel = new Map<string, ProviderAttemptCeiling>([
   [
     legacyOpenAiModel,
@@ -83,12 +91,13 @@ export class SupportAiRuntimeBudget {
     scope: ScopeContext,
     step: SupportAiProviderStep,
     leaseUntil: Date,
-    authorizeEgress: () => Promise<boolean>,
+    authorizeEgress: (attempt?: PricedReviewAttempt) => Promise<boolean>,
     invoke: () => Promise<SupportAiOutcome>,
     options: {
       readonly automatic?: boolean;
       readonly capabilityProbe?: true;
       readonly media?: boolean;
+      readonly reviewedMedia?: true;
       readonly technical?: boolean;
     } = {},
   ) {
@@ -96,7 +105,12 @@ export class SupportAiRuntimeBudget {
     const installationId = this.deps.installation();
     const root =
       installationId === null ? null : await this.deps.policy.installationPolicy(installationId);
-    if (options.media === true) return { kind: 'PRICE_MISSING' } as const;
+    const reviewedMedia = options.reviewedMedia === true;
+    if (
+      (options.media === true && !reviewedMedia) ||
+      (reviewedMedia && (options.media !== true || !supportsReviewedImageBudget(step)))
+    )
+      return { kind: 'PRICE_MISSING' } as const;
     const automatic = options.automatic === true;
     const technical = options.technical === true;
     const mini = step.provider === 'OPENAI' && step.model === SUPPORT_AI_STANDARD_OPENAI_MODEL;
@@ -107,6 +121,7 @@ export class SupportAiRuntimeBudget {
     const standardCapabilityProbe = mini && options.capabilityProbe === true && !automatic;
     if (technical && !automaticRouteEnabled) return { kind: 'PRICE_MISSING' } as const;
     const enforced =
+      reviewedMedia ||
       automaticRouteEnabled ||
       standardCapabilityProbe ||
       (this.deps.requireAutoBudget && automatic) ||
@@ -137,12 +152,12 @@ export class SupportAiRuntimeBudget {
       root.status !== 'ACTIVE' ||
       tenant.status !== 'ACTIVE' ||
       price === null ||
-      ((full || mini) &&
+      ((full || mini || reviewedMedia) &&
         (price.rate.inputMicrosPerMillion <= 0n ||
           price.rate.outputMicrosPerMillion <= 0n ||
           (price.rate.cachedInputMicrosPerMillion !== null &&
             price.rate.cachedInputMicrosPerMillion <= 0n))) ||
-      (mini && price.rate.longPrompt !== null) ||
+      ((mini || reviewedMedia) && price.rate.longPrompt !== null) ||
       (full && !includesTechnicalLongPromptRate(price.rate))
     )
       return { kind: 'PRICE_MISSING' } as const;
@@ -153,12 +168,13 @@ export class SupportAiRuntimeBudget {
       {
         attemptId: this.deps.ids.uuid(),
         leaseUntil,
-        authorizeEgress: async () => {
+        ...(reviewedMedia ? { reviewedMedia: step } : {}),
+        authorizeEgress: async (attempt) => {
           const checkedAt = this.deps.clock.now();
           const current = await this.deps.prices.runtimeBudgetPrice(scope, step, checkedAt);
           if (
             current?.id !== price.id ||
-            !(await authorizeEgress()) ||
+            !(await authorizeEgress(attempt)) ||
             (automaticRouteEnabled && !(await this.technicalRoutingEnabled(scope))) ||
             (technical &&
               !(

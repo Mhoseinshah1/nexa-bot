@@ -1,4 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
+import { SUPPORT_AI_DECISION_JSON_SCHEMA } from '@nexa/contracts';
+import { encodeRgbPng } from '../../apps/api/src/infrastructure/qr/png-codec';
+import type { SupportAiAdapter } from '../../apps/api/src/modules/control/support-ai/application/ports';
+import {
+  prepareProviderAttempt,
+  PROVIDER_EGRESS_BLOCKED,
+} from '../../apps/api/src/modules/control/support-ai/application/provider-text-attempt';
+import {
+  normalizedImageDigest,
+  ReviewedSupportMediaAuthority,
+  type ReviewedImageGrant,
+  type ReviewedImageSelection,
+} from '../../apps/api/src/modules/control/support-ai/application/reviewed-support-media';
 import { SupportAiBudgetAttemptService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget-attempt.service';
 import type { SupportAiBudgetPort } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget.port';
 
@@ -157,4 +170,144 @@ describe('support AI per-attempt billing', () => {
     expect(held.beginEgress).not.toHaveBeenCalled();
     expect(repository.settle).not.toHaveBeenCalled();
   });
+});
+
+describe('one-use reviewed screenshot provider egress', () => {
+  const step = { provider: 'OPENAI', model: 'synthetic' } as const;
+  const selections: readonly ReviewedImageSelection[] = [1, 2].map((value) => ({
+    source: {
+      channel: 'BUSINESS',
+      threadId: 'fixture-thread',
+      messageId: `fixture-photo-${value}`,
+      customerId: 'fixture-customer',
+      botInstanceId: 'fixture-bot',
+      revision: '1',
+      controlEpoch: 5,
+      attachmentReferenceSha256: String(value).repeat(64),
+    },
+    image: {
+      mediaType: 'image/png',
+      base64: Buffer.from(
+        encodeRgbPng({ width: 128, height: 128, rgb: Buffer.alloc(128 * 128 * 3, value) }),
+      ).toString('base64'),
+    },
+  }));
+
+  it.each(['exact', 'reordered', 'duplicate', 'missing', 'wrong-model'] as const)(
+    'authorizes once and rejects changed outbound payloads (%s)',
+    async (variant) => {
+      const { service, repository, held } = subject();
+      const consumeReviewedImages = vi.fn(async () => true);
+      const authority = new ReviewedSupportMediaAuthority(
+        { consumeReviewedImages },
+        { now: () => startedAt },
+      );
+      const generate = vi.fn<SupportAiAdapter['generate']>().mockResolvedValue({
+        outcome: 'OK',
+        model: step.model,
+        output: {},
+        usage: { inputTokens: 10, outputTokens: 5 },
+      });
+      const adapter: SupportAiAdapter = {
+        provider: step.provider,
+        capabilities: {
+          structuredOutput: true,
+          vision: true,
+          maxImageBytes: 500_000,
+          imageMediaTypes: ['image/png'],
+        },
+        generate,
+        testConnection: vi.fn(),
+      };
+      const images = selections.map(({ image }) => image);
+      const outboundImages =
+        variant === 'reordered'
+          ? [...images].reverse()
+          : variant === 'duplicate'
+            ? [images[0]!, images[0]!]
+            : variant === 'missing'
+              ? images.slice(1)
+              : images;
+      const request = {
+        model: variant === 'wrong-model' ? 'different-model' : step.model,
+        system: 'Synthetic fixture instruction',
+        messages: [
+          { role: 'user' as const, text: 'synthetic@example.test', images: outboundImages },
+        ],
+        timeoutMs: 1_000,
+        maxOutputTokens: 16,
+        schemaName: 'support_decision',
+        jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
+      };
+      const credential = { apiKey: 'fixture-only', region: null } as const;
+      expect(prepareProviderAttempt(adapter, credential, request, 'runtime')).toBeNull();
+      const run = prepareProviderAttempt(adapter, credential, request, 'reviewed-runtime');
+      if (run === null) throw new Error('Expected the bounded fixture to prepare without egress.');
+      expect(await run(undefined, undefined, {} as ReviewedImageGrant)).toEqual(
+        PROVIDER_EGRESS_BLOCKED,
+      );
+      let permit: ReviewedImageGrant | null = null;
+      const result = await service.run(
+        scope,
+        {
+          ...input,
+          reviewedMedia: step,
+          authorizeEgress: async (attempt) => {
+            if (attempt === undefined) return false;
+            permit = await authority.authorize(
+              scope,
+              {
+                jobId: 'fixture-job',
+                configVersion: 3,
+                consentRevision: 'version-4',
+                selections,
+                step,
+                attempt,
+              },
+              {} as never,
+            );
+            return permit !== null;
+          },
+        },
+        async () => {
+          const outcome = await run(undefined, undefined, permit ?? undefined);
+          expect(await run(undefined, undefined, permit ?? undefined)).toEqual(
+            PROVIDER_EGRESS_BLOCKED,
+          );
+          return outcome;
+        },
+      );
+      expect(consumeReviewedImages).toHaveBeenCalledExactlyOnceWith(
+        scope,
+        expect.objectContaining({
+          jobId: 'fixture-job',
+          consentRevision: 'version-4',
+          attempt: expect.objectContaining({ attemptId: input.attemptId, priceId: quote.priceId }),
+          sources: selections.map(({ source, image }) => ({
+            ...source,
+            ...normalizedImageDigest(image),
+          })),
+        }),
+        startedAt,
+        {},
+      );
+      if (variant !== 'exact') {
+        expect(result).toEqual({ kind: 'COMPLETED', outcome: PROVIDER_EGRESS_BLOCKED });
+        expect(generate).not.toHaveBeenCalled();
+        expect(held.beginEgress).not.toHaveBeenCalled();
+        expect(held.abandonBeforeEgress).toHaveBeenCalledOnce();
+        expect(repository.settle).not.toHaveBeenCalled();
+      } else {
+        expect(result).toMatchObject({ kind: 'COMPLETED', outcome: { outcome: 'OK' } });
+        expect(generate).toHaveBeenCalledOnce();
+        const passed = generate.mock.calls[0]?.[1];
+        expect(passed?.messages[0]?.images).toEqual(images);
+        expect(passed?.messages[0]?.text).not.toContain('synthetic@example.test');
+        expect(repository.settle).toHaveBeenCalledWith(scope, input.attemptId, {
+          state: 'SETTLED',
+          actualMicros: 15n,
+        });
+      }
+    },
+  );
 });

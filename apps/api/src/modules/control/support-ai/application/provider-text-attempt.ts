@@ -14,6 +14,11 @@ import {
 } from '../domain/provider-egress.js';
 import { SUPPORT_AI_CONFIGURATION_MARKER, supportSystemPrompt } from '../domain/prompt.js';
 import type { SupportAiAdapter, SupportAiCredential, SupportAiRequest } from './ports.js';
+import {
+  normalizedImageDigest,
+  takeReviewedImageGrant,
+  type ReviewedImageGrant,
+} from './reviewed-support-media.js';
 
 export const PROVIDER_EGRESS_BLOCKED: SupportAiOutcome = {
   outcome: 'TEMPORARY',
@@ -50,15 +55,21 @@ export function prepareProviderAttempt(
   adapter: SupportAiAdapter,
   credential: SupportAiCredential,
   request: SupportAiRequest,
-  kind: 'text' | 'runtime' | 'synthetic-capability' = 'text',
+  kind: 'text' | 'runtime' | 'reviewed-runtime' | 'synthetic-capability' = 'text',
   formatMoney?: ProviderMoneyFormatter,
   protectedValues: readonly string[] = [],
   additionalKnownValues: readonly string[] = [],
-): ((timeoutCeilingMs?: number, signal?: AbortSignal) => Promise<SupportAiOutcome>) | null {
+):
+  | ((
+      timeoutCeilingMs?: number,
+      signal?: AbortSignal,
+      reviewedImageGrant?: ReviewedImageGrant,
+    ) => Promise<SupportAiOutcome>)
+  | null {
   const knownSchema =
     (request.schemaName === 'support_decision' &&
       request.jsonSchema === SUPPORT_AI_DECISION_JSON_SCHEMA) ||
-    (kind === 'runtime' &&
+    ((kind === 'runtime' || kind === 'reviewed-runtime') &&
       request.schemaName === 'support_decision' &&
       request.jsonSchema === SUPPORT_AI_IMAGE_DECISION_JSON_SCHEMA &&
       request.messages.some(({ images }) => images !== undefined && images.length > 0)) ||
@@ -83,7 +94,19 @@ export function prepareProviderAttempt(
     adapter.capabilities.maxImageBytes >= 83 &&
     media[0]?.mediaType === 'image/png' &&
     media[0].base64 === CAPABILITY_TEST_PNG_BASE64;
-  if (media.length !== 0 && !synthetic) return null;
+  const reviewed = kind === 'reviewed-runtime';
+  if (
+    (reviewed &&
+      (media.length === 0 ||
+        !adapter.capabilities.vision ||
+        !adapter.capabilities.imageMediaTypes.includes('image/png') ||
+        media.some((image) => {
+          const digest = normalizedImageDigest(image);
+          return digest === null || digest.byteSize > adapter.capabilities.maxImageBytes;
+        }))) ||
+    (media.length !== 0 && !synthetic && !reviewed)
+  )
+    return null;
   const text = minimiseProviderText(
     request,
     credentials,
@@ -111,20 +134,36 @@ export function prepareProviderAttempt(
           ...message,
           images: [{ mediaType: 'image/png', base64: CAPABILITY_TEST_PNG_BASE64 }],
         }))
-      : text.messages,
+      : reviewed
+        ? text.messages.map((message, index) => {
+            const images = request.messages[index]?.images;
+            return images === undefined
+              ? message
+              : { ...message, images: images.map((image) => ({ ...image })) };
+          })
+        : text.messages,
     model: request.model,
     timeoutMs: request.timeoutMs,
     maxOutputTokens: request.maxOutputTokens,
     schemaName: request.schemaName,
     jsonSchema: request.jsonSchema,
   };
-  return async (timeoutCeilingMs = outbound.timeoutMs, signal?: AbortSignal) => {
+  return async (timeoutCeilingMs = outbound.timeoutMs, signal, reviewedImageGrant) => {
+    if (reviewed) {
+      const permitted = takeReviewedImageGrant(
+        reviewedImageGrant,
+        { provider: adapter.provider, model: outbound.model },
+        outbound.messages,
+        signal?.aborted !== true && timeoutCeilingMs > 0,
+      );
+      if (!permitted) return PROVIDER_EGRESS_BLOCKED;
+    }
     const bounded = { ...outbound, timeoutMs: Math.min(outbound.timeoutMs, timeoutCeilingMs) };
     const outcome =
       signal === undefined
         ? await adapter.generate(credential, bounded)
         : await adapter.generate(credential, bounded, signal);
-    return safeProviderOutcome(outcome, request.model, known);
+    return safeProviderOutcome(outcome, outbound.model, known);
   };
 }
 
