@@ -18,10 +18,14 @@ jobs:
           persist-credentials: false
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435
       - name: Rehearse installed reader and writer, rollback, and archive verification
+        shell: bash
         run: |
+          set -euo pipefail
           bash scripts/support-ai-staged-proof/build-and-rehearse.sh \
             f62e7f4075874ff35909114c6148c9431920b9f1 \
             3a292312bd192fab5f69aa99828bcfb5a7fae2a9 | tee "$RUNNER_TEMP/support-ai-proof.txt"
+          rg '^(local-registry-manifests|installed-ready version|writer-sealed-0413|rollback-preserved-ledger|reader-verified-writer-sealed-archive)' "$RUNNER_TEMP/support-ai-proof.txt" > "$RUNNER_TEMP/support-ai-assertions.txt"
+          test "$(wc -l < "$RUNNER_TEMP/support-ai-assertions.txt")" -eq 8
           while IFS= read -r line; do
             printf '::notice title=Installed package proof::%s\n' "$line"
-          done < <(rg '^(local-registry-manifests|installed-ready version|writer-sealed-0413|rollback-preserved-ledger|reader-verified-writer-sealed-archive)' "$RUNNER_TEMP/support-ai-proof.txt")
+          done < "$RUNNER_TEMP/support-ai-assertions.txt"
