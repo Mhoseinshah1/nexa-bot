@@ -409,6 +409,7 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
         customerVisionStepConfigured: async () => visionStep,
       },
       reviewedImages: {
+        retryAtForReview: async () => null,
         loadApproved: async (scope, input) =>
           imageLoad.outcome === 'SKIPPED'
             ? null

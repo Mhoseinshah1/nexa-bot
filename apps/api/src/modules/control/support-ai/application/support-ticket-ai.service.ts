@@ -155,7 +155,7 @@ const STALE = verdict('handoff_stale', 'REPLY_STALE');
 export interface SupportTicketAiServiceDeps {
   readonly reviewedImages?: Pick<
     SupportImageReviewService,
-    'loadApproved' | 'sourceStillCurrent' | 'referenceForReuse'
+    'loadApproved' | 'sourceStillCurrent' | 'referenceForReuse' | 'retryAtForReview'
   >;
   readonly imageNotes?: Pick<DrizzleSupportTicketImageNotes, 'readReusable' | 'record'>;
   readonly troubleshooting?: Pick<
@@ -452,6 +452,18 @@ export class SupportTicketAiService {
           );
     };
     if ((standaloneScreenshot || explicitPhoto) && reviewed === null) {
+      if (standaloneScreenshot && !isSystemContext(scope)) {
+        const retryAt = await this.deps.reviewedImages?.retryAtForReview(
+          scope,
+          {
+            channel: 'TICKET',
+            threadId: ticket.id,
+            messageId: newest.id,
+          },
+          job.dueAt,
+        );
+        if (retryAt != null) return this.deferForRetry(scope, job, retryAt);
+      }
       return screenshotFallback();
     }
     if (
@@ -745,7 +757,7 @@ export class SupportTicketAiService {
       });
       if (result.autoJobStop !== undefined) return result.autoJobStop;
       if (attempt === 0 && result.exhausted === 'LOCAL_CAPACITY' && result.attempts === 0)
-        return this.deferForCapacity(scope, job);
+        return this.deferForRetry(scope, job);
       if (reviewed !== null && !result.sight.seen.includes(reviewed.source.messageId)) {
         return screenshotFallback();
       }
@@ -2010,16 +2022,17 @@ export class SupportTicketAiService {
    * (`JobGone`), a stopped scope writes nothing (`INACTIVE`) and the job is claimed again on
    * resume.
    */
-  private async deferForCapacity(
+  private async deferForRetry(
     scope: ScopeContext,
     job: SupportAiTicketJobRecord,
+    nextAttemptAt?: Date,
   ): Promise<TicketAiJobResult> {
     const lease = job.claimedUntil;
     if (lease == null) return 'GONE';
     return this.inJobTransaction(scope, async (tx) => {
       if ((await this.deps.tickets.lockAutoClaim(scope, job, tx)) === null) return 'GONE';
       const deferredAt = this.deps.clock.now();
-      const retryAt = new Date(deferredAt.getTime() + randomInt(5_000, 15_001));
+      const retryAt = nextAttemptAt ?? new Date(deferredAt.getTime() + randomInt(5_000, 15_001));
       return (await this.deps.tickets.releaseLease(scope, job, retryAt, deferredAt, tx, true))
         ? 'DEFERRED'
         : 'GONE';

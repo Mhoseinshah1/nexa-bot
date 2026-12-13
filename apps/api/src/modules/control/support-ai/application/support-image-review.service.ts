@@ -40,11 +40,16 @@ import {
 import { supportsReviewedImageBudget } from './support-ai-runtime-budget.js';
 
 const reviewWindowMs = 10 * 60_000;
+const reviewWaitMs = 120_000;
+const reviewPollMs = 5_000;
+const maxActivePreviews = 2;
 const reviewPermission = SUPPORT_AI_CONFIGURE_PERMISSION;
 const entityType = 'SupportImageReview';
 
 /** Local raster review and creation of a time-bound record. The service has no provider port. */
 export class SupportImageReviewService {
+  private readonly reviewingTenants = new Set<string>();
+
   constructor(
     private readonly deps: AuthorizedMutationDeps & {
       readonly enabled: () => boolean;
@@ -93,6 +98,24 @@ export class SupportImageReviewService {
   }
 
   async preview(scope: TenantContext, actor: ActorContext, input: SupportAiImageReviewPreview) {
+    if (
+      this.reviewingTenants.size >= maxActivePreviews ||
+      this.reviewingTenants.has(scope.tenantId)
+    )
+      throw this.unavailable();
+    this.reviewingTenants.add(scope.tenantId);
+    try {
+      return await this.previewScoped(scope, actor, input);
+    } finally {
+      this.reviewingTenants.delete(scope.tenantId);
+    }
+  }
+
+  private async previewScoped(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: SupportAiImageReviewPreview,
+  ) {
     const { idempotencyKey, ...lookup } = input;
     const action = 'support_ai.image.preview';
     const denial = { action, entityType, entityId: null };
@@ -302,6 +325,20 @@ export class SupportImageReviewService {
       : null;
   }
 
+  async retryAtForReview(
+    scope: TenantContext,
+    lookup: ReviewedImageLookup,
+    dueAt: Date | null,
+  ): Promise<Date | null> {
+    const now = this.deps.clock.now();
+    if (dueAt === null) return null;
+    const deadline = dueAt.getTime() + reviewWaitMs;
+    if (now.getTime() >= deadline || (await this.policy(scope)) === null) return null;
+    if ((await this.deps.store.source(scope, lookup, now)) === null) return null;
+    const current = this.deps.clock.now().getTime();
+    return current < deadline ? new Date(Math.min(deadline, current + reviewPollMs)) : null;
+  }
+
   async sourceStillCurrent(
     scope: TenantContext,
     source: ReviewedImageSource,
@@ -325,8 +362,17 @@ export class SupportImageReviewService {
     lookup: ReviewedImageLookup,
     tx: TransactionScope,
   ): Promise<ReviewedImageSource | null> {
-    if ((await this.policy(scope, tx)) === null) return null;
-    return (await this.deps.store.source(scope, lookup, this.deps.clock.now(), tx))?.source ?? null;
+    const policy = await this.policy(scope, tx);
+    if (policy === null) return null;
+    const current = await this.deps.store.source(scope, lookup, this.deps.clock.now(), tx);
+    if (current === null) return null;
+    const review = await this.deps.store.reviewFor(scope, lookup, tx);
+    return review !== null &&
+      review.spentAt !== null &&
+      sameReviewedImageSource(review, current.source) &&
+      sameReviewedImagePolicy(review, policy)
+      ? current.source
+      : null;
   }
 
   private async checkOwner(

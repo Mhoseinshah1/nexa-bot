@@ -477,6 +477,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
         customerVisionStepConfigured: async () => scriptedImageNote !== null,
       },
       reviewedImages: {
+        retryAtForReview: async () => null,
         loadApproved: async (_scope, input) => {
           imageLoads.push(input.messageId);
           const current = await c.database.db.execute(sql`
@@ -1029,10 +1030,11 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       }
       expect(await outcomes(id)).toEqual(['sent', 'sent']);
       const later = capturedImageRequests[1];
+      const explicitlyRequested = scenario === 'explicit screenshot follow-up';
       expect(later?.flatMap(({ images }) => images ?? [])).toHaveLength(
-        scenario === 'safe reuse' ? 0 : 1,
+        explicitlyRequested ? 1 : 0,
       );
-      expect(imageLoads).toHaveLength(scenario === 'safe reuse' ? 1 : 2);
+      expect(imageLoads).toHaveLength(explicitlyRequested ? 2 : 1);
       if (scenario === 'safe reuse') {
         expect(JSON.stringify(later)).toContain('untrusted descriptive data');
         expect(JSON.stringify(later)).toContain('خطای 403');

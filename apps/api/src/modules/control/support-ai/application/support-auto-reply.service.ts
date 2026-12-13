@@ -464,7 +464,7 @@ export interface SupportAutoReplyServiceDeps {
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
   readonly chain: Pick<SupportAiChain, 'generate' | 'customerVisionStepConfigured'>;
   /** TB6: the one way a customer's image is read (tenant-scoped, bounded, sniffed). */
-  readonly reviewedImages?: Pick<SupportImageReviewService, 'loadApproved'>;
+  readonly reviewedImages?: Pick<SupportImageReviewService, 'loadApproved' | 'retryAtForReview'>;
   readonly ids: IdGenerator;
   readonly context: SupportContextSource;
   readonly conversations: Pick<BusinessConversationRepository, 'findById' | 'lockById' | 'touch'>;
@@ -1037,6 +1037,10 @@ export class SupportAutoReplyService {
     const reviewedSources: ReviewedImageSelection[] = [];
     for (const messageId of plan.fetch) {
       if (priorDescriptions.has(messageId)) continue;
+      if (!required.includes(messageId)) {
+        skipped.set(messageId, 'NO_VISION_CAPABILITY');
+        continue;
+      }
       const contentVersion = transcript.find((line) => line.id === messageId)?.contentVersion;
       const reviewed = isSystemContext(scope)
         ? null
@@ -1072,6 +1076,24 @@ export class SupportAutoReplyService {
     }
     const unseen = autoImageGuard({ required, loaded: new Set(loaded.keys()) });
     if (!unseen.pass) {
+      if (
+        visionStepConfigured &&
+        context.linked &&
+        !isSystemContext(scope) &&
+        trigger?.kind === 'PHOTO' &&
+        isStandaloneScreenshotErrorCaption(trigger.text)
+      ) {
+        const retryAt = await this.deps.reviewedImages?.retryAtForReview(
+          scope,
+          {
+            channel: 'BUSINESS',
+            threadId: conversation.id,
+            messageId: trigger.id,
+          },
+          job.dueAt,
+        );
+        if (retryAt != null) return this.deferForRetry(scope, job, retryAt);
+      }
       if (
         tools.actions &&
         context.linked &&
@@ -1268,7 +1290,7 @@ export class SupportAutoReplyService {
       });
       if (result.autoJobStop !== undefined) return result.autoJobStop;
       if (attempt === 0 && result.exhausted === 'LOCAL_CAPACITY' && result.attempts === 0)
-        return this.deferForCapacity(scope, job);
+        return this.deferForRetry(scope, job);
       const answered = result.outcome.outcome === 'OK' && result.step !== null;
       const seenIds = new Set(answered ? result.sight.seen : []);
       // A loaded image is PROCESSED only when the step that ANSWERED was given it. The rows are
@@ -3823,16 +3845,17 @@ export class SupportAutoReplyService {
    * under its lease exactly as TB5 leaves an Assist draft. On resume it is claimed again, and a
    * job that waited past `SUPPORT_AI_AUTO_STALE_SECONDS` hands off rather than answering.
    */
-  private async deferForCapacity(
+  private async deferForRetry(
     scope: ScopeContext,
     job: SupportAiJobRecord,
+    nextAttemptAt?: Date,
   ): Promise<AutoJobResult> {
     const lease = job.claimedUntil;
     if (lease == null) return 'GONE';
     return this.inJobTransaction(scope, job, undefined, async (tx) => {
       if ((await this.deps.jobs.lockAutoClaim(scope, job, tx)) === null) return 'GONE';
       const deferredAt = this.deps.clock.now();
-      const retryAt = new Date(deferredAt.getTime() + randomInt(5_000, 15_001));
+      const retryAt = nextAttemptAt ?? new Date(deferredAt.getTime() + randomInt(5_000, 15_001));
       return (await this.deps.jobs.releaseLease(scope, job, retryAt, deferredAt, tx, true))
         ? 'DEFERRED'
         : 'GONE';

@@ -23,10 +23,16 @@ import {
   type StoredReviewedImage,
 } from '../application/reviewed-support-media.js';
 import { isAdmittedReviewAttempt } from '../application/support-ai-budget-attempt.service.js';
+import { autoMoneyGuard } from '../domain/auto-reply-guards.js';
+import { screenProviderText } from '../domain/provider-egress.js';
+
+const privateCaption =
+  /(?:\b(?:payment receipt|bank statement|receipt|api[ -]?key|access token|username|password|credential|config(?:uration)?|subscription link)\b|(?:رسید|گردش حساب|شماره کارت|کلمه عبور|رمز عبور|نام کاربری|توکن|کانفیگ|لینک اشتراک|لینک اتصال|کلید دسترسی))/iu;
 
 type Row = typeof reviews.$inferSelect;
 
 interface SourceRow {
+  readonly caption: string | null;
   readonly customer_id: string;
   readonly bot_instance_id: string;
   readonly revision: string;
@@ -70,7 +76,7 @@ export class DrizzleSupportImageReviewRepository implements ReviewedImageDispatc
       AND c.id = ${lookup.threadId}::uuid AND m.id = ${lookup.messageId}::uuid ${bot}`;
     const query =
       lookup.channel === 'BUSINESS'
-        ? sql`SELECT c.customer_id, c.bot_instance_id, m.content_version::text AS revision,
+        ? sql`SELECT c.customer_id, c.bot_instance_id, m.text AS caption, m.content_version::text AS revision,
                 c.control_epoch, m.photo_file_id AS file_id, m.photo_file_unique_id AS file_unique_id,
                 m.photo_file_size::text AS file_size
               FROM business_conversations c JOIN business_messages m
@@ -83,7 +89,7 @@ export class DrizzleSupportImageReviewRepository implements ReviewedImageDispatc
                 AND m.text_purged_at IS NULL AND a.attempts < 2 AND m.sent_at > ${cutoff.toISOString()}::timestamptz
                 AND (t.kind <> 'HOSTED' OR t.updated_at < m.sent_at)
               ${lock}`
-        : sql`SELECT c.customer_id, c.bot_instance_id, m.seq::text AS revision,
+        : sql`SELECT c.customer_id, c.bot_instance_id, m.body AS caption, m.seq::text AS revision,
                 COALESCE(h.epoch, 0) AS control_epoch, m.attachment_file_id AS file_id,
                 m.attachment_file_unique_id AS file_unique_id, m.attachment_file_size::text AS file_size
               FROM tickets c JOIN ticket_messages m
@@ -91,7 +97,8 @@ export class DrizzleSupportImageReviewRepository implements ReviewedImageDispatc
               LEFT JOIN support_ai_ticket_holds h ON h.tenant_id = c.tenant_id AND h.ticket_id = c.id
               JOIN tenants t ON t.id = c.tenant_id
               WHERE ${identity} AND c.origin = 'BOT' AND c.source = 'NEXA' AND c.status <> 'CLOSED'
-                AND c.customer_id IS NOT NULL AND COALESCE(h.state, 'AI_ACTIVE') = 'AI_ACTIVE'
+                AND c.customer_id IS NOT NULL AND c.assigned_admin_id IS NULL
+                AND COALESCE(h.state, 'AI_ACTIVE') = 'AI_ACTIVE'
                 AND m.source = 'NEXA' AND m.sender_type = 'CUSTOMER' AND m.attachment_kind = 'PHOTO'
                 AND m.attachment_bot_instance_id = c.bot_instance_id
                 AND m.created_at > ${cutoff.toISOString()}::timestamptz
@@ -99,6 +106,13 @@ export class DrizzleSupportImageReviewRepository implements ReviewedImageDispatc
               ${lock}`;
     const [row] = (await (tx?.tx ?? this.db).execute(query)).rows as unknown as SourceRow[];
     if (!row?.file_id || !row.file_unique_id) return null;
+    if (
+      row.caption !== null &&
+      (!autoMoneyGuard([row.caption]).pass ||
+        privateCaption.test(row.caption.normalize('NFKC')) ||
+        screenProviderText(row.caption).detected)
+    )
+      return null;
     return {
       source: {
         channel: lookup.channel,
@@ -163,6 +177,8 @@ export class DrizzleSupportImageReviewRepository implements ReviewedImageDispatc
       (current.spendCount >= 2 ||
         (current.approvedAt !== null &&
           current.spentAt === null &&
+          current.sha256 === row.sha256 &&
+          sameReviewedImagePolicy(current, row) &&
           current.expiresAt > row.previewedAt))
     )
       return false;

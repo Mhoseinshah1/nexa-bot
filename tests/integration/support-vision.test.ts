@@ -1,9 +1,8 @@
 import { createServer, type Server } from 'node:http';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_DEFAULT_CONFIG,
-  SUPPORT_AI_DECISION_JSON_SCHEMA,
   SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   systemJobActor,
   type ActorContext,
@@ -368,6 +367,8 @@ describe('Vision in Assist Mode (TB6)', () => {
     });
   });
 
+  afterEach(() => vi.restoreAllMocks());
+
   afterAll(async () => {
     await new Promise<void>((resolve) => {
       telegram.close(() => resolve());
@@ -438,7 +439,7 @@ describe('Vision in Assist Mode (TB6)', () => {
       let threadId: string;
       let messageId: string;
       if (channel === 'BUSINESS') {
-        const recorded = await say(scopeA, BOT_A, { fileId: 'photo-png' });
+        const recorded = await say(scopeA, BOT_A, { fileId: 'photo-png', text: 'خطای برنامه' });
         threadId = recorded.conversationId;
         messageId = recorded.messageId;
         await c.database.db.execute(sql`
@@ -451,6 +452,14 @@ describe('Vision in Assist Mode (TB6)', () => {
           WHERE id = ${threadId} ON CONFLICT DO NOTHING
         `);
       } else {
+        const keyName = 'support.ai.tickets_enabled';
+        const state = await c.settingsService.get(tenantA, owner, keyName);
+        await c.settingsService.set(tenantA, owner, {
+          key: keyName,
+          value: true,
+          expectedVersion: state.version,
+          idempotencyKey: key('enable-ticket'),
+        });
         await c.ticketCategories.ensureSeeded(tenantA);
         const category = (await c.ticketCategories.activeForCustomer(tenantA))[0]!;
         const opened = await c.tickets.openByCustomer(tenantA, system(), {
@@ -520,7 +529,103 @@ describe('Vision in Assist Mode (TB6)', () => {
       await expect(inScope(() => review.preview(scopeA, nonOwner, input))).rejects.toThrow();
       expect(await inScope(() => review.loadApproved(scopeA, lookup))).toBeNull();
       expect(loadForReview).not.toHaveBeenCalled();
-      const preview = await inScope(() => review.preview(scopeA, reviewer, input));
+      const received = await inScope(() => store.source(scopeA, lookup, c.clock.now()));
+      if (received === null) throw new Error('Expected the live native attachment.');
+      const now = c.clock.now();
+      const leaseUntil = new Date(now.getTime() + 30_000);
+      const jobId = c.ids.uuid();
+      const attemptId = c.ids.uuid();
+      const priceId = c.ids.uuid();
+      if (channel === 'BUSINESS') {
+        await c.database.db.execute(sql`
+          DELETE FROM support_ai_jobs WHERE conversation_id = ${threadId}
+        `);
+        await c.database.db.execute(sql`
+          INSERT INTO support_ai_jobs
+            (id, tenant_id, kind, conversation_id, idempotency_key, due_at,
+             trigger_telegram_message_id, trigger_content_version, control_epoch, created_at, updated_at)
+          SELECT ${jobId}::uuid, tenant_id, 'AUTO_DECISION', conversation_id, ${key('job')},
+            NOW(), telegram_message_id,
+            content_version, ${received.source.controlEpoch}, NOW(), NOW()
+          FROM business_messages WHERE id = ${messageId}
+        `);
+      } else {
+        await c.database.db.execute(sql`
+          DELETE FROM support_ai_ticket_jobs WHERE ticket_id = ${threadId}
+        `);
+        await c.database.db.execute(sql`
+          INSERT INTO support_ai_ticket_jobs
+            (id, tenant_id, ticket_id, trigger_message_id, epoch, idempotency_key,
+             due_at, created_at, updated_at)
+          VALUES (${jobId}, ${SEED_IDS.tenantA}, ${threadId}, ${messageId}, ${received.source.controlEpoch},
+            ${key('job')}, NOW(), NOW(), NOW())
+        `);
+      }
+      const claim = (at: Date) =>
+        inScope(async () => {
+          if (channel === 'BUSINESS') {
+            const job = await c.supportAssist.claimNext(scopeA, at, leaseUntil, ['AUTO_DECISION']);
+            return job === null
+              ? null
+              : { job, produce: () => c.supportAutoReply.produce(scopeA, job) };
+          }
+          const job = await c.supportTicketAi.claimNext(scopeA, at, leaseUntil);
+          return job === null
+            ? null
+            : { job, produce: () => c.supportTicketAi.produce(scopeA, job) };
+        });
+      vi.spyOn(c.supportImageReview, 'loadApproved').mockImplementation(
+        review.loadApproved.bind(review),
+      );
+      vi.spyOn(c.supportImageReview, 'retryAtForReview').mockImplementation(
+        review.retryAtForReview.bind(review),
+      );
+      vi.spyOn(c.supportImageReview, 'sourceStillCurrent').mockImplementation(
+        review.sourceStillCurrent.bind(review),
+      );
+      vi.spyOn(c.supportAiChain, 'customerVisionStepConfigured').mockResolvedValue(true);
+      const generate = vi.spyOn(c.supportAiChain, 'generate').mockImplementation(async () => {
+        throw new Error('The review wait called a provider.');
+      });
+      const pending = await claim(c.clock.now());
+      if (pending === null) throw new Error('Expected the native screenshot job.');
+      expect(pending.job.id).toBe(jobId);
+      expect(await inScope(pending.produce)).toBe('DEFERRED');
+      expect(generate).not.toHaveBeenCalled();
+      expect(await claim(c.clock.now())).toBeNull();
+      expect(loadForReview).not.toHaveBeenCalled();
+      const expiredDueAt = new Date(c.clock.now().getTime() - 121_000);
+      expect(await inScope(() => review.retryAtForReview(scopeA, lookup, expiredDueAt))).toBeNull();
+      let startPreview!: () => void;
+      const previewStarted = new Promise<void>((resolve) => {
+        startPreview = resolve;
+      });
+      let releasePreview!: () => void;
+      const previewReleased = new Promise<void>((resolve) => {
+        releasePreview = resolve;
+      });
+      const load = loadForReview.getMockImplementation()!;
+      loadForReview.mockImplementationOnce(async () => {
+        startPreview();
+        await previewReleased;
+        return load();
+      });
+      const waitingPreview = inScope(() => review.preview(scopeA, reviewer, input));
+      await previewStarted;
+      try {
+        await expect(
+          inScope(() =>
+            review.preview(scopeA, reviewer, {
+              ...input,
+              idempotencyKey: key('simultaneous-preview'),
+            }),
+          ),
+        ).rejects.toThrow();
+        expect(loadForReview).toHaveBeenCalledOnce();
+      } finally {
+        releasePreview();
+      }
+      const preview = await waitingPreview;
       expect(preview.bytes).toEqual(PNG);
       const approval = {
         confirmed: true,
@@ -543,36 +648,6 @@ describe('Vision in Assist Mode (TB6)', () => {
       if (selected === null) throw new Error('Expected the approved fixture image.');
       const policy = await inScope(() => review.policy(scopeA));
       if (policy === null) throw new Error('Expected the fixture consent and provider policy.');
-      const now = c.clock.now();
-      const leaseUntil = new Date(now.getTime() + 30_000);
-      const jobId = c.ids.uuid();
-      const attemptId = c.ids.uuid();
-      const priceId = c.ids.uuid();
-      if (channel === 'BUSINESS') {
-        await c.database.db.execute(sql`
-          DELETE FROM support_ai_jobs WHERE conversation_id = ${threadId}
-        `);
-        await c.database.db.execute(sql`
-          INSERT INTO support_ai_jobs
-            (id, tenant_id, kind, conversation_id, idempotency_key, due_at, claimed_until,
-             trigger_telegram_message_id, trigger_content_version, control_epoch, created_at, updated_at)
-          SELECT ${jobId}::uuid, tenant_id, 'AUTO_DECISION', conversation_id, ${key('job')},
-            NOW(), ${leaseUntil.toISOString()}::timestamptz, telegram_message_id,
-            content_version, ${selected.source.controlEpoch}, NOW(), NOW()
-          FROM business_messages WHERE id = ${messageId}
-        `);
-      } else {
-        await c.database.db.execute(sql`
-          DELETE FROM support_ai_ticket_jobs WHERE ticket_id = ${threadId}
-        `);
-        await c.database.db.execute(sql`
-          INSERT INTO support_ai_ticket_jobs
-            (id, tenant_id, ticket_id, trigger_message_id, epoch, idempotency_key,
-             due_at, claimed_until, created_at, updated_at)
-          VALUES (${jobId}, ${SEED_IDS.tenantA}, ${threadId}, ${messageId}, ${selected.source.controlEpoch},
-            ${key('job')}, NOW(), ${leaseUntil.toISOString()}::timestamptz, NOW(), NOW())
-        `);
-      }
       const beginEgress = vi.fn(() => true);
       const settle = vi.fn(async () => ({ chargedMicros: 2n, overageMicros: 0n }));
       const billing = new SupportAiBudgetAttemptService(
@@ -590,77 +665,94 @@ describe('Vision in Assist Mode (TB6)', () => {
       const provider = recordingAdapter('OPENAI', true);
       if (provider.next.outcome !== 'OK') throw new Error('Expected a synthetic provider result.');
       provider.next = { ...provider.next, model: step.model };
-      const dispatch = prepareProviderAttempt(
-        provider.adapter,
-        { apiKey: 'fixture-only', region: null },
-        {
-          model: step.model,
-          system: 'Review the synthetic test image.',
-          messages: [{ role: 'user', text: 'synthetic image', images: [selected.image] }],
-          timeoutMs: 1_000,
-          maxOutputTokens: 10,
-          schemaName: 'support_decision',
-          jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
-        },
-        'reviewed-runtime',
-      );
-      if (dispatch === null) throw new Error('Expected synthetic dispatch preparation.');
-      let grant: ReviewedImageGrant | null = null;
-      const invocation = await billing.run(
-        scopeA,
-        {
-          attemptId,
-          leaseUntil,
-          reviewedMedia: step,
-          quote: {
-            priceId,
-            verifiedResponseModels: [step.model],
-            installationLocalDay: '2026-12-13',
-            tenantLocalDay: '2026-12-13',
-            initialCaps: {
-              installationDay: 1_000n,
-              installationMonth: null,
-              tenantDay: 1_000n,
-              tenantMonth: null,
+      generate.mockImplementationOnce(async (_scope, native) => {
+        expect(native.ticketJobId ?? native.jobId).toBe(jobId);
+        expect(native.vision?.requiredId).toBe(messageId);
+        expect(native.vision?.reviewedSources).toEqual([selected]);
+        const rendered = native.vision?.render(new Set([messageId]));
+        if (rendered === undefined) throw new Error('Expected the native worker image rendering.');
+        const dispatch = prepareProviderAttempt(
+          provider.adapter,
+          { apiKey: 'fixture-only', region: null },
+          { ...native.request, model: step.model, timeoutMs: 1_000, messages: rendered },
+          'reviewed-runtime',
+        );
+        if (dispatch === null) throw new Error('Expected synthetic dispatch preparation.');
+        let grant: ReviewedImageGrant | null = null;
+        const invocation = await billing.run(
+          scopeA,
+          {
+            attemptId,
+            leaseUntil,
+            reviewedMedia: step,
+            quote: {
+              priceId,
+              verifiedResponseModels: [step.model],
+              installationLocalDay: '2026-12-13',
+              tenantLocalDay: '2026-12-13',
+              initialCaps: {
+                installationDay: 1_000n,
+                installationMonth: null,
+                tenantDay: 1_000n,
+                tenantMonth: null,
+              },
+              rate: {
+                inputMicrosPerMillion: 1_000_000n,
+                outputMicrosPerMillion: 1_000_000n,
+                cachedInputMicrosPerMillion: null,
+                cacheWriteMicrosPerMillion: null,
+                cacheWriteFiveMinuteMicrosPerMillion: null,
+                cacheWriteOneHourMicrosPerMillion: null,
+                longPrompt: null,
+              },
+              ceiling: {
+                kind: 'generation',
+                inputTokens: 100,
+                outputTokens: 25,
+                cacheWrite: 'NONE',
+              },
             },
-            rate: {
-              inputMicrosPerMillion: 1_000_000n,
-              outputMicrosPerMillion: 1_000_000n,
-              cachedInputMicrosPerMillion: null,
-              cacheWriteMicrosPerMillion: null,
-              cacheWriteFiveMinuteMicrosPerMillion: null,
-              cacheWriteOneHourMicrosPerMillion: null,
-              longPrompt: null,
-            },
-            ceiling: { kind: 'generation', inputTokens: 100, outputTokens: 25, cacheWrite: 'NONE' },
-          },
-          authorizeEgress: async (attempt) => {
-            if (attempt === undefined) return false;
-            const authorize = (id: string) =>
-              inScope(() =>
-                c.uow.run(scopeA, (tx) =>
+            authorizeEgress: async (attempt) => {
+              if (attempt === undefined) return false;
+              if (native.recheckAutoJob === undefined) return false;
+              const interruption = await native.recheckAutoJob(async (tx) => {
+                const authorize = (id: string) =>
                   authority.authorize(
                     scopeA,
                     { ...policy, attempt, jobId: id, selections: [selected] },
                     tx,
-                  ),
-                ),
-              );
-            expect(await authorize(c.ids.uuid())).toBeNull();
-            grant = await authorize(jobId);
-            expect(await authorize(jobId)).toBeNull();
-            return grant !== null;
+                  );
+                expect(await authorize(c.ids.uuid())).toBeNull();
+                grant = await authorize(jobId);
+                expect(await authorize(jobId)).toBeNull();
+                return grant === null ? 'IMAGE_UNAVAILABLE' : null;
+              });
+              return interruption === null && grant !== null;
+            },
           },
-        },
-        async () => {
-          const answer = await dispatch(undefined, undefined, grant ?? undefined);
-          expect(await dispatch(undefined, undefined, grant ?? undefined)).toEqual(
-            PROVIDER_EGRESS_BLOCKED,
-          );
-          return answer;
-        },
-      );
-      expect(invocation.kind).toBe('COMPLETED');
+          async () => {
+            const answer = await dispatch(undefined, undefined, grant ?? undefined);
+            expect(await dispatch(undefined, undefined, grant ?? undefined)).toEqual(
+              PROVIDER_EGRESS_BLOCKED,
+            );
+            return answer;
+          },
+        );
+        if (invocation.kind !== 'COMPLETED') throw new Error('The priced attempt was refused.');
+        return {
+          outcome: invocation.outcome,
+          step,
+          attempts: 1,
+          exhausted: null,
+          imagesSent: 1,
+          sight: { seen: [messageId], unseen: new Map() },
+        };
+      });
+      const resumed = await claim(new Date(c.clock.now().getTime() + 6_000));
+      if (resumed === null) throw new Error('Expected the review wait to release this same job.');
+      expect(resumed.job).toMatchObject({ id: jobId, attempts: 1 });
+      expect(await inScope(resumed.produce)).not.toBe('DEFERRED');
+      expect(generate).toHaveBeenCalledOnce();
       expect(beginEgress).toHaveBeenCalledOnce();
       expect(settle).toHaveBeenCalledOnce();
       expect(allImages(provider)).toEqual([selected.image]);
@@ -680,6 +772,9 @@ describe('Vision in Assist Mode (TB6)', () => {
       const calls = loadForReview.mock.calls.length;
       await consent(false, saved.version);
       expect(await inScope(() => review.loadApproved(scopeA, lookup))).toBeNull();
+      expect(
+        await inScope(() => review.retryAtForReview(scopeA, lookup, c.clock.now())),
+      ).toBeNull();
       expect(loadForReview).toHaveBeenCalledTimes(calls);
       expect(requests).toEqual([]);
       expect(adapters.OPENAI.seen).toEqual([]);
