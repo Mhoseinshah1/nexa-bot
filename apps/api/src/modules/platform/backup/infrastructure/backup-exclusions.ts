@@ -44,6 +44,11 @@ export const BACKUP_TABLE_DATA_EXCLUSIONS: readonly BackupTableDataExclusion[] =
       'When a panel connection test was last allowed to start. A restore allows the next test ' +
       'at once; panel health, credentials and every service are kept.',
   },
+  {
+    table: 'support_ai_image_reviews',
+    reason:
+      'Temporary owner approval for one outbound image attempt. A restored installation requires a fresh review.',
+  },
 ] as const;
 
 /** The `pg_dump` arguments for the list: one `--exclude-table-data` per table, schema-qualified. */

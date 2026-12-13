@@ -31,11 +31,7 @@ import type {
   SupportAiMessage,
   SupportAiRequest,
 } from './ports.js';
-import {
-  prepareProviderAttempt,
-  PROVIDER_EGRESS_BLOCKED,
-  CUSTOMER_MEDIA_EGRESS_ENABLED,
-} from './provider-text-attempt.js';
+import { prepareProviderAttempt, PROVIDER_EGRESS_BLOCKED } from './provider-text-attempt.js';
 import { SupportAiCredentialAlert } from './credential-alert.js';
 import { base64ByteLength } from '../domain/vision.js';
 import {
@@ -52,8 +48,16 @@ import {
 import {
   SUPPORT_AI_STANDARD_OPENAI_MODEL,
   SUPPORT_AI_TECHNICAL_OPENAI_MODEL,
+  supportsReviewedImageBudget,
   type SupportAiRuntimeBudget,
 } from './support-ai-runtime-budget.js';
+import type { PricedReviewAttempt } from './support-ai-budget-attempt.service.js';
+import type {
+  ReviewedImageGrant,
+  ReviewedImagePolicy,
+  ReviewedImageSelection,
+  ReviewedSupportMediaAuthority,
+} from './reviewed-support-media.js';
 import type { DecisionValidationFailure } from '../domain/decision.js';
 import type { ProviderMoneyFormatter } from '../domain/provider-egress.js';
 import type {
@@ -96,6 +100,14 @@ export interface SupportAiChainDeps {
     scope: ScopeContext,
     tx?: TransactionScope,
   ) => Promise<boolean>;
+  readonly reviewedMedia?: {
+    readonly available: () => boolean;
+    readonly policy: (
+      scope: ScopeContext,
+      tx?: TransactionScope,
+    ) => Promise<ReviewedImagePolicy | null>;
+    readonly authority: Pick<ReviewedSupportMediaAuthority, 'authorize'>;
+  };
   readonly capacity?: Pick<SupportAiAttemptCapacity, 'run'>;
   readonly budget?: Pick<SupportAiRuntimeBudget, 'run'> &
     Partial<Pick<SupportAiRuntimeBudget, 'technicalRoutingEnabled'>>;
@@ -183,6 +195,7 @@ export interface SupportAiVisionVariant {
   readonly images: readonly SupportAiVisionImage[];
   readonly requiredId: string | null;
   readonly noteSources?: readonly ViewedImage[];
+  readonly reviewedSources?: readonly ReviewedImageSelection[];
   reserveTransfer?(seen: readonly string[], tx: TransactionScope): Promise<boolean>;
   render(seen: ReadonlySet<string>): readonly SupportAiMessage[];
 }
@@ -423,11 +436,14 @@ export class SupportAiChain {
         sight: NO_SIGHT,
       };
     }
+    const reviewedPolicy =
+      input.vision?.reviewedSources !== undefined &&
+      this.visionStepConfigured(config) &&
+      (await this.screenshotConsent(scope))
+        ? ((await this.deps.reviewedMedia?.policy(scope)) ?? null)
+        : null;
     const canTransferScreenshots =
-      input.vision !== undefined &&
-      config.visionEnabled &&
-      CUSTOMER_MEDIA_EGRESS_ENABLED &&
-      (await this.screenshotConsent(scope));
+      reviewedPolicy !== null && reviewedPolicy.configVersion === version;
     if (input.vision?.requiredId != null && !canTransferScreenshots) {
       return {
         outcome: { outcome: 'TEMPORARY', code: 'support_ai.no_vision_step' },
@@ -480,7 +496,16 @@ export class SupportAiChain {
       const sight =
         input.vision === undefined
           ? NO_SIGHT
-          : stepSight({ visionEnabled: canTransferScreenshots }, adapter, input.vision.images);
+          : stepSight(
+              {
+                visionEnabled:
+                  canTransferScreenshots &&
+                  reviewedPolicy?.step.provider === step.provider &&
+                  reviewedPolicy.step.model === step.model,
+              },
+              adapter,
+              input.vision.images,
+            );
       const required = input.vision?.requiredId ?? null;
       if (required !== null && !sight.seen.includes(required)) {
         // The customer's latest message is an image this step cannot see: never call it blind.
@@ -504,6 +529,18 @@ export class SupportAiChain {
       const expectedImages = (input.vision?.images ?? [])
         .filter(({ id }) => sights.has(id))
         .map(({ image }) => ({ ...image }));
+      const reviewedSources = (input.vision?.reviewedSources ?? []).filter(({ source }) =>
+        sights.has(source.messageId),
+      );
+      const reviewMatches =
+        sights.size === 0 ||
+        (reviewedSources.length === sights.size &&
+          reviewedSources.every(
+            ({ source, image }, index) =>
+              source.messageId === sight.seen[index] &&
+              image.mediaType === expectedImages[index]?.mediaType &&
+              image.base64 === expectedImages[index]?.base64,
+          ));
       const messages =
         sight.seen.length > 0 && input.vision !== undefined
           ? input.vision.render(new Set(sight.seen))
@@ -512,7 +549,9 @@ export class SupportAiChain {
         input.vision?.noteSources?.filter(({ messageId }) => sights.has(messageId)) ?? [];
       const requestNotes = noteSources.length > 0;
       const attempt =
-        sights.size !== expectedImages.length || !renderedImagesMatch(expectedImages, messages)
+        !reviewMatches ||
+        sights.size !== expectedImages.length ||
+        !renderedImagesMatch(expectedImages, messages)
           ? null
           : prepareProviderAttempt(
               adapter,
@@ -530,7 +569,7 @@ export class SupportAiChain {
                 model: step.model,
                 timeoutMs: config.timeoutMs,
               },
-              'runtime',
+              sight.seen.length > 0 ? 'reviewed-runtime' : 'runtime',
               this.deps.formatMoney,
               input.protectedValues?.(),
               [...knownCredentialValues],
@@ -577,8 +616,10 @@ export class SupportAiChain {
         stillHeld: () => Promise<boolean>,
         signal?: AbortSignal,
       ): Promise<InvokedProvider> => {
+        let reviewedImageGrant: ReviewedImageGrant | undefined;
         const checkAttempt = async (
           tx?: TransactionScope,
+          pricedAttempt?: PricedReviewAttempt,
         ): Promise<AutoAttemptInterruption | null> => {
           if (input.knowledgeStillCurrent !== undefined && !(await input.knowledgeStillCurrent(tx)))
             return 'KNOWLEDGE_CHANGED';
@@ -603,16 +644,48 @@ export class SupportAiChain {
           if (sight.seen.length === 0) return null;
           if (
             tx === undefined ||
-            this.deps.budget === undefined ||
+            pricedAttempt === undefined ||
+            this.deps.reviewedMedia === undefined ||
+            isSystemContext(scope) ||
             signal?.aborted === true ||
             !(timeoutRemaining() > 0) ||
-            !(await this.screenshotConsent(scope, tx)) ||
-            (await input.vision?.reserveTransfer?.(sight.seen, tx)) !== true
+            !(await this.screenshotConsent(scope, tx))
           )
             return 'IMAGE_UNAVAILABLE';
+          const currentPolicy = await this.deps.reviewedMedia.policy(scope, tx);
+          const jobId = input.ticketJobId ?? input.jobId;
+          const channel = input.ticketJobId === undefined ? 'BUSINESS' : 'TICKET';
+          if (
+            currentPolicy === null ||
+            currentPolicy.configVersion !== version ||
+            jobId == null ||
+            currentPolicy.consentRevision !== reviewedPolicy?.consentRevision ||
+            currentPolicy.step.provider !== step.provider ||
+            currentPolicy.step.model !== step.model ||
+            reviewedSources.some(
+              ({ source }) =>
+                source.channel !== channel ||
+                (channel === 'BUSINESS' && source.threadId !== input.conversationId),
+            )
+          )
+            return 'IMAGE_UNAVAILABLE';
+          const grant = await this.deps.reviewedMedia.authority.authorize(
+            scope,
+            {
+              ...currentPolicy,
+              jobId,
+              attempt: pricedAttempt,
+              selections: reviewedSources,
+            },
+            tx,
+          );
+          if (grant === null) return 'IMAGE_UNAVAILABLE';
+          reviewedImageGrant = grant;
           return null;
         };
-        const authorize = async (): Promise<AttemptRefusal | null> => {
+        const authorize = async (
+          pricedAttempt?: PricedReviewAttempt,
+        ): Promise<AttemptRefusal | null> => {
           if (!(await stillHeld())) return { refused: 'LOCAL_CAPACITY' } as const;
           if (
             this.deps.capacity !== undefined ||
@@ -623,7 +696,7 @@ export class SupportAiChain {
             let checkedInJobTransaction = false;
             const interrupted = await input.recheckAutoJob?.((tx) => {
               checkedInJobTransaction = true;
-              return checkAttempt(tx);
+              return checkAttempt(tx, pricedAttempt);
             });
             if (interrupted != null) return { stop: interrupted } as const;
             if (!checkedInJobTransaction) {
@@ -643,7 +716,7 @@ export class SupportAiChain {
           started = this.wallMs();
           began = true;
           attempts += 1;
-          return attempt(timeoutRemaining(), signal);
+          return attempt(timeoutRemaining(), signal, reviewedImageGrant);
         };
         if (this.deps.budget === undefined) {
           const interruption = await authorize();
@@ -656,14 +729,15 @@ export class SupportAiChain {
           scope,
           step,
           deadline,
-          async () => {
-            permission.interruption = await authorize();
+          async (pricedAttempt) => {
+            permission.interruption = await authorize(pricedAttempt);
             return permission.interruption === null;
           },
           call,
           {
             automatic: input.operation === 'AUTO_DECISION',
             media: sight.seen.length > 0,
+            ...(sight.seen.length > 0 ? { reviewedMedia: true } : {}),
             ...(technical ? { technical: true } : {}),
           },
         );
@@ -853,10 +927,15 @@ export class SupportAiChain {
    * declares it). False means no customer image is worth downloading for this tenant.
    */
   visionStepConfigured(config: SupportAiConfigInput): boolean {
-    if (!CUSTOMER_MEDIA_EGRESS_ENABLED || !config.visionEnabled || config.primary === null)
+    if (
+      this.deps.reviewedMedia?.available() !== true ||
+      !config.visionEnabled ||
+      config.primary === null
+    )
       return false;
-    return [config.primary, ...config.fallbacks].some(
-      (step) => this.deps.adapters.get(step.provider)?.capabilities.vision === true,
+    return (
+      supportsReviewedImageBudget(config.primary) &&
+      this.deps.adapters.get(config.primary.provider)?.capabilities.vision === true
     );
   }
 

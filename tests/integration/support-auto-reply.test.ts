@@ -408,8 +408,21 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
         },
         customerVisionStepConfigured: async () => visionStep,
       },
-      images: {
-        load: async () => imageLoad,
+      reviewedImages: {
+        loadApproved: async (scope, input) =>
+          imageLoad.outcome === 'SKIPPED'
+            ? null
+            : {
+                source: {
+                  ...input,
+                  customerId: scope.tenantId,
+                  botInstanceId: BOT,
+                  revision: '1',
+                  controlEpoch: 0,
+                  attachmentReferenceSha256: '0'.repeat(64),
+                },
+                image: imageLoad.image,
+              },
       },
       ids: c.ids,
       context: {

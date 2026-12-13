@@ -9,23 +9,30 @@ import {
   Put,
   Query,
   Req,
+  Res,
 } from '@nestjs/common';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
   SUPPORT_AI_ASSIST_ROUTES,
   SUPPORT_AI_CONSOLE_ROUTES,
+  SUPPORT_AI_IMAGE_REVIEW_ID_HEADER,
+  SUPPORT_AI_IMAGE_REVIEW_ROUTES,
+  SUPPORT_AI_IMAGE_REVIEW_SHA256_HEADER,
   SUPPORT_AI_ROUTES,
   SUPPORT_ANALYTICS_ROUTES,
   routePattern,
   supportAiControlRequestSchema,
   supportAiDraftRequestSchema,
   supportAiHandoffLabelRequestSchema,
+  supportAiImageReviewApproveSchema,
+  supportAiImageReviewPreviewSchema,
   supportAiUsageQuerySchema,
   supportAnalyticsQuerySchema,
   type SupportAiConfigResponse,
   type SupportAiDraftView,
   type SupportAiHandoffLabelResponse,
+  type SupportAiImageReviewApproved,
   type SupportAiTestResponse,
   type SupportHandoffQuestionsResponse,
   type SupportKnowledgeGapsResponse,
@@ -134,6 +141,38 @@ export class SupportAiController {
     );
     const { scope, actor } = await authenticateAdmin(this.container, request);
     return this.container.supportAiConfig.usage(scope, actor, input);
+  }
+
+  @Post(SUPPORT_AI_IMAGE_REVIEW_ROUTES.preview)
+  async normalizeScreenshotForReview(
+    @Req() request: FastifyRequest,
+    @Res() reply: FastifyReply,
+    @Body() body: unknown,
+  ): Promise<void> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const input = supportAiImageReviewPreviewSchema.parse(body);
+    const preview = await this.container.supportImageReview.preview(scope, actor, input);
+    await reply
+      .code(200)
+      .header('content-type', 'image/png')
+      .header('content-length', String(preview.bytes.byteLength))
+      .header('cache-control', 'no-store')
+      .header('x-content-type-options', 'nosniff')
+      .header('cross-origin-resource-policy', 'same-origin')
+      .header(SUPPORT_AI_IMAGE_REVIEW_ID_HEADER, preview.reviewId)
+      .header(SUPPORT_AI_IMAGE_REVIEW_SHA256_HEADER, preview.sha256)
+      .send(preview.bytes);
+  }
+
+  @Post(routePattern(SUPPORT_AI_IMAGE_REVIEW_ROUTES.approve, 'reviewId'))
+  async approveScreenshotForOneAttempt(
+    @Req() request: FastifyRequest,
+    @Param('reviewId') reviewId: string,
+    @Body() body: unknown,
+  ): Promise<SupportAiImageReviewApproved> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const input = supportAiImageReviewApproveSchema.parse(body);
+    return this.container.supportImageReview.approve(scope, actor, reviewId, input);
   }
 
   /**

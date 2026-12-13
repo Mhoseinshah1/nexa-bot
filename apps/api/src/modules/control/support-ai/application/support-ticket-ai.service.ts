@@ -35,6 +35,7 @@ import {
   SUPPORT_AI_AUTO_WINDOW,
   TICKET_MESSAGE_MAX_LENGTH,
   businessHandoffKindOf,
+  isSystemContext,
   systemJobActor,
   type AuditWriter,
   type Clock,
@@ -107,6 +108,7 @@ import {
   type AutoAttemptInterruption,
   type FinalSupportAiAuthorization,
   type SupportAiChain,
+  type SupportAiVisionVariant,
 } from './support-ai-chain.js';
 import {
   SUPPORT_AI_TOOLS_OFF,
@@ -126,7 +128,13 @@ import {
   type AutoGuardFacts,
 } from './support-auto-reply.service.js';
 import { SupportToolPreparer, type PreparedTool } from './support-tool-preparer.js';
-import { isStandaloneScreenshotErrorCaption } from '../domain/vision.js';
+import {
+  currentVisionEpisode,
+  isStandaloneScreenshotErrorCaption,
+  refersToPriorSupportImage,
+} from '../domain/vision.js';
+import type { ReviewedImageSource } from './reviewed-support-media.js';
+import type { SupportImageReviewService } from './support-image-review.service.js';
 import { SUPPORT_AI_TICKETS_ENABLED_KEY } from './support-ticket-ai.trigger.js';
 import type { SupportTroubleshootingObserver } from './support-troubleshooting-observer.js';
 import type { AutoResumePolicy } from '../../../commerce/business-chats/application/ports.js';
@@ -143,6 +151,7 @@ const TICKET_TRANSCRIPT_READ_LINES = 60;
 const STALE = verdict('handoff_stale', 'REPLY_STALE');
 
 export interface SupportTicketAiServiceDeps {
+  readonly reviewedImages?: Pick<SupportImageReviewService, 'loadApproved' | 'sourceStillCurrent'>;
   readonly troubleshooting?: Pick<
     SupportTroubleshootingObserver,
     'observe' | 'matchesFailedAdvice' | 'replyStillCurrent' | 'priorReplyMayHaveArrived'
@@ -289,11 +298,11 @@ export class SupportTicketAiService {
     const tools = await this.toolSettings(scope);
     // A native photo with an unambiguous technical caption may receive the deterministic
     // error-text question. All other unreadable attachments retain the existing handoff.
+    const standaloneScreenshot =
+      context.linked && newest.hasPhoto && isStandaloneScreenshotErrorCaption(triggerText);
     const screenshotTextQuestion =
+      standaloneScreenshot &&
       tools.actions &&
-      context.linked &&
-      newest.hasPhoto &&
-      isStandaloneScreenshotErrorCaption(triggerText) &&
       (await this.deps.troubleshooting?.allowsCustomerErrorTextQuestion?.(scope)) === true;
     const epochJobs = await this.deps.tickets.epochJobs(scope, {
       ticketId: ticket.id,
@@ -308,7 +317,7 @@ export class SupportTicketAiService {
       newest,
       now,
       undefined,
-      screenshotTextQuestion,
+      standaloneScreenshot,
     );
     if (!preflight.pass) return this.handOff(scope, job, preflight, null, null);
 
@@ -343,7 +352,25 @@ export class SupportTicketAiService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
-    if (screenshotTextQuestion) {
+    const referencedPhoto = standaloneScreenshot
+      ? newest.id
+      : context.linked && !newest.hasAttachment && refersToPriorSupportImage(triggerText)
+        ? currentVisionEpisode(transcript).findLast(
+            ({ origin, kind }) => origin === 'INBOUND' && kind === 'PHOTO',
+          )?.id
+        : undefined;
+    const reviewed =
+      referencedPhoto === undefined || isSystemContext(scope)
+        ? null
+        : ((await this.deps.reviewedImages?.loadApproved(scope, {
+            channel: 'TICKET',
+            threadId: ticket.id,
+            messageId: referencedPhoto,
+          })) ?? null);
+    const screenshotFallback = async (): Promise<TicketAiJobResult> => {
+      if (!screenshotTextQuestion) {
+        return this.handOff(scope, job, failVerdict('content', 'UNSUPPORTED_CONTENT'), null, null);
+      }
       const prepared = await this.preparer.prepareTroubleshootingReply(
         scope,
         'ERROR_TEXT',
@@ -371,6 +398,9 @@ export class SupportTicketAiService {
             undefined,
             true,
           );
+    };
+    if ((screenshotTextQuestion || referencedPhoto !== undefined) && reviewed === null) {
+      return screenshotFallback();
     }
     if (
       tools.actions &&
@@ -542,6 +572,41 @@ export class SupportTicketAiService {
       })),
       { attachImages: false },
     );
+    const observed = reviewed === null ? null : Number(reviewed.source.revision);
+    const vision: SupportAiVisionVariant | null =
+      reviewed === null
+        ? null
+        : {
+            images: [{ id: reviewed.source.messageId, image: reviewed.image }],
+            requiredId: reviewed.source.messageId,
+            reviewedSources: [reviewed],
+            noteSources:
+              observed === null || !Number.isSafeInteger(observed)
+                ? []
+                : [
+                    {
+                      ref: 'I1',
+                      messageId: reviewed.source.messageId,
+                      contentVersion: observed,
+                      observation: {
+                        tenantId: isSystemContext(scope) ? '' : scope.tenantId,
+                        conversationId: ticket.id,
+                        customerId: ticket.customerId,
+                        controlEpoch: job.epoch,
+                      },
+                    },
+                  ],
+            render: (seen) =>
+              transcriptMessages(
+                transcript.map((line) => ({
+                  ...line,
+                  ...(line.id !== reviewed.source.messageId || !seen.has(line.id)
+                    ? {}
+                    : { image: reviewed.image, imageRef: 'I1' }),
+                })),
+                { attachImages: true },
+              ),
+          };
     if (turns.length === 0) {
       return this.handOff(scope, job, failVerdict('content', 'UNSUPPORTED_CONTENT'), null, null);
     }
@@ -595,6 +660,7 @@ export class SupportTicketAiService {
         operation: 'AUTO_DECISION',
         conversationId: null,
         ticketJobId: job.id,
+        ...(vision === null ? {} : { vision }),
         autoDeadlineAt,
         recheckAutoJob: (authorize) =>
           this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent, authorize),
@@ -622,6 +688,9 @@ export class SupportTicketAiService {
       if (result.autoJobStop !== undefined) return result.autoJobStop;
       if (attempt === 0 && result.exhausted === 'LOCAL_CAPACITY' && result.attempts === 0)
         return this.deferForCapacity(scope, job);
+      if (reviewed !== null && !result.sight.seen.includes(reviewed.source.messageId)) {
+        return screenshotFallback();
+      }
       if (result.outcome.outcome !== 'OK' || result.step === null) {
         if (result.exhausted === 'KNOWLEDGE_CHANGED') {
           return this.handOff(
@@ -845,6 +914,8 @@ export class SupportTicketAiService {
         tool?.serviceChoice === true || tool?.toolAction === 'PAYMENT_STATUS'
           ? null
           : citedKnowledgeRevisions(decision.knowledgeRefs, context.knowledgeRevisionsByAlias),
+        false,
+        reviewed?.source,
       );
     }
   }
@@ -1058,6 +1129,7 @@ export class SupportTicketAiService {
     diagnosis?: TroubleshootingDispatchProof,
     knowledgeCited?: readonly SupportKnowledgeRevisionRef[] | null,
     screenshotTextQuestion = false,
+    reviewedImage?: ReviewedImageSource,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
       const { config } = await this.deps.configs.get(scope, tx);
@@ -1066,6 +1138,13 @@ export class SupportTicketAiService {
       }
       const stillOurs = await this.stillOurs(scope, job, tx);
       if (stillOurs !== null) return this.finish(scope, job, stillOurs, now, tx);
+      if (
+        reviewedImage !== undefined &&
+        (isSystemContext(scope) ||
+          !(await this.deps.reviewedImages?.sourceStillCurrent(scope, reviewedImage, tx)))
+      ) {
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      }
       const flags = await this.deps.facts.autoGuardFlags(scope, ticket.customerId, tx, {
         since: new Date(now.getTime() - SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS * 86_400_000),
         serviceLabels: citedLabels,
@@ -1121,10 +1200,13 @@ export class SupportTicketAiService {
               trigger,
               now,
               tx,
-              screenshotTextQuestion &&
-                tools.actions &&
-                (await this.deps.troubleshooting?.allowsCustomerErrorTextQuestion?.(scope, tx)) ===
-                  true,
+              reviewedImage !== undefined ||
+                (screenshotTextQuestion &&
+                  tools.actions &&
+                  (await this.deps.troubleshooting?.allowsCustomerErrorTextQuestion?.(
+                    scope,
+                    tx,
+                  )) === true),
             );
       const epochJobs = await this.deps.tickets.epochJobs(
         scope,
@@ -1917,7 +1999,7 @@ function linesOf(rows: readonly SupportAiTicketLine[]): SupportTranscriptLine[] 
         id: row.id,
         origin: customer ? 'INBOUND' : row.senderType === 'AI' ? 'OWN_ECHO' : 'HUMAN',
         author: customer ? 'CUSTOMER' : row.senderType === 'AI' ? 'AI_AUTO' : 'STAFF',
-        kind: row.hasAttachment ? 'OTHER' : 'TEXT',
+        kind: row.hasPhoto && customer ? 'PHOTO' : row.hasAttachment ? 'OTHER' : 'TEXT',
         text: row.body,
         sentAt: row.createdAt,
       },

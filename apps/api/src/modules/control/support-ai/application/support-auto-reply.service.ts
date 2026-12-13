@@ -71,6 +71,7 @@ import type {
 import {
   autoDecisionGuards,
   autoImageGuard,
+  base64ByteLength,
   autoInboundFloodGuard,
   autoHumanRequestGuard,
   autoMoneyGuard,
@@ -159,7 +160,8 @@ import {
   type SupportAiChain,
   type SupportAiVisionVariant,
 } from './support-ai-chain.js';
-import type { SupportImageSource } from './ports.js';
+import type { ReviewedImageSelection } from './reviewed-support-media.js';
+import type { SupportImageReviewService } from './support-image-review.service.js';
 import { SUPPORT_TRANSCRIPT_READ_LINES, readSupportTranscript } from './support-transcript.js';
 import type { SupportTroubleshootingObserver } from './support-troubleshooting-observer.js';
 import { citedKnowledgeRevisions, withKnowledgeCounts } from './knowledge-telemetry.js';
@@ -462,7 +464,7 @@ export interface SupportAutoReplyServiceDeps {
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
   readonly chain: Pick<SupportAiChain, 'generate' | 'customerVisionStepConfigured'>;
   /** TB6: the one way a customer's image is read (tenant-scoped, bounded, sniffed). */
-  readonly images: SupportImageSource;
+  readonly reviewedImages?: Pick<SupportImageReviewService, 'loadApproved'>;
   readonly ids: IdGenerator;
   readonly context: SupportContextSource;
   readonly conversations: Pick<BusinessConversationRepository, 'findById' | 'lockById' | 'touch'>;
@@ -1032,31 +1034,41 @@ export class SupportAutoReplyService {
       }
     }
     const loaded = new Map<string, { image: TranscriptImage; byteSize: number }>();
+    const reviewedSources: ReviewedImageSelection[] = [];
     for (const messageId of plan.fetch) {
       if (priorDescriptions.has(messageId)) continue;
       const contentVersion = transcript.find((line) => line.id === messageId)?.contentVersion;
-      const load = await this.deps.images.load(scope, {
-        conversationId: conversation.id,
-        messageId,
-        ...(contentVersion === undefined ? {} : { contentVersion }),
-      });
-      if (load.outcome === 'LOADED') {
-        loaded.set(messageId, { image: load.image, byteSize: load.byteSize });
-        if (photoScope !== null && contentVersion !== undefined) {
-          sourceProofs.set(messageId, contentVersion);
-          noteSources.push({
-            ref: `I${String(noteSources.length + 1)}`,
+      const reviewed = isSystemContext(scope)
+        ? null
+        : await this.deps.reviewedImages?.loadApproved(scope, {
+            channel: 'BUSINESS',
+            threadId: conversation.id,
             messageId,
-            contentVersion,
-            observation: {
-              tenantId: photoScope.scope.tenantId,
-              conversationId: conversation.id,
-              customerId: photoScope.customerId,
-              controlEpoch: epoch,
-            },
           });
-        }
-      } else skipped.set(messageId, load.reason);
+      if (reviewed == null || reviewed.source.revision !== String(contentVersion)) {
+        skipped.set(messageId, 'NO_VISION_CAPABILITY');
+        continue;
+      }
+      const load = {
+        image: reviewed.image,
+        byteSize: base64ByteLength(reviewed.image.base64),
+      };
+      reviewedSources.push(reviewed);
+      loaded.set(messageId, load);
+      if (photoScope !== null && contentVersion !== undefined) {
+        sourceProofs.set(messageId, contentVersion);
+        noteSources.push({
+          ref: `I${String(noteSources.length + 1)}`,
+          messageId,
+          contentVersion,
+          observation: {
+            tenantId: photoScope.scope.tenantId,
+            conversationId: conversation.id,
+            customerId: photoScope.customerId,
+            controlEpoch: epoch,
+          },
+        });
+      }
     }
     const unseen = autoImageGuard({ required, loaded: new Set(loaded.keys()) });
     if (!unseen.pass) {
@@ -1177,24 +1189,9 @@ export class SupportAutoReplyService {
             }),
             requiredId: requiredId !== null && loaded.has(requiredId) ? requiredId : null,
             noteSources,
-            reserveTransfer: async (seen, tx) => {
-              if (notes === undefined || photoScope === null) return false;
-              const selected = noteSources.filter(({ messageId }) => seen.includes(messageId));
-              return (
-                selected.length === seen.length &&
-                notes.reserveTransfer(
-                  photoScope.scope,
-                  {
-                    conversationId: conversation.id,
-                    customerId: photoScope.customerId,
-                    controlEpoch: epoch,
-                  },
-                  selected,
-                  this.deps.clock.now(),
-                  tx,
-                )
-              );
-            },
+            reviewedSources: transcript.flatMap(({ id }) =>
+              reviewedSources.filter(({ source }) => source.messageId === id),
+            ),
             render: (seen) => transcriptMessages(linesFor(seen), { attachImages: true }),
           };
     // The automatic reply's parse is STRICT (ADR-0034 §1): an operator note over its bound or

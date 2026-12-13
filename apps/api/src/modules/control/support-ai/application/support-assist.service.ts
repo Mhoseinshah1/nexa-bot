@@ -261,6 +261,11 @@ export interface SupportAssistServiceDeps {
     now: Date,
     tx: TransactionScope,
   ) => Promise<void>;
+  readonly purgeImageReviews?: (
+    scope: ScopeContext,
+    now: Date,
+    tx: TransactionScope,
+  ) => Promise<void>;
 }
 
 /**
@@ -726,6 +731,7 @@ export class SupportAssistService {
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 0;
       await this.deps.purgeTroubleshooting?.(scope, cutoff, tx);
       await this.deps.purgePaymentChoices?.(scope, now, tx);
+      await this.deps.purgeImageReviews?.(scope, now, tx);
       return this.deps.jobs.purgeText(scope, cutoff, now, 500, tx);
     });
   }

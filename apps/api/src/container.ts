@@ -1054,6 +1054,10 @@ import { DrizzleSupportAiJobRepository } from './modules/control/support-ai/infr
 import { DrizzleSupportTroubleshootingRepository } from './modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository.js';
 import { DrizzleSupportAiImageNoteRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-image-note.repository.js';
 import { TelegramSupportImageSource } from './modules/control/support-ai/infrastructure/telegram-support-image-source.js';
+import { SupportImageReviewService } from './modules/control/support-ai/application/support-image-review.service.js';
+import { DrizzleSupportImageReviewRepository } from './modules/control/support-ai/infrastructure/drizzle-support-image-review.repository.js';
+import { CUSTOMER_MEDIA_EGRESS_ENABLED } from './modules/control/support-ai/application/provider-text-attempt.js';
+import { ReviewedSupportMediaAuthority } from './modules/control/support-ai/application/reviewed-support-media.js';
 import { TbSupportContextSource } from './modules/control/support-ai/infrastructure/support-context-source.js';
 import { SupportAnalyticsService } from './modules/control/support-ai/application/support-analytics.service.js';
 import { SupportInsightsService } from './modules/control/support-ai/application/support-insights.service.js';
@@ -1958,6 +1962,7 @@ export interface Container {
   readonly supportAiConfig: SupportAiConfigService;
   readonly supportAiPricing: SupportAiPricingService;
   readonly supportAiChain: SupportAiChain;
+  readonly supportImageReview: SupportImageReviewService;
   /** TB10: read-only support analytics over a half-open report window. */
   readonly supportAnalytics: SupportAnalyticsService;
   readonly supportHandoffQuality: SupportHandoffQualityService;
@@ -8343,7 +8348,14 @@ export function createContainer(
       },
     },
   });
+  const supportImageReviewStore = new DrizzleSupportImageReviewRepository(database.db);
   const supportAiChain = new SupportAiChain({
+    reviewedMedia: {
+      available: () => CUSTOMER_MEDIA_EGRESS_ENABLED,
+      policy: (scope, tx) =>
+        isSystemContext(scope) ? Promise.resolve(null) : supportImageReview.policy(scope, tx),
+      authority: new ReviewedSupportMediaAuthority(supportImageReviewStore, clock),
+    },
     screenshotTransferConsented: (scope, tx) =>
       settingsResolver.valueOf<boolean>(
         scope,
@@ -8514,6 +8526,23 @@ export function createContainer(
     apiBaseUrl: config.TELEGRAM_API_BASE_URL,
     fileBaseUrl: config.TELEGRAM_API_BASE_URL,
   });
+  const supportImageReview = new SupportImageReviewService({
+    enabled: () => CUSTOMER_MEDIA_EGRESS_ENABLED,
+    configs: supportAiConfigs,
+    settings: settingsResolver,
+    store: supportImageReviewStore,
+    images: supportImages,
+    scopeActivity: tenants,
+    ownerRoles: (scope, adminId, tx) => admins.roleKeysFor(scope, adminId, tx),
+    guard,
+    uow,
+    audit,
+    opsLog,
+    sessions,
+    idempotency,
+    clock,
+    ids,
+  });
   const troubleshooting = new DrizzleSupportTroubleshootingRepository(supportAiTickets);
   const supportTroubleshootingView = new SupportTroubleshootingOperatorViewService({
     reader: troubleshooting,
@@ -8533,11 +8562,11 @@ export function createContainer(
   });
   const supportAutoReply = new SupportAutoReplyService({
     troubleshooting: troubleshootingObserver,
+    reviewedImages: supportImageReview,
     imageNotes: new DrizzleSupportAiImageNoteRepository(),
     jobs: supportAiJobs,
     configs: supportAiConfigs,
     chain: supportAiChain,
-    images: supportImages,
     ids,
     context: supportContextSource,
     conversations: businessConversationRepository,
@@ -8581,6 +8610,7 @@ export function createContainer(
   });
   const supportTicketAi = new SupportTicketAiService({
     troubleshooting: troubleshootingObserver,
+    reviewedImages: supportImageReview,
     tickets: supportAiTickets,
     configs: supportAiConfigs,
     chain: supportAiChain,
@@ -8683,6 +8713,9 @@ export function createContainer(
     purgePaymentChoices: async (scope, now, tx) => {
       await supportAiJobs.purgeExpiredPaymentEvidence(scope, now, tx);
       await supportAiTickets.purgeExpiredPaymentEvidence(scope, now, tx);
+    },
+    purgeImageReviews: async (scope, now, tx) => {
+      if (!isSystemContext(scope)) await supportImageReviewStore.purge(scope, now, tx);
     },
     context: supportContextSource,
     /*
@@ -11283,6 +11316,7 @@ export function createContainer(
     supportKnowledgeRefreshLoop,
     supportContext,
     supportAiConfig,
+    supportImageReview,
     supportAiPricing,
     supportAiChain,
     supportAnalytics,

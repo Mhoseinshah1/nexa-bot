@@ -37,6 +37,67 @@ export interface ReviewedImageSelection {
   readonly image: SupportAiImage;
 }
 
+export interface ReviewedImageLookup {
+  readonly channel: ReviewedImageSource['channel'];
+  readonly threadId: string;
+  readonly messageId: string;
+}
+
+export interface ReviewedImageReference {
+  readonly source: ReviewedImageSource;
+  readonly fileId: string;
+  readonly fileSize: bigint | null;
+}
+
+export interface ReviewedImagePolicy {
+  readonly configVersion: number;
+  readonly consentRevision: string;
+  readonly step: SupportAiProviderStep;
+}
+
+export interface ReviewedImagePreview
+  extends ReviewedImageSource, ExactImageDigest, ReviewedImagePolicy {
+  readonly reviewId: string;
+  readonly adminId: string;
+  readonly sessionId: string;
+  readonly previewedAt: Date;
+  readonly expiresAt: Date;
+}
+
+export interface StoredReviewedImage extends ReviewedImagePreview {
+  readonly approvedAt: Date | null;
+  readonly spentAt: Date | null;
+  readonly spendCount: number;
+}
+
+export function sameReviewedImageSource(
+  left: ReviewedImageSource,
+  right: ReviewedImageSource,
+): boolean {
+  return (
+    left.channel === right.channel &&
+    left.threadId === right.threadId &&
+    left.messageId === right.messageId &&
+    left.customerId === right.customerId &&
+    left.botInstanceId === right.botInstanceId &&
+    left.revision === right.revision &&
+    left.controlEpoch === right.controlEpoch &&
+    left.attachmentReferenceSha256 === right.attachmentReferenceSha256
+  );
+}
+
+export function sameReviewedImagePolicy(
+  left: ReviewedImagePolicy,
+  right: ReviewedImagePolicy,
+): boolean {
+  return (
+    left.configVersion === right.configVersion &&
+    left.consentRevision === right.consentRevision &&
+    left.step.provider === right.step.provider &&
+    left.step.model === right.step.model
+  );
+}
+
 export interface ReviewedImageDispatch {
   readonly jobId: string;
   readonly configVersion: number;
@@ -124,14 +185,24 @@ export class ReviewedSupportMediaAuthority {
     const { selections, ...dispatch } = input;
     const now = this.clock.now();
     const digests = exactDigests(selections.map(({ image }) => image));
+    const first = selections[0]?.source;
     if (
       digests === null ||
+      first === undefined ||
       !isAdmittedReviewAttempt(dispatch.attempt) ||
       dispatch.attempt.tenantId !== scope.tenantId ||
       dispatch.attempt.provider !== dispatch.step.provider ||
       dispatch.attempt.model !== dispatch.step.model ||
       dispatch.attempt.leaseDeadlineMs <= now.getTime() ||
-      new Set(selections.map(({ source }) => source.messageId)).size !== selections.length
+      new Set(selections.map(({ source }) => source.messageId)).size !== selections.length ||
+      selections.some(
+        ({ source }) =>
+          source.channel !== first.channel ||
+          source.threadId !== first.threadId ||
+          source.customerId !== first.customerId ||
+          source.botInstanceId !== first.botInstanceId ||
+          source.controlEpoch !== first.controlEpoch,
+      )
     )
       return null;
     const sources = selections.map(({ source }, index) => ({ ...source, ...digests[index]! }));

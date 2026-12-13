@@ -434,7 +434,16 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
             expect(
               await input.recheckAutoJob?.(async (tx) => {
                 if (seen.length === 0) return null;
-                return (await input.vision?.reserveTransfer?.(seen, tx)) === true
+                const sources = input.vision?.noteSources ?? [];
+                const observation = sources[0]?.observation;
+                if (observation === undefined) return 'IMAGE_UNAVAILABLE';
+                return (await new DrizzleSupportAiImageNoteRepository().reserveTransfer(
+                  scopeA,
+                  observation,
+                  sources,
+                  c.clock.now(),
+                  tx,
+                )) === true
                   ? null
                   : 'IMAGE_UNAVAILABLE';
               }),
@@ -467,14 +476,23 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
         },
         customerVisionStepConfigured: async () => scriptedImageNote !== null,
       },
-      images: {
-        load: async (_scope, input) => {
+      reviewedImages: {
+        loadApproved: async (_scope, input) => {
           imageLoads.push(input.messageId);
+          const current = await c.database.db.execute(sql`
+            SELECT content_version FROM business_messages WHERE id = ${input.messageId}
+          `);
           return scriptedImageNote === null
-            ? { outcome: 'SKIPPED', reason: 'DOWNLOAD_FAILED' }
+            ? null
             : {
-                outcome: 'LOADED',
-                byteSize: Buffer.from(CAPABILITY_TEST_PNG_BASE64, 'base64').length,
+                source: {
+                  ...input,
+                  customerId,
+                  botInstanceId: BOT,
+                  revision: String(current.rows[0]?.content_version),
+                  controlEpoch: 0,
+                  attachmentReferenceSha256: '0'.repeat(64),
+                },
                 image: { mediaType: 'image/png', base64: CAPABILITY_TEST_PNG_BASE64 },
               };
         },

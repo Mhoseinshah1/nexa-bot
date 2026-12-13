@@ -28,6 +28,7 @@ import {
 } from '../../../../infrastructure/qr/png-codec.js';
 import { sniffSupportImage } from '../domain/vision.js';
 import { normalizeSupportJpeg } from '../../../../infrastructure/support-images/normalize-jpeg.js';
+import type { ReviewedImageReference } from '../application/reviewed-support-media.js';
 
 type TicketLocalImageLoad =
   | Extract<SupportImageLoad, { readonly outcome: 'SKIPPED' }>
@@ -81,6 +82,16 @@ export class TelegramSupportImageSource implements SupportImageSource {
       readonly fetchFile?: (request: TelegramFileRequest) => Promise<TelegramFileOutcome>;
     },
   ) {}
+
+  /** The caller resolves and rechecks the native reference on both sides of this local read. */
+  loadForReview(scope: ScopeContext, reference: ReviewedImageReference): Promise<SupportImageLoad> {
+    if (
+      isSystemContext(scope) ||
+      (scope.botInstanceId !== null && scope.botInstanceId !== reference.source.botInstanceId)
+    )
+      return Promise.resolve({ outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' });
+    return this.fetchNormalized(scope, reference.source.botInstanceId, reference);
+  }
 
   async load(
     scope: ScopeContext,
