@@ -2639,6 +2639,7 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
   it.each([
     'same-issue',
     'unrelated-first',
+    'staff-first',
     'pending-payment',
     'open-refund',
     'unknown-evidence',
@@ -2677,6 +2678,13 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
       const counts = async () => (await reader.read(tenantA, window)).businessOutcomes?.counts;
       expect(await counts()).toContainEqual({ outcome: 'REOPENED', count: 0 });
       if (scenario === 'unrelated-first') await replyToTicket('یه سوال دیگه دارم');
+      if (scenario === 'staff-first') {
+        await ctx.container.tickets.reply(tenantA, owner, {
+          ticketId,
+          text: 'در مورد موضوع دیگری سوال دارم.',
+          idempotencyKey: key('staff-ticket-reply'),
+        });
+      }
       if (scenario === 'pending-payment') {
         await payment({ state: 'PENDING', code: 'XVR23456', signalled: true });
       }

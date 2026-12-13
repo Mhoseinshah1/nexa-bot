@@ -328,7 +328,7 @@ export async function readBusinessCohort(
         AND t.origin = 'BUSINESS_CHAT' AND t.created_at = e.created_at
         AND t.opening_key = 'business-conversation:' || c.id::text || ':escalation:' || e.control_epoch::text
       CROSS JOIN LATERAL (
-        SELECT m.created_at, m.intent_rule, m.evidence_open FROM ticket_messages m
+        SELECT m.seq, m.created_at, m.intent_rule, m.evidence_open FROM ticket_messages m
         WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id AND m.sender_type = 'CUSTOMER'
         ORDER BY m.seq LIMIT 1
       ) first_reply
@@ -343,6 +343,11 @@ export async function readBusinessCohort(
           ${observationHours} * interval '1 hour')
         AND first_reply.intent_rule = ${SAME_ISSUE_RETURN_RULE}
         AND cardinality(first_reply.evidence_open) = 0
+        AND NOT EXISTS (
+          SELECT 1 FROM ticket_messages intervening
+          WHERE intervening.tenant_id = t.tenant_id AND intervening.ticket_id = t.id
+            AND intervening.sender_type IN ('ADMIN', 'AI') AND intervening.seq < first_reply.seq
+        )
         AND NOT EXISTS (
           SELECT 1 FROM business_messages intervening
           WHERE intervening.tenant_id = e.tenant_id AND intervening.conversation_id = e.conversation_id
