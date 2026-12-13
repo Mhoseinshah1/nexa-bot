@@ -286,6 +286,8 @@ export async function resetDatabase(db: Database): Promise<void> {
        legacy_invoice_archive, legacy_invoice_archive_staging, legacy_invoice_archive_runs,
        -- TB1: Telegram Business connections, before the bots and tenants they name.
        -- TB4: the support AI's runs, keys and configuration.
+       -- Model prices are installation-wide and do not cascade from the tenant reset.
+       support_ai_budget_reservations, support_ai_model_prices,
        support_knowledge_build_proposals, support_knowledge_builds, support_knowledge_revisions, support_knowledge_articles, support_learning_candidates, support_learning_jobs,
        business_conversation_escalations, support_ai_image_outcomes, support_ai_image_reviews,
        support_ai_jobs, support_ai_ticket_jobs, support_ai_ticket_holds, support_ai_runs, support_ai_provider_credentials, support_ai_configs,

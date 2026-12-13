@@ -23,8 +23,8 @@ function stubReview(sha256 = digest, length = PNG.length) {
   vi.stubGlobal(
     'URL',
     class extends URL {
-      static createObjectURL = createObjectURL;
-      static revokeObjectURL = revokeObjectURL;
+      static override createObjectURL = createObjectURL;
+      static override revokeObjectURL = revokeObjectURL;
     },
   );
   const fetch = vi.fn(async (url: string, _request: RequestInit) => {
