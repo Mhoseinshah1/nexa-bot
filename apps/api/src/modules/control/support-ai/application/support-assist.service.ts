@@ -234,7 +234,7 @@ export interface SupportAssistServiceDeps {
   /** The deciding provider call of each failed draft (`support_ai_runs.job_id`). */
   readonly runs: Pick<DrizzleSupportAiRunRecorder, 'lastForJobs'>;
   readonly configs: Pick<DrizzleSupportAiConfigRepository, 'get'>;
-  readonly chain: Pick<SupportAiChain, 'generate' | 'visionStepConfigured'>;
+  readonly chain: Pick<SupportAiChain, 'generate' | 'customerVisionStepConfigured'>;
   /** TB6: the one way a customer's image is read (tenant-scoped, bounded, sniffed). */
   readonly images: SupportImageSource;
   readonly context: SupportContextSource;

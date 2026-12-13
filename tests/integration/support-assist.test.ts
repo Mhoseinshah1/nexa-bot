@@ -171,7 +171,7 @@ describe('Assist Mode (TB5)', () => {
               sight: { seen: [], unseen: new Map() },
             };
           },
-          visionStepConfigured: () => false,
+          customerVisionStepConfigured: async () => false,
         },
         images: {
           load: async () => {
@@ -904,7 +904,7 @@ describe('Assist Mode (TB5)', () => {
           imagesSent: 0,
           sight: { seen: [], unseen: new Map() },
         }),
-        visionStepConfigured: () => false,
+        customerVisionStepConfigured: async () => false,
       },
     });
     loop = new AssistantLoop(service, {
