@@ -94,18 +94,7 @@ export class DrizzleSupportAiSlotRepository {
     if (!Number.isInteger(cap) || cap < 1 || cap > 32 || !validLease(leaseMs)) {
       throw new RangeError('Invalid support assistant slot capacity or lease.');
     }
-    return withSystemScope('acquire assistant capacity for a job attempt', async () => {
-      const available = await this.db.execute(sql`
-        SELECT count(*)::int AS slot_count FROM support_ai_slots
-        WHERE scope_kind = ${scope.kind} AND scope_key = ${scope.key} AND slot <= ${cap}
-      `);
-      if (available.rows[0]?.slot_count !== cap) {
-        await this.db.execute(sql`
-          INSERT INTO support_ai_slots (scope_kind, scope_key, slot)
-          SELECT ${scope.kind}, ${scope.key}, slot FROM generate_series(1, ${cap}::integer) AS slot
-          ON CONFLICT DO NOTHING
-        `);
-      }
+    const claim = async () => {
       // Materialize the selected row so the UPDATE cannot re-evaluate the locking LIMIT
       // for another target row after the first row is changed.
       const result = await this.db.execute(sql`
@@ -131,6 +120,22 @@ export class DrizzleSupportAiSlotRepository {
       `);
       const slot = result.rows[0]?.slot;
       return typeof slot === 'number' ? { ...scope, ...owner, slot } : null;
+    };
+    return withSystemScope('acquire assistant capacity for a job attempt', async () => {
+      // Check for missing rows only if the claim found no available slot.
+      const acquired = await claim();
+      if (acquired !== null) return acquired;
+      const available = await this.db.execute(sql`
+        SELECT count(*)::int AS slot_count FROM support_ai_slots
+        WHERE scope_kind = ${scope.kind} AND scope_key = ${scope.key} AND slot <= ${cap}
+      `);
+      if (available.rows[0]?.slot_count === cap) return null;
+      await this.db.execute(sql`
+        INSERT INTO support_ai_slots (scope_kind, scope_key, slot)
+        SELECT ${scope.kind}, ${scope.key}, slot FROM generate_series(1, ${cap}::integer) AS slot
+        ON CONFLICT DO NOTHING
+      `);
+      return claim();
     });
   }
 

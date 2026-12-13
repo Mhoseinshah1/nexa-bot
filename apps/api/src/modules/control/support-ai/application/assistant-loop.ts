@@ -109,6 +109,7 @@ export class AssistantLoop {
     TenantId,
     { lastRetentionAt: number; lastAliveAt: number; lastHandoffRateAt: number }
   >();
+  private readonly lastTurnAt = new Map<TenantId, number>();
   private reportedNoScope = false;
   private nextBudgetSweepAt = 0;
   private readonly progress: LoopProgress;
@@ -213,6 +214,7 @@ export class AssistantLoop {
     run: (stillHeld: () => Promise<boolean>) => Promise<void>,
   ): void {
     this.runningTenants.add(scope.tenantId);
+    this.lastTurnAt.set(scope.tenantId, this.options.now().getTime());
     // A slow provider keeps its own slot. A future tick can fill any slot released
     // by a different tenant, and shutdown still waits for every outstanding dispatch.
     void this.runTenant(scope, run)
@@ -475,7 +477,18 @@ export class AssistantLoop {
         processTenant,
         this.concurrency === 1
           ? undefined
-          : { availableSlots, runningTenants: this.runningTenants },
+          : {
+              availableSlots,
+              runningTenants: this.runningTenants,
+              idleTurnDue: (tenantId) => {
+                const lastTurnAt = this.lastTurnAt.get(tenantId);
+                return (
+                  lastTurnAt === undefined ||
+                  nowMs < lastTurnAt ||
+                  nowMs - lastTurnAt >= SUPPORT_ASSISTANT_WATCH_INTERVAL_MS
+                );
+              },
+            },
       );
       const noScope = report.served === 0 && report.deferred === 0;
       if (noScope && !this.reportedNoScope) {

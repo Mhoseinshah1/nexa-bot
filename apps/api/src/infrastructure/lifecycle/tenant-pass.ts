@@ -66,6 +66,8 @@ interface TenantPassDispatch {
   /** Bound starts when the body hands work off to a pool and returns immediately. */
   readonly availableSlots: number;
   readonly runningTenants: ReadonlySet<TenantId>;
+  /** Rotate periodically through tenants without ranked work for their background checks. */
+  readonly idleTurnDue?: (tenantId: TenantId) => boolean;
 }
 
 /** What a per-tenant loop's `scope` option accepts. */
@@ -194,9 +196,10 @@ export class TenantFanOut {
         }
         const ordinaryTenants = new Set(eligible);
         const startedAt = this.deps.now();
-        // Alternate ranked customer work with normal rotation, which guarantees a turn
-        // for tenants that need housekeeping but have no eligible customer work.
-        const rank = nextPassPrioritizesDue ? options.prioritizeDue : undefined;
+        // Pooled fills are small: consult the due order even when only one lane
+        // opens. An overdue background turn still runs under sustained demand.
+        const rank =
+          dispatch !== undefined || nextPassPrioritizesDue ? options.prioritizeDue : undefined;
         nextPassPrioritizesDue = !nextPassPrioritizesDue;
         const priority = await rank?.(eligible).catch((error: unknown) => {
           this.deps.logger.error(
@@ -205,8 +208,13 @@ export class TenantFanOut {
           );
           return undefined;
         });
-        const ranked = priority?.filter((id) => ordinaryTenants.has(id)) ?? [];
-        const order = ranked.length === 0 ? eligible : [...new Set([...ranked, ...eligible])];
+        const ranked = new Set(priority?.filter((id) => ordinaryTenants.has(id)));
+        const idleTurnDue = priority === undefined ? undefined : dispatch?.idleTurnDue;
+        const idle = eligible.filter((id) => !ranked.has(id) && (idleTurnDue?.(id) ?? true));
+        const order =
+          idleTurnDue === undefined
+            ? [...ranked, ...idle]
+            : [...idle.slice(0, 1), ...ranked, ...idle.slice(1)];
         const limit = Math.min(dispatch?.availableSlots ?? order.length, order.length);
         let served = 0;
         let failed = 0;
@@ -247,7 +255,7 @@ export class TenantFanOut {
         // The next pass starts with the first bot this one did not reach.
         if (rotation.length > 0) {
           if (dispatch === undefined) {
-            if (ranked.length === 0) {
+            if (ranked.size === 0) {
               cursor = (start + (rotateInstallation ? served : servedOthers)) % rotation.length;
             }
           } else if ((rotateInstallation ? served : servedOthers) > 0) {

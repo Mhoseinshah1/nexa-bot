@@ -175,6 +175,34 @@ describe('TenantFanOut', () => {
     expect(new Set(await served(recovered))).toEqual(new Set([OWNER, A, B]));
   });
 
+  it('uses the single free lane for due work once the periodic background turn runs', async () => {
+    const h = harness({ active: [OWNER, A, B, C] });
+    const due = new Set([OWNER, C, B]);
+    const idleDue = new Set([A]);
+    const pass = h.fanOut.pass('assistant', {
+      budgetMs: 500,
+      rotateInstallation: true,
+      prioritizeDue: async () => [...due],
+    });
+    const seen: TenantId[] = [];
+    const dispatch = {
+      availableSlots: 1,
+      runningTenants: new Set([OWNER]),
+      idleTurnDue: (tenant: TenantId) => idleDue.has(tenant),
+    };
+    const fill = () =>
+      pass.each(async ({ tenantId }) => {
+        seen.push(tenantId);
+      }, dispatch);
+
+    await fill();
+    idleDue.clear();
+    await fill();
+    due.clear();
+    expect(await fill()).toMatchObject({ served: 0 });
+    expect(seen).toEqual([A, C]);
+  });
+
   it("a pass with tenants: 'all' serves stopped tenants too; the default does not", async () => {
     const stopped = 'tenant-stopped' as TenantId;
     const fanOut = new TenantFanOut({
