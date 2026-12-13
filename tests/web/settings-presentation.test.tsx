@@ -228,7 +228,14 @@ describe('the settings page', () => {
   });
 
   it('groups the settings under Persian headings', async () => {
-    stubApi(ROUTES);
+    // Every row is covered above. One visible row in each category exercises
+    // every tab without repeatedly scanning the full settings registry's DOM.
+    const categoryKeys = new Map(
+      VISIBLE_KEYS.map((key) => [SETTING_PRESENTATION[key].group, key] as const),
+    );
+    const selectedKeys: ReadonlySet<unknown> = new Set(categoryKeys.values());
+    const settings = EVERY_SETTING.filter(({ key }) => selectedKeys.has(key));
+    stubApi([{ url: '/settings', body: { settings } }]);
     renderPage(<SettingsPage mayEdit denied={false} />);
     // Demo parity: a category tab (with its count) per group; ONE category's section is
     // shown at a time, headed by its Persian title.
