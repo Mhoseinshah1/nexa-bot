@@ -4,10 +4,10 @@ import {
   approveSupportImageReview,
   fetchSupportAiConfig,
   fetchSupportImagePreview,
-  newIdempotencyKey,
 } from '../api/client';
 import { t } from '../i18n/web.fa';
 import { Banner, Modal, useToast } from '../ui/kit';
+import { useSubmissionKey } from '../submission-key';
 
 export function useSupportImageReviewAvailable(mayReview: boolean): boolean {
   const config = useQuery({
@@ -20,8 +20,7 @@ export function useSupportImageReviewAvailable(mayReview: boolean): boolean {
 
 type Review = Awaited<ReturnType<typeof fetchSupportImagePreview>>;
 
-type PreviewState =
-  { kind: 'loading' } | { kind: 'failed' } | { kind: 'ready'; review: Review; approvalKey: string };
+type PreviewState = { kind: 'loading' } | { kind: 'failed' } | { kind: 'ready'; review: Review };
 
 export function SupportImageReviewButton({
   channel,
@@ -33,6 +32,8 @@ export function SupportImageReviewButton({
   messageId: string;
 }) {
   const notify = useToast();
+  const previewSubmission = useSubmissionKey();
+  const approvalSubmission = useSubmissionKey();
   const request = useRef<AbortController | null>(null);
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -68,16 +69,21 @@ export function SupportImageReviewButton({
     const controller = new AbortController();
     request.current = controller;
     setPreview({ kind: 'loading' });
+    const source = { channel, threadId, messageId };
     try {
       const image = await fetchSupportImagePreview(
-        { channel, threadId, messageId, idempotencyKey: newIdempotencyKey() },
+        { ...source, idempotencyKey: previewSubmission.current(source) },
         controller.signal,
       );
       if (!controller.signal.aborted) {
-        setPreview({ kind: 'ready', review: image, approvalKey: newIdempotencyKey() });
+        previewSubmission.settle();
+        setPreview({ kind: 'ready', review: image });
       }
-    } catch {
-      if (!controller.signal.aborted) setPreview({ kind: 'failed' });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        previewSubmission.settleOn(error);
+        setPreview({ kind: 'failed' });
+      }
     }
   }
 
@@ -87,21 +93,26 @@ export function SupportImageReviewButton({
     request.current = controller;
     setBusy(true);
     setFailed(false);
+    const approval = { sha256: preview.review.sha256, confirmed: true as const };
     try {
       await approveSupportImageReview(
         preview.review.id,
-        { idempotencyKey: preview.approvalKey, sha256: preview.review.sha256, confirmed: true },
+        { ...approval, idempotencyKey: approvalSubmission.current([preview.review.id, approval]) },
         controller.signal,
       );
       if (controller.signal.aborted) return;
+      approvalSubmission.settle();
       setPreview(null);
       setConfirm(false);
       setLoaded(false);
       setFullSize(false);
       setObjectUrl(null);
       notify({ tone: 'ok', message: t('web.sai_image_review_approved') });
-    } catch {
-      if (!controller.signal.aborted) setFailed(true);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        approvalSubmission.settleOn(error);
+        setFailed(true);
+      }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }

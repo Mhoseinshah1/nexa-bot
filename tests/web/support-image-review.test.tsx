@@ -82,6 +82,21 @@ describe('governed screenshot review', () => {
     },
   );
 
+  it('reuses the approval key when the first response is lost', async () => {
+    const { fetch } = stubReview();
+    renderPage(<SupportImageReviewButton channel="TICKET" threadId={THREAD} messageId={MESSAGE} />);
+    fireEvent.click(screen.getByRole('button', { name: t('web.sai_image_review_open') }));
+    fireEvent.load(await screen.findByRole('img', { name: t('web.sai_image_review_alt') }));
+    fireEvent.click(screen.getByRole('checkbox', { name: t('web.sai_image_review_confirm') }));
+    const approve = screen.getByRole('button', { name: t('web.sai_image_review_approve') });
+    fetch.mockRejectedValueOnce(new TypeError('Connection closed'));
+    fireEvent.click(approve);
+    await screen.findByText(t('web.sai_image_review_approve_failed'));
+    fireEvent.click(approve);
+    await screen.findByText(t('web.sai_image_review_approved'));
+    expect(fetch.mock.calls[2]?.[1].body).toBe(fetch.mock.calls[1]?.[1].body);
+  });
+
   it.each([
     { reason: 'digest mismatch', hash: '0'.repeat(64), length: PNG.length },
     { reason: 'excess bytes', hash: digest, length: PNG.length - 1 },
