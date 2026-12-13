@@ -32,6 +32,7 @@ export * from './schema/business-chats.js';
 export * from './schema/support-ai.js';
 export * from './schema/support-ai-image-notes.js';
 export * from './schema/support-ai-image-reviews.js';
+export * from './schema/support-ai-ticket-image-notes.js';
 export * from './schema/support-session-outcomes.js';
 export * from './schema/support-troubleshooting.js';
 export * from './schema/support-knowledge.js';

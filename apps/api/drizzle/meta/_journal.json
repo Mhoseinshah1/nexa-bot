@@ -2892,6 +2892,13 @@
       "when": 1797149366800,
       "tag": "0412_support_ai_image_reviews",
       "breakpoints": true
+    },
+    {
+      "idx": 413,
+      "version": "7",
+      "when": 1797149821565,
+      "tag": "0413_support_ai_ticket_image_notes",
+      "breakpoints": true
     }
   ]
 }
