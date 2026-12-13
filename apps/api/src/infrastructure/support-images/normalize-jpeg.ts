@@ -11,6 +11,7 @@ type JpegNormalization =
     };
 
 const LINUX_PRLIMIT = '/usr/bin/prlimit';
+const JPEG_NETWORK_SANDBOX = '/usr/local/bin/nexa-jpeg-no-network';
 const addressSpaceLimit = 2_147_483_648; // Includes V8's virtual address reservations.
 const writableDataLimit = 384 * 1024 * 1024;
 const timeoutMs = 5_000;
@@ -18,7 +19,10 @@ const workerFile = fileURLToPath(new URL('./jpeg-worker.mjs', import.meta.url));
 let active = false;
 
 /** Normalize a local copy. Pixel privacy requires a separate authorization decision. */
-export async function normalizeSupportJpeg(bytes: Uint8Array): Promise<JpegNormalization> {
+export async function normalizeSupportJpeg(
+  bytes: Uint8Array,
+  networkSandbox = JPEG_NETWORK_SANDBOX,
+): Promise<JpegNormalization> {
   assertOutsideTransaction('The support JPEG decoder');
   if (bytes.byteLength > SUPPORT_AI_VISION_MAX_BYTES)
     return { outcome: 'SKIPPED', reason: 'TOO_LARGE' };
@@ -33,6 +37,7 @@ export async function normalizeSupportJpeg(bytes: Uint8Array): Promise<JpegNorma
           `--data=${writableDataLimit}`,
           '--core=0',
           '--',
+          networkSandbox,
           process.execPath,
           '--max-old-space-size=64',
           workerFile,

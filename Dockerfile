@@ -147,6 +147,15 @@ RUN set -eux; \
 # the binary as `7zz`; it is linked to `7z`, the name `BACKUP_SEVEN_ZIP_BIN` defaults to,
 # and `7z i` proves it runs. Without it a password-protected backup fails at ENCRYPT.
 
+# Build the small Linux image-decoder policy separately. No compiler or
+# compiler dependencies enter the runtime image.
+FROM base AS image-sandbox
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY apps/api/src/infrastructure/support-images/jpeg-no-network.c /tmp/jpeg-no-network.c
+RUN cc -std=c11 -O2 -Wall -Wextra -Werror -static /tmp/jpeg-no-network.c -o /nexa-jpeg-no-network
+
 FROM system AS runtime
 
 ARG BUILD_VERSION=0.0.0-dev
@@ -182,6 +191,7 @@ COPY --from=builder --chown=node:node /deploy/dist ./dist
 COPY --from=builder --chown=node:node /deploy/drizzle ./drizzle
 COPY --from=builder --chown=node:node /deploy/node_modules ./node_modules
 COPY --from=builder --chown=node:node /deploy/package.json ./package.json
+COPY --from=image-sandbox /nexa-jpeg-no-network /usr/local/bin/nexa-jpeg-no-network
 
 # The Web Admin bundle. Copied out to a volume at start-up; see deploy/compose.
 COPY --from=builder --chown=node:node /src/apps/web/dist ./web

@@ -93,10 +93,18 @@ pass "every entrypoint loads, with migrations reachable from the image layout"
 # Check the native module and its child process in the released container.
 run node --input-type=module -e '
   import sharp from "sharp";
+  import { spawnSync } from "node:child_process";
   import { normalizeSupportJpeg } from "./dist/infrastructure/support-images/normalize-jpeg.js";
   const jpeg = await sharp({ create: { width: 128, height: 128, channels: 3, background: "#123" } }).jpeg().toBuffer();
   const output = await normalizeSupportJpeg(jpeg);
   if (output.outcome !== "NORMALIZED") process.exit(1);
+  const probe = [
+    "const net = require(\"node:net\"); const server = net.createServer();",
+    "server.on(\"error\", error => { if (error.code !== \"EPERM\") process.exitCode = 1; });",
+    "server.on(\"listening\", () => { process.exitCode = 1; server.close(); });",
+    "server.listen(0, \"127.0.0.1\");",
+  ].join(" ");
+  if (spawnSync("/usr/local/bin/nexa-jpeg-no-network", [process.execPath, "-e", probe], { timeout: 5000 }).status !== 0) process.exit(1);
 ' || fail "the packaged support JPEG decoder refused synthetic input"
 pass "the packaged support JPEG decoder runs without network access"
 
