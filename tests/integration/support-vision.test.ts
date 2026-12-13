@@ -439,18 +439,14 @@ describe('Vision in Assist Mode (TB6)', () => {
       let threadId: string;
       let messageId: string;
       if (channel === 'BUSINESS') {
+        const initial = await say(scopeA, BOT_A, { text: 'سلام' });
+        await ctx.container.businessConversations.resume(scopeA, owner, {
+          conversationId: initial.conversationId,
+          idempotencyKey: key('resume-business'),
+        });
         const recorded = await say(scopeA, BOT_A, { fileId: 'photo-png', text: 'خطای برنامه' });
         threadId = recorded.conversationId;
         messageId = recorded.messageId;
-        await c.database.db.execute(sql`
-          UPDATE business_conversations SET state = 'AI_ACTIVE', customer_id = ${customerId}
-          WHERE id = ${threadId}
-        `);
-        await c.database.db.execute(sql`
-          INSERT INTO support_ai_image_attempts (tenant_id, message_id, control_epoch)
-          SELECT tenant_id, ${messageId}::uuid, control_epoch FROM business_conversations
-          WHERE id = ${threadId} ON CONFLICT DO NOTHING
-        `);
       } else {
         const keyName = 'support.ai.tickets_enabled';
         const state = await c.settingsService.get(tenantA, owner, keyName);
@@ -531,36 +527,22 @@ describe('Vision in Assist Mode (TB6)', () => {
       expect(loadForReview).not.toHaveBeenCalled();
       const received = await inScope(() => store.source(scopeA, lookup, c.clock.now()));
       if (received === null) throw new Error('Expected the live native attachment.');
-      const now = c.clock.now();
-      const leaseUntil = new Date(now.getTime() + 30_000);
-      const jobId = c.ids.uuid();
+      const nativeJobs =
+        channel === 'BUSINESS'
+          ? await c.database.db.execute(sql`
+            SELECT id, due_at FROM support_ai_jobs WHERE conversation_id = ${threadId} AND state = 'QUEUED'
+          `)
+          : await c.database.db.execute(sql`
+            SELECT id, due_at FROM support_ai_ticket_jobs WHERE ticket_id = ${threadId} AND state = 'QUEUED'
+          `);
+      if (nativeJobs.rows.length !== 1)
+        throw new Error('Expected one job from native photo ingress.');
+      const queued = nativeJobs.rows[0] as { id: string; due_at: string };
+      const jobId = queued.id;
+      const firstClaimAt = new Date(Math.max(c.clock.now().getTime(), Date.parse(queued.due_at)));
+      const leaseUntil = new Date(firstClaimAt.getTime() + 30_000);
       const attemptId = c.ids.uuid();
       const priceId = c.ids.uuid();
-      if (channel === 'BUSINESS') {
-        await c.database.db.execute(sql`
-          DELETE FROM support_ai_jobs WHERE conversation_id = ${threadId}
-        `);
-        await c.database.db.execute(sql`
-          INSERT INTO support_ai_jobs
-            (id, tenant_id, kind, conversation_id, idempotency_key, due_at,
-             trigger_telegram_message_id, trigger_content_version, control_epoch, created_at, updated_at)
-          SELECT ${jobId}::uuid, tenant_id, 'AUTO_DECISION', conversation_id, ${key('job')},
-            NOW(), telegram_message_id,
-            content_version, ${received.source.controlEpoch}, NOW(), NOW()
-          FROM business_messages WHERE id = ${messageId}
-        `);
-      } else {
-        await c.database.db.execute(sql`
-          DELETE FROM support_ai_ticket_jobs WHERE ticket_id = ${threadId}
-        `);
-        await c.database.db.execute(sql`
-          INSERT INTO support_ai_ticket_jobs
-            (id, tenant_id, ticket_id, trigger_message_id, epoch, idempotency_key,
-             due_at, created_at, updated_at)
-          VALUES (${jobId}, ${SEED_IDS.tenantA}, ${threadId}, ${messageId}, ${received.source.controlEpoch},
-            ${key('job')}, NOW(), NOW(), NOW())
-        `);
-      }
       const claim = (at: Date) =>
         inScope(async () => {
           if (channel === 'BUSINESS') {
@@ -587,7 +569,7 @@ describe('Vision in Assist Mode (TB6)', () => {
       const generate = vi.spyOn(c.supportAiChain, 'generate').mockImplementation(async () => {
         throw new Error('The review wait called a provider.');
       });
-      const pending = await claim(c.clock.now());
+      const pending = await claim(firstClaimAt);
       if (pending === null) throw new Error('Expected the native screenshot job.');
       expect(pending.job.id).toBe(jobId);
       expect(await inScope(pending.produce)).toBe('DEFERRED');
@@ -748,7 +730,9 @@ describe('Vision in Assist Mode (TB6)', () => {
           sight: { seen: [messageId], unseen: new Map() },
         };
       });
-      const resumed = await claim(new Date(c.clock.now().getTime() + 6_000));
+      const resumed = await claim(
+        new Date(Math.max(firstClaimAt.getTime(), c.clock.now().getTime() + 6_000)),
+      );
       if (resumed === null) throw new Error('Expected the review wait to release this same job.');
       expect(resumed.job).toMatchObject({ id: jobId, attempts: 1 });
       expect(await inScope(resumed.produce)).not.toBe('DEFERRED');
