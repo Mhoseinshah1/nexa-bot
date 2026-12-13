@@ -141,11 +141,11 @@ const { loadConfig } = await import(new URL('infrastructure/config/load-config.j
 const { withDatabaseScope } = await import(new URL('infrastructure/persistence/database-scope.js', base));
 const { readPaymentDispatchProof } = await import(new URL('modules/control/support-ai/domain/payment-dispatch-proof.js', base));
 const { portableKnowledgeMetadataSchema } = await import(pathToFileURL('packages/contracts/dist/index.js'));
-const { CUSTOMER_MEDIA_EGRESS_ENABLED } = await import(new URL('modules/control/support-ai/application/provider-text-attempt.js', base));
-const container = createContainer(loadConfig(), 'api');
+const config = loadConfig();
+const container = createContainer(config, 'api');
 try {
   assert.equal(await container.database.scopeEnforcement(), 'enforcing');
-  assert.equal(CUSTOMER_MEDIA_EGRESS_ENABLED, false);
+  assert.equal(config.SUPPORT_AI_REVIEWED_IMAGE_EGRESS_ENABLED, false);
   const dormant = {
     'support.ai.service_dispatch_checks': false,
     'support.ai.troubleshooting_dispatch_checks': false,
