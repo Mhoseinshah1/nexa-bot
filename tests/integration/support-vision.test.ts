@@ -768,15 +768,25 @@ describe('Vision in Assist Mode (TB6)', () => {
   it('refuses QR-code screenshots before offering an owner preview', async () => {
     const c = ctx.container;
     await configure([{ provider: 'OPENAI', model: 'gpt-4.1-2025-04-14' }], true, 'AUTO_REPLY_SAFE');
+    const consent = await c.settingsService.get(
+      tenantA,
+      owner,
+      SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+    );
+    await c.settingsService.set(tenantA, owner, {
+      key: SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+      value: true,
+      expectedVersion: consent.version,
+      idempotencyKey: key('consent-qr-test'),
+    });
     await new AudienceFixtures(ctx, SEED_IDS.tenantA).customer({ telegramUserId: '7000001' });
     const first = await say(scopeA, BOT_A, { text: 'سلام' });
     await c.businessConversations.resume(scopeA, owner, {
       conversationId: first.conversationId,
       idempotencyKey: key('resume-qr-test'),
     });
-    const privatePhoto = await say(scopeA, BOT_A, { fileId: 'photo-png', text: 'کد QR' });
-    const ordinaryPhoto = await say(scopeA, BOT_A, { fileId: 'photo-ok', text: 'خطای برنامه' });
-    const readSource = (photo: typeof privatePhoto) =>
+    const ordinaryPhoto = await say(scopeA, BOT_A, { fileId: 'photo-png', text: 'خطای برنامه' });
+    const readSource = (photo: typeof ordinaryPhoto) =>
       withDatabaseScope(scopeA, () =>
         new DrizzleSupportImageReviewRepository(ctx.applicationDatabase.db).source(
           scopeA,
@@ -785,6 +795,13 @@ describe('Vision in Assist Mode (TB6)', () => {
         ),
       );
     expect(await readSource(ordinaryPhoto)).not.toBeNull();
+    const privatePhoto = await say(scopeA, BOT_A, { fileId: 'photo-ok', text: 'کد QR' });
+    const attach = await c.database.db.execute(sql`
+      SELECT a.message_id FROM support_ai_image_attempts a
+      JOIN business_conversations c ON c.id = ${privatePhoto.conversationId} AND a.tenant_id = c.tenant_id
+      WHERE a.message_id = ${privatePhoto.messageId} AND a.control_epoch = c.control_epoch
+    `);
+    expect(attach.rows).toEqual([{ message_id: privatePhoto.messageId }]);
     expect(await readSource(privatePhoto)).toBeNull();
     expect(requests).toEqual([]);
   });
