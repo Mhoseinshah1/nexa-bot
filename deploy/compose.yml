@@ -66,6 +66,9 @@ x-app-common: &app-common
     # root docker-compose.yml. `botctl status` shows the resolved value in its
     # `node environment` row and explains anything but production.
     NODE_ENV: production
+    # The controlled Support AI release qualifies one capacity slot per installation.
+    # This applies to the dedicated assistant worker and synchronous operator actions in the API.
+    ASSISTANT_CONCURRENCY: '1'
     # v0.9.7: the backup's verification restores on the capped `backup-verify` service below,
     # never on the live `postgres`. Pinned here for every role that can take a backup.
     BACKUP_VERIFY_PGHOST: backup-verify
