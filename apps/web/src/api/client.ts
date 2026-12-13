@@ -691,7 +691,14 @@ import {
   // TB4/TB5: the support AI's configuration and Assist drafts.
   SUPPORT_AI_ASSIST_ROUTES,
   SUPPORT_AI_CONSOLE_ROUTES,
+  SUPPORT_AI_IMAGE_REVIEW_ID_HEADER,
+  SUPPORT_AI_IMAGE_REVIEW_ROUTES,
+  SUPPORT_AI_IMAGE_REVIEW_SHA256_HEADER,
   SUPPORT_AI_ROUTES,
+  SUPPORT_AI_VISION_MAX_BYTES,
+  supportAiImageReviewApprovedSchema,
+  type SupportAiImageReviewApprove,
+  type SupportAiImageReviewPreview,
   SUPPORT_ANALYTICS_ROUTES,
   supportAiConfigResponseSchema,
   supportAiDraftViewSchema,
@@ -919,10 +926,12 @@ async function post<T>(
   body: unknown,
   schema: { parse: (v: unknown) => T },
   extraHeaders?: Readonly<Record<string, string>>,
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch(`${API_PREFIX}${path}`, {
     method: 'POST',
     credentials: 'same-origin',
+    ...(signal === undefined ? {} : { signal }),
     headers: { 'content-type': 'application/json', accept: 'application/json', ...extraHeaders },
     body: JSON.stringify(body),
   });
@@ -4970,6 +4979,79 @@ const supportAiDraftListResponse = {
  */
 export function fetchSupportAiConfig(): Promise<SupportAiConfigResponse> {
   return authedGet(SUPPORT_AI_ROUTES.config, supportAiConfigResponseSchema);
+}
+
+export async function fetchSupportImagePreview(
+  input: SupportAiImageReviewPreview,
+  signal: AbortSignal,
+): Promise<{ id: string; sha256: string; image: Blob }> {
+  const response = await fetch(`${API_PREFIX}${SUPPORT_AI_IMAGE_REVIEW_ROUTES.preview}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { 'content-type': 'application/json', accept: 'image/png' },
+    body: JSON.stringify(input),
+    signal,
+  });
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    throw toApiError(response.status, payload);
+  }
+  const id = response.headers.get(SUPPORT_AI_IMAGE_REVIEW_ID_HEADER);
+  const sha256 = response.headers.get(SUPPORT_AI_IMAGE_REVIEW_SHA256_HEADER);
+  const length = Number(response.headers.get('content-length'));
+  if (
+    id === null ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(id) ||
+    sha256 === null ||
+    !/^[0-9a-f]{64}$/u.test(sha256) ||
+    response.headers.get('content-type')?.split(';')[0] !== 'image/png' ||
+    !Number.isSafeInteger(length) ||
+    length < 8 ||
+    length > SUPPORT_AI_VISION_MAX_BYTES
+  ) {
+    throw new Error('Invalid support image review preview.');
+  }
+  const reader = response.body?.getReader();
+  if (reader === undefined) throw new Error('Missing support image review body.');
+  const bytes = new Uint8Array(length);
+  let received = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (chunk.value.byteLength > length - received) {
+        throw new Error('Invalid support image review size.');
+      }
+      bytes.set(chunk.value, received);
+      received += chunk.value.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  if (received !== length) throw new Error('Invalid support image review size.');
+  const png = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (!bytes.subarray(0, png.length).every((byte, index) => byte === png[index])) {
+    throw new Error('Invalid support image review format.');
+  }
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (hex !== sha256) throw new Error('Support image review digest mismatch.');
+  return { id, sha256, image: new Blob([bytes], { type: 'image/png' }) };
+}
+
+export function approveSupportImageReview(
+  id: string,
+  input: SupportAiImageReviewApprove,
+  signal: AbortSignal,
+) {
+  return post(
+    SUPPORT_AI_IMAGE_REVIEW_ROUTES.approve(id),
+    input,
+    supportAiImageReviewApprovedSchema,
+    undefined,
+    signal,
+  );
 }
 
 /**

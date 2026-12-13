@@ -1,3 +1,4 @@
+import { SupportImageReviewButton, useSupportImageReviewAvailable } from './support-image-review';
 import { SupportTroubleshootingView } from './support-troubleshooting-view';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -1180,6 +1181,7 @@ export function TicketDetailPage({
   mayAssign,
   mayClose,
   mayAssist = false,
+  mayReviewSupportImage = false,
 }: {
   id: string;
   denied: boolean;
@@ -1187,6 +1189,7 @@ export function TicketDetailPage({
   mayReply: boolean;
   mayAssign: boolean;
   mayClose: boolean;
+  mayReviewSupportImage?: boolean;
 }) {
   const ticket = useQuery({
     queryKey: ['ticket', id],
@@ -1306,7 +1309,13 @@ export function TicketDetailPage({
               rows={[
                 {
                   key: 'thread',
-                  main: <TicketConversationCard messages={data.messages} />,
+                  main: (
+                    <TicketConversationCard
+                      messages={data.messages}
+                      ticketId={data.ticket.id}
+                      mayReviewSupportImage={mayReviewSupportImage}
+                    />
+                  ),
                   side: <TicketSummaryCard detail={data} />,
                 },
                 {
@@ -1810,19 +1819,41 @@ function TicketActionsBar({
   );
 }
 
-function TicketConversationCard({ messages }: { messages: readonly TicketMessageView[] }) {
+function TicketConversationCard({
+  messages,
+  ticketId,
+  mayReviewSupportImage,
+}: {
+  messages: readonly TicketMessageView[];
+  ticketId: string;
+  mayReviewSupportImage: boolean;
+}) {
+  const reviewAvailable = useSupportImageReviewAvailable(mayReviewSupportImage);
   return (
     <Card title={t('web.ticket_conversation')} hint={t('web.ticket_conversation_hint')}>
       <ol className="ticket-thread" aria-label={t('web.ticket_conversation')}>
         {messages.map((message) => (
-          <TicketMessageItem key={message.id} message={message} />
+          <TicketMessageItem
+            key={message.id}
+            message={message}
+            ticketId={ticketId}
+            reviewAvailable={reviewAvailable}
+          />
         ))}
       </ol>
     </Card>
   );
 }
 
-function TicketMessageItem({ message }: { message: TicketMessageView }) {
+function TicketMessageItem({
+  message,
+  ticketId,
+  reviewAvailable,
+}: {
+  message: TicketMessageView;
+  ticketId: string;
+  reviewAvailable: boolean;
+}) {
   if (message.senderType === 'SYSTEM') {
     return (
       <li className="ticket-message system">
@@ -1872,6 +1903,11 @@ function TicketMessageItem({ message }: { message: TicketMessageView }) {
         <Badge tone="ok">{t('web.ticket_resolution_confirmed')}</Badge>
       ) : null}
       {message.attachment !== null && <TicketAttachment message={message} />}
+      {reviewAvailable &&
+        message.senderType === 'CUSTOMER' &&
+        message.attachment?.kind === 'PHOTO' && (
+          <SupportImageReviewButton channel="TICKET" threadId={ticketId} messageId={message.id} />
+        )}
     </li>
   );
 }

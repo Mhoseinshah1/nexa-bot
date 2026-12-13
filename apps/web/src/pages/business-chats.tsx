@@ -1,3 +1,4 @@
+import { SupportImageReviewButton, useSupportImageReviewAvailable } from './support-image-review';
 import { SupportTroubleshootingView } from './support-troubleshooting-view';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -679,6 +680,7 @@ export function BusinessChatDetailPage({
   mayReply,
   mayAssist = false,
   mayPropose = false,
+  mayReviewSupportImage = false,
 }: {
   id: string;
   denied: boolean;
@@ -687,6 +689,7 @@ export function BusinessChatDetailPage({
   mayPropose?: boolean;
   /** TB5: draws the Assist panel. Courtesy only — the server charges `support_ai.assist`. */
   mayAssist?: boolean;
+  mayReviewSupportImage?: boolean;
 }) {
   const chat = useQuery({
     queryKey: ['business-chat', id],
@@ -706,6 +709,7 @@ export function BusinessChatDetailPage({
             mayReply={mayReply}
             mayAssist={mayAssist}
             mayPropose={mayPropose}
+            mayReviewSupportImage={mayReviewSupportImage}
           />
         )}
       </StateSwitch>
@@ -719,11 +723,13 @@ function ConversationView({
   mayReply,
   mayAssist,
   mayPropose,
+  mayReviewSupportImage,
 }: {
   data: BusinessChatDetailResponse;
   mayReply: boolean;
   mayAssist: boolean;
   mayPropose: boolean;
+  mayReviewSupportImage: boolean;
 }) {
   const { conversation } = data;
   const controls = useConversationControls(conversation);
@@ -888,6 +894,7 @@ function ConversationView({
               <TranscriptCard
                 detail={data}
                 mayPropose={mayPropose}
+                mayReviewSupportImage={mayReviewSupportImage}
                 composer={mayReply ? <ComposerCard detail={data} /> : undefined}
               />
             ),
@@ -1063,11 +1070,13 @@ function ControlCard({
 function TranscriptCard({
   detail,
   mayPropose = false,
+  mayReviewSupportImage = false,
   composer,
 }: {
   detail: BusinessChatDetailResponse;
   /** D8: draws "propose as knowledge" on what the owner typed. Courtesy only. */
   mayPropose?: boolean;
+  mayReviewSupportImage?: boolean;
   /** The operator's composer, drawn under the thread (absent without `business_chats.reply`). */
   composer?: ReactNode;
 }) {
@@ -1076,6 +1085,7 @@ function TranscriptCard({
       HANDOFF_LABELS[businessHandoffReasonOf(escalation.reason, escalation.reasonDetail)],
     )}`;
   const conversationId = detail.conversation.id;
+  const reviewAvailable = useSupportImageReviewAvailable(mayReviewSupportImage);
   const [filter, setFilter] = useState<ThreadFilter>('all');
   const [query, setQueryText] = useState('');
   const [shown, setShown] = useState(THREAD_PAGE_SIZE);
@@ -1364,6 +1374,16 @@ function TranscriptCard({
                           </div>
                         )}
                         <MessageBody text={message.text} kind={message.kind} />
+                        {reviewAvailable &&
+                          message.origin === 'INBOUND' &&
+                          message.kind === 'PHOTO' &&
+                          !message.deleted && (
+                            <SupportImageReviewButton
+                              channel="BUSINESS"
+                              threadId={conversationId}
+                              messageId={message.id}
+                            />
+                          )}
                         {(row.showTime || message.edited || message.deleted) && (
                           <div className="bchat-message-meta">
                             {message.edited && <Badge tone="info">{t('web.bchat_edited')}</Badge>}

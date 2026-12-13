@@ -1,7 +1,12 @@
 import { SavedViewsScope, type SavedViewsScopeValue } from './ui/saved-views-menu';
 import { useEffect, useLayoutEffect, useMemo, useState, type FormEvent, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { isPermissionKey, type PermissionKey, type SessionResponse } from '@nexa/contracts';
+import {
+  isPermissionKey,
+  OWNER_ROLE_KEY,
+  type PermissionKey,
+  type SessionResponse,
+} from '@nexa/contracts';
 import { finalAnswer, pollSession } from './polling';
 import { ApiError, completeSecondFactor, fetchSession, signIn, signOut } from './api/client';
 import { t } from './i18n/web.fa';
@@ -296,10 +301,13 @@ export function resolve(
   route: Route,
   permissions: readonly PermissionKey[],
   roleKeys: readonly string[] = [],
+  impersonated = false,
 ): Resolved {
   const may = (permission: PermissionKey | null): boolean =>
     permission === null || permissions.includes(permission);
   const superAdmin = isSuperAdmin(roleKeys, permissions);
+  const mayReviewSupportImage =
+    !impersonated && roleKeys.includes(OWNER_ROLE_KEY) && may('support_ai.configure');
 
   const nav = (id: string): { label: string; href: string } => {
     const entry = NAV.find((candidate) => candidate.id === id);
@@ -689,6 +697,7 @@ export function resolve(
           mayAssist={may('support_ai.assist')}
           mayAssign={may('tickets.assign')}
           mayClose={may('tickets.close')}
+          mayReviewSupportImage={mayReviewSupportImage && may('tickets.view')}
         />
       ),
       crumbs: [nav('tickets'), { label: t('web.ticket_detail') }],
@@ -723,6 +732,7 @@ export function resolve(
           mayReply={may('business_chats.reply')}
           mayAssist={may('support_ai.assist')}
           mayPropose={may('support_knowledge.propose')}
+          mayReviewSupportImage={mayReviewSupportImage && may('business_chats.view')}
         />
       ),
       crumbs: [nav('business-chats'), { label: t('web.bchat_detail') }],
@@ -2049,7 +2059,7 @@ function SignedIn({
   useCommandShortcut(() => setSearching(true));
   const counters = useNavCounters();
 
-  const resolved = resolve(route, permissions, admin.roleKeys);
+  const resolved = resolve(route, permissions, admin.roleKeys, impersonation !== null);
   // Rebuilt with the page on every render of the shell, which re-creates the page element anyway.
   const trail = pageTrail(route.path, resolved.crumbs);
   useDocumentTitle(`${resolved.title} — ${t('web.title')}`);

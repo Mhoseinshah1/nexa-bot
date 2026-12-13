@@ -375,6 +375,14 @@ form.set-row > * + * {
   display: grid;
   gap: 8px;
 }
+.support-image-review-scroll {
+  max-block-size: 60vh;
+  overflow: auto;
+}
+.support-image-review-scroll.full-size .ticket-attachment-image {
+  max-inline-size: none;
+  max-block-size: none;
+}
 .ticket-attachment-image {
   max-width: 100%;
   max-height: 60vh;
