@@ -1,6 +1,5 @@
 import {
   SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS,
-  SUPPORT_CONTEXT_FALLBACK_KNOWLEDGE,
   SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS,
   neutralizeClientAppBareLinks,
   normalizeClientAppUrl,
@@ -54,7 +53,6 @@ import {
   knowledgePlatformCompatible,
   prepareKnowledgeSnapshot,
   safeKnowledgePrefilterTerms,
-  weightedQueryTerms,
   type KnowledgeQuery,
 } from '../domain/knowledge-relevance.js';
 import { KNOWLEDGE_CACHE_TENANT_BYTES, SupportKnowledgeCache } from './support-knowledge-cache.js';
@@ -598,9 +596,6 @@ interface SupportFaqFact {
 type SelectedKnowledgeVersion = KnowledgeVersion & { readonly revision?: number };
 
 /**
- * Phase 4 PR-2: answers are clipped to `SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS`; when nothing
- * matches, `SUPPORT_CONTEXT_FALLBACK_KNOWLEDGE` general entries are sent.
- *
  * D2 — the knowledge a request carries: every approved article and every live FAQ entry (an FAQ
  * entry the build brought into knowledge is read as that reviewed article, once — TB9), ranked
  * by relevance to `query`, the most relevant `SUPPORT_CONTEXT_LIMITS.knowledge` (8). A8: only
@@ -733,28 +728,13 @@ function withRelatedKnowledge<T extends KnowledgeCandidateMetadata>(
   matched: readonly T[],
   query: KnowledgeQuery,
 ): readonly T[] {
-  /*
-   * Phase 4 PR-2: when nothing scores above zero, the first few GENERAL entries (the reader's
-   * order: approved articles newest first, then the FAQ) go instead of none — a client-app
-   * article is about one app, never general. A query with no term at all (a greeting, a thanks:
-   * only stop words) still selects nothing.
-   */
-  const hasQuery = weightedQueryTerms(query).size > 0;
-  const chosen =
-    matched.length > 0 || !hasQuery
-      ? matched
-      : candidates
-          .filter(
-            (candidate) => candidate.appId === null && candidate.portableMetadata === undefined,
-          )
-          .slice(0, SUPPORT_CONTEXT_FALLBACK_KNOWLEDGE);
-  const withRelated = [...chosen];
+  const withRelated = [...matched];
   if (matched.length > 0) {
     const related = new Set(
-      chosen.flatMap((candidate) => candidate.portableMetadata?.related ?? []),
+      matched.flatMap((candidate) => candidate.portableMetadata?.related ?? []),
     );
     for (const candidate of candidates) {
-      if (withRelated.length >= Math.min(SUPPORT_CONTEXT_LIMITS.knowledge, chosen.length + 2))
+      if (withRelated.length >= Math.min(SUPPORT_CONTEXT_LIMITS.knowledge, matched.length + 2))
         break;
       if (
         candidate.reference !== undefined &&

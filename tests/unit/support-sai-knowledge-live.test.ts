@@ -1,6 +1,6 @@
 import { I18nSupportFactFormatter } from '../../apps/api/src/modules/commerce/support-context/infrastructure/i18n-support-fact-formatter';
 import { describe, expect, it } from 'vitest';
-import { SUPPORT_CONTEXT_FALLBACK_KNOWLEDGE, type SupportContextPayload } from '@nexa/contracts';
+import type { SupportContextPayload } from '@nexa/contracts';
 import {
   selectRelevantKnowledge,
   stem,
@@ -50,7 +50,7 @@ import { parseBusinessMessage } from '../../apps/api/src/modules/commerce/busine
 
 /**
  * Phase 4 PR-2 — live knowledge: retrieval (one normaliser, Finglish, synonyms, protected words,
- * the general fallback), the scrubber's business allowlist and learning placeholders, the live
+ * no-match abstention), the scrubber's business allowlist and learning placeholders, the live
  * price family the output validator reads, the precomputed account facts, the guides-first byte
  * budget, the refresh debounce, the resolving reply, and images sent as documents.
  */
@@ -118,7 +118,7 @@ describe('retrieval — «کار نمی‌کنه», Finglish, synonyms, protecte
     expect(normalizeTitle('نمی‌شود')).toBe(normalizeTitle('نمیشود'));
   });
 
-  it('nothing scores: the first general entries go; a greeting still carries none', () => {
+  it('keeps general entries out when an unsupported question has no match', () => {
     const articles = [
       { title: 'الف', body: 'متن یک', tags: [], sourceType: null, sourceKey: null },
       { title: 'ب', body: 'متن دو', tags: [], sourceType: 'CLIENT_APP', sourceKey: 'app' },
@@ -126,9 +126,7 @@ describe('retrieval — «کار نمی‌کنه», Finglish, synonyms, protecte
       { title: 'ت', body: 'متن چهار', tags: [], sourceType: null, sourceKey: null },
       { title: 'ث', body: 'متن پنج', tags: [], sourceType: null, sourceKey: null },
     ] as never;
-    const fallback = selectKnowledge(articles, [], 'گزینه زرافه');
-    expect(fallback.entries.map((entry) => entry.question)).toEqual(['الف', 'پ', 'ت']);
-    expect(fallback.entries).toHaveLength(SUPPORT_CONTEXT_FALLBACK_KNOWLEDGE);
+    expect(selectKnowledge(articles, [], 'گزینه زرافه').entries).toEqual([]);
     expect(selectKnowledge(articles, [], 'سلام وقت بخیر').entries).toEqual([]);
   });
 });
