@@ -8,18 +8,19 @@ usage() {
 
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
 writer_sha=$1
-reader_sha=${2:-3a292312bd192fab5f69aa99828bcfb5a7fae2a9}
+reader_sha=${2:-e34fc8ffea440687cece0db0c4e49ae4fb9af968}
 [[ $reader_sha =~ ^[0-9a-f]{40}$ && $writer_sha =~ ^[0-9a-f]{40}$ ]] || usage
 [ "$reader_sha" != "$writer_sha" ] || usage
 [ "$(uname -m)" = x86_64 ] || { printf 'Use a native AMD64 runner.\n' >&2; exit 2; }
 repo=$(git rev-parse --show-toplevel)
 recipe=$(cd "$(dirname "$0")" && pwd)
 # The staged driver declares the format-compatible strict reader tested by this recipe.
-[ "$reader_sha" = 3a292312bd192fab5f69aa99828bcfb5a7fae2a9 ] || {
+[ "$reader_sha" = e34fc8ffea440687cece0db0c4e49ae4fb9af968 ] || {
   printf 'Update the audited reader identity in run-installed.sh before choosing another SHA.\n' >&2
   exit 2
 }
-git -C "$repo" merge-base --is-ancestor "$reader_sha" "$writer_sha"
+git -C "$repo" merge-base --is-ancestor 3a292312bd192fab5f69aa99828bcfb5a7fae2a9 "$reader_sha"
+git -C "$repo" merge-base --is-ancestor 3a292312bd192fab5f69aa99828bcfb5a7fae2a9 "$writer_sha"
 [ "$(git -C "$repo" rev-parse "$reader_sha:apps/api/drizzle")" = "$(git -C "$repo" rev-parse "$writer_sha:apps/api/drizzle")" ]
 if [ "$(docker info --format '{{.Driver}}')" = vfs ]; then
   printf 'Use an overlay-backed runner for the installed-role rehearsal.\n' >&2

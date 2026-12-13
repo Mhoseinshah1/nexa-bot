@@ -8,7 +8,7 @@ base_version=v1.7.0
 reader_version=v1.7.1-rehearsal
 writer_version=v1.7.2-rehearsal
 source_base=bb2252dccfc4e8345ca8fe66fd442e25546fff56
-source_reader=3a292312bd192fab5f69aa99828bcfb5a7fae2a9
+source_reader=e34fc8ffea440687cece0db0c4e49ae4fb9af968
 source_writer=${NEXA_REHEARSAL_WRITER_SHA:?pass the exact writer commit}
 registry_port=${NEXA_REHEARSAL_REGISTRY_PORT:-19081}
 export DOCKER_HOST=unix:///var/run/docker.sock
@@ -147,6 +147,10 @@ check_stage() {
   grep -Fxq "NEXA_IMAGE=${NEXA_IMAGE_REPO}@${digest}" "${NEXA_CONFIG_DIR}/deploy.env"
   [ "$(query -Atc 'SELECT count(*) FROM drizzle.__drizzle_migrations')" = "$count" ]
   "$botctl" status >/dev/null
+  if [ "$version" != "$base_version" ]; then
+    [ "$(compose exec -T api printenv ASSISTANT_CONCURRENCY)" = 1 ]
+    compose config --format json | jq -e '.services.assistant.environment.ASSISTANT_CONCURRENCY == "1"' >/dev/null
+  fi
   "$botctl" version | grep -F "$digest" >/dev/null
   compose exec -T caddy wget -q -O /dev/null http://127.0.0.1:8080/health/ready
   printf 'installed-ready version=%s digest=%s migrations=%s ledger=%s\n' "$version" "$digest" "$count" "$(ledger)"
