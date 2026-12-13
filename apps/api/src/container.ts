@@ -2222,8 +2222,6 @@ export interface ContainerOptions {
    * and one log line in it makes the document unreadable). Never "off": the lines are kept.
    */
   readonly logTo?: 'stdout' | 'stderr';
-  /** Integration fixtures use scripted providers and can exercise the legacy policy. */
-  readonly configuredSupportAiBudgetForTests?: true;
   /**
    * Which role the process's pool connects as (ADR-0037). `application` — the default, and
    * what every serving process (`main*.ts`, the API) uses — is `DATABASE_APP_URL`, as
@@ -8277,10 +8275,7 @@ export function createContainer(
   const supportAiBudgetRepository = new DrizzleSupportAiBudgetRepository(database.db);
   const supportAiRuntimeBudget = new SupportAiRuntimeBudget({
     installation: () => installationTenantId,
-    generationPolicy:
-      config.NODE_ENV === 'test' && options.configuredSupportAiBudgetForTests === true
-        ? 'CONFIGURED'
-        : 'ALL',
+    generationPolicy: 'ALL',
     policy: supportAiBudgetRepository,
     tenants,
     settings: settingsResolver,

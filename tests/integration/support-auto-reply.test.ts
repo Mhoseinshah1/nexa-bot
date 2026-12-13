@@ -46,6 +46,7 @@ import {
   tenantB,
   type TestContext,
 } from './harness';
+import { priceSyntheticOpenAi } from './support-dispatch-fixtures';
 
 /**
  * TB7 — AUTO_REPLY_SAFE, handoff and tickets against a real database (program §25–§27, §37).
@@ -741,6 +742,8 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     'blocks Business regeneration after a change during the first attempt (%s)',
     async (change) => {
       const c = ctx.container;
+      const step = await priceSyntheticOpenAi(ctx, owner);
+      await configure({ primary: step });
       const { payload } = await c.supportContext.build(scopeA, null);
       priced = { json: JSON.stringify(payload), priceFamily: livePriceFamily(payload) };
       await c.supportAiConfig.setCredential(scopeA, owner, 'OPENAI', {
@@ -783,14 +786,14 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
             outcome: 'OK',
             output: { ...grounded, replyText: 'از https://example.invalid/app.apk بگیرید.' },
             usage: { inputTokens: 1, outputTokens: 1 },
-            model: 'gpt-5.5',
+            model: step.model,
           };
         })
         .mockResolvedValue({
           outcome: 'OK',
           output: grounded,
           usage: { inputTokens: 1, outputTokens: 1 },
-          model: 'gpt-5.5',
+          model: step.model,
         });
       const original = auto['deps'].chain.generate;
       const exhausted: unknown[] = [];

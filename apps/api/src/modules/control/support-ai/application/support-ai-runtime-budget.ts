@@ -92,7 +92,7 @@ export class SupportAiRuntimeBudget {
   constructor(
     private readonly deps: {
       readonly installation: () => TenantId | null;
-      readonly generationPolicy: 'ALL' | 'AUTOMATIC' | 'CONFIGURED';
+      readonly generationPolicy: 'ALL' | 'AUTOMATIC';
       readonly policy: Pick<DrizzleSupportAiBudgetRepository, 'installationPolicy'> &
         Partial<Pick<DrizzleSupportAiBudgetRepository, 'reviewedImageCapsReady'>>;
       readonly tenants: Pick<DrizzleTenantRepository, 'findById'>;

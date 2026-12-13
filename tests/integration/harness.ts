@@ -332,10 +332,7 @@ export async function createTestContext(
   const config = testConfig(overrides);
   await migrateOnce(config.DATABASE_URL);
 
-  const application = createContainer(config, 'worker', {
-    configuredSupportAiBudgetForTests: true,
-    ...containerOptions,
-  });
+  const application = createContainer(config, 'worker', containerOptions);
   /*
    * Two handles on one database (ADR-0037). The container's own wiring — every
    * repository, the unit of work — holds the APPLICATION pool, as nexa_app, so the code
@@ -398,10 +395,7 @@ export function createTestContainer(
   role: Parameters<typeof createContainer>[1],
   options?: ContainerOptions,
 ): Container {
-  const application = createContainer(config, role, {
-    configuredSupportAiBudgetForTests: true,
-    ...options,
-  });
+  const application = createContainer(config, role, options);
   const owner = createDatabase(config.DATABASE_URL, 4);
   const shutdown = application.shutdown.bind(application);
   return new Proxy(application, {
