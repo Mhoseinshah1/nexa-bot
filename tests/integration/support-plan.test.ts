@@ -155,6 +155,57 @@ describe('the support query plans', () => {
             [tenant],
           );
         }
+        // One genuinely qualifying Ticket→Business return makes the cross-channel
+        // escalation probe execute against the same 40,000-row escalation history.
+        const {
+          rows: [continuation],
+        } = await client.query<{ conversation_id: string; ticket_id: string }>(
+          `WITH chosen AS (
+             SELECT id, tenant_id, bot_instance_id, peer_telegram_user_id, created_at
+             FROM business_conversations WHERE tenant_id = $1::uuid AND chat_id = '7000100'
+           ), registered AS (
+             INSERT INTO customers (id, tenant_id, telegram_user_id, first_seen_at)
+             SELECT gen_random_uuid(), tenant_id, peer_telegram_user_id, created_at FROM chosen RETURNING id
+           ), category AS (
+             INSERT INTO ticket_categories (id, tenant_id, title)
+             VALUES (gen_random_uuid(), $1::uuid, 'Fixture') RETURNING id, title
+           ), opened AS (
+             INSERT INTO tickets
+               (id, tenant_id, customer_id, bot_instance_id, category_id, category_title, opening_key,
+                status, origin, created_at, closed_at, last_message_at)
+             SELECT gen_random_uuid(), c.tenant_id, r.id, c.bot_instance_id, cat.id, cat.title,
+                    'business-conversation:' || c.id::text || ':escalation:1', 'CLOSED', 'BUSINESS_CHAT',
+                    c.created_at, c.created_at + interval '2 hours', c.created_at + interval '2 hours'
+             FROM chosen c CROSS JOIN registered r CROSS JOIN category cat RETURNING id
+           ) SELECT c.id AS conversation_id, t.id AS ticket_id FROM chosen c CROSS JOIN opened t`,
+          [tenantA.tenantId],
+        );
+        await client.query(
+          `UPDATE business_conversations c SET customer_id = t.customer_id, ticket_id = t.id
+           FROM tickets t WHERE c.tenant_id = t.tenant_id AND c.id = $1::uuid AND t.id = $2::uuid`,
+          [continuation!.conversation_id, continuation!.ticket_id],
+        );
+        await client.query(
+          `UPDATE business_conversation_escalations SET ticket_id = $2::uuid, ticket_outcome = 'CREATED'
+           WHERE conversation_id = $1::uuid AND control_epoch = 1`,
+          [continuation!.conversation_id, continuation!.ticket_id],
+        );
+        await client.query(
+          `INSERT INTO ticket_messages (id, tenant_id, ticket_id, sender_type, system_event, created_at)
+           SELECT gen_random_uuid(), tenant_id, id, 'SYSTEM', 'CLOSED_BY_SUPPORT', closed_at
+           FROM tickets WHERE id = $1::uuid`,
+          [continuation!.ticket_id],
+        );
+        await client.query(
+          `INSERT INTO business_messages
+             (id, tenant_id, conversation_id, telegram_message_id, origin, kind, text, sent_at,
+              analytics_control_epoch, analytics_same_issue_return)
+           SELECT gen_random_uuid(), tenant_id, id, 1, 'INBOUND', 'TEXT', 'همون مشکل دوباره برگشت',
+                  created_at + interval '3 hours', 1, true
+           FROM business_conversations WHERE id = $1::uuid`,
+          [continuation!.conversation_id],
+        );
+
         for (const table of [
           'support_learning_candidates',
           'business_conversations',
@@ -268,10 +319,14 @@ describe('the support query plans', () => {
   });
 
   describe('the analytics', () => {
+    const ticketCohort = (statement: { sql: string }) =>
+      statement.sql.trimStart().startsWith('WITH cohort AS MATERIALIZED');
+
     const windowed: readonly { table: string; index: string; statements?: number }[] = [
       {
         table: 'business_conversation_escalations',
         index: 'business_conversation_escalations_created_idx',
+        statements: 2,
       },
       { table: 'support_ai_jobs', index: 'support_ai_jobs_created_idx', statements: 2 },
       // Runs by provider and outcome, failures by class, and estimated costs by channel and route.
@@ -285,11 +340,17 @@ describe('the support query plans', () => {
 
     for (const shape of windowed) {
       it(`counts ${shape.table} in the window from ${shape.index}`, async () => {
-        for (const statement of await statementsOf(
+        const captured = await statementsOf(
           () => analytics.read(scope, window),
           shape.table,
           shape.statements ?? 1,
-        )) {
+        );
+        const escalation = shape.table === 'business_conversation_escalations';
+        const ranged = escalation
+          ? captured.filter((statement) => !ticketCohort(statement))
+          : captured;
+        if (escalation) expect(ranged).toHaveLength(1);
+        for (const statement of ranged) {
           const plan = await explain(statement);
           expect(plan, `${shape.index} is not in the plan:\n${plan}`).toContain(shape.index);
           expect(plan, `the window did not bound the scan:\n${plan}`).toMatch(
@@ -298,7 +359,7 @@ describe('the support query plans', () => {
           expect(plan, `the table was walked:\n${plan}`).not.toContain(
             `Seq Scan on ${shape.table}`,
           );
-          if (shape.table === 'business_conversation_escalations') {
+          if (escalation) {
             expect(plan, `the handoff lookup walked the jobs table:\n${plan}`).not.toMatch(
               /Seq Scan on support_ai_jobs/,
             );
@@ -315,6 +376,38 @@ describe('the support query plans', () => {
         }
       }, 60_000);
     }
+
+    it('looks up the Ticket cohort’s exact Business escalation by tenant and Ticket', async () => {
+      const statements = await statementsOf(
+        async () => {
+          const facts = await analytics.read(scope, window);
+          expect(facts.ticketOutcomes?.counts).toContainEqual({ outcome: 'REOPENED', count: 1 });
+        },
+        'business_conversation_escalations',
+        2,
+      );
+      const lookup = statements.filter(ticketCohort);
+      expect(lookup).toHaveLength(1);
+      const plan = await explain(lookup[0]!);
+      const lines = plan.split('\n');
+      const escalationScan = lines.findIndex((line) =>
+        /Index Scan using business_conversation_escalations_ticket_idx.*actual rows=1 loops=1/.test(
+          line,
+        ),
+      );
+      expect(escalationScan, `the scoped Ticket lookup did not run:\n${plan}`).toBeGreaterThan(-1);
+      expect(
+        lines[escalationScan + 1],
+        `the Ticket id did not bound the scan within its tenant:\n${plan}`,
+      ).toMatch(/^\s+Index Cond:.*tenant_id = t\.tenant_id.*ticket_id = t\.id/);
+      expect(plan, `the handoff history was walked:\n${plan}`).not.toContain(
+        'Seq Scan on business_conversation_escalations',
+      );
+      expect(
+        buffersIn(plan),
+        `the point lookup read more than the fixture's bounded evidence:\n${plan}`,
+      ).toBeLessThan(120);
+    }, 60_000);
 
     it('still counts what a plain count counts', async () => {
       const facts = await analytics.read(scope, window);
