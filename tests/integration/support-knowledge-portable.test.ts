@@ -378,6 +378,59 @@ describe('portable support knowledge', () => {
     });
   });
 
+  it('imports all 46 legacy-shaped rows as drafts and preserves the operator restriction after review', async () => {
+    const subjects = `QuillRelay amber birch comet dune elm fern gable harbor iris jade kelp linen
+      maple nebula olive pearl quartz reed spruce tulip umber violet willow yarrow zinc alder
+      brook cloud delta ember frost grove hazel island jasmine lantern meadow orbit pebble
+      ridge saffron thunder upland valley zephyr`.split(/\s+/u);
+    const restrictedTitle = 'خطای آزمایشی QuillRelay';
+    const document = subjects.map((subject, index) => {
+      const category = index < 27 ? 'CONNECTION' : index < 45 ? 'APPS' : 'GENERAL';
+      return {
+        idempotencyKey: `kb-legacy-fixture-${index}`,
+        publish: true,
+        content: {
+          title: index === 0 ? restrictedTitle : `نمونه ${subject}`,
+          body:
+            index === 0
+              ? 'فقط برای اپراتور: تنظیمات خطای QuillRelay را بررسی کنید.'
+              : `گزینه آزمایشی ${subject} را در صفحه تنظیمات بررسی کنید.`,
+          category,
+          tags: [category.toLowerCase(), 'آزمایشی'],
+        },
+      };
+    });
+    const rows = document.map((_, index) => index);
+    const imported = await service().importDrafts(tenantA, owner, {
+      document,
+      rows,
+      idempotencyKey: 'import-legacy-46',
+    });
+    expect(imported.rows).toHaveLength(46);
+    expect(imported.rows.filter(({ status }) => status !== 'IMPORTED')).toEqual([]);
+
+    const drafts = await service().listArticles(tenantA, owner, {});
+    expect(drafts).toHaveLength(46);
+    expect(await service().listArticles(tenantB, ownerB, {})).toEqual([]);
+    const byTitle = new Map(document.map(({ content }) => [content.title, content]));
+    for (const draft of drafts) {
+      expect(byTitle.has(draft.title)).toBe(true);
+      expect(draft).toMatchObject({ ...byTitle.get(draft.title), state: 'DRAFT', enabled: false });
+      await service().publishArticle(tenantA, owner, draft.id, {
+        idempotencyKey: `review-legacy-${draft.id}`,
+        expectedVersion: draft.version,
+      });
+    }
+    const approved = await service().listArticles(tenantA, owner, {});
+    expect(approved.filter(({ state }) => state === 'APPROVED')).toHaveLength(46);
+    const preview = await service().previewMatches(tenantA, owner, { question: 'QuillRelay' });
+    expect(approved.find(({ title }) => title === restrictedTitle)).toMatchObject({
+      externalRef: document[0]?.idempotencyKey,
+      portableMetadata: { automation: 'HUMAN_REVIEW' },
+    });
+    expect(preview.matches).toEqual([]);
+  });
+
   it('rejects private links, identifiers and invalid Unicode without aborting selected valid rows', async () => {
     const content = row.content;
     const document = {
