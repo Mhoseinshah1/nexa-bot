@@ -27,7 +27,7 @@ import { autoMoneyGuard } from '../domain/auto-reply-guards.js';
 import { screenProviderText } from '../domain/provider-egress.js';
 
 const privateCaption =
-  /(?:\b(?:payment receipt|bank statement|receipt|api[ -]?key|access token|username|password|credential|config(?:uration)?|subscription link)\b|(?:رسید|گردش حساب|شماره کارت|کلمه عبور|رمز عبور|نام کاربری|توکن|کانفیگ|لینک اشتراک|لینک اتصال|کلید دسترسی))/iu;
+  /(?:\b(?:payment receipt|bank statement|receipt|api[ -]?key|access token|username|password|credential|config(?:uration)?|subscription link|qr)\b|(?:رسید|گردش حساب|شماره کارت|کلمه عبور|رمز عبور|نام کاربری|توکن|کانفیگ|لینک اشتراک|لینک اتصال|کلید دسترسی|کیو[‌\s-]*آر))/iu;
 
 type Row = typeof reviews.$inferSelect;
 

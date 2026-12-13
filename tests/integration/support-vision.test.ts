@@ -765,6 +765,30 @@ describe('Vision in Assist Mode (TB6)', () => {
     },
   );
 
+  it('refuses QR-code screenshots before offering an owner preview', async () => {
+    const c = ctx.container;
+    await configure([{ provider: 'OPENAI', model: 'gpt-4.1-2025-04-14' }], true, 'AUTO_REPLY_SAFE');
+    await new AudienceFixtures(ctx, SEED_IDS.tenantA).customer({ telegramUserId: '7000001' });
+    const first = await say(scopeA, BOT_A, { text: 'سلام' });
+    await c.businessConversations.resume(scopeA, owner, {
+      conversationId: first.conversationId,
+      idempotencyKey: key('resume-qr-test'),
+    });
+    const privatePhoto = await say(scopeA, BOT_A, { fileId: 'photo-png', text: 'کد QR' });
+    const ordinaryPhoto = await say(scopeA, BOT_A, { fileId: 'photo-ok', text: 'خطای برنامه' });
+    const readSource = (photo: typeof privatePhoto) =>
+      withDatabaseScope(scopeA, () =>
+        new DrizzleSupportImageReviewRepository(ctx.applicationDatabase.db).source(
+          scopeA,
+          { channel: 'BUSINESS', threadId: photo.conversationId, messageId: photo.messageId },
+          c.clock.now(),
+        ),
+      );
+    expect(await readSource(ordinaryPhoto)).not.toBeNull();
+    expect(await readSource(privatePhoto)).toBeNull();
+    expect(requests).toEqual([]);
+  });
+
   it('stores the photo as a reference only, on a PHOTO row', async () => {
     ({ conversationId } = await say(scopeA, BOT_A, { fileId: 'photo-ok', text: 'کپشن' }));
     const rows = await ctx.container.database.db.execute(

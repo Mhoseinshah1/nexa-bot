@@ -64,6 +64,23 @@ const save = () =>
   fireEvent.click(screen.getByRole('button', { name: t('web.kit_settings_save') }));
 
 describe('the automatic-reply topics and confidence on /support-ai', () => {
+  it('explains when installed screenshot review is not ready for the tenant', async () => {
+    stubApi([
+      {
+        url: '/support-ai/config',
+        body: {
+          ...configResponse({ visionEnabled: true }),
+          customerImageTransferAvailable: true,
+          customerImageReviewReady: false,
+        },
+      },
+      { url: '/support-ai/usage', body: { since: '2026-09-04T00:00:00.000Z', rows: [] } },
+    ]);
+    renderPage(<SupportAiPage denied={false} mayAutoReply={true} />);
+    expect(await screen.findByText(t('web.sai_vision_review_not_ready'))).toBeTruthy();
+    expect(screen.getByRole('switch', { name: t('web.sai_vision') })).toBeEnabled();
+  });
+
   it('draws one Persian checkbox per safe topic, checked exactly as the server has them', async () => {
     page({ autoTopics: ['APP_SETUP', 'GREETING'] });
     const group = await topicsGroup();

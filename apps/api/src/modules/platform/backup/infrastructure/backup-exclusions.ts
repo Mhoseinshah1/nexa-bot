@@ -45,6 +45,12 @@ export const BACKUP_TABLE_DATA_EXCLUSIONS: readonly BackupTableDataExclusion[] =
       'at once; panel health, credentials and every service are kept.',
   },
   {
+    table: 'support_ai_image_notes',
+    reason:
+      'Short-lived descriptions of reviewed Business photos. A restore keeps the conversations ' +
+      'and starts without the previously derived descriptions.',
+  },
+  {
     table: 'support_ai_image_reviews',
     reason:
       'Temporary owner approval for one outbound image attempt. A restored installation requires a fresh review.',

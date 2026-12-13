@@ -54,10 +54,11 @@ trap 'exit 143' TERM
 "${engine[@]}" network connect --alias redis "$network" "$redis"
 for _ in $(seq 1 60); do
   if "${engine[@]}" exec "$postgres" pg_isready -h 127.0.0.1 -U nexa -d nexa >/dev/null &&
-     "${engine[@]}" exec "$redis" redis-cli ping 2>/dev/null | grep -qx PONG; then break; fi
+     [ "$("${engine[@]}" exec "$redis" redis-cli ping 2>/dev/null)" = PONG ]; then break; fi
   sleep 1
 done
 "${engine[@]}" exec "$postgres" pg_isready -h 127.0.0.1 -U nexa -d nexa >/dev/null || fail 'Synthetic database did not start.'
+[ "$("${engine[@]}" exec "$redis" redis-cli ping 2>/dev/null)" = PONG ] || fail 'Synthetic Redis did not start.'
 pg_port=$("${engine[@]}" port "$postgres" 5432/tcp | cut -d: -f2)
 redis_port=$("${engine[@]}" port "$redis" 6379/tcp | cut -d: -f2)
 

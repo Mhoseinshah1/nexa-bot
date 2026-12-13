@@ -589,6 +589,11 @@ function ConfigCard({
     ...(noTopics ? (['web.sai_fault_auto_topics_required'] as const) : []),
   ];
   const imageTransferAvailable = response.customerImageTransferAvailable === true;
+  const imageReviewStatus = !imageTransferAvailable
+    ? t('web.sai_vision_unavailable')
+    : draft.visionEnabled && response.customerImageReviewReady !== true
+      ? t('web.sai_vision_review_not_ready')
+      : undefined;
   // The text preset leaves the owner's separate image preference unchanged.
   const applyPreset = () =>
     setDraft((current) => ({
@@ -771,7 +776,7 @@ function ConfigCard({
           />
           <SwitchSettingRow
             title={t('web.sai_vision')}
-            {...(imageTransferAvailable ? {} : { description: t('web.sai_vision_unavailable') })}
+            {...(imageReviewStatus ? { description: imageReviewStatus } : {})}
             checked={draft.visionEnabled}
             disabled={!imageTransferAvailable && !draft.visionEnabled}
             changed={isChanged('visionEnabled')}

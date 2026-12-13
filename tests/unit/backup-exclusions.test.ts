@@ -31,6 +31,7 @@ describe('the backup table-data exclusions', () => {
     expect(BACKUP_TABLE_DATA_EXCLUSIONS.map((entry) => entry.table)).toEqual([
       'admin_login_throttle',
       'panel_probe_claims',
+      'support_ai_image_notes',
       'support_ai_image_reviews',
       'support_ai_ticket_image_notes',
     ]);
@@ -77,12 +78,14 @@ describe('the backup table-data exclusions', () => {
     expect(excludeTableDataArgs()).toEqual([
       '--exclude-table-data=public.admin_login_throttle',
       '--exclude-table-data=public.panel_probe_claims',
+      '--exclude-table-data=public.support_ai_image_notes',
       '--exclude-table-data=public.support_ai_image_reviews',
       '--exclude-table-data=public.support_ai_ticket_image_notes',
     ]);
     expect(manifestExclusions().map((entry) => entry.object)).toEqual([
       'table data: public.admin_login_throttle',
       'table data: public.panel_probe_claims',
+      'table data: public.support_ai_image_notes',
       'table data: public.support_ai_image_reviews',
       'table data: public.support_ai_ticket_image_notes',
     ]);

@@ -67,6 +67,8 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sai_model': 'شناسهٔ مدل',
   'web.sai_vision': 'درخواست بررسی تصویر مشتری',
   'web.sai_vision_unavailable': 'ارسال تصاویر مشتری به ارائه‌دهندهٔ هوش مصنوعی غیرفعال است.',
+  'web.sai_vision_review_not_ready':
+    'بازبینی تصویر هنوز آماده نیست. پس از ذخیره، حالت پاسخ خودکار امن، رضایت مشتری، مدل و سقف‌های هزینه را بررسی کنید.',
   // Hotfix: the automatic-reply allowlist and confidence floor on «دستیار هوشمند پشتیبانی».
   'web.sai_auto_topics': 'موضوعات مجاز برای پاسخ خودکار',
   'web.sai_auto_topics_hint':
