@@ -1,0 +1,24 @@
+name: Support AI staged package rehearsal
+on:
+  push:
+    branches:
+      - review/support-ai-staged-install-proof
+
+permissions:
+  contents: read
+
+jobs:
+  installed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435
+      - name: Rehearse installed reader and writer, rollback, and archive verification
+        run: |
+          bash scripts/support-ai-staged-proof/build-and-rehearse.sh \
+            e688602a074aabe5604164c7c6f66e54147f4291 \
+            3a292312bd192fab5f69aa99828bcfb5a7fae2a9
