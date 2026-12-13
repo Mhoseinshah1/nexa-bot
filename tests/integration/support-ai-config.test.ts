@@ -17,7 +17,10 @@ import {
 import { SupportAiConfigService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-config.service';
 import { SupportAiChain } from '../../apps/api/src/modules/control/support-ai/application/support-ai-chain';
 import { SupportAiBudgetAttemptService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget-attempt.service';
-import { SupportAiRuntimeBudget } from '../../apps/api/src/modules/control/support-ai/application/support-ai-runtime-budget';
+import {
+  SUPPORT_AI_STANDARD_OPENAI_MODEL,
+  SupportAiRuntimeBudget,
+} from '../../apps/api/src/modules/control/support-ai/application/support-ai-runtime-budget';
 import { OpenAiAdapter } from '../../apps/api/src/infrastructure/ai/openai-adapter';
 import { ZaiAdapter } from '../../apps/api/src/infrastructure/ai/zai-adapter';
 import type {
@@ -196,6 +199,7 @@ describe('the support AI configuration (TB4)', () => {
 
   describe('capability tests under enforced generation budgets', () => {
     const model = 'gpt-4.1-2025-04-14';
+    const pricedModels = [model, SUPPORT_AI_STANDARD_OPENAI_MODEL];
     const reservations = () =>
       ctx.container.database.db.execute(sql`
         SELECT state, charged_micros::int AS charge FROM support_ai_budget_reservations
@@ -208,14 +212,14 @@ describe('the support AI configuration (TB4)', () => {
         end: new Date(now + 1_000),
       });
     };
-    const recordHistoricalProbe = (marker: false | null) => {
+    const recordHistoricalProbe = (marker: false | null, probeModel = model) => {
       const c = ctx.container;
       return c.database.db.execute(sql`
         INSERT INTO support_ai_runs (
           id, tenant_id, operation, provider, model, attempt_index, latency_ms, outcome,
           channel, usage_source, unbilled_model_lookup, created_at
         ) VALUES (
-          ${c.ids.uuid()}, ${tenantA.tenantId}, 'CONNECTION_TEST', 'OPENAI', ${model}, 0, 0,
+          ${c.ids.uuid()}, ${tenantA.tenantId}, 'CONNECTION_TEST', 'OPENAI', ${probeModel}, 0, 0,
           'TEMPORARY', 'PROBE', 'UNKNOWN', ${marker}, ${c.clock.now().toISOString()}
         )
       `);
@@ -255,7 +259,7 @@ describe('the support AI configuration (TB4)', () => {
       );
     });
 
-    it('uses the cap for one OpenAI generation and leaves the model lookup unreserved', async () => {
+    it.each(pricedModels)('%s uses one reservation and one unbilled GET', async (model) => {
       const c = ctx.container;
       const effectiveFrom = new Date(c.clock.now().getTime() - 1).toISOString();
       await c.database.db.execute(sql`
@@ -331,8 +335,8 @@ describe('the support AI configuration (TB4)', () => {
           totalEstimatedUsdMicros: '2',
         },
       ]);
-      await recordHistoricalProbe(null);
-      await recordHistoricalProbe(false);
+      await recordHistoricalProbe(null, model);
+      await recordHistoricalProbe(false, model);
       const usage = await service.usage(tenantA, owner, { breakdown: 'channel' });
       expect(usage.rows).toEqual([
         expect.objectContaining({
@@ -401,6 +405,33 @@ describe('the support AI configuration (TB4)', () => {
           totalEstimatedUsdMicros: null,
         }),
       ]);
+    });
+
+    it('rejects a generation probe for the pinned OpenAI mini model without a valid price', async () => {
+      const c = ctx.container;
+      const effectiveFrom = new Date(c.clock.now().getTime() - 1).toISOString();
+      await c.database.db.execute(sql`
+        INSERT INTO support_ai_model_prices
+          (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+        VALUES (${c.ids.uuid()}, 'OPENAI', ${SUPPORT_AI_STANDARD_OPENAI_MODEL}, ${effectiveFrom}, 0, 0)
+      `);
+      const fetch = vi.fn(async (_url: string, _request: RequestInit) =>
+        Response.json({ id: SUPPORT_AI_STANDARD_OPENAI_MODEL }),
+      );
+      adapters.set('OPENAI', new OpenAiAdapter({ fetch }));
+      await service.setCredential(tenantA, owner, 'OPENAI', {
+        idempotencyKey: key('credential'),
+        apiKey: KEY,
+      });
+
+      await expect(
+        service.test(tenantA, owner, 'OPENAI', {
+          model: SUPPORT_AI_STANDARD_OPENAI_MODEL,
+          idempotencyKey: key('probe'),
+        }),
+      ).rejects.toMatchObject({ code: 'support_ai.test_too_soon' });
+      expect(fetch.mock.calls.map(([, request]) => request.method)).toEqual(['GET']);
+      expect((await reservations()).rows).toEqual([]);
     });
 
     it('blocks the generating Z.AI access probe when the price cannot be verified', async () => {
@@ -802,6 +833,7 @@ describe('the support AI configuration (TB4)', () => {
   });
 
   it('records a telemetry row for a connection test, with no prompt and no key', async () => {
+    const model = 'gpt-telemetry-fixture';
     const grants = await ctx.container.database.db.execute(sql`
       SELECT role,
              has_table_privilege(role, 'support_ai_model_prices', 'SELECT') AS read,
@@ -819,10 +851,10 @@ describe('the support AI configuration (TB4)', () => {
         id, provider, model, effective_from, input_micros_per_million,
         output_micros_per_million, cached_input_micros_per_million
       ) VALUES
-        (gen_random_uuid(), 'OPENAI', 'gpt-5.5', '2000-01-01', 9000000, 9000000, 9000000),
-        (${currentPrice}, 'OPENAI', 'gpt-5.5', '2001-01-01', 1000000, 4000000, 500000),
-        (gen_random_uuid(), 'OPENAI', 'gpt-5.5', '2100-01-01', 2000000, 5000000, 9000000),
-        (gen_random_uuid(), 'ANTHROPIC', 'gpt-5.5', '2002-01-01', 3000000, 6000000, 9000000)
+        (gen_random_uuid(), 'OPENAI', ${model}, '2000-01-01', 9000000, 9000000, 9000000),
+        (${currentPrice}, 'OPENAI', ${model}, '2001-01-01', 1000000, 4000000, 500000),
+        (gen_random_uuid(), 'OPENAI', ${model}, '2100-01-01', 2000000, 5000000, 9000000),
+        (gen_random_uuid(), 'ANTHROPIC', ${model}, '2002-01-01', 3000000, 6000000, 9000000)
     `);
     await service.setCredential(tenantA, owner, 'OPENAI', {
       idempotencyKey: key('a'),
@@ -832,12 +864,13 @@ describe('the support AI configuration (TB4)', () => {
       outcome: 'OK',
       output: {},
       usage: { inputTokens: null, outputTokens: null },
-      model: 'gpt-5.5',
+      model,
     };
     const output = decided();
     openai.generated = [
       {
         ...output,
+        model,
         usage: {
           inputTokens: 12,
           outputTokens: 8,
@@ -847,7 +880,7 @@ describe('the support AI configuration (TB4)', () => {
         },
       },
     ];
-    await service.test(tenantA, owner, 'OPENAI', { model: 'gpt-5.5', idempotencyKey: key('t') });
+    await service.test(tenantA, owner, 'OPENAI', { model, idempotencyKey: key('t') });
     const usage = await service.usage(tenantA, owner, { breakdown: 'channel' });
     // The model lookup and the structured generation: two calls, both answered.
     expect(usage.rows).toEqual([

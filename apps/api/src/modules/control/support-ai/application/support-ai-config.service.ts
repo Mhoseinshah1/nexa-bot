@@ -819,7 +819,7 @@ export class SupportAiConfigService {
           new Date(started + 125_000),
           authorize,
           () => call.run(signal),
-          { media: imageCount > 0 },
+          { capabilityProbe: true, media: imageCount > 0 },
         );
       }
       if (!(await authorize())) return { kind: 'EXPIRED' } as const;

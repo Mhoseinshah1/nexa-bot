@@ -87,6 +87,7 @@ export class SupportAiRuntimeBudget {
     invoke: () => Promise<SupportAiOutcome>,
     options: {
       readonly automatic?: boolean;
+      readonly capabilityProbe?: true;
       readonly media?: boolean;
       readonly technical?: boolean;
     } = {},
@@ -98,13 +99,17 @@ export class SupportAiRuntimeBudget {
     if (options.media === true) return { kind: 'PRICE_MISSING' } as const;
     const technical = options.technical === true;
     const mini = step.provider === 'OPENAI' && step.model === SUPPORT_AI_STANDARD_OPENAI_MODEL;
-    const newRouteEnabled =
+    const automaticRouteEnabled =
       (technical || mini) &&
       options.automatic === true &&
       (await this.technicalRoutingEnabled(scope));
-    if (technical && !newRouteEnabled) return { kind: 'PRICE_MISSING' } as const;
+    // An administrator can test the pinned standard model before enabling automatic routing.
+    const standardCapabilityProbe =
+      mini && options.capabilityProbe === true && options.automatic !== true;
+    if (technical && !automaticRouteEnabled) return { kind: 'PRICE_MISSING' } as const;
     const enforced =
-      newRouteEnabled ||
+      automaticRouteEnabled ||
+      standardCapabilityProbe ||
       (this.deps.requireAutoBudget && options.automatic === true) ||
       root?.required === true ||
       (await this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_BUDGET_SETTING_KEYS.required));
@@ -118,7 +123,7 @@ export class SupportAiRuntimeBudget {
       installationId === null ||
       ceiling === undefined ||
       technical !== (step.model === SUPPORT_AI_TECHNICAL_OPENAI_MODEL) ||
-      (mini && !newRouteEnabled)
+      (mini && !automaticRouteEnabled && !standardCapabilityProbe)
     )
       return { kind: 'PRICE_MISSING' } as const;
     const now = this.deps.clock.now();
@@ -154,7 +159,7 @@ export class SupportAiRuntimeBudget {
           if (
             current?.id !== price.id ||
             !(await authorizeEgress()) ||
-            ((technical || mini) && !(await this.technicalRoutingEnabled(scope))) ||
+            (automaticRouteEnabled && !(await this.technicalRoutingEnabled(scope))) ||
             (technical &&
               !(
                 (await this.deps.settings.valueOf<number>(
