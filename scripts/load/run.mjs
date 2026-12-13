@@ -35,6 +35,7 @@ import {
   API_PREFIX,
   AUTH_ROUTES,
   BROADCAST_ROUTES,
+  settingDefinition,
   TELEGRAM_SECRET_TOKEN_HEADER,
 } from '@nexa/contracts';
 import { startTelegramStub } from './telegram-stub.mjs';
@@ -82,6 +83,7 @@ const SPEC = {
   'assistant-concurrency': { type: 'number', default: 0 },
   'assistant-jobs': { type: 'number', default: 120 },
   'assistant-notifications': { type: 'number', default: 30 },
+  'assistant-notification-drain-seconds': { type: 'number', default: 0 },
   'assistant-provider-latency-ms': { type: 'number', default: 4000 },
   'assistant-equal-demand': { type: 'boolean', default: false },
   'assistant-stall': { type: 'boolean', default: false },
@@ -168,6 +170,13 @@ if (supportLoad) {
     args['assistant-notifications'] > 2000
   ) {
     throw new Error('--assistant-notifications must be between 1 and 2,000');
+  }
+  if (
+    !Number.isSafeInteger(args['assistant-notification-drain-seconds']) ||
+    args['assistant-notification-drain-seconds'] < 0 ||
+    args['assistant-notification-drain-seconds'] > 1800
+  ) {
+    throw new Error('--assistant-notification-drain-seconds must be between 0 and 1,800');
   }
   if (
     owner.protocol !== 'postgres:' ||
@@ -675,6 +684,28 @@ try {
     );
   }
 
+  function supportNotificationCohort() {
+    return pgClient.query(`
+      SELECT status, completed_at, attempt_count,
+        EXTRACT(EPOCH FROM (completed_at - created_at))::float8 * 1000 AS lag_ms
+      FROM notifications WHERE kind = 'OPERATIONS_TEST' AND dedupe_key LIKE 'load:notify:%'`);
+  }
+
+  async function observeSupportNotificationDrain(seconds) {
+    const started = Date.now();
+    const deadline = started + seconds * 1000;
+    while (true) {
+      if (exited(children.get('worker')))
+        throw new Error('The local worker exited while draining notifications');
+      const { rows } = await supportNotificationCohort();
+      const remaining = deadline - Date.now();
+      if (remaining <= 0 || rows.every(({ status }) => status !== 'PENDING')) {
+        return { rows, waitedMs: Date.now() - started, observedAt: new Date() };
+      }
+      await sleep(Math.min(1000, remaining));
+    }
+  }
+
   class VirtualCustomer {
     constructor(tenant, index) {
       this.tenant = tenant;
@@ -1056,6 +1087,9 @@ try {
   stopSampling = true;
   await Promise.all([samplerLoop, dockerLoop]);
   const probeFinal = Object.fromEntries(roleNames.map((role) => [role, readProbe(role)]));
+  const supportNoticeObservation = supportLoad
+    ? await observeSupportNotificationDrain(args['assistant-notification-drain-seconds'])
+    : null;
   const apiLog = spawnLocal ? readFileSync(resolve(outDir, 'api.log'), 'utf8') : '';
   const workerLog = spawnLocal ? readFileSync(resolve(outDir, 'worker.log'), 'utf8') : '';
   client.close();
@@ -1091,7 +1125,8 @@ try {
     });
   }
 
-  const lastQueues = [...samples].reverse().find((s) => s.queues)?.queues ?? null;
+  const queueSamples = supportLoad ? inSamples : samples;
+  const lastQueues = [...queueSamples].reverse().find((s) => s.queues)?.queues ?? null;
   const queueSeries = (pick) =>
     seriesSummary(inSamples.filter((s) => s.queues).map((s) => pick(s.queues)));
   const bcSent = (q) => q?.broadcast?.SENT ?? 0;
@@ -1161,15 +1196,16 @@ try {
         window,
       )
     ).rows[0];
-    const notifications = (
-      await pgClient.query(
-        `
-      SELECT EXTRACT(EPOCH FROM (completed_at - created_at))::float8 * 1000 AS lag_ms
-      FROM notifications WHERE kind = 'OPERATIONS_TEST' AND dedupe_key LIKE 'load:notify:%'
-        AND status = 'SENT' AND created_at >= $1 AND completed_at <= $2`,
-        window,
-      )
-    ).rows;
+    const notices = supportNoticeObservation.rows;
+    const acceptedInWindow = notices.filter(
+      ({ status, completed_at }) => status === 'SENT' && completed_at <= window[1],
+    );
+    const failedInWindow = notices.filter(
+      ({ status, completed_at }) => status === 'FAILED' && completed_at <= window[1],
+    ).length;
+    const accepted = notices.filter(({ status }) => status === 'SENT');
+    const failed = notices.filter(({ status }) => status === 'FAILED').length;
+    const pending = notices.filter(({ status }) => status === 'PENDING');
     const ingress = requests.filter((request) => request.kind === 'support-inbound');
     const finished = perTenant.reduce((acc, tenant) => acc + tenant.finished, 0);
     assistantLoad = {
@@ -1189,12 +1225,28 @@ try {
         reservations.map(({ state, count }) => [state, count]),
       ),
       outbound,
-      notificationIntents: args['assistant-notifications'],
-      notificationLagMs: latencySummary(notifications.map(({ lag_ms }) => lag_ms)),
+      notificationIntents: notices.length,
+      notificationLagMs: latencySummary(acceptedInWindow.map(({ lag_ms }) => lag_ms)),
+      notificationCohort: {
+        installationRatePerMinute: settingDefinition('ops.notifications.max_per_minute')
+          .defaultValue,
+        failedInWindow,
+        pendingAtCutoff: notices.length - acceptedInWindow.length - failedInWindow,
+        drainLimitSeconds: args['assistant-notification-drain-seconds'],
+        drainWaitedMs: supportNoticeObservation.waitedMs,
+        observedAfterCutoffMs: supportNoticeObservation.observedAt - window[1],
+        failedAtObservation: failed,
+        pendingAtObservation: pending.length,
+        pendingWithoutAttemptAtObservation: pending.filter(
+          ({ attempt_count }) => attempt_count === 0,
+        ).length,
+        acceptedLagMsAtObservation: latencySummary(accepted.map(({ lag_ms }) => lag_ms)),
+      },
     };
     if (
       providerRuns.length === 0 ||
       reservations.length === 0 ||
+      notices.length !== args['assistant-notifications'] ||
       assistantLoad.ingress.successful !== args['assistant-jobs'] ||
       perTenant.some((tenant) => tenant.enqueued !== tenant.requested)
     ) {
@@ -1501,6 +1553,8 @@ function renderMarkdown(r) {
       `- Telegram accepted ${support.outbound.accepted}/${support.outbound.queued} automatic replies, with ${support.outbound.duplicates} duplicate outbox rows.`,
       `- Assistant RSS peak ${f(r.resources.assistant.rssMiB.max, ' MiB')}.`,
       `- Notification dispatch lag p50/p95/p99 ${lat(support.notificationLagMs)}. The window includes ${support.notificationLagMs.count}/${support.notificationIntents} accepted notifications.`,
+      `- Notification pacing ${support.notificationCohort.installationRatePerMinute}/min. At cutoff, ${support.notificationCohort.pendingAtCutoff} pending and ${support.notificationCohort.failedInWindow} failed.`,
+      `- After ${support.notificationCohort.drainWaitedMs} ms of bounded observation, ${support.notificationCohort.acceptedLagMsAtObservation.count}/${support.notificationIntents} accepted, ${support.notificationCohort.failedAtObservation} failed, ${support.notificationCohort.pendingAtObservation} pending (${support.notificationCohort.pendingWithoutAttemptAtObservation} unclaimed).`,
       '',
       '| fixture tenant | requested | enqueued | claimed | finished | queue wait p95 (ms) |',
       '|---|---|---|---|---|---|',

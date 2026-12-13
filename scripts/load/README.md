@@ -116,6 +116,16 @@ through the difference between enqueued, claimed and finished jobs. An accepted
 Telegram request indicates transport acceptance. Synthetic prices and caps
 exercise the budget reservation and settlement path.
 
+Operational notifications share the installation's default 20-per-minute
+ceiling in this fixture. A burst of 120 notices needs at least six rate windows.
+The report separates accepted, failed and still-pending notices at the mixed
+window cutoff. Use `--assistant-notification-drain-seconds 240` to keep the
+worker running for a bounded observation after commerce traffic stops. The
+post-window totals and latencies show whether the backlog drains. Compare
+notification p95 between measured windows only when their accepted cohorts are
+complete. For a full 120-notice p95 comparison, use a measured window long
+enough for six rate windows in each run, such as `--duration 360`.
+
 Half the Business jobs go to the first tenant by default. Use
 `--assistant-equal-demand` for the equal-demand fairness run. Use
 `--assistant-stall` in a separate run to stall the first call for the second
@@ -141,6 +151,8 @@ regression on paired runs with the same resources and offered load.
 
 ```bash
 for tenants in 3 10 30; do
+  duration=180
+  if [ "$tenants" -eq 30 ]; then duration=360; fi
   for concurrency in 1 2 4 8; do
     node scripts/load/run.mjs \
       --database-url "$LOAD_DATABASE_URL" \
@@ -149,7 +161,7 @@ for tenants in 3 10 30; do
       --assistant-concurrency "$concurrency" \
       --tenants "$tenants" --customers 2 \
       --assistant-jobs "$((tenants * 8))" --assistant-notifications "$((tenants * 4))" \
-      --no-backup --audience 0 --duration 180 --label "assistant-c${concurrency}-t${tenants}" || exit
+      --no-backup --audience 0 --duration "$duration" --label "assistant-c${concurrency}-t${tenants}" || exit
   done
 done
 ```
