@@ -71,7 +71,6 @@ import type {
 import {
   autoDecisionGuards,
   autoImageGuard,
-  base64ByteLength,
   autoInboundFloodGuard,
   autoHumanRequestGuard,
   autoMoneyGuard,
@@ -93,6 +92,7 @@ import {
   type AutoVerdict,
 } from '../domain/auto-reply-guards.js';
 import {
+  base64ByteLength,
   currentVisionEpisode,
   planVision,
   refersToPriorSupportImage,
