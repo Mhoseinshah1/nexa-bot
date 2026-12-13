@@ -119,6 +119,15 @@ describe('the support analytics page', () => {
               pricedSubsetUsdMicros: '40',
               totalEstimatedUsdMicros: null,
             },
+            {
+              channel: 'OTHER',
+              route: 'CONFIGURED',
+              recordedCalls: 3,
+              pricedCalls: 2,
+              unbilledCalls: 1,
+              pricedSubsetUsdMicros: '60',
+              totalEstimatedUsdMicros: '60',
+            },
           ],
         }),
       },
@@ -129,6 +138,10 @@ describe('the support analytics page', () => {
     expect(within(report).getByText('1 / 2')).toBeVisible();
     expect(within(report).getByText('40')).toBeVisible();
     expect(within(report).getByText('—')).toBeVisible();
+    expect(within(report).getByText('2 / 2')).toBeVisible();
+    expect(within(report).getByText(new RegExp(t('web.sai_cost_unbilled'), 'u'))).toHaveTextContent(
+      '1',
+    );
     expect(screen.getByText(t('web.sa_business_outcomes_eligible'))).toBeVisible();
     expect(screen.getByText(t('web.sa_business_cost_per_session'))).toBeVisible();
   });

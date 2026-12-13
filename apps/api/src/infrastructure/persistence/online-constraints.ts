@@ -14,6 +14,7 @@ const constraints = [
   ['support_ai_runs', 'support_ai_runs_route_check'],
   ['support_ai_runs', 'support_ai_runs_usage_detail_nonnegative_check'],
   ['support_ai_runs', 'support_ai_runs_cost_shape_check'],
+  ['support_ai_runs', 'support_ai_runs_unbilled_lookup_check'],
   ['support_ai_budget_periods', 'support_ai_budget_periods_scope_check'],
   ['business_conversation_escalations', 'business_conversation_escalations_quality_label_check'],
   ['support_ai_ticket_jobs', 'support_ai_ticket_jobs_quality_label_check'],

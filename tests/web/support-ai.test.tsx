@@ -162,6 +162,20 @@ const usage = {
       outputTokens: 900,
       avgLatencyMs: 1800,
     },
+    {
+      provider: 'OPENAI',
+      model: 'gpt-test-probe',
+      operation: 'CONNECTION_TEST',
+      channel: 'PROBE',
+      calls: 3,
+      failures: 1,
+      inputTokens: 900,
+      outputTokens: 120,
+      avgLatencyMs: 500,
+      estimatedCostMicros: '200',
+      pricedCalls: 1,
+      unbilledCalls: 1,
+    },
   ],
 };
 
@@ -445,6 +459,13 @@ describe('the support AI settings page', () => {
     const table = await screen.findByRole('table', { name: t('web.sai_usage') });
     expect(within(table).getByText(t('web.sai_operation_assist_draft'))).toBeTruthy();
     expect(within(table).getByText('gpt-test-1')).toBeTruthy();
+    const probe = within(table).getByRole('row', { name: /gpt-test-probe/u });
+    expect(within(probe).getByText(new RegExp(t('web.sai_cost_partial'), 'u'))).toHaveTextContent(
+      /1\s*\/\s*2/u,
+    );
+    expect(within(probe).getByText(new RegExp(t('web.sai_cost_unbilled'), 'u'))).toHaveTextContent(
+      '1',
+    );
   });
 
   it('says «no permission» and asks nothing without the configure key', () => {

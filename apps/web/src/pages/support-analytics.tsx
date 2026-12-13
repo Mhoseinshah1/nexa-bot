@@ -266,8 +266,23 @@ function AttemptCostCard({
           {
             key: 'coverage',
             header: t('web.sa_attempt_cost_coverage'),
-            render: (row) =>
-              `${micros.format(row.pricedCalls)} / ${micros.format(row.recordedCalls)}`,
+            render: (row) => {
+              const unbilledCalls = row.unbilledCalls ?? 0;
+              const billableCalls = row.recordedCalls - unbilledCalls;
+              return (
+                <>
+                  {billableCalls === 0
+                    ? '—'
+                    : `${micros.format(row.pricedCalls)} / ${micros.format(billableCalls)}`}
+                  {unbilledCalls > 0 && (
+                    <span className="muted">
+                      {' '}
+                      · {t('web.sai_cost_unbilled')} {micros.format(unbilledCalls)}
+                    </span>
+                  )}
+                </>
+              );
+            },
           },
           {
             key: 'priced',

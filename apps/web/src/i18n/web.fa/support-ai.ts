@@ -228,7 +228,7 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sa_attempt_cost_other': 'سایر تماس‌ها',
   'web.sa_attempt_cost_configured': 'زنجیرهٔ پیکربندی‌شده',
   'web.sa_attempt_cost_technical': 'پیگیری فنی',
-  'web.sa_attempt_cost_coverage': 'نرخ معتبر / ثبت‌شده',
+  'web.sa_attempt_cost_coverage': 'نرخ معتبر / نیازمند نرخ',
   'web.sa_attempt_cost_priced': 'برآورد بخش نرخ‌گذاری‌شده',
   'web.sa_business_outcomes': 'پیامد گفتگوهای تجاری',
   'web.sa_business_outcomes_hint':
@@ -404,6 +404,7 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sai_usage_ticket': 'تیکت',
   'web.sai_cost_estimate': 'برآورد هزینهٔ نِکسا (دلار)',
   'web.sai_cost_partial': 'درخواست‌های دارای برآورد',
+  'web.sai_cost_unbilled': 'فراخوانی‌های بدون هزینه',
   'web.sai_usage_hint': 'خلاصهٔ فراخوانی‌ها؛ هیچ پرسش یا پاسخی ذخیره نمی‌شود.',
   'web.sai_usage_since': 'از',
   'web.sai_usage_empty': 'هنوز فراخوانی‌ای ثبت نشده است.',

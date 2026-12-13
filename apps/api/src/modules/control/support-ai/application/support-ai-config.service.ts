@@ -841,7 +841,8 @@ export class SupportAiConfigService {
     const parsed =
       outcome.outcome === 'OK' && validate !== undefined ? validate(outcome.output) : null;
     const invalid = parsed !== null && !parsed.ok ? parsed.failure : null;
-    const usage = 'usage' in outcome && outcome.usage !== undefined ? outcome.usage : null;
+    const unbilledModelLookup = call.kind === 'MODEL_LOOKUP';
+    const usage = !unbilledModelLookup && 'usage' in outcome ? (outcome.usage ?? null) : null;
     const recorded: SupportAiOutcome =
       outcome.outcome === 'OK' && invalid !== null
         ? {
@@ -867,6 +868,7 @@ export class SupportAiConfigService {
       inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null,
       usageDetail: usage,
+      ...(unbilledModelLookup ? { unbilledModelLookup: true } : {}),
       imageCount,
       callStartedAt: new Date(started),
       channel: 'PROBE',

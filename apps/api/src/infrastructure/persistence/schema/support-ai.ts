@@ -474,6 +474,7 @@ export const supportAiRuns = pgTable(
     imageCount: integer('image_count'),
     audioMs: integer('audio_ms'),
     usageSource: text('usage_source'),
+    unbilledModelLookup: boolean('unbilled_model_lookup'),
     channel: text('channel'),
     route: text('route'),
     technicalRoute: boolean('technical_route'),
@@ -579,6 +580,20 @@ export const supportAiRuns = pgTable(
     check(
       'support_ai_runs_cost_shape_check',
       sql`est_cost_micros IS NULL OR (price_id IS NOT NULL AND est_cost_micros >= 0)`,
+    ),
+    check(
+      'support_ai_runs_unbilled_lookup_check',
+      sql`unbilled_model_lookup IS NOT TRUE OR (
+        operation = 'CONNECTION_TEST'
+        AND channel IS NOT DISTINCT FROM 'PROBE'
+        AND usage_source IS NULL
+        AND input_tokens IS NULL AND output_tokens IS NULL
+        AND cached_input_tokens IS NULL AND cache_write_tokens IS NULL
+        AND cache_write_five_minute_tokens IS NULL AND cache_write_one_hour_tokens IS NULL
+        AND reasoning_output_tokens IS NULL AND cache_accounting IS NULL
+        AND COALESCE(image_count, 0) = 0 AND audio_ms IS NULL
+        AND price_id IS NULL AND est_cost_micros IS NULL
+      )`,
     ),
     check('support_ai_runs_operation_check', enumCheck('operation', SUPPORT_AI_OPERATIONS)),
     check('support_ai_runs_provider_check', enumCheck('provider', SUPPORT_AI_PROVIDERS)),

@@ -1521,15 +1521,23 @@ function UsageCard() {
       header: t('web.sai_cost_estimate'),
       render: (row) => {
         const estimate = supportUsageEstimate(row.estimatedCostMicros);
-        if (estimate === null) return '—';
+        const unbilledCalls = row.unbilledCalls ?? 0;
+        if (estimate === null && unbilledCalls === 0) return '—';
+        const billableCalls = row.calls - unbilledCalls;
         return (
           <>
-            <Ltr>{estimate}</Ltr>
-            {row.pricedCalls !== undefined && row.pricedCalls < row.calls && (
+            {estimate === null ? '—' : <Ltr>{estimate}</Ltr>}
+            {row.pricedCalls !== undefined && row.pricedCalls < billableCalls && (
               <span className="muted">
                 {' '}
                 · {t('web.sai_cost_partial')} <Num value={row.pricedCalls} /> /{' '}
-                <Num value={row.calls} />
+                <Num value={billableCalls} />
+              </span>
+            )}
+            {unbilledCalls > 0 && (
+              <span className="muted">
+                {' '}
+                · {t('web.sai_cost_unbilled')} <Num value={unbilledCalls} />
               </span>
             )}
           </>

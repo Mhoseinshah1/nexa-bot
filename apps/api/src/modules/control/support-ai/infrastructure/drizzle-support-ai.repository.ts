@@ -623,6 +623,7 @@ export class DrizzleSupportAiRunRecorder {
       readonly inputTokens: number | null;
       readonly outputTokens: number | null;
       readonly usageDetail?: SupportAiUsage | null;
+      readonly unbilledModelLookup?: true;
       /** Null means the provider's billable model could not be verified. */
       readonly billingModel?: string | null;
       readonly channel?: SupportAiUsageChannel;
@@ -656,6 +657,8 @@ export class DrizzleSupportAiRunRecorder {
       price === null || run.usageDetail == null
         ? null
         : estimatedTokenCostMicros(run.usageDetail, priceRatesOf(price));
+    const usageSource =
+      run.inputTokens !== null || run.outputTokens !== null ? 'REPORTED' : 'UNKNOWN';
     await this.db.insert(supportAiRuns).values({
       id: run.id,
       tenantId,
@@ -687,7 +690,8 @@ export class DrizzleSupportAiRunRecorder {
       imageCount: run.imageCount ?? null,
       estimatedCostMicros,
       priceId: price?.id ?? null,
-      usageSource: run.inputTokens !== null || run.outputTokens !== null ? 'REPORTED' : 'UNKNOWN',
+      usageSource: run.unbilledModelLookup === true ? null : usageSource,
+      unbilledModelLookup: run.unbilledModelLookup ?? null,
       channel: run.channel ?? null,
       technicalRoute: run.technical ?? null,
       route:
@@ -823,8 +827,15 @@ export class DrizzleSupportAiRunRecorder {
         ),
         inputTokens: sql<number>`COALESCE(sum(${supportAiRuns.inputTokens}), 0)`.mapWith(Number),
         outputTokens: sql<number>`COALESCE(sum(${supportAiRuns.outputTokens}), 0)`.mapWith(Number),
-        estimatedCostMicros: sql<string | null>`sum(${supportAiRuns.estimatedCostMicros})::text`,
+        estimatedCostMicros: sql<string | null>`CASE
+          WHEN count(*) FILTER (WHERE ${supportAiRuns.unbilledModelLookup} IS NOT TRUE) = 0 THEN '0'
+          ELSE sum(${supportAiRuns.estimatedCostMicros})::text
+        END`,
         pricedCalls: sql<number>`count(${supportAiRuns.estimatedCostMicros})`.mapWith(Number),
+        unbilledCalls:
+          sql<number>`count(*) FILTER (WHERE ${supportAiRuns.unbilledModelLookup} IS TRUE)`.mapWith(
+            Number,
+          ),
         avgLatencyMs: sql<number>`COALESCE(round(avg(${supportAiRuns.latencyMs})), 0)`.mapWith(
           Number,
         ),
@@ -850,6 +861,7 @@ export class DrizzleSupportAiRunRecorder {
       avgLatencyMs: row.avgLatencyMs,
       estimatedCostMicros: row.estimatedCostMicros,
       pricedCalls: row.pricedCalls,
+      ...(row.unbilledCalls > 0 ? { unbilledCalls: row.unbilledCalls } : {}),
     }));
   }
 }

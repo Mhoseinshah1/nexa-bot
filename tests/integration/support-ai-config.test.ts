@@ -33,6 +33,7 @@ import {
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
 import { DrizzleSupportAiPriceRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-price.repository';
 import { DrizzleSupportAiBudgetRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-budget.repository';
+import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
 import { DrizzleOperationalConditionReader } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-event.reader';
 import {
   SEED_IDS,
@@ -199,6 +200,26 @@ describe('the support AI configuration (TB4)', () => {
       ctx.container.database.db.execute(sql`
         SELECT state, charged_micros::int AS charge FROM support_ai_budget_reservations
       `);
+    const report = () => {
+      const { clock, database } = ctx.container;
+      const now = clock.now().getTime();
+      return new DrizzleSupportAnalyticsReader(database.db).read(tenantA, {
+        start: new Date(now - 3_600_000),
+        end: new Date(now + 1_000),
+      });
+    };
+    const recordHistoricalProbe = (marker: false | null) => {
+      const c = ctx.container;
+      return c.database.db.execute(sql`
+        INSERT INTO support_ai_runs (
+          id, tenant_id, operation, provider, model, attempt_index, latency_ms, outcome,
+          channel, usage_source, unbilled_model_lookup, created_at
+        ) VALUES (
+          ${c.ids.uuid()}, ${tenantA.tenantId}, 'CONNECTION_TEST', 'OPENAI', ${model}, 0, 0,
+          'TEMPORARY', 'PROBE', 'UNKNOWN', ${marker}, ${c.clock.now().toISOString()}
+        )
+      `);
+    };
 
     beforeEach(async () => {
       const c = ctx.container;
@@ -267,6 +288,119 @@ describe('the support AI configuration (TB4)', () => {
       expect(fetch.mock.calls.map(([, request]) => request.method)).toEqual(['GET', 'POST']);
       expect(ledgerAtDispatch).toEqual([[], [{ state: 'RESERVED', charge: null }]]);
       expect((await reservations()).rows).toEqual([{ state: 'SETTLED', charge: 2 }]);
+
+      const { rows } = await c.database.db.execute(sql`
+        SELECT input_tokens, output_tokens, usage_source, est_cost_micros::int AS cost,
+          price_id IS NOT NULL AS has_price, unbilled_model_lookup
+        FROM support_ai_runs
+        WHERE channel = 'PROBE'
+        ORDER BY input_tokens NULLS FIRST
+      `);
+      expect(rows).toEqual([
+        {
+          input_tokens: null,
+          output_tokens: null,
+          usage_source: null,
+          cost: null,
+          has_price: false,
+          unbilled_model_lookup: true,
+        },
+        {
+          input_tokens: 900,
+          output_tokens: 120,
+          usage_source: 'REPORTED',
+          cost: 2,
+          has_price: true,
+          unbilled_model_lookup: null,
+        },
+      ]);
+      await expect(
+        c.database.db.execute(sql`
+          UPDATE support_ai_runs SET unbilled_model_lookup = TRUE WHERE price_id IS NOT NULL
+        `),
+      ).rejects.toMatchObject({ cause: { code: '23514' } });
+
+      expect((await report()).attemptCosts).toEqual([
+        {
+          channel: 'OTHER',
+          route: 'CONFIGURED',
+          recordedCalls: 2,
+          pricedCalls: 1,
+          unbilledCalls: 1,
+          pricedSubsetUsdMicros: '2',
+          totalEstimatedUsdMicros: '2',
+        },
+      ]);
+      await recordHistoricalProbe(null);
+      await recordHistoricalProbe(false);
+      const usage = await service.usage(tenantA, owner, { breakdown: 'channel' });
+      expect(usage.rows).toEqual([
+        expect.objectContaining({
+          calls: 4,
+          failures: 2,
+          pricedCalls: 1,
+          unbilledCalls: 1,
+          estimatedCostMicros: '2',
+        }),
+      ]);
+      expect((await report()).attemptCosts).toEqual([
+        expect.objectContaining({
+          recordedCalls: 4,
+          pricedCalls: 1,
+          unbilledCalls: 1,
+          pricedSubsetUsdMicros: '2',
+          totalEstimatedUsdMicros: null,
+        }),
+      ]);
+    });
+
+    it('reports a metadata-only probe with known zero cost and no priced generation', async () => {
+      const fetch = vi.fn(async () => Response.json({ error: {} }, { status: 404 }));
+      adapters.set('OPENAI', new OpenAiAdapter({ fetch }));
+      await service.setCredential(tenantA, owner, 'OPENAI', {
+        idempotencyKey: key('credential'),
+        apiKey: KEY,
+      });
+
+      await service.test(tenantA, owner, 'OPENAI', { model, idempotencyKey: key('probe') });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect((await reservations()).rows).toEqual([]);
+      const usage = await service.usage(tenantA, owner, { breakdown: 'channel' });
+      expect(usage.rows).toEqual([
+        expect.objectContaining({
+          calls: 1,
+          pricedCalls: 0,
+          unbilledCalls: 1,
+          estimatedCostMicros: '0',
+        }),
+      ]);
+      expect((await report()).attemptCosts).toEqual([
+        expect.objectContaining({
+          recordedCalls: 1,
+          pricedCalls: 0,
+          unbilledCalls: 1,
+          totalEstimatedUsdMicros: '0',
+        }),
+      ]);
+
+      await recordHistoricalProbe(null);
+      const mixed = await service.usage(tenantA, owner, { breakdown: 'channel' });
+      expect(mixed.rows).toEqual([
+        expect.objectContaining({
+          calls: 2,
+          pricedCalls: 0,
+          unbilledCalls: 1,
+          estimatedCostMicros: null,
+        }),
+      ]);
+      expect((await report()).attemptCosts).toEqual([
+        expect.objectContaining({
+          recordedCalls: 2,
+          pricedCalls: 0,
+          unbilledCalls: 1,
+          totalEstimatedUsdMicros: null,
+        }),
+      ]);
     });
 
     it('blocks the generating Z.AI access probe when the price cannot be verified', async () => {

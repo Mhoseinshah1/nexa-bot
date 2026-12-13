@@ -156,12 +156,14 @@ export class DrizzleSupportAnalyticsReader {
       route: 'TECHNICAL' | 'CONFIGURED';
       recorded: number;
       priced: number;
+      unbilled: number;
       priced_cost: string;
     }>(sql`
       SELECT CASE channel WHEN 'CHAT' THEN 'BUSINESS' WHEN 'TICKET' THEN 'TICKET' ELSE 'OTHER' END AS channel,
              CASE WHEN technical_route IS TRUE THEN 'TECHNICAL' ELSE 'CONFIGURED' END AS route,
              count(*)::int AS recorded,
              count(est_cost_micros)::int AS priced,
+             count(*) FILTER (WHERE unbilled_model_lookup IS TRUE)::int AS unbilled,
              coalesce(sum(est_cost_micros), 0)::text AS priced_cost
       FROM support_ai_runs
       WHERE tenant_id = ${tenantId}::uuid
@@ -213,14 +215,17 @@ export class DrizzleSupportAnalyticsReader {
 
     return {
       businessOutcomes,
-      attemptCosts: attemptCosts.map(({ channel, route, recorded, priced, priced_cost }) => ({
-        channel,
-        route,
-        recordedCalls: recorded,
-        pricedCalls: priced,
-        pricedSubsetUsdMicros: priced_cost,
-        totalEstimatedUsdMicros: recorded === priced ? priced_cost : null,
-      })),
+      attemptCosts: attemptCosts.map(
+        ({ channel, route, recorded, priced, unbilled, priced_cost }) => ({
+          channel,
+          route,
+          recordedCalls: recorded,
+          pricedCalls: priced,
+          ...(unbilled > 0 ? { unbilledCalls: unbilled } : {}),
+          pricedSubsetUsdMicros: priced_cost,
+          totalEstimatedUsdMicros: recorded === priced + unbilled ? priced_cost : null,
+        }),
+      ),
       conversations: conversations.map((row) => ({
         state: row.state as BusinessConversationState,
         count: Number(row.n),
