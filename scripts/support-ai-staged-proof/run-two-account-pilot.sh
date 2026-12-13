@@ -6,6 +6,17 @@ set -euo pipefail
 [ "$(cat /sys/fs/cgroup/memory.max)" = '8589934592' ]
 [ "$(cat /sys/fs/cgroup/memory.swap.max)" = 0 ]
 node -e 'if (Object.keys(require("node:os").networkInterfaces()).join() !== "lo") process.exit(1)'
+# Fixture resets need the disposable DB owner in both arms. The compiled API
+# and worker still use the app credentials while the measured traffic runs.
+node --input-type=module <<'NODE'
+import { strict as assert } from 'node:assert';
+import { readFileSync, writeFileSync } from 'node:fs';
+const path = 'scripts/load/run.mjs';
+const source = readFileSync(path, 'utf8');
+const anchor = 'env: supportLoad ? { ...baseEnv, DATABASE_APP_URL: undefined } : baseEnv,';
+assert.equal(source.split(anchor).length, 2);
+writeFileSync(path, source.replace(anchor, 'env: { ...baseEnv, DATABASE_APP_URL: undefined },'));
+NODE
 
 scratch=$(mktemp -d)
 export PGDATA="$scratch/postgres"
