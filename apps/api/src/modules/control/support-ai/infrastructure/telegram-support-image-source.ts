@@ -78,6 +78,7 @@ export class TelegramSupportImageSource implements SupportImageSource {
       readonly apiBaseUrl: string;
       readonly fileBaseUrl: string;
       readonly timeoutMs?: number;
+      readonly jpegNetworkSandbox?: string;
       /** The transport; injectable so a unit test does not need a socket. */
       readonly fetchFile?: (request: TelegramFileRequest) => Promise<TelegramFileOutcome>;
     },
@@ -215,7 +216,7 @@ export class TelegramSupportImageSource implements SupportImageSource {
     }
     const format = sniffSupportImage(fetched.bytes);
     if (format === 'image/jpeg') {
-      const normalized = await normalizeSupportJpeg(fetched.bytes);
+      const normalized = await normalizeSupportJpeg(fetched.bytes, this.deps.jpegNetworkSandbox);
       if (normalized.outcome === 'SKIPPED') return normalized;
       return {
         outcome: 'LOADED',

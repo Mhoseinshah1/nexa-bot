@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { compileJpegNetworkGuard } from '../fixtures/support-images/jpeg-network-guard';
 import {
   SUPPORT_AI_DECISION_JSON_SCHEMA,
   SUPPORT_AI_DEFAULT_CONFIG,
@@ -182,11 +183,13 @@ describe('magic-byte sniffing', () => {
 
 describe('fetching a customer image', () => {
   let telegram: Server;
+  let guard: Awaited<ReturnType<typeof compileJpegNetworkGuard>>;
   let base = '';
   const requested: string[] = [];
   let streamed = 0;
 
   beforeAll(async () => {
+    guard = await compileJpegNetworkGuard();
     const jpegScreenshot = await readFile(
       new URL('../fixtures/support-images/synthetic-with-exif.jpg', import.meta.url),
     );
@@ -255,10 +258,13 @@ describe('fetching a customer image', () => {
   });
 
   afterAll(async () => {
-    await new Promise<void>((resolve) => {
-      telegram.close(() => resolve());
-      telegram.closeAllConnections();
-    });
+    await guard?.dispose();
+    if (telegram !== undefined) {
+      await new Promise<void>((resolve) => {
+        telegram.close(() => resolve());
+        telegram.closeAllConnections();
+      });
+    }
   });
 
   const TOKEN = '123456:SECRET-bot-token';
@@ -286,6 +292,7 @@ describe('fetching a customer image', () => {
       bots: { tokenForBotInstance },
       apiBaseUrl: base,
       fileBaseUrl: base,
+      jpegNetworkSandbox: guard.path,
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
     return { images, findById, photoReference, tokenForBotInstance };

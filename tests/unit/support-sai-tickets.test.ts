@@ -160,6 +160,7 @@ describe('isolation: Ticket and Business execution stay on their own lanes', () 
   const infra = (file: string) => `control/support-ai/infrastructure/${file}`;
   const ticketRuntime = infra('drizzle-support-ai-ticket.repository.ts');
   const ticketLabels = infra('drizzle-ticket-handoff-quality.repository.ts');
+  const ticketPhotoNotes = infra('drizzle-support-ticket-image-notes.repository.ts');
   const ticketCohort = infra('support-ticket-cohort.ts');
   const reportReaders = [
     infra('support-business-cohort.ts'),
@@ -186,6 +187,7 @@ describe('isolation: Ticket and Business execution stay on their own lanes', () 
     const files = [
       ticketRuntime,
       ticketLabels,
+      ticketPhotoNotes,
       'control/support-ai/application/support-ticket-ai.service.ts',
       'control/support-ai/application/support-ticket-ai.trigger.ts',
       'control/support-ai/domain/ticket-ai-gate.ts',
@@ -210,7 +212,7 @@ describe('isolation: Ticket and Business execution stay on their own lanes', () 
       );
     for (const file of dirs.flatMap(walk)) {
       const source = read(file);
-      if (![ticketRuntime, ticketLabels, ticketCohort].includes(file)) {
+      if (![ticketRuntime, ticketLabels, ticketPhotoNotes, ticketCohort].includes(file)) {
         expect(source, file).not.toMatch(ticketLane);
       }
       if (!reportCallers.includes(file)) {

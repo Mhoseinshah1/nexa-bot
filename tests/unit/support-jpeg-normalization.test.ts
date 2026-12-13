@@ -1,45 +1,28 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SUPPORT_AI_VISION_MAX_BYTES } from '@nexa/contracts';
 import { normalizeSupportJpeg } from '../../apps/api/src/infrastructure/support-images/normalize-jpeg';
 import { decodePngToRgb } from '../../apps/api/src/infrastructure/qr/png-codec';
 import { withinTransaction } from '../../apps/api/src/infrastructure/transaction-boundary';
+import { compileJpegNetworkGuard } from '../fixtures/support-images/jpeg-network-guard';
 
 const fixture = (name: string) =>
   readFile(new URL(`../fixtures/support-images/${name}`, import.meta.url));
 
 describe('bounded support JPEG normalization', () => {
-  let temp: string | undefined;
-  let sandbox: string;
+  let guard: Awaited<ReturnType<typeof compileJpegNetworkGuard>>;
   beforeAll(async () => {
-    temp = await mkdtemp(join(tmpdir(), 'nexa-jpeg-policy-'));
-    sandbox = join(temp, 'nexa-jpeg-no-network');
-    const source = fileURLToPath(
-      new URL(
-        '../../apps/api/src/infrastructure/support-images/jpeg-no-network.c',
-        import.meta.url,
-      ),
-    );
-    const compile = spawnSync(
-      'cc',
-      ['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', source, '-o', sandbox],
-      { encoding: 'utf8' },
-    );
-    if (compile.status !== 0)
-      throw new Error(compile.stderr || 'Could not compile the Linux decoder guard');
+    guard = await compileJpegNetworkGuard();
   });
   afterAll(async () => {
-    if (temp !== undefined) await rm(temp, { recursive: true, force: true });
+    await guard?.dispose();
   });
-  const normalize = (bytes: Uint8Array) => normalizeSupportJpeg(bytes, sandbox);
+  const normalize = (bytes: Uint8Array) => normalizeSupportJpeg(bytes, guard.path);
 
   it('blocks TCP and UDP sockets in the decoder process even on loopback', () => {
     const probe = spawnSync(
-      sandbox,
+      guard.path,
       [
         process.execPath,
         '--input-type=module',
@@ -65,7 +48,7 @@ describe('bounded support JPEG normalization', () => {
 
   it('refuses to decode if the network guard cannot start', async () => {
     const input = await fixture('synthetic-with-exif.jpg');
-    await expect(normalizeSupportJpeg(input, `${sandbox}-missing`)).resolves.toEqual({
+    await expect(normalizeSupportJpeg(input, `${guard.path}-missing`)).resolves.toEqual({
       outcome: 'SKIPPED',
       reason: 'UNSUPPORTED_TYPE',
     });

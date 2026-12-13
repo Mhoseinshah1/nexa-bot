@@ -25,6 +25,10 @@ import {
 import { isAdmittedReviewAttempt } from '../application/support-ai-budget-attempt.service.js';
 import { autoMoneyGuard } from '../domain/auto-reply-guards.js';
 import { screenProviderText } from '../domain/provider-egress.js';
+import {
+  claimedTicketImageJobSql,
+  ticketImageReviewSourceSql,
+} from './drizzle-support-ai-ticket.repository.js';
 
 const privateCaption =
   /(?:\b(?:payment receipt|bank statement|receipt|api[ -]?key|access token|username|password|credential|config(?:uration)?|subscription link|qr)\b|(?:رسید|گردش حساب|شماره کارت|کلمه عبور|رمز عبور|نام کاربری|توکن|کانفیگ|لینک اشتراک|لینک اتصال|کلید دسترسی|کیو[‌\s-]*آر))/iu;
@@ -89,21 +93,7 @@ export class DrizzleSupportImageReviewRepository implements ReviewedImageDispatc
                 AND m.text_purged_at IS NULL AND a.attempts < 2 AND m.sent_at > ${cutoff.toISOString()}::timestamptz
                 AND (t.kind <> 'HOSTED' OR t.updated_at < m.sent_at)
               ${lock}`
-        : sql`SELECT c.customer_id, c.bot_instance_id, m.body AS caption, m.seq::text AS revision,
-                COALESCE(h.epoch, 0) AS control_epoch, m.attachment_file_id AS file_id,
-                m.attachment_file_unique_id AS file_unique_id, m.attachment_file_size::text AS file_size
-              FROM tickets c JOIN ticket_messages m
-                ON m.tenant_id = c.tenant_id AND m.ticket_id = c.id
-              LEFT JOIN support_ai_ticket_holds h ON h.tenant_id = c.tenant_id AND h.ticket_id = c.id
-              JOIN tenants t ON t.id = c.tenant_id
-              WHERE ${identity} AND c.origin = 'BOT' AND c.source = 'NEXA' AND c.status <> 'CLOSED'
-                AND c.customer_id IS NOT NULL AND c.assigned_admin_id IS NULL
-                AND COALESCE(h.state, 'AI_ACTIVE') = 'AI_ACTIVE'
-                AND m.source = 'NEXA' AND m.sender_type = 'CUSTOMER' AND m.attachment_kind = 'PHOTO'
-                AND m.attachment_bot_instance_id = c.bot_instance_id
-                AND m.created_at > ${cutoff.toISOString()}::timestamptz
-                AND (t.kind <> 'HOSTED' OR t.updated_at < m.created_at)
-              ${lock}`;
+        : ticketImageReviewSourceSql(identity, cutoff, lock);
     const [row] = (await (tx?.tx ?? this.db).execute(query)).rows as unknown as SourceRow[];
     if (!row?.file_id || !row.file_unique_id) return null;
     if (
@@ -251,8 +241,7 @@ export class DrizzleSupportImageReviewRepository implements ReviewedImageDispatc
       first.channel === 'BUSINESS'
         ? sql`SELECT id FROM support_ai_jobs WHERE ${jobIdentity} AND kind = 'AUTO_DECISION'
                 AND conversation_id = ${first.threadId}::uuid AND control_epoch = ${first.controlEpoch}`
-        : sql`SELECT id FROM support_ai_ticket_jobs WHERE ${jobIdentity}
-                AND ticket_id = ${first.threadId}::uuid AND epoch = ${first.controlEpoch}`,
+        : claimedTicketImageJobSql(jobIdentity, first.threadId, first.controlEpoch),
     );
     if (job.rows.length !== 1) return false;
     for (const source of sources) {

@@ -21,6 +21,7 @@ import {
   notExists,
   or,
   sql,
+  type SQL,
 } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { currentPaymentChoice, type PaymentChoice } from '../domain/payment-choice.js';
@@ -61,6 +62,30 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
  * is the isolation: a ticket job has no conversation to send into, and the Business repositories
  * never see these tables.
  */
+
+/** Resolve the native Ticket photo for owner review under the caller’s scoped transaction. */
+export function ticketImageReviewSourceSql(identity: SQL, cutoff: Date, lock: SQL): SQL {
+  return sql`SELECT c.customer_id, c.bot_instance_id, m.body AS caption, m.seq::text AS revision,
+                COALESCE(h.epoch, 0) AS control_epoch, m.attachment_file_id AS file_id,
+                m.attachment_file_unique_id AS file_unique_id, m.attachment_file_size::text AS file_size
+              FROM tickets c JOIN ticket_messages m
+                ON m.tenant_id = c.tenant_id AND m.ticket_id = c.id
+              LEFT JOIN support_ai_ticket_holds h ON h.tenant_id = c.tenant_id AND h.ticket_id = c.id
+              JOIN tenants t ON t.id = c.tenant_id
+              WHERE ${identity} AND c.origin = 'BOT' AND c.source = 'NEXA' AND c.status <> 'CLOSED'
+                AND c.customer_id IS NOT NULL AND c.assigned_admin_id IS NULL
+                AND COALESCE(h.state, 'AI_ACTIVE') = 'AI_ACTIVE'
+                AND m.source = 'NEXA' AND m.sender_type = 'CUSTOMER' AND m.attachment_kind = 'PHOTO'
+                AND m.attachment_bot_instance_id = c.bot_instance_id
+                AND m.created_at > ${cutoff.toISOString()}::timestamptz
+                AND (t.kind <> 'HOSTED' OR t.updated_at < m.created_at)
+              ${lock}`;
+}
+
+export function claimedTicketImageJobSql(identity: SQL, ticketId: string, epoch: number): SQL {
+  return sql`SELECT id FROM support_ai_ticket_jobs WHERE ${identity}
+                AND ticket_id = ${ticketId}::uuid AND epoch = ${epoch}`;
+}
 
 export interface SupportAiTicketJobRecord {
   readonly id: string;

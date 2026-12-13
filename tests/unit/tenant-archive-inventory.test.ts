@@ -80,8 +80,10 @@ describe('the tenant archive inventory', () => {
       'support_ai_budget_reservations',
       'support_ai_image_attempts',
       'support_ai_image_notes',
+      'support_ai_image_reviews',
       'support_ai_model_prices',
       'support_ai_slots',
+      'support_ai_ticket_image_notes',
       'support_troubleshooting_episodes',
     ]);
     for (const [name, [classification, reason]] of Object.entries(

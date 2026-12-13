@@ -237,6 +237,8 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   'reason: capacity limits: every tenant',
   'reason: capacity limits: one tenant',
   'reason: capacity limits: the owner sets a tenant',
+  // Compare only the installation caps and the caller's tenant caps in a read-only transaction.
+  'reason: check configured reviewed image budget without reserving spend',
   'reason: customer notification text retention',
   'reason: customer prune: dependents in every tenant',
   // Phase 6A PR-3, the creator panel: the installation owner's reads and writes across the
