@@ -6,8 +6,10 @@ import {
   SUPPORT_AI_VISION_FETCH_TIMEOUT_MS,
   SUPPORT_AI_VISION_MAX_IMAGES,
   type TenantContext,
+  type TenantId,
 } from '@nexa/contracts';
 import {
+  ASSISTANT_INTERVAL_MS,
   ASSISTANT_JOB_BOUNDS,
   ASSISTANT_JOB_WORST_CASE_MS,
   ASSISTANT_LEARNING_BATCH,
@@ -16,6 +18,7 @@ import {
   ASSISTANT_MAX_ATTEMPTS,
   AssistantLoop,
 } from '../../apps/api/src/modules/control/support-ai/application/assistant-loop';
+import { TenantFanOut } from '../../apps/api/src/infrastructure/lifecycle/tenant-pass';
 import { SupportAiAttemptCapacity } from '../../apps/api/src/modules/control/support-ai/application/support-ai-attempt-capacity';
 import type { SupportAiJobRecord } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository';
 
@@ -65,6 +68,80 @@ function harness(jobs: SupportAiJobRecord[], produceMs = 0) {
 }
 
 describe('AssistantLoop', () => {
+  it('refills healthy lanes while a different tenant is stalled and drains the stall on stop', async () => {
+    const tenants = Array.from({ length: 8 }, (_, index) => `tenant-${index}` as TenantId);
+    const epoch = Date.parse('2026-10-05T00:00:00Z');
+    let ms = epoch;
+    const stalledTenant = tenants[0]!;
+    const logger = { info: vi.fn(), error: vi.fn() };
+    const drainStall = vi.fn();
+    const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+    const active = new Set<TenantId>();
+    let peak = 0;
+    let stalledDispatchSignal: AbortSignal;
+    const produce = vi.fn(async ({ tenantId }: TenantContext) => {
+      if (tenantId === stalledTenant) {
+        await once(stalledDispatchSignal, 'abort');
+        drainStall();
+      }
+      return 'READY' as const;
+    });
+    const claimNext = vi.fn(async (_tenant: TenantContext) => job(1));
+    const fanOut = new TenantFanOut({
+      activeTenants: async () => tenants,
+      installationTenantId: () => stalledTenant,
+      now: () => ms,
+      logger,
+    });
+    const loop = new AssistantLoop(
+      { claimNext, produce, abandon: vi.fn(async () => 'FAILED' as const), purgeExpired: vi.fn() },
+      {
+        scope: fanOut.pass('assistant', {
+          budgetMs: ASSISTANT_INTERVAL_MS,
+          rotateInstallation: true,
+          prioritizeDue: async (ids) => ids,
+        }),
+        concurrency: 4,
+        intervalMs: ASSISTANT_INTERVAL_MS,
+        perChannelBatch: 1,
+        drainTimeoutMs: 1,
+        now: () => new Date(ms),
+        logger,
+        runDispatch: async (tenant, invoke, stop) => {
+          expect(active.has(tenant.tenantId)).toBe(false);
+          active.add(tenant.tenantId);
+          peak = Math.max(peak, active.size);
+          try {
+            if (tenant.tenantId === stalledTenant) stalledDispatchSignal = stop;
+            await turn();
+            await invoke(async () => !stop.aborted);
+          } finally {
+            active.delete(tenant.tenantId);
+          }
+        },
+      },
+    );
+    try {
+      await loop.tick();
+      expect(peak).toBe(4);
+      ms += 4_000;
+      await turn();
+      expect(active).toEqual(new Set([stalledTenant]));
+
+      ms += ASSISTANT_INTERVAL_MS;
+      await loop.tick();
+      await turn();
+      expect(claimNext.mock.calls.map(([tenant]) => tenant.tenantId)).toEqual(tenants.slice(0, 7));
+      expect(active).toEqual(new Set([stalledTenant]));
+      expect(drainStall).not.toHaveBeenCalled();
+    } finally {
+      await loop.stop();
+    }
+    expect(drainStall).toHaveBeenCalledOnce();
+    expect(active.size).toBe(0);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
   it('stays fresh while a provider call takes a minute, job after job', async () => {
     const h = harness([job(1), job(1), job(1)], 60_000);
     h.loop.start();

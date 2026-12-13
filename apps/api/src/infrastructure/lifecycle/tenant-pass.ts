@@ -50,13 +50,22 @@ export interface TenantPassReport {
   /** Tenants whose body ran (whether it succeeded or not). */
   readonly served: number;
   readonly failed: number;
-  /** Active tenants this pass did not reach before its budget ran out. */
+  /** Active tenants this pass did not serve within its time and dispatch limits. */
   readonly deferred: number;
 }
 
 export interface TenantPass {
   readonly kind: 'tenant-pass';
-  each(body: (scope: TenantContext) => Promise<void>): Promise<TenantPassReport>;
+  each(
+    body: (scope: TenantContext) => Promise<void>,
+    dispatch?: TenantPassDispatch,
+  ): Promise<TenantPassReport>;
+}
+
+interface TenantPassDispatch {
+  /** Bound starts when the body hands work off to a pool and returns immediately. */
+  readonly availableSlots: number;
+  readonly runningTenants: ReadonlySet<TenantId>;
 }
 
 /** What a per-tenant loop's `scope` option accepts. */
@@ -92,8 +101,9 @@ export function isReportedTenantFailure(error: unknown): boolean {
 export async function forEachLoopTenant(
   source: LoopTenantScope,
   body: (scope: TenantContext) => Promise<void>,
+  dispatch?: TenantPassDispatch,
 ): Promise<TenantPassReport> {
-  if (isTenantPass(source)) return source.each(body);
+  if (isTenantPass(source)) return source.each(body, dispatch);
   const scope = source();
   if (scope === null) return { served: 0, failed: 0, deferred: 0 };
   await body(scope);
@@ -153,7 +163,7 @@ export class TenantFanOut {
     let nextPassPrioritizesDue = true;
     return {
       kind: 'tenant-pass',
-      each: async (body) => {
+      each: async (body, dispatch) => {
         const primary = this.deps.installationTenantId();
         if (primary === null) {
           if (options.noTenant === 'throw') {
@@ -175,13 +185,20 @@ export class TenantFanOut {
           ...rotation.slice(start),
           ...rotation.slice(0, start),
         ];
-        const ordinaryTenants = new Set(ordinaryOrder);
+        const eligible =
+          dispatch === undefined
+            ? ordinaryOrder
+            : ordinaryOrder.filter((id) => !dispatch.runningTenants.has(id));
+        if (eligible.length === 0 && dispatch !== undefined) {
+          return { served: 0, failed: 0, deferred: ordinaryOrder.length };
+        }
+        const ordinaryTenants = new Set(eligible);
         const startedAt = this.deps.now();
         // Alternate ranked customer work with normal rotation, which guarantees a turn
         // for tenants that need housekeeping but have no eligible customer work.
         const rank = nextPassPrioritizesDue ? options.prioritizeDue : undefined;
         nextPassPrioritizesDue = !nextPassPrioritizesDue;
-        const priority = await rank?.(ordinaryOrder).catch((error: unknown) => {
+        const priority = await rank?.(eligible).catch((error: unknown) => {
           this.deps.logger.error(
             { loop: name, err: String(error) },
             'background pass could not prioritize due work',
@@ -189,15 +206,15 @@ export class TenantFanOut {
           return undefined;
         });
         const ranked = priority?.filter((id) => ordinaryTenants.has(id)) ?? [];
-        const order =
-          ranked.length === 0 ? ordinaryOrder : [...new Set([...ranked, ...ordinaryOrder])];
+        const order = ranked.length === 0 ? eligible : [...new Set([...ranked, ...eligible])];
+        const limit = Math.min(dispatch?.availableSlots ?? order.length, order.length);
         let served = 0;
         let failed = 0;
         let primaryFailed = false;
         let firstError: unknown = undefined;
         let servedOthers = 0;
         const serve = async () => {
-          while (served < order.length) {
+          while (served < limit) {
             const tenantId = order[served]!;
             // The budget is checked only once ONE other bot has been served too, so an owner's
             // pass that outlasts the budget cannot starve every hosted bot: the rotation still
@@ -228,11 +245,17 @@ export class TenantFanOut {
         };
         await Promise.all(Array.from({ length: Math.min(parallelism, order.length) }, serve));
         // The next pass starts with the first bot this one did not reach.
-        if (rotation.length > 0 && ranked.length === 0) {
-          cursor = (start + (rotateInstallation ? served : servedOthers)) % rotation.length;
+        if (rotation.length > 0) {
+          if (dispatch === undefined) {
+            if (ranked.length === 0) {
+              cursor = (start + (rotateInstallation ? served : servedOthers)) % rotation.length;
+            }
+          } else if ((rotateInstallation ? served : servedOthers) > 0) {
+            cursor = (rotation.indexOf(order[served - 1]!) + 1) % rotation.length;
+          }
         }
         if (served > 0 && (primaryFailed || failed === served)) throw firstError;
-        return { served, failed, deferred: order.length - served };
+        return { served, failed, deferred: ordinaryOrder.length - served };
       },
     };
   }

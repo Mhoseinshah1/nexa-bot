@@ -98,6 +98,8 @@ export class AssistantLoop {
   private running = false;
   private stopping = false;
   private drain = new AbortController();
+  private readonly runningTenants = new Set<TenantId>();
+  private readonly concurrency: number;
   /**
    * When the retention, the liveness proof and the handoff-rate check last ran, PER TENANT
    * (Phase 6A PR-6): one loop serves every active bot, and one bot's pass must never
@@ -139,6 +141,7 @@ export class AssistantLoop {
       readonly liveness?: Pick<SupportAssistantLiveness, 'alive'>;
       /** Phase 6A PR-6: every active tenant's pass (`TenantFanOut`), or one fixed scope. */
       readonly scope: LoopTenantScope;
+      readonly concurrency?: number;
       readonly perChannelBatch?: number;
       readonly settleExpiredBudget?: () => Promise<boolean>;
       readonly autoCloseTickets?: (scope: TenantContext) => Promise<number>;
@@ -157,6 +160,7 @@ export class AssistantLoop {
       };
     },
   ) {
+    this.concurrency = options.concurrency ?? 1;
     // Progress is recorded after every job, and one job can take its worst case: a window
     // sized to the tick cadence (6 s) reported a working assistant as dead during any real
     // provider call (PR #200 review, finding 3). Sized like the incident scheduler's.
@@ -196,8 +200,40 @@ export class AssistantLoop {
     }
   }
 
+  private async runTenant(
+    scope: TenantContext,
+    run: (stillHeld: () => Promise<boolean>) => Promise<void>,
+  ): Promise<void> {
+    if (this.options.runDispatch === undefined) await run(() => Promise.resolve(true));
+    else await this.options.runDispatch(scope, run, this.drain.signal);
+  }
+
+  private startTenant(
+    scope: TenantContext,
+    run: (stillHeld: () => Promise<boolean>) => Promise<void>,
+  ): void {
+    this.runningTenants.add(scope.tenantId);
+    // A slow provider keeps its own slot. A future tick can fill any slot released
+    // by a different tenant, and shutdown still waits for every outstanding dispatch.
+    void this.runTenant(scope, run)
+      .then(() => this.progress.record(this.options.now().getTime()))
+      .catch((error: unknown) => {
+        if (!isUnreadableSecretError(error)) {
+          this.options.logger.error(
+            { err: error, tenantId: scope.tenantId },
+            'assistant: tenant dispatch failed',
+          );
+        }
+      })
+      .finally(() => this.runningTenants.delete(scope.tenantId));
+  }
+
+  private busy(): boolean {
+    return this.running || this.runningTenants.size > 0;
+  }
+
   start(): void {
-    if (this.timer !== null || (this.stopping && this.running)) return;
+    if (this.timer !== null || (this.stopping && this.busy())) return;
     this.stopping = false;
     if (this.drain.signal.aborted) this.drain = new AbortController();
     this.progress.begin(this.options.now().getTime());
@@ -214,11 +250,11 @@ export class AssistantLoop {
       clearInterval(this.timer);
       this.timer = null;
     }
-    const deadline = this.running
+    const deadline = this.busy()
       ? setTimeout(() => this.drain.abort(), this.options.drainTimeoutMs ?? 5_000)
       : undefined;
     try {
-      while (this.running) await new Promise((resolve) => setTimeout(resolve, 10));
+      while (this.busy()) await new Promise((resolve) => setTimeout(resolve, 10));
     } finally {
       clearTimeout(deadline);
       this.progress.end();
@@ -227,7 +263,8 @@ export class AssistantLoop {
 
   /** One pass. Public so a test drives exactly one. */
   async tick(): Promise<void> {
-    if (this.running || this.stopping) return;
+    const availableSlots = this.concurrency - this.runningTenants.size;
+    if (this.running || this.stopping || availableSlots === 0) return;
     this.running = true;
     try {
       const nowMs = this.options.now().getTime();
@@ -242,7 +279,7 @@ export class AssistantLoop {
         }
       }
       // Once per tenant (Phase 6A PR-6), each its own bounded batch in its own scope.
-      const report = await forEachLoopTenant(this.options.scope, async (scope) => {
+      const processTenant = async (scope: TenantContext) => {
         if (this.stopping) return;
         const run = async (lease: () => Promise<boolean>) => {
           const interrupted = () => this.drain.signal.aborted || assistantDispatchEnded();
@@ -430,14 +467,22 @@ export class AssistantLoop {
             state.lastAliveAt = now.getTime();
           }
         };
-        if (this.options.runDispatch === undefined) await run(() => Promise.resolve(true));
-        else await this.options.runDispatch(scope, run, this.drain.signal);
-      });
-      if (report.served === 0 && !this.reportedNoScope) {
+        if (this.concurrency === 1) await this.runTenant(scope, run);
+        else this.startTenant(scope, run);
+      };
+      const report = await forEachLoopTenant(
+        this.options.scope,
+        processTenant,
+        this.concurrency === 1
+          ? undefined
+          : { availableSlots, runningTenants: this.runningTenants },
+      );
+      const noScope = report.served === 0 && report.deferred === 0;
+      if (noScope && !this.reportedNoScope) {
         this.options.logger.info({}, 'assistant: no active tenant to serve yet; idle');
         this.reportedNoScope = true;
       }
-      this.progress.record(this.options.now().getTime());
+      if (this.concurrency === 1 || noScope) this.progress.record(this.options.now().getTime());
     } catch (error: unknown) {
       if (!isUnreadableSecretError(error)) {
         this.options.logger.error({ err: error }, 'assistant pass failed');
