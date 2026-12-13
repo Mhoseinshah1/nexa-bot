@@ -2,6 +2,7 @@ import {
   supportTroubleshootingAccountSchema,
   supportTroubleshootingOperatorViewSchema,
 } from './support-troubleshooting.js';
+import { supportAiHandoffQualitySchema } from './support-ai.js';
 import { TICKET_REPLY_INTENTS } from './ticket-reply-intent.js';
 import { z } from 'zod';
 import { uuidV7Schema, type Branded } from './ids.js';
@@ -774,6 +775,19 @@ export const ticketDetailResponseSchema = z.object({
   }),
   /** TB7: the business-chat handoffs attached to this ticket, newest first. */
   escalations: z.array(ticketEscalationViewSchema),
+  /** Actual native Ticket AI handoffs, including past Ticket control epochs. */
+  nativeHandoffs: z
+    .array(
+      z.object({
+        id: z.uuid(),
+        reason: z.enum(BUSINESS_HANDOFF_WIRE_REASONS),
+        reasonDetail: businessHandoffReasonDetailSchema,
+        occurredAt: z.iso.datetime(),
+        quality: supportAiHandoffQualitySchema,
+      }),
+    )
+    .optional(),
+  handoffQualityEnabled: z.boolean().optional(),
   messages: z.array(ticketMessageViewSchema),
   customer: z.object({
     id: z.string(),

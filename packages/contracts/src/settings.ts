@@ -559,6 +559,8 @@ export const SUPPORT_AI_TECHNICAL_ROUTE_KEY = 'support.ai.technical_route_enable
 
 export const SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY = 'support.ai.screenshot_transfer_consent';
 
+export const SUPPORT_AI_HANDOFF_QUALITY_KEY = 'support.ai.handoff_quality_enabled';
+
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   'support.ai.payment_selection_enabled',
   SUPPORT_AI_SERVICE_DISPATCH_KEY,
@@ -568,6 +570,7 @@ export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
   SUPPORT_AI_BUDGET_SETTING_KEYS.month,
   SUPPORT_AI_BUDGET_SETTING_KEYS.technicalDay,
   SUPPORT_AI_TECHNICAL_ROUTE_KEY,
+  SUPPORT_AI_HANDOFF_QUALITY_KEY,
   SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   SUPPORT_AI_TROUBLESHOOTING_STATE_KEY,
@@ -1471,6 +1474,17 @@ export const SETTINGS = [
     schema: z.number().int().min(0).max(1440),
     defaultValue: 0,
     zeroMeaning: 'DISABLES',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: SUPPORT_AI_HANDOFF_QUALITY_KEY,
+    description: 'Allow operators to label support handoffs after installing compatible readers.',
+    schema: z.boolean(),
+    defaultValue: false,
+    zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     configures: null,

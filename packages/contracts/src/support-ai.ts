@@ -1275,11 +1275,45 @@ export const supportAiDraftSendRequestSchema = z.object({
   text: z.string().trim().min(1).max(4096),
 });
 
+export const SUPPORT_AI_HANDOFF_QUALITY_LABELS = [
+  'CORRECT_HANDOFF',
+  'UNNECESSARY_HANDOFF',
+] as const;
+export type SupportAiHandoffQualityLabel = (typeof SUPPORT_AI_HANDOFF_QUALITY_LABELS)[number];
+
+/** Policy-based and operational handoffs cannot be reclassified by an operator. */
+export const SUPPORT_AI_HANDOFF_QUALITY_SOURCES = [
+  'MANDATORY',
+  'BUDGET_FALLBACK',
+  'PROVIDER_FALLBACK',
+  'TRANSPORT_FALLBACK',
+  'OPERATOR',
+] as const;
+export type SupportAiHandoffQualitySource = (typeof SUPPORT_AI_HANDOFF_QUALITY_SOURCES)[number];
+export const supportAiHandoffQualitySchema = z.object({
+  source: z.enum(SUPPORT_AI_HANDOFF_QUALITY_SOURCES),
+  label: z.enum(SUPPORT_AI_HANDOFF_QUALITY_LABELS).nullable(),
+});
+export type SupportAiHandoffQuality = z.infer<typeof supportAiHandoffQualitySchema>;
+
+export const SUPPORT_AI_HANDOFF_LABEL_ERRORS = {
+  NOT_FOUND: 'support_ai.handoff_not_found',
+} as const;
+
+export const supportAiHandoffLabelRequestSchema = z.strictObject({
+  channel: z.enum(['BUSINESS', 'TICKET']),
+  label: z.enum(SUPPORT_AI_HANDOFF_QUALITY_LABELS),
+  idempotencyKey: idempotencyKeySchema,
+});
+export type SupportAiHandoffLabelRequest = z.infer<typeof supportAiHandoffLabelRequestSchema>;
+
 export const SUPPORT_AI_ASSIST_ROUTES = {
   drafts: (conversationId: string) =>
     `/business-chats/${encodeURIComponent(conversationId)}/drafts`,
   draft: (draftId: string) => `/support-ai/drafts/${encodeURIComponent(draftId)}`,
   send: (draftId: string) => `/support-ai/drafts/${encodeURIComponent(draftId)}/send`,
+  handoffLabel: (handoffId: string) =>
+    `/support-ai/handoffs/${encodeURIComponent(handoffId)}/label`,
   discard: (draftId: string) => `/support-ai/drafts/${encodeURIComponent(draftId)}/discard`,
 } as const;
 

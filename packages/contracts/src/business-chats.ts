@@ -3,7 +3,11 @@ import {
   supportTroubleshootingOperatorViewSchema,
 } from './support-troubleshooting.js';
 import { z } from 'zod';
-import { SUPPORT_AI_MODES, supportAiFailureDiagnosticSchema } from './support-ai.js';
+import {
+  SUPPORT_AI_MODES,
+  supportAiFailureDiagnosticSchema,
+  supportAiHandoffQualitySchema,
+} from './support-ai.js';
 
 /**
  * TB1 — Telegram Business connections and the classification of a business message.
@@ -892,6 +896,7 @@ export const businessEscalationViewSchema = z.object({
    * telemetry. Null for every other handoff. The customer was told nothing different.
    */
   aiFailure: supportAiFailureDiagnosticSchema.nullable(),
+  handoffQuality: supportAiHandoffQualitySchema.optional(),
 });
 export type BusinessEscalationView = z.infer<typeof businessEscalationViewSchema>;
 
@@ -906,6 +911,7 @@ export const businessChatDetailResponseSchema = z.object({
   outbound: z.array(outboundViewSchema),
   /** TB7: the conversation's handoffs, newest first. */
   escalations: z.array(businessEscalationViewSchema),
+  handoffQualityEnabled: z.boolean().optional(),
   /** Phase 4 PR-5: the support AI's stored mode, as on the list. Optional when READ. */
   aiMode: z.enum(SUPPORT_AI_MODES).optional().catch(undefined),
 });

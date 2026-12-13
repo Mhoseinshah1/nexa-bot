@@ -239,6 +239,18 @@ export const supportAnalyticsQuerySchema = reportRangeQuerySchema;
 export type SupportAnalyticsQuery = z.infer<typeof supportAnalyticsQuerySchema>;
 
 const count = z.number().int().nonnegative();
+const supportHandoffQualityCountsSchema = z.object({
+  total: count,
+  mandatoryCorrect: count,
+  budgetFallback: count,
+  providerFallback: count,
+  transportFallback: count,
+  operatorEligible: count,
+  operatorCorrect: count,
+  operatorUnnecessary: count,
+  operatorUnlabelled: count,
+});
+export type SupportHandoffQualityCounts = z.infer<typeof supportHandoffQualityCountsSchema>;
 
 export const SUPPORT_AI_BUDGET_HANDOFF_REASONS = ['LIMIT_REACHED', 'PRICE_UNVERIFIED'] as const;
 export type SupportAiBudgetHandoffReason = (typeof SUPPORT_AI_BUDGET_HANDOFF_REASONS)[number];
@@ -457,6 +469,13 @@ export const supportAnalyticsResponseSchema = z.object({
     .optional(),
   /** Business jobs created in the period, with delivered prompts and retained callbacks as of the report. */
   businessFeedback: z.object({ offered: count, positive: count, negative: count }).optional(),
+  /** Native handoffs by occurrence time. Operator coverage counts only eligible handoffs. */
+  handoffQuality: z
+    .object({
+      business: supportHandoffQualityCountsSchema,
+      ticket: supportHandoffQualityCountsSchema,
+    })
+    .optional(),
   /** Automatic jobs created in the period which handed off. Known local budget causes are counted separately. */
   budgetHandoffs: z
     .object({
