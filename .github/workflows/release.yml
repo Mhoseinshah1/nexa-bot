@@ -292,6 +292,7 @@ jobs:
           subject-name: ${{ needs.gate.outputs.image }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false
 
       # The digest is the release's identity. Printed into the job summary so a
       # human can compare what an installation reports against what was
@@ -347,12 +348,16 @@ jobs:
           GH_REPO: ${{ github.repository }}
           IMAGE: ${{ needs.publish.outputs.image }}
           DIGEST: ${{ needs.publish.outputs.digest }}
+          SHA: ${{ needs.publish.outputs.commit }}
+          SIGNER_SHA: ${{ github.workflow_sha }}
         run: |
           set -euo pipefail
+          source=()
+          if [ "$GITHUB_EVENT_NAME" = push ]; then source=(--source-digest "$SHA"); fi
           gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$GH_REPO" \
             --bundle-from-oci \
             --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
-            --deny-self-hosted-runners
+            --signer-digest "$SIGNER_SHA" --deny-self-hosted-runners "${source[@]}"
 
       # NOTE: this runs AFTER the tag is public. A failure here — a missing
       # architecture, metadata that disagrees with the release — does not
@@ -375,6 +380,11 @@ jobs:
         run: |
           set -euo pipefail
           reference="${IMAGE}@${DIGEST}"
+          tagged_digest="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}' | jq -er .digest)"
+          if [ "$tagged_digest" != "$DIGEST" ]; then
+            printf 'the OCI version tag does not resolve to the signed index digest.\n' >&2
+            exit 1
+          fi
 
           # Every architecture the installer accepts must have real bytes in
           # the published index. `SUPPORTED_ARCH` in deploy/install.sh is
@@ -486,13 +496,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.gate.outputs.tag }}
+          SHA: ${{ needs.gate.outputs.sha }}
+          SIGNER_SHA: ${{ github.workflow_sha }}
           BUNDLE: ${{ steps.attest-installer.outputs.bundle-path }}
         run: |
           set -euo pipefail
+          source=()
+          if [ "$GITHUB_EVENT_NAME" = push ]; then source=(--source-digest "$SHA"); fi
           for asset in release-assets/install.sh "release-assets/nexa-deploy-${TAG}.tar.gz"; do
             gh attestation verify "$asset" --repo "$GH_REPO" --bundle "$BUNDLE" \
               --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
-              --deny-self-hosted-runners
+              --signer-digest "$SIGNER_SHA" --deny-self-hosted-runners "${source[@]}"
           done
 
       - name: Attach the assets to the release

@@ -383,7 +383,13 @@ describe('the release workflow', () => {
     expect(steps[signature]?.run).toContain('gh attestation verify "oci://${IMAGE}@${DIGEST}"');
     expect(steps[signature]?.run).toContain('--bundle-from-oci');
     expect(steps[signature]?.run).toContain('--signer-workflow');
+    expect(steps[signature]?.run).toContain('--signer-digest "$SIGNER_SHA"');
+    expect(steps[signature]?.run).toContain('[ "$GITHUB_EVENT_NAME" = push ]');
+    expect(steps[signature]?.run).toContain('--source-digest "$SHA"');
     expect(steps[runtime]?.run).toContain('amd64:x86_64|arm64:aarch64');
+    expect(steps[runtime]?.run).toContain('imagetools inspect "${IMAGE}:${VERSION}"');
+    expect(steps[runtime]?.run).toContain("--format '{{json .Manifest}}' | jq -er .digest");
+    expect(steps[runtime]?.run).toContain('[ "$tagged_digest" != "$DIGEST" ]');
     expect(steps[runtime]?.run).toContain('platform_reference="${IMAGE}@${child}"');
     expect(steps[runtime]?.run).toContain('scripts/check-image.sh "$platform_reference"');
     const sign = workflow.jobs.publish?.steps.find(
@@ -394,6 +400,7 @@ describe('the release workflow', () => {
       'subject-name': '${{ needs.gate.outputs.image }}',
       'subject-digest': '${{ steps.build.outputs.digest }}',
       'push-to-registry': true,
+      'create-storage-record': false,
     });
   });
 
