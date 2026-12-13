@@ -14,11 +14,7 @@ import {
   sql,
   type SQL,
 } from 'drizzle-orm';
-import {
-  BUSINESS_ESCALATION_SUMMARY_MAX,
-  SERVICE_REFUND_REQUEST_ATTENTION_STATES,
-  businessOutboundButtonsSchema,
-} from '@nexa/contracts';
+import { BUSINESS_ESCALATION_SUMMARY_MAX, businessOutboundButtonsSchema } from '@nexa/contracts';
 import type {
   BusinessBotRight,
   BusinessConversationState,
@@ -41,13 +37,7 @@ import {
   businessMessages,
   businessOutboundMessages,
   customers,
-  orders,
-  payments,
-  refunds,
-  serviceRefundRequests,
-  services,
   tickets,
-  provisioningOperations,
   supportAiImageAttempts,
   telegramBusinessConnections,
   tenants,
@@ -71,8 +61,7 @@ import type {
 } from '../application/ports.js';
 import type { BusinessPhotoReference } from '../domain/telegram-business.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
-import { underReviewCondition } from '../../support-context/infrastructure/drizzle-support-context.reader.js';
-import { receiptReviewCondition } from '../../payments/infrastructure/payment-ops-queue-sql.js';
+import { hasOpenCustomerCommerce } from '../../support-context/infrastructure/customer-commerce-evidence.js';
 
 /**
  * TB2 persistence: conversations, the bounded transcript and the outbound lane, plus the one
@@ -545,42 +534,7 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
                 AND ${tickets.customerId} = ${businessConversations.customerId}
                 AND ${tickets.status} <> 'CLOSED'
             )
-            AND NOT EXISTS (
-              SELECT 1 FROM ${payments} WHERE ${payments.tenantId} = ${tenantId}
-                AND ${payments.customerId} = ${businessConversations.customerId}
-                AND (${underReviewCondition()} OR ${receiptReviewCondition()})
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM ${refunds} WHERE ${refunds.tenantId} = ${tenantId}
-                AND ${refunds.customerId} = ${businessConversations.customerId}
-                AND ${refunds.state} IN ('REQUESTED', 'AWAITING_EXTERNAL')
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM ${serviceRefundRequests} WHERE ${serviceRefundRequests.tenantId} = ${tenantId}
-                AND ${serviceRefundRequests.customerId} = ${businessConversations.customerId}
-                AND ${inArray(serviceRefundRequests.state, SERVICE_REFUND_REQUEST_ATTENTION_STATES)}
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM ${orders} WHERE ${orders.tenantId} = ${tenantId}
-                AND ${orders.customerId} = ${businessConversations.customerId}
-                AND ${orders.state} = 'PAID' AND ${orders.purpose} = 'NEW_SERVICE'
-                AND NOT EXISTS (
-                  SELECT 1 FROM ${services} WHERE ${services.tenantId} = ${tenantId}
-                    AND ${services.customerId} = ${businessConversations.customerId}
-                    AND ${services.orderId} = ${orders.id}
-                )
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM ${services} WHERE ${services.tenantId} = ${tenantId}
-                AND ${services.customerId} = ${businessConversations.customerId}
-                AND (${services.state} IN ('PENDING_PROVISION', 'UNRECONCILED') OR EXISTS (
-                  SELECT 1 FROM ${provisioningOperations}
-                  WHERE ${provisioningOperations.tenantId} = ${tenantId}
-                    AND ${provisioningOperations.serviceId} = ${services.id}
-                    AND ${provisioningOperations.state} IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')
-                    AND ${provisioningOperations.type} IN ('PROVISION', 'RENEW', 'CHANGE_LOCATION', 'ADD_TRAFFIC', 'ADD_TIME', 'ADD_DEVICES')
-                ))
-            ) THEN TRUE END`
+            AND NOT ${hasOpenCustomerCommerce(tenantId, businessConversations.customerId)} THEN TRUE END`
           : null,
         analyticsSameIssueReturn: evidence.explicitlySameIssue ? true : null,
       })

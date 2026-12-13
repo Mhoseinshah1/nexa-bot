@@ -6,15 +6,18 @@ import {
   SUPPORT_AI_SAFE_TOPICS,
   SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   SUPPORT_AI_TOOL_CALL_LIMIT,
+  TICKET_REPLY_LEXICON_VERSION,
   TONPAYS_TELEGRAM_REVIEW_ESTIMATE_SETTING_KEY,
   supportAiCallbackData,
   systemJobActor,
   type ActorContext,
+  type BotInstanceId,
   type BusinessBotRight,
   type BusinessOutboundButtons,
   type CorrelationId,
   type SupportAiConfigInput,
   type SupportAiOutcome,
+  type UserId,
 } from '@nexa/contracts';
 import { SupportTroubleshootingObserver } from '../../apps/api/src/modules/control/support-ai/application/support-troubleshooting-observer';
 import { validateImageNotes } from '../../apps/api/src/modules/control/support-ai/domain/image-notes';
@@ -52,6 +55,7 @@ import {
   DrizzleBusinessMessageRepository,
   DrizzleBusinessOutboundRepository,
 } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/drizzle-business-conversation.repository';
+import { SAME_ISSUE_RETURN_RULE } from '../../apps/api/src/modules/commerce/tickets/application/same-issue-return';
 import { DrizzleSupportContextReader } from '../../apps/api/src/modules/commerce/support-context/infrastructure/drizzle-support-context.reader';
 import { DrizzlePaymentRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-payment.repository';
 import { AudienceFixtures } from './audience-fixtures';
@@ -2629,6 +2633,107 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
         expect(rows[0]?.outcome).toBe('REOPENED');
         expect(rows[1]?.reopened_from).toBe(rows[0]?.session_key);
       }
+    },
+  );
+
+  it.each([
+    'same-issue',
+    'unrelated-first',
+    'pending-payment',
+    'open-refund',
+    'unknown-evidence',
+  ] as const)(
+    'attributes a Business return only with verified native Ticket evidence (%s)',
+    async (scenario) => {
+      const sameIssue = scenario === 'same-issue';
+      const { id, rowId, tap } = await deliveredReply();
+      expect(await tap('yes')).toBe('FEEDBACK_UP');
+      await db().execute(sql`
+        UPDATE business_messages SET sent_at = sent_at - interval '2 days' WHERE conversation_id = ${id}
+      `);
+      await db().execute(sql`
+        UPDATE business_outbound_messages SET resolved_at = resolved_at - interval '2 days',
+          feedback_at = feedback_at - interval '2 days' WHERE id = ${rowId}
+      `);
+      expect(await tap('human')).toBe('HUMAN');
+      const [escalation] = (
+        await db().execute<{ ticket_id: string; ticket_outcome: string }>(sql`
+          SELECT ticket_id, ticket_outcome FROM business_conversation_escalations WHERE conversation_id = ${id}
+        `)
+      ).rows;
+      expect(escalation?.ticket_outcome).toBe('CREATED');
+      const ticketId = escalation!.ticket_id;
+      const replyToTicket = (text: string) =>
+        ctx.container.tickets.replyByCustomer(tenantA, system(), {
+          customerId: customerId as UserId,
+          botInstanceId: BOT as BotInstanceId,
+          ticketId,
+          text,
+          file: null,
+          idempotencyKey: key('ticket-return'),
+        });
+      const window = { start: new Date(Date.now() - 7 * 86_400_000), end: new Date() };
+      const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+      const counts = async () => (await reader.read(tenantA, window)).businessOutcomes?.counts;
+      expect(await counts()).toContainEqual({ outcome: 'REOPENED', count: 0 });
+      if (scenario === 'unrelated-first') await replyToTicket('یه سوال دیگه دارم');
+      if (scenario === 'pending-payment') {
+        await payment({ state: 'PENDING', code: 'XVR23456', signalled: true });
+      }
+      if (scenario === 'open-refund') {
+        const service = await liveService();
+        const paymentId = await payment({
+          state: 'CONFIRMED',
+          orderId: service.orderId,
+          code: 'XVR23456',
+        });
+        await recordRefund(paymentId, service.orderId);
+      }
+      const returnText = 'همون مشکل دوباره برگشت';
+      if (scenario === 'unknown-evidence') {
+        // A stored rule marker can lack a separate finance observation. Insert that
+        // immutable historical shape directly.
+        await db().execute(sql`
+          INSERT INTO ticket_messages
+            (id, tenant_id, ticket_id, sender_type, body, idempotency_key, request_hash,
+             reply_intent, intent_version, intent_rule)
+          VALUES (${ctx.container.ids.uuid()}, ${SEED_IDS.tenantA}, ${ticketId}, 'CUSTOMER',
+                  ${returnText}, ${key('unobserved-ticket-return')}, 'synthetic-hash',
+                  'UNCERTAIN', ${TICKET_REPLY_LEXICON_VERSION}, ${SAME_ISSUE_RETURN_RULE})
+        `);
+      } else {
+        const returned = await replyToTicket(returnText);
+        if (scenario === 'pending-payment' || scenario === 'open-refund') {
+          expect(
+            (
+              await db().execute(
+                sql`SELECT cardinality(evidence_open) AS blockers FROM ticket_messages WHERE id = ${returned.message.id}`,
+              )
+            ).rows,
+          ).toEqual([{ blockers: 1 }]);
+        }
+      }
+      expect(await counts()).toContainEqual({ outcome: 'REOPENED', count: sameIssue ? 1 : 0 });
+      expect(await counts()).toContainEqual({ outcome: 'CONFIRMED_RESOLVED_AI', count: 0 });
+      await db().execute(sql`
+        UPDATE tenants SET display_timezone =
+          CASE WHEN extract(hour FROM now() AT TIME ZONE 'UTC') = 0 THEN 'Pacific/Auckland' ELSE 'UTC' END
+        WHERE id = ${SEED_IDS.tenantA}
+      `);
+      await ctx.container.uow.run(scopeA, (tx) => refreshSupportSessionOutcomes(scopeA, tx));
+      const result = await db().execute<{
+        session_key: string;
+        channel: 'BUSINESS' | 'TICKET';
+        reopened_from: string | null;
+      }>(sql`
+        SELECT session_key, channel, reopened_from FROM support_session_outcomes WHERE tenant_id = ${SEED_IDS.tenantA}
+      `);
+      const business = result.rows.find((row) => row.channel === 'BUSINESS');
+      const ticket = result.rows.find(
+        (row) => row.channel === 'TICKET' && row.session_key === ticketId,
+      );
+      expect(business).toBeDefined();
+      expect(ticket?.reopened_from).toBe(sameIssue ? business?.session_key : null);
     },
   );
 

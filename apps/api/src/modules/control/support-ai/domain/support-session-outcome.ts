@@ -12,6 +12,7 @@ export interface SupportSessionOutcomeSample {
   readonly pricedCalls: number;
   readonly pricedCostMicros: bigint;
   readonly reopenedFrom: string | null;
+  readonly reopenedTicketId?: string;
 }
 
 export type CollectSessionOutcomeSamples = (

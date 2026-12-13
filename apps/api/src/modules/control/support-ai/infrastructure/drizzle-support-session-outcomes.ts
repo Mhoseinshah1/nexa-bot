@@ -56,9 +56,25 @@ export async function refreshSupportSessionOutcomes(
   // stale session row. Cover an empty result with the same transactional watermark.
   await tx.tx.delete(supportSessionOutcomes).where(eq(supportSessionOutcomes.tenantId, tenant));
   const collect: CollectSessionOutcomeSamples = async (rows) => {
-    await tx.tx
-      .insert(supportSessionOutcomes)
-      .values(rows.map((row) => ({ ...row, tenantId: tenant })));
+    await tx.tx.insert(supportSessionOutcomes).values(
+      rows.map(({ reopenedTicketId: _reopenedTicketId, ...row }) => ({
+        ...row,
+        tenantId: tenant,
+      })),
+    );
+    // Tickets are written first. Only the exact native continuation gets this Business source.
+    const crossChannel = rows.flatMap(({ sessionKey, reopenedTicketId }) =>
+      reopenedTicketId === undefined ? [] : [sql`(${reopenedTicketId}::text, ${sessionKey}::text)`],
+    );
+    if (crossChannel.length > 0) {
+      await tx.tx.execute(sql`
+        UPDATE support_session_outcomes target
+        SET reopened_from = relation.source
+        FROM (VALUES ${sql.join(crossChannel, sql`, `)}) AS relation (ticket, source)
+        WHERE target.tenant_id = ${tenant}::uuid AND target.channel = 'TICKET'
+          AND target.session_key = relation.ticket AND target.reopened_from IS NULL
+      `);
+    }
   };
   await readTicketCohort(tx.tx, tenant, start, end, undefined, collect);
   await readBusinessCohort(tx.tx, tenant, start, end, undefined, collect);

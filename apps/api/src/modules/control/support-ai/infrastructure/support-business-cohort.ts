@@ -12,12 +12,14 @@ import {
 } from './support-knowledge-usage-predicate.js';
 import type { Executor } from '../../../../infrastructure/persistence/database.js';
 import type { CollectSessionOutcomeSamples } from '../domain/support-session-outcome.js';
+import { SAME_ISSUE_RETURN_RULE } from '../../../commerce/tickets/application/same-issue-return.js';
 
 type BusinessCohortRow = {
   readonly outcome: SupportTicketOutcomeClass;
   readonly count: number;
   readonly session_key: string;
   readonly reopened_from: string | null;
+  readonly reopened_ticket_id: string | null;
   readonly opened_at: string;
   readonly ended_at: string | null;
   readonly ai: boolean;
@@ -75,7 +77,7 @@ export async function readBusinessCohort(
       ? sql``
       : sql`,
       s.opening_key::text AS session_key, s.opened_at::text AS opened_at,
-      s.conversation_id, s.opening_id,
+      s.conversation_id, s.opening_id, ticket_return.id::text AS reopened_ticket_id,
       CASE WHEN s.next_opened IS NOT NULL AND s.next_opened <= transaction_timestamp()
         THEN least(s.next_opened, greatest(activity.last_customer, reply.accepted_at) +
           ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second')::text
@@ -142,6 +144,7 @@ export async function readBusinessCohort(
           AND (prior.sent_at, prior.telegram_message_id) < (s.opened_at, s.opening_id)
           AND prior.sent_at > s.opened_at - ${SUPPORT_AI_SESSION_INACTIVITY_SECONDS} * interval '1 second'
       ) THEN 'UNCLASSIFIED'
+      WHEN ticket_return.id IS NOT NULL THEN 'REOPENED'
       WHEN handoff.handoff_at IS NOT NULL AND
         (reply.accepted_at IS NULL OR reply.answered_by <> 'HUMAN' OR reply.accepted_at <= handoff.handoff_at)
         THEN CASE WHEN transaction_timestamp() - handoff.handoff_at >= interval '24 hours'
@@ -313,6 +316,48 @@ export async function readBusinessCohort(
                  AND reply.feedback_at < cutoff.until THEN reply.feedback_at
              END AS evidence_at
     ) confirmation
+    LEFT JOIN LATERAL (
+      -- A freshly created Ticket must continue this Business handoff. A generic later Ticket
+      -- by the same person or an opportunistically linked active Ticket has no issue proof.
+      SELECT t.id FROM business_conversation_escalations e
+      JOIN business_conversations c ON c.tenant_id = e.tenant_id AND c.id = e.conversation_id
+      JOIN customers customer ON customer.tenant_id = c.tenant_id AND customer.id = c.customer_id
+        AND customer.telegram_user_id = c.peer_telegram_user_id
+      JOIN tickets t ON t.tenant_id = e.tenant_id AND t.id = e.ticket_id
+        AND t.customer_id = c.customer_id AND t.bot_instance_id = c.bot_instance_id
+        AND t.origin = 'BUSINESS_CHAT' AND t.created_at = e.created_at
+        AND t.opening_key = 'business-conversation:' || c.id::text || ':escalation:' || e.control_epoch::text
+      CROSS JOIN LATERAL (
+        SELECT m.created_at, m.intent_rule, m.evidence_open FROM ticket_messages m
+        WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id AND m.sender_type = 'CUSTOMER'
+        ORDER BY m.seq LIMIT 1
+      ) first_reply
+      WHERE e.tenant_id = ${tenantId}::uuid AND e.conversation_id = s.conversation_id
+        AND e.control_epoch::bigint = s.analytics_control_epoch::bigint + 1
+        AND e.ticket_outcome = 'CREATED' AND e.reason = 'HUMAN_REQUESTED'
+        AND e.created_at = handoff.handoff_at AND e.created_at > confirmation.evidence_at
+        AND activity.last_customer <= confirmation.evidence_at
+        AND reply.accepted_feedback IS DISTINCT FROM 'DOWN'
+        AND first_reply.created_at >= e.created_at
+        AND first_reply.created_at <= least(transaction_timestamp(), confirmation.evidence_at +
+          ${observationHours} * interval '1 hour')
+        AND first_reply.intent_rule = ${SAME_ISSUE_RETURN_RULE}
+        AND cardinality(first_reply.evidence_open) = 0
+        AND NOT EXISTS (
+          SELECT 1 FROM business_messages intervening
+          WHERE intervening.tenant_id = e.tenant_id AND intervening.conversation_id = e.conversation_id
+            AND intervening.origin IN ('INBOUND', 'HUMAN', 'OTHER_BOT')
+            AND intervening.sent_at > confirmation.evidence_at
+            AND intervening.sent_at <= first_reply.created_at
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM business_outbound_messages intervening
+          WHERE intervening.tenant_id = e.tenant_id AND intervening.conversation_id = e.conversation_id
+            AND intervening.origin IN ('OPERATOR', 'ASSIST', 'AUTO') AND intervening.state = 'DELIVERED'
+            AND intervening.resolved_at > confirmation.evidence_at
+            AND intervening.resolved_at <= first_reply.created_at
+        )
+    ) ticket_return ON true
     ${costs}
     WHERE ${membership}
     )
@@ -322,6 +367,7 @@ export async function readBusinessCohort(
         : sql`
           SELECT *, 1::int AS count,
             CASE WHEN lag(outcome) OVER session_order = 'REOPENED'
+              AND lag(reopened_ticket_id) OVER session_order IS NULL
               THEN lag(session_key) OVER session_order END AS reopened_from
           FROM classified
           WINDOW session_order AS (PARTITION BY conversation_id ORDER BY opened_at, opening_id)`
@@ -344,6 +390,9 @@ export async function readBusinessCohort(
           pricedCalls: row.priced_calls,
           pricedCostMicros: BigInt(row.priced_cost),
           reopenedFrom: row.reopened_from,
+          ...(row.outcome !== 'REOPENED' || row.reopened_ticket_id === null
+            ? {}
+            : { reopenedTicketId: row.reopened_ticket_id }),
         })),
       );
     }

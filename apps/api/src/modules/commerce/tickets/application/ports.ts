@@ -491,10 +491,12 @@ export interface TicketCategoryRepository {
 }
 
 /**
- * Whether a service, order or payment is this customer's own — the one question linking
- * context asks. A narrow reader, so the ticket module cannot reach anything else about them.
+ * Scoped ownership and financial facts used by Ticket mutations. The port provides proof
+ * without exposing payment details.
  */
 export interface TicketContextReader {
+  /** Whether scoped commerce still needs investigation before attributing a return. */
+  hasOpenCommerceWork(scope: TenantContext, customerId: UserId, tx: unknown): Promise<boolean>;
   /** A verified scoped purchase delivery with no active review or refund. */
   hasDeliveredPurchase(scope: TenantContext, ticket: TicketRecord, tx: unknown): Promise<boolean>;
   ownerOf(

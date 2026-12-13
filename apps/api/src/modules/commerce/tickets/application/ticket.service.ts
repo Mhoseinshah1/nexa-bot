@@ -88,7 +88,7 @@ import type {
   TicketRepository,
   TicketSupportAiHooks,
 } from './ports.js';
-import { classifyNativeTicketReply } from './same-issue-return.js';
+import { classifyNativeTicketReply, SAME_ISSUE_RETURN_RULE } from './same-issue-return.js';
 import { TICKETS_VIEW_PERMISSION } from './ticket-category.service.js';
 import { routeTicketReply, ticketMayAutoClose } from './ticket-intent-routing.js';
 
@@ -1815,7 +1815,16 @@ export class TicketService {
         ? null
         : await this.routeCustomerReply(scope, tx, ticket, intent.intent, now);
     const next = routing?.result.next ?? defaultNext;
-    const routingEvidence = routing?.evidence ?? input.checkedAiEvidence;
+    let routingEvidence = routing?.evidence ?? input.checkedAiEvidence;
+    if (
+      ticket.source === 'NEXA' &&
+      ticket.origin === 'BUSINESS_CHAT' &&
+      intent?.rule === SAME_ISSUE_RETURN_RULE
+    ) {
+      routingEvidence = (await this.deps.context.hasOpenCommerceWork(scope, ticket.customerId, tx))
+        ? ['FINANCIAL_EVIDENCE_UNKNOWN']
+        : [];
+    }
     const message = await this.deps.tickets.insertMessage(
       scope,
       {

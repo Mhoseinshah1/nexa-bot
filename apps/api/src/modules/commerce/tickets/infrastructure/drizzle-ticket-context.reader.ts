@@ -12,12 +12,13 @@ import {
   services,
 } from '../../../../infrastructure/persistence/schema.js';
 import type { TicketContextReader, TicketRecord } from '../application/ports.js';
+import { hasOpenCustomerCommerce } from '../../support-context/infrastructure/customer-commerce-evidence.js';
 import { underReviewCondition } from '../../support-context/infrastructure/drizzle-support-context.reader.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 /**
- * Who owns a service, an order or a payment — the one question linking a ticket's context
- * asks, and nothing else. Tenant-scoped: another tenant's id is "no owner".
+ * Tenant-scoped commerce proofs for Ticket operations. An identifier from another tenant
+ * has no owner in scope.
  */
 @ScopeBound()
 export class DrizzleTicketContextReader implements TicketContextReader {
@@ -25,6 +26,19 @@ export class DrizzleTicketContextReader implements TicketContextReader {
 
   private exec(tx?: unknown): Executor {
     return (tx as TransactionScope | undefined)?.tx ?? this.db;
+  }
+
+  async hasOpenCommerceWork(
+    scope: TenantContext,
+    customerId: UserId,
+    tx: unknown,
+  ): Promise<boolean> {
+    const [row] = (
+      await this.exec(tx).execute<{ open: boolean }>(sql`
+        SELECT ${hasOpenCustomerCommerce(requireTenantId(scope), customerId)} AS open
+      `)
+    ).rows;
+    return row?.open !== false;
   }
 
   async hasDeliveredPurchase(
