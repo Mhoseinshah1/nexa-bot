@@ -1767,24 +1767,30 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     expect(await autoRows(first.conversationId)).toEqual([]);
   });
 
-  it('an AUTO job replaced during its provider call records no image outcome (TB6 review, S1)', async () => {
-    await configure({ visionEnabled: true });
-    const first = await record(photo());
-    duringCall = async () => {
-      duringCall = null;
-      await record(message({ text: 'اینترنتم وصل نمی‌شود' }));
-    };
-    await tick();
-    const [replaced, replacement] = await autoJobs(first.conversationId);
-    expect(replaced).toMatchObject({ state: 'DISCARDED', outcome: 'dropped_coalesced' });
-    expect(replacement).toMatchObject({ state: 'SENT' });
-    // Its own transition never happened, so its telemetry was never written; only the
-    // replacement, which answered with the same photo in view, recorded a row.
-    const rows = await db().execute(
-      sql`SELECT job_id, outcome FROM support_ai_image_outcomes ORDER BY created_at, id`,
-    );
-    expect(rows.rows).toEqual([{ job_id: replacement!.id, outcome: 'PROCESSED' }]);
-  });
+  it.each([
+    { followUp: 'اینترنتم وصل نمی‌شود', outcome: 'SKIPPED', imagesSent: 0 },
+    { followUp: 'همون عکس رو دوباره ببین', outcome: 'PROCESSED', imagesSent: 1 },
+  ])(
+    'only the replacement of an AUTO job records a $outcome image outcome (TB6 review, S1)',
+    async ({ followUp, outcome, imagesSent }) => {
+      await configure({ visionEnabled: true });
+      const first = await record({ ...photo(), sentAt: new Date(Date.now() - 2_000) });
+      duringCall = async () => {
+        duringCall = null;
+        await record(message({ text: followUp }));
+      };
+      await tick();
+      const [replaced, replacement] = await autoJobs(first.conversationId);
+      expect(replaced).toMatchObject({ state: 'DISCARDED', outcome: 'dropped_coalesced' });
+      expect(replacement).toMatchObject({ state: 'SENT' });
+      expect(visionCalls).toEqual([1, imagesSent]);
+      // Only the replacement transitioned, so only its telemetry was written.
+      const rows = await db().execute(
+        sql`SELECT job_id, outcome FROM support_ai_image_outcomes ORDER BY created_at, id`,
+      );
+      expect(rows.rows).toEqual([{ job_id: replacement!.id, outcome }]);
+    },
+  );
 
   // --- the handoff: one ticket, linked on repeat, and a signal -----------------------------
 
