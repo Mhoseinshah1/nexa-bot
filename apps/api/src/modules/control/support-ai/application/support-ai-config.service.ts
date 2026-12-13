@@ -156,6 +156,7 @@ export interface SupportAiConfigServiceDeps {
   readonly runs: Pick<DrizzleSupportAiRunRecorder, 'record' | 'usage'>;
   readonly capacity?: Pick<SupportAiAttemptCapacity, 'run'>;
   readonly budget?: Pick<SupportAiRuntimeBudget, 'run'>;
+  readonly generationBudget?: Pick<SupportAiRuntimeBudget, 'generationReadiness'>;
   readonly adapters: ReadonlyMap<SupportAiProvider, SupportAiAdapter>;
   readonly guard: PermissionGuard;
   readonly uow: UnitOfWork<TransactionScope>;
@@ -203,6 +204,17 @@ export class SupportAiConfigService {
     const now = this.deps.clock.now();
     const byProvider = new Map(states.map((state) => [state.provider, state]));
     const primary = stored.config.primary;
+    const budget = this.deps.generationBudget;
+    const generationBudgetReadiness =
+      budget === undefined
+        ? undefined
+        : await Promise.all(
+            [primary, ...stored.config.fallbacks].flatMap((step) =>
+              step === null
+                ? []
+                : [budget.generationReadiness(scope, step).then((status) => ({ ...step, status }))],
+            ),
+          );
     const credential = primary === null ? undefined : byProvider.get(primary.provider);
     const capability =
       primary === null ? undefined : this.deps.adapters.get(primary.provider)?.capabilities;
@@ -253,6 +265,7 @@ export class SupportAiConfigService {
       ) as SupportAiConfigResponse['capabilities'],
       customerImageTransferAvailable: this.deps.reviewedImageEgressEnabled === true,
       customerImageReviewReady,
+      ...(generationBudgetReadiness === undefined ? {} : { generationBudgetReadiness }),
       chainUnavailable,
     };
   }

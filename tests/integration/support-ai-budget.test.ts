@@ -147,13 +147,16 @@ describe('Support AI cost reservations', () => {
       ),
     ).toEqual({ kind: 'PRICE_MISSING' });
     expect(await run()).toEqual({ kind: 'PRICE_MISSING' });
+    expect(await budget.generationReadiness(tenantA, step)).toBe('PRICE_UNVERIFIED');
     expect(calls).toBe(0);
     await insertPrice();
+    expect(await budget.generationReadiness(tenantA, step)).toBe('READY');
     expect(await budget.reviewedImageReady(tenantA, step)).toBe(true);
     expect(await budget.reviewedImageReady(tenantA, { ...step, model: 'gpt-unreviewed' })).toBe(
       false,
     );
     await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.day, 0);
+    expect(await budget.generationReadiness(tenantA, step)).toBe('BUDGET_UNAVAILABLE');
     expect(await budget.reviewedImageReady(tenantA, step)).toBe(false);
     await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.day, 10_000);
     expect(

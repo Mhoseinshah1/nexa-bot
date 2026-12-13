@@ -5,6 +5,7 @@ import {
   type Clock,
   type IdGenerator,
   type ScopeContext,
+  type SupportAiGenerationBudgetStatus,
   type SupportAiOutcome,
   type SupportAiProviderStep,
   type TenantId,
@@ -77,7 +78,16 @@ function includesTechnicalLongPromptRate(rate: ProviderPriceRates): boolean {
   );
 }
 
-/** Production and opt-in private installations only spend against locked current settings. */
+function verifiedGenerationRate(step: SupportAiProviderStep, rate: ProviderPriceRates): boolean {
+  return (
+    positivePromptRates(rate) &&
+    (step.model === SUPPORT_AI_TECHNICAL_OPENAI_MODEL
+      ? includesTechnicalLongPromptRate(rate)
+      : rate.longPrompt === null)
+  );
+}
+
+/** Metered generation spends against locked current settings. */
 export class SupportAiRuntimeBudget {
   constructor(
     private readonly deps: {
@@ -95,29 +105,34 @@ export class SupportAiRuntimeBudget {
   ) {}
 
   async reviewedImageReady(scope: ScopeContext, step: SupportAiProviderStep): Promise<boolean> {
-    if (isSystemContext(scope) || !supportsReviewedImageBudget(step)) return false;
+    return (
+      supportsReviewedImageBudget(step) && (await this.generationReadiness(scope, step)) === 'READY'
+    );
+  }
+
+  async generationReadiness(
+    scope: ScopeContext,
+    step: SupportAiProviderStep,
+  ): Promise<SupportAiGenerationBudgetStatus> {
+    if (isSystemContext(scope)) return 'BUDGET_UNAVAILABLE';
+    const ceiling = step.provider === 'OPENAI' ? ceilingByModel.get(step.model) : undefined;
+    if (ceiling === undefined) return 'MODEL_UNVERIFIED';
     const installationId = this.deps.installation();
-    const ceiling = ceilingByModel.get(step.model);
-    if (installationId === null || ceiling === undefined) return false;
+    if (installationId === null) return 'BUDGET_UNAVAILABLE';
     const now = this.deps.clock.now();
     const [root, tenant, price] = await Promise.all([
       this.deps.policy.installationPolicy(installationId),
       this.deps.tenants.findById(scope.tenantId),
       this.deps.prices.runtimeBudgetPrice(scope, step, now),
     ]);
-    if (
-      root?.status !== 'ACTIVE' ||
-      tenant?.status !== 'ACTIVE' ||
-      price === null ||
-      price.rate.longPrompt !== null ||
-      !positivePromptRates(price.rate)
-    )
-      return false;
+    if (root?.status !== 'ACTIVE' || tenant?.status !== 'ACTIVE') return 'BUDGET_UNAVAILABLE';
+    if (price === null || !verifiedGenerationRate(step, price.rate)) return 'PRICE_UNVERIFIED';
     const reserve = estimateAttemptReservationMicros(ceiling, price.rate);
-    return (
-      reserve !== null &&
-      (await this.deps.policy.reviewedImageCapsReady?.(scope, installationId, reserve)) === true
-    );
+    if (reserve === null) return 'PRICE_UNVERIFIED';
+    return (await this.deps.policy.reviewedImageCapsReady?.(scope, installationId, reserve)) ===
+      true
+      ? 'READY'
+      : 'BUDGET_UNAVAILABLE';
   }
 
   technicalRoutingEnabled(scope: ScopeContext): Promise<boolean> {

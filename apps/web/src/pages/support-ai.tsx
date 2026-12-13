@@ -240,6 +240,8 @@ export function SupportAiPage({
     enabled: !denied,
   });
   const data = denied ? undefined : config.data;
+  const blockedGeneration =
+    data?.generationBudgetReadiness?.filter(({ status }) => status !== 'READY') ?? [];
   return (
     <>
       <PageHead
@@ -260,6 +262,22 @@ export function SupportAiPage({
             {data.chainUnavailable && (
               <Banner tone="danger" title={t('web.sai_chain_unavailable')}>
                 <p>{t('web.sai_chain_unavailable_hint')}</p>
+              </Banner>
+            )}
+            {blockedGeneration.length > 0 && (
+              <Banner tone="warn" title={t('web.sai_generation_budget_preflight')}>
+                <ul>
+                  {blockedGeneration.map(({ provider, model, status }) => (
+                    <li key={`${provider}/${model}`}>
+                      <bdi>{`${provider} · ${model}`}</bdi>{' '}
+                      {status === 'MODEL_UNVERIFIED'
+                        ? t('web.sai_generation_budget_model')
+                        : status === 'PRICE_UNVERIFIED'
+                          ? t('web.sai_generation_budget_price')
+                          : t('web.sai_generation_budget_limits')}
+                    </li>
+                  ))}
+                </ul>
               </Banner>
             )}
             {/* Cards side by side at one height, row by row (the configuration beside what it

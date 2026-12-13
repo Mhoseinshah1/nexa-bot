@@ -67,6 +67,11 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sai_model': 'شناسهٔ مدل',
   'web.sai_vision': 'درخواست بررسی تصویر مشتری',
   'web.sai_vision_unavailable': 'ارسال تصاویر مشتری به ارائه‌دهندهٔ هوش مصنوعی غیرفعال است.',
+  'web.sai_generation_budget_preflight': 'آمادگی بودجهٔ تولید پاسخ',
+  'web.sai_generation_budget_model': 'نسخه‌ای با سقف هزینهٔ تأییدشده انتخاب کنید.',
+  'web.sai_generation_budget_price': 'مالک باید تعرفهٔ معتبر همین مدل را ثبت کند.',
+  'web.sai_generation_budget_limits':
+    'سقف‌های روزانه و ماهانهٔ نصب و حساب را بررسی کنید و از فعال بودن بودجه مطمئن شوید.',
   'web.sai_vision_review_not_ready':
     'بازبینی تصویر هنوز آماده نیست. پس از ذخیره، حالت پاسخ خودکار امن، رضایت مشتری، مدل و سقف‌های هزینه را بررسی کنید.',
   // Hotfix: the automatic-reply allowlist and confidence floor on «دستیار هوشمند پشتیبانی».
