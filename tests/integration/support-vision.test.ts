@@ -3,8 +3,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_DEFAULT_CONFIG,
+  SUPPORT_AI_DECISION_JSON_SCHEMA,
+  SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   systemJobActor,
   type ActorContext,
+  type AdminId,
+  type AdminSessionId,
   type BusinessBotRight,
   type CorrelationId,
   type SupportAiOutcome,
@@ -26,6 +30,18 @@ import {
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
 import { encodeRgbPng } from '../../apps/api/src/infrastructure/qr/png-codec';
 import { TelegramSupportImageSource } from '../../apps/api/src/modules/control/support-ai/infrastructure/telegram-support-image-source';
+import { DrizzleSupportImageReviewRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-image-review.repository';
+import { SupportImageReviewService } from '../../apps/api/src/modules/control/support-ai/application/support-image-review.service';
+import {
+  ReviewedSupportMediaAuthority,
+  type ReviewedImageGrant,
+} from '../../apps/api/src/modules/control/support-ai/application/reviewed-support-media';
+import { SupportAiBudgetAttemptService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget-attempt.service';
+import {
+  prepareProviderAttempt,
+  PROVIDER_EGRESS_BLOCKED,
+} from '../../apps/api/src/modules/control/support-ai/application/provider-text-attempt';
+import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
 import { SUPPORT_AI_IMAGE_UNSEEN_MARKER } from '../../apps/api/src/modules/control/support-ai/domain/prompt';
 import {
   DrizzleBusinessConversationRepository,
@@ -33,6 +49,7 @@ import {
   DrizzleBusinessOutboundRepository,
 } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/drizzle-business-conversation.repository';
 import type { ParsedBusinessMessage } from '../../apps/api/src/modules/commerce/business-chats/domain/telegram-business';
+import { AudienceFixtures } from './audience-fixtures';
 import {
   SEED_IDS,
   adminActorFor,
@@ -169,7 +186,11 @@ describe('Vision in Assist Mode (TB6)', () => {
     base = `http://127.0.0.1:${String(address.port)}`;
   });
 
-  async function configure(steps: SupportAiProviderStep[], visionEnabled = true) {
+  async function configure(
+    steps: SupportAiProviderStep[],
+    visionEnabled = true,
+    mode: 'ASSIST_ONLY' | 'AUTO_REPLY_SAFE' = 'ASSIST_ONLY',
+  ) {
     const configs = new DrizzleSupportAiConfigRepository(ctx.container.database.db);
     const { version } = await configs.get(scopeA);
     await ctx.container.supportAiConfig.update(tenantA, owner, {
@@ -177,8 +198,9 @@ describe('Vision in Assist Mode (TB6)', () => {
       expectedVersion: version === 0 ? null : version,
       config: {
         ...SUPPORT_AI_DEFAULT_CONFIG,
-        mode: 'ASSIST_ONLY',
+        mode,
         visionEnabled,
+        ...(mode === 'AUTO_REPLY_SAFE' ? { autoTopics: ['CONNECTION_TROUBLESHOOTING'] } : {}),
         primary: steps[0] ?? null,
         fallbacks: steps.slice(1),
       },
@@ -390,6 +412,279 @@ describe('Vision in Assist Mode (TB6)', () => {
 
   const allImages = (r: Recording) =>
     r.seen.flatMap((request) => request.messages.flatMap((m) => m.images ?? []));
+
+  it.each(['BUSINESS', 'TICKET'] as const)(
+    'locks review to the owner, current consent and exact normalized %s source',
+    async (channel) => {
+      const c = ctx.container;
+      const step = { provider: 'OPENAI', model: 'gpt-4.1-2025-04-14' } as const;
+      await configure([step], true, 'AUTO_REPLY_SAFE');
+      const consent = (value: boolean, version: number | null) =>
+        c.settingsService.set(tenantA, owner, {
+          key: SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+          value,
+          expectedVersion: version,
+          idempotencyKey: key('consent'),
+        });
+      const current = await c.settingsService.get(
+        tenantA,
+        owner,
+        SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+      );
+      await consent(true, current.version);
+      const customerId = await new AudienceFixtures(ctx, SEED_IDS.tenantA).customer({
+        telegramUserId: '7000001',
+      });
+      let threadId: string;
+      let messageId: string;
+      if (channel === 'BUSINESS') {
+        const recorded = await say(scopeA, BOT_A, { fileId: 'photo-png' });
+        threadId = recorded.conversationId;
+        messageId = recorded.messageId;
+        await c.database.db.execute(sql`
+          UPDATE business_conversations SET state = 'AI_ACTIVE', customer_id = ${customerId}
+          WHERE id = ${threadId}
+        `);
+        await c.database.db.execute(sql`
+          INSERT INTO support_ai_image_attempts (tenant_id, message_id, control_epoch)
+          SELECT tenant_id, ${messageId}::uuid, control_epoch FROM business_conversations
+          WHERE id = ${threadId} ON CONFLICT DO NOTHING
+        `);
+      } else {
+        await c.ticketCategories.ensureSeeded(tenantA);
+        const category = (await c.ticketCategories.activeForCustomer(tenantA))[0]!;
+        const opened = await c.tickets.openByCustomer(tenantA, system(), {
+          customerId: customerId as never,
+          botInstanceId: BOT_A as never,
+          categoryId: category.id,
+          text: 'خطای برنامه',
+          file: {
+            kind: 'PHOTO',
+            fileId: 'photo-png',
+            fileUniqueId: 'u-photo-png',
+            mimeType: 'image/png',
+            fileName: null,
+            fileSize: BigInt(PNG.length),
+          },
+          idempotencyKey: key('ticket'),
+        });
+        threadId = opened.ticket.id;
+        messageId = opened.message.id;
+      }
+      const authenticated = async (actor: ActorContext) => {
+        const issuedAt = c.clock.now();
+        const id = c.ids.uuid() as AdminSessionId;
+        await c.sessions.create(tenantA, {
+          id,
+          adminId: actor.id as AdminId,
+          tokenHash: `synthetic-review-session-${id}`,
+          issuedAt,
+          expiresAt: new Date(issuedAt.getTime() + 60_000),
+          ip: null,
+          userAgent: null,
+        });
+        return { ...actor, sessionId: id };
+      };
+      const reviewer = await authenticated(owner);
+      const nonOwner = await authenticated(operator);
+      let bytes = PNG;
+      const loadForReview = vi.fn(async () => ({
+        outcome: 'LOADED' as const,
+        image: { mediaType: 'image/png' as const, base64: bytes.toString('base64') },
+        byteSize: bytes.length,
+      }));
+      const store = new DrizzleSupportImageReviewRepository(ctx.applicationDatabase.db);
+      const review = new SupportImageReviewService({
+        enabled: () => true,
+        configs: new DrizzleSupportAiConfigRepository(ctx.applicationDatabase.db),
+        settings: c.settingsResolver,
+        store,
+        images: { loadForReview },
+        scopeActivity: c.tenants,
+        ownerRoles: (scope, adminId, tx) => c.admins.roleKeysFor(scope, adminId, tx),
+        guard: c.guard,
+        uow: c.uow,
+        audit: c.audit,
+        opsLog: c.opsLogWriter,
+        sessions: c.sessions,
+        idempotency: c.idempotency,
+        clock: c.clock,
+        ids: c.ids,
+      });
+      const lookup = { channel, threadId, messageId };
+      const input = { ...lookup, idempotencyKey: key('preview') };
+      const inScope = <T>(callback: () => Promise<T>) => withDatabaseScope(scopeA, callback);
+      await expect(
+        inScope(() => c.supportImageReview.preview(scopeA, reviewer, input)),
+      ).rejects.toThrow();
+      await expect(inScope(() => review.preview(scopeA, nonOwner, input))).rejects.toThrow();
+      expect(await inScope(() => review.loadApproved(scopeA, lookup))).toBeNull();
+      expect(loadForReview).not.toHaveBeenCalled();
+      const preview = await inScope(() => review.preview(scopeA, reviewer, input));
+      expect(preview.bytes).toEqual(PNG);
+      const approval = {
+        confirmed: true,
+        sha256: preview.sha256,
+        idempotencyKey: key('approve'),
+      } as const;
+      const approve = (actor = reviewer, body = approval) =>
+        inScope(() => review.approve(scopeA, actor, preview.reviewId, body));
+      await expect(approve(nonOwner)).rejects.toThrow();
+      await expect(approve(reviewer, { ...approval, sha256: '0'.repeat(64) })).rejects.toThrow();
+      expect(await approve()).toMatchObject({ approvedAt: expect.any(String) });
+      expect(await inScope(() => review.loadApproved(scopeA, lookup))).toMatchObject({
+        source: { channel, threadId, messageId, customerId, botInstanceId: BOT_A },
+        image: { base64: PNG.toString('base64') },
+      });
+      bytes = Buffer.from(encodeRgbPng({ width: 3, height: 3, rgb: Buffer.alloc(27, 128) }));
+      expect(await inScope(() => review.loadApproved(scopeA, lookup))).toBeNull();
+      bytes = PNG;
+      const selected = await inScope(() => review.loadApproved(scopeA, lookup));
+      if (selected === null) throw new Error('Expected the approved fixture image.');
+      const policy = await inScope(() => review.policy(scopeA));
+      if (policy === null) throw new Error('Expected the fixture consent and provider policy.');
+      const now = c.clock.now();
+      const leaseUntil = new Date(now.getTime() + 30_000);
+      const jobId = c.ids.uuid();
+      const attemptId = c.ids.uuid();
+      const priceId = c.ids.uuid();
+      if (channel === 'BUSINESS') {
+        await c.database.db.execute(sql`
+          DELETE FROM support_ai_jobs WHERE conversation_id = ${threadId}
+        `);
+        await c.database.db.execute(sql`
+          INSERT INTO support_ai_jobs
+            (id, tenant_id, kind, conversation_id, idempotency_key, due_at, claimed_until,
+             trigger_telegram_message_id, trigger_content_version, control_epoch, created_at, updated_at)
+          SELECT ${jobId}::uuid, tenant_id, 'AUTO_DECISION', conversation_id, ${key('job')},
+            NOW(), ${leaseUntil.toISOString()}::timestamptz, telegram_message_id,
+            content_version, ${selected.source.controlEpoch}, NOW(), NOW()
+          FROM business_messages WHERE id = ${messageId}
+        `);
+      } else {
+        await c.database.db.execute(sql`
+          DELETE FROM support_ai_ticket_jobs WHERE ticket_id = ${threadId}
+        `);
+        await c.database.db.execute(sql`
+          INSERT INTO support_ai_ticket_jobs
+            (id, tenant_id, ticket_id, trigger_message_id, epoch, idempotency_key,
+             due_at, claimed_until, created_at, updated_at)
+          VALUES (${jobId}, ${SEED_IDS.tenantA}, ${threadId}, ${messageId}, ${selected.source.controlEpoch},
+            ${key('job')}, NOW(), ${leaseUntil.toISOString()}::timestamptz, NOW(), NOW())
+        `);
+      }
+      const beginEgress = vi.fn(() => true);
+      const settle = vi.fn(async () => ({ chargedMicros: 2n, overageMicros: 0n }));
+      const billing = new SupportAiBudgetAttemptService(
+        {
+          admitAttempt: async () => ({
+            kind: 'RESERVED',
+            beginEgress,
+            abandonBeforeEgress: async () => {},
+          }),
+          settle,
+        },
+        c.clock,
+      );
+      const authority = new ReviewedSupportMediaAuthority(store, c.clock);
+      const provider = recordingAdapter('OPENAI', true);
+      if (provider.next.outcome !== 'OK') throw new Error('Expected a synthetic provider result.');
+      provider.next = { ...provider.next, model: step.model };
+      const dispatch = prepareProviderAttempt(
+        provider.adapter,
+        { apiKey: 'fixture-only', region: null },
+        {
+          model: step.model,
+          system: 'Review the synthetic test image.',
+          messages: [{ role: 'user', text: 'synthetic image', images: [selected.image] }],
+          timeoutMs: 1_000,
+          maxOutputTokens: 10,
+          schemaName: 'support_decision',
+          jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
+        },
+        'reviewed-runtime',
+      );
+      if (dispatch === null) throw new Error('Expected synthetic dispatch preparation.');
+      let grant: ReviewedImageGrant | null = null;
+      const invocation = await billing.run(
+        scopeA,
+        {
+          attemptId,
+          leaseUntil,
+          reviewedMedia: step,
+          quote: {
+            priceId,
+            verifiedResponseModels: [step.model],
+            installationLocalDay: '2026-12-13',
+            tenantLocalDay: '2026-12-13',
+            initialCaps: {
+              installationDay: 1_000n,
+              installationMonth: null,
+              tenantDay: 1_000n,
+              tenantMonth: null,
+            },
+            rate: {
+              inputMicrosPerMillion: 1_000_000n,
+              outputMicrosPerMillion: 1_000_000n,
+              cachedInputMicrosPerMillion: null,
+              cacheWriteMicrosPerMillion: null,
+              cacheWriteFiveMinuteMicrosPerMillion: null,
+              cacheWriteOneHourMicrosPerMillion: null,
+              longPrompt: null,
+            },
+            ceiling: { kind: 'generation', inputTokens: 100, outputTokens: 25, cacheWrite: 'NONE' },
+          },
+          authorizeEgress: async (attempt) => {
+            if (attempt === undefined) return false;
+            const authorize = (id: string) =>
+              inScope(() =>
+                c.uow.run(scopeA, (tx) =>
+                  authority.authorize(
+                    scopeA,
+                    { ...policy, attempt, jobId: id, selections: [selected] },
+                    tx,
+                  ),
+                ),
+              );
+            expect(await authorize(c.ids.uuid())).toBeNull();
+            grant = await authorize(jobId);
+            expect(await authorize(jobId)).toBeNull();
+            return grant !== null;
+          },
+        },
+        async () => {
+          const answer = await dispatch(undefined, undefined, grant ?? undefined);
+          expect(await dispatch(undefined, undefined, grant ?? undefined)).toEqual(
+            PROVIDER_EGRESS_BLOCKED,
+          );
+          return answer;
+        },
+      );
+      expect(invocation.kind).toBe('COMPLETED');
+      expect(beginEgress).toHaveBeenCalledOnce();
+      expect(settle).toHaveBeenCalledOnce();
+      expect(allImages(provider)).toEqual([selected.image]);
+      const spent = await c.database.db.execute(sql`
+        SELECT attempt_id, price_id, job_id, spend_count FROM support_ai_image_reviews
+        WHERE review_id = ${preview.reviewId}
+      `);
+      expect(spent.rows).toEqual([
+        { attempt_id: attemptId, price_id: priceId, job_id: jobId, spend_count: 1 },
+      ]);
+      expect(await inScope(() => review.loadApproved(scopeA, lookup))).toBeNull();
+      const saved = await c.settingsService.get(
+        tenantA,
+        owner,
+        SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+      );
+      const calls = loadForReview.mock.calls.length;
+      await consent(false, saved.version);
+      expect(await inScope(() => review.loadApproved(scopeA, lookup))).toBeNull();
+      expect(loadForReview).toHaveBeenCalledTimes(calls);
+      expect(requests).toEqual([]);
+      expect(adapters.OPENAI.seen).toEqual([]);
+    },
+  );
 
   it('stores the photo as a reference only, on a PHOTO row', async () => {
     ({ conversationId } = await say(scopeA, BOT_A, { fileId: 'photo-ok', text: 'کپشن' }));
