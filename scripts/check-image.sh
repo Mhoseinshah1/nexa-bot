@@ -219,6 +219,12 @@ for asset in "${HOST_ASSETS[@]}"; do
 done
 [ -z "$missing" ] || fail "the image does not carry its host assets:$missing"
 
+# The image distributes the native JPEG libraries alongside their notices.
+for notice in README.md THIRD-PARTY-NOTICES.txt Apache-2.0-sharp.txt GPL-3.0.txt LGPL-3.0.txt LGPL-2.1-libvips.txt; do
+  run test -s "/app/deploy/third-party/sharp-libvips/$notice" 2>/dev/null ||
+    fail "the image is missing the support JPEG notice $notice"
+done
+
 # And they must be readable THROUGH tar, in one stream, exactly as the update
 # reads them. `test -s` would still pass on a layout tar cannot walk.
 EXTRACTED=$(docker run --rm --network none --entrypoint tar "$IMAGE" \
