@@ -1053,6 +1053,7 @@ import {
 import { DrizzleSupportAiJobRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-job.repository.js';
 import { DrizzleSupportTroubleshootingRepository } from './modules/control/support-ai/infrastructure/drizzle-support-troubleshooting.repository.js';
 import { DrizzleSupportAiImageNoteRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-image-note.repository.js';
+import { DrizzleSupportTicketImageNotes } from './modules/control/support-ai/infrastructure/drizzle-support-ticket-image-notes.repository.js';
 import { TelegramSupportImageSource } from './modules/control/support-ai/infrastructure/telegram-support-image-source.js';
 import { SupportImageReviewService } from './modules/control/support-ai/application/support-image-review.service.js';
 import { DrizzleSupportImageReviewRepository } from './modules/control/support-ai/infrastructure/drizzle-support-image-review.repository.js';
@@ -8349,6 +8350,7 @@ export function createContainer(
     },
   });
   const supportImageReviewStore = new DrizzleSupportImageReviewRepository(database.db);
+  const supportTicketImageNotes = new DrizzleSupportTicketImageNotes(supportImageReviewStore);
   const supportAiChain = new SupportAiChain({
     reviewedMedia: {
       available: () => config.SUPPORT_AI_REVIEWED_IMAGE_EGRESS_ENABLED,
@@ -8611,6 +8613,7 @@ export function createContainer(
   const supportTicketAi = new SupportTicketAiService({
     troubleshooting: troubleshootingObserver,
     reviewedImages: supportImageReview,
+    imageNotes: supportTicketImageNotes,
     tickets: supportAiTickets,
     configs: supportAiConfigs,
     chain: supportAiChain,
@@ -8715,7 +8718,9 @@ export function createContainer(
       await supportAiTickets.purgeExpiredPaymentEvidence(scope, now, tx);
     },
     purgeImageReviews: async (scope, now, tx) => {
-      if (!isSystemContext(scope)) await supportImageReviewStore.purge(scope, now, tx);
+      if (isSystemContext(scope)) return;
+      await supportImageReviewStore.purge(scope, now, tx);
+      await supportTicketImageNotes.purge(scope, now, tx);
     },
     context: supportContextSource,
     /*

@@ -135,6 +135,8 @@ import {
 } from '../domain/vision.js';
 import type { ReviewedImageSource } from './reviewed-support-media.js';
 import type { SupportImageReviewService } from './support-image-review.service.js';
+import { reusablePriorImageDescription, type ValidatedImageNote } from '../domain/image-notes.js';
+import type { DrizzleSupportTicketImageNotes } from '../infrastructure/drizzle-support-ticket-image-notes.repository.js';
 import { SUPPORT_AI_TICKETS_ENABLED_KEY } from './support-ticket-ai.trigger.js';
 import type { SupportTroubleshootingObserver } from './support-troubleshooting-observer.js';
 import type { AutoResumePolicy } from '../../../commerce/business-chats/application/ports.js';
@@ -151,7 +153,11 @@ const TICKET_TRANSCRIPT_READ_LINES = 60;
 const STALE = verdict('handoff_stale', 'REPLY_STALE');
 
 export interface SupportTicketAiServiceDeps {
-  readonly reviewedImages?: Pick<SupportImageReviewService, 'loadApproved' | 'sourceStillCurrent'>;
+  readonly reviewedImages?: Pick<
+    SupportImageReviewService,
+    'loadApproved' | 'sourceStillCurrent' | 'referenceForReuse'
+  >;
+  readonly imageNotes?: Pick<DrizzleSupportTicketImageNotes, 'readReusable' | 'record'>;
   readonly troubleshooting?: Pick<
     SupportTroubleshootingObserver,
     'observe' | 'matchesFailedAdvice' | 'replyStillCurrent' | 'priorReplyMayHaveArrived'
@@ -352,13 +358,59 @@ export class SupportTicketAiService {
     if (!progress.pass) return this.handOff(scope, job, progress, null, null);
     const flood = autoInboundFloodGuard(transcript, since);
     if (!flood.pass) return this.handOff(scope, job, flood, null, null);
-    const referencedPhoto = standaloneScreenshot
-      ? newest.id
-      : context.linked && !newest.hasAttachment && refersToPriorSupportImage(triggerText)
+    const technicalNames = privateTroubleshootingDesignations(transcript);
+    const priorPhoto =
+      context.linked && !newest.hasAttachment && !asksPaymentStatus
         ? currentVisionEpisode(transcript).findLast(
             ({ origin, kind }) => origin === 'INBOUND' && kind === 'PHOTO',
-          )?.id
+          )
         : undefined;
+    const explicitPhoto =
+      context.linked && !newest.hasAttachment && refersToPriorSupportImage(triggerText);
+    const referencedPhoto = standaloneScreenshot
+      ? newest.id
+      : explicitPhoto
+        ? priorPhoto?.id
+        : undefined;
+    const readDescription = async (tx: TransactionScope) => {
+      if (priorPhoto === undefined || explicitPhoto || isSystemContext(scope)) return null;
+      const source = await this.deps.reviewedImages?.referenceForReuse(
+        scope,
+        {
+          channel: 'TICKET',
+          threadId: ticket.id,
+          messageId: priorPhoto.id,
+        },
+        tx,
+      );
+      if (
+        source == null ||
+        source.customerId !== ticket.customerId ||
+        source.controlEpoch !== job.epoch
+      )
+        return null;
+      const note = await this.deps.imageNotes?.readReusable(
+        scope,
+        source,
+        this.deps.clock.now(),
+        tx,
+      );
+      return note == null
+        ? null
+        : reusablePriorImageDescription(
+            note,
+            [...(context.protectedValues?.() ?? []), ...technicalNames],
+            [],
+          );
+    };
+    const priorImageDescription =
+      priorPhoto === undefined || explicitPhoto || this.deps.imageNotes === undefined
+        ? null
+        : await this.deps.uow.run(scope, readDescription);
+    const descriptionStillCurrent =
+      priorImageDescription === null
+        ? undefined
+        : async (tx: TransactionScope) => (await readDescription(tx)) === priorImageDescription;
     const reviewed =
       referencedPhoto === undefined || isSystemContext(scope)
         ? null
@@ -399,7 +451,7 @@ export class SupportTicketAiService {
             true,
           );
     };
-    if ((screenshotTextQuestion || referencedPhoto !== undefined) && reviewed === null) {
+    if ((standaloneScreenshot || explicitPhoto) && reviewed === null) {
       return screenshotFallback();
     }
     if (
@@ -569,12 +621,15 @@ export class SupportTicketAiService {
         text: line.text,
         kind: line.kind,
         image: null,
+        ...(line.id === priorPhoto?.id && priorImageDescription !== null
+          ? { priorImageDescription }
+          : {}),
       })),
       { attachImages: false },
     );
     const observed = reviewed === null ? null : Number(reviewed.source.revision);
     const vision: SupportAiVisionVariant | null =
-      reviewed === null
+      reviewed === null || isSystemContext(scope)
         ? null
         : {
             images: [{ id: reviewed.source.messageId, image: reviewed.image }],
@@ -589,7 +644,7 @@ export class SupportTicketAiService {
                       messageId: reviewed.source.messageId,
                       contentVersion: observed,
                       observation: {
-                        tenantId: isSystemContext(scope) ? '' : scope.tenantId,
+                        tenantId: scope.tenantId,
                         conversationId: ticket.id,
                         customerId: ticket.customerId,
                         controlEpoch: job.epoch,
@@ -627,7 +682,6 @@ export class SupportTicketAiService {
     const refusals = sentRows.filter((row) => row.topic === 'POLICY_REFUSAL').length;
     const toolCalls = epochJobs.filter((row) => row.toolAction !== null).length;
 
-    const technicalNames = privateTroubleshootingDesignations(transcript);
     const troubleshooting = this.deps.troubleshooting;
     const verify = troubleshooting?.technicalFollowup?.bind(troubleshooting);
     const technicalFollowup =
@@ -663,7 +717,11 @@ export class SupportTicketAiService {
         ...(vision === null ? {} : { vision }),
         autoDeadlineAt,
         recheckAutoJob: (authorize) =>
-          this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent, authorize),
+          this.recheckBeforeAttempt(scope, job, context.knowledgeStillCurrent, async (tx) => {
+            if (descriptionStillCurrent !== undefined && !(await descriptionStillCurrent(tx)))
+              return 'IMAGE_UNAVAILABLE';
+            return (await authorize?.(tx)) ?? null;
+          }),
         validate: (output) => {
           const parsed = parse(output);
           return parsed.ok ? null : parsed.failure;
@@ -915,7 +973,8 @@ export class SupportTicketAiService {
           ? null
           : citedKnowledgeRevisions(decision.knowledgeRefs, context.knowledgeRevisionsByAlias),
         false,
-        reviewed?.source,
+        reviewed === null ? undefined : { source: reviewed.source, notes: result.imageNotes ?? [] },
+        descriptionStillCurrent,
       );
     }
   }
@@ -1129,7 +1188,8 @@ export class SupportTicketAiService {
     diagnosis?: TroubleshootingDispatchProof,
     knowledgeCited?: readonly SupportKnowledgeRevisionRef[] | null,
     screenshotTextQuestion = false,
-    reviewedImage?: ReviewedImageSource,
+    reviewedImage?: { source: ReviewedImageSource; notes: readonly ValidatedImageNote[] },
+    descriptionStillCurrent?: (tx: TransactionScope) => Promise<boolean>,
   ): Promise<TicketAiJobResult> {
     return this.inJobTransaction(scope, async (tx, now) => {
       const { config } = await this.deps.configs.get(scope, tx);
@@ -1141,7 +1201,7 @@ export class SupportTicketAiService {
       if (
         reviewedImage !== undefined &&
         (isSystemContext(scope) ||
-          !(await this.deps.reviewedImages?.sourceStillCurrent(scope, reviewedImage, tx)))
+          !(await this.deps.reviewedImages?.sourceStillCurrent(scope, reviewedImage.source, tx)))
       ) {
         return this.finish(scope, job, 'dropped_state', now, tx);
       }
@@ -1157,6 +1217,9 @@ export class SupportTicketAiService {
       );
       const trigger = rows.at(-1);
       const tools = await this.toolSettings(scope, tx);
+      if (descriptionStillCurrent !== undefined && !(await descriptionStillCurrent(tx))) {
+        return this.finish(scope, job, 'dropped_state', now, tx);
+      }
       if (
         diagnosis !== undefined &&
         !(await this.troubleshootingStillCurrent(scope, ticket.id, diagnosis, tx))
@@ -1462,6 +1525,11 @@ export class SupportTicketAiService {
         tx,
       );
       if (!ok) throw new JobGone();
+      if (reviewedImage !== undefined && !isSystemContext(scope)) {
+        for (const note of reviewedImage.notes) {
+          await this.deps.imageNotes?.record(scope, reviewedImage.source, note, now, tx);
+        }
+      }
       if (linkSent !== null) {
         await this.deps.opsLog?.record(
           scope,
