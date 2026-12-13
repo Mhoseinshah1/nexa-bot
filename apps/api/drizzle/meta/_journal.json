@@ -2871,6 +2871,13 @@
       "when": 1797103376152,
       "tag": "0409_business_textual_resolution_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 410,
+      "version": "7",
+      "when": 1797142056916,
+      "tag": "0410_support_handoff_quality",
+      "breakpoints": true
     }
   ]
 }

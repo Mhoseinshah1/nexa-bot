@@ -7,6 +7,7 @@ import {
   BUSINESS_CHAT_ROUTES,
   SESSION_COOKIE_NAME,
   SUPPORT_AI_CALLBACK_ACTIONS,
+  SUPPORT_AI_HANDOFF_QUALITY_KEY,
   SUPPORT_ANALYTICS_ROUTES,
   TICKET_ROUTES,
   businessChatDetailResponseSchema,
@@ -570,6 +571,204 @@ describe('TB10 — support polish against the database', () => {
                 ${latencyMs}, ${tokens[0]}, ${tokens[1]}, ${outcome},
                 ${at.toISOString()}::timestamptz)`);
     }
+
+    it('labels actual Business and Ticket handoffs under RLS, audit and idempotency', async () => {
+      const service = ctx.container.supportHandoffQuality;
+      const db = ctx.container.database.db;
+      const tenantId = tenantA.tenantId;
+      const conversationId = await conversationIn(tenantId, BOT);
+      const businessId = ctx.container.ids.uuid();
+      const policyId = ctx.container.ids.uuid();
+      const providerId = ctx.container.ids.uuid();
+      const hardBusinessId = ctx.container.ids.uuid();
+      const businessBudgetId = ctx.container.ids.uuid();
+      const businessBudgetJobId = ctx.container.ids.uuid();
+      const at = inside.toISOString();
+      await db.execute(sql`
+        INSERT INTO business_conversation_escalations
+          (id, tenant_id, conversation_id, control_epoch, reason, handoff_kind, ticket_outcome, created_at, job_id)
+        VALUES (${businessId}, ${tenantId}, ${conversationId}, 1, 'LOW_CONFIDENCE', 'SOFT', 'NO_CUSTOMER', ${at}, NULL),
+               (${policyId}, ${tenantId}, ${conversationId}, 2, 'HUMAN_REQUESTED', 'HARD', 'NO_CUSTOMER', ${at}, NULL),
+               (${providerId}, ${tenantId}, ${conversationId}, 3, 'AI_UNAVAILABLE', 'SOFT', 'NO_CUSTOMER', ${at}, NULL),
+               (${hardBusinessId}, ${tenantId}, ${conversationId}, 4, 'AI_REQUESTED', 'HARD', 'NO_CUSTOMER', ${at}, NULL),
+               (${businessBudgetId}, ${tenantId}, ${conversationId}, 5, 'AI_UNAVAILABLE', 'SOFT', 'NO_CUSTOMER', ${at}, ${businessBudgetJobId})`);
+      await db.execute(sql`INSERT INTO support_ai_jobs (id, tenant_id, kind, conversation_id,
+        idempotency_key, due_at, state, trigger_telegram_message_id, trigger_content_version, control_epoch,
+        outcome, handoff_reason, budget_handoff_reason)
+        VALUES (${businessBudgetJobId}, ${tenantId}, 'AUTO_DECISION', ${conversationId}, ${key('business-job')},
+                ${at}, 'FAILED', 1, 1, 4, 'handoff_ai_unavailable', 'AI_UNAVAILABLE', 'LIMIT_REACHED')`);
+      const customerId = await new AudienceFixtures(ctx, tenantId).customer({
+        telegramUserId: '7993033',
+      });
+      const categoryId = ctx.container.ids.uuid();
+      const ticketId = ctx.container.ids.uuid();
+      const messageId = ctx.container.ids.uuid();
+      const ticketJobId = ctx.container.ids.uuid();
+      const budgetJobId = ctx.container.ids.uuid();
+      const hardTicketJobId = ctx.container.ids.uuid();
+      const endTicketJobId = ctx.container.ids.uuid();
+      await db.execute(sql`INSERT INTO ticket_categories (id, tenant_id, title)
+        VALUES (${categoryId}, ${tenantId}, 'آزمایشی')`);
+      await db.execute(sql`INSERT INTO tickets (id, tenant_id, customer_id, bot_instance_id,
+        category_id, category_title, status, opening_key)
+        VALUES (${ticketId}, ${tenantId}, ${customerId}, ${BOT}, ${categoryId}, 'آزمایشی',
+                'OPEN', ${key('ticket')})`);
+      await db.execute(sql`INSERT INTO ticket_messages (id, tenant_id, ticket_id,
+        sender_type, body, idempotency_key, request_hash)
+        VALUES (${messageId}, ${tenantId}, ${ticketId}, 'CUSTOMER', 'آزمایشی', ${key('message')}, 'hash')`);
+      await db.execute(sql`INSERT INTO support_ai_ticket_jobs (id, tenant_id, ticket_id,
+        trigger_message_id, idempotency_key, state, outcome, handoff_reason, topic, budget_handoff_reason,
+        due_at, decided_at, created_at, updated_at)
+        VALUES (${ticketJobId}, ${tenantId}, ${ticketId}, ${messageId}, ${key('job')},
+                'DONE', 'guard_confidence', 'LOW_CONFIDENCE', NULL, NULL, ${at}, ${at}, ${at}, ${at}),
+               (${budgetJobId}, ${tenantId}, ${ticketId}, ${messageId}, ${key('job')},
+                'DONE', 'handoff_ai_unavailable', 'AI_UNAVAILABLE', NULL, 'LIMIT_REACHED', ${at}, NULL, ${before.toISOString()}, ${at}),
+               (${hardTicketJobId}, ${tenantId}, ${ticketId}, ${messageId}, ${key('job')},
+                'DONE', 'handoff_ai_requested', 'AI_REQUESTED', 'ACCOUNT_SECURITY', NULL, ${at}, ${at}, ${at}, ${at}),
+               (${endTicketJobId}, ${tenantId}, ${ticketId}, ${messageId}, ${key('job')},
+                'DONE', 'handoff_ai_unavailable', 'AI_UNAVAILABLE', NULL, 'LIMIT_REACHED', ${at}, NULL, ${at}, ${end.toISOString()})`);
+      await db.execute(sql`INSERT INTO support_ai_ticket_holds
+        (tenant_id, ticket_id, state, epoch, held_at) VALUES (${tenantId}, ${ticketId}, 'AI_ACTIVE', 2, now())`);
+      const input = {
+        channel: 'BUSINESS',
+        label: 'UNNECESSARY_HANDOFF',
+        idempotencyKey: key('label'),
+      } as const;
+      expect(await refusal(service.label(tenantA, support, businessId, input))).toMatchObject({
+        kind: 'CONFLICT',
+      });
+      const current = await ctx.container.settingsService.get(
+        tenantA,
+        owner,
+        SUPPORT_AI_HANDOFF_QUALITY_KEY,
+      );
+      await ctx.container.settingsService.set(tenantA, owner, {
+        key: SUPPORT_AI_HANDOFF_QUALITY_KEY,
+        value: true,
+        expectedVersion: current.version,
+        idempotencyKey: key('enable'),
+      });
+      expect(await refusal(service.label(tenantA, finance, businessId, input))).toMatchObject({
+        kind: 'PERMISSION_DENIED',
+      });
+      expect(
+        await refusal(
+          service.label(
+            { ...tenantA, botInstanceId: SEED_IDS.botA2 } as never,
+            support,
+            businessId,
+            input,
+          ),
+        ),
+      ).toMatchObject({ kind: 'NOT_FOUND' });
+      expect(await refusal(service.label(tenantA, support, policyId, input))).toMatchObject({
+        kind: 'CONFLICT',
+      });
+      expect(await refusal(service.label(tenantA, support, providerId, input))).toMatchObject({
+        kind: 'CONFLICT',
+      });
+      expect(await refusal(service.label(tenantA, support, hardBusinessId, input))).toMatchObject({
+        kind: 'CONFLICT',
+      });
+      expect(
+        (await service.forBusiness(tenantA, [hardBusinessId])).handoffs.get(hardBusinessId),
+      ).toEqual({
+        source: 'MANDATORY',
+        label: 'CORRECT_HANDOFF',
+      });
+      const wanted = { source: 'OPERATOR', label: 'UNNECESSARY_HANDOFF' };
+      expect(await service.label(tenantA, support, businessId, input)).toEqual({
+        quality: wanted,
+        changed: true,
+      });
+      expect(await service.label(tenantA, support, businessId, input)).toEqual({
+        quality: wanted,
+        changed: true,
+      });
+      expect(
+        await service.label(tenantA, support, businessId, {
+          ...input,
+          idempotencyKey: key('unchanged'),
+        }),
+      ).toEqual({ quality: wanted, changed: false });
+      expect(
+        await refusal(
+          service.label(tenantA, support, businessId, { ...input, label: 'CORRECT_HANDOFF' }),
+        ),
+      ).toMatchObject({ kind: 'CONFLICT' });
+      const ticketInput = {
+        channel: 'TICKET',
+        label: 'CORRECT_HANDOFF',
+        idempotencyKey: key('ticket-label'),
+      } as const;
+      expect(
+        await refusal(service.label(tenantA, support, budgetJobId, ticketInput)),
+      ).toMatchObject({ kind: 'CONFLICT' });
+      expect(
+        await refusal(service.label(tenantA, support, hardTicketJobId, ticketInput)),
+      ).toMatchObject({ kind: 'CONFLICT' });
+      expect(
+        (await service.forTicket(tenantA, ticketId)).nativeHandoffs.find(
+          (row) => row.id === hardTicketJobId,
+        )?.quality,
+      ).toEqual({
+        source: 'MANDATORY',
+        label: 'CORRECT_HANDOFF',
+      });
+      expect(await service.label(tenantA, support, ticketJobId, ticketInput)).toEqual({
+        quality: { source: 'OPERATOR', label: 'CORRECT_HANDOFF' },
+        changed: true,
+      });
+      expect(
+        (await service.forTicket(tenantA, ticketId)).nativeHandoffs.find(
+          (row) => row.id === ticketJobId,
+        )?.quality,
+      ).toEqual({
+        source: 'OPERATOR',
+        label: 'CORRECT_HANDOFF',
+      });
+      const foreign = adminActorFor(
+        await createAdmin(ctx.container, tenantB, { username: 'other-sup', roleKeys: ['support'] }),
+      );
+      expect(
+        await refusal(service.label(tenantB, foreign, ticketJobId, ticketInput)),
+      ).toMatchObject({ kind: 'NOT_FOUND' });
+      expect((await service.forTicket(tenantB, ticketId)).nativeHandoffs).toEqual([]);
+      const audit = await db.execute(sql`SELECT entity_id, before, after FROM audit_logs
+        WHERE tenant_id = ${tenantId} AND action = 'support_ai.handoff.label' AND result = 'SUCCESS'`);
+      expect(audit.rows).toHaveLength(2);
+      expect(audit.rows).toContainEqual({
+        entity_id: businessId,
+        before: { source: 'OPERATOR', label: null },
+        after: wanted,
+      });
+      const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+      const facts = await reader.read(tenantA, { start, end });
+      expect(facts.handoffQuality).toMatchObject({
+        business: {
+          total: 5,
+          mandatoryCorrect: 2,
+          budgetFallback: 1,
+          providerFallback: 1,
+          operatorEligible: 1,
+          operatorUnnecessary: 1,
+          operatorUnlabelled: 0,
+        },
+        ticket: {
+          total: 3,
+          mandatoryCorrect: 1,
+          budgetFallback: 1,
+          providerFallback: 0,
+          operatorEligible: 1,
+          operatorCorrect: 1,
+          operatorUnlabelled: 0,
+        },
+      });
+      expect((await reader.read(tenantB, { start, end })).handoffQuality).toMatchObject({
+        business: { total: 0 },
+        ticket: { total: 0 },
+      });
+    });
 
     it('keeps ticket outcomes partitioned using accepted delivery, confirmation and the reopen window', async () => {
       const db = ctx.container.database.db;

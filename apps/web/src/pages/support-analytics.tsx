@@ -468,6 +468,7 @@ function AnalyticsBody({
           )}
         </Card>
       )}
+      {data.handoffQuality !== undefined && <HandoffQualityCard data={data.handoffQuality} />}
       {data.budgetHandoffs !== undefined && <BudgetHandoffsCard data={data.budgetHandoffs} />}
       <ProviderRunsCard rows={data.providerRuns} />
       <AiFailuresCard rows={data.aiFailures} />
@@ -601,6 +602,61 @@ function BusinessFeedbackCard({
           [t('web.sa_feedback_negative'), <Num key="negative" value={data.negative} />],
           [t('web.sa_feedback_offered'), <Num key="offered" value={data.offered} />],
         ]}
+      />
+    </Card>
+  );
+}
+
+function HandoffQualityCard({
+  data,
+}: {
+  data: NonNullable<SupportAnalyticsResponse['handoffQuality']>;
+}) {
+  const metric = (
+    name: WebKey,
+    get: (counts: typeof data.business) => readonly [number, number],
+  ) => ({ name, business: get(data.business), ticket: get(data.ticket) });
+  const operatorLabelled = (counts: typeof data.business) =>
+    counts.operatorCorrect + counts.operatorUnnecessary;
+  const rows = [
+    metric('web.sa_handoff_correct_ratio', (c) => [
+      c.mandatoryCorrect + c.budgetFallback + c.operatorCorrect,
+      c.total,
+    ]),
+    metric('web.sa_handoff_unnecessary_ratio', (c) => [c.operatorUnnecessary, operatorLabelled(c)]),
+    metric('web.sa_handoff_coverage', (c) => [operatorLabelled(c), c.operatorEligible]),
+    metric('web.sa_handoff_unlabelled', (c) => [c.operatorUnlabelled, c.operatorEligible]),
+    metric('web.sa_handoff_mandatory', (c) => [c.mandatoryCorrect, c.total]),
+    metric('web.sa_handoff_budget', (c) => [c.budgetFallback, c.total]),
+    metric('web.sa_handoff_provider', (c) => [c.providerFallback, c.total]),
+    metric('web.sa_handoff_transport', (c) => [c.transportFallback, c.total]),
+  ];
+  const fraction = ([numerator, denominator]: readonly [number, number]) => (
+    <span dir="ltr">
+      <Num value={numerator} /> / <Num value={denominator} />
+    </span>
+  );
+  const columns: readonly Column<(typeof rows)[number]>[] = [
+    { key: 'name', header: t('web.sa_handoff_quality_metric'), render: (row) => t(row.name) },
+    {
+      key: 'business',
+      header: t('web.sa_budget_handoffs_business'),
+      render: (row) => fraction(row.business),
+    },
+    {
+      key: 'ticket',
+      header: t('web.sa_budget_handoffs_ticket'),
+      render: (row) => fraction(row.ticket),
+    },
+  ];
+  return (
+    <Card title={t('web.sa_handoff_quality')} hint={t('web.sa_handoff_quality_hint')}>
+      <DataTable
+        caption={t('web.sa_handoff_quality')}
+        rows={rows}
+        columns={columns}
+        rowKey={(row) => row.name}
+        dense
       />
     </Card>
   );

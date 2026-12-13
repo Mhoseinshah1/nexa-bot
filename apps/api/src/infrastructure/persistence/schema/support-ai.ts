@@ -25,6 +25,7 @@ import { sql } from 'drizzle-orm';
 import {
   BUSINESS_HANDOFF_REASONS,
   BUSINESS_HANDOFF_KINDS,
+  SUPPORT_AI_HANDOFF_QUALITY_LABELS,
   SUPPORT_AI_MODES,
   SUPPORT_AI_FAILURE_CLASSES,
   SUPPORT_AI_OPERATIONS,
@@ -848,6 +849,7 @@ export const supportAiTicketJobs = pgTable(
     topic: text('topic'),
     confidence: text('confidence'),
     handoffReason: text('handoff_reason'),
+    qualityLabel: text('quality_label'),
     failureClass: text('failure_class'),
     budgetHandoffReason: text('budget_handoff_reason'),
     /** The tool this job used or asked for (never `NONE`) — what the tool-call limit counts. */
@@ -904,6 +906,10 @@ export const supportAiTicketJobs = pgTable(
       enumCheck('confidence', SUPPORT_AI_CONFIDENCES),
     ),
     check('support_ai_ticket_jobs_provider_check', enumCheck('provider', SUPPORT_AI_PROVIDERS)),
+    check(
+      'support_ai_ticket_jobs_quality_label_check',
+      sql`quality_label IS NULL OR (state = 'DONE' AND handoff_reason IS NOT NULL AND ${enumCheck('quality_label', SUPPORT_AI_HANDOFF_QUALITY_LABELS)})`,
+    ),
     check(
       'support_ai_ticket_jobs_handoff_reason_check',
       nullableEnumCheck('handoff_reason', BUSINESS_HANDOFF_REASONS),

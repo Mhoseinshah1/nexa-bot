@@ -20,10 +20,12 @@ import {
   routePattern,
   supportAiControlRequestSchema,
   supportAiDraftRequestSchema,
+  supportAiHandoffLabelRequestSchema,
   supportAiUsageQuerySchema,
   supportAnalyticsQuerySchema,
   type SupportAiConfigResponse,
   type SupportAiDraftView,
+  type SupportAiHandoffLabelResponse,
   type SupportAiTestResponse,
   type SupportHandoffQuestionsResponse,
   type SupportKnowledgeGapsResponse,
@@ -109,6 +111,17 @@ export class SupportAiController {
   ): Promise<SupportAiPriceView> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     return this.container.supportAiPricing.put(scope, actor, body);
+  }
+
+  @Post(routePattern(SUPPORT_AI_ASSIST_ROUTES.handoffLabel, 'handoffId'))
+  async labelHandoff(
+    @Req() request: FastifyRequest,
+    @Param('handoffId') handoffId: string,
+    @Body() body: unknown,
+  ): Promise<SupportAiHandoffLabelResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const command = supportAiHandoffLabelRequestSchema.parse(body);
+    return this.container.supportHandoffQuality.label(scope, actor, handoffId, command);
   }
 
   @Get(SUPPORT_AI_ROUTES.usage)

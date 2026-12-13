@@ -1061,6 +1061,8 @@ import { SupportTestConsoleService } from './modules/control/support-ai/applicat
 import { DrizzleSupportInsightsReader } from './modules/control/support-ai/infrastructure/drizzle-support-insights.reader.js';
 import { DrizzleSupportKnowledgeEffectivenessReader } from './modules/control/support-ai/infrastructure/drizzle-support-knowledge-effectiveness.reader.js';
 import { DrizzleSupportAnalyticsReader } from './modules/control/support-ai/infrastructure/drizzle-support-analytics.reader.js';
+import { SupportHandoffQualityService } from './modules/control/support-ai/application/support-handoff-quality.service.js';
+import { DrizzleSupportHandoffQualityRepository } from './modules/control/support-ai/infrastructure/drizzle-support-handoff-quality.repository.js';
 import { SupportAiPricingService } from './modules/control/support-ai/application/support-ai-pricing.service.js';
 import { DrizzleSupportAiPriceRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-price.repository.js';
 import { SupportAiConfigService } from './modules/control/support-ai/application/support-ai-config.service.js';
@@ -1957,6 +1959,7 @@ export interface Container {
   readonly supportAiChain: SupportAiChain;
   /** TB10: read-only support analytics over a half-open report window. */
   readonly supportAnalytics: SupportAnalyticsService;
+  readonly supportHandoffQuality: SupportHandoffQualityService;
   /** TB5: Assist Mode — drafts an operator may edit and send (ADR-0034 §7). */
   readonly supportAssist: SupportAssistService;
   /** Phase 4 PR-5: readiness card, handoff questions and knowledge gaps (read-only). */
@@ -8307,6 +8310,18 @@ export function createContainer(
     clock,
     ids,
   });
+  const supportHandoffQuality = new SupportHandoffQualityService({
+    records: new DrizzleSupportHandoffQualityRepository(database.db),
+    settings: settingsResolver,
+    idempotency,
+    scopeActivity: tenants,
+    guard,
+    uow,
+    audit,
+    opsLog,
+    sessions,
+    clock,
+  });
   // TB10: support analytics, over the reports' own window resolver (tenant timezone/calendar).
   const supportAnalytics = new SupportAnalyticsService({
     guard,
@@ -11269,6 +11284,7 @@ export function createContainer(
     supportAiPricing,
     supportAiChain,
     supportAnalytics,
+    supportHandoffQuality,
     supportAssist,
     supportInsights,
     supportTestConsole,

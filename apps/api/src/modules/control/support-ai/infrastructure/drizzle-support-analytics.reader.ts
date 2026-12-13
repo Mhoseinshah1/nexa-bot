@@ -2,7 +2,6 @@ import { sql } from 'drizzle-orm';
 import { SUPPORT_AI_CALLBACK_ACTIONS } from '@nexa/contracts';
 import type {
   BusinessConversationState,
-  BusinessHandoffReason,
   ScopeContext,
   SupportAiAutoOutcome,
   SupportAiFailureClass,
@@ -24,6 +23,7 @@ import {
 } from './drizzle-support-ai-ticket.repository.js';
 import { SUPPORT_AI_DRAFT_SUPERSEDED_CODE } from './drizzle-support-ai-job.repository.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import { readSupportHandoffQualityCounts } from './drizzle-support-handoff-quality.repository.js';
 import { readBusinessCohort } from './support-business-cohort.js';
 import { readScheduledSupportSessionOutcomes } from './read-support-session-outcomes.js';
 
@@ -70,12 +70,12 @@ export class DrizzleSupportAnalyticsReader {
         FROM business_conversations
        WHERE tenant_id = ${tenantId}::uuid
        GROUP BY state`);
-    const handoffs = await rows<{ reason: string; n: number }>(sql`
-      SELECT reason, count(*)::int AS n
-        FROM business_conversation_escalations
-       WHERE tenant_id = ${tenantId}::uuid
-         AND created_at >= ${start}::timestamptz AND created_at < ${end}::timestamptz
-       GROUP BY reason`);
+    const { businessByReason, handoffQuality } = await readSupportHandoffQualityCounts(
+      q,
+      tenantId,
+      start,
+      end,
+    );
     const jobs = await rows<{
       kind: string;
       state: string;
@@ -228,10 +228,7 @@ export class DrizzleSupportAnalyticsReader {
         state: row.state as BusinessConversationState,
         count: Number(row.n),
       })),
-      handoffs: handoffs.map((row) => ({
-        reason: row.reason as BusinessHandoffReason,
-        count: Number(row.n),
-      })),
+      handoffs: businessByReason,
       jobs: jobs.map((row) => ({
         kind: row.kind as SupportAiJobKind,
         state: row.state as SupportAiJobState,
@@ -263,6 +260,7 @@ export class DrizzleSupportAnalyticsReader {
             },
           }),
       ticketOutcomes,
+      handoffQuality,
       budgetHandoffs: {
         business: jobs.reduce(
           (totals, row) => ({

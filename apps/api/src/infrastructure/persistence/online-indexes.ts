@@ -802,6 +802,13 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
       'ON "services" USING btree ("tenant_id","state_since") WHERE (state = \'EXPIRED\') OR (state = \'SUSPENDED\')',
   },
   {
+    // Windowed Ticket handoffs read only completed handoff decisions. Guards with no model
+    // decision still record the completion timestamp in updated_at.
+    name: 'support_ai_ticket_jobs_handoff_occurrence_idx',
+    definition:
+      'ON "support_ai_ticket_jobs" USING btree ("tenant_id", (coalesce("decided_at", "updated_at"))) WHERE state = \'DONE\' AND handoff_reason IS NOT NULL',
+  },
+  {
     // Attributed Ticket attempt estimates are read by their exact native job.
     name: 'support_ai_runs_ticket_job_idx',
     definition:

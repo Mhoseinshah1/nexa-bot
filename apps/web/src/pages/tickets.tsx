@@ -49,6 +49,7 @@ import { t, type WebKey } from '../i18n/web.fa';
 import { CodeText, CopyCodeButton, CopyIdButton, RecordLink, TechnicalIds } from '../ui/record-ref';
 import { setQueries, setQuery, useLinkHandler, type Route } from '../router';
 import { HandoffContextView } from './handoff-context';
+import { SupportHandoffQuality } from './support-handoff-quality';
 import { OpsActionDrawer } from './ops-drawer';
 import { HANDOFF_LABELS } from './handoff-labels';
 import { useSubmissionKey } from '../submission-key';
@@ -1178,9 +1179,11 @@ export function TicketDetailPage({
   mayReply,
   mayAssign,
   mayClose,
+  mayAssist = false,
 }: {
   id: string;
   denied: boolean;
+  mayAssist?: boolean;
   mayReply: boolean;
   mayAssign: boolean;
   mayClose: boolean;
@@ -1317,6 +1320,14 @@ export function TicketDetailPage({
                     ? { side: <TicketContextCard detail={data} mayAssign={mayAssign} /> }
                     : {}),
                 },
+                ...((data.nativeHandoffs?.length ?? 0) > 0
+                  ? [
+                      {
+                        key: 'native-handoffs',
+                        main: <TicketNativeHandoffsCard detail={data} mayAssist={mayAssist} />,
+                      },
+                    ]
+                  : []),
                 ...(data.escalations.length > 0
                   ? [{ key: 'escalations', main: <TicketEscalationsCard detail={data} /> }]
                   : []),
@@ -1368,6 +1379,36 @@ function TicketSummaryCard({ detail }: { detail: TicketDetailResponse }) {
           ],
         ]}
       />
+    </Card>
+  );
+}
+
+function TicketNativeHandoffsCard({
+  detail,
+  mayAssist,
+}: {
+  detail: TicketDetailResponse;
+  mayAssist: boolean;
+}) {
+  return (
+    <Card title={t('web.sa_handoff_ticket_title')}>
+      <ol className="stack">
+        {detail.nativeHandoffs?.map((handoff) => (
+          <li key={handoff.id}>
+            <strong>
+              {t(HANDOFF_LABELS[businessHandoffReasonOf(handoff.reason, handoff.reasonDetail)])}
+            </strong>{' '}
+            <span className="muted small">{formatTimestamp(handoff.occurredAt)}</span>
+            <SupportHandoffQuality
+              id={handoff.id}
+              channel="TICKET"
+              view={handoff.quality}
+              mayLabel={mayAssist && detail.handoffQualityEnabled === true}
+              threadId={detail.ticket.id}
+            />
+          </li>
+        ))}
+      </ol>
     </Card>
   );
 }

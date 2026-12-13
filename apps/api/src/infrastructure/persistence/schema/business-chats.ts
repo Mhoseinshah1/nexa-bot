@@ -24,6 +24,7 @@ import {
   BUSINESS_CONVERSATION_STATES,
   BUSINESS_HANDOFF_REASONS,
   BUSINESS_HANDOFF_KINDS,
+  SUPPORT_AI_HANDOFF_QUALITY_LABELS,
   BUSINESS_MESSAGE_KINDS,
   BUSINESS_MESSAGE_ORIGINS,
   BUSINESS_OUTBOUND_ORIGINS,
@@ -36,7 +37,7 @@ import {
   TELEGRAM_WIZARD_STEPS,
   TELEGRAM_REVIEW_MESSAGE_ROLES,
 } from '@nexa/contracts';
-import { enumArrayCheck, enumCheck, timestamptz } from './_shared.js';
+import { enumArrayCheck, enumCheck, nullableEnumCheck, timestamptz } from './_shared.js';
 import { botInstances, tenants } from './tenancy.js';
 import { admins } from './identity.js';
 import { customers } from './customers.js';
@@ -652,6 +653,7 @@ export const businessConversationEscalations = pgTable(
     ticketOutcome: text('ticket_outcome').notNull(),
     /** Phase 4 PR-1 — the handoff's kind (`BUSINESS_HANDOFF_KINDS`); NULL before this column. */
     handoffKind: text('handoff_kind'),
+    qualityLabel: text('quality_label'),
     jobId: uuid('job_id'),
     textPurgedAt: timestamptz('text_purged_at'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
@@ -676,6 +678,10 @@ export const businessConversationEscalations = pgTable(
       foreignColumns: [tickets.tenantId, tickets.id],
       name: 'business_conversation_escalations_ticket_fk',
     }),
+    check(
+      'business_conversation_escalations_quality_label_check',
+      nullableEnumCheck('quality_label', SUPPORT_AI_HANDOFF_QUALITY_LABELS),
+    ),
     check(
       'business_conversation_escalations_reason_check',
       enumCheck('reason', BUSINESS_HANDOFF_REASONS),

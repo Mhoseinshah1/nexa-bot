@@ -121,6 +121,7 @@ export class TicketsController {
     const customer = found.customer;
     return {
       ...troubleshooting,
+      ...(await this.container.supportHandoffQuality.forTicket(scope, found.item.ticket.id)),
       ticket: {
         ...toSummary(found.item, await this.labels(scope, actor, [found.item.ticket])),
         origin: found.item.ticket.origin,

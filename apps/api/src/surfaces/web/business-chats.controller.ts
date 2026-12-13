@@ -107,8 +107,13 @@ export class BusinessChatsController {
         escalation.jobId === null ? [] : [escalation.jobId],
       ),
     );
+    const quality = await this.container.supportHandoffQuality.forBusiness(
+      scope,
+      found.escalations.map((escalation) => escalation.id),
+    );
     return {
       ...troubleshooting,
+      handoffQualityEnabled: quality.handoffQualityEnabled,
       conversation: {
         ...summary,
         controlEpoch: found.item.conversation.controlEpoch,
@@ -116,6 +121,7 @@ export class BusinessChatsController {
       },
       escalations: found.escalations.map((escalation) => ({
         id: escalation.id,
+        handoffQuality: quality.handoffs.get(escalation.id),
         // The handoff-reason follow-up to CX1: the old bundle's reason, the real one beside it.
         reason: businessHandoffWireReason(escalation.reason),
         reasonDetail: escalation.reason,

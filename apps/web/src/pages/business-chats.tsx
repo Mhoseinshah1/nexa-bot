@@ -39,6 +39,7 @@ import { useLinkHandler, type Route } from '../router';
 import { ListFilterBar } from '../ui/filter-bar';
 import { queryChipFilter } from './money-filters';
 import { HandoffContextView } from './handoff-context';
+import { SupportHandoffQuality } from './support-handoff-quality';
 import { HANDOFF_LABELS } from './handoff-labels';
 import { useSubmissionKey } from '../submission-key';
 import { mayRequest } from '../view-state';
@@ -767,7 +768,7 @@ function ConversationView({
               <EscalationsCard detail={data} />
             ),
             ...(mayAssist && data.escalations.length > 0
-              ? { side: <EscalationsCard detail={data} /> }
+              ? { side: <EscalationsCard detail={data} mayAssist /> }
               : {}),
           },
         ]
@@ -1414,7 +1415,13 @@ const THREAD_FILTER_LABELS: Readonly<Record<ThreadFilter, WebKey>> = {
 };
 
 /** TB7: each handoff — why, what became of the ticket, and the AI's note for the operator. */
-function EscalationsCard({ detail }: { detail: BusinessChatDetailResponse }) {
+function EscalationsCard({
+  detail,
+  mayAssist = false,
+}: {
+  detail: BusinessChatDetailResponse;
+  mayAssist?: boolean;
+}) {
   const onLink = useLinkHandler();
   return (
     <Card title={t('web.bchat_escalations')} hint={t('web.bchat_escalations_hint')}>
@@ -1448,6 +1455,15 @@ function EscalationsCard({ detail }: { detail: BusinessChatDetailResponse }) {
             />
             {escalation.aiFailure !== null && (
               <FailureDiagnosticView failure={escalation.aiFailure} />
+            )}
+            {escalation.handoffQuality !== undefined && (
+              <SupportHandoffQuality
+                id={escalation.id}
+                channel="BUSINESS"
+                view={escalation.handoffQuality}
+                mayLabel={mayAssist && detail.handoffQualityEnabled === true}
+                threadId={detail.conversation.id}
+              />
             )}
           </li>
         ))}

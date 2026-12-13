@@ -67,6 +67,7 @@ export interface SupportAnalyticsFacts {
   readonly businessLatency?: SupportAnalyticsResponse['businessLatency'];
   readonly businessFeedback?: SupportAnalyticsResponse['businessFeedback'];
   readonly ticketOutcomes?: SupportAnalyticsResponse['ticketOutcomes'];
+  readonly handoffQuality?: SupportAnalyticsResponse['handoffQuality'];
   readonly budgetHandoffs?: SupportAnalyticsResponse['budgetHandoffs'];
   readonly attemptCosts?: SupportAnalyticsResponse['attemptCosts'];
   readonly businessOutcomes?: SupportAnalyticsResponse['businessOutcomes'];
@@ -168,6 +169,7 @@ export function assembleSupportAnalytics(
     ...(facts.businessLatency === undefined ? {} : { businessLatency: facts.businessLatency }),
     ...(facts.businessFeedback === undefined ? {} : { businessFeedback: facts.businessFeedback }),
     ...(facts.ticketOutcomes === undefined ? {} : { ticketOutcomes: facts.ticketOutcomes }),
+    ...(facts.handoffQuality === undefined ? {} : { handoffQuality: facts.handoffQuality }),
     ...(facts.budgetHandoffs === undefined ? {} : { budgetHandoffs: facts.budgetHandoffs }),
     ...(facts.attemptCosts === undefined ? {} : { attemptCosts: facts.attemptCosts }),
     ...(facts.businessOutcomes === undefined ? {} : { businessOutcomes: facts.businessOutcomes }),

@@ -686,6 +686,7 @@ export function resolve(
           id={ticket['id'] ?? ''}
           denied={!may('tickets.view')}
           mayReply={may('tickets.reply')}
+          mayAssist={may('support_ai.assist')}
           mayAssign={may('tickets.assign')}
           mayClose={may('tickets.close')}
         />

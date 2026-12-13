@@ -695,6 +695,7 @@ import {
   SUPPORT_ANALYTICS_ROUTES,
   supportAiConfigResponseSchema,
   supportAiDraftViewSchema,
+  supportAiHandoffLabelResponseSchema,
   supportAiTestResponseSchema,
   supportAiUsageResponseSchema,
   supportAiPriceViewSchema,
@@ -707,6 +708,8 @@ import {
   type SupportAiConfigResponse,
   type SupportAiConfigSave,
   type SupportAiDraftView,
+  type SupportAiHandoffLabelRequest,
+  type SupportAiHandoffLabelResponse,
   type SupportAiProvider,
   type SupportAiTestResponse,
   type SupportAiUsageResponse,
@@ -5088,6 +5091,17 @@ export function fetchSupportAnalytics(query: {
       to: query.to,
     }),
     supportAnalyticsResponseSchema,
+  );
+}
+
+export function labelSupportAiHandoff(
+  id: string,
+  command: SupportAiHandoffLabelRequest,
+): Promise<SupportAiHandoffLabelResponse> {
+  return post(
+    SUPPORT_AI_ASSIST_ROUTES.handoffLabel(id),
+    command,
+    supportAiHandoffLabelResponseSchema,
   );
 }
 

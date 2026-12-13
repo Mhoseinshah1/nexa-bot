@@ -634,6 +634,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },
+  'support.ai.handoff_quality_enabled': {
+    title: 'web.setting_support_handoff_quality',
+    description: 'web.setting_support_handoff_quality_desc',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
   'support.ai.technical_route_enabled': {
     title: 'web.setting_support_technical_route',
     description: 'web.setting_support_technical_route_desc',

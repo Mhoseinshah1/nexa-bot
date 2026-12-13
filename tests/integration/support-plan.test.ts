@@ -197,6 +197,11 @@ describe('the support query plans', () => {
     const found = captured.filter(
       (one) =>
         !one.sql.trimStart().startsWith('WITH inbound AS MATERIALIZED') &&
+        // Handoff quality looks up a deciding job by ID in the escalation plan below. This
+        // case checks the two window-driven jobs scans independently of that point lookup.
+        !(
+          table === 'support_ai_jobs' && one.sql.includes('FROM business_conversation_escalations')
+        ) &&
         new RegExp(`from "?${table}"?\\b`, 'i').test(one.sql),
     );
     expect(found, `no statement read ${table}`).toHaveLength(expected);
@@ -293,6 +298,11 @@ describe('the support query plans', () => {
           expect(plan, `the table was walked:\n${plan}`).not.toContain(
             `Seq Scan on ${shape.table}`,
           );
+          if (shape.table === 'business_conversation_escalations') {
+            expect(plan, `the handoff lookup walked the jobs table:\n${plan}`).not.toMatch(
+              /Seq Scan on support_ai_jobs/,
+            );
+          }
           /*
            * A window of a month, read as a range (PR #205 review, N4). Measured on this fixture:
            * 44 buffers for escalations, 60 for jobs, 44 for runs, 23 for learning candidates.
