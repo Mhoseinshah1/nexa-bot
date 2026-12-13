@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   prepareKnowledgeRanking,
+  prepareKnowledgeSnapshot,
   selectRelevantKnowledge,
 } from '../../apps/api/src/modules/commerce/support-context/domain/knowledge-relevance';
 import {
@@ -35,6 +36,15 @@ describe('offline Support AI retrieval baseline', () => {
     expect(selectRelevantKnowledge([topical, reviewed], `${phrase}؟`, 3)[0]).toBe(reviewed);
     expect(selectRelevantKnowledge([topical, reviewed, ambiguous], phrase, 3)[0]).toBe(topical);
     expect(selectRelevantKnowledge([topical, reviewed], `${phrase} کارخانه`, 3)[0]).toBe(topical);
+    const candidates = [topical, reviewed];
+    const project = ({ portableMetadata, title }: (typeof candidates)[number]) => ({
+      portableMetadata,
+      title,
+    });
+    const cached = prepareKnowledgeSnapshot(candidates, project, 64_000);
+    expect(cached?.rank(phrase, 3)[0]?.title).toBe(reviewed.title);
+    const constrained = prepareKnowledgeSnapshot(candidates, project, cached!.estimatedBytes - 1);
+    expect(constrained?.rank(phrase, 3)[0]?.title).toBe(reviewed.title);
   });
 
   it('measures relevance and correct-empty separately, without a provider or publication', () => {

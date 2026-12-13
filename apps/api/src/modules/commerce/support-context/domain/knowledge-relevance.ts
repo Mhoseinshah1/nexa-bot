@@ -426,8 +426,9 @@ function indexedKnowledgeScores(
 export function prepareKnowledgeRanking<T extends KnowledgeRankInput>(entries: readonly T[]) {
   const snapshot = entries.slice();
   const indexed = new Map(snapshot.map((entry) => [entry, indexKnowledge(entry)] as const));
+  const aliases = indexReviewedAliases(snapshot);
   return (query: KnowledgeQuery, limit: number): T[] =>
-    rankKnowledge(snapshot, query, limit, (compatible) =>
+    rankKnowledge(snapshot, query, limit, aliases, (compatible) =>
       indexedKnowledgeScores(
         compatible.map((entry) => indexed.get(entry)!),
         queryTerms(query),
@@ -454,8 +455,10 @@ export function prepareKnowledgeSnapshot<
     }
     if (estimatedBytes > maximumBytes) return null;
   }
+  const aliases = indexReviewedAliases(snapshot, maximumBytes - estimatedBytes);
+  estimatedBytes += aliases?.estimatedBytes ?? 0;
   const rank = (query: KnowledgeQuery, limit: number): R[] =>
-    rankKnowledge(snapshot, query, limit, (compatible) =>
+    rankKnowledge(snapshot, query, limit, aliases, (compatible) =>
       indexedKnowledgeScores(
         compatible.map((entry) => indexed.get(entry)!),
         queryTerms(query),
@@ -476,7 +479,9 @@ export function selectRelevantKnowledge<T extends KnowledgeRankInput>(
   query: KnowledgeQuery,
   limit: number,
 ): T[] {
-  return rankKnowledge(entries, query, limit, (compatible) => knowledgeScores(compatible, query));
+  return rankKnowledge(entries, query, limit, undefined, (compatible) =>
+    knowledgeScores(compatible, query),
+  );
 }
 
 function normalizedAlias(text: string): string {
@@ -485,26 +490,81 @@ function normalizedAlias(text: string): string {
     .trim();
 }
 
+interface ReviewedAliasIndex {
+  readonly offsets: Uint32Array;
+  readonly fingerprints: Uint32Array;
+  readonly estimatedBytes: number;
+}
+
+function aliasFingerprint(text: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = Math.imul(hash ^ text.charCodeAt(index), 16777619);
+  }
+  return hash >>> 0;
+}
+
+function indexReviewedAliases(
+  entries: readonly KnowledgeRankMetadata[],
+  maximumBytes = Infinity,
+): ReviewedAliasIndex | undefined {
+  const count = entries.reduce(
+    (sum, entry) => sum + (entry.portableMetadata?.aliases?.length ?? 0),
+    0,
+  );
+  const estimatedBytes = 256 + Uint32Array.BYTES_PER_ELEMENT * (entries.length + 1 + count);
+  if (count === 0 || estimatedBytes > maximumBytes) return undefined;
+  const offsets = new Uint32Array(entries.length + 1);
+  const fingerprints = new Uint32Array(count);
+  let offset = 0;
+  for (const [index, entry] of entries.entries()) {
+    offsets[index] = offset;
+    for (const alias of entry.portableMetadata?.aliases ?? []) {
+      fingerprints[offset] = aliasFingerprint(normalizedAlias(alias));
+      offset += 1;
+    }
+  }
+  offsets[entries.length] = offset;
+  return { offsets, fingerprints, estimatedBytes };
+}
+
+function aliasMayMatch(index: ReviewedAliasIndex, article: number, fingerprint: number): boolean {
+  const end = index.offsets[article + 1]!;
+  for (let offset = index.offsets[article]!; offset < end; offset += 1) {
+    if (index.fingerprints[offset] === fingerprint) return true;
+  }
+  return false;
+}
+
 function uniqueExactAlias<T extends KnowledgeRankMetadata>(
   entries: readonly T[],
+  index: ReviewedAliasIndex | undefined,
   text: string,
+  platform: PortableKnowledgeMetadata['platform'],
 ): T | undefined {
   const request = normalizedAlias(text);
   if (!request.includes(' ') || request.length < 8) return undefined;
-  let match: T | undefined;
-  for (const entry of entries) {
+  const fingerprint = aliasFingerprint(request);
+  let reviewed: T | undefined;
+  for (const [article, entry] of entries.entries()) {
+    if (index !== undefined && !aliasMayMatch(index, article, fingerprint)) continue;
+    const entryPlatform = entry.portableMetadata?.platform;
+    if (platform !== undefined && entryPlatform !== undefined && entryPlatform !== platform)
+      continue;
+    // Compare the full normalized phrase so a fingerprint collision cannot admit a match.
     if (!entry.portableMetadata?.aliases?.some((alias) => normalizedAlias(alias) === request))
       continue;
-    if (match !== undefined) return undefined;
-    match = entry;
+    if (reviewed !== undefined) return undefined;
+    reviewed = entry;
   }
-  return match;
+  return reviewed;
 }
 
 function rankKnowledge<T extends KnowledgeRankMetadata>(
   entries: readonly T[],
   query: KnowledgeQuery,
   limit: number,
+  aliases: ReviewedAliasIndex | undefined,
   score: (compatible: readonly T[]) => readonly number[],
 ): T[] {
   const text = foldedPhrase(queryText(query));
@@ -518,7 +578,7 @@ function rankKnowledge<T extends KnowledgeRankMetadata>(
             entry.portableMetadata.platform === platform,
         );
   const scores = score(compatible);
-  const reviewAlias = uniqueExactAlias(compatible, text);
+  const reviewAlias = uniqueExactAlias(entries, aliases, text, platform);
   return compatible
     .map((entry, index) => ({
       entry,
