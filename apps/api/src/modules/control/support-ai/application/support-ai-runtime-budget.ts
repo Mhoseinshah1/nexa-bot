@@ -97,20 +97,19 @@ export class SupportAiRuntimeBudget {
     const root =
       installationId === null ? null : await this.deps.policy.installationPolicy(installationId);
     if (options.media === true) return { kind: 'PRICE_MISSING' } as const;
+    const automatic = options.automatic === true;
     const technical = options.technical === true;
     const mini = step.provider === 'OPENAI' && step.model === SUPPORT_AI_STANDARD_OPENAI_MODEL;
+    const full = step.provider === 'OPENAI' && step.model === SUPPORT_AI_TECHNICAL_OPENAI_MODEL;
     const automaticRouteEnabled =
-      (technical || mini) &&
-      options.automatic === true &&
-      (await this.technicalRoutingEnabled(scope));
+      (technical || mini) && automatic && (await this.technicalRoutingEnabled(scope));
     // An administrator can test the pinned standard model before enabling automatic routing.
-    const standardCapabilityProbe =
-      mini && options.capabilityProbe === true && options.automatic !== true;
+    const standardCapabilityProbe = mini && options.capabilityProbe === true && !automatic;
     if (technical && !automaticRouteEnabled) return { kind: 'PRICE_MISSING' } as const;
     const enforced =
       automaticRouteEnabled ||
       standardCapabilityProbe ||
-      (this.deps.requireAutoBudget && options.automatic === true) ||
+      (this.deps.requireAutoBudget && automatic) ||
       root?.required === true ||
       (await this.deps.settings.valueOf<boolean>(scope, SUPPORT_AI_BUDGET_SETTING_KEYS.required));
     if (!enforced) {
@@ -122,8 +121,9 @@ export class SupportAiRuntimeBudget {
     if (
       installationId === null ||
       ceiling === undefined ||
-      technical !== (step.model === SUPPORT_AI_TECHNICAL_OPENAI_MODEL) ||
-      (mini && !automaticRouteEnabled && !standardCapabilityProbe)
+      (technical && !full) ||
+      (automatic && full && !technical) ||
+      (automatic && mini && !automaticRouteEnabled)
     )
       return { kind: 'PRICE_MISSING' } as const;
     const now = this.deps.clock.now();
@@ -137,13 +137,13 @@ export class SupportAiRuntimeBudget {
       root.status !== 'ACTIVE' ||
       tenant.status !== 'ACTIVE' ||
       price === null ||
-      ((technical || mini) &&
+      ((full || mini) &&
         (price.rate.inputMicrosPerMillion <= 0n ||
           price.rate.outputMicrosPerMillion <= 0n ||
           (price.rate.cachedInputMicrosPerMillion !== null &&
             price.rate.cachedInputMicrosPerMillion <= 0n))) ||
       (mini && price.rate.longPrompt !== null) ||
-      (technical && !includesTechnicalLongPromptRate(price.rate))
+      (full && !includesTechnicalLongPromptRate(price.rate))
     )
       return { kind: 'PRICE_MISSING' } as const;
     const installationLocalDay = supportAiBudgetDay(now, root.displayTimezone);

@@ -221,6 +221,20 @@ describe('Support AI cost reservations', () => {
         completeTechnical,
         { automatic: true },
       );
+    const configured = (model: string, automatic = false) =>
+      budget.run(
+        tenantA,
+        { provider: 'OPENAI', model },
+        deadline(),
+        async () => true,
+        async () => ({
+          outcome: 'OK',
+          model,
+          output: {},
+          usage: { inputTokens: 10, outputTokens: 10 },
+        }),
+        { automatic },
+      );
     expect(await technical()).toEqual({ kind: 'PRICE_MISSING' });
     await configure(SUPPORT_AI_TECHNICAL_ROUTE_KEY, true);
     await c.database.db.execute(sql`
@@ -255,6 +269,7 @@ describe('Support AI cost reservations', () => {
       VALUES (${randomUUID()}, 'OPENAI', ${technicalStep.model}, '2026-04-01', 1000, 1000)
     `);
     expect(await technical()).toEqual({ kind: 'PRICE_MISSING' });
+    expect(await configured(technicalStep.model)).toEqual({ kind: 'PRICE_MISSING' });
     await c.database.db.execute(sql`
       INSERT INTO support_ai_model_prices
         (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million,
@@ -309,6 +324,31 @@ describe('Support AI cost reservations', () => {
     expect((await repo.tenantTotals(tenantA, now))?.technicalDay?.reservedMicros).toBe('0');
     await configure(SUPPORT_AI_TECHNICAL_ROUTE_KEY, false);
     expect(await technical()).toEqual({ kind: 'PRICE_MISSING' });
+    expect(await configured(SUPPORT_AI_STANDARD_OPENAI_MODEL)).toEqual({ kind: 'PRICE_MISSING' });
+    await c.database.db.execute(sql`
+      INSERT INTO support_ai_model_prices
+        (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+      VALUES (${randomUUID()}, 'OPENAI', ${SUPPORT_AI_STANDARD_OPENAI_MODEL}, '2026-05-01', 1000, 1000)
+    `);
+    for (const pinned of [SUPPORT_AI_STANDARD_OPENAI_MODEL, technicalStep.model]) {
+      expect(await configured(pinned, true)).toEqual({ kind: 'PRICE_MISSING' });
+      expect(await configured(pinned)).toMatchObject({ kind: 'COMPLETED' });
+    }
+    expect(
+      (
+        await c.database.db.execute(sql`
+        SELECT p.model, r.state, r.charged_micros::int AS charge
+        FROM support_ai_budget_reservations r
+        JOIN support_ai_model_prices p ON p.id = r.price_id
+        WHERE r.technical IS NOT TRUE AND p.model IN (${SUPPORT_AI_STANDARD_OPENAI_MODEL}, ${technicalStep.model})
+        ORDER BY p.model`)
+      ).rows,
+    ).toEqual([
+      { model: technicalStep.model, state: 'SETTLED', charge: 1 },
+      { model: SUPPORT_AI_STANDARD_OPENAI_MODEL, state: 'SETTLED', charge: 1 },
+    ]);
+    await configure(SUPPORT_AI_BUDGET_SETTING_KEYS.day, 0);
+    expect(await configured(technicalStep.model)).toEqual({ kind: 'EXHAUSTED' });
   });
 
   it('admits exactly ten overlapping requests and rolls back all four counters on refusal', async () => {

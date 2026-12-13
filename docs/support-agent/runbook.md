@@ -517,6 +517,22 @@ ticket, before any provider is paid.
   tenant's) runs `support-ai-eval --live` outside CI; it reports and changes nothing. The
   production model is changed only through `/support-ai` by the owner, after reading a report.
 
+### Enforcing budgets for configured text generations
+
+Before enabling `support.ai.budget_required` for a tenant or requiring budgets for the whole
+installation, check the exact provider and model of every configured Support AI generation and
+fallback. Each step needs verified pricing and a supported token ceiling. Confirm that the active
+installation and tenant day and month limits can accommodate a worst-case reservation. Test the
+change on one tenant before applying the installation policy. An unsupported step, missing price,
+or exhausted cap refuses provider dispatch when enforcement is required.
+
+The pinned OpenAI GPT-5.4 and GPT-5.4 mini text models can use the ordinary limits for Assist,
+learning, and the test console independently of the automatic routing switch. GPT-5.4 requires its
+verified long-prompt rate. Automatic technical replies also require the automatic routing switch
+and the technical cap. Existing configured text providers can still run outside the budget when
+enforcement is off. The owner-run `support-ai-eval --live` uses its own explicit paid-call controls
+outside the application's budget ledger.
+
 ## 16. Progress guards, the handoff notice, NO_ACTION (roadmap A3–A6)
 
 Under `AUTO_REPLY_SAFE` three deterministic guards hand a conversation to a person (with a ticket,
