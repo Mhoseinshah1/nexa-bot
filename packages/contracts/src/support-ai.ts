@@ -1306,6 +1306,11 @@ export const supportAiHandoffLabelRequestSchema = z.strictObject({
   idempotencyKey: idempotencyKeySchema,
 });
 export type SupportAiHandoffLabelRequest = z.infer<typeof supportAiHandoffLabelRequestSchema>;
+export const supportAiHandoffLabelResponseSchema = z.object({
+  quality: supportAiHandoffQualitySchema,
+  changed: z.boolean(),
+});
+export type SupportAiHandoffLabelResponse = z.infer<typeof supportAiHandoffLabelResponseSchema>;
 
 export const SUPPORT_AI_ASSIST_ROUTES = {
   drafts: (conversationId: string) =>
