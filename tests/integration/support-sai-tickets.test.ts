@@ -43,6 +43,7 @@ import type { ParsedBusinessMessage } from '../../apps/api/src/modules/commerce/
 import { AudienceFixtures } from './audience-fixtures';
 import {
   blockCustomerWhileDispatchWaitsOnActions,
+  priceSyntheticOpenAi,
   whileServiceDispatchWaits,
 } from './support-dispatch-fixtures';
 import {
@@ -985,7 +986,8 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
   it('keeps the native Ticket job on a real chain run through a synthetic provider', async () => {
     await enable();
     const c = ctx.container;
-    const model = 'gpt-5.5';
+    const step = await priceSyntheticOpenAi(ctx, owner);
+    await configure({ primary: step });
     const article = await c.supportKnowledge.createArticle(tenantA, owner, {
       idempotencyKey: key('synthetic-technical-article'),
       content: {
@@ -1007,17 +1009,12 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       idempotencyKey: key('synthetic-ticket-chain-key'),
       apiKey: 'synthetic-test-fixture-key',
     });
-    await db().execute(sql`
-      INSERT INTO support_ai_model_prices
-        (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
-      VALUES (${c.ids.uuid()}, 'OPENAI', ${model}, '2026-01-01', 1000000, 2000000)
-    `);
     const chain = c.supportAiChain;
     const primary = vi.spyOn(chain['deps'].adapters.get('OPENAI')!, 'generate').mockResolvedValue({
       outcome: 'OK',
       output: { ...answer, knowledgeRefs: [alias] },
       usage: { inputTokens: 2, outputTokens: 3 },
-      model,
+      model: step.model,
     });
     const native = service['deps'].chain;
     const original = native.generate;
@@ -1653,7 +1650,11 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
 
   it('never calls a fallback adapter after a staff reply during the primary attempt', async () => {
     await enable();
-    await configure({ fallbacks: [{ provider: 'ANTHROPIC', model: 'claude-test-model' }] });
+    const step = await priceSyntheticOpenAi(ctx, owner);
+    await configure({
+      primary: step,
+      fallbacks: [{ provider: 'ANTHROPIC', model: 'claude-test-model' }],
+    });
     const c = ctx.container;
     const { payload } = await c.supportContext.build(tenantA, customerId);
     contextJson = JSON.stringify(payload);
@@ -1665,6 +1666,7 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
     }
     const ticketId = await open('اتصال برقرار نمی‌شود');
     const chain = c.supportAiChain;
+    const reserve = vi.spyOn(chain['deps'].budget!, 'run');
     const adapters = chain['deps'].adapters;
     const primary = vi.spyOn(adapters.get('OPENAI')!, 'generate').mockImplementation(async () => {
       await adminReplies(ticketId);
@@ -1684,10 +1686,12 @@ describe('Phase 4 PR-4: the support AI in tickets', () => {
       await tick();
       expect(primary.mock.calls, JSON.stringify(exhausted)).toHaveLength(1);
       expect(fallback.mock.calls).toEqual([]);
+      expect(reserve.mock.calls.map(([, candidate]) => candidate)).toEqual([step]);
     } finally {
       service['deps'].chain.generate = original;
       primary.mockRestore();
       fallback.mockRestore();
+      reserve.mockRestore();
     }
     expect(await aiMessages(ticketId)).toEqual([]);
     expect(await outcomes(ticketId)).toEqual(['dropped_state']);

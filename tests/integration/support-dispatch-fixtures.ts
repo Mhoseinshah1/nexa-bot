@@ -1,7 +1,30 @@
+import { SUPPORT_AI_BUDGET_SETTING_KEYS, type ActorContext } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import { expect, vi } from 'vitest';
 import type { Executor } from '../../apps/api/src/infrastructure/persistence/database';
-import type { TestContext } from './harness';
+import { tenantA, type TestContext } from './harness';
+
+/** Price the pinned model for a stubbed adapter invoked through the real application chain. */
+export async function priceSyntheticOpenAi(ctx: TestContext, owner: ActorContext) {
+  const c = ctx.container;
+  const model = 'gpt-4.1-2025-04-14';
+  c.setInstallationTenant(tenantA.tenantId);
+  await c.database.db.execute(sql`
+    INSERT INTO support_ai_model_prices
+      (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+    VALUES (${c.ids.uuid()}, 'OPENAI', ${model}, '2026-01-01', 1000000, 2000000)
+  `);
+  for (const key of [SUPPORT_AI_BUDGET_SETTING_KEYS.day, SUPPORT_AI_BUDGET_SETTING_KEYS.month]) {
+    const current = await c.settingsService.get(tenantA, owner, key);
+    await c.settingsService.set(tenantA, owner, {
+      key,
+      value: 10_000_000,
+      expectedVersion: current.version,
+      idempotencyKey: c.ids.uuid(),
+    });
+  }
+  return { provider: 'OPENAI', model } as const;
+}
 
 async function whileDispatchWaits(
   ctx: TestContext,
