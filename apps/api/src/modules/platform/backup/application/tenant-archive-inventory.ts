@@ -33,6 +33,7 @@ export const SUPPORT_AI_ARCHIVE_RESERVATIONS = {
   ],
   support_ai_image_attempts: ['NEVER', 'local photo ingress and transfer counters'],
   support_ai_image_notes: ['NEVER', 'short-lived descriptions of customer images'],
+  support_ai_image_reviews: ['NEVER', 'local owner reviews for one priced image dispatch'],
 } as const satisfies Record<string, readonly [Exclude<TenantArchiveClass, 'TENANT'>, string]>;
 
 function supportAiArchiveReservation(table: string) {
@@ -105,6 +106,7 @@ export const NEVER_TABLES: Readonly<Record<string, string>> = {
   support_ai_image_attempts: 'local photo ingress provenance and bounded transfer counters',
   support_ai_image_notes:
     'short-lived descriptions of customer images; excluded with support evidence',
+  support_ai_image_reviews: 'short-lived owner review metadata tied to this installation',
   support_session_outcomes: 'rebuildable local support analytics evidence',
   support_session_outcome_watermarks:
     'local completion checkpoint for the nightly support analytics pass',
