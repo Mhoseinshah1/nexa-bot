@@ -495,6 +495,8 @@ describe('durable support assistant capacity', () => {
         ]);
         renewal = first.renew(acquired, leaseMs);
         await vi.waitFor(async () => {
+          // Each poll must observe the renewal backend's current query while this transaction holds the lock.
+          await client.query('SELECT pg_stat_clear_snapshot()');
           const [current] = (
             await client.query(`
               SELECT EXISTS (
