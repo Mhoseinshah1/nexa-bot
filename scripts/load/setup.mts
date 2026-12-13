@@ -174,8 +174,9 @@ async function prepareSupport(tenant: FixtureTenant): Promise<void> {
   const connectionId = `nexa-load-business-${index}`;
   const ownerTelegramUserId = String(4_000_000 + index);
   const firstCustomerId = 3_000_000 + index * 10_000;
-  // Keep the designated tenant's timeout the same in the unstalled control and stalled run.
-  const timeoutMs = index === 1 ? 120_000 : 15_000;
+  const longStall =
+    process.env['LOAD_SUPPORT_STALL'] === '1' || process.env['LOAD_SUPPORT_STALL_CONTROL'] === '1';
+  const timeoutMs = index === 1 && longStall ? 120_000 : 15_000;
   const now = container.clock.now();
   const scope = { tenantId: tenantId as TenantId, botInstanceId: botInstanceId as BotInstanceId };
 

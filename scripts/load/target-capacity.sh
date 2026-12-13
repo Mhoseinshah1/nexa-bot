@@ -27,6 +27,7 @@ scratch=$(mktemp -d)
 PGDATA="$scratch/postgres"
 export PGDATA
 redis_pid=
+# shellcheck disable=SC2329 # called by the EXIT trap
 cleanup() {
   if [[ -n $redis_pid ]]; then kill "$redis_pid" 2>/dev/null || true; fi
   pg_ctl -m fast -w stop >/dev/null 2>&1 || true
@@ -79,7 +80,9 @@ if [[ $profile == isolation ]]; then profiles=(equal stalled); fi
 failed=0
 for demand in "${profiles[@]}"; do
   flags=()
+  export LOAD_SUPPORT_STALL_CONTROL=0
   if [[ $demand != skew ]]; then flags+=(--assistant-equal-demand); fi
+  if [[ $demand == equal ]]; then export LOAD_SUPPORT_STALL_CONTROL=1; fi
   if [[ $demand == stalled ]]; then flags+=(--assistant-stall); fi
   for concurrency in 1 2 4 8; do
     label="$demand-c$concurrency-t$tenants"

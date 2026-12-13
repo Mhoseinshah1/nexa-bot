@@ -275,6 +275,7 @@ const baseEnv = {
         WORKER_HEARTBEAT_PATH: resolve(outDir, 'worker.heartbeat'),
         LOAD_SUPPORT_PROVIDER_LATENCY_MS: String(args['assistant-provider-latency-ms']),
         LOAD_SUPPORT_STALL: args['assistant-stall'] ? '1' : '0',
+        LOAD_SUPPORT_STALL_CONTROL: process.env.LOAD_SUPPORT_STALL_CONTROL === '1' ? '1' : '0',
         NODE_OPTIONS: `--import=${pathToFileURL(resolve(here, 'support-assistant-stub.mjs')).href}`,
       }
     : {}),
