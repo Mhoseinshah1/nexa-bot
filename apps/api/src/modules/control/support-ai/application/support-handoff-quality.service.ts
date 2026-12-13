@@ -33,33 +33,36 @@ export type SupportHandoffQualityRecord = SupportHandoffQualityEvidence & {
   readonly occurred_at: string | Date;
 };
 
-type Channel = SupportAiHandoffLabelRequest['channel'];
-
-export interface SupportHandoffQualityRecords {
-  business(
-    scope: TenantContext,
-    ids: readonly string[],
-  ): Promise<readonly SupportHandoffQualityRecord[]>;
-  ticket(scope: TenantContext, ticketId: string): Promise<readonly SupportHandoffQualityRecord[]>;
+interface HandoffQualityWriter {
   lock(
     scope: TenantContext,
-    channel: Channel,
     id: string,
     tx: TransactionScope,
   ): Promise<SupportHandoffQualityRecord | null>;
   label(
     scope: TenantContext,
-    channel: Channel,
     id: string,
     label: SupportAiHandoffLabelRequest['label'],
     tx: TransactionScope,
   ): Promise<boolean>;
 }
 
+export interface BusinessHandoffQualityRecords extends HandoffQualityWriter {
+  read(
+    scope: TenantContext,
+    ids: readonly string[],
+  ): Promise<readonly SupportHandoffQualityRecord[]>;
+}
+
+export interface TicketHandoffQualityRecords extends HandoffQualityWriter {
+  read(scope: TenantContext, ticketId: string): Promise<readonly SupportHandoffQualityRecord[]>;
+}
+
 export class SupportHandoffQualityService {
   constructor(
     private readonly deps: AuthorizedMutationDeps & {
-      readonly records: SupportHandoffQualityRecords;
+      readonly business: BusinessHandoffQualityRecords;
+      readonly ticket: TicketHandoffQualityRecords;
       readonly settings: Pick<SettingsResolver, 'valueOf'>;
       readonly idempotency: IdempotencyStore;
       readonly scopeActivity: ScopeActivityReader;
@@ -67,7 +70,7 @@ export class SupportHandoffQualityService {
   ) {}
 
   async forBusiness(scope: TenantContext, ids: readonly string[]) {
-    const records = await this.deps.records.business(scope, ids);
+    const records = await this.deps.business.read(scope, ids);
     return {
       handoffQualityEnabled: await this.deps.settings.valueOf<boolean>(
         scope,
@@ -78,7 +81,7 @@ export class SupportHandoffQualityService {
   }
 
   async forTicket(scope: TenantContext, ticketId: string) {
-    const records = await this.deps.records.ticket(scope, ticketId);
+    const records = await this.deps.ticket.read(scope, ticketId);
     return {
       handoffQualityEnabled: await this.deps.settings.valueOf<boolean>(
         scope,
@@ -102,10 +105,11 @@ export class SupportHandoffQualityService {
   ) {
     const action = 'support_ai.handoff.label';
     const id = uuidV7Schema.safeParse(handoffId);
-    const entityType =
-      input.channel === 'BUSINESS' ? 'BusinessConversationEscalation' : 'SupportAiTicketJob';
+    const business = input.channel === 'BUSINESS';
+    const records = business ? this.deps.business : this.deps.ticket;
+    const entityType = business ? 'BusinessConversationEscalation' : 'SupportAiTicketJob';
     const denial = { action, entityType, entityId: id.success ? id.data : null };
-    const viewPermission = input.channel === 'BUSINESS' ? 'business_chats.view' : 'tickets.view';
+    const viewPermission = business ? 'business_chats.view' : 'tickets.view';
     const key = input.idempotencyKey;
     const hash = hashRequest({
       action,
@@ -132,7 +136,7 @@ export class SupportHandoffQualityService {
             SUPPORT_AI_HANDOFF_LABEL_ERRORS.NOT_FOUND,
             'No such support handoff.',
           );
-        const row = await this.deps.records.lock(scope, input.channel, id.data, tx);
+        const row = await records.lock(scope, id.data, tx);
         if (row === null)
           throw errors.notFound(
             SUPPORT_AI_HANDOFF_LABEL_ERRORS.NOT_FOUND,
@@ -170,7 +174,7 @@ export class SupportHandoffQualityService {
         const result = { quality: after, changed: before.label !== after.label };
         await rememberOnce(this.deps.idempotency, scope, actor.surface, key, hash, result, tx);
         if (!result.changed) return result;
-        if (!(await this.deps.records.label(scope, input.channel, row.id, after.label, tx))) {
+        if (!(await records.label(scope, row.id, after.label, tx))) {
           throw errors.notFound(
             SUPPORT_AI_HANDOFF_LABEL_ERRORS.NOT_FOUND,
             'No such support handoff.',

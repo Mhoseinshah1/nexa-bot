@@ -65,3 +65,33 @@ it('shows existing labels and operational fallbacks without an available mutatio
   expect(screen.queryAllByRole('button')).toHaveLength(0);
   expect(api.calls).toEqual([]);
 });
+
+it('explains a missing handoff in Persian', async () => {
+  stubApi([
+    {
+      url: URL,
+      method: 'POST',
+      status: 404,
+      body: {
+        error: {
+          kind: 'NOT_FOUND',
+          code: 'support_ai.handoff_not_found',
+          message: 'No such support handoff.',
+          correlationId: 'handoff-test',
+        },
+      },
+    },
+  ]);
+  renderPage(
+    <SupportHandoffQuality
+      id={ID}
+      channel="BUSINESS"
+      threadId="thread"
+      mayLabel
+      view={{ source: 'OPERATOR', label: null }}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: t('web.sa_handoff_correct') }));
+  expect(await screen.findByText('این ارجاع پیدا نشد.')).toBeInTheDocument();
+  expect(screen.queryByText('No such support handoff.')).not.toBeInTheDocument();
+});

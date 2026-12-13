@@ -1062,7 +1062,8 @@ import { DrizzleSupportInsightsReader } from './modules/control/support-ai/infra
 import { DrizzleSupportKnowledgeEffectivenessReader } from './modules/control/support-ai/infrastructure/drizzle-support-knowledge-effectiveness.reader.js';
 import { DrizzleSupportAnalyticsReader } from './modules/control/support-ai/infrastructure/drizzle-support-analytics.reader.js';
 import { SupportHandoffQualityService } from './modules/control/support-ai/application/support-handoff-quality.service.js';
-import { DrizzleSupportHandoffQualityRepository } from './modules/control/support-ai/infrastructure/drizzle-support-handoff-quality.repository.js';
+import { DrizzleBusinessHandoffQualityRepository } from './modules/control/support-ai/infrastructure/drizzle-business-handoff-quality.repository.js';
+import { DrizzleTicketHandoffQualityRepository } from './modules/control/support-ai/infrastructure/drizzle-ticket-handoff-quality.repository.js';
 import { SupportAiPricingService } from './modules/control/support-ai/application/support-ai-pricing.service.js';
 import { DrizzleSupportAiPriceRepository } from './modules/control/support-ai/infrastructure/drizzle-support-ai-price.repository.js';
 import { SupportAiConfigService } from './modules/control/support-ai/application/support-ai-config.service.js';
@@ -8311,7 +8312,8 @@ export function createContainer(
     ids,
   });
   const supportHandoffQuality = new SupportHandoffQualityService({
-    records: new DrizzleSupportHandoffQualityRepository(database.db),
+    business: new DrizzleBusinessHandoffQualityRepository(database.db),
+    ticket: new DrizzleTicketHandoffQualityRepository(database.db),
     settings: settingsResolver,
     idempotency,
     scopeActivity: tenants,

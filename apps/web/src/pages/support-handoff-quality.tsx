@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { SupportAiHandoffLabelRequest, SupportAiHandoffQuality } from '@nexa/contracts';
-import { labelSupportAiHandoff } from '../api/client';
+import { ApiError, labelSupportAiHandoff } from '../api/client';
+import { errorText } from '../error-text';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
 import { Badge, useToast } from '../ui/kit';
@@ -45,7 +46,11 @@ export function SupportHandoffQuality({
     },
     onError: (error) => {
       submission.settleOn(error, { onConflict: refresh });
-      toast({ tone: 'danger', message: t('web.sa_handoff_label_failed'), error });
+      toast({
+        tone: 'danger',
+        message: error instanceof ApiError ? errorText(error) : t('web.sa_handoff_label_failed'),
+        error,
+      });
     },
   });
   const currentLabel =

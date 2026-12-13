@@ -1017,6 +1017,7 @@ export const WEB_FA_SUPPORT_AI = {
   'web.sa_handoff_correct': 'نیاز به پشتیبان داشت',
   'web.sa_handoff_unnecessary': 'دستیار می‌توانست پاسخ دهد',
   'web.sa_handoff_label_failed': 'ثبت ارزیابی ارجاع ممکن نشد.',
+  'web.sa_handoff_not_found': 'این ارجاع پیدا نشد.',
   'web.sa_handoff_ticket_title': 'ارجاع‌های دستیار در تیکت',
   'web.sa_handoff_quality': 'کیفیت ارجاع',
   'web.sa_handoff_quality_hint':

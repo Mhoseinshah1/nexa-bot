@@ -7,7 +7,7 @@ import {
 } from '../../../../infrastructure/persistence/schema.js';
 import type { CollectSessionOutcomeSamples } from '../domain/support-session-outcome.js';
 import { readBusinessCohort } from './support-business-cohort.js';
-import { readTicketCohort } from './drizzle-support-ai-ticket.repository.js';
+import { readTicketCohort } from './support-ticket-cohort.js';
 
 const LOOKBACK_MS = 30 * 86_400_000;
 

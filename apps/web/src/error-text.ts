@@ -32,6 +32,7 @@ import type {
   OPS_GROUP_ERROR_CODES,
   PANEL_ERROR_CODES,
   PLATFORM_ERROR_CODES,
+  SUPPORT_AI_HANDOFF_LABEL_ERRORS,
   SUPPORT_KNOWLEDGE_BUILD_ERROR_CODES,
   SUPPORT_KNOWLEDGE_ERROR_CODES,
   TERMS_ERROR_CODES,
@@ -96,6 +97,7 @@ export type ContractErrorCode =
   | CodesOf<typeof OPS_GROUP_ERROR_CODES>
   | CodesOf<typeof PANEL_ERROR_CODES>
   | CodesOf<typeof PLATFORM_ERROR_CODES>
+  | CodesOf<typeof SUPPORT_AI_HANDOFF_LABEL_ERRORS>
   | CodesOf<typeof SUPPORT_KNOWLEDGE_BUILD_ERROR_CODES>
   | CodesOf<typeof SUPPORT_KNOWLEDGE_ERROR_CODES>
   | CodesOf<typeof TERMS_ERROR_CODES>
@@ -639,6 +641,7 @@ export const ERROR_TEXT = {
   'role.permissions_incoherent': 'web.err_role_permissions_incoherent',
   'role.unknown_permission': 'web.err_role_unknown_permission',
   'role.version_conflict': 'web.err_role_version_conflict',
+  'support_ai.handoff_not_found': 'web.sa_handoff_not_found',
   'support_knowledge.ai_off': 'web.err_support_knowledge_ai_off',
   'support_knowledge.base_moved': 'web.err_support_knowledge_base_moved',
   'support_knowledge.build_not_found': 'web.err_support_knowledge_build_not_found',

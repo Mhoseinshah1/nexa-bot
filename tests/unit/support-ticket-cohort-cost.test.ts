@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { readTicketCohort } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-ticket.repository';
+import { readTicketCohort } from '../../apps/api/src/modules/control/support-ai/infrastructure/support-ticket-cohort';
 
 it('includes every confirmed AI resolution in the cost denominator and every priced call in the numerator', async () => {
   const opened = '2026-10-01T10:00:00Z';

@@ -6,7 +6,7 @@ import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-
 import {
   countAcceptedTicketKnowledgeCitations,
   readTicketCohort,
-} from './drizzle-support-ai-ticket.repository.js';
+} from './support-ticket-cohort.js';
 import { knowledgeUsagePredicate } from './support-knowledge-usage-predicate.js';
 import { readBusinessCohort } from './support-business-cohort.js';
 

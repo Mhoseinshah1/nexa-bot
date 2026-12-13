@@ -17,13 +17,10 @@ import type {
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { SupportAnalyticsFacts, SupportAnalyticsWindow } from '../domain/support-analytics.js';
-import {
-  readTicketBudgetHandoffs,
-  readTicketCohort,
-} from './drizzle-support-ai-ticket.repository.js';
+import { readTicketBudgetHandoffs, readTicketCohort } from './support-ticket-cohort.js';
 import { SUPPORT_AI_DRAFT_SUPERSEDED_CODE } from './drizzle-support-ai-job.repository.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
-import { readSupportHandoffQualityCounts } from './drizzle-support-handoff-quality.repository.js';
+import { readSupportHandoffQualityCounts } from './read-support-handoff-quality.js';
 import { readBusinessCohort } from './support-business-cohort.js';
 import { readScheduledSupportSessionOutcomes } from './read-support-session-outcomes.js';
 
