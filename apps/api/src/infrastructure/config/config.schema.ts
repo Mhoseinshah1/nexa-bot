@@ -258,6 +258,8 @@ export const configSchema = z
     DEV_SYSTEM_ENDPOINT_ENABLED: booleanish.default(false),
 
     TELEGRAM_WEBHOOK_ENABLED: booleanish.default(false),
+    /** Enables only the verified and priced owner-reviewed screenshot flow. */
+    SUPPORT_AI_REVIEWED_IMAGE_EGRESS_ENABLED: booleanish.default(false),
     /**
      * Phase 6A PR-3: whether the creator panel may CREATE hosted bots. One of two keys: in
      * production it opens nothing until the compiled release marker is set too

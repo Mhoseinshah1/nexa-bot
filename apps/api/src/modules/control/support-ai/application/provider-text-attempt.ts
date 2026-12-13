@@ -48,9 +48,6 @@ export function providerModelIsSafe(model: string): boolean {
   return family !== '' && minimiseProviderText({ system: family, messages: [] })?.system === family;
 }
 
-/** Customer media has no verification of pixel content or transfer consent in this release. */
-export const CUSTOMER_MEDIA_EGRESS_ENABLED = false;
-
 export function prepareProviderAttempt(
   adapter: SupportAiAdapter,
   credential: SupportAiCredential,

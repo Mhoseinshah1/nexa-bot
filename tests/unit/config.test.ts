@@ -34,6 +34,14 @@ describe('configuration', () => {
     expect(config.API_PORT).toBe(3000);
     expect(config.TELEGRAM_WEBHOOK_ENABLED).toBe(false);
     expect(config.OUTBOX_RELAY_ENABLED).toBe(true);
+    expect(config.SUPPORT_AI_REVIEWED_IMAGE_EGRESS_ENABLED).toBe(false);
+  });
+
+  it('requires an installation opt-in for reviewed support image egress', () => {
+    expect(
+      loadConfig({ ...valid, SUPPORT_AI_REVIEWED_IMAGE_EGRESS_ENABLED: 'true' })
+        .SUPPORT_AI_REVIEWED_IMAGE_EGRESS_ENABLED,
+    ).toBe(true);
   });
 
   describe('the Telegram API base URL', () => {

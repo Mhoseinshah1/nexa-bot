@@ -1056,7 +1056,6 @@ import { DrizzleSupportAiImageNoteRepository } from './modules/control/support-a
 import { TelegramSupportImageSource } from './modules/control/support-ai/infrastructure/telegram-support-image-source.js';
 import { SupportImageReviewService } from './modules/control/support-ai/application/support-image-review.service.js';
 import { DrizzleSupportImageReviewRepository } from './modules/control/support-ai/infrastructure/drizzle-support-image-review.repository.js';
-import { CUSTOMER_MEDIA_EGRESS_ENABLED } from './modules/control/support-ai/application/provider-text-attempt.js';
 import { ReviewedSupportMediaAuthority } from './modules/control/support-ai/application/reviewed-support-media.js';
 import { TbSupportContextSource } from './modules/control/support-ai/infrastructure/support-context-source.js';
 import { SupportAnalyticsService } from './modules/control/support-ai/application/support-analytics.service.js';
@@ -8299,6 +8298,7 @@ export function createContainer(
     ids,
   });
   const supportAiConfig = new SupportAiConfigService({
+    reviewedImageEgressEnabled: config.SUPPORT_AI_REVIEWED_IMAGE_EGRESS_ENABLED,
     budget: supportAiRuntimeBudget,
     capacity: supportAiCapacity,
     configs: supportAiConfigs,
@@ -8351,7 +8351,7 @@ export function createContainer(
   const supportImageReviewStore = new DrizzleSupportImageReviewRepository(database.db);
   const supportAiChain = new SupportAiChain({
     reviewedMedia: {
-      available: () => CUSTOMER_MEDIA_EGRESS_ENABLED,
+      available: () => config.SUPPORT_AI_REVIEWED_IMAGE_EGRESS_ENABLED,
       policy: (scope, tx) =>
         isSystemContext(scope) ? Promise.resolve(null) : supportImageReview.policy(scope, tx),
       authority: new ReviewedSupportMediaAuthority(supportImageReviewStore, clock),
@@ -8527,7 +8527,7 @@ export function createContainer(
     fileBaseUrl: config.TELEGRAM_API_BASE_URL,
   });
   const supportImageReview = new SupportImageReviewService({
-    enabled: () => CUSTOMER_MEDIA_EGRESS_ENABLED,
+    enabled: () => config.SUPPORT_AI_REVIEWED_IMAGE_EGRESS_ENABLED,
     configs: supportAiConfigs,
     settings: settingsResolver,
     store: supportImageReviewStore,

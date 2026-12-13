@@ -48,7 +48,6 @@ import type { SupportAiAdapter } from './ports.js';
 import { SupportAiCredentialAlert, credentialRejectedDedupeKey } from './credential-alert.js';
 import { SUPPORT_AI_UNAVAILABLE_DEDUPE_KEY } from './support-ai-chain.js';
 import {
-  CUSTOMER_MEDIA_EGRESS_ENABLED,
   prepareProviderAttempt,
   prepareProviderConnectionTest,
   type PreparedProviderProbe,
@@ -150,6 +149,7 @@ export const SUPPORT_AI_ERROR_CODES = {
 export const SUPPORT_AI_TEST_COOLDOWN_MS = 30_000;
 
 export interface SupportAiConfigServiceDeps {
+  readonly reviewedImageEgressEnabled?: boolean;
   readonly configs: DrizzleSupportAiConfigRepository;
   readonly credentials: DrizzleSupportAiCredentialStore;
   readonly runs: Pick<DrizzleSupportAiRunRecorder, 'record' | 'usage'>;
@@ -239,7 +239,7 @@ export class SupportAiConfigService {
           ];
         }),
       ) as SupportAiConfigResponse['capabilities'],
-      customerImageTransferAvailable: CUSTOMER_MEDIA_EGRESS_ENABLED,
+      customerImageTransferAvailable: this.deps.reviewedImageEgressEnabled === true,
       chainUnavailable,
     };
   }
