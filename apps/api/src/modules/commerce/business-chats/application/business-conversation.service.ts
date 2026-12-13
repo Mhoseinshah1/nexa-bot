@@ -1,6 +1,5 @@
 import {
   classifyTicketReply,
-  foldCustomerText,
   BUSINESS_CHAT_DETAIL_MESSAGES,
   BUSINESS_CHAT_RESUME_ALL_LIMIT,
   BUSINESS_MESSAGE_SENDER_ORIGINS,
@@ -42,6 +41,7 @@ import type { ScopeActivityReader } from '../../../platform/system/application/r
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { ParsedBusinessDeletion, ParsedBusinessMessage } from '../domain/telegram-business.js';
 import { autoResumeTrigger } from '../domain/auto-resume.js';
+import { explicitlyReturnsToSameIssue } from '../../tickets/application/same-issue-return.js';
 import type { BusinessConnectionService } from './business-connection.service.js';
 import { BUSINESS_CONNECTION_SYSTEM_PERMISSION } from './business-connection.service.js';
 import type {
@@ -308,11 +308,7 @@ export class BusinessConversationService {
           const explicitlySameIssue =
             origin === 'INBOUND' &&
             message.kind === 'TEXT' &&
-            message.text !== null &&
-            message.text.length <= 120 &&
-            /^(?:(?:همون|همان|این) مشکل دوباره برگشت|مشکل قبلی دوباره پیش اومد|the same issue is back)[.!]?$/u.test(
-              foldCustomerText(message.text).trim(),
-            );
+            explicitlyReturnsToSameIssue(message.text);
           await this.deps.messages.stampAnalyticsControlEpoch(
             scope,
             conversation.id,

@@ -20,6 +20,7 @@ import type {
   UserId,
   SourceSurface,
 } from '@nexa/contracts';
+import type { NativeTicketReplyClassification } from './same-issue-return.js';
 
 /**
  * The ports the ticket module owns (WP-A7, `docs/wp-a7-tickets-audit.md`).
@@ -220,7 +221,7 @@ export interface TicketMessageInsert {
   readonly authorAdminId: AdminId | null;
   readonly body: string | null;
   readonly systemEvent: TicketSystemEvent | null;
-  readonly intent?: { readonly intent: TicketReplyIntent; readonly lexiconVersion: number };
+  readonly intent?: NativeTicketReplyClassification;
   readonly routing?: {
     readonly alertSuppressed: boolean;
     readonly evidenceOpen: readonly string[];

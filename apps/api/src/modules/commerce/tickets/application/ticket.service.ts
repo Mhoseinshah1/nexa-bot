@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import {
-  classifyTicketReply,
   COMMERCE_ERROR_CODES,
   PLATFORM_ERROR_CODES,
   TICKET_ATTACHMENT_FILE_NAME_MAX_LENGTH,
@@ -89,6 +88,7 @@ import type {
   TicketRepository,
   TicketSupportAiHooks,
 } from './ports.js';
+import { classifyNativeTicketReply } from './same-issue-return.js';
 import { TICKETS_VIEW_PERMISSION } from './ticket-category.service.js';
 import { routeTicketReply, ticketMayAutoClose } from './ticket-intent-routing.js';
 
@@ -528,7 +528,7 @@ export class TicketService {
             body: content.body,
             systemEvent: null,
             attachment: content.attachment,
-            intent: classifyTicketReply({
+            intent: classifyNativeTicketReply({
               text: content.body,
               hasAttachment: content.attachment !== null,
             }),
@@ -1808,7 +1808,7 @@ export class TicketService {
     const now = this.deps.clock.now();
     const intent =
       input.senderType === 'CUSTOMER'
-        ? classifyTicketReply({ text: input.body, hasAttachment: input.attachment !== null })
+        ? classifyNativeTicketReply({ text: input.body, hasAttachment: input.attachment !== null })
         : undefined;
     const routing =
       intent === undefined

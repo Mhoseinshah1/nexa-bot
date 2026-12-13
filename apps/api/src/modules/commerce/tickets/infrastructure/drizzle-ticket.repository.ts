@@ -657,7 +657,7 @@ export class DrizzleTicketRepository implements TicketRepository {
         systemEvent: input.systemEvent,
         replyIntent: input.intent?.intent ?? null,
         intentVersion: input.intent?.lexiconVersion ?? null,
-        intentRule: input.intent === undefined ? null : 'LEXICON',
+        intentRule: input.intent === undefined ? null : (input.intent.rule ?? 'LEXICON'),
         alertSuppressed: input.routing?.alertSuppressed ?? false,
         evidenceOpen: input.routing === undefined ? null : [...input.routing.evidenceOpen],
         attachmentKind: attachment?.kind ?? null,

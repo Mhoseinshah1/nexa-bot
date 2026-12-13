@@ -47,6 +47,7 @@ import {
   supportSessionOutcome,
   type CollectSessionOutcomeSamples,
 } from '../domain/support-session-outcome.js';
+import { SAME_ISSUE_RETURN_RULE } from '../../../commerce/tickets/application/same-issue-return.js';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
   customerNotifications,
@@ -1141,7 +1142,7 @@ export async function readTicketCohort(
     const page = await q.execute(sql`
       WITH cohort AS MATERIALIZED (
         SELECT id, tenant_id, customer_id, bot_instance_id, created_at, last_message_at,
-               closed_at, resolution_signal, resolution_signal_at, keep_open
+               closed_at, resolution_signal, resolution_signal_at, keep_open, origin
         FROM tickets
         WHERE tenant_id = ${tenantId}::uuid
           AND created_at <= transaction_timestamp()
@@ -1179,7 +1180,7 @@ export async function readTicketCohort(
              prior_answer.accepted_at AS accepted_before_reopen,
              prior_answer.sender AS answering_before_reopen,
              CASE WHEN h.state = 'HANDOFF_REQUIRED' THEN h.held_at END AS active_handoff,
-             LEAST(events.reopened_at, linked.created_at) AS reopened_at
+             reopening.at AS reopened_at
       FROM cohort t
       LEFT JOIN support_ai_ticket_holds h ON h.tenant_id = t.tenant_id AND h.ticket_id = t.id
       LEFT JOIN LATERAL (
@@ -1273,11 +1274,58 @@ export async function readTicketCohort(
           AND next.created_at > t.closed_at AND next.created_at <= t.closed_at + interval '72 hours'
       ) linked
       CROSS JOIN LATERAL (
+        -- An explicit return in the Ticket can follow confirmation even while it remains open.
+        -- Require the marker after a prior confirmation before passing it to the delivery proof.
+        SELECT min(m.created_at) AS at FROM ticket_messages m
+        WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id
+          AND m.sender_type = 'CUSTOMER' AND m.intent_rule = ${SAME_ISSUE_RETURN_RULE}
+          AND m.created_at <= transaction_timestamp()
+          AND EXISTS (
+            SELECT 1 FROM ticket_messages confirmed
+            WHERE confirmed.tenant_id = t.tenant_id AND confirmed.ticket_id = t.id
+              AND confirmed.sender_type = 'CUSTOMER' AND confirmed.reply_intent = 'CONFIRMED_RESOLUTION'
+              AND cardinality(confirmed.evidence_open) = 0 AND confirmed.seq < m.seq
+              AND confirmed.created_at >= m.created_at - interval '72 hours'
+              AND confirmed.created_at < m.created_at
+          )
+      ) native_return
+      CROSS JOIN LATERAL (
+        -- The Business handoff must have created this Ticket for this conversation. Linking an
+        -- already-active Ticket can choose any of the customer's tickets and proves no issue match.
+        SELECT min(m.sent_at) AS at
+        FROM business_conversation_escalations e
+        JOIN business_conversations c ON c.tenant_id = e.tenant_id AND c.id = e.conversation_id
+          AND c.customer_id = t.customer_id AND c.bot_instance_id = t.bot_instance_id
+        JOIN customers owner ON owner.tenant_id = c.tenant_id AND owner.id = c.customer_id
+          AND owner.telegram_user_id = c.peer_telegram_user_id
+        JOIN business_messages m ON m.tenant_id = c.tenant_id AND m.conversation_id = c.id
+        WHERE e.tenant_id = t.tenant_id AND e.ticket_id = t.id AND e.created_at <= t.closed_at
+          AND e.ticket_outcome = 'CREATED' AND t.origin = 'BUSINESS_CHAT'
+          AND m.sent_at > t.closed_at AND m.sent_at <= t.closed_at + interval '72 hours'
+          AND m.sent_at <= transaction_timestamp()
+          AND m.origin = 'INBOUND' AND m.deleted_at IS NULL AND m.analytics_same_issue_return IS TRUE
+          AND NOT EXISTS (
+            SELECT 1 FROM business_messages intervening
+            WHERE intervening.tenant_id = m.tenant_id AND intervening.conversation_id = m.conversation_id
+              AND intervening.origin = 'INBOUND' AND intervening.sent_at > e.created_at
+              AND (intervening.sent_at, intervening.telegram_message_id) < (m.sent_at, m.telegram_message_id)
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM business_conversation_escalations newer
+            WHERE newer.tenant_id = e.tenant_id AND newer.conversation_id = e.conversation_id
+              AND newer.control_epoch > e.control_epoch AND newer.created_at <= m.sent_at
+              AND newer.ticket_id IS DISTINCT FROM t.id
+          )
+      ) business_return
+      CROSS JOIN LATERAL (
+        SELECT LEAST(events.reopened_at, linked.created_at, native_return.at, business_return.at) AS at
+      ) reopening
+      CROSS JOIN LATERAL (
         SELECT max(m.created_at) AS value FROM ticket_messages m
         WHERE m.tenant_id = t.tenant_id AND m.ticket_id = t.id
           AND m.system_event IN ('CLOSED_BY_SUPPORT','AUTO_CLOSED')
-          AND m.created_at < LEAST(events.reopened_at, linked.created_at)
-          AND m.created_at >= LEAST(events.reopened_at, linked.created_at) - interval '72 hours'
+          AND m.created_at < reopening.at
+          AND m.created_at >= reopening.at - interval '72 hours'
       ) prior_close
       LEFT JOIN LATERAL (
         SELECT response.created_at AS confirmed_at, n.resolved_at AS accepted_at,
@@ -1296,13 +1344,13 @@ export async function readTicketCohort(
           AND response.sender_type = 'CUSTOMER' AND response.reply_intent = 'CONFIRMED_RESOLUTION'
           AND cardinality(response.evidence_open) = 0
           AND (reply.sender_type = 'ADMIN' OR j.id IS NOT NULL)
-          AND response.created_at < LEAST(events.reopened_at, linked.created_at)
-          AND response.created_at >= LEAST(events.reopened_at, linked.created_at) - interval '72 hours'
+          AND response.created_at < reopening.at
+          AND response.created_at >= reopening.at - interval '72 hours'
           AND NOT EXISTS (
             SELECT 1 FROM ticket_messages interruption
             WHERE interruption.tenant_id = t.tenant_id AND interruption.ticket_id = t.id
               AND interruption.seq > reply.seq
-              AND interruption.created_at < LEAST(events.reopened_at, linked.created_at)
+              AND interruption.created_at < reopening.at
               AND (
                 (interruption.seq < response.seq AND interruption.sender_type IN ('AI','ADMIN'))
                 OR (interruption.seq < response.seq AND interruption.sender_type = 'CUSTOMER'

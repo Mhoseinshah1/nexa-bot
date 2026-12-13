@@ -22,8 +22,10 @@ import {
   systemJobActor,
   ticketDetailResponseSchema,
   type ActorContext,
+  type BotInstanceId,
   type BusinessBotRight,
   type CorrelationId,
+  type UserId,
 } from '@nexa/contracts';
 import { AudienceFixtures } from './audience-fixtures';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
@@ -37,6 +39,7 @@ import {
 } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/drizzle-business-conversation.repository';
 import { BusinessOutboundService } from '../../apps/api/src/modules/commerce/business-chats/application/business-outbound.service';
 import type { ParsedBusinessMessage } from '../../apps/api/src/modules/commerce/business-chats/domain/telegram-business';
+import { SAME_ISSUE_RETURN_RULE } from '../../apps/api/src/modules/commerce/tickets/application/same-issue-return';
 import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
 import { readBusinessCohort } from '../../apps/api/src/modules/control/support-ai/infrastructure/support-business-cohort';
 import { SUPPORT_AI_UNAVAILABLE_DEDUPE_KEY } from '../../apps/api/src/modules/control/support-ai/application/support-ai-chain';
@@ -578,6 +581,7 @@ describe('TB10 — support polish against the database', () => {
         input: {
           tenant?: typeof tenantA | typeof tenantB;
           closed?: number;
+          openStatus?: 'OPEN' | 'WAITING_FOR_CUSTOMER';
           signal?: 'CUSTOMER_CONFIRMED' | 'POSITIVE_FEEDBACK';
           created?: number;
           last?: number;
@@ -592,7 +596,7 @@ describe('TB10 — support polish against the database', () => {
           (await new AudienceFixtures(ctx, tenant.tenantId).customer({
             telegramUserId: String(++customerNumber),
           }));
-        const id = randomUUID();
+        const id = ctx.container.ids.uuid();
         const category = randomUUID();
         await db.execute(sql`
           INSERT INTO ticket_categories (id, tenant_id, title)
@@ -604,7 +608,7 @@ describe('TB10 — support polish against the database', () => {
             opening_key, status, closed_at, resolution_signal, resolution_signal_at, created_at,
             last_message_at, previous_ticket_id)
           VALUES (${id}, ${tenant.tenantId}, ${customer}, ${bot}, ${category}, 'آزمایشی', ${key('ticket')},
-            ${closed === null ? 'OPEN' : 'CLOSED'}, ${closed}::timestamptz, ${input.signal ?? null},
+            ${closed === null ? (input.openStatus ?? 'OPEN') : 'CLOSED'}, ${closed}::timestamptz, ${input.signal ?? null},
             ${input.signal === undefined ? null : last}::timestamptz, ${date(input.created ?? 144)},
             ${last}, ${input.previous ?? null})`);
         let latestTrigger: string | null = null;
@@ -741,11 +745,73 @@ describe('TB10 — support polish against the database', () => {
       await clarifying.message('CUSTOMER', 132);
       await makeTicket({ tenant: tenantB, closed: 130, signal: 'POSITIVE_FEEDBACK' });
 
+      const returnText = 'همون مشکل دوباره برگشت';
+      const nativeReturn = await makeTicket({ last: 36, openStatus: 'WAITING_FOR_CUSTOMER' });
+      await nativeReturn.aiReply(38, true);
+      await nativeReturn.message('CUSTOMER', 36, undefined, true, 'CONFIRMED_RESOLUTION');
+      const posted = await ctx.container.tickets.replyByCustomer(tenantA, system(), {
+        customerId: nativeReturn.customer as UserId,
+        botInstanceId: BOT as BotInstanceId,
+        ticketId: nativeReturn.id,
+        text: returnText,
+        file: null,
+        idempotencyKey: key('explicit-return'),
+      });
+      expect(posted.ticket.status).toBe('WAITING_FOR_SUPPORT');
+      expect(
+        (
+          await db.execute(
+            sql`SELECT intent_rule FROM ticket_messages WHERE id = ${posted.message.id}`,
+          )
+        ).rows,
+      ).toEqual([{ intent_rule: SAME_ISSUE_RETURN_RULE }]);
+
+      const reportReader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+      const window = { start: new Date(date(146)), end: new Date(date(130)) };
+      expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
+        outcome: 'REOPENED',
+        count: 5,
+      });
+      const crossChannel = await makeTicket({ closed: 36, last: 36 });
+      await crossChannel.message('CUSTOMER', 42);
+      await crossChannel.message('SYSTEM', 36, 'CLOSED_BY_SUPPORT');
+      const chatId = String(customerNumber);
+      const conversationId = await customerWrites(chatId, new Date(date(41)));
+      await record(message(chatId, { sentAt: new Date(date(25)), text: returnText }));
+      // Account identity alone does not establish that the Ticket and Business conversation
+      // handled the same issue. The native escalation relationship is required.
+      expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
+        outcome: 'REOPENED',
+        count: 5,
+      });
+      const escalationId = randomUUID();
+      await db.execute(sql`
+        INSERT INTO business_conversation_escalations
+          (id, tenant_id, conversation_id, control_epoch, reason, ticket_id, ticket_outcome, created_at)
+        VALUES (${escalationId}, ${tenantA.tenantId}, ${conversationId}, 1,
+                'HANDOFF_TOPIC', ${crossChannel.id}, 'LINKED', ${date(40)}::timestamptz)`);
+      expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
+        outcome: 'REOPENED',
+        count: 5,
+      });
+      // A linked existing ticket may concern any issue. A Business-created ticket supplies
+      // the native issue relationship.
+      await db.execute(
+        sql`UPDATE tickets SET origin = 'BUSINESS_CHAT' WHERE id = ${crossChannel.id}`,
+      );
+      await db.execute(sql`
+        UPDATE business_conversation_escalations SET ticket_outcome = 'CREATED' WHERE id = ${escalationId}`);
+      expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
+        outcome: 'REOPENED',
+        count: 6,
+      });
+      // A newer handoff to a different subject makes the old correlation ambiguous.
+      await escalation(tenantA.tenantId, conversationId, 2, new Date(date(27)));
       const report = await new DrizzleSupportAnalyticsReader(db).read(tenantA, {
         start: new Date(date(146)),
         end: new Date(date(130)),
       });
-      expect(report.ticketOutcomes?.eligible).toBe(17);
+      expect(report.ticketOutcomes?.eligible).toBe(19);
       expect(report.ticketOutcomes?.observationHours).toBe(72);
       expect(
         Object.fromEntries(report.ticketOutcomes!.counts.map((row) => [row.outcome, row.count])),
@@ -754,9 +820,9 @@ describe('TB10 — support polish against the database', () => {
         CONFIRMED_RESOLVED_HUMAN: 1,
         POSITIVE_FEEDBACK_ONLY: 1,
         INFERRED_RESOLVED: 1,
-        HUMAN_RESOLVED: 1,
+        HUMAN_RESOLVED: 2,
         UNRESOLVED: 4,
-        REOPENED: 4,
+        REOPENED: 5,
         NOT_YET_MATURE: 1,
         UNCLASSIFIED: 2,
       });
