@@ -15,6 +15,7 @@ import {
 } from './capacity.js';
 // END phase 6A PR-2
 // BEGIN phase 6A PR-3: the creator panel
+import { AUTO_DELETE_HELD_CODE } from './auto-delete.js';
 import { HOSTING_BOT_EXPIRED_CODE } from './hosting.js';
 import { RESELLER_BOT_OPS_PREFIX } from './reseller-hosted-bot-keys.js';
 // END phase 6A PR-3
@@ -568,6 +569,8 @@ export const OPS_ERROR_EVENTS: readonly OpsErrorEventDefinition[] = [
   recovery(LEGACY_USAGE_SYNC_RESTORED_CODE, 'DELIVERY', PROVISIONING_STALLED_CODE),
   failure('provisioning.authentication_deferred', 'DELIVERY', 'WINDOW'),
   failure(SERVICE_PANEL_ACCOUNT_MISSING_CODE, 'DELIVERY', 'CONDITION'),
+  // P0b (2026-12 audit): an automatic deletion held before the panel for an operator.
+  failure(AUTO_DELETE_HELD_CODE, 'DELIVERY', 'PER_SUBJECT'),
   recovery(SERVICE_PANEL_ACCOUNT_FOUND_CODE, 'DELIVERY', SERVICE_PANEL_ACCOUNT_MISSING_CODE),
   failure(RICKPANEL_RESTRICTION_LOCK_LOST_CODE, 'PANELS', 'PER_SUBJECT'),
   failure('panel.health.', 'PANELS', 'CONDITION', { prefix: true }),
