@@ -1002,6 +1002,26 @@ describe('WP13 bot management', () => {
       expect(JSON.stringify(foreign)).not.toContain('LEAKED');
     });
 
+    it('checks configured channel privileges only after the active bot identity matches', async () => {
+      const checked: string[] = [];
+      const withChannels = new BotManagementService({
+        ...deps,
+        channelReadiness: async (resolvedScope, _token, botId) => {
+          expect(resolvedScope.tenantId).toBe(scope.tenantId);
+          expect(currentTransactionLabel()).toBeUndefined();
+          checked.push(botId);
+          return [{ channel: '@required_channel', outcome: 'ADMINISTRATOR' }];
+        },
+      });
+      const diagnosed = await withChannels.diagnose(scope, owner, BOT_A1);
+      expect(diagnosed.requiredChannels).toEqual([
+        { channel: '@required_channel', outcome: 'ADMINISTRATOR' },
+      ]);
+      identity = { outcome: 'IDENTIFIED', botId: '12345', username: 'other_bot', isBot: true };
+      expect((await withChannels.diagnose(scope, owner, BOT_A1)).requiredChannels).toBeUndefined();
+      expect(checked).toEqual([TELEGRAM_ID]);
+    });
+
     it('reports what Telegram holds, and compares it with what was recorded', async () => {
       const diagnostic = await service.diagnose(scope, owner, BOT_A1);
       expect(calls).toEqual(['identify', 'readWebhook']);

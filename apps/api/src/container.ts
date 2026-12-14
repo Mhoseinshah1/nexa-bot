@@ -220,6 +220,7 @@ import { TelegramRestrictionDrafts } from './infrastructure/redis/telegram-restr
 import { RedisInteractionCounter } from './infrastructure/redis/redis-interaction-counter.js';
 import { AntiSpamService } from './modules/commerce/customers/application/anti-spam.service.js';
 import { ChannelMembershipService } from './modules/commerce/customers/application/channel-membership.service.js';
+import { checkTelegramChannelReadiness } from './infrastructure/telegram/channel-readiness.js';
 import { TelegramChatMemberReader } from './modules/commerce/customers/infrastructure/telegram-chat-member.reader.js';
 import {
   DrizzleUnitOfWork,
@@ -2646,6 +2647,16 @@ export function createContainer(
   const botManagement = new BotManagementService({
     repository: botManagementRepository,
     telegram: telegramBotGateway,
+    channelReadiness: async (scope, token, botTelegramId) =>
+      checkTelegramChannelReadiness(
+        {
+          token,
+          botTelegramId,
+          apiBaseUrl: config.TELEGRAM_API_BASE_URL,
+          timeoutMs: Math.min(CHANNEL_MEMBERSHIP_TIMEOUT_MS, config.NOTIFICATION_SEND_TIMEOUT_MS),
+        },
+        await settingsResolver.valueOf<TelegramChannel[]>(scope, 'telegram.channels'),
+      ),
     commandMenu,
     commandSync: botCommandSync,
     guard,
