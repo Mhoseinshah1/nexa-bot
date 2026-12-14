@@ -791,6 +791,13 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
       'ON "customer_notifications" USING btree ("tenant_id","customer_id","resolved_at") WHERE (rendered_text IS NOT NULL) AND (customer_read_at IS NULL)',
   },
   {
+    // The expiry sweep pages one tenant and source state by expiry and service ID.
+    name: 'services_tenant_expiry_page_idx',
+    definition:
+      'ON "services" USING btree ("tenant_id","state","expires_at","id") ' +
+      "WHERE (expires_at IS NOT NULL) AND ((state = 'ACTIVE') OR (state = 'SUSPENDED'))",
+  },
+  {
     /*
      * NEXA-OWNER-BATCH-1 PR-3: the automatic deletion's scan — one tenant's EXPIRED and
      * SUSPENDED services by their clock (`state_since`). Partial, so the years of terminated

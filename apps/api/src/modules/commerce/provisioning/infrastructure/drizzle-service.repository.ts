@@ -1681,6 +1681,8 @@ export class DrizzleServiceRepository implements ServiceRepository {
           and(
             eq(services.tenantId, tenantId),
             eq(services.state, from),
+            // Let PostgreSQL use the online expiry index with a generic state parameter.
+            sql`(${services.state} = 'ACTIVE' OR ${services.state} = 'SUSPENDED')`,
             /*
              * NULL is an unlimited plan and is never due.
              *
