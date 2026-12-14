@@ -351,10 +351,25 @@ describe('the release workflow', () => {
     );
     expect(index?.run).toContain('for arch in amd64 arm64');
     expect(index?.run).toContain('manifests[]');
-    expect(index?.run).toContain('== [$arch]');
+    expect(index?.run).toContain('select(.platform.architecture == $arch)');
+    expect(index?.run).toContain('sort == [["amd64", $amd64], ["arm64", $arm64]]');
     expect(index?.run).toContain('"${refs[0]}" != "${refs[1]}"');
-    expect(index?.run).toContain('imagetools create --tag "${IMAGE}:${VERSION}" "${refs[@]}"');
+    expect(index?.run).toContain(
+      'imagetools create --metadata-file "$metadata" --tag "${IMAGE}:${VERSION}" "${refs[@]}"',
+    );
+    expect(index?.run).toContain('."containerimage.descriptor".digest');
+    expect(index?.run).toContain('[[ "$tagged_digest" == "$digest" ]]');
     expect(index?.run).toContain('imagetools inspect "${IMAGE}:${VERSION}"');
+    const publish = workflow.jobs.publish!.steps;
+    const recheck = publish.find(
+      ({ name }) => name === 'Recheck the version tag immediately before publication',
+    );
+    const initial = workflow.jobs.gate!.steps.find(
+      ({ name }) => name === 'Refuse to republish a version that already exists',
+    );
+    expect(index).toBeDefined();
+    expect(recheck?.run).toBe(initial?.run);
+    expect(publish.indexOf(recheck!)).toBe(publish.indexOf(index!) - 1);
   });
 
   it('keeps the installer and the published architectures in step', () => {

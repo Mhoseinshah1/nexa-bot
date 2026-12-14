@@ -184,7 +184,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ steps.source.outputs.image }}
           TAG: ${{ steps.request.outputs.tag }}
-        run: |
+        run: &require_unused_oci_version |
           set -euo pipefail
           # `workflow_dispatch` takes an arbitrary existing tag, so without
           # this a second run could rebuild v1.0.0 and move it to a new digest.
@@ -329,6 +329,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Recheck the version tag immediately before publication
+        env:
+          IMAGE: ${{ needs.gate.outputs.image }}
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: *require_unused_oci_version
+
       - name: Publish the index from the verified native descriptors
         id: index
         env:
@@ -337,21 +343,33 @@ jobs:
         run: |
           set -euo pipefail
           refs=()
+          children=()
           for arch in amd64 arm64; do
             digest="$(cat "$RUNNER_TEMP/nexa-release-digests/nexa-${arch}.digest")"
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             ref="${IMAGE}@${digest}"
             # Native Buildx emits a per-platform index with runtime and attestation descriptors.
             # Require exactly the expected runnable platform before assigning the version tag.
-            docker buildx imagetools inspect "$ref" --raw | jq -e --arg arch "$arch" '
-              [.manifests[] | select(.platform.os == "linux") | .platform.architecture] == [$arch]
-            ' >/dev/null
+            child="$(docker buildx imagetools inspect "$ref" --raw | jq -er --arg arch "$arch" '
+              [.manifests[] | select(.platform.os == "linux")]
+              | select(length == 1) | .[0] | select(.platform.architecture == $arch)
+              | .digest | select(test("^sha256:[0-9a-f]{64}$"))
+            ')"
             refs+=("$ref")
+            children+=("$child")
           done
-          [[ "${refs[0]}" != "${refs[1]}" ]]
-          docker buildx imagetools create --tag "${IMAGE}:${VERSION}" "${refs[@]}"
-          digest="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}' | jq -er .digest)"
+          [[ "${refs[0]}" != "${refs[1]}" && "${children[0]}" != "${children[1]}" ]]
+          metadata="$(mktemp "$RUNNER_TEMP/nexa-index.XXXXXXXX")"
+          docker buildx imagetools create --metadata-file "$metadata" --tag "${IMAGE}:${VERSION}" "${refs[@]}"
+          digest="$(jq -er '."containerimage.descriptor".digest' "$metadata")"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          tagged_digest="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}' | jq -er .digest)"
+          [[ "$tagged_digest" == "$digest" ]]
+          docker buildx imagetools inspect "${IMAGE}@${digest}" --raw |
+            jq -e --arg amd64 "${children[0]}" --arg arm64 "${children[1]}" '
+              [.manifests[] | select(.platform.os == "linux") | [.platform.architecture, .digest]]
+              | sort == [["amd64", $amd64], ["arm64", $arm64]]
+            ' >/dev/null
           printf 'digest=%s\n' "$digest" >>"$GITHUB_OUTPUT"
 
       - name: Sign the published OCI index provenance
