@@ -43,6 +43,10 @@ on:
         type: choice
         options: [skew, isolation]
         default: skew
+      support_ai_pilot:
+        description: 'Verify the packaged assistant at 1 GiB under a synthetic mixed workload'
+        type: boolean
+        default: false
   workflow_call:
 
 # Cancel only what has been SUPERSEDED, and only for pull requests.
@@ -64,7 +68,7 @@ on:
 # shared group still CANCELS a pending run when a third arrives — GitHub keeps
 # one pending run per group — which is the same lost SHA by another route.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}${{ github.event_name == 'workflow_dispatch' && github.event.inputs.support_ai_capacity == 'true' && format('-capacity-{0}', github.event.inputs.support_ai_capacity_profile) || '' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}${{ github.event_name == 'workflow_dispatch' && github.event.inputs.support_ai_capacity == 'true' && format('-capacity-{0}', github.event.inputs.support_ai_capacity_profile) || '' }}${{ github.event_name == 'workflow_dispatch' && inputs.support_ai_pilot && '-installed-pilot' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # CI reads the repository and nothing else. Without this the job token inherits
@@ -806,7 +810,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.deploy == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.support_ai_pilot && 45 || 30 }}
     env:
       NEXA_CI_BUILDX: '1'
     steps:
@@ -847,6 +851,34 @@ jobs:
       # with the CI overlay, which changes only what CI cannot have.
       - name: Deployment smoke
         run: bash scripts/deployment-smoke.sh
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        if: github.event_name == 'workflow_dispatch' && inputs.support_ai_pilot
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        if: github.event_name == 'workflow_dispatch' && inputs.support_ai_pilot
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Mixed workload with the installed pilot assistant
+        if: github.event_name == 'workflow_dispatch' && inputs.support_ai_pilot
+        timeout-minutes: 12
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @nexa/api... build
+          bash scripts/load/installed-pilot.sh nexa-smoke/nexa-bot:v0.0.1-smoke "$RUNNER_TEMP/nexa-installed-pilot"
+
+      - name: Retain installed pilot aggregate
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.support_ai_pilot
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: installed-support-ai-pilot
+          path: ${{ runner.temp }}/nexa-installed-pilot/installed-assistant.json
+          if-no-files-found: ignore
+          retention-days: 7
 
       # The isolated Mirza migration rehearsal kit (deploy/rehearsal/), actually run:
       # up, the isolation preflight (no NEXA process reaches the internet), the read-only

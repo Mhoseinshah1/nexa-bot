@@ -168,6 +168,18 @@ done
 
 ### Constrained GitHub Actions runner
 
+For the controlled pilot, dispatch `CI` with `support_ai_pilot=true` on the exact
+candidate ref. The deployment job first checks the installed lifecycle with Support
+AI OFF, then reuses that runtime image for the assistant in a 1 GiB Docker cgroup.
+The 180-second synthetic workload uses two disposable tenants in `ASSIST_ONLY`,
+one assistant lane, reserved provider stubs, concurrent purchase-navigation and
+wallet traffic, and synthetic Telegram notifications. It checks readied drafts,
+settled reservations, zero automatic outbound rows, the complete notice cohort,
+peak RSS, cgroup peak, OOM counters and shutdown. The packaged binary uses the
+synthetic fixture profile and loopback transport stubs. It does not settle real
+payments or contact an external provider. Use the dedicated cgroup and RSS values
+in the `installed-support-ai-pilot` artifact for the containerized role.
+
 Dispatch the existing `CI` workflow on the branch or tag to measure. The
 optional job runs the 3-, 10- and 30-tenant cases in parallel on separate
 Ubuntu runners. Each tenant count runs C=1, 2, 4 and 8 serially in the same

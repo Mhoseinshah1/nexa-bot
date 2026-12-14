@@ -39,6 +39,7 @@ import {
   TELEGRAM_SECRET_TOKEN_HEADER,
 } from '@nexa/contracts';
 import { startTelegramStub } from './telegram-stub.mjs';
+import { createInstalledPilotAssistant } from './installed-pilot-assistant.mjs';
 import {
   latencySummary,
   makeClient,
@@ -156,6 +157,10 @@ if (![0, 1, 2, 4, 8].includes(assistantConcurrency)) {
   throw new Error('--assistant-concurrency is 0, 1, 2, 4 or 8');
 }
 const supportLoad = assistantConcurrency > 0;
+const pilotImage = process.env.LOAD_PILOT_ASSISTANT_IMAGE;
+if (pilotImage && (assistantConcurrency !== 1 || args.tenants !== 2 || !args['no-backup'])) {
+  throw new Error('The installed pilot profile requires two synthetic tenants and concurrency one');
+}
 const roleNames = supportLoad ? ['api', 'worker', 'assistant'] : ['api', 'worker'];
 if (supportLoad) {
   if (!spawnLocal || args['skip-setup'] || args['keep-running'] || args.mode !== 'steady') {
@@ -317,7 +322,13 @@ if (!args['skip-setup']) {
       String(args['assistant-equal-demand']),
     ],
     {
-      env: supportLoad ? { ...baseEnv, DATABASE_APP_URL: undefined } : baseEnv,
+      env: supportLoad
+        ? {
+            ...baseEnv,
+            DATABASE_APP_URL: undefined,
+            LOAD_FIXTURE_ASSIST_ONLY: pilotImage ? '1' : '0',
+          }
+        : baseEnv,
       stdio: ['ignore', 'inherit', 'inherit'],
       cwd: root,
     },
@@ -337,6 +348,13 @@ const tenants = fixture.tenants.slice(0, args.tenants);
 // ------------------------------------------------------------------------------ processes
 
 const children = new Map(); // role -> ChildProcess
+const pilotAssistant = pilotImage
+  ? createInstalledPilotAssistant({
+      image: pilotImage,
+      env: baseEnv,
+      stubPath: resolve(here, 'support-assistant-stub.mjs'),
+    })
+  : null;
 const probeFiles = new Map();
 let apiOwnsPort = false;
 const exited = (child) => child.exitCode !== null || child.signalCode !== null;
@@ -344,20 +362,23 @@ function startRole(role, entry) {
   const probeFile = resolve(outDir, `pool-${role}.json`);
   probeFiles.set(role, probeFile);
   const logStream = createWriteStream(resolve(outDir, `${role}.log`));
-  const child = spawn(
-    process.execPath,
-    ['--import', resolve(here, 'pool-probe.mjs'), resolve(root, 'apps/api/dist', entry)],
-    {
-      env: {
-        ...baseEnv,
-        LOG_LEVEL: supportLoad && role === 'api' ? 'info' : baseEnv.LOG_LEVEL,
-        LOAD_PROBE_FILE: probeFile,
-        LOAD_PROBE_ROLE: role,
-      },
-      cwd: root,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
+  const child =
+    role === 'assistant' && pilotAssistant !== null
+      ? pilotAssistant.start()
+      : spawn(
+          process.execPath,
+          ['--import', resolve(here, 'pool-probe.mjs'), resolve(root, 'apps/api/dist', entry)],
+          {
+            env: {
+              ...baseEnv,
+              LOG_LEVEL: supportLoad && role === 'api' ? 'info' : baseEnv.LOG_LEVEL,
+              LOAD_PROBE_FILE: probeFile,
+              LOAD_PROBE_ROLE: role,
+            },
+            cwd: root,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          },
+        );
   child.stdout.pipe(logStream);
   child.stderr.pipe(logStream);
   children.set(role, child);
@@ -402,6 +423,10 @@ async function waitReady(url, seconds) {
 }
 
 async function shutdownAll() {
+  if (pilotAssistant !== null) {
+    await pilotAssistant.remove();
+    children.delete('assistant');
+  }
   for (const child of children.values()) child.kill('SIGTERM');
   await Promise.race([
     sleep(8000),
@@ -454,7 +479,7 @@ try {
       ),
     );
   }
-  if (supportLoad) {
+  if (supportLoad && pilotAssistant === null) {
     groups.push(
       new ProcGroup('assistant', () =>
         children.get('assistant')?.pid ? [children.get('assistant').pid] : [],
@@ -505,7 +530,7 @@ try {
     const now = Date.now();
     const row = { t: runStartMs === null ? null : Math.round((now - runStartMs) / 100) / 10 };
     for (const group of groups) row[group.name] = group.sample(now);
-    if (supportLoad) {
+    if (supportLoad && pilotAssistant === null) {
       try {
         const status = readFileSync(`/proc/${children.get('assistant').pid}/status`, 'utf8');
         const rss = /^VmRSS:\s+(\d+) kB/mu.exec(status);
@@ -1152,12 +1177,16 @@ try {
         `
       SELECT tenant_id, count(*)::int AS enqueued,
         count(*) FILTER (WHERE state <> 'QUEUED' AND updated_at <= $2)::int AS finished,
+        count(*) FILTER (WHERE state = 'READY' AND ready_at <= $2 AND EXISTS (
+          SELECT 1 FROM support_ai_runs r WHERE r.tenant_id = j.tenant_id
+            AND r.job_id = j.id AND r.outcome = 'OK' AND r.created_at <= $2
+        ))::int AS drafts,
         count(*) FILTER (WHERE first_claimed_at <= $2)::int AS claimed,
         array_agg(EXTRACT(EPOCH FROM (first_claimed_at - due_at))::float8 * 1000)
           FILTER (WHERE first_claimed_at <= $2) AS claim_ms
-      FROM support_ai_jobs WHERE kind = 'AUTO_DECISION' AND created_at >= $1 AND created_at <= $2
+      FROM support_ai_jobs j WHERE kind = $3 AND created_at >= $1 AND created_at <= $2
       GROUP BY tenant_id`,
-        window,
+        [...window, pilotAssistant === null ? 'AUTO_DECISION' : 'ASSIST_DRAFT'],
       )
     ).rows;
     const perTenant = tenants.map((tenant) => {
@@ -1168,6 +1197,7 @@ try {
         enqueued: observed?.enqueued ?? 0,
         claimed: observed?.claimed ?? 0,
         finished: observed?.finished ?? 0,
+        drafts: observed?.drafts ?? 0,
         claimWaitMs: latencySummary(observed?.claim_ms ?? []),
       };
     });
@@ -1227,6 +1257,7 @@ try {
       ),
       outbound,
       notificationIntents: notices.length,
+      acceptedNotifications: accepted.length,
       notificationLagMs: latencySummary(acceptedInWindow.map(({ lag_ms }) => lag_ms)),
       notificationCohort: {
         installationRatePerMinute: settingDefinition('ops.notifications.max_per_minute')
@@ -1255,6 +1286,33 @@ try {
         'The assistant scenario did not deliver the full synthetic input to the live worker; inspect its logs',
       );
     }
+  }
+
+  if (pilotAssistant !== null) {
+    const installed = await pilotAssistant.finish();
+    const report = {
+      ...installed,
+      workloadSeconds: args.duration,
+      commerceRequests: measured.length,
+      commerceErrors: measured.length - okReq.length,
+      completedCommerceJourneys: journeys.completed,
+      readyDraftsByTenant: assistantLoad.perTenant.map(({ drafts }) => drafts),
+      automaticOutboxRows: assistantLoad.outbound.queued,
+      acceptedNotifications: assistantLoad.acceptedNotifications,
+      offeredNotifications: assistantLoad.notificationIntents,
+      settledReservations: assistantLoad.budgetReservationsAtEnd.SETTLED ?? 0,
+    };
+    writeFileSync(resolve(outDir, 'installed-assistant.json'), JSON.stringify(report, null, 2));
+    if (
+      report.commerceRequests === 0 ||
+      report.commerceErrors !== 0 ||
+      report.completedCommerceJourneys === 0 ||
+      report.readyDraftsByTenant.some((count) => count === 0) ||
+      report.automaticOutboxRows !== 0 ||
+      report.settledReservations < 2 ||
+      report.acceptedNotifications !== report.offeredNotifications
+    )
+      throw new Error('The installed pilot mixed workload requirements were not met');
   }
 
   const poolReport = {};
@@ -1402,13 +1460,14 @@ try {
             cpuPctOfOneCore: series((s) => s.worker?.cpuPct),
           }
         : null,
-      assistant: supportLoad
-        ? {
-            memMb: series((s) => s.assistant?.memMb),
-            rssMiB: series((s) => s.assistantRssMiB),
-            cpuPctOfOneCore: series((s) => s.assistant?.cpuPct),
-          }
-        : null,
+      assistant:
+        supportLoad && pilotAssistant === null
+          ? {
+              memMb: series((s) => s.assistant?.memMb),
+              rssMiB: series((s) => s.assistantRssMiB),
+              cpuPctOfOneCore: series((s) => s.assistant?.cpuPct),
+            }
+          : null,
       postgres: {
         memMbPss: series((s) => s.postgres?.memMb),
         cpuPctOfOneCore: series((s) => s.postgres?.cpuPct),
