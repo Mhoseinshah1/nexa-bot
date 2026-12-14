@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 
 # Declared empty at the top so no job inherits anything by accident; each job
-# below asks for exactly what it needs. Only `publish` gets `packages: write`.
+# below asks for exactly what it needs. Only the image builders and index publisher write packages.
 permissions: {}
 
 env:
@@ -47,6 +47,7 @@ jobs:
       tag: ${{ steps.request.outputs.tag }}
       sha: ${{ steps.source.outputs.sha }}
       image: ${{ steps.source.outputs.image }}
+      built: ${{ steps.source.outputs.built }}
     steps:
       # The gate's own logic comes from the commit that holds THIS workflow
       # file — the tagged commit for a tag push, the dispatching branch's head
@@ -124,6 +125,7 @@ jobs:
           {
             printf 'sha=%s\n' "$sha"
             printf 'image=%s/%s/nexa-bot\n' "$REGISTRY" "$owner"
+            printf 'built=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } >>"$GITHUB_OUTPUT"
 
       # --- The CI gate ------------------------------------------------------
@@ -223,40 +225,38 @@ jobs:
           esac
           printf '%s:%s has not been published before.\n' "$IMAGE" "$TAG"
 
-  publish:
-    name: Build and publish the release image
-    runs-on: ubuntu-24.04
+  build-platform:
+    name: Build native release image (${{ matrix.arch }})
     needs: gate
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
-    outputs:
-      digest: ${{ steps.build.outputs.digest }}
-      version: ${{ needs.gate.outputs.tag }}
-      commit: ${{ needs.gate.outputs.sha }}
-      image: ${{ needs.gate.outputs.image }}
     steps:
-      # Checked out by the SHA the gate resolved, NOT by re-resolving the tag.
-      # A tag is a mutable pointer; two jobs that each resolve it can get two
-      # different commits, and only one of them passed the gate.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
 
-      - name: Stamp the build time
-        id: identity
+      # The packaged JPEG decoder installs architecture-specific seccomp rules.
+      # Emulated userspace cannot qualify that sandbox against the native kernel.
+      - name: Require a native build runner
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          printf 'built=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$GITHUB_OUTPUT"
-
-      # arm64 is emulated on an amd64 runner. It is here because the installer
-      # accepts aarch64, and accepting an architecture with no published bytes
-      # is a promise the registry cannot keep.
-      - uses: docker/setup-qemu-action@29109295f81e9208d7d86ff1c6c12d2833863392 # v3.6.0
-        with:
-          platforms: arm64
+          case "$ARCH:$(uname -m)" in
+            amd64:x86_64|arm64:aarch64) ;;
+            *) printf 'runner is not native %s\n' "$ARCH" >&2; exit 1 ;;
+          esac
 
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
 
@@ -266,31 +266,99 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build and push by digest
         id: build
         uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
         with:
           context: .
-          push: true
-          # Both architectures the installer accepts. Without this the action
-          # builds only the runner's native platform, and an aarch64 host would
-          # be told a release exists that has no bytes for it.
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ needs.gate.outputs.image }}:${{ needs.gate.outputs.tag }}
-          # Facts about the build, not credentials. Build arguments land in
-          # image metadata, so nothing secret may ever appear here.
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ needs.gate.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
             BUILD_VERSION=${{ needs.gate.outputs.tag }}
             BUILD_COMMIT=${{ needs.gate.outputs.sha }}
-            BUILD_TIME=${{ steps.identity.outputs.built }}
+            BUILD_TIME=${{ needs.gate.outputs.built }}
           provenance: true
           sbom: true
+
+      - name: Record the native build digest
+        env:
+          ARCH: ${{ matrix.arch }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/nexa-${ARCH}.digest"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: nexa-release-${{ matrix.arch }}-digest
+          path: ${{ runner.temp }}/nexa-${{ matrix.arch }}.digest
+          if-no-files-found: error
+
+  publish:
+    name: Publish and sign the release index
+    runs-on: ubuntu-24.04
+    needs: [gate, build-platform]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.index.outputs.digest }}
+      version: ${{ needs.gate.outputs.tag }}
+      commit: ${{ needs.gate.outputs.sha }}
+      image: ${{ needs.gate.outputs.image }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: nexa-release-*-digest
+          path: ${{ runner.temp }}/nexa-release-digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the index from the verified native descriptors
+        id: index
+        env:
+          IMAGE: ${{ needs.gate.outputs.image }}
+          VERSION: ${{ needs.gate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          refs=()
+          for arch in amd64 arm64; do
+            digest="$(cat "$RUNNER_TEMP/nexa-release-digests/nexa-${arch}.digest")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            ref="${IMAGE}@${digest}"
+            # Native Buildx emits a per-platform index with runtime and attestation descriptors.
+            # Require exactly the expected runnable platform before assigning the version tag.
+            docker buildx imagetools inspect "$ref" --raw | jq -e --arg arch "$arch" '
+              [.manifests[] | select(.platform.os == "linux") | .platform.architecture] == [$arch]
+            ' >/dev/null
+            refs+=("$ref")
+          done
+          [[ "${refs[0]}" != "${refs[1]}" ]]
+          docker buildx imagetools create --tag "${IMAGE}:${VERSION}" "${refs[@]}"
+          digest="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}' | jq -er .digest)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'digest=%s\n' "$digest" >>"$GITHUB_OUTPUT"
 
       - name: Sign the published OCI index provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ needs.gate.outputs.image }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ steps.index.outputs.digest }}
           push-to-registry: true
           create-storage-record: false
 
@@ -301,8 +369,8 @@ jobs:
         env:
           VERSION: ${{ needs.gate.outputs.tag }}
           COMMIT: ${{ needs.gate.outputs.sha }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-          BUILT: ${{ steps.identity.outputs.built }}
+          DIGEST: ${{ steps.index.outputs.digest }}
+          BUILT: ${{ needs.gate.outputs.built }}
         run: |
           set -euo pipefail
           {

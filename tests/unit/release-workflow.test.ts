@@ -133,10 +133,19 @@ describe('the release workflow', () => {
     );
   });
 
-  it('gives only the publish job permission to write packages', () => {
+  it('gives package write permission only to the native builders and index publisher', () => {
     // Declared empty at the top so nothing inherits by accident.
     expect(workflow.permissions).toEqual({});
-    expect(workflow.jobs.publish?.permissions?.packages).toBe('write');
+    expect(
+      Object.entries(workflow.jobs)
+        .filter(([, job]) => job.permissions?.packages === 'write')
+        .map(([name]) => name)
+        .sort(),
+    ).toEqual(['build-platform', 'publish']);
+    expect(workflow.jobs['build-platform']?.permissions).toEqual({
+      contents: 'read',
+      packages: 'write',
+    });
     expect(workflow.jobs.gate?.permissions?.packages).toBe('read');
     expect(workflow.jobs.verify?.permissions?.packages).toBe('read');
     // The gate reads workflow runs; that is the whole reason it exists.
@@ -257,7 +266,7 @@ describe('the release workflow', () => {
     // A tag is a mutable pointer. If each job resolves it separately, the job
     // that checked CI and the job that builds can legitimately see different
     // commits — and only one of them passed.
-    for (const job of ['publish', 'verify', 'installer']) {
+    for (const job of ['build-platform', 'publish', 'verify', 'installer']) {
       const steps = workflow.jobs[job]?.steps ?? [];
       const checkout = steps.find((s) => s.uses?.startsWith('actions/checkout'));
       expect(checkout?.with?.ref, `${job} re-resolves the tag`).toBe(
@@ -318,14 +327,34 @@ describe('the release workflow', () => {
     );
   });
 
-  it('builds every architecture the installer accepts', () => {
-    const build = workflow.jobs.publish?.steps.find((s) => s.name === 'Build and push');
-    expect(build?.with?.platforms).toBe('linux/amd64,linux/arm64');
-    // Emulation has to be set up or the arm64 build silently is not one.
+  it('builds both architectures natively, publishing only digests before assembling the index', () => {
+    const native = workflow.jobs['build-platform'];
+    expect(needsOf('build-platform')).toEqual(['gate']);
+    expect(needsOf('publish')).toEqual(['gate', 'build-platform']);
+    expect(native?.['runs-on']).toBe('${{ matrix.runner }}');
+    expect(native?.strategy?.matrix.include).toEqual([
+      { arch: 'amd64', runner: 'ubuntu-24.04' },
+      { arch: 'arm64', runner: 'ubuntu-24.04-arm' },
+    ]);
     expect(
-      workflow.jobs.publish?.steps.some((s) => s.uses?.startsWith('docker/setup-qemu-action')),
-      'no QEMU setup, so arm64 cannot be built',
-    ).toBe(true);
+      native?.steps.find(({ name }) => name === 'Require a native build runner')?.run,
+    ).toContain('amd64:x86_64|arm64:aarch64');
+    const build = native?.steps.find(({ name }) => name === 'Build and push by digest');
+    expect(build?.with?.platforms).toBe('linux/${{ matrix.arch }}');
+    expect(build?.with?.outputs).toContain('push-by-digest=true,name-canonical=true,push=true');
+    expect(build?.with?.tags).toBeUndefined();
+    expect(build?.with?.provenance).toBe(true);
+    expect(build?.with?.sbom).toBe(true);
+    expect(raw).not.toContain('docker/setup-qemu-action');
+    const index = workflow.jobs.publish?.steps.find(({ name }) =>
+      name?.startsWith('Publish the index'),
+    );
+    expect(index?.run).toContain('for arch in amd64 arm64');
+    expect(index?.run).toContain('manifests[]');
+    expect(index?.run).toContain('== [$arch]');
+    expect(index?.run).toContain('"${refs[0]}" != "${refs[1]}"');
+    expect(index?.run).toContain('imagetools create --tag "${IMAGE}:${VERSION}" "${refs[@]}"');
+    expect(index?.run).toContain('imagetools inspect "${IMAGE}:${VERSION}"');
   });
 
   it('keeps the installer and the published architectures in step', () => {
@@ -337,13 +366,14 @@ describe('the release workflow', () => {
     expect(accepted.length, 'the installer no longer declares SUPPORTED_ARCH').toBeGreaterThan(0);
 
     const dockerNames: Record<string, string> = { x86_64: 'amd64', aarch64: 'arm64' };
-    const build = workflow.jobs.publish?.steps.find((s) => s.name === 'Build and push');
-    const platforms = String(build?.with?.platforms ?? '');
+    const platforms = workflow.jobs['build-platform']?.strategy?.matrix.include.map(
+      ({ arch }) => arch,
+    );
     for (const arch of accepted) {
       const docker = dockerNames[arch];
       expect(docker, `no Docker platform name known for ${arch}`).toBeTruthy();
       expect(platforms, `the installer accepts ${arch} but no image is built for it`).toContain(
-        `linux/${docker}`,
+        docker,
       );
     }
 
@@ -398,7 +428,7 @@ describe('the release workflow', () => {
     expect(sign?.uses).toMatch(/^actions\/attest-build-provenance@/);
     expect(sign?.with).toEqual({
       'subject-name': '${{ needs.gate.outputs.image }}',
-      'subject-digest': '${{ steps.build.outputs.digest }}',
+      'subject-digest': '${{ steps.index.outputs.digest }}',
       'push-to-registry': true,
       'create-storage-record': false,
     });
