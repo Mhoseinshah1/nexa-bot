@@ -53,16 +53,14 @@ function daysOf(cause: SQL, days: AutoDeleteDays): SQL {
  * What keeps a service, over `services s` (spec §3): an open order for it (a draft or one
  * awaiting payment), a payment of such an order not yet decided — PENDING covers a receipt under
  * review — or UNKNOWN, an operation still open on it (a paid renewal waiting, a resume, an
- * operator's terminate), or an open refund request. Only the reads (`SYNC_USAGE`, `RECONCILE`)
+ * operator's terminate), an uncertain mutation, or an active refund request. Only the reads (`SYNC_USAGE`, `RECONCILE`)
  * do not keep it: a background usage read must not hold a deletion off for ever.
  */
 function notBlocked(exceptOperationId: string | null): SQL {
   return sql`NOT EXISTS (
     SELECT 1 FROM provisioning_operations op
      WHERE op.tenant_id = s.tenant_id AND op.service_id = s.id
-       AND (op.state IN ('PLANNED', 'IN_FLIGHT')
-            OR (op.state = 'UNKNOWN' AND (op.type IN ('ADD_TRAFFIC', 'ADD_TIME')
-                OR (s.is_trial AND s.trial_conversion_order_id IS NULL AND op.type = 'RENEW'))))
+       AND op.state IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')
        AND op.type NOT IN ('SYNC_USAGE', 'RECONCILE')
        ${exceptOperationId === null ? sql`` : sql`AND op.id <> ${exceptOperationId}`})
   AND NOT EXISTS (
@@ -75,7 +73,7 @@ function notBlocked(exceptOperationId: string | null): SQL {
                           AND p.state IN ('PENDING', 'UNKNOWN'))))
   AND NOT EXISTS (
     SELECT 1 FROM service_refund_requests q
-     WHERE q.tenant_id = s.tenant_id AND q.service_id = s.id AND q.state = 'OPEN')`;
+     WHERE q.tenant_id = s.tenant_id AND q.service_id = s.id AND q.state IN ('OPEN', 'EXECUTING'))`;
 }
 
 /**

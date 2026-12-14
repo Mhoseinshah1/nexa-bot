@@ -1215,15 +1215,17 @@ describe('PR-3 — automatic deletion of finished services', () => {
     await expectHeld(queued, 'FEATURE_OFF', 'EXPIRED');
   });
 
-  it('a paid renewal waiting on the service holds a queued TERMINATE (P0b)', async () => {
-    const queued = await queuedAutoDelete('960321');
-    // A RENEW the customer paid for, queued after the deletion was planned.
-    await run(sql`
+  it.each(['PLANNED', 'UNKNOWN'] as const)(
+    'a paid renewal in %s holds a queued TERMINATE (P0b)',
+    async (state) => {
+      const queued = await queuedAutoDelete('960321');
+      // A RENEW the customer paid for, queued after the deletion was planned.
+      await run(sql`
       INSERT INTO provisioning_operations
       SELECT (jsonb_populate_record(NULL::provisioning_operations, to_jsonb(o) || jsonb_build_object(
                 'id', ${ctx.container.ids.uuid()}::text,
                 'operation_id', substr(md5(random()::text), 1, 16), 'type', 'RENEW',
-                'state', 'PLANNED', 'attempts', 0, 'next_attempt_at', now() + interval '1 hour',
+                'state', ${state}::text, 'attempts', 0, 'next_attempt_at', now() + interval '1 hour',
                 'claimed_by', NULL, 'lease_until', NULL, 'call_started_at', NULL,
                 'completed_at', NULL, 'announced_at', NULL, 'failure_kind', NULL,
                 'failure_message', NULL, 'provider_reference', NULL, 'create_accepted_at', NULL,
@@ -1231,14 +1233,15 @@ describe('PR-3 — automatic deletion of finished services', () => {
         FROM provisioning_operations o
        WHERE o.service_id = ${queued.serviceId} AND o.type = 'PROVISION'
        LIMIT 1`);
-    await ctx.container.provisionerLoop.tick();
-    expect(await operationRow(queued.operationId)).toMatchObject({
-      state: 'ABANDONED',
-      failure_message: 'automatic deletion held: BLOCKED',
-    });
-    expect(deletesSent()).toEqual([]);
-    expect(marzban.users.has(queued.username)).toBe(true);
-  });
+      await ctx.container.provisionerLoop.tick();
+      expect(await operationRow(queued.operationId)).toMatchObject({
+        state: 'ABANDONED',
+        failure_message: 'automatic deletion held: BLOCKED',
+      });
+      expect(deletesSent()).toEqual([]);
+      expect(marzban.users.has(queued.username)).toBe(true);
+    },
+  );
 
   it('a warning setting raised after planning holds a queued TERMINATE until an operator decides (P0b)', async () => {
     const queued = await queuedAutoDelete('960331');
