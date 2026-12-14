@@ -714,10 +714,13 @@ compose stop assistant >/dev/null || fail "the assistant did not stop"
   fail "the assistant did not shut down cleanly"
 compose up -d --no-deps assistant >/dev/null || fail "the assistant did not restart"
 assistant_id="$(compose ps -q assistant)"
+assistant_started="$(docker inspect --format '{{.State.StartedAt}}' "$assistant_id")"
+assistant_started_ms="$(date -d "$assistant_started" '+%s%3N')"
 waited=0
 while :; do
   heartbeat="$(assistant_heartbeat || true)"
   if [[ $heartbeat =~ ^[0-9]+$ ]] && [ "$heartbeat" -gt "$previous_heartbeat" ] &&
+    [ "$heartbeat" -ge "$assistant_started_ms" ] &&
     [ "$(docker inspect --format '{{.State.Health.Status}}' "$assistant_id")" = healthy ]; then
     break
   fi

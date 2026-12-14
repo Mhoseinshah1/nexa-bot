@@ -4,10 +4,12 @@
 
 The December 14 owner decision defers all F2 retrieval accuracy thresholds for this
 initial release. Existing retrieval is retained. Before activating the controlled
-pilot, keep the default OFF, use ASSIST_ONLY only for the two designated test
-accounts, leave automatic topics empty, and keep image, voice, automatic replies
-and automatic ticket closure disabled. Verified route pricing and explicit tenant
-and installation budget caps still apply. The native Ticket worker only generates
+pilot, keep the default OFF. Scope ASSIST_ONLY to an isolated pilot installation
+or pilot tenants containing only the two designated test accounts. The mode is
+tenant-wide, so leave it OFF in any tenant carrying other customer traffic. Leave
+automatic topics empty, and keep image, voice, automatic replies and automatic
+ticket closure disabled. Verified route pricing and explicit tenant and
+installation budget caps still apply. The native Ticket worker only generates
 replies in AUTO_REPLY_SAFE. The current operator draft interface handles Business
 conversations, so a Ticket account remains human-operated in this pilot.
 
