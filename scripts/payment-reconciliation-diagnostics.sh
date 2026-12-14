@@ -38,7 +38,7 @@ SELECT tenant, route, state, currency, count(*) AS payments,
 \echo 'NOWPayments read authorization review (known invoice and payment-ID availability)'
 SELECT p.state, p.currency, count(*) AS affected_payments,
        sum(p.amount) AS principal_minor,
-       count(*) FILTER (WHERE i.hinted_invoice_id IS NOT NULL) AS has_webhook_hint,
+       count(*) FILTER (WHERE i.hinted_payment_id IS NOT NULL) AS has_payment_id_hint,
        count(*) FILTER (WHERE i.next_inquiry_at IS NOT NULL) AS inquiry_scheduled
   FROM gateway_invoices i
   JOIN payments p ON p.tenant_id = i.tenant_id AND p.id = i.payment_id
