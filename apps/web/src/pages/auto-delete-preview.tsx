@@ -46,6 +46,11 @@ export function AutoDeletePreview({ enabled }: { enabled: boolean }) {
           {t('web.auto_delete_preview_suspended')} {formatNumber(data.suspended)}
         </li>
       </ul>
+      {data.held !== undefined && (
+        <p className="muted small">
+          {t('web.auto_delete_preview_held')} {formatNumber(data.held)}
+        </p>
+      )}
       <p className="muted small">{t('web.auto_delete_preview_note')}</p>
     </div>
   );

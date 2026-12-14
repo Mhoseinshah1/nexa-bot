@@ -21,7 +21,7 @@ import type { PermissionGuard } from '../../../platform/access/application/permi
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import type { CustomerNotifier } from '../../messaging/application/customer-notifier.js';
-import type { ServiceRepository } from './ports.js';
+import type { OperationRecord, ServiceRecord, ServiceRepository } from './ports.js';
 import type { ProvisioningService } from './provisioning.service.js';
 import type {
   AutoDeleteDays,
@@ -143,31 +143,41 @@ export interface ServiceAutoDeleteDeps {
 export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
   constructor(private readonly deps: ServiceAutoDeleteDeps) {}
 
-  /**
-   * P0b: the provisioner's last check before an automatic TERMINATE reaches a panel
-   * (`judgeAutoDeleteExecution` states the rule). Inside the CALLER's transaction: the service's
-   * row lock, then its lifecycle lock — the order every TERMINATE planner takes them, and the
-   * lifecycle lock a renewal's settlement takes — then the facts, the flag and `warn_hours`, all
-   * read under those locks. An operation no run names is answered at once, before any lock, so
-   * an operator's or a refund's TERMINATE costs one indexed read and is never held.
-   */
+  /** Revalidate a queued deletion using the operation's own service and current policy. */
   async judgeExecution(
     scope: TenantContext,
-    operationId: string,
+    operation: OperationRecord,
     tx: TransactionScope,
+    preparedService?: ServiceRecord,
   ): Promise<AutoDeleteExecutionVerdict> {
-    const serviceId = await this.deps.repository.serviceOfAutoDeleteOperation(
-      scope,
-      operationId,
-      tx,
-    );
-    if (serviceId === null) return { kind: 'NOT_AUTO_DELETE' };
-    await this.deps.services.lockForUpdate(scope, serviceId, tx);
-    await this.deps.services.lockLifecycle(scope, serviceId, tx);
-    const facts = await this.deps.repository.executionFacts(scope, operationId, tx);
-    const featureOn = await this.featureOn(scope, tx);
-    const { warnHours } = await this.config(scope, tx);
-    return judgeAutoDeleteExecution(facts, { featureOn, warnHours, now: this.deps.clock.now() });
+    if (!(await this.deps.repository.hasAutomaticOrigin(scope, operation, tx))) {
+      return { kind: 'NOT_AUTO_DELETE' };
+    }
+    const service = await this.deps.services.lockForUpdate(scope, operation.serviceId, tx);
+    await this.deps.services.lockLifecycle(scope, operation.serviceId, tx);
+    const { days, warnHours } = await this.config(scope, tx);
+    const now = this.deps.clock.now();
+    const facts = await this.deps.repository.executionFacts(scope, operation, { days, now }, tx);
+    if (
+      facts === null ||
+      service === null ||
+      (preparedService !== undefined &&
+        (service.providerUsername !== preparedService.providerUsername ||
+          service.providerClientId !== preparedService.providerClientId ||
+          service.providerUserId !== preparedService.providerUserId ||
+          service.subscriptionRef !== preparedService.subscriptionRef))
+    ) {
+      return {
+        kind: 'HOLD',
+        runId: null,
+        serviceId: operation.serviceId,
+        reason: 'INVALID_PROVENANCE',
+        warningState: null,
+      };
+    }
+    const featureOn =
+      (await this.deps.scopeActivity.scopeIsActive(scope, tx)) && (await this.featureOn(scope, tx));
+    return judgeAutoDeleteExecution(facts, { featureOn, warnHours, now });
   }
 
   async featureOn(scope: TenantContext, tx?: unknown): Promise<boolean> {
@@ -316,7 +326,7 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
     let deferred = 0;
     for (const run of due) {
       try {
-        const outcome = await this.plan(scope, run, config);
+        const outcome = await this.plan(scope, run);
         if (outcome === 'PLANNED') planned += 1;
         else if (outcome === 'RATE_LIMITED') deferred += 1;
       } catch (error: unknown) {
@@ -332,7 +342,6 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
   private async plan(
     scope: TenantContext,
     run: AutoDeleteRun,
-    config: AutoDeleteConfig,
   ): Promise<'PLANNED' | 'SKIPPED' | 'BLOCKED' | 'RATE_LIMITED'> {
     const actor = autoDeleteActor(run.id);
     return this.deps.uow.run(scope, async (tx) => {
@@ -355,22 +364,16 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
        * warning still VERIFIED: accepted by Telegram, with the full grace period run since, judged
        * against `warn_hours` as read in THIS transaction rather than at the start of the pass.
        */
-      const warnHours = (await this.config(scope, tx)).warnHours;
-      if (
-        !(await this.deps.repository.stillDeletable(
-          scope,
-          run.id,
-          { now: this.deps.clock.now(), warnHours },
-          tx,
-        ))
-      ) {
+      if (service.panelId !== run.panelId) return 'SKIPPED';
+      await this.deps.repository.lockPanelRate(scope, service.panelId, tx);
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'SKIPPED';
+      if (!(await this.featureOn(scope, tx))) return 'SKIPPED';
+      const config = await this.config(scope, tx);
+      const now = this.deps.clock.now();
+      if (!(await this.deps.repository.stillDeletable(scope, run.id, { now, ...config }, tx))) {
         return 'SKIPPED';
       }
       if (await this.deps.repository.isBlocked(scope, service.id, tx)) return 'BLOCKED';
-      // The per-panel rate limit, serialised per panel so two replicas cannot both take the
-      // last slot of the minute.
-      await this.deps.repository.lockPanelRate(scope, run.panelId, tx);
-      const now = this.deps.clock.now();
       const since = new Date(now.getTime() - AUTO_DELETE_RATE_WINDOW_MS);
       const used = await this.deps.repository.plannedOnPanelSince(scope, run.panelId, since, tx);
       if (used >= config.maxPerMinute) return 'RATE_LIMITED';
@@ -386,7 +389,7 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
         { runId: run.id, operationId: operation.id, now },
         tx,
       );
-      if (!moved) return 'SKIPPED';
+      if (!moved) throw new Error('Automatic deletion lost its run before planning');
       await this.deps.outbox.write(tx, actor, {
         eventType: 'ServiceAutoDeletePlanned',
         aggregateType: 'Service',
@@ -451,6 +454,7 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
       time: counts.time,
       suspended: counts.suspended,
       total: counts.traffic + counts.time + counts.suspended,
+      held: counts.held,
       enabled: await this.featureOn(scope),
     };
   }

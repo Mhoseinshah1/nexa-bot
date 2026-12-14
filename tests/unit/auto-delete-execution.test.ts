@@ -18,6 +18,7 @@ const facts = (patch: Partial<AutoDeleteExecutionFacts> = {}): AutoDeleteExecuti
   serviceId: 'service-1',
   serviceCustomerId: 'customer-1',
   sameCycle: true,
+  due: true,
   unblocked: true,
   // Scheduled with a 24-hour lead.
   warnedAt: ago(48),
@@ -45,6 +46,12 @@ describe('P0b — the automatic deletion’s last check before the panel', () =>
     ['RUN_NOT_PLANNED', facts({ runState: 'CANCELLED' }), on],
     ['OWNER_CHANGED', facts({ serviceCustomerId: 'customer-2' }), on],
     ['CYCLE_ENDED', facts({ sameCycle: false }), on],
+    ['RETENTION_NOT_ELAPSED', facts({ due: false }), on],
+    [
+      'WARNING_NOT_DELIVERED',
+      facts({ warning: { state: 'DELIVERED', customerId: 'customer-1', resolvedAt: ago(49) } }),
+      on,
+    ],
     ['BLOCKED', facts({ unblocked: false }), on],
     ['WARNING_NOT_DELIVERED', facts({ warning: null }), on],
     [
@@ -93,7 +100,13 @@ describe('P0b — the automatic deletion’s last check before the panel', () =>
     expect(judgeAutoDeleteExecution(delivered(30), { ...on, warnHours: 48 })).toEqual(
       held('GRACE_NOT_ELAPSED'),
     );
-    expect(judgeAutoDeleteExecution(delivered(49), { ...on, warnHours: 48 }).kind).toBe('PROCEED');
+    expect(
+      judgeAutoDeleteExecution(delivered(30), {
+        ...on,
+        now: new Date(NOW.getTime() + 18 * HOUR),
+        warnHours: 48,
+      }).kind,
+    ).toBe('PROCEED');
   });
 
   it('requires no warning for a run scheduled with warn_hours 0, and checks everything else', () => {

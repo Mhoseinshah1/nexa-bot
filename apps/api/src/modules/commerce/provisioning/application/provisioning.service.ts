@@ -1640,8 +1640,19 @@ export class ProvisioningService {
      * read, at the asker's priority, announced to the customer who asked.
      */
     const scheduled = open !== null && open.background && open.state === 'PLANNED' ? open : null;
-    if (open !== null && scheduled === null) return open;
     const operationId = this.deps.operationId(`${service.id}:${type}:${input.idempotencyKey}`);
+    if (open !== null && scheduled === null) {
+      if (
+        origin.reason === SERVICE_TERMINATE_REASON_AUTO_DELETE &&
+        open.operationId !== operationId
+      ) {
+        throw errors.conflict(
+          COMMERCE_ERROR_CODES.SERVICE_ACTION_IN_PROGRESS,
+          'An existing termination already owns this service.',
+        );
+      }
+      return open;
+    }
     if (origin.admission !== undefined) {
       /*
        * A replay of this key is answered with what it planned, BEFORE the admission

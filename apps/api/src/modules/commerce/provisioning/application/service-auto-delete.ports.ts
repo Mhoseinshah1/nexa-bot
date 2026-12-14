@@ -1,4 +1,5 @@
 import type { AutoDeleteCause, AutoDeleteRunState, TenantContext, UserId } from '@nexa/contracts';
+import type { OperationRecord, ServiceRecord } from './ports.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 
 /**
@@ -20,6 +21,8 @@ export interface AutoDeleteCandidate {
   readonly customerId: UserId;
   readonly panelId: string;
   readonly cycleState: 'EXPIRED' | 'SUSPENDED';
+  /** PostgreSQL's timestamp text retains the precision used by the cycle identity. */
+  readonly cycleSince: string;
   readonly cause: AutoDeleteCause;
   readonly days: number;
   readonly serviceLabel: string;
@@ -46,6 +49,7 @@ export interface AutoDeletePreviewCounts {
   readonly traffic: number;
   readonly time: number;
   readonly suspended: number;
+  readonly held: number;
 }
 
 /**
@@ -83,6 +87,7 @@ export interface AutoDeleteExecutionFacts {
   readonly serviceCustomerId: string;
   /** Whether the service is still in the run's cycle: the same state since the same moment. */
   readonly sameCycle: boolean;
+  readonly due: boolean;
   /** No open order, undecided payment, other open operation or open refund request. */
   readonly unblocked: boolean;
   readonly warnedAt: Date | null;
@@ -98,6 +103,8 @@ export interface AutoDeleteExecutionFacts {
 /** Why an automatic TERMINATE was not carried out. Each one abandons it, visibly. */
 export const AUTO_DELETE_HOLD_REASONS = [
   'FEATURE_OFF',
+  'INVALID_PROVENANCE',
+  'RETENTION_NOT_ELAPSED',
   'RUN_NOT_PLANNED',
   'OWNER_CHANGED',
   'CYCLE_ENDED',
@@ -113,7 +120,7 @@ export type AutoDeleteExecutionVerdict =
   | { readonly kind: 'PROCEED'; readonly runId: string }
   | {
       readonly kind: 'HOLD';
-      readonly runId: string;
+      readonly runId: string | null;
       readonly serviceId: string;
       readonly reason: AutoDeleteHoldReason;
       readonly warningState: string | null;
@@ -123,9 +130,20 @@ export type AutoDeleteExecutionVerdict =
 export interface AutoDeleteExecutionGuard {
   judgeExecution(
     scope: TenantContext,
-    operationId: string,
+    operation: OperationRecord,
     tx: TransactionScope,
+    preparedService?: ServiceRecord,
   ): Promise<AutoDeleteExecutionVerdict>;
+}
+
+export interface AutoDeleteDispatchLock {
+  tryAcquire(
+    scope: TenantContext,
+    operationId: string,
+  ): Promise<{
+    isLost(): boolean;
+    release(): Promise<void>;
+  } | null>;
 }
 
 export interface AutoDeleteRepository {
@@ -201,7 +219,7 @@ export interface AutoDeleteRepository {
   stillDeletable(
     scope: TenantContext,
     runId: string,
-    gate: AutoDeleteWarningGate,
+    gate: AutoDeleteWarningGate & { readonly days: AutoDeleteDays },
     tx: TransactionScope,
   ): Promise<boolean>;
 
@@ -213,20 +231,18 @@ export interface AutoDeleteRepository {
     tx: TransactionScope,
   ): Promise<number>;
 
-  /**
-   * P0b: the service a run names through this operation — read WITHOUT locks, only to learn which
-   * service to lock. Null when no run names the operation.
-   */
-  serviceOfAutoDeleteOperation(
+  /** Evidence of automatic origin survives a missing or inconsistent run link. */
+  hasAutomaticOrigin(
     scope: TenantContext,
-    operationId: string,
+    operation: OperationRecord,
     tx: TransactionScope,
-  ): Promise<string | null>;
+  ): Promise<boolean>;
 
-  /** P0b: the facts `judgeAutoDeleteExecution` decides on; read after the service's locks. */
+  /** Reads the linked run and checks its identity and current retention under the service locks. */
   executionFacts(
     scope: TenantContext,
-    operationId: string,
+    operation: OperationRecord,
+    input: { readonly now: Date; readonly days: AutoDeleteDays },
     tx: TransactionScope,
   ): Promise<AutoDeleteExecutionFacts | null>;
 

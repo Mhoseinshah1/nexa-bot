@@ -50,6 +50,7 @@ export function judgeAutoDeleteExecution(
   if (facts.runState !== 'PLANNED') return hold('RUN_NOT_PLANNED');
   if (facts.serviceCustomerId !== facts.runCustomerId) return hold('OWNER_CHANGED');
   if (!facts.sameCycle) return hold('CYCLE_ENDED');
+  if (!facts.due) return hold('RETENTION_NOT_ELAPSED');
   if (!facts.unblocked) return hold('BLOCKED');
   if (facts.warnedAt === null) return { kind: 'PROCEED', runId: facts.runId };
 
@@ -58,6 +59,7 @@ export function judgeAutoDeleteExecution(
     warning === null ||
     warning.state !== 'DELIVERED' ||
     warning.resolvedAt === null ||
+    warning.resolvedAt.getTime() < facts.warnedAt.getTime() ||
     warning.customerId !== facts.runCustomerId
   ) {
     return hold('WARNING_NOT_DELIVERED');
