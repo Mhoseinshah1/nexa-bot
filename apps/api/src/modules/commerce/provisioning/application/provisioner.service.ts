@@ -911,7 +911,13 @@ export class ProvisionerService {
         scope,
         async (tx): Promise<'SERVICE_ABSENT' | 'LEASE_LOST' | 'AUTO_DELETE_HELD' | null> => {
           if (stampAtWrite) {
-            await this.checkProviderPreparation(scope, operation, preparedRevision, tx);
+            await this.checkProviderPreparation(
+              scope,
+              operation,
+              preparedRevision,
+              tx,
+              !automaticDelete,
+            );
           }
           /*
            * P0b: the automatic deletion's check again, in the SAME transaction as the stamp that
@@ -920,7 +926,12 @@ export class ProvisionerService {
            */
           const held = await this.holdAutoDeleteWithin(scope, operation, tx, service);
           if (held === 'AUTO_DELETE_HELD') return held;
-          if (held === 'LEASE_LOST' || held === 'AUTO_DELETE_UNCERTAIN') return 'LEASE_LOST';
+          if (
+            held === 'LEASE_LOST' ||
+            held === 'AUTO_DELETE_UNCERTAIN' ||
+            (automaticDelete && held !== 'AUTOMATIC_DELETE')
+          )
+            return 'LEASE_LOST';
           /*
            * WP15 G1: a CREATE is stamped under the service's row lock, and only while the
            * service is still waiting for it.
@@ -1063,6 +1074,7 @@ export class ProvisionerService {
     operation: OperationRecord,
     revision: string | undefined,
     tx: TransactionScope,
+    checkActivity = true,
   ): Promise<void> {
     // Configuration changes and refusals based on the previous credentials
     // must serialize on the same panel lock.
@@ -1071,7 +1083,7 @@ export class ProvisionerService {
     if (
       current === null ||
       configurationFingerprint(current) !== revision ||
-      !(await this.deps.scopeActivity.scopeIsActive(scope, tx))
+      (checkActivity && !(await this.deps.scopeActivity.scopeIsActive(scope, tx)))
     ) {
       throw new ProviderCallNotStarted('PANEL_CONFIGURATION_CHANGED');
     }

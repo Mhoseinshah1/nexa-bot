@@ -27,7 +27,7 @@ const facts = (patch: Partial<AutoDeleteExecutionFacts> = {}): AutoDeleteExecuti
   warning: { state: 'DELIVERED', customerId: 'customer-1', resolvedAt: ago(30) },
   ...patch,
 });
-const on = { featureOn: true, warnHours: 24, now: NOW };
+const on = { scopeActive: true, featureOn: true, warnHours: 24, now: NOW };
 const held = (reason: string) => expect.objectContaining({ kind: 'HOLD', reason });
 
 describe('P0b — the automatic deletion’s last check before the panel', () => {
@@ -44,6 +44,7 @@ describe('P0b — the automatic deletion’s last check before the panel', () =>
 
   it.each([
     ['FEATURE_OFF', facts(), { ...on, featureOn: false }],
+    ['SCOPE_STOPPED', facts(), { ...on, scopeActive: false }],
     ['RUN_NOT_PLANNED', facts({ runState: 'CANCELLED' }), on],
     ['OWNER_CHANGED', facts({ serviceCustomerId: 'customer-2' }), on],
     ['CYCLE_ENDED', facts({ sameCycle: false }), on],

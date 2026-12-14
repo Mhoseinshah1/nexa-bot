@@ -1255,6 +1255,7 @@ describe('PR-3 — automatic deletion of finished services', () => {
     const executor = new ProvisionerService({
       ...real,
       autoDeleteGuard: {
+        identifiesCycle: real.autoDeleteGuard.identifiesCycle.bind(real.autoDeleteGuard),
         judgeExecution: async (scope, operation, tx, prepared) => {
           if (prepared !== undefined) await setFlag(a, false);
           return real.autoDeleteGuard.judgeExecution(scope, operation, tx, prepared);
@@ -1362,6 +1363,28 @@ describe('PR-3 — automatic deletion of finished services', () => {
       failure_message: 'automatic deletion held: INVALID_PROVENANCE',
     });
     expect(deletesSent()).toEqual([]);
+  });
+
+  it('retains the explicit no-warning policy when its scheduling outbox is gone', async () => {
+    await setSetting(a, 'after_time_days', 2);
+    await setSetting(a, 'warn_hours', 0);
+    const serviceId = await activeService(a, '960377');
+    await expire(serviceId, { trafficUsedUp: false });
+    await age(serviceId, 3);
+    const real = deps();
+    const schedulingOnly = new ServiceAutoDeleteService({
+      ...real,
+      repository: Object.assign(Object.create(real.repository) as object, {
+        listDeletable: async () => [],
+      }) as typeof real.repository,
+    });
+    expect(await schedulingOnly.runOnce(tenantA)).toMatchObject({ scheduled: 1, warned: 0 });
+    await run(sql`DELETE FROM outbox_messages WHERE event_type = 'ServiceAutoDeleteScheduled'
+                  AND aggregate_id = ${serviceId}`);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(1);
+    await ctx.container.provisionerLoop.tick();
+    expect(await serviceRow(serviceId)).toMatchObject({ state: 'TERMINATED' });
+    expect(deletesSent()).toHaveLength(1);
   });
 
   it('a missing warning timestamp cannot convert an already warned run into a no-warning run', async () => {

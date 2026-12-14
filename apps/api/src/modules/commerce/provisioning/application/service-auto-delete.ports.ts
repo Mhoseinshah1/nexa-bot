@@ -104,6 +104,7 @@ export interface AutoDeleteExecutionFacts {
 /** Why an automatic TERMINATE was not carried out. Each one abandons it, visibly. */
 export const AUTO_DELETE_HOLD_REASONS = [
   'FEATURE_OFF',
+  'SCOPE_STOPPED',
   'INVALID_PROVENANCE',
   'RETENTION_NOT_ELAPSED',
   'RUN_NOT_PLANNED',

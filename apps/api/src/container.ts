@@ -5928,6 +5928,7 @@ export function createContainer(
     settings: settingsResolver,
     notifier: customerNotifier,
     guard,
+    audit,
     outbox,
     scopeActivity: tenants,
     uow,

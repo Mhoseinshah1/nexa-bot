@@ -4,6 +4,7 @@ import {
   SERVICE_AUTO_DELETE_SETTING_KEYS,
   SERVICE_TERMINATE_REASON_AUTO_DELETE,
   type ActorContext,
+  type AuditWriter,
   type Clock,
   type CorrelationId,
   type FeatureFlagKey,
@@ -101,6 +102,7 @@ export interface ServiceAutoDeleteDeps {
   };
   readonly notifier: Pick<CustomerNotifier, 'notify'>;
   readonly guard: PermissionGuard;
+  readonly audit: AuditWriter;
   readonly outbox: OutboxWriter;
   readonly scopeActivity: ScopeActivityReader;
   readonly uow: UnitOfWork<TransactionScope>;
@@ -175,9 +177,9 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
         warningState: null,
       };
     }
-    const featureOn =
-      (await this.deps.scopeActivity.scopeIsActive(scope, tx)) && (await this.featureOn(scope, tx));
-    return judgeAutoDeleteExecution(facts, { featureOn, warnHours, now });
+    const scopeActive = await this.deps.scopeActivity.scopeIsActive(scope, tx);
+    const featureOn = scopeActive && (await this.featureOn(scope, tx));
+    return judgeAutoDeleteExecution(facts, { scopeActive, featureOn, warnHours, now });
   }
 
   async identifiesCycle(
@@ -279,6 +281,21 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
         );
         if (run === null) continue;
         scheduled += 1;
+        if (!warn) {
+          await this.deps.audit.record(
+            scope,
+            autoDeleteActor(run.id),
+            {
+              action: 'service.auto_delete.scheduled_without_warning',
+              entityType: 'Service',
+              entityId: run.serviceId,
+              before: null,
+              after: { runId: run.id, warnHours: 0 },
+              result: 'SUCCESS',
+            },
+            tx,
+          );
+        }
         await this.deps.outbox.write(tx, autoDeleteActor(run.id), {
           eventType: 'ServiceAutoDeleteScheduled',
           aggregateType: 'Service',

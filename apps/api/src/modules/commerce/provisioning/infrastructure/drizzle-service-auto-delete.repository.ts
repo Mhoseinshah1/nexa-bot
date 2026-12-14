@@ -116,12 +116,18 @@ function runOf(row: Row): AutoDeleteRun {
  * another tenant, never licenses this customer's deletion.
  */
 function noWarningExplicit(): SQL {
-  return sql`(r.warned_at IS NULL AND EXISTS (
+  return sql`(r.warned_at IS NULL AND (EXISTS (
+    SELECT 1 FROM audit_logs a
+     WHERE a.tenant_id = r.tenant_id AND a.entity_type = 'Service'
+       AND a.entity_id = r.service_id::text AND a.action = 'service.auto_delete.scheduled_without_warning'
+       AND a.actor_type = 'SYSTEM_JOB' AND a.actor_id = 'auto-delete' AND a.result = 'SUCCESS'
+       AND a.after ->> 'runId' = r.id::text AND a.after -> 'warnHours' = '0'::jsonb
+  ) OR EXISTS (
     SELECT 1 FROM outbox_messages e
      WHERE e.tenant_id = r.tenant_id AND e.aggregate_type = 'Service'
        AND e.aggregate_id = r.service_id::text AND e.event_type = 'ServiceAutoDeleteScheduled'
        AND e.payload ->> 'runId' = r.id::text AND e.payload -> 'warned' = 'false'::jsonb
-  ) AND NOT EXISTS (
+  )) AND NOT EXISTS (
     SELECT 1 FROM customer_notifications w
      WHERE w.tenant_id = r.tenant_id AND w.kind = 'SERVICE_AUTO_DELETE_WARNING'
        AND w.subject_id = r.id

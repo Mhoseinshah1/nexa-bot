@@ -34,7 +34,12 @@ const HOUR_MS = 3_600_000;
  */
 export function judgeAutoDeleteExecution(
   facts: AutoDeleteExecutionFacts | null,
-  input: { readonly featureOn: boolean; readonly warnHours: number; readonly now: Date },
+  input: {
+    readonly scopeActive: boolean;
+    readonly featureOn: boolean;
+    readonly warnHours: number;
+    readonly now: Date;
+  },
 ): AutoDeleteExecutionVerdict {
   if (facts === null) return { kind: 'NOT_AUTO_DELETE' };
   const hold = (reason: Extract<AutoDeleteExecutionVerdict, { kind: 'HOLD' }>['reason']) =>
@@ -46,6 +51,7 @@ export function judgeAutoDeleteExecution(
       warningState: facts.warning?.state ?? null,
     }) as const;
 
+  if (!input.scopeActive) return hold('SCOPE_STOPPED');
   if (!input.featureOn) return hold('FEATURE_OFF');
   if (facts.runState !== 'PLANNED') return hold('RUN_NOT_PLANNED');
   if (facts.serviceCustomerId !== facts.runCustomerId) return hold('OWNER_CHANGED');
