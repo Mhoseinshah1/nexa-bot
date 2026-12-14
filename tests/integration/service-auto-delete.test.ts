@@ -1374,9 +1374,9 @@ describe('PR-3 — automatic deletion of finished services', () => {
     const real = deps();
     const schedulingOnly = new ServiceAutoDeleteService({
       ...real,
-      repository: Object.assign(Object.create(real.repository) as object, {
+      repository: Object.assign(Object.create(real.repository) as typeof real.repository, {
         listDeletable: async () => [],
-      }) as typeof real.repository,
+      }),
     });
     expect(await schedulingOnly.runOnce(tenantA)).toMatchObject({ scheduled: 1, warned: 0 });
     await run(sql`DELETE FROM outbox_messages WHERE event_type = 'ServiceAutoDeleteScheduled'
