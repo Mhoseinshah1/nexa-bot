@@ -88,6 +88,13 @@ describe('the production compose topology', () => {
     }
   });
 
+  it('limits the pilot memory override to the assistant role', () => {
+    expect(serviceBlock(compose, 'assistant')).toContain(
+      'mem_limit: ${NEXA_PILOT_ASSISTANT_MEMORY:-${NEXA_MEM_ASSISTANT:-327m}}',
+    );
+    expect(compose.match(/NEXA_PILOT_ASSISTANT_MEMORY/gu)).toHaveLength(1);
+  });
+
   it('gives the api and the worker a route out', () => {
     // The worker calls the Telegram API. On the internal network alone it
     // would start, pass its checks, and fail every send with a DNS error —

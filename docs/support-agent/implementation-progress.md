@@ -1,5 +1,24 @@
 # Support AI implementation and acceptance evidence
 
+## Controlled initial release authorization
+
+The December 14 owner decision defers all F2 retrieval accuracy thresholds for this
+initial release. Existing retrieval is retained. Before activating the controlled
+pilot, keep the default OFF, use ASSIST_ONLY only for the two designated test
+accounts, leave automatic topics empty, and keep image, voice, automatic replies
+and automatic ticket closure disabled. Verified route pricing and explicit tenant
+and installation budget caps still apply. The native Ticket worker only generates
+replies in AUTO_REPLY_SAFE. The current operator draft interface handles Business
+conversations, so a Ticket account remains human-operated in this pilot.
+
+On the isolated pilot installation, set `NEXA_PILOT_ASSISTANT_MEMORY=1g` in
+`/etc/nexa/deploy.env`, then run `sudo botctl restart`. The host-derived limits are
+recalculated independently during updates. The Compose assistant service consumes
+the pilot override directly, with installed concurrency pinned at one. Verify the
+assistant's enforced cgroup cap, peak memory, OOM events, shutdown and restart, then
+exercise the approved workload with synthetic services and credentials before paid
+activation. The deployment smoke covers the installed lifecycle with Support AI OFF.
+
 The integration branch started at `805931f96eab2a9a5b0b2f5ce70c280920abc065` with all 37 commits preserved. Evidence below distinguishes tests inspected in the source, fresh local results and owner-run acceptance. The 2026-12-13 handoff included the current release supplement. The owner-approved ZED knowledge was used for private review and held-out verification. The prior local progress files were unavailable. [Integration PR #596](https://github.com/Mhoseinshah1/nexa-bot/pull/596)
 
 ## Current owner decisions and follow-up verification
