@@ -50,7 +50,15 @@ export class TelegramChatMemberReader implements ChatMemberReader {
       chatId: input.chatId,
       userId: input.telegramUserId,
     });
-    if (outcome.outcome !== 'SUCCEEDED') return { kind: 'UNKNOWN', code: outcome.errorCode };
+    if (outcome.outcome !== 'SUCCEEDED') {
+      const observation =
+        outcome.outcome === 'FAILED_RETRYABLE' ? outcome.transportObservation : undefined;
+      return {
+        kind: 'UNKNOWN',
+        code: outcome.errorCode,
+        ...(observation === undefined ? {} : { observation: { ...observation } }),
+      };
+    }
     return membershipOf(outcome.member);
   }
 }
