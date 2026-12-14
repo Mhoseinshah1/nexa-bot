@@ -135,6 +135,7 @@ export const serviceAutoDeletePreviewResponseSchema = z.object({
   time: z.number().int().nonnegative(),
   suspended: z.number().int().nonnegative(),
   total: z.number().int().nonnegative(),
+  held: z.number().int().nonnegative().optional(),
   enabled: z.boolean(),
 });
 export type ServiceAutoDeletePreviewResponse = z.infer<
