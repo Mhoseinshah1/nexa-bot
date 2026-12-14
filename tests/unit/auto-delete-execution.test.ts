@@ -22,6 +22,7 @@ const facts = (patch: Partial<AutoDeleteExecutionFacts> = {}): AutoDeleteExecuti
   unblocked: true,
   // Scheduled with a 24-hour lead.
   warnedAt: ago(48),
+  noWarningExplicit: false,
   deleteAfter: ago(24),
   warning: { state: 'DELIVERED', customerId: 'customer-1', resolvedAt: ago(30) },
   ...patch,
@@ -110,7 +111,10 @@ describe('P0b — the automatic deletion’s last check before the panel', () =>
   });
 
   it('requires no warning for a run scheduled with warn_hours 0, and checks everything else', () => {
-    const unwarned = facts({ warnedAt: null, warning: null });
+    const unwarned = facts({ warnedAt: null, warning: null, noWarningExplicit: true });
+    expect(judgeAutoDeleteExecution({ ...unwarned, noWarningExplicit: false }, on)).toEqual(
+      held('INVALID_PROVENANCE'),
+    );
     expect(judgeAutoDeleteExecution(unwarned, { ...on, warnHours: 0 }).kind).toBe('PROCEED');
     expect(judgeAutoDeleteExecution({ ...unwarned, unblocked: false }, on)).toEqual(
       held('BLOCKED'),

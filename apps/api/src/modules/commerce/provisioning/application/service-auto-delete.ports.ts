@@ -91,6 +91,7 @@ export interface AutoDeleteExecutionFacts {
   /** No open order, undecided payment, other open operation or open refund request. */
   readonly unblocked: boolean;
   readonly warnedAt: Date | null;
+  readonly noWarningExplicit: boolean;
   readonly deleteAfter: Date;
   /** The run's own warning row, if there is one. */
   readonly warning: {
@@ -134,6 +135,12 @@ export interface AutoDeleteExecutionGuard {
     tx: TransactionScope,
     preparedService?: ServiceRecord,
   ): Promise<AutoDeleteExecutionVerdict>;
+  /** The original run still identifies the locked service cycle after a provider read. */
+  identifiesCycle(
+    scope: TenantContext,
+    operation: OperationRecord,
+    tx: TransactionScope,
+  ): Promise<boolean>;
 }
 
 export interface AutoDeleteDispatchLock {

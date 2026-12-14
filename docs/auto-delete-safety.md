@@ -4,7 +4,8 @@ A warning-required run becomes eligible only after Telegram accepts the warning 
 same tenant, customer and run, and the full grace period from acceptance expires.
 Acceptance does not establish that the customer read the warning. The current retention
 settings and an accepted warning's original grace period are both enforced. A run
-created with zero warning hours can delete without a Telegram notification. Use a
+created with zero warning hours can delete without a Telegram notification when its
+scheduling event records that choice. Use a
 positive warning period if customers should have time to renew before deletion.
 
 The Settings preview counts eligible services and separately reports scheduled services

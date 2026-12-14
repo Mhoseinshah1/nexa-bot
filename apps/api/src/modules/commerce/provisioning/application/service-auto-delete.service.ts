@@ -180,6 +180,25 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
     return judgeAutoDeleteExecution(facts, { featureOn, warnHours, now });
   }
 
+  async identifiesCycle(
+    scope: TenantContext,
+    operation: OperationRecord,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const facts = await this.deps.repository.executionFacts(
+      scope,
+      operation,
+      { days: { traffic: 0, time: 0, suspended: 0 }, now: this.deps.clock.now() },
+      tx,
+    );
+    return (
+      facts !== null &&
+      facts.runState === 'PLANNED' &&
+      facts.sameCycle &&
+      facts.runCustomerId === facts.serviceCustomerId
+    );
+  }
+
   async featureOn(scope: TenantContext, tx?: unknown): Promise<boolean> {
     return this.deps.features.isEnabled(scope, SERVICE_AUTO_DELETE_FEATURE, tx);
   }

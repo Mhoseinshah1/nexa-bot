@@ -1364,6 +1364,13 @@ describe('PR-3 — automatic deletion of finished services', () => {
     expect(deletesSent()).toEqual([]);
   });
 
+  it('a missing warning timestamp cannot convert an already warned run into a no-warning run', async () => {
+    const queued = await queuedAutoDelete('960376');
+    await run(sql`UPDATE service_auto_delete_runs SET warned_at = NULL WHERE id = ${queued.runId}`);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'INVALID_PROVENANCE', 'EXPIRED');
+  });
+
   it('holds a queued termination when the current expiry policy is disabled (P0b)', async () => {
     const queued = await queuedAutoDelete('960374');
     await setSetting(a, 'after_time_days', 0);

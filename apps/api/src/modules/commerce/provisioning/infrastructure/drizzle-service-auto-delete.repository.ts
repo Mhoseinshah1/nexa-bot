@@ -115,8 +115,21 @@ function runOf(row: Row): AutoDeleteRun {
  * customer predicates are belt and braces over RLS: a warning given to somebody else, or in
  * another tenant, never licenses this customer's deletion.
  */
+function noWarningExplicit(): SQL {
+  return sql`(r.warned_at IS NULL AND EXISTS (
+    SELECT 1 FROM outbox_messages e
+     WHERE e.tenant_id = r.tenant_id AND e.aggregate_type = 'Service'
+       AND e.aggregate_id = r.service_id::text AND e.event_type = 'ServiceAutoDeleteScheduled'
+       AND e.payload ->> 'runId' = r.id::text AND e.payload -> 'warned' = 'false'::jsonb
+  ) AND NOT EXISTS (
+    SELECT 1 FROM customer_notifications w
+     WHERE w.tenant_id = r.tenant_id AND w.kind = 'SERVICE_AUTO_DELETE_WARNING'
+       AND w.subject_id = r.id
+  ))`;
+}
+
 function warningVerified(gate: AutoDeleteWarningGate): SQL {
-  return sql`(r.warned_at IS NULL OR EXISTS (
+  return sql`(${noWarningExplicit()} OR EXISTS (
       SELECT 1 FROM customer_notifications w
        WHERE w.tenant_id = r.tenant_id
          AND w.kind = 'SERVICE_AUTO_DELETE_WARNING'
@@ -398,7 +411,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
                  (d.days > 0 AND r.delete_after <= ${input.now}
                    AND r.cycle_since + make_interval(days => d.days) <= ${input.now}) AS due,
                  (${notBlocked(operation.id)}) AS unblocked,
-                 r.warned_at, r.delete_after,
+                 r.warned_at, r.delete_after, ${noWarningExplicit()} AS no_warning_explicit,
                  w.state AS warning_state, w.customer_id AS warning_customer_id,
                  w.resolved_at AS warning_resolved_at
             FROM service_auto_delete_runs r
@@ -437,6 +450,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
       due: row['due'] === true,
       unblocked: row['unblocked'] === true,
       warnedAt: optionalDate(row['warned_at']),
+      noWarningExplicit: row['no_warning_explicit'] === true,
       deleteAfter: dateOf(row['delete_after']),
       warning:
         row['warning_state'] === null || row['warning_state'] === undefined

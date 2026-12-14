@@ -52,7 +52,11 @@ export function judgeAutoDeleteExecution(
   if (!facts.sameCycle) return hold('CYCLE_ENDED');
   if (!facts.due) return hold('RETENTION_NOT_ELAPSED');
   if (!facts.unblocked) return hold('BLOCKED');
-  if (facts.warnedAt === null) return { kind: 'PROCEED', runId: facts.runId };
+  if (facts.warnedAt === null) {
+    return facts.noWarningExplicit
+      ? { kind: 'PROCEED', runId: facts.runId }
+      : hold('INVALID_PROVENANCE');
+  }
 
   const warning = facts.warning;
   if (

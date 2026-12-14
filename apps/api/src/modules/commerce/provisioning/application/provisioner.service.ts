@@ -3625,6 +3625,9 @@ export class ProvisionerService {
         current.customerId !== service.customerId
       )
         return;
+      if (!(await this.deps.autoDeleteGuard.identifiesCycle(scope, operation, tx))) {
+        throw new Error('The automatic deletion no longer identifies this service cycle');
+      }
       const now = this.deps.clock.now();
       if (operation.nextAttemptAt === null || operation.nextAttemptAt <= now) return;
       const moved = await this.deps.operations.transition(
