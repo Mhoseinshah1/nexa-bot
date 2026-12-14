@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { and, eq } from 'drizzle-orm';
-import type { ActorContext } from '@nexa/contracts';
+import { and, eq, sql } from 'drizzle-orm';
+import { SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY, type ActorContext } from '@nexa/contracts';
 import {
   auditLogs,
   notifications,
@@ -15,6 +15,7 @@ import {
   createTestContext,
   SEED_IDS,
   tenantA,
+  tenantB,
   type TestContext,
 } from './harness';
 
@@ -75,6 +76,40 @@ describe('control plane, third review round', () => {
     });
 
   // -------------------------------------------------------------------------
+
+  it('requires an explicit privileged, tenant-local screenshot transfer grant and supports revocation', async () => {
+    const key = SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY;
+    const restrictedOwner = await createAdmin(ctx.container, tenantA, {
+      username: 'screenshot-settings-operator',
+      roleKeys: ['owner'],
+    });
+    const read = (scope: typeof tenantA) =>
+      ctx.container.settingsResolver.valueOf<boolean>(scope, key);
+    const set = (actor: ActorContext, value: boolean, expectedVersion: number | null) =>
+      ctx.container.settingsService.set(tenantA, actor, {
+        key,
+        value,
+        expectedVersion,
+        idempotencyKey: crypto.randomUUID(),
+      });
+
+    await db().execute(sql`
+      INSERT INTO admin_permission_overrides
+        (tenant_id, admin_id, permission_key, effect, reason, created_by_admin_id)
+      VALUES (${SEED_IDS.tenantA}, ${restrictedOwner.id}, 'settings.destructive', 'DENY',
+              'test', ${restrictedOwner.id})
+    `);
+    expect(await read(tenantA)).toBe(false);
+    await expect(set(adminActorFor(restrictedOwner), true, null)).rejects.toBeDefined();
+    expect((await auditFor('settings.set')).map((row) => [row.entityId, row.result])).toEqual([
+      [key, 'DENIED'],
+    ]);
+    const granted = await set(owner, true, null);
+    expect(await read(tenantA)).toBe(true);
+    expect(await read(tenantB)).toBe(false);
+    await set(owner, false, granted.setting.version);
+    expect(await read(tenantA)).toBe(false);
+  });
 
   describe('every write leaves a record of itself', () => {
     /**

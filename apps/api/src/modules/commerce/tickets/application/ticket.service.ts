@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import {
-  classifyTicketReply,
   COMMERCE_ERROR_CODES,
   PLATFORM_ERROR_CODES,
   TICKET_ATTACHMENT_FILE_NAME_MAX_LENGTH,
@@ -89,6 +88,7 @@ import type {
   TicketRepository,
   TicketSupportAiHooks,
 } from './ports.js';
+import { classifyNativeTicketReply, SAME_ISSUE_RETURN_RULE } from './same-issue-return.js';
 import { TICKETS_VIEW_PERMISSION } from './ticket-category.service.js';
 import { routeTicketReply, ticketMayAutoClose } from './ticket-intent-routing.js';
 
@@ -528,7 +528,7 @@ export class TicketService {
             body: content.body,
             systemEvent: null,
             attachment: content.attachment,
-            intent: classifyTicketReply({
+            intent: classifyNativeTicketReply({
               text: content.body,
               hasAttachment: content.attachment !== null,
             }),
@@ -1369,6 +1369,7 @@ export class TicketService {
       readonly jobId: string;
       readonly now: Date;
       readonly purpose?: 'FOLLOWUP_INVITE' | 'PAYMENT_HANDOFF';
+      readonly observeTechnicalOutcome?: boolean;
     },
     tx: unknown,
   ): Promise<TicketAiReplyResult> {
@@ -1412,6 +1413,21 @@ export class TicketService {
     ) {
       return { outcome: 'REFUSED', reason: 'FULL' };
     }
+    const policy = this.deps.intentRouting;
+    const checkedEvidence =
+      input.observeTechnicalOutcome === true &&
+      input.purpose === undefined &&
+      ticket.source === 'NEXA' &&
+      ticket.origin === 'BOT' &&
+      policy !== undefined &&
+      (await policy.enabled(scope, scoped))
+        ? await this.ticketFinancialEvidence(
+            scope,
+            scoped,
+            ticket,
+            await this.deps.tickets.routingHistory(scope, ticket.id, scoped),
+          )
+        : undefined;
     const posted = await this.post(scope, actor, scoped, ticket, {
       senderType: 'AI',
       authorAdminId: null,
@@ -1420,6 +1436,7 @@ export class TicketService {
       idempotencyKey: key,
       requestHash,
       audit: 'ticket.ai_reply',
+      ...(checkedEvidence === undefined ? {} : { checkedAiEvidence: checkedEvidence }),
     });
     if (await this.replyNoticeWanted(scope, ticket.customerId, scoped)) {
       await this.deps.notifier.notifyThrough(
@@ -1766,6 +1783,7 @@ export class TicketService {
       readonly idempotencyKey: string;
       readonly requestHash: string;
       readonly audit: string;
+      readonly checkedAiEvidence?: readonly OpenFinancialEvidence[];
       /** HF-A7: support's file, as the audit names it — facts, never its name or bytes. */
       readonly auditFile?: {
         readonly kind: TicketAttachmentKind;
@@ -1790,13 +1808,23 @@ export class TicketService {
     const now = this.deps.clock.now();
     const intent =
       input.senderType === 'CUSTOMER'
-        ? classifyTicketReply({ text: input.body, hasAttachment: input.attachment !== null })
+        ? classifyNativeTicketReply({ text: input.body, hasAttachment: input.attachment !== null })
         : undefined;
     const routing =
       intent === undefined
         ? null
         : await this.routeCustomerReply(scope, tx, ticket, intent.intent, now);
     const next = routing?.result.next ?? defaultNext;
+    let routingEvidence = routing?.evidence ?? input.checkedAiEvidence;
+    if (
+      ticket.source === 'NEXA' &&
+      ticket.origin === 'BUSINESS_CHAT' &&
+      intent?.rule === SAME_ISSUE_RETURN_RULE
+    ) {
+      routingEvidence = (await this.deps.context.hasOpenCommerceWork(scope, ticket.customerId, tx))
+        ? ['FINANCIAL_EVIDENCE_UNKNOWN']
+        : [];
+    }
     const message = await this.deps.tickets.insertMessage(
       scope,
       {
@@ -1808,12 +1836,12 @@ export class TicketService {
         systemEvent: null,
         attachment: input.attachment,
         ...(intent === undefined ? {} : { intent }),
-        ...(routing === null
+        ...(routingEvidence === undefined
           ? {}
           : {
               routing: {
-                alertSuppressed: routing.result.suppressAlert,
-                evidenceOpen: routing.evidence,
+                alertSuppressed: routing?.result.suppressAlert ?? false,
+                evidenceOpen: routingEvidence,
               },
             }),
         idempotencyKey: input.idempotencyKey,
@@ -1911,7 +1939,40 @@ export class TicketService {
     const history = await this.deps.tickets.routingHistory(scope, ticket.id, tx);
     const lastHuman = history.findLastIndex((message) => message.senderType === 'ADMIN');
     const afterHuman = history.slice(lastHuman + 1);
-    if (afterHuman.some((message) => message.senderType !== 'CUSTOMER')) return null;
+    if (afterHuman.some((message) => message.senderType !== 'CUSTOMER')) {
+      const answerIndex = history.findLastIndex(
+        (message) => message.senderType === 'AI' || message.senderType === 'ADMIN',
+      );
+      const answer = history[answerIndex];
+      // Record checked evidence for analytics while preserving the operator's ordinary queue.
+      // Only a delivered substantive AI reply followed by explicit, non-conflicting customer
+      // confirmation qualifies. This branch cannot produce a lifecycle signal or silence an alert.
+      if (
+        (intent !== 'CONFIRMED_RESOLUTION' && intent !== 'ACKNOWLEDGEMENT') ||
+        ticket.lifecycle?.keepOpen === true ||
+        answer?.senderType !== 'AI' ||
+        history
+          .slice(answerIndex + 1)
+          .some(
+            (message) =>
+              message.senderType !== 'CUSTOMER' ||
+              (message.replyIntent !== 'ACKNOWLEDGEMENT' &&
+                message.replyIntent !== 'CONFIRMED_RESOLUTION'),
+          ) ||
+        !(await this.deps.tickets.hasAcceptedAiReply(scope, ticket, answer, now, tx))
+      )
+        return null;
+      const evidence = await this.ticketFinancialEvidence(scope, tx, ticket, history);
+      return {
+        result: {
+          next: ticketStatusAfterMessage(ticket.status, 'CUSTOMER'),
+          suppressAlert: false,
+          signal: null,
+          recordsDisagree: evidence.length > 0,
+        },
+        evidence,
+      };
+    }
     const evidence = await this.ticketFinancialEvidence(scope, tx, ticket, history);
     const result = routeTicketReply({
       enabled: true,

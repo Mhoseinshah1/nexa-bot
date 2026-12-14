@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -19,6 +21,8 @@ describe('the release workflow', () => {
       {
         needs?: string | string[];
         permissions?: Record<string, string>;
+        'runs-on'?: string;
+        strategy?: { matrix: { include: { arch: string; runner: string }[] } };
         steps: {
           name?: string;
           uses?: string;
@@ -33,6 +37,14 @@ describe('the release workflow', () => {
     const needs = workflow.jobs[job]?.needs;
     return needs === undefined ? [] : Array.isArray(needs) ? needs : [needs];
   };
+  const assetVerifier = join(__dirname, '../../scripts/release-verify-assets.sh');
+  const tag = 'v1.8.0';
+  const releaseAssets = () =>
+    ['install.sh', 'install.sh.sha256', `nexa-deploy-${tag}.tar.gz`].map((name) => ({
+      name,
+      state: 'uploaded',
+      digest: `sha256:${createHash('sha256').digest('hex')}`,
+    }));
 
   it('publishes only after the gate job', () => {
     // The gate proves the exact source commit passed CI and that the version
@@ -40,6 +52,85 @@ describe('the release workflow', () => {
     // the image is pushed while the gate is still deciding.
     expect(needsOf('publish')).toContain('gate');
     expect(Object.keys(workflow.jobs)).toContain('gate');
+  });
+
+  it('refuses a published GitHub release before any image can be published', () => {
+    const step = workflow.jobs.gate?.steps.find(
+      ({ name }) => name === 'Refuse an existing published GitHub release',
+    );
+    expect(step?.env?.TAG).toBe('${{ steps.request.outputs.tag }}');
+    expect(step?.run).toContain('gh api --include "repos/${GH_REPO}/releases/tags/${TAG}"');
+    expect(step?.run).toMatch(/refusing to rebuild the published[^]*?exit 1/);
+    expect(step?.run).toMatch(/\^HTTP\/\[0-9\.\]\+\[\[:space:\]\]404[^]*?exit 1/);
+  });
+
+  it.each([
+    ['draft', 0],
+    ['absent', 0],
+    ['published', 1],
+    ['unavailable', 1],
+    ['moved', 1],
+    ['unverified-assets', 1],
+    ['staging-mismatch', 1],
+  ])('publishes the installer only after staging assets (%s)', (scenario, status) => {
+    const attach = workflow.jobs.installer?.steps.find(
+      ({ name }) => name === 'Attach the assets to the release',
+    )?.run;
+    expect(attach).toBeDefined();
+    const assets = releaseAssets();
+    if (scenario === 'staging-mismatch') assets[0]!.digest = 'sha256:wrong';
+    // Use real files and shell control flow with a fake CLI that never accesses GitHub.
+    const result = spawnSync(
+      'bash',
+      [
+        '-c',
+        `scratch="$(mktemp -d)"
+        trap 'rm -rf "$scratch"' EXIT
+        cd "$scratch"
+        mkdir -p release-assets release-workflow-tools/scripts
+        cp "$VERIFY_SCRIPT" release-workflow-tools/scripts/release-verify-assets.sh
+        touch release-assets/install.sh release-assets/install.sh.sha256 "release-assets/nexa-deploy-$TAG.tar.gz"
+        gh() {
+          if [[ "$2" == --paginate && -f staged ]]; then
+            printf '%s\\n' "$STAGED_RELEASE"
+            return
+          fi
+          case "$2:$SCENARIO" in
+            --paginate:draft|--paginate:moved|--paginate:staging-mismatch) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":true,\\"assets\\":[]}]" ;;
+            --paginate:unverified-assets) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":true,\\"assets\\":[{}]}]" ;;
+            --paginate:published) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":false}]" ;;
+            --paginate:absent) printf '%s\\n' '[]' ;;
+            --paginate:unavailable) printf '%s\\n' 'upstream unavailable' >&2; return 1 ;;
+            repos/*/git/ref/tags/*:moved) printf '%s\\n' 'commit other' ;;
+            repos/*/git/ref/tags/*:*) printf 'commit %s\\n' "$SHA" ;;
+            upload:*|create:*) touch staged; printf '%s\\n' "$2" >&2 ;;
+            *) printf '%s\\n' "$2" >&2 ;;
+          esac
+        }
+        ${attach ?? ''}`,
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          TAG: tag,
+          SHA: 'verified',
+          GH_REPO: 'example/nexa',
+          GITHUB_STEP_SUMMARY: '/dev/null',
+          SCENARIO: scenario,
+          VERIFY_SCRIPT: assetVerifier,
+          STAGED_RELEASE: JSON.stringify([{ tag_name: tag, draft: true, assets }]),
+        },
+      },
+    );
+    expect(result.status).toBe(status);
+    expect(result.stderr.match(/^(?:upload|create|edit)$/gmu) ?? []).toEqual(
+      scenario === 'moved' || scenario === 'staging-mismatch'
+        ? ['upload']
+        : status !== 0
+          ? []
+          : [scenario === 'draft' ? 'upload' : 'create', 'edit'],
+    );
   });
 
   it('gives only the publish job permission to write packages', () => {
@@ -51,6 +142,68 @@ describe('the release workflow', () => {
     // The gate reads workflow runs; that is the whole reason it exists.
     expect(workflow.jobs.gate?.permissions?.actions).toBe('read');
   });
+
+  it.each([
+    'verified',
+    'mutable',
+    'extra digest',
+    'wrong digest',
+    'missing checksum',
+    'wrong tag',
+    'still draft',
+    'moved commit',
+  ])(
+    'verifies GitHub immutable release assets with a real checksum calculation (%s)',
+    (scenario) => {
+      const step = workflow.jobs.installer?.steps.find(
+        ({ name }) => name === 'Verify the published immutable release and asset digests',
+      );
+      expect(step?.run).toBeDefined();
+      const assets = releaseAssets();
+      if (scenario === 'extra digest') assets.push({ ...assets[0]! });
+      if (scenario === 'wrong digest') assets[0]!.digest = 'sha256:wrong';
+      if (scenario === 'missing checksum') assets.splice(1, 1);
+      const release = JSON.stringify({
+        tag_name: scenario === 'wrong tag' ? 'v1.8.1' : tag,
+        draft: scenario === 'still draft',
+        immutable: scenario !== 'mutable',
+        assets,
+      });
+      const result = spawnSync(
+        'bash',
+        [
+          '-c',
+          `scratch="$(mktemp -d)"
+        trap 'rm -rf "$scratch"' EXIT
+        cd "$scratch"
+        mkdir -p release-assets release-workflow-tools/scripts
+        cp "$VERIFY_SCRIPT" release-workflow-tools/scripts/release-verify-assets.sh
+        touch release-assets/install.sh release-assets/install.sh.sha256 "release-assets/nexa-deploy-$TAG.tar.gz"
+        gh() {
+          case "$2" in
+            repos/*/git/ref/tags/*) printf 'commit %s\\n' "$TAG_COMMIT" ;;
+            *) printf '%s\\n' "$RELEASE_RESPONSE" ;;
+          esac
+        }
+        ${step?.run ?? ''}`,
+        ],
+        {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            TAG: tag,
+            SHA: 'verified',
+            TAG_COMMIT: scenario === 'moved commit' ? 'other' : 'verified',
+            GH_REPO: 'example/nexa',
+            VERIFY_SCRIPT: assetVerifier,
+            RELEASE_RESPONSE: release,
+            GITHUB_STEP_SUMMARY: '/dev/null',
+          },
+        },
+      );
+      expect(result.status).toBe(scenario === 'verified' ? 0 : 1);
+    },
+  );
 
   it('requires a SUCCESSFUL run of the authoritative workflow for the exact SHA', () => {
     // The decision itself lives in scripts/release-ci-gate.mjs and is tested
@@ -199,22 +352,61 @@ describe('the release workflow', () => {
     // prose comment in the same run block, so deleting the entire enforcement
     // loop left this green.
     const verify = workflow.jobs.verify?.steps.map((s) => s.run ?? '').join('\n') ?? '';
-    expect(verify).toContain('published architectures');
+    expect(verify).toContain('imagetools inspect "$reference" --raw');
     expect(verify, 'the manifest is read but nothing is enforced').toMatch(
       /for required in [^\n]*amd64[^\n]*arm64/,
     );
     expect(verify, 'a missing architecture does not fail the release').toMatch(
-      /the published manifest has no %s image/,
+      /the published manifest has no unambiguous %s image/,
     );
     // The loop must be able to fail.
     const loop = verify.slice(verify.indexOf('for required in'));
     expect(loop).toContain('exit 1');
   });
 
+  it('executes each signed platform digest on a native runner', () => {
+    const verify = workflow.jobs.verify;
+    expect(verify?.['runs-on']).toBe('${{ matrix.runner }}');
+    expect(verify?.strategy?.matrix.include).toEqual([
+      { arch: 'amd64', runner: 'ubuntu-24.04' },
+      { arch: 'arm64', runner: 'ubuntu-24.04-arm' },
+    ]);
+    const steps = verify?.steps ?? [];
+    const signature = steps.findIndex(
+      (step) => step.name === 'Verify the signed OCI index provenance',
+    );
+    const runtime = steps.findIndex(
+      (step) => step.name === 'Verify the artefact that was published',
+    );
+    expect(signature).toBeGreaterThan(-1);
+    expect(runtime).toBeGreaterThan(signature);
+    expect(steps[signature]?.run).toContain('gh attestation verify "oci://${IMAGE}@${DIGEST}"');
+    expect(steps[signature]?.run).toContain('--bundle-from-oci');
+    expect(steps[signature]?.run).toContain('--signer-workflow');
+    expect(steps[signature]?.run).toContain('--signer-digest "$SIGNER_SHA"');
+    expect(steps[signature]?.run).toContain('[ "$GITHUB_EVENT_NAME" = push ]');
+    expect(steps[signature]?.run).toContain('--source-digest "$SHA"');
+    expect(steps[runtime]?.run).toContain('amd64:x86_64|arm64:aarch64');
+    expect(steps[runtime]?.run).toContain('imagetools inspect "${IMAGE}:${VERSION}"');
+    expect(steps[runtime]?.run).toContain("--format '{{json .Manifest}}' | jq -er .digest");
+    expect(steps[runtime]?.run).toContain('[ "$tagged_digest" != "$DIGEST" ]');
+    expect(steps[runtime]?.run).toContain('platform_reference="${IMAGE}@${child}"');
+    expect(steps[runtime]?.run).toContain('scripts/check-image.sh "$platform_reference"');
+    const sign = workflow.jobs.publish?.steps.find(
+      (step) => step.name === 'Sign the published OCI index provenance',
+    );
+    expect(sign?.uses).toMatch(/^actions\/attest-build-provenance@/);
+    expect(sign?.with).toEqual({
+      'subject-name': '${{ needs.gate.outputs.image }}',
+      'subject-digest': '${{ steps.build.outputs.digest }}',
+      'push-to-registry': true,
+      'create-storage-record': false,
+    });
+  });
+
   it('attaches the installer only for a verified image, with only the permissions it needs', () => {
     // An installer pointing at an image nobody verified would be the first
-    // thing an operator runs. And nothing but this job may write to the
-    // repository or mint an OIDC token.
+    // thing an operator runs. Only the two attestation jobs may mint an OIDC token.
     expect(needsOf('installer')).toEqual(expect.arrayContaining(['gate', 'publish', 'verify']));
     expect(workflow.jobs.installer?.permissions).toEqual({
       contents: 'write',
@@ -224,8 +416,10 @@ describe('the release workflow', () => {
     for (const [name, job] of Object.entries(workflow.jobs)) {
       if (name === 'installer') continue;
       expect(job.permissions?.contents, `${name} can write to the repository`).not.toBe('write');
-      expect(job.permissions?.['id-token'], `${name} can mint an OIDC token`).toBeUndefined();
-      expect(job.permissions?.attestations, `${name} can write attestations`).toBeUndefined();
+      expect(job.permissions?.['id-token']).toBe(name === 'publish' ? 'write' : undefined);
+      expect(job.permissions?.attestations).toBe(
+        name === 'publish' ? 'write' : name === 'verify' ? 'read' : undefined,
+      );
     }
   });
 
@@ -234,6 +428,15 @@ describe('the release workflow', () => {
     const checkout = steps.find((s) => s.uses?.startsWith('actions/checkout'));
     expect(checkout?.with?.ref).toBe('${{ needs.gate.outputs.sha }}');
     expect(checkout?.with?.['persist-credentials']).toBe(false);
+    const verifierCheckout = steps.find(
+      ({ name }) => name === 'Check out verification code from the workflow commit',
+    );
+    expect(verifierCheckout?.with).toMatchObject({
+      ref: '${{ github.workflow_sha }}',
+      'persist-credentials': false,
+      path: 'release-workflow-tools',
+      'sparse-checkout': 'scripts/release-verify-assets.sh',
+    });
 
     const build = steps.findIndex((s) => s.name === 'Build the installer assets');
     expect(build, 'no build step').toBeGreaterThan(-1);
@@ -257,6 +460,10 @@ describe('the release workflow', () => {
 
     const attach = steps.findIndex((s) => s.name === 'Attach the assets to the release');
     expect(attach, 'assets are attached before they are attested').toBeGreaterThan(attest);
+    const verify = steps.findIndex((step) => step.name === 'Verify the signed installer assets');
+    expect(verify).toBeGreaterThan(attest);
+    expect(verify).toBeLessThan(attach);
+    expect(steps[verify]?.run).toContain('gh attestation verify "$asset"');
     const run = steps[attach]?.run ?? '';
     for (const asset of [
       '"release-assets/install.sh"',
@@ -265,14 +472,20 @@ describe('the release workflow', () => {
     ]) {
       expect(run, `${asset} is not attached`).toContain(asset);
     }
-    // An existing release (the owner's) gets its assets added or replaced;
-    // otherwise one is created for the pushed tag, never for a new tag.
-    expect(run).toContain('gh release upload "$TAG" "${assets[@]}" --clobber');
-    expect(run).toMatch(/gh release create "\$TAG" --verify-tag [^\n]*"\$\{assets\[@\]\}"/);
-    // Only a definite "not found" means "create"; anything else stops.
-    const unresolved = run.slice(run.indexOf('could not determine whether release'));
-    expect(run).toContain('*"release not found"*');
-    expect(unresolved.slice(0, unresolved.indexOf(';;'))).toContain('exit 1');
+    // Both paths stage the files on a draft. The owner can pre-populate its notes.
+    expect(run).toContain(
+      'elif length == 1 and .[0].draft == true and .[0].assets == [] then "draft"',
+    );
+    expect(run).toContain('gh release upload "$TAG" "${assets[@]}"');
+    expect(run).not.toContain('--clobber');
+    expect(run).toMatch(/gh release create "\$TAG" --draft --verify-tag [^\n]*"\$\{assets\[@\]\}"/);
+    expect(
+      run.lastIndexOf('gh release edit "$TAG" --tag "$TAG" --verify-tag --draft=false'),
+    ).toBeGreaterThan(run.lastIndexOf('if [ "$object" != "commit ${SHA}" ]'));
+    expect(run.lastIndexOf('if [ "$object" != "commit ${SHA}" ]')).toBeGreaterThan(
+      run.lastIndexOf('gh release create'),
+    );
+    expect(run).toMatch(/refusing to change assets for a published or ambiguous[^\n]*exit 1/u);
     expect(steps[attach]?.env?.SHA).toBe('${{ needs.gate.outputs.sha }}');
     // The tag must still name the commit the assets came from, checked BEFORE
     // the attestation, so a tag that moved leaves no attestation behind.

@@ -64,6 +64,13 @@ export interface SupportAnalyticsFacts {
     readonly enabled: boolean;
     readonly count: number;
   }[];
+  readonly businessLatency?: SupportAnalyticsResponse['businessLatency'];
+  readonly businessFeedback?: SupportAnalyticsResponse['businessFeedback'];
+  readonly ticketOutcomes?: SupportAnalyticsResponse['ticketOutcomes'];
+  readonly handoffQuality?: SupportAnalyticsResponse['handoffQuality'];
+  readonly budgetHandoffs?: SupportAnalyticsResponse['budgetHandoffs'];
+  readonly attemptCosts?: SupportAnalyticsResponse['attemptCosts'];
+  readonly businessOutcomes?: SupportAnalyticsResponse['businessOutcomes'];
 }
 
 /** The half-open window the figures were counted in. */
@@ -159,6 +166,13 @@ export function assembleSupportAnalytics(
         .sort(byCountThenKey((row) => row.outcome)),
     },
     assist,
+    ...(facts.businessLatency === undefined ? {} : { businessLatency: facts.businessLatency }),
+    ...(facts.businessFeedback === undefined ? {} : { businessFeedback: facts.businessFeedback }),
+    ...(facts.ticketOutcomes === undefined ? {} : { ticketOutcomes: facts.ticketOutcomes }),
+    ...(facts.handoffQuality === undefined ? {} : { handoffQuality: facts.handoffQuality }),
+    ...(facts.budgetHandoffs === undefined ? {} : { budgetHandoffs: facts.budgetHandoffs }),
+    ...(facts.attemptCosts === undefined ? {} : { attemptCosts: facts.attemptCosts }),
+    ...(facts.businessOutcomes === undefined ? {} : { businessOutcomes: facts.businessOutcomes }),
     providerRuns: [...facts.runs].sort(
       (a, b) =>
         a.provider.localeCompare(b.provider) ||

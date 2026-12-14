@@ -105,7 +105,14 @@ export class SupportAiCallbackService {
       }
 
       if (parsed.action === 'yes') {
-        await this.deps.outbound.recordFeedback(scope, row.id, 'UP', now, tx);
+        await this.deps.outbound.recordFeedback(
+          scope,
+          row.id,
+          'UP',
+          now,
+          tx,
+          conversation.state === 'AI_ACTIVE' && conversation.controlEpoch === row.controlEpoch,
+        );
         return 'FEEDBACK_UP';
       }
       if (parsed.action === 'no') {

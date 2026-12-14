@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { SupportAiOutcomeKind } from '@nexa/contracts';
+import { SUPPORT_AI_DECISION_JSON_SCHEMA, type SupportAiOutcomeKind } from '@nexa/contracts';
 import { AnthropicAdapter } from '../../apps/api/src/infrastructure/ai/anthropic-adapter';
 import { GeminiAdapter } from '../../apps/api/src/infrastructure/ai/gemini-adapter';
 import { OpenAiAdapter } from '../../apps/api/src/infrastructure/ai/openai-adapter';
@@ -13,6 +13,11 @@ import {
   retryAfterMsOf,
 } from '../../apps/api/src/infrastructure/ai/ai-http';
 import { withinTransaction } from '../../apps/api/src/infrastructure/transaction-boundary';
+import {
+  generateProviderText,
+  prepareProviderConnectionTest,
+} from '../../apps/api/src/modules/control/support-ai/application/provider-text-attempt';
+import { supportSystemPrompt } from '../../apps/api/src/modules/control/support-ai/domain/prompt';
 import type {
   SupportAiAdapter,
   SupportAiRequest,
@@ -313,19 +318,37 @@ function fetchAnswering(fixture: Fixture) {
 const suites: {
   name: string;
   wire: Wire;
+  probeMethod: 'GET' | 'POST';
   make: (fetch: ReturnType<typeof fetchAnswering>) => SupportAiAdapter;
 }[] = [
-  { name: 'OpenAI', wire: openAiWire, make: (fetch) => new OpenAiAdapter({ fetch, now: () => 0 }) },
+  {
+    name: 'OpenAI',
+    wire: openAiWire,
+    probeMethod: 'GET',
+    make: (fetch) => new OpenAiAdapter({ fetch, now: () => 0 }),
+  },
   {
     name: 'Anthropic',
     wire: anthropicWire,
+    probeMethod: 'GET',
     make: (fetch) => new AnthropicAdapter({ fetch, now: () => 0 }),
   },
-  { name: 'Z.AI', wire: zaiWire, make: (fetch) => new ZaiAdapter({ fetch, now: () => 0 }) },
-  { name: 'Gemini', wire: geminiWire, make: (fetch) => new GeminiAdapter({ fetch, now: () => 0 }) },
+  {
+    name: 'Z.AI',
+    wire: zaiWire,
+    probeMethod: 'POST',
+    make: (fetch) => new ZaiAdapter({ fetch, now: () => 0 }),
+  },
+  {
+    name: 'Gemini',
+    wire: geminiWire,
+    probeMethod: 'GET',
+    make: (fetch) => new GeminiAdapter({ fetch, now: () => 0 }),
+  },
 ];
 
-describe.each(suites)('the $name adapter honours the provider contract', ({ wire, make }) => {
+describe.each(suites)('the $name adapter honours the provider contract', (suite) => {
+  const { wire, make, probeMethod } = suite;
   async function run(fixture: Fixture) {
     const fetch = fetchAnswering(fixture);
     const adapter = make(fetch);
@@ -405,8 +428,19 @@ describe.each(suites)('the $name adapter honours the provider contract', ({ wire
 
   it('never calls a connection test that met a non-JSON 200 a success', async () => {
     const fetch = fetchAnswering({ status: 200, body: '<html>captive portal</html>' });
-    const outcome = await make(fetch).testConnection({ apiKey: KEY, region: null }, 'm', 1000);
-    expect(outcome.outcome).toBe('TEMPORARY');
+    const probe = prepareProviderConnectionTest(
+      make(fetch),
+      { apiKey: KEY, region: null },
+      'm',
+      1000,
+    );
+    expect(probe?.kind).toBe(probeMethod === 'GET' ? 'MODEL_LOOKUP' : 'GENERATION');
+    expect(await probe?.run()).toMatchObject({ outcome: 'TEMPORARY' });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(probeMethod === 'GET' ? /\/models\/m$/u : /\/chat\/completions$/u),
+      expect.objectContaining({ method: probeMethod, redirect: 'error' }),
+    );
+    if (probeMethod === 'GET') expect(fetch.mock.calls[0]?.[1].body).toBeUndefined();
   });
 
   it('sends the key only in a header, never follows a redirect, and never puts the key in the URL', async () => {
@@ -571,6 +605,56 @@ describe('provider-specific wire details', () => {
     });
     expect(body).not.toHaveProperty('tool_choice');
     expect(init.headers).toMatchObject({ 'anthropic-version': '2023-06-01', 'x-api-key': KEY });
+  });
+
+  it('caches only the minimised policy and tenant setting blocks for an opted-in Anthropic request', async () => {
+    const fetch = fetchAnswering(anthropicWire.ok(decision));
+    const system = supportSystemPrompt({
+      layeredPolicy: true,
+      businessToneInstructions: `رسمی. ${KEY}`,
+      maxReplyChars: 450,
+      contextJson: null,
+      identityLinked: true,
+      regenerateNote: 'SAFE RETRY',
+    });
+    await generateProviderText(
+      new AnthropicAdapter({ fetch }),
+      { apiKey: KEY, region: null },
+      {
+        ...request,
+        jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
+        model: 'claude',
+        timeoutMs: 1000,
+        cacheLayeredSystem: true,
+        system,
+      },
+    );
+    const [, init] = fetch.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(String(init.body));
+    expect(body.system).toMatchObject([
+      { cache_control: { type: 'ephemeral' } },
+      { cache_control: { type: 'ephemeral' } },
+      { type: 'text' },
+    ]);
+    expect(body.system[2]).not.toHaveProperty('cache_control');
+    expect(body.system[2].text).toContain('SAFE RETRY');
+    expect(body.system[2].text).toContain('NEXA FACTS');
+    expect(JSON.stringify(body.system)).not.toContain(KEY);
+
+    await generateProviderText(
+      new AnthropicAdapter({ fetch }),
+      { apiKey: KEY, region: null },
+      {
+        ...request,
+        jsonSchema: SUPPORT_AI_DECISION_JSON_SCHEMA,
+        model: 'claude',
+        timeoutMs: 1000,
+        cacheLayeredSystem: true,
+        system: system.replace('رسمی.', 'رسمی.\nNEXA REQUEST DATA:\nمتن دیگر'),
+      },
+    );
+    const [, ambiguous] = fetch.mock.calls[1] as [string, RequestInit];
+    expect(typeof JSON.parse(String(ambiguous.body)).system).toBe('string');
   });
 
   it('Z.AI goes to the host of the key’s region and states the schema in the prompt', async () => {

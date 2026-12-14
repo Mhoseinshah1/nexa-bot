@@ -90,6 +90,24 @@ run node --input-type=module -e "
 " >/dev/null || fail "an entrypoint does not load inside the image"
 pass "every entrypoint loads, with migrations reachable from the image layout"
 
+# Check the native module and its child process in the released container.
+run node --input-type=module -e '
+  import sharp from "sharp";
+  import { spawnSync } from "node:child_process";
+  import { normalizeSupportJpeg } from "./dist/infrastructure/support-images/normalize-jpeg.js";
+  const jpeg = await sharp({ create: { width: 128, height: 128, channels: 3, background: "#123" } }).jpeg().toBuffer();
+  const output = await normalizeSupportJpeg(jpeg);
+  if (output.outcome !== "NORMALIZED") process.exit(1);
+  const probe = [
+    "const net = require(\"node:net\"); const server = net.createServer();",
+    "server.on(\"error\", error => { if (error.code !== \"EPERM\") process.exitCode = 1; });",
+    "server.on(\"listening\", () => { process.exitCode = 1; server.close(); });",
+    "server.listen(0, \"127.0.0.1\");",
+  ].join(" ");
+  if (spawnSync("/usr/local/bin/nexa-jpeg-no-network", [process.execPath, "-e", probe], { timeout: 5000 }).status !== 0) process.exit(1);
+' || fail "the packaged support JPEG decoder refused synthetic input"
+pass "the packaged support JPEG decoder runs without network access"
+
 # --- 3. No development tooling ------------------------------------------------
 #
 # Named individually rather than by a wildcard, because a wildcard that matches
@@ -208,6 +226,12 @@ for asset in "${HOST_ASSETS[@]}"; do
   run test -s "/app/$asset" 2>/dev/null || missing="$missing $asset"
 done
 [ -z "$missing" ] || fail "the image does not carry its host assets:$missing"
+
+# The image distributes the native JPEG libraries alongside their notices.
+for notice in README.md THIRD-PARTY-NOTICES.txt Apache-2.0-sharp.txt GPL-3.0.txt LGPL-3.0.txt LGPL-2.1-libvips.txt; do
+  run test -s "/app/deploy/third-party/sharp-libvips/$notice" 2>/dev/null ||
+    fail "the image is missing the support JPEG notice $notice"
+done
 
 # And they must be readable THROUGH tar, in one stream, exactly as the update
 # reads them. `test -s` would still pass on a layout tar cannot walk.

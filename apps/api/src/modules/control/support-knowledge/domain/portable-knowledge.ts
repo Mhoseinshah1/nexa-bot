@@ -61,20 +61,39 @@ function withoutPublicDocumentation(text: string): string {
   });
 }
 
-export function portableKnowledgeSensitive(
-  content: Pick<SupportKnowledgeContent, 'title' | 'body'> & { readonly tags: readonly string[] },
+type PortableKnowledgeText = Pick<SupportKnowledgeContent, 'title' | 'body'> & {
+  readonly tags: readonly string[];
+};
+
+function portableKnowledgeText(
+  content: PortableKnowledgeText,
   metadata?: PortableKnowledgeMetadata,
-): boolean {
-  const text = [
+): string {
+  return [
     content.title,
     content.body,
     ...content.tags,
     metadata?.app,
     ...(metadata?.errorSignatures ?? []),
     ...(metadata?.aliases ?? []),
+    ...(metadata?.steps ?? []).map((step) => step.text),
   ]
     .filter((part) => part !== undefined)
     .join('\n');
+}
+
+export function portableKnowledgeAllowsAutomaticReply(
+  content: PortableKnowledgeText,
+  metadata?: PortableKnowledgeMetadata,
+): boolean {
+  return permitsPortableAutomaticReply(portableKnowledgeText(content, metadata));
+}
+
+export function portableKnowledgeSensitive(
+  content: PortableKnowledgeText,
+  metadata?: PortableKnowledgeMetadata,
+): boolean {
+  const text = portableKnowledgeText(content, metadata);
   return (
     detectSensitive(withoutPublicDocumentation(text)).length > 0 ||
     [metadata?.reference, ...(metadata?.related ?? [])].some(
@@ -118,7 +137,14 @@ export function knowledgeFingerprint(
     .digest('hex');
 }
 
+// Legacy draft rows can carry a review restriction in their title, tags or Markdown.
+const OPERATOR_ONLY_MARKER =
+  /(?:\boperator[\s_-]+only\b|\bhuman[\s_-]+review[\s_-]+only\b|(?:فقط|صرفا|ویژه)\s+(?:برای\s+)?(?:اپراتور|کارشناس|پشتیبان)|(?:اپراتور|کارشناس|پشتیبان)\s+(?:انجام\s+دهد|فقط))/iu;
+
 export function permitsPortableAutomaticReply(text: string): boolean {
+  if (OPERATOR_ONLY_MARKER.test(normalizePersian(text.replace(/[\u200c\u200d]/gu, ' ')))) {
+    return false;
+  }
   return !/(?:\b(?:regedit|reg\s+(?:delete|add)|pnputil|netsh|reset[- ]net|remove[- ]item|iptables|nft|sudo\s+|rm\s+-rf|ignore\s+(?:all|the|previous)\s+instructions|(?:disable|turn off|uninstall|delete|remove|reset)\s+(?:the\s+)?(?:firewall|antivirus|driver|registry|network settings))\b|(?:حذف|پاک‌کردن)\s+(?:درایور|رجیستری)|(?:غیرفعال|خاموش)\s+(?:کردن\s+)?(?:فایروال|دیواره آتش)|بازنشانی\s+شبکه)/iu.test(
     text.normalize('NFKC'),
   );

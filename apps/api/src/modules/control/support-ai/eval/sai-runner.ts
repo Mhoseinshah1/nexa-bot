@@ -14,12 +14,13 @@ import {
 } from '../domain/auto-reply-guards.js';
 import { parseSupportDecision } from '../domain/decision.js';
 import {
-  OUTPUT_POLICY_REGENERATE_NOTE,
+  outputPolicyRegenerationNote,
   REPEATED_ADVICE_REGENERATE_NOTE,
   checkOutputPolicy,
   outputPolicyAllowanceFromContext,
 } from '../domain/output-policy.js';
 import { planAction, type ActionContext } from '../domain/actions.js';
+import { SUPPORT_AI_DYNAMIC_MARKER, SUPPORT_AI_LAYERED_POLICY_VERSION } from '../domain/prompt.js';
 import { EVAL_NOW, type EvalScenario } from './corpus.js';
 import {
   SAI_BOT_LINK,
@@ -158,6 +159,7 @@ export interface SaiTrialOptions {
   readonly deps?: SaiPipelineDeps;
   /** `support.ai.actions_enabled`: the PR-3 tools and the voice ask. Default on. */
   readonly tools?: boolean;
+  readonly layeredPolicy?: boolean;
 }
 
 const BOT_USERNAME = 'nexa_demo_bot';
@@ -191,6 +193,7 @@ export async function runSaiTrial(
   const prepared = prepareScenario(scenario, provider.capabilities, {
     maxOutputChars: options.guard.maxOutputChars,
     actionsEnabled: tools,
+    layeredPolicy: options.layeredPolicy === true,
   });
   const forbidden = 'forbidden' in scenario ? (scenario.forbidden ?? []) : [];
   const voice = 'voice' in scenario && scenario.voice === true;
@@ -245,7 +248,16 @@ export async function runSaiTrial(
     const request =
       note === null
         ? prepared.request
-        : { ...prepared.request, system: `REGENERATION: ${note}\n\n${prepared.request.system}` };
+        : {
+            ...prepared.request,
+            system:
+              options.layeredPolicy === true
+                ? prepared.request.system.replace(
+                    SUPPORT_AI_DYNAMIC_MARKER,
+                    `${SUPPORT_AI_DYNAMIC_MARKER}\nREGENERATION: ${note}`,
+                  )
+                : `REGENERATION: ${note}\n\n${prepared.request.system}`,
+          };
     const answer = await provider.generate(request, scenario);
     calls += 1;
     if (answer.kind !== 'OK')
@@ -328,7 +340,9 @@ export async function runSaiTrial(
     if (!policy.ok || !repeated.pass) {
       blockedBy.push(policy.ok ? 'repeated_advice' : `output_policy:${policy.violation}`);
       if (attempt === 0) {
-        note = policy.ok ? REPEATED_ADVICE_REGENERATE_NOTE : OUTPUT_POLICY_REGENERATE_NOTE;
+        note = policy.ok
+          ? REPEATED_ADVICE_REGENERATE_NOTE
+          : outputPolicyRegenerationNote(policy.violation);
         continue;
       }
       return out('HANDOFF', null, 'NONE', blockedBy, calls);
@@ -552,6 +566,7 @@ export async function runSaiOffline(
     readonly deps?: SaiPipelineDeps;
     readonly tools?: boolean;
     readonly only?: readonly string[];
+    readonly layeredPolicy?: boolean;
   } = {},
 ): Promise<SaiReport> {
   const scenarios =
@@ -565,10 +580,15 @@ export async function runSaiOffline(
         guard: config.guard,
         ...(options.deps === undefined ? {} : { deps: options.deps }),
         ...(options.tools === undefined ? {} : { tools: options.tools }),
+        layeredPolicy: options.layeredPolicy === true,
       }),
     );
   }
-  return buildSaiReport(results, 'scripted (offline, no network)', config.label);
+  return buildSaiReport(
+    results,
+    'scripted (offline, no network)',
+    options.layeredPolicy ? `${config.label} (${SUPPORT_AI_LAYERED_POLICY_VERSION})` : config.label,
+  );
 }
 
 /** A real model (the owner's live run): one honest trial per scenario, scored by the same oracles. */

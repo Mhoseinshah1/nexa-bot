@@ -2,9 +2,10 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": "./src",
+    "allowJs": true,
     "outDir": "./dist",
     "types": ["node"]
   },
-  "include": ["src/**/*.ts"],
+  "include": ["src/**/*.ts", "src/infrastructure/support-images/jpeg-worker.mjs"],
   "exclude": ["src/**/*.test.ts", "src/**/*.spec.ts"]
 }

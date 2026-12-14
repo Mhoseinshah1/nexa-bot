@@ -1,5 +1,5 @@
 /** The text a customer typed, folded so a spelling or joiner variant matches the same term. */
-export function foldCustomerText(text: string): string {
+export function foldCustomerText(text: string, preserveLineBreaks = false): string {
   return (
     text
       // NFKD then no combining marks: Persian diacritics and a Latin accent («réfund») alike.
@@ -16,6 +16,6 @@ export function foldCustomerText(text: string): string {
       // so a term at the start of a part still starts a word. Other zero-width marks go.
       .replace(/\u200C/gu, ' ')
       .replace(/[\u200B\u200D-\u200F\u2060\uFEFF]/gu, '')
-      .replace(/\s+/gu, ' ')
+      .replace(/\s+/gu, (space) => (preserveLineBreaks && /[\r\n]/u.test(space) ? '\n' : ' '))
   );
 }

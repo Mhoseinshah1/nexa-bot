@@ -1,8 +1,9 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import {
   PLATFORM_ERROR_CODES,
+  SUPPORT_AI_BUDGET_SETTING_KEYS,
   SUPPORT_AI_CREDENTIAL_REJECTED_CODE,
   SUPPORT_AI_DECISION_JSON_SCHEMA,
   SUPPORT_AI_DEFAULT_CONFIG,
@@ -15,6 +16,13 @@ import {
 } from '@nexa/contracts';
 import { SupportAiConfigService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-config.service';
 import { SupportAiChain } from '../../apps/api/src/modules/control/support-ai/application/support-ai-chain';
+import { SupportAiBudgetAttemptService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget-attempt.service';
+import {
+  SUPPORT_AI_STANDARD_OPENAI_MODEL,
+  SupportAiRuntimeBudget,
+} from '../../apps/api/src/modules/control/support-ai/application/support-ai-runtime-budget';
+import { OpenAiAdapter } from '../../apps/api/src/infrastructure/ai/openai-adapter';
+import { ZaiAdapter } from '../../apps/api/src/infrastructure/ai/zai-adapter';
 import type {
   SupportAiAdapter,
   SupportAiRequest,
@@ -26,6 +34,9 @@ import {
   DrizzleSupportAiCredentialStore,
   DrizzleSupportAiRunRecorder,
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
+import { DrizzleSupportAiPriceRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-price.repository';
+import { DrizzleSupportAiBudgetRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai-budget.repository';
+import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
 import { DrizzleOperationalConditionReader } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-event.reader';
 import {
   SEED_IDS,
@@ -109,6 +120,7 @@ describe('the support AI configuration (TB4)', () => {
   let testNow: SupportAiConfigService['test'];
   let openai: ScriptedAdapter;
   let store: DrizzleSupportAiCredentialStore;
+  let adapters: Map<SupportAiProvider, SupportAiAdapter>;
   let chain: (clock?: { now: () => Date }) => SupportAiChain;
   let keySeq = 0;
   const key = (label: string) => `${label}-${Date.now()}-${(keySeq += 1)}`;
@@ -120,6 +132,27 @@ describe('the support AI configuration (TB4)', () => {
     ...overrides,
   });
 
+  function configService(budget?: SupportAiRuntimeBudget): SupportAiConfigService {
+    const c = ctx.container;
+    return new SupportAiConfigService({
+      ...(budget === undefined ? {} : { budget }),
+      configs: new DrizzleSupportAiConfigRepository(c.database.db),
+      credentials: store,
+      runs: new DrizzleSupportAiRunRecorder(c.database.db),
+      adapters,
+      guard: c.guard,
+      uow: c.uow,
+      audit: c.audit,
+      opsLog: c.opsLogWriter,
+      sessions: c.sessions,
+      idempotency: c.idempotency,
+      scopeActivity: c.tenants,
+      conditions: new DrizzleOperationalConditionReader(c.database.db),
+      clock: c.clock,
+      ids: c.ids,
+    });
+  }
+
   beforeEach(async () => {
     ctx ??= await createTestContext();
     await ctx.reset();
@@ -129,7 +162,7 @@ describe('the support AI configuration (TB4)', () => {
     );
     openai = new ScriptedAdapter('OPENAI');
     store = new DrizzleSupportAiCredentialStore(c.database.db, c.cipher, () => c.ids.uuid());
-    const adapters = new Map<SupportAiProvider, SupportAiAdapter>([
+    adapters = new Map<SupportAiProvider, SupportAiAdapter>([
       ['OPENAI', openai],
       ['ANTHROPIC', new ScriptedAdapter('ANTHROPIC')],
       ['ZAI', new ScriptedAdapter('ZAI')],
@@ -146,22 +179,7 @@ describe('the support AI configuration (TB4)', () => {
         clock,
         ids: c.ids,
       });
-    service = new SupportAiConfigService({
-      configs: new DrizzleSupportAiConfigRepository(c.database.db),
-      credentials: store,
-      runs: new DrizzleSupportAiRunRecorder(c.database.db),
-      adapters,
-      guard: c.guard,
-      uow: c.uow,
-      audit: c.audit,
-      opsLog: c.opsLogWriter,
-      sessions: c.sessions,
-      idempotency: c.idempotency,
-      scopeActivity: c.tenants,
-      conditions,
-      clock: c.clock,
-      ids: c.ids,
-    });
+    service = configService();
     // The 30-second test cooldown is its own test below. Every other test here presses
     // «آزمون اتصال» as if the previous test were a minute old.
     testNow = service.test.bind(service);
@@ -179,6 +197,259 @@ describe('the support AI configuration (TB4)', () => {
     await ctx?.close();
   });
 
+  describe('capability tests under enforced generation budgets', () => {
+    const model = 'gpt-4.1-2025-04-14';
+    const pricedModels = [model, SUPPORT_AI_STANDARD_OPENAI_MODEL];
+    const reservations = () =>
+      ctx.container.database.db.execute(sql`
+        SELECT state, charged_micros::int AS charge FROM support_ai_budget_reservations
+      `);
+    const report = () => {
+      const { clock, database } = ctx.container;
+      const now = clock.now().getTime();
+      return new DrizzleSupportAnalyticsReader(database.db).read(tenantA, {
+        start: new Date(now - 3_600_000),
+        end: new Date(now + 1_000),
+      });
+    };
+    const recordHistoricalProbe = (marker: false | null, probeModel = model) => {
+      const c = ctx.container;
+      return c.database.db.execute(sql`
+        INSERT INTO support_ai_runs (
+          id, tenant_id, operation, provider, model, attempt_index, latency_ms, outcome,
+          channel, usage_source, unbilled_model_lookup, created_at
+        ) VALUES (
+          ${c.ids.uuid()}, ${tenantA.tenantId}, 'CONNECTION_TEST', 'OPENAI', ${probeModel}, 0, 0,
+          'TEMPORARY', 'PROBE', 'UNKNOWN', ${marker}, ${c.clock.now().toISOString()}
+        )
+      `);
+    };
+
+    beforeEach(async () => {
+      const c = ctx.container;
+      await c.database.db.execute(sql`DELETE FROM support_ai_budget_reservations`);
+      await c.database.db.execute(sql`DELETE FROM support_ai_budget_periods`);
+      await c.database.db.execute(sql`DELETE FROM support_ai_budget_control`);
+      for (const [settingKey, value] of [
+        [SUPPORT_AI_BUDGET_SETTING_KEYS.required, true],
+        [SUPPORT_AI_BUDGET_SETTING_KEYS.day, 2_000],
+        [SUPPORT_AI_BUDGET_SETTING_KEYS.month, 10_000],
+      ] as const) {
+        const current = await c.settingsService.get(tenantA, owner, settingKey);
+        await c.settingsService.set(tenantA, owner, {
+          key: settingKey,
+          value,
+          expectedVersion: current.version,
+          idempotencyKey: key('budget-setting'),
+        });
+      }
+      const repository = new DrizzleSupportAiBudgetRepository(c.database.db);
+      service = configService(
+        new SupportAiRuntimeBudget({
+          installation: () => tenantA.tenantId,
+          generationPolicy: 'AUTOMATIC',
+          policy: repository,
+          tenants: c.tenants,
+          settings: c.settingsResolver,
+          prices: new DrizzleSupportAiRunRecorder(c.database.db),
+          attempts: new SupportAiBudgetAttemptService(repository, c.clock),
+          clock: c.clock,
+          ids: c.ids,
+        }),
+      );
+    });
+
+    it.each(pricedModels)('%s uses one reservation and one unbilled GET', async (model) => {
+      const c = ctx.container;
+      const effectiveFrom = new Date(c.clock.now().getTime() - 1).toISOString();
+      await c.database.db.execute(sql`
+        INSERT INTO support_ai_model_prices
+          (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+        VALUES (${c.ids.uuid()}, 'OPENAI', ${model}, ${effectiveFrom}, 1000, 1000)
+      `);
+      const ledgerAtDispatch: unknown[] = [];
+      const fetch = vi.fn(async (_url: string, request: RequestInit) => {
+        ledgerAtDispatch.push((await reservations()).rows);
+        return request.method === 'GET'
+          ? Response.json({ id: model })
+          : Response.json({
+              model,
+              choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(DECISION) } }],
+              usage: { prompt_tokens: 900, completion_tokens: 120 },
+            });
+      });
+      adapters.set('OPENAI', new OpenAiAdapter({ fetch }));
+      await service.setCredential(tenantA, owner, 'OPENAI', {
+        idempotencyKey: key('credential'),
+        apiKey: KEY,
+      });
+
+      const result = await service.test(tenantA, owner, 'OPENAI', {
+        model,
+        idempotencyKey: key('probe'),
+      });
+      expect(result.outcome).toBe('OK');
+      expect(fetch.mock.calls.map(([, request]) => request.method)).toEqual(['GET', 'POST']);
+      expect(ledgerAtDispatch).toEqual([[], [{ state: 'RESERVED', charge: null }]]);
+      expect((await reservations()).rows).toEqual([{ state: 'SETTLED', charge: 2 }]);
+
+      const { rows } = await c.database.db.execute(sql`
+        SELECT input_tokens, output_tokens, usage_source, est_cost_micros::int AS cost,
+          price_id IS NOT NULL AS has_price, unbilled_model_lookup
+        FROM support_ai_runs
+        WHERE channel = 'PROBE'
+        ORDER BY input_tokens NULLS FIRST
+      `);
+      expect(rows).toEqual([
+        {
+          input_tokens: null,
+          output_tokens: null,
+          usage_source: null,
+          cost: null,
+          has_price: false,
+          unbilled_model_lookup: true,
+        },
+        {
+          input_tokens: 900,
+          output_tokens: 120,
+          usage_source: 'REPORTED',
+          cost: 2,
+          has_price: true,
+          unbilled_model_lookup: null,
+        },
+      ]);
+      await expect(
+        c.database.db.execute(sql`
+          UPDATE support_ai_runs SET unbilled_model_lookup = TRUE WHERE price_id IS NOT NULL
+        `),
+      ).rejects.toMatchObject({ cause: { code: '23514' } });
+
+      expect((await report()).attemptCosts).toEqual([
+        {
+          channel: 'OTHER',
+          route: 'CONFIGURED',
+          recordedCalls: 2,
+          pricedCalls: 1,
+          unbilledCalls: 1,
+          pricedSubsetUsdMicros: '2',
+          totalEstimatedUsdMicros: '2',
+        },
+      ]);
+      await recordHistoricalProbe(null, model);
+      await recordHistoricalProbe(false, model);
+      const usage = await service.usage(tenantA, owner, { breakdown: 'channel' });
+      expect(usage.rows).toEqual([
+        expect.objectContaining({
+          calls: 4,
+          failures: 2,
+          pricedCalls: 1,
+          unbilledCalls: 1,
+          estimatedCostMicros: '2',
+        }),
+      ]);
+      expect((await report()).attemptCosts).toEqual([
+        expect.objectContaining({
+          recordedCalls: 4,
+          pricedCalls: 1,
+          unbilledCalls: 1,
+          pricedSubsetUsdMicros: '2',
+          totalEstimatedUsdMicros: null,
+        }),
+      ]);
+    });
+
+    it('reports a metadata-only probe with known zero cost and no priced generation', async () => {
+      const fetch = vi.fn(async () => Response.json({ error: {} }, { status: 404 }));
+      adapters.set('OPENAI', new OpenAiAdapter({ fetch }));
+      await service.setCredential(tenantA, owner, 'OPENAI', {
+        idempotencyKey: key('credential'),
+        apiKey: KEY,
+      });
+
+      await service.test(tenantA, owner, 'OPENAI', { model, idempotencyKey: key('probe') });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect((await reservations()).rows).toEqual([]);
+      const usage = await service.usage(tenantA, owner, { breakdown: 'channel' });
+      expect(usage.rows).toEqual([
+        expect.objectContaining({
+          calls: 1,
+          pricedCalls: 0,
+          unbilledCalls: 1,
+          estimatedCostMicros: '0',
+        }),
+      ]);
+      expect((await report()).attemptCosts).toEqual([
+        expect.objectContaining({
+          recordedCalls: 1,
+          pricedCalls: 0,
+          unbilledCalls: 1,
+          totalEstimatedUsdMicros: '0',
+        }),
+      ]);
+
+      await recordHistoricalProbe(null);
+      const mixed = await service.usage(tenantA, owner, { breakdown: 'channel' });
+      expect(mixed.rows).toEqual([
+        expect.objectContaining({
+          calls: 2,
+          pricedCalls: 0,
+          unbilledCalls: 1,
+          estimatedCostMicros: null,
+        }),
+      ]);
+      expect((await report()).attemptCosts).toEqual([
+        expect.objectContaining({
+          recordedCalls: 2,
+          pricedCalls: 0,
+          unbilledCalls: 1,
+          totalEstimatedUsdMicros: null,
+        }),
+      ]);
+    });
+
+    it('rejects a generation probe for the pinned OpenAI mini model without a valid price', async () => {
+      const c = ctx.container;
+      const effectiveFrom = new Date(c.clock.now().getTime() - 1).toISOString();
+      await c.database.db.execute(sql`
+        INSERT INTO support_ai_model_prices
+          (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+        VALUES (${c.ids.uuid()}, 'OPENAI', ${SUPPORT_AI_STANDARD_OPENAI_MODEL}, ${effectiveFrom}, 0, 0)
+      `);
+      const fetch = vi.fn(async (_url: string, _request: RequestInit) =>
+        Response.json({ id: SUPPORT_AI_STANDARD_OPENAI_MODEL }),
+      );
+      adapters.set('OPENAI', new OpenAiAdapter({ fetch }));
+      await service.setCredential(tenantA, owner, 'OPENAI', {
+        idempotencyKey: key('credential'),
+        apiKey: KEY,
+      });
+
+      await expect(
+        service.test(tenantA, owner, 'OPENAI', {
+          model: SUPPORT_AI_STANDARD_OPENAI_MODEL,
+          idempotencyKey: key('probe'),
+        }),
+      ).rejects.toMatchObject({ code: 'support_ai.test_price_unverified' });
+      expect(fetch.mock.calls.map(([, request]) => request.method)).toEqual(['GET']);
+      expect((await reservations()).rows).toEqual([]);
+    });
+
+    it('blocks the generating Z.AI access probe when the price cannot be verified', async () => {
+      const fetch = vi.fn(async () => Response.json({}));
+      adapters.set('ZAI', new ZaiAdapter({ fetch }));
+      await service.setCredential(tenantA, owner, 'ZAI', {
+        idempotencyKey: key('credential'),
+        apiKey: KEY,
+      });
+
+      await expect(
+        service.test(tenantA, owner, 'ZAI', { model: 'glm', idempotencyKey: key('probe') }),
+      ).rejects.toMatchObject({ code: 'support_ai.test_price_unverified' });
+      expect(fetch).not.toHaveBeenCalled();
+      expect((await reservations()).rows).toEqual([]);
+    });
+  });
+
   it('starts every tenant OFF with no row and no key', async () => {
     const view = await service.view(tenantA, owner);
     // The retired per-epoch limit is still READ for older web bundles (review of PR #241).
@@ -187,6 +458,7 @@ describe('the support AI configuration (TB4)', () => {
       maxConsecutiveReplies: SUPPORT_AI_RETIRED_MAX_CONSECUTIVE_REPLIES_DEFAULT,
     });
     expect(view.config.mode).toBe('OFF');
+    expect(view.customerImageTransferAvailable).toBe(false);
     expect(view.version).toBe(0);
     expect(view.credentials.every((credential) => !credential.configured)).toBe(true);
     const rows = await ctx.container.database.db.execute(
@@ -385,6 +657,38 @@ describe('the support AI configuration (TB4)', () => {
     });
   });
 
+  it('releases an unused claim without undoing a provider failure recorded at the same clock instant', async () => {
+    await service.setCredential(tenantA, owner, 'ZAI', {
+      idempotencyKey: key('probe'),
+      apiKey: KEY,
+    });
+    const now = new Date();
+    const keySetAt = (await store.read(tenantA, 'ZAI'))!.keySetAt;
+    for (let index = 0; index < 3; index += 1)
+      await store.recordResult(tenantA, 'ZAI', keySetAt, 'TRANSIENT_FAILURE', now);
+    const initial = (await store.states(tenantA)).find((row) => row.provider === 'ZAI')!;
+    const previous = { trip: initial.trippedUntil!, failures: initial.consecutiveFailures };
+    const claimedAt = new Date(previous.trip.getTime() + 1);
+    expect(await store.claimProbe(tenantA, 'ZAI', keySetAt, claimedAt, previous)).toBe(true);
+    await store.releaseUnusedProbe(tenantA, 'ZAI', keySetAt, claimedAt, previous);
+    expect(
+      (await store.states(tenantA)).find((row) => row.provider === 'ZAI')?.trippedUntil,
+    ).toEqual(previous.trip);
+    expect(await store.claimProbe(tenantA, 'ZAI', keySetAt, claimedAt, previous)).toBe(true);
+    const failure = await store.recordResult(
+      tenantA,
+      'ZAI',
+      keySetAt,
+      'TRANSIENT_FAILURE',
+      claimedAt,
+    );
+    await store.releaseUnusedProbe(tenantA, 'ZAI', keySetAt, claimedAt, previous);
+    expect((await store.states(tenantA)).find((row) => row.provider === 'ZAI')).toMatchObject(
+      failure!,
+    );
+    expect(failure?.consecutiveFailures).toBe(previous.failures + 1);
+  });
+
   it('appends a price version only through the audited installation owner path', async () => {
     const c = ctx.container;
     c.setInstallationTenant(tenantA.tenantId);
@@ -450,7 +754,16 @@ describe('the support AI configuration (TB4)', () => {
     ).rejects.toMatchObject({
       kind: 'VALIDATION',
     });
+    const previousPrices = (await c.supportAiPricing.list(tenantA, owner)).rows;
+    const requestedNow = c.clock.now();
+    await expect(
+      c.supportAiPricing.put(tenantA, owner, {
+        ...command,
+        effectiveFrom: new Date(requestedNow.getTime() + 10_000).toISOString(),
+      }),
+    ).rejects.toMatchObject({ kind: 'VALIDATION' });
     const first = await c.supportAiPricing.put(tenantA, owner, command);
+    expect(Date.parse(first.effectiveFrom)).toBeGreaterThanOrEqual(requestedNow.getTime() + 30_000);
     expect(first).toMatchObject({ provider: 'ANTHROPIC', model: 'claude-fixture', rates });
     await expect(c.supportAiPricing.put(tenantA, owner, command)).resolves.toEqual(first);
     const future = new Date(c.clock.now().getTime() + 86_400_000).toISOString();
@@ -461,7 +774,10 @@ describe('the support AI configuration (TB4)', () => {
       rates: { ...rates, inputMicrosPerMillion: '3000000' },
     });
     expect(next.id).not.toBe(first.id);
-    expect(await c.supportAiPricing.list(tenantA, owner)).toEqual({ rows: [next, first] });
+    const published = (await c.supportAiPricing.list(tenantA, owner)).rows;
+    const appendedIds = new Set([next.id, first.id]);
+    expect(published.filter(({ id }) => appendedIds.has(id))).toEqual([next, first]);
+    expect(published.filter(({ id }) => !appendedIds.has(id))).toEqual(previousPrices);
     const audit = await c.database.db.execute(sql`
       SELECT count(*)::int AS n FROM audit_logs
       WHERE action = 'support_ai.price.append' AND result = 'SUCCESS'
@@ -474,7 +790,50 @@ describe('the support AI configuration (TB4)', () => {
     expect(leaked.rows).toEqual([{ rates: 0, audit: 0 }]);
   });
 
+  it('rejects a reviewed rate that lost its activation window before commit', async () => {
+    const c = ctx.container;
+    const rates = new DrizzleSupportAiPriceRepository(c.database.db);
+    const model = 'fixture-commit-delay';
+    const id = c.ids.uuid();
+    const command = {
+      provider: 'OPENAI' as const,
+      idempotencyKey: key('price'),
+      model,
+      imageInputTokens: null,
+      audioMicrosPerMinute: null,
+      longPrompt: null,
+      rates: {
+        inputMicrosPerMillion: '1000',
+        outputMicrosPerMillion: '5000',
+        cachedInputMicrosPerMillion: null,
+        cacheWriteMicrosPerMillion: null,
+        cacheWriteFiveMinuteMicrosPerMillion: null,
+        cacheWriteOneHourMicrosPerMillion: null,
+      },
+    };
+    // Start just beyond the commit floor and hold the transaction open after the INSERT.
+    const effectiveFrom = new Date(Date.now() + 16_000);
+    let inserted = false;
+    await expect(
+      c.uow.run(tenantA, async (tx) => {
+        expect(await rates.append(tx, id, effectiveFrom, command)).toMatchObject({ id });
+        inserted = true;
+        await tx.tx.execute(
+          sql`SELECT pg_sleep(greatest(0, extract(epoch FROM (${effectiveFrom.toISOString()}::timestamptz - clock_timestamp())) - 14))`,
+        );
+      }),
+    ).rejects.toMatchObject({
+      cause: { code: '23514', constraint: 'support_ai_price_activation_window' },
+    });
+    expect(inserted).toBe(true);
+    const after = await c.database.db.execute(
+      sql`SELECT id FROM support_ai_model_prices WHERE id = ${id}`,
+    );
+    expect(after.rows).toEqual([]);
+  });
+
   it('records a telemetry row for a connection test, with no prompt and no key', async () => {
+    const model = 'gpt-telemetry-fixture';
     const grants = await ctx.container.database.db.execute(sql`
       SELECT role,
              has_table_privilege(role, 'support_ai_model_prices', 'SELECT') AS read,
@@ -492,10 +851,10 @@ describe('the support AI configuration (TB4)', () => {
         id, provider, model, effective_from, input_micros_per_million,
         output_micros_per_million, cached_input_micros_per_million
       ) VALUES
-        (gen_random_uuid(), 'OPENAI', 'gpt-5.5', '2000-01-01', 9000000, 9000000, 9000000),
-        (${currentPrice}, 'OPENAI', 'gpt-5.5', '2001-01-01', 1000000, 4000000, 500000),
-        (gen_random_uuid(), 'OPENAI', 'gpt-5.5', '2100-01-01', 2000000, 5000000, 9000000),
-        (gen_random_uuid(), 'ANTHROPIC', 'gpt-5.5', '2002-01-01', 3000000, 6000000, 9000000)
+        (gen_random_uuid(), 'OPENAI', ${model}, '2000-01-01', 9000000, 9000000, 9000000),
+        (${currentPrice}, 'OPENAI', ${model}, '2001-01-01', 1000000, 4000000, 500000),
+        (gen_random_uuid(), 'OPENAI', ${model}, '2100-01-01', 2000000, 5000000, 9000000),
+        (gen_random_uuid(), 'ANTHROPIC', ${model}, '2002-01-01', 3000000, 6000000, 9000000)
     `);
     await service.setCredential(tenantA, owner, 'OPENAI', {
       idempotencyKey: key('a'),
@@ -505,12 +864,13 @@ describe('the support AI configuration (TB4)', () => {
       outcome: 'OK',
       output: {},
       usage: { inputTokens: null, outputTokens: null },
-      model: 'gpt-5.5',
+      model,
     };
     const output = decided();
     openai.generated = [
       {
         ...output,
+        model,
         usage: {
           inputTokens: 12,
           outputTokens: 8,
@@ -520,7 +880,7 @@ describe('the support AI configuration (TB4)', () => {
         },
       },
     ];
-    await service.test(tenantA, owner, 'OPENAI', { model: 'gpt-5.5', idempotencyKey: key('t') });
+    await service.test(tenantA, owner, 'OPENAI', { model, idempotencyKey: key('t') });
     const usage = await service.usage(tenantA, owner, { breakdown: 'channel' });
     // The model lookup and the structured generation: two calls, both answered.
     expect(usage.rows).toEqual([
@@ -1155,11 +1515,12 @@ describe('the support AI configuration (TB4)', () => {
     });
     const read = await store.read(tenantA, 'OPENAI');
     const now = new Date();
+    const previous = { trip: new Date(now.getTime() - 1_000), failures: 3 };
     await ctx.container.database.db.execute(
-      sql`UPDATE support_ai_provider_credentials SET consecutive_failures = 3, tripped_until = ${new Date(now.getTime() - 1_000).toISOString()}::timestamptz`,
+      sql`UPDATE support_ai_provider_credentials SET consecutive_failures = ${previous.failures}, tripped_until = ${previous.trip.toISOString()}::timestamptz`,
     );
-    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now)).toBe(true);
-    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now)).toBe(false);
+    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now, previous)).toBe(true);
+    expect(await store.claimProbe(tenantA, 'OPENAI', read!.keySetAt, now, previous)).toBe(false);
   });
 
   it('sends two concurrent calls after the window to the provider once', async () => {

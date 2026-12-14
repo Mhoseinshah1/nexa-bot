@@ -94,6 +94,8 @@ type DescribeOutcome =
     }
   | { readonly outcome: 'UNAVAILABLE'; readonly reason: string; readonly tooLarge?: true };
 
+const MAX_FILE_DESCRIPTION_BYTES = 16 * 1024;
+
 async function describe(request: TelegramFileRequest): Promise<DescribeOutcome> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), request.timeoutMs);
@@ -116,7 +118,9 @@ async function describe(request: TelegramFileRequest): Promise<DescribeOutcome> 
        */
       return { outcome: 'UNAVAILABLE', reason: `getFile answered ${String(response.status)}` };
     }
-    const payload = (await response.json().catch(() => null)) as {
+    const body = await readBounded(response, controller, MAX_FILE_DESCRIPTION_BYTES);
+    if (body === null) return { outcome: 'UNAVAILABLE', reason: 'getFile description too large' };
+    const payload = parseDescription(body) as {
       ok?: boolean;
       result?: { file_path?: unknown; file_size?: unknown };
     } | null;
@@ -144,6 +148,15 @@ async function describe(request: TelegramFileRequest): Promise<DescribeOutcome> 
     return { outcome: 'UNAVAILABLE', reason: describeError(error) };
   } finally {
     clearTimeout(timer);
+    controller.abort();
+  }
+}
+
+function parseDescription(bytes: Uint8Array): unknown {
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    return null;
   }
 }
 

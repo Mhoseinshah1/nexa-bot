@@ -27,6 +27,7 @@ import { providerTextContainsKnownValue } from '../domain/provider-egress.js';
 import type { DrizzleSupportAiPriceRepository } from '../infrastructure/drizzle-support-ai-price.repository.js';
 import { SUPPORT_AI_ERROR_CODES } from './support-ai-config.service.js';
 import { providerModelIsSafe } from './provider-text-attempt.js';
+import { SUPPORT_AI_PRICE_LEAD_MS } from './support-ai-runtime-budget.js';
 
 /** Prices are installation-wide and versioned. App roles can never change a historical version. */
 export class SupportAiPricingService {
@@ -84,12 +85,13 @@ export class SupportAiPricingService {
         );
         if (previous !== null) return previous.result;
         const now = this.deps.clock.now();
+        const firstValidTime = new Date(now.getTime() + SUPPORT_AI_PRICE_LEAD_MS);
         const effectiveFrom =
-          command.effectiveFrom === undefined ? now : new Date(command.effectiveFrom);
-        if (effectiveFrom < now) {
+          command.effectiveFrom === undefined ? firstValidTime : new Date(command.effectiveFrom);
+        if (effectiveFrom < firstValidTime) {
           throw errors.validation(
             CONTROL_ERROR_CODES.INVALID_VALUE,
-            'A price version cannot be backdated.',
+            'A new price must start at least 30 seconds in the future.',
           );
         }
         const row = await this.deps.rates.append(tx, this.deps.ids.uuid(), effectiveFrom, command);
@@ -121,8 +123,31 @@ export class SupportAiPricingService {
           row,
           tx,
         );
+        if (
+          effectiveFrom.getTime() - this.deps.clock.now().getTime() <=
+          SUPPORT_AI_PRICE_LEAD_MS / 2
+        ) {
+          throw errors.conflict(
+            SUPPORT_AI_ERROR_CODES.VERSION_CONFLICT,
+            'The price version was delayed. Choose a later effective time.',
+          );
+        }
         return row;
       },
-    );
+    ).catch((error: unknown) => {
+      const cause = error instanceof Error ? (error.cause ?? error) : error;
+      if (
+        typeof cause === 'object' &&
+        cause !== null &&
+        'constraint' in cause &&
+        cause.constraint === 'support_ai_price_activation_window'
+      ) {
+        throw errors.conflict(
+          SUPPORT_AI_ERROR_CODES.VERSION_CONFLICT,
+          'The price version was delayed. Choose a later effective time.',
+        );
+      }
+      throw error;
+    });
   }
 }

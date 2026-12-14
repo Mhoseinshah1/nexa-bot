@@ -10,6 +10,29 @@
  * sweep over every tenant), or give it a scope parameter instead.
  */
 export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
+  // Shared worker capacity must be coordinated across tenants and processes. These
+  // methods touch only support_ai_slots. Acquire selects by scope kind and key;
+  // renew and release also require the exact slot, holder, job and claim token.
+  // The due-work projection returns only tenant IDs from its supplied active tenant list.
+  // The stamp can change only the dispatch clock for one previously claimed tenant slot.
+  'DrizzleSupportAiSlotRepository.dueTenants',
+  'reason: read tenant identifiers for due support work',
+  'reason: stamp dispatch time for the claimed support tenant',
+  'DrizzleSupportAiSlotRepository.acquire',
+  'DrizzleSupportAiSlotRepository.release',
+  'DrizzleSupportAiSlotRepository.renew',
+  'reason: acquire assistant capacity for a job attempt',
+  'reason: release the current assistant capacity claim',
+  'reason: renew the current assistant capacity claim',
+  'reason: lock exact assistant dispatch ownership for a tenant result',
+  // One reservation affects installation and tenant limits atomically. Live settlement
+  // selects by tenant and attempt; the sweep selects one expired reservation with no content.
+  'reason: reserve support AI attempt cost in installation and tenant periods',
+  'reason: settle support AI attempt cost in its original periods',
+  'DrizzleSupportAiBudgetRepository.settleNextExpired',
+  'reason: account for one expired support AI attempt as uncertain',
+  // Config-authorized analytics read two exact period keys for the tenant, without installation totals.
+  'reason: read current support AI budget totals for one tenant',
   // Hosted renames by an entered installation owner are stored in the installation's audit log.
   // This projection matches the tenant-owned button and effective audit tenant, and returns labels.
   'reason: historical menu label projection',
@@ -214,6 +237,8 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   'reason: capacity limits: every tenant',
   'reason: capacity limits: one tenant',
   'reason: capacity limits: the owner sets a tenant',
+  // Compare only the installation caps and the caller's tenant caps in a read-only transaction.
+  'reason: check configured reviewed image budget without reserving spend',
   'reason: customer notification text retention',
   'reason: customer prune: dependents in every tenant',
   // Phase 6A PR-3, the creator panel: the installation owner's reads and writes across the

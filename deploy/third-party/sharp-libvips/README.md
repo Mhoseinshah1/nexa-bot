@@ -1,0 +1,15 @@
+# Support JPEG decoder notices
+
+Nexa's Linux AMD64 and ARM64 images use Sharp for local JPEG decoding. The `sharp` and `@img/sharp-linux-*` packages are pinned to 0.35.6 and use the included [Apache 2.0 license](Apache-2.0-sharp.txt). The `@img/sharp-libvips-linux-*` packages are pinned to 1.3.5 and declare LGPL-3.0-or-later. They contain libvips 8.18.8 and the native components listed in the [vendor's third-party notices](THIRD-PARTY-NOTICES.txt). Copyright remains with the upstream authors and contributors.
+
+The bundle includes the [GNU LGPL 3.0](LGPL-3.0.txt) and the [GNU GPL 3.0](GPL-3.0.txt) it incorporates. The [license distributed with libvips source](LGPL-2.1-libvips.txt) is also included. The vendor explains its use of LGPL 3.0 for components licensed under earlier versions with an any-later-version option in its third-party notices.
+
+## Source and build inputs
+
+- Sharp and its native addon source at the packaged version. [Sharp 0.35.6 source](https://github.com/lovell/sharp/tree/7fc8ce09e7ec0f57555ab6dec4f47a0a85a4dea7)
+- The libvips bundle recipe gives the download URL for each native component, the compiler settings for each architecture, and any patches applied. The version file supplies the exact values used by the recipe. [Bundle 1.3.5 recipe](https://github.com/lovell/sharp-libvips/blob/2f980c03e4bdb18da89c4761bfd9828d6b4dd158/build/posix.sh) · [Component versions](https://github.com/lovell/sharp-libvips/blob/2f980c03e4bdb18da89c4761bfd9828d6b4dd158/versions.properties) · [Vendor release inventory](https://github.com/lovell/sharp-libvips/releases/tag/v1.3.5)
+- libvips 8.18.8 and its vendor build patch. [Source archive](https://github.com/libvips/libvips/releases/download/v8.18.8/vips-8.18.8.tar.xz) · [Shared library naming patch](https://gist.githubusercontent.com/lovell/313a6901e9db1bf285f2a1f1180499e4/raw/3988223c7dfa4d22745d9392034b0117abef1446/libvips-cpp-soversion.patch)
+- The JPEG decoder uses a pinned mozjpeg revision and vendor patch. [mozjpeg source](https://github.com/mozilla/mozjpeg/tree/08265790774cd0714832c9e675522acbe5581437) · [Build patch](https://github.com/mozilla/mozjpeg/commit/f90668e0e4fb79c81e1f24a0ccc0e2090af761bf.patch)
+- The same bundle applies patches to GLib and libultrahdr. Its librsvg build carries dependencies pinned in the upstream Rust lockfile. [GLib patch](https://gist.githubusercontent.com/kleisauke/284d685efa00908da99ea6afbaaf39ae/raw/bdad5489a61c217850631571caf57f5db6ea8b2c/glib-without-gregex.patch) · [libultrahdr patch](https://github.com/google/libultrahdr/commit/7ffee24f286b40109f73fb32c17d9d8775d6c90b.patch) · [librsvg 2.63.4 dependency lockfile](https://gitlab.gnome.org/GNOME/librsvg/-/raw/2.63.4/Cargo.lock)
+
+Nexa release maintainers are responsible for keeping the notices and corresponding source accessible for the binaries they distribute, including pinned component sources, vendored build inputs and patches. If a third-party host cannot provide equivalent access to the exact source for a distributed binary, maintainers must arrange that access with the release. The licenses and copyright notices in each component's source govern its redistribution.

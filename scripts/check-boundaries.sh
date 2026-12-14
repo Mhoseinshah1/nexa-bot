@@ -751,6 +751,7 @@ apps/api/src/modules/commerce/payments/infrastructure/rialit-adapter.ts
 apps/api/src/modules/commerce/payments/infrastructure/custom-gateway-adapter.ts
 apps/api/src/modules/platform/legacy-importer/infrastructure/mysql-legacy-source.ts
 apps/api/src/infrastructure/ai/ai-http.ts
+apps/api/src/infrastructure/support-images/normalize-jpeg.ts
 apps/api/src/legacy-import-cutover.ts
 apps/api/src/modules/platform/hosting/infrastructure/https-tls-probe.ts
 "

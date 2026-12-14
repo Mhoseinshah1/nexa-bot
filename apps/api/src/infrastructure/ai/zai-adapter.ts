@@ -55,6 +55,7 @@ export class ZaiAdapter implements SupportAiAdapter {
   async generate(
     credential: SupportAiCredential,
     request: SupportAiRequest,
+    signal?: AbortSignal,
   ): Promise<SupportAiOutcome> {
     // Defence in depth behind the chain's capability gate: an image is never sent here.
     if (request.messages.some((message) => (message.images?.length ?? 0) > 0)) {
@@ -73,6 +74,7 @@ export class ZaiAdapter implements SupportAiAdapter {
         url: `${ZAI_BASE_URLS[credential.region ?? 'INTERNATIONAL']}/chat/completions`,
         headers: { authorization: `Bearer ${credential.apiKey}`, 'accept-language': 'en-US,en' },
         timeoutMs: request.timeoutMs,
+        ...(signal === undefined ? {} : { signal }),
         body: {
           model: request.model,
           messages: openAiMessages(request, system),
@@ -103,6 +105,7 @@ export class ZaiAdapter implements SupportAiAdapter {
     credential: SupportAiCredential,
     model: string,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<SupportAiOutcome> {
     const result = await aiHttpRequest(
       {
@@ -110,6 +113,7 @@ export class ZaiAdapter implements SupportAiAdapter {
         url: `${ZAI_BASE_URLS[credential.region ?? 'INTERNATIONAL']}/chat/completions`,
         headers: { authorization: `Bearer ${credential.apiKey}`, 'accept-language': 'en-US,en' },
         timeoutMs,
+        ...(signal === undefined ? {} : { signal }),
         body: {
           model,
           messages: [{ role: 'user', content: 'ping' }],

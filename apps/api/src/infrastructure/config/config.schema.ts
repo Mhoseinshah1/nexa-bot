@@ -258,6 +258,8 @@ export const configSchema = z
     DEV_SYSTEM_ENDPOINT_ENABLED: booleanish.default(false),
 
     TELEGRAM_WEBHOOK_ENABLED: booleanish.default(false),
+    /** Enables only the verified and priced owner-reviewed screenshot flow. */
+    SUPPORT_AI_REVIEWED_IMAGE_EGRESS_ENABLED: booleanish.default(false),
     /**
      * Phase 6A PR-3: whether the creator panel may CREATE hosted bots. One of two keys: in
      * production it opens nothing until the compiled release marker is set too
@@ -635,6 +637,8 @@ export const configSchema = z
     PROVISIONER_TICK_MS: z.coerce.number().int().min(1_000).max(60_000).default(5_000),
     /** Where the provisioner writes its heartbeat. */
     PROVISIONER_HEARTBEAT_PATH: z.string().trim().min(1).default('/tmp/nexa-provisioner.heartbeat'),
+    /** Keep one worker until the installation's workload and resource limits have been evaluated. */
+    ASSISTANT_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(1),
     /** TB5: the `assistant` role's heartbeat (deploy/compose.yml reads the same default). */
     ASSISTANT_HEARTBEAT_PATH: z.string().trim().min(1).default('/tmp/nexa-assistant.heartbeat'),
 

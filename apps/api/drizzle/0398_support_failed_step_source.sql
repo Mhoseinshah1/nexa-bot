@@ -1,0 +1,1 @@
+ALTER TABLE "support_troubleshooting_episodes" ADD COLUMN "failed_step_source" jsonb;

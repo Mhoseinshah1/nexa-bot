@@ -86,6 +86,7 @@ export class BusinessEscalationService implements HandoffEscalation {
       { conversationId: conversation.id, epoch: conversation.controlEpoch - 1, now: input.now },
       tx,
     );
+    const priorDecision = input.detail.excludePriorDecision === true ? null : context;
     await this.deps.escalations.insertIfAbsent(
       scope,
       {
@@ -93,14 +94,15 @@ export class BusinessEscalationService implements HandoffEscalation {
         conversationId: conversation.id,
         controlEpoch: conversation.controlEpoch,
         reason: input.reason,
-        summary: input.detail.summary ?? context.summary,
-        topic: input.detail.topic ?? context.topic,
-        intent: input.detail.intent ?? context.intent,
+        summary: input.detail.summary ?? priorDecision?.summary ?? null,
+        topic: input.detail.topic ?? priorDecision?.topic ?? null,
+        intent: input.detail.intent ?? priorDecision?.intent ?? null,
         stepsTried: context.stepsTried,
         // M1: text copied from an earlier decision is purged by ITS age, not this row's.
         contextFrom:
-          (input.detail.summary === null && context.summary !== null) ||
-          ((input.detail.intent ?? null) === null && context.intent !== null)
+          priorDecision !== null &&
+          ((input.detail.summary === null && priorDecision.summary !== null) ||
+            ((input.detail.intent ?? null) === null && priorDecision.intent !== null))
             ? context.at
             : null,
         ticketId,

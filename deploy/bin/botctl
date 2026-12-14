@@ -1214,7 +1214,12 @@ cmd_status() {
 # pg_dump into gzip, run by botctl_run_child in its own process group.
 # shellcheck disable=SC2329 # run by botctl_run_child
 backup_dump() {
-  nexa_compose exec -T postgres pg_dump -U "$1" -d "$2" 2>/dev/null </dev/null | gzip -9 >"$3"
+  # Keep the schema. Restore starts with empty, short-lived image reviews and descriptions.
+  nexa_compose exec -T postgres pg_dump -U "$1" -d "$2" \
+    --exclude-table-data=public.support_ai_image_notes \
+    --exclude-table-data=public.support_ai_image_reviews \
+    --exclude-table-data=public.support_ai_ticket_image_notes \
+    2>/dev/null </dev/null | gzip -9 >"$3"
 }
 
 # A real dump through pg_dump, never a copy of the data directory: copying

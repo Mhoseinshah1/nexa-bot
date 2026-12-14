@@ -45,6 +45,9 @@ const BY_ID: readonly (readonly [string, (v: TenantWorld) => string])[] = [
   ['bot_instances', (v) => v.botId],
 ];
 
+// These tenant-tagged accounting rows are visible only on the explicit system path.
+const SYSTEM_ONLY_TENANT_TABLES = new Set(['support_ai_budget_reservations']);
+
 describe('isolation proof (PR-5) — the database layer, as nexa_app', () => {
   let world: World;
   let app: DatabaseHandle;
@@ -122,12 +125,14 @@ describe('isolation proof (PR-5) — the database layer, as nexa_app', () => {
     const attacker = () => world.tenants[attackerLabel];
     const victim = () => world.tenants[victimLabel];
 
-    it('sees none of the victim’s rows in ANY tenant table, and all of its own', async () => {
+    it('sees no foreign rows and only its own tenant-readable rows', async () => {
       const victims = await populated(victim());
       // Not vacuous: the household spans this many tables.
       expect(victims.length).toBeGreaterThanOrEqual(20);
       expect(await leakingTables(attacker(), victim(), tables)).toEqual([]);
-      expect(await blindTables(victim(), victims)).toEqual([]);
+      expect(await blindTables(victim(), victims)).toEqual(
+        victims.filter((table) => SYSTEM_ONLY_TENANT_TABLES.has(table)),
+      );
     });
 
     it.each(BY_ID.map(([table, id]) => [table, id] as const))(

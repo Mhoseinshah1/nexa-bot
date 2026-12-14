@@ -8,6 +8,7 @@ import {
   type TenantId,
 } from '@nexa/contracts';
 import { LoopProgress } from '../../../../infrastructure/lifecycle/loop-progress.js';
+import { assistantDispatchEnded } from './support-ai-attempt-capacity.js';
 import type { SupportAssistService } from './support-assist.service.js';
 import type { SupportAutoReplyService } from './support-auto-reply.service.js';
 import type { SupportTicketAiService } from './support-ticket-ai.service.js';
@@ -95,6 +96,10 @@ export const HANDOFF_RATE_INTERVAL_MS = 10 * 60_000;
 export class AssistantLoop {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  private stopping = false;
+  private drain = new AbortController();
+  private readonly runningTenants = new Set<TenantId>();
+  private readonly concurrency: number;
   /**
    * When the retention, the liveness proof and the handoff-rate check last ran, PER TENANT
    * (Phase 6A PR-6): one loop serves every active bot, and one bot's pass must never
@@ -105,13 +110,15 @@ export class AssistantLoop {
     { lastRetentionAt: number; lastAliveAt: number; lastHandoffRateAt: number }
   >();
   private reportedNoScope = false;
+  private nextBudgetSweepAt = 0;
   private readonly progress: LoopProgress;
 
   constructor(
     private readonly assist: Pick<
       SupportAssistService,
       'claimNext' | 'produce' | 'abandon' | 'purgeExpired'
-    >,
+    > &
+      Partial<Pick<SupportAssistService, 'releaseFinishedClaim' | 'releaseInterruptedClaim'>>,
     private readonly options: {
       /** TB7: the producer of AUTO_DECISION jobs. Without it, such a job is never claimed. */
       readonly auto?: Pick<SupportAutoReplyService, 'produce' | 'giveUp'> &
@@ -124,7 +131,8 @@ export class AssistantLoop {
       readonly tickets?: Pick<
         SupportTicketAiService,
         'claimNext' | 'produce' | 'giveUp' | 'recoverFromException'
-      >;
+      > &
+        Partial<Pick<SupportTicketAiService, 'releaseFinishedClaim' | 'releaseInterruptedClaim'>>;
       /** Phase 4 PR-1 item 9: the handoff-rate alert, checked every `HANDOFF_RATE_INTERVAL_MS`. */
       readonly handoffRate?: Pick<SupportHandoffRateAlert, 'check'>;
       /** TB8: the producer of learning jobs. Without it, no learning job is ever claimed. */
@@ -133,7 +141,17 @@ export class AssistantLoop {
       readonly liveness?: Pick<SupportAssistantLiveness, 'alive'>;
       /** Phase 6A PR-6: every active tenant's pass (`TenantFanOut`), or one fixed scope. */
       readonly scope: LoopTenantScope;
+      readonly concurrency?: number;
+      readonly perChannelBatch?: number;
+      readonly settleExpiredBudget?: () => Promise<boolean>;
       readonly autoCloseTickets?: (scope: TenantContext) => Promise<number>;
+      readonly noteDispatch?: (scope: TenantContext) => Promise<void>;
+      readonly runDispatch?: (
+        scope: TenantContext,
+        invoke: (stillHeld: () => Promise<boolean>) => Promise<void>,
+        stop: AbortSignal,
+      ) => Promise<void>;
+      readonly drainTimeoutMs?: number;
       readonly intervalMs: number;
       readonly now: () => Date;
       readonly logger: {
@@ -142,6 +160,7 @@ export class AssistantLoop {
       };
     },
   ) {
+    this.concurrency = options.concurrency ?? 1;
     // Progress is recorded after every job, and one job can take its worst case: a window
     // sized to the tick cadence (6 s) reported a working assistant as dead during any real
     // provider call (PR #200 review, finding 3). Sized like the incident scheduler's.
@@ -165,8 +184,58 @@ export class AssistantLoop {
     return state;
   }
 
+  private async stampDispatch(scope: TenantContext): Promise<void> {
+    try {
+      await this.options.noteDispatch?.(scope);
+    } catch (error: unknown) {
+      this.options.logger.error({ err: error }, 'assistant: dispatch time was not recorded');
+    }
+  }
+
+  private async release(finished: () => Promise<void> | undefined): Promise<void> {
+    try {
+      await finished();
+    } catch (error: unknown) {
+      this.options.logger.error({ err: error }, 'assistant: finished claim could not be released');
+    }
+  }
+
+  private async runTenant(
+    scope: TenantContext,
+    run: (stillHeld: () => Promise<boolean>) => Promise<void>,
+  ): Promise<void> {
+    if (this.options.runDispatch === undefined) await run(() => Promise.resolve(true));
+    else await this.options.runDispatch(scope, run, this.drain.signal);
+  }
+
+  private startTenant(
+    scope: TenantContext,
+    run: (stillHeld: () => Promise<boolean>) => Promise<void>,
+  ): void {
+    this.runningTenants.add(scope.tenantId);
+    // A slow provider keeps its own slot. A future tick can fill any slot released
+    // by a different tenant, and shutdown still waits for every outstanding dispatch.
+    void this.runTenant(scope, run)
+      .then(() => this.progress.record(this.options.now().getTime()))
+      .catch((error: unknown) => {
+        if (!isUnreadableSecretError(error)) {
+          this.options.logger.error(
+            { err: error, tenantId: scope.tenantId },
+            'assistant: tenant dispatch failed',
+          );
+        }
+      })
+      .finally(() => this.runningTenants.delete(scope.tenantId));
+  }
+
+  private busy(): boolean {
+    return this.running || this.runningTenants.size > 0;
+  }
+
   start(): void {
-    if (this.timer !== null) return;
+    if (this.timer !== null || (this.stopping && this.busy())) return;
+    this.stopping = false;
+    if (this.drain.signal.aborted) this.drain = new AbortController();
     this.progress.begin(this.options.now().getTime());
     this.timer = setInterval(
       guardedTick('assistant', () => this.tick(), this.options.logger),
@@ -176,180 +245,244 @@ export class AssistantLoop {
   }
 
   async stop(): Promise<void> {
+    this.stopping = true;
     if (this.timer !== null) {
       clearInterval(this.timer);
       this.timer = null;
     }
-    while (this.running) await new Promise((resolve) => setTimeout(resolve, 10));
-    this.progress.end();
+    const deadline = this.busy()
+      ? setTimeout(() => this.drain.abort(), this.options.drainTimeoutMs ?? 5_000)
+      : undefined;
+    try {
+      while (this.busy()) await new Promise((resolve) => setTimeout(resolve, 10));
+    } finally {
+      clearTimeout(deadline);
+      this.progress.end();
+    }
   }
 
   /** One pass. Public so a test drives exactly one. */
   async tick(): Promise<void> {
-    if (this.running) return;
+    const availableSlots = this.concurrency - this.runningTenants.size;
+    if (this.running || this.stopping || availableSlots === 0) return;
     this.running = true;
     try {
-      // Once per tenant (Phase 6A PR-6), each its own bounded batch in its own scope.
-      const report = await forEachLoopTenant(this.options.scope, async (scope) => {
-        const state = this.stateOf(scope.tenantId);
-        const auto = this.options.auto;
-        // TB7: an AUTO_DECISION job is claimed only when its producer is wired.
-        const kinds: readonly SupportAiJobKind[] =
-          auto === undefined ? ['ASSIST_DRAFT'] : ['ASSIST_DRAFT', 'AUTO_DECISION'];
-        const counts: Record<string, number> = {};
-        let claimed = 0;
-        while (claimed < ASSISTANT_BATCH) {
-          const at = this.options.now();
-          const job = await this.assist.claimNext(
-            scope,
-            at,
-            new Date(at.getTime() + ASSISTANT_LEASE_MS),
-            kinds,
-          );
-          if (job === null) break;
-          claimed += 1;
-          // Phase 4 PR-1 item 8: one job that throws never ends the pass. The error is logged, an
-          // automatic job is released for one retry (then handed off), and the next job runs.
-          let result: string;
-          try {
-            if (job.kind === 'AUTO_DECISION' && auto !== undefined) {
-              // A job that keeps dying mid-call is repeated failure: it hands off, never loops.
-              result =
-                job.attempts > ASSISTANT_MAX_ATTEMPTS
-                  ? await auto.giveUp(scope, job)
-                  : await auto.produce(scope, job);
-            } else {
-              // `attempts` already counts this claim: a job that keeps dying mid-call fails instead.
-              result =
-                job.attempts > ASSISTANT_MAX_ATTEMPTS
-                  ? await this.assist.abandon(scope, job)
-                  : await this.assist.produce(scope, job);
-            }
-          } catch (error: unknown) {
-            // An unreadable AI key is reported once per kind (`UnreadableSecretReporter`).
-            if (!isUnreadableSecretError(error)) {
-              this.options.logger.error({ err: error, jobId: job.id }, 'assistant: a job failed');
-            }
-            result = 'exception';
-            if (job.kind === 'AUTO_DECISION' && auto?.recoverFromException !== undefined) {
-              try {
-                await auto.recoverFromException(scope, job);
-              } catch (recovery: unknown) {
-                this.options.logger.error(
-                  { err: recovery, jobId: job.id },
-                  'assistant: a failed job could not be released',
-                );
-              }
-            }
+      const nowMs = this.options.now().getTime();
+      if (this.options.settleExpiredBudget !== undefined && nowMs >= this.nextBudgetSweepAt) {
+        this.nextBudgetSweepAt = nowMs + 60_000;
+        try {
+          for (let count = 0; count < 50 && !this.stopping; count += 1) {
+            if (!(await this.options.settleExpiredBudget())) break;
           }
-          counts[result] = (counts[result] ?? 0) + 1;
-          this.progress.record(this.options.now().getTime());
-          // A stopped tenant: the job was left untouched, and so is the rest of the pass.
-          if (result === 'INACTIVE') break;
+        } catch (error: unknown) {
+          this.options.logger.error({ err: error }, 'assistant: expired budget sweep failed');
         }
-        // Phase 4 PR-4: ticket jobs, claimed and produced ONE at a time like the conversations'.
-        const tickets = this.options.tickets;
-        if (tickets !== undefined) {
-          let ticketClaimed = 0;
-          while (ticketClaimed < ASSISTANT_BATCH) {
+      }
+      // Once per tenant (Phase 6A PR-6), each its own bounded batch in its own scope.
+      const processTenant = async (scope: TenantContext) => {
+        if (this.stopping) return;
+        const run = async (lease: () => Promise<boolean>) => {
+          const interrupted = () => this.drain.signal.aborted || assistantDispatchEnded();
+          const canClaim = async () =>
+            !this.stopping && !interrupted() && (await lease()) && !this.stopping && !interrupted();
+          const state = this.stateOf(scope.tenantId);
+          const auto = this.options.auto;
+          // TB7: an AUTO_DECISION job is claimed only when its producer is wired.
+          const kinds: readonly SupportAiJobKind[] =
+            auto === undefined ? ['ASSIST_DRAFT'] : ['ASSIST_DRAFT', 'AUTO_DECISION'];
+          const counts: Record<string, number> = {};
+          let claimed = 0;
+          const batch = this.options.perChannelBatch ?? ASSISTANT_BATCH;
+          while (claimed < batch && (await canClaim())) {
             const at = this.options.now();
-            const job = await tickets.claimNext(
+            const job = await this.assist.claimNext(
               scope,
               at,
               new Date(at.getTime() + ASSISTANT_LEASE_MS),
+              kinds,
             );
             if (job === null) break;
-            ticketClaimed += 1;
             claimed += 1;
+            // Phase 4 PR-1 item 8: one job that throws never ends the pass. The error is logged, an
+            // automatic job is released for one retry (then handed off), and the next job runs.
             let result: string;
             try {
-              result =
-                job.attempts > ASSISTANT_MAX_ATTEMPTS
-                  ? await tickets.giveUp(scope, job)
-                  : await tickets.produce(scope, job);
+              await this.stampDispatch(scope);
+              if (job.kind === 'AUTO_DECISION' && auto !== undefined) {
+                // A job that keeps dying mid-call is repeated failure: it hands off, never loops.
+                result =
+                  job.attempts > ASSISTANT_MAX_ATTEMPTS
+                    ? await auto.giveUp(scope, job)
+                    : await auto.produce(scope, job);
+              } else {
+                // `attempts` already counts this claim: a job that keeps dying mid-call fails instead.
+                result =
+                  job.attempts > ASSISTANT_MAX_ATTEMPTS
+                    ? await this.assist.abandon(scope, job)
+                    : await this.assist.produce(scope, job);
+              }
             } catch (error: unknown) {
-              this.options.logger.error(
-                { err: error, jobId: job.id },
-                'assistant: a ticket job failed',
-              );
+              // An unreadable AI key is reported once per kind (`UnreadableSecretReporter`).
+              if (!isUnreadableSecretError(error)) {
+                this.options.logger.error({ err: error, jobId: job.id }, 'assistant: a job failed');
+              }
               result = 'exception';
-              try {
-                await tickets.recoverFromException(scope, job);
-              } catch (recovery: unknown) {
-                this.options.logger.error(
-                  { err: recovery, jobId: job.id },
-                  'assistant: a failed ticket job could not be released',
-                );
+              if (
+                !interrupted() &&
+                job.kind === 'AUTO_DECISION' &&
+                auto?.recoverFromException !== undefined
+              ) {
+                try {
+                  await auto.recoverFromException(scope, job);
+                } catch (recovery: unknown) {
+                  this.options.logger.error(
+                    { err: recovery, jobId: job.id },
+                    'assistant: a failed job could not be released',
+                  );
+                }
               }
             }
-            counts[`ticket_${result}`] = (counts[`ticket_${result}`] ?? 0) + 1;
+            if (interrupted()) {
+              await this.release(() => this.assist.releaseInterruptedClaim?.(scope, job));
+              await this.release(() => this.assist.releaseFinishedClaim?.(scope, job));
+            } else if (result === 'GONE' || result === 'exception') {
+              await this.release(() => this.assist.releaseFinishedClaim?.(scope, job));
+            }
+            counts[result] = (counts[result] ?? 0) + 1;
             this.progress.record(this.options.now().getTime());
+            // A stopped tenant: the job was left untouched, and so is the rest of the pass.
             if (result === 'INACTIVE') break;
           }
-        }
-        // TB8: learning jobs, after the conversations' own jobs — a customer waits on those. ONE
-        // per claim, each leased from the moment it is claimed (TB5 review, finding 4): a batch
-        // leased up front would wait out its lease behind its sibling's provider call.
-        const learning = this.options.learning;
-        let learned = 0;
-        if (learning !== undefined) {
-          for (let pass = 0; pass < ASSISTANT_LEARNING_BATCH; pass += 1) {
-            const at = this.options.now();
-            const learningCounts = await learning.runDue(scope, {
-              now: at,
-              leaseUntil: new Date(at.getTime() + ASSISTANT_LEASE_MS),
-              limit: 1,
-            });
-            let ran = 0;
-            for (const [label, n] of Object.entries(learningCounts)) {
-              counts[label] = (counts[label] ?? 0) + n;
-              ran += n;
+          // Phase 4 PR-4: ticket jobs, claimed and produced ONE at a time like the conversations'.
+          const tickets = this.options.tickets;
+          if (tickets !== undefined) {
+            let ticketClaimed = 0;
+            while (ticketClaimed < batch && (await canClaim())) {
+              const at = this.options.now();
+              const job = await tickets.claimNext(
+                scope,
+                at,
+                new Date(at.getTime() + ASSISTANT_LEASE_MS),
+              );
+              if (job === null) break;
+              ticketClaimed += 1;
+              claimed += 1;
+              let result: string;
+              try {
+                await this.stampDispatch(scope);
+                result =
+                  job.attempts > ASSISTANT_MAX_ATTEMPTS
+                    ? await tickets.giveUp(scope, job)
+                    : await tickets.produce(scope, job);
+              } catch (error: unknown) {
+                this.options.logger.error(
+                  { err: error, jobId: job.id },
+                  'assistant: a ticket job failed',
+                );
+                result = 'exception';
+                try {
+                  if (!interrupted()) await tickets.recoverFromException(scope, job);
+                } catch (recovery: unknown) {
+                  this.options.logger.error(
+                    { err: recovery, jobId: job.id },
+                    'assistant: a failed ticket job could not be released',
+                  );
+                }
+              }
+              if (interrupted()) {
+                await this.release(() => tickets.releaseInterruptedClaim?.(scope, job));
+                await this.release(() => tickets.releaseFinishedClaim?.(scope, job));
+              } else if (result === 'GONE' || result === 'exception') {
+                await this.release(() => tickets.releaseFinishedClaim?.(scope, job));
+              }
+              counts[`ticket_${result}`] = (counts[`ticket_${result}`] ?? 0) + 1;
+              this.progress.record(this.options.now().getTime());
+              if (result === 'INACTIVE') break;
             }
-            if (ran === 0) break;
-            learned += ran;
-            this.progress.record(this.options.now().getTime());
           }
-        }
-        const now = this.options.now();
-        if (
-          this.options.handoffRate !== undefined &&
-          now.getTime() - state.lastHandoffRateAt >= HANDOFF_RATE_INTERVAL_MS
-        ) {
-          state.lastHandoffRateAt = now.getTime();
-          try {
-            await this.options.handoffRate.check(scope);
-          } catch (error: unknown) {
-            this.options.logger.error({ err: error }, 'assistant: the handoff-rate check failed');
+          // TB8: learning jobs, after the conversations' own jobs — a customer waits on those. ONE
+          // per claim, each leased from the moment it is claimed (TB5 review, finding 4): a batch
+          // leased up front would wait out its lease behind its sibling's provider call.
+          const learning = this.options.learning;
+          let learned = 0;
+          if (learning !== undefined) {
+            for (
+              let pass = 0;
+              pass < Math.min(batch, ASSISTANT_LEARNING_BATCH) && (await canClaim());
+              pass += 1
+            ) {
+              const at = this.options.now();
+              const learningCounts = await learning.runDue(scope, {
+                now: at,
+                leaseUntil: new Date(at.getTime() + ASSISTANT_LEASE_MS),
+                limit: 1,
+                stop: this.drain.signal,
+              });
+              let ran = 0;
+              for (const [label, n] of Object.entries(learningCounts)) {
+                counts[label] = (counts[label] ?? 0) + n;
+                ran += n;
+              }
+              if (ran === 0) break;
+              learned += ran;
+              this.progress.record(this.options.now().getTime());
+            }
           }
-        }
-        if (now.getTime() - state.lastRetentionAt >= RETENTION_INTERVAL_MS) {
-          counts.purged = await this.assist.purgeExpired(scope, now);
-          if (learning !== undefined) counts.purged_candidates = await learning.purge(scope, now);
-          await this.options.autoCloseTickets?.(scope);
-          state.lastRetentionAt = now.getTime();
-        }
-        if (claimed > 0 || learned > 0)
-          this.options.logger.info(
-            { tenantId: scope.tenantId, claimed, ...counts },
-            'assistant pass',
-          );
-        // D5: a completed pass is the proof the worker cannot see — at most every watch interval.
-        const liveness = this.options.liveness;
-        if (
-          liveness !== undefined &&
-          now.getTime() - state.lastAliveAt >= SUPPORT_ASSISTANT_WATCH_INTERVAL_MS
-        ) {
-          if (await liveness.alive(scope)) {
-            this.options.logger.info({}, 'assistant: running again; the stalled condition closed');
+          if (this.stopping || interrupted()) return;
+          const now = this.options.now();
+          if (
+            this.options.handoffRate !== undefined &&
+            now.getTime() - state.lastHandoffRateAt >= HANDOFF_RATE_INTERVAL_MS
+          ) {
+            state.lastHandoffRateAt = now.getTime();
+            try {
+              await this.options.handoffRate.check(scope);
+            } catch (error: unknown) {
+              this.options.logger.error({ err: error }, 'assistant: the handoff-rate check failed');
+            }
           }
-          state.lastAliveAt = now.getTime();
-        }
-      });
-      if (report.served === 0 && !this.reportedNoScope) {
+          if (now.getTime() - state.lastRetentionAt >= RETENTION_INTERVAL_MS) {
+            counts.purged = await this.assist.purgeExpired(scope, now);
+            if (learning !== undefined) counts.purged_candidates = await learning.purge(scope, now);
+            await this.options.autoCloseTickets?.(scope);
+            state.lastRetentionAt = now.getTime();
+          }
+          if (claimed > 0 || learned > 0)
+            this.options.logger.info(
+              { tenantId: scope.tenantId, claimed, ...counts },
+              'assistant pass',
+            );
+          // D5: a completed pass is the proof the worker cannot see — at most every watch interval.
+          const liveness = this.options.liveness;
+          if (
+            liveness !== undefined &&
+            now.getTime() - state.lastAliveAt >= SUPPORT_ASSISTANT_WATCH_INTERVAL_MS
+          ) {
+            if (await liveness.alive(scope)) {
+              this.options.logger.info(
+                {},
+                'assistant: running again; the stalled condition closed',
+              );
+            }
+            state.lastAliveAt = now.getTime();
+          }
+        };
+        if (this.concurrency === 1) await this.runTenant(scope, run);
+        else this.startTenant(scope, run);
+      };
+      const report = await forEachLoopTenant(
+        this.options.scope,
+        processTenant,
+        this.concurrency === 1
+          ? undefined
+          : { availableSlots, runningTenants: this.runningTenants },
+      );
+      const noScope = report.served === 0 && report.deferred === 0;
+      if (noScope && !this.reportedNoScope) {
         this.options.logger.info({}, 'assistant: no active tenant to serve yet; idle');
         this.reportedNoScope = true;
       }
-      this.progress.record(this.options.now().getTime());
+      if (this.concurrency === 1 || noScope) this.progress.record(this.options.now().getTime());
     } catch (error: unknown) {
       if (!isUnreadableSecretError(error)) {
         this.options.logger.error({ err: error }, 'assistant pass failed');

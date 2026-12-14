@@ -591,6 +591,8 @@ gzip -t "$backup_file" || fail "the backup is not readable gzip"
 schema_count="$(gzip -dc "$backup_file" | grep -c 'CREATE TABLE' || true)"
 [ "${schema_count:-0}" -gt 0 ] ||
   fail "the backup contains no schema; it is not a real dump"
+image_data_count="$(gzip -dc "$backup_file" | grep -Ec '^COPY public\.support_ai_(image_(notes|reviews)|ticket_image_notes) ' || true)"
+[ "${image_data_count:-0}" -eq 0 ] || fail "the host backup includes short-lived image review data"
 pass "botctl backup writes a verified 0600 dump of the real database"
 
 # ---------------------------------------------------------------------------

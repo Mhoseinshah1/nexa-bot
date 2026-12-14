@@ -405,6 +405,7 @@ export async function applyRestore(input: {
             out[at('kind')] = 'HOSTED';
             out[at('parent_tenant_id')] = input.installationTenantId;
             out[at('status')] = 'STOPPED';
+            out[at('updated_at')] = input.now.toISOString();
             out[at('slug')] = input.slug;
             return out;
           });

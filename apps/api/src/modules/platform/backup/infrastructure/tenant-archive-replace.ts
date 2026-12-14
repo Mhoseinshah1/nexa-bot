@@ -237,7 +237,13 @@ export async function applyReplace(input: {
           );
         }
       };
-      for (const table of await neverTablesBoundToTenantRows(tx)) {
+      // A replacement invalidates derived reports even when the new tables reference only
+      // the tenant itself. Older supported schemas may not contain the derived tables yet.
+      const derivedSupportReports = [
+        'support_session_outcomes',
+        'support_session_outcome_watermarks',
+      ].filter((table) => liveCatalogue.has(table));
+      for (const table of [...(await neverTablesBoundToTenantRows(tx)), ...derivedSupportReports]) {
         await withTenantScopeIn(tx, tenantScope, () =>
           tx.execute(sql`DELETE FROM ${ident(table)} WHERE tenant_id = ${tenantId}::uuid`),
         );
@@ -295,7 +301,7 @@ export async function applyReplace(input: {
                 return sql`${ident(column)} = ${row[at(column)] ?? null}::${sql.raw(castName(type))}`;
               }),
               sql`, `,
-            )}, updated_at = ${input.now}
+            )}, updated_at = GREATEST(updated_at, ${input.now}::timestamptz)
              WHERE id = ${tenantId}::uuid`);
         },
       );
@@ -338,7 +344,8 @@ export async function applyReplace(input: {
            AND a.hosted_tenant_id = ${tenantId}::uuid`);
       // The tenant ends where its register state holds it (the hold, if any, ends here).
       await tx.execute(sql`
-        UPDATE tenants SET status = ${registerStatusSql(target.state)}, updated_at = ${input.now}
+        UPDATE tenants SET status = ${registerStatusSql(target.state)},
+          updated_at = GREATEST(updated_at, ${input.now}::timestamptz)
          WHERE id = ${tenantId}::uuid`);
 
       // 6. Counted and compared before anything commits.

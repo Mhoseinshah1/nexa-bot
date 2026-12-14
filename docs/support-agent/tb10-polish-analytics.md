@@ -118,3 +118,11 @@ Mutation results are in `tb10-falsification.md`.
 - The manual acceptance pack has not been run (`OQ-TB-76`).
 - The ops group still routes `support.` codes to its SYSTEM topic (`OQ-TB-70`).
 - The analytics page offers presets only. The API accepts `CUSTOM` (`OQ-TB-75`).
+
+## Operator handoff quality
+
+Business records one label per escalation. Tickets record one label per completed native AI handoff job. Ticket control can resume or move to another epoch while the handoff and its evaluation remain available. Current tenant archives include both label columns as ordinary tenant data.
+
+The Web Admin shows recent handoffs on both channel details. The operator needs `support_ai.assist` and the channel's view permission. The service checks authority inside the label transaction and audits changed labels. It accepts only the two enumerated labels. Tenant and bot scope govern the lookup. The owner-only setting `support.ai.handoff_quality_enabled` controls writes and defaults to off. Enable it after the installation and applicable archive readers support the new migration. Turn it off before any rollback to a reader that lacks the label contract.
+
+The analytics card uses the half-open reporting window and counts Business escalations by creation time and Ticket handoffs by decision time. Ticket handoffs without a model decision contribute at the terminal job timestamp. Mandatory policy handoffs and budget fallbacks contribute to correct handoffs. The card gives budget, provider and transport fallbacks their own counts. Operator coverage divides operator-labelled handoffs by operator-eligible handoffs. The unnecessary rate divides unnecessary labels by operator-labelled handoffs. The report reads the latest label within its database snapshot, including evaluations recorded after the handoff.

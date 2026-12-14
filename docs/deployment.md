@@ -3176,6 +3176,15 @@ Publication is gated. `release.yml` will not build until:
   there is no force-republish switch; the way to publish different bytes is a
   new version.
 
+For a GitHub-immutable release, a repository administrator must confirm
+**Enable release immutability** in the repository's settings before pushing
+the release tag. The workflow token cannot read this administration setting.
+Release notes can be prepared in a GitHub draft for the version. Leave that draft
+unpublished and without attachments. The installer job compares the three draft
+asset digests with its local files before publication. After GitHub freezes the
+release, the job verifies `immutable: true`, those three digests and the exact
+tag commit again. It refuses to modify an existing published release.
+
 A `pull_request` run does **not** satisfy the gate, even a green one for the same
 SHA: it tested `refs/pull/N/merge`, the commit merged into its base, not the
 commit itself. Every main commit has its own push run, which is never cancelled,
@@ -3186,9 +3195,22 @@ Run workflow** on that branch. The decision is `scripts/release-ci-gate.mjs`;
 whose release run broke before anything was built (v0.4.4): re-running a tag
 push reuses the broken workflow, a dispatch from main does not.
 
-The image is built for `linux/amd64` and `linux/arm64` — every architecture the
-installer accepts — and the published manifest is read back by digest and
-checked for both before the release is considered done.
+The image is built for `linux/amd64` and `linux/arm64`. The release workflow
+signs the OCI index by digest with GitHub artifact attestations. Each native
+runner verifies that signature and runs the checks, including the packaged JPEG
+decoder, against its platform digest from the signed index. The workflow verifies
+the installer and deployment bundle signatures before attaching either asset.
+To check the same artifacts, use these commands with the index digest recorded
+in the release workflow summary and the installer version shown on GitHub.
+
+```bash
+repo=Mhoseinshah1/nexa-bot
+signer="$repo/.github/workflows/release.yml"
+gh attestation verify "oci://ghcr.io/mhoseinshah1/nexa-bot@$index_digest" --bundle-from-oci --repo "$repo" --signer-workflow "$signer"
+gh attestation verify install.sh --repo "$repo" --signer-workflow "$signer"
+gh attestation verify "nexa-deploy-${version}.tar.gz" --repo "$repo" --signer-workflow "$signer"
+sha256sum -c install.sh.sha256
+```
 
 **A failed verification burns the version.** That read-back runs after the tag
 is public, so a release that fails it is already installable, and the

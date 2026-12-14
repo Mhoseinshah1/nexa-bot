@@ -81,7 +81,6 @@ RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm build
 RUN pnpm --filter @nexa/api deploy --prod --legacy /deploy \
     && find /deploy/drizzle/meta -maxdepth 1 -type f -name '*_snapshot.json' -delete
 
-
 # ---------------------------------------------------------------------------
 # Runtime: artefacts and production dependencies. Nothing else.
 # ---------------------------------------------------------------------------
@@ -148,6 +147,15 @@ RUN set -eux; \
 # the binary as `7zz`; it is linked to `7z`, the name `BACKUP_SEVEN_ZIP_BIN` defaults to,
 # and `7z i` proves it runs. Without it a password-protected backup fails at ENCRYPT.
 
+# Build the small Linux image-decoder policy separately. No compiler or
+# compiler dependencies enter the runtime image.
+FROM base AS image-sandbox
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY apps/api/src/infrastructure/support-images/jpeg-no-network.c /tmp/jpeg-no-network.c
+RUN cc -std=c11 -O2 -Wall -Wextra -Werror -static /tmp/jpeg-no-network.c -o /nexa-jpeg-no-network
+
 FROM system AS runtime
 
 ARG BUILD_VERSION=0.0.0-dev
@@ -183,6 +191,7 @@ COPY --from=builder --chown=node:node /deploy/dist ./dist
 COPY --from=builder --chown=node:node /deploy/drizzle ./drizzle
 COPY --from=builder --chown=node:node /deploy/node_modules ./node_modules
 COPY --from=builder --chown=node:node /deploy/package.json ./package.json
+COPY --from=image-sandbox /nexa-jpeg-no-network /usr/local/bin/nexa-jpeg-no-network
 
 # The Web Admin bundle. Copied out to a volume at start-up; see deploy/compose.
 COPY --from=builder --chown=node:node /src/apps/web/dist ./web
@@ -220,6 +229,14 @@ RUN mkdir -p /var/lib/nexa/backups /var/lib/nexa/recovery /var/lib/nexa/legacy-m
 # needs to write to its own filesystem, so nothing here is owned by it for
 # writing — only for reading, plus the two artifact directories above.
 USER node
+
+# Exercise the deployed decoder with synthetic pixels on each build architecture,
+# with the same filesystem and user as runtime and no network access.
+RUN --network=none node --input-type=module -e 'import sharp from "sharp"; \
+  import { normalizeSupportJpeg } from "./dist/infrastructure/support-images/normalize-jpeg.js"; \
+  const jpeg = await sharp({ create: { width: 128, height: 128, channels: 3, background: "#123" } }).jpeg().toBuffer(); \
+  const output = await normalizeSupportJpeg(jpeg); \
+  if (output.outcome !== "NORMALIZED") throw new Error("Packaged support JPEG decoder refused synthetic input");'
 
 # Exec form, so the process replaces the shell and receives signals directly.
 # The API and worker both install SIGTERM handlers and drain in-flight work;

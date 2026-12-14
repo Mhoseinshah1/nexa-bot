@@ -716,6 +716,25 @@ describe('Telegram Business conversations (TB2)', () => {
     expect(await laneState(row.id)).toBe('UNCONFIRMED');
   });
 
+  it('retains the edit date when the original Business message was never seen', async () => {
+    await record(message());
+    const sentAt = new Date(Date.now() - 3_000);
+    const editedAt = new Date(sentAt.getTime() + 2_000);
+    const revised = fromOwner({ sentAt, editedAt, text: 'پاسخ جدید پشتیبان' });
+    const registered = await record(revised, true);
+    expect(registered).toMatchObject({ inserted: true, origin: 'HUMAN' });
+    await record(
+      { ...revised, editedAt: new Date(sentAt.getTime() + 1_000), text: 'ویرایش قدیمی' },
+      true,
+    );
+    const found = await ctx.container.database.db.execute(sql`
+      SELECT text, edited_at = ${editedAt.toISOString()}::timestamptz AS edited, content_version
+      FROM business_messages WHERE conversation_id = ${registered!.conversationId}
+      AND telegram_message_id = ${revised.messageId}
+    `);
+    expect(found.rows).toEqual([{ text: 'پاسخ جدید پشتیبان', edited: true, content_version: 1 }]);
+  });
+
   it('M4: an edit delivered out of order never rewinds a newer one', async () => {
     const original = message({ text: 'متن اول' });
     const recorded = await record(original);

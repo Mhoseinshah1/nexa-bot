@@ -1,0 +1,2 @@
+ALTER TABLE "support_ai_image_notes" ADD COLUMN "control_epoch" integer;--> statement-breakpoint
+ALTER TABLE "support_ai_image_notes" ADD CONSTRAINT "support_ai_image_notes_epoch_check" CHECK (control_epoch IS NULL OR control_epoch >= 0);

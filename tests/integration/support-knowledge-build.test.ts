@@ -297,7 +297,12 @@ describe('the knowledge build (TB9)', () => {
     });
     expect(taken).toMatchObject({ state: 'APPLIED', resolution: 'TAKE_BUILD' });
     current = (await builtArticles()).find((a) => a.id === faqArticle.id)!;
-    expect(current).toMatchObject({ body: 'نسخهٔ سوم منبع.', revision: 3 });
+    expect(current).toMatchObject({
+      body: 'نسخهٔ سوم منبع.',
+      revision: 3,
+      reviewedRevision: 3,
+      reviewIntervalDays: 90,
+    });
     // Built again: not edited since, so the next change would be a plain UPDATE.
     expect(kinds(await build())['FAQ:چطور وصل شوم؟']).toBe('UNCHANGED');
   });
@@ -949,6 +954,7 @@ describe('the knowledge build (TB9)', () => {
       expect.arrayContaining(['چطور وصل شوم؟', 'پلن عمومی']),
     );
     expect(articles.every((a) => a.state === 'APPROVED')).toBe(true);
+    expect(articles.every((a) => a.reviewedAt === null && a.reviewedRevision === null)).toBe(true);
     // No admin is named for a job; the audit row names the job.
     const builds = await ctx.container.database.db.execute(
       sql`SELECT created_by_admin_id FROM support_knowledge_builds WHERE tenant_id = ${tenantA.tenantId}`,

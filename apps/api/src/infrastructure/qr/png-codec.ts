@@ -53,6 +53,17 @@ export interface RgbImage {
 const SIGNATURE_LENGTH = 8;
 const CHANNELS: Readonly<Record<number, number>> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
 
+const UNSUPPORTED_SCREENSHOT_CHUNKS = new Set([
+  'tRNS',
+  'acTL',
+  'fcTL',
+  'fdAT',
+  'iCCP',
+  'gAMA',
+  'cHRM',
+  'cICP',
+]);
+
 function paeth(a: number, b: number, c: number): number {
   const p = a + b - c;
   const pa = Math.abs(p - a);
@@ -70,7 +81,10 @@ function overWhite(value: number, alpha: number): number {
  * Decodes a PNG to opaque RGB, or throws `PngDecodeError` naming why not. Never throws
  * anything else for any input: every malformed shape is a named refusal.
  */
-export function decodePngToRgb(input: Uint8Array): RgbImage {
+export function decodePngToRgb(
+  input: Uint8Array,
+  profile: 'QR_BACKGROUND' | 'STATIC_SCREENSHOT' = 'QR_BACKGROUND',
+): RgbImage {
   const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
   const header = inspectQrBackgroundPng(bytes);
   if (!header.ok)
@@ -83,6 +97,7 @@ export function decodePngToRgb(input: Uint8Array): RgbImage {
   let paletteAlpha: Buffer | null = null;
   const idat: Buffer[] = [];
   let sawEnd = false;
+  let imageDataEnded = false;
   let offset = SIGNATURE_LENGTH;
   while (offset < bytes.length) {
     if (offset + 12 > bytes.length) throw corrupt('a chunk header is truncated');
@@ -95,6 +110,23 @@ export function decodePngToRgb(input: Uint8Array): RgbImage {
       throw corrupt(`the ${JSON.stringify(type)} chunk fails its checksum`);
     }
     offset += 12 + length;
+    if (profile === 'STATIC_SCREENSHOT') {
+      // Re-encoding must not reveal hidden pixels, expose fallback animation frames,
+      // or omit a transform that changes how the screenshot's colors are displayed.
+      if (UNSUPPORTED_SCREENSHOT_CHUNKS.has(type)) {
+        throw new PngDecodeError(
+          'UNSUPPORTED_FORMAT',
+          'The PNG requires an unsupported display transform.',
+        );
+      }
+      if (idat.length !== 0 && type !== 'IDAT') imageDataEnded = true;
+      if (
+        (type === 'IDAT' && imageDataEnded) ||
+        (type === 'PLTE' && (palette !== null || idat.length !== 0)) ||
+        (type === 'IEND' && (length !== 0 || offset !== bytes.length))
+      )
+        throw corrupt('the screenshot chunks are out of sequence');
+    }
     if (type === 'IHDR') {
       if (offset !== SIGNATURE_LENGTH + 25) throw corrupt('a second IHDR');
     } else if (type === 'PLTE') {

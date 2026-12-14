@@ -50,14 +50,23 @@ import { SUPPORT_AI_UNAVAILABLE_DEDUPE_KEY } from './support-ai-chain.js';
 import {
   prepareProviderAttempt,
   prepareProviderConnectionTest,
+  type PreparedProviderProbe,
   providerModelIsSafe,
 } from './provider-text-attempt.js';
 import { capabilityTestRequest } from './capability-test.js';
+import type { SupportAiAttemptCapacity } from './support-ai-attempt-capacity.js';
+import type { SupportAiRuntimeBudget } from './support-ai-runtime-budget.js';
 import {
   parseSupportDecision,
   type DecisionParse,
   type DecisionValidationFailure,
 } from '../domain/decision.js';
+
+type ProbeKey = {
+  readonly apiKey: string;
+  readonly region: string | null;
+  readonly keySetAt: Date;
+};
 
 function notRun(check: SupportAiTestCheck): SupportAiTestCheckView {
   return {
@@ -125,6 +134,8 @@ export const SUPPORT_AI_ERROR_CODES = {
   REGION_NOT_APPLICABLE: 'support_ai.region_not_applicable',
   EGRESS_BLOCKED: 'support_ai.egress_blocked',
   TEST_TOO_SOON: 'support_ai.test_too_soon',
+  TEST_PRICE_UNVERIFIED: 'support_ai.test_price_unverified',
+  TEST_BUDGET_UNAVAILABLE: 'support_ai.test_budget_unavailable',
   /** Phase 4 PR-1: automatic replies with no topic would answer nothing — refused, not saved. */
   AUTO_TOPICS_REQUIRED: 'support_ai.auto_topics_required',
   /** Phase 4 PR-5: the test console runs only while the AI is on (assist or automatic). */
@@ -140,9 +151,14 @@ export const SUPPORT_AI_ERROR_CODES = {
 export const SUPPORT_AI_TEST_COOLDOWN_MS = 30_000;
 
 export interface SupportAiConfigServiceDeps {
+  readonly reviewedImageEgressEnabled?: boolean;
+  readonly reviewedImageReady?: (scope: ScopeContext) => Promise<boolean>;
   readonly configs: DrizzleSupportAiConfigRepository;
   readonly credentials: DrizzleSupportAiCredentialStore;
   readonly runs: Pick<DrizzleSupportAiRunRecorder, 'record' | 'usage'>;
+  readonly capacity?: Pick<SupportAiAttemptCapacity, 'run'>;
+  readonly budget?: Pick<SupportAiRuntimeBudget, 'run'>;
+  readonly generationBudget?: Pick<SupportAiRuntimeBudget, 'generationReadiness'>;
   readonly adapters: ReadonlyMap<SupportAiProvider, SupportAiAdapter>;
   readonly guard: PermissionGuard;
   readonly uow: UnitOfWork<TransactionScope>;
@@ -189,6 +205,28 @@ export class SupportAiConfigService {
     ]);
     const now = this.deps.clock.now();
     const byProvider = new Map(states.map((state) => [state.provider, state]));
+    const primary = stored.config.primary;
+    const budget = this.deps.generationBudget;
+    const generationBudgetReadiness =
+      budget === undefined
+        ? undefined
+        : await Promise.all(
+            [primary, ...stored.config.fallbacks].flatMap((step) =>
+              step === null
+                ? []
+                : [budget.generationReadiness(scope, step).then((status) => ({ ...step, status }))],
+            ),
+          );
+    const credential = primary === null ? undefined : byProvider.get(primary.provider);
+    const capability =
+      primary === null ? undefined : this.deps.adapters.get(primary.provider)?.capabilities;
+    const customerImageReviewReady =
+      this.deps.reviewedImageEgressEnabled === true &&
+      credential?.rejectedAt === null &&
+      (credential.trippedUntil === null || credential.trippedUntil <= now) &&
+      capability?.vision === true &&
+      capability.imageMediaTypes.includes('image/png') &&
+      (await this.deps.reviewedImageReady?.(scope)) === true;
     return {
       // Review of PR #241: an older web bundle requires the retired `maxConsecutiveReplies` when
       // it reads the configuration; it is projected here, and ignored on every save.
@@ -227,6 +265,9 @@ export class SupportAiConfigService {
           ];
         }),
       ) as SupportAiConfigResponse['capabilities'],
+      customerImageTransferAvailable: this.deps.reviewedImageEgressEnabled === true,
+      customerImageReviewReady,
+      ...(generationBudgetReadiness === undefined ? {} : { generationBudgetReadiness }),
       chainUnavailable,
     };
   }
@@ -614,6 +655,7 @@ export class SupportAiConfigService {
       capabilityTestRequest(config, model, false),
       'runtime',
       undefined,
+      undefined,
       knownCredentialValues,
     );
     const visionAttempt =
@@ -623,6 +665,7 @@ export class SupportAiConfigService {
             credential,
             capabilityTestRequest(config, model, true),
             'synthetic-capability',
+            undefined,
             undefined,
             knownCredentialValues,
           )
@@ -657,7 +700,7 @@ export class SupportAiConfigService {
     const answers: SupportAiOutcome[] = [];
 
     // 1. Model access.
-    const access = await this.probe(scope, provider, model, accessAttempt);
+    const access = await this.probe(scope, provider, model, credential, accessAttempt);
     answers.push(access.outcome);
     checks.push(checkView('MODEL_ACCESS', access));
 
@@ -671,7 +714,14 @@ export class SupportAiConfigService {
     if (access.outcome.outcome !== 'OK') {
       checks.push(notRun('STRUCTURED_GENERATION'), notRun('DECISION_SCHEMA'));
     } else {
-      const generation = await this.probe(scope, provider, model, generationAttempt, strict);
+      const generation = await this.probe(
+        scope,
+        provider,
+        model,
+        credential,
+        { kind: 'GENERATION', run: (signal) => generationAttempt(undefined, signal) },
+        strict,
+      );
       answers.push(generation.outcome);
       checks.push(checkView('STRUCTURED_GENERATION', generation));
       if (generation.outcome.outcome !== 'OK') {
@@ -685,12 +735,20 @@ export class SupportAiConfigService {
     // 4. Vision, only when the tenant turned it on.
     if (!config.visionEnabled) {
       checks.push(notRun('VISION'));
-    } else if (visionAttempt === null) {
+    } else if (visionAttempt === null || this.deps.budget !== undefined) {
       checks.push({ ...notRun('VISION'), result: 'UNSUPPORTED' });
     } else if (!decided) {
       checks.push(notRun('VISION'));
     } else {
-      const seen = await this.probe(scope, provider, model, visionAttempt, strict, 1);
+      const seen = await this.probe(
+        scope,
+        provider,
+        model,
+        credential,
+        { kind: 'GENERATION', run: (signal) => visionAttempt(undefined, signal) },
+        strict,
+        1,
+      );
       answers.push(seen.outcome);
       const view = checkView('VISION', seen);
       checks.push(
@@ -759,7 +817,8 @@ export class SupportAiConfigService {
     scope: ScopeContext,
     provider: SupportAiProvider,
     model: string,
-    call: () => Promise<SupportAiOutcome>,
+    credential: ProbeKey,
+    call: PreparedProviderProbe,
     validate?: (output: unknown) => DecisionParse,
     imageCount = 0,
   ): Promise<{
@@ -768,13 +827,62 @@ export class SupportAiConfigService {
     readonly latencyMs: number;
   }> {
     const started = this.deps.clock.now().getTime();
-    const outcome = await call();
+    const invoke = async (stillHeld: () => Promise<boolean>, signal?: AbortSignal) => {
+      const authorize = async () => {
+        if (!(await stillHeld())) return false;
+        if (!(await this.deps.scopeActivity.scopeIsActive(scope))) throw this.inactive();
+        const current = await this.deps.credentials.read(scope, provider);
+        if (
+          current?.apiKey !== credential.apiKey ||
+          current.region !== credential.region ||
+          current.keySetAt.getTime() !== credential.keySetAt.getTime()
+        )
+          throw this.versionConflict();
+        return signal?.aborted !== true;
+      };
+      if (this.deps.budget !== undefined && call.kind === 'GENERATION') {
+        return this.deps.budget.run(
+          scope,
+          { provider, model },
+          new Date(started + 125_000),
+          authorize,
+          () => call.run(signal),
+          { capabilityProbe: true, media: imageCount > 0 },
+        );
+      }
+      if (!(await authorize())) return { kind: 'EXPIRED' } as const;
+      return { kind: 'COMPLETED', outcome: await call.run(signal) } as const;
+    };
+    const invocation =
+      this.deps.capacity === undefined
+        ? ({ kind: 'COMPLETED', value: await invoke(async () => true) } as const)
+        : await this.deps.capacity.run(scope, provider, credential.apiKey, null, invoke);
+    if (invocation.kind !== 'COMPLETED') {
+      throw errors.conflict(
+        SUPPORT_AI_ERROR_CODES.TEST_TOO_SOON,
+        'Provider capacity is busy. Wait before testing again.',
+      );
+    }
+    if (invocation.value.kind === 'PRICE_MISSING') {
+      throw errors.conflict(
+        SUPPORT_AI_ERROR_CODES.TEST_PRICE_UNVERIFIED,
+        'This generation probe requires an approved model and a verified active price.',
+      );
+    }
+    if (invocation.value.kind !== 'COMPLETED') {
+      throw errors.conflict(
+        SUPPORT_AI_ERROR_CODES.TEST_BUDGET_UNAVAILABLE,
+        'This generation probe could not obtain a current budget authorization.',
+      );
+    }
+    const outcome = invocation.value.outcome;
     const now = this.deps.clock.now();
     const latencyMs = Math.max(0, now.getTime() - started);
     const parsed =
       outcome.outcome === 'OK' && validate !== undefined ? validate(outcome.output) : null;
     const invalid = parsed !== null && !parsed.ok ? parsed.failure : null;
-    const usage = 'usage' in outcome && outcome.usage !== undefined ? outcome.usage : null;
+    const unbilledModelLookup = call.kind === 'MODEL_LOOKUP';
+    const usage = !unbilledModelLookup && 'usage' in outcome ? (outcome.usage ?? null) : null;
     const recorded: SupportAiOutcome =
       outcome.outcome === 'OK' && invalid !== null
         ? {
@@ -800,6 +908,7 @@ export class SupportAiConfigService {
       inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null,
       usageDetail: usage,
+      ...(unbilledModelLookup ? { unbilledModelLookup: true } : {}),
       imageCount,
       callStartedAt: new Date(started),
       channel: 'PROBE',

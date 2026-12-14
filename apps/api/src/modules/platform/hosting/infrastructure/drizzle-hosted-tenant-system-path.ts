@@ -301,7 +301,7 @@ export class DrizzleHostedTenantSystemPath implements HostedTenantSystemPath {
     const rows = await acrossTenants(tx, 'hosting: set a hosted tenant status', () =>
       executorOf(this.db, tx)
         .update(tenants)
-        .set({ status: to, updatedAt: now })
+        .set({ status: to, updatedAt: sql`GREATEST(${tenants.updatedAt}, ${now}::timestamptz)` })
         .where(
           and(eq(tenants.id, hostedTenantId), eq(tenants.kind, 'HOSTED'), eq(tenants.status, from)),
         )

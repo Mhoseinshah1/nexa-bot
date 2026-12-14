@@ -55,11 +55,7 @@ export const SUPPORT_CONTEXT_LIMITS = {
  */
 export const SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS = 2400;
 
-/**
- * Phase 4 PR-2: when no knowledge entry matches the conversation at all, this many GENERAL
- * entries (the newest approved articles, then the FAQ) are sent instead of none — a question
- * nothing matched used to carry no knowledge, and the model could only hand off.
- */
+/** @deprecated Retained for older source consumers. Retrieval abstains when no evidence matches. */
 export const SUPPORT_CONTEXT_FALLBACK_KNOWLEDGE = 3;
 
 /** A client app's rendered guide is cut to this many characters (an ellipsis marks a cut). */
@@ -299,6 +295,7 @@ export const supportContextKnowledgeSchema = z
     source: z.enum(SUPPORT_CONTEXT_KNOWLEDGE_SOURCES),
     question: text(512),
     answer: text(4096),
+    reviewDue: z.literal(true).optional(),
   })
   .strict();
 

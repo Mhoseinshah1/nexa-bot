@@ -1,7 +1,10 @@
 import {
   CONTROL_ERROR_CODES,
   errors,
+  isSystemContext,
   type ActorContext,
+  type Clock,
+  type TenantContext,
   type ScopeContext,
   type SupportAnalyticsQuery,
   type SupportAnalyticsResponse,
@@ -18,6 +21,10 @@ export interface SupportAnalyticsDeps {
   readonly guard: Pick<PermissionGuard, 'check'>;
   readonly reader: {
     read(scope: ScopeContext, window: SupportAnalyticsWindow): Promise<SupportAnalyticsFacts>;
+  };
+  readonly budget?: {
+    readonly clock: Clock;
+    tenantTotals(scope: TenantContext, now: Date): Promise<SupportAnalyticsResponse['budget']>;
   };
   /** The reports' own resolver, in the tenant's timezone and calendar: `[start, end)`. */
   readonly windows: {
@@ -66,7 +73,16 @@ export class SupportAnalyticsService {
         { from: query.from ?? null, to: query.to ?? null },
       );
     }
-    const facts = await this.deps.reader.read(scope, window);
-    return assembleSupportAnalytics(query.range, window, facts);
+    const budget = this.deps.budget;
+    const [facts, currentBudget] = await Promise.all([
+      this.deps.reader.read(scope, window),
+      budget === undefined || isSystemContext(scope)
+        ? undefined
+        : budget.tenantTotals(scope, budget.clock.now()),
+    ]);
+    return {
+      ...assembleSupportAnalytics(query.range, window, facts),
+      ...(currentBudget === undefined ? {} : { budget: currentBudget }),
+    };
   }
 }

@@ -51,11 +51,16 @@ export interface BusinessOutboundServiceDeps {
     row: BusinessOutboundRecord,
     tx: TransactionScope,
   ) => Promise<boolean>;
-  readonly autoFinanceProofAccepted?: (
+  readonly autoKnowledgeStillCurrent?: (
     scope: ScopeContext,
     row: BusinessOutboundRecord,
     tx: TransactionScope,
-  ) => Promise<boolean | { readonly paymentReview: string; readonly jobId: string }>;
+  ) => Promise<
+    | boolean
+    | { readonly paymentReview: string; readonly jobId: string }
+    | { readonly financeRejected: true }
+    | { readonly imageRejected: true }
+  >;
   /**
    * Roadmap A4: a `HANDOFF_NOTICE` row carries a template key, never a body; its text is
    * rendered here, in the stamp's transaction, and never stored.
@@ -289,10 +294,13 @@ export class BusinessOutboundService {
       }
       const currentReply =
         row.origin === 'AUTO'
-          ? ((await this.deps.autoFinanceProofAccepted?.(scope, row, tx)) ?? true)
+          ? ((await this.deps.autoKnowledgeStillCurrent?.(scope, row, tx)) ?? true)
           : true;
       if (currentReply !== true) {
-        const paymentReview = currentReply === false ? null : currentReply;
+        const paymentReview =
+          currentReply !== false && 'paymentReview' in currentReply ? currentReply : null;
+        const financeRejected = currentReply !== false && 'financeRejected' in currentReply;
+        const imageRejected = currentReply !== false && 'imageRejected' in currentReply;
         const superseded = await this.deps.outbound.resolve(
           scope,
           row.id,
@@ -300,21 +308,48 @@ export class BusinessOutboundService {
             state: 'SUPERSEDED',
             fromStamped: false,
             failureCode:
-              paymentReview === null
-                ? 'support_ai.payment_proof_unverified'
-                : 'support_ai.payment_review_required',
+              paymentReview !== null
+                ? 'support_ai.payment_review_required'
+                : financeRejected
+                  ? 'support_ai.payment_proof_unverified'
+                  : imageRejected
+                    ? 'support_ai.image_source_changed'
+                    : 'support_ai.knowledge_changed',
             attempted: false,
             now,
           },
           tx,
         );
-        if (superseded && paymentReview !== null) {
-          await this.deps.control.handOff(scope, row.conversationId, 'HANDOFF_TOPIC', now, tx, {
-            kind: 'HARD',
-            topic: 'PAYMENT_STATUS',
-            summary: paymentReview.paymentReview,
-            jobId: paymentReview.jobId,
-          });
+        if (superseded && !financeRejected) {
+          if (imageRejected) {
+            await this.deps.control.handOff(
+              scope,
+              row.conversationId,
+              'UNSUPPORTED_CONTENT',
+              now,
+              tx,
+              {
+                summary: null,
+                jobId: null,
+                excludePriorDecision: true,
+              },
+            );
+          } else if (paymentReview === null) {
+            await this.deps.control.handOff(
+              scope,
+              row.conversationId,
+              'INSUFFICIENT_GROUNDING',
+              now,
+              tx,
+            );
+          } else {
+            await this.deps.control.handOff(scope, row.conversationId, 'HANDOFF_TOPIC', now, tx, {
+              kind: 'HARD',
+              topic: 'PAYMENT_STATUS',
+              summary: paymentReview.paymentReview,
+              jobId: paymentReview.jobId,
+            });
+          }
         }
         return null;
       }

@@ -1,6 +1,9 @@
+import { assistantDispatchClaimToken } from '../application/support-ai-attempt-capacity.js';
+import type { TicketSupportPhotoIdentity } from '../application/ports.js';
 import {
   paymentDispatchProofCutoff,
   type PaymentDispatchProof,
+  type TroubleshootingDispatchProof,
 } from '../domain/payment-dispatch-proof.js';
 import {
   and,
@@ -18,6 +21,7 @@ import {
   notExists,
   or,
   sql,
+  type SQL,
 } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { currentPaymentChoice, type PaymentChoice } from '../domain/payment-choice.js';
@@ -27,16 +31,22 @@ import {
   type ScopeContext,
   type SupportAiActionKind,
   type SupportAiAutoOutcome,
+  type SupportAiBudgetHandoffReason,
   type SupportAiDecision,
   type SupportAiFailureClass,
   type SupportAiProvider,
+  uuidV7Schema,
+  type TenantContext,
   type SupportAiTicketHoldState,
+  type SupportKnowledgeVersionRef,
+  type SupportKnowledgeRevisionRef,
 } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
   customerNotifications,
   supportAiTicketHolds,
   supportAiTicketJobs,
+  supportTroubleshootingEpisodes,
   ticketMessages,
   tickets,
 } from '../../../../infrastructure/persistence/schema.js';
@@ -53,12 +63,38 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
  * never see these tables.
  */
 
+/** Resolve the native Ticket photo for owner review under the caller’s scoped transaction. */
+export function ticketImageReviewSourceSql(identity: SQL, cutoff: Date, lock: SQL): SQL {
+  return sql`SELECT c.customer_id, c.bot_instance_id, m.body AS caption, m.seq::text AS revision,
+                COALESCE(h.epoch, 0) AS control_epoch, m.attachment_file_id AS file_id,
+                m.attachment_file_unique_id AS file_unique_id, m.attachment_file_size::text AS file_size
+              FROM tickets c JOIN ticket_messages m
+                ON m.tenant_id = c.tenant_id AND m.ticket_id = c.id
+              LEFT JOIN support_ai_ticket_holds h ON h.tenant_id = c.tenant_id AND h.ticket_id = c.id
+              JOIN tenants t ON t.id = c.tenant_id
+              WHERE ${identity} AND c.origin = 'BOT' AND c.source = 'NEXA' AND c.status <> 'CLOSED'
+                AND c.customer_id IS NOT NULL AND c.assigned_admin_id IS NULL
+                AND COALESCE(h.state, 'AI_ACTIVE') = 'AI_ACTIVE'
+                AND m.source = 'NEXA' AND m.sender_type = 'CUSTOMER' AND m.attachment_kind = 'PHOTO'
+                AND m.attachment_bot_instance_id = c.bot_instance_id
+                AND m.created_at > ${cutoff.toISOString()}::timestamptz
+                AND (t.kind <> 'HOSTED' OR t.updated_at < m.created_at)
+              ${lock}`;
+}
+
+export function claimedTicketImageJobSql(identity: SQL, ticketId: string, epoch: number): SQL {
+  return sql`SELECT id FROM support_ai_ticket_jobs WHERE ${identity}
+                AND ticket_id = ${ticketId}::uuid AND epoch = ${epoch}`;
+}
+
 export interface SupportAiTicketJobRecord {
   readonly id: string;
   readonly ticketId: string;
   readonly triggerMessageId: string;
   readonly epoch: number;
   readonly attempts: number;
+  readonly claimedUntil?: Date | null;
+  readonly dispatchClaimToken?: string | null;
   readonly dueAt: Date;
   readonly createdAt: Date;
 }
@@ -89,19 +125,27 @@ export interface SupportAiTicketLine {
   readonly senderType: 'CUSTOMER' | 'ADMIN' | 'SYSTEM' | 'AI';
   readonly body: string | null;
   readonly hasAttachment: boolean;
+  readonly hasPhoto: boolean;
   readonly createdAt: Date;
 }
 
 /** What a finished job records. */
 export interface SupportAiTicketJobResult {
+  /** Workers may finish only their own still-live claim. Enqueuers can supersede any claim. */
+  readonly expectedAttempt?: number;
+  readonly expectedClaimedUntil?: Date | null | undefined;
+  readonly expectedDispatchClaimToken?: string | null | undefined;
   readonly outcome: SupportAiAutoOutcome;
   readonly decision?: SupportAiDecision | null;
   readonly provider?: SupportAiProvider | null;
   readonly model?: string | null;
   readonly handoffReason?: BusinessHandoffReason | null;
   readonly failureClass?: SupportAiFailureClass | null;
+  readonly budgetHandoffReason?: SupportAiBudgetHandoffReason | null;
   readonly toolAction?: Exclude<SupportAiActionKind, 'NONE'> | null;
   readonly replyMessageId?: string | null;
+  readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
+  readonly knowledgeCited?: readonly SupportKnowledgeRevisionRef[] | null;
   readonly paymentChoice?: PaymentChoice | null;
   readonly paymentDispatchProof?: PaymentDispatchProof | null;
   readonly now: Date;
@@ -116,6 +160,8 @@ function toJob(row: JobRow): SupportAiTicketJobRecord {
     triggerMessageId: row.triggerMessageId,
     epoch: row.epoch,
     attempts: row.attempts,
+    claimedUntil: row.claimedUntil,
+    dispatchClaimToken: row.dispatchClaimToken,
     dueAt: row.dueAt,
     createdAt: row.createdAt,
   };
@@ -124,6 +170,114 @@ function toJob(row: JobRow): SupportAiTicketJobRecord {
 @ScopeBound()
 export class DrizzleSupportAiTicketRepository {
   constructor(private readonly db: Database) {}
+
+  async lockTroubleshootingThread(
+    tenantId: string,
+    thread: { readonly threadId: string; readonly customerId: string; readonly epoch: number },
+    botInstanceId: string | null,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const [ticket] = await tx.tx
+      .select({ status: tickets.status, assigned: tickets.assignedAdminId })
+      .from(tickets)
+      .where(
+        and(
+          eq(tickets.tenantId, tenantId),
+          eq(tickets.id, thread.threadId),
+          eq(tickets.customerId, thread.customerId),
+          eq(tickets.origin, 'BOT'),
+          botInstanceId === null ? undefined : eq(tickets.botInstanceId, botInstanceId),
+        ),
+      )
+      .for('update');
+    if (ticket === undefined || ticket.status === 'CLOSED' || ticket.assigned !== null)
+      return false;
+    const holds = supportAiTicketHolds;
+    const [hold] = await tx.tx
+      .select({ epoch: holds.epoch, state: holds.state })
+      .from(holds)
+      .where(and(eq(holds.tenantId, tenantId), eq(holds.ticketId, thread.threadId)));
+    return (
+      (hold?.epoch ?? 0) === thread.epoch && (hold === undefined || hold.state === 'AI_ACTIVE')
+    );
+  }
+
+  /** The current Ticket observation or that preserved beside its immediately following hold. */
+  async operatorTroubleshootingEpisode(
+    scope: TenantContext,
+    threadId: string,
+    cutoff: Date,
+    tx: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    const episodes = supportTroubleshootingEpisodes;
+    const t = tickets;
+    const holds = supportAiTicketHolds;
+    const filter = and(
+      eq(episodes.tenantId, tenantId),
+      isNull(episodes.closedAt),
+      gte(episodes.lastActivityAt, cutoff),
+    );
+    return tx.tx
+      .select({ episode: episodes })
+      .from(t)
+      .leftJoin(holds, and(eq(holds.tenantId, t.tenantId), eq(holds.ticketId, t.id)))
+      .innerJoin(
+        episodes,
+        and(
+          eq(episodes.tenantId, t.tenantId),
+          eq(episodes.ticketId, t.id),
+          eq(episodes.customerId, t.customerId),
+          sql`(${episodes.controlEpoch} = coalesce(${holds.epoch}, 0) OR
+      (${holds.state} = 'HANDOFF_REQUIRED' AND ${episodes.controlEpoch} = ${holds.epoch} - 1
+        AND ${episodes.lastActivityAt} <= ${holds.heldAt}))`,
+        ),
+      )
+      .where(
+        and(
+          filter,
+          eq(t.id, threadId),
+          eq(t.origin, 'BOT'),
+          ne(t.status, 'CLOSED'),
+          scope.botInstanceId === null ? undefined : eq(t.botInstanceId, scope.botInstanceId),
+        ),
+      )
+      .orderBy(desc(episodes.controlEpoch))
+      .limit(1);
+  }
+
+  async lockObservationClaim(
+    tenantId: string,
+    proof: {
+      readonly thread: { readonly threadId: string; readonly epoch: number };
+      readonly jobId: string;
+      readonly messageId: string;
+      readonly attempts: number;
+      readonly claimedUntil: Date;
+      readonly dispatchClaimToken?: string | null | undefined;
+    },
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const table = supportAiTicketJobs;
+    const [job] = await tx.tx
+      .select({ id: table.id })
+      .from(table)
+      .where(
+        and(
+          eq(table.tenantId, tenantId),
+          eq(table.ticketId, proof.thread.threadId),
+          eq(table.id, proof.jobId),
+          eq(table.triggerMessageId, proof.messageId),
+          eq(table.epoch, proof.thread.epoch),
+          eq(table.state, 'QUEUED'),
+          eq(table.attempts, proof.attempts),
+          eq(table.claimedUntil, proof.claimedUntil),
+          sql`${table.dispatchClaimToken} IS NOT DISTINCT FROM ${proof.dispatchClaimToken ?? null}::uuid`,
+        ),
+      )
+      .for('share');
+    return job !== undefined;
+  }
 
   private exec(tx?: unknown): Executor {
     return (tx as TransactionScope | undefined)?.tx ?? this.db;
@@ -152,6 +306,33 @@ export class DrizzleSupportAiTicketRepository {
       .limit(1);
     const [row] = await (lock ? query.for('update') : query);
     return row ?? null;
+  }
+
+  async priorNativeTroubleshootingReply(
+    scope: TenantContext,
+    ticketId: string,
+    proof: TroubleshootingDispatchProof,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const { rows } = await tx.tx.execute<{ present: boolean }>(sql`
+      SELECT EXISTS (
+        SELECT 1 FROM support_ai_ticket_jobs j
+        JOIN tickets t ON t.tenant_id = j.tenant_id AND t.id = j.ticket_id
+        JOIN customer_notifications n ON n.tenant_id = j.tenant_id AND n.subject_id = j.reply_message_id
+          AND n.bot_instance_id = t.bot_instance_id
+        WHERE j.tenant_id = ${tenantId}::uuid AND j.ticket_id = ${ticketId}::uuid
+          AND j.epoch = ${proof.epoch} AND j.state = 'DONE' AND j.outcome IN ('sent', 'sent_clarifying')
+          AND n.customer_id = ${proof.customerId}::uuid AND n.kind = 'TICKET_REPLY'
+          AND (n.state IN ('DELIVERED', 'UNCONFIRMED') OR (n.state = 'PENDING' AND n.send_started_at IS NOT NULL))
+          AND j.payment_dispatch_proof->>'kind' = 'TROUBLESHOOTING'
+          AND j.payment_dispatch_proof->>'episodeId' = ${proof.episodeId}
+          AND j.payment_dispatch_proof->>'replyKind' = ${proof.replyKind}
+          AND j.payment_dispatch_proof->>'customerId' = ${proof.customerId}
+          AND (j.payment_dispatch_proof->>'serviceId') IS NOT DISTINCT FROM ${proof.serviceId}::text
+      ) AS present
+    `);
+    return rows[0]?.present === true;
   }
 
   async hold(
@@ -297,8 +478,47 @@ export class DrizzleSupportAiTicketRepository {
       senderType: row.senderType as SupportAiTicketLine['senderType'],
       body: row.body,
       hasAttachment: row.attachmentKind !== null,
+      hasPhoto: row.attachmentKind === 'PHOTO',
       createdAt: row.createdAt,
     }));
+  }
+
+  /** A native customer photo may only use the token of the bot on the same ticket. */
+  async photoReference(scope: TenantContext, input: TicketSupportPhotoIdentity) {
+    const tenantId = requireTenantId(scope);
+    const identity = [input.ticketId, input.messageId, input.customerId];
+    if (identity.some((id) => !uuidV7Schema.safeParse(id).success)) return null;
+    const [reference] = await this.db
+      .select({
+        botInstanceId: tickets.botInstanceId,
+        fileId: ticketMessages.attachmentFileId,
+        fileUniqueId: ticketMessages.attachmentFileUniqueId,
+        fileSize: ticketMessages.attachmentFileSize,
+        messageSequence: ticketMessages.seq,
+      })
+      .from(ticketMessages)
+      .innerJoin(
+        tickets,
+        and(eq(tickets.tenantId, ticketMessages.tenantId), eq(tickets.id, ticketMessages.ticketId)),
+      )
+      .where(
+        and(
+          eq(tickets.tenantId, tenantId),
+          eq(tickets.id, input.ticketId),
+          eq(tickets.customerId, input.customerId),
+          eq(tickets.origin, 'BOT'),
+          eq(tickets.source, 'NEXA'),
+          eq(ticketMessages.id, input.messageId),
+          eq(ticketMessages.source, 'NEXA'),
+          eq(ticketMessages.senderType, 'CUSTOMER'),
+          eq(ticketMessages.attachmentKind, 'PHOTO'),
+          eq(ticketMessages.attachmentBotInstanceId, tickets.botInstanceId),
+          ...(scope.botInstanceId === null ? [] : [eq(tickets.botInstanceId, scope.botInstanceId)]),
+        ),
+      )
+      .limit(1);
+    if (!reference?.fileId || !reference.fileUniqueId) return null;
+    return { ...reference, fileId: reference.fileId, fileUniqueId: reference.fileUniqueId };
   }
 
   // --- jobs ------------------------------------------------------------------------------
@@ -434,6 +654,31 @@ export class DrizzleSupportAiTicketRepository {
       );
   }
 
+  /** Locks the exact claim after the ticket lock. Read the expiry after the lock waits. */
+  async lockAutoClaim(
+    scope: ScopeContext,
+    job: SupportAiTicketJobRecord,
+    tx: TransactionScope,
+  ): Promise<Date | null> {
+    const [row] = await this.exec(tx)
+      .select({ expiresAt: supportAiTicketJobs.claimedUntil })
+      .from(supportAiTicketJobs)
+      .where(
+        and(
+          eq(supportAiTicketJobs.tenantId, requireTenantId(scope)),
+          eq(supportAiTicketJobs.id, job.id),
+          eq(supportAiTicketJobs.state, 'QUEUED'),
+          eq(supportAiTicketJobs.attempts, job.attempts),
+          job.claimedUntil == null
+            ? undefined
+            : eq(supportAiTicketJobs.claimedUntil, job.claimedUntil),
+          sql`${supportAiTicketJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${job.dispatchClaimToken ?? null}::uuid`,
+        ),
+      )
+      .for('update');
+    return row?.expiresAt ?? null;
+  }
+
   /** Inserts a job; false when this message already has one (a redelivery enqueues nothing). */
   async insert(
     scope: ScopeContext,
@@ -470,12 +715,31 @@ export class DrizzleSupportAiTicketRepository {
     scope: ScopeContext,
     now: Date,
     leaseUntil: Date,
-    tx: unknown,
+    tx: TransactionScope,
   ): Promise<SupportAiTicketJobRecord | null> {
     const tenantId = requireTenantId(scope);
-    const db = this.exec(tx);
+    const dispatchClaimToken = await assistantDispatchClaimToken(tx);
+    if (dispatchClaimToken === false) return null;
+    const db = tx.tx;
+    // Serialise claim decisions in the tenant and channel, then read a fresh snapshot.
+    // The per-thread lease remains visible even when the claimed job is superseded.
+    const [lock] = (
+      await db.execute(sql`
+      SELECT pg_try_advisory_xact_lock(hashtextextended(${`support-ai-ticket-claim:${tenantId}`}, 0)) AS held
+    `)
+    ).rows;
+    if (lock?.held !== true) return null;
+    const live = alias(supportAiTicketJobs, 'live_support_thread_claim');
     const free = and(
-      or(isNull(supportAiTicketJobs.claimedUntil), lte(supportAiTicketJobs.claimedUntil, now)),
+      or(
+        isNull(supportAiTicketJobs.claimedUntil),
+        lte(supportAiTicketJobs.claimedUntil, now),
+        // The current tenant slot is exclusive. A different recorded token
+        // belongs to a released or expired dispatch, even if its job lease is long.
+        dispatchClaimToken === null
+          ? undefined
+          : ne(supportAiTicketJobs.dispatchClaimToken, dispatchClaimToken),
+      ),
       lte(supportAiTicketJobs.dueAt, now),
     );
     const next = db
@@ -486,6 +750,31 @@ export class DrizzleSupportAiTicketRepository {
           eq(supportAiTicketJobs.tenantId, tenantId),
           eq(supportAiTicketJobs.state, 'QUEUED'),
           free,
+          notExists(
+            db
+              .select({ id: live.id })
+              .from(live)
+              .where(
+                and(
+                  eq(live.tenantId, tenantId),
+                  eq(live.ticketId, supportAiTicketJobs.ticketId),
+                  ne(live.id, supportAiTicketJobs.id),
+                  gt(live.claimedUntil, now),
+                  dispatchClaimToken === null
+                    ? undefined
+                    : or(
+                        isNull(live.dispatchClaimToken),
+                        eq(live.dispatchClaimToken, dispatchClaimToken),
+                      ),
+                  // A superseded worker can still release its exact lease. A crash cannot
+                  // make the next turn wait out the former job's full processing deadline.
+                  or(
+                    eq(live.state, 'QUEUED'),
+                    sql`${live.updatedAt} + interval '30 seconds' > clock_timestamp()`,
+                  ),
+                ),
+              ),
+          ),
         ),
       )
       .orderBy(asc(supportAiTicketJobs.createdAt), asc(supportAiTicketJobs.id))
@@ -495,6 +784,7 @@ export class DrizzleSupportAiTicketRepository {
       .update(supportAiTicketJobs)
       .set({
         claimedUntil: leaseUntil,
+        dispatchClaimToken,
         attempts: sql`${supportAiTicketJobs.attempts} + 1`,
         firstClaimedAt: sql`case when ${supportAiTicketJobs.attempts} = 0 then ${now} else ${supportAiTicketJobs.firstClaimedAt} end`,
         updatedAt: now,
@@ -512,22 +802,58 @@ export class DrizzleSupportAiTicketRepository {
     return row === undefined ? null : toJob(row);
   }
 
-  async releaseLease(
+  /** A superseded worker releases only the lease it acquired. Active retries stay queued. */
+  async releaseFinishedClaim(
     scope: ScopeContext,
-    id: string,
-    retryAt: Date,
-    now: Date,
-    tx: unknown,
-  ): Promise<boolean> {
+    job: SupportAiTicketJobRecord,
+    tx: TransactionScope,
+  ): Promise<void> {
+    if (job.claimedUntil == null) return;
     const tenantId = requireTenantId(scope);
-    const rows = await this.exec(tx)
+    await tx.tx
       .update(supportAiTicketJobs)
-      .set({ claimedUntil: retryAt, updatedAt: now })
+      .set({ claimedUntil: null, dispatchClaimToken: null })
       .where(
         and(
           eq(supportAiTicketJobs.tenantId, tenantId),
-          eq(supportAiTicketJobs.id, id),
+          eq(supportAiTicketJobs.id, job.id),
+          ne(supportAiTicketJobs.state, 'QUEUED'),
+          eq(supportAiTicketJobs.attempts, job.attempts),
+          eq(supportAiTicketJobs.claimedUntil, job.claimedUntil),
+          sql`${supportAiTicketJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${job.dispatchClaimToken ?? null}::uuid`,
+        ),
+      );
+  }
+
+  async releaseLease(
+    scope: ScopeContext,
+    job: Pick<SupportAiTicketJobRecord, 'id' | 'attempts' | 'claimedUntil' | 'dispatchClaimToken'>,
+    retryAt: Date | null,
+    now: Date,
+    tx: unknown,
+    unusedAttempt = false,
+  ): Promise<boolean> {
+    if (job.claimedUntil == null) return false;
+    const tenantId = requireTenantId(scope);
+    const rows = await this.exec(tx)
+      .update(supportAiTicketJobs)
+      .set({
+        claimedUntil: retryAt,
+        dispatchClaimToken: null,
+        updatedAt: now,
+        ...(unusedAttempt ? { attempts: sql`${supportAiTicketJobs.attempts} - 1` } : {}),
+      })
+      .where(
+        and(
+          eq(supportAiTicketJobs.tenantId, tenantId),
+          eq(supportAiTicketJobs.id, job.id),
           eq(supportAiTicketJobs.state, 'QUEUED'),
+          eq(supportAiTicketJobs.claimedUntil, job.claimedUntil),
+          sql`${supportAiTicketJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${job.dispatchClaimToken ?? null}::uuid`,
+          unusedAttempt
+            ? sql`${supportAiTicketJobs.attempts} > 0 AND ${supportAiTicketJobs.claimedUntil} > clock_timestamp()`
+            : undefined,
+          eq(supportAiTicketJobs.attempts, job.attempts),
         ),
       )
       .returning({ id: supportAiTicketJobs.id });
@@ -548,6 +874,10 @@ export class DrizzleSupportAiTicketRepository {
       .set({
         state: 'DONE',
         outcome: result.outcome,
+        claimedUntil:
+          result.outcome === 'dropped_coalesced' ? supportAiTicketJobs.claimedUntil : null,
+        dispatchClaimToken:
+          result.outcome === 'dropped_coalesced' ? supportAiTicketJobs.dispatchClaimToken : null,
         decision: decision?.decision ?? null,
         decidedAt: decision === null ? null : result.now,
         topic: decision?.topic ?? null,
@@ -555,9 +885,12 @@ export class DrizzleSupportAiTicketRepository {
         provider: result.provider ?? null,
         model: result.model ?? null,
         handoffReason: result.handoffReason ?? null,
+        budgetHandoffReason: result.budgetHandoffReason ?? null,
         failureClass: result.failureClass ?? null,
         toolAction: result.toolAction ?? null,
         replyMessageId: result.replyMessageId ?? null,
+        knowledgeVersions: result.knowledgeVersions ?? null,
+        knowledgeCited: result.knowledgeCited ?? null,
         paymentChoice: result.paymentChoice ?? null,
         paymentDispatchProof: result.paymentDispatchProof ?? null,
         updatedAt: result.now,
@@ -567,6 +900,16 @@ export class DrizzleSupportAiTicketRepository {
           eq(supportAiTicketJobs.tenantId, tenantId),
           eq(supportAiTicketJobs.id, id),
           eq(supportAiTicketJobs.state, 'QUEUED'),
+          result.expectedAttempt === undefined
+            ? undefined
+            : and(
+                eq(supportAiTicketJobs.attempts, result.expectedAttempt),
+                sql`${supportAiTicketJobs.dispatchClaimToken} IS NOT DISTINCT FROM ${result.expectedDispatchClaimToken ?? null}::uuid`,
+                result.expectedClaimedUntil == null
+                  ? undefined
+                  : eq(supportAiTicketJobs.claimedUntil, result.expectedClaimedUntil),
+                sql`${supportAiTicketJobs.claimedUntil} > statement_timestamp()`,
+              ),
         ),
       )
       .returning({ id: supportAiTicketJobs.id });
@@ -630,6 +973,7 @@ export class DrizzleSupportAiTicketRepository {
         provider: supportAiTicketJobs.provider,
         toolAction: supportAiTicketJobs.toolAction,
         triggerMessageId: supportAiTicketJobs.triggerMessageId,
+        knowledgeVersions: supportAiTicketJobs.knowledgeVersions,
         paymentChoice: supportAiTicketJobs.paymentChoice,
         paymentDispatchProof: supportAiTicketJobs.paymentDispatchProof,
         updatedAt: supportAiTicketJobs.updatedAt,
@@ -731,4 +1075,17 @@ export class DrizzleSupportAiTicketRepository {
       );
     return row?.n ?? 0;
   }
+}
+
+/** Ticket queue contribution to shared dispatch planning. The enclosing system query supplies the active tenant and lease CTEs. */
+export function scheduledTicketWorkByTenant() {
+  return sql`
+    SELECT tenant_id, min(due_at)
+          FROM support_ai_ticket_jobs AS work JOIN active USING (tenant_id)
+          LEFT JOIN live_dispatch AS live ON live.scope_key = work.tenant_id::text
+          WHERE state = 'QUEUED' AND due_at <= statement_timestamp()
+            AND (claimed_until IS NULL OR claimed_until <= statement_timestamp()
+              OR (work.dispatch_claim_token IS NOT NULL AND live.claim_token IS DISTINCT FROM work.dispatch_claim_token))
+          GROUP BY tenant_id
+  `;
 }

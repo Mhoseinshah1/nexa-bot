@@ -364,6 +364,9 @@ function DraftFacts({ draft }: { draft: SupportAiDraftView }) {
         ]}
       />
       <div>
+        {draft.reviewDueKnowledge === true && (
+          <Banner tone="warn">{t('web.assist_knowledge_review_due')}</Banner>
+        )}
         <span className="small">{t('web.assist_based_on')}</span>{' '}
         {draft.factLabels.length === 0 && draft.knowledgeLabels.length === 0 ? (
           <span className="muted small">{t('web.assist_based_on_none')}</span>

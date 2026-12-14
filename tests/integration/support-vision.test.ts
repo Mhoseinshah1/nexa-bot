@@ -1,10 +1,13 @@
 import { createServer, type Server } from 'node:http';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
 import {
   SUPPORT_AI_DEFAULT_CONFIG,
+  SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   systemJobActor,
   type ActorContext,
+  type AdminId,
+  type AdminSessionId,
   type BusinessBotRight,
   type CorrelationId,
   type SupportAiOutcome,
@@ -24,7 +27,20 @@ import {
   DrizzleSupportAiConfigRepository,
   DrizzleSupportAiRunRecorder,
 } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-ai.repository';
+import { encodeRgbPng } from '../../apps/api/src/infrastructure/qr/png-codec';
 import { TelegramSupportImageSource } from '../../apps/api/src/modules/control/support-ai/infrastructure/telegram-support-image-source';
+import { DrizzleSupportImageReviewRepository } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-image-review.repository';
+import { SupportImageReviewService } from '../../apps/api/src/modules/control/support-ai/application/support-image-review.service';
+import {
+  ReviewedSupportMediaAuthority,
+  type ReviewedImageGrant,
+} from '../../apps/api/src/modules/control/support-ai/application/reviewed-support-media';
+import { SupportAiBudgetAttemptService } from '../../apps/api/src/modules/control/support-ai/application/support-ai-budget-attempt.service';
+import {
+  prepareProviderAttempt,
+  PROVIDER_EGRESS_BLOCKED,
+} from '../../apps/api/src/modules/control/support-ai/application/provider-text-attempt';
+import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
 import { SUPPORT_AI_IMAGE_UNSEEN_MARKER } from '../../apps/api/src/modules/control/support-ai/domain/prompt';
 import {
   DrizzleBusinessConversationRepository,
@@ -32,6 +48,7 @@ import {
   DrizzleBusinessOutboundRepository,
 } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/drizzle-business-conversation.repository';
 import type { ParsedBusinessMessage } from '../../apps/api/src/modules/commerce/business-chats/domain/telegram-business';
+import { AudienceFixtures } from './audience-fixtures';
 import {
   SEED_IDS,
   adminActorFor,
@@ -55,7 +72,9 @@ const BOT_B = SEED_IDS.botB1;
 const scopeA = { ...tenantA, botInstanceId: BOT_A } as never;
 const scopeB = { ...tenantB, botInstanceId: BOT_B } as never;
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+const PNG = Buffer.from(
+  encodeRgbPng({ width: 128, height: 128, rgb: Buffer.alloc(128 * 128 * 3, 0x7f) }),
+);
 /** A JPEG past the stub adapters' 1,000,000-byte bound, and well inside the 5 MiB fetch bound. */
 const BIG_JPEG = Buffer.concat([JPEG, Buffer.alloc(1_100_000)]);
 /** PR #244, NIT-2: just inside the 5 MiB fetch bound; four of them pass the 15 MiB total. */
@@ -122,6 +141,7 @@ describe('Vision in Assist Mode (TB6)', () => {
   let jobs: DrizzleSupportAiJobRepository;
   let messages: DrizzleBusinessMessageRepository;
   let images: TelegramSupportImageSource;
+  let chain: SupportAiChain;
   let adapters: Record<SupportAiProvider, Recording>;
   let conversationId: string;
   let telegram: Server;
@@ -165,7 +185,11 @@ describe('Vision in Assist Mode (TB6)', () => {
     base = `http://127.0.0.1:${String(address.port)}`;
   });
 
-  async function configure(steps: SupportAiProviderStep[], visionEnabled = true) {
+  async function configure(
+    steps: SupportAiProviderStep[],
+    visionEnabled = true,
+    mode: 'ASSIST_ONLY' | 'AUTO_REPLY_SAFE' = 'ASSIST_ONLY',
+  ) {
     const configs = new DrizzleSupportAiConfigRepository(ctx.container.database.db);
     const { version } = await configs.get(scopeA);
     await ctx.container.supportAiConfig.update(tenantA, owner, {
@@ -173,8 +197,9 @@ describe('Vision in Assist Mode (TB6)', () => {
       expectedVersion: version === 0 ? null : version,
       config: {
         ...SUPPORT_AI_DEFAULT_CONFIG,
-        mode: 'ASSIST_ONLY',
+        mode,
         visionEnabled,
+        ...(mode === 'AUTO_REPLY_SAFE' ? { autoTopics: ['CONNECTION_TROUBLESHOOTING'] } : {}),
         primary: steps[0] ?? null,
         fallbacks: steps.slice(1),
       },
@@ -251,7 +276,7 @@ describe('Vision in Assist Mode (TB6)', () => {
       GOOGLE: recordingAdapter('GOOGLE', true),
     };
     const configs = new DrizzleSupportAiConfigRepository(c.database.db);
-    const chain = new SupportAiChain({
+    chain = new SupportAiChain({
       adapters: new Map(
         Object.values(adapters).map((r) => [r.adapter.provider, r.adapter] as const),
       ),
@@ -278,6 +303,7 @@ describe('Vision in Assist Mode (TB6)', () => {
         clearRejected: async () => false,
         rejection: async () => null,
         claimProbe: async () => true,
+        releaseUnusedProbe: async () => undefined,
       },
       configs,
       runs: { record: async () => undefined },
@@ -341,6 +367,8 @@ describe('Vision in Assist Mode (TB6)', () => {
     });
   });
 
+  afterEach(() => vi.restoreAllMocks());
+
   afterAll(async () => {
     await new Promise<void>((resolve) => {
       telegram.close(() => resolve());
@@ -386,6 +414,398 @@ describe('Vision in Assist Mode (TB6)', () => {
   const allImages = (r: Recording) =>
     r.seen.flatMap((request) => request.messages.flatMap((m) => m.images ?? []));
 
+  it.each(['BUSINESS', 'TICKET'] as const)(
+    'locks review to the owner, current consent and exact normalized %s source',
+    async (channel) => {
+      const c = ctx.container;
+      const step = { provider: 'OPENAI', model: 'gpt-4.1-2025-04-14' } as const;
+      await configure([step], true, 'AUTO_REPLY_SAFE');
+      const consent = (value: boolean, version: number | null) =>
+        c.settingsService.set(tenantA, owner, {
+          key: SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+          value,
+          expectedVersion: version,
+          idempotencyKey: key('consent'),
+        });
+      const current = await c.settingsService.get(
+        tenantA,
+        owner,
+        SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+      );
+      await consent(true, current.version);
+      const customerId = await new AudienceFixtures(ctx, SEED_IDS.tenantA).customer({
+        telegramUserId: '7000001',
+      });
+      let threadId: string;
+      let messageId: string;
+      if (channel === 'BUSINESS') {
+        const initial = await say(scopeA, BOT_A, { text: 'سلام' });
+        await ctx.container.businessConversations.resume(scopeA, owner, {
+          conversationId: initial.conversationId,
+          idempotencyKey: key('resume-business'),
+        });
+        const recorded = await say(scopeA, BOT_A, { fileId: 'photo-png', text: 'خطای برنامه' });
+        threadId = recorded.conversationId;
+        messageId = recorded.messageId;
+      } else {
+        const keyName = 'support.ai.tickets_enabled';
+        const state = await c.settingsService.get(tenantA, owner, keyName);
+        await c.settingsService.set(tenantA, owner, {
+          key: keyName,
+          value: true,
+          expectedVersion: state.version,
+          idempotencyKey: key('enable-ticket'),
+        });
+        await c.ticketCategories.ensureSeeded(tenantA);
+        const category = (await c.ticketCategories.activeForCustomer(tenantA))[0]!;
+        const opened = await c.tickets.openByCustomer(tenantA, system(), {
+          customerId: customerId as never,
+          botInstanceId: BOT_A as never,
+          categoryId: category.id,
+          text: 'خطای برنامه',
+          file: {
+            kind: 'PHOTO',
+            fileId: 'photo-png',
+            fileUniqueId: 'u-photo-png',
+            mimeType: 'image/png',
+            fileName: null,
+            fileSize: BigInt(PNG.length),
+          },
+          idempotencyKey: key('ticket'),
+        });
+        threadId = opened.ticket.id;
+        messageId = opened.message.id;
+      }
+      const authenticated = async (actor: ActorContext) => {
+        const issuedAt = c.clock.now();
+        const id = c.ids.uuid() as AdminSessionId;
+        await c.sessions.create(tenantA, {
+          id,
+          adminId: actor.id as AdminId,
+          tokenHash: `synthetic-review-session-${id}`,
+          issuedAt,
+          expiresAt: new Date(issuedAt.getTime() + 60_000),
+          ip: null,
+          userAgent: null,
+        });
+        return { ...actor, sessionId: id };
+      };
+      const reviewer = await authenticated(owner);
+      const nonOwner = await authenticated(operator);
+      let bytes = PNG;
+      const loadForReview = vi.fn(async () => ({
+        outcome: 'LOADED' as const,
+        image: { mediaType: 'image/png' as const, base64: bytes.toString('base64') },
+        byteSize: bytes.length,
+      }));
+      const store = new DrizzleSupportImageReviewRepository(ctx.applicationDatabase.db);
+      const review = new SupportImageReviewService({
+        enabled: () => true,
+        configs: new DrizzleSupportAiConfigRepository(ctx.applicationDatabase.db),
+        settings: c.settingsResolver,
+        store,
+        images: { loadForReview },
+        scopeActivity: c.tenants,
+        ownerRoles: (scope, adminId, tx) => c.admins.roleKeysFor(scope, adminId, tx),
+        guard: c.guard,
+        uow: c.uow,
+        audit: c.audit,
+        opsLog: c.opsLogWriter,
+        sessions: c.sessions,
+        idempotency: c.idempotency,
+        clock: c.clock,
+        ids: c.ids,
+      });
+      const lookup = { channel, threadId, messageId };
+      const input = { ...lookup, idempotencyKey: key('preview') };
+      const inScope = <T>(callback: () => Promise<T>) => withDatabaseScope(scopeA, callback);
+      await expect(
+        inScope(() => c.supportImageReview.preview(scopeA, reviewer, input)),
+      ).rejects.toThrow();
+      await expect(inScope(() => review.preview(scopeA, nonOwner, input))).rejects.toThrow();
+      expect(await inScope(() => review.loadApproved(scopeA, lookup))).toBeNull();
+      expect(loadForReview).not.toHaveBeenCalled();
+      const received = await inScope(() => store.source(scopeA, lookup, c.clock.now()));
+      if (received === null) throw new Error('Expected the live native attachment.');
+      const nativeJobs =
+        channel === 'BUSINESS'
+          ? await c.database.db.execute(sql`
+            SELECT id, due_at FROM support_ai_jobs WHERE conversation_id = ${threadId} AND state = 'QUEUED'
+          `)
+          : await c.database.db.execute(sql`
+            SELECT id, due_at FROM support_ai_ticket_jobs WHERE ticket_id = ${threadId} AND state = 'QUEUED'
+          `);
+      if (nativeJobs.rows.length !== 1)
+        throw new Error('Expected one job from native photo ingress.');
+      const queued = nativeJobs.rows[0] as { id: string; due_at: string };
+      const jobId = queued.id;
+      const firstClaimAt = new Date(Math.max(c.clock.now().getTime(), Date.parse(queued.due_at)));
+      const leaseUntil = new Date(firstClaimAt.getTime() + 30_000);
+      const attemptId = c.ids.uuid();
+      const priceId = c.ids.uuid();
+      const claim = (at: Date) =>
+        inScope(async () => {
+          if (channel === 'BUSINESS') {
+            const job = await c.supportAssist.claimNext(scopeA, at, leaseUntil, ['AUTO_DECISION']);
+            return job === null
+              ? null
+              : { job, produce: () => c.supportAutoReply.produce(scopeA, job) };
+          }
+          const job = await c.supportTicketAi.claimNext(scopeA, at, leaseUntil);
+          return job === null
+            ? null
+            : { job, produce: () => c.supportTicketAi.produce(scopeA, job) };
+        });
+      vi.spyOn(c.supportImageReview, 'loadApproved').mockImplementation(
+        review.loadApproved.bind(review),
+      );
+      vi.spyOn(c.supportImageReview, 'retryAtForReview').mockImplementation(
+        review.retryAtForReview.bind(review),
+      );
+      vi.spyOn(c.supportImageReview, 'sourceStillCurrent').mockImplementation(
+        review.sourceStillCurrent.bind(review),
+      );
+      vi.spyOn(c.supportAiChain, 'customerVisionStepConfigured').mockResolvedValue(true);
+      const generate = vi.spyOn(c.supportAiChain, 'generate').mockImplementation(async () => {
+        throw new Error('The review wait called a provider.');
+      });
+      const pending = await claim(firstClaimAt);
+      if (pending === null) throw new Error('Expected the native screenshot job.');
+      expect(pending.job.id).toBe(jobId);
+      expect(await inScope(pending.produce)).toBe('DEFERRED');
+      expect(generate).not.toHaveBeenCalled();
+      expect(await claim(c.clock.now())).toBeNull();
+      expect(loadForReview).not.toHaveBeenCalled();
+      const expiredDueAt = new Date(c.clock.now().getTime() - 121_000);
+      expect(await inScope(() => review.retryAtForReview(scopeA, lookup, expiredDueAt))).toBeNull();
+      let startPreview!: () => void;
+      const previewStarted = new Promise<void>((resolve) => {
+        startPreview = resolve;
+      });
+      let releasePreview!: () => void;
+      const previewReleased = new Promise<void>((resolve) => {
+        releasePreview = resolve;
+      });
+      const load = loadForReview.getMockImplementation()!;
+      loadForReview.mockImplementationOnce(async () => {
+        startPreview();
+        await previewReleased;
+        return load();
+      });
+      const waitingPreview = inScope(() => review.preview(scopeA, reviewer, input));
+      await previewStarted;
+      try {
+        await expect(
+          inScope(() =>
+            review.preview(scopeA, reviewer, {
+              ...input,
+              idempotencyKey: key('simultaneous-preview'),
+            }),
+          ),
+        ).rejects.toThrow();
+        expect(loadForReview).toHaveBeenCalledOnce();
+      } finally {
+        releasePreview();
+      }
+      const preview = await waitingPreview;
+      expect(preview.bytes).toEqual(PNG);
+      const approval = {
+        confirmed: true,
+        sha256: preview.sha256,
+        idempotencyKey: key('approve'),
+      } as const;
+      const approve = (actor = reviewer, body = approval) =>
+        inScope(() => review.approve(scopeA, actor, preview.reviewId, body));
+      await expect(approve(nonOwner)).rejects.toThrow();
+      await expect(approve(reviewer, { ...approval, sha256: '0'.repeat(64) })).rejects.toThrow();
+      expect(await approve()).toMatchObject({ approvedAt: expect.any(String) });
+      expect(await inScope(() => review.loadApproved(scopeA, lookup))).toMatchObject({
+        source: { channel, threadId, messageId, customerId, botInstanceId: BOT_A },
+        image: { base64: PNG.toString('base64') },
+      });
+      bytes = Buffer.from(encodeRgbPng({ width: 3, height: 3, rgb: Buffer.alloc(27, 128) }));
+      expect(await inScope(() => review.loadApproved(scopeA, lookup))).toBeNull();
+      bytes = PNG;
+      const selected = await inScope(() => review.loadApproved(scopeA, lookup));
+      if (selected === null) throw new Error('Expected the approved fixture image.');
+      const policy = await inScope(() => review.policy(scopeA));
+      if (policy === null) throw new Error('Expected the fixture consent and provider policy.');
+      const beginEgress = vi.fn(() => true);
+      const settle = vi.fn(async () => ({ chargedMicros: 2n, overageMicros: 0n }));
+      const billing = new SupportAiBudgetAttemptService(
+        {
+          admitAttempt: async () => ({
+            kind: 'RESERVED',
+            beginEgress,
+            abandonBeforeEgress: async () => {},
+          }),
+          settle,
+        },
+        c.clock,
+      );
+      const authority = new ReviewedSupportMediaAuthority(store, c.clock);
+      const provider = recordingAdapter('OPENAI', true);
+      if (provider.next.outcome !== 'OK') throw new Error('Expected a synthetic provider result.');
+      provider.next = { ...provider.next, model: step.model };
+      generate.mockImplementationOnce(async (_scope, native) => {
+        expect(native.ticketJobId ?? native.jobId).toBe(jobId);
+        expect(native.vision?.requiredId).toBe(messageId);
+        expect(native.vision?.reviewedSources).toEqual([selected]);
+        const rendered = native.vision?.render(new Set([messageId]));
+        if (rendered === undefined) throw new Error('Expected the native worker image rendering.');
+        const dispatch = prepareProviderAttempt(
+          provider.adapter,
+          { apiKey: 'fixture-only', region: null },
+          { ...native.request, model: step.model, timeoutMs: 1_000, messages: rendered },
+          'reviewed-runtime',
+        );
+        if (dispatch === null) throw new Error('Expected synthetic dispatch preparation.');
+        let grant: ReviewedImageGrant | null = null;
+        const invocation = await billing.run(
+          scopeA,
+          {
+            attemptId,
+            leaseUntil,
+            reviewedMedia: step,
+            quote: {
+              priceId,
+              verifiedResponseModels: [step.model],
+              installationLocalDay: '2026-12-13',
+              tenantLocalDay: '2026-12-13',
+              initialCaps: {
+                installationDay: 1_000n,
+                installationMonth: null,
+                tenantDay: 1_000n,
+                tenantMonth: null,
+              },
+              rate: {
+                inputMicrosPerMillion: 1_000_000n,
+                outputMicrosPerMillion: 1_000_000n,
+                cachedInputMicrosPerMillion: null,
+                cacheWriteMicrosPerMillion: null,
+                cacheWriteFiveMinuteMicrosPerMillion: null,
+                cacheWriteOneHourMicrosPerMillion: null,
+                longPrompt: null,
+              },
+              ceiling: {
+                kind: 'generation',
+                inputTokens: 100,
+                outputTokens: 25,
+                cacheWrite: 'NONE',
+              },
+            },
+            authorizeEgress: async (attempt) => {
+              if (attempt === undefined) return false;
+              if (native.recheckAutoJob === undefined) return false;
+              const interruption = await native.recheckAutoJob(async (tx) => {
+                const authorize = (id: string) =>
+                  authority.authorize(
+                    scopeA,
+                    { ...policy, attempt, jobId: id, selections: [selected] },
+                    tx,
+                  );
+                expect(await authorize(c.ids.uuid())).toBeNull();
+                grant = await authorize(jobId);
+                expect(await authorize(jobId)).toBeNull();
+                return grant === null ? 'IMAGE_UNAVAILABLE' : null;
+              });
+              return interruption === null && grant !== null;
+            },
+          },
+          async () => {
+            const answer = await dispatch(undefined, undefined, grant ?? undefined);
+            expect(await dispatch(undefined, undefined, grant ?? undefined)).toEqual(
+              PROVIDER_EGRESS_BLOCKED,
+            );
+            return answer;
+          },
+        );
+        if (invocation.kind !== 'COMPLETED') throw new Error('The priced attempt was refused.');
+        return {
+          outcome: invocation.outcome,
+          step,
+          attempts: 1,
+          exhausted: null,
+          imagesSent: 1,
+          sight: { seen: [messageId], unseen: new Map() },
+        };
+      });
+      const resumed = await claim(
+        new Date(Math.max(firstClaimAt.getTime(), c.clock.now().getTime() + 6_000)),
+      );
+      if (resumed === null) throw new Error('Expected the review wait to release this same job.');
+      expect(resumed.job).toMatchObject({ id: jobId, attempts: 1 });
+      expect(await inScope(resumed.produce)).not.toBe('DEFERRED');
+      expect(generate).toHaveBeenCalledOnce();
+      expect(beginEgress).toHaveBeenCalledOnce();
+      expect(settle).toHaveBeenCalledOnce();
+      expect(allImages(provider)).toEqual([selected.image]);
+      const spent = await c.database.db.execute(sql`
+        SELECT attempt_id, price_id, job_id, spend_count FROM support_ai_image_reviews
+        WHERE review_id = ${preview.reviewId}
+      `);
+      expect(spent.rows).toEqual([
+        { attempt_id: attemptId, price_id: priceId, job_id: jobId, spend_count: 1 },
+      ]);
+      expect(await inScope(() => review.loadApproved(scopeA, lookup))).toBeNull();
+      const saved = await c.settingsService.get(
+        tenantA,
+        owner,
+        SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+      );
+      const calls = loadForReview.mock.calls.length;
+      await consent(false, saved.version);
+      expect(await inScope(() => review.loadApproved(scopeA, lookup))).toBeNull();
+      expect(
+        await inScope(() => review.retryAtForReview(scopeA, lookup, c.clock.now())),
+      ).toBeNull();
+      expect(loadForReview).toHaveBeenCalledTimes(calls);
+      expect(requests).toEqual([]);
+      expect(adapters.OPENAI.seen).toEqual([]);
+    },
+  );
+
+  it('refuses QR-code screenshots before offering an owner preview', async () => {
+    const c = ctx.container;
+    await configure([{ provider: 'OPENAI', model: 'gpt-4.1-2025-04-14' }], true, 'AUTO_REPLY_SAFE');
+    const consent = await c.settingsService.get(
+      tenantA,
+      owner,
+      SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+    );
+    await c.settingsService.set(tenantA, owner, {
+      key: SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+      value: true,
+      expectedVersion: consent.version,
+      idempotencyKey: key('consent-qr-test'),
+    });
+    await new AudienceFixtures(ctx, SEED_IDS.tenantA).customer({ telegramUserId: '7000001' });
+    const first = await say(scopeA, BOT_A, { text: 'سلام' });
+    await c.businessConversations.resume(scopeA, owner, {
+      conversationId: first.conversationId,
+      idempotencyKey: key('resume-qr-test'),
+    });
+    const ordinaryPhoto = await say(scopeA, BOT_A, { fileId: 'photo-png', text: 'خطای برنامه' });
+    const readSource = (photo: typeof ordinaryPhoto) =>
+      withDatabaseScope(scopeA, () =>
+        new DrizzleSupportImageReviewRepository(ctx.applicationDatabase.db).source(
+          scopeA,
+          { channel: 'BUSINESS', threadId: photo.conversationId, messageId: photo.messageId },
+          c.clock.now(),
+        ),
+      );
+    expect(await readSource(ordinaryPhoto)).not.toBeNull();
+    const privatePhoto = await say(scopeA, BOT_A, { fileId: 'photo-ok', text: 'کد QR' });
+    const attach = await c.database.db.execute(sql`
+      SELECT a.message_id FROM support_ai_image_attempts a
+      JOIN business_conversations c ON c.id = ${privatePhoto.conversationId} AND a.tenant_id = c.tenant_id
+      WHERE a.message_id = ${privatePhoto.messageId} AND a.control_epoch = c.control_epoch
+    `);
+    expect(attach.rows).toEqual([{ message_id: privatePhoto.messageId }]);
+    expect(await readSource(privatePhoto)).toBeNull();
+    expect(requests).toEqual([]);
+  });
+
   it('stores the photo as a reference only, on a PHOTO row', async () => {
     ({ conversationId } = await say(scopeA, BOT_A, { fileId: 'photo-ok', text: 'کپشن' }));
     const rows = await ctx.container.database.db.execute(
@@ -410,7 +830,7 @@ describe('Vision in Assist Mode (TB6)', () => {
 
   it('a configured vision provider never receives customer media; the local source stays tenant-scoped', async () => {
     await configure([{ provider: 'OPENAI', model: 'gpt' }]);
-    const photo = await say(scopeA, BOT_A, { fileId: 'photo-ok' });
+    const photo = await say(scopeA, BOT_A, { fileId: 'photo-png' });
     ({ conversationId } = photo);
     const result = await draft();
     expect(result).toMatchObject({
@@ -428,11 +848,47 @@ describe('Vision in Assist Mode (TB6)', () => {
     ]);
     expect(await images.load(scopeA, photo)).toMatchObject({
       outcome: 'LOADED',
-      image: { mediaType: 'image/jpeg', base64: JPEG.toString('base64') },
+      image: { mediaType: 'image/png', base64: PNG.toString('base64') },
     });
     expect(requests.some((url) => url.includes('/bot000000:seed-token-acme'))).toBe(true);
     expect(requests.some((url) => url.includes('globex'))).toBe(false);
     expect(await count('business_outbound_messages')).toBe(0);
+  });
+
+  it('passes the transcript attachment revision to the scoped local reader in Assist mode', async () => {
+    await configure([{ provider: 'OPENAI', model: 'gpt' }]);
+    const photo = await say(scopeA, BOT_A, { fileId: 'photo-png' });
+    ({ conversationId } = photo);
+    const version = await ctx.container.uow.run(scopeA, (tx) =>
+      messages.applyEdit(
+        scopeA,
+        {
+          conversationId,
+          telegramMessageId: messageSeq,
+          text: 'خطای برنامه',
+          photo: { fileId: 'photo-png', fileUniqueId: 'u-photo-png', fileSize: 10 },
+          editedAt: new Date(Date.now() + 1_000),
+        },
+        tx,
+      ),
+    );
+    expect(version).toBe(2);
+
+    // Exercise local read planning only. The real provider boundary stays closed.
+    const readiness = vi.spyOn(chain, 'customerVisionStepConfigured').mockResolvedValueOnce(true);
+    const load = vi.spyOn(images, 'load').mockResolvedValueOnce({
+      outcome: 'SKIPPED',
+      reason: 'NO_FILE_REFERENCE',
+    });
+    try {
+      expect(await draft()).toMatchObject({ decision: 'HANDOFF', imagesSeen: 0 });
+      expect(load).toHaveBeenCalledExactlyOnceWith(scopeA, { ...photo, contentVersion: version });
+      expect(adapters.OPENAI.seen).toEqual([]);
+      expect(requests).toEqual([]);
+    } finally {
+      load.mockRestore();
+      readiness.mockRestore();
+    }
   });
 
   it('a step without vision never receives the image: the latest image hands off, no model asked', async () => {
@@ -585,7 +1041,7 @@ describe('Vision in Assist Mode (TB6)', () => {
 
   it('never fetches another tenant’s message, whatever ids it is handed', async () => {
     await connect(scopeB, BOT_B, '5000002');
-    const theirs = await say(scopeB, BOT_B, { fileId: 'photo-ok' });
+    const theirs = await say(scopeB, BOT_B, { fileId: 'photo-png' });
     requests = [];
     expect(await images.load(scopeA, theirs)).toEqual({
       outcome: 'SKIPPED',
@@ -601,7 +1057,11 @@ describe('Vision in Assist Mode (TB6)', () => {
     ).toEqual({ outcome: 'SKIPPED', reason: 'NO_FILE_REFERENCE' });
     expect(requests).toEqual([]);
     // In its own scope the same message is fetched — with tenant B's own bot.
-    expect((await images.load(scopeB, theirs)).outcome).toBe('LOADED');
+    expect(await images.load(scopeB, theirs)).toMatchObject({
+      outcome: 'LOADED',
+      image: { mediaType: 'image/png', base64: PNG.toString('base64') },
+    });
+    expect(requests.some((url) => url.includes('/bot000000:seed-token-globex'))).toBe(true);
     expect(requests.every((url) => !url.includes('acme'))).toBe(true);
   });
 
@@ -771,22 +1231,22 @@ describe('Vision in Assist Mode (TB6)', () => {
     });
   });
 
-  it('the local source can still distinguish images while both are withheld from the provider', async () => {
+  it('the source refuses the malformed image and prepares a verified screenshot without provider egress', async () => {
     await configure([{ provider: 'OPENAI', model: 'gpt' }]);
     const older = await say(scopeA, BOT_A, { fileId: 'photo-big' });
     ({ conversationId } = older);
-    const latest = await say(scopeA, BOT_A, { fileId: 'photo-ok' });
+    const latest = await say(scopeA, BOT_A, { fileId: 'photo-png' });
     const result = await draft();
     expect(result).toMatchObject({ decision: 'HANDOFF', imagesSeen: 0, imagesUnseen: 2 });
     expect(adapters.OPENAI.seen).toEqual([]);
     expect(requests).toEqual([]);
     expect(await images.load(scopeA, older)).toMatchObject({
-      outcome: 'LOADED',
-      byteSize: BIG_JPEG.byteLength,
+      outcome: 'SKIPPED',
+      reason: 'UNSUPPORTED_TYPE',
     });
     expect(await images.load(scopeA, latest)).toMatchObject({
       outcome: 'LOADED',
-      byteSize: JPEG.byteLength,
+      byteSize: PNG.byteLength,
     });
   });
 

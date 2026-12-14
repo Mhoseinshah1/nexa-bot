@@ -1,3 +1,5 @@
+import { SupportImageReviewButton, useSupportImageReviewAvailable } from './support-image-review';
+import { SupportTroubleshootingView } from './support-troubleshooting-view';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -48,6 +50,7 @@ import { t, type WebKey } from '../i18n/web.fa';
 import { CodeText, CopyCodeButton, CopyIdButton, RecordLink, TechnicalIds } from '../ui/record-ref';
 import { setQueries, setQuery, useLinkHandler, type Route } from '../router';
 import { HandoffContextView } from './handoff-context';
+import { SupportHandoffQuality } from './support-handoff-quality';
 import { OpsActionDrawer } from './ops-drawer';
 import { HANDOFF_LABELS } from './handoff-labels';
 import { useSubmissionKey } from '../submission-key';
@@ -1177,12 +1180,16 @@ export function TicketDetailPage({
   mayReply,
   mayAssign,
   mayClose,
+  mayAssist = false,
+  mayReviewSupportImage = false,
 }: {
   id: string;
   denied: boolean;
+  mayAssist?: boolean;
   mayReply: boolean;
   mayAssign: boolean;
   mayClose: boolean;
+  mayReviewSupportImage?: boolean;
 }) {
   const ticket = useQuery({
     queryKey: ['ticket', id],
@@ -1258,6 +1265,12 @@ export function TicketDetailPage({
               }
             />
             {data.ticket.code !== null && <TechnicalIds id={data.ticket.id} />}
+            {data.troubleshooting !== undefined && (
+              <SupportTroubleshootingView
+                evidence={data.troubleshooting}
+                account={data.troubleshootingAccount}
+              />
+            )}
             <AttentionStrip
               items={[
                 ...(data.ticket.status === 'WAITING_FOR_SUPPORT'
@@ -1296,7 +1309,13 @@ export function TicketDetailPage({
               rows={[
                 {
                   key: 'thread',
-                  main: <TicketConversationCard messages={data.messages} />,
+                  main: (
+                    <TicketConversationCard
+                      messages={data.messages}
+                      ticketId={data.ticket.id}
+                      mayReviewSupportImage={mayReviewSupportImage}
+                    />
+                  ),
                   side: <TicketSummaryCard detail={data} />,
                 },
                 {
@@ -1310,6 +1329,14 @@ export function TicketDetailPage({
                     ? { side: <TicketContextCard detail={data} mayAssign={mayAssign} /> }
                     : {}),
                 },
+                ...((data.nativeHandoffs?.length ?? 0) > 0
+                  ? [
+                      {
+                        key: 'native-handoffs',
+                        main: <TicketNativeHandoffsCard detail={data} mayAssist={mayAssist} />,
+                      },
+                    ]
+                  : []),
                 ...(data.escalations.length > 0
                   ? [{ key: 'escalations', main: <TicketEscalationsCard detail={data} /> }]
                   : []),
@@ -1361,6 +1388,36 @@ function TicketSummaryCard({ detail }: { detail: TicketDetailResponse }) {
           ],
         ]}
       />
+    </Card>
+  );
+}
+
+function TicketNativeHandoffsCard({
+  detail,
+  mayAssist,
+}: {
+  detail: TicketDetailResponse;
+  mayAssist: boolean;
+}) {
+  return (
+    <Card title={t('web.sa_handoff_ticket_title')}>
+      <ol className="stack">
+        {detail.nativeHandoffs?.map((handoff) => (
+          <li key={handoff.id}>
+            <strong>
+              {t(HANDOFF_LABELS[businessHandoffReasonOf(handoff.reason, handoff.reasonDetail)])}
+            </strong>{' '}
+            <span className="muted small">{formatTimestamp(handoff.occurredAt)}</span>
+            <SupportHandoffQuality
+              id={handoff.id}
+              channel="TICKET"
+              view={handoff.quality}
+              mayLabel={mayAssist && detail.handoffQualityEnabled === true}
+              threadId={detail.ticket.id}
+            />
+          </li>
+        ))}
+      </ol>
     </Card>
   );
 }
@@ -1762,19 +1819,41 @@ function TicketActionsBar({
   );
 }
 
-function TicketConversationCard({ messages }: { messages: readonly TicketMessageView[] }) {
+function TicketConversationCard({
+  messages,
+  ticketId,
+  mayReviewSupportImage,
+}: {
+  messages: readonly TicketMessageView[];
+  ticketId: string;
+  mayReviewSupportImage: boolean;
+}) {
+  const reviewAvailable = useSupportImageReviewAvailable(mayReviewSupportImage);
   return (
     <Card title={t('web.ticket_conversation')} hint={t('web.ticket_conversation_hint')}>
       <ol className="ticket-thread" aria-label={t('web.ticket_conversation')}>
         {messages.map((message) => (
-          <TicketMessageItem key={message.id} message={message} />
+          <TicketMessageItem
+            key={message.id}
+            message={message}
+            ticketId={ticketId}
+            reviewAvailable={reviewAvailable}
+          />
         ))}
       </ol>
     </Card>
   );
 }
 
-function TicketMessageItem({ message }: { message: TicketMessageView }) {
+function TicketMessageItem({
+  message,
+  ticketId,
+  reviewAvailable,
+}: {
+  message: TicketMessageView;
+  ticketId: string;
+  reviewAvailable: boolean;
+}) {
   if (message.senderType === 'SYSTEM') {
     return (
       <li className="ticket-message system">
@@ -1824,6 +1903,11 @@ function TicketMessageItem({ message }: { message: TicketMessageView }) {
         <Badge tone="ok">{t('web.ticket_resolution_confirmed')}</Badge>
       ) : null}
       {message.attachment !== null && <TicketAttachment message={message} />}
+      {reviewAvailable &&
+        message.senderType === 'CUSTOMER' &&
+        message.attachment?.kind === 'PHOTO' && (
+          <SupportImageReviewButton channel="TICKET" threadId={ticketId} messageId={message.id} />
+        )}
     </li>
   );
 }

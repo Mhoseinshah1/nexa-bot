@@ -262,8 +262,9 @@ export class DrizzlePanelRepository implements PanelRepository {
     scope: TenantContext,
     panelId: string,
     tx?: TransactionScope,
+    lock = false,
   ): Promise<PanelView | null> {
-    const [row] = await executorOf(this.db, tx)
+    const query = executorOf(this.db, tx)
       .select({
         panel: panels,
         // FLAT, not a nested group. See `toView` for why.
@@ -277,6 +278,7 @@ export class DrizzlePanelRepository implements PanelRepository {
       .leftJoin(panelHealth, eq(panelHealth.panelId, panels.id))
       .where(and(eq(panels.id, panelId), eq(panels.tenantId, scope.tenantId)))
       .limit(1);
+    const [row] = await (lock && tx !== undefined ? query.for('share', { of: panels }) : query);
     return row === undefined ? null : toView(row);
   }
 

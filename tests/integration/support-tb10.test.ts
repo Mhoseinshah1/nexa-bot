@@ -6,6 +6,8 @@ import {
   AUTH_ROUTES,
   BUSINESS_CHAT_ROUTES,
   SESSION_COOKIE_NAME,
+  SUPPORT_AI_CALLBACK_ACTIONS,
+  SUPPORT_AI_HANDOFF_QUALITY_KEY,
   SUPPORT_ANALYTICS_ROUTES,
   TICKET_ROUTES,
   businessChatDetailResponseSchema,
@@ -15,16 +17,21 @@ import {
   businessUnansweredSince,
   isNexaError,
   supportAnalyticsResponseSchema,
+  supportAiCallbackData,
   supportAutoOutcomeCountsOf,
   supportHandoffCountsOf,
   systemJobActor,
   ticketDetailResponseSchema,
   type ActorContext,
+  type BotInstanceId,
   type BusinessBotRight,
   type CorrelationId,
+  type UserId,
 } from '@nexa/contracts';
+import { AudienceFixtures } from './audience-fixtures';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
+import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
 import {
   DrizzleBusinessConversationRepository,
   DrizzleBusinessEscalationRepository,
@@ -33,7 +40,9 @@ import {
 } from '../../apps/api/src/modules/commerce/business-chats/infrastructure/drizzle-business-conversation.repository';
 import { BusinessOutboundService } from '../../apps/api/src/modules/commerce/business-chats/application/business-outbound.service';
 import type { ParsedBusinessMessage } from '../../apps/api/src/modules/commerce/business-chats/domain/telegram-business';
+import { SAME_ISSUE_RETURN_RULE } from '../../apps/api/src/modules/commerce/tickets/application/same-issue-return';
 import { DrizzleSupportAnalyticsReader } from '../../apps/api/src/modules/control/support-ai/infrastructure/drizzle-support-analytics.reader';
+import { readBusinessCohort } from '../../apps/api/src/modules/control/support-ai/infrastructure/support-business-cohort';
 import { SUPPORT_AI_UNAVAILABLE_DEDUPE_KEY } from '../../apps/api/src/modules/control/support-ai/application/support-ai-chain';
 import {
   createApiApp,
@@ -563,6 +572,558 @@ describe('TB10 — support polish against the database', () => {
                 ${at.toISOString()}::timestamptz)`);
     }
 
+    it('labels actual Business and Ticket handoffs under RLS, audit and idempotency', async () => {
+      const service = ctx.container.supportHandoffQuality;
+      const db = ctx.container.database.db;
+      const tenantId = tenantA.tenantId;
+      const conversationId = await conversationIn(tenantId, BOT);
+      const businessId = ctx.container.ids.uuid();
+      const policyId = ctx.container.ids.uuid();
+      const providerId = ctx.container.ids.uuid();
+      const hardBusinessId = ctx.container.ids.uuid();
+      const businessBudgetId = ctx.container.ids.uuid();
+      const businessBudgetJobId = ctx.container.ids.uuid();
+      const at = inside.toISOString();
+      await db.execute(sql`
+        INSERT INTO business_conversation_escalations
+          (id, tenant_id, conversation_id, control_epoch, reason, handoff_kind, ticket_outcome, created_at, job_id)
+        VALUES (${businessId}, ${tenantId}, ${conversationId}, 1, 'LOW_CONFIDENCE', 'SOFT', 'NO_CUSTOMER', ${at}, NULL),
+               (${policyId}, ${tenantId}, ${conversationId}, 2, 'HUMAN_REQUESTED', 'HARD', 'NO_CUSTOMER', ${at}, NULL),
+               (${providerId}, ${tenantId}, ${conversationId}, 3, 'AI_UNAVAILABLE', 'SOFT', 'NO_CUSTOMER', ${at}, NULL),
+               (${hardBusinessId}, ${tenantId}, ${conversationId}, 4, 'AI_REQUESTED', 'HARD', 'NO_CUSTOMER', ${at}, NULL),
+               (${businessBudgetId}, ${tenantId}, ${conversationId}, 5, 'AI_UNAVAILABLE', 'SOFT', 'NO_CUSTOMER', ${at}, ${businessBudgetJobId})`);
+      await db.execute(sql`INSERT INTO support_ai_jobs (id, tenant_id, kind, conversation_id,
+        idempotency_key, due_at, state, trigger_telegram_message_id, trigger_content_version, control_epoch,
+        outcome, handoff_reason, budget_handoff_reason)
+        VALUES (${businessBudgetJobId}, ${tenantId}, 'AUTO_DECISION', ${conversationId}, ${key('business-job')},
+                ${at}, 'FAILED', 1, 1, 4, 'handoff_ai_unavailable', 'AI_UNAVAILABLE', 'LIMIT_REACHED')`);
+      const customerId = await new AudienceFixtures(ctx, tenantId).customer({
+        telegramUserId: '7993033',
+      });
+      const categoryId = ctx.container.ids.uuid();
+      const ticketId = ctx.container.ids.uuid();
+      const messageId = ctx.container.ids.uuid();
+      const ticketJobId = ctx.container.ids.uuid();
+      const budgetJobId = ctx.container.ids.uuid();
+      const hardTicketJobId = ctx.container.ids.uuid();
+      const endTicketJobId = ctx.container.ids.uuid();
+      await db.execute(sql`INSERT INTO ticket_categories (id, tenant_id, title)
+        VALUES (${categoryId}, ${tenantId}, 'آزمایشی')`);
+      await db.execute(sql`INSERT INTO tickets (id, tenant_id, customer_id, bot_instance_id,
+        category_id, category_title, status, opening_key)
+        VALUES (${ticketId}, ${tenantId}, ${customerId}, ${BOT}, ${categoryId}, 'آزمایشی',
+                'OPEN', ${key('ticket')})`);
+      await db.execute(sql`INSERT INTO ticket_messages (id, tenant_id, ticket_id,
+        sender_type, body, idempotency_key, request_hash)
+        VALUES (${messageId}, ${tenantId}, ${ticketId}, 'CUSTOMER', 'آزمایشی', ${key('message')}, 'hash')`);
+      await db.execute(sql`INSERT INTO support_ai_ticket_jobs (id, tenant_id, ticket_id,
+        trigger_message_id, idempotency_key, state, outcome, handoff_reason, topic, budget_handoff_reason,
+        due_at, decided_at, created_at, updated_at)
+        VALUES (${ticketJobId}, ${tenantId}, ${ticketId}, ${messageId}, ${key('job')},
+                'DONE', 'guard_confidence', 'LOW_CONFIDENCE', NULL, NULL, ${at}, ${at}, ${at}, ${at}),
+               (${budgetJobId}, ${tenantId}, ${ticketId}, ${messageId}, ${key('job')},
+                'DONE', 'handoff_ai_unavailable', 'AI_UNAVAILABLE', NULL, 'LIMIT_REACHED', ${at}, NULL, ${before.toISOString()}, ${at}),
+               (${hardTicketJobId}, ${tenantId}, ${ticketId}, ${messageId}, ${key('job')},
+                'DONE', 'handoff_ai_requested', 'AI_REQUESTED', 'ACCOUNT_SECURITY', NULL, ${at}, ${at}, ${at}, ${at}),
+               (${endTicketJobId}, ${tenantId}, ${ticketId}, ${messageId}, ${key('job')},
+                'DONE', 'handoff_ai_unavailable', 'AI_UNAVAILABLE', NULL, 'LIMIT_REACHED', ${at}, NULL, ${at}, ${end.toISOString()})`);
+      await db.execute(sql`INSERT INTO support_ai_ticket_holds
+        (tenant_id, ticket_id, state, epoch, held_at) VALUES (${tenantId}, ${ticketId}, 'AI_ACTIVE', 2, now())`);
+      const input = {
+        channel: 'BUSINESS',
+        label: 'UNNECESSARY_HANDOFF',
+        idempotencyKey: key('label'),
+      } as const;
+      expect(await refusal(service.label(tenantA, support, businessId, input))).toMatchObject({
+        kind: 'CONFLICT',
+      });
+      const current = await ctx.container.settingsService.get(
+        tenantA,
+        owner,
+        SUPPORT_AI_HANDOFF_QUALITY_KEY,
+      );
+      await ctx.container.settingsService.set(tenantA, owner, {
+        key: SUPPORT_AI_HANDOFF_QUALITY_KEY,
+        value: true,
+        expectedVersion: current.version,
+        idempotencyKey: key('enable'),
+      });
+      expect(await refusal(service.label(tenantA, finance, businessId, input))).toMatchObject({
+        kind: 'PERMISSION_DENIED',
+      });
+      expect(
+        await refusal(
+          service.label(
+            { ...tenantA, botInstanceId: SEED_IDS.botA2 } as never,
+            support,
+            businessId,
+            input,
+          ),
+        ),
+      ).toMatchObject({ kind: 'NOT_FOUND' });
+      expect(await refusal(service.label(tenantA, support, policyId, input))).toMatchObject({
+        kind: 'CONFLICT',
+      });
+      expect(await refusal(service.label(tenantA, support, providerId, input))).toMatchObject({
+        kind: 'CONFLICT',
+      });
+      expect(await refusal(service.label(tenantA, support, hardBusinessId, input))).toMatchObject({
+        kind: 'CONFLICT',
+      });
+      expect(
+        (await service.forBusiness(tenantA, [hardBusinessId])).handoffs.get(hardBusinessId),
+      ).toEqual({
+        source: 'MANDATORY',
+        label: 'CORRECT_HANDOFF',
+      });
+      const wanted = { source: 'OPERATOR', label: 'UNNECESSARY_HANDOFF' };
+      expect(await service.label(tenantA, support, businessId, input)).toEqual({
+        quality: wanted,
+        changed: true,
+      });
+      expect(await service.label(tenantA, support, businessId, input)).toEqual({
+        quality: wanted,
+        changed: true,
+      });
+      expect(
+        await service.label(tenantA, support, businessId, {
+          ...input,
+          idempotencyKey: key('unchanged'),
+        }),
+      ).toEqual({ quality: wanted, changed: false });
+      expect(
+        await refusal(
+          service.label(tenantA, support, businessId, { ...input, label: 'CORRECT_HANDOFF' }),
+        ),
+      ).toMatchObject({ kind: 'CONFLICT' });
+      const ticketInput = {
+        channel: 'TICKET',
+        label: 'CORRECT_HANDOFF',
+        idempotencyKey: key('ticket-label'),
+      } as const;
+      expect(
+        await refusal(service.label(tenantA, support, budgetJobId, ticketInput)),
+      ).toMatchObject({ kind: 'CONFLICT' });
+      expect(
+        await refusal(service.label(tenantA, support, hardTicketJobId, ticketInput)),
+      ).toMatchObject({ kind: 'CONFLICT' });
+      expect(
+        (await service.forTicket(tenantA, ticketId)).nativeHandoffs.find(
+          (row) => row.id === hardTicketJobId,
+        )?.quality,
+      ).toEqual({
+        source: 'MANDATORY',
+        label: 'CORRECT_HANDOFF',
+      });
+      expect(await service.label(tenantA, support, ticketJobId, ticketInput)).toEqual({
+        quality: { source: 'OPERATOR', label: 'CORRECT_HANDOFF' },
+        changed: true,
+      });
+      expect(
+        (await service.forTicket(tenantA, ticketId)).nativeHandoffs.find(
+          (row) => row.id === ticketJobId,
+        )?.quality,
+      ).toEqual({
+        source: 'OPERATOR',
+        label: 'CORRECT_HANDOFF',
+      });
+      const foreign = adminActorFor(
+        await createAdmin(ctx.container, tenantB, { username: 'other-sup', roleKeys: ['support'] }),
+      );
+      expect(
+        await refusal(service.label(tenantB, foreign, ticketJobId, ticketInput)),
+      ).toMatchObject({ kind: 'NOT_FOUND' });
+      expect((await service.forTicket(tenantB, ticketId)).nativeHandoffs).toEqual([]);
+      const audit = await db.execute(sql`SELECT entity_id, before, after FROM audit_logs
+        WHERE tenant_id = ${tenantId} AND action = 'support_ai.handoff.label' AND result = 'SUCCESS'`);
+      expect(audit.rows).toHaveLength(2);
+      expect(audit.rows).toContainEqual({
+        entity_id: businessId,
+        before: { source: 'OPERATOR', label: null },
+        after: wanted,
+      });
+      const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+      const facts = await reader.read(tenantA, { start, end });
+      expect(facts.handoffQuality).toMatchObject({
+        business: {
+          total: 5,
+          mandatoryCorrect: 2,
+          budgetFallback: 1,
+          providerFallback: 1,
+          operatorEligible: 1,
+          operatorUnnecessary: 1,
+          operatorUnlabelled: 0,
+        },
+        ticket: {
+          total: 3,
+          mandatoryCorrect: 1,
+          budgetFallback: 1,
+          providerFallback: 0,
+          operatorEligible: 1,
+          operatorCorrect: 1,
+          operatorUnlabelled: 0,
+        },
+      });
+      expect((await reader.read(tenantB, { start, end })).handoffQuality).toMatchObject({
+        business: { total: 0 },
+        ticket: { total: 0 },
+      });
+    });
+
+    it('keeps ticket outcomes partitioned using accepted delivery, confirmation and the reopen window', async () => {
+      const db = ctx.container.database.db;
+      const hour = 3_600_000;
+      const now = Date.now();
+      const date = (hoursAgo: number) => new Date(now - hoursAgo * hour).toISOString();
+      let customerNumber = 7_900_000;
+      const makeTicket = async (
+        input: {
+          tenant?: typeof tenantA | typeof tenantB;
+          closed?: number;
+          openStatus?: 'OPEN' | 'WAITING_FOR_CUSTOMER';
+          signal?: 'CUSTOMER_CONFIRMED' | 'POSITIVE_FEEDBACK';
+          created?: number;
+          last?: number;
+          previous?: string;
+          customer?: string;
+        } = {},
+      ) => {
+        const tenant = input.tenant ?? tenantA;
+        const bot = tenant.tenantId === tenantA.tenantId ? BOT : SEED_IDS.botB1;
+        const customer =
+          input.customer ??
+          (await new AudienceFixtures(ctx, tenant.tenantId).customer({
+            telegramUserId: String(++customerNumber),
+          }));
+        const id = ctx.container.ids.uuid();
+        const category = randomUUID();
+        await db.execute(sql`
+          INSERT INTO ticket_categories (id, tenant_id, title)
+          VALUES (${category}, ${tenant.tenantId}, ${key('category')})`);
+        const closed = input.closed === undefined ? null : date(input.closed);
+        const last = date(input.last ?? 132);
+        await db.execute(sql`
+          INSERT INTO tickets (id, tenant_id, customer_id, bot_instance_id, category_id, category_title,
+            opening_key, status, closed_at, resolution_signal, resolution_signal_at, created_at,
+            last_message_at, previous_ticket_id)
+          VALUES (${id}, ${tenant.tenantId}, ${customer}, ${bot}, ${category}, 'آزمایشی', ${key('ticket')},
+            ${closed === null ? (input.openStatus ?? 'OPEN') : 'CLOSED'}, ${closed}::timestamptz, ${input.signal ?? null},
+            ${input.signal === undefined ? null : last}::timestamptz, ${date(input.created ?? 144)},
+            ${last}, ${input.previous ?? null})`);
+        let latestTrigger: string | null = null;
+        async function message(
+          sender: 'AI' | 'ADMIN' | 'CUSTOMER' | 'SYSTEM',
+          hoursAgo: number,
+          event?: string,
+          knownClear = false,
+          intent:
+            'CONFIRMED_RESOLUTION' | 'ACKNOWLEDGEMENT' | 'ACTIONABLE' | 'UNCERTAIN' | null = null,
+          intentRule = 'fixture',
+        ) {
+          const mid = randomUUID();
+          await db.execute(sql`
+            INSERT INTO ticket_messages (id, tenant_id, ticket_id, sender_type, body, system_event,
+              author_admin_id, idempotency_key, request_hash, created_at, evidence_open,
+              reply_intent, intent_version, intent_rule)
+            VALUES (${mid}, ${tenant.tenantId}, ${id}, ${sender},
+              ${sender === 'SYSTEM' ? null : 'پیام آزمایشی'}, ${event ?? null},
+              ${sender === 'ADMIN' ? owner.id : null},
+              ${sender === 'SYSTEM' ? null : sender === 'AI' ? `support-ai:ticket-reply:${randomUUID()}` : key('message')},
+              ${sender === 'SYSTEM' ? null : 'test-fixture'}, ${date(hoursAgo)},
+              ${knownClear ? sql`ARRAY[]::text[]` : sql`NULL`}, ${intent},
+              ${intent === null ? null : 2}, ${intent === null ? null : intentRule})`);
+          if (sender === 'CUSTOMER') latestTrigger = mid;
+          return mid;
+        }
+        await message('CUSTOMER', input.created ?? 144);
+        async function notification(subject: string, hoursAgo: number, accepted: boolean) {
+          await db.execute(sql`
+            INSERT INTO customer_notifications (id, tenant_id, customer_id, bot_instance_id, kind,
+              subject_id, state, resolved_at, created_at)
+            VALUES (${randomUUID()}, ${tenant.tenantId}, ${customer}, ${bot}, 'TICKET_REPLY', ${subject},
+              ${accepted ? 'DELIVERED' : 'PENDING'}, ${accepted ? date(hoursAgo - 0.1) : null}::timestamptz,
+              ${date(hoursAgo)}::timestamptz)`);
+        }
+        async function aiReply(
+          hoursAgo: number,
+          accepted: boolean,
+          clarifying = false,
+          observedClear = false,
+          trigger = latestTrigger,
+        ) {
+          const subject = await message('AI', hoursAgo, undefined, observedClear);
+          await db.execute(sql`
+            INSERT INTO support_ai_ticket_jobs (id, tenant_id, ticket_id, trigger_message_id,
+              reply_message_id, idempotency_key, state, outcome, decision, due_at, created_at)
+            VALUES (${randomUUID()}, ${tenant.tenantId}, ${id}, ${trigger}, ${subject}, ${key('job')},
+              'DONE', ${clarifying ? 'sent_clarifying' : 'sent'},
+              ${clarifying ? 'ASK_CLARIFYING_QUESTION' : 'REPLY'}, ${date(hoursAgo)}, ${date(hoursAgo)})
+          `);
+          await notification(subject, hoursAgo, accepted);
+        }
+        return { id, customer, message, aiReply, notification };
+      };
+      const confirmed = await makeTicket({ closed: 130, signal: 'CUSTOMER_CONFIRMED' });
+      await confirmed.aiReply(140, true);
+      await confirmed.message('CUSTOMER', 132);
+      const confirmedThenThanked = await makeTicket({ last: 131 });
+      await confirmedThenThanked.aiReply(140, true);
+      await confirmedThenThanked.message('CUSTOMER', 132, undefined, true, 'CONFIRMED_RESOLUTION');
+      await confirmedThenThanked.message('CUSTOMER', 131, undefined, true, 'ACKNOWLEDGEMENT');
+      const human = await makeTicket({ closed: 130, signal: 'CUSTOMER_CONFIRMED' });
+      await human.message('ADMIN', 140);
+      await human.message('CUSTOMER', 132);
+      const thanked = await makeTicket({ closed: 130, signal: 'POSITIVE_FEEDBACK' });
+      await thanked.aiReply(140, true);
+      await thanked.message('CUSTOMER', 132);
+      const silent = await makeTicket({ closed: 130 });
+      await silent.message('CUSTOMER', 143);
+      await silent.aiReply(133, true, false, true);
+      const lateAcceptance = await makeTicket({ last: 132.95 });
+      await lateAcceptance.aiReply(133, true, false, true);
+      await lateAcceptance.message('CUSTOMER', 132.95, undefined, false, 'ACTIONABLE');
+      const conflictingStaffReply = await makeTicket({ last: 130 });
+      const conflictReply = await conflictingStaffReply.message('ADMIN', 140);
+      await conflictingStaffReply.notification(conflictReply, 140, true);
+      await conflictingStaffReply.message('CUSTOMER', 136, undefined, false, 'ACTIONABLE');
+      await conflictingStaffReply.message('CUSTOMER', 135, undefined, true, 'CONFIRMED_RESOLUTION');
+      await conflictingStaffReply.message('SYSTEM', 134, 'CLOSED_BY_CUSTOMER');
+      await conflictingStaffReply.message('SYSTEM', 130, 'REOPENED_BY_CUSTOMER');
+      await conflictingStaffReply.message('CUSTOMER', 130);
+      const manual = await makeTicket({ closed: 130 });
+      await manual.message('CUSTOMER', 143);
+      await manual.message('SYSTEM', 130, 'CLOSED_BY_SUPPORT');
+      const unanswered = await makeTicket();
+      await unanswered.message('CUSTOMER', 132);
+      await unanswered.aiReply(131, false);
+      const reopened = await makeTicket({ closed: 130, signal: 'CUSTOMER_CONFIRMED' });
+      await reopened.aiReply(133, true);
+      // Outside the report's cohort, inside the original ticket's observation window.
+      await makeTicket({
+        created: 100,
+        last: 100,
+        customer: reopened.customer,
+        previous: reopened.id,
+      });
+      const recent = await makeTicket({ last: 12 });
+      await recent.message('CUSTOMER', 12);
+      const unverified = await makeTicket({ closed: 130, signal: 'CUSTOMER_CONFIRMED' });
+      await unverified.message('CUSTOMER', 132);
+      await unverified.aiReply(140, false);
+      const reopenedByStaff = await makeTicket({ closed: 98, last: 98 });
+      await reopenedByStaff.message('CUSTOMER', 143);
+      await reopenedByStaff.message('SYSTEM', 137, 'CLOSED_BY_SUPPORT');
+      await reopenedByStaff.message('SYSTEM', 120, 'REOPENED_BY_SUPPORT');
+      await reopenedByStaff.message('CUSTOMER', 110);
+      await reopenedByStaff.message('ADMIN', 104);
+      await reopenedByStaff.message('SYSTEM', 98, 'CLOSED_BY_SUPPORT');
+      const reopenedByCustomer = await makeTicket({ closed: 98, last: 98 });
+      await reopenedByCustomer.aiReply(140, true);
+      await reopenedByCustomer.message('CUSTOMER', 136, undefined, true, 'CONFIRMED_RESOLUTION');
+      await reopenedByCustomer.message('SYSTEM', 134, 'CLOSED_BY_CUSTOMER');
+      await reopenedByCustomer.message('SYSTEM', 120, 'REOPENED_BY_CUSTOMER');
+      await reopenedByCustomer.message('CUSTOMER', 110);
+      await reopenedByCustomer.message('ADMIN', 104);
+      await reopenedByCustomer.message('SYSTEM', 98, 'CLOSED_BY_SUPPORT');
+      const staffConfirmation = await makeTicket({ closed: 98, last: 98 });
+      const staffReply = await staffConfirmation.message('ADMIN', 140);
+      await staffConfirmation.notification(staffReply, 140, true);
+      await staffConfirmation.message('CUSTOMER', 136, undefined, true, 'CONFIRMED_RESOLUTION');
+      await staffConfirmation.message('CUSTOMER', 135, undefined, true, 'ACKNOWLEDGEMENT');
+      await staffConfirmation.message('SYSTEM', 134, 'CLOSED_BY_CUSTOMER');
+      await staffConfirmation.message('SYSTEM', 120, 'REOPENED_BY_CUSTOMER');
+      await staffConfirmation.message('CUSTOMER', 110);
+      await staffConfirmation.message('ADMIN', 104);
+      await staffConfirmation.message('SYSTEM', 98, 'CLOSED_BY_SUPPORT');
+      const withdrawn = await makeTicket({ last: 120 });
+      await withdrawn.aiReply(140, true);
+      await withdrawn.message('CUSTOMER', 136, undefined, true, 'CONFIRMED_RESOLUTION');
+      await withdrawn.message('CUSTOMER', 135, undefined, false, 'ACTIONABLE');
+      await withdrawn.message('SYSTEM', 134, 'CLOSED_BY_CUSTOMER');
+      await withdrawn.message('SYSTEM', 120, 'REOPENED_BY_CUSTOMER');
+      await withdrawn.message('CUSTOMER', 120);
+      const clarifying = await makeTicket({ closed: 130, signal: 'CUSTOMER_CONFIRMED' });
+      await clarifying.aiReply(140, true, true);
+      await clarifying.message('CUSTOMER', 132);
+      await makeTicket({ tenant: tenantB, closed: 130, signal: 'POSITIVE_FEEDBACK' });
+
+      const reportReader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+      const window = { start: new Date(date(146)), end: new Date(date(130)) };
+      const returnText = 'همون مشکل دوباره برگشت';
+      const nativeReturn = await makeTicket({ last: 36, openStatus: 'WAITING_FOR_CUSTOMER' });
+      const staleTrigger = await nativeReturn.message('CUSTOMER', 69);
+      await nativeReturn.message('CUSTOMER', 68);
+      await nativeReturn.aiReply(67, true, false, false, staleTrigger);
+      await nativeReturn.message('CUSTOMER', 66, undefined, true, 'CONFIRMED_RESOLUTION');
+      await nativeReturn.message(
+        'CUSTOMER',
+        65,
+        undefined,
+        false,
+        'UNCERTAIN',
+        SAME_ISSUE_RETURN_RULE,
+      );
+      await nativeReturn.aiReply(64.5, true);
+      await nativeReturn.message('CUSTOMER', 64, undefined, true, 'CONFIRMED_RESOLUTION');
+      await nativeReturn.message('CUSTOMER', 63, undefined, true, 'ACTIONABLE');
+      await nativeReturn.message(
+        'CUSTOMER',
+        62,
+        undefined,
+        false,
+        'UNCERTAIN',
+        SAME_ISSUE_RETURN_RULE,
+      );
+      expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
+        outcome: 'REOPENED',
+        count: 4,
+      });
+      // Earlier invalid markers must not hide a later verified return.
+      await nativeReturn.aiReply(38, true);
+      await nativeReturn.message('CUSTOMER', 36, undefined, true, 'CONFIRMED_RESOLUTION');
+      const posted = await ctx.container.tickets.replyByCustomer(tenantA, system(), {
+        customerId: nativeReturn.customer as UserId,
+        botInstanceId: BOT as BotInstanceId,
+        ticketId: nativeReturn.id,
+        text: returnText,
+        file: null,
+        idempotencyKey: key('explicit-return'),
+      });
+      expect(posted.ticket.status).toBe('WAITING_FOR_SUPPORT');
+      expect(
+        (
+          await db.execute(
+            sql`SELECT intent_rule FROM ticket_messages WHERE id = ${posted.message.id}`,
+          )
+        ).rows,
+      ).toEqual([{ intent_rule: SAME_ISSUE_RETURN_RULE }]);
+
+      expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
+        outcome: 'REOPENED',
+        count: 5,
+      });
+      const crossChannel = await makeTicket({ closed: 36, last: 36 });
+      await crossChannel.message('CUSTOMER', 42);
+      await crossChannel.message('SYSTEM', 36, 'CLOSED_BY_SUPPORT');
+      const chatId = String(customerNumber);
+      const conversationId = await customerWrites(chatId, new Date(date(145)));
+      await db.execute(
+        sql`UPDATE business_conversations SET control_epoch = 1 WHERE id = ${conversationId}`,
+      );
+      await record(message(chatId, { sentAt: new Date(date(25)), text: returnText }));
+      // Account identity alone does not establish that the Ticket and Business conversation
+      // handled the same issue. The native escalation relationship is required.
+      expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
+        outcome: 'REOPENED',
+        count: 5,
+      });
+      const escalationId = randomUUID();
+      await db.execute(sql`
+        INSERT INTO business_conversation_escalations
+          (id, tenant_id, conversation_id, control_epoch, reason, ticket_id, ticket_outcome, created_at)
+        VALUES (${escalationId}, ${tenantA.tenantId}, ${conversationId}, 1,
+                'HANDOFF_TOPIC', ${crossChannel.id}, 'LINKED', ${date(144)}::timestamptz)`);
+      expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
+        outcome: 'REOPENED',
+        count: 5,
+      });
+      // A linked existing ticket may concern any issue. A Business-created ticket supplies
+      // the native issue relationship.
+      await db.execute(sql`
+        UPDATE tickets SET origin = 'BUSINESS_CHAT',
+          opening_key = ${`business-conversation:${conversationId}:escalation:1`}
+        WHERE id = ${crossChannel.id}`);
+      await db.execute(sql`
+        UPDATE business_conversation_escalations SET ticket_outcome = 'CREATED' WHERE id = ${escalationId}`);
+      expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
+        outcome: 'REOPENED',
+        count: 6,
+      });
+      // A delivered Business answer between the escalation and the return could refer to a
+      // different issue. It makes the older Ticket attribution ambiguous.
+      const outboundId = randomUUID();
+      await db.execute(sql`
+        INSERT INTO business_outbound_messages
+          (id, tenant_id, conversation_id, origin, control_epoch, idempotency_key, request_hash,
+           state, body, telegram_message_id, resolved_at, created_at, created_by_admin_id)
+        VALUES (${outboundId}, ${tenantA.tenantId}, ${conversationId}, 'OPERATOR', 1,
+                ${key('intervening-reply')}, 'synthetic-hash', 'DELIVERED', 'موضوع دیگری', 1234,
+                ${date(30)}::timestamptz, ${date(31)}::timestamptz, ${owner.id})`);
+      expect((await reportReader.read(tenantA, window)).ticketOutcomes?.counts).toContainEqual({
+        outcome: 'REOPENED',
+        count: 5,
+      });
+      await db.execute(sql`DELETE FROM business_outbound_messages WHERE id = ${outboundId}`);
+      // A newer handoff to a different subject also makes that attribution ambiguous.
+      await escalation(tenantA.tenantId, conversationId, 2, new Date(date(27)));
+      const report = await new DrizzleSupportAnalyticsReader(db).read(tenantA, {
+        start: new Date(date(146)),
+        end: new Date(date(130)),
+      });
+      expect(report.ticketOutcomes?.eligible).toBe(19);
+      expect(report.ticketOutcomes?.observationHours).toBe(72);
+      expect(
+        Object.fromEntries(report.ticketOutcomes!.counts.map((row) => [row.outcome, row.count])),
+      ).toEqual({
+        CONFIRMED_RESOLVED_AI: 2,
+        CONFIRMED_RESOLVED_HUMAN: 1,
+        POSITIVE_FEEDBACK_ONLY: 1,
+        INFERRED_RESOLVED: 1,
+        HUMAN_RESOLVED: 2,
+        UNRESOLVED: 4,
+        REOPENED: 5,
+        NOT_YET_MATURE: 1,
+        UNCLASSIFIED: 2,
+      });
+    });
+
+    it('measures queue and outbound latency only from compatible owned job evidence', async () => {
+      const db = ctx.container.database.db;
+      const a = await conversationIn(SEED_IDS.tenantA, SEED_IDS.botA1);
+      const b = await conversationIn(SEED_IDS.tenantB, SEED_IDS.botB1);
+      const stamp = (at: Date, ms: number) => new Date(at.getTime() + ms).toISOString();
+      const timedJob = async (
+        tenantId: string,
+        conversationId: string,
+        at: Date,
+        claimMs: number,
+        outboundState: 'DELIVERED' | 'PENDING',
+        acceptMs: number,
+      ) => {
+        const outboundId = randomUUID();
+        await db.execute(sql`
+          INSERT INTO business_outbound_messages
+            (id, tenant_id, conversation_id, origin, body, control_epoch, idempotency_key,
+             request_hash, state, resolved_at, telegram_message_id)
+          VALUES (${outboundId}, ${tenantId}, ${conversationId}, 'AUTO', 'Synthetic test reply', 1,
+                  ${key('outbound')}, 'test-hash', ${outboundState},
+                  ${outboundState === 'DELIVERED' ? stamp(at, 2000 + acceptMs) : null}::timestamptz,
+                  ${outboundState === 'DELIVERED' ? 123 : null})`);
+        await db.execute(sql`
+          INSERT INTO support_ai_jobs
+            (id, tenant_id, kind, conversation_id, idempotency_key, state, decision,
+             sent_outbound_id, trigger_telegram_message_id, trigger_content_version,
+             control_epoch, due_at, first_claimed_at, ready_at, outcome, created_at)
+          VALUES (${randomUUID()}, ${tenantId}, 'AUTO_DECISION', ${conversationId}, ${key('job')},
+                  'SENT', 'REPLY', ${outboundId}, 1, 1, 1, ${stamp(at, 1000)}::timestamptz,
+                  ${stamp(at, 1000 + claimMs)}::timestamptz, ${stamp(at, 2000)}::timestamptz,
+                  'sent', ${at.toISOString()}::timestamptz)`);
+      };
+      await timedJob(SEED_IDS.tenantA, a, start, 100, 'DELIVERED', 50);
+      await timedJob(SEED_IDS.tenantA, a, inside, 300, 'DELIVERED', 150);
+      await timedJob(SEED_IDS.tenantA, a, inside, -30, 'PENDING', 0);
+      // The job entered the cohort before the cutoff. Claim and delivered evidence arrived later.
+      await timedJob(SEED_IDS.tenantA, a, new Date(end.getTime() - 1), 200, 'DELIVERED', 100);
+      await timedJob(SEED_IDS.tenantA, a, end, 800, 'DELIVERED', 800);
+      await timedJob(SEED_IDS.tenantB, b, inside, 900, 'DELIVERED', 900);
+
+      const reader = new DrizzleSupportAnalyticsReader(db);
+      expect((await reader.read(tenantA, { start, end })).businessLatency).toEqual({
+        queue: { eligible: 4, measured: 3, p50Ms: 200, p95Ms: 290 },
+        outbound: { eligible: 4, measured: 3, p50Ms: 100, p95Ms: 145 },
+      });
+    });
+
     async function candidate(tenantId: string, conversationId: string, state: string, at: Date) {
       const title = `درس ${randomUUID()}`;
       await ctx.container.database.db.execute(sql`
@@ -614,6 +1175,194 @@ describe('TB10 — support polish against the database', () => {
       await article(tenantId, 'DRAFT', true);
     }
 
+    it('counts only retained satisfaction prompts actually delivered by the exact owned Business job', async () => {
+      const owned = await conversationIn(SEED_IDS.tenantA, SEED_IDS.botA1);
+      const foreign = await conversationIn(SEED_IDS.tenantB, SEED_IDS.botB1);
+      let messageId = 100;
+      async function sentPrompt(
+        tenantId: string,
+        threadId: string,
+        {
+          feedback,
+          delivered = true,
+          correctButtons = true,
+          epoch = 1,
+          date = inside,
+          accepted = date,
+          outcome = 'sent',
+        }: {
+          feedback: 'UP' | 'DOWN' | null;
+          delivered?: boolean;
+          correctButtons?: boolean;
+          epoch?: number;
+          date?: Date;
+          accepted?: Date;
+          outcome?: 'sent' | 'sent_payment_delivered';
+        },
+      ) {
+        const outbound = randomUUID();
+        const buttonsFor = correctButtons ? outbound : randomUUID();
+        const buttons = JSON.stringify([
+          [
+            { label: 'بله', url: null, callbackData: supportAiCallbackData('yes', buttonsFor) },
+            { label: 'خیر', url: null, callbackData: supportAiCallbackData('no', buttonsFor) },
+          ],
+        ]);
+        await ctx.container.database.db.execute(sql`
+          INSERT INTO business_outbound_messages
+            (id, tenant_id, conversation_id, origin, control_epoch, idempotency_key, request_hash,
+             state, body, buttons, feedback, telegram_message_id, resolved_at, created_at)
+          VALUES (${outbound}, ${tenantId}, ${threadId}, 'AUTO', ${epoch}, ${randomUUID()}, ${randomUUID()},
+                  ${delivered ? 'DELIVERED' : 'PENDING'}, 'fixture answer', ${buttons}::jsonb, ${feedback},
+                  ${delivered ? messageId++ : null}, ${delivered ? accepted.toISOString() : null}::timestamptz,
+                  ${date.toISOString()}::timestamptz)
+        `);
+        await ctx.container.database.db.execute(sql`
+          INSERT INTO support_ai_jobs
+            (id, tenant_id, conversation_id, kind, state, outcome, control_epoch, idempotency_key,
+             sent_outbound_id, created_at, ready_at, decision, trigger_telegram_message_id,
+             trigger_content_version, due_at)
+          VALUES (${randomUUID()}, ${tenantId}, ${threadId}, 'AUTO_DECISION', 'SENT', ${outcome}, 1,
+                  ${randomUUID()}, ${outbound}, ${date.toISOString()}::timestamptz, ${date.toISOString()}::timestamptz,
+                  'REPLY', 1, 1, ${date.toISOString()}::timestamptz)
+        `);
+      }
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP' });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'DOWN' });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: null });
+      await sentPrompt(SEED_IDS.tenantA, owned, {
+        feedback: 'UP',
+        outcome: 'sent_payment_delivered',
+        accepted: atEnd,
+      });
+      await sentPrompt(SEED_IDS.tenantA, owned, {
+        feedback: 'DOWN',
+        outcome: 'sent_payment_delivered',
+      });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: null, delivered: false });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP', correctButtons: false });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP', epoch: 2 });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP', date: atEnd });
+      await sentPrompt(SEED_IDS.tenantA, owned, { feedback: 'UP', date: before, accepted: inside });
+      await sentPrompt(SEED_IDS.tenantB, foreign, { feedback: 'DOWN' });
+      const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+      expect((await reader.read(tenantA, { start, end })).businessFeedback).toEqual({
+        offered: 5,
+        positive: 2,
+        negative: 2,
+      });
+      expect((await reader.read(tenantB, { start, end })).businessFeedback).toEqual({
+        offered: 1,
+        positive: 0,
+        negative: 1,
+      });
+    });
+
+    it('partitions matured Business sessions and reports only the priced subset of recorded calls', async () => {
+      const db = ctx.container.database.db;
+      const owned = await conversationIn(SEED_IDS.tenantA, SEED_IDS.botA1);
+      const foreign = await conversationIn(SEED_IDS.tenantB, SEED_IDS.botB1);
+      const price = randomUUID();
+      const articleId = randomUUID();
+      await db.execute(sql`
+        INSERT INTO support_ai_model_prices
+          (id, provider, model, effective_from, input_micros_per_million, output_micros_per_million)
+        VALUES (${price}, 'OPENAI', ${`synthetic-${price}`}, '2026-01-01', 1000, 1000)
+      `);
+      for (const [tenantId, conversation, cost] of [
+        [SEED_IDS.tenantA, owned, 40],
+        [SEED_IDS.tenantB, foreign, 200],
+      ] as const) {
+        const reply = randomUUID();
+        const when = inside.toISOString();
+        await db.execute(sql`
+          INSERT INTO business_messages (id, tenant_id, conversation_id, telegram_message_id, origin, kind, sent_at)
+          VALUES (${randomUUID()}, ${tenantId}, ${conversation}, 1, 'INBOUND', 'TEXT', ${when}::timestamptz),
+                 (${randomUUID()}, ${tenantId}, ${conversation}, 3, 'INBOUND', 'TEXT', ${when}::timestamptz + interval '4 days'),
+                 (${randomUUID()}, ${tenantId}, ${conversation}, 4, 'INBOUND', 'TEXT', ${when}::timestamptz + interval '30 days'),
+                 (${randomUUID()}, ${tenantId}, ${conversation}, 5, 'HUMAN', 'TEXT', ${when}::timestamptz + interval '30 days 1 hour');
+        `);
+        await db.execute(sql`
+          INSERT INTO business_outbound_messages
+            (id, tenant_id, conversation_id, origin, control_epoch, idempotency_key, request_hash,
+             state, body, telegram_message_id, resolved_at, created_at)
+          VALUES (${reply}, ${tenantId}, ${conversation}, 'AUTO', 1, ${randomUUID()}, ${randomUUID()},
+                  'DELIVERED', 'Synthetic answer', 2, ${when}::timestamptz + interval '1 minute', ${when}::timestamptz)
+        `);
+        await db.execute(sql`
+          INSERT INTO support_ai_jobs
+            (id, tenant_id, conversation_id, kind, state, outcome, control_epoch, idempotency_key,
+             sent_outbound_id, created_at, ready_at, decision, trigger_telegram_message_id,
+             trigger_content_version, due_at, knowledge_cited)
+          VALUES (${randomUUID()}, ${tenantId}, ${conversation}, 'AUTO_DECISION', 'SENT', 'sent', 1,
+                  ${randomUUID()}, ${reply}, ${when}::timestamptz, ${when}::timestamptz,
+                  'REPLY', 1, 1, ${when}::timestamptz,
+                  ${JSON.stringify([{ source: 'KNOWLEDGE', id: articleId, revision: 1 }])}::jsonb)
+        `);
+        await db.execute(sql`
+          INSERT INTO support_ai_runs
+            (id, tenant_id, operation, provider, model, attempt_index, latency_ms, outcome,
+             channel, technical_route, est_cost_micros, price_id, created_at)
+          VALUES (${randomUUID()}, ${tenantId}, 'AUTO_DECISION', 'OPENAI', 'synthetic', 0, 5, 'OK',
+                  'CHAT', true, ${cost}, ${price}, ${when}::timestamptz),
+                 (${randomUUID()}, ${tenantId}, 'AUTO_DECISION', 'OPENAI', 'synthetic', 0, 5, 'TIMEOUT',
+                  'CHAT', true, NULL, NULL, ${when}::timestamptz)
+        `);
+      }
+      const reader = new DrizzleSupportAnalyticsReader(ctx.applicationDatabase.db);
+      const measured = await reader.read(tenantA, { start, end });
+      expect(measured.businessOutcomes?.eligible).toBe(2);
+      expect(measured.businessOutcomes?.counts).toEqual(
+        expect.arrayContaining([
+          { outcome: 'UNCLASSIFIED', count: 1 },
+          { outcome: 'UNRESOLVED', count: 1 },
+          { outcome: 'CONFIRMED_RESOLVED_AI', count: 0 },
+        ]),
+      );
+      expect(measured.attemptCosts).toEqual([
+        {
+          channel: 'BUSINESS',
+          route: 'TECHNICAL',
+          recordedCalls: 2,
+          pricedCalls: 1,
+          pricedSubsetUsdMicros: '40',
+          totalEstimatedUsdMicros: null,
+        },
+      ]);
+      expect(
+        (await reader.read(tenantB, { start, end })).attemptCosts?.[0]?.pricedSubsetUsdMicros,
+      ).toBe('200');
+      const citedStart = new Date(inside.getTime() + 30_000).toISOString();
+      const cited = (revision: number) =>
+        withDatabaseScope(tenantA, () =>
+          ctx.applicationDatabase.db.transaction((tx) =>
+            readBusinessCohort(tx, tenantA.tenantId, citedStart, end.toISOString(), {
+              articleId,
+              revision,
+              before: false,
+            }),
+          ),
+        );
+      expect((await cited(1)).eligible).toBe(1);
+      expect((await cited(2)).eligible).toBe(0);
+      await db.execute(sql`
+        UPDATE business_outbound_messages SET feedback = 'UP', buttons = jsonb_build_array(
+          jsonb_build_array(jsonb_build_object('callbackData', ${`sai:${SUPPORT_AI_CALLBACK_ACTIONS.yes}:`} || id::text),
+                            jsonb_build_object('callbackData', ${`sai:${SUPPORT_AI_CALLBACK_ACTIONS.no}:`} || id::text)))
+        WHERE tenant_id = ${SEED_IDS.tenantA} AND conversation_id = ${owned}
+      `);
+      const count = async (outcome: string) =>
+        (await cited(1)).counts.find((row) => row.outcome === outcome)?.count;
+      expect(await count('POSITIVE_FEEDBACK_ONLY')).toBe(1);
+      await db.execute(sql`
+        INSERT INTO business_messages (id, tenant_id, conversation_id, telegram_message_id, origin, kind, sent_at)
+        VALUES (${randomUUID()}, ${SEED_IDS.tenantA}, ${owned}, 11, 'INBOUND', 'TEXT', ${inside.toISOString()}::timestamptz - interval '10 hours'),
+               (${randomUUID()}, ${SEED_IDS.tenantA}, ${owned}, 12, 'INBOUND', 'TEXT', ${inside.toISOString()}::timestamptz - interval '5 hours');
+      `);
+      expect(await count('POSITIVE_FEEDBACK_ONLY')).toBe(0);
+      expect(await count('UNCLASSIFIED')).toBe(1);
+    });
+
     it('counts each figure in [start, end), tenant by tenant', async () => {
       await seedTenant(SEED_IDS.tenantA, SEED_IDS.botA1);
       await seedTenant(SEED_IDS.tenantB, SEED_IDS.botB1);
@@ -627,6 +1376,10 @@ describe('TB10 — support polish against the database', () => {
       const conversations = Object.fromEntries(facts.conversations.map((r) => [r.state, r.count]));
       expect(conversations).toEqual({ HANDOFF_REQUIRED: 1, AI_ACTIVE: 1 });
       expect(facts.handoffs).toEqual([{ reason: 'LOW_CONFIDENCE', count: 2 }]);
+      expect(facts.businessLatency).toEqual({
+        queue: { eligible: 4, measured: 0, p50Ms: null, p95Ms: null },
+        outbound: { eligible: 1, measured: 0, p50Ms: null, p95Ms: null },
+      });
 
       const jobs = (kind: string) =>
         facts.jobs

@@ -67,6 +67,7 @@ const errorSchema = z.object({
 
 export class GeminiAdapter implements SupportAiAdapter {
   readonly provider = 'GOOGLE' as const;
+  readonly connectionTestKind = 'MODEL_LOOKUP' as const;
   readonly capabilities = {
     structuredOutput: true,
     vision: true,
@@ -82,6 +83,7 @@ export class GeminiAdapter implements SupportAiAdapter {
   async generate(
     credential: SupportAiCredential,
     request: SupportAiRequest,
+    signal?: AbortSignal,
   ): Promise<SupportAiOutcome> {
     const model = encodeURIComponent(request.model);
     const result = await aiHttpRequest(
@@ -90,6 +92,7 @@ export class GeminiAdapter implements SupportAiAdapter {
         url: `${BASE_URL}/models/${model}:generateContent`,
         headers: { 'x-goog-api-key': credential.apiKey },
         timeoutMs: request.timeoutMs,
+        ...(signal === undefined ? {} : { signal }),
         body: {
           systemInstruction: { parts: [{ text: request.system }] },
           contents: request.messages.map((message) => ({
@@ -118,6 +121,7 @@ export class GeminiAdapter implements SupportAiAdapter {
     credential: SupportAiCredential,
     model: string,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<SupportAiOutcome> {
     const result = await aiHttpRequest(
       {
@@ -125,6 +129,7 @@ export class GeminiAdapter implements SupportAiAdapter {
         url: `${BASE_URL}/models/${encodeURIComponent(model)}`,
         headers: { 'x-goog-api-key': credential.apiKey },
         timeoutMs,
+        ...(signal === undefined ? {} : { signal }),
       },
       this.options.fetch,
     );
@@ -250,7 +255,13 @@ function readResponse(result: AiHttpResult, model: string, now: number): Support
       detail: failureDetail('not_json', status),
     };
   }
-  return { outcome: 'OK', output, usage, model: data?.modelVersion ?? model };
+  return {
+    outcome: 'OK',
+    output,
+    usage,
+    model: data?.modelVersion ?? model,
+    ...(data?.modelVersion === undefined ? { billingModelUnverified: true as const } : {}),
+  };
 }
 
 function readError(

@@ -37,7 +37,10 @@ import {
   businessMessages,
   businessOutboundMessages,
   customers,
+  tickets,
+  supportAiImageAttempts,
   telegramBusinessConnections,
+  tenants,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -58,6 +61,7 @@ import type {
 } from '../application/ports.js';
 import type { BusinessPhotoReference } from '../domain/telegram-business.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import { hasOpenCustomerCommerce } from '../../support-context/infrastructure/customer-commerce-evidence.js';
 
 /**
  * TB2 persistence: conversations, the bounded transcript and the outbound lane, plus the one
@@ -486,7 +490,8 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
     tx: unknown,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
-    const inserted = await executorOf(this.db, tx)
+    const executor = executorOf(this.db, tx);
+    const inserted = await executor
       .insert(businessMessages)
       .values({
         id: row.id,
@@ -500,6 +505,7 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
         photoFileUniqueId: row.photo?.fileUniqueId ?? null,
         photoFileSize: row.photo?.fileSize ?? null,
         sentAt: row.sentAt,
+        editedAt: row.editedAt ?? null,
         createdAt: row.now,
       })
       .onConflictDoNothing({
@@ -507,6 +513,88 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
       })
       .returning({ id: businessMessages.id });
     return inserted.length > 0;
+  }
+
+  async stampAnalyticsControlEpoch(
+    scope: ScopeContext,
+    conversationId: string,
+    telegramMessageId: number,
+    evidence: { readonly explicitlyConfirmed: boolean; readonly explicitlySameIssue: boolean },
+    tx: unknown,
+  ): Promise<void> {
+    const tenantId = requireTenantId(scope);
+    await executorOf(this.db, tx)
+      .update(businessMessages)
+      .set({
+        analyticsControlEpoch: sql`${businessConversations.controlEpoch}`,
+        analyticsTextConfirmation: evidence.explicitlyConfirmed
+          ? sql`CASE WHEN ${businessConversations.customerId} IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM ${tickets} WHERE ${tickets.tenantId} = ${tenantId}
+                AND ${tickets.customerId} = ${businessConversations.customerId}
+                AND ${tickets.status} <> 'CLOSED'
+            )
+            AND NOT ${hasOpenCustomerCommerce(tenantId, businessConversations.customerId)} THEN TRUE END`
+          : null,
+        analyticsSameIssueReturn: evidence.explicitlySameIssue ? true : null,
+      })
+      .from(businessConversations)
+      .where(
+        and(
+          eq(businessMessages.tenantId, tenantId),
+          eq(businessMessages.conversationId, conversationId),
+          eq(businessMessages.telegramMessageId, telegramMessageId),
+          inArray(businessMessages.origin, ['INBOUND', 'HUMAN']),
+          isNull(businessMessages.analyticsControlEpoch),
+          eq(businessConversations.tenantId, businessMessages.tenantId),
+          eq(businessConversations.id, businessMessages.conversationId),
+        ),
+      );
+  }
+
+  async markPhotoIngress(
+    scope: ScopeContext,
+    conversationId: string,
+    telegramMessageId: number,
+    tx: unknown,
+  ): Promise<void> {
+    const tenantId = requireTenantId(scope);
+    const executor = executorOf(this.db, tx);
+    await executor.insert(supportAiImageAttempts).select(
+      executor
+        .select({
+          tenantId: businessConversations.tenantId,
+          messageId: businessMessages.id,
+          controlEpoch: businessConversations.controlEpoch,
+          attempts: sql<number>`0::integer`.as('attempts'),
+        })
+        .from(businessConversations)
+        .innerJoin(tenants, eq(tenants.id, businessConversations.tenantId))
+        .innerJoin(
+          businessMessages,
+          and(
+            eq(businessMessages.tenantId, tenantId),
+            eq(businessMessages.conversationId, businessConversations.id),
+            eq(businessMessages.telegramMessageId, telegramMessageId),
+            eq(businessMessages.origin, 'INBOUND'),
+            eq(businessMessages.kind, 'PHOTO'),
+            isNotNull(businessMessages.photoFileId),
+            isNull(businessMessages.deletedAt),
+            isNull(businessMessages.textPurgedAt),
+            isNull(businessMessages.editedAt),
+          ),
+        )
+        .where(
+          and(
+            eq(businessConversations.tenantId, tenantId),
+            eq(businessConversations.id, conversationId),
+            eq(businessConversations.state, 'AI_ACTIVE'),
+            isNotNull(businessConversations.customerId),
+            // Hosted restore and activation move the local tenant timestamp.
+            or(ne(tenants.kind, 'HOSTED'), lt(tenants.updatedAt, businessMessages.sentAt)),
+          ),
+        ),
+    );
   }
 
   async applyEdit(
@@ -522,6 +610,8 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
         text: sql`CASE WHEN ${businessMessages.textPurgedAt} IS NULL THEN ${input.text}::text ELSE NULL END`,
         contentVersion: sql`${businessMessages.contentVersion} + 1`,
         editedAt: input.editedAt,
+        analyticsTextConfirmation: null,
+        analyticsSameIssueReturn: null,
         // TB6: an edit can replace a photo's media; only a PHOTO row ever holds a reference, and
         // a row retention already purged gets none back — the reference is the customer's
         // content exactly as the text is (PR #201 review, S2).
@@ -651,7 +741,11 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
 
   async photoReference(
     scope: ScopeContext,
-    input: { readonly conversationId: string; readonly messageId: string },
+    input: {
+      readonly conversationId: string;
+      readonly messageId: string;
+      readonly contentVersion?: number;
+    },
   ): Promise<BusinessPhotoReference | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await this.db
@@ -667,6 +761,10 @@ export class DrizzleBusinessMessageRepository implements BusinessMessageReposito
           eq(businessMessages.conversationId, input.conversationId),
           eq(businessMessages.id, input.messageId),
           eq(businessMessages.kind, 'PHOTO'),
+          eq(businessMessages.origin, 'INBOUND'),
+          input.contentVersion === undefined
+            ? undefined
+            : eq(businessMessages.contentVersion, input.contentVersion),
           isNull(businessMessages.deletedAt),
         ),
       )
@@ -794,11 +892,12 @@ export class DrizzleBusinessOutboundRepository implements BusinessOutboundReposi
     feedback: BusinessOutboundFeedback,
     now: Date,
     tx: unknown,
+    resolutionEvidence = false,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await executorOf(this.db, tx)
       .update(businessOutboundMessages)
-      .set({ feedback, updatedAt: now })
+      .set({ feedback, feedbackAt: resolutionEvidence ? now : null, updatedAt: now })
       .where(
         and(
           eq(businessOutboundMessages.tenantId, tenantId),
@@ -1069,6 +1168,38 @@ export class DrizzleBusinessOutboundRepository implements BusinessOutboundReposi
     now: Date,
     tx: unknown,
   ): Promise<number> {
+    return this.supersedePending(
+      scope,
+      conversationId,
+      now,
+      tx,
+      lt(businessOutboundMessages.controlEpoch, epoch),
+    );
+  }
+
+  /** A change of linked customer invalidates Assist text queued for the previous customer. */
+  async supersedePendingAssist(
+    scope: ScopeContext,
+    conversationId: string,
+    now: Date,
+    tx: unknown,
+  ): Promise<number> {
+    return this.supersedePending(
+      scope,
+      conversationId,
+      now,
+      tx,
+      eq(businessOutboundMessages.origin, 'ASSIST'),
+    );
+  }
+
+  private async supersedePending(
+    scope: ScopeContext,
+    conversationId: string,
+    now: Date,
+    tx: unknown,
+    predicate: SQL,
+  ): Promise<number> {
     const tenantId = requireTenantId(scope);
     const rows = await executorOf(this.db, tx)
       .update(businessOutboundMessages)
@@ -1085,7 +1216,7 @@ export class DrizzleBusinessOutboundRepository implements BusinessOutboundReposi
           eq(businessOutboundMessages.conversationId, conversationId),
           eq(businessOutboundMessages.state, 'PENDING'),
           isNull(businessOutboundMessages.sendStartedAt),
-          lt(businessOutboundMessages.controlEpoch, epoch),
+          predicate,
         ),
       )
       .returning({ id: businessOutboundMessages.id });

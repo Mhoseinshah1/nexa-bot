@@ -20,6 +20,7 @@ import type {
   UserId,
   SourceSurface,
 } from '@nexa/contracts';
+import type { NativeTicketReplyClassification } from './same-issue-return.js';
 
 /**
  * The ports the ticket module owns (WP-A7, `docs/wp-a7-tickets-audit.md`).
@@ -220,7 +221,7 @@ export interface TicketMessageInsert {
   readonly authorAdminId: AdminId | null;
   readonly body: string | null;
   readonly systemEvent: TicketSystemEvent | null;
-  readonly intent?: { readonly intent: TicketReplyIntent; readonly lexiconVersion: number };
+  readonly intent?: NativeTicketReplyClassification;
   readonly routing?: {
     readonly alertSuppressed: boolean;
     readonly evidenceOpen: readonly string[];
@@ -365,6 +366,13 @@ export interface TicketRepository {
     ticketId: TicketId,
     tx: unknown,
   ): Promise<readonly TicketMessageRecord[]>;
+  hasAcceptedAiReply(
+    scope: TenantContext,
+    ticket: TicketRecord,
+    reply: TicketMessageRecord,
+    before: Date,
+    tx: unknown,
+  ): Promise<boolean>;
   countMessages(scope: TenantContext, ticketId: TicketId, tx: unknown): Promise<number>;
   /**
    * Every message, oldest first, with its author and delivery state — or, given `only`, that
@@ -483,10 +491,12 @@ export interface TicketCategoryRepository {
 }
 
 /**
- * Whether a service, order or payment is this customer's own — the one question linking
- * context asks. A narrow reader, so the ticket module cannot reach anything else about them.
+ * Scoped ownership and financial facts used by Ticket mutations. The port provides proof
+ * without exposing payment details.
  */
 export interface TicketContextReader {
+  /** Whether scoped commerce still needs investigation before attributing a return. */
+  hasOpenCommerceWork(scope: TenantContext, customerId: UserId, tx: unknown): Promise<boolean>;
   /** A verified scoped purchase delivery with no active review or refund. */
   hasDeliveredPurchase(scope: TenantContext, ticket: TicketRecord, tx: unknown): Promise<boolean>;
   ownerOf(

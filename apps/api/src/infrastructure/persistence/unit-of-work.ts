@@ -44,7 +44,11 @@ export class DrizzleUnitOfWork implements UnitOfWork<TransactionScope> {
     private readonly gate: InstallationWriteGate,
   ) {}
 
-  async run<T>(scope: ScopeContext, fn: (tx: TransactionScope) => Promise<T>): Promise<T> {
+  async run<T>(
+    scope: ScopeContext,
+    fn: (tx: TransactionScope) => Promise<T>,
+    options?: { readonly isolationLevel: 'repeatable read' },
+  ): Promise<T> {
     // Marked, so a network sink can refuse. See `transaction-boundary.ts`: the
     // no-network-inside-a-transaction rule was documented in four places and
     // enforced in none, and the outbox relay runs consumers inside its claim
@@ -73,7 +77,7 @@ export class DrizzleUnitOfWork implements UnitOfWork<TransactionScope> {
            */
           await assertInstallationWritable(this.gate, scope, { tx, scope });
           return fn({ tx, scope });
-        }),
+        }, options),
       ),
     );
   }

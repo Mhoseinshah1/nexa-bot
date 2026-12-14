@@ -1,4 +1,4 @@
-import { desc } from 'drizzle-orm';
+import { desc, sql } from 'drizzle-orm';
 import type { ScopeContext, SupportAiPricePut, SupportAiPriceView } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import {
@@ -31,48 +31,53 @@ export class DrizzleSupportAiPriceRepository {
     command: SupportAiPricePut,
   ): Promise<SupportAiPriceView | null> {
     const { provider, model, rates, imageInputTokens, audioMicrosPerMinute, longPrompt } = command;
-    const [row] = await withSystemScopeIn(tx.tx, 'append reviewed support AI price version', () =>
-      tx.tx
-        .insert(supportAiModelPrices)
-        .values({
-          id,
-          provider,
-          model,
-          effectiveFrom,
-          imageInputTokens,
-          inputMicrosPerMillion: BigInt(rates.inputMicrosPerMillion),
-          outputMicrosPerMillion: BigInt(rates.outputMicrosPerMillion),
-          cachedInputMicrosPerMillion: asMicros(rates.cachedInputMicrosPerMillion),
-          cacheWriteMicrosPerMillion: asMicros(rates.cacheWriteMicrosPerMillion),
-          cacheWriteFiveMinuteMicrosPerMillion: asMicros(
-            rates.cacheWriteFiveMinuteMicrosPerMillion,
-          ),
-          cacheWriteOneHourMicrosPerMillion: asMicros(rates.cacheWriteOneHourMicrosPerMillion),
-          audioMicrosPerMinute: asMicros(audioMicrosPerMinute),
-          longPromptThreshold: longPrompt?.thresholdTokens ?? null,
-          longInputMicrosPerMillion: asMicros(longPrompt?.rates.inputMicrosPerMillion ?? null),
-          longOutputMicrosPerMillion: asMicros(longPrompt?.rates.outputMicrosPerMillion ?? null),
-          longCachedInputMicrosPerMillion: asMicros(
-            longPrompt?.rates.cachedInputMicrosPerMillion ?? null,
-          ),
-          longCacheWriteMicrosPerMillion: asMicros(
-            longPrompt?.rates.cacheWriteMicrosPerMillion ?? null,
-          ),
-          longCacheWriteFiveMinuteMicrosPerMillion: asMicros(
-            longPrompt?.rates.cacheWriteFiveMinuteMicrosPerMillion ?? null,
-          ),
-          longCacheWriteOneHourMicrosPerMillion: asMicros(
-            longPrompt?.rates.cacheWriteOneHourMicrosPerMillion ?? null,
-          ),
-        })
-        .onConflictDoNothing({
-          target: [
-            supportAiModelPrices.provider,
-            supportAiModelPrices.model,
-            supportAiModelPrices.effectiveFrom,
-          ],
-        })
-        .returning(),
+    const [row] = await withSystemScopeIn(
+      tx.tx,
+      'append reviewed support AI price version',
+      async () => {
+        await tx.tx.execute(sql`SELECT set_config('nexa.reviewed_ai_price_id', ${id}, true)`);
+        return tx.tx
+          .insert(supportAiModelPrices)
+          .values({
+            id,
+            provider,
+            model,
+            effectiveFrom,
+            imageInputTokens,
+            inputMicrosPerMillion: BigInt(rates.inputMicrosPerMillion),
+            outputMicrosPerMillion: BigInt(rates.outputMicrosPerMillion),
+            cachedInputMicrosPerMillion: asMicros(rates.cachedInputMicrosPerMillion),
+            cacheWriteMicrosPerMillion: asMicros(rates.cacheWriteMicrosPerMillion),
+            cacheWriteFiveMinuteMicrosPerMillion: asMicros(
+              rates.cacheWriteFiveMinuteMicrosPerMillion,
+            ),
+            cacheWriteOneHourMicrosPerMillion: asMicros(rates.cacheWriteOneHourMicrosPerMillion),
+            audioMicrosPerMinute: asMicros(audioMicrosPerMinute),
+            longPromptThreshold: longPrompt?.thresholdTokens ?? null,
+            longInputMicrosPerMillion: asMicros(longPrompt?.rates.inputMicrosPerMillion ?? null),
+            longOutputMicrosPerMillion: asMicros(longPrompt?.rates.outputMicrosPerMillion ?? null),
+            longCachedInputMicrosPerMillion: asMicros(
+              longPrompt?.rates.cachedInputMicrosPerMillion ?? null,
+            ),
+            longCacheWriteMicrosPerMillion: asMicros(
+              longPrompt?.rates.cacheWriteMicrosPerMillion ?? null,
+            ),
+            longCacheWriteFiveMinuteMicrosPerMillion: asMicros(
+              longPrompt?.rates.cacheWriteFiveMinuteMicrosPerMillion ?? null,
+            ),
+            longCacheWriteOneHourMicrosPerMillion: asMicros(
+              longPrompt?.rates.cacheWriteOneHourMicrosPerMillion ?? null,
+            ),
+          })
+          .onConflictDoNothing({
+            target: [
+              supportAiModelPrices.provider,
+              supportAiModelPrices.model,
+              supportAiModelPrices.effectiveFrom,
+            ],
+          })
+          .returning();
+      },
     );
     return row === undefined ? null : priceView(row);
   }

@@ -64,7 +64,12 @@ export function assertFilesOnlyAvailable(
  * `PanelPolicyGate` is: those callers hold no way to write the setting.
  */
 export interface PanelFilesOnlyGate {
-  isFilesOnly(scope: TenantContext, panelId: string, tx?: unknown): Promise<boolean>;
+  isFilesOnly(
+    scope: TenantContext,
+    panelId: string,
+    tx?: unknown,
+    lock?: boolean,
+  ): Promise<boolean>;
 }
 
 export class PanelFilesOnlyReader implements PanelFilesOnlyGate {
@@ -75,8 +80,13 @@ export class PanelFilesOnlyReader implements PanelFilesOnlyGate {
    * customer is shown, so the safe reading of "unknown" is the strict one: a link that is
    * withheld is asked for again from support, a link that leaks cannot be taken back.
    */
-  async isFilesOnly(scope: TenantContext, panelId: string, tx?: unknown): Promise<boolean> {
-    const view = await this.panels.find(scope, panelId, tx as TransactionScope | undefined);
+  async isFilesOnly(
+    scope: TenantContext,
+    panelId: string,
+    tx?: unknown,
+    lock = false,
+  ): Promise<boolean> {
+    const view = await this.panels.find(scope, panelId, tx as TransactionScope | undefined, lock);
     return view === null ? true : view.panel.filesOnlyDelivery;
   }
 }

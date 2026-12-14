@@ -227,7 +227,7 @@ export async function resetDatabase(db: Database): Promise<void> {
        -- WP-A7: ticket messages before their tickets, tickets before the categories,
        -- customers, services, orders and payments they name.
        -- HF-A7: support's staged files, before the messages and tickets they name.
-       ticket_reply_files,
+       ticket_reply_files, support_ai_ticket_image_notes,
        ticket_messages, tickets, ticket_categories, ticket_category_seeds,
        -- Package D: the custom service, before the orders, panels and customers it names.
        order_custom_service_terms, custom_service_price_rules, custom_service_locations,
@@ -286,8 +286,11 @@ export async function resetDatabase(db: Database): Promise<void> {
        legacy_invoice_archive, legacy_invoice_archive_staging, legacy_invoice_archive_runs,
        -- TB1: Telegram Business connections, before the bots and tenants they name.
        -- TB4: the support AI's runs, keys and configuration.
+       -- Model prices are installation-wide and do not cascade from the tenant reset.
+       support_ai_budget_reservations, support_ai_model_prices,
        support_knowledge_build_proposals, support_knowledge_builds, support_knowledge_revisions, support_knowledge_articles, support_learning_candidates, support_learning_jobs,
-       business_conversation_escalations, support_ai_image_outcomes, support_ai_jobs, support_ai_ticket_jobs, support_ai_ticket_holds, support_ai_runs, support_ai_provider_credentials, support_ai_configs,
+       business_conversation_escalations, support_ai_image_outcomes, support_ai_image_reviews,
+       support_ai_jobs, support_ai_ticket_jobs, support_ai_ticket_holds, support_ai_runs, support_ai_provider_credentials, support_ai_configs,
        business_outbound_messages, business_messages, business_conversations,
        telegram_business_connections,
        -- Phase 6A PR-3: the creator panel's register, factor, codes and sessions.

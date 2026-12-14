@@ -153,6 +153,24 @@ jobs:
         run: bash scripts/release-ci-gate.sh "$REPO" "$SHA"
 
       # --- A published version is immutable ---------------------------------
+      - name: Refuse an existing published GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.request.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # The published release endpoint answers HTTP 404 for an unpublished tag.
+          # Never combine this result with a separate draft lookup's status.
+          if lookup="$(gh api --include "repos/${GH_REPO}/releases/tags/${TAG}" 2>&1)"; then
+            printf 'refusing to rebuild the published GitHub release for %s.\n' "$TAG" >&2
+            exit 1
+          fi
+          if ! [[ "${lookup%%$'\n'*}" =~ ^HTTP/[0-9.]+[[:space:]]404([[:space:]]|$) ]]; then
+            printf 'could not confirm absence of a published GitHub release for %s.\n' "$TAG" >&2
+            exit 1
+          fi
+
       - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -212,6 +230,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     outputs:
       digest: ${{ steps.build.outputs.digest }}
       version: ${{ needs.gate.outputs.tag }}
@@ -266,6 +286,14 @@ jobs:
           provenance: true
           sbom: true
 
+      - name: Sign the published OCI index provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ needs.gate.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
       # The digest is the release's identity. Printed into the job summary so a
       # human can compare what an installation reports against what was
       # actually published, rather than trusting either in isolation.
@@ -288,12 +316,21 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
 
   verify:
-    name: Verify the published image
-    runs-on: ubuntu-24.04
+    name: Verify the published image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     needs: [gate, publish]
     permissions:
       contents: read
       packages: read
+      attestations: read
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -304,6 +341,23 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify the signed OCI index provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          IMAGE: ${{ needs.publish.outputs.image }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          SHA: ${{ needs.publish.outputs.commit }}
+          SIGNER_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          source=()
+          if [ "$GITHUB_EVENT_NAME" = push ]; then source=(--source-digest "$SHA"); fi
+          gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo "$GH_REPO" \
+            --bundle-from-oci \
+            --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
+            --signer-digest "$SIGNER_SHA" --deny-self-hosted-runners "${source[@]}"
 
       # NOTE: this runs AFTER the tag is public. A failure here — a missing
       # architecture, metadata that disagrees with the release — does not
@@ -322,9 +376,15 @@ jobs:
           DIGEST: ${{ needs.publish.outputs.digest }}
           VERSION: ${{ needs.publish.outputs.version }}
           COMMIT: ${{ needs.publish.outputs.commit }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           reference="${IMAGE}@${DIGEST}"
+          tagged_digest="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}' | jq -er .digest)"
+          if [ "$tagged_digest" != "$DIGEST" ]; then
+            printf 'the OCI version tag does not resolve to the signed index digest.\n' >&2
+            exit 1
+          fi
 
           # Every architecture the installer accepts must have real bytes in
           # the published index. `SUPPORTED_ARCH` in deploy/install.sh is
@@ -334,24 +394,30 @@ jobs:
           # Read off the manifest that was actually pushed, by digest. If the
           # arm64 build silently did not happen, the release fails here rather
           # than an aarch64 operator discovering it at install time.
-          architectures="$(docker buildx imagetools inspect "$reference" --raw |
-            python3 -c 'import json,sys; d=json.load(sys.stdin); print(" ".join(sorted({m["platform"]["architecture"] for m in d.get("manifests", []) if m.get("platform", {}).get("architecture") not in (None, "unknown")})))')"
-          printf 'published architectures: %s\n' "$architectures"
+          manifest="$(docker buildx imagetools inspect "$reference" --raw)"
           for required in amd64 arm64; do
-            case " $architectures " in
-              *" $required "*) ;;
-              *)
-                printf 'the published manifest has no %s image, but the installer accepts it.\n' "$required" >&2
-                exit 1
-                ;;
-            esac
+            child="$(jq -er --arg arch "$required" '
+              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)]
+              | select(length == 1) | .[0].digest | select(test("^sha256:[0-9a-f]{64}$"))
+            ' <<<"$manifest")" || {
+              printf 'the published manifest has no unambiguous %s image.\n' "$required" >&2
+              exit 1
+            }
+            if [ "$required" = "$TARGET_ARCH" ]; then
+              platform_reference="${IMAGE}@${child}"
+            fi
           done
 
-          docker pull --quiet "$reference"
-          # The image must agree with the release identity. A published image
-          # whose metadata names a different commit is a release nobody can
-          # trace back to source.
-          bash scripts/check-image.sh "$reference" "$VERSION" "$COMMIT"
+          # Runtime execution must use the native runner and the child digest
+          # from the signed index, even if a version tag points elsewhere.
+          platform="linux/$TARGET_ARCH"
+          case "$TARGET_ARCH:$(uname -m)" in
+            amd64:x86_64|arm64:aarch64) ;;
+            *) printf 'runner is not native %s\n' "$TARGET_ARCH" >&2; exit 1 ;;
+          esac
+          docker pull --quiet --platform "$platform" "$platform_reference"
+          DOCKER_DEFAULT_PLATFORM="$platform" bash scripts/check-image.sh "$platform_reference" "$VERSION" "$COMMIT"
+          printf 'verified %s %s\n' "$platform" "$platform_reference" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The installer, attached to the GitHub release for the tag: install.sh,
   # install.sh.sha256, the deploy bundle install.sh fetches when it runs alone,
@@ -387,6 +453,16 @@ jobs:
           REPO: ${{ github.repository }}
         run: bash scripts/release-installer-assets.sh build "$TAG" "$REPO" "$SHA" release-assets
 
+      # On dispatch the requested tag can predate the workflow's verifier.
+      - name: Check out verification code from the workflow commit
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-workflow-tools
+          sparse-checkout: scripts/release-verify-assets.sh
+          sparse-checkout-cone-mode: false
+
       - name: Require the tag to still name the gate SHA
         # Before the attestation: a tag that moved leaves no attestation behind.
         env:
@@ -408,11 +484,30 @@ jobs:
           fi
 
       - name: Attest the installer's provenance
+        id: attest-installer
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             release-assets/install.sh
             release-assets/nexa-deploy-*.tar.gz
+
+      - name: Verify the signed installer assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          SHA: ${{ needs.gate.outputs.sha }}
+          SIGNER_SHA: ${{ github.workflow_sha }}
+          BUNDLE: ${{ steps.attest-installer.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          source=()
+          if [ "$GITHUB_EVENT_NAME" = push ]; then source=(--source-digest "$SHA"); fi
+          for asset in release-assets/install.sh "release-assets/nexa-deploy-${TAG}.tar.gz"; do
+            gh attestation verify "$asset" --repo "$GH_REPO" --bundle "$BUNDLE" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml" \
+              --signer-digest "$SIGNER_SHA" --deny-self-hosted-runners "${source[@]}"
+          done
 
       - name: Attach the assets to the release
         env:
@@ -431,32 +526,56 @@ jobs:
             [ -f "$asset" ] || { printf 'missing %s\n' "$asset" >&2; exit 1; }
           done
 
-          # The owner may have created the release already; its assets are then
-          # added or replaced. Otherwise this run creates it, for the tag the
-          # owner pushed. As with the registry lookup in the gate, only a
-          # definite "not found" counts as absence.
-          set +e
-          lookup="$(gh release view "$TAG" --json tagName --jq .tagName 2>&1)"
-          status=$?
-          set -e
-          if [ "$status" -eq 0 ]; then
-            printf 'release %s exists; attaching the installer to it.\n' "$TAG"
-            gh release upload "$TAG" "${assets[@]}" --clobber
-          else
-            case "$lookup" in
-              *"release not found"*) ;;
-              *)
-                printf 'could not determine whether release %s exists:\n%s\n' "$TAG" "$lookup" >&2
-                exit 1
-                ;;
-            esac
-            printf 'creating release %s.\n' "$TAG"
-            notes="$(printf 'Install on a fresh Ubuntu 22.04 or 24.04 server (bash):\n\n```\ncurl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --remote-name-all https://github.com/%s/releases/download/%s/install.sh{,.sha256} && sha256sum -c install.sh.sha256 && sudo bash install.sh\n```\n\nSee docs/deployment.md.\n' "$GH_REPO" "$TAG")"
-            gh release create "$TAG" --verify-tag --title "$TAG" --notes "$notes" "${assets[@]}"
+          # A draft can carry the owner's release notes. Refuse any published
+          # release and never replace an existing asset, even on a draft.
+          lookup="$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" |
+            jq -s -r --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] |
+              if length == 0 then "absent" elif length == 1 and .[0].draft == true and .[0].assets == [] then "draft" else "refuse" end')"
+          case "$lookup" in
+            draft) gh release upload "$TAG" "${assets[@]}" ;;
+            absent)
+              notes="$(printf 'Install on a fresh Ubuntu 22.04 or 24.04 server (bash):\n\n```\ncurl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --remote-name-all https://github.com/%s/releases/download/%s/install.sh{,.sha256} && sha256sum -c install.sh.sha256 && sudo bash install.sh\n```\n\nSee docs/deployment.md.\n' "$GH_REPO" "$TAG")"
+              gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes "$notes" "${assets[@]}"
+              ;;
+            *) printf 'refusing to change assets for a published or ambiguous release, or a draft that has assets (%s).\n' "$TAG" >&2; exit 1 ;;
+          esac
+          source release-workflow-tools/scripts/release-verify-assets.sh
+          draft="$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" |
+            jq -s -e -c --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] |
+              if length == 1 then .[0] else error("expected one release draft") end')"
+          verify_release_assets "$draft" draft
+          object="$(gh api "repos/${GH_REPO}/git/ref/tags/${TAG}" --jq '.object.type + " " + .object.sha')"
+          while [ "${object%% *}" = "tag" ]; do
+            object="$(gh api "repos/${GH_REPO}/git/tags/${object#* }" --jq '.object.type + " " + .object.sha')"
+          done
+          if [ "$object" != "commit ${SHA}" ]; then
+            printf 'refusing to publish: tag %s no longer names the verified commit.\n' "$TAG" >&2
+            exit 1
+          fi
+          gh release edit "$TAG" --tag "$TAG" --verify-tag --draft=false
+
+      - name: Verify the published immutable release and asset digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          SHA: ${{ needs.gate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          source release-workflow-tools/scripts/release-verify-assets.sh
+          release="$(gh api "repos/${GH_REPO}/releases/tags/${TAG}")"
+          verify_release_assets "$release" published
+          object="$(gh api "repos/${GH_REPO}/git/ref/tags/${TAG}" --jq '.object.type + " " + .object.sha')"
+          while [ "${object%% *}" = "tag" ]; do
+            object="$(gh api "repos/${GH_REPO}/git/tags/${object#* }" --jq '.object.type + " " + .object.sha')"
+          done
+          if [ "$object" != "commit ${SHA}" ]; then
+            printf 'published tag %s does not point to the verified commit.\n' "$TAG" >&2
+            exit 1
           fi
 
           {
             printf '### Installer for %s\n\n```\n' "$TAG"
-            (cd release-assets && sha256sum install.sh "nexa-deploy-${TAG}.tar.gz")
+            (cd release-assets && sha256sum install.sh install.sh.sha256 "nexa-deploy-${TAG}.tar.gz")
             printf '```\n'
           } >>"$GITHUB_STEP_SUMMARY"

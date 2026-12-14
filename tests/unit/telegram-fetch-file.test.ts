@@ -19,6 +19,7 @@ describe('fetching a receipt file', () => {
   let telegram: Server;
   let base = '';
   let oversizedResponseClosed: Promise<boolean> | null = null;
+  let describedFileRequested = false;
 
   beforeAll(async () => {
     telegram = createServer((request, response) => {
@@ -35,10 +36,21 @@ describe('fetching a receipt file', () => {
           const body = Buffer.concat(chunks).toString('utf8');
           const requested = (JSON.parse(body) as { file_id: string }).file_id;
           response.writeHead(200, { 'content-type': 'application/json' });
+          if (requested === 'oversized-description') {
+            oversizedResponseClosed = new Promise((resolve) => {
+              response.once('close', () => resolve(!response.writableEnded));
+            });
+            response.write(
+              '{"ok":true,"result":{"file_path":"photos/oversized-description"},"padding":"',
+            );
+            response.write('x'.repeat(32 * 1024));
+            return;
+          }
           response.end(JSON.stringify({ ok: true, result: { file_path: `photos/${requested}` } }));
         });
         return;
       }
+      if (url.endsWith('oversized-description')) describedFileRequested = true;
       if (url.includes('oversize-declared')) {
         // A declared length past the cap. The body is never sent, because the refusal
         // happens on the header — which is the cheap half of the bound.
@@ -141,6 +153,17 @@ describe('fetching a receipt file', () => {
     // is the same one production takes.
     const result = await fetchFile('oversize-declared');
     expect(result.outcome).toBe('UNAVAILABLE');
+  });
+
+  it('aborts an oversized getFile description before requesting the file', async () => {
+    oversizedResponseClosed = null;
+    describedFileRequested = false;
+    await expect(fetchFile('oversized-description')).resolves.toEqual({
+      outcome: 'UNAVAILABLE',
+      reason: 'getFile description too large',
+    });
+    expect(await oversizedResponseClosed).toBe(true);
+    expect(describedFileRequested).toBe(false);
   });
 
   it('refuses a chunked body past the cap, and stops reading it', async () => {

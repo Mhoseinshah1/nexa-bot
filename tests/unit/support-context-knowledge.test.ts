@@ -1,5 +1,5 @@
 import { I18nSupportFactFormatter } from '../../apps/api/src/modules/commerce/support-context/infrastructure/i18n-support-fact-formatter';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   SUPPORT_CONTEXT_KNOWLEDGE_RESERVE_BYTES,
   SUPPORT_CONTEXT_MAX_BYTES,
@@ -372,6 +372,38 @@ describe('D2 — the builder over realistic sizes', () => {
     expect(built.payload.knowledge[0]?.question).toMatch(/^وصل نمی/u);
     expect(built.payload.knowledge.length).toBeGreaterThanOrEqual(2);
     expect(built.knowledgeAvailable).toBe(20);
+  });
+
+  it('keeps unrelated published articles out of both cold and warm cache results', async () => {
+    const context = deps({
+      articles: [article('تنظیم پراکسی سیستم', 300), article('سرعت شبکه سرویس', 300)],
+    });
+    const fullRead = vi.fn(context.knowledge.activeForContext);
+    const reload = vi.fn(async (_scope: TenantContext, _ids: readonly string[]) => []);
+    const prefilter = vi.fn(async () => []);
+    const builder = new SupportContextBuilder({
+      ...context,
+      knowledge: {
+        ...context.knowledge,
+        activeForContext: fullRead,
+        generationForContext: async () => 1n,
+        activeForContextIds: reload,
+        prefilterForContext: prefilter,
+      },
+      faqs: {
+        ...context.faqs,
+        activeForContextIds: async () => [],
+        prefilterForContext: async () => [],
+      },
+    });
+    const query = 'تقویم قمری آغاز ماه رمضان';
+    const cold = await builder.build(scope, null, { query });
+    const warm = await builder.build(scope, null, { query });
+    expect(cold.payload.knowledge).toEqual([]);
+    expect(warm.payload.knowledge).toEqual([]);
+    expect(fullRead).toHaveBeenCalledTimes(1);
+    expect(reload.mock.calls.every(([, ids]) => ids.length === 0)).toBe(true);
+    expect(prefilter).not.toHaveBeenCalled();
   });
 
   it('the budget was really under pressure: the uncut candidates do not fit', async () => {

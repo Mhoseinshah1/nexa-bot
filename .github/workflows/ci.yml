@@ -34,6 +34,15 @@ on:
         description: 'Skip the 7-Zip and MySQL package caches, so the installs fetch from scratch'
         type: boolean
         default: false
+      support_ai_capacity:
+        description: 'Run the isolated four-CPU, 8 GiB synthetic Support AI capacity matrix'
+        type: boolean
+        default: false
+      support_ai_capacity_profile:
+        description: 'Skewed contention matrix or paired equal-demand and forced-stall diagnostics'
+        type: choice
+        options: [skew, isolation]
+        default: skew
   workflow_call:
 
 # Cancel only what has been SUPERSEDED, and only for pull requests.
@@ -139,10 +148,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Typecheck
-        # The API compiler exceeds V8's ~2 GiB default on some hosted runners.
-        # Scope the measured budget to compilation, not tests or runtime processes.
+        # The complete test type graph exceeded 4 GiB on the standard hosted runner.
+        # Only the compiler step needs the larger heap.
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           node -e 'console.log({node: process.version, heapLimitMiB: require("node:v8").getHeapStatistics().heap_size_limit / 1024 ** 2, totalMemoryMiB: require("node:os").totalmem() / 1024 ** 2, constrainedMemoryMiB: process.constrainedMemory() / 1024 ** 2})'
           pnpm typecheck
@@ -692,6 +701,7 @@ jobs:
         mirza-compatibility,
         deploy-logic,
         deploy,
+        deploy-arm64,
         deploy-update,
       ]
     runs-on: ubuntu-24.04
@@ -721,6 +731,8 @@ jobs:
           DEPLOY_LOGIC_SCOPE: ${{ needs.changes.outputs.deploy_logic }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
           DEPLOY_SCOPE: ${{ needs.changes.outputs.deploy }}
+          DEPLOY_ARM64_RESULT: ${{ needs.deploy-arm64.result }}
+          DEPLOY_ARM64_SCOPE: ${{ needs.changes.outputs.deploy }}
           DEPLOY_UPDATE_RESULT: ${{ needs.deploy-update.result }}
           DEPLOY_UPDATE_SCOPE: ${{ needs.changes.outputs.deploy }}
         run: bash scripts/ci-aggregate.sh
@@ -851,6 +863,38 @@ jobs:
       - name: Standalone installer on a clean Ubuntu 24.04
         run: bash scripts/standalone-installer-smoke.sh
 
+  deploy-arm64:
+    name: ARM64 packaged runtime
+    needs: changes
+    if: needs.changes.outputs.full == 'true' || needs.changes.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: Stamp the build time
+        id: identity
+        run: printf 'built=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$GITHUB_OUTPUT"
+      - name: Build the native runtime package without publishing it
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          platforms: linux/arm64
+          push: false
+          load: true
+          tags: nexa-ci:arm64
+          build-args: |
+            BUILD_VERSION=0.0.0-ci
+            BUILD_COMMIT=${{ github.sha }}
+            BUILD_TIME=${{ steps.identity.outputs.built }}
+          cache-from: type=gha,scope=nexa-image-arm64
+          cache-to: type=gha,mode=max,scope=nexa-image-arm64
+      - name: Run packaged checks on native ARM64
+        run: |
+          set -euo pipefail
+          [ "$(uname -m)" = aarch64 ]
+          DOCKER_DEFAULT_PLATFORM=linux/arm64 bash scripts/check-image.sh nexa-ci:arm64 0.0.0-ci "$GITHUB_SHA"
+
   # A -> B, a release that never becomes ready, and B -> A, against a real
   # local registry so digests are real. Most of its time is the readiness
   # timeouts it exists to exercise, which is why it is its own job.
@@ -938,3 +982,47 @@ jobs:
 
       - name: Audit production dependencies
         run: pnpm audit --prod --audit-level high
+
+  support-ai-capacity:
+    name: Optional Support AI capacity (${{ matrix.tenants }} tenants)
+    if: github.event_name == 'workflow_dispatch' && inputs.support_ai_capacity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        tenants: [3, 10, 30]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build disposable benchmark image
+        run: |
+          docker build --file scripts/load/target.Dockerfile --tag nexa-capacity:ci \
+            --build-arg "SOURCE_SHA=$GITHUB_SHA" .
+
+      - name: Measure synthetic traffic with no external network
+        env:
+          CAPACITY_TENANTS: ${{ matrix.tenants }}
+          CAPACITY_PROFILE: ${{ inputs.support_ai_capacity_profile }}
+        run: |
+          set -euo pipefail
+          reports="$RUNNER_TEMP/nexa-capacity"
+          mkdir -m 0777 "$reports"
+          docker run --rm --init --network=none --cgroupns=private \
+            --cpus=4 --memory=8g --memory-swap=8g --shm-size=256m \
+            --cap-drop=ALL --security-opt=no-new-privileges \
+            --mount "type=bind,source=$reports,target=/reports" \
+            nexa-capacity:ci "$CAPACITY_TENANTS" "$CAPACITY_PROFILE"
+
+      - name: Upload aggregate benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: support-ai-capacity-${{ matrix.tenants }}-tenants
+          path: |
+            ${{ runner.temp }}/nexa-capacity/environment.txt
+            ${{ runner.temp }}/nexa-capacity/summary.md
+          if-no-files-found: ignore
+          retention-days: 7

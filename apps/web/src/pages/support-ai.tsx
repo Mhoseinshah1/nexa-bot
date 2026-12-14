@@ -192,6 +192,8 @@ const FAULTS: Readonly<Record<string, WebKey>> = {
   'support_ai.region_not_applicable': 'web.sai_fault_region',
   'platform.idempotency_payload_mismatch': 'web.sai_fault_retry',
   'support_ai.test_too_soon': 'web.sai_fault_test_too_soon',
+  'support_ai.test_price_unverified': 'web.sai_generation_budget_price',
+  'support_ai.test_budget_unavailable': 'web.sai_generation_budget_limits',
   'support_ai.auto_topics_required': 'web.sai_fault_auto_topics_required',
   'support_ai.test_console_off': 'web.sai_fault_test_console_off',
   'support_ai.test_console_replay': 'web.sai_fault_test_console_replay',
@@ -240,6 +242,8 @@ export function SupportAiPage({
     enabled: !denied,
   });
   const data = denied ? undefined : config.data;
+  const blockedGeneration =
+    data?.generationBudgetReadiness?.filter(({ status }) => status !== 'READY') ?? [];
   return (
     <>
       <PageHead
@@ -260,6 +264,22 @@ export function SupportAiPage({
             {data.chainUnavailable && (
               <Banner tone="danger" title={t('web.sai_chain_unavailable')}>
                 <p>{t('web.sai_chain_unavailable_hint')}</p>
+              </Banner>
+            )}
+            {blockedGeneration.length > 0 && (
+              <Banner tone="warn" title={t('web.sai_generation_budget_preflight')}>
+                <ul>
+                  {blockedGeneration.map(({ provider, model, status }) => (
+                    <li key={`${provider}/${model}`}>
+                      <bdi>{`${provider} · ${model}`}</bdi>{' '}
+                      {status === 'MODEL_UNVERIFIED'
+                        ? t('web.sai_generation_budget_model')
+                        : status === 'PRICE_UNVERIFIED'
+                          ? t('web.sai_generation_budget_price')
+                          : t('web.sai_generation_budget_limits')}
+                    </li>
+                  ))}
+                </ul>
               </Banner>
             )}
             {/* Cards side by side at one height, row by row (the configuration beside what it
@@ -588,17 +608,18 @@ function ConfigCard({
         ]),
     ...(noTopics ? (['web.sai_fault_auto_topics_required'] as const) : []),
   ];
-  // Phase 4 PR-1: the recommended preset — every safe topic, MEDIUM, vision when the primary
-  // provider can see. Applied to the FORM only; nothing is saved until the owner saves.
+  const imageTransferAvailable = response.customerImageTransferAvailable === true;
+  const imageReviewStatus = !imageTransferAvailable
+    ? t('web.sai_vision_unavailable')
+    : draft.visionEnabled && response.customerImageReviewReady !== true
+      ? t('web.sai_vision_review_not_ready')
+      : undefined;
+  // The text preset leaves the owner's separate image preference unchanged.
   const applyPreset = () =>
     setDraft((current) => ({
       ...current,
       autoTopics: [...SUPPORT_AI_SAFE_TOPICS],
       autoMinConfidence: 'MEDIUM',
-      visionEnabled:
-        current.visionEnabled ||
-        (current.primary.provider !== '' &&
-          response.capabilities[current.primary.provider as SupportAiProvider]?.vision === true),
     }));
   const restrictive = supportAiConfigIsRestrictive(response.config);
 
@@ -775,7 +796,9 @@ function ConfigCard({
           />
           <SwitchSettingRow
             title={t('web.sai_vision')}
+            {...(imageReviewStatus ? { description: imageReviewStatus } : {})}
             checked={draft.visionEnabled}
+            disabled={!imageTransferAvailable && !draft.visionEnabled}
             changed={isChanged('visionEnabled')}
             onChange={(next) => set('visionEnabled', next)}
           />
@@ -1523,15 +1546,23 @@ function UsageCard() {
       header: t('web.sai_cost_estimate'),
       render: (row) => {
         const estimate = supportUsageEstimate(row.estimatedCostMicros);
-        if (estimate === null) return '—';
+        const unbilledCalls = row.unbilledCalls ?? 0;
+        if (estimate === null && unbilledCalls === 0) return '—';
+        const billableCalls = row.calls - unbilledCalls;
         return (
           <>
-            <Ltr>{estimate}</Ltr>
-            {row.pricedCalls !== undefined && row.pricedCalls < row.calls && (
+            {estimate === null ? '—' : <Ltr>{estimate}</Ltr>}
+            {row.pricedCalls !== undefined && row.pricedCalls < billableCalls && (
               <span className="muted">
                 {' '}
                 · {t('web.sai_cost_partial')} <Num value={row.pricedCalls} /> /{' '}
-                <Num value={row.calls} />
+                <Num value={billableCalls} />
+              </span>
+            )}
+            {unbilledCalls > 0 && (
+              <span className="muted">
+                {' '}
+                · {t('web.sai_cost_unbilled')} <Num value={unbilledCalls} />
               </span>
             )}
           </>

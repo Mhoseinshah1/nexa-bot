@@ -58,6 +58,13 @@ export interface SupportAiUsage {
 }
 
 export const SUPPORT_AI_USAGE_SOURCES = ['REPORTED', 'ESTIMATED', 'UNKNOWN'] as const;
+export const SUPPORT_AI_BUDGET_CADENCES = ['MONTH', 'DAY'] as const;
+export const SUPPORT_AI_BUDGET_RESERVATION_STATES = [
+  'RESERVED',
+  'SETTLED',
+  'UNCERTAIN',
+  'RELEASED',
+] as const;
 export const SUPPORT_AI_USAGE_CHANNELS = [
   'CHAT',
   'TICKET',
@@ -147,6 +154,8 @@ export type SupportAiOutcome =
       readonly output: unknown;
       readonly usage: SupportAiUsage;
       readonly model: string;
+      /** Present when the provider did not establish the model that will be billed. */
+      readonly billingModelUnverified?: true;
     }
   | {
       readonly outcome: 'RATE_LIMITED';
@@ -649,6 +658,8 @@ export const SUPPORT_AI_AUTO_WINDOW = { windowSeconds: 3_600 } as const;
  * resume a person — not a reply about a conversation that moved on — answers them.
  */
 export const SUPPORT_AI_AUTO_STALE_SECONDS = 600;
+/** Wall budget shared by all generations and fallback steps for one automatic job. */
+export const SUPPORT_AI_AUTO_JOB_BUDGET_MS = 90_000;
 
 /**
  * Roadmap A3 — `no_progress`: this many failure-feedback messages in a row («نشد», «هنوز وصل
@@ -780,6 +791,19 @@ export const supportAiConfigResponseSchema = z.object({
     // A v1.2.1 API replica can still serve the settings page during a rolling update.
     GOOGLE: supportAiCapabilityViewSchema.optional(),
   }),
+  /** Whether this installation offers governed customer image review. */
+  customerImageTransferAvailable: z.boolean().optional(),
+  /** Whether this tenant has a consented, configured and priced path. Admission is per attempt. */
+  customerImageReviewReady: z.boolean().optional(),
+  /** Read-only preflight of configured text-generation routes. Admission is per attempt. */
+  generationBudgetReadiness: z
+    .array(
+      supportAiProviderStepSchema.extend({
+        status: z.enum(['READY', 'MODEL_UNVERIFIED', 'PRICE_UNVERIFIED', 'BUDGET_UNAVAILABLE']),
+      }),
+    )
+    .max(SUPPORT_AI_LIMITS.maxFallbacks + 1)
+    .optional(),
   /**
    * TB10: `support.ai_provider.unavailable` is open — the last chain call found no provider
    * that could answer, and none has answered since. Read from the operational log, which
@@ -788,6 +812,9 @@ export const supportAiConfigResponseSchema = z.object({
   chainUnavailable: z.boolean(),
 });
 export type SupportAiConfigResponse = z.infer<typeof supportAiConfigResponseSchema>;
+export type SupportAiGenerationBudgetStatus = NonNullable<
+  SupportAiConfigResponse['generationBudgetReadiness']
+>[number]['status'];
 
 /**
  * The capability test's checks, in the order they run (program §11). Each one is a separate
@@ -926,13 +953,15 @@ export const supportAiUsageResponseSchema = z.object({
       inputTokens: z.number().int(),
       outputTokens: z.number().int(),
       avgLatencyMs: z.number().int(),
-      /** NEXA's estimate for priced calls only, in whole USD micros. */
+      /** Known estimated charges, in whole USD micros. Verified lookup calls contribute zero. */
       estimatedCostMicros: z
         .string()
         .regex(/^[0-9]+$/u)
         .nullable()
         .optional(),
       pricedCalls: z.number().int().nonnegative().optional(),
+      /** Calls proved to be non-generating model lookups, separate from priced calls. */
+      unbilledCalls: z.number().int().nonnegative().optional(),
     }),
   ),
 });
@@ -1240,6 +1269,7 @@ export const supportAiDraftViewSchema = z.object({
    * reads empty.
    */
   knowledgeLabels: z.array(z.string()),
+  reviewDueKnowledge: z.literal(true).optional(),
   provider: z.enum(SUPPORT_AI_PROVIDERS).nullable(),
   model: z.string().nullable(),
   /** TB6: images the answering model was actually given (at most `SUPPORT_AI_VISION_MAX_IMAGES`). */
@@ -1261,11 +1291,50 @@ export const supportAiDraftSendRequestSchema = z.object({
   text: z.string().trim().min(1).max(4096),
 });
 
+export const SUPPORT_AI_HANDOFF_QUALITY_LABELS = [
+  'CORRECT_HANDOFF',
+  'UNNECESSARY_HANDOFF',
+] as const;
+export type SupportAiHandoffQualityLabel = (typeof SUPPORT_AI_HANDOFF_QUALITY_LABELS)[number];
+
+/** Policy-based and operational handoffs cannot be reclassified by an operator. */
+export const SUPPORT_AI_HANDOFF_QUALITY_SOURCES = [
+  'MANDATORY',
+  'BUDGET_FALLBACK',
+  'PROVIDER_FALLBACK',
+  'TRANSPORT_FALLBACK',
+  'OPERATOR',
+] as const;
+export type SupportAiHandoffQualitySource = (typeof SUPPORT_AI_HANDOFF_QUALITY_SOURCES)[number];
+export const supportAiHandoffQualitySchema = z.object({
+  source: z.enum(SUPPORT_AI_HANDOFF_QUALITY_SOURCES),
+  label: z.enum(SUPPORT_AI_HANDOFF_QUALITY_LABELS).nullable(),
+});
+export type SupportAiHandoffQuality = z.infer<typeof supportAiHandoffQualitySchema>;
+
+export const SUPPORT_AI_HANDOFF_LABEL_ERRORS = {
+  NOT_FOUND: 'support_ai.handoff_not_found',
+} as const;
+
+export const supportAiHandoffLabelRequestSchema = z.strictObject({
+  channel: z.enum(['BUSINESS', 'TICKET']),
+  label: z.enum(SUPPORT_AI_HANDOFF_QUALITY_LABELS),
+  idempotencyKey: idempotencyKeySchema,
+});
+export type SupportAiHandoffLabelRequest = z.infer<typeof supportAiHandoffLabelRequestSchema>;
+export const supportAiHandoffLabelResponseSchema = z.object({
+  quality: supportAiHandoffQualitySchema,
+  changed: z.boolean(),
+});
+export type SupportAiHandoffLabelResponse = z.infer<typeof supportAiHandoffLabelResponseSchema>;
+
 export const SUPPORT_AI_ASSIST_ROUTES = {
   drafts: (conversationId: string) =>
     `/business-chats/${encodeURIComponent(conversationId)}/drafts`,
   draft: (draftId: string) => `/support-ai/drafts/${encodeURIComponent(draftId)}`,
   send: (draftId: string) => `/support-ai/drafts/${encodeURIComponent(draftId)}/send`,
+  handoffLabel: (handoffId: string) =>
+    `/support-ai/handoffs/${encodeURIComponent(handoffId)}/label`,
   discard: (draftId: string) => `/support-ai/drafts/${encodeURIComponent(draftId)}/discard`,
 } as const;
 
@@ -1517,6 +1586,7 @@ export const SUPPORT_AI_PAYMENT_CHECK_WINDOW_DAYS = 14;
 export const SUPPORT_AI_TEMPLATE_KEYS = {
   subscriptionLink: 'bot.support.ai_subscription_link',
   filesInBot: 'bot.support.ai_files_in_bot',
+  chooseSubscription: 'bot.support.ai_choose_subscription',
   paymentReviewEstimate: 'bot.support.ai_payment_review_estimate',
   paymentReviewExceeded: 'bot.support.ai_payment_review_exceeded',
   paymentProvisioningPending: 'bot.support.ai_payment_provisioning_pending',
@@ -1580,6 +1650,8 @@ export const SUPPORT_AI_DEEP_LINK_FLOWS = {
   changeLocation: 'lc',
   /** The rotation's confirmation question (`SERVICE_ROTATE_ASK`) — the bot asks before acting. */
   rotate: 'ro',
+  /** The authenticated customer's own service list (`SERVICES`). */
+  services: 'ls',
   /** The service card (`SERVICE`), where «📄 فایل‌ها» sends a «فقط فایل» panel's files. */
   service: 'sv',
   /**

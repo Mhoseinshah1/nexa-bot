@@ -1,4 +1,5 @@
 import {
+  classifyTicketReply,
   BUSINESS_CHAT_DETAIL_MESSAGES,
   BUSINESS_CHAT_RESUME_ALL_LIMIT,
   BUSINESS_MESSAGE_SENDER_ORIGINS,
@@ -40,6 +41,7 @@ import type { ScopeActivityReader } from '../../../platform/system/application/r
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { ParsedBusinessDeletion, ParsedBusinessMessage } from '../domain/telegram-business.js';
 import { autoResumeTrigger } from '../domain/auto-resume.js';
+import { explicitlyReturnsToSameIssue } from '../../tickets/application/same-issue-return.js';
 import type { BusinessConnectionService } from './business-connection.service.js';
 import { BUSINESS_CONNECTION_SYSTEM_PERMISSION } from './business-connection.service.js';
 import type {
@@ -93,6 +95,12 @@ export interface BusinessConversationServiceDeps {
   readonly ids: IdGenerator;
   /** TB7: an INBOUND message in an AI_ACTIVE conversation may owe an automatic job. */
   readonly autoTrigger: InboundAutoTrigger;
+  readonly onCustomerChange?: (
+    scope: ScopeContext,
+    conversationId: string,
+    now: Date,
+    tx: unknown,
+  ) => Promise<void>;
   /** TB7: a handoff opens or links a ticket and signals an operator, in its transaction. */
   readonly escalation: HandoffEscalation;
   readonly escalations: Pick<BusinessEscalationRepository, 'forConversation'>;
@@ -258,9 +266,16 @@ export class BusinessConversationService {
             },
             tx,
           );
-          // An edit of a message we never saw is stored as the message it now is.
+          // An edit of a message we never saw carries its edit provenance on insertion.
           if (version === null) {
-            inserted = await this.insertMessage(scope, conversation.id, message, origin, now, tx);
+            inserted = await this.insertMessage(
+              scope,
+              conversation.id,
+              { ...message, editedAt: message.editedAt ?? message.sentAt },
+              origin,
+              now,
+              tx,
+            );
             contentVersion = inserted ? 1 : null;
           } else {
             contentVersion = version;
@@ -282,6 +297,28 @@ export class BusinessConversationService {
             now,
             tx,
           );
+        }
+
+        if (inserted && !input.edited && (origin === 'INBOUND' || origin === 'HUMAN')) {
+          const explicitlyConfirmed =
+            origin === 'INBOUND' &&
+            message.kind === 'TEXT' &&
+            classifyTicketReply({ text: message.text, hasAttachment: false }).intent ===
+              'CONFIRMED_RESOLUTION';
+          const explicitlySameIssue =
+            origin === 'INBOUND' &&
+            message.kind === 'TEXT' &&
+            explicitlyReturnsToSameIssue(message.text);
+          await this.deps.messages.stampAnalyticsControlEpoch(
+            scope,
+            conversation.id,
+            message.messageId,
+            { explicitlyConfirmed, explicitlySameIssue },
+            tx,
+          );
+        }
+        if (inserted && !input.edited && origin === 'INBOUND' && message.kind === 'PHOTO') {
+          await this.deps.messages.markPhotoIngress(scope, conversation.id, message.messageId, tx);
         }
 
         const result: RecordedBusinessMessage = {
@@ -722,10 +759,18 @@ export class BusinessConversationService {
    * by the producer BEFORE a provider is paid and given the transcript; a courtesy, unlocked —
    * `enqueueAutoSend` decides again under the conversation's lock.
    */
-  async autoSendPossible(scope: ScopeContext, conversationId: string): Promise<boolean> {
-    const conversation = await this.deps.conversations.findById(scope, conversationId);
+  async autoSendPossible(
+    scope: ScopeContext,
+    conversationId: string,
+    tx?: unknown,
+  ): Promise<boolean> {
+    const conversation = await this.deps.conversations.findById(scope, conversationId, tx);
     if (conversation === null) return false;
-    const connection = await this.deps.connections.findById(scope, conversation.connectionRowId);
+    const connection = await this.deps.connections.findById(
+      scope,
+      conversation.connectionRowId,
+      tx,
+    );
     return connection !== null && connection.status === 'ACTIVE';
   }
 
@@ -987,15 +1032,15 @@ export class BusinessConversationService {
         conversation.peerTelegramUserId,
         tx,
       );
+      const changed = customer !== null && customer.id !== conversation.customerId;
+      if (changed) await this.deps.onCustomerChange?.(scope, conversation.id, now, tx);
       await this.deps.conversations.touch(
         scope,
         conversation.id,
         {
           lastMessageAt: at,
           lastInboundAt: at,
-          ...(customer === null || customer.id === conversation.customerId
-            ? {}
-            : { customerId: customer.id }),
+          ...(changed ? { customerId: customer.id } : {}),
           now,
         },
         tx,
@@ -1156,6 +1201,7 @@ export class BusinessConversationService {
         // TB6: a reference only for a PHOTO — the CHECK says so too.
         photo: message.kind === 'PHOTO' ? message.photo : null,
         sentAt: message.sentAt,
+        editedAt: message.editedAt,
         now,
       },
       tx,

@@ -4,6 +4,7 @@ import type {
   SupportAiImageSkipReason,
   SupportAiOutcome,
   SupportAiProvider,
+  TenantContext,
 } from '@nexa/contracts';
 
 /**
@@ -25,6 +26,8 @@ export interface SupportAiMessage {
 }
 
 export interface SupportAiRequest {
+  /** Requested only by the explicitly configured layered prompt route. */
+  readonly cacheLayeredSystem?: boolean;
   readonly model: string;
   /** The fixed system policy and the bounded context. Customer text never goes here. */
   readonly system: string;
@@ -43,12 +46,19 @@ export interface SupportAiRequest {
 export interface SupportAiAdapter {
   readonly provider: SupportAiProvider;
   readonly capabilities: SupportAiCapabilities;
-  generate(credential: SupportAiCredential, request: SupportAiRequest): Promise<SupportAiOutcome>;
+  /** Declare only when testConnection always performs a read-only model lookup. */
+  readonly connectionTestKind?: 'MODEL_LOOKUP';
+  generate(
+    credential: SupportAiCredential,
+    request: SupportAiRequest,
+    signal?: AbortSignal,
+  ): Promise<SupportAiOutcome>;
   /** The cheapest authenticated call the provider offers. Never a customer's data. */
   testConnection(
     credential: SupportAiCredential,
     model: string,
     timeoutMs: number,
+    signal?: AbortSignal,
   ): Promise<SupportAiOutcome>;
 }
 
@@ -69,7 +79,7 @@ export type SupportImageLoad =
       readonly outcome: 'SKIPPED';
       readonly reason: Extract<
         SupportAiImageSkipReason,
-        'NO_FILE_REFERENCE' | 'TOO_LARGE' | 'UNSUPPORTED_TYPE' | 'DOWNLOAD_FAILED'
+        'NO_FILE_REFERENCE' | 'TOO_LARGE' | 'UNSUPPORTED_TYPE' | 'DOWNLOAD_FAILED' | 'OVER_LIMIT'
       >;
     };
 
@@ -82,6 +92,29 @@ export type SupportImageLoad =
 export interface SupportImageSource {
   load(
     scope: ScopeContext,
-    input: { readonly conversationId: string; readonly messageId: string },
+    input: {
+      readonly conversationId: string;
+      readonly messageId: string;
+      readonly contentVersion?: number;
+    },
   ): Promise<SupportImageLoad>;
+}
+
+export interface TicketSupportPhotoIdentity {
+  readonly ticketId: string;
+  readonly messageId: string;
+  readonly customerId: string;
+}
+
+export interface TicketSupportPhotoReader {
+  photoReference(
+    scope: TenantContext,
+    input: TicketSupportPhotoIdentity,
+  ): Promise<{
+    readonly botInstanceId: string;
+    readonly fileId: string;
+    readonly fileUniqueId: string;
+    readonly fileSize: bigint | null;
+    readonly messageSequence: bigint;
+  } | null>;
 }

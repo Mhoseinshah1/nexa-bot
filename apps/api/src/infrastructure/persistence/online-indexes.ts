@@ -43,6 +43,18 @@ export interface OnlineIndex {
 
 export const ONLINE_INDEXES: readonly OnlineIndex[] = [
   {
+    name: 'support_knowledge_articles_title_lookup_idx',
+    definition: `ON "support_knowledge_articles" USING gin (to_tsvector('simple'::regconfig, "title")) WHERE state = 'APPROVED' AND enabled`,
+  },
+  {
+    name: 'support_knowledge_articles_tag_lookup_idx',
+    definition: `ON "support_knowledge_articles" USING gin ("tags") WHERE state = 'APPROVED' AND enabled`,
+  },
+  {
+    name: 'support_faqs_question_lookup_idx',
+    definition: `ON "support_faqs" USING gin (to_tsvector('simple'::regconfig, "question")) WHERE status = 'ACTIVE'`,
+  },
+  {
     name: 'tickets_resolution_candidate_idx',
     definition:
       'ON "tickets" ("tenant_id","resolution_signal_at") WHERE status = \'WAITING_FOR_CUSTOMER\' AND resolution_signal IS NOT NULL',
@@ -788,6 +800,19 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
     name: 'services_tenant_finished_since_idx',
     definition:
       'ON "services" USING btree ("tenant_id","state_since") WHERE (state = \'EXPIRED\') OR (state = \'SUSPENDED\')',
+  },
+  {
+    // Windowed Ticket handoffs read only completed handoff decisions. Guards with no model
+    // decision still record the completion timestamp in updated_at.
+    name: 'support_ai_ticket_jobs_handoff_occurrence_idx',
+    definition:
+      'ON "support_ai_ticket_jobs" USING btree ("tenant_id", (coalesce("decided_at", "updated_at"))) WHERE state = \'DONE\' AND handoff_reason IS NOT NULL',
+  },
+  {
+    // Attributed Ticket attempt estimates are read by their exact native job.
+    name: 'support_ai_runs_ticket_job_idx',
+    definition:
+      'ON "support_ai_runs" USING btree ("tenant_id","ticket_job_id") WHERE ticket_job_id IS NOT NULL',
   },
   {
     /*

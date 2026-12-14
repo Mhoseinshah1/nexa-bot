@@ -352,7 +352,12 @@ export interface PanelRepository {
     options: { archived: PanelArchiveScope; limit?: number; cursor?: PanelCursor | null },
     tx?: TransactionScope,
   ): Promise<{ panels: PanelView[]; nextCursor: PanelCursor | null }>;
-  find(scope: TenantContext, panelId: string, tx?: TransactionScope): Promise<PanelView | null>;
+  find(
+    scope: TenantContext,
+    panelId: string,
+    tx?: TransactionScope,
+    lock?: boolean,
+  ): Promise<PanelView | null>;
   /**
    * The same, for many panels at once. Absent ids are simply missing.
    *

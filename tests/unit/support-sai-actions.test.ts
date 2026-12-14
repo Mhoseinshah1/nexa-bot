@@ -1,3 +1,4 @@
+import { supportAiStartCommandOf } from '../../apps/api/src/surfaces/telegram/runtime/intent-of';
 import { describe, expect, it } from 'vitest';
 import {
   BUSINESS_MESSAGE_TEXT_MAX,
@@ -19,6 +20,7 @@ import {
   toolCallLimitReached,
   type ActionContext,
   type PaymentCheckFact,
+  subscriptionRequestFrom,
 } from '../../apps/api/src/modules/control/support-ai/domain/actions';
 import {
   autoHumanRequestGuard,
@@ -126,6 +128,19 @@ describe('tool scoping: a tool takes no id from the model, only an alias of THIS
   });
 });
 
+describe('verifiable customer subscription requests', () => {
+  it.each([
+    ['link for service legacy', { reference: 'legacy' }],
+    ['link for service legacy.', null],
+    ['لینک سرویس legacy. رو بفرست.', { reference: 'legacy.' }],
+    ['لطفا لینک سرویس foreign-test-47 رو بفرست', { reference: 'foreign-test-47' }],
+    ['دوباره لینک رو بفرست.', { reference: null }],
+    ['لینک سرویس برادرم رو بده', null],
+  ])('keeps the exact requested name in %s', (request, expected) => {
+    expect(subscriptionRequestFrom(request)).toEqual(expected);
+  });
+});
+
 describe('the tool-call limit (cross-cutting item 7)', () => {
   it(`allows ${String(SUPPORT_AI_TOOL_CALL_LIMIT)} calls in an epoch and stops the next`, () => {
     expect(toolCallLimitReached(SUPPORT_AI_TOOL_CALL_LIMIT - 1)).toBe(false);
@@ -135,6 +150,17 @@ describe('the tool-call limit (cross-cutting item 7)', () => {
 });
 
 describe('the validator allows a customer’s own link only when the tool sends it', () => {
+  it.each(['[REDACTED:SECRET]', '［CARD_K۱］', '[SUB\u200bLINK_2]'])(
+    'rejects generated privacy marker %s',
+    (marker) => {
+      expect(
+        checkOutputPolicy(marker, outputPolicyAllowanceFromContext('{}'), new Date(0)),
+      ).toEqual({
+        ok: false,
+        violation: 'privacy_marker',
+      });
+    },
+  );
   const link = 'https://sub.example.test/s/abcdef123456';
   const context = JSON.stringify({ services: [{ alias: 'S1', label: 'nx1234567890' }] });
   const now = new Date('2026-11-01T10:00:00Z');
@@ -169,6 +195,8 @@ describe('deep links: each payload names an EXISTING bot flow', () => {
     expect(payload).toMatch(/^[A-Za-z0-9_-]+$/u);
     expect(parseSupportAiStartPayload(payload)).toEqual({ flow: 'renew', id: SERVICE_ID });
     expect(parseSupportAiStartPayload('sai-t')).toEqual({ flow: 'trial', id: null });
+    expect(supportAiStartPayload('services', null)).toBe('sai-ls');
+    expect(parseSupportAiStartPayload('sai-ls')).toEqual({ flow: 'services', id: null });
     expect(deepLinkUrl('nexa_test_bot', 'topup', null)).toBe(
       'https://t.me/nexa_test_bot?start=sai-w',
     );
@@ -205,6 +233,11 @@ describe('deep links: each payload names an EXISTING bot flow', () => {
   });
 
   it('an ordinary /start, a referral code or a malformed link is the start screen', () => {
+    expect(supportAiStartCommandOf('sai-ls')).toEqual({
+      intent: 'SERVICES',
+      targetId: null,
+      callbackQueryId: null,
+    });
     for (const payload of ['support', 'ref_ABC123', 'sai-zz', `sai-rn-${SERVICE_ID}x`]) {
       expect(intentOf(startUpdate(payload))).toMatchObject({ intent: 'START', targetId: null });
     }

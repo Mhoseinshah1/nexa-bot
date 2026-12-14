@@ -69,6 +69,46 @@ describe('TenantFanOut', () => {
     expect(await served(pass)).toEqual([OWNER, A, B]);
   });
 
+  it('can give every tenant, including the installation, one turn before rotating again', async () => {
+    const h = harness({ active: [B, OWNER, C, A] });
+    const pass = h.fanOut.pass('assistant', { budgetMs: 0, rotateInstallation: true });
+    const turns = [];
+    for (let passNumber = 0; passNumber < 4; passNumber += 1) {
+      turns.push(...(await served(pass)));
+    }
+    expect(turns).toEqual([...new Set(turns)]);
+    expect(turns.sort()).toEqual([OWNER, A, B, C].sort());
+  });
+
+  it('serves available tenants with a bounded worker pool and rotates deferred work', async () => {
+    const h = harness({ active: [OWNER, A, B, C] });
+    const pass = h.fanOut.pass('assistant', {
+      budgetMs: 100,
+      rotateInstallation: true,
+      parallelism: 2,
+    });
+    const entered: TenantId[] = [];
+    let resolveReady: () => void = () => undefined;
+    const ready = new Promise<void>((resolve) => {
+      resolveReady = resolve;
+    });
+    let resolveFinish: () => void = () => undefined;
+    const finish = new Promise<void>((resolve) => {
+      resolveFinish = resolve;
+    });
+    const run = pass.each(async (scope) => {
+      entered.push(scope.tenantId);
+      if (entered.length === 2) resolveReady();
+      await finish;
+    });
+    await ready;
+    expect(entered).toEqual([A, B]);
+    h.advance(500);
+    resolveFinish();
+    expect(await run).toEqual({ served: 2, failed: 0, deferred: 2 });
+    expect(await served(pass)).toEqual([C, OWNER, A, B]);
+  });
+
   it('resumes the rotation where the budget stopped the previous pass', async () => {
     const h = harness({ active: [OWNER, A, B, C], cacheMs: 0 });
     const pass = h.fanOut.pass('test', { budgetMs: 100 });
@@ -96,6 +136,43 @@ describe('TenantFanOut', () => {
     expect(await served(pass, ownerSlow)).toEqual([OWNER, A]);
     expect(await served(pass, ownerSlow)).toEqual([OWNER, B]);
     expect(await served(pass, ownerSlow)).toEqual([OWNER, A]);
+  });
+
+  it('gives every active tenant maintenance time even when one always has slow due work', async () => {
+    const h = harness({ active: [OWNER, A, B] });
+    const pass = h.fanOut.pass('assistant', {
+      budgetMs: 100,
+      rotateInstallation: true,
+      prioritizeDue: async () => [OWNER],
+    });
+    const observed = new Set<TenantId>();
+    for (let iteration = 0; iteration < 6; iteration += 1) {
+      await pass.each(async (scope) => {
+        observed.add(scope.tenantId);
+        h.advance(scope.tenantId === OWNER ? 500 : 1);
+      });
+    }
+    expect(observed).toEqual(new Set([OWNER, A, B]));
+  });
+
+  it('uses due ranking only for active tenants and falls back when ranking fails', async () => {
+    const h = harness({ active: [OWNER, A, B] });
+    const pass = h.fanOut.pass('assistant', {
+      budgetMs: 500,
+      rotateInstallation: true,
+      prioritizeDue: async () => [B, 'not-active' as TenantId, B],
+    });
+    const ordered = await served(pass);
+    expect(ordered[0]).toBe(B);
+    expect(new Set(ordered)).toEqual(new Set([OWNER, A, B]));
+    const recovered = h.fanOut.pass('assistant', {
+      budgetMs: 500,
+      rotateInstallation: true,
+      prioritizeDue: async () => {
+        throw new Error('Synthetic scheduling query failure');
+      },
+    });
+    expect(new Set(await served(recovered))).toEqual(new Set([OWNER, A, B]));
   });
 
   it("a pass with tenants: 'all' serves stopped tenants too; the default does not", async () => {

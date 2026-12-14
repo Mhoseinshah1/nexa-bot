@@ -17,7 +17,12 @@ export interface StoredSetting {
 export interface SettingRepository {
   /** Every stored value for this tenant. Keys with no row are simply absent. */
   findAll(scope: ScopeContext, tx?: unknown): Promise<StoredSetting[]>;
-  find(scope: ScopeContext, key: SettingKey, tx?: unknown): Promise<StoredSetting | null>;
+  find(
+    scope: ScopeContext,
+    key: SettingKey,
+    tx?: unknown,
+    lock?: boolean,
+  ): Promise<StoredSetting | null>;
 
   /**
    * Writes a value, refusing to clobber a concurrent change.

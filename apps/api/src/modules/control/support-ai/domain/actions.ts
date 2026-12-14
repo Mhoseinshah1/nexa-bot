@@ -73,6 +73,27 @@ export type ActionPlan =
   /** A service action for an UNLINKED customer: the bot itself, where they sign in first. */
   | { readonly kind: 'open_bot'; readonly action: SupportAiActionKind };
 
+/** Recognize an unambiguous link request. Other wording must go through customer selection. */
+export function subscriptionRequestFrom(
+  text: string | null,
+): { readonly reference: string | null } | null {
+  const request = text?.normalize('NFKC').replace(/\s+/gu, ' ').trim() ?? '';
+  const named =
+    /^(?:(?:لطفا|لطفاً|please) )?(?:لینک (?:اشتراک )?سرویس|subscription link for service|link for service) +(?<reference>[a-z0-9][a-z0-9._-]{2,63})(?<verb> (?:را|رو) (?:بده|بفرست)[.!؟?]?)?$/iu.exec(
+      request,
+    )?.groups;
+  if (named?.reference !== undefined) {
+    // A Mirza username can end in a period. Without an explicit verb delimiter
+    // we cannot distinguish that username from sentence punctuation.
+    return named.verb === undefined && named.reference.endsWith('.')
+      ? null
+      : { reference: named.reference.toLowerCase() };
+  }
+  const implicit =
+    /^(?:(?:لطفا|لطفاً|دوباره) )?(?:لینکمو|لینک (?:اشتراک )?(?:من|خودم|سرویسم)|لینک رو) (?:بده|بفرست|ارسال کن)$|^(?:my subscription link|send (?:me )?my subscription link)$/iu;
+  return implicit.test(request.replace(/[.!؟?]+$/u, '')) ? { reference: null } : null;
+}
+
 const SERVICE_ALIAS = /^S[1-9][0-9]?$/u;
 const PLAN_ALIAS = /^C[1-9][0-9]?$/u;
 

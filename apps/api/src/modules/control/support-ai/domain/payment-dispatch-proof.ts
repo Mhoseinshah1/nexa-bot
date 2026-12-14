@@ -1,4 +1,8 @@
-import { SUPPORT_AI_AUTO_STALE_SECONDS } from '@nexa/contracts';
+import { createHash } from 'node:crypto';
+import {
+  SUPPORT_AI_AUTO_STALE_SECONDS,
+  SUPPORT_TROUBLESHOOTING_REPLY_KINDS,
+} from '@nexa/contracts';
 import { z } from 'zod';
 
 const localId = z.string().regex(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu);
@@ -7,6 +11,29 @@ const exactPayment = { ...owner, paymentId: localId };
 const exactPaymentStatus = { ...exactPayment, choiceDerived: z.literal(true).optional() };
 
 const paymentDispatchProofSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    customerId: localId,
+    version: z.literal(2),
+    kind: z.literal('SUBSCRIPTION_SERVICE'),
+    serviceId: localId,
+    referenceDigest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/u)
+      .nullable(),
+    contentHash: z.string().regex(/^[a-f0-9]{64}$/u),
+  }),
+  z.strictObject({ ...owner, kind: z.literal('SUBSCRIPTION_OPTIONS') }),
+  z.strictObject({
+    ...owner,
+    kind: z.literal('TROUBLESHOOTING'),
+    episodeId: localId,
+    revision: z.number().int().positive(),
+    epoch: z.number().int().nonnegative(),
+    sourceMessageId: localId,
+    sourceVersion: z.number().int().positive().nullable(),
+    serviceId: localId.nullable(),
+    replyKind: z.enum(SUPPORT_TROUBLESHOOTING_REPLY_KINDS),
+  }),
   z.strictObject({ ...exactPaymentStatus, kind: z.literal('PAYMENT_STATUS') }),
   z.strictObject({ ...exactPaymentStatus, kind: z.literal('REFUND_STATUS') }),
   z.strictObject({ ...exactPayment, kind: z.literal('VERIFIED_HANDOFF') }),
@@ -43,6 +70,37 @@ export type PaymentServiceProof = Extract<
   PaymentDispatchProof,
   { readonly kind: 'PAYMENT_SERVICE' }
 >;
+
+export type TroubleshootingDispatchProof = Extract<
+  PaymentDispatchProof,
+  { readonly kind: 'TROUBLESHOOTING' }
+>;
+
+export type SubscriptionServiceProof = Extract<
+  PaymentDispatchProof,
+  { readonly kind: 'SUBSCRIPTION_SERVICE' | 'SUBSCRIPTION_OPTIONS' }
+>;
+
+export function subscriptionReferenceDigest(reference: string | null): string | null {
+  return reference === null ? null : createHash('sha256').update(reference).digest('hex');
+}
+
+export function subscriptionServiceProof(
+  customerId: string,
+  service: { readonly serviceId: string; readonly username: string; readonly link: string | null },
+  referenceDigest: string | null,
+): Extract<SubscriptionServiceProof, { readonly kind: 'SUBSCRIPTION_SERVICE' }> {
+  return {
+    version: 2,
+    kind: 'SUBSCRIPTION_SERVICE',
+    customerId,
+    serviceId: service.serviceId,
+    referenceDigest,
+    contentHash: createHash('sha256')
+      .update(JSON.stringify([service.username, service.link]))
+      .digest('hex'),
+  };
+}
 
 export function paymentDispatchProofCutoff(now: Date): Date {
   return new Date(now.getTime() - SUPPORT_AI_AUTO_STALE_SECONDS * 1000);
