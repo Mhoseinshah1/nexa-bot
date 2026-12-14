@@ -106,6 +106,18 @@ describe('classify on a forward or copy (D2-F1)', () => {
     }
   });
 
+  it.each([
+    'Forbidden: bot is not a member of the channel chat',
+    'Forbidden: bot was kicked from the channel chat',
+    'Forbidden: not enough rights to access the source',
+    'Forbidden',
+  ])('keeps a sourced 403 reviewable when the recipient is not identified (%s)', (message) => {
+    expect(classify(failed('telegram.rejected.403', message), { sourced: true })).toEqual({
+      outcome: 'REFUSED',
+      errorCode: 'telegram.rejected.403',
+    });
+  });
+
   it('keeps the answers that can only be about the recipient unreachable', () => {
     for (const [code, message] of [
       ['telegram.rejected.403', 'Forbidden: bot was blocked by the user'],
