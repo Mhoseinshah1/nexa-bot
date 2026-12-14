@@ -1029,6 +1029,22 @@ try {
   let breakPoint = null;
   log(`mode=${args.mode}: ${args.tenants} tenants, warm-up ${warmupS} s`);
 
+  let completedSyntheticFulfillment = false;
+  async function verifyPilotCommerce() {
+    if (pilotAssistant === null) return;
+    await sleep(5000);
+    await execFileAsync(
+      resolve(root, 'apps/api/node_modules/.bin/tsx'),
+      [resolve(here, 'installed-pilot-commerce.mts')],
+      {
+        cwd: root,
+        timeout: 60_000,
+        env: { ...baseEnv, PANEL_HTTP_ALLOW_LOOPBACK: 'true', LOAD_PILOT_COMMERCE: '1' },
+      },
+    );
+    completedSyntheticFulfillment = true;
+  }
+
   if (args.mode === 'steady') {
     growTo(args.customers * tenants.length);
     await sleep(warmupS * 1000);
@@ -1045,7 +1061,12 @@ try {
       stages[0].endS = (Date.now() - runStartMs) / 1000;
     });
     if (supportLoad) {
-      await Promise.all([snapshotWindowEnd, sendSupportJobs(), queueSupportLoadNotifications()]);
+      await Promise.all([
+        snapshotWindowEnd,
+        sendSupportJobs(),
+        queueSupportLoadNotifications(),
+        verifyPilotCommerce(),
+      ]);
     } else {
       await snapshotWindowEnd;
     }
@@ -1296,6 +1317,7 @@ try {
       commerceRequests: measured.length,
       commerceErrors: measured.length - okReq.length,
       completedCommerceJourneys: journeys.completed,
+      completedSyntheticFulfillment,
       readyDraftsByTenant: assistantLoad.perTenant.map(({ drafts }) => drafts),
       automaticOutboxRows: assistantLoad.outbound.queued,
       acceptedNotifications: assistantLoad.acceptedNotifications,
@@ -1307,6 +1329,7 @@ try {
       report.commerceRequests === 0 ||
       report.commerceErrors !== 0 ||
       report.completedCommerceJourneys === 0 ||
+      !report.completedSyntheticFulfillment ||
       report.readyDraftsByTenant.some((count) => count === 0) ||
       report.automaticOutboxRows !== 0 ||
       report.settledReservations < 2 ||

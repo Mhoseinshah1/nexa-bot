@@ -4,8 +4,17 @@ set -euo pipefail
 image=${1:?Pass the locally built installed runtime image}
 report=${2:?Pass a private output directory}
 checkout=$(git rev-parse HEAD)
-endpoint=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
-[[ $endpoint == unix:///* ]] || { echo 'Pilot workload requires a local Docker socket' >&2; exit 64; }
+if [[ -n ${DOCKER_CONTEXT:-} ]]; then
+  endpoint=$(docker context inspect "$DOCKER_CONTEXT" --format '{{.Endpoints.docker.Host}}')
+else
+  endpoint=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
+fi
+[[ $endpoint == unix:///* && -S ${endpoint#unix://} ]] || {
+  echo 'Pilot workload requires a local Docker socket' >&2
+  exit 64
+}
+unset DOCKER_CONTEXT DOCKER_TLS DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+export DOCKER_HOST="$endpoint"
 [[ $(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image") == "$checkout" ]]
 
 suffix="$$-${RANDOM}"

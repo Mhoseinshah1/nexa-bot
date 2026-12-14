@@ -810,7 +810,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.full == 'true' || needs.changes.outputs.deploy == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.support_ai_pilot == 'true' && 45 || 30 }}
+    timeout-minutes: 45
     env:
       NEXA_CI_BUILDX: '1'
     steps:
@@ -861,15 +861,20 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
 
-      - name: Mixed workload with the installed pilot assistant
+      - name: Build installed pilot load driver
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.support_ai_pilot == 'true'
-        timeout-minutes: 12
+        timeout-minutes: 8
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: |
+          node -e 'console.log({ heapLimitMiB: require("node:v8").getHeapStatistics().heap_size_limit / 2**20, constrainedMemoryMiB: process.constrainedMemory() / 2**20 })'
           pnpm install --frozen-lockfile
           pnpm --filter @nexa/api... build
-          bash scripts/load/installed-pilot.sh nexa-smoke/nexa-bot:v0.0.1-smoke "$RUNNER_TEMP/nexa-installed-pilot"
+
+      - name: Mixed workload with the installed pilot assistant
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.support_ai_pilot == 'true'
+        timeout-minutes: 8
+        run: bash scripts/load/installed-pilot.sh nexa-smoke/nexa-bot:v0.0.1-smoke "$RUNNER_TEMP/nexa-installed-pilot"
 
       - name: Retain installed pilot aggregate
         if: always() && github.event_name == 'workflow_dispatch' && github.event.inputs.support_ai_pilot == 'true'

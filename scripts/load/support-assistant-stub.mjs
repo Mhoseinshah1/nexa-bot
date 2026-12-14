@@ -13,7 +13,8 @@ const connect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function (...args) {
   const [first, second] = Array.isArray(args[0]) ? args[0] : args;
   const host = typeof first === 'object' && first !== null ? first.host : second;
-  if (host !== '127.0.0.1') throw new Error('Load harness TCP must use 127.0.0.1');
+  const pilotPanel = process.env.LOAD_PILOT_COMMERCE === '1' && host === '127.0.0.2';
+  if (host !== '127.0.0.1' && !pilotPanel) throw new Error('Load harness TCP must use loopback');
   return connect.apply(this, args);
 };
 
