@@ -1311,6 +1311,7 @@ try {
 
   if (pilotAssistant !== null) {
     const installed = await pilotAssistant.finish();
+    assistantLoad.installedRuntime = installed;
     const report = {
       ...installed,
       workloadSeconds: args.duration,
@@ -1630,12 +1631,15 @@ function renderMarkdown(r) {
   lines.push('');
   if (r.assistantLoad) {
     const support = r.assistantLoad;
+    const peakRssMiB = support.installedRuntime
+      ? support.installedRuntime.peakRssKiB / 1024
+      : r.resources.assistant.rssMiB.max;
     lines.push('## Assistant capacity', '');
     lines.push(
       `- Concurrency ${support.concurrency}, ${support.ingress.successful}/${support.ingress.requests} successful support webhooks, ${support.finishedPerMinute.toFixed(1)} jobs finished per minute.`,
       `- Jain index of claim fractions ${f(support.jainClaimFraction?.toFixed(3))}.`,
       `- Telegram accepted ${support.outbound.accepted}/${support.outbound.queued} automatic replies, with ${support.outbound.duplicates} duplicate outbox rows.`,
-      `- Assistant RSS peak ${f(r.resources.assistant.rssMiB.max, ' MiB')}.`,
+      `- Assistant RSS peak ${f(peakRssMiB, ' MiB')}.`,
       `- Notification dispatch lag p50/p95/p99 ${lat(support.notificationLagMs)}. The window includes ${support.notificationLagMs.count}/${support.notificationIntents} accepted notifications.`,
       `- Notification pacing ${support.notificationCohort.installationRatePerMinute}/min. At cutoff, ${support.notificationCohort.pendingAtCutoff} pending and ${support.notificationCohort.failedInWindow} failed.`,
       `- After ${support.notificationCohort.drainWaitedMs} ms of bounded observation, ${support.notificationCohort.acceptedLagMsAtObservation.count}/${support.notificationIntents} accepted, ${support.notificationCohort.failedAtObservation} failed, ${support.notificationCohort.pendingAtObservation} pending (${support.notificationCohort.pendingWithoutAttemptAtObservation} unclaimed).`,
