@@ -171,6 +171,7 @@ sed -i 's|^WEB_ADMIN_ORIGINS=.*|WEB_ADMIN_ORIGINS=https://localhost|' "${NEXA_CO
   printf 'NEXA_EDGE_SUBNET=172.29.0.0/24\n'
   printf 'NEXA_DATA_SUBNET=172.29.1.0/24\n'
   printf 'NEXA_CI_HTTP_PORT=%s\n' "$HTTP_PORT"
+  printf 'NEXA_PILOT_ASSISTANT_MEMORY=1g\n'
 } >"${NEXA_CONFIG_DIR}/deploy.env"
 umask 022
 
@@ -406,7 +407,7 @@ pass "the API is ready"
 # round trip, inside a loop that completed. An executor that comes up healthy
 # here is the Web Admin's restore path having a process to land in — without it
 # the confirmation an operator types is accepted and never acted on.
-for service in worker monitor recovery; do
+for service in worker monitor recovery assistant; do
   waited=0
   until [ "$(compose ps --format json "$service" 2>/dev/null | SERVICE="$service" python3 -c '
 import json, os, sys
@@ -677,6 +678,60 @@ dr_cli="$(compose exec -T api find /var/lib/nexa/backups -maxdepth 1 -name '.cli
   fail "could not search for CLI scratch directories"
 [ -z "$dr_cli" ] || fail "verify left its scratch directory behind: ${dr_cli}"
 pass "backup.cli.js verify decrypts and checksums the archive, and leaves no plaintext or scratch directory"
+
+# The assistant has been running alongside the deployment smoke. It remains OFF
+# in this synthetic installation and has no provider credentials.
+assistant_id="$(compose ps -q assistant)"
+[ -n "$assistant_id" ] || fail "the installed assistant is missing"
+[ "$(docker inspect --format '{{.HostConfig.Memory}} {{.RestartCount}} {{.State.OOMKilled}} {{.State.Health.Status}}' "$assistant_id")" = '1073741824 0 false healthy' ] ||
+  fail "the assistant did not remain healthy under the 1 GiB pilot cap"
+assistant_memory() {
+  compose exec -T assistant sh -ec '
+    test "$(cat /sys/fs/cgroup/memory.max)" = 1073741824
+    peak=$(cat /sys/fs/cgroup/memory.peak)
+    test "$peak" -gt 0 && test "$peak" -lt 1073741824
+    grep -qx "oom 0" /sys/fs/cgroup/memory.events
+    grep -qx "oom_kill 0" /sys/fs/cgroup/memory.events
+    for process in /proc/[0-9]*; do
+      if grep -qa "^node" "$process/comm" 2>/dev/null && grep -qa "dist/main.assistant.js" "$process/cmdline" 2>/dev/null; then
+        rss=$(awk '\''$1 == "VmHWM:" { print $2 }'\'' "$process/status")
+        test "$rss" -gt 0
+        printf "cgroup peak %s bytes, assistant peak RSS %s KiB, OOM events 0\n" "$peak" "$rss"
+        exit 0
+      fi
+    done
+    exit 1
+  '
+}
+assistant_memory || fail "the installed assistant memory counters could not be verified"
+assistant_heartbeat() {
+  compose exec -T assistant sh -c 'cat "${ASSISTANT_HEARTBEAT_PATH:-/tmp/nexa-assistant.heartbeat}"' 2>/dev/null
+}
+previous_heartbeat="$(assistant_heartbeat)" || fail "the assistant heartbeat is missing"
+[[ $previous_heartbeat =~ ^[0-9]+$ ]] || fail "the assistant heartbeat is invalid"
+compose stop assistant >/dev/null || fail "the assistant did not stop"
+[ "$(docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' "$assistant_id")" = '0 false' ] ||
+  fail "the assistant did not shut down cleanly"
+compose up -d --no-deps assistant >/dev/null || fail "the assistant did not restart"
+assistant_id="$(compose ps -q assistant)"
+assistant_started="$(docker inspect --format '{{.State.StartedAt}}' "$assistant_id")"
+assistant_started_ms="$(date -d "$assistant_started" '+%s%3N')"
+waited=0
+while :; do
+  heartbeat="$(assistant_heartbeat || true)"
+  if [[ $heartbeat =~ ^[0-9]+$ ]] && [ "$heartbeat" -gt "$previous_heartbeat" ] &&
+    [ "$heartbeat" -ge "$assistant_started_ms" ] &&
+    [ "$(docker inspect --format '{{.State.Health.Status}}' "$assistant_id")" = healthy ]; then
+    break
+  fi
+  [ "$waited" -lt 120 ] || fail "the assistant did not produce a fresh, healthy heartbeat after restart"
+  sleep 3
+  waited=$((waited + 3))
+done
+[ "$(docker inspect --format '{{.HostConfig.Memory}} {{.RestartCount}} {{.State.OOMKilled}}' "$assistant_id")" = '1073741824 0 false' ] ||
+  fail "the assistant changed its memory cap or restarted unexpectedly"
+assistant_memory || fail "the restarted assistant memory counters could not be verified"
+pass "the installed assistant started, shut down cleanly and restarted under the 1 GiB cap"
 
 # ---------------------------------------------------------------------------
 step "8. no secret appears in normal output"

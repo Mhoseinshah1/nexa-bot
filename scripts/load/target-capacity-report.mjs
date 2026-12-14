@@ -92,6 +92,16 @@ for (const { row, support } of details) {
       `PostgreSQL connections p95 ${f(row.database.backends.p95)}. ` +
       `Notification cutoff pending ${support.notificationCohort.pendingAtCutoff}, failed ${support.notificationCohort.failedInWindow}.\n`,
   );
+  for (const role of ['api', 'assistant']) {
+    const pool = row.database.poolFromInsideTheProcesses[role];
+    if (pool) {
+      console.log(
+        `${role} pool: ${pool.acquires} checkouts, ${f(pool.queuedShare * 100)}% queued, ` +
+          `${f(pool.acquireMeanMs)} ms mean checkout wait.`,
+      );
+    }
+  }
+  console.log();
   console.log('| fixture tenant | offered | claimed | finished | queue p50 ms | queue p95 ms |');
   console.log('| ---: | ---: | ---: | ---: | ---: | ---: |');
   for (const tenant of support.perTenant) {

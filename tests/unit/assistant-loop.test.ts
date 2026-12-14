@@ -151,6 +151,63 @@ describe('AssistantLoop', () => {
     expect(h.fresh).toEqual([true, true, true]);
   });
 
+  it('retries an idle tenant after a refused lease and keeps draining learning work', async () => {
+    const now = new Date('2026-10-05T00:00:00Z');
+    const logger = { info: vi.fn(), error: vi.fn() };
+    const purgeExpired = vi.fn(async () => 0);
+    const runDue = vi.fn<() => Promise<Record<string, number>>>().mockResolvedValue({});
+    runDue.mockResolvedValueOnce({ learning_ready: 1 });
+    const fanOut = new TenantFanOut({
+      activeTenants: async () => [scope.tenantId],
+      installationTenantId: () => scope.tenantId,
+      now: () => now.getTime(),
+      logger,
+    });
+    let leaseAvailable = false;
+    const loop = new AssistantLoop(
+      {
+        claimNext: vi.fn(async () => null),
+        produce: vi.fn(async () => 'READY' as const),
+        abandon: vi.fn(async () => 'FAILED' as const),
+        purgeExpired,
+      },
+      {
+        scope: fanOut.pass('assistant', {
+          budgetMs: ASSISTANT_INTERVAL_MS,
+          rotateInstallation: true,
+          prioritizeDue: async () => [],
+        }),
+        concurrency: 2,
+        perChannelBatch: 1,
+        intervalMs: ASSISTANT_INTERVAL_MS,
+        logger,
+        now: () => now,
+        learning: { runDue, purge: vi.fn(async () => 0) },
+        runDispatch: async (_tenant, invoke) => {
+          if (leaseAvailable) await invoke(async () => true);
+        },
+      },
+    );
+    const turn = async () => {
+      await loop.tick();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    try {
+      await turn();
+      expect(purgeExpired).not.toHaveBeenCalled();
+      leaseAvailable = true;
+      await turn();
+      expect(purgeExpired).toHaveBeenCalledOnce();
+      expect(runDue).toHaveBeenCalledTimes(1);
+      await turn();
+      expect(runDue).toHaveBeenCalledTimes(2);
+      await turn();
+      expect(runDue).toHaveBeenCalledTimes(2);
+    } finally {
+      await loop.stop();
+    }
+  });
+
   it('still goes stale once nothing has completed for longer than a job can take', async () => {
     const h = harness([job(1)]);
     h.loop.start();

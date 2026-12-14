@@ -24,6 +24,7 @@ import { parse } from 'yaml';
  */
 interface Step {
   name?: string;
+  if?: string;
   uses?: string;
   run?: string;
   with?: Record<string, unknown>;
@@ -129,7 +130,7 @@ interface Context {
   event_name: string;
   ref: string;
   sha: string;
-  event: { pull_request?: { number: number } };
+  event: { pull_request?: { number: number }; inputs?: Readonly<Record<string, string>> };
 }
 
 /**
@@ -257,6 +258,30 @@ describe('the CI workflow', () => {
     const dispatched = context({ event_name: 'workflow_dispatch', ref: 'refs/heads/hotfix/x' });
     expect(cancels(dispatched)).toBe(false);
     expect(group(dispatched)).toContain(dispatched.sha);
+  });
+
+  it('lets separate capacity profiles run on the same head', () => {
+    const dispatch = (profile: string, enabled: string) =>
+      context({
+        event_name: 'workflow_dispatch',
+        event: {
+          inputs: { support_ai_capacity: enabled, support_ai_capacity_profile: profile },
+        },
+      });
+    const skew = dispatch('skew', 'true');
+    const isolation = dispatch('isolation', 'true');
+    expect(group(skew)).toContain(`${skew.sha}-capacity-skew`);
+    expect(group(isolation)).toContain(`${isolation.sha}-capacity-isolation`);
+    expect(group(dispatch('isolation', 'false'))).toBe(group(context({})));
+    expect(cancels(isolation)).toBe(false);
+  });
+
+  it('lets the installed pilot run independently on the same head', () => {
+    const dispatch = (support_ai_pilot: string) =>
+      context({ event_name: 'workflow_dispatch', event: { inputs: { support_ai_pilot } } });
+    const pilot = dispatch('true');
+    expect(group(pilot)).toBe(`${group(dispatch('false'))}-installed-pilot`);
+    expect(cancels(pilot)).toBe(false);
   });
 
   it('cancels a superseded pull-request run, and only that', () => {
@@ -849,11 +874,25 @@ describe('the CI workflow', () => {
     expect(update.steps.map((s) => s.run).filter(Boolean)).toEqual([
       'bash scripts/deployment-update-smoke.sh',
     ]);
-    expect(smoke.steps.map((s) => s.run).filter(Boolean)).toEqual([
+    const shellSteps = smoke.steps.filter((step) => step.run);
+    expect(shellSteps.filter((step) => !step.if).map((step) => step.run)).toEqual([
       'bash scripts/deployment-smoke.sh',
       'bash scripts/mirza-rehearsal-smoke.sh',
       'bash scripts/standalone-installer-smoke.sh',
     ]);
+    const pilot = shellSteps.filter((step) => step.if);
+    expect(pilot.map((step) => step.name)).toEqual([
+      'Build installed pilot load driver',
+      'Mixed workload with the installed pilot assistant',
+    ]);
+    for (const step of pilot) {
+      expect(step.if).toBe(
+        "github.event_name == 'workflow_dispatch' && github.event.inputs.support_ai_pilot == 'true'",
+      );
+    }
+    expect(shellSteps.indexOf(pilot[0]!)).toBeGreaterThan(
+      shellSteps.findIndex((step) => step.name === 'Deployment smoke'),
+    );
     expect(update.needs).toBe('changes');
     expect(smoke.needs).toBe('changes');
   });

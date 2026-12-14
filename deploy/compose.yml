@@ -588,7 +588,8 @@ services:
   assistant:
     <<: *app-common
     # Phase 6A PR-2: memory limit from the host's RAM, and above postgres for the OOM killer.
-    mem_limit: ${NEXA_MEM_ASSISTANT:-327m}
+    # The controlled pilot can opt in to 1 GiB without changing the host-derived limits.
+    mem_limit: ${NEXA_PILOT_ASSISTANT_MEMORY:-${NEXA_MEM_ASSISTANT:-327m}}
     oom_score_adj: 700
     command: ['node', 'dist/main.assistant.js']
     # The SIXTH process role (TB5, ADR-0034 §7), from the SAME image: the only one that calls

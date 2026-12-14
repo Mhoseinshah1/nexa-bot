@@ -35,7 +35,10 @@ describe('the measured Node compilation budget', () => {
         } else if (jobName === 'build' && step.name === 'Build all workspaces') {
           expect(step.env?.NODE_OPTIONS).toBe(budget);
           expect(step.run).toContain('pnpm build');
-        } else if (jobName === 'compatibility' && step.name === 'Build standalone check') {
+        } else if (
+          (jobName === 'compatibility' && step.name === 'Build standalone check') ||
+          (jobName === 'deploy' && step.name === 'Build installed pilot load driver')
+        ) {
           expect(step.env?.NODE_OPTIONS).toBe(budget);
           expect(step.run).toContain('pnpm --filter @nexa/api... build');
         } else {
@@ -64,6 +67,7 @@ describe('the measured Node compilation budget', () => {
     expect(configured.sort()).toEqual([
       'build:Build all workspaces',
       'compatibility:Build standalone check',
+      'deploy:Build installed pilot load driver',
       'static:Typecheck',
     ]);
   });

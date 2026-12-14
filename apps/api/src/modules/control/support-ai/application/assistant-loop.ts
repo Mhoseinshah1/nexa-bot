@@ -109,6 +109,7 @@ export class AssistantLoop {
     TenantId,
     { lastRetentionAt: number; lastAliveAt: number; lastHandoffRateAt: number }
   >();
+  private readonly lastTurnAt = new Map<TenantId, number>();
   private reportedNoScope = false;
   private nextBudgetSweepAt = 0;
   private readonly progress: LoopProgress;
@@ -466,6 +467,12 @@ export class AssistantLoop {
             }
             state.lastAliveAt = now.getTime();
           }
+          if (this.concurrency > 1 && !this.stopping && !interrupted()) {
+            // Learning is not included in the customer due order. If this pass
+            // found learning work, let the next rotation check for more.
+            if (learned > 0) this.lastTurnAt.delete(scope.tenantId);
+            else this.lastTurnAt.set(scope.tenantId, this.options.now().getTime());
+          }
         };
         if (this.concurrency === 1) await this.runTenant(scope, run);
         else this.startTenant(scope, run);
@@ -475,7 +482,18 @@ export class AssistantLoop {
         processTenant,
         this.concurrency === 1
           ? undefined
-          : { availableSlots, runningTenants: this.runningTenants },
+          : {
+              availableSlots,
+              runningTenants: this.runningTenants,
+              idleTurnDue: (tenantId) => {
+                const lastTurnAt = this.lastTurnAt.get(tenantId);
+                return (
+                  lastTurnAt === undefined ||
+                  nowMs < lastTurnAt ||
+                  nowMs - lastTurnAt >= SUPPORT_ASSISTANT_WATCH_INTERVAL_MS
+                );
+              },
+            },
       );
       const noScope = report.served === 0 && report.deferred === 0;
       if (noScope && !this.reportedNoScope) {

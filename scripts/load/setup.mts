@@ -66,6 +66,7 @@ const tenantCount = Number(arg('tenants', '50'));
 const audience = Number(arg('audience', '50000'));
 const supportJobs = Number(arg('support-jobs', '0'));
 const equalSupportDemand = arg('equal-support-demand', 'false') === 'true';
+const assistOnly = process.env.LOAD_FIXTURE_ASSIST_ONLY === '1';
 const out = arg('out', 'fixture.json');
 if (!Number.isInteger(tenantCount) || tenantCount < 1) throw new Error('--tenants must be >= 1');
 if (!Number.isInteger(audience) || audience < 0) throw new Error('--audience must be >= 0');
@@ -184,7 +185,9 @@ async function prepareSupport(tenant: FixtureTenant): Promise<void> {
     WHERE tenant_id = ${tenantId} AND id = ${botInstanceId}`);
   await db.execute(sql`INSERT INTO support_ai_configs
     (tenant_id, mode, primary_provider, primary_model, timeout_ms, max_output_chars, cooldown_seconds, settle_delay_seconds, auto_topics)
-    VALUES (${tenantId}, 'AUTO_REPLY_SAFE', 'OPENAI', 'gpt-4.1-2025-04-14', ${timeoutMs}, 1000, 0, 3, ARRAY['GREETING'])`);
+    VALUES (${tenantId}, ${assistOnly ? 'ASSIST_ONLY' : 'AUTO_REPLY_SAFE'}, 'OPENAI',
+      'gpt-4.1-2025-04-14', ${timeoutMs}, 1000, 0, 3,
+      ${assistOnly ? sql`ARRAY[]::text[]` : sql`ARRAY['GREETING']`})`);
   const budget = SUPPORT_AI_BUDGET_SETTING_KEYS;
   await db.execute(sql`INSERT INTO setting_values (id, tenant_id, setting_key, value)
     VALUES (gen_random_uuid(), ${tenantId}, ${budget.required}, 'true'::jsonb),
