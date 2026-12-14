@@ -5,9 +5,10 @@ same tenant, customer and run, and the full grace period from acceptance expires
 Acceptance does not establish that the customer read the warning. The current retention
 settings and an accepted warning's original grace period are both enforced. A run
 created with zero warning hours can delete without a Telegram notification when its
-durable scheduling audit records that choice. Existing runs can also prove it from their
-original scheduling event while that event is retained. Use a
-positive warning period if customers should have time to renew before deletion.
+durable scheduling audit records that choice and the current warning period is still zero.
+Raising the warning period holds those runs for review. The original scheduling event
+can also confirm an older run’s no-warning setting while the event is retained. A
+positive warning period gives customers time to renew before deletion.
 
 The Settings preview counts eligible services and separately reports scheduled services
 held by the warning or service state. Operators with operational-event access can review

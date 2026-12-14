@@ -117,6 +117,7 @@ describe('P0b — the automatic deletion’s last check before the panel', () =>
       held('INVALID_PROVENANCE'),
     );
     expect(judgeAutoDeleteExecution(unwarned, { ...on, warnHours: 0 }).kind).toBe('PROCEED');
+    expect(judgeAutoDeleteExecution(unwarned, on)).toEqual(held('WARNING_NOT_DELIVERED'));
     expect(judgeAutoDeleteExecution({ ...unwarned, unblocked: false }, on)).toEqual(
       held('BLOCKED'),
     );

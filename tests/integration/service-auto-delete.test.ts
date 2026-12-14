@@ -1390,6 +1390,47 @@ describe('PR-3 — automatic deletion of finished services', () => {
     expect(deletesSent()).toHaveLength(1);
   });
 
+  it.each(['scheduled', 'planned'] as const)(
+    'holds a %s no-warning run after warning becomes mandatory',
+    async (stage) => {
+      await setSetting(a, 'after_time_days', 2);
+      await setSetting(a, 'warn_hours', 0);
+      const serviceId = await activeService(a, '960378');
+      await expire(serviceId, { trafficUsedUp: false });
+      await age(serviceId, 3);
+      const real = deps();
+      const sweeper =
+        stage === 'planned'
+          ? ctx.container.serviceAutoDelete
+          : new ServiceAutoDeleteService({
+              ...real,
+              repository: Object.assign(Object.create(real.repository) as typeof real.repository, {
+                listDeletable: async () => [],
+              }),
+            });
+      expect(await sweeper.runOnce(tenantA)).toMatchObject({
+        scheduled: 1,
+        warned: 0,
+        planned: stage === 'planned' ? 1 : 0,
+      });
+      await setSetting(a, 'warn_hours', 24);
+      expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+      if (stage === 'planned') {
+        const [op] = await terminates(serviceId);
+        await ctx.container.provisionerLoop.tick();
+        expect(await operationRow(String(op?.['id']))).toMatchObject({
+          state: 'ABANDONED',
+          failure_message: 'automatic deletion held: WARNING_NOT_DELIVERED',
+          call_started_at: null,
+        });
+      } else {
+        expect(await terminates(serviceId)).toHaveLength(0);
+      }
+      expect(await serviceRow(serviceId)).toMatchObject({ state: 'EXPIRED' });
+      expect(deletesSent()).toEqual([]);
+    },
+  );
+
   it('a missing warning timestamp cannot convert an already warned run into a no-warning run', async () => {
     const queued = await queuedAutoDelete('960376');
     await run(sql`UPDATE service_auto_delete_runs SET warned_at = NULL WHERE id = ${queued.runId}`);

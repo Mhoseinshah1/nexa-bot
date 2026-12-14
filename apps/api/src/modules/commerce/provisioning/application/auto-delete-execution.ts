@@ -25,8 +25,8 @@ const HOUR_MS = 3_600_000;
  * than one that needs an operator to decide it again.
  *
  * Documented edges:
- * - `warn_hours` = 0 when the run was scheduled (`warned_at` NULL): no warning was ever owed and
- *   none is required here — the owner's documented choice. Everything else is still checked.
+ * - `warn_hours` = 0 at scheduling and at dispatch permits the owner's explicit no-warning
+ *   choice. If the owner subsequently requires a warning, this run must be held.
  * - A customer who blocked the bot: their warning ends FAILED (Telegram's 403), and the deletion
  *   is held for the owner. It is never inferred that a blocked customer "had their chance".
  * - DELIVERED means Telegram ACCEPTED the warning, not that the customer read it. The full grace
@@ -59,9 +59,10 @@ export function judgeAutoDeleteExecution(
   if (!facts.due) return hold('RETENTION_NOT_ELAPSED');
   if (!facts.unblocked) return hold('BLOCKED');
   if (facts.warnedAt === null) {
-    return facts.noWarningExplicit
+    if (!facts.noWarningExplicit) return hold('INVALID_PROVENANCE');
+    return input.warnHours === 0
       ? { kind: 'PROCEED', runId: facts.runId }
-      : hold('INVALID_PROVENANCE');
+      : hold('WARNING_NOT_DELIVERED');
   }
 
   const warning = facts.warning;

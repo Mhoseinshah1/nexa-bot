@@ -133,7 +133,7 @@ function noWarningExplicit(): SQL {
 }
 
 function warningVerified(gate: AutoDeleteWarningGate): SQL {
-  return sql`(${noWarningExplicit()} OR EXISTS (
+  return sql`((${gate.warnHours}::int = 0 AND ${noWarningExplicit()}) OR EXISTS (
       SELECT 1 FROM customer_notifications w
        WHERE w.tenant_id = r.tenant_id
          AND w.kind = 'SERVICE_AUTO_DELETE_WARNING'
