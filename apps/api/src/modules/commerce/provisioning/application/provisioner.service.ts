@@ -52,8 +52,10 @@ import {
   type ProviderUsage,
   type TenantContext,
   type UnitOfWork,
+  AUTO_DELETE_HELD_CODE,
 } from '@nexa/contracts';
 import type { AuditWriter } from '@nexa/contracts';
+import type { AutoDeleteExecutionGuard } from './service-auto-delete.ports.js';
 import type { SettingsResolver } from '../../../control/settings/application/settings-resolver.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { SafeHttpClient } from '../../../../infrastructure/net/safe-http.js';
@@ -124,7 +126,13 @@ import type {
 } from './ports.js';
 
 class ProviderCallNotStarted extends Error {
-  constructor(readonly refusal: 'SERVICE_ABSENT' | 'LEASE_LOST' | 'PANEL_CONFIGURATION_CHANGED') {
+  constructor(
+    readonly refusal:
+      | 'SERVICE_ABSENT'
+      | 'LEASE_LOST'
+      | 'PANEL_CONFIGURATION_CHANGED'
+      | 'AUTO_DELETE_HELD',
+  ) {
     super('The provisioning claim no longer permits a mutation');
   }
 }
@@ -258,6 +266,8 @@ export const RETRYABLE_REFUSALS: readonly ExecutionRefusal[] = [
   'SERVICE_ABSENT',
   'LEASE_LOST',
   'PROVISION_IN_FLIGHT',
+  // P0b: always reported through `refusedAbandoned`, so terminal whatever this list says.
+  'AUTO_DELETE_HELD',
 ];
 
 /** How many abandoned leases one tick may return to the pool. */
@@ -407,6 +417,12 @@ export interface ProvisionerDeps {
       readonly toLocationLabel: string;
     } | null>;
   };
+  /**
+   * P0b (2026-12 audit): the automatic deletion's last check, asked before any TERMINATE is
+   * carried out (`judgeAutoDeleteExecution`). Optional only so a fixture that builds the
+   * provisioner by hand need not model the sweep; the container always wires it.
+   */
+  readonly autoDeleteGuard?: AutoDeleteExecutionGuard;
 }
 
 /**
@@ -742,6 +758,22 @@ export class ProvisionerService {
     }
 
     /*
+     * P0b (2026-12 audit): an AUTOMATIC deletion is judged again here, on every claim, before
+     * anything destructive — including `terminateWithoutProvider` below, which ends a service
+     * without a panel call. Queued before the sweep's warning gate existed, retried after a panel
+     * failure, re-claimed after a worker died: each claim asks again, under the service's locks.
+     * Anything but PROCEED abandons the operation in the same transaction as its operator-facing
+     * event; no panel is contacted and the service is left exactly as it is, renewable.
+     */
+    if (operation.type === 'TERMINATE' && this.deps.autoDeleteGuard !== undefined) {
+      const held = await this.deps.uow.run(scope, (tx) =>
+        this.holdAutoDeleteWithin(scope, operation, now, tx),
+      );
+      if (held === 'LEASE_LOST') return this.refused(operation, 'LEASE_LOST');
+      if (held === 'AUTO_DELETE_HELD') return this.refusedAbandoned(operation, 'AUTO_DELETE_HELD');
+    }
+
+    /*
      * WP15 G1: a TERMINATE never issues a DELETE merely because a username exists.
      *
      * Decided before any panel is read, credential decrypted or budget spent, because in
@@ -886,10 +918,17 @@ export class ProvisionerService {
     const stamp = async (): Promise<void> => {
       const refusal = await this.deps.uow.run(
         scope,
-        async (tx): Promise<'SERVICE_ABSENT' | 'LEASE_LOST' | null> => {
+        async (tx): Promise<'SERVICE_ABSENT' | 'LEASE_LOST' | 'AUTO_DELETE_HELD' | null> => {
           if (stampAtWrite) {
             await this.checkProviderPreparation(scope, operation, preparedRevision, tx);
           }
+          /*
+           * P0b: the automatic deletion's check again, in the SAME transaction as the stamp that
+           * licenses the DELETE, under the service's locks — so nothing the earlier check saw can
+           * change between it and the panel call.
+           */
+          const held = await this.holdAutoDeleteWithin(scope, operation, this.deps.clock.now(), tx);
+          if (held !== null) return held;
           /*
            * WP15 G1: a CREATE is stamped under the service's row lock, and only while the
            * service is still waiting for it.
@@ -1040,7 +1079,7 @@ export class ProvisionerService {
     if (error.refusal === 'PANEL_CONFIGURATION_CHANGED') {
       return this.deferProviderAuthentication(scope, operation, null);
     }
-    return error.refusal === 'SERVICE_ABSENT'
+    return error.refusal === 'SERVICE_ABSENT' || error.refusal === 'AUTO_DELETE_HELD'
       ? this.refusedAbandoned(operation, error.refusal)
       : this.refused(operation, error.refusal);
   }
@@ -1400,6 +1439,58 @@ export class ProvisionerService {
    * PLANNED at the ceiling, unclaimable for ever, with no stalled event and no
    * `completed_at`. Restarting the tenant did nothing, and nothing said so.
    */
+  /**
+   * P0b: judges an automatic TERMINATE inside `tx` (`AutoDeleteExecutionGuard`) and, when it
+   * must not run, abandons it — fenced on THIS worker's unexpired claim and on no call having
+   * started — together with the operator-facing `service.auto_delete_held` event, in the same
+   * transaction. `null` = carry on (not an automatic deletion, or it may proceed).
+   */
+  private async holdAutoDeleteWithin(
+    scope: TenantContext,
+    operation: OperationRecord,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<'AUTO_DELETE_HELD' | 'LEASE_LOST' | null> {
+    const guard = this.deps.autoDeleteGuard;
+    if (guard === undefined || operation.type !== 'TERMINATE') return null;
+    const verdict = await guard.judgeExecution(scope, operation.id, tx);
+    if (verdict.kind !== 'HOLD') return null;
+    const moved = await this.deps.operations.transition(
+      scope,
+      operation.id,
+      'IN_FLIGHT',
+      'ABANDONED',
+      {
+        expectedClaim: operation,
+        onlyBeforeCall: true,
+        failureMessage: `automatic deletion held: ${verdict.reason}`,
+      },
+      now,
+      tx,
+    );
+    if (!moved) return 'LEASE_LOST';
+    await this.deps.opsLog.record(
+      scope,
+      {
+        code: AUTO_DELETE_HELD_CODE,
+        severity: 'WARN',
+        message:
+          'An automatic deletion was not carried out and needs an operator decision. ' +
+          'The service was left as it is; nothing was sent to the panel.',
+        context: {
+          runId: verdict.runId,
+          serviceId: verdict.serviceId,
+          operationId: operation.id,
+          reason: verdict.reason,
+          ...(verdict.warningState === null ? {} : { warningState: verdict.warningState }),
+        },
+        dedupeKey: `${AUTO_DELETE_HELD_CODE}:${verdict.runId}`,
+      },
+      tx,
+    );
+    return 'AUTO_DELETE_HELD';
+  }
+
   private async holdOff(
     scope: TenantContext,
     operation: OperationRecord,

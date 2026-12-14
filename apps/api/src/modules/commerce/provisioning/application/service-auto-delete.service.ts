@@ -25,9 +25,12 @@ import type { ServiceRepository } from './ports.js';
 import type { ProvisioningService } from './provisioning.service.js';
 import type {
   AutoDeleteDays,
+  AutoDeleteExecutionGuard,
+  AutoDeleteExecutionVerdict,
   AutoDeleteRepository,
   AutoDeleteRun,
 } from './service-auto-delete.ports.js';
+import { judgeAutoDeleteExecution } from './auto-delete-execution.js';
 
 /**
  * What the sweep acts under: `maintenance.run`, the one key `SYSTEM_JOB_PERMISSIONS` grants
@@ -137,8 +140,35 @@ export interface ServiceAutoDeleteDeps {
  *
  * A stopped tenant, or the flag off, is a pass that did nothing — not a failure.
  */
-export class ServiceAutoDeleteService {
+export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
   constructor(private readonly deps: ServiceAutoDeleteDeps) {}
+
+  /**
+   * P0b: the provisioner's last check before an automatic TERMINATE reaches a panel
+   * (`judgeAutoDeleteExecution` states the rule). Inside the CALLER's transaction: the service's
+   * row lock, then its lifecycle lock — the order every TERMINATE planner takes them, and the
+   * lifecycle lock a renewal's settlement takes — then the facts, the flag and `warn_hours`, all
+   * read under those locks. An operation no run names is answered at once, before any lock, so
+   * an operator's or a refund's TERMINATE costs one indexed read and is never held.
+   */
+  async judgeExecution(
+    scope: TenantContext,
+    operationId: string,
+    tx: TransactionScope,
+  ): Promise<AutoDeleteExecutionVerdict> {
+    const serviceId = await this.deps.repository.serviceOfAutoDeleteOperation(
+      scope,
+      operationId,
+      tx,
+    );
+    if (serviceId === null) return { kind: 'NOT_AUTO_DELETE' };
+    await this.deps.services.lockForUpdate(scope, serviceId, tx);
+    await this.deps.services.lockLifecycle(scope, serviceId, tx);
+    const facts = await this.deps.repository.executionFacts(scope, operationId, tx);
+    const featureOn = await this.featureOn(scope, tx);
+    const { warnHours } = await this.config(scope, tx);
+    return judgeAutoDeleteExecution(facts, { featureOn, warnHours, now: this.deps.clock.now() });
+  }
 
   async featureOn(scope: TenantContext, tx?: unknown): Promise<boolean> {
     return this.deps.features.isEnabled(scope, SERVICE_AUTO_DELETE_FEATURE, tx);

@@ -15,6 +15,7 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
 import type {
   AutoDeleteCandidate,
   AutoDeleteDays,
+  AutoDeleteExecutionFacts,
   AutoDeletePreviewCounts,
   AutoDeleteRepository,
   AutoDeleteRun,
@@ -53,13 +54,15 @@ function daysOf(cause: SQL, days: AutoDeleteDays): SQL {
  * operator's terminate), or an open refund request. Only the reads (`SYNC_USAGE`, `RECONCILE`)
  * do not keep it: a background usage read must not hold a deletion off for ever.
  */
-const NOT_BLOCKED = sql.raw(`NOT EXISTS (
+function notBlocked(exceptOperationId: string | null): SQL {
+  return sql`NOT EXISTS (
     SELECT 1 FROM provisioning_operations op
      WHERE op.tenant_id = s.tenant_id AND op.service_id = s.id
        AND (op.state IN ('PLANNED', 'IN_FLIGHT')
             OR (op.state = 'UNKNOWN' AND (op.type IN ('ADD_TRAFFIC', 'ADD_TIME')
                 OR (s.is_trial AND s.trial_conversion_order_id IS NULL AND op.type = 'RENEW'))))
-       AND op.type NOT IN ('SYNC_USAGE', 'RECONCILE'))
+       AND op.type NOT IN ('SYNC_USAGE', 'RECONCILE')
+       ${exceptOperationId === null ? sql`` : sql`AND op.id <> ${exceptOperationId}`})
   AND NOT EXISTS (
     SELECT 1 FROM service_commercial_actions a
       JOIN orders o ON o.tenant_id = a.tenant_id AND o.id = a.order_id
@@ -70,7 +73,14 @@ const NOT_BLOCKED = sql.raw(`NOT EXISTS (
                           AND p.state IN ('PENDING', 'UNKNOWN'))))
   AND NOT EXISTS (
     SELECT 1 FROM service_refund_requests q
-     WHERE q.tenant_id = s.tenant_id AND q.service_id = s.id AND q.state = 'OPEN')`);
+     WHERE q.tenant_id = s.tenant_id AND q.service_id = s.id AND q.state = 'OPEN')`;
+}
+
+/**
+ * The blockers, over `services s`, as the sweep reads them. P0b's execution check reads the same
+ * predicate with the TERMINATE being judged left out, because that operation is itself open.
+ */
+const NOT_BLOCKED = notBlocked(null);
 
 const RUN_COLUMNS = sql.raw(`r.id, r.service_id, r.customer_id, r.panel_id, r.cycle_state,
   r.cycle_since, r.cause, r.days, r.service_label, r.delete_after, r.warned_at, r.state`);
@@ -327,6 +337,70 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
              AND state = 'PLANNED' AND planned_at > ${since}`,
     );
     return Number(rows[0]?.['n'] ?? 0);
+  }
+
+  async serviceOfAutoDeleteOperation(
+    scope: TenantContext,
+    operationId: string,
+    tx: TransactionScope,
+  ): Promise<string | null> {
+    const tenantId = requireTenantId(scope);
+    const rows = await this.rows(
+      tx,
+      sql`SELECT r.service_id FROM service_auto_delete_runs r
+           WHERE r.tenant_id = ${tenantId} AND r.operation_id = ${operationId}
+           LIMIT 1`,
+    );
+    const row = rows[0];
+    return row === undefined ? null : String(row['service_id']);
+  }
+
+  async executionFacts(
+    scope: TenantContext,
+    operationId: string,
+    tx: TransactionScope,
+  ): Promise<AutoDeleteExecutionFacts | null> {
+    const tenantId = requireTenantId(scope);
+    const rows = await this.rows(
+      tx,
+      sql`SELECT r.id AS run_id, r.state AS run_state, r.customer_id AS run_customer_id,
+                 r.service_id, s.customer_id AS service_customer_id,
+                 (s.state = r.cycle_state AND s.state_since = r.cycle_since) AS same_cycle,
+                 (${notBlocked(operationId)}) AS unblocked,
+                 r.warned_at, r.delete_after,
+                 w.state AS warning_state, w.customer_id AS warning_customer_id,
+                 w.resolved_at AS warning_resolved_at
+            FROM service_auto_delete_runs r
+            JOIN services s ON s.tenant_id = r.tenant_id AND s.id = r.service_id
+            LEFT JOIN customer_notifications w
+                   ON w.tenant_id = r.tenant_id AND w.kind = 'SERVICE_AUTO_DELETE_WARNING'
+                  AND w.subject_id = r.id
+           WHERE r.tenant_id = ${tenantId} AND r.operation_id = ${operationId}
+           LIMIT 1`,
+    );
+    const row = rows[0];
+    if (row === undefined) return null;
+    const optionalDate = (value: unknown): Date | null =>
+      value === null || value === undefined ? null : dateOf(value);
+    return {
+      runId: String(row['run_id']),
+      runState: String(row['run_state']) as AutoDeleteRunState,
+      runCustomerId: String(row['run_customer_id']),
+      serviceId: String(row['service_id']),
+      serviceCustomerId: String(row['service_customer_id']),
+      sameCycle: row['same_cycle'] === true,
+      unblocked: row['unblocked'] === true,
+      warnedAt: optionalDate(row['warned_at']),
+      deleteAfter: dateOf(row['delete_after']),
+      warning:
+        row['warning_state'] === null || row['warning_state'] === undefined
+          ? null
+          : {
+              state: String(row['warning_state']),
+              customerId: String(row['warning_customer_id']),
+              resolvedAt: optionalDate(row['warning_resolved_at']),
+            },
+    };
   }
 
   async isBlocked(scope: TenantContext, serviceId: string, tx: TransactionScope): Promise<boolean> {

@@ -69,6 +69,65 @@ export interface AutoDeleteWarningGate {
   readonly warnHours: number;
 }
 
+/**
+ * P0b — what the provisioner's last check before a destructive TERMINATE reads about an
+ * automatic deletion, under the service's row and lifecycle locks (`AutoDeleteExecutionGuard`).
+ * One row per run that names the operation; absent for every TERMINATE an operator, a customer's
+ * refund or anything else planned, which the guard leaves exactly as it was.
+ */
+export interface AutoDeleteExecutionFacts {
+  readonly runId: string;
+  readonly runState: AutoDeleteRunState;
+  readonly runCustomerId: string;
+  readonly serviceId: string;
+  readonly serviceCustomerId: string;
+  /** Whether the service is still in the run's cycle: the same state since the same moment. */
+  readonly sameCycle: boolean;
+  /** No open order, undecided payment, other open operation or open refund request. */
+  readonly unblocked: boolean;
+  readonly warnedAt: Date | null;
+  readonly deleteAfter: Date;
+  /** The run's own warning row, if there is one. */
+  readonly warning: {
+    readonly state: string;
+    readonly customerId: string;
+    readonly resolvedAt: Date | null;
+  } | null;
+}
+
+/** Why an automatic TERMINATE was not carried out. Each one abandons it, visibly. */
+export const AUTO_DELETE_HOLD_REASONS = [
+  'FEATURE_OFF',
+  'RUN_NOT_PLANNED',
+  'OWNER_CHANGED',
+  'CYCLE_ENDED',
+  'BLOCKED',
+  'WARNING_NOT_DELIVERED',
+  'GRACE_NOT_ELAPSED',
+] as const;
+export type AutoDeleteHoldReason = (typeof AUTO_DELETE_HOLD_REASONS)[number];
+
+export type AutoDeleteExecutionVerdict =
+  /** Not an automatic deletion: an operator's or a refund's TERMINATE. Untouched. */
+  | { readonly kind: 'NOT_AUTO_DELETE' }
+  | { readonly kind: 'PROCEED'; readonly runId: string }
+  | {
+      readonly kind: 'HOLD';
+      readonly runId: string;
+      readonly serviceId: string;
+      readonly reason: AutoDeleteHoldReason;
+      readonly warningState: string | null;
+    };
+
+/** The provisioner's port: judged inside the caller's transaction, under the service's locks. */
+export interface AutoDeleteExecutionGuard {
+  judgeExecution(
+    scope: TenantContext,
+    operationId: string,
+    tx: TransactionScope,
+  ): Promise<AutoDeleteExecutionVerdict>;
+}
+
 export interface AutoDeleteRepository {
   /**
    * Gives an EXPIRED or SUSPENDED service with no known clock (`state_since` NULL: a row from
@@ -153,6 +212,23 @@ export interface AutoDeleteRepository {
     since: Date,
     tx: TransactionScope,
   ): Promise<number>;
+
+  /**
+   * P0b: the service a run names through this operation — read WITHOUT locks, only to learn which
+   * service to lock. Null when no run names the operation.
+   */
+  serviceOfAutoDeleteOperation(
+    scope: TenantContext,
+    operationId: string,
+    tx: TransactionScope,
+  ): Promise<string | null>;
+
+  /** P0b: the facts `judgeAutoDeleteExecution` decides on; read after the service's locks. */
+  executionFacts(
+    scope: TenantContext,
+    operationId: string,
+    tx: TransactionScope,
+  ): Promise<AutoDeleteExecutionFacts | null>;
 
   /** An open order, an undecided payment, an open operation or refund request for it. */
   isBlocked(scope: TenantContext, serviceId: string, tx: TransactionScope): Promise<boolean>;

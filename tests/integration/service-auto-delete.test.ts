@@ -1117,6 +1117,200 @@ describe('PR-3 — automatic deletion of finished services', () => {
     expect(await runsOf(serviceId)).toEqual([expect.objectContaining({ state: 'SCHEDULED' })]);
   });
 
+  // --- P0b: the provisioner's last check before an automatic TERMINATE ---------------------
+
+  /**
+   * A service whose automatic TERMINATE is queued (PLANNED, not yet claimed): scheduled, warned,
+   * the warning accepted long enough ago, the deadline passed, and planned by the sweep.
+   */
+  async function queuedAutoDelete(telegramUserId: string) {
+    const { serviceId, runId } = await warnedPastDeadline(telegramUserId);
+    await settleWarnings('DELIVERED', (AUTO_DELETE_WARN_HOURS_MAX + 1) * HOUR, runId);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(1);
+    const [op] = await terminates(serviceId);
+    expect(op).toMatchObject({ state: 'PLANNED' });
+    const username = String(
+      (await rows(sql`SELECT provider_username FROM services WHERE id = ${serviceId}`))[0]?.[
+        'provider_username'
+      ],
+    );
+    expect(marzban.users.has(username)).toBe(true);
+    return { serviceId, runId, operationId: String(op?.['id']), username };
+  }
+
+  const operationRow = async (operationId: string) =>
+    (
+      await rows(sql`SELECT state, failure_message, call_started_at FROM provisioning_operations
+                      WHERE id = ${operationId}`)
+    )[0];
+
+  const heldEvents = (runId: string) =>
+    rows(sql`SELECT severity, context FROM operational_events
+              WHERE code = 'service.auto_delete_held'
+                AND dedupe_key = ${`service.auto_delete_held:${runId}`}`);
+
+  const deletesSent = () => marzban.requests.filter((request) => request.method === 'DELETE');
+
+  /** Asserts the operation was abandoned for `reason`, visibly, with nothing sent to the panel. */
+  async function expectHeld(
+    queued: { serviceId: string; runId: string; operationId: string; username: string },
+    reason: string,
+    serviceState: string,
+  ) {
+    expect(await operationRow(queued.operationId)).toMatchObject({
+      state: 'ABANDONED',
+      failure_message: `automatic deletion held: ${reason}`,
+      call_started_at: null,
+    });
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: serviceState });
+    expect(marzban.users.has(queued.username)).toBe(true);
+    expect(deletesSent()).toEqual([]);
+    expect(await heldEvents(queued.runId)).toEqual([
+      expect.objectContaining({
+        severity: 'WARN',
+        context: expect.objectContaining({
+          runId: queued.runId,
+          serviceId: queued.serviceId,
+          operationId: queued.operationId,
+          reason,
+        }),
+      }),
+    ]);
+    // Abandoned, so no longer an undecided termination: the customer may renew again.
+    expect(
+      await rows(sql`SELECT 1 FROM provisioning_operations
+                      WHERE service_id = ${queued.serviceId}
+                        AND state IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')`),
+    ).toEqual([]);
+  }
+
+  it('a queued automatic TERMINATE whose warning failed after planning is held before the panel (P0b)', async () => {
+    const queued = await queuedAutoDelete('960301');
+    // The same shape as a TERMINATE queued by a release without the sweep's gate.
+    await run(sql`UPDATE customer_notifications SET state = 'FAILED'
+                   WHERE subject_id = ${queued.runId}`);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'WARNING_NOT_DELIVERED', 'EXPIRED');
+    expect((await heldEvents(queued.runId))[0]?.['context']).toMatchObject({
+      warningState: 'FAILED',
+    });
+    // Never planned again for this cycle, and the next tick sends nothing.
+    await ctx.container.serviceAutoDelete.runOnce(tenantA);
+    await ctx.container.provisionerLoop.tick();
+    expect(await terminates(queued.serviceId)).toHaveLength(1);
+    expect(deletesSent()).toEqual([]);
+  });
+
+  it('the feature switched off after planning holds a queued TERMINATE (P0b)', async () => {
+    const queued = await queuedAutoDelete('960311');
+    await setFlag(a, false);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'FEATURE_OFF', 'EXPIRED');
+  });
+
+  it('a paid renewal waiting on the service holds a queued TERMINATE (P0b)', async () => {
+    const queued = await queuedAutoDelete('960321');
+    // A RENEW the customer paid for, queued after the deletion was planned.
+    await run(sql`
+      INSERT INTO provisioning_operations
+      SELECT (jsonb_populate_record(NULL::provisioning_operations, to_jsonb(o) || jsonb_build_object(
+                'id', ${ctx.container.ids.uuid()}::text,
+                'operation_id', substr(md5(random()::text), 1, 16), 'type', 'RENEW',
+                'state', 'PLANNED', 'attempts', 0, 'next_attempt_at', now() + interval '1 hour',
+                'claimed_by', NULL, 'lease_until', NULL, 'call_started_at', NULL,
+                'completed_at', NULL, 'announced_at', NULL, 'failure_kind', NULL,
+                'failure_message', NULL, 'provider_reference', NULL, 'create_accepted_at', NULL,
+                'target_expires_at', now() + interval '30 days'))).*
+        FROM provisioning_operations o
+       WHERE o.service_id = ${queued.serviceId} AND o.type = 'PROVISION'
+       LIMIT 1`);
+    await ctx.container.provisionerLoop.tick();
+    expect(await operationRow(queued.operationId)).toMatchObject({
+      state: 'ABANDONED',
+      failure_message: 'automatic deletion held: BLOCKED',
+    });
+    expect(deletesSent()).toEqual([]);
+    expect(marzban.users.has(queued.username)).toBe(true);
+  });
+
+  it('a warning setting raised after planning holds a queued TERMINATE until an operator decides (P0b)', async () => {
+    const queued = await queuedAutoDelete('960331');
+    await run(sql`UPDATE customer_notifications SET resolved_at = ${ago(25 * HOUR)}
+                   WHERE subject_id = ${queued.runId}`);
+    await setSetting(a, 'warn_hours', 48);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'GRACE_NOT_ELAPSED', 'EXPIRED');
+  });
+
+  it('a renewed cycle holds a queued TERMINATE (P0b)', async () => {
+    const queued = await queuedAutoDelete('960341');
+    await run(sql`UPDATE services SET state = 'ACTIVE', state_since = now(),
+                                      expires_at = now() + interval '30 days'
+                   WHERE id = ${queued.serviceId}`);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'CYCLE_ENDED', 'ACTIVE');
+  });
+
+  it('a queued TERMINATE that passes every check deletes exactly once, with no held event (P0b)', async () => {
+    const queued = await queuedAutoDelete('960351');
+    await ctx.container.provisionerLoop.tick();
+    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'SUCCEEDED' });
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'TERMINATED' });
+    expect(marzban.users.has(queued.username)).toBe(false);
+    expect(await heldEvents(queued.runId)).toEqual([]);
+    await ctx.container.provisionerLoop.tick();
+    expect(deletesSent()).toHaveLength(1);
+  });
+
+  it('a worker that died holding the claim: the released TERMINATE is judged again (P0b)', async () => {
+    const queued = await queuedAutoDelete('960361');
+    await run(sql`UPDATE customer_notifications SET state = 'UNCONFIRMED'
+                   WHERE subject_id = ${queued.runId}`);
+    // A claim that lapsed before any call: the lease sweep returns it to PLANNED, the next claim
+    // runs the check again.
+    await run(sql`UPDATE provisioning_operations
+                     SET state = 'IN_FLIGHT', claimed_by = 'a-worker-that-died', attempts = 1,
+                         lease_until = now() - interval '1 minute', call_started_at = NULL
+                   WHERE id = ${queued.operationId}`);
+    await ctx.container.provisionerLoop.tick();
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'WARNING_NOT_DELIVERED', 'EXPIRED');
+  });
+
+  it('a TERMINATE retried after a panel failure is judged again on the retry (P0b)', async () => {
+    const queued = await queuedAutoDelete('960371');
+    await run(sql`UPDATE provisioning_operations SET attempts = 1, next_attempt_at = now() - interval '1 second'
+                   WHERE id = ${queued.operationId}`);
+    await setFlag(a, false);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'FEATURE_OFF', 'EXPIRED');
+  });
+
+  it('an operator’s own TERMINATE is never judged by the automatic deletion’s check (P0b)', async () => {
+    await setFlag(a, false);
+    const serviceId = await activeService(a, '960381');
+    await ctx.container.provisioning.requestFromOperator(tenantA, a.owner, serviceId, 'TERMINATE', {
+      idempotencyKey: key('operator-terminate'),
+    });
+    await ctx.container.provisionerLoop.tick();
+    expect(await serviceRow(serviceId)).toMatchObject({ state: 'TERMINATED' });
+    expect(
+      await rows(sql`SELECT 1 FROM operational_events WHERE code = 'service.auto_delete_held'`),
+    ).toEqual([]);
+  });
+
+  it('the check never reads another tenant’s run (P0b)', async () => {
+    const queued = await queuedAutoDelete('960391');
+    const verdict = await ctx.container.uow.run(tenantB, (tx) =>
+      ctx.container.serviceAutoDelete.judgeExecution(tenantB, queued.operationId, tx),
+    );
+    expect(verdict).toEqual({ kind: 'NOT_AUTO_DELETE' });
+    const own = await ctx.container.uow.run(tenantA, (tx) =>
+      ctx.container.serviceAutoDelete.judgeExecution(tenantA, queued.operationId, tx),
+    );
+    expect(own).toEqual({ kind: 'PROCEED', runId: queued.runId });
+  });
+
   it('RLS: one tenant’s pass and its rows never reach another tenant', async () => {
     const b = await tenantFixture(tenantB, SEED_IDS.categoryB, BOT_B, 'b');
     await setFlag(b, true);

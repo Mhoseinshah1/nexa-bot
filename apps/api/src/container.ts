@@ -7779,6 +7779,8 @@ export function createContainer(
   const bulkRickpanelUsage = role === 'provisioner' && config.RICKPANEL_BULK_USAGE_SYNC_ENABLED;
   const provisioner = new ProvisionerService({
     bulkRickpanelUsage,
+    // P0b (2026-12 audit): the automatic deletion's last check before any TERMINATE runs.
+    autoDeleteGuard: serviceAutoDeleteService,
     operations: operationRepository,
     services: serviceRepository,
     purchases: {
