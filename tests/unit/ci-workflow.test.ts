@@ -275,6 +275,14 @@ describe('the CI workflow', () => {
     expect(cancels(isolation)).toBe(false);
   });
 
+  it('lets the installed pilot run independently on the same head', () => {
+    const dispatch = (support_ai_pilot: string) =>
+      context({ event_name: 'workflow_dispatch', event: { inputs: { support_ai_pilot } } });
+    const pilot = dispatch('true');
+    expect(group(pilot)).toBe(`${group(dispatch('false'))}-installed-pilot`);
+    expect(cancels(pilot)).toBe(false);
+  });
+
   it('cancels a superseded pull-request run, and only that', () => {
     const pr = (sha: string, number = 42) =>
       context({
