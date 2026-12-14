@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  AUTO_DELETE_WARN_HOURS_MAX,
   EMPTY_PRODUCT_DISPLAY,
   money,
   type ActorContext,
@@ -69,6 +70,14 @@ import {
  * Codex review of #422 (each run and seen red, then restored):
  * - the lifecycle lock in `plan` removed: "a paid action committing while the deletion waits …".
  * - `NOT_BLOCKED` removed from `deletable`: "a blocked run at the head of a panel …".
+ * P0, 2026-12 Telegram delivery audit (to be run and seen red in the PR):
+ * - `warningVerified` removed from `deletable`: "a warning that never reached the customer …"
+ *   (deleted while the warning is PENDING, FAILED or UNCONFIRMED).
+ * - the grace measured from `warned_at` instead of `resolved_at`: "… and its full grace
+ *   period" (deleted two hours after a late delivery).
+ * - `w.customer_id = r.customer_id` removed: "a warning delivered to someone else …".
+ * - `warningVerified` removed from `stillDeletable`: "the warning gate is judged again under the
+ *   locks …".
  */
 
 const BOT_A = SEED_IDS.botA1 as BotInstanceId;
@@ -279,10 +288,42 @@ describe('PR-3 — automatic deletion of finished services', () => {
               WHERE kind = 'SERVICE_AUTO_DELETE_WARNING'
                 ${subjectId === undefined ? sql`` : sql`AND subject_id = ${subjectId}`}`);
 
-  /** Lets every scheduled cycle be deleted now (the warning's lead elapsed). */
-  const leadElapsed = () =>
-    run(sql`UPDATE service_auto_delete_runs SET delete_after = ${ago(60_000)}
-             WHERE state = 'SCHEDULED'`);
+  /**
+   * Moves every scheduled cycle's deadline into the past. `warned_at` moves back by the same
+   * amount, so the lead each run was scheduled with (`delete_after - warned_at`) is kept — the
+   * P0 gate reads it — exactly as if the clock had run forward.
+   */
+  const deadlinePassed = () => {
+    const deadline = ago(60_000);
+    return run(sql`UPDATE service_auto_delete_runs
+                      SET warned_at = warned_at - (delete_after - ${deadline}::timestamptz),
+                          delete_after = ${deadline}
+                    WHERE state = 'SCHEDULED'`);
+  };
+
+  /**
+   * Puts warning rows into `state`, as the notification lane would have, resolved `resolvedAgoMs`
+   * ago (`DELIVERED` = Telegram accepted it then). PENDING rows only, as the lane only moves those.
+   */
+  const settleWarnings = (
+    state: 'DELIVERED' | 'FAILED' | 'UNCONFIRMED',
+    resolvedAgoMs: number,
+    subjectId?: string,
+  ) =>
+    run(sql`UPDATE customer_notifications
+               SET state = ${state}, resolved_at = ${ago(resolvedAgoMs)},
+                   next_attempt_at = NULL, send_started_at = NULL, updated_at = now()
+             WHERE kind = 'SERVICE_AUTO_DELETE_WARNING' AND state = 'PENDING'
+               ${subjectId === undefined ? sql`` : sql`AND subject_id = ${subjectId}`}`);
+
+  /**
+   * Lets every scheduled cycle be deleted now: the warning's lead elapsed AND (P0) every queued
+   * warning was accepted by Telegram longer ago than any grace period the settings allow.
+   */
+  const leadElapsed = async () => {
+    await deadlinePassed();
+    await settleWarnings('DELIVERED', (AUTO_DELETE_WARN_HOURS_MAX + 1) * HOUR);
+  };
 
   const deps = (): ServiceAutoDeleteDeps =>
     (ctx.container.serviceAutoDelete as unknown as { deps: ServiceAutoDeleteDeps }).deps;
@@ -973,6 +1014,107 @@ describe('PR-3 — automatic deletion of finished services', () => {
     expect(report.planned).toBe(1);
     expect(await terminates(free)).toHaveLength(1);
     expect(await terminates(blocked)).toHaveLength(0);
+  });
+
+  // --- P0: no deletion on the strength of a warning that never reached the customer ----------
+
+  /** A service scheduled and warned under warn_hours = 24, with its deadline already passed. */
+  async function warnedPastDeadline(telegramUserId: string) {
+    await setSetting(a, 'after_time_days', 2);
+    await setSetting(a, 'warn_hours', 24);
+    const serviceId = await activeService(a, telegramUserId);
+    await expire(serviceId, { trafficUsedUp: false });
+    await age(serviceId, 3);
+    expect(await ctx.container.serviceAutoDelete.runOnce(tenantA)).toMatchObject({
+      scheduled: 1,
+      warned: 1,
+      planned: 0,
+    });
+    const [scheduled] = await runsOf(serviceId);
+    const runId = String(scheduled?.['id']);
+    expect(await warnings(runId)).toHaveLength(1);
+    await deadlinePassed();
+    return { serviceId, runId };
+  }
+
+  it('a warning that never reached the customer holds the deletion for the owner (P0)', async () => {
+    const queued = await warnedPastDeadline('960201');
+    // Still queued (quiet hours, a backlog, Telegram unreachable): the deadline alone is not enough.
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+    expect(await terminates(queued.serviceId)).toHaveLength(0);
+
+    for (const [index, state] of (['FAILED', 'UNCONFIRMED'] as const).entries()) {
+      const held = await warnedPastDeadline(`96020${String(index + 2)}`);
+      // Resolved long ago: no amount of waiting turns a refused or uncertain warning into one
+      // the customer read.
+      await settleWarnings(state, 10 * DAY, held.runId);
+      for (let i = 0; i < 2; i += 1) await ctx.container.serviceAutoDelete.runOnce(tenantA);
+      expect(await terminates(held.serviceId)).toHaveLength(0);
+      // Held, not cancelled: the run stays SCHEDULED for the owner's review.
+      expect(await runsOf(held.serviceId)).toEqual([
+        expect.objectContaining({ state: 'SCHEDULED', operation_id: null }),
+      ]);
+    }
+  });
+
+  it('a delivered warning deletes only after its full grace period, counted from delivery (P0)', async () => {
+    const { serviceId, runId } = await warnedPastDeadline('960211');
+    // Accepted by Telegram only two hours ago — a delivery delayed past the original deadline.
+    await settleWarnings('DELIVERED', 2 * HOUR, runId);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+    expect(await terminates(serviceId)).toHaveLength(0);
+
+    // Lowering warn_hours does not shorten a warning already given: the run's own lead (24 h)
+    // still applies.
+    await setSetting(a, 'warn_hours', 1);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+
+    // Raising it applies at once, to a warning already delivered.
+    await setSetting(a, 'warn_hours', 48);
+    await run(sql`UPDATE customer_notifications SET resolved_at = ${ago(25 * HOUR)}
+                   WHERE subject_id = ${runId}`);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+
+    // The full grace has run since Telegram accepted it: deleted, exactly once.
+    await run(sql`UPDATE customer_notifications SET resolved_at = ${ago(49 * HOUR)}
+                   WHERE subject_id = ${runId}`);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(1);
+    expect(await terminates(serviceId)).toHaveLength(1);
+    await ctx.container.serviceAutoDelete.runOnce(tenantA);
+    expect(await terminates(serviceId)).toHaveLength(1);
+  });
+
+  it('a warning delivered to someone else never licenses this customer’s deletion (P0)', async () => {
+    const { serviceId, runId } = await warnedPastDeadline('960221');
+    const other = await resolveCustomer(a, '960222');
+    // The row names the run but another customer (a corrupted or foreign row): not this warning.
+    await run(sql`UPDATE customer_notifications SET customer_id = ${other}
+                   WHERE subject_id = ${runId}`);
+    await settleWarnings('DELIVERED', 10 * DAY, runId);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+    expect(await terminates(serviceId)).toHaveLength(0);
+  });
+
+  it('the warning gate is judged again under the locks, with warn_hours read there (P0)', async () => {
+    const { serviceId, runId } = await warnedPastDeadline('960231');
+    await settleWarnings('DELIVERED', 25 * HOUR, runId);
+    // The race: the pass lists the run under warn_hours = 24, then the owner raises it to 48
+    // before the plan. The re-read inside the deleting transaction must see the new setting.
+    const real = deps();
+    const racing = new ServiceAutoDeleteService({
+      ...real,
+      repository: Object.assign(Object.create(real.repository) as object, {
+        listDeletable: async (...args: Parameters<typeof real.repository.listDeletable>) => {
+          const listed = await real.repository.listDeletable(...args);
+          await setSetting(a, 'warn_hours', 48);
+          return listed;
+        },
+      }) as typeof real.repository,
+    });
+    const report = await racing.runOnce(tenantA);
+    expect(report.planned).toBe(0);
+    expect(await terminates(serviceId)).toHaveLength(0);
+    expect(await runsOf(serviceId)).toEqual([expect.objectContaining({ state: 'SCHEDULED' })]);
   });
 
   it('RLS: one tenant’s pass and its rows never reach another tenant', async () => {

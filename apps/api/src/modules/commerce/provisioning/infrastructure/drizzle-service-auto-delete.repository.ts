@@ -18,6 +18,7 @@ import type {
   AutoDeletePreviewCounts,
   AutoDeleteRepository,
   AutoDeleteRun,
+  AutoDeleteWarningGate,
 } from '../application/service-auto-delete.ports.js';
 
 type Row = Record<string, unknown>;
@@ -89,6 +90,31 @@ function runOf(row: Row): AutoDeleteRun {
     warnedAt: row['warned_at'] === null ? null : dateOf(row['warned_at']),
     state: String(row['state']) as AutoDeleteRunState,
   };
+}
+
+/**
+ * P0 (2026-12 Telegram delivery audit) — the warning gate, over `service_auto_delete_runs r`
+ * (`AutoDeleteWarningGate` states the rule).
+ *
+ * A run scheduled without a warning (`warned_at` NULL) passes, as before. A warned run passes
+ * only on its OWN warning row — same tenant, same customer, `subject_id` = the run — in
+ * `DELIVERED`, accepted by Telegram at least the grace period ago. `PENDING`, `FAILED`,
+ * `UNCONFIRMED` and `SUPERSEDED`, and a missing row, all hold the deletion. The tenant and
+ * customer predicates are belt and braces over RLS: a warning given to somebody else, or in
+ * another tenant, never licenses this customer's deletion.
+ */
+function warningVerified(gate: AutoDeleteWarningGate): SQL {
+  return sql`(r.warned_at IS NULL OR EXISTS (
+      SELECT 1 FROM customer_notifications w
+       WHERE w.tenant_id = r.tenant_id
+         AND w.kind = 'SERVICE_AUTO_DELETE_WARNING'
+         AND w.subject_id = r.id
+         AND w.customer_id = r.customer_id
+         AND w.state = 'DELIVERED'
+         AND w.resolved_at IS NOT NULL
+         AND w.resolved_at + GREATEST(r.delete_after - r.warned_at,
+                                      make_interval(hours => ${gate.warnHours}::int))
+             <= ${gate.now}))`;
 }
 
 /** NEXA-OWNER-BATCH-1 PR-3: the automatic deletion's SQL. */
@@ -201,7 +227,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
   /** The deletable cycles' shared predicate, over `service_auto_delete_runs r`. */
   private deletable(
     tenantId: string,
-    input: { readonly now: Date; readonly days: AutoDeleteDays },
+    input: AutoDeleteWarningGate & { readonly days: AutoDeleteDays },
   ): SQL {
     return sql`FROM service_auto_delete_runs r
             JOIN services s
@@ -217,12 +243,14 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
              -- Blocked cycles are left out BEFORE the batch is limited (Codex review of #422):
              -- otherwise a blocked run at the head fills the panel's whole allowance on every
              -- pass and starves the rest. \`plan\` still re-checks under its locks.
-             AND ${NOT_BLOCKED}`;
+             AND ${NOT_BLOCKED}
+             -- P0: a warned run only once its warning was accepted and its grace has run.
+             AND ${warningVerified(input)}`;
   }
 
   async deletablePanels(
     scope: TenantContext,
-    input: { readonly now: Date; readonly days: AutoDeleteDays },
+    input: AutoDeleteWarningGate & { readonly days: AutoDeleteDays },
     tx: TransactionScope,
   ): Promise<readonly string[]> {
     const tenantId = requireTenantId(scope);
@@ -243,7 +271,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
 
   async listDeletable(
     scope: TenantContext,
-    input: { readonly now: Date; readonly days: AutoDeleteDays; readonly panelId: string },
+    input: AutoDeleteWarningGate & { readonly days: AutoDeleteDays; readonly panelId: string },
     limit: number,
     tx: TransactionScope,
   ): Promise<readonly AutoDeleteRun[]> {
@@ -266,6 +294,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
   async stillDeletable(
     scope: TenantContext,
     runId: string,
+    gate: AutoDeleteWarningGate,
     tx: TransactionScope,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
@@ -278,6 +307,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
              AND s.state = r.cycle_state AND s.state_since = r.cycle_since
              AND s.customer_id = r.customer_id
            WHERE r.tenant_id = ${tenantId} AND r.id = ${runId} AND r.state = 'SCHEDULED'
+             AND ${warningVerified(gate)}
            LIMIT 1`,
     );
     return rows.length > 0;

@@ -48,6 +48,27 @@ export interface AutoDeletePreviewCounts {
   readonly suspended: number;
 }
 
+/**
+ * P0 (2026-12 Telegram delivery audit): what a deletion must be judged against so that nobody is
+ * deleted on the strength of a warning that never reached them.
+ *
+ * `warned_at` is stamped when the warning is QUEUED, not when Telegram accepts it, so it proves
+ * nothing about the customer. A warned run is deletable only when its own
+ * `SERVICE_AUTO_DELETE_WARNING` row (same tenant, same customer, subject = the run) is
+ * `DELIVERED` and `resolved_at` — the moment Telegram accepted it — lies at least the grace period
+ * in the past. The grace period is the LONGER of the lead the run was scheduled with
+ * (`delete_after - warned_at`) and `warnHours` as configured now, so lowering the setting never
+ * shortens a warning already given, and raising it applies at once.
+ *
+ * A run scheduled with no warning at all (`warned_at` NULL: `warn_hours` was 0, the owner's
+ * documented choice) is unchanged by this gate.
+ */
+export interface AutoDeleteWarningGate {
+  readonly now: Date;
+  /** `service.auto_delete.warn_hours` as read in the deleting transaction. */
+  readonly warnHours: number;
+}
+
 export interface AutoDeleteRepository {
   /**
    * Gives an EXPIRED or SUSPENDED service with no known clock (`state_since` NULL: a row from
@@ -88,10 +109,18 @@ export interface AutoDeleteRepository {
   /**
    * SCHEDULED runs whose `delete_after` has passed and whose service is STILL in the run's
    * cycle — the same state since the same moment. A renewed or resumed service is never listed.
+   *
+   * A WARNED run is listed only once its warning is VERIFIED (`AutoDeleteWarningGate`): Telegram
+   * accepted it (`DELIVERED`) and the full grace period has run from that acceptance. A warning
+   * that is still queued, refused (`FAILED`) or of unknown outcome (`UNCONFIRMED`) holds the
+   * deletion; the run stays SCHEDULED for the owner to review.
    */
   listDeletable(
     scope: TenantContext,
-    input: { readonly now: Date; readonly days: AutoDeleteDays; readonly panelId: string },
+    input: AutoDeleteWarningGate & {
+      readonly days: AutoDeleteDays;
+      readonly panelId: string;
+    },
     limit: number,
     tx: TransactionScope,
   ): Promise<readonly AutoDeleteRun[]>;
@@ -99,15 +128,23 @@ export interface AutoDeleteRepository {
   /** The panels that have at least one cycle `listDeletable` would return. */
   deletablePanels(
     scope: TenantContext,
-    input: { readonly now: Date; readonly days: AutoDeleteDays },
+    input: AutoDeleteWarningGate & { readonly days: AutoDeleteDays },
     tx: TransactionScope,
   ): Promise<readonly string[]>;
 
   /** Serialises the rate limit's count-then-plan for one panel, for this transaction. */
   lockPanelRate(scope: TenantContext, panelId: string, tx: TransactionScope): Promise<void>;
 
-  /** The run, re-read under the service's row lock: still SCHEDULED and still its cycle. */
-  stillDeletable(scope: TenantContext, runId: string, tx: TransactionScope): Promise<boolean>;
+  /**
+   * The run, re-read under the service's row lock: still SCHEDULED, still its cycle, and — for a
+   * warned run — its warning still VERIFIED under the settings read in this transaction.
+   */
+  stillDeletable(
+    scope: TenantContext,
+    runId: string,
+    gate: AutoDeleteWarningGate,
+    tx: TransactionScope,
+  ): Promise<boolean>;
 
   /** How many deletions were planned on this panel since `since` (the rate limit's count). */
   plannedOnPanelSince(

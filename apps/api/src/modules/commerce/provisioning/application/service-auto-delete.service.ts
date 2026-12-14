@@ -123,7 +123,9 @@ export interface ServiceAutoDeleteDeps {
  *    gets its cycle's run row (unique per service and `state_since`) and, in the same
  *    transaction, its ONE warning through the notification lane, and the cycle's outbox event.
  *    Its `delete_after` is its due moment and never sooner than `warn_hours` after the warning.
- * 3. **Delete** (flag on). A scheduled cycle past `delete_after` is planned as the provisioning
+ * 3. **Delete** (flag on). A scheduled cycle past `delete_after` — and, when it was warned, whose
+ *    warning Telegram ACCEPTED at least the full grace period ago (P0, `AutoDeleteWarningGate`;
+ *    a queued, refused or uncertain warning holds it for the owner) — is planned as the provisioning
  *    `TERMINATE` the Web Admin's «پایان سرویس» plans (`planAutoDeleteWithin`), one service per
  *    transaction, at most `max_per_minute` per panel per minute. Inside that transaction, under
  *    the service's row lock, it re-reads the scope's activity, the flag, the cycle (renewed or
@@ -260,7 +262,7 @@ export class ServiceAutoDeleteService {
       if (!(await this.featureOn(scope, tx))) return [];
       const panels = await this.deps.repository.deletablePanels(
         scope,
-        { now, days: config.days },
+        { now, days: config.days, warnHours: config.warnHours },
         tx,
       );
       const runs: AutoDeleteRun[] = [];
@@ -272,7 +274,7 @@ export class ServiceAutoDeleteService {
         runs.push(
           ...(await this.deps.repository.listDeletable(
             scope,
-            { now, days: config.days, panelId },
+            { now, days: config.days, warnHours: config.warnHours, panelId },
             room,
             tx,
           )),
@@ -318,8 +320,22 @@ export class ServiceAutoDeleteService {
        * which is a no-op; taken in the order every TERMINATE planner takes it (row, then this).
        */
       await this.deps.services.lockLifecycle(scope, service.id, tx);
-      // Still the cycle that was warned: same state, same moment, still SCHEDULED.
-      if (!(await this.deps.repository.stillDeletable(scope, run.id, tx))) return 'SKIPPED';
+      /*
+       * Still the cycle that was warned: same state, same moment, still SCHEDULED — and (P0) its
+       * warning still VERIFIED: accepted by Telegram, with the full grace period run since, judged
+       * against `warn_hours` as read in THIS transaction rather than at the start of the pass.
+       */
+      const warnHours = (await this.config(scope, tx)).warnHours;
+      if (
+        !(await this.deps.repository.stillDeletable(
+          scope,
+          run.id,
+          { now: this.deps.clock.now(), warnHours },
+          tx,
+        ))
+      ) {
+        return 'SKIPPED';
+      }
       if (await this.deps.repository.isBlocked(scope, service.id, tx)) return 'BLOCKED';
       // The per-panel rate limit, serialised per panel so two replicas cannot both take the
       // last slot of the minute.
