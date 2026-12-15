@@ -245,7 +245,9 @@ describe('orders, up to the payment boundary', () => {
         sql`UPDATE orders SET purpose = 'DIGITAL_PRODUCT'
             WHERE tenant_id = ${tenantA.tenantId} AND id = ${order.id}`,
       ),
-    ).rejects.toMatchObject({ cause: { code: '23514', constraint: 'orders_purpose_check' } });
+    ).rejects.toMatchObject({
+      cause: { code: '23514', constraint: 'orders_business_domain_purpose_check' },
+    });
 
     const stillValid = await new DrizzleOrderRepository(ctx.container.database.db).findById(
       tenantA,
