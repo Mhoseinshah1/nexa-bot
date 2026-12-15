@@ -69,10 +69,8 @@ describe('Virtual Services R0 contracts', () => {
       createdAt: '2026-12-15T00:00:00Z',
     };
     expect(customerWorkspacePaymentSchema.parse(legacyPayment).businessDomain).toBeUndefined();
-    expect(
-      customerWorkspacePaymentSchema.parse({ ...legacyPayment, businessDomain: 'DIGITAL' })
-        .businessDomain,
-    ).toBe('DIGITAL');
+    const digitalPayment = { ...legacyPayment, businessDomain: 'DIGITAL' };
+    expect(customerWorkspacePaymentSchema.parse(digitalPayment).businessDomain).toBe('DIGITAL');
 
     expect(CHANNEL_PAYMENT_POLICY.DIGITAL_PURCHASE).toEqual({
       TELEGRAM_BOT: ['TELEGRAM_STARS'],
