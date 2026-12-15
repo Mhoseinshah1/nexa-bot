@@ -15,8 +15,12 @@ held by the warning or service state. Operators with operational-event access ca
 `service.auto_delete_held` in the notification center. The event records a reason, service,
 operation and run when known. A held queued operation that never dispatched can be
 abandoned safely so it does not block renewal. A possibly dispatched operation stays
-uncertain until a panel read or operator review establishes its outcome. No held warning
-or ambiguous provider write is replayed automatically.
+uncertain until a read verifies that the account is absent on the original panel target or
+an operator establishes its outcome. A read that still sees the account leaves the deletion
+uncertain. After bounded read attempts, or when the dispatch target cannot be established,
+the operation remains open for operator review. RickPanel also returns 404 for accounts
+outside the credential’s ownership, so its 404 remains open for operator review. No held
+warning or ambiguous provider write is replayed automatically.
 
 ## Owner preflight before an upgrade from v1.8.1 or rollback to it
 

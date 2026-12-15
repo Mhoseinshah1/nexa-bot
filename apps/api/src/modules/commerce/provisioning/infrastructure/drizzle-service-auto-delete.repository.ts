@@ -399,6 +399,29 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
     return row?.['automatic'] === true;
   }
 
+  async hasDispatchTarget(
+    scope: TenantContext,
+    operation: OperationRecord,
+    fingerprint: string,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    if (operation.callStartedAt === null) return false;
+    const tenantId = requireTenantId(scope);
+    const [row] = await this.rows(
+      tx,
+      sql`SELECT EXISTS (
+        SELECT 1 FROM audit_logs a
+         WHERE a.tenant_id = ${tenantId} AND a.entity_type = 'Service'
+           AND a.entity_id = ${operation.serviceId} AND a.action = 'service.auto_delete.dispatch'
+           AND a.actor_type = 'SYSTEM_JOB' AND a.actor_id = 'provisioner' AND a.result = 'SUCCESS'
+           AND a.after ->> 'operationId' = ${operation.id}
+           AND a.after ->> 'callStartedAt' = ${operation.callStartedAt.toISOString()}
+           AND a.after ->> 'targetFingerprint' = ${fingerprint}
+      ) AS matched`,
+    );
+    return row?.['matched'] === true;
+  }
+
   async executionFacts(
     scope: TenantContext,
     operation: OperationRecord,

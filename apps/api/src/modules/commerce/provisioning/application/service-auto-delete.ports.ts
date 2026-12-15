@@ -136,6 +136,13 @@ export interface AutoDeleteExecutionGuard {
     tx: TransactionScope,
     preparedService?: ServiceRecord,
   ): Promise<AutoDeleteExecutionVerdict>;
+  /** The stamped DELETE used this exact provider target. */
+  hasDispatchTarget(
+    scope: TenantContext,
+    operation: OperationRecord,
+    fingerprint: string,
+    tx: TransactionScope,
+  ): Promise<boolean>;
   /** The original run still identifies the locked service cycle after a provider read. */
   identifiesCycle(
     scope: TenantContext,
@@ -243,6 +250,14 @@ export interface AutoDeleteRepository {
   hasAutomaticOrigin(
     scope: TenantContext,
     operation: OperationRecord,
+    tx: TransactionScope,
+  ): Promise<boolean>;
+
+  /** Check durable, tenant-bound evidence for the stamped DELETE target. */
+  hasDispatchTarget(
+    scope: TenantContext,
+    operation: OperationRecord,
+    fingerprint: string,
     tx: TransactionScope,
   ): Promise<boolean>;
 

@@ -182,6 +182,15 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
     return judgeAutoDeleteExecution(facts, { scopeActive, featureOn, warnHours, now });
   }
 
+  hasDispatchTarget(
+    scope: TenantContext,
+    operation: OperationRecord,
+    fingerprint: string,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    return this.deps.repository.hasDispatchTarget(scope, operation, fingerprint, tx);
+  }
+
   async identifiesCycle(
     scope: TenantContext,
     operation: OperationRecord,

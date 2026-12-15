@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   canAddTime,
   canAddVolume,
@@ -492,6 +493,22 @@ export function allowanceReached(
   return true;
 }
 
+function automaticDeleteTargetFingerprint(
+  service: ServiceRecord,
+  credentialRevision: string,
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        credentialRevision,
+        service.panelId,
+        service.providerUserId,
+        providerRefFor(service),
+      ]),
+    )
+    .digest('hex');
+}
+
 /**
  * The lane that actually creates services on panels.
  *
@@ -970,7 +987,27 @@ export class ProvisionerService {
             addonExpiresAt,
             operation,
           );
-          return marked ? null : 'LEASE_LOST';
+          if (!marked) return 'LEASE_LOST';
+          if (automaticDelete && preparedRevision !== undefined) {
+            await this.deps.audit.record(
+              scope,
+              this.actor(),
+              {
+                action: 'service.auto_delete.dispatch',
+                entityType: 'Service',
+                entityId: service.id,
+                before: null,
+                after: {
+                  operationId: operation.id,
+                  callStartedAt: stampAt.toISOString(),
+                  targetFingerprint: automaticDeleteTargetFingerprint(service, preparedRevision),
+                },
+                result: 'SUCCESS',
+              },
+              tx,
+            );
+          }
+          return null;
         },
       );
       if (refusal !== null) throw new ProviderCallNotStarted(refusal);
@@ -3432,15 +3469,41 @@ export class ProvisionerService {
     };
     const http = panelClient(this.deps.http, operable);
     if (verifyingDeletion) {
+      const revision = providerTarget.authenticationScope?.credentialRevision;
+      if (
+        revision === undefined ||
+        !(await this.deps.uow.run(scope, (tx) =>
+          this.deps.autoDeleteGuard.hasDispatchTarget(
+            scope,
+            operation,
+            automaticDeleteTargetFingerprint(service, revision),
+            tx,
+          ),
+        ))
+      ) {
+        return this.rescheduleVerification(
+          scope,
+          operation,
+          true,
+          'the original automatic deletion target could not be established',
+          now,
+        );
+      }
       const looked = await adapter.lookupUser(providerTarget, http, providerRefFor(service));
       if (!looked.ok) return again(failureNote(looked.failure, looked.status, looked.detail));
-      return this.recordVerifiedDeletion(
-        scope,
-        operation,
-        service,
-        looked.found,
-        providerTarget.authenticationScope?.credentialRevision,
-      );
+      // Presence is only a snapshot. The timed-out DELETE can still reach or complete on the panel.
+      if (looked.found) return again('the account is present; deletion remains uncertain');
+      // RickPanel also returns 404 for accounts outside the credential's ownership.
+      if (operable.providerType === 'rickpanel') {
+        return this.rescheduleVerification(
+          scope,
+          operation,
+          true,
+          'RickPanel cannot distinguish absence from changed account ownership',
+          now,
+        );
+      }
+      return this.recordVerifiedDeletion(scope, operation, service, revision);
     }
     if (target === null) return;
     /*
@@ -3613,13 +3676,12 @@ export class ProvisionerService {
     });
   }
 
-  /** Settle an automatic deletion with a read only. An existing account is never deleted again. */
+  /** Settle an automatic deletion only when a read verifies absence on the original target. */
   private async recordVerifiedDeletion(
     scope: TenantContext,
     operation: OperationRecord,
     service: ServiceRecord,
-    found: boolean,
-    credentialRevision: string | undefined,
+    credentialRevision: string,
   ): Promise<void> {
     await this.deps.uow.run(scope, async (tx) => {
       await this.checkProviderPreparation(scope, operation, credentialRevision, tx);
@@ -3646,17 +3708,17 @@ export class ProvisionerService {
         scope,
         operation.id,
         'UNKNOWN',
-        found ? 'FAILED' : 'SUCCEEDED',
+        'SUCCEEDED',
         {
           expectedClaim: operation,
           nextAttemptAt: null,
-          failureMessage: found ? 'verification found the account still present' : null,
+          failureMessage: null,
           failureKind: null,
         },
         now,
         tx,
       );
-      if (!moved || found) return;
+      if (!moved) return;
       if (
         !(await this.deps.services.transition(
           scope,
