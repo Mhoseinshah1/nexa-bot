@@ -131,6 +131,8 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
   'service.panel_account_found': 'پنل دوباره حساب این سرویس را دارد.',
   'service.panel_account_missing':
     'پنل دوباره گفت حساب این سرویس وجود ندارد؛ سرویس بدون تغییر ماند.',
+  'service.auto_delete_held':
+    'حذف خودکار این سرویس پیش از ارسال به پنل متوقف شد و سرویس بدون تغییر ماند؛ تصمیم با مدیر است.',
   'support.ai_provider.available': 'یک ارائه‌دهندهٔ هوش مصنوعی پیکربندی‌شده دوباره پاسخ داد.',
   'support.ai_provider.credential_accepted':
     'یک ارائه‌دهندهٔ هوش مصنوعی کلید خود را دوباره پذیرفت.',

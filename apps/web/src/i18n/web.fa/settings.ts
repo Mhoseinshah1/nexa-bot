@@ -593,6 +593,7 @@ export const WEB_FA_SETTINGS = {
   'web.auto_delete_preview_time': 'پایان زمان:',
   'web.auto_delete_preview_suspended': 'معلق:',
   'web.auto_delete_preview_separator': '،',
+  'web.auto_delete_preview_held': 'حذف‌های زمان‌بندی‌شدهٔ متوقف به‌دلیل اخطار یا وضعیت سرویس:',
   'web.auto_delete_preview_note':
     'شمارش سرور است و تا حداکثر حذف در دقیقه برای هر پنل، آرام‌آرام انجام می‌شود.',
   'web.auto_delete_preview_loading': 'در حال شمارش سرویس‌هایی که حذف می‌شوند…',

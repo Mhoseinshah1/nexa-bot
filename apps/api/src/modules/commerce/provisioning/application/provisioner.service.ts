@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   canAddTime,
   canAddVolume,
@@ -52,8 +53,13 @@ import {
   type ProviderUsage,
   type TenantContext,
   type UnitOfWork,
+  AUTO_DELETE_HELD_CODE,
 } from '@nexa/contracts';
 import type { AuditWriter } from '@nexa/contracts';
+import type {
+  AutoDeleteDispatchLock,
+  AutoDeleteExecutionGuard,
+} from './service-auto-delete.ports.js';
 import type { SettingsResolver } from '../../../control/settings/application/settings-resolver.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { SafeHttpClient } from '../../../../infrastructure/net/safe-http.js';
@@ -124,7 +130,10 @@ import type {
 } from './ports.js';
 
 class ProviderCallNotStarted extends Error {
-  constructor(readonly refusal: 'SERVICE_ABSENT' | 'LEASE_LOST' | 'PANEL_CONFIGURATION_CHANGED') {
+  constructor(
+    readonly refusal:
+      'SERVICE_ABSENT' | 'LEASE_LOST' | 'PANEL_CONFIGURATION_CHANGED' | 'AUTO_DELETE_HELD',
+  ) {
     super('The provisioning claim no longer permits a mutation');
   }
 }
@@ -258,6 +267,8 @@ export const RETRYABLE_REFUSALS: readonly ExecutionRefusal[] = [
   'SERVICE_ABSENT',
   'LEASE_LOST',
   'PROVISION_IN_FLIGHT',
+  // P0b: always reported through `refusedAbandoned`, so terminal whatever this list says.
+  'AUTO_DELETE_HELD',
 ];
 
 /** How many abandoned leases one tick may return to the pool. */
@@ -407,6 +418,8 @@ export interface ProvisionerDeps {
       readonly toLocationLabel: string;
     } | null>;
   };
+  readonly autoDeleteGuard: AutoDeleteExecutionGuard;
+  readonly autoDeleteDispatchLock: AutoDeleteDispatchLock;
 }
 
 /**
@@ -478,6 +491,22 @@ export function allowanceReached(
     }
   }
   return true;
+}
+
+function automaticDeleteTargetFingerprint(
+  service: ServiceRecord,
+  credentialRevision: string,
+): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        credentialRevision,
+        service.panelId,
+        service.providerUserId,
+        providerRefFor(service),
+      ]),
+    )
+    .digest('hex');
 }
 
 /**
@@ -603,6 +632,16 @@ export class ProvisionerService {
     });
     if (operation === null) return { kind: 'IDLE' };
 
+    const automatic =
+      operation.type === 'TERMINATE'
+        ? await this.deps.uow.run(scope, (tx) => this.holdAutoDeleteWithin(scope, operation, tx))
+        : null;
+    if (automatic === 'LEASE_LOST') return this.refused(operation, 'LEASE_LOST');
+    if (automatic === 'AUTO_DELETE_HELD') return this.refusedAbandoned(operation, automatic);
+    if (automatic === 'AUTO_DELETE_UNCERTAIN') {
+      return this.attempted(operation, operation.serviceId, 'UNKNOWN', null);
+    }
+    const automaticDelete = automatic === 'AUTOMATIC_DELETE';
     const service = await this.deps.services.findById(scope, operation.serviceId);
     if (service === null) {
       /*
@@ -861,7 +900,8 @@ export class ProvisionerService {
     const transport = panelClient(this.deps.http, operable);
     const preparedRevision = target.authenticationScope?.credentialRevision;
     const stampAtWrite =
-      adapter.startsMutationsAtSend === true && isMutatingOperation(operation.type);
+      automaticDelete ||
+      (adapter.startsMutationsAtSend === true && isMutatingOperation(operation.type));
 
     const addonExpiresAt =
       operation.type === 'ADD_TIME' && operation.pendingDurationDays != null
@@ -886,10 +926,29 @@ export class ProvisionerService {
     const stamp = async (): Promise<void> => {
       const refusal = await this.deps.uow.run(
         scope,
-        async (tx): Promise<'SERVICE_ABSENT' | 'LEASE_LOST' | null> => {
+        async (tx): Promise<'SERVICE_ABSENT' | 'LEASE_LOST' | 'AUTO_DELETE_HELD' | null> => {
           if (stampAtWrite) {
-            await this.checkProviderPreparation(scope, operation, preparedRevision, tx);
+            await this.checkProviderPreparation(
+              scope,
+              operation,
+              preparedRevision,
+              tx,
+              !automaticDelete,
+            );
           }
+          /*
+           * P0b: the automatic deletion's check again, in the SAME transaction as the stamp that
+           * licenses the DELETE, under the service's locks — so nothing the earlier check saw can
+           * change between it and the panel call.
+           */
+          const held = await this.holdAutoDeleteWithin(scope, operation, tx, service);
+          if (held === 'AUTO_DELETE_HELD') return held;
+          if (
+            held === 'LEASE_LOST' ||
+            held === 'AUTO_DELETE_UNCERTAIN' ||
+            (automaticDelete && held !== 'AUTOMATIC_DELETE')
+          )
+            return 'LEASE_LOST';
           /*
            * WP15 G1: a CREATE is stamped under the service's row lock, and only while the
            * service is still waiting for it.
@@ -928,7 +987,27 @@ export class ProvisionerService {
             addonExpiresAt,
             operation,
           );
-          return marked ? null : 'LEASE_LOST';
+          if (!marked) return 'LEASE_LOST';
+          if (automaticDelete && preparedRevision !== undefined) {
+            await this.deps.audit.record(
+              scope,
+              this.actor(),
+              {
+                action: 'service.auto_delete.dispatch',
+                entityType: 'Service',
+                entityId: service.id,
+                before: null,
+                after: {
+                  operationId: operation.id,
+                  callStartedAt: stampAt.toISOString(),
+                  targetFingerprint: automaticDeleteTargetFingerprint(service, preparedRevision),
+                },
+                result: 'SUCCESS',
+              },
+              tx,
+            );
+          }
+          return null;
         },
       );
       if (refusal !== null) throw new ProviderCallNotStarted(refusal);
@@ -938,12 +1017,26 @@ export class ProvisionerService {
     const http: ProviderHttpClient = stampAtWrite
       ? {
           send: async (request) => {
-            // The token grant and provider preflight reads have no account effect.
-            if ((request.effect ?? (request.method === 'GET' ? 'READ' : 'WRITE')) === 'WRITE') {
+            if ((request.effect ?? (request.method === 'GET' ? 'READ' : 'WRITE')) === 'READ') {
+              return transport.send(request);
+            }
+            if (!automaticDelete) {
               boundary ??= stamp();
               await boundary;
+              return transport.send(request);
             }
-            return transport.send(request);
+            // A second mutation from an adapter cannot reuse the first dispatch stamp.
+            if (boundary !== undefined) throw new ProviderCallNotStarted('LEASE_LOST');
+            const lease = await this.deps.autoDeleteDispatchLock.tryAcquire(scope, operation.id);
+            if (lease === null) throw new ProviderCallNotStarted('LEASE_LOST');
+            try {
+              boundary = stamp();
+              await boundary;
+              if (lease.isLost()) throw new ProviderCallNotStarted('LEASE_LOST');
+              return await transport.send(request);
+            } finally {
+              await lease.release();
+            }
           },
           reportAuthenticationFailure: (failure) => {
             if (boundary === undefined) throw new ProviderAuthenticationBeforeDispatch(failure);
@@ -962,6 +1055,7 @@ export class ProvisionerService {
         http,
         now,
         addonExpiresAt,
+        automaticDelete,
       );
     } catch (error) {
       if (error instanceof ProviderAuthenticationBeforeDispatch) {
@@ -1017,6 +1111,7 @@ export class ProvisionerService {
     operation: OperationRecord,
     revision: string | undefined,
     tx: TransactionScope,
+    checkActivity = true,
   ): Promise<void> {
     // Configuration changes and refusals based on the previous credentials
     // must serialize on the same panel lock.
@@ -1025,7 +1120,7 @@ export class ProvisionerService {
     if (
       current === null ||
       configurationFingerprint(current) !== revision ||
-      !(await this.deps.scopeActivity.scopeIsActive(scope, tx))
+      (checkActivity && !(await this.deps.scopeActivity.scopeIsActive(scope, tx)))
     ) {
       throw new ProviderCallNotStarted('PANEL_CONFIGURATION_CHANGED');
     }
@@ -1040,7 +1135,7 @@ export class ProvisionerService {
     if (error.refusal === 'PANEL_CONFIGURATION_CHANGED') {
       return this.deferProviderAuthentication(scope, operation, null);
     }
-    return error.refusal === 'SERVICE_ABSENT'
+    return error.refusal === 'SERVICE_ABSENT' || error.refusal === 'AUTO_DELETE_HELD'
       ? this.refusedAbandoned(operation, error.refusal)
       : this.refused(operation, error.refusal);
   }
@@ -1054,6 +1149,7 @@ export class ProvisionerService {
     http: ProviderHttpClient,
     now: Date,
     addonExpiresAt: Date | undefined,
+    automaticDelete: boolean,
   ): Promise<ExecutionResult> {
     const ref = providerRefFor(service);
 
@@ -1126,6 +1222,7 @@ export class ProvisionerService {
           operation,
           service,
           await terminateCall(adapter, target, http, ref, { operationId: operation.id }),
+          automaticDelete,
         );
       }
       /*
@@ -1400,6 +1497,103 @@ export class ProvisionerService {
    * PLANNED at the ceiling, unclaimable for ever, with no stalled event and no
    * `completed_at`. Restarting the tenant did nothing, and nothing said so.
    */
+  /**
+   * P0b: judges an automatic TERMINATE inside `tx` (`AutoDeleteExecutionGuard`) and, when it
+   * must not run, abandons it — fenced on THIS worker's unexpired claim and on no call having
+   * started — together with the operator-facing `service.auto_delete_held` event, in the same
+   * transaction. `null` = carry on (not an automatic deletion, or it may proceed).
+   */
+  private async holdAutoDeleteWithin(
+    scope: TenantContext,
+    operation: OperationRecord,
+    tx: TransactionScope,
+    preparedService?: ServiceRecord,
+  ): Promise<
+    'AUTOMATIC_DELETE' | 'AUTO_DELETE_HELD' | 'AUTO_DELETE_UNCERTAIN' | 'LEASE_LOST' | null
+  > {
+    if (operation.type !== 'TERMINATE') return null;
+    const verdict = await this.deps.autoDeleteGuard.judgeExecution(
+      scope,
+      operation,
+      tx,
+      preparedService,
+    );
+    if (verdict.kind === 'NOT_AUTO_DELETE') return null;
+    const now = this.deps.clock.now();
+    // Legacy retry/recovery cleared the original dispatch stamp. A later claim cannot prove
+    // that an earlier attempt never reached the panel.
+    if (operation.attempts > 1) {
+      const moved = await this.deps.operations.transition(
+        scope,
+        operation.id,
+        'IN_FLIGHT',
+        'UNKNOWN',
+        {
+          expectedClaim: operation,
+          onlyBeforeCall: true,
+          failureMessage: 'an earlier automatic deletion attempt needs verification',
+          nextAttemptAt: new Date(now.getTime() + BACKOFF_BASE_MS),
+        },
+        now,
+        tx,
+      );
+      return moved ? 'AUTO_DELETE_UNCERTAIN' : 'LEASE_LOST';
+    }
+    if (verdict.kind === 'PROCEED') return 'AUTOMATIC_DELETE';
+    const moved = await this.deps.operations.transition(
+      scope,
+      operation.id,
+      'IN_FLIGHT',
+      'ABANDONED',
+      {
+        expectedClaim: operation,
+        onlyBeforeCall: true,
+        failureMessage: `automatic deletion held: ${verdict.reason}`,
+      },
+      now,
+      tx,
+    );
+    if (!moved) return 'LEASE_LOST';
+    await this.deps.audit.record(
+      scope,
+      this.actor(),
+      {
+        action: 'service.auto_delete_held',
+        entityType: 'Service',
+        entityId: operation.serviceId,
+        before: { operationState: 'IN_FLIGHT' },
+        after: {
+          operationState: 'ABANDONED',
+          operationId: operation.id,
+          runId: verdict.runId,
+          reason: verdict.reason,
+        },
+        result: 'SUCCESS',
+      },
+      tx,
+    );
+    await this.deps.opsLog.record(
+      scope,
+      {
+        code: AUTO_DELETE_HELD_CODE,
+        severity: 'WARN',
+        message:
+          'An automatic deletion was not carried out and needs an operator decision. ' +
+          'The current claim did not dispatch a deletion.',
+        context: {
+          runId: verdict.runId,
+          serviceId: verdict.serviceId,
+          operationId: operation.id,
+          reason: verdict.reason,
+          ...(verdict.warningState === null ? {} : { warningState: verdict.warningState }),
+        },
+        dedupeKey: `${AUTO_DELETE_HELD_CODE}:${verdict.runId ?? operation.id}`,
+      },
+      tx,
+    );
+    return 'AUTO_DELETE_HELD';
+  }
+
   private async holdOff(
     scope: TenantContext,
     operation: OperationRecord,
@@ -3217,7 +3411,11 @@ export class ProvisionerService {
     const again = (note: string, release = false): Promise<void> =>
       this.rescheduleVerification(scope, operation, lastRead && !release, note, now, release);
 
-    if (target === null || service === null) {
+    const verifyingDeletion = operation.type === 'TERMINATE';
+    if (service === null || (verifyingDeletion && service.panelId !== operation.panelId)) {
+      return this.rescheduleVerification(scope, operation, true, 'nothing to verify against', now);
+    }
+    if (target === null && !verifyingDeletion) {
       return this.rescheduleVerification(scope, operation, true, 'nothing to verify against', now);
     }
     if (!VERIFIABLE_STATES.includes(service.state)) {
@@ -3270,6 +3468,44 @@ export class ProvisionerService {
       ...panelAuthenticationScope(scope, view),
     };
     const http = panelClient(this.deps.http, operable);
+    if (verifyingDeletion) {
+      const revision = providerTarget.authenticationScope?.credentialRevision;
+      if (
+        revision === undefined ||
+        !(await this.deps.uow.run(scope, (tx) =>
+          this.deps.autoDeleteGuard.hasDispatchTarget(
+            scope,
+            operation,
+            automaticDeleteTargetFingerprint(service, revision),
+            tx,
+          ),
+        ))
+      ) {
+        return this.rescheduleVerification(
+          scope,
+          operation,
+          true,
+          'the original automatic deletion target could not be established',
+          now,
+        );
+      }
+      const looked = await adapter.lookupUser(providerTarget, http, providerRefFor(service));
+      if (!looked.ok) return again(failureNote(looked.failure, looked.status, looked.detail));
+      // Presence is only a snapshot. The timed-out DELETE can still reach or complete on the panel.
+      if (looked.found) return again('the account is present; deletion remains uncertain');
+      // RickPanel also returns 404 for accounts outside the credential's ownership.
+      if (operable.providerType === 'rickpanel') {
+        return this.rescheduleVerification(
+          scope,
+          operation,
+          true,
+          'RickPanel cannot distinguish absence from changed account ownership',
+          now,
+        );
+      }
+      return this.recordVerifiedDeletion(scope, operation, service, revision);
+    }
+    if (target === null) return;
     /*
      * The READ that settles the write, and for extra users it is the device-limit read
      * (WP-A5): `lookupUser` answers whether the account exists and what its allowance is,
@@ -3440,6 +3676,84 @@ export class ProvisionerService {
     });
   }
 
+  /** Settle an automatic deletion only when a read verifies absence on the original target. */
+  private async recordVerifiedDeletion(
+    scope: TenantContext,
+    operation: OperationRecord,
+    service: ServiceRecord,
+    credentialRevision: string,
+  ): Promise<void> {
+    await this.deps.uow.run(scope, async (tx) => {
+      await this.checkProviderPreparation(scope, operation, credentialRevision, tx);
+      const current = await this.deps.services.lockForUpdate(scope, service.id, tx);
+      if (current === null) return;
+      await this.deps.services.lockLifecycle(scope, service.id, tx);
+      if (
+        current.panelId !== service.panelId ||
+        current.providerUsername !== service.providerUsername ||
+        current.providerClientId !== service.providerClientId ||
+        current.providerUserId !== service.providerUserId ||
+        current.subscriptionRef !== service.subscriptionRef ||
+        current.stateSince?.getTime() !== service.stateSince?.getTime() ||
+        current.state !== service.state ||
+        current.customerId !== service.customerId
+      )
+        return;
+      if (!(await this.deps.autoDeleteGuard.identifiesCycle(scope, operation, tx))) {
+        throw new Error('The automatic deletion no longer identifies this service cycle');
+      }
+      const now = this.deps.clock.now();
+      if (operation.nextAttemptAt === null || operation.nextAttemptAt <= now) return;
+      const moved = await this.deps.operations.transition(
+        scope,
+        operation.id,
+        'UNKNOWN',
+        'SUCCEEDED',
+        {
+          expectedClaim: operation,
+          nextAttemptAt: null,
+          failureMessage: null,
+          failureKind: null,
+        },
+        now,
+        tx,
+      );
+      if (!moved) return;
+      if (
+        !(await this.deps.services.transition(
+          scope,
+          service.id,
+          current.state,
+          'TERMINATED',
+          null,
+          now,
+          tx,
+        ))
+      ) {
+        throw new Error('Verified automatic deletion could not terminate its locked service');
+      }
+      await this.deps.audit.record(
+        scope,
+        this.actor(),
+        {
+          action: 'service.terminate',
+          entityType: 'Service',
+          entityId: service.id,
+          before: { state: current.state },
+          after: { state: 'TERMINATED', reason: 'AUTO_DELETE', providerDelete: 'VERIFIED_ABSENT' },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+      await this.deps.outbox.write(tx, this.actor(), {
+        eventType: 'ServiceStateChanged',
+        aggregateType: 'Service',
+        aggregateId: service.id,
+        payload: { customerId: current.customerId, from: current.state, to: 'TERMINATED' },
+      });
+    });
+  }
+
   /** The next read of an ambiguous write, or none and an operator condition. */
   private async rescheduleVerification(
     scope: TenantContext,
@@ -3458,7 +3772,9 @@ export class ProvisionerService {
         now,
         tx,
         release,
-        isIndependentAddon(operation.type) ? operation : undefined,
+        isIndependentAddon(operation.type) || operation.type === 'TERMINATE'
+          ? operation
+          : undefined,
       );
       if (!rescheduled || !stop) return;
       await this.deps.opsLog.record(
@@ -3467,11 +3783,14 @@ export class ProvisionerService {
           code: PROVISIONING_STALLED_CODE,
           severity: 'ERROR',
           message:
-            'A paid renewal or add-on could not be confirmed on the panel; nothing was refunded and an operator must decide.',
+            operation.type === 'TERMINATE'
+              ? 'An automatic deletion could not be confirmed on the panel and requires operator review.'
+              : 'A paid renewal or add-on could not be confirmed on the panel; nothing was refunded and an operator must decide.',
           context: {
             serviceId: operation.serviceId,
             panelId: operation.panelId,
-            reason: 'ALLOWANCE_UNVERIFIED',
+            reason:
+              operation.type === 'TERMINATE' ? 'AUTO_DELETE_UNVERIFIED' : 'ALLOWANCE_UNVERIFIED',
             operationType: operation.type,
           },
           dedupeKey: provisioningConditionKey(operation.serviceId),
@@ -3522,6 +3841,15 @@ export class ProvisionerService {
         // Moved while this was claimed — provisioned, say. The ordinary path decides.
         return 'PROVIDER' as const;
       }
+      const held = await this.holdAutoDeleteWithin(scope, operation, tx);
+      if (
+        held === 'AUTO_DELETE_HELD' ||
+        held === 'AUTO_DELETE_UNCERTAIN' ||
+        held === 'LEASE_LOST'
+      ) {
+        return held;
+      }
+      if (held === 'AUTOMATIC_DELETE') return 'LEASE_LOST' as const;
       const history = await this.deps.operations.listForService(scope, service.id, 50, tx);
       const provisions = history.filter((candidate) => candidate.type === 'PROVISION');
       if (
@@ -3540,8 +3868,8 @@ export class ProvisionerService {
         operation.id,
         'IN_FLIGHT',
         'SUCCEEDED',
-        {},
-        now,
+        { expectedClaim: operation, onlyBeforeCall: true },
+        this.deps.clock.now(),
         tx,
       );
       if (!moved) return 'LOST' as const;
@@ -3628,6 +3956,12 @@ export class ProvisionerService {
         return this.refusedAndHeld(operation, 'PROVISION_IN_FLIGHT');
       case 'LOST':
         return this.refused(operation, 'LEASE_LOST');
+      case 'LEASE_LOST':
+        return this.refused(operation, 'LEASE_LOST');
+      case 'AUTO_DELETE_HELD':
+        return this.refusedAbandoned(operation, 'AUTO_DELETE_HELD');
+      case 'AUTO_DELETE_UNCERTAIN':
+        return this.attempted(operation, operation.serviceId, 'UNKNOWN', null);
       case 'TERMINATED':
         return this.attempted(operation, service.id, 'SUCCEEDED', null);
     }
@@ -3651,12 +3985,38 @@ export class ProvisionerService {
     operation: OperationRecord,
     service: ServiceRecord,
     removed: ProviderRemovalOutcome,
+    automaticDelete: boolean,
   ): Promise<ExecutionResult> {
     const now = this.deps.clock.now();
     const serviceId = service.id;
     const from = service.state;
 
     if (!removed.ok) {
+      if (automaticDelete) {
+        const definitive =
+          removed.failure !== 'UNREACHABLE' &&
+          (SAFE_TO_REPLAY_FAILURE_KINDS as readonly string[]).includes(removed.failure);
+        const outcome = definitive ? 'FAILED' : 'UNKNOWN';
+        const moved = await this.deps.uow.run(scope, (tx) =>
+          this.deps.operations.transition(
+            scope,
+            operation.id,
+            'IN_FLIGHT',
+            outcome,
+            {
+              expectedClaim: operation,
+              failureKind: removed.failure,
+              failureMessage: failureNote(removed.failure, removed.status),
+              nextAttemptAt: definitive ? null : new Date(now.getTime() + BACKOFF_BASE_MS),
+            },
+            now,
+            tx,
+          ),
+        );
+        return moved
+          ? this.attempted(operation, serviceId, outcome, removed.failure)
+          : this.refused(operation, 'LEASE_LOST');
+      }
       const outcome = outcomeFor(removed.failure, operation.type);
       await this.recordManagementFailure(
         scope,
@@ -3671,16 +4031,17 @@ export class ProvisionerService {
     }
 
     const actor = this.actor();
-    await this.deps.uow.run(scope, async (tx) => {
-      await this.deps.operations.transition(
+    const recorded = await this.deps.uow.run(scope, async (tx) => {
+      const settled = await this.deps.operations.transition(
         scope,
         operation.id,
         'IN_FLIGHT',
         'SUCCEEDED',
-        {},
+        automaticDelete ? { expectedClaim: operation } : {},
         now,
         tx,
       );
+      if (!settled) return false;
       const moved = await this.deps.services.transition(
         scope,
         serviceId,
@@ -3690,7 +4051,7 @@ export class ProvisionerService {
         now,
         tx,
       );
-      if (!moved) return;
+      if (!moved) return true;
       await this.deps.audit.record(
         scope,
         actor,
@@ -3716,9 +4077,12 @@ export class ProvisionerService {
         aggregateId: serviceId,
         payload: { customerId: service.customerId, from, to: 'TERMINATED' },
       });
+      return true;
     });
 
-    return this.attempted(operation, serviceId, 'SUCCEEDED', null);
+    return recorded
+      ? this.attempted(operation, serviceId, 'SUCCEEDED', null)
+      : this.refused(operation, 'LEASE_LOST');
   }
 
   /**

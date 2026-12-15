@@ -221,6 +221,7 @@ import { TelegramRestrictionDrafts } from './infrastructure/redis/telegram-restr
 import { RedisInteractionCounter } from './infrastructure/redis/redis-interaction-counter.js';
 import { AntiSpamService } from './modules/commerce/customers/application/anti-spam.service.js';
 import { ChannelMembershipService } from './modules/commerce/customers/application/channel-membership.service.js';
+import { checkTelegramChannelReadiness } from './infrastructure/telegram/channel-readiness.js';
 import { TelegramChatMemberReader } from './modules/commerce/customers/infrastructure/telegram-chat-member.reader.js';
 import {
   DrizzleUnitOfWork,
@@ -923,6 +924,7 @@ import { PanelUsernameLane } from './modules/commerce/provisioning/application/u
 import { DrizzleServiceUsernameRepository } from './modules/commerce/provisioning/infrastructure/drizzle-service-username.repository.js';
 import type { PanelNamespaceRebinder } from './modules/platform/panels/application/ports.js';
 import { DrizzleUsernameCaptureRepository } from './modules/commerce/provisioning/infrastructure/drizzle-username-capture.repository.js';
+import { PgAutoDeleteDispatchLock } from './modules/commerce/provisioning/infrastructure/pg-auto-delete-dispatch-lock.js';
 import { DrizzleOperationRepository } from './modules/commerce/provisioning/infrastructure/drizzle-operation.repository.js';
 import { ProvisioningService } from './modules/commerce/provisioning/application/provisioning.service.js';
 import { SubscriptionFileService } from './modules/commerce/provisioning/application/subscription-file.service.js';
@@ -2647,6 +2649,16 @@ export function createContainer(
   const botManagement = new BotManagementService({
     repository: botManagementRepository,
     telegram: telegramBotGateway,
+    channelReadiness: async (scope, token, botTelegramId) =>
+      checkTelegramChannelReadiness(
+        {
+          token,
+          botTelegramId,
+          apiBaseUrl: config.TELEGRAM_API_BASE_URL,
+          timeoutMs: Math.min(CHANNEL_MEMBERSHIP_TIMEOUT_MS, config.NOTIFICATION_SEND_TIMEOUT_MS),
+        },
+        await settingsResolver.valueOf<TelegramChannel[]>(scope, 'telegram.channels'),
+      ),
     commandMenu,
     commandSync: botCommandSync,
     guard,
@@ -5928,6 +5940,7 @@ export function createContainer(
     settings: settingsResolver,
     notifier: customerNotifier,
     guard,
+    audit,
     outbox,
     scopeActivity: tenants,
     uow,
@@ -7790,6 +7803,9 @@ export function createContainer(
   const bulkRickpanelUsage = role === 'provisioner' && config.RICKPANEL_BULK_USAGE_SYNC_ENABLED;
   const provisioner = new ProvisionerService({
     bulkRickpanelUsage,
+    // P0b (2026-12 audit): the automatic deletion's last check before any TERMINATE runs.
+    autoDeleteGuard: serviceAutoDeleteService,
+    autoDeleteDispatchLock: new PgAutoDeleteDispatchLock(applicationDatabaseUrl),
     operations: operationRepository,
     services: serviceRepository,
     purchases: {

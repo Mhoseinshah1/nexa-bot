@@ -108,16 +108,13 @@ const UNREACHABLE_DESCRIPTIONS =
   /chat not found|user is deactivated|bot was blocked|bot can't initiate|peer_id_invalid|user not found/i;
 
 /**
- * D2-F1 (roadmap C1). On a FORWARD or COPY the request names TWO chats — the recipient
- * (`chat_id`) and the source (`from_chat_id`) — and Telegram's "chat not found" /
- * `PEER_ID_INVALID` does not say which. When it is the SOURCE (a channel the recipient's bot is
- * not in), calling it the recipient's unreachability would be final and wrong for every
- * recipient of that bot. So on a sourced send these two answers are a refusal: FAILED with the
- * transport's code, shown per bot, and re-queueable once the bot can reach the source. The
- * answers that can only be about the recipient (blocked, deactivated, never started) stay
- * UNREACHABLE.
+ * A copy or forward names two chats. A generic 403, a source-channel permission error
+ * or a missing chat cannot establish that the recipient is unreachable. Keep it
+ * reviewable through the existing refusal path. Only an explicit recipient-specific
+ * answer can make this recipient terminally unreachable.
  */
-const AMBIGUOUS_ON_SOURCED_SEND = /chat not found|peer_id_invalid/i;
+const SOURCED_RECIPIENT_UNREACHABLE =
+  /bot was blocked by the user|user is deactivated|bot can't initiate conversation with a user/i;
 
 /**
  * A button that can be sent: an in-bot action is a closed code (R4 A6) and always can; a URL
@@ -531,10 +528,10 @@ export function classify(
   if (code === 'telegram.rejected.401' || code === 'telegram.rejected.404') {
     return { outcome: 'BOT_UNAVAILABLE', errorCode: code };
   }
-  // D2-F1: on a forward or copy, an answer that may name the SOURCE chat is not the
-  // recipient's unreachability (see AMBIGUOUS_ON_SOURCED_SEND).
-  if (request.sourced && AMBIGUOUS_ON_SOURCED_SEND.test(outcome.errorMessage)) {
-    return { outcome: 'REFUSED', errorCode: code };
+  if (request.sourced) {
+    return SOURCED_RECIPIENT_UNREACHABLE.test(outcome.errorMessage)
+      ? { outcome: 'UNREACHABLE', errorCode: code }
+      : { outcome: 'REFUSED', errorCode: code };
   }
   if (code === 'telegram.rejected.403' || UNREACHABLE_DESCRIPTIONS.test(outcome.errorMessage)) {
     return { outcome: 'UNREACHABLE', errorCode: code };

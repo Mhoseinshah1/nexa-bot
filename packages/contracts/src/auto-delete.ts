@@ -92,6 +92,14 @@ export const AUTO_DELETE_SERVICE_STATES = ['EXPIRED', 'SUSPENDED'] as const;
  */
 export const SERVICE_TERMINATE_REASON_AUTO_DELETE = 'AUTO_DELETE' as const;
 
+/**
+ * P0b (2026-12 audit): an automatic deletion's queued TERMINATE was abandoned by its last check
+ * before any panel call, and needs an operator's decision. One per run (dedupe key
+ * `service.auto_delete_held:<run id>`); the context names the run, the service, the operation,
+ * the reason and the warning's state. The service is left exactly as it was, renewable.
+ */
+export const AUTO_DELETE_HELD_CODE = 'service.auto_delete_held';
+
 /** The preview's window: what the next day would delete with these settings. */
 export const AUTO_DELETE_PREVIEW_WINDOW_HOURS = 24;
 
@@ -127,6 +135,7 @@ export const serviceAutoDeletePreviewResponseSchema = z.object({
   time: z.number().int().nonnegative(),
   suspended: z.number().int().nonnegative(),
   total: z.number().int().nonnegative(),
+  held: z.number().int().nonnegative().optional(),
   enabled: z.boolean(),
 });
 export type ServiceAutoDeletePreviewResponse = z.infer<
