@@ -83,7 +83,7 @@ curl -fsS "http://${REGISTRY}/v2/" >/dev/null || fail "the local registry never 
 pass "a local registry is running"
 
 # ---------------------------------------------------------------------------
-candidate=f53a758790dc8d48eef575ccac9c1e623bfb48e1
+candidate=eb534366e53096fd2cbd965184e80951f4de6f19
 baseline_commit=5064f218d411a33b382dfd74ff2521416be4ae3e
 baseline=ghcr.io/mhoseinshah1/nexa-bot@sha256:bae1193faaaf10a9f116b5cb56075989ca6424ec82ed62e9f9b51d88d66f5ab0
 version=v1.8.2-session-zero-smoke
@@ -224,7 +224,7 @@ auto_delete_preflight
 
 probe() {
   "$BOTCTL" status
-  compose exec -T caddy wget -q -O - http://127.0.0.1:8080/health/live | grep -q '"status":"ok"'
+  compose exec -T caddy wget -q -O - http://127.0.0.1:8080/health/live | grep '"status":"ok"' >/dev/null
   compose exec -T caddy wget -q -O /dev/null http://127.0.0.1:8080/
   auto_delete_preflight
 }
