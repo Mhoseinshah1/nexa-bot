@@ -43,8 +43,35 @@ export class DrizzleOperationalEventRecorder implements OperationalEventRecorder
     event: OperationalEventInput,
     tx?: unknown,
   ): Promise<RecordedOperationalEvent> {
-    const now = this.clock.now();
     const caller = (tx as TransactionScope | undefined)?.tx;
+    if (event.recoversBefore !== undefined) {
+      const { recoversBefore, ...unfencedEvent } = event;
+      const { recoversCode, recoversDedupeKey } = event;
+      if (recoversCode === undefined || recoversDedupeKey === undefined) {
+        throw new Error('A conditional recovery requires a named condition.');
+      }
+      const recoverIfFresh = async (tx: Executor): Promise<RecordedOperationalEvent> => {
+        const [condition] = await tx
+          .select()
+          .from(operationalEvents)
+          .where(
+            and(
+              eq(operationalEvents.dedupeScope, scopeRef(scope, 'OPSLOG')),
+              eq(operationalEvents.dedupeKey, recoversDedupeKey),
+              eq(operationalEvents.code, recoversCode),
+            ),
+          )
+          .for('update');
+        if (condition === undefined) throw new Error('The named condition has not been recorded.');
+        if (condition.resolvedAt !== null || condition.lastSeenAt >= recoversBefore) {
+          return { ...view(condition), isNew: false, reopened: false, withheld: true };
+        }
+        return this.record(scope, unfencedEvent, { tx, scope });
+      };
+      return caller ? recoverIfFresh(caller) : this.db.transaction(recoverIfFresh);
+    }
+
+    const now = this.clock.now();
     const values = {
       id: this.ids.uuid(),
       tenantId: scopeTenantId(scope),
@@ -187,7 +214,7 @@ export class DrizzleOperationalEventRecorder implements OperationalEventRecorder
           .update(operationalEvents)
           .set({
             occurrenceCount: sql`${operationalEvents.occurrenceCount} + 1`,
-            lastSeenAt: now,
+            lastSeenAt: sql`GREATEST(${operationalEvents.lastSeenAt}, ${now.toISOString()}::timestamptz)`,
             correlationId: values.correlationId,
             // `mergeList`: the list is the union of the stored one and this report's, taken
             // under the row lock above, so a concurrent report of another subject is kept. A
