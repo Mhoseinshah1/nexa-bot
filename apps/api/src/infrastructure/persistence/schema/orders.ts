@@ -322,6 +322,8 @@ export const orders = pgTable(
       .references(() => tenants.id),
     customerId: uuid('customer_id').notNull(),
     state: text('state').notNull().default('DRAFT'),
+    // R0 expands storage for old VPN writers; the existing purpose CHECK stays in force.
+    businessDomain: text('business_domain').$type<'VPN' | 'DIGITAL'>().notNull().default('VPN'),
     /**
      * What this order is FOR, and the column settlement dispatches on.
      *
@@ -463,6 +465,7 @@ export const orders = pgTable(
       foreignColumns: [products.tenantId, products.id],
       name: 'orders_product_fk',
     }),
+    index('orders_tenant_domain_cursor_idx').on(table.tenantId, table.businessDomain, table.id),
     index('orders_tenant_created_idx').on(table.tenantId, table.createdAt, table.id),
     index('orders_tenant_state_idx').on(table.tenantId, table.state),
     index('orders_customer_created_idx').on(table.customerId, table.createdAt, table.id),
@@ -474,6 +477,11 @@ export const orders = pgTable(
     check('orders_currency_check', enumCheck('currency', CURRENCY_CODES)),
     // R0 reads can recognize DIGITAL_PRODUCT. Only the activation migration may admit it here.
     check('orders_purpose_check', enumCheck('purpose', ORDER_PURPOSES)),
+    check('orders_business_domain_check', enumCheck('business_domain', ['VPN', 'DIGITAL'])),
+    check(
+      'orders_business_domain_purpose_check',
+      sql`(business_domain = 'DIGITAL') = (purpose = 'DIGITAL_PRODUCT')`,
+    ),
     check('orders_origin_check', enumCheck('origin', ORDER_ORIGINS)),
     /**
      * A legacy adoption (Migration P3) is a NEW_SERVICE that is already PAID, for nothing,
@@ -597,6 +605,7 @@ export const orders = pgTable(
     check('orders_refunded_at_check', sql`(state = 'REFUNDED') = (refunded_at IS NOT NULL)`),
     check('orders_cancelled_at_check', sql`(state = 'CANCELLED') = (cancelled_at IS NOT NULL)`),
     unique('orders_tenant_id_key').on(table.tenantId, table.id),
+    unique('orders_tenant_id_domain_key').on(table.tenantId, table.id, table.businessDomain),
     /**
      * Redundant against the primary key, and the target of a CUSTOMER-bearing
      * composite reference.

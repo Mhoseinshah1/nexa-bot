@@ -32,12 +32,14 @@ export function isFirstPaidPurchase(order: string): SQL {
   const o = sql.raw(order);
   const purposes = listOf(FIRST_PURCHASE_PURPOSES);
   const origins = listOf(SALE_ORDER_ORIGINS);
-  return sql`(${o}.purpose IN (${purposes})
+  return sql`(${o}.business_domain = 'VPN'
+              AND ${o}.purpose IN (${purposes})
               AND ${o}.origin IN (${origins})
               AND ${o}.settled_at IS NOT NULL
               AND NOT EXISTS (
                 SELECT 1 FROM orders e
                  WHERE e.tenant_id = ${o}.tenant_id AND e.customer_id = ${o}.customer_id
+                   AND e.business_domain = 'VPN'
                    AND e.id <> ${o}.id AND e.origin IN (${origins})
                    AND e.purpose IN (${purposes})
                    AND e.state = 'PAID' AND e.settled_at IS NOT NULL

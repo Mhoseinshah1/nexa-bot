@@ -65,10 +65,10 @@ function notBlocked(exceptOperationId: string | null): SQL {
        ${exceptOperationId === null ? sql`` : sql`AND op.id <> ${exceptOperationId}`})
   AND NOT EXISTS (
     SELECT 1 FROM service_commercial_actions a
-      JOIN orders o ON o.tenant_id = a.tenant_id AND o.id = a.order_id
+      JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = a.tenant_id AND o.id = a.order_id
      WHERE a.tenant_id = s.tenant_id AND a.service_id = s.id
        AND (o.state IN ('DRAFT', 'AWAITING_PAYMENT')
-            OR EXISTS (SELECT 1 FROM payments p
+            OR EXISTS (SELECT 1 FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
                         WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id
                           AND p.state IN ('PENDING', 'UNKNOWN'))))
   AND NOT EXISTS (

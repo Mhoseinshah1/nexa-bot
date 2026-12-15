@@ -59,7 +59,7 @@ export class DrizzleRenewalFactsReader implements RenewalReceiptFactsReader {
     const result = await this.db.execute(sql`
       SELECT op.order_id
       FROM provisioning_operations op
-      JOIN orders o ON o.tenant_id = op.tenant_id AND o.id = op.order_id
+      JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = op.tenant_id AND o.id = op.order_id
       WHERE op.tenant_id = ${tenantId}
         AND op.id = ${operationId}
         AND op.state = 'SUCCEEDED'
@@ -89,10 +89,10 @@ export class DrizzleRenewalFactsReader implements RenewalReceiptFactsReader {
              pay.payment_reference, pay.payment_code
       FROM provisioning_operations op
       JOIN services s ON s.tenant_id = op.tenant_id AND s.id = op.service_id
-      LEFT JOIN orders o ON o.tenant_id = op.tenant_id AND o.id = op.order_id
+      LEFT JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = op.tenant_id AND o.id = op.order_id
       ${renewalPurchaseJoin}
       LEFT JOIN LATERAL (
-        SELECT p.reference AS payment_reference, p.code AS payment_code FROM payments p
+        SELECT p.reference AS payment_reference, p.code AS payment_code FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
          WHERE p.tenant_id = op.tenant_id
            AND p.order_id = op.order_id
            AND p.state = 'CONFIRMED'
@@ -155,7 +155,7 @@ export class DrizzleRenewalFactsReader implements RenewalReceiptFactsReader {
     }>(sql`
       SELECT op.state, op.next_attempt_at, ${purchasedTraffic} AS purchased_traffic
         FROM provisioning_operations op
-        JOIN orders o ON o.tenant_id = op.tenant_id AND o.id = op.order_id
+        JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = op.tenant_id AND o.id = op.order_id
         ${renewalPurchaseJoin}
        WHERE op.tenant_id = ${tenantId} AND op.order_id = ${orderId}
          AND o.customer_id = ${customerId} AND o.purpose = 'RENEW' AND o.state = 'PAID'
@@ -209,9 +209,9 @@ export class DrizzleRenewalFactsReader implements RenewalReceiptFactsReader {
              pay.method AS payment_method, pay.payment_reference, pay.payment_code
       FROM provisioning_operations op
       JOIN services s ON s.tenant_id = op.tenant_id AND s.id = op.service_id
-      JOIN orders o ON o.tenant_id = op.tenant_id AND o.id = op.order_id AND o.purpose = op.type
+      JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = op.tenant_id AND o.id = op.order_id AND o.purpose = op.type
       LEFT JOIN LATERAL (
-        SELECT p.method, p.reference AS payment_reference, p.code AS payment_code FROM payments p
+        SELECT p.method, p.reference AS payment_reference, p.code AS payment_code FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
          WHERE p.tenant_id = op.tenant_id
            AND p.order_id = op.order_id
            AND p.state = 'CONFIRMED'

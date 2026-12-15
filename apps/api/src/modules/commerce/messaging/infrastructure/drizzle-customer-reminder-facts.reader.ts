@@ -38,7 +38,7 @@ export class DrizzleCustomerReminderFactsReader {
     const tenantId = requireTenantId(scope);
     if (kind === 'PAYMENT_PENDING_REMINDER') {
       const result = await this.db.execute(sql`
-        SELECT reference, code, expires_at FROM payments
+        SELECT reference, code, expires_at FROM (SELECT * FROM payments WHERE business_domain = 'VPN') payments
         WHERE tenant_id = ${tenantId} AND id = ${subjectId} AND expires_at IS NOT NULL
         LIMIT 1`);
       const row = result.rows[0] as
@@ -53,7 +53,7 @@ export class DrizzleCustomerReminderFactsReader {
     }
     if (kind === 'ORDER_PENDING_REMINDER') {
       const result = await this.db.execute(sql`
-        SELECT total_amount, currency, expires_at FROM orders
+        SELECT total_amount, currency, expires_at FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
         WHERE tenant_id = ${tenantId} AND id = ${subjectId} AND expires_at IS NOT NULL
         LIMIT 1`);
       const row = result.rows[0] as

@@ -237,6 +237,7 @@ export const DATA_EXPORT_DATASETS: readonly ExportDataset[] = [
     ],
     excluded: {
       tenant_id: "the tenant itself: every row of the file is this tenant's",
+      business_domain: 'R0 only stores VPN; keep the existing CSV shape until digital activation',
       quote: 'the internal pricing snapshot (JSON); the priced lines are exported as columns',
     },
   },
@@ -337,6 +338,7 @@ export const DATA_EXPORT_DATASETS: readonly ExportDataset[] = [
     ],
     excluded: {
       tenant_id: "the tenant itself: every row of the file is this tenant's",
+      business_domain: 'R0 only stores VPN; keep the existing CSV shape until digital activation',
       checkout_held_until: 'internal checkout-hold bookkeeping',
       provider_review_started_at: 'internal gateway-review bookkeeping',
       provider_review_until: 'internal gateway-review bookkeeping',

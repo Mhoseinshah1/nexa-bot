@@ -89,7 +89,7 @@ export function paymentOpsCandidateIds(tenantId: string, window: TimePeriod | nu
       ? sql``
       : sql` AND p.created_at >= ${window.start.toISOString()}::timestamptz AND p.created_at < ${window.end.toISOString()}::timestamptz`;
   return sql`(
-    SELECT p.id FROM payments p
+    SELECT p.id FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
      WHERE p.tenant_id = ${tenantId}::uuid AND p.state IN ('PENDING', 'UNKNOWN')${inWindow}
     UNION ALL
     SELECT gi.payment_id FROM gateway_invoices gi

@@ -71,6 +71,7 @@ export const payments = pgTable(
     customerId: uuid('customer_id').notNull(),
     /** Null for a wallet top-up, which settles no order. */
     orderId: uuid('order_id'),
+    businessDomain: text('business_domain').$type<'VPN' | 'DIGITAL'>().notNull().default('VPN'),
     state: text('state').notNull().default('PENDING'),
     method: text('method').notNull(),
     amount: bigint('amount', { mode: 'bigint' }).notNull(),
@@ -235,7 +236,18 @@ export const payments = pgTable(
       foreignColumns: [orders.tenantId, orders.id, orders.customerId],
       name: 'payments_order_fk',
     }),
+    check('payments_business_domain_check', enumCheck('business_domain', ['VPN', 'DIGITAL'])),
+    check(
+      'payments_digital_order_required_check',
+      sql`business_domain <> 'DIGITAL' OR order_id IS NOT NULL`,
+    ),
+    foreignKey({
+      columns: [table.tenantId, table.orderId, table.businessDomain],
+      foreignColumns: [orders.tenantId, orders.id, orders.businessDomain],
+      name: 'payments_order_business_domain_fk',
+    }),
     uniqueIndex('payments_tenant_reference_key').on(table.tenantId, table.reference),
+    index('payments_tenant_domain_cursor_idx').on(table.tenantId, table.businessDomain, table.id),
     index('payments_tenant_created_idx').on(table.tenantId, table.createdAt, table.id),
     index('payments_tenant_state_idx').on(table.tenantId, table.state),
     index('payments_customer_created_idx').on(table.customerId, table.createdAt, table.id),

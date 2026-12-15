@@ -79,6 +79,10 @@ import type {
 } from '../application/ports.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
+function vpnPaymentScope(tenantId: ReturnType<typeof requireTenantId>) {
+  return sql`${payments.tenantId} = ${tenantId} AND ${payments.businessDomain} = 'VPN'`;
+}
+
 /**
  * Payments, in PostgreSQL.
  *
@@ -157,7 +161,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     const rows = await this.exec(tx)
       .select()
       .from(payments)
-      .where(and(eq(payments.tenantId, tenantId), eq(payments.id, id)))
+      .where(and(vpnPaymentScope(tenantId), eq(payments.id, id)))
       .limit(1);
     const row = rows[0];
     return row === undefined ? null : toRecord(row);
@@ -172,7 +176,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     const rows = await this.exec(tx)
       .select()
       .from(payments)
-      .where(and(eq(payments.tenantId, tenantId), eq(payments.id, id)))
+      .where(and(vpnPaymentScope(tenantId), eq(payments.id, id)))
       .limit(1)
       .for('update');
     const row = rows[0];
@@ -190,7 +194,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(payments)
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.customerId, customerId),
           isNull(payments.orderId),
           eq(payments.state, 'PENDING'),
@@ -214,7 +218,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     const rows = await this.exec(tx)
       .select()
       .from(payments)
-      .where(and(eq(payments.tenantId, tenantId), eq(payments.reference, reference)))
+      .where(and(vpnPaymentScope(tenantId), eq(payments.reference, reference)))
       .limit(1);
     const row = rows[0];
     return row === undefined ? null : toRecord(row);
@@ -252,7 +256,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     tx?: unknown,
   ) {
     const tenantId = requireTenantId(scope);
-    const conditions: SQL[] = [eq(payments.tenantId, tenantId)];
+    const conditions: SQL[] = [vpnPaymentScope(tenantId)];
     if (search.state !== undefined) conditions.push(eq(payments.state, search.state));
     if (search.method !== undefined) conditions.push(eq(payments.method, search.method));
     if (search.source !== undefined) conditions.push(eq(payments.source, search.source));
@@ -343,9 +347,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
         confirmedAt: confirmation.confirmedAt,
         updatedAt: now,
       })
-      .where(
-        and(eq(payments.tenantId, tenantId), eq(payments.id, id), eq(payments.state, 'PENDING')),
-      )
+      .where(and(vpnPaymentScope(tenantId), eq(payments.id, id), eq(payments.state, 'PENDING')))
       .returning({ id: payments.id });
     return rows.length > 0;
   }
@@ -382,7 +384,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       })
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.id, id),
           eq(payments.state, 'PENDING'),
           // Never over an approved Stars checkout: the charge is on its way (#85, C2).
@@ -406,7 +408,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .set({ checkoutHeldUntil: until, updatedAt: now })
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.id, id),
           eq(payments.state, 'PENDING'),
           eq(payments.method, 'GATEWAY'),
@@ -428,7 +430,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(payments)
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.orderId, orderId),
           eq(payments.state, 'PENDING'),
           gt(payments.checkoutHeldUntil, now),
@@ -461,7 +463,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .set({ customerSignalledAt: now, updatedAt: now })
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.id, id),
           eq(payments.state, 'PENDING'),
           eq(payments.method, 'MANUAL_TRANSFER'),
@@ -492,7 +494,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(payments)
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.orderId, orderId),
           eq(payments.state, 'PENDING'),
           isNotNull(payments.customerSignalledAt),
@@ -539,7 +541,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(payments)
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.orderId, orderId),
           eq(payments.state, 'PENDING'),
         ),
@@ -550,7 +552,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .set({ state: 'CANCELLED', resolvedAt: now, updatedAt: now })
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.orderId, orderId),
           eq(payments.state, 'PENDING'),
           /*
@@ -618,7 +620,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(payments)
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.orderId, input.orderId),
           eq(payments.state, 'PENDING'),
           eq(payments.method, 'GATEWAY'),
@@ -633,7 +635,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .set({ state: 'CANCELLED', resolvedAt: now, updatedAt: now })
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           inArray(
             payments.id,
             locked.map((row) => row.id),
@@ -683,7 +685,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(payments)
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.state, 'PENDING'),
           isNotNull(payments.expiresAt),
           lte(payments.expiresAt, now),
@@ -717,7 +719,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       })
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.state, 'PENDING'),
           isNotNull(payments.expiresAt),
           lte(payments.expiresAt, now),
@@ -757,7 +759,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(payments)
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.orderId, orderId),
           eq(payments.state, 'CONFIRMED'),
         ),
@@ -797,7 +799,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     const rows = await this.exec(tx)
       .select({ id: payments.id, disposition: sql<string | null>`${receiptDispositionSql()}` })
       .from(payments)
-      .where(and(eq(payments.tenantId, tenantId), inArray(payments.id, [...new Set(paymentIds)])));
+      .where(and(vpnPaymentScope(tenantId), inArray(payments.id, [...new Set(paymentIds)])));
     for (const row of rows) {
       if (row.disposition !== null) {
         found.set(row.id as PaymentId, row.disposition as ReceiptDisposition);
@@ -883,7 +885,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       })
       .from(payments)
       .where(
-        and(eq(payments.tenantId, tenantId), inArray(payments.id, [...new Set(paymentIds)])),
+        and(vpnPaymentScope(tenantId), inArray(payments.id, [...new Set(paymentIds)])),
       )) as unknown as readonly Record<string, unknown>[];
     for (const row of rows) {
       found.set(row['id'] as PaymentId, {
@@ -925,7 +927,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       })
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.id, id),
           eq(payments.state, 'PENDING'),
           eq(payments.method, 'GATEWAY'),
@@ -950,7 +952,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     const tenantId = requireTenantId(scope);
     if (limit <= 0) return [];
     const reviewEnded = and(
-      eq(payments.tenantId, tenantId),
+      vpnPaymentScope(tenantId),
       eq(payments.state, 'PENDING'),
       eq(payments.method, 'GATEWAY'),
       isNotNull(payments.providerReviewUntil),
@@ -985,7 +987,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .set({ state: 'UNKNOWN', updatedAt: now })
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.id, id),
           eq(payments.state, 'PENDING'),
           eq(payments.method, 'GATEWAY'),
@@ -1016,7 +1018,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       })
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.id, id),
           eq(payments.state, 'UNKNOWN'),
           eq(payments.method, 'GATEWAY'),
@@ -1045,7 +1047,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       })
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.id, id),
           eq(payments.state, 'UNKNOWN'),
           eq(payments.method, 'GATEWAY'),
@@ -1066,7 +1068,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(payments)
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.orderId, orderId),
           or(
             and(eq(payments.state, 'PENDING'), isNotNull(payments.providerReviewUntil)),
@@ -1087,7 +1089,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(payments)
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.orderId, orderId),
           eq(payments.state, 'PENDING'),
         ),
@@ -1108,7 +1110,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(payments)
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.orderId, orderId),
           sql`${payments.id} <> ${except}`,
           /*
@@ -1132,7 +1134,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     const rows = await this.exec(tx)
       .select({ id: payments.id })
       .from(payments)
-      .where(and(eq(payments.tenantId, tenantId), eq(payments.id, id), receiptInFlight()))
+      .where(and(vpnPaymentScope(tenantId), eq(payments.id, id), receiptInFlight()))
       .limit(1);
     return rows.length > 0;
   }
@@ -1150,7 +1152,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .set({ externalReference, updatedAt: now })
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.id, paymentId),
           eq(payments.method, 'GATEWAY'),
           eq(payments.state, 'PENDING'),
@@ -1170,7 +1172,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     const [row] = await this.exec(tx)
       .select({ code: payments.code, reference: payments.reference })
       .from(payments)
-      .where(and(eq(payments.tenantId, tenantId), eq(payments.id, paymentId)))
+      .where(and(vpnPaymentScope(tenantId), eq(payments.id, paymentId)))
       .limit(1);
     // The PUBLIC code (PR-C), never the role-suffixed reference.
     return row === undefined ? null : paymentTrackingCode(row);
@@ -1180,7 +1182,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     const [row] = await this.exec(undefined)
       .select({ method: payments.method })
       .from(payments)
-      .where(and(eq(payments.tenantId, requireTenantId(scope)), eq(payments.orderId, orderId)))
+      .where(and(vpnPaymentScope(requireTenantId(scope)), eq(payments.orderId, orderId)))
       .orderBy(desc(payments.createdAt), desc(payments.id))
       .limit(1);
     return row?.method ?? null;
@@ -1195,7 +1197,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     const [row] = await this.exec(tx)
       .select({ orderId: payments.orderId, method: payments.method })
       .from(payments)
-      .where(and(eq(payments.tenantId, tenantId), eq(payments.id, paymentId)))
+      .where(and(vpnPaymentScope(tenantId), eq(payments.id, paymentId)))
       .limit(1);
     return row === undefined ? null : row;
   }
@@ -1211,7 +1213,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .from(payments)
       .where(
         and(
-          eq(payments.tenantId, tenantId),
+          vpnPaymentScope(tenantId),
           eq(payments.id, paymentId),
           eq(payments.state, 'FAILED'),
           isNotNull(payments.resolvedByAdminId),

@@ -88,6 +88,7 @@ export class DrizzleSupportContextReader implements SupportContextReader {
       .where(
         and(
           eq(orders.tenantId, tenantId),
+          eq(orders.businessDomain, 'VPN'),
           eq(orders.customerId, customerId),
           // A DRAFT is a quote nobody confirmed (`OQ-TB-13`).
           ne(orders.state, 'DRAFT'),
@@ -163,6 +164,7 @@ export class DrizzleSupportContextReader implements SupportContextReader {
         underReview: sql<boolean>`EXISTS (
           SELECT 1 FROM ${payments}
            WHERE ${payments.tenantId} = ${tenantId}
+             AND ${payments.businessDomain} = 'VPN'
              AND ${payments.customerId} = ${customerId}
              ${scoping === undefined ? sql`` : sql`AND ${payments.createdAt} >= ${scoping.since}`}
              AND ${underReviewCondition()})`,
@@ -204,7 +206,11 @@ export class DrizzleSupportContextReader implements SupportContextReader {
   ): ReturnType<SupportContextReader['recentPayments']> {
     const tenantId = requireTenantId(scope);
     const underReview = underReviewCondition();
-    const owned = and(eq(payments.tenantId, tenantId), eq(payments.customerId, customerId));
+    const owned = and(
+      eq(payments.tenantId, tenantId),
+      eq(payments.businessDomain, 'VPN'),
+      eq(payments.customerId, customerId),
+    );
     const recent = this.db
       .select({
         id: payments.id,
@@ -225,7 +231,7 @@ export class DrizzleSupportContextReader implements SupportContextReader {
       .orderBy(desc(payments.createdAt), desc(payments.id))
       .limit(Math.max(1, limit));
     /*
-     * The flag is over EVERY payment of the customer, not only the five returned, so an
+     * The flag is over EVERY VPN payment of the customer, not only the five returned, so an
      * older payment still under review keeps it a hard handoff topic. Its own statement,
      * `LIMIT 1` over the same predicate: it stops at the first match instead of evaluating
      * the correlated queue subqueries for every payment the customer ever made.
@@ -345,6 +351,7 @@ export class DrizzleSupportContextReader implements SupportContextReader {
              WITH ORDINALITY AS u(order_id, product_id, ord)
         LEFT JOIN orders o
           ON o.tenant_id = ${tenantId} AND o.customer_id = ${customerId} AND o.id = u.order_id
+          AND o.business_domain = 'VPN'
         LEFT JOIN services s
           ON s.tenant_id = o.tenant_id AND s.order_id = o.id AND s.customer_id = o.customer_id
         LEFT JOIN products p

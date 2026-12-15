@@ -355,6 +355,7 @@ export class DrizzleReferralSignupGiftRepository implements ReferralSignupGiftRe
       .where(
         and(
           eq(orders.tenantId, tenantId),
+          eq(orders.businessDomain, 'VPN'),
           eq(referrals.referrerId, referrerId),
           eq(orders.state, 'PAID'),
           // Migration P3: an adopted legacy service is not a purchase a referral earned.

@@ -116,7 +116,13 @@ export class DrizzlePaymentTimelineReader implements PaymentTimelineReader {
     const [payment] = await q
       .select()
       .from(payments)
-      .where(and(eq(payments.tenantId, tenantId), eq(payments.id, paymentId)))
+      .where(
+        and(
+          eq(payments.tenantId, tenantId),
+          eq(payments.businessDomain, 'VPN'),
+          eq(payments.id, paymentId),
+        ),
+      )
       .limit(1);
     if (payment === undefined) return null;
 
@@ -503,7 +509,13 @@ export class DrizzlePaymentTimelineReader implements PaymentTimelineReader {
         refundedAt: orders.refundedAt,
       })
       .from(orders)
-      .where(and(eq(orders.tenantId, tenantId), eq(orders.id, orderId)))
+      .where(
+        and(
+          eq(orders.tenantId, tenantId),
+          eq(orders.businessDomain, 'VPN'),
+          eq(orders.id, orderId),
+        ),
+      )
       .limit(1);
     if (row === undefined) return null;
     const type = PURCHASED_AS[row.purpose as OrderPurpose];
