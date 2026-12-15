@@ -1,0 +1,18 @@
+name: Session Zero official ARM64 upgrade rehearsal
+on:
+  push:
+    branches: [test/session-zero-official-arm64]
+
+permissions:
+  contents: read
+
+jobs:
+  p0:
+    name: Official v1.8.1 to v1.8.2 and rollback on ARM64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - run: bash scripts/session-zero-official-arm64.sh
