@@ -20,9 +20,18 @@ describe('R0 business-domain migration', () => {
   afterAll(async () => db?.end());
   beforeEach(async () => {
     await db.query('BEGIN');
+    const primary = await db.query<{ id: string }>("SELECT id FROM tenants WHERE kind = 'PRIMARY'");
+    const parentTenantId = primary.rows[0]?.id ?? randomUUID();
+    if (primary.rows.length === 0) {
+      await db.query(
+        "INSERT INTO tenants (id, kind, slug, display_name) VALUES ($1, 'PRIMARY', $2, 'R0 test')",
+        [parentTenantId, `r0-primary-${parentTenantId}`],
+      );
+    }
     await db.query(
-      "INSERT INTO tenants (id, kind, slug, display_name) VALUES ($1, 'PRIMARY', 'r0-probe', 'R0 test')",
-      [tenantId],
+      `INSERT INTO tenants (id, kind, parent_tenant_id, slug, display_name)
+       VALUES ($1, 'HOSTED', $2, $3, 'R0 test')`,
+      [tenantId, parentTenantId, `r0-hosted-${tenantId}`],
     );
     await db.query(
       'INSERT INTO customers (id, tenant_id, telegram_user_id) VALUES ($1, $2, 7123456)',

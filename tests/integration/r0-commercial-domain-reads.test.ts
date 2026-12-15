@@ -71,8 +71,19 @@ describe('R0 commercial domain reads', () => {
     const scope = { tenantId, botInstanceId: null };
     await db.query('BEGIN');
     try {
+      const primaryId = randomUUID();
       await db.query(
-        "INSERT INTO tenants (id, kind, slug, display_name, parent_tenant_id) VALUES ($1, 'PRIMARY', 'r0-primary', 'R0', NULL), ($2, 'HOSTED', 'r0-second', 'R0 second', $1)",
+        `INSERT INTO tenants (id, kind, slug, display_name)
+         VALUES ($1, 'PRIMARY', $2, 'R0 fixture owner')
+         ON CONFLICT (kind) WHERE kind = 'PRIMARY' DO NOTHING`,
+        [primaryId, `r0-primary-${primaryId}`],
+      );
+      await db.query(
+        `INSERT INTO tenants (id, kind, slug, display_name, parent_tenant_id)
+         SELECT fixture.id, 'HOSTED', 'r0-' || fixture.id, 'R0 hosted', owner.id
+           FROM (VALUES ($1::uuid), ($2::uuid)) AS fixture(id)
+           CROSS JOIN tenants owner
+          WHERE owner.kind = 'PRIMARY'`,
         [tenantId, secondTenantId],
       );
       // Emulates a future activation only inside this rolled-back fixture; the R0 schema
