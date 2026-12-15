@@ -30,13 +30,13 @@ describe('R0 commercial domain reads', () => {
       [customerId, tenantId],
     );
     await db.query(
-      "INSERT INTO panels (id, tenant_id, name, provider_type, base_url, status) VALUES ($1, $2, $1::text, 'sanaei', 'https://r0.example.test', 'ACTIVE')",
+      "INSERT INTO panels (id, tenant_id, name, provider_type, base_url, status) VALUES ($1, $2, $1::uuid::text, 'sanaei', 'https://r0.example.test', 'ACTIVE')",
       [panelId, tenantId],
     );
     await db.query(
       `INSERT INTO products
         (id, tenant_id, title, status, duration_days, traffic_bytes, panel_id, price_amount, price_currency)
-        VALUES ($1, $2, $1::text, 'ACTIVE', 30, 1073741824, $3, 100000, 'IRT')`,
+        VALUES ($1, $2, $1::uuid::text, 'ACTIVE', 30, 1073741824, $3, 100000, 'IRT')`,
       [productId, tenantId, panelId],
     );
     await db.query(
@@ -58,7 +58,7 @@ describe('R0 commercial domain reads', () => {
       `INSERT INTO payments (id, tenant_id, customer_id, order_id, method, amount,
            currency, reference, expires_at, gateway_provider, business_domain)
         VALUES ($1, $2, (SELECT id FROM customers WHERE tenant_id = $2), $3, 'MANUAL_TRANSFER',
-           100000, 'IRT', $1::text, now() + interval '1 hour', 'MANUAL_TRANSFER', $4)`,
+           100000, 'IRT', $1::uuid::text, now() + interval '1 hour', 'MANUAL_TRANSFER', $4)`,
       [paymentId, tenantId, orderId, domain],
     );
     return { orderId: orderId as OrderId, paymentId: paymentId as PaymentId };
