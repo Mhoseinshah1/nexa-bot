@@ -48,17 +48,24 @@ export function Checkout({ orderId }: { orderId: string }) {
   const { api } = useApp();
   const { loaded, reload } = useLoad(async () => {
     const order = await api.get(MINIAPP_ROUTES.order, { orderId }, miniAppOrderSchema);
-    const payable = order.state === 'DRAFT' || order.state === 'AWAITING_PAYMENT';
+    const isDigital = order.purpose === 'DIGITAL_PRODUCT';
+    const payable = !isDigital && (order.state === 'DRAFT' || order.state === 'AWAITING_PAYMENT');
     const routes = payable
       ? await api.get(MINIAPP_ROUTES.orderRoutes, { orderId }, miniAppPaymentRoutesResponseSchema)
       : null;
-    return { order, routes };
+    return { order, routes, isDigital };
   }, [api, orderId]);
   return (
     <main className="page">
       <h1 className="title">{t('miniapp.checkout_title')}</h1>
       <Loading loaded={loaded} reload={reload}>
-        {({ order, routes }) => <Invoice order={order} routes={routes} reload={reload} />}
+        {({ order, routes, isDigital }) =>
+          isDigital ? (
+            <Card>{t('miniapp.checkout_digital_unavailable')}</Card>
+          ) : (
+            <Invoice order={order} routes={routes} reload={reload} />
+          )
+        }
       </Loading>
     </main>
   );

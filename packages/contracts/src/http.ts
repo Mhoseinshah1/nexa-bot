@@ -141,6 +141,7 @@ import {
   productCategoryEmojiSchema,
 } from './catalog.js';
 import { ORDER_PURPOSES, ORDER_STATES } from './commerce.js';
+import { businessDomainSchema } from './business-domain.js';
 import { ACTOR_TYPES, SOURCE_SURFACES } from './actor.js';
 import {
   OPERATION_STATES,
@@ -4229,7 +4230,7 @@ export const ORDER_PAGE_MAX = 100;
  * it the day a customer disputes a number, but nothing renders it yet, and a field on the
  * wire with no reader is a field that drifts from the column behind it.
  */
-export const orderSummarySchema = z.object({
+const orderSummaryFields = z.object({
   occurredAt: z.iso.datetime({ offset: true }).nullable().optional(),
   id: z.string(),
   /**
@@ -4246,14 +4247,6 @@ export const orderSummarySchema = z.object({
   source: recordSourceSchema.default(DEFAULT_RECORD_SOURCE),
   customerId: z.string(),
   state: z.enum(ORDER_STATES),
-  /**
-   * What the order is FOR (Package D surfaced it): a custom service is the one purpose
-   * whose `productId` is null, and a client needs the purpose to say why.
-   */
-  purpose: z.enum(ORDER_PURPOSES),
-  /** Null for a `CUSTOM_SERVICE` order and only for one (`orders_product_purpose_check`). */
-  productId: z.string().nullable(),
-  panelId: z.string(),
   lineTitle: z.string(),
   /*
    * The category snapshot, and all three are NULLABLE together.
@@ -4266,9 +4259,6 @@ export const orderSummarySchema = z.object({
   lineCategoryId: z.string().nullable(),
   lineCategoryName: z.string().nullable(),
   lineCategoryEmoji: z.string().nullable(),
-  lineDurationDays: z.number().int(),
-  lineTrafficBytes: z.string(),
-  lineDeviceLimit: z.number().int().nullable(),
   lineUnitPriceAmount: z.string(),
   lineQuantity: z.number().int(),
   subtotalAmount: z.string(),
@@ -4296,15 +4286,35 @@ export const orderSummarySchema = z.object({
    */
   customerTelegramUserId: z.string().nullable().default(null),
   customerUsername: z.string().nullable().default(null),
-  /**
-   * What the product and panel ids name, so a row shows «P-102 · name» and the panel's name
-   * rather than two uuids (PR-C). The product's CURRENT code and title, beside the frozen
-   * `lineTitle`; null when there is no product (a custom service) or on an older response.
-   */
-  productCode: z.string().nullable().default(null),
-  productTitle: z.string().nullable().default(null),
-  panelName: z.string().nullable().default(null),
 });
+export const orderSummarySchema = z.discriminatedUnion('purpose', [
+  orderSummaryFields.extend({
+    purpose: z.enum(ORDER_PURPOSES),
+    businessDomain: z.literal('VPN').optional(),
+    /** The VPN catalog record, except for a custom service. */
+    productId: z.string().nullable(),
+    panelId: z.string(),
+    lineDurationDays: z.number().int(),
+    lineTrafficBytes: z.string(),
+    lineDeviceLimit: z.number().int().nullable(),
+    /** The current product and panel labels, separate from the frozen line title. */
+    productCode: z.string().nullable().default(null),
+    productTitle: z.string().nullable().default(null),
+    panelName: z.string().nullable().default(null),
+  }),
+  orderSummaryFields.extend({
+    purpose: z.literal('DIGITAL_PRODUCT'),
+    businessDomain: z.literal('DIGITAL'),
+    productId: z.null(),
+    panelId: z.null(),
+    lineDurationDays: z.null(),
+    lineTrafficBytes: z.null(),
+    lineDeviceLimit: z.null(),
+    productCode: z.null().default(null),
+    productTitle: z.null().default(null),
+    panelName: z.null().default(null),
+  }),
+]);
 export type OrderSummaryResponse = z.infer<typeof orderSummarySchema>;
 
 /**
@@ -4832,6 +4842,7 @@ export type PaymentGatewaySignal = z.infer<typeof paymentGatewaySignalSchema>;
  */
 export const paymentSummarySchema = z.object({
   id: z.string(),
+  businessDomain: businessDomainSchema.optional(),
   /**
    * The short public code (Round 4, PR-C; `public-code.ts`) — THE payment tracking code (`paymentTrackingCode`), what every surface prints
    * instead of the uuid. Null only before the backfill reaches the row, and on a response

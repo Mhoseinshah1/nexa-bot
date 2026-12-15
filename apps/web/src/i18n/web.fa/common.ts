@@ -269,6 +269,7 @@ export const WEB_FA_COMMON = {
   // custom order's frozen terms.
   'web.nav_custom_service': 'سرویس دلخواه',
   'web.purpose_custom_service': 'سرویس دلخواه',
+  'web.purpose_digital_product': 'محصول دیجیتال',
   // WP-A4 — «گروه گزارش‌های مدیریتی».
   // --- Premium UI: «ظاهر ربات» -----------------------------------------------------
   'web.nav_appearance': 'ظاهر ربات',

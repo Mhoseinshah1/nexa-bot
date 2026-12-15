@@ -1,7 +1,12 @@
 import { z } from 'zod';
 import { INLINE_BUTTON_STYLES } from './inline-buttons.js';
 import { moneySchema } from './money.js';
-import { ORDER_PURPOSES, ORDER_STATES } from './commerce.js';
+import {
+  commercialOrderDomainMatchesPurpose,
+  commercialOrderPurposeSchema,
+  ORDER_STATES,
+} from './commerce.js';
+import { businessDomainSchema } from './business-domain.js';
 import { SERVICE_STATES, USAGE_CHART_RANGES_DAYS } from './provisioning.js';
 import { PAYMENT_GATEWAY_PROVIDERS } from './payment-gateways.js';
 import { PAYMENT_METHODS, PAYMENT_STATES } from './payment.js';
@@ -426,12 +431,13 @@ export const miniAppCreateOrderRequestSchema = z.object({ productId: idSchema })
 
 export const MINIAPP_USERNAME_MODES = ['CUSTOM', 'AUTOMATIC'] as const;
 
-export const miniAppOrderSchema = z.object({
+const miniAppOrderFields = z.object({
   id: idSchema,
   /** The public code the customer quotes and every log prints. */
   code: z.string(),
   state: z.enum(ORDER_STATES),
-  purpose: z.enum(ORDER_PURPOSES),
+  purpose: commercialOrderPurposeSchema,
+  businessDomain: businessDomainSchema.optional(),
   title: z.string(),
   /** The allowance bought: null where the purpose does not set it (an extra-traffic package sets traffic only). */
   trafficBytes: bytesSchema.nullable(),
@@ -461,6 +467,10 @@ export const miniAppOrderSchema = z.object({
   locations: z.array(z.string()),
   features: z.array(z.string()),
   description: z.string().nullable(),
+});
+export const miniAppOrderSchema = miniAppOrderFields.refine(commercialOrderDomainMatchesPurpose, {
+  message: 'Order purpose and business domain must agree',
+  path: ['businessDomain'],
 });
 export type MiniAppOrder = z.infer<typeof miniAppOrderSchema>;
 

@@ -7,6 +7,7 @@ import {
   commercialOrderDomainMatchesPurpose,
   commercialOrderPurposeSchema,
   commercialPaymentPurposeSchema,
+  customerWorkspacePaymentSchema,
   DIGITAL_PAYMENT_METHODS,
   operationTypeForOrderPurpose,
   orderPurposeCreatesNewService,
@@ -58,6 +59,21 @@ describe('Virtual Services R0 contracts', () => {
     expect(PAYMENT_PURPOSES).toEqual(['SERVICE_PURCHASE', 'WALLET_TOPUP']);
     expect(commercialPaymentPurposeSchema.parse('DIGITAL_PURCHASE')).toBe('DIGITAL_PURCHASE');
     expect(DIGITAL_PAYMENT_METHODS).toEqual([...PAYMENT_GATEWAY_PROVIDERS, 'WALLET']);
+    const legacyPayment = {
+      id: 'existing-payment',
+      reference: 'test-reference',
+      method: 'GATEWAY',
+      state: 'CONFIRMED',
+      amount: '1000',
+      currency: 'IRT',
+      createdAt: '2026-12-15T00:00:00Z',
+    };
+    expect(customerWorkspacePaymentSchema.parse(legacyPayment).businessDomain).toBeUndefined();
+    expect(
+      customerWorkspacePaymentSchema.parse({ ...legacyPayment, businessDomain: 'DIGITAL' })
+        .businessDomain,
+    ).toBe('DIGITAL');
+
     expect(CHANNEL_PAYMENT_POLICY.DIGITAL_PURCHASE).toEqual({
       TELEGRAM_BOT: ['TELEGRAM_STARS'],
       TELEGRAM_MINIAPP: ['TELEGRAM_STARS'],

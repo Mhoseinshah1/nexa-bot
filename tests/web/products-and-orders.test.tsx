@@ -806,6 +806,40 @@ describe('the order detail', () => {
     );
   };
 
+  it('reads a digital order without a panel or VPN service lookups', async () => {
+    const api = stubApi([
+      {
+        url: '/orders/019230ab',
+        body: {
+          order: order({
+            businessDomain: 'DIGITAL',
+            purpose: 'DIGITAL_PRODUCT',
+            panelId: null,
+            productId: null,
+            lineDurationDays: null,
+            lineTrafficBytes: null,
+            lineDeviceLimit: null,
+            lineTitle: 'اشتراک آموزشی',
+          }),
+        },
+      },
+    ]);
+    renderPage(
+      <OrderDetailPage
+        id="019230ab-cdef-7012-8345-6789abcdef01"
+        denied={false}
+        mayViewPayments={false}
+        mayViewServices
+      />,
+    );
+
+    expect(await screen.findByText(t('web.purpose_digital_product'))).toBeInTheDocument();
+    expect(screen.queryByText(t('web.purpose_custom_service'))).toBeNull();
+    expect(
+      api.calls.some((call) => /\/(?:services|pricing|panels)(?:[/?]|$)/u.test(call.url)),
+    ).toBe(false);
+  });
+
   it('shows the order line’s traffic in GB with its two decimals (Package C)', async () => {
     detail({ lineTrafficBytes: '11005853696' });
     expect(await screen.findByText('10.25')).toBeInTheDocument();

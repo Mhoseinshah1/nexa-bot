@@ -472,6 +472,7 @@ export const orders = pgTable(
       .where(sql`state = 'AWAITING_PAYMENT'`),
     check('orders_state_check', enumCheck('state', ORDER_STATES)),
     check('orders_currency_check', enumCheck('currency', CURRENCY_CODES)),
+    // R0 reads can recognize DIGITAL_PRODUCT. Only the activation migration may admit it here.
     check('orders_purpose_check', enumCheck('purpose', ORDER_PURPOSES)),
     check('orders_origin_check', enumCheck('origin', ORDER_ORIGINS)),
     /**
