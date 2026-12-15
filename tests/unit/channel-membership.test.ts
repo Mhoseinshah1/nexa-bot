@@ -283,7 +283,7 @@ describe('ChannelMembershipService (brief B1, B5, B6)', () => {
 
   it('keeps an administrator-permission outage open when an earlier cached member is checked', async () => {
     let failing = false;
-    const { ask, read, record } = harness([PUBLIC], () =>
+    const { ask, read, record, advance } = harness([PUBLIC], () =>
       failing ? { kind: 'UNKNOWN', code: 'telegram.rejected.403' } : { kind: 'MEMBER' },
     );
     await ask({ user: '1' });
@@ -295,23 +295,61 @@ describe('ChannelMembershipService (brief B1, B5, B6)', () => {
       CHANNEL_MEMBERSHIP_UNAVAILABLE_CODE,
     ]);
     failing = false;
+    advance(1);
     await ask({ user: '3' });
     expect(record.mock.calls[1]?.[1].code).toBe(CHANNEL_MEMBERSHIP_RECOVERED_CODE);
   });
 
   it('resolves an outage when the last required channel is removed without another Telegram read', async () => {
-    const { ask, configure, read, record } = harness([PUBLIC], () => ({
+    const { ask, configure, read, record, advance } = harness([PUBLIC], () => ({
       kind: 'UNKNOWN',
       code: 'telegram.rejected.403',
     }));
     await ask();
     configure([OPTIONAL]);
+    advance(1);
     expect(await ask()).toEqual([]);
     expect(read).toHaveBeenCalledTimes(1);
     expect(record.mock.calls.map(([, event]) => event.code)).toEqual([
       CHANNEL_MEMBERSHIP_UNAVAILABLE_CODE,
       CHANNEL_MEMBERSHIP_RECOVERED_CODE,
     ]);
+  });
+
+  it('keeps a newer outage open when an earlier shared read finishes successfully', async () => {
+    const { ask, read, record, advance } = harness([PUBLIC], () => ({ kind: 'MEMBER' }));
+    let markReadStarted!: () => void;
+    const readStarted = new Promise<void>((resolve) => {
+      markReadStarted = resolve;
+    });
+    let answerRead!: (answer: ChannelMembershipAnswer) => void;
+    const oldAnswer = new Promise<ChannelMembershipAnswer>((resolve) => {
+      answerRead = resolve;
+    });
+    read.mockImplementationOnce(async () => {
+      markReadStarted();
+      return oldAnswer;
+    });
+    read.mockResolvedValueOnce({ kind: 'UNKNOWN', code: 'telegram.rejected.403' });
+
+    const first = ask({ user: '1' });
+    await readStarted;
+    advance(1);
+    expect(await ask({ user: '2' })).toEqual([]);
+    advance(1);
+    const shared = ask({ user: '1', fresh: true });
+    answerRead({ kind: 'MEMBER' });
+    expect(await Promise.all([first, shared])).toEqual([[], []]);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(record.mock.calls.map(([, event]) => event.code)).toEqual([
+      CHANNEL_MEMBERSHIP_UNAVAILABLE_CODE,
+    ]);
+
+    await ask({ user: '3' });
+    expect(record.mock.calls[1]?.[1]).toMatchObject({
+      code: CHANNEL_MEMBERSHIP_RECOVERED_CODE,
+      recoversBefore: new Date(1_000_002),
+    });
   });
 
   it('shares one Telegram read among concurrent turns for the same key (Codex review of #86)', async () => {

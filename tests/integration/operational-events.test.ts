@@ -8,6 +8,7 @@ import {
   type TestContext,
 } from './harness';
 import type { ActorContext, CorrelationId } from '@nexa/contracts';
+import { DrizzleOperationalEventRecorder } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-events';
 
 /**
  * The operational-event recorder, against a real database.
@@ -134,6 +135,43 @@ describe('operational events', () => {
     expect(failureRow?.occurrenceCount).toBe(1);
     expect(failureRow?.resolvedAt).not.toBeNull();
     expect(events.some((row) => row.recoversCode === 'panel.unreachable')).toBe(true);
+  });
+
+  it('withholds a recovery from older evidence and records a later parallel recovery once', async () => {
+    const now = ctx.container.clock.now().getTime();
+    const recorderAt = (time: number) =>
+      new DrizzleOperationalEventRecorder(ctx.applicationDatabase.db, ctx.container.ids, {
+        now: () => new Date(time),
+      });
+    const opened = await recorderAt(now - 20_000).record(tenantA, failure());
+    const foreign = await recorderAt(now - 12_000).record(tenantB, failure());
+    const newer = await recorderAt(now - 10_000).record(tenantA, failure());
+    const delayed = await recorderAt(now - 15_000).record(tenantA, failure());
+    expect(delayed.lastSeenAt).toEqual(newer.lastSeenAt);
+    const recovery = {
+      code: 'panel.reachable',
+      severity: 'INFO' as const,
+      message: 'The panel answered again.',
+      dedupeKey: 'panel:1:reachable',
+      recoversCode: 'panel.unreachable',
+      recoversDedupeKey: 'panel:1',
+    };
+
+    const stale = await record({ ...recovery, recoversBefore: new Date(now - 12_000) });
+    expect(stale).toMatchObject({ withheld: true, id: opened.id, lastSeenAt: newer.lastSeenAt });
+    const before = await ctx.container.opsLogService.list(tenantA, viewer, { limit: 10 });
+    expect(before.find((row) => row.id === opened.id)?.resolvedAt).toBeNull();
+    expect(before.some((row) => row.code === recovery.code)).toBe(false);
+
+    const fresh = { ...recovery, recoversBefore: new Date(now - 5_000) };
+    const attempts = await Promise.all([record(fresh), record(fresh)]);
+    expect(attempts.filter((entry) => entry.withheld)).toHaveLength(1);
+    expect(attempts.filter((entry) => entry.isNew)).toHaveLength(1);
+    const after = await ctx.container.opsLogService.list(tenantA, viewer, { limit: 10 });
+    expect(after.find((row) => row.id === opened.id)?.resolvedAt).not.toBeNull();
+    expect(after.filter((row) => row.code === recovery.code)).toHaveLength(1);
+    const elsewhere = await ctx.container.opsLogService.list(tenantB, viewerB, { limit: 10 });
+    expect(elsewhere.find((row) => row.id === foreign.id)?.resolvedAt).toBeNull();
   });
 
   it('reopens a resolved condition when it recurs, and says so', async () => {
