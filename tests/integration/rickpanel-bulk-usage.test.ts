@@ -92,7 +92,7 @@ describe('RickPanel bulk usage application', () => {
             tx,
           ),
         );
-      const single = (lastSeen: ProviderLastSeen, started: number, done: number) =>
+      const single = (lastSeen: ProviderLastSeen, started: number | undefined, done: number) =>
         ctx.container.uow.run(tenantA, (tx) =>
           services.recordUsage(
             tenantA,
@@ -100,7 +100,7 @@ describe('RickPanel bulk usage application', () => {
             {
               usedBytes: 13n,
               lastSeen,
-              readStartedAt: at(started),
+              ...(started === undefined ? {} : { readStartedAt: at(started) }),
               syncedAt: at(done),
             },
             tx,
@@ -130,9 +130,30 @@ describe('RickPanel bulk usage application', () => {
         services.markMissingOnPanel(tenantA, service.id, at(9000), tx),
       );
       expect(await group({ kind: 'AT', at: at(-1000) }, 9500)).toBe(0);
-      expect(await stored()).toMatchObject({ lastSeenState: 'AT', lastSeenAt: at(-6000) });
-      expect(await single({ kind: 'NEVER' }, 10000, 10001)).toBe(true);
+      expect(await stored()).toMatchObject({
+        missingOnPanelAt: at(9000),
+        lastSeenState: null,
+        lastSeenAt: null,
+      });
+      // The first successful usage read clears the missing flag but has no online_at.
+      expect(await single({ kind: 'UNSUPPORTED' }, 10000, 10001)).toBe(true);
+      expect(await stored()).toMatchObject({
+        missingOnPanelAt: null,
+        lastSeenState: null,
+        lastSeenAt: null,
+      });
+      expect(await single({ kind: 'NEVER' }, 11000, 11001)).toBe(true);
       expect(await stored()).toMatchObject({ lastSeenState: 'NEVER', lastSeenAt: null });
+
+      expect(await single({ kind: 'AT', at: at(11500) }, 12000, 12001)).toBe(true);
+      await ctx.container.uow.run(tenantA, (tx) =>
+        services.markMissingOnPanel(tenantA, service.id, at(14000), tx),
+      );
+      // An in-flight answer for the old account cannot resurrect its history.
+      expect(await single({ kind: 'AT', at: at(12500) }, 13000, 15000)).toBe(true);
+      expect(await stored()).toMatchObject({ lastSeenState: null, lastSeenAt: null });
+      expect(await single({ kind: 'AT', at: at(12500) }, undefined, 16000)).toBe(true);
+      expect(await stored()).toMatchObject({ lastSeenState: null, lastSeenAt: null });
     } finally {
       await provider.close();
     }

@@ -194,10 +194,10 @@ Last connection uses the existing usage reads and service columns. A grouped
 row can contribute a valid optional `online_at` timestamp in its normal write
 transaction. The real grouped response contract remains unverified. Missing,
 invalid and grouped null values preserve the stored fact. A single-account
-explicit null can establish NEVER when no timestamp is known. A confirmed
-absence can mark the end of one account incarnation. An individual read after
-that absence can establish history for the returning account. Managed
-replacement accounts use a different service row and start with empty
+explicit null can establish NEVER when no timestamp is known. Confirmed absence
+clears the missing account's history. If the username returns, a valid usage read
+can establish fresh history even if the first returning response lacked the field.
+Managed replacement accounts use a different service row and start with empty
 last-connection fields. An out-of-band replacement under the same username
 without an observed absence is indistinguishable from the original account
 within this response contract.

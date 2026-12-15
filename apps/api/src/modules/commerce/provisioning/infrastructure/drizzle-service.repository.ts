@@ -1539,7 +1539,13 @@ export class DrizzleServiceRepository implements ServiceRepository {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
       .update(services)
-      .set({ missingOnPanelAt: at })
+      .set({
+        missingOnPanelAt: at,
+        // Confirmed absence ends the RickPanel account's history. A later account
+        // using that username must establish its own history even if its first read is silent.
+        lastSeenAt: sql`CASE WHEN ${rickpanelAccount()} THEN NULL ELSE ${services.lastSeenAt} END`,
+        lastSeenState: sql`CASE WHEN ${rickpanelAccount()} THEN NULL ELSE ${services.lastSeenState} END`,
+      })
       .where(
         and(
           eq(services.tenantId, tenantId),
@@ -1763,25 +1769,29 @@ function lastSeenColumns(
   const at = lastSeen.kind === 'AT' ? lastSeen.at : null;
   // RickPanel's existing grouped and individual reads can overlap. Apply the
   // historical timestamp high-water mark to the row under its usage write lock.
-  // A read begun after confirmed absence can establish the returning account's history.
+  // Allowance verification has no read-start fence. The usage paths own this history.
   const keep = sql`(
-      (${services.missingOnPanelAt} IS NULL AND ${services.lastSeenAt} IS NOT NULL AND
+      (${services.lastSeenAt} IS NOT NULL AND
         (${at}::timestamptz IS NULL OR ${services.lastSeenAt} >= ${at}::timestamptz))
       OR ${
         readStartedAt === undefined
-          ? sql`false`
+          ? sql`true`
           : sql`${services.stateSince} > ${readStartedAt}
               OR ${services.missingOnPanelAt} >= ${readStartedAt}`
       }
-    ) AND EXISTS (
-      SELECT 1 FROM panels p
-       WHERE p.tenant_id = ${services.tenantId} AND p.id = ${services.panelId}
-         AND p.provider_type = 'rickpanel'
-    )`;
+    ) AND ${rickpanelAccount()}`;
   return {
     lastSeenAt: sql`CASE WHEN ${keep} THEN ${services.lastSeenAt} ELSE ${at}::timestamptz END`,
     lastSeenState: sql`CASE WHEN ${keep} THEN ${services.lastSeenState} ELSE ${lastSeen.kind} END`,
   };
+}
+
+function rickpanelAccount(): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM panels p
+     WHERE p.tenant_id = ${services.tenantId} AND p.id = ${services.panelId}
+       AND p.provider_type = 'rickpanel'
+  )`;
 }
 
 /**
