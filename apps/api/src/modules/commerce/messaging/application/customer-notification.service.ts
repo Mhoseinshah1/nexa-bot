@@ -287,6 +287,13 @@ export interface CustomerNotificationDeps {
   };
   readonly subjects: NotificationSubjectReader;
   readonly messenger: CustomerMessenger;
+  /** Share a confirmed Telegram rate limit with the lower-priority broadcast worker. */
+  readonly holdBroadcasts?: (
+    scope: TenantContext,
+    botInstanceId: BotInstanceId,
+    retryAfterMs: number,
+    at: Date,
+  ) => Promise<void>;
   /**
    * The frozen figures a reminder renders, read back by id.
    *
@@ -1936,6 +1943,19 @@ export class CustomerNotificationService {
         await this.deps.uow.run(scope, async (tx) =>
           this.deps.notifications.deferUntil(scope, row.id, retryAt, at, tx),
         );
+        // The notification is already safe to retry. A failure to share the hold must not
+        // turn a definite Telegram refusal into an uncertain notification.
+        try {
+          await this.deps.holdBroadcasts?.(scope, row.botInstanceId, result.retryAfterMs ?? 0, at);
+        } catch (error) {
+          this.deps.logger.error(
+            {
+              error: error instanceof Error ? error.name : 'unknown',
+              botInstanceId: row.botInstanceId,
+            },
+            'Telegram rate limit could not be shared with broadcasts',
+          );
+        }
         return 'rateLimited';
       }
 

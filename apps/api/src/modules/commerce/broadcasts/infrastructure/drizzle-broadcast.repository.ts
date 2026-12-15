@@ -1434,12 +1434,16 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     tx: TransactionScope,
   ) {
     const tenantId = requireTenantId(scope);
+    const at = now.toISOString();
     await this.exec(tx).execute(sql`
-      UPDATE broadcast_bot_pacing
-         SET hold_until = GREATEST(coalesce(hold_until, ${until.toISOString()}::timestamptz),
-                                   ${until.toISOString()}::timestamptz),
-             updated_at = ${now.toISOString()}::timestamptz
-       WHERE tenant_id = ${tenantId}::uuid AND bot_instance_id = ${botInstanceId}::uuid`);
+      INSERT INTO broadcast_bot_pacing (tenant_id, bot_instance_id, window_started_at,
+                                        sent_in_window, hold_until, updated_at)
+      SELECT ${tenantId}::uuid, b.id, ${at}::timestamptz, 0,
+             ${until.toISOString()}::timestamptz, ${at}::timestamptz
+        FROM bot_instances b WHERE b.tenant_id = ${tenantId}::uuid AND b.id = ${botInstanceId}::uuid
+      ON CONFLICT (tenant_id, bot_instance_id) DO UPDATE
+        SET hold_until = GREATEST(broadcast_bot_pacing.hold_until, EXCLUDED.hold_until),
+            updated_at = GREATEST(broadcast_bot_pacing.updated_at, EXCLUDED.updated_at)`);
   }
 
   async completeFinished(scope: TenantContext, now: Date, tx: TransactionScope) {

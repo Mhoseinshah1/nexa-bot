@@ -21,6 +21,7 @@ import {
 import { DrizzleDirectMessageRepository } from './modules/commerce/direct-messages/infrastructure/drizzle-direct-message.repository.js';
 import { fileURLToPath } from 'node:url';
 import {
+  BROADCAST_RETRY_FLOOR_MS,
   SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   type ConnectionFileCaptionMode,
   type ConnectionFileCaptionPlacement,
@@ -7147,9 +7148,20 @@ export function createContainer(
     logger,
   });
 
+  const broadcastRepository = new DrizzleBroadcastRepository(database.db);
   const customerNotificationLoop = new CustomerNotificationLoop(
     new CustomerNotificationService({
       notifications: customerNotificationRepository,
+      holdBroadcasts: (scope, botInstanceId, retryAfterMs, at) =>
+        uow.run(scope, (tx) =>
+          broadcastRepository.holdBot(
+            scope,
+            botInstanceId,
+            new Date(at.getTime() + Math.max(retryAfterMs, BROADCAST_RETRY_FLOOR_MS)),
+            at,
+            tx,
+          ),
+        ),
       // The refund-request sentences (WP19), read from the request row the kind names.
       serviceRefunds: serviceRefundRequests,
       /*
@@ -7357,7 +7369,6 @@ export function createContainer(
    * customer notification lane to operator-authored content — sharing the one Telegram
    * transport (`telegramSend`), the tenant's template renderer and the bot-token source.
    */
-  const broadcastRepository = new DrizzleBroadcastRepository(database.db);
   const telegramOutboundAppearance = new TelegramOutboundAppearance(appearanceReader, logger);
   const groupBackupChannel: RoutedBackupDeliveryDeps['channelFor'] = (target, scope) => {
     const botId = target.botInstanceId;

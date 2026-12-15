@@ -459,6 +459,23 @@ describe('broadcast', () => {
     expect(attempts.rows[0]?.attempts).toBe(1);
   });
 
+  it('honors a pre-existing Telegram hold before the first campaign spend', async () => {
+    await customers(1);
+    const broadcast = await draft();
+    await launchNow(broadcast.id);
+    const repository = new DrizzleBroadcastRepository(ctx.container.database.db);
+    const now = clock.now();
+    await ctx.container.uow.run(tenantA, (tx) =>
+      repository.holdBot(tenantA, SEED_IDS.botA1, new Date(now.getTime() + 30_000), now, tx),
+    );
+    await dispatcher.pass(tenantA);
+    expect(transport.delivered).toHaveLength(0);
+    expect((await states(broadcast.id))['881000']).toBe('PENDING');
+    clock.advance(31_000);
+    await dispatcher.pass(tenantA);
+    expect((await states(broadcast.id))['881000']).toBe('SENT');
+  });
+
   it('records a customer who blocked the bot and carries on with the batch', async () => {
     await customers(3);
     const broadcast = await draft();
