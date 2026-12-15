@@ -1259,6 +1259,7 @@ describe('PR-3 — automatic deletion of finished services', () => {
       ...real,
       autoDeleteGuard: {
         identifiesCycle: real.autoDeleteGuard.identifiesCycle.bind(real.autoDeleteGuard),
+        hasDispatchTarget: real.autoDeleteGuard.hasDispatchTarget.bind(real.autoDeleteGuard),
         judgeExecution: async (scope, operation, tx, prepared) => {
           if (prepared !== undefined) await setFlag(a, false);
           return real.autoDeleteGuard.judgeExecution(scope, operation, tx, prepared);
@@ -1314,27 +1315,57 @@ describe('PR-3 — automatic deletion of finished services', () => {
     await run(sql`UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
                    WHERE id = ${queued.operationId}`);
     await ctx.container.provisionerLoop.tick();
-    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'FAILED' });
+    expect(await operationRow(queued.operationId)).toMatchObject({
+      state: 'UNKNOWN',
+      failure_message: 'the original automatic deletion target could not be established',
+    });
     expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'EXPIRED' });
     expect(deletesSent()).toEqual([]);
   });
 
-  it('a worker crash after stamping is verified by reading the missing provider account (P0b)', async () => {
+  it('a delayed deletion remains UNKNOWN while present and settles only after absence on the stamped target', async () => {
     const queued = await queuedAutoDelete('960372');
-    // Simulate that the panel processed the request before the worker lost its response.
-    marzban.forget(queued.username);
-    await run(sql`UPDATE provisioning_operations
-                     SET state = 'IN_FLIGHT', claimed_by = 'lost-worker', attempts = 1,
-                         lease_until = now() - interval '1 minute', call_started_at = now() - interval '2 minutes'
-                   WHERE id = ${queued.operationId}`);
+    marzban.behaviour = 'delete-ambiguous';
     await ctx.container.provisionerLoop.tick();
     expect(await operationRow(queued.operationId)).toMatchObject({ state: 'UNKNOWN' });
+    const verifyDue = async () => {
+      await run(sql`UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+                     WHERE id = ${queued.operationId}`);
+      await ctx.container.provisionerLoop.tick();
+    };
+    await verifyDue();
+    expect(await operationRow(queued.operationId)).toMatchObject({
+      state: 'UNKNOWN',
+      failure_message: 'the account is present; deletion remains uncertain',
+    });
+    expect(await executorDeps(ctx).operations.terminationUndecided(tenantA, queued.serviceId)).toBe(
+      true,
+    );
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'EXPIRED' });
+    marzban.forget(queued.username);
+    await verifyDue();
+    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'SUCCEEDED' });
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'TERMINATED' });
+    expect(deletesSent()).toHaveLength(1);
+  });
+
+  it('a changed panel configuration cannot settle a stamped deletion, even if the account is absent', async () => {
+    const queued = await queuedAutoDelete('960379');
+    marzban.behaviour = 'delete-ambiguous';
+    await ctx.container.provisionerLoop.tick();
+    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'UNKNOWN' });
+    marzban.forget(queued.username);
+    await run(sql`UPDATE panels SET updated_at = clock_timestamp() + interval '1 second'
+                   WHERE id = (SELECT panel_id FROM services WHERE id = ${queued.serviceId})`);
     await run(sql`UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
                    WHERE id = ${queued.operationId}`);
     await ctx.container.provisionerLoop.tick();
-    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'SUCCEEDED' });
-    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'TERMINATED' });
-    expect(deletesSent()).toEqual([]);
+    expect(await operationRow(queued.operationId)).toMatchObject({
+      state: 'UNKNOWN',
+      failure_message: 'the original automatic deletion target could not be established',
+    });
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'EXPIRED' });
+    expect(deletesSent()).toHaveLength(1);
   });
 
   it('the reaper leaves a stamped deletion alone while a different session owns dispatch', async () => {
