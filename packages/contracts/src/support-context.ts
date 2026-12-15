@@ -166,6 +166,7 @@ export const supportContextServiceSchema = z
     remainingTrafficBytes: byteString.nullable(),
     usageSyncedAt: instant.nullable(),
     lastConnection: serviceLastConnectionSchema.optional(),
+    lastConnectionAge: text(64).optional(),
     deviceLimit: z.number().int().nonnegative().nullable(),
     /** The customer can be re-sent a working link — never the link itself. */
     hasSubscriptionLink: z.boolean(),
