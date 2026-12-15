@@ -214,6 +214,11 @@ export const EMPTY_PRODUCT_DISPLAY: ProductDisplay = {
 export const PAYMENT_PURPOSES = ['SERVICE_PURCHASE', 'WALLET_TOPUP'] as const;
 export type PaymentPurpose = (typeof PAYMENT_PURPOSES)[number];
 
+/** Contract for commercial reads. The existing route selector only accepts PaymentPurpose. */
+export const PAYMENT_READ_PURPOSES = [...PAYMENT_PURPOSES, 'DIGITAL_PURCHASE'] as const;
+export type CommercialPaymentPurpose = (typeof PAYMENT_READ_PURPOSES)[number];
+export const commercialPaymentPurposeSchema = z.enum(PAYMENT_READ_PURPOSES);
+
 // --- Connection guide ------------------------------------------------------------
 
 /**

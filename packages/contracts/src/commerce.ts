@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { BusinessDomain } from './business-domain.js';
 import type { StateMachineDefinition } from './state-machine.js';
 import type { Money } from './money.js';
 import type { PriceQuote } from './pricing.js';
@@ -252,6 +253,18 @@ export const ORDER_PURPOSES = [
 export type OrderPurpose = (typeof ORDER_PURPOSES)[number];
 export const orderPurposeSchema = z.enum(ORDER_PURPOSES);
 
+/** Read compatibility for the future digital domain. The VPN write and SQL allowlist is ORDER_PURPOSES. */
+export const ORDER_READ_PURPOSES = [...ORDER_PURPOSES, 'DIGITAL_PRODUCT'] as const;
+export type CommercialOrderPurpose = (typeof ORDER_READ_PURPOSES)[number];
+export const commercialOrderPurposeSchema = z.enum(ORDER_READ_PURPOSES);
+
+export function commercialOrderDomainMatchesPurpose(order: {
+  readonly businessDomain?: BusinessDomain | undefined;
+  readonly purpose: CommercialOrderPurpose;
+}): boolean {
+  return (order.businessDomain === 'DIGITAL') === (order.purpose === 'DIGITAL_PRODUCT');
+}
+
 /**
  * Where an order CAME FROM — orthogonal to `purpose`, which is what it is for.
  *
@@ -316,7 +329,7 @@ export const COMMERCIAL_ORDER_PURPOSES = ORDER_PURPOSES.filter((purpose) =>
  * into provisioning. An operation that refuses is a bug report; a second provider
  * account is a customer paying twice.
  */
-export function orderPurposeCreatesNewService(purpose: OrderPurpose): boolean {
+export function orderPurposeCreatesNewService(purpose: CommercialOrderPurpose): boolean {
   switch (purpose) {
     case 'NEW_SERVICE':
     case 'TRIAL':
@@ -327,6 +340,7 @@ export function orderPurposeCreatesNewService(purpose: OrderPurpose): boolean {
     case 'ADD_TIME':
     case 'ADD_DEVICES':
     case 'CHANGE_LOCATION':
+    case 'DIGITAL_PRODUCT':
       return false;
     default: {
       const unclassified: never = purpose;
@@ -339,12 +353,12 @@ export function orderPurposeCreatesNewService(purpose: OrderPurpose): boolean {
  * Whether this purpose acts on a service that ALREADY exists — and therefore must
  * neither reserve nor consume a capacity slot.
  *
- * The complement of `orderPurposeCreatesNewService` over this union, written as its
- * own exhaustive switch rather than as its negation. A negation would put both
+ * For VPN purposes this complements `orderPurposeCreatesNewService`. Digital
+ * orders belong to neither service operation. A negation would put both
  * questions in one place again and re-create the ambiguity the pair exists to end;
  * `the two purpose predicates partition the union` asserts they stay complementary.
  */
-export function orderPurposeTargetsExistingService(purpose: OrderPurpose): boolean {
+export function orderPurposeTargetsExistingService(purpose: CommercialOrderPurpose): boolean {
   switch (purpose) {
     case 'RENEW':
     case 'ADD_TRAFFIC':
@@ -355,6 +369,7 @@ export function orderPurposeTargetsExistingService(purpose: OrderPurpose): boole
     case 'NEW_SERVICE':
     case 'TRIAL':
     case 'CUSTOM_SERVICE':
+    case 'DIGITAL_PRODUCT':
       return false;
     default: {
       const unclassified: never = purpose;
@@ -374,7 +389,7 @@ export function orderPurposeTargetsExistingService(purpose: OrderPurpose): boole
  * catching the wrong one.
  */
 export function operationTypeForOrderPurpose(
-  purpose: OrderPurpose,
+  purpose: CommercialOrderPurpose,
 ): 'RENEW' | 'ADD_TRAFFIC' | 'ADD_TIME' | 'ADD_DEVICES' | 'CHANGE_LOCATION' | null {
   return orderPurposeTargetsExistingService(purpose)
     ? (purpose as 'RENEW' | 'ADD_TRAFFIC' | 'ADD_TIME' | 'ADD_DEVICES' | 'CHANGE_LOCATION')

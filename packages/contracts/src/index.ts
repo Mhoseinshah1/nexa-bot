@@ -60,6 +60,8 @@ export * from './global-search.js';
 export * from './catalog.js';
 export * from './traffic-input.js';
 export * from './commerce.js';
+export * from './business-domain.js';
+export * from './virtual-services.js';
 export * from './customer-notifications.js';
 export * from './menu-appearance.js';
 export * from './bot-commands.js';
