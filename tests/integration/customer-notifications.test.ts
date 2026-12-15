@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CUSTOMER_NOTIFICATION_BACKOFF_MS,
   CUSTOMER_NOTIFICATION_KINDS,
@@ -13,6 +13,7 @@ import {
   type CustomerNotificationKind,
   type UserId,
 } from '@nexa/contracts';
+import { DrizzleBroadcastRepository } from '../../apps/api/src/modules/commerce/broadcasts/infrastructure/drizzle-broadcast.repository';
 import { DrizzleCustomerNotificationRepository } from '../../apps/api/src/modules/commerce/messaging/infrastructure/drizzle-customer-notification.repository';
 import {
   CustomerNotificationService,
@@ -64,6 +65,7 @@ describe('the customer notification lane', () => {
   let ctx: TestContext;
   let repo: DrizzleCustomerNotificationRepository;
   let people: DrizzleCustomerRepository;
+  let broadcasts: DrizzleBroadcastRepository;
 
   /** Every send the fake messenger saw, in order. */
   let sends: CustomerMessage[] = [];
@@ -80,6 +82,7 @@ describe('the customer notification lane', () => {
     ctx = await createTestContext();
     repo = new DrizzleCustomerNotificationRepository(ctx.container.database.db);
     people = new DrizzleCustomerRepository(ctx.container.database.db);
+    broadcasts = new DrizzleBroadcastRepository(ctx.container.database.db);
   });
 
   afterAll(async () => {
@@ -113,6 +116,8 @@ describe('the customer notification lane', () => {
     options: {
       readonly stillHolds?: boolean;
       readonly active?: boolean;
+      readonly broadcastHoldError?: Error;
+      readonly logError?: (context: Record<string, unknown>, message: string) => void;
       /** Roadmap E6: wire the tracking-code reader production wires. */
       readonly references?: boolean;
       readonly editGatewayTerminal?: (paymentId: string) => Promise<GatewayTerminalEdit | null>;
@@ -136,6 +141,12 @@ describe('the customer notification lane', () => {
       paymentCredits: new DrizzleWalletRepository(ctx.container.database.db),
       rejectionReasons: new DrizzlePaymentRepository(ctx.container.database.db),
       notifications: repo,
+      holdBroadcasts: (scope, botId, retryAfterMs, at) => {
+        if (options.broadcastHoldError !== undefined) throw options.broadcastHoldError;
+        return ctx.container.uow.run(scope, (tx) =>
+          broadcasts.holdBot(scope, botId, new Date(at.getTime() + retryAfterMs), at, tx),
+        );
+      },
       /*
        * The REAL reader, over the real table.
        *
@@ -187,7 +198,7 @@ describe('the customer notification lane', () => {
       uow: ctx.container.uow,
       clock: ctx.container.clock,
       scopeIsActive: async () => options.active ?? true,
-      logger: { info: () => {}, error: () => {} },
+      logger: { info: () => {}, error: options.logError ?? (() => {}) },
     });
   }
 
@@ -500,6 +511,91 @@ describe('the customer notification lane', () => {
     // than lost, so this row does not have to wait for `reapStranded`.
     expect(row?.send_started_at).toBeNull();
     expect(row?.next_attempt_at).not.toBeNull();
+    const [hold] = (
+      await ctx.container.database.db.execute<{ tenant_id: string; hold_until: Date | string }>(sql`
+      SELECT tenant_id, hold_until FROM broadcast_bot_pacing WHERE bot_instance_id = ${BOT_A}
+    `)
+    ).rows;
+    expect(hold?.tenant_id).toBe(tenantA.tenantId);
+    expect(new Date(hold!.hold_until).getTime()).toBeGreaterThan(
+      ctx.container.clock.now().getTime(),
+    );
+
+    // Another tenant must never be able to hold this bot, even before its first campaign.
+    const later = new Date(ctx.container.clock.now().getTime() + 120_000);
+    await ctx.container.uow.run(tenantB, (tx) =>
+      broadcasts.holdBot(tenantB, BOT_A, later, ctx.container.clock.now(), tx),
+    );
+    const now = ctx.container.clock.now();
+    const [sameBot] = (
+      await ctx.container.database.db.execute<{ hold_until: Date | string }>(sql`
+      SELECT hold_until FROM broadcast_bot_pacing WHERE bot_instance_id = ${BOT_A}
+    `)
+    ).rows;
+    expect(sameBot?.hold_until).toEqual(hold?.hold_until);
+    await ctx.container.uow.run(tenantA, (tx) =>
+      broadcasts.holdBot(tenantA, BOT_A, later, now, tx),
+    );
+    await ctx.container.uow.run(tenantA, (tx) =>
+      broadcasts.holdBot(tenantA, BOT_A, new Date(now.getTime() + 2_000), now, tx),
+    );
+    const owners = await ctx.container.database.db.execute<{
+      tenant_id: string;
+      hold_until: Date | string;
+    }>(sql`
+      SELECT tenant_id, hold_until FROM broadcast_bot_pacing WHERE bot_instance_id = ${BOT_A}
+    `);
+    expect(
+      owners.rows.map((entry) => [entry.tenant_id, new Date(entry.hold_until).toISOString()]),
+    ).toEqual([[tenantA.tenantId, later.toISOString()]]);
+  });
+
+  it('a failure to share the hold preserves a retriable, unspent notification refusal', async () => {
+    const id = await customer(tenantA, '5104');
+    await enqueue(tenantA, id, 'PAYMENT_EXPIRED', ctx.container.ids.uuid());
+    outcomes = [{ outcome: 'RATE_LIMITED', retryAfterMs: 30_000 }];
+    const privateValue = 'SYNTHETIC_PRIVATE_DATABASE_VALUE';
+    const failure = new Error(`query supplied ${privateValue}`, {
+      cause: Object.assign(new Error(`lock details include ${privateValue}`), { code: '55P03' }),
+    });
+    const logError = vi.fn<(context: Record<string, unknown>, message: string) => void>();
+    expect(await sweep(lane({ broadcastHoldError: failure, logError }))).toMatchObject({
+      rateLimited: 1,
+    });
+    expect((await rows(tenantA))[0]).toMatchObject({
+      state: 'PENDING',
+      attempts: 0,
+      send_started_at: null,
+    });
+    expect(logError).toHaveBeenCalledWith(
+      { botInstanceId: BOT_A, err: expect.any(Error) },
+      'Telegram rate limit could not be shared with broadcasts',
+    );
+    const diagnostic = logError.mock.calls[0]?.[0]['err'] as Error;
+    expect(diagnostic.message).toBe('database.lock_unavailable');
+    expect(diagnostic.stack).toContain('customer-notifications.test.ts');
+    expect((diagnostic.cause as Error).message).toBe('database.lock_unavailable');
+    expect(diagnostic.stack).not.toContain(privateValue);
+    expect((diagnostic.cause as Error).stack).not.toContain(privateValue);
+  });
+
+  it('shares an observed 429 even if writing the notification deferral fails', async () => {
+    const id = await customer(tenantA, '5105');
+    await enqueue(tenantA, id, 'PAYMENT_EXPIRED', ctx.container.ids.uuid());
+    outcomes = [{ outcome: 'RATE_LIMITED', retryAfterMs: 30_000 }];
+    const mock = vi
+      .spyOn(repo, 'deferUntil')
+      .mockRejectedValueOnce(new Error('test: deferral did not commit'));
+    try {
+      expect(await sweep(lane())).toMatchObject({ errored: 1 });
+    } finally {
+      mock.mockRestore();
+    }
+    const result = await ctx.container.database.db.execute<{ held: boolean }>(sql`
+      SELECT hold_until > now() AS held FROM broadcast_bot_pacing WHERE bot_instance_id = ${BOT_A}
+    `);
+    expect(result.rows).toEqual([{ held: true }]);
+    expect(sends).toHaveLength(1);
   });
 
   it('a short retry_after never brings a retry earlier than the lane’s own back-off (WP20)', async () => {
