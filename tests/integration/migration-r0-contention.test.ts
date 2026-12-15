@@ -18,8 +18,9 @@ describe('0414 writer contention on a private PostgreSQL database', () => {
   const name = `nexa_r0_lock_${randomUUID().replaceAll('-', '')}`;
   const source = migrationsFolder();
   const expected = expectedMigrations(source);
-  const target = expected.find(({ tag }) => tag === '0414_r0_business_domains');
-  if (target === undefined) throw new Error('0414 is missing from the migration journal');
+  const journalEntry = expected.find(({ tag }) => tag === '0414_r0_business_domains');
+  if (journalEntry === undefined) throw new Error('0414 is missing from the migration journal');
+  const target = journalEntry;
   const appName = 'nexa_test_r0_migration';
   const baseUrl = testOwnerDatabaseUrl();
   const scratch = new URL(baseUrl);
