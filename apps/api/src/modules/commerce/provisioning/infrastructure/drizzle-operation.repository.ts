@@ -65,6 +65,8 @@ const MAX_ATTEMPTS = OPERATION_MAX_ATTEMPTS;
 const NON_MUTATING_TYPES: readonly OperationType[] = OPERATION_TYPES.filter(
   (type) => !isMutatingOperation(type),
 );
+import { AUTO_DELETE_DISPATCH_LOCK_CLASS } from './pg-auto-delete-dispatch-lock.js';
+import { automaticDeleteOrigin } from './drizzle-service-auto-delete.repository.js';
 
 /**
  * The mutations a crash may simply be REPEATED, DERIVED from the contract the same way.
@@ -86,6 +88,13 @@ const REPLAYABLE_MUTATION_TYPES: readonly OperationType[] = OPERATION_TYPES.filt
     isIdempotentMutation(type) &&
     !(TARGETED_OPERATION_TYPES as readonly OperationType[]).includes(type),
 );
+
+const IS_AUTOMATIC_TERMINATE = sql`(${provisioningOperations.type} = 'TERMINATE' AND
+      ${automaticDeleteOrigin(sql`${provisioningOperations.tenantId}`, {
+        id: sql`${provisioningOperations.id}`,
+        serviceId: sql`${provisioningOperations.serviceId}`,
+        operationId: sql`${provisioningOperations.operationId}`,
+      })})`;
 
 function matchingClaim(expected: OperationClaim | undefined) {
   if (expected === undefined) return undefined;
@@ -1074,15 +1083,16 @@ export class DrizzleOperationRepository implements OperationRepository {
       )
       .limit(limit);
 
+    const verifyAt = new Date(now.getTime() + BACKOFF_BASE_MS).toISOString();
     const rows = await this.exec(tx)
       .update(provisioningOperations)
       .set({
-        state: 'FAILED',
-        completedAt: now,
+        state: sql`CASE WHEN ${IS_AUTOMATIC_TERMINATE} THEN 'UNKNOWN' ELSE 'FAILED' END`,
+        completedAt: sql`CASE WHEN ${IS_AUTOMATIC_TERMINATE} THEN NULL ELSE ${now.toISOString()}::timestamptz END`,
         claimedBy: null,
         leaseUntil: null,
         failureMessage: 'the attempts were spent and no worker reported an outcome',
-        nextAttemptAt: null,
+        nextAttemptAt: sql`CASE WHEN ${IS_AUTOMATIC_TERMINATE} THEN ${verifyAt}::timestamptz ELSE NULL END`,
         updatedAt: now,
       })
       .where(
@@ -1240,8 +1250,13 @@ export class DrizzleOperationRepository implements OperationRepository {
      * database refusing to store the contradiction rather than the code noticing it.
      */
     const isRead = inArray(provisioningOperations.type, NON_MUTATING_TYPES);
-    const isReplayable = inArray(provisioningOperations.type, REPLAYABLE_MUTATION_TYPES);
+    const isReplayable = sql`(${inArray(provisioningOperations.type, REPLAYABLE_MUTATION_TYPES)}
+      AND NOT ${IS_AUTOMATIC_TERMINATE})`;
     const isCommercial = inArray(provisioningOperations.type, [...TARGETED_OPERATION_TYPES]);
+    const dispatchIdle = sql`CASE WHEN ${IS_AUTOMATIC_TERMINATE} THEN
+      pg_try_advisory_xact_lock(${AUTO_DELETE_DISPATCH_LOCK_CLASS}::int,
+        hashtext(${provisioningOperations.tenantId}::text || ':' || ${provisioningOperations.id}::text))
+      ELSE true END`;
     const firstRead = new Date(now.getTime() + BACKOFF_BASE_MS).toISOString();
     const rows = await this.exec(tx)
       .update(provisioningOperations)
@@ -1265,7 +1280,7 @@ export class DrizzleOperationRepository implements OperationRepository {
           ELSE ${provisioningOperations.callStartedAt} END`,
         failureMessage: 'the worker holding this operation died after the provider call began',
         // A stranded commercial write is verified one backoff later (WP15 G2).
-        nextAttemptAt: sql`CASE WHEN ${isCommercial} THEN ${firstRead}::timestamptz
+        nextAttemptAt: sql`CASE WHEN ${isCommercial} OR ${IS_AUTOMATIC_TERMINATE} THEN ${firstRead}::timestamptz
           ELSE ${provisioningOperations.nextAttemptAt} END`,
         /*
          * Cast explicitly, because a raw `sql` template has no column to borrow a type
@@ -1283,6 +1298,7 @@ export class DrizzleOperationRepository implements OperationRepository {
           lte(provisioningOperations.leaseUntil, now),
           sql`${provisioningOperations.callStartedAt} IS NOT NULL`,
           sql`${provisioningOperations.id} IN ${stranded}`,
+          dispatchIdle,
         ),
       )
       .returning();
@@ -1332,7 +1348,7 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.state, 'UNKNOWN'),
           // A lost commercial write is answered by its OWN verification (WP15 G2), never
           // by a reconcile of the account's existence.
-          notInArray(provisioningOperations.type, [...TARGETED_OPERATION_TYPES]),
+          notInArray(provisioningOperations.type, [...TARGETED_OPERATION_TYPES, 'TERMINATE']),
         ),
       )
       .returning({ id: provisioningOperations.id });
@@ -1377,7 +1393,7 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.tenantId, tenantId),
           eq(provisioningOperations.state, 'UNKNOWN'),
           eq(services.state, 'UNRECONCILED'),
-          notInArray(provisioningOperations.type, [...TARGETED_OPERATION_TYPES]),
+          notInArray(provisioningOperations.type, [...TARGETED_OPERATION_TYPES, 'TERMINATE']),
           // WP15 G4: a lost create whose reconcile rounds are spent waits for an operator.
           // Filtered HERE, not by the caller, so an exhausted row cannot fill the window.
           sql`${provisioningOperations.verificationAttempts} < ${RECONCILE_ROUNDS}`,
@@ -1457,7 +1473,7 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.tenantId, tenantId),
           eq(provisioningOperations.serviceId, serviceId),
           eq(provisioningOperations.state, 'UNKNOWN'),
-          notInArray(provisioningOperations.type, [...TARGETED_OPERATION_TYPES]),
+          notInArray(provisioningOperations.type, [...TARGETED_OPERATION_TYPES, 'TERMINATE']),
           lt(provisioningOperations.verificationAttempts, rounds),
         ),
       )
@@ -1485,7 +1501,10 @@ export class DrizzleOperationRepository implements OperationRepository {
         and(
           eq(provisioningOperations.tenantId, tenantId),
           eq(provisioningOperations.state, 'UNKNOWN'),
-          inArray(provisioningOperations.type, [...TARGETED_OPERATION_TYPES]),
+          or(
+            inArray(provisioningOperations.type, [...TARGETED_OPERATION_TYPES]),
+            IS_AUTOMATIC_TERMINATE,
+          ),
           sql`${provisioningOperations.nextAttemptAt} IS NOT NULL`,
           lte(provisioningOperations.nextAttemptAt, now),
           // NOT filtered on `verification_attempts < maxReads`: a row whose last read was

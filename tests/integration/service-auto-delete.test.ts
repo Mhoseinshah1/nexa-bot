@@ -1,7 +1,12 @@
 import { sql } from 'drizzle-orm';
+import { ProvisionerService } from '../../apps/api/src/modules/commerce/provisioning/application/provisioner.service';
+import { executorDeps } from './usage-sync-fixtures';
+import { PgAutoDeleteDispatchLock } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/pg-auto-delete-dispatch-lock';
+import { DrizzleOperationRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-operation.repository';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  AUTO_DELETE_WARN_HOURS_MAX,
   EMPTY_PRODUCT_DISPLAY,
   money,
   type ActorContext,
@@ -69,6 +74,14 @@ import {
  * Codex review of #422 (each run and seen red, then restored):
  * - the lifecycle lock in `plan` removed: "a paid action committing while the deletion waits …".
  * - `NOT_BLOCKED` removed from `deletable`: "a blocked run at the head of a panel …".
+ * P0, 2026-12 Telegram delivery audit (to be run and seen red in the PR):
+ * - `warningVerified` removed from `deletable`: "a warning that never reached the customer …"
+ *   (deleted while the warning is PENDING, FAILED or UNCONFIRMED).
+ * - the grace measured from `warned_at` instead of `resolved_at`: "… and its full grace
+ *   period" (deleted two hours after a late delivery).
+ * - `w.customer_id = r.customer_id` removed: "a warning delivered to someone else …".
+ * - `warningVerified` removed from `stillDeletable`: "the warning gate is judged again under the
+ *   locks …".
  */
 
 const BOT_A = SEED_IDS.botA1 as BotInstanceId;
@@ -279,10 +292,42 @@ describe('PR-3 — automatic deletion of finished services', () => {
               WHERE kind = 'SERVICE_AUTO_DELETE_WARNING'
                 ${subjectId === undefined ? sql`` : sql`AND subject_id = ${subjectId}`}`);
 
-  /** Lets every scheduled cycle be deleted now (the warning's lead elapsed). */
-  const leadElapsed = () =>
-    run(sql`UPDATE service_auto_delete_runs SET delete_after = ${ago(60_000)}
-             WHERE state = 'SCHEDULED'`);
+  /**
+   * Moves every scheduled cycle's deadline into the past. `warned_at` moves back by the same
+   * amount, so the lead each run was scheduled with (`delete_after - warned_at`) is kept — the
+   * P0 gate reads it — exactly as if the clock had run forward.
+   */
+  const deadlinePassed = () => {
+    const deadline = ago((AUTO_DELETE_WARN_HOURS_MAX + 2) * HOUR);
+    return run(sql`UPDATE service_auto_delete_runs
+                      SET warned_at = warned_at - (delete_after - ${deadline}::timestamptz),
+                          delete_after = ${deadline}
+                    WHERE state = 'SCHEDULED'`);
+  };
+
+  /**
+   * Puts warning rows into `state`, as the notification lane would have, resolved `resolvedAgoMs`
+   * ago (`DELIVERED` = Telegram accepted it then). PENDING rows only, as the lane only moves those.
+   */
+  const settleWarnings = (
+    state: 'DELIVERED' | 'FAILED' | 'UNCONFIRMED',
+    resolvedAgoMs: number,
+    subjectId?: string,
+  ) =>
+    run(sql`UPDATE customer_notifications
+               SET state = ${state}, resolved_at = ${ago(resolvedAgoMs)},
+                   next_attempt_at = NULL, send_started_at = NULL, updated_at = now()
+             WHERE kind = 'SERVICE_AUTO_DELETE_WARNING' AND state = 'PENDING'
+               ${subjectId === undefined ? sql`` : sql`AND subject_id = ${subjectId}`}`);
+
+  /**
+   * Lets every scheduled cycle be deleted now: the warning's lead elapsed AND (P0) every queued
+   * warning was accepted by Telegram longer ago than any grace period the settings allow.
+   */
+  const leadElapsed = async () => {
+    await deadlinePassed();
+    await settleWarnings('DELIVERED', (AUTO_DELETE_WARN_HOURS_MAX + 1) * HOUR);
+  };
 
   const deps = (): ServiceAutoDeleteDeps =>
     (ctx.container.serviceAutoDelete as unknown as { deps: ServiceAutoDeleteDeps }).deps;
@@ -965,14 +1010,522 @@ describe('PR-3 — automatic deletion of finished services', () => {
       kind: 'RENEW',
       idempotencyKey: key('renew'),
     });
-    await run(sql`UPDATE service_auto_delete_runs SET delete_after = ${ago(120_000)}
+    await leadElapsed();
+    await run(sql`UPDATE service_auto_delete_runs SET delete_after = delete_after - interval '1 minute'
                    WHERE service_id = ${blocked}`);
-    await run(sql`UPDATE service_auto_delete_runs SET delete_after = ${ago(60_000)}
-                   WHERE service_id = ${free}`);
     const report = await ctx.container.serviceAutoDelete.runOnce(tenantA);
     expect(report.planned).toBe(1);
     expect(await terminates(free)).toHaveLength(1);
     expect(await terminates(blocked)).toHaveLength(0);
+  });
+
+  // --- P0: no deletion on the strength of a warning that never reached the customer ----------
+
+  /** A service scheduled and warned under warn_hours = 24, with its deadline already passed. */
+  async function warnedPastDeadline(telegramUserId: string) {
+    await setSetting(a, 'after_time_days', 2);
+    await setSetting(a, 'warn_hours', 24);
+    const serviceId = await activeService(a, telegramUserId);
+    await expire(serviceId, { trafficUsedUp: false });
+    await age(serviceId, 3);
+    expect(await ctx.container.serviceAutoDelete.runOnce(tenantA)).toMatchObject({
+      scheduled: 1,
+      warned: 1,
+      planned: 0,
+    });
+    const [scheduled] = await runsOf(serviceId);
+    const runId = String(scheduled?.['id']);
+    expect(await warnings(runId)).toHaveLength(1);
+    await deadlinePassed();
+    return { serviceId, runId };
+  }
+
+  it('a warning that never reached the customer holds the deletion for the owner (P0)', async () => {
+    const queued = await warnedPastDeadline('960201');
+    expect(await ctx.container.serviceAutoDelete.preview(tenantA, a.owner, {})).toMatchObject({
+      total: 0,
+      held: 1,
+    });
+    // Still queued (quiet hours, a backlog, Telegram unreachable): the deadline alone is not enough.
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+    expect(await terminates(queued.serviceId)).toHaveLength(0);
+
+    for (const [index, state] of (['FAILED', 'UNCONFIRMED'] as const).entries()) {
+      const held = await warnedPastDeadline(`96020${String(index + 2)}`);
+      // Resolved long ago: no amount of waiting turns a refused or uncertain warning into one
+      // the customer read.
+      await settleWarnings(state, 10 * DAY, held.runId);
+      for (let i = 0; i < 2; i += 1) await ctx.container.serviceAutoDelete.runOnce(tenantA);
+      expect(await terminates(held.serviceId)).toHaveLength(0);
+      // Held, not cancelled: the run stays SCHEDULED for the owner's review.
+      expect(await runsOf(held.serviceId)).toEqual([
+        expect.objectContaining({ state: 'SCHEDULED', operation_id: null }),
+      ]);
+    }
+  });
+
+  it('a delivered warning deletes only after its full grace period, counted from delivery (P0)', async () => {
+    const { serviceId, runId } = await warnedPastDeadline('960211');
+    // Accepted by Telegram only two hours ago — a delivery delayed past the original deadline.
+    await settleWarnings('DELIVERED', 2 * HOUR, runId);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+    expect(await terminates(serviceId)).toHaveLength(0);
+
+    // Lowering warn_hours does not shorten a warning already given: the run's own lead (24 h)
+    // still applies.
+    await setSetting(a, 'warn_hours', 1);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+
+    // Raising it applies at once, to a warning already delivered.
+    await setSetting(a, 'warn_hours', 48);
+    await run(sql`UPDATE customer_notifications SET resolved_at = ${ago(25 * HOUR)}
+                   WHERE subject_id = ${runId}`);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+
+    // The full grace has run since Telegram accepted it: deleted, exactly once.
+    await run(sql`UPDATE customer_notifications SET resolved_at = ${ago(49 * HOUR)}
+                   WHERE subject_id = ${runId}`);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(1);
+    expect(await terminates(serviceId)).toHaveLength(1);
+    await ctx.container.serviceAutoDelete.runOnce(tenantA);
+    expect(await terminates(serviceId)).toHaveLength(1);
+  });
+
+  it('a warning delivered to someone else never licenses this customer’s deletion (P0)', async () => {
+    const { serviceId, runId } = await warnedPastDeadline('960221');
+    const other = await resolveCustomer(a, '960222');
+    // The row names the run but another customer (a corrupted or foreign row): not this warning.
+    await run(sql`UPDATE customer_notifications SET customer_id = ${other}
+                   WHERE subject_id = ${runId}`);
+    await settleWarnings('DELIVERED', 10 * DAY, runId);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+    expect(await terminates(serviceId)).toHaveLength(0);
+  });
+
+  it('the warning gate is judged again under the locks, with warn_hours read there (P0)', async () => {
+    const { serviceId, runId } = await warnedPastDeadline('960231');
+    await settleWarnings('DELIVERED', 25 * HOUR, runId);
+    // The race: the pass lists the run under warn_hours = 24, then the owner raises it to 48
+    // before the plan. The re-read inside the deleting transaction must see the new setting.
+    const real = deps();
+    const racing = new ServiceAutoDeleteService({
+      ...real,
+      repository: Object.assign(Object.create(real.repository) as object, {
+        listDeletable: async (...args: Parameters<typeof real.repository.listDeletable>) => {
+          const listed = await real.repository.listDeletable(...args);
+          await setSetting(a, 'warn_hours', 48);
+          return listed;
+        },
+      }) as typeof real.repository,
+    });
+    const report = await racing.runOnce(tenantA);
+    expect(report.planned).toBe(0);
+    expect(await terminates(serviceId)).toHaveLength(0);
+    expect(await runsOf(serviceId)).toEqual([expect.objectContaining({ state: 'SCHEDULED' })]);
+  });
+
+  // --- P0b: the provisioner's last check before an automatic TERMINATE ---------------------
+
+  /**
+   * A service whose automatic TERMINATE is queued (PLANNED, not yet claimed): scheduled, warned,
+   * the warning accepted long enough ago, the deadline passed, and planned by the sweep.
+   */
+  async function queuedAutoDelete(telegramUserId: string) {
+    const { serviceId, runId } = await warnedPastDeadline(telegramUserId);
+    await settleWarnings('DELIVERED', (AUTO_DELETE_WARN_HOURS_MAX + 1) * HOUR, runId);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(1);
+    const [op] = await terminates(serviceId);
+    expect(op).toMatchObject({ state: 'PLANNED' });
+    const username = String(
+      (await rows(sql`SELECT provider_username FROM services WHERE id = ${serviceId}`))[0]?.[
+        'provider_username'
+      ],
+    );
+    expect(marzban.users.has(username)).toBe(true);
+    return { serviceId, runId, operationId: String(op?.['id']), username };
+  }
+
+  const operationRow = async (operationId: string) =>
+    (
+      await rows(sql`SELECT state, failure_message, call_started_at FROM provisioning_operations
+                      WHERE id = ${operationId}`)
+    )[0];
+
+  const heldEvents = (runId: string) =>
+    rows(sql`SELECT severity, context FROM operational_events
+              WHERE code = 'service.auto_delete_held'
+                AND dedupe_key = ${`service.auto_delete_held:${runId}`}`);
+
+  const deletesSent = () => marzban.requests.filter((request) => request.method === 'DELETE');
+
+  /** Asserts the operation was abandoned for `reason`, visibly, with nothing sent to the panel. */
+  async function expectHeld(
+    queued: { serviceId: string; runId: string; operationId: string; username: string },
+    reason: string,
+    serviceState: string,
+  ) {
+    expect(await operationRow(queued.operationId)).toMatchObject({
+      state: 'ABANDONED',
+      failure_message: `automatic deletion held: ${reason}`,
+      call_started_at: null,
+    });
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: serviceState });
+    expect(marzban.users.has(queued.username)).toBe(true);
+    expect(deletesSent()).toEqual([]);
+    expect(await heldEvents(queued.runId)).toEqual([
+      expect.objectContaining({
+        severity: 'WARN',
+        context: expect.objectContaining({
+          runId: queued.runId,
+          serviceId: queued.serviceId,
+          operationId: queued.operationId,
+          reason,
+        }),
+      }),
+    ]);
+    // Abandoned, so no longer an undecided termination: the customer may renew again.
+    expect(
+      await rows(sql`SELECT 1 FROM provisioning_operations
+                      WHERE service_id = ${queued.serviceId}
+                        AND state IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')`),
+    ).toEqual([]);
+  }
+
+  it('a queued automatic TERMINATE whose warning failed after planning is held before the panel (P0b)', async () => {
+    const queued = await queuedAutoDelete('960301');
+    // The same shape as a TERMINATE queued by a release without the sweep's gate.
+    await run(sql`UPDATE customer_notifications SET state = 'FAILED'
+                   WHERE subject_id = ${queued.runId}`);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'WARNING_NOT_DELIVERED', 'EXPIRED');
+    expect((await heldEvents(queued.runId))[0]?.['context']).toMatchObject({
+      warningState: 'FAILED',
+    });
+    // Never planned again for this cycle, and the next tick sends nothing.
+    await ctx.container.serviceAutoDelete.runOnce(tenantA);
+    await ctx.container.provisionerLoop.tick();
+    expect(await terminates(queued.serviceId)).toHaveLength(1);
+    expect(deletesSent()).toEqual([]);
+  });
+
+  it('the feature switched off after planning holds a queued TERMINATE (P0b)', async () => {
+    const queued = await queuedAutoDelete('960311');
+    await setFlag(a, false);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'FEATURE_OFF', 'EXPIRED');
+  });
+
+  it.each(['PLANNED', 'UNKNOWN'] as const)(
+    'a paid renewal in %s holds a queued TERMINATE (P0b)',
+    async (state) => {
+      const queued = await queuedAutoDelete('960321');
+      // A RENEW the customer paid for, queued after the deletion was planned.
+      await run(sql`
+      INSERT INTO provisioning_operations
+      SELECT (jsonb_populate_record(NULL::provisioning_operations, to_jsonb(o) || jsonb_build_object(
+                'id', ${ctx.container.ids.uuid()}::text,
+                'operation_id', substr(md5(random()::text), 1, 16), 'type', 'RENEW',
+                'state', ${state}::text, 'attempts', 0, 'next_attempt_at', now() + interval '1 hour',
+                'claimed_by', NULL, 'lease_until', NULL, 'call_started_at', NULL,
+                'completed_at', NULL, 'announced_at', NULL, 'failure_kind', NULL,
+                'failure_message', NULL, 'provider_reference', NULL, 'create_accepted_at', NULL,
+                'target_expires_at', now() + interval '30 days'))).*
+        FROM provisioning_operations o
+       WHERE o.service_id = ${queued.serviceId} AND o.type = 'PROVISION'
+       LIMIT 1`);
+      await ctx.container.provisionerLoop.tick();
+      expect(await operationRow(queued.operationId)).toMatchObject({
+        state: 'ABANDONED',
+        failure_message: 'automatic deletion held: BLOCKED',
+      });
+      expect(deletesSent()).toEqual([]);
+      expect(marzban.users.has(queued.username)).toBe(true);
+    },
+  );
+
+  it('a warning setting raised after planning holds a queued TERMINATE until an operator decides (P0b)', async () => {
+    const queued = await queuedAutoDelete('960331');
+    await run(sql`UPDATE customer_notifications SET resolved_at = ${ago(25 * HOUR)}
+                   WHERE subject_id = ${queued.runId}`);
+    await setSetting(a, 'warn_hours', 48);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'GRACE_NOT_ELAPSED', 'EXPIRED');
+  });
+
+  it('the final dispatch stamp refuses a deletion disabled after the first check', async () => {
+    const queued = await queuedAutoDelete('960332');
+    const real = executorDeps(ctx);
+    const executor = new ProvisionerService({
+      ...real,
+      autoDeleteGuard: {
+        identifiesCycle: real.autoDeleteGuard.identifiesCycle.bind(real.autoDeleteGuard),
+        hasDispatchTarget: real.autoDeleteGuard.hasDispatchTarget.bind(real.autoDeleteGuard),
+        judgeExecution: async (scope, operation, tx, prepared) => {
+          if (prepared !== undefined) await setFlag(a, false);
+          return real.autoDeleteGuard.judgeExecution(scope, operation, tx, prepared);
+        },
+      },
+    });
+    await executor.runOnce(tenantA);
+    await expectHeld(queued, 'FEATURE_OFF', 'EXPIRED');
+  });
+
+  it('a renewed cycle holds a queued TERMINATE (P0b)', async () => {
+    const queued = await queuedAutoDelete('960341');
+    await run(sql`UPDATE services SET state = 'ACTIVE', state_since = now(),
+                                      expires_at = now() + interval '30 days'
+                   WHERE id = ${queued.serviceId}`);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'CYCLE_ENDED', 'ACTIVE');
+  });
+
+  it('a queued TERMINATE that passes every check deletes exactly once, with no held event (P0b)', async () => {
+    const queued = await queuedAutoDelete('960351');
+    await ctx.container.provisionerLoop.tick();
+    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'SUCCEEDED' });
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'TERMINATED' });
+    expect(marzban.users.has(queued.username)).toBe(false);
+    expect(await heldEvents(queued.runId)).toEqual([]);
+    await ctx.container.provisionerLoop.tick();
+    expect(deletesSent()).toHaveLength(1);
+  });
+
+  it('a worker that died holding the claim: the released TERMINATE is judged again (P0b)', async () => {
+    const queued = await queuedAutoDelete('960361');
+    await run(sql`UPDATE customer_notifications SET state = 'UNCONFIRMED'
+                   WHERE subject_id = ${queued.runId}`);
+    // A claim that lapsed before any call: the lease sweep returns it to PLANNED, the next claim
+    // runs the check again.
+    await run(sql`UPDATE provisioning_operations
+                     SET state = 'IN_FLIGHT', claimed_by = 'a-worker-that-died', attempts = 1,
+                         lease_until = now() - interval '1 minute', call_started_at = NULL
+                   WHERE id = ${queued.operationId}`);
+    await ctx.container.provisionerLoop.tick();
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'WARNING_NOT_DELIVERED', 'EXPIRED');
+  });
+
+  it('a legacy retry with no remaining stamp is verified before it can dispatch (P0b)', async () => {
+    const queued = await queuedAutoDelete('960371');
+    await run(sql`UPDATE provisioning_operations SET attempts = 1, next_attempt_at = now() - interval '1 second'
+                   WHERE id = ${queued.operationId}`);
+    await setFlag(a, false);
+    await ctx.container.provisionerLoop.tick();
+    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'UNKNOWN' });
+    await run(sql`UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+                   WHERE id = ${queued.operationId}`);
+    await ctx.container.provisionerLoop.tick();
+    expect(await operationRow(queued.operationId)).toMatchObject({
+      state: 'UNKNOWN',
+      failure_message: 'the original automatic deletion target could not be established',
+    });
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'EXPIRED' });
+    expect(deletesSent()).toEqual([]);
+  });
+
+  it('a delayed deletion remains UNKNOWN while present and settles only after absence on the stamped target', async () => {
+    const queued = await queuedAutoDelete('960372');
+    marzban.behaviour = 'delete-ambiguous';
+    await ctx.container.provisionerLoop.tick();
+    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'UNKNOWN' });
+    const verifyDue = async () => {
+      await run(sql`UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+                     WHERE id = ${queued.operationId}`);
+      await ctx.container.provisionerLoop.tick();
+    };
+    await verifyDue();
+    expect(await operationRow(queued.operationId)).toMatchObject({
+      state: 'UNKNOWN',
+      failure_message: 'the account is present; deletion remains uncertain',
+    });
+    expect(await executorDeps(ctx).operations.terminationUndecided(tenantA, queued.serviceId)).toBe(
+      true,
+    );
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'EXPIRED' });
+    marzban.forget(queued.username);
+    await verifyDue();
+    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'SUCCEEDED' });
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'TERMINATED' });
+    expect(deletesSent()).toHaveLength(1);
+  });
+
+  it('a changed panel configuration cannot settle a stamped deletion, even if the account is absent', async () => {
+    const queued = await queuedAutoDelete('960379');
+    marzban.behaviour = 'delete-ambiguous';
+    await ctx.container.provisionerLoop.tick();
+    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'UNKNOWN' });
+    marzban.forget(queued.username);
+    await run(sql`UPDATE panels SET updated_at = clock_timestamp() + interval '1 second'
+                   WHERE id = (SELECT panel_id FROM services WHERE id = ${queued.serviceId})`);
+    await run(sql`UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+                   WHERE id = ${queued.operationId}`);
+    await ctx.container.provisionerLoop.tick();
+    expect(await operationRow(queued.operationId)).toMatchObject({
+      state: 'UNKNOWN',
+      failure_message: 'the original automatic deletion target could not be established',
+    });
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'EXPIRED' });
+    expect(deletesSent()).toHaveLength(1);
+  });
+
+  it('a RickPanel absence response does not settle an automatic deletion', async () => {
+    const queued = await queuedAutoDelete('960380');
+    await run(sql`UPDATE panels SET provider_type = 'rickpanel', activation = '{}'::jsonb, updated_at = clock_timestamp()
+                   WHERE id = (SELECT panel_id FROM services WHERE id = ${queued.serviceId})`);
+    // Marzban provides a reproducible dropped DELETE and 404 for the recovery branch.
+    const real = executorDeps(ctx);
+    const executor = new ProvisionerService({ ...real, adapters: () => real.adapters('marzban') });
+    marzban.behaviour = 'delete-ambiguous';
+    await executor.runOnce(tenantA);
+    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'UNKNOWN' });
+    marzban.forget(queued.username);
+    await run(sql`UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+                   WHERE id = ${queued.operationId}`);
+    await executor.runOnce(tenantA);
+    expect(await operationRow(queued.operationId)).toMatchObject({
+      state: 'UNKNOWN',
+      failure_message: 'RickPanel cannot distinguish absence from changed account ownership',
+    });
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'EXPIRED' });
+    expect(deletesSent()).toHaveLength(1);
+  });
+
+  it('the reaper leaves a stamped deletion alone while a different session owns dispatch', async () => {
+    const queued = await queuedAutoDelete('960375');
+    const lock = new PgAutoDeleteDispatchLock(testAppDatabaseUrl());
+    const lease = await lock.tryAcquire(tenantA, queued.operationId);
+    if (lease === null) throw new Error('test dispatch lock was unavailable');
+    try {
+      await run(sql`UPDATE provisioning_operations SET state = 'IN_FLIGHT',
+                         claimed_by = 'first-worker', attempts = 1,
+                         lease_until = now() - interval '1 minute', call_started_at = now() - interval '2 minutes'
+                     WHERE id = ${queued.operationId}`);
+      await ctx.container.provisionerLoop.tick();
+      expect(await operationRow(queued.operationId)).toMatchObject({ state: 'IN_FLIGHT' });
+    } finally {
+      await lease.release();
+    }
+    await ctx.container.provisionerLoop.tick();
+    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'UNKNOWN' });
+    expect(deletesSent()).toEqual([]);
+  });
+
+  it('holds a legacy automatic termination with a missing run link even if enabled (P0b)', async () => {
+    const queued = await queuedAutoDelete('960373');
+    await run(sql`DELETE FROM service_auto_delete_runs WHERE id = ${queued.runId}`);
+    await ctx.container.provisionerLoop.tick();
+    expect(await operationRow(queued.operationId)).toMatchObject({
+      state: 'ABANDONED',
+      failure_message: 'automatic deletion held: INVALID_PROVENANCE',
+    });
+    expect(deletesSent()).toEqual([]);
+  });
+
+  it('retains the explicit no-warning policy when its scheduling outbox is gone', async () => {
+    await setSetting(a, 'after_time_days', 2);
+    await setSetting(a, 'warn_hours', 0);
+    const serviceId = await activeService(a, '960377');
+    await expire(serviceId, { trafficUsedUp: false });
+    await age(serviceId, 3);
+    const real = deps();
+    const schedulingOnly = new ServiceAutoDeleteService({
+      ...real,
+      repository: Object.assign(Object.create(real.repository) as typeof real.repository, {
+        listDeletable: async () => [],
+      }),
+    });
+    expect(await schedulingOnly.runOnce(tenantA)).toMatchObject({ scheduled: 1, warned: 0 });
+    await run(sql`DELETE FROM outbox_messages WHERE event_type = 'ServiceAutoDeleteScheduled'
+                  AND aggregate_id = ${serviceId}`);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(1);
+    await ctx.container.provisionerLoop.tick();
+    expect(await serviceRow(serviceId)).toMatchObject({ state: 'TERMINATED' });
+    expect(deletesSent()).toHaveLength(1);
+  });
+
+  it.each(['scheduled', 'planned'] as const)(
+    'holds a %s no-warning run after warning becomes mandatory',
+    async (stage) => {
+      await setSetting(a, 'after_time_days', 2);
+      await setSetting(a, 'warn_hours', 0);
+      const serviceId = await activeService(a, '960378');
+      await expire(serviceId, { trafficUsedUp: false });
+      await age(serviceId, 3);
+      const real = deps();
+      const sweeper =
+        stage === 'planned'
+          ? ctx.container.serviceAutoDelete
+          : new ServiceAutoDeleteService({
+              ...real,
+              repository: Object.assign(Object.create(real.repository) as typeof real.repository, {
+                listDeletable: async () => [],
+              }),
+            });
+      expect(await sweeper.runOnce(tenantA)).toMatchObject({
+        scheduled: 1,
+        warned: 0,
+        planned: stage === 'planned' ? 1 : 0,
+      });
+      await setSetting(a, 'warn_hours', 24);
+      expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+      if (stage === 'planned') {
+        const [op] = await terminates(serviceId);
+        await ctx.container.provisionerLoop.tick();
+        expect(await operationRow(String(op?.['id']))).toMatchObject({
+          state: 'ABANDONED',
+          failure_message: 'automatic deletion held: WARNING_NOT_DELIVERED',
+          call_started_at: null,
+        });
+      } else {
+        expect(await terminates(serviceId)).toHaveLength(0);
+      }
+      expect(await serviceRow(serviceId)).toMatchObject({ state: 'EXPIRED' });
+      expect(deletesSent()).toEqual([]);
+    },
+  );
+
+  it('a missing warning timestamp cannot convert an already warned run into a no-warning run', async () => {
+    const queued = await queuedAutoDelete('960376');
+    await run(sql`UPDATE service_auto_delete_runs SET warned_at = NULL WHERE id = ${queued.runId}`);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'INVALID_PROVENANCE', 'EXPIRED');
+  });
+
+  it('holds a queued termination when the current expiry policy is disabled (P0b)', async () => {
+    const queued = await queuedAutoDelete('960374');
+    await setSetting(a, 'after_time_days', 0);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'RETENTION_NOT_ELAPSED', 'EXPIRED');
+  });
+
+  it('an operator’s own TERMINATE is never judged by the automatic deletion’s check (P0b)', async () => {
+    await setFlag(a, false);
+    const serviceId = await activeService(a, '960381');
+    await ctx.container.provisioning.requestFromOperator(tenantA, a.owner, serviceId, 'TERMINATE', {
+      idempotencyKey: key('operator-terminate'),
+    });
+    await ctx.container.provisionerLoop.tick();
+    expect(await serviceRow(serviceId)).toMatchObject({ state: 'TERMINATED' });
+    expect(
+      await rows(sql`SELECT 1 FROM operational_events WHERE code = 'service.auto_delete_held'`),
+    ).toEqual([]);
+  });
+
+  it('the check never reads another tenant’s run (P0b)', async () => {
+    const queued = await queuedAutoDelete('960391');
+    const operations = new DrizzleOperationRepository(ctx.applicationDatabase.db);
+    const operation = await ctx.container.uow.run(tenantA, (tx) =>
+      operations.findById(tenantA, queued.operationId, tx),
+    );
+    if (operation === null) throw new Error('test automatic operation missing');
+    const verdict = await ctx.container.uow.run(tenantB, (tx) =>
+      ctx.container.serviceAutoDelete.judgeExecution(tenantB, operation, tx),
+    );
+    expect(verdict).toEqual({ kind: 'NOT_AUTO_DELETE' });
+    const own = await ctx.container.uow.run(tenantA, (tx) =>
+      ctx.container.serviceAutoDelete.judgeExecution(tenantA, operation, tx),
+    );
+    expect(own).toEqual({ kind: 'PROCEED', runId: queued.runId });
   });
 
   it('RLS: one tenant’s pass and its rows never reach another tenant', async () => {

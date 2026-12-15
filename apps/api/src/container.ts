@@ -922,6 +922,7 @@ import { PanelUsernameLane } from './modules/commerce/provisioning/application/u
 import { DrizzleServiceUsernameRepository } from './modules/commerce/provisioning/infrastructure/drizzle-service-username.repository.js';
 import type { PanelNamespaceRebinder } from './modules/platform/panels/application/ports.js';
 import { DrizzleUsernameCaptureRepository } from './modules/commerce/provisioning/infrastructure/drizzle-username-capture.repository.js';
+import { PgAutoDeleteDispatchLock } from './modules/commerce/provisioning/infrastructure/pg-auto-delete-dispatch-lock.js';
 import { DrizzleOperationRepository } from './modules/commerce/provisioning/infrastructure/drizzle-operation.repository.js';
 import { ProvisioningService } from './modules/commerce/provisioning/application/provisioning.service.js';
 import { SubscriptionFileService } from './modules/commerce/provisioning/application/subscription-file.service.js';
@@ -5927,6 +5928,7 @@ export function createContainer(
     settings: settingsResolver,
     notifier: customerNotifier,
     guard,
+    audit,
     outbox,
     scopeActivity: tenants,
     uow,
@@ -7779,6 +7781,9 @@ export function createContainer(
   const bulkRickpanelUsage = role === 'provisioner' && config.RICKPANEL_BULK_USAGE_SYNC_ENABLED;
   const provisioner = new ProvisionerService({
     bulkRickpanelUsage,
+    // P0b (2026-12 audit): the automatic deletion's last check before any TERMINATE runs.
+    autoDeleteGuard: serviceAutoDeleteService,
+    autoDeleteDispatchLock: new PgAutoDeleteDispatchLock(applicationDatabaseUrl),
     operations: operationRepository,
     services: serviceRepository,
     purchases: {

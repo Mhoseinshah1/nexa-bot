@@ -38,6 +38,7 @@ const ALL_REFUSALS: readonly ExecutionRefusal[] = [
   'SERVICE_ABSENT',
   'LEASE_LOST',
   'PROVISION_IN_FLIGHT',
+  'AUTO_DELETE_HELD',
 ];
 
 describe('how a refusal is classified', () => {

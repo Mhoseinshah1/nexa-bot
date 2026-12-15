@@ -4,6 +4,7 @@ import {
   SERVICE_AUTO_DELETE_SETTING_KEYS,
   SERVICE_TERMINATE_REASON_AUTO_DELETE,
   type ActorContext,
+  type AuditWriter,
   type Clock,
   type CorrelationId,
   type FeatureFlagKey,
@@ -21,13 +22,16 @@ import type { PermissionGuard } from '../../../platform/access/application/permi
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import type { CustomerNotifier } from '../../messaging/application/customer-notifier.js';
-import type { ServiceRepository } from './ports.js';
+import type { OperationRecord, ServiceRecord, ServiceRepository } from './ports.js';
 import type { ProvisioningService } from './provisioning.service.js';
 import type {
   AutoDeleteDays,
+  AutoDeleteExecutionGuard,
+  AutoDeleteExecutionVerdict,
   AutoDeleteRepository,
   AutoDeleteRun,
 } from './service-auto-delete.ports.js';
+import { judgeAutoDeleteExecution } from './auto-delete-execution.js';
 
 /**
  * What the sweep acts under: `maintenance.run`, the one key `SYSTEM_JOB_PERMISSIONS` grants
@@ -98,6 +102,7 @@ export interface ServiceAutoDeleteDeps {
   };
   readonly notifier: Pick<CustomerNotifier, 'notify'>;
   readonly guard: PermissionGuard;
+  readonly audit: AuditWriter;
   readonly outbox: OutboxWriter;
   readonly scopeActivity: ScopeActivityReader;
   readonly uow: UnitOfWork<TransactionScope>;
@@ -123,7 +128,9 @@ export interface ServiceAutoDeleteDeps {
  *    gets its cycle's run row (unique per service and `state_since`) and, in the same
  *    transaction, its ONE warning through the notification lane, and the cycle's outbox event.
  *    Its `delete_after` is its due moment and never sooner than `warn_hours` after the warning.
- * 3. **Delete** (flag on). A scheduled cycle past `delete_after` is planned as the provisioning
+ * 3. **Delete** (flag on). A scheduled cycle past `delete_after` — and, when it was warned, whose
+ *    warning Telegram ACCEPTED at least the full grace period ago (P0, `AutoDeleteWarningGate`;
+ *    a queued, refused or uncertain warning holds it for the owner) — is planned as the provisioning
  *    `TERMINATE` the Web Admin's «پایان سرویس» plans (`planAutoDeleteWithin`), one service per
  *    transaction, at most `max_per_minute` per panel per minute. Inside that transaction, under
  *    the service's row lock, it re-reads the scope's activity, the flag, the cycle (renewed or
@@ -135,8 +142,73 @@ export interface ServiceAutoDeleteDeps {
  *
  * A stopped tenant, or the flag off, is a pass that did nothing — not a failure.
  */
-export class ServiceAutoDeleteService {
+export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
   constructor(private readonly deps: ServiceAutoDeleteDeps) {}
+
+  /** Revalidate a queued deletion using the operation's own service and current policy. */
+  async judgeExecution(
+    scope: TenantContext,
+    operation: OperationRecord,
+    tx: TransactionScope,
+    preparedService?: ServiceRecord,
+  ): Promise<AutoDeleteExecutionVerdict> {
+    if (!(await this.deps.repository.hasAutomaticOrigin(scope, operation, tx))) {
+      return { kind: 'NOT_AUTO_DELETE' };
+    }
+    const service = await this.deps.services.lockForUpdate(scope, operation.serviceId, tx);
+    await this.deps.services.lockLifecycle(scope, operation.serviceId, tx);
+    const { days, warnHours } = await this.config(scope, tx);
+    const now = this.deps.clock.now();
+    const facts = await this.deps.repository.executionFacts(scope, operation, { days, now }, tx);
+    if (
+      facts === null ||
+      service === null ||
+      (preparedService !== undefined &&
+        (service.providerUsername !== preparedService.providerUsername ||
+          service.providerClientId !== preparedService.providerClientId ||
+          service.providerUserId !== preparedService.providerUserId ||
+          service.subscriptionRef !== preparedService.subscriptionRef))
+    ) {
+      return {
+        kind: 'HOLD',
+        runId: null,
+        serviceId: operation.serviceId,
+        reason: 'INVALID_PROVENANCE',
+        warningState: null,
+      };
+    }
+    const scopeActive = await this.deps.scopeActivity.scopeIsActive(scope, tx);
+    const featureOn = scopeActive && (await this.featureOn(scope, tx));
+    return judgeAutoDeleteExecution(facts, { scopeActive, featureOn, warnHours, now });
+  }
+
+  hasDispatchTarget(
+    scope: TenantContext,
+    operation: OperationRecord,
+    fingerprint: string,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    return this.deps.repository.hasDispatchTarget(scope, operation, fingerprint, tx);
+  }
+
+  async identifiesCycle(
+    scope: TenantContext,
+    operation: OperationRecord,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const facts = await this.deps.repository.executionFacts(
+      scope,
+      operation,
+      { days: { traffic: 0, time: 0, suspended: 0 }, now: this.deps.clock.now() },
+      tx,
+    );
+    return (
+      facts !== null &&
+      facts.runState === 'PLANNED' &&
+      facts.sameCycle &&
+      facts.runCustomerId === facts.serviceCustomerId
+    );
+  }
 
   async featureOn(scope: TenantContext, tx?: unknown): Promise<boolean> {
     return this.deps.features.isEnabled(scope, SERVICE_AUTO_DELETE_FEATURE, tx);
@@ -218,6 +290,21 @@ export class ServiceAutoDeleteService {
         );
         if (run === null) continue;
         scheduled += 1;
+        if (!warn) {
+          await this.deps.audit.record(
+            scope,
+            autoDeleteActor(run.id),
+            {
+              action: 'service.auto_delete.scheduled_without_warning',
+              entityType: 'Service',
+              entityId: run.serviceId,
+              before: null,
+              after: { runId: run.id, warnHours: 0 },
+              result: 'SUCCESS',
+            },
+            tx,
+          );
+        }
         await this.deps.outbox.write(tx, autoDeleteActor(run.id), {
           eventType: 'ServiceAutoDeleteScheduled',
           aggregateType: 'Service',
@@ -260,7 +347,7 @@ export class ServiceAutoDeleteService {
       if (!(await this.featureOn(scope, tx))) return [];
       const panels = await this.deps.repository.deletablePanels(
         scope,
-        { now, days: config.days },
+        { now, days: config.days, warnHours: config.warnHours },
         tx,
       );
       const runs: AutoDeleteRun[] = [];
@@ -272,7 +359,7 @@ export class ServiceAutoDeleteService {
         runs.push(
           ...(await this.deps.repository.listDeletable(
             scope,
-            { now, days: config.days, panelId },
+            { now, days: config.days, warnHours: config.warnHours, panelId },
             room,
             tx,
           )),
@@ -284,7 +371,7 @@ export class ServiceAutoDeleteService {
     let deferred = 0;
     for (const run of due) {
       try {
-        const outcome = await this.plan(scope, run, config);
+        const outcome = await this.plan(scope, run);
         if (outcome === 'PLANNED') planned += 1;
         else if (outcome === 'RATE_LIMITED') deferred += 1;
       } catch (error: unknown) {
@@ -300,7 +387,6 @@ export class ServiceAutoDeleteService {
   private async plan(
     scope: TenantContext,
     run: AutoDeleteRun,
-    config: AutoDeleteConfig,
   ): Promise<'PLANNED' | 'SKIPPED' | 'BLOCKED' | 'RATE_LIMITED'> {
     const actor = autoDeleteActor(run.id);
     return this.deps.uow.run(scope, async (tx) => {
@@ -318,13 +404,21 @@ export class ServiceAutoDeleteService {
        * which is a no-op; taken in the order every TERMINATE planner takes it (row, then this).
        */
       await this.deps.services.lockLifecycle(scope, service.id, tx);
-      // Still the cycle that was warned: same state, same moment, still SCHEDULED.
-      if (!(await this.deps.repository.stillDeletable(scope, run.id, tx))) return 'SKIPPED';
-      if (await this.deps.repository.isBlocked(scope, service.id, tx)) return 'BLOCKED';
-      // The per-panel rate limit, serialised per panel so two replicas cannot both take the
-      // last slot of the minute.
-      await this.deps.repository.lockPanelRate(scope, run.panelId, tx);
+      /*
+       * Still the cycle that was warned: same state, same moment, still SCHEDULED — and (P0) its
+       * warning still VERIFIED: accepted by Telegram, with the full grace period run since, judged
+       * against `warn_hours` as read in THIS transaction rather than at the start of the pass.
+       */
+      if (service.panelId !== run.panelId) return 'SKIPPED';
+      await this.deps.repository.lockPanelRate(scope, service.panelId, tx);
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'SKIPPED';
+      if (!(await this.featureOn(scope, tx))) return 'SKIPPED';
+      const config = await this.config(scope, tx);
       const now = this.deps.clock.now();
+      if (!(await this.deps.repository.stillDeletable(scope, run.id, { now, ...config }, tx))) {
+        return 'SKIPPED';
+      }
+      if (await this.deps.repository.isBlocked(scope, service.id, tx)) return 'BLOCKED';
       const since = new Date(now.getTime() - AUTO_DELETE_RATE_WINDOW_MS);
       const used = await this.deps.repository.plannedOnPanelSince(scope, run.panelId, since, tx);
       if (used >= config.maxPerMinute) return 'RATE_LIMITED';
@@ -340,7 +434,7 @@ export class ServiceAutoDeleteService {
         { runId: run.id, operationId: operation.id, now },
         tx,
       );
-      if (!moved) return 'SKIPPED';
+      if (!moved) throw new Error('Automatic deletion lost its run before planning');
       await this.deps.outbox.write(tx, actor, {
         eventType: 'ServiceAutoDeletePlanned',
         aggregateType: 'Service',
@@ -405,6 +499,7 @@ export class ServiceAutoDeleteService {
       time: counts.time,
       suspended: counts.suspended,
       total: counts.traffic + counts.time + counts.suspended,
+      held: counts.held,
       enabled: await this.featureOn(scope),
     };
   }

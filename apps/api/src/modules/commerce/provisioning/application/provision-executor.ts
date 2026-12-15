@@ -65,7 +65,14 @@ export type ExecutionRefusal =
    * WP15 G1: a TERMINATE met a create that is on the wire for the same service. Put back,
    * because whether the account exists is decided the moment that create answers.
    */
-  | 'PROVISION_IN_FLIGHT';
+  | 'PROVISION_IN_FLIGHT'
+  /**
+   * P0b (2026-12 audit): an AUTOMATIC deletion's TERMINATE that its last check refused — the
+   * feature switched off, a warning Telegram never accepted, a grace period not yet run, a
+   * renewal or payment under way, the cycle or owner changed. Always abandoned before any panel
+   * call, with `service.auto_delete_held` for the operators.
+   */
+  | 'AUTO_DELETE_HELD';
 
 /**
  * What a tick did, and enough about it to write one log line.

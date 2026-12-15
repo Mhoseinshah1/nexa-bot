@@ -56,7 +56,9 @@ export type MarzbanBehaviour =
    */
   | 'modify-ignores-allowance'
   /** The delete route answers 200 with a body that is not JSON. Must still succeed. */
-  | 'delete-nonjson-2xx';
+  | 'delete-nonjson-2xx'
+  /** The DELETE is received, but the client loses its response before a delayed removal. */
+  | 'delete-ambiguous';
 
 export interface FakeMarzbanOptions {
   readonly username?: string;
@@ -358,6 +360,7 @@ export async function startFakeMarzban(options: FakeMarzbanOptions = {}): Promis
 
         if (request.method === 'DELETE') {
           if (existing === undefined) return void json(404, { detail: 'User not found' });
+          if (behaviour === 'delete-ambiguous') return void response.destroy();
           users.delete(name);
           if (behaviour === 'delete-nonjson-2xx') {
             response.writeHead(200, { 'content-type': 'text/plain' });

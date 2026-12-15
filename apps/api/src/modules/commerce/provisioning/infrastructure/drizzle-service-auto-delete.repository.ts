@@ -11,13 +11,17 @@ import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
+import { operationIdFor } from '../../../../infrastructure/crypto/operation-id.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import type { OperationRecord } from '../application/ports.js';
 import type {
   AutoDeleteCandidate,
   AutoDeleteDays,
+  AutoDeleteExecutionFacts,
   AutoDeletePreviewCounts,
   AutoDeleteRepository,
   AutoDeleteRun,
+  AutoDeleteWarningGate,
 } from '../application/service-auto-delete.ports.js';
 
 type Row = Record<string, unknown>;
@@ -49,16 +53,16 @@ function daysOf(cause: SQL, days: AutoDeleteDays): SQL {
  * What keeps a service, over `services s` (spec §3): an open order for it (a draft or one
  * awaiting payment), a payment of such an order not yet decided — PENDING covers a receipt under
  * review — or UNKNOWN, an operation still open on it (a paid renewal waiting, a resume, an
- * operator's terminate), or an open refund request. Only the reads (`SYNC_USAGE`, `RECONCILE`)
+ * operator's terminate), an uncertain mutation, or an active refund request. Only the reads (`SYNC_USAGE`, `RECONCILE`)
  * do not keep it: a background usage read must not hold a deletion off for ever.
  */
-const NOT_BLOCKED = sql.raw(`NOT EXISTS (
+function notBlocked(exceptOperationId: string | null): SQL {
+  return sql`NOT EXISTS (
     SELECT 1 FROM provisioning_operations op
      WHERE op.tenant_id = s.tenant_id AND op.service_id = s.id
-       AND (op.state IN ('PLANNED', 'IN_FLIGHT')
-            OR (op.state = 'UNKNOWN' AND (op.type IN ('ADD_TRAFFIC', 'ADD_TIME')
-                OR (s.is_trial AND s.trial_conversion_order_id IS NULL AND op.type = 'RENEW'))))
-       AND op.type NOT IN ('SYNC_USAGE', 'RECONCILE'))
+       AND op.state IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')
+       AND op.type NOT IN ('SYNC_USAGE', 'RECONCILE')
+       ${exceptOperationId === null ? sql`` : sql`AND op.id <> ${exceptOperationId}`})
   AND NOT EXISTS (
     SELECT 1 FROM service_commercial_actions a
       JOIN orders o ON o.tenant_id = a.tenant_id AND o.id = a.order_id
@@ -69,7 +73,14 @@ const NOT_BLOCKED = sql.raw(`NOT EXISTS (
                           AND p.state IN ('PENDING', 'UNKNOWN'))))
   AND NOT EXISTS (
     SELECT 1 FROM service_refund_requests q
-     WHERE q.tenant_id = s.tenant_id AND q.service_id = s.id AND q.state = 'OPEN')`);
+     WHERE q.tenant_id = s.tenant_id AND q.service_id = s.id AND q.state IN ('OPEN', 'EXECUTING'))`;
+}
+
+/**
+ * The blockers, over `services s`, as the sweep reads them. P0b's execution check reads the same
+ * predicate with the TERMINATE being judged left out, because that operation is itself open.
+ */
+const NOT_BLOCKED = notBlocked(null);
 
 const RUN_COLUMNS = sql.raw(`r.id, r.service_id, r.customer_id, r.panel_id, r.cycle_state,
   r.cycle_since, r.cause, r.days, r.service_label, r.delete_after, r.warned_at, r.state`);
@@ -89,6 +100,78 @@ function runOf(row: Row): AutoDeleteRun {
     warnedAt: row['warned_at'] === null ? null : dateOf(row['warned_at']),
     state: String(row['state']) as AutoDeleteRunState,
   };
+}
+
+/**
+ * P0 (2026-12 Telegram delivery audit) — the warning gate, over `service_auto_delete_runs r`
+ * (`AutoDeleteWarningGate` states the rule).
+ *
+ * A run scheduled without a warning (`warned_at` NULL) passes, as before. A warned run passes
+ * only on its OWN warning row — same tenant, same customer, `subject_id` = the run — in
+ * `DELIVERED`, accepted by Telegram at least the grace period ago. `PENDING`, `FAILED`,
+ * `UNCONFIRMED` and `SUPERSEDED`, and a missing row, all hold the deletion. The tenant and
+ * customer predicates are belt and braces over RLS: a warning given to somebody else, or in
+ * another tenant, never licenses this customer's deletion.
+ */
+function noWarningExplicit(): SQL {
+  return sql`(r.warned_at IS NULL AND (EXISTS (
+    SELECT 1 FROM audit_logs a
+     WHERE a.tenant_id = r.tenant_id AND a.entity_type = 'Service'
+       AND a.entity_id = r.service_id::text AND a.action = 'service.auto_delete.scheduled_without_warning'
+       AND a.actor_type = 'SYSTEM_JOB' AND a.actor_id = 'auto-delete' AND a.result = 'SUCCESS'
+       AND a.after ->> 'runId' = r.id::text AND a.after -> 'warnHours' = '0'::jsonb
+  ) OR EXISTS (
+    SELECT 1 FROM outbox_messages e
+     WHERE e.tenant_id = r.tenant_id AND e.aggregate_type = 'Service'
+       AND e.aggregate_id = r.service_id::text AND e.event_type = 'ServiceAutoDeleteScheduled'
+       AND e.payload ->> 'runId' = r.id::text AND e.payload -> 'warned' = 'false'::jsonb
+  )) AND NOT EXISTS (
+    SELECT 1 FROM customer_notifications w
+     WHERE w.tenant_id = r.tenant_id AND w.kind = 'SERVICE_AUTO_DELETE_WARNING'
+       AND w.subject_id = r.id
+  ))`;
+}
+
+function warningVerified(gate: AutoDeleteWarningGate): SQL {
+  return sql`((${gate.warnHours}::int = 0 AND ${noWarningExplicit()}) OR EXISTS (
+      SELECT 1 FROM customer_notifications w
+       WHERE w.tenant_id = r.tenant_id
+         AND w.kind = 'SERVICE_AUTO_DELETE_WARNING'
+         AND w.subject_id = r.id
+         AND w.customer_id = r.customer_id
+         AND w.state = 'DELIVERED'
+         AND w.resolved_at >= r.warned_at
+         AND w.resolved_at + GREATEST(r.delete_after - r.warned_at,
+                                      make_interval(hours => ${gate.warnHours}::int))
+             <= ${gate.now}))`;
+}
+
+/**
+ * The run link identifies even malformed legacy rows. The immutable request audit and
+ * the planning outbox event independently identify automatic origin if that link is lost.
+ */
+export function automaticDeleteOrigin(
+  tenantId: SQL,
+  op: { readonly id: SQL; readonly serviceId: SQL; readonly operationId: SQL },
+): SQL {
+  return sql`(EXISTS (
+    SELECT 1 FROM service_auto_delete_runs r
+     WHERE r.tenant_id = ${tenantId} AND r.operation_id = ${op.id}
+  ) OR EXISTS (
+    SELECT 1 FROM audit_logs a
+     WHERE a.tenant_id = ${tenantId} AND a.entity_type = 'Service'
+       AND a.entity_id = ${op.serviceId}::text
+       AND a.action = 'service.request_terminate' AND a.result = 'SUCCESS'
+       AND a.actor_type = 'SYSTEM_JOB' AND a.actor_id = 'auto-delete'
+       AND a.after ->> 'operationId' = ${op.operationId}
+       AND a.after ->> 'reason' = 'AUTO_DELETE'
+  ) OR EXISTS (
+    SELECT 1 FROM outbox_messages e
+     WHERE e.tenant_id = ${tenantId} AND e.aggregate_type = 'Service'
+       AND e.aggregate_id = ${op.serviceId}::text
+       AND e.event_type = 'ServiceAutoDeletePlanned'
+       AND e.payload ->> 'operationId' = ${op.id}::text
+  ))`;
 }
 
 /** NEXA-OWNER-BATCH-1 PR-3: the automatic deletion's SQL. */
@@ -138,6 +221,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
     const rows = await this.rows(
       tx,
       sql`SELECT s.id, s.customer_id, s.panel_id, s.state, s.provider_username, c.cause, d.days,
+                 s.state_since::text AS cycle_since,
                  s.state_since + make_interval(days => d.days) AS due_at
             FROM services s
             CROSS JOIN LATERAL (SELECT ${CAUSE} AS cause) c
@@ -159,6 +243,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
       customerId: String(row['customer_id']) as UserId,
       panelId: String(row['panel_id']),
       cycleState: String(row['state']) as 'EXPIRED' | 'SUSPENDED',
+      cycleSince: String(row['cycle_since']),
       cause: String(row['cause']) as AutoDeleteCause,
       days: Number(row['days']),
       serviceLabel: String(row['provider_username']),
@@ -190,7 +275,9 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
                  ${input.warnedAt}, 'SCHEDULED', ${input.now}, ${input.now}
             FROM services s
            WHERE s.tenant_id = ${tenantId} AND s.id = ${c.serviceId}
-             AND s.state = ${c.cycleState} AND s.state_since IS NOT NULL
+             AND s.state = ${c.cycleState} AND s.state_since = ${c.cycleSince}::timestamptz
+             AND s.customer_id = ${c.customerId} AND s.panel_id = ${c.panelId}
+             AND ${CAUSE} = ${c.cause} AND ${NOT_BLOCKED}
           ON CONFLICT (tenant_id, service_id, cycle_since) WHERE state <> 'CANCELLED' DO NOTHING
           RETURNING ${RUN_COLUMNS}`,
     );
@@ -201,13 +288,13 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
   /** The deletable cycles' shared predicate, over `service_auto_delete_runs r`. */
   private deletable(
     tenantId: string,
-    input: { readonly now: Date; readonly days: AutoDeleteDays },
+    input: AutoDeleteWarningGate & { readonly days: AutoDeleteDays },
   ): SQL {
     return sql`FROM service_auto_delete_runs r
             JOIN services s
               ON s.tenant_id = r.tenant_id AND s.id = r.service_id
              AND s.state = r.cycle_state AND s.state_since = r.cycle_since
-             AND s.customer_id = r.customer_id
+             AND s.customer_id = r.customer_id AND s.panel_id = r.panel_id
             CROSS JOIN LATERAL (SELECT ${daysOf(sql.raw('r.cause'), input.days)} AS days) d
            WHERE r.tenant_id = ${tenantId}
              AND r.state = 'SCHEDULED'
@@ -217,12 +304,14 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
              -- Blocked cycles are left out BEFORE the batch is limited (Codex review of #422):
              -- otherwise a blocked run at the head fills the panel's whole allowance on every
              -- pass and starves the rest. \`plan\` still re-checks under its locks.
-             AND ${NOT_BLOCKED}`;
+             AND ${NOT_BLOCKED}
+             -- P0: a warned run only once its warning was accepted and its grace has run.
+             AND ${warningVerified(input)}`;
   }
 
   async deletablePanels(
     scope: TenantContext,
-    input: { readonly now: Date; readonly days: AutoDeleteDays },
+    input: AutoDeleteWarningGate & { readonly days: AutoDeleteDays },
     tx: TransactionScope,
   ): Promise<readonly string[]> {
     const tenantId = requireTenantId(scope);
@@ -243,7 +332,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
 
   async listDeletable(
     scope: TenantContext,
-    input: { readonly now: Date; readonly days: AutoDeleteDays; readonly panelId: string },
+    input: AutoDeleteWarningGate & { readonly days: AutoDeleteDays; readonly panelId: string },
     limit: number,
     tx: TransactionScope,
   ): Promise<readonly AutoDeleteRun[]> {
@@ -266,19 +355,13 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
   async stillDeletable(
     scope: TenantContext,
     runId: string,
+    gate: AutoDeleteWarningGate & { readonly days: AutoDeleteDays },
     tx: TransactionScope,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.rows(
       tx,
-      sql`SELECT 1
-            FROM service_auto_delete_runs r
-            JOIN services s
-              ON s.tenant_id = r.tenant_id AND s.id = r.service_id
-             AND s.state = r.cycle_state AND s.state_since = r.cycle_since
-             AND s.customer_id = r.customer_id
-           WHERE r.tenant_id = ${tenantId} AND r.id = ${runId} AND r.state = 'SCHEDULED'
-           LIMIT 1`,
+      sql`SELECT 1 ${this.deletable(tenantId, gate)} AND r.id = ${runId} LIMIT 1`,
     );
     return rows.length > 0;
   }
@@ -297,6 +380,114 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
              AND state = 'PLANNED' AND planned_at > ${since}`,
     );
     return Number(rows[0]?.['n'] ?? 0);
+  }
+
+  async hasAutomaticOrigin(
+    scope: TenantContext,
+    operation: OperationRecord,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const [row] = await this.rows(
+      tx,
+      sql`SELECT ${automaticDeleteOrigin(sql`${tenantId}::uuid`, {
+        id: sql`${operation.id}::uuid`,
+        serviceId: sql`${operation.serviceId}`,
+        operationId: sql`${operation.operationId}`,
+      })} AS automatic`,
+    );
+    return row?.['automatic'] === true;
+  }
+
+  async hasDispatchTarget(
+    scope: TenantContext,
+    operation: OperationRecord,
+    fingerprint: string,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    if (operation.callStartedAt === null) return false;
+    const tenantId = requireTenantId(scope);
+    const [row] = await this.rows(
+      tx,
+      sql`SELECT EXISTS (
+        SELECT 1 FROM audit_logs a
+         WHERE a.tenant_id = ${tenantId} AND a.entity_type = 'Service'
+           AND a.entity_id = ${operation.serviceId} AND a.action = 'service.auto_delete.dispatch'
+           AND a.actor_type = 'SYSTEM_JOB' AND a.actor_id = 'provisioner' AND a.result = 'SUCCESS'
+           AND a.after ->> 'operationId' = ${operation.id}
+           AND a.after ->> 'callStartedAt' = ${operation.callStartedAt.toISOString()}
+           AND a.after ->> 'targetFingerprint' = ${fingerprint}
+      ) AS matched`,
+    );
+    return row?.['matched'] === true;
+  }
+
+  async executionFacts(
+    scope: TenantContext,
+    operation: OperationRecord,
+    input: { readonly now: Date; readonly days: AutoDeleteDays },
+    tx: TransactionScope,
+  ): Promise<AutoDeleteExecutionFacts | null> {
+    const tenantId = requireTenantId(scope);
+    const rows = await this.rows(
+      tx,
+      sql`SELECT r.id AS run_id, r.state AS run_state, r.customer_id AS run_customer_id,
+                 r.service_id, s.customer_id AS service_customer_id,
+                 (s.panel_id = r.panel_id AND r.panel_id = ${operation.panelId}) AS same_panel,
+                 (s.state = r.cycle_state AND s.state_since = r.cycle_since) AS same_cycle,
+                 (d.days > 0 AND r.delete_after <= ${input.now}
+                   AND r.cycle_since + make_interval(days => d.days) <= ${input.now}) AS due,
+                 (${notBlocked(operation.id)}) AS unblocked,
+                 r.warned_at, r.delete_after, ${noWarningExplicit()} AS no_warning_explicit,
+                 w.state AS warning_state, w.customer_id AS warning_customer_id,
+                 w.resolved_at AS warning_resolved_at
+            FROM service_auto_delete_runs r
+            LEFT JOIN services s ON s.tenant_id = r.tenant_id AND s.id = r.service_id
+            CROSS JOIN LATERAL (SELECT ${daysOf(sql.raw('r.cause'), input.days)} AS days) d
+            LEFT JOIN customer_notifications w
+                   ON w.tenant_id = r.tenant_id AND w.kind = 'SERVICE_AUTO_DELETE_WARNING'
+                  AND w.subject_id = r.id AND w.customer_id = r.customer_id
+           WHERE r.tenant_id = ${tenantId} AND r.operation_id = ${operation.id}
+           LIMIT 2`,
+    );
+    const [row] = rows;
+    if (
+      rows.length !== 1 ||
+      row?.['service_id'] !== operation.serviceId ||
+      row['same_panel'] !== true ||
+      row['service_customer_id'] === null
+    )
+      return null;
+    const runId = String(row['run_id']);
+    if (
+      operation.operationId !==
+      operationIdFor('provider', `${operation.serviceId}:TERMINATE:auto-delete:${runId}`)
+    ) {
+      return null;
+    }
+    const optionalDate = (value: unknown): Date | null =>
+      value === null || value === undefined ? null : dateOf(value);
+    return {
+      runId,
+      runState: String(row['run_state']) as AutoDeleteRunState,
+      runCustomerId: String(row['run_customer_id']),
+      serviceId: String(row['service_id']),
+      serviceCustomerId: String(row['service_customer_id']),
+      sameCycle: row['same_cycle'] === true,
+      due: row['due'] === true,
+      unblocked: row['unblocked'] === true,
+      warnedAt: optionalDate(row['warned_at']),
+      noWarningExplicit: row['no_warning_explicit'] === true,
+      deleteAfter: dateOf(row['delete_after']),
+      warning:
+        row['warning_state'] === null || row['warning_state'] === undefined
+          ? null
+          : {
+              state: String(row['warning_state']),
+              customerId: String(row['warning_customer_id']),
+              resolvedAt: optionalDate(row['warning_resolved_at']),
+            },
+    };
   }
 
   async isBlocked(scope: TenantContext, serviceId: string, tx: TransactionScope): Promise<boolean> {
@@ -358,20 +549,20 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
     },
   ): Promise<AutoDeletePreviewCounts> {
     const tenantId = requireTenantId(scope);
-    /*
-     * The moment each service could be deleted with THESE settings: its due moment, and — for
-     * one not yet scheduled — no sooner than a warning raised now would allow; a scheduled one
-     * keeps its own `delete_after`. Already planned cycles are not counted again.
-     */
+    const eligible = sql`(${NOT_BLOCKED} AND (r.id IS NULL OR (
+      s.customer_id = r.customer_id AND s.panel_id = r.panel_id
+      AND ${warningVerified({ now: input.windowEnd, warnHours: input.warnHours })}
+    )))`;
     const rows = await this.rows(
       undefined,
-      sql`SELECT c.cause, count(*)::int AS n
+      sql`SELECT c.cause, count(*) FILTER (WHERE ${eligible})::int AS n,
+                 count(*) FILTER (WHERE r.id IS NOT NULL AND NOT ${eligible})::int AS held
             FROM services s
             CROSS JOIN LATERAL (SELECT ${CAUSE} AS cause) c
-            CROSS JOIN LATERAL (SELECT ${daysOf(sql.raw('c.cause'), input.days)} AS days) d
             LEFT JOIN service_auto_delete_runs r
               ON r.tenant_id = s.tenant_id AND r.service_id = s.id
              AND r.cycle_since = s.state_since AND r.state <> 'CANCELLED'
+            CROSS JOIN LATERAL (SELECT ${daysOf(sql.raw('COALESCE(r.cause, c.cause)'), input.days)} AS days) d
            WHERE s.tenant_id = ${tenantId}
              AND s.state IN ('EXPIRED', 'SUSPENDED')
              AND s.state_since IS NOT NULL
@@ -382,11 +573,15 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
                    COALESCE(r.delete_after, ${input.now}::timestamptz
                                             + make_interval(hours => ${input.warnHours}::int))
                  ) <= ${input.windowEnd}
-             AND ${NOT_BLOCKED}
            GROUP BY c.cause`,
     );
     const count = (cause: AutoDeleteCause): number =>
       Number(rows.find((row) => row['cause'] === cause)?.['n'] ?? 0);
-    return { traffic: count('TRAFFIC'), time: count('TIME'), suspended: count('SUSPENDED') };
+    return {
+      traffic: count('TRAFFIC'),
+      time: count('TIME'),
+      suspended: count('SUSPENDED'),
+      held: rows.reduce((total, row) => total + Number(row['held']), 0),
+    };
   }
 }

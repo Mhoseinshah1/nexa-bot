@@ -62,6 +62,7 @@ const EXPECTED: Readonly<Record<string, OpsLogTopicCategory>> = {
   'provisioning.legacy_usage_sync_restored': 'SERVICES',
   'provisioning.authentication_deferred': 'SERVICES',
   'service.panel_account_missing': 'SERVICES',
+  'service.auto_delete_held': 'SERVICES',
   'service.panel_account_found': 'SERVICES',
   'panel.health.': 'PANELS',
   'panel.capacity.full': 'PANELS',

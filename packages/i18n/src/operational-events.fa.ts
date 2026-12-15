@@ -150,6 +150,7 @@ export const OPERATIONAL_EVENT_LABELS_FA: Readonly<Record<string, string>> = {
   'request.invalid': 'درخواست نامعتبر رد شد',
   'service.panel_account_found': 'حساب سرویس دوباره در پنل پیدا شد',
   'service.panel_account_missing': 'حساب سرویس در پنل پیدا نشد',
+  'service.auto_delete_held': 'حذف خودکار سرویس نگه داشته شد',
   'settings.stored_value_invalid': 'مقدار ذخیره‌شدهٔ یک تنظیم نامعتبر است',
   'settings.stored_value_valid': 'مقدار تنظیم دوباره معتبر است',
   'secrets.read_failed': 'یک رمز ذخیره‌شده قابل خواندن نیست',
