@@ -116,7 +116,8 @@ describe('the customer notification lane', () => {
     options: {
       readonly stillHolds?: boolean;
       readonly active?: boolean;
-      readonly failBroadcastHold?: boolean;
+      readonly broadcastHoldError?: Error;
+      readonly logError?: (context: Record<string, unknown>, message: string) => void;
       /** Roadmap E6: wire the tracking-code reader production wires. */
       readonly references?: boolean;
       readonly editGatewayTerminal?: (paymentId: string) => Promise<GatewayTerminalEdit | null>;
@@ -141,7 +142,7 @@ describe('the customer notification lane', () => {
       rejectionReasons: new DrizzlePaymentRepository(ctx.container.database.db),
       notifications: repo,
       holdBroadcasts: (scope, botId, retryAfterMs, at) => {
-        if (options.failBroadcastHold) throw new Error('test: hold did not commit');
+        if (options.broadcastHoldError !== undefined) throw options.broadcastHoldError;
         return ctx.container.uow.run(scope, (tx) =>
           broadcasts.holdBot(scope, botId, new Date(at.getTime() + retryAfterMs), at, tx),
         );
@@ -197,7 +198,7 @@ describe('the customer notification lane', () => {
       uow: ctx.container.uow,
       clock: ctx.container.clock,
       scopeIsActive: async () => options.active ?? true,
-      logger: { info: () => {}, error: () => {} },
+      logger: { info: () => {}, error: options.logError ?? (() => {}) },
     });
   }
 
@@ -553,12 +554,29 @@ describe('the customer notification lane', () => {
     const id = await customer(tenantA, '5104');
     await enqueue(tenantA, id, 'PAYMENT_EXPIRED', ctx.container.ids.uuid());
     outcomes = [{ outcome: 'RATE_LIMITED', retryAfterMs: 30_000 }];
-    expect(await sweep(lane({ failBroadcastHold: true }))).toMatchObject({ rateLimited: 1 });
+    const privateValue = 'SYNTHETIC_PRIVATE_DATABASE_VALUE';
+    const failure = new Error(`query supplied ${privateValue}`, {
+      cause: Object.assign(new Error(`lock details include ${privateValue}`), { code: '55P03' }),
+    });
+    const logError = vi.fn<(context: Record<string, unknown>, message: string) => void>();
+    expect(await sweep(lane({ broadcastHoldError: failure, logError }))).toMatchObject({
+      rateLimited: 1,
+    });
     expect((await rows(tenantA))[0]).toMatchObject({
       state: 'PENDING',
       attempts: 0,
       send_started_at: null,
     });
+    expect(logError).toHaveBeenCalledWith(
+      { botInstanceId: BOT_A, err: expect.any(Error) },
+      'Telegram rate limit could not be shared with broadcasts',
+    );
+    const diagnostic = logError.mock.calls[0]?.[0]['err'] as Error;
+    expect(diagnostic.message).toBe('database.lock_unavailable');
+    expect(diagnostic.stack).toContain('customer-notifications.test.ts');
+    expect((diagnostic.cause as Error).message).toBe('database.lock_unavailable');
+    expect(diagnostic.stack).not.toContain(privateValue);
+    expect((diagnostic.cause as Error).stack).not.toContain(privateValue);
   });
 
   it('shares an observed 429 even if writing the notification deferral fails', async () => {

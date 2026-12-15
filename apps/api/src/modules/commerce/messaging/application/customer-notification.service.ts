@@ -22,7 +22,9 @@ import {
   type UserId,
   type UnitOfWork,
 } from '@nexa/contracts';
+import { databaseFailureKind } from '../../../../infrastructure/logging/database-failure.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import { diagnosticError } from '../../../../infrastructure/redaction.js';
 import type {
   CustomerButton,
   CustomerMessenger,
@@ -1956,7 +1958,10 @@ export class CustomerNotificationService {
           } catch (error) {
             this.deps.logger.error(
               {
-                error: error instanceof Error ? error.name : 'unknown',
+                err: diagnosticError(
+                  error,
+                  (cause) => databaseFailureKind(cause) ?? 'database.hold_write_failed',
+                ),
                 botInstanceId: row.botInstanceId,
               },
               'Telegram rate limit could not be shared with broadcasts',
