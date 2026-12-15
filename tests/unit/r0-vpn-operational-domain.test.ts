@@ -32,6 +32,15 @@ describe('R0 VPN operational SQL', () => {
     }
   });
 
+  it('scopes table sources interpolated into the reporting trends', () => {
+    const source = readFileSync(
+      new URL('reporting/infrastructure/drizzle-reporting.repository.ts', commerce),
+      'utf8',
+    );
+    expect(source).not.toMatch(/from: sql`(?:orders|payments)\b/u);
+    expect(source).toContain("from: sql`(SELECT * FROM orders WHERE business_domain = 'VPN') o");
+  });
+
   it.each([
     ['drizzle-payment-attention.reader.ts', 'payments'],
     ['drizzle-payment-timeline.reader.ts', 'payments'],

@@ -225,21 +225,21 @@ export class DrizzleReportingRepository implements ReportingRepository {
           return {
             ts: sql`o.settled_at`,
             value: sql`sum(o.total_amount)`,
-            from: sql`orders o WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
+            from: sql`(SELECT * FROM orders WHERE business_domain = 'VPN') o WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
               AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)}) AND o.currency = ${currency ?? ''}`,
           };
         case 'SALES':
           return {
             ts: sql`o.settled_at`,
             value: sql`count(*)`,
-            from: sql`orders o WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
+            from: sql`(SELECT * FROM orders WHERE business_domain = 'VPN') o WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
               AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})`,
           };
         case 'RENEWALS':
           return {
             ts: sql`o.settled_at`,
             value: sql`count(*)`,
-            from: sql`orders o WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
+            from: sql`(SELECT * FROM orders WHERE business_domain = 'VPN') o WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
               AND ${saleOrigin} AND o.purpose = 'RENEW'`,
           };
         case 'NEW_USERS':
