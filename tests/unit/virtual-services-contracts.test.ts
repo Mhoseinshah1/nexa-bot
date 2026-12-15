@@ -32,12 +32,14 @@ describe('Virtual Services R0 contracts', () => {
     expect(commercialOrderDomainMatchesPurpose({ purpose: 'NEW_SERVICE' })).toBe(true);
     expect(commercialOrderDomainMatchesPurpose({ purpose: 'DIGITAL_PRODUCT' })).toBe(false);
     expect(
-      commercialOrderDomainMatchesPurpose({ businessDomain: 'DIGITAL', purpose: 'DIGITAL_PRODUCT' }),
+      commercialOrderDomainMatchesPurpose({
+        businessDomain: 'DIGITAL',
+        purpose: 'DIGITAL_PRODUCT',
+      }),
     ).toBe(true);
     expect(
       commercialOrderDomainMatchesPurpose({ businessDomain: 'DIGITAL', purpose: 'NEW_SERVICE' }),
     ).toBe(false);
-
 
     expect(orderPurposeSchema.parse('NEW_SERVICE')).toBe('NEW_SERVICE');
     expect(orderPurposeCreatesNewService('NEW_SERVICE')).toBe(true);
