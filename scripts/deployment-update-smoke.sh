@@ -813,3 +813,9 @@ step "update again, to prove the installation is not stuck"
 pass "the installation updates again after a rollback"
 
 printf '\n\033[32mUpdate, failed-health back-out and rollback all behave.\033[0m\n'
+
+# The rehearsal branch also proves the transition from the official v1.8.1 image.
+cleanup
+trap - EXIT
+exec env -i PATH="$PATH" HOME="$HOME" NEXA_CI_BUILDX="${NEXA_CI_BUILDX:-}" \
+  bash "$REPO/scripts/session-zero-hosted-rehearsal.sh"
