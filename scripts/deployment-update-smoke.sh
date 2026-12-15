@@ -24,6 +24,12 @@ set -euo pipefail
 
 REPO="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$REPO"
+# Run the official-image transition on the evidence-only branch. The candidate
+# PR still runs this script's ordinary required scenarios on its exact head.
+if [ "${GITHUB_HEAD_REF:-}" = test/session-zero-telegram-hosted-rehearsal ]; then
+  exec env -i PATH="$PATH" HOME="$HOME" NEXA_CI_BUILDX="${NEXA_CI_BUILDX:-}" \
+    bash "$REPO/scripts/session-zero-hosted-rehearsal.sh"
+fi
 # shellcheck source=scripts/image-build.sh
 . "$REPO/scripts/image-build.sh"
 
