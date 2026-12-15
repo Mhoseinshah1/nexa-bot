@@ -90,6 +90,23 @@ describe('R0 business-domain migration', () => {
   }
 
   it('keeps old VPN writes and wallet top-ups working and refuses digital inserts in R0', async () => {
+    // runMigrations validates CHECKs and the domain FK after the DDL transaction.
+    const expectedConstraints = [
+      'orders_business_domain_check',
+      'orders_business_domain_purpose_check',
+      'payments_business_domain_check',
+      'payments_digital_order_required_check',
+      'payments_order_business_domain_fk',
+    ];
+    const constraints = await db.query(
+      `SELECT conname, convalidated FROM pg_catalog.pg_constraint
+       WHERE conname = ANY($1::text[]) ORDER BY conname`,
+      [expectedConstraints],
+    );
+    expect(constraints.rows).toEqual(
+      expectedConstraints.map((conname) => ({ conname, convalidated: true })),
+    );
+
     const vpn = (await order('NEW_SERVICE')).rows[0];
     expect(vpn.business_domain).toBe('VPN');
     expect((await payment(vpn.id)).rows[0].business_domain).toBe('VPN');

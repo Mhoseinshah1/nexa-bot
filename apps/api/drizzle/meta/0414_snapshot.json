@@ -1,5 +1,5 @@
 {
-  "id": "bfac3373-4432-4666-88fb-355ce8391b85",
+  "id": "f44a031f-d82c-4853-87ac-ce744a527b47",
   "prevId": "8a66eb51-baae-4d13-80ef-0ca817d8bfe8",
   "version": "7",
   "dialect": "postgresql",
@@ -12926,33 +12926,6 @@
           "method": "btree",
           "with": {}
         },
-        "orders_tenant_domain_cursor_idx": {
-          "name": "orders_tenant_domain_cursor_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "business_domain",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "orders_tenant_created_idx": {
           "name": "orders_tenant_created_idx",
           "columns": [
@@ -14541,33 +14514,6 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "payments_tenant_domain_cursor_idx": {
-          "name": "payments_tenant_domain_cursor_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "business_domain",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}

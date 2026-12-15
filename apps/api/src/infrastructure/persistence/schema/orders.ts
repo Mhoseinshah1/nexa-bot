@@ -465,7 +465,6 @@ export const orders = pgTable(
       foreignColumns: [products.tenantId, products.id],
       name: 'orders_product_fk',
     }),
-    index('orders_tenant_domain_cursor_idx').on(table.tenantId, table.businessDomain, table.id),
     index('orders_tenant_created_idx').on(table.tenantId, table.createdAt, table.id),
     index('orders_tenant_state_idx').on(table.tenantId, table.state),
     index('orders_customer_created_idx').on(table.customerId, table.createdAt, table.id),

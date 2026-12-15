@@ -247,7 +247,6 @@ export const payments = pgTable(
       name: 'payments_order_business_domain_fk',
     }),
     uniqueIndex('payments_tenant_reference_key').on(table.tenantId, table.reference),
-    index('payments_tenant_domain_cursor_idx').on(table.tenantId, table.businessDomain, table.id),
     index('payments_tenant_created_idx').on(table.tenantId, table.createdAt, table.id),
     index('payments_tenant_state_idx').on(table.tenantId, table.state),
     index('payments_customer_created_idx').on(table.customerId, table.createdAt, table.id),

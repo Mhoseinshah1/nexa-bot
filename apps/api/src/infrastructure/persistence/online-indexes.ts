@@ -43,6 +43,15 @@ export interface OnlineIndex {
 
 export const ONLINE_INDEXES: readonly OnlineIndex[] = [
   {
+    // R0: keep the header's tenant/domain keyset and its empty DIGITAL page bounded.
+    name: 'orders_tenant_domain_cursor_idx',
+    definition: 'ON "orders" USING btree ("tenant_id","business_domain","id")',
+  },
+  {
+    name: 'payments_tenant_domain_cursor_idx',
+    definition: 'ON "payments" USING btree ("tenant_id","business_domain","id")',
+  },
+  {
     name: 'support_knowledge_articles_title_lookup_idx',
     definition: `ON "support_knowledge_articles" USING gin (to_tsvector('simple'::regconfig, "title")) WHERE state = 'APPROVED' AND enabled`,
   },

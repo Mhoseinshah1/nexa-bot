@@ -18,6 +18,11 @@ const constraints = [
   ['support_ai_budget_periods', 'support_ai_budget_periods_scope_check'],
   ['business_conversation_escalations', 'business_conversation_escalations_quality_label_check'],
   ['support_ai_ticket_jobs', 'support_ai_ticket_jobs_quality_label_check'],
+  ['orders', 'orders_business_domain_check'],
+  ['orders', 'orders_business_domain_purpose_check'],
+  ['payments', 'payments_business_domain_check'],
+  ['payments', 'payments_digital_order_required_check'],
+  ['payments', 'payments_order_business_domain_fk'],
 ] as const;
 
 /** Validate after the migration commits and releases its stronger DDL locks. */

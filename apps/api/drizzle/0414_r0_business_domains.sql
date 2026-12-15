@@ -1,6 +1,6 @@
 -- Existing writers omit business_domain and retain VPN. R0 leaves orders_purpose_check intact.
--- The migrator runs in a transaction; NOT VALID and VALIDATE make the validation
--- explicit but do not release an earlier DDL lock before the transaction commits.
+-- The NOT VALID constraints protect new rows immediately. The online registry
+-- validates historical rows only after the migration releases its stronger locks.
 ALTER TABLE "orders" ADD COLUMN "business_domain" text DEFAULT 'VPN' NOT NULL;--> statement-breakpoint
 ALTER TABLE "payments" ADD COLUMN "business_domain" text DEFAULT 'VPN' NOT NULL;--> statement-breakpoint
 ALTER TABLE "orders" ADD CONSTRAINT "orders_tenant_id_domain_key" UNIQUE("tenant_id","id","business_domain");--> statement-breakpoint
@@ -9,14 +9,6 @@ ALTER TABLE "orders" ADD CONSTRAINT "orders_business_domain_purpose_check" CHECK
 ALTER TABLE "payments" ADD CONSTRAINT "payments_business_domain_check" CHECK (business_domain IN ('VPN', 'DIGITAL')) NOT VALID;--> statement-breakpoint
 ALTER TABLE "payments" ADD CONSTRAINT "payments_digital_order_required_check" CHECK (business_domain <> 'DIGITAL' OR order_id IS NOT NULL) NOT VALID;--> statement-breakpoint
 ALTER TABLE "payments" ADD CONSTRAINT "payments_order_business_domain_fk" FOREIGN KEY ("tenant_id","order_id","business_domain") REFERENCES "public"."orders"("tenant_id","id","business_domain") ON DELETE no action ON UPDATE no action NOT VALID;--> statement-breakpoint
-ALTER TABLE "orders" VALIDATE CONSTRAINT "orders_business_domain_check";--> statement-breakpoint
-ALTER TABLE "orders" VALIDATE CONSTRAINT "orders_business_domain_purpose_check";--> statement-breakpoint
-ALTER TABLE "payments" VALIDATE CONSTRAINT "payments_business_domain_check";--> statement-breakpoint
-ALTER TABLE "payments" VALIDATE CONSTRAINT "payments_digital_order_required_check";--> statement-breakpoint
-ALTER TABLE "payments" VALIDATE CONSTRAINT "payments_order_business_domain_fk";
---> statement-breakpoint
-CREATE INDEX "orders_tenant_domain_cursor_idx" ON "orders" USING btree ("tenant_id","business_domain","id");--> statement-breakpoint
-CREATE INDEX "payments_tenant_domain_cursor_idx" ON "payments" USING btree ("tenant_id","business_domain","id");--> statement-breakpoint
 -- Domain is part of the order/payment identity. A later update must not turn a
 -- previously valid VPN reference or wallet entry into a cross-domain one.
 CREATE FUNCTION nexa_preserve_business_domain() RETURNS trigger
