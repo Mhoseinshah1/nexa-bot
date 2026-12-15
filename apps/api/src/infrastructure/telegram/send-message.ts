@@ -2,6 +2,10 @@ import { TELEGRAM_CAPTION_MAX } from '../../modules/commerce/messaging/applicati
 import type { TelegramChatMenuButton } from '@nexa/contracts';
 import { assertOutsideTransaction } from '../transaction-boundary.js';
 import { encodeMultipart, encodeMultipartFiles, type MultipartFilePart } from './multipart.js';
+import {
+  observeTelegramTransportFailure,
+  type TelegramTransportObservation,
+} from './transport-observation.js';
 
 /*
  * The caption bound is DECLARED beside the message bound in the messaging application
@@ -56,6 +60,7 @@ export type TelegramSendOutcome =
       readonly errorCode: string;
       readonly errorMessage: string;
       readonly retryAfterMs?: number;
+      readonly transportObservation?: TelegramTransportObservation;
       /**
        * PR #238 review N5: set only with `telegram.unreadable_response` when the 2xx body DID
        * parse as JSON and is not a Bot API answer (no `ok`). Still unknown for a send; a
@@ -257,6 +262,8 @@ type TelegramCallOutcome =
 
 async function telegramCall(request: TelegramRequest): Promise<TelegramCallOutcome> {
   const controller = new AbortController();
+  const startedAt = performance.now();
+  let stage: TelegramTransportObservation['stage'] = 'PREPARE';
   const timer = setTimeout(() => controller.abort(), request.timeoutMs);
   try {
     /*
@@ -273,6 +280,7 @@ async function telegramCall(request: TelegramRequest): Promise<TelegramCallOutco
           ? encodeMultipartFiles(request.multipart.fields, request.multipart.files)
           : encodeMultipart(request.multipart.fields, request.multipart.file)
         : { contentType: 'application/json', body: JSON.stringify(request.body) };
+    stage = 'BEFORE_RESPONSE_HEADERS';
     const response = await fetch(
       `${request.apiBaseUrl}/bot${request.token}/${request.method ?? 'sendMessage'}`,
       {
@@ -293,9 +301,16 @@ async function telegramCall(request: TelegramRequest): Promise<TelegramCallOutco
       // `unknown`: read only through `telegramRetryAfterMs`, which decides whether it is a wait.
       parameters?: { retry_after?: unknown };
     } | null;
+    let bodyFailure: TelegramTransportObservation | undefined;
     try {
       payload = (await response.json()) as typeof payload;
-    } catch {
+    } catch (error: unknown) {
+      bodyFailure = observeTelegramTransportFailure(
+        error,
+        'RESPONSE_BODY',
+        performance.now() - startedAt,
+        controller.signal.aborted,
+      );
       payload = null;
     }
 
@@ -317,6 +332,7 @@ async function telegramCall(request: TelegramRequest): Promise<TelegramCallOutco
       return {
         outcome: 'FAILED_RETRYABLE',
         errorCode: 'telegram.unreadable_response',
+        ...(bodyFailure === undefined ? {} : { transportObservation: bodyFailure }),
         ...(payload === null
           ? { errorMessage: `HTTP ${response.status} with a body that could not be parsed.` }
           : {
@@ -357,7 +373,15 @@ async function telegramCall(request: TelegramRequest): Promise<TelegramCallOutco
     return {
       outcome: 'FAILED_RETRYABLE',
       errorCode: 'telegram.unreachable',
-      errorMessage: error instanceof Error ? error.message : String(error),
+      errorMessage: controller.signal.aborted
+        ? 'The Telegram request was aborted.'
+        : 'Telegram transport could not complete the request.',
+      transportObservation: observeTelegramTransportFailure(
+        error,
+        stage,
+        performance.now() - startedAt,
+        controller.signal.aborted,
+      ),
     };
   } finally {
     clearTimeout(timer);

@@ -386,6 +386,7 @@ export const TELEGRAM_TOKEN_REJECTED_CODES: readonly string[] = [
 interface ClassifiedOutcome {
   readonly sent: CustomerSendResult;
   readonly errorCode: string | null;
+  readonly transportObservation?: Readonly<Record<string, unknown>>;
 }
 
 /** Match explicit private-chat refusals. An ambiguous 403 can still be a bot failure. */
@@ -879,6 +880,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
           ? 'TOKEN_REJECTED'
           : 'REFUSED',
       worst.errorCode,
+      worst.transportObservation,
     );
     return worst.sent;
   }
@@ -922,6 +924,9 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         ...(isUnavailableRecipient(result) ? { reason: 'RECIPIENT_UNAVAILABLE' } : {}),
       },
       errorCode: result.errorCode,
+      ...(result.outcome === 'FAILED_RETRYABLE' && result.transportObservation !== undefined
+        ? { transportObservation: { ...result.transportObservation } }
+        : {}),
     };
   }
 
@@ -1285,6 +1290,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     message: CustomerMessage,
     reason: SendFailureReason,
     errorCode: string | null,
+    transportObservation?: Readonly<Record<string, unknown>>,
   ): Promise<void> {
     await this.bestEffort(
       'record the send-failure condition',
@@ -1308,6 +1314,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
               ? {}
               : { notificationKind: notificationKindOf(message.templateKey) }),
             reason,
+            ...(transportObservation === undefined ? {} : { transportObservation }),
             ...(errorCode === null ? {} : { errorCode }),
           },
         }),

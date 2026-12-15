@@ -28,7 +28,35 @@ export type ChannelMembershipAnswer =
   | { readonly kind: 'MEMBER' }
   | { readonly kind: 'NOT_MEMBER' }
   /** Telegram could not say. `code` is its error code, for the operator; never a verdict. */
-  | { readonly kind: 'UNKNOWN'; readonly code: string };
+  | {
+      readonly kind: 'UNKNOWN';
+      readonly code: string;
+      readonly observation?: Readonly<Record<string, unknown>>;
+    };
+
+/** Groups an unavailable read for triage without drawing an access verdict. */
+function membershipFailureCategory(
+  code: string,
+): 'ACCESS_OR_CONFIGURATION' | 'TRANSIENT' | 'UNCLASSIFIED' {
+  if (
+    code === 'nexa.bot_token_unavailable' ||
+    code === 'telegram.rejected.400' ||
+    code === 'telegram.rejected.401' ||
+    code === 'telegram.rejected.403' ||
+    code === 'telegram.rejected.404'
+  ) {
+    return 'ACCESS_OR_CONFIGURATION';
+  }
+  if (
+    code === 'telegram.unreachable' ||
+    code === 'telegram.rate_limited' ||
+    code === 'telegram.unreadable_response' ||
+    /^telegram\.server_error\.5[0-9]{2}$/.test(code)
+  ) {
+    return 'TRANSIENT';
+  }
+  return 'UNCLASSIFIED';
+}
 
 /**
  * Telegram's `ChatMember.status` as a membership answer (audit §2.2, brief B2).
@@ -143,7 +171,13 @@ export class ChannelMembershipService {
     const unknown = required.flatMap((channel, index) => {
       const answer = checks[index]?.answer;
       return answer?.kind === 'UNKNOWN'
-        ? [{ channel: telegramChannelIdentity(channel), reason: answer.code }]
+        ? [
+            {
+              channel: telegramChannelIdentity(channel),
+              reason: answer.code,
+              ...(answer.observation === undefined ? {} : { observation: answer.observation }),
+            },
+          ]
         : [];
     });
     if (unknown.length > 0) {
@@ -228,7 +262,11 @@ export class ChannelMembershipService {
   private async unavailable(
     scope: TenantContext,
     botInstanceId: string,
-    unknown: readonly { readonly channel: string; readonly reason: string }[],
+    unknown: readonly {
+      readonly channel: string;
+      readonly reason: string;
+      readonly observation?: Readonly<Record<string, unknown>>;
+    }[],
     nowMs: number,
   ) {
     const key = `${scope.tenantId}:${botInstanceId}`;
@@ -238,8 +276,12 @@ export class ChannelMembershipService {
     this.outageRecordedHere.add(key);
     const channels = unknown.map((item) => item.channel);
     const reasons = unknown.map((item) => item.reason);
+    const categories = [...new Set(reasons.map(membershipFailureCategory))];
+    const transportObservations = unknown.flatMap(({ observation }) =>
+      observation === undefined ? [] : [observation],
+    );
     this.deps.logger.warn(
-      { botInstanceId, channels, reasons },
+      { tenantId: scope.tenantId, botInstanceId, reasons, categories, transportObservations },
       'channel membership could not be checked; failing open',
     );
     await this.recordQuietly(scope, {
@@ -248,7 +290,7 @@ export class ChannelMembershipService {
       message:
         'The bot could not check membership of a required channel; the channel is not being ' +
         'enforced. Make the bot an administrator of the channel, and check its id or handle.',
-      context: { botInstanceId, channels, reasons },
+      context: { botInstanceId, channels, reasons, categories, transportObservations },
       dedupeKey: unavailableKey(botInstanceId),
     });
   }
