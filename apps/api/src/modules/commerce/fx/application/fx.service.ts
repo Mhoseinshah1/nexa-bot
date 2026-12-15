@@ -836,7 +836,7 @@ export class FxService {
       source: row.quote.source,
       sourceAt: row.quote.sourceAt,
       fetchedAt: row.quote.fetchedAt,
-      ageSeconds: age,
+      ageSeconds: Math.floor(age),
       state,
       quoteId: row.quote.quoteId,
       policyVersion: row.quote.policyVersion,
@@ -896,8 +896,9 @@ export class FxService {
   }
 }
 
-export function ageSeconds(fetchedAt: Date, now: Date): number {
-  return Math.max(0, Math.floor((now.getTime() - fetchedAt.getTime()) / 1_000));
+function ageSeconds(fetchedAt: Date, now: Date): number {
+  // Policy checks use the full elapsed time. The public quote still shows whole seconds.
+  return Math.max(0, (now.getTime() - fetchedAt.getTime()) / 1_000);
 }
 
 export function pairKey(pair: FxPair): string {
