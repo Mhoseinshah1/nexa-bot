@@ -1041,18 +1041,26 @@ describe('Round 6: sources that agree, switches, single-source mode and the stal
     expect(status.settings).toMatchObject({ minAgreeingSources: 2, acceptSingleSource: false });
   });
 
-  it('the stale window: the last stored rate prices for the window and not a second longer', async () => {
-    const w = world({ settings: { 'fx.max_stale_seconds': 21_600 } });
+  it('honors the fresh and stale boundaries to the millisecond when pricing', async () => {
+    const w = world({ settings: { 'fx.fresh_ttl_seconds': 60, 'fx.max_stale_seconds': 21_600 } });
     await w.service.refreshIfDue(scope, 'USDT');
-    const at = (seconds: number) => new Date(T0 + seconds * 1_000);
-    expect(await w.service.quoteFor(scope, 'USDT', at(21_600))).toMatchObject({
+    const at = (milliseconds: number) => new Date(T0 + milliseconds);
+    expect(await w.service.quoteFor(scope, 'USDT', at(60_000))).toMatchObject({
+      kind: 'QUOTE',
+      quote: { state: 'FRESH', ageSeconds: 60 },
+    });
+    expect(await w.service.quoteFor(scope, 'USDT', at(60_001))).toMatchObject({
+      kind: 'QUOTE',
+      quote: { state: 'STALE_ALLOWED', ageSeconds: 60 },
+    });
+    expect(await w.service.quoteFor(scope, 'USDT', at(21_600_000))).toMatchObject({
       kind: 'QUOTE',
       quote: { state: 'STALE_ALLOWED', ageSeconds: 21_600 },
     });
-    const past = await w.service.quoteFor(scope, 'USDT', at(21_601));
+    const past = await w.service.quoteFor(scope, 'USDT', at(21_600_001));
     expect(past).toMatchObject({ kind: 'UNAVAILABLE', reason: 'TOO_STALE' });
     // The age is still shown to the operator, and no rate is invented.
-    expect(past.kind === 'UNAVAILABLE' && past.stale?.ageSeconds).toBe(21_601);
+    expect(past.kind === 'UNAVAILABLE' && past.stale?.ageSeconds).toBe(21_600);
   });
 
   it('the registry default for that window is six hours', () => {

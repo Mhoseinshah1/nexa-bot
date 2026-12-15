@@ -291,6 +291,7 @@ describe('the Bots page', () => {
               expectedUrl: 'https://bot.example.test/telegram/webhook/a1',
               matchesExpected: false,
             },
+            requiredChannels: [{ channel: '@required_channel', outcome: 'NOT_ADMINISTRATOR' }],
             verdict: { readyToReceive: false, problems: ['WEBHOOK_ELSEWHERE'] },
           },
         },
@@ -308,6 +309,8 @@ describe('the Bots page', () => {
     ).toBeInTheDocument();
     expect(within(result).getByText('با نشانی این نصب یکی نیست')).toBeInTheDocument();
     expect(within(result).getByText('ربات هنوز آمادهٔ دریافت پیام نیست:')).toBeInTheDocument();
+    expect(within(result).getByText('@required_channel')).toBeInTheDocument();
+    expect(within(result).getByText(t('web.bot_channel_check_not_admin'))).toBeInTheDocument();
     expect(result.textContent).toContain('تلگرام پیام‌ها را به نشانی دیگری می‌فرستد');
     expect(result.textContent).toContain('12');
   });

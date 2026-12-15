@@ -268,6 +268,21 @@ export const replaceBotTokenRequestSchema = z.object({
 });
 export type ReplaceBotTokenRequest = z.infer<typeof replaceBotTokenRequestSchema>;
 
+export const BOT_CHANNEL_CHECK_OUTCOMES = [
+  'ADMINISTRATOR',
+  'NOT_ADMINISTRATOR',
+  'ACCESS_OR_CONFIGURATION',
+  'UNAVAILABLE',
+  'RATE_LIMITED',
+  'DEFERRED',
+] as const;
+
+export const botChannelCheckSchema = z.object({
+  channel: z.string(),
+  outcome: z.enum(BOT_CHANNEL_CHECK_OUTCOMES),
+});
+export type BotChannelCheck = z.infer<typeof botChannelCheckSchema>;
+
 export const botDiagnosticSchema = z.object({
   botInstanceId: z.string(),
   checkedAt: isoInstant,
@@ -303,6 +318,9 @@ export const botDiagnosticSchema = z.object({
     /** Whether Telegram's URL is EXACTLY `expectedUrl`. Null when either is unknown. */
     matchesExpected: z.boolean().nullable(),
   }),
+  /** A separate, read-only capability check for each mandatory channel. */
+  requiredChannels: z.array(botChannelCheckSchema).optional(),
+  requiredChannelsUnavailable: z.literal(true).optional(),
   /** R4 — the one answer to "can this bot receive an update right now". */
   verdict: z.object({
     readyToReceive: z.boolean(),

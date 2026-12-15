@@ -11,6 +11,7 @@ import {
   type AuditWriter,
   type BotCommandSyncResult,
   type BotDiagnostic,
+  type BotChannelCheck,
   type BotInstallationView,
   type BotInstanceId,
   type BotInstanceView,
@@ -143,6 +144,11 @@ function telegramReasonOf(detail: string, token: string): string {
 export interface BotManagementServiceDeps {
   readonly repository: BotManagementRepository;
   readonly telegram: BotManagementTelegram;
+  readonly channelReadiness?: (
+    scope: TenantContext,
+    token: string,
+    botTelegramId: string,
+  ) => Promise<readonly BotChannelCheck[]>;
   /** Round P: the desired command menu's digest, for the view's `commandMenu` state. */
   readonly commandMenu: Pick<CommandMenu, 'desiredFor'>;
   /**
@@ -1094,13 +1100,28 @@ export class BotManagementService {
     const probe = await this.deps.telegram.identify(token);
     const webhook =
       probe.outcome === 'IDENTIFIED' ? await this.deps.telegram.readWebhook(token) : null;
-    return this.diagnosticOf(
+    const diagnostic = this.diagnosticOf(
       record,
       checkedAt,
       probe,
       webhook,
       expectedWebhookUrl(record.webhookUrl, botId),
     );
+    if (
+      probe.outcome !== 'IDENTIFIED' ||
+      !probe.isBot ||
+      probe.botId !== record.telegramBotId ||
+      record.tenant.status !== 'ACTIVE' ||
+      this.deps.channelReadiness === undefined
+    ) {
+      return diagnostic;
+    }
+    try {
+      const requiredChannels = await this.deps.channelReadiness(scope, token, probe.botId);
+      return { ...diagnostic, requiredChannels: [...requiredChannels] };
+    } catch {
+      return { ...diagnostic, requiredChannelsUnavailable: true };
+    }
   }
 
   /**
