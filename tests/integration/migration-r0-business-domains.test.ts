@@ -66,7 +66,7 @@ describe('R0 business-domain migration', () => {
     return await db.query(
       `INSERT INTO payments (id, tenant_id, customer_id, order_id, method, amount,
           currency, reference, expires_at, gateway_provider${businessDomain === undefined ? '' : ', business_domain'})
-       VALUES ($1, $2, $3, $4, 'MANUAL_TRANSFER', 100000, 'IRT', $1::text,
+       VALUES ($1, $2, $3, $4, 'MANUAL_TRANSFER', 100000, 'IRT', $1::uuid::text,
           now() + interval '1 hour', 'MANUAL_TRANSFER'${businessDomain === undefined ? '' : ', $5'})
        RETURNING id, business_domain`,
       [
@@ -145,7 +145,7 @@ describe('R0 business-domain migration', () => {
           db.query(
             `INSERT INTO wallet_entries (id, tenant_id, customer_id, direction, reason, amount,
               currency, reference, payment_id)
-           VALUES ($1, $2, $3, 'CREDIT', $4, 100, 'IRT', $1::text, $5)`,
+           VALUES ($1, $2, $3, 'CREDIT', $4, 100, 'IRT', $1::uuid::text, $5)`,
             [randomUUID(), tenantId, customerId, reason, digitalPayment.id],
           ),
         '23514',
