@@ -13,7 +13,7 @@ import type {
   ProviderTarget,
   ProviderUsage,
 } from '@nexa/contracts';
-import { RICKPANEL_USAGE, readRecordUsage } from './provider-numbers.js';
+import { RICKPANEL_USAGE, readRecordUsage, type RecordUsageOptions } from './provider-numbers.js';
 import {
   TOKEN_PATH,
   USER_PATH,
@@ -333,7 +333,10 @@ export function inventoryIndex(
   return { panelId, usernames };
 }
 
-function accountFrom(record: Record<string, unknown>): RickpanelInventoryAccount | null {
+function accountFrom(
+  record: Record<string, unknown>,
+  usageOptions: RecordUsageOptions = { lastSeen: 'NOT_READ' },
+): RickpanelInventoryAccount | null {
   const raw = record['username'];
   if (typeof raw !== 'string') return null;
   const username = canonicalUsername(raw);
@@ -345,7 +348,7 @@ function accountFrom(record: Record<string, unknown>): RickpanelInventoryAccount
     status !== 'UNKNOWN'
       ? (status as RickpanelAccountState)
       : 'UNKNOWN';
-  const usage = readRecordUsage(record, RICKPANEL_USAGE);
+  const usage = readRecordUsage(record, usageOptions);
   return {
     username,
     providerUsername: raw,
@@ -1055,7 +1058,7 @@ export async function walkRickpanelUsage(
 
       const observations: RickpanelUsageRow[] = [];
       for (const row of records.slice(overlap.length)) {
-        const entry = row === null ? null : accountFrom(row);
+        const entry = row === null ? null : accountFrom(row, RICKPANEL_USAGE);
         if (entry === null) {
           rejected += 1;
           complete = false;

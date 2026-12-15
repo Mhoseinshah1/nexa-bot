@@ -262,6 +262,16 @@ Four more from Phase 3C:
   budget are conditional writes; **two monitor replicas are the normal case**,
   briefly, on every rolling update.
 
+### RickPanel last connection (Issue #608)
+
+The 2026-12-15 controlled owner diagnostic settles the single-account UTC
+interpretation for the tested installation. Existing grouped usage reads
+accept optional timestamps and keep the last known fact when telemetry is
+unavailable. The real grouped response contract is open. Telegram, Mini App,
+Web Admin and scoped support context use the same stored service history.
+Formal RickPanel A9 remains a release gate. See OQ-LC-02 and
+[real-panel acceptance](real-panel-acceptance.md#c1--last-connection-online_at-not-run).
+
 ### The custom panel — Nexa's own bridge protocol (R10 C2)
 
 **Built, always offered (its feature flag was removed in v0.9.5; the operator reads it as

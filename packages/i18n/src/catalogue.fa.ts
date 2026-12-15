@@ -1653,7 +1653,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.service.remaining_value': '{bytes} ({percent}٪)',
   'bot.service.remaining_unlimited': 'نامحدود',
   'bot.service.no_expiry': '{icon:date} تاریخ اتمام: بدون محدودیت زمانی',
-  'bot.service.last_seen_at': '{at}',
+  'bot.service.last_seen_at': '{at} ({connectionAge})',
   'bot.service.last_seen_never': 'متصل نشده',
   'bot.service.last_seen_unavailable': 'در دسترس نیست',
   // Says nothing about the old link, for `rotate_ask`'s reason (OQ-RP-07): that a rotated

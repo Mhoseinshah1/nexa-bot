@@ -2,6 +2,7 @@ import {
   DEFAULT_TEMPLATE_PRESENTATION,
   formatDateOnly,
   formatDateTime,
+  formatRelativePast,
   formatMoney,
   formatTrafficLimit,
   formatBytes,
@@ -40,6 +41,10 @@ export function dateTime(iso: string | null | undefined): string {
   return iso === null || iso === undefined
     ? DASH
     : formatDateTime(new Date(iso), DEFAULT_TEMPLATE_PRESENTATION);
+}
+
+export function relativePast(iso: string, now: Date = new Date()): string {
+  return formatRelativePast(new Date(iso), now);
 }
 
 /** A day without its clock time (a join date), in the same calendar and digits as `dateTime`. */

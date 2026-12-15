@@ -39,11 +39,9 @@ afterAll(() => {
 /**
  * «آخرین زمان اتصال» (C1): what each adapter reports as a service's last connection.
  *
- * Marzban reads `online_at` off the user record, ONLY when the record carries the key.
- * RickPanel does not read it until its real-panel A9 runs (OQ-LC-02), and 3X-UI reads
- * nothing (OQ-LC-01). The fakes carry the field in the shape the
- * evidence gives — Marzban v0.8.4's source, naive UTC — and they are fakes: what a real
- * panel emits is `pnpm test:acceptance`, NOT RUN (`docs/real-panel-acceptance.md`).
+ * Marzban and RickPanel read optional `online_at` from the account record.
+ * The fakes model the shape evidenced by Marzban's source and the RickPanel owner
+ * diagnostic (OQ-LC-02). They do not execute the formal real-panel A9.
  */
 
 const record = (extra: Record<string, unknown>) => ({ used_traffic: 0, ...extra });
@@ -112,6 +110,7 @@ describe('readLastSeen — the `online_at` of a Marzban-shaped record', () => {
     '2026-10-06T08:30:00+0330',
     '2026-10-06T08:30:00z',
     ' 2026-10-06T08:30:00',
+    '2026-10-06T08:30:00\n',
     '1970-01-01T00:00:00',
     '1999-12-31T23:59:59',
     0,
@@ -243,15 +242,16 @@ describe('the Marzban adapter reports the panel’s own last connection', () => 
   });
 });
 
-describe('RICKPANEL_USAGE does not read `online_at` at all (OQ-LC-02)', () => {
-  it('a time and a null both read as UNSUPPORTED', () => {
-    for (const online_at of ['2026-10-06T08:30:00', null]) {
-      const read = readRecordUsage(record({ online_at }), RICKPANEL_USAGE);
-      expect(read.ok && read.usage.lastSeen).toEqual({ kind: 'UNSUPPORTED' });
-      const marzban = readRecordUsage(record({ online_at }), MARZBAN_USAGE);
-      expect(marzban.ok && marzban.usage.lastSeen).not.toEqual({ kind: 'UNSUPPORTED' });
-    }
-  });
+it.each([
+  [null, { kind: 'NEVER' }],
+  ['', { kind: 'UNSUPPORTED' }],
+  ['2026-02-30T08:30:00', { kind: 'UNSUPPORTED' }],
+  ['2026-10-06T08:30:00.123456', { kind: 'AT', at: new Date('2026-10-06T08:30:00.123Z') }],
+  ['2026-10-06T12:00:00.123456+03:30', { kind: 'AT', at: new Date('2026-10-06T08:30:00.123Z') }],
+  ['2026-10-06T08:30:00.123456Z', { kind: 'AT', at: new Date('2026-10-06T08:30:00.123Z') }],
+])('maps the RickPanel usage field %j to its normalized state', (online_at, expected) => {
+  const read = readRecordUsage(record({ online_at }), RICKPANEL_USAGE);
+  expect(read.ok && read.usage.lastSeen).toEqual(expected);
 });
 
 describe('boundedLastSeen — a time after the read is not shown (C1 review N3)', () => {
@@ -278,7 +278,7 @@ describe('boundedLastSeen — a time after the read is not shown (C1 review N3)'
   });
 });
 
-describe('the RickPanel adapter does not report `online_at` yet, whatever the record holds', () => {
+describe('the RickPanel adapter reads optional `online_at` on existing account reads', () => {
   let panel: FakeRickpanel;
   const adapter = new RickpanelAdapter();
   const target = (): ProviderServiceTarget => ({
@@ -295,17 +295,25 @@ describe('the RickPanel adapter does not report `online_at` yet, whatever the re
   });
   afterAll(async () => panel.close());
 
-  it('null, a naive time and a missing key all read UNSUPPORTED', async () => {
+  it('distinguishes explicit null, a naive UTC time, and an omitted key', async () => {
     panel.seedUser('nxrplc1');
     const never = await adapter.readUsage(target(), client(panel.baseUrl), ref('nxrplc1'));
-    expect(never.ok && never.usage.lastSeen).toEqual({ kind: 'UNSUPPORTED' });
+    expect(never.ok && never.usage.lastSeen).toEqual({ kind: 'NEVER' });
 
     panel.seedUser('nxrplc2', { onlineAt: '2026-10-06T08:30:00' });
     const at = await adapter.readUsage(target(), client(panel.baseUrl), ref('nxrplc2'));
-    expect(at.ok && at.usage.lastSeen).toEqual({ kind: 'UNSUPPORTED' });
+    const expected = { kind: 'AT', at: new Date('2026-10-06T08:30:00Z') };
+    expect(at.ok && at.usage.lastSeen).toEqual(expected);
     const found = await adapter.lookupUser(target(), client(panel.baseUrl), ref('nxrplc2'));
-    expect(found.ok && found.found && found.usage?.lastSeen).toEqual({ kind: 'UNSUPPORTED' });
+    expect(found.ok && found.found && found.usage?.lastSeen).toEqual(expected);
 
+    const changed = await adapter.suspendUser(target(), client(panel.baseUrl), ref('nxrplc2'));
+    expect(changed.ok && changed.found && changed.usage?.lastSeen).toEqual({ kind: 'UNSUPPORTED' });
+
+    panel.userReadExtras['username'] = 'another-account';
+    const mismatched = await adapter.readUsage(target(), client(panel.baseUrl), ref('nxrplc2'));
+    expect(mismatched.ok && mismatched.usage.lastSeen).toEqual({ kind: 'UNSUPPORTED' });
+    delete panel.userReadExtras['username'];
     panel.userReadExtras['online_at'] = undefined; // JSON.stringify drops the key
     const silent = await adapter.readUsage(target(), client(panel.baseUrl), ref('nxrplc2'));
     expect(silent.ok && silent.usage.lastSeen).toEqual({ kind: 'UNSUPPORTED' });

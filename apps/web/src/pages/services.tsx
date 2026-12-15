@@ -1529,6 +1529,18 @@ function ServiceIdentity({ row }: { row: ServiceDetail }) {
           ],
           [t('web.service_created_at'), formatTimestampNumeric(row.createdAt)],
           [t('web.service_updated_at'), formatTimestampNumeric(row.updatedAt)],
+          [
+            t('web.service_last_connection'),
+            row.lastConnection?.kind === 'AT' ? (
+              <time key="lastConnection" dateTime={row.lastConnection.at}>
+                {formatTimestampNumeric(row.lastConnection.at)}
+              </time>
+            ) : row.lastConnection?.kind === 'NEVER' ? (
+              t('web.service_last_connection_never')
+            ) : (
+              t('web.service_last_connection_unavailable')
+            ),
+          ],
         ]}
       />
       <p className="muted small">{t('web.service_username_hint')}</p>

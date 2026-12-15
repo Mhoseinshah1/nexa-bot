@@ -1,5 +1,6 @@
 import { appendFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ProviderLastSeen } from '@nexa/contracts';
 import { DrizzleRickpanelUsageRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-rickpanel-usage.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
 import { DrizzlePanelRepository } from '../../apps/api/src/modules/platform/panels/infrastructure/drizzle-panel.repository';
@@ -10,6 +11,7 @@ import {
   createTestContainer,
   createTestContext,
   tenantA,
+  tenantB,
   testConfig,
   validatePanelConnection,
   type TestContext,
@@ -21,10 +23,119 @@ describe('RickPanel bulk usage application', () => {
 
   beforeAll(async () => {
     ctx = await createTestContext({ PANEL_HTTP_ALLOW_LOOPBACK: 'true' });
-    await ctx.reset();
   }, 120_000);
+  beforeEach(async () => ctx.reset());
   afterAll(async () => {
     await ctx?.close();
+  });
+
+  it('merges grouped and individual connection history without regressing or crossing accounts', async () => {
+    const provider = await startFakeRickpanel({ host: '127.0.0.2' });
+    try {
+      const owner = adminActorFor(
+        await createAdmin(ctx.container, tenantA, {
+          username: 'owner-bulk-history',
+          roleKeys: ['owner'],
+        }),
+      );
+      const panelId = await rickPanel(ctx, tenantA, owner, provider, 'history');
+      const otherPanel = await rickPanel(ctx, tenantA, owner, provider, 'other-history');
+      const base = Date.now();
+      const at = (delta: number) => new Date(base + delta);
+      const [username] = await seedFleet(ctx, tenantA.tenantId, panelId, {
+        count: 1,
+        prefix: 'history',
+        createdBefore: at(-3_600_000),
+      });
+      if (username === undefined) throw new Error('Missing service fixture');
+      const [otherName] = await seedFleet(ctx, tenantA.tenantId, otherPanel, {
+        count: 1,
+        prefix: 'otherhistory',
+        createdBefore: at(-3_600_000),
+      });
+      const db = ctx.container.database;
+      const [service, other] = await db.withClient(async (client) => {
+        await client.query(
+          'UPDATE services SET provider_username = $1 WHERE provider_username = $2',
+          [username, otherName],
+        );
+        return (
+          await client.query<{ id: string; updated_at: Date; panel_id: string }>(
+            'SELECT s.id, p.updated_at, s.panel_id FROM services s JOIN panels p ON p.id = s.panel_id WHERE s.provider_username = $1 ORDER BY (s.panel_id = $2) DESC',
+            [username, panelId],
+          )
+        ).rows;
+      });
+      if (service === undefined || other === undefined) throw new Error('Missing panel fixtures');
+      const repo = new DrizzleRickpanelUsageRepository();
+      const services = new DrizzleServiceRepository(db.db);
+      const group = (
+        lastSeen: ProviderLastSeen,
+        observed: number,
+        scope: typeof tenantA = tenantA,
+      ) =>
+        ctx.container.uow.run(scope, (tx) =>
+          repo.recordPage(
+            scope,
+            panelId,
+            service.updated_at,
+            [
+              {
+                providerUsername: username,
+                state: 'active',
+                usage: { usedBytes: 12n, totalBytes: 53_687_091_200n, expiresAt: null, lastSeen },
+              },
+            ],
+            at(observed),
+            at(observed + 1),
+            false,
+            tx,
+          ),
+        );
+      const single = (lastSeen: ProviderLastSeen, started: number, done: number) =>
+        ctx.container.uow.run(tenantA, (tx) =>
+          services.recordUsage(
+            tenantA,
+            service.id,
+            {
+              usedBytes: 13n,
+              lastSeen,
+              readStartedAt: at(started),
+              syncedAt: at(done),
+            },
+            tx,
+          ),
+        );
+      const stored = () => services.findById(tenantA, service.id);
+
+      expect(await group({ kind: 'NEVER' }, 1000)).toBe(1);
+      expect(await stored()).toMatchObject({ lastSeenState: null, lastSeenAt: null });
+      expect(await single({ kind: 'NEVER' }, 2000, 2001)).toBe(true);
+      expect(await stored()).toMatchObject({ lastSeenState: 'NEVER', lastSeenAt: null });
+      expect(await group({ kind: 'AT', at: at(-12000) }, 3000, tenantB)).toBe(0);
+      expect(await group({ kind: 'AT', at: at(-12000) }, 3000)).toBe(1);
+      expect(await services.findById(tenantA, other.id)).toMatchObject({ lastSeenState: null });
+      expect(await services.findById(tenantB, service.id)).toBeNull();
+      // The individual request began before the grouped transaction committed.
+      expect(await single({ kind: 'AT', at: at(-6000) }, 2500, 3500)).toBe(false);
+      expect(await group({ kind: 'UNSUPPORTED' }, 4000)).toBe(1);
+      expect(await group({ kind: 'AT', at: at(1_000_000) }, 5000)).toBe(1);
+      expect(await single({ kind: 'NEVER' }, 6000, 6001)).toBe(true);
+      expect(await group({ kind: 'AT', at: at(-15000) }, 7000)).toBe(1);
+      expect(await stored()).toMatchObject({ lastSeenState: 'AT', lastSeenAt: at(-12000) });
+      expect(await single({ kind: 'AT', at: at(-6000) }, 8000, 8001)).toBe(true);
+      expect(await group({ kind: 'AT', at: at(-9000) }, 7500)).toBe(0);
+      expect(await stored()).toMatchObject({ lastSeenState: 'AT', lastSeenAt: at(-6000) });
+      await ctx.container.uow.run(tenantA, (tx) =>
+        services.markMissingOnPanel(tenantA, service.id, at(9000), tx),
+      );
+      expect(await group({ kind: 'AT', at: at(-1000) }, 9500)).toBe(0);
+      expect(await stored()).toMatchObject({ lastSeenState: 'AT', lastSeenAt: at(-6000) });
+      expect(await single({ kind: 'NEVER' }, 10000, 10001)).toBe(true);
+      expect(await stored()).toMatchObject({ lastSeenState: 'NEVER', lastSeenAt: null });
+    } finally {
+      await provider.close();
+    }
   });
 
   it('writes only matching, unchanged service rows and keeps usage history in the same transaction', async () => {
@@ -113,7 +224,6 @@ describe('RickPanel bulk usage application', () => {
   });
 
   it('serves a burst of 30 paid orders while bulk authentication waits at the quota floor', async () => {
-    await ctx.reset();
     const panel = await startFakeRickpanel({ host: '127.0.0.2' });
     const worker = createTestContainer(
       testConfig({

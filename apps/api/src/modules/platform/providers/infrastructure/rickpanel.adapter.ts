@@ -163,7 +163,7 @@ function safeVersion(value: unknown): string | null {
 }
 
 /**
- * The panel's user record, reduced to what Nexa keeps.
+ * The usage in an account mutation response, reduced to what Nexa keeps.
  *
  * The field names are Marzban's, because RickPanel is Marzban-derived and its own
  * document names them — `data_limit`, `data_limit_reset_strategy`, `expire`,
@@ -172,10 +172,11 @@ function safeVersion(value: unknown): string | null {
  * rather than a fabricated zero: zero bytes used is what a brand-new account
  * looks like, so inventing it would hide a divergence instead of reporting one.
  * The reading itself — numbers or canonical numeric strings, nothing else — is
- * `readRecordUsage`, shared with Marzban (WP15 G5).
+ * `readRecordUsage`, shared with Marzban (WP15 G5). The verified last-connection
+ * semantics apply to the individual GET, so mutation responses leave it unavailable.
  */
 function usageFromUser(record: Record<string, unknown>): ProviderUsage | null {
-  const read = readRecordUsage(record, { ...RICKPANEL_USAGE, includeDisabled: true });
+  const read = readRecordUsage(record, { lastSeen: 'NOT_READ', includeDisabled: true });
   return read.ok ? read.usage : null;
 }
 
@@ -611,7 +612,12 @@ export class RickpanelAdapter implements ProviderAdapter {
 
     // The record is THERE and its usage cannot be read: a different fact from "not
     // found", and the detail is what lets an operator tell the two apart (G5).
-    const usage = readRecordUsage(read.record, { ...RICKPANEL_USAGE, includeDisabled: true });
+    const matchesAccount =
+      !Object.hasOwn(read.record, 'username') || read.record['username'] === ref.username;
+    const usage = readRecordUsage(read.record, {
+      lastSeen: matchesAccount ? RICKPANEL_USAGE.lastSeen : 'NOT_READ',
+      includeDisabled: true,
+    });
     if (!usage.ok) {
       return { ok: false, failure: 'MALFORMED_RESPONSE', status: null, detail: usage.detail };
     }
