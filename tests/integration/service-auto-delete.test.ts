@@ -1368,6 +1368,28 @@ describe('PR-3 — automatic deletion of finished services', () => {
     expect(deletesSent()).toHaveLength(1);
   });
 
+  it('a RickPanel absence response does not settle an automatic deletion', async () => {
+    const queued = await queuedAutoDelete('960380');
+    await run(sql`UPDATE panels SET provider_type = 'rickpanel', activation = '{}'::jsonb, updated_at = clock_timestamp()
+                   WHERE id = (SELECT panel_id FROM services WHERE id = ${queued.serviceId})`);
+    // Marzban provides a reproducible dropped DELETE and 404 for the recovery branch.
+    const real = executorDeps(ctx);
+    const executor = new ProvisionerService({ ...real, adapters: () => real.adapters('marzban') });
+    marzban.behaviour = 'delete-ambiguous';
+    await executor.runOnce(tenantA);
+    expect(await operationRow(queued.operationId)).toMatchObject({ state: 'UNKNOWN' });
+    marzban.forget(queued.username);
+    await run(sql`UPDATE provisioning_operations SET next_attempt_at = now() - interval '1 second'
+                   WHERE id = ${queued.operationId}`);
+    await executor.runOnce(tenantA);
+    expect(await operationRow(queued.operationId)).toMatchObject({
+      state: 'UNKNOWN',
+      failure_message: 'RickPanel cannot distinguish absence from changed account ownership',
+    });
+    expect(await serviceRow(queued.serviceId)).toMatchObject({ state: 'EXPIRED' });
+    expect(deletesSent()).toHaveLength(1);
+  });
+
   it('the reaper leaves a stamped deletion alone while a different session owns dispatch', async () => {
     const queued = await queuedAutoDelete('960375');
     const lock = new PgAutoDeleteDispatchLock(testAppDatabaseUrl());

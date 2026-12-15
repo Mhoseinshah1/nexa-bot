@@ -3493,6 +3493,16 @@ export class ProvisionerService {
       if (!looked.ok) return again(failureNote(looked.failure, looked.status, looked.detail));
       // Presence is only a snapshot. The timed-out DELETE can still reach or complete on the panel.
       if (looked.found) return again('the account is present; deletion remains uncertain');
+      // RickPanel also returns 404 for accounts outside the credential's ownership.
+      if (operable.providerType === 'rickpanel') {
+        return this.rescheduleVerification(
+          scope,
+          operation,
+          true,
+          'RickPanel cannot distinguish absence from changed account ownership',
+          now,
+        );
+      }
       return this.recordVerifiedDeletion(scope, operation, service, revision);
     }
     if (target === null) return;
