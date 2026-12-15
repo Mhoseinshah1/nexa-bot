@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CUSTOMER_NOTIFICATION_BACKOFF_MS,
   CUSTOMER_NOTIFICATION_KINDS,
@@ -525,10 +525,28 @@ describe('the customer notification lane', () => {
     await ctx.container.uow.run(tenantB, (tx) =>
       broadcasts.holdBot(tenantB, BOT_A, later, ctx.container.clock.now(), tx),
     );
-    const owners = await ctx.container.database.db.execute<{ tenant_id: string }>(sql`
-      SELECT tenant_id FROM broadcast_bot_pacing WHERE bot_instance_id = ${BOT_A}
+    const now = ctx.container.clock.now();
+    const [sameBot] = (
+      await ctx.container.database.db.execute<{ hold_until: Date | string }>(sql`
+      SELECT hold_until FROM broadcast_bot_pacing WHERE bot_instance_id = ${BOT_A}
+    `)
+    ).rows;
+    expect(sameBot?.hold_until).toEqual(hold?.hold_until);
+    await ctx.container.uow.run(tenantA, (tx) =>
+      broadcasts.holdBot(tenantA, BOT_A, later, now, tx),
+    );
+    await ctx.container.uow.run(tenantA, (tx) =>
+      broadcasts.holdBot(tenantA, BOT_A, new Date(now.getTime() + 2_000), now, tx),
+    );
+    const owners = await ctx.container.database.db.execute<{
+      tenant_id: string;
+      hold_until: Date | string;
+    }>(sql`
+      SELECT tenant_id, hold_until FROM broadcast_bot_pacing WHERE bot_instance_id = ${BOT_A}
     `);
-    expect(owners.rows).toEqual([{ tenant_id: tenantA.tenantId }]);
+    expect(
+      owners.rows.map((entry) => [entry.tenant_id, new Date(entry.hold_until).toISOString()]),
+    ).toEqual([[tenantA.tenantId, later.toISOString()]]);
   });
 
   it('a failure to share the hold preserves a retriable, unspent notification refusal', async () => {
@@ -541,6 +559,25 @@ describe('the customer notification lane', () => {
       attempts: 0,
       send_started_at: null,
     });
+  });
+
+  it('shares an observed 429 even if writing the notification deferral fails', async () => {
+    const id = await customer(tenantA, '5105');
+    await enqueue(tenantA, id, 'PAYMENT_EXPIRED', ctx.container.ids.uuid());
+    outcomes = [{ outcome: 'RATE_LIMITED', retryAfterMs: 30_000 }];
+    const mock = vi
+      .spyOn(repo, 'deferUntil')
+      .mockRejectedValueOnce(new Error('test: deferral did not commit'));
+    try {
+      expect(await sweep(lane())).toMatchObject({ errored: 1 });
+    } finally {
+      mock.mockRestore();
+    }
+    const result = await ctx.container.database.db.execute<{ held: boolean }>(sql`
+      SELECT hold_until > now() AS held FROM broadcast_bot_pacing WHERE bot_instance_id = ${BOT_A}
+    `);
+    expect(result.rows).toEqual([{ held: true }]);
+    expect(sends).toHaveLength(1);
   });
 
   it('a short retry_after never brings a retry earlier than the lane’s own back-off (WP20)', async () => {

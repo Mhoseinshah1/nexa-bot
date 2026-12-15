@@ -1940,21 +1940,28 @@ export class CustomerNotificationService {
         const retryAt = new Date(
           at.getTime() + Math.max(result.retryAfterMs ?? 0, CUSTOMER_NOTIFICATION_BACKOFF_MS),
         );
-        await this.deps.uow.run(scope, async (tx) =>
-          this.deps.notifications.deferUntil(scope, row.id, retryAt, at, tx),
-        );
-        // The notification is already safe to retry. A failure to share the hold must not
-        // turn a definite Telegram refusal into an uncertain notification.
         try {
-          await this.deps.holdBroadcasts?.(scope, row.botInstanceId, result.retryAfterMs ?? 0, at);
-        } catch (error) {
-          this.deps.logger.error(
-            {
-              error: error instanceof Error ? error.name : 'unknown',
-              botInstanceId: row.botInstanceId,
-            },
-            'Telegram rate limit could not be shared with broadcasts',
+          await this.deps.uow.run(scope, async (tx) =>
+            this.deps.notifications.deferUntil(scope, row.id, retryAt, at, tx),
           );
+        } finally {
+          // The confirmed 429 applies to the bot even if storing this row's deferral fails.
+          try {
+            await this.deps.holdBroadcasts?.(
+              scope,
+              row.botInstanceId,
+              result.retryAfterMs ?? 0,
+              at,
+            );
+          } catch (error) {
+            this.deps.logger.error(
+              {
+                error: error instanceof Error ? error.name : 'unknown',
+                botInstanceId: row.botInstanceId,
+              },
+              'Telegram rate limit could not be shared with broadcasts',
+            );
+          }
         }
         return 'rateLimited';
       }

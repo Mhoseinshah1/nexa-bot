@@ -386,6 +386,10 @@ export class BroadcastDispatcher {
         ),
       );
       if (stamped === 'SKIPPED') return 'skipped';
+      if (stamped === 'HELD') {
+        observed.rateLimited = true;
+        return 'released';
+      }
       if (stamped === 'MOVED') return 'lost';
 
       if (!rendered.ok || (isMedia && media === null)) {

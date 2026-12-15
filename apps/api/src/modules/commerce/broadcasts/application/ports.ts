@@ -399,7 +399,7 @@ export interface BroadcastRepository {
     recipient: ClaimedRecipient,
     input: { readonly now: Date; readonly leaseUntil: Date; readonly marketing: boolean },
     tx: TransactionScope,
-  ): Promise<'STAMPED' | 'SKIPPED' | 'MOVED'>;
+  ): Promise<'STAMPED' | 'SKIPPED' | 'HELD' | 'MOVED'>;
   /** Records the outcome of the send this pass stamped. False when the row had moved. */
   record(
     scope: TenantContext,

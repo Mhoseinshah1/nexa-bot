@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AUDIENCE_ERROR_CODES,
   BROADCAST_ERROR_CODES,
@@ -121,6 +121,7 @@ describe('broadcast', () => {
   let clock: StoppedClock;
   let transport: ScriptedTransport;
   let dispatcher: BroadcastDispatcher;
+  let repository: DrizzleBroadcastRepository;
   let key = 0;
 
   beforeAll(async () => {
@@ -139,8 +140,9 @@ describe('broadcast', () => {
     fixtures = new AudienceFixtures(ctx, tenantA.tenantId as string);
     clock = new StoppedClock();
     transport = new ScriptedTransport();
+    repository = new DrizzleBroadcastRepository(ctx.container.database.db);
     dispatcher = new BroadcastDispatcher({
-      repository: new DrizzleBroadcastRepository(ctx.container.database.db),
+      repository,
       transport,
       facts: new DrizzleRecipientFactsReader(ctx.container.database.db, async () => 'IRT'),
       outbox: ctx.container.outbox,
@@ -469,6 +471,48 @@ describe('broadcast', () => {
       repository.holdBot(tenantA, SEED_IDS.botA1, new Date(now.getTime() + 30_000), now, tx),
     );
     await dispatcher.pass(tenantA);
+    expect(transport.delivered).toHaveLength(0);
+    expect((await states(broadcast.id))['881000']).toBe('PENDING');
+    clock.advance(31_000);
+    await dispatcher.pass(tenantA);
+    expect((await states(broadcast.id))['881000']).toBe('SENT');
+  });
+
+  it('hands back an unstamped recipient when another worker records a hold after claim', async () => {
+    await customers(1);
+    const broadcast = await draft();
+    await launchNow(broadcast.id);
+    let claimReached!: () => void;
+    let resumeStamp!: () => void;
+    const claimed = new Promise<void>((resolve) => {
+      claimReached = resolve;
+    });
+    const resume = new Promise<void>((resolve) => {
+      resumeStamp = resolve;
+    });
+    const stamp = repository.stamp.bind(repository);
+    vi.spyOn(repository, 'stamp').mockImplementationOnce(async (...args) => {
+      claimReached();
+      await resume;
+      return stamp(...args);
+    });
+    const pass = dispatcher.pass(tenantA);
+    try {
+      await Promise.race([
+        claimed,
+        pass.then(() => {
+          throw new Error('recipient was not claimed');
+        }),
+      ]);
+      const now = clock.now();
+      await ctx.container.uow.run(tenantA, (tx) =>
+        repository.holdBot(tenantA, SEED_IDS.botA1, new Date(now.getTime() + 30_000), now, tx),
+      );
+    } finally {
+      resumeStamp();
+      await pass;
+    }
+    expect(await pass).toMatchObject({ released: 1 });
     expect(transport.delivered).toHaveLength(0);
     expect((await states(broadcast.id))['881000']).toBe('PENDING');
     clock.advance(31_000);

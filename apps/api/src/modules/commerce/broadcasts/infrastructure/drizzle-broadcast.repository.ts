@@ -1295,9 +1295,20 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     recipient: ClaimedRecipient,
     input: { readonly now: Date; readonly leaseUntil: Date; readonly marketing: boolean },
     tx: TransactionScope,
-  ): Promise<'STAMPED' | 'SKIPPED' | 'MOVED'> {
+  ): Promise<'STAMPED' | 'SKIPPED' | 'HELD' | 'MOVED'> {
     const tenantId = requireTenantId(scope);
     const at = sql`${input.now.toISOString()}::timestamptz`;
+    // A hold may arrive from another worker after this pass claimed the recipient.
+    // Serialize the send stamp with holdBot while the recipient is still unstamped.
+    const [pacing] = await this.rows<{ held: boolean | null }>(
+      sql`SELECT hold_until > ${at} AS held FROM broadcast_bot_pacing
+           WHERE tenant_id = ${tenantId}::uuid AND bot_instance_id = ${recipient.botInstanceId}::uuid
+           FOR SHARE`,
+      tx,
+    );
+    if (pacing?.held === true) {
+      return (await this.release(scope, recipient, input.now, tx)) ? 'HELD' : 'MOVED';
+    }
     const mine = sql`r.tenant_id = ${tenantId}::uuid AND r.broadcast_id = ${recipient.broadcastId}::uuid
                      AND r.customer_id = ${recipient.customerId}::uuid AND r.state = 'PENDING'
                      AND r.lease_until = ${recipient.leaseUntil.toISOString()}::timestamptz`;
