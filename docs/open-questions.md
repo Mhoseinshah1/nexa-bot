@@ -3099,12 +3099,14 @@ other (CLAUDE.md's provider rule).
   whether a payment record always carries `order_id`, whether nested IPN objects are signed
   recursively sorted — and correct the fake in the same commit. Until then the route ships
   `DISABLED` and is not claimed as accepted.
-- **OQ-NP-02 — does `GET /v1/payment/?invoiceId=` answer the API key alone?** The reference
-  shows a JWT `Authorization` header (minted from the account's e-mail and password) beside
-  the key. Nexa sends the key only and stores no account password. If the list is refused,
-  reconciliation of a LOST IPN cannot find the payment; a verified IPN still names it, and the
-  refusal is recorded as `nowpayments.list_refused.<status>`, never as a misconfigured key.
-  Decide after OQ-NP-01 whether a JWT credential is worth storing.
+- **OQ-NP-02 — payment-list authorization.** The provider's public collection, checked on
+  2026-12-15, explicitly requires a JWT in addition to the API key for the payment list. It
+  documents a five-minute JWT obtained with dashboard credentials. Nexa stores the API key
+  and records a list refusal as `nowpayments.list_refused.<status>`. A verified IPN can
+  still supply the payment ID for the API-key-only inquiry. Reconciliation for a missing
+  IPN and unknown payment ID requires an owner's read-only dashboard lookup. Production
+  acceptance and any decision about a scoped alternative credential remain open.
+  [NOWPayments API reference](https://documenter.getpostman.com/view/7907941/2s93JusNJt)
 - **OQ-NP-03 — how long a hosted invoice stays payable.** Undocumented. Nexa's attempt is 70
   minutes (the TonPays rule); coins seen inside it extend to the 24-hour review window. A
   payment started after the attempt closed is a recorded `LATE_COMPLETION` that moves nothing
