@@ -323,6 +323,13 @@ export const WEB_FA_BOT_1 = {
   'web.bot_token_menu_sync_failed':
     'توکن و وب‌هوک با موفقیت جایگزین شدند، اما ثبت منوی دستورها ناموفق بود؛ در پس‌زمینه با فاصله دوباره تلاش می‌شود و در صفحهٔ «دکمه‌های ربات» دیده می‌شود.',
   'web.bot_check': 'بررسی زنده با تلگرام',
+  'web.bot_channel_check_title': 'دسترسی ربات به کانال‌های اجباری',
+  'web.bot_channel_check_admin': 'ربات مدیر کانال است.',
+  'web.bot_channel_check_not_admin': 'تلگرام ربات را به‌عنوان مدیر کانال نمی‌شناسد.',
+  'web.bot_channel_check_config': 'دسترسی ربات یا شناسهٔ کانال را بررسی کنید.',
+  'web.bot_channel_check_unavailable': 'پاسخ قطعی از تلگرام دریافت نشد.',
+  'web.bot_channel_check_rate_limit': 'تلگرام درخواست‌های بیشتر را محدود کرد.',
+  'web.bot_channel_check_deferred': 'بررسی به‌دلیل محدودیت تلگرام انجام نشد.',
   'web.bot_check_title': 'پاسخ تلگرام در',
   'web.bot_identity_identified': 'تلگرام توکن را پذیرفت.',
   'web.bot_identity_rejected': 'تلگرام توکن ذخیره‌شده را رد کرد؛ توکن را جایگزین کنید.',

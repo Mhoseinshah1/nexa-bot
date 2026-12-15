@@ -4,6 +4,7 @@ import {
   botReplacementFailureDetailsSchema,
   type BotCommandMenuState,
   type BotDiagnostic,
+  type BotChannelCheck,
   type BotIdentityCheckOutcome,
   type BotInstanceStatus,
   type BotInstanceView,
@@ -748,6 +749,15 @@ function TelegramMenuSettings({
   );
 }
 
+const CHANNEL_CHECK_LABEL = {
+  ADMINISTRATOR: 'web.bot_channel_check_admin',
+  NOT_ADMINISTRATOR: 'web.bot_channel_check_not_admin',
+  ACCESS_OR_CONFIGURATION: 'web.bot_channel_check_config',
+  UNAVAILABLE: 'web.bot_channel_check_unavailable',
+  RATE_LIMITED: 'web.bot_channel_check_rate_limit',
+  DEFERRED: 'web.bot_channel_check_deferred',
+} as const satisfies Record<BotChannelCheck['outcome'], Parameters<typeof t>[0]>;
+
 function DiagnosticView({ diagnostic }: { diagnostic: BotDiagnostic }) {
   const { identity, webhook, verdict } = diagnostic;
   return (
@@ -838,6 +848,21 @@ function DiagnosticView({ diagnostic }: { diagnostic: BotDiagnostic }) {
           </>
         )}
       </ul>
+      {diagnostic.requiredChannelsUnavailable && <p>{t('web.bot_channel_check_unavailable')}</p>}
+      {diagnostic.requiredChannels !== undefined && diagnostic.requiredChannels.length > 0 && (
+        <>
+          <p>
+            <strong>{t('web.bot_channel_check_title')}</strong>
+          </p>
+          <ul>
+            {diagnostic.requiredChannels.map(({ channel, outcome }, index) => (
+              <li key={`${channel}:${String(index)}`}>
+                <Ltr>{channel}</Ltr> {t(CHANNEL_CHECK_LABEL[outcome])}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }
