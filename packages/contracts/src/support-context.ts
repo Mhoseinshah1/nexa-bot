@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CLIENT_APP_PLATFORMS } from './client-apps.js';
 import { ORDER_PURPOSES, ORDER_STATES } from './commerce.js';
 import { CUSTOMER_STATUSES } from './customer.js';
+import { serviceLastConnectionSchema } from './customer-ux.js';
 import { CURRENCY_CODES } from './money.js';
 import { PAYMENT_METHODS, PAYMENT_STATES } from './payment.js';
 import { SERVICE_STATES } from './provisioning.js';
@@ -164,6 +165,7 @@ export const supportContextServiceSchema = z
     /** Null when usage was never read, or the allowance is unlimited: never a guess. */
     remainingTrafficBytes: byteString.nullable(),
     usageSyncedAt: instant.nullable(),
+    lastConnection: serviceLastConnectionSchema.optional(),
     deviceLimit: z.number().int().nonnegative().nullable(),
     /** The customer can be re-sent a working link — never the link itself. */
     hasSubscriptionLink: z.boolean(),

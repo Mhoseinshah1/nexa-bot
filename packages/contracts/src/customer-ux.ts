@@ -154,6 +154,14 @@ export type ProviderLastSeen =
 export const SERVICE_LAST_SEEN_STATES = ['AT', 'NEVER'] as const;
 export type ServiceLastSeenState = (typeof SERVICE_LAST_SEEN_STATES)[number];
 
+/** JSON projection of ProviderLastSeen. An instant describes connection history. */
+export const serviceLastConnectionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('AT'), at: z.iso.datetime() }),
+  z.strictObject({ kind: z.literal('NEVER') }),
+  z.strictObject({ kind: z.literal('UNSUPPORTED') }),
+]);
+export type ServiceLastConnection = z.infer<typeof serviceLastConnectionSchema>;
+
 // --- Product display metadata --------------------------------------------------
 
 /**
