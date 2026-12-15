@@ -51,8 +51,10 @@ not reachable from the build session, plus NOWPayments' own `nowpayments-api-js`
   `actually_paid`, `pay_currency`, `order_id`, `outcome_amount`, and `invoice_id` ("the
   invoice ID from which the payment was created").
 - `GET /v1/payment/` — the list of payments, paged (`limit` ≤ 500, `page`, `sortBy`,
-  `orderBy`, `dateFrom`, `dateTo`); the current reference adds an `invoiceId` filter and shows
-  a JWT `Authorization` header beside the key.
+  `orderBy`, `dateFrom`, `dateTo`). The current collection includes the `invoiceId` filter.
+  Its Authentication section explicitly requires a five-minute JWT for the list, and
+  the payment-list request shows both `Authorization` and `x-api-key`.
+  [NOWPayments API reference](https://documenter.getpostman.com/view/7907941/2s93JusNJt)
 - Statuses: `waiting`, `confirming`, `confirmed`, `sending`, `partially_paid`, `finished`,
   `failed`, `refunded`, `expired`.
 - IPN: POSTed to `ipn_callback_url` on status changes, body "similar to a get payment status
@@ -117,15 +119,15 @@ not reachable from the build session, plus NOWPayments' own `nowpayments-api-js`
 
 ## 4. C — undocumented, NOT invented
 
-| Gap                                                                      | What Nexa does                                                                                                                                                                      | Question |
-| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| Whether the payment list answers the key alone (the reference shows JWT) | Sends the key only; never stores the account e-mail/password. A 401/403 on the LIST is `nowpayments.list_refused.<status>` — recorded, never "misconfigured"; the IPN then decides. | OQ-NP-02 |
-| How long a hosted invoice stays payable                                  | Nexa's 70-minute attempt; a payment after it is `LATE_COMPLETION` (recorded, operator), as TonPays.                                                                                 | OQ-NP-03 |
-| Rate limits                                                              | Stays under 50 calls/min/tenant across replicas, 40 for inquiries.                                                                                                                  | OQ-NP-04 |
-| Error body shape and codes                                               | A readable `code` is kept (bounded); 401/403 = configuration; 429 = rate limit (same order id retried ≤ 3 on a create); 5xx/timeout/unreadable = UNKNOWN on a create.               | OQ-NP-01 |
-| Whether a payment record always carries `order_id`                       | The record is bound by `invoice_id` (compared with the attempt's); an `order_id` naming ANOTHER order is a mismatch; an absent one is accepted on the invoice id alone.             | OQ-NP-01 |
-| Whether nested IPN objects are signed recursively sorted                 | Both documented canonical forms verify; each needs the secret.                                                                                                                      | OQ-NP-01 |
-| A refund or cancel API for a merchant                                    | None used. An undeliverable order is refunded to the WALLET by the one credit path; a partial payment is resolved by the operator.                                                  | —        |
+| Gap                                                                    | What Nexa does                                                                                                                                                                                             | Question |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| Acceptance with a scoped credential for the documented JWT requirement | Nexa stores the API key and records a 401/403 on the list as `nowpayments.list_refused.<status>`. A verified IPN supplies a payment ID for direct inquiry. Missing IPNs require an owner dashboard lookup. | OQ-NP-02 |
+| How long a hosted invoice stays payable                                | Nexa's 70-minute attempt; a payment after it is `LATE_COMPLETION` (recorded, operator), as TonPays.                                                                                                        | OQ-NP-03 |
+| Rate limits                                                            | Stays under 50 calls/min/tenant across replicas, 40 for inquiries.                                                                                                                                         | OQ-NP-04 |
+| Error body shape and codes                                             | A readable `code` is kept (bounded); 401/403 = configuration; 429 = rate limit (same order id retried ≤ 3 on a create); 5xx/timeout/unreadable = UNKNOWN on a create.                                      | OQ-NP-01 |
+| Whether a payment record always carries `order_id`                     | The record is bound by `invoice_id` (compared with the attempt's); an `order_id` naming ANOTHER order is a mismatch; an absent one is accepted on the invoice id alone.                                    | OQ-NP-01 |
+| Whether nested IPN objects are signed recursively sorted               | Both documented canonical forms verify; each needs the secret.                                                                                                                                             | OQ-NP-01 |
+| A refund or cancel API for a merchant                                  | None used. An undeliverable order is refunded to the WALLET by the one credit path; a partial payment is resolved by the operator.                                                                         | —        |
 
 ## 5. Design as built
 
