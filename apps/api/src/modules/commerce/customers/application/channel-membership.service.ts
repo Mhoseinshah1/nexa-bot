@@ -13,6 +13,8 @@ import {
   type TelegramChannel,
   type TenantContext,
 } from '@nexa/contracts';
+import { databaseFailureKind } from '../../../../infrastructure/logging/database-failure.js';
+import { diagnosticError } from '../../../../infrastructure/redaction.js';
 import type { OpenConditionReader } from './anti-spam.service.js';
 
 /**
@@ -113,6 +115,12 @@ interface CachedAnswer {
   readonly until: number;
 }
 
+interface MembershipRead {
+  readonly answer: ChannelMembershipAnswer;
+  /** Null for cached evidence, which can govern access but cannot close an outage. */
+  readonly startedAt: Date | null;
+}
+
 export class ChannelMembershipService {
   /**
    * Answers, keyed `tenant:bot:channel:user` (brief B6). A Map iterates in insertion
@@ -127,7 +135,7 @@ export class ChannelMembershipService {
    * channel instead of starting one each, which would spend the bot's API quota and turn
    * later checks UNKNOWN. Removed when the read settles, whatever it answered.
    */
-  private readonly inFlight = new Map<string, Promise<ChannelMembershipAnswer>>();
+  private readonly inFlight = new Map<string, Promise<MembershipRead>>();
   /**
    * When this process last WROTE the outage for each bot, keyed `tenant:bot`. Kept apart
    * from `outageRecordedHere` (Codex review of #86): a recovery clears the latter and never
@@ -135,8 +143,8 @@ export class ChannelMembershipService {
    * minute, not once per flap.
    */
   private readonly unavailableWrittenAt = new Map<string, number>();
-  /** Bots whose outage this process wrote and has not yet recovered, keyed `tenant:bot`. */
-  private readonly outageRecordedHere = new Set<string>();
+  /** Latest local failure, including observations inside the log throttle, keyed `tenant:bot`. */
+  private readonly lastObservedFailure = new Map<string, Date>();
   /** When each bot's open outage was last looked for, keyed the same way. */
   private readonly outageLookedForAt = new Map<string, number>();
 
@@ -163,6 +171,7 @@ export class ChannelMembershipService {
       readonly fresh: boolean;
     },
   ): Promise<TelegramChannel[]> {
+    const startedAt = this.deps.clock.now().getTime();
     const required = (await this.deps.channels(scope)).filter((channel) => channel.mandatory);
     const checks = await Promise.all(
       required.map((channel) => this.answerFor(scope, input, channel)),
@@ -182,10 +191,14 @@ export class ChannelMembershipService {
     });
     if (unknown.length > 0) {
       await this.unavailable(scope, input.botInstanceId, unknown, nowMs);
-    } else if (checks.every((check) => !check.cached)) {
-      // Earlier, cached answers still govern access for this customer. They cannot
-      // demonstrate recovery from an outage another check discovered since then.
-      await this.available(scope, input.botInstanceId, nowMs);
+    } else if (checks.every((check) => check.startedAt !== null)) {
+      // A shared read can have started before this turn. Every channel must have been
+      // checked after the failure, so use the earliest evidence, including configuration.
+      const earliest = Math.min(
+        startedAt,
+        ...checks.map((check) => check.startedAt?.getTime() ?? startedAt),
+      );
+      await this.available(scope, input.botInstanceId, nowMs, new Date(earliest));
     }
     return required.filter((_, index) => checks[index]?.answer.kind === 'NOT_MEMBER');
   }
@@ -198,7 +211,7 @@ export class ChannelMembershipService {
       readonly fresh: boolean;
     },
     channel: TelegramChannel,
-  ): Promise<{ readonly answer: ChannelMembershipAnswer; readonly cached: boolean }> {
+  ): Promise<MembershipRead> {
     const identity = telegramChannelIdentity(channel);
     const key = `${scope.tenantId}:${input.botInstanceId}:${identity}:${input.telegramUserId}`;
     const cached = this.cache.get(key);
@@ -207,20 +220,21 @@ export class ChannelMembershipService {
       cached.until > this.deps.clock.now().getTime() &&
       (!input.fresh || cached.answer.kind === 'MEMBER')
     ) {
-      return { answer: cached.answer, cached: true };
+      return { answer: cached.answer, startedAt: null };
     }
     // A read already under way began after the cache went stale, so it is as fresh as a
     // new one would be — the check button shares it too.
     const pending = this.inFlight.get(key);
-    if (pending !== undefined) return { answer: await pending, cached: false };
+    if (pending !== undefined) return pending;
 
+    const startedAt = this.deps.clock.now();
     const read = this.read(scope, input, identity).then((answer) => {
       this.remember(key, answer, this.deps.clock.now().getTime());
-      return answer;
+      return { answer, startedAt };
     });
     this.inFlight.set(key, read);
     try {
-      return { answer: await read, cached: false };
+      return await read;
     } finally {
       this.inFlight.delete(key);
     }
@@ -271,9 +285,10 @@ export class ChannelMembershipService {
   ) {
     const key = `${scope.tenantId}:${botInstanceId}`;
     const last = this.unavailableWrittenAt.get(key);
+    const observed = new Date(nowMs);
+    this.lastObservedFailure.set(key, observed);
     if (last !== undefined && nowMs - last < CHANNEL_MEMBERSHIP_RECORD_INTERVAL_MS) return;
     this.unavailableWrittenAt.set(key, nowMs);
-    this.outageRecordedHere.add(key);
     const channels = unknown.map((item) => item.channel);
     const reasons = unknown.map((item) => item.reason);
     const categories = [...new Set(reasons.map(membershipFailureCategory))];
@@ -284,7 +299,7 @@ export class ChannelMembershipService {
       { tenantId: scope.tenantId, botInstanceId, reasons, categories, transportObservations },
       'channel membership could not be checked; failing open',
     );
-    await this.recordQuietly(scope, {
+    const recorded = await this.recordQuietly(scope, {
       code: CHANNEL_MEMBERSHIP_UNAVAILABLE_CODE,
       severity: 'WARN',
       message:
@@ -293,14 +308,24 @@ export class ChannelMembershipService {
       context: { botInstanceId, channels, reasons, categories, transportObservations },
       dedupeKey: unavailableKey(botInstanceId),
     });
+    if (recorded === undefined && this.lastObservedFailure.get(key) === observed) {
+      this.lastObservedFailure.delete(key);
+    }
   }
 
   /** B5: recovered when every required channel answers — here, or after another process. */
-  private async available(scope: TenantContext, botInstanceId: string, nowMs: number) {
+  private async available(
+    scope: TenantContext,
+    botInstanceId: string,
+    nowMs: number,
+    recoversBefore: Date,
+  ) {
     const key = `${scope.tenantId}:${botInstanceId}`;
-    if (this.outageRecordedHere.has(key)) {
-      this.outageRecordedHere.delete(key);
-      await this.recordRecovery(scope, botInstanceId);
+    const observed = this.lastObservedFailure.get(key);
+    if (observed !== undefined) {
+      if (observed >= recoversBefore) return;
+      await this.recordRecovery(scope, botInstanceId, recoversBefore);
+      if (this.lastObservedFailure.get(key) === observed) this.lastObservedFailure.delete(key);
       return;
     }
     const conditions = this.deps.conditions;
@@ -312,15 +337,18 @@ export class ChannelMembershipService {
     try {
       open = await conditions.openConditions(scope, [unavailableKey(botInstanceId)]);
     } catch (error) {
-      this.deps.logger.warn({ err: String(error) }, 'channel outage could not be looked up');
+      this.deps.logger.warn(
+        { err: diagnosticError(error, (cause) => databaseFailureKind(cause) ?? 'unexpected') },
+        'channel outage could not be looked up',
+      );
       return;
     }
     if (open.includes(CHANNEL_MEMBERSHIP_UNAVAILABLE_CODE)) {
-      await this.recordRecovery(scope, botInstanceId);
+      await this.recordRecovery(scope, botInstanceId, recoversBefore);
     }
   }
 
-  private async recordRecovery(scope: TenantContext, botInstanceId: string) {
+  private async recordRecovery(scope: TenantContext, botInstanceId: string, recoversBefore: Date) {
     await this.recordQuietly(scope, {
       code: CHANNEL_MEMBERSHIP_RECOVERED_CODE,
       severity: 'INFO',
@@ -331,6 +359,7 @@ export class ChannelMembershipService {
       dedupeKey: `${CHANNEL_MEMBERSHIP_RECOVERED_CODE}:${botInstanceId}`,
       recoversCode: CHANNEL_MEMBERSHIP_UNAVAILABLE_CODE,
       recoversDedupeKey: unavailableKey(botInstanceId),
+      recoversBefore,
     });
   }
 
@@ -340,9 +369,13 @@ export class ChannelMembershipService {
     event: Parameters<OperationalEventRecorder['record']>[1],
   ) {
     try {
-      await this.deps.opsEvents.record(scope, event);
+      return await this.deps.opsEvents.record(scope, event);
     } catch (error) {
-      this.deps.logger.warn({ err: String(error) }, 'channel membership condition not recorded');
+      this.deps.logger.warn(
+        { err: diagnosticError(error, (cause) => databaseFailureKind(cause) ?? 'unexpected') },
+        'channel membership condition not recorded',
+      );
+      return undefined;
     }
   }
 }

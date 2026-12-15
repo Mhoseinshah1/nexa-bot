@@ -568,6 +568,11 @@ export interface OperationalEventInput {
    */
   readonly recoversDedupeKey?: string;
   /**
+   * Recover a named condition only if its latest failure predates the start of the check.
+   * The recorder verifies this while holding the failure row lock. Requires both target fields.
+   */
+  readonly recoversBefore?: Date;
+  /**
    * A context key holding a list of strings that is UNIONED with the stored row's list under
    * the row's lock, instead of replaced with the rest of the context. A deduped failure only;
    * a resolved row that reopens starts its list afresh. Two processes reporting two subjects
@@ -605,7 +610,7 @@ export interface RecordedOperationalEvent {
   readonly lastSeenAt: Date;
   readonly isNew: boolean;
   readonly reopened: boolean;
-  /** A `recoversListed` recovery withheld because something is still listed. */
+  /** A conditional recovery was withheld and this describes the existing condition. */
   readonly withheld?: boolean;
 }
 

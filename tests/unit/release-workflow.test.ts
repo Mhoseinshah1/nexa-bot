@@ -67,11 +67,14 @@ describe('the release workflow', () => {
   it.each([
     ['draft', 0],
     ['absent', 0],
+    ['absent-then-visible', 0],
+    ['stays-missing', 1],
     ['published', 1],
     ['unavailable', 1],
     ['moved', 1],
     ['unverified-assets', 1],
     ['staging-mismatch', 1],
+    ['ambiguous-after-staging', 1],
   ])('publishes the installer only after staging assets (%s)', (scenario, status) => {
     const attach = workflow.jobs.installer?.steps.find(
       ({ name }) => name === 'Attach the assets to the release',
@@ -90,16 +93,28 @@ describe('the release workflow', () => {
         mkdir -p release-assets release-workflow-tools/scripts
         cp "$VERIFY_SCRIPT" release-workflow-tools/scripts/release-verify-assets.sh
         touch release-assets/install.sh release-assets/install.sh.sha256 "release-assets/nexa-deploy-$TAG.tar.gz"
+        sleep() { :; }
         gh() {
           if [[ "$2" == --paginate && -f staged ]]; then
+            case "$SCENARIO" in
+              absent-then-visible)
+                if [[ ! -f delayed ]]; then
+                  touch delayed
+                  printf '%s\\n' '[]'
+                  return
+                fi
+                ;;
+              stays-missing) printf '%s\\n' '[]'; return ;;
+              ambiguous-after-staging) printf '%s\\n' "$STAGED_RELEASE" "$STAGED_RELEASE"; return ;;
+            esac
             printf '%s\\n' "$STAGED_RELEASE"
             return
           fi
           case "$2:$SCENARIO" in
-            --paginate:draft|--paginate:moved|--paginate:staging-mismatch) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":true,\\"assets\\":[]}]" ;;
+            --paginate:draft|--paginate:moved|--paginate:staging-mismatch|--paginate:ambiguous-after-staging) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":true,\\"assets\\":[]}]" ;;
             --paginate:unverified-assets) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":true,\\"assets\\":[{}]}]" ;;
             --paginate:published) printf '%s\\n' "[{\\"tag_name\\":\\"$TAG\\",\\"draft\\":false}]" ;;
-            --paginate:absent) printf '%s\\n' '[]' ;;
+            --paginate:absent|--paginate:absent-then-visible|--paginate:stays-missing) printf '%s\\n' '[]' ;;
             --paginate:unavailable) printf '%s\\n' 'upstream unavailable' >&2; return 1 ;;
             repos/*/git/ref/tags/*:moved) printf '%s\\n' 'commit other' ;;
             repos/*/git/ref/tags/*:*) printf 'commit %s\\n' "$SHA" ;;
@@ -125,11 +140,15 @@ describe('the release workflow', () => {
     );
     expect(result.status).toBe(status);
     expect(result.stderr.match(/^(?:upload|create|edit)$/gmu) ?? []).toEqual(
-      scenario === 'moved' || scenario === 'staging-mismatch'
+      scenario === 'moved' ||
+        scenario === 'staging-mismatch' ||
+        scenario === 'ambiguous-after-staging'
         ? ['upload']
-        : status !== 0
-          ? []
-          : [scenario === 'draft' ? 'upload' : 'create', 'edit'],
+        : scenario === 'stays-missing'
+          ? ['create']
+          : status !== 0
+            ? []
+            : [scenario === 'draft' ? 'upload' : 'create', 'edit'],
     );
   });
 
