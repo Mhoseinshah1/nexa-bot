@@ -12,6 +12,7 @@ import {
 } from '../../apps/api/src/infrastructure/persistence/preflight';
 import {
   migrationsFolder,
+  runInstalledMigration,
   runMigrations,
 } from '../../apps/api/src/infrastructure/persistence/migrate';
 
@@ -309,13 +310,15 @@ describe('the migration preflight refuses a history this release cannot account 
 
   const ROADMAP_DB = 'nexa_preflight_roadmap';
   const MAIN_DB = 'nexa_preflight_main';
+  const EARLY_DB = 'nexa_preflight_r0_early';
 
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'nexa-preflight-'));
-    for (const name of [ROADMAP_DB, MAIN_DB]) await dropScratch(name);
+    for (const name of [ROADMAP_DB, MAIN_DB, EARLY_DB]) await dropScratch(name);
   }, 60_000);
   afterAll(async () => {
-    for (const name of [ROADMAP_DB, MAIN_DB, 'nexa_preflight_fresh']) await dropScratch(name);
+    for (const name of [ROADMAP_DB, MAIN_DB, EARLY_DB, 'nexa_preflight_fresh'])
+      await dropScratch(name);
     rmSync(root, { recursive: true, force: true });
   }, 60_000);
 
@@ -373,7 +376,7 @@ describe('the migration preflight refuses a history this release cannot account 
     }
   }, 300_000);
 
-  it('passes a database at main’s head, which then migrates to this release', async () => {
+  it('guards a genuine 0235 database and upgrades it through the installed path', async () => {
     const main = folderOf(
       'main',
       journal.entries.slice(0, index('0235_legacy_cutover_grants') + 1).map((entry) => ({
@@ -387,10 +390,98 @@ describe('the migration preflight refuses a history this release cannot account 
 
     const before = await preflightMigrations(url);
     expect(before.checks).toContain('migration history: behind');
-    await expect(runMigrations(url)).resolves.toBeUndefined();
+
+    const workspace = join(root, 'r0-recovery');
+    mkdirSync(workspace);
+    async function sql(statement: string, values: (string | number)[] = []) {
+      const session = new Client(url);
+      await session.connect();
+      try {
+        return await session.query(statement, values);
+      } finally {
+        await session.end();
+      }
+    }
+    const migrationCount = () =>
+      sql('SELECT count(*)::int AS applied FROM drizzle.__drizzle_migrations');
+
+    // 0235 has Recovery but none of the later hosted restore or package import tables.
+    await expect(runInstalledMigration(url, workspace, true)).resolves.toBeUndefined();
+    expect((await migrationCount()).rows).toEqual([{ applied: 236 }]);
+
+    const newest = journal.entries.at(-1);
+    if (!newest) throw new Error('test release has no migration journal');
+    await sql('INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)', [
+      'a'.repeat(64),
+      newest.when + 1,
+    ]);
+    await expect(runInstalledMigration(url, workspace, false)).rejects.toThrow(
+      'MIXED_MIGRATION_HISTORY',
+    );
+    expect((await migrationCount()).rows).toEqual([{ applied: 237 }]);
+    await sql('DELETE FROM drizzle.__drizzle_migrations WHERE created_at = $1', [newest.when + 1]);
+
+    await sql('ALTER TABLE recovery_requests RENAME TO displaced_recovery_requests');
+    await expect(runInstalledMigration(url, workspace, false)).rejects.toThrow(
+      'RECOVERY_SCHEMA_MISMATCH',
+    );
+    await sql('ALTER TABLE displaced_recovery_requests RENAME TO recovery_requests');
+
+    await sql('CREATE TABLE tenant_restores (state text)');
+    await expect(runInstalledMigration(url, workspace, false)).rejects.toThrow(
+      'RECOVERY_SCHEMA_MISMATCH',
+    );
+    await sql('DROP TABLE tenant_restores');
+
+    await sql(`
+      INSERT INTO tenants (id,kind,slug,display_name)
+      VALUES ('01900000-0000-7000-8000-000000000022','PRIMARY','r0-prefix','R0 prefix');
+      INSERT INTO recovery_requests (id,tenant_id,source,state,stage,created_at,updated_at)
+      VALUES ('01900000-0000-7000-8000-000000000023','01900000-0000-7000-8000-000000000022',
+              'UPLOAD','RESTORE_REQUESTED','CUTOVER',now(),now());
+    `);
+    await expect(runInstalledMigration(url, workspace, false)).rejects.toThrow(
+      'ACTIVE_RECOVERY_OR_IMPORT',
+    );
+    await sql("DELETE FROM recovery_requests WHERE id = '01900000-0000-7000-8000-000000000023'");
+    expect((await migrationCount()).rows).toEqual([{ applied: 236 }]);
+
+    await expect(runInstalledMigration(url, workspace, false)).resolves.toBeUndefined();
     const after = await preflightMigrations(url);
     expect(after.checks).toContain('migration history: current');
   }, 300_000);
+
+  it('still checks the journal and drain before Recovery tables first appear', async () => {
+    const early = folderOf(
+      'early',
+      journal.entries.slice(0, index('0029_recovery_requests')).map((entry) => ({
+        ...entry,
+        from: entry.tag,
+      })),
+    );
+    await createScratch(EARLY_DB, async () => {});
+    const url = urlFor(EARLY_DB);
+    await applyFolder(url, early);
+    const workspace = join(root, 'r0-early-recovery');
+    mkdirSync(workspace);
+    const journalFile = join(workspace, 'cutover-pending.json');
+    writeFileSync(journalFile, '{}');
+    await expect(runInstalledMigration(url, workspace, true)).rejects.toThrow(
+      'PENDING_CUTOVER_JOURNAL',
+    );
+    rmSync(journalFile);
+
+    const other = new Client(url);
+    await other.connect();
+    try {
+      await expect(runInstalledMigration(url, workspace, true)).rejects.toThrow(
+        'DATABASE_CONNECTIONS_NOT_DRAINED',
+      );
+    } finally {
+      await other.end();
+    }
+    await expect(runInstalledMigration(url, workspace, true)).resolves.toBeUndefined();
+  }, 90_000);
 
   it('passes the ordinary test database, and a fresh one, by their history', async () => {
     expect((await preflightMigrations(config.DATABASE_URL)).checks).toContain(

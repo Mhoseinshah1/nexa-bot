@@ -132,9 +132,18 @@ export async function runInstalledMigration(
         known,
       );
       if (verdict.state === 'diverged') return false;
+      if (verdict.state === 'behind' && applied.length !== known.length - verdict.missing.length) {
+        // Drizzle would skip the missing migrations because it uses the latest applied timestamp.
+        throw new MigrationPreflightError(
+          'R0 maintenance admission refused (MIXED_MIGRATION_HISTORY). Verify the applied migration ledger before retrying.',
+        );
+      }
       // Guard the original DDL and incomplete online work, even from a later target image.
       if (!r0MigrationPending(verdict) && (await r0OnlineWorkComplete(client))) return false;
-      await withR0UpdateRecovery(client, databaseUrl, directory, async () => {
+      // A newer row can contribute to the applied count without vouching for a known tag.
+      const missing = new Set(verdict.state === 'behind' ? verdict.missing : []);
+      const appliedTags = new Set(known.map(({ tag }) => tag).filter((tag) => !missing.has(tag)));
+      await withR0UpdateRecovery(client, databaseUrl, directory, appliedTags, async () => {
         const report = await preflightMigrationSession(client, migrationsFolder());
         if (preflightOnly) {
           for (const check of report.checks) console.warn(`preflight: ${check}`);

@@ -66,11 +66,58 @@ export async function checkR0RecoveryJournal(directory: string): Promise<void> {
   if (files.some((name) => /^\.?cutover-/i.test(name))) refuse('PENDING_CUTOVER_JOURNAL');
 }
 
+// Each relation is required exactly when the verified ledger includes its creator.
+const recoveryRelations = [
+  {
+    name: 'public.recovery_requests',
+    migration: '0029_recovery_requests',
+    query:
+      'SELECT EXISTS (SELECT 1 FROM public.recovery_requests WHERE state = ANY($1::text[])) AS active',
+    states: RECOVERY_ACTIVE_DESTRUCTIVE_STATES,
+  },
+  {
+    name: 'public.tenant_restores',
+    migration: '0329_tenant_archive',
+    query:
+      'SELECT EXISTS (SELECT 1 FROM public.tenant_restores WHERE state = ANY($1::text[])) AS active',
+    states: TENANT_RESTORE_ACTIVE_STATES,
+  },
+  {
+    name: 'public.legacy_nxpkg_imports',
+    migration: '0241_legacy_nxpkg_imports',
+    query:
+      'SELECT EXISTS (SELECT 1 FROM public.legacy_nxpkg_imports WHERE status = ANY($1::text[])) AS active',
+    states: ['APPROVED', 'APPLYING'],
+  },
+] as const;
+
+async function checkRecoveryRelations(
+  client: PoolClient,
+  appliedMigrationTags: ReadonlySet<string>,
+): Promise<void> {
+  const { rows } = await client.query<{ name: string; kind: string | null }>(
+    `SELECT name, relation.relkind AS kind
+     FROM unnest($1::text[]) AS names(name)
+     LEFT JOIN pg_catalog.pg_class AS relation ON relation.oid = pg_catalog.to_regclass(name)`,
+    [recoveryRelations.map(({ name }) => name)],
+  );
+  for (const { name, migration, query, states } of recoveryRelations) {
+    const expected = appliedMigrationTags.has(migration);
+    if (rows.find((relation) => relation.name === name)?.kind !== (expected ? 'r' : null)) {
+      refuse('RECOVERY_SCHEMA_MISMATCH');
+    }
+    if (!expected) continue;
+    const active = await client.query<{ active: boolean }>(query, [states]);
+    if (active.rows[0]?.active !== false) refuse('ACTIVE_RECOVERY_OR_IMPORT');
+  }
+}
+
 /** Use the same connection for the advisory lock and every migration statement. */
 export async function withR0UpdateRecovery<T>(
   client: PoolClient,
   databaseUrl: string,
   directory: string,
+  appliedMigrationTags: ReadonlySet<string>,
   run: () => Promise<T>,
 ): Promise<T> {
   await checkR0RecoveryJournal(directory);
@@ -85,23 +132,17 @@ export async function withR0UpdateRecovery<T>(
       const { rows } = await client.query<{
         database: string;
         read_only: boolean;
-        active: boolean;
         undrained: boolean;
       }>(
         `SELECT current_database() AS database,
            pg_is_in_recovery() AS read_only,
-           EXISTS (SELECT 1 FROM public.recovery_requests WHERE state = ANY($1::text[]))
-             OR EXISTS (SELECT 1 FROM public.tenant_restores WHERE state = ANY($2::text[]))
-             OR EXISTS (SELECT 1 FROM public.legacy_nxpkg_imports WHERE status IN ('APPROVED','APPLYING'))
-             AS active,
            EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
                      AND backend_type='client backend' AND pid<>pg_backend_pid()) AS undrained`,
-        [RECOVERY_ACTIVE_DESTRUCTIVE_STATES, TENANT_RESTORE_ACTIVE_STATES],
       );
       const state = rows[0];
       const expected = decodeURIComponent(new URL(databaseUrl).pathname.slice(1));
       if (!expected || state?.database !== expected || state.read_only) refuse('DATABASE_IDENTITY');
-      if (state.active) refuse('ACTIVE_RECOVERY_OR_IMPORT');
+      await checkRecoveryRelations(client, appliedMigrationTags);
       if (state.undrained) refuse('DATABASE_CONNECTIONS_NOT_DRAINED');
       await checkR0RecoveryJournal(directory);
       await client.query('RESET row_security');
