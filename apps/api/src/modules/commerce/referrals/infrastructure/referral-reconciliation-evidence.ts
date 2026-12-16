@@ -59,7 +59,7 @@ export async function reconciliationEvidence(
               WHERE c.tenant_id = o.tenant_id AND c.referral_id = r.id AND c.state IN ('PENDING','EARNED')
            ) AS "existingReferralCommission",
            EXISTS (
-             SELECT 1 FROM orders previous
+             SELECT 1 FROM (SELECT * FROM orders WHERE business_domain = 'VPN') previous
               WHERE previous.tenant_id = o.tenant_id AND previous.customer_id = o.customer_id
                 AND previous.id <> o.id AND previous.origin = 'STANDARD' AND previous.source = 'NEXA'
                 AND previous.purpose <> 'TRIAL'
@@ -70,7 +70,7 @@ export async function reconciliationEvidence(
            terms.evidence AS "historicalPolicy"
       FROM referrals r
       JOIN customers referrer ON referrer.tenant_id = r.tenant_id AND referrer.id = r.referrer_id
-      JOIN orders o ON o.tenant_id = r.tenant_id AND o.customer_id = r.referee_id
+      JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = r.tenant_id AND o.customer_id = r.referee_id
       LEFT JOIN cutover ON cutover.finished_at >= r.created_at
       LEFT JOIN LATERAL (
         SELECT a.id, a.occurred_at FROM audit_logs a
@@ -83,7 +83,7 @@ export async function reconciliationEvidence(
          ORDER BY a.occurred_at, a.id LIMIT 1
       ) confirmation ON true
       LEFT JOIN LATERAL (
-        SELECT p.id, p.confirmed_at FROM payments p
+        SELECT p.id, p.confirmed_at FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
          WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id AND p.customer_id = r.referee_id
            AND p.state = 'CONFIRMED' AND p.evidence_kind IS NOT NULL AND p.amount = o.total_amount
            AND p.amount > 0 AND p.currency = o.currency AND p.confirmed_at >= o.confirmed_at

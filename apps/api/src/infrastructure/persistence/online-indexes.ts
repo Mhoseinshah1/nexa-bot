@@ -43,6 +43,15 @@ export interface OnlineIndex {
 
 export const ONLINE_INDEXES: readonly OnlineIndex[] = [
   {
+    // R0: keep the header's tenant/domain keyset and its empty DIGITAL page bounded.
+    name: 'orders_tenant_domain_cursor_idx',
+    definition: 'ON "orders" USING btree ("tenant_id","business_domain","id")',
+  },
+  {
+    name: 'payments_tenant_domain_cursor_idx',
+    definition: 'ON "payments" USING btree ("tenant_id","business_domain","id")',
+  },
+  {
     name: 'support_knowledge_articles_title_lookup_idx',
     definition: `ON "support_knowledge_articles" USING gin (to_tsvector('simple'::regconfig, "title")) WHERE state = 'APPROVED' AND enabled`,
   },
@@ -648,6 +657,17 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
       "WHERE (state = 'PAID'::text)",
   },
   {
+    // Existing VPN reporting adds a domain predicate. Keep it in the partial index
+    // predicate so the narrow date range stays index-only. The legacy index remains
+    // available to the outgoing release while this one is built concurrently.
+    name: 'orders_tenant_vpn_paid_settled_idx',
+    definition:
+      'ON "orders" USING btree ("tenant_id","settled_at") ' +
+      'INCLUDE ("currency","purpose","origin","total_amount","subtotal_amount",' +
+      '"discount_amount","customer_id") ' +
+      "WHERE (state = 'PAID'::text AND business_domain = 'VPN'::text)",
+  },
+  {
     /*
      * Failed payments by the instant they were resolved: `paymentFailures`, twice per
      * `GET /dashboard/summary` and once per `GET /reports/failures` (Issue 16).
@@ -670,6 +690,14 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
     definition:
       'ON "payments" USING btree ("tenant_id","resolved_at") INCLUDE ("state","source") ' +
       'WHERE (resolved_at IS NOT NULL)',
+  },
+  {
+    // The existing payment-failures report is VPN-only. The domain predicate
+    // must be provable from the index without fetching rows from the table.
+    name: 'payments_tenant_vpn_resolved_source_idx',
+    definition:
+      'ON "payments" USING btree ("tenant_id","resolved_at") INCLUDE ("state","source") ' +
+      "WHERE (resolved_at IS NOT NULL AND business_domain = 'VPN'::text)",
   },
   {
     /*

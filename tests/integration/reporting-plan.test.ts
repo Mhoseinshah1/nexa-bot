@@ -14,7 +14,7 @@ import { createTestContext, tenantA, tenantB, type TestContext } from './harness
  * tenant's PAID orders by `settled_at`. With no index on `settled_at` every one of them
  * was a sequential scan of the tenant's whole order history — the same rows, so no
  * behavioural test could tell — measured at 1.2–1.6 s per dashboard request on 320 000
- * orders. `orders_tenant_paid_settled_idx` (`online-indexes.ts`) is the fix, and this
+ * orders. `orders_tenant_vpn_paid_settled_idx` (`online-indexes.ts`) is the fix, and this
  * file is what says the statements the REAL repository sends reach it.
  *
  * The statements are captured, not retyped: the repository is given a database whose
@@ -207,7 +207,7 @@ describe('the reporting query plans', () => {
   };
 
   const PAID_SETTLED = {
-    index: 'orders_tenant_paid_settled_idx',
+    index: 'orders_tenant_vpn_paid_settled_idx',
     column: 'settled_at',
     table: 'orders',
   };
@@ -250,7 +250,7 @@ describe('the reporting query plans', () => {
       what: 'paymentFailures (failed payments, twice per dashboard request)',
       call: () => repository.paymentFailures(tenantA, window),
       index: {
-        index: 'payments_tenant_resolved_source_idx',
+        index: 'payments_tenant_vpn_resolved_source_idx',
         column: 'resolved_at',
         table: 'payments',
       },
@@ -260,8 +260,8 @@ describe('the reporting query plans', () => {
   for (const shape of shapes) {
     it(`serves ${shape.what} from ${shape.index.index}`, async () => {
       const plan = await explain(await statementOf(shape.call));
-      expect(plan, `${shape.index.index} is not in the plan:\n${plan}`).toContain(
-        shape.index.index,
+      expect(plan, `${shape.index.index} is not used index-only:\n${plan}`).toContain(
+        `Index Only Scan using ${shape.index.index}`,
       );
       // The window BOUNDS the scan: its column is in the Index Cond, not a Filter over
       // the tenant's history.

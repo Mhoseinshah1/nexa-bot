@@ -251,6 +251,7 @@ export class DrizzleDiscountRepository implements DiscountRepository {
         orders,
         and(
           eq(orders.tenantId, discountRedemptions.tenantId),
+          eq(orders.businessDomain, 'VPN'),
           eq(orders.id, discountRedemptions.orderId),
         ),
       )
@@ -299,6 +300,7 @@ export class DrizzleDiscountRepository implements DiscountRepository {
     const tenantId = requireTenantId(scope);
     const conditions: SQL[] = [
       eq(orders.tenantId, tenantId),
+      eq(orders.businessDomain, 'VPN'),
       sql`${orders.customerId} = ${customerId}::uuid`,
       // `FIRST_PURCHASE_PURPOSES`: a custom service is a purchase too (Package D).
       inArray(orders.purpose, [...FIRST_PURCHASE_PURPOSES]),

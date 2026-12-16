@@ -600,7 +600,7 @@ export class DrizzleCampaignRepository implements CampaignRepository {
       ), paid AS (
         SELECT dr.customer_id, o.settled_at
           FROM discount_redemptions dr
-          JOIN orders o ON o.tenant_id = dr.tenant_id AND o.id = dr.order_id
+          JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = dr.tenant_id AND o.id = dr.order_id
          WHERE dr.tenant_id = ${tenantId}::uuid AND dr.discount_id = ${input.discountId}::uuid
            AND o.state = 'PAID'
       )

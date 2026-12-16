@@ -66,7 +66,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
     const byPurpose = await this.rows(
       tx,
       sql`SELECT purpose, count(*)::int AS n, COALESCE(sum(total_amount), 0)::text AS s
-            FROM orders
+            FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
            WHERE tenant_id = ${tenantId} AND origin = 'STANDARD' AND source = 'NEXA'
              AND currency = ${currency} AND purpose <> 'TRIAL'
              AND settled_at >= ${start} AND settled_at < ${end}
@@ -89,7 +89,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
 
     const [first] = await this.rows(
       tx,
-      sql`SELECT count(*)::int AS n FROM orders o
+      sql`SELECT count(*)::int AS n FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
            WHERE o.tenant_id = ${tenantId} AND o.origin = 'STANDARD' AND o.source = 'NEXA'
              AND o.currency = ${currency}
              AND o.purpose IN ('NEW_SERVICE', 'CUSTOM_SERVICE')
@@ -98,7 +98,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
     );
     const [previous] = await this.rows(
       tx,
-      sql`SELECT COALESCE(sum(total_amount), 0)::text AS s FROM orders
+      sql`SELECT COALESCE(sum(total_amount), 0)::text AS s FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
            WHERE tenant_id = ${tenantId} AND origin = 'STANDARD' AND source = 'NEXA'
              AND currency = ${currency} AND purpose <> 'TRIAL'
              AND settled_at >= ${previousStart} AND settled_at < ${previousEnd}`,
@@ -107,7 +107,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
       tx,
       sql`SELECT EXTRACT(HOUR FROM settled_at AT TIME ZONE ${timezone})::int AS h,
                  sum(total_amount) AS s
-            FROM orders
+            FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
            WHERE tenant_id = ${tenantId} AND origin = 'STANDARD' AND source = 'NEXA'
              AND currency = ${currency} AND purpose <> 'TRIAL' AND total_amount > 0
              AND settled_at >= ${start} AND settled_at < ${end}
@@ -115,7 +115,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
     );
     const [trials] = await this.rows(
       tx,
-      sql`SELECT count(*)::int AS n FROM orders
+      sql`SELECT count(*)::int AS n FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
            WHERE tenant_id = ${tenantId} AND origin = 'STANDARD' AND source = 'NEXA'
              AND purpose = 'TRIAL' AND state = 'PAID'
              AND settled_at >= ${start} AND settled_at < ${end}`,
@@ -163,7 +163,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
     );
     const [failed] = await this.rows(
       tx,
-      sql`SELECT count(*)::int AS n FROM payments
+      sql`SELECT count(*)::int AS n FROM (SELECT * FROM payments WHERE business_domain = 'VPN') payments
            WHERE tenant_id = ${tenantId} AND source = 'NEXA' AND state = 'FAILED'
              AND COALESCE(resolved_at, updated_at) >= ${start}
              AND COALESCE(resolved_at, updated_at) < ${end}`,
@@ -175,7 +175,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
     );
     const [expired] = await this.rows(
       tx,
-      sql`SELECT count(*)::int AS n FROM payments
+      sql`SELECT count(*)::int AS n FROM (SELECT * FROM payments WHERE business_domain = 'VPN') payments
            WHERE tenant_id = ${tenantId} AND source = 'NEXA' AND state = 'EXPIRED'
              AND COALESCE(resolved_at, updated_at) >= ${start}
              AND COALESCE(resolved_at, updated_at) < ${end}`,
@@ -227,9 +227,11 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
      */
     const [refundRow] = await this.rows(
       tx,
-      sql`SELECT count(*)::int AS n, COALESCE(sum(amount), 0)::text AS s FROM refunds
-           WHERE tenant_id = ${tenantId} AND state = 'COMPLETED' AND currency = ${currency}
-             AND completed_at >= ${start} AND completed_at < ${end}`,
+      sql`SELECT count(*)::int AS n, COALESCE(sum(r.amount), 0)::text AS s FROM refunds r
+            JOIN (SELECT * FROM payments WHERE business_domain = 'VPN') p
+              ON p.tenant_id = r.tenant_id AND p.id = r.payment_id
+           WHERE r.tenant_id = ${tenantId} AND r.state = 'COMPLETED' AND r.currency = ${currency}
+             AND r.completed_at >= ${start} AND r.completed_at < ${end}`,
     );
     const refunds: Tally = { count: num(refundRow?.['n']), sum: big(refundRow?.['s']) };
     /*
@@ -249,7 +251,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
     const methods = await this.rows(
       tx,
       sql`SELECT COALESCE(gateway_provider, method) AS key, sum(amount)::text AS s
-            FROM payments
+            FROM (SELECT * FROM payments WHERE business_domain = 'VPN') payments
            WHERE tenant_id = ${tenantId} AND source = 'NEXA' AND state = 'CONFIRMED'
              AND order_id IS NOT NULL AND currency = ${currency}
              AND confirmed_at >= ${start} AND confirmed_at < ${end}
@@ -272,7 +274,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
               SELECT panel_id, count(*)::int AS n, sum(total_amount) AS s,
                      sum(CASE WHEN purpose IN ('NEW_SERVICE', 'CUSTOM_SERVICE', 'RENEW', 'ADD_TRAFFIC')
                               THEN line_traffic_bytes ELSE 0 END) AS bytes
-                FROM orders
+                FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
                WHERE tenant_id = ${tenantId} AND origin = 'STANDARD' AND source = 'NEXA'
                  AND currency = ${currency} AND purpose <> 'TRIAL'
                  AND settled_at >= ${start} AND settled_at < ${end}
@@ -303,7 +305,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
       tx,
       sql`SELECT COALESCE(sum(o.total_amount), 0)::text AS s
             FROM order_reseller_terms t
-            JOIN orders o ON o.tenant_id = t.tenant_id AND o.id = t.order_id
+            JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = t.tenant_id AND o.id = t.order_id
            WHERE t.tenant_id = ${tenantId} AND o.origin = 'STANDARD' AND o.source = 'NEXA'
              AND o.currency = ${currency} AND o.purpose <> 'TRIAL'
              AND o.settled_at >= ${start} AND o.settled_at < ${end}`,
@@ -319,7 +321,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
                  c.telegram_user_id AS telegram_id, sum(o.total_amount)::text AS s,
                  count(DISTINCT o.id)::int AS n
             FROM order_reseller_terms t
-            JOIN orders o ON o.tenant_id = t.tenant_id AND o.id = t.order_id
+            JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = t.tenant_id AND o.id = t.order_id
             JOIN customers c ON c.tenant_id = t.tenant_id AND c.id = t.reseller_customer_id
            WHERE t.tenant_id = ${tenantId} AND o.origin = 'STANDARD' AND o.source = 'NEXA'
              AND o.currency = ${currency} AND o.purpose <> 'TRIAL'

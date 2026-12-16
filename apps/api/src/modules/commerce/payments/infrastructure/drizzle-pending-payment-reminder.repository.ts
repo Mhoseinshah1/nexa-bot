@@ -63,7 +63,7 @@ export class DrizzlePendingPaymentReminderRepository implements PendingPaymentRe
     const tenantId = requireTenantId(scope);
     const result = await this.exec(tx).execute(sql`
       SELECT p.id, p.customer_id, p.created_at AS opened_at, p.expires_at
-      FROM payments p
+      FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
       JOIN customers c ON c.tenant_id = p.tenant_id AND c.id = p.customer_id
       WHERE p.tenant_id = ${tenantId}
         AND p.state = 'PENDING'
@@ -110,7 +110,7 @@ export class DrizzlePendingPaymentReminderRepository implements PendingPaymentRe
     const result = await this.exec(tx).execute(sql`
       SELECT o.id, o.customer_id, COALESCE(o.confirmed_at, o.created_at) AS opened_at,
              o.expires_at
-      FROM orders o
+      FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
       JOIN customers c ON c.tenant_id = o.tenant_id AND c.id = o.customer_id
       WHERE o.tenant_id = ${tenantId}
         AND o.state = 'AWAITING_PAYMENT'
@@ -121,7 +121,7 @@ export class DrizzlePendingPaymentReminderRepository implements PendingPaymentRe
         AND COALESCE(o.confirmed_at, o.created_at) <= ${bounds.openedBefore}
         AND c.first_bot_instance_id IS NOT NULL
         AND NOT EXISTS (
-          SELECT 1 FROM payments p
+          SELECT 1 FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
           WHERE p.tenant_id = o.tenant_id
             AND p.order_id = o.id
             AND p.state IN ('PENDING', 'CONFIRMED', 'UNKNOWN')

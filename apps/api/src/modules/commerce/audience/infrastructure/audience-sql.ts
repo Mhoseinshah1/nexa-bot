@@ -60,6 +60,7 @@ function texts(values: readonly string[]): SQL {
 function saleOrderOf(customer: SQL, alias: SQL): SQL {
   return sql`${alias}.tenant_id = ${customer}.tenant_id
          AND ${alias}.customer_id = ${customer}.id
+         AND ${alias}.business_domain = 'VPN'
          AND ${alias}.state = 'PAID'
          AND ${alias}.purpose = ANY(${texts(SALE_ORDER_PURPOSES)})`;
 }

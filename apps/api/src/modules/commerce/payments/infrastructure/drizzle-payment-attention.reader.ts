@@ -68,6 +68,7 @@ export class DrizzlePaymentAttentionReader implements PaymentAttentionReader {
   statement(executor: Executor, tenantId: string, window: TimePeriod | null) {
     const conditions: SQL[] = [
       eq(payments.tenantId, tenantId),
+      eq(payments.businessDomain, 'VPN'),
       sql`${payments.id} IN ${paymentOpsCandidateIds(tenantId, window)}`,
     ];
     if (window !== null) {

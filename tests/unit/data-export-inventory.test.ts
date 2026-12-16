@@ -78,6 +78,14 @@ describe('the data export inventory', () => {
     expect(problems(DATA_EXPORT_DATASETS, schemaColumns)).toEqual([]);
   });
 
+  it('retains the existing orders and payments CSV columns in R0', () => {
+    for (const table of ['orders', 'payments']) {
+      const dataset = DATA_EXPORT_DATASETS.find((item) => item.table === table);
+      expect(dataset?.columns.map((column) => column.name)).not.toContain('business_domain');
+      expect(dataset?.excluded['business_domain']).toMatch(/R0 only stores VPN/);
+    }
+  });
+
   it('reads only TENANT tables of the tenant archive, each once, with a file each', () => {
     const tables = DATA_EXPORT_DATASETS.map((dataset) => dataset.table);
     expect(new Set(tables).size).toBe(tables.length);

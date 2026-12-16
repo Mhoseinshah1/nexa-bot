@@ -177,7 +177,11 @@ export class DrizzleRefundRepository implements RefundRepository {
       // Tenant-scoped joins on both sides, the way every composite key here is.
       .innerJoin(
         payments,
-        and(eq(payments.tenantId, refunds.tenantId), eq(payments.id, refunds.paymentId)),
+        and(
+          eq(payments.tenantId, refunds.tenantId),
+          eq(payments.businessDomain, 'VPN'),
+          eq(payments.id, refunds.paymentId),
+        ),
       )
       .leftJoin(
         customers,
@@ -354,7 +358,13 @@ export class DrizzleRefundRepository implements RefundRepository {
     const rows = await this.exec(tx)
       .select({ id: payments.id })
       .from(payments)
-      .where(and(eq(payments.tenantId, tenantId), eq(payments.id, paymentId)))
+      .where(
+        and(
+          eq(payments.tenantId, tenantId),
+          eq(payments.businessDomain, 'VPN'),
+          eq(payments.id, paymentId),
+        ),
+      )
       .limit(1)
       /*
        * `NO KEY UPDATE`, not `UPDATE` — it serialises every refund writer of this

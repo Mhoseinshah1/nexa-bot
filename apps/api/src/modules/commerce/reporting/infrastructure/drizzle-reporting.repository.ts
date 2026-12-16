@@ -107,7 +107,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
              coalesce(sum(o.total_amount) FILTER (WHERE o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})), 0)::text AS revenue,
              coalesce(sum(o.subtotal_amount) FILTER (WHERE o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})), 0)::text AS gross,
              coalesce(sum(o.discount_amount) FILTER (WHERE o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})), 0)::text AS discount
-        FROM orders o
+        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
        WHERE o.tenant_id = ${tenant(scope)}
          AND o.state = 'PAID'
          AND ${saleOrigin}
@@ -141,7 +141,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
     const [row] = await this.rows<{ n: number }>(sql`
       SELECT count(*)::int AS n FROM (
         SELECT o.customer_id, min(o.settled_at) AS first_sale
-          FROM orders o
+          FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
          WHERE o.tenant_id = ${tenant(scope)}
            AND o.state = 'PAID'
            AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
@@ -159,7 +159,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
       SELECT count(*) FILTER (WHERE o.purpose <> 'TRIAL')::int AS paid,
              count(*) FILTER (WHERE o.purpose = 'TRIAL')::int AS trial
         FROM services s
-        JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
+        JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
        WHERE s.tenant_id = ${tenant(scope)}
          AND ${saleOrigin}
          AND ${within(sql`s.provisioned_at`, window)}`);
@@ -198,7 +198,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
         SELECT s.customer_id FROM services s
          WHERE s.tenant_id = ${tenant(scope)} AND s.state = 'ACTIVE'
         UNION
-        SELECT o.customer_id FROM orders o
+        SELECT o.customer_id FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
          WHERE o.tenant_id = ${tenant(scope)}
            AND o.state = 'PAID'
            AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
@@ -225,21 +225,21 @@ export class DrizzleReportingRepository implements ReportingRepository {
           return {
             ts: sql`o.settled_at`,
             value: sql`sum(o.total_amount)`,
-            from: sql`orders o WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
+            from: sql`(SELECT * FROM orders WHERE business_domain = 'VPN') o WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
               AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)}) AND o.currency = ${currency ?? ''}`,
           };
         case 'SALES':
           return {
             ts: sql`o.settled_at`,
             value: sql`count(*)`,
-            from: sql`orders o WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
+            from: sql`(SELECT * FROM orders WHERE business_domain = 'VPN') o WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
               AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})`,
           };
         case 'RENEWALS':
           return {
             ts: sql`o.settled_at`,
             value: sql`count(*)`,
-            from: sql`orders o WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
+            from: sql`(SELECT * FROM orders WHERE business_domain = 'VPN') o WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
               AND ${saleOrigin} AND o.purpose = 'RENEW'`,
           };
         case 'NEW_USERS':
@@ -273,7 +273,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
     const predicates = windows.map((w) => within(sql`o.settled_at`, w));
     if (predicates.length === 0) return [];
     const rows = await this.rows<{ currency: CurrencyCode }>(sql`
-      SELECT DISTINCT o.currency FROM orders o
+      SELECT DISTINCT o.currency FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
        WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
          AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
          AND (${sql.join(predicates, sql` OR `)})
@@ -320,7 +320,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
              sum(o.total_amount)::text AS revenue,
              o.currency,
              (count(*) OVER ())::int AS total_rows
-        FROM orders o
+        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
         LEFT JOIN products p ON p.tenant_id = o.tenant_id AND p.id = o.product_id
        WHERE o.tenant_id = ${tenant(scope)}
          AND o.state = 'PAID'
@@ -350,7 +350,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
   private async productRankCount(scope: TenantContext, window: Window): Promise<number> {
     const [row] = await this.rows<{ n: number }>(sql`
       SELECT count(*)::int AS n FROM (
-        SELECT 1 FROM orders o
+        SELECT 1 FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
          WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
            AND ${saleOrigin} AND o.purpose = ANY(${purposes(PRODUCT_RANKING_PURPOSES)})
            AND ${within(sql`o.settled_at`, window)}
@@ -380,7 +380,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
       amount: string;
     }>(sql`
       SELECT o.purpose, o.currency, count(*)::int AS n, sum(o.total_amount)::text AS amount
-        FROM orders o
+        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
        WHERE o.tenant_id = ${tenant(scope)}
          AND o.state = 'PAID'
          AND ${saleOrigin} AND o.purpose = ANY(${purposes(list)})
@@ -399,7 +399,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
   async trafficSold(scope: TenantContext, window: Window): Promise<TrafficSold> {
     const [row] = await this.rows<{ bytes: string; unlimited: number }>(sql`
       SELECT ${meteredBytes(sql`o`)} AS bytes, ${unlimitedLines(sql`o`)} AS unlimited
-        FROM orders o
+        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
        WHERE o.tenant_id = ${tenant(scope)}
          AND o.state = 'PAID'
          AND ${saleOrigin} AND o.purpose = ANY(${purposes(TRAFFIC_SELLING_PURPOSES)})
@@ -424,7 +424,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
     const perPanel = sql`
       WITH created AS (
         SELECT s.panel_id, count(*)::int AS n FROM services s
-          JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
+          JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
          WHERE s.tenant_id = ${t} AND ${saleOrigin} AND ${within(sql`s.provisioned_at`, window)}
          GROUP BY s.panel_id
       ), active AS (
@@ -433,7 +433,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
          GROUP BY s.panel_id
       ), traffic AS (
         SELECT o.panel_id, ${meteredBytes(sql`o`)}::numeric AS bytes, ${unlimitedLines(sql`o`)} AS unlimited
-          FROM orders o
+          FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
          WHERE o.tenant_id = ${t} AND o.state = 'PAID'
            AND ${saleOrigin} AND o.purpose = ANY(${purposes(TRAFFIC_SELLING_PURPOSES)})
            AND ${within(sql`o.settled_at`, window)}
@@ -529,7 +529,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
     }>(sql`
       SELECT p.method, p.gateway_provider AS provider, (p.order_id IS NULL) AS topup,
              p.state, p.currency, count(*)::int AS n, sum(p.amount)::text AS amount
-        FROM payments p
+        FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
        WHERE p.tenant_id = ${tenant(scope)}
          AND ${notLegacyImport}
          AND ${within(sql`p.created_at`, window)}
@@ -616,7 +616,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
     const [row] = await this.rows<{ signups: number; converted: number }>(sql`
       SELECT count(*)::int AS signups,
              count(*) FILTER (WHERE EXISTS (
-               SELECT 1 FROM orders o
+               SELECT 1 FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
                 WHERE o.tenant_id = r.tenant_id AND o.customer_id = r.referee_id
                   AND o.state = 'PAID' AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
              ))::int AS converted
@@ -634,7 +634,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
     // so an order is counted at most once.
     const rows = await this.rows<{ currency: CurrencyCode; n: number; amount: string }>(sql`
       SELECT o.currency, count(*)::int AS n, sum(o.total_amount)::text AS amount
-        FROM orders o
+        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
         JOIN referrals r ON r.tenant_id = o.tenant_id AND r.referee_id = o.customer_id
        WHERE o.tenant_id = ${tenant(scope)}
          AND o.state = 'PAID'
@@ -684,7 +684,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
       WITH s AS (
         SELECT r.referrer_id, count(*)::int AS signups,
                count(*) FILTER (WHERE EXISTS (
-                 SELECT 1 FROM orders o
+                 SELECT 1 FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
                   WHERE o.tenant_id = r.tenant_id AND o.customer_id = r.referee_id
                     AND o.state = 'PAID' AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
                ))::int AS buyers
@@ -693,7 +693,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
          GROUP BY r.referrer_id
       ), rev AS (
         SELECT r.referrer_id, o.currency, sum(o.total_amount) AS amount
-          FROM orders o
+          FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
           JOIN referrals r ON r.tenant_id = o.tenant_id AND r.referee_id = o.customer_id
          WHERE o.tenant_id = ${t} AND o.state = 'PAID'
            AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
@@ -750,7 +750,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
         SELECT r.referrer_id FROM referrals r
          WHERE r.tenant_id = ${t} AND ${within(sql`r.created_at`, window)}
         UNION
-        SELECT r.referrer_id FROM orders o
+        SELECT r.referrer_id FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
           JOIN referrals r ON r.tenant_id = o.tenant_id AND r.referee_id = o.customer_id
          WHERE o.tenant_id = ${t} AND o.state = 'PAID'
            AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
@@ -882,7 +882,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
     const t = tenant(scope);
     const payments = await this.paymentFailures(scope, window);
     const [unknownPayments] = await this.rows<{ n: number }>(sql`
-      SELECT count(*)::int AS n FROM payments p
+      SELECT count(*)::int AS n FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
        WHERE p.tenant_id = ${t} AND p.state = 'UNKNOWN'`);
     const operations = await this.rows<{
       type: OperationType;
@@ -900,7 +900,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
       SELECT count(*)::int AS n FROM provisioning_operations op
        WHERE op.tenant_id = ${t} AND op.state = 'UNKNOWN'`);
     const [refunded] = await this.rows<{ n: number }>(sql`
-      SELECT count(*)::int AS n FROM orders o
+      SELECT count(*)::int AS n FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
        WHERE o.tenant_id = ${t} AND o.state = 'REFUNDED' AND ${within(sql`o.refunded_at`, window)}`);
     return {
       payments,
@@ -921,7 +921,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
       SELECT count(*) FILTER (WHERE p.state = 'FAILED')::int AS failed,
              count(*) FILTER (WHERE p.state = 'CANCELLED')::int AS cancelled,
              count(*) FILTER (WHERE p.state = 'EXPIRED')::int AS expired
-        FROM payments p
+        FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
        WHERE p.tenant_id = ${tenant(scope)}
          AND p.state = ANY(${text(REPORT_FAILED_PAYMENT_STATES)})
          AND ${notLegacyImport}
@@ -942,7 +942,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
     // The `sales.count` rows exactly — `trend`'s SALES source — grouped once more by purpose.
     const rows = await this.rows<{ bucket: number; purpose: OrderPurpose; n: number }>(sql`
       SELECT width_bucket(o.settled_at, ${bounds}) - 1 AS bucket, o.purpose, count(*)::int AS n
-        FROM orders o
+        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
        WHERE o.tenant_id = ${tenant(scope)} AND o.state = 'PAID'
          AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
          AND ${within(sql`o.settled_at`, window)}
@@ -989,8 +989,8 @@ export class DrizzleReportingRepository implements ReportingRepository {
              o.subtotal_amount::text AS subtotal, o.discount_amount::text AS discount,
              o.total_amount::text AS total, o.currency, o.customer_id,
              p.method, p.gateway_provider AS provider
-        FROM orders o
-        LEFT JOIN payments p
+        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
+        LEFT JOIN (SELECT * FROM payments WHERE business_domain = 'VPN') p
           ON p.tenant_id = o.tenant_id AND p.order_id = o.id AND p.state = 'CONFIRMED'
        WHERE o.tenant_id = ${tenant(scope)}
          AND o.state = 'PAID'
@@ -1053,7 +1053,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
              to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_text,
              p.method, p.gateway_provider AS provider, (p.order_id IS NULL) AS topup,
              p.state, p.amount::text AS amount, p.currency, p.order_id
-        FROM payments p
+        FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
        WHERE p.tenant_id = ${tenant(scope)}
          AND ${notLegacyImport}
          AND ${within(sql`p.created_at`, window)}
@@ -1165,7 +1165,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
       SELECT ${bucketOf(ts, boundaries)} AS bucket, o.currency, count(*)::int AS n,
              sum(o.subtotal_amount)::text AS gross, sum(o.discount_amount)::text AS discount,
              sum(o.total_amount)::text AS total
-        FROM orders o
+        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
        WHERE o.tenant_id = ${tenant(scope)}
          AND o.state = ANY(${text(FINANCIAL_SETTLED_ORDER_STATES)})
          AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
@@ -1197,6 +1197,8 @@ export class DrizzleReportingRepository implements ReportingRepository {
       SELECT ${bucketOf(ts, boundaries)} AS bucket, r.currency, r.channel, count(*)::int AS n,
              sum(r.amount)::text AS amount
         FROM refunds r
+       JOIN (SELECT * FROM payments WHERE business_domain = 'VPN') p
+          ON p.tenant_id = r.tenant_id AND p.id = r.payment_id
        WHERE r.tenant_id = ${tenant(scope)}
          AND r.state = 'COMPLETED'
          AND ${within(ts, windowOf(boundaries))}
@@ -1238,7 +1240,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
                (gi.tetrapay_applied_wallet->>'feeMinor')::numeric,
                p.payable_amount, p.amount
              ))::text AS payable
-        FROM payments p
+        FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
         LEFT JOIN gateway_invoices gi ON gi.tenant_id = p.tenant_id AND gi.payment_id = p.id
           AND p.gateway_provider = 'TETRAPAY' AND p.order_id IS NULL
        WHERE p.tenant_id = ${tenant(scope)}
@@ -1317,8 +1319,8 @@ export class DrizzleReportingRepository implements ReportingRepository {
     }>(sql`
       SELECT p.method, p.gateway_provider AS provider, o.currency, count(*)::int AS n,
              sum(o.total_amount)::text AS sales
-        FROM orders o
-        LEFT JOIN payments p
+        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
+        LEFT JOIN (SELECT * FROM payments WHERE business_domain = 'VPN') p
           ON p.tenant_id = o.tenant_id AND p.order_id = o.id AND p.state = 'CONFIRMED'
        WHERE o.tenant_id = ${tenant(scope)}
          AND o.state = ANY(${text(FINANCIAL_SETTLED_ORDER_STATES)})
@@ -1355,7 +1357,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
       WITH s AS (
         SELECT o.product_id, o.line_title AS title, o.currency, count(*)::int AS n,
                sum(o.total_amount) AS sales
-          FROM orders o
+          FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
          WHERE o.tenant_id = ${tenant(scope)}
            AND o.state = ANY(${text(FINANCIAL_SETTLED_ORDER_STATES)})
            AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
@@ -1365,7 +1367,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
       ), r AS (
         SELECT o.product_id, o.line_title AS title, r.currency, sum(r.amount) AS refunds
           FROM refunds r
-          JOIN orders o ON o.tenant_id = r.tenant_id AND o.id = r.order_id
+          JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = r.tenant_id AND o.id = r.order_id
          WHERE r.tenant_id = ${tenant(scope)}
            AND r.state = 'COMPLETED'
            AND o.product_id IS NOT NULL
@@ -1404,7 +1406,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
     const rows = await this.rows<{ currency: CurrencyCode; n: number; amount: string }>(sql`
       SELECT o.currency, count(*)::int AS n, sum(o.total_amount)::text AS amount
         FROM order_reseller_terms t
-        JOIN orders o ON o.tenant_id = t.tenant_id AND o.id = t.order_id
+        JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = t.tenant_id AND o.id = t.order_id
        WHERE t.tenant_id = ${tenant(scope)}
          AND o.state = ANY(${text(FINANCIAL_SETTLED_ORDER_STATES)})
          AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
@@ -1460,7 +1462,7 @@ export function resellerSalesStatement(tenantId: string, window: Window): SQL {
   return sql`
         SELECT t.reseller_customer_id, o.currency, count(*)::int AS n, sum(o.total_amount) AS amount
           FROM order_reseller_terms t
-          JOIN orders o ON o.tenant_id = t.tenant_id AND o.id = t.order_id
+          JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = t.tenant_id AND o.id = t.order_id
          WHERE t.tenant_id = ${tenantId}::uuid AND o.state = 'PAID'
            AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
            AND ${within(sql`o.settled_at`, window)}

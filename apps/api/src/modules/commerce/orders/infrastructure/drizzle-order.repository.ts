@@ -79,7 +79,7 @@ export const ORDER_HELD_OPEN_BY_PAYMENT = {
 /** `EXISTS` a payment of the outer `orders` row in one of `states`. */
 function orderHasPaymentIn(states: readonly string[]): SQL {
   return sql`EXISTS (
-      SELECT 1 FROM payments held
+      SELECT 1 FROM (SELECT * FROM payments WHERE business_domain = 'VPN') held
        WHERE held.tenant_id = ${orders.tenantId}
          AND held.order_id = ${orders.id}
          AND held.state IN (${sql.join(
@@ -87,6 +87,10 @@ function orderHasPaymentIn(states: readonly string[]): SQL {
            sql`, `,
          )})
     )`;
+}
+
+function vpnOrderScope(tenantId: ReturnType<typeof requireTenantId>) {
+  return sql`${orders.tenantId} = ${tenantId} AND ${orders.businessDomain} = 'VPN'`;
 }
 
 /**
@@ -169,7 +173,7 @@ export class DrizzleOrderRepository implements OrderRepository {
     const rows = await this.exec(tx)
       .select()
       .from(orders)
-      .where(and(eq(orders.tenantId, tenantId), eq(orders.id, id)))
+      .where(and(vpnOrderScope(tenantId), eq(orders.id, id)))
       .limit(1);
     const row = rows[0];
     return row === undefined ? null : toRecord(row);
@@ -188,7 +192,7 @@ export class DrizzleOrderRepository implements OrderRepository {
     const rows = await this.exec(tx)
       .select({ id: orders.id })
       .from(orders)
-      .where(and(eq(orders.tenantId, tenantId), eq(orders.id, id)))
+      .where(and(vpnOrderScope(tenantId), eq(orders.id, id)))
       .for('update')
       .limit(1);
     return rows.length === 1;
@@ -348,7 +352,7 @@ export class DrizzleOrderRepository implements OrderRepository {
     search: OrderSearch,
     productIds: readonly string[],
   ): SQL[] {
-    const conditions: SQL[] = [eq(orders.tenantId, tenantId)];
+    const conditions: SQL[] = [vpnOrderScope(tenantId)];
 
     if (search.state !== undefined) conditions.push(eq(orders.state, search.state));
     if (search.customerId !== undefined) conditions.push(eq(orders.customerId, search.customerId));
@@ -421,7 +425,7 @@ export class DrizzleOrderRepository implements OrderRepository {
         ...(stamps.refundedAt === undefined ? {} : { refundedAt: stamps.refundedAt }),
         updatedAt: now,
       })
-      .where(and(eq(orders.tenantId, tenantId), eq(orders.id, id), eq(orders.state, from)))
+      .where(and(vpnOrderScope(tenantId), eq(orders.id, id), eq(orders.state, from)))
       .returning({ id: orders.id });
     return rows.length > 0;
   }
@@ -438,7 +442,8 @@ export class DrizzleOrderRepository implements OrderRepository {
     // one the order is waiting on, otherwise the latest one still in flight.
     const result = await this.exec(tx).execute(sql`
       SELECT p.id FROM payments p
-       WHERE p.tenant_id = ${tenantId}
+       WHERE p.business_domain = 'VPN'
+         AND p.tenant_id = ${tenantId}
          AND p.order_id = ${orderId}
          AND p.state IN (${sql.join(
            states.map((state) => sql`${state}`),
@@ -512,7 +517,7 @@ export class DrizzleOrderRepository implements OrderRepository {
       .from(orders)
       .where(
         and(
-          eq(orders.tenantId, tenantId),
+          vpnOrderScope(tenantId),
           eq(orders.state, 'AWAITING_PAYMENT'),
           isNotNull(orders.expiresAt),
           lte(orders.expiresAt, now),
@@ -538,7 +543,7 @@ export class DrizzleOrderRepository implements OrderRepository {
       })
       .where(
         and(
-          eq(orders.tenantId, tenantId),
+          vpnOrderScope(tenantId),
           eq(orders.state, 'AWAITING_PAYMENT'),
           isNotNull(orders.expiresAt),
           lte(orders.expiresAt, now),
@@ -572,7 +577,7 @@ export class DrizzleOrderRepository implements OrderRepository {
       })
       .where(
         and(
-          eq(orders.tenantId, tenantId),
+          vpnOrderScope(tenantId),
           eq(orders.id, id),
           eq(orders.state, 'DRAFT'),
           isNull(orders.confirmedAt),

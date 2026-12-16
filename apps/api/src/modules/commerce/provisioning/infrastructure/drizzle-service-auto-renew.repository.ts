@@ -216,7 +216,7 @@ export class DrizzleServiceAutoRenewRepository implements AutoRenewRepository {
              -- else (Codex review of PR 338) — no customer ever placed a SCHEDULER order.
              AND NOT EXISTS (
                SELECT 1 FROM service_commercial_actions c
-                 JOIN orders o ON o.tenant_id = c.tenant_id AND o.id = c.order_id
+                 JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = c.tenant_id AND o.id = c.order_id
                 WHERE c.tenant_id = s.tenant_id AND c.service_id = s.id
                   AND o.state = 'AWAITING_PAYMENT'
                   AND NOT (o.source_surface IS NOT DISTINCT FROM 'SCHEDULER'
@@ -361,7 +361,7 @@ export class DrizzleServiceAutoRenewRepository implements AutoRenewRepository {
     const rows = await this.rows(
       tx,
       sql`SELECT o.id FROM service_commercial_actions c
-            JOIN orders o ON o.tenant_id = c.tenant_id AND o.id = c.order_id
+            JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = c.tenant_id AND o.id = c.order_id
            WHERE c.tenant_id = ${tenantId} AND c.service_id = ${input.serviceId}
              AND o.customer_id = ${input.customerId}
              AND o.state = 'AWAITING_PAYMENT' AND o.source_surface = 'SCHEDULER'
