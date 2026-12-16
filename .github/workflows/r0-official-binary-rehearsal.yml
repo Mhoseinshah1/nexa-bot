@@ -22,7 +22,6 @@ jobs:
       RELEASE_IMAGE: ghcr.io/mhoseinshah1/nexa-bot
       BASELINE_SHA: 153fee2cff413d24061b61cbd94b96af79ea3964
       BASELINE_DIGEST: sha256:69e17aa1889fff4d1ee91c0554c6eb0ddc7000066a1d3e292ad4f318e2290347
-      WORK_DIR: ${{ runner.temp }}/r0-rehearsal
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -41,6 +40,7 @@ jobs:
           awk 'NR==2 {exit !($4>=10485760)}' < <(df -Pk "$RUNNER_TEMP")
           test "$(docker info --format '{{.Driver}}')" != vfs
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          printf 'WORK_DIR=%s/r0-rehearsal\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
