@@ -1505,7 +1505,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
         trafficUsedBytes: usage.usedBytes,
         usageSyncedAt: usage.syncedAt,
         updatedAt: usage.syncedAt,
-        ...lastSeenColumns(usage.lastSeen, usage.syncedAt),
+        ...lastSeenColumns(usage.lastSeen, usage.syncedAt, usage.readStartedAt),
         // R4 A2: a usage the panel answered proves the account is there again.
         missingOnPanelAt: null,
       })
@@ -1539,7 +1539,13 @@ export class DrizzleServiceRepository implements ServiceRepository {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
       .update(services)
-      .set({ missingOnPanelAt: at })
+      .set({
+        missingOnPanelAt: at,
+        // Confirmed absence ends the RickPanel account's history. A later account
+        // using that username must establish its own history even if its first read is silent.
+        lastSeenAt: sql`CASE WHEN ${rickpanelAccount()} THEN NULL ELSE ${services.lastSeenAt} END`,
+        lastSeenState: sql`CASE WHEN ${rickpanelAccount()} THEN NULL ELSE ${services.lastSeenState} END`,
+      })
       .where(
         and(
           eq(services.tenantId, tenantId),
@@ -1755,12 +1761,37 @@ export class DrizzleServiceRepository implements ServiceRepository {
 function lastSeenColumns(
   reported: ProviderLastSeen | undefined,
   readAt: Date,
-): { lastSeenAt: Date | null; lastSeenState: ServiceLastSeenState } | Record<string, never> {
+  readStartedAt: Date | undefined,
+): { lastSeenAt: SQL; lastSeenState: SQL } | Record<string, never> {
   if (reported === undefined) return {};
   const lastSeen = boundedLastSeen(reported, readAt);
   if (lastSeen.kind === 'UNSUPPORTED') return {};
-  if (lastSeen.kind === 'AT') return { lastSeenAt: lastSeen.at, lastSeenState: 'AT' };
-  return { lastSeenAt: null, lastSeenState: 'NEVER' };
+  const at = lastSeen.kind === 'AT' ? lastSeen.at : null;
+  // RickPanel's existing grouped and individual reads can overlap. Apply the
+  // historical timestamp high-water mark to the row under its usage write lock.
+  // Allowance verification has no read-start fence. The usage paths own this history.
+  const keep = sql`(
+      (${services.lastSeenAt} IS NOT NULL AND
+        (${at}::timestamptz IS NULL OR ${services.lastSeenAt} >= ${at}::timestamptz))
+      OR ${
+        readStartedAt === undefined
+          ? sql`true`
+          : sql`${services.stateSince} > ${readStartedAt}
+              OR ${services.missingOnPanelAt} >= ${readStartedAt}`
+      }
+    ) AND ${rickpanelAccount()}`;
+  return {
+    lastSeenAt: sql`CASE WHEN ${keep} THEN ${services.lastSeenAt} ELSE ${at}::timestamptz END`,
+    lastSeenState: sql`CASE WHEN ${keep} THEN ${services.lastSeenState} ELSE ${lastSeen.kind} END`,
+  };
+}
+
+function rickpanelAccount(): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM panels p
+     WHERE p.tenant_id = ${services.tenantId} AND p.id = ${services.panelId}
+       AND p.provider_type = 'rickpanel'
+  )`;
 }
 
 /**

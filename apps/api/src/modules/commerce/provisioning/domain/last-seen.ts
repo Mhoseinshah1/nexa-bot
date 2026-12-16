@@ -1,4 +1,27 @@
-import type { ProviderLastSeen } from '@nexa/contracts';
+import type {
+  ProviderLastSeen,
+  ServiceLastConnection,
+  ServiceLastSeenState,
+} from '@nexa/contracts';
+
+type StoredLastSeen = {
+  readonly lastSeenState: ServiceLastSeenState | null;
+  readonly lastSeenAt: Date | null;
+};
+
+/** Project the stored pair into the same three states used by all service details. */
+export function lastSeenOf(service: StoredLastSeen): ProviderLastSeen {
+  if (service.lastSeenState === 'AT' && service.lastSeenAt !== null) {
+    return { kind: 'AT', at: service.lastSeenAt };
+  }
+  if (service.lastSeenState === 'NEVER') return { kind: 'NEVER' };
+  return { kind: 'UNSUPPORTED' };
+}
+
+export function lastConnectionWire(service: StoredLastSeen): ServiceLastConnection {
+  const lastSeen = lastSeenOf(service);
+  return lastSeen.kind === 'AT' ? { kind: 'AT', at: lastSeen.at.toISOString() } : lastSeen;
+}
 
 /**
  * How far past the read a panel's "last connection" may lie and still be shown (C1).

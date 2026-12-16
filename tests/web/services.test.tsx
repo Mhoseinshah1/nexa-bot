@@ -370,6 +370,26 @@ describe('the service list', () => {
 });
 
 describe('the service detail', () => {
+  it.each([
+    [{ kind: 'NEVER' }, 'هنوز متصل نشده'],
+    [{ kind: 'UNSUPPORTED' }, 'در دسترس نیست'],
+  ])('renders connection history %j in the admin service details', async (lastConnection, text) => {
+    stubApi(detail({ lastConnection }));
+    renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate />);
+    expect(await screen.findByText('آخرین اتصال ثبت‌شده')).toBeInTheDocument();
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it('renders the stored instant as a localized date and time', async () => {
+    const at = '2026-09-23T08:30:00.123Z';
+    stubApi(detail({ lastConnection: { kind: 'AT', at } }));
+    renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate />);
+    const label = await screen.findByText('آخرین اتصال ثبت‌شده');
+    const time = label.parentElement?.querySelector('time');
+    expect(time).toHaveAttribute('datetime', at);
+    expect(time).toHaveTextContent(/1405\/07\/01/);
+  });
+
   /**
    * Program §13 (Codex review of #157): an operation reaching its end re-reads what it
    * changed. The history is polled while an operation is PLANNED; when the poll answers

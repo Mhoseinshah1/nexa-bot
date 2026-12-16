@@ -172,6 +172,8 @@ describe('TB3 support context — the payload contract', () => {
         'services',
         'services[].alias',
         'services[].label',
+        'services[].lastConnection',
+        'services[].lastConnectionAge',
         'services[].productTitle',
         'services[].locationLabel',
         'services[].state',

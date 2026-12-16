@@ -45,6 +45,7 @@ import type {
 } from '../../modules/commerce/provisioning/application/ports.js';
 import type { ServiceOriginalPurchase } from '../../modules/commerce/provisioning/application/service-admin.service.js';
 import type { OperatorServiceOperation } from '../../modules/commerce/provisioning/application/provisioning.service.js';
+import { lastConnectionWire } from '../../modules/commerce/provisioning/domain/last-seen.js';
 
 /**
  * Services over HTTP, at `/services`. Three reads and seven actions.
@@ -626,6 +627,7 @@ function toDetail(
 ): ServiceDetailResponse {
   return {
     ...toSummary(record, identity, labels),
+    lastConnection: lastConnectionWire(record),
     deliveryAttempts: record.deliveryAttempts,
     deliveryNextAttemptAt:
       record.deliveryNextAttemptAt === null ? null : record.deliveryNextAttemptAt.toISOString(),

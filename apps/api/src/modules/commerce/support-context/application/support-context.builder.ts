@@ -26,6 +26,7 @@ import {
 import type { CustomerRecord, CustomerRepository } from '../../customers/application/ports.js';
 import type { ServiceRecord } from '../../provisioning/application/ports.js';
 import { ProvisioningService } from '../../provisioning/application/provisioning.service.js';
+import { lastConnectionWire } from '../../provisioning/domain/last-seen.js';
 import { serviceDisplayStatus } from '../../provisioning/domain/service-display-status.js';
 import { ROUTE_NAME_KEYS } from '../../messaging/application/customer-screens.js';
 import type {
@@ -809,6 +810,12 @@ function serviceEntry(
     trafficUsedBytes: service.trafficUsedBytes.toString(),
     remainingTrafficBytes: remainingTrafficBytes(service),
     usageSyncedAt: service.usageSyncedAt?.toISOString() ?? null,
+    lastConnection: lastConnectionWire(service),
+    ...(service.lastSeenState === 'AT' &&
+    service.lastSeenAt !== null &&
+    extra.format.connectionAge !== undefined
+      ? { lastConnectionAge: extra.format.connectionAge(service.lastSeenAt, now) }
+      : {}),
     deviceLimit: service.deviceLimit,
     hasSubscriptionLink: ProvisioningService.isDeliverable(service),
     unreconciled: service.state === 'UNRECONCILED',

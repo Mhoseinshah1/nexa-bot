@@ -13190,6 +13190,13 @@ export const TEMPLATES = [
         required: true,
         repeatable: false,
       },
+      {
+        token: 'connectionAge',
+        type: 'STRING',
+        description: 'The localized age of this recorded connection.',
+        required: false,
+        repeatable: false,
+      },
     ],
   },
   {
