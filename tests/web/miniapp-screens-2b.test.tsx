@@ -407,6 +407,30 @@ const service = (overrides: Record<string, unknown> = {}) => ({
 
 const money = (amount: string) => ({ amountMinor: amount, currency: 'IRT' });
 
+it.each([
+  [{ kind: 'NEVER' }, 'هنوز متصل نشده'],
+  [{ kind: 'UNSUPPORTED' }, 'در دسترس نیست'],
+])(
+  'renders Mini App connection history %j within the existing detail read',
+  async (lastConnection, text) => {
+    routes['GET /services/s1'] = () => ({ body: service({ lastConnection }) });
+    render(<ServiceDetail serviceId="s1" />);
+    expect(await screen.findByText(`آخرین اتصال: ${text}`)).toBeInTheDocument();
+    expect(calls.map(({ key }) => key)).toEqual(['GET /services/s1']);
+  },
+);
+
+it('renders a localized relative time and a machine-readable exact connection instant', async () => {
+  const at = new Date(Date.now() - 12 * 60_000).toISOString();
+  routes['GET /services/s1'] = () => ({
+    body: service({ lastConnection: { kind: 'AT', at } }),
+  });
+  render(<ServiceDetail serviceId="s1" />);
+  const time = await screen.findByText(/۱۲ دقیقه پیش/);
+  expect(time).toHaveAttribute('datetime', at);
+  expect(time).toHaveTextContent(/\(.*:.*\)/);
+});
+
 it('adds, edits and removes a private service note on its detail screen', async () => {
   let note: string | null = null;
   routes['GET /services/s1'] = () => ({ body: service({ customerNote: note }) });

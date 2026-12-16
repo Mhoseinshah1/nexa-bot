@@ -152,3 +152,11 @@ The installed deployment pins assistant concurrency to one across the API and as
 Use `sudo botctl version`, check the installed digest, and take a verified `sudo botctl backup`. Install the published compatible reader version with `sudo botctl update "$reader_version"` before the writer version when a prerequisite is necessary. For each version check `sudo botctl status` and `sudo botctl version` against the release metadata and wait for application and worker readiness. Upgrade to the approved writer version with `sudo botctl update "$writer_version"` after its reader and release gates pass. Keep activation separate from installation.
 
 For rollback, disable affected paid and writer paths, drain assistant work and both native send lanes, reconcile all pending and uncertain reservations, and verify the previous digest targets the compatible reader. Run `sudo botctl rollback`, then verify readiness and the previous exact version and digest. The normal rollback retains the upgraded database. Rehearse this sequence on isolated synthetic data before deploying the writer. [Deployment runbook](../deployment.md#rolling-back)
+
+## Service connection history (Issue #608)
+
+The authorized service context includes the stored connection state and a localized age
+for a known instant. The support policy uses these facts for setup and connection
+questions after identifying the service and keeps the existing selection, output
+policy and escalation checks. Customer service reads use PostgreSQL. Provider
+egress carries the existing scoped aliases and sanitized account facts.

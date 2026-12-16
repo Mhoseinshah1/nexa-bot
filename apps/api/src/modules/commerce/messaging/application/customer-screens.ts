@@ -284,6 +284,7 @@ export class CustomerScreenComposer {
      * composition root from the catalogue, because an application file never imports it.
      */
     private readonly ledgerReasonLabels: Readonly<Partial<Record<LedgerReason, string>>> = {},
+    private readonly connectionAge?: (at: Date, now: Date) => string,
   ) {}
 
   async preinvoice(scope: ScopeContext, facts: PreinvoiceFacts): Promise<ComposedScreen> {
@@ -458,7 +459,12 @@ export class CustomerScreenComposer {
 
     const lastSeen =
       facts.lastSeen.kind === 'AT'
-        ? await this.templates.render(scope, 'bot.service.last_seen_at', { at: facts.lastSeen.at })
+        ? await this.templates.render(scope, 'bot.service.last_seen_at', {
+            at: facts.lastSeen.at,
+            ...(this.connectionAge === undefined
+              ? {}
+              : { connectionAge: this.connectionAge(facts.lastSeen.at, facts.now) }),
+          })
         : facts.lastSeen.kind === 'NEVER'
           ? await this.templates.render(scope, 'bot.service.last_seen_never', {})
           : await this.templates.render(scope, 'bot.service.last_seen_unavailable', {});

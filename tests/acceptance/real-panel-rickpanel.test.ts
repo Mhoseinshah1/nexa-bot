@@ -140,13 +140,10 @@ describe('RickPanel acceptance', () => {
   /**
    * A9 (C1) — «آخرین زمان اتصال»: what `online_at` is on the READ, and in which zone.
    *
-   * NOT RUN (`docs/open-questions.md` OQ-LC-02). The owner's document lists `online_at`
-   * only in the PUT (modify) body's property list, typed `"string"`; nothing documents the
-   * GET response or its time zone. So the adapter does NOT read it (`RICKPANEL_USAGE`),
-   * and these two cases are the evidence that would let it: presence and type on a fresh
-   * account, then the ZONE on an account a client is using right now.
+   * The controlled owner diagnostic supports the interpretation (OQ-LC-02).
+   * These formal checks remain required on a disposable panel before release.
    */
-  it('A9: carries `online_at` on the read (null before first use); the adapter does not read it yet', async () => {
+  it('A9: carries `online_at` on the read and maps a fresh account to NEVER', async () => {
     const username = nameFor('a1');
     const record = await observeUser(panel, observer, username);
     expect(record, 'A1 must have created the account').not.toBeNull();
@@ -160,8 +157,7 @@ describe('RickPanel acceptance', () => {
     const usage = await adapter.readUsage(target(), http(), refFor(username));
     expect(usage.ok).toBe(true);
     if (!usage.ok) return;
-    // Gated until this suite passes: flip `RICKPANEL_USAGE` in the commit recording it.
-    expect(usage.usage.lastSeen).toEqual({ kind: 'UNSUPPORTED' });
+    expect(usage.usage.lastSeen).toEqual({ kind: 'NEVER' });
   }, 60_000);
 
   /**
@@ -201,6 +197,14 @@ describe('RickPanel acceptance', () => {
     expect(nearNow(asUtc), `online_at ${raw} read as UTC is not within 2 min of the read`).toBe(
       true,
     );
+    const usage = await adapter.readUsage(target(), http(), refFor(used));
+    expect(usage.ok).toBe(true);
+    if (!usage.ok) return;
+    expect(usage.usage.lastSeen.kind).toBe('AT');
+    if (usage.usage.lastSeen.kind === 'AT') {
+      expect(usage.usage.lastSeen.at.getTime()).toBeGreaterThanOrEqual(before - window);
+      expect(usage.usage.lastSeen.at.getTime()).toBeLessThanOrEqual(Date.now() + window);
+    }
   }, 60_000);
 
   /**

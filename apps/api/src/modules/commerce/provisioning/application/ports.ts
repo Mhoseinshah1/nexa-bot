@@ -633,8 +633,8 @@ export interface ServiceRepository {
 
   /**
    * R4 A2: marks the service MISSING on its panel, at `at`, only when it is not marked
-   * already — the first finding is the one kept. Touches no other column: not the state, not
-   * the usage, not the delivery. Reports whether this call set it.
+   * already. The first finding is the one kept. For RickPanel, this also ends the missing
+   * account's connection history. Reports whether this call set the mark.
    */
   markMissingOnPanel(
     scope: TenantContext,

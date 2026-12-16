@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { API_PREFIX } from '@nexa/contracts';
+import { API_PREFIX, serviceResponseSchema } from '@nexa/contracts';
 import {
   buildWorld,
   leaks,
@@ -442,6 +442,28 @@ describe('isolation proof (PR-5) — the Web Admin API', () => {
       ),
     );
     expect(app.rows[0]?.who).toBe('nexa_app');
+  });
+
+  it('shows connection history only in service details within the admin’s tenant', async () => {
+    const victim = world.tenants.HOSTED_1;
+    const at = '2026-09-23T08:30:00.123Z';
+    await world.api.container.database.db.execute(sql`
+      UPDATE services SET last_seen_state = 'AT', last_seen_at = ${at}::timestamptz
+       WHERE id = ${victim.serviceId} AND tenant_id = ${victim.scope.tenantId}
+    `);
+    const path = `/services/${victim.serviceId}`;
+    const own = await get(victim, path);
+    expect(own.statusCode).toBe(200);
+    expect(serviceResponseSchema.parse(JSON.parse(own.body)).service.lastConnection).toEqual({
+      kind: 'AT',
+      at,
+    });
+    const foreign = await get(world.tenants.HOSTED_2, path);
+    expect([403, 404]).toContain(foreign.statusCode);
+    expect(foreign.body).not.toContain(at);
+    const list = await get(victim, '/services');
+    expect(list.statusCode).toBe(200);
+    expect(list.body).not.toContain('lastConnection');
   });
 
   describe.each(PAIRS)('%s → %s', (attackerLabel, victimLabel) => {

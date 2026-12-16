@@ -23,6 +23,7 @@ import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/pr
 import { DrizzleOperationRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-operation.repository';
 import { DrizzleOperationalConditionReader } from '../../apps/api/src/modules/platform/opslog/infrastructure/drizzle-operational-event.reader';
 import { marzbanOnlineAt, startFakeMarzban, type FakeMarzban } from '../support/fake-marzban';
+import { startFakeRickpanel } from '../support/fake-rickpanel';
 import { CANARY, startFake3xUi } from '../support/fake-3xui';
 import {
   adminActorFor,
@@ -33,7 +34,7 @@ import {
   tenantA,
   type TestContext,
 } from './harness';
-import { setBucket } from './usage-sync-fixtures';
+import { rickPanel, setBucket } from './usage-sync-fixtures';
 import { monitorBudgetReserveFor, usageSyncBudgetReserveFor } from '../../apps/api/src/container';
 import { withoutRtlMarks } from '../support/customer-text';
 
@@ -1737,6 +1738,60 @@ describe('a customer looks after the services they bought', () => {
       const row = await services.findById(tenantA, id);
       return { state: row?.lastSeenState ?? null, at: row?.lastSeenAt?.toISOString() ?? null };
     };
+
+    it('RickPanel: a list spends no reads and a detail reuses one bounded lookup', async () => {
+      const rickpanel = await startFakeRickpanel({ host: '127.0.0.2' });
+      try {
+        panelId = await rickPanel(ctx, tenantA, owner, rickpanel, 'live-last-connection');
+        await validatePanelConnection(ctx.container, tenantA, panelId);
+        const service = await activeService('rickpanel-connection');
+        const user = rickpanel.users.get(service.username);
+        if (user === undefined) throw new Error('Missing fake RickPanel account');
+        const accountReads = () =>
+          rickpanel.requests.filter(
+            ({ method, path }) => method === 'GET' && path === `/api/user/${service.username}`,
+          ).length;
+        const before = accountReads();
+        await handle(tap('sl:1'));
+        expect(accountReads()).toBe(before);
+        expect(lastText()).not.toContain(LINE);
+
+        await stale(service.id);
+        rickpanel.userReadExtras['online_at'] = undefined;
+        await handle(tap(`s:${service.id}`));
+        expect(lastText()).toContain(`${LINE}در دسترس نیست`);
+        expect(accountReads()).toBe(before + 1);
+        await handle(tap(`s:${service.id}`));
+        expect(accountReads()).toBe(before + 1);
+
+        await stale(service.id);
+        delete rickpanel.userReadExtras['online_at'];
+        await handle(tap(`s:${service.id}`));
+        expect(lastText()).toContain(`${LINE}متصل نشده`);
+        expect(await lastSeenRow(service.id)).toEqual({ state: 'NEVER', at: null });
+
+        await stale(service.id);
+        user.onlineAt = '2026-09-23T08:30:00.123456';
+        await handle(tap(`s:${service.id}`));
+        expect(lastText()).toContain(`${LINE}1405/07/01 12:00`);
+        expect(lastText()).toMatch(/روز پیش/);
+        expect(await lastSeenRow(service.id)).toEqual({
+          state: 'AT',
+          at: '2026-09-23T08:30:00.123Z',
+        });
+
+        await stale(service.id);
+        user.onlineAt = '2026-02-30T06:30:00';
+        await handle(tap(`s:${service.id}`));
+        expect(await lastSeenRow(service.id)).toEqual({
+          state: 'AT',
+          at: '2026-09-23T08:30:00.123Z',
+        });
+        expect(accountReads()).toBe(before + 4);
+      } finally {
+        await rickpanel.close();
+      }
+    });
 
     it('Marzban: shows the time the panel reported, in Tehran time, from a naive-UTC `online_at`', async () => {
       const service = await activeService('lc-at');

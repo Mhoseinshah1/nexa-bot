@@ -24,6 +24,7 @@ export interface SupportFactFormatter {
   trafficLimit(bytes: bigint): string;
   durationDays(days: number): string;
   date(at: Date, presentation: SupportPresentation): string;
+  connectionAge?(at: Date, now: Date): string;
 }
 
 /** The tenant's zone and calendar, as the template presentation reader answers it. */

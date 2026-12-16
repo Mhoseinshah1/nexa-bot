@@ -4146,17 +4146,25 @@ and `OQ-T-4` are live again and apply to inline buttons too.
     and the naive SHAPE on a used one; its only zone check is that the value is not more
     than five minutes after now. It does NOT prove the zone the way a wall-clock window
     would.
-  - **RickPanel: NOT read — the card shows «در دسترس نیست» (lead decision, C1 review).**
-    The only RickPanel evidence is the owner's OpenAPI property list for the **PUT (modify)
-    body** (`provider.ts`, RickPanel descriptor), where every property is typed `"string"`.
-    That says nothing about the GET response or its time zone; a panel writing naive
-    TEHRAN time would put a time three and a half hours in the future on the card. So
-    `RICKPANEL_USAGE` is `NOT_READ` (adapter and inventory). **Settled by** RickPanel A9
-    (`real-panel-rickpanel.test.ts`): `online_at` present and `null` on a fresh account,
-    then, on `NEXA_ACCEPTANCE_RICKPANEL_USED_USER` with a client passing traffic during the
-    run, the value read as UTC within two minutes of the observer's read time (and NOT
-    within two minutes only when read as Asia/Tehran). Enable it by flipping
-    `RICKPANEL_USAGE` to `ONLINE_AT` in the commit that records that run.
+  - **RickPanel single-account interpretation settled for the tested installation
+    on 2026-12-15.** The owner approved the controlled read-only diagnostic against
+    two owner-managed accounts as evidence for enabling the reader. The supplied
+    `rickpanel-last-seen-evidence.json` records 1 login, 40 HTTP 200 account reads,
+    and 0 grouped requests. FRESH returned explicit null on all 24 reads. ACTIVE
+    returned naive ISO with six fractional digits, 11–55 seconds behind the observer
+    during traffic when read as UTC and over three hours behind when interpreted as
+    Tehran time. There were four traffic increases during ACTIVE and none in eight IDLE
+    reads. The diagnostic summary records five distinct ACTIVE values, no backward
+    movement and one IDLE value. The sanitized samples contain rounded read deltas.
+    A subscription timestamp appeared on FRESH during IDLE and remained through SUB_FETCH, while
+    `online_at` stayed null. The diagnostic result is `PASS_CANDIDATE`.
+  - **Formal RickPanel A9: NOT RUN and required before deploying this feature.**
+    Run the acceptance suite on a disposable panel. It verifies explicit null on a
+    fresh account and a UTC wall-clock window on an account passing traffic during
+    the test. The diagnostic covers one installation and does not establish a
+    version-wide guarantee. The grouped-list response contract remains unverified.
+    Existing grouped reads can store a valid optional timestamp. Grouped null has
+    no confirmed meaning and never establishes NEVER.
   - Both readers refuse a value that is not an ISO date-time, and the service repository
     refuses a time more than five minutes after the Clock's read time
     (`boundedLastSeen`). Either refusal stores nothing, so the card keeps the LAST KNOWN
