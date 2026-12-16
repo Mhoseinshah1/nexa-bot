@@ -346,6 +346,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   commissionReceivedTotal: 'مجموع پورسانت دریافتی',
   closesAt: 'پایان مهلت ارسال فیش',
   content: 'محتوای این بخش',
+  connectionAge: 'مدت گذشته از آخرین اتصال',
   conversation: 'آخرین پیام‌های گفتگو',
   cooldownHours: 'فاصلهٔ مجاز (ساعت)',
   correlationId: 'شناسهٔ پیگیری',

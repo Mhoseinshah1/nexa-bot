@@ -66,9 +66,8 @@ export function readProviderNumber(value: unknown, max: bigint = SAFE_MAX): Prov
  *
  * `online_at` is read by `readLastSeen` ONLY when the caller says its provider's spelling
  * of it is evidenced (`lastSeen: 'ONLINE_AT'`); otherwise the record's `online_at` is not
- * looked at and the answer is UNSUPPORTED. Marzban passes `ONLINE_AT` (v0.8.4's source);
- * RickPanel passes `NOT_READ` until its real-panel A9 runs (OQ-LC-02). Either way it is
- * telemetry and never fails the usage read.
+ * looked at and the answer is UNSUPPORTED. It is optional telemetry and never fails
+ * the usage read.
  */
 export interface RecordUsageOptions {
   readonly lastSeen: 'ONLINE_AT' | 'NOT_READ';
@@ -80,12 +79,11 @@ export interface RecordUsageOptions {
 export const MARZBAN_USAGE: RecordUsageOptions = { lastSeen: 'ONLINE_AT' };
 
 /**
- * RickPanel: `online_at` is NOT read (lead decision, C1 review). The document lists it only
- * in the modify body, untyped, and a panel writing naive TEHRAN time would put a time
- * three and a half hours in the future on the card. Flip to `ONLINE_AT` in the commit that
- * records a passing real-panel A9 (`docs/open-questions.md` OQ-LC-02).
+ * RickPanel: the controlled owner diagnostic supports naive UTC and explicit null
+ * on single-account reads. Grouped reads accept optional timestamps. See OQ-LC-02
+ * for the unverified grouped contract and the separate disposable-panel A9 gate.
  */
-export const RICKPANEL_USAGE: RecordUsageOptions = { lastSeen: 'NOT_READ' };
+export const RICKPANEL_USAGE: RecordUsageOptions = { lastSeen: 'ONLINE_AT' };
 
 export type RecordUsage =
   | { readonly ok: true; readonly usage: ProviderUsage }
@@ -131,10 +129,9 @@ export function readRecordUsage(
  * `datetime.utcnow()` — a NAIVE UTC time — whenever xray reports traffic for the user. So
  * the panel emits it as `2026-10-06T08:30:00` or `2026-10-06T08:30:00.123456`, with no
  * offset, and never wrote one at all for an account nobody has used: `null`. Not yet read
- * off a real panel (`docs/real-panel-acceptance.md`, A9 NOT RUN). RickPanel's only
- * evidence is the owner's OpenAPI property list for the PUT (modify) BODY, every property
- * typed `"string"` — nothing about the GET response or its time zone — so RickPanel does
- * not call this yet (OQ-LC-02).
+ * off a real Marzban panel (`docs/real-panel-acceptance.md`, A9 NOT RUN). The
+ * RickPanel owner diagnostic independently observed the same shape on the tested
+ * installation's single-account response (OQ-LC-02).
  *
  * A time later than the read is not refused here, because this layer has no clock: the
  * service repository refuses one more than five minutes after the Clock's read time
@@ -165,7 +162,7 @@ export function readLastSeen(record: Readonly<Record<string, unknown>>): Provide
 
 function parseIsoDateTime(value: string): Date | null {
   const match = ISO_DATE_TIME.exec(value);
-  if (match === null) return null;
+  if (match === null || match[0] !== value) return null;
   const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number) as [
     number,
     number,

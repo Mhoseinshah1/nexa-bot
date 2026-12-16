@@ -15,7 +15,7 @@ import {
 } from '@nexa/contracts';
 import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
-import { dateTime, money, traffic } from '../format.js';
+import { dateTime, money, relativePast, traffic } from '../format.js';
 import { openTelegram } from '../telegram.js';
 import {
   Button,
@@ -102,6 +102,18 @@ function Detail({
           {service.usageSyncedAt === null
             ? t('miniapp.service_not_synced')
             : t('miniapp.service_synced', { at: dateTime(service.usageSyncedAt) })}
+        </p>
+        <p>
+          {t('miniapp.service_last_connection')}{' '}
+          {service.lastConnection?.kind === 'AT' ? (
+            <time dateTime={service.lastConnection.at}>
+              {relativePast(service.lastConnection.at)} ({dateTime(service.lastConnection.at)})
+            </time>
+          ) : service.lastConnection?.kind === 'NEVER' ? (
+            t('miniapp.service_last_connection_never')
+          ) : (
+            t('miniapp.service_last_connection_unavailable')
+          )}
         </p>
       </Card>
       {service.usageChart && <UsageChart serviceId={service.id} />}

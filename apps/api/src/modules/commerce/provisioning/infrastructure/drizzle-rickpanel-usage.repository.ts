@@ -10,6 +10,7 @@ import type {
   RickpanelUsageRepository,
 } from '../application/rickpanel-usage-loop.js';
 import { usageBucketOf } from '../application/usage-snapshots.js';
+import { boundedLastSeen } from '../domain/last-seen.js';
 
 @ScopeBound()
 export class DrizzleRickpanelUsageRepository implements RickpanelUsageRepository {
@@ -49,13 +50,18 @@ export class DrizzleRickpanelUsageRepository implements RickpanelUsageRepository
   ): Promise<number> {
     const tenantId = requireTenantId(scope);
     const observations = JSON.stringify(
-      page.map(({ providerUsername, usage, state }) => ({
-        username: providerUsername,
-        used: usage.usedBytes.toString(),
-        allowance: (usage.totalBytes ?? 0n).toString(),
-        expires: usage.expiresAt?.toISOString() ?? null,
-        status: state,
-      })),
+      page.map(({ providerUsername, usage, state }) => {
+        const lastSeen = boundedLastSeen(usage.lastSeen, observedAt);
+        return {
+          username: providerUsername,
+          used: usage.usedBytes.toString(),
+          allowance: (usage.totalBytes ?? 0n).toString(),
+          expires: usage.expiresAt?.toISOString() ?? null,
+          status: state,
+          // A grouped null has no verified meaning. Only single-account reads prove NEVER.
+          ...(lastSeen.kind === 'AT' ? { last_seen_at: lastSeen.at.toISOString() } : {}),
+        };
+      }),
     );
     // Limit each observation to its unique live account before joining the page to
     // the update. A newly imported fleet can be much larger than its table statistics.
@@ -65,10 +71,11 @@ export class DrizzleRickpanelUsageRepository implements RickpanelUsageRepository
          WHERE tenant_id = ${tenantId} AND id = ${panelId}
            AND status = 'ACTIVE' AND provider_type = 'rickpanel' AND updated_at = ${revisionAt}
       ), admitted AS MATERIALIZED (
-        SELECT s.row_tid, u.used
+        SELECT s.row_tid, u.used, u.last_seen_at
           FROM current_panel p
          CROSS JOIN jsonb_to_recordset(${observations}::jsonb)
-            AS u(username text, used bigint, allowance bigint, expires timestamptz, status text)
+            AS u(username text, used bigint, allowance bigint, expires timestamptz, status text,
+                 last_seen_at timestamptz)
          CROSS JOIN LATERAL (
            SELECT service.ctid AS row_tid FROM services service
             WHERE service.tenant_id = ${tenantId} AND service.panel_id = p.id
@@ -93,6 +100,9 @@ export class DrizzleRickpanelUsageRepository implements RickpanelUsageRepository
       ), changed AS (
         UPDATE services s
            SET traffic_used_bytes = a.used, usage_synced_at = ${recordedAt},
+               last_seen_at = GREATEST(s.last_seen_at, a.last_seen_at),
+               last_seen_state = CASE WHEN a.last_seen_at IS NOT NULL THEN 'AT'
+                                      ELSE s.last_seen_state END,
                updated_at = ${recordedAt}
           FROM admitted a
          WHERE s.tenant_id = ${tenantId} AND s.panel_id = ${panelId} AND s.ctid = a.row_tid

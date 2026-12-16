@@ -104,6 +104,7 @@ import {
   createTranslator,
   DEFAULT_TEMPLATE_PRESENTATION,
   formatDateTime,
+  formatRelativePast,
   LEDGER_REASON_LABELS_FA,
   rejectReasonFa,
   restrictionCategoryFa,
@@ -6236,7 +6237,11 @@ export function createContainer(
     terms: orderCustomServiceTermsRepository,
     guard,
   });
-  const customerScreens = new CustomerScreenComposer(templateResolver, LEDGER_REASON_LABELS_FA);
+  const customerScreens = new CustomerScreenComposer(
+    templateResolver,
+    LEDGER_REASON_LABELS_FA,
+    formatRelativePast,
+  );
   /**
    * Package F — a customer hands one of their services to another customer of the tenant.
    * Only ownership moves: no provider is called, and the order, payment and ledger are left

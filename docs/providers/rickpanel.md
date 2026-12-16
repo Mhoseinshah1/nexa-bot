@@ -176,8 +176,7 @@ pnpm test:acceptance
 against a **disposable** panel, never one carrying real customers. It fails rather
 than skips without one, on purpose.
 
-Six things that run would settle, each recorded as an open question in the audit
-rather than guessed at here:
+The audit records the questions for that run:
 
 - which field of the user record carries the subscription (`OQ-RP-01` — the owner's
   calls show `subscription_url`, the field the adapter tries first);
@@ -187,10 +186,25 @@ rather than guessed at here:
 - what the create actually returns (`OQ-RP-03`);
 - how long node propagation takes (`OQ-RP-04`).
 - whether a rotated link's OLD link is refused by the subscription host (`OQ-RP-07`).
-- whether `GET /api/user/{username}` carries `online_at`, and in which time zone
-  (`OQ-LC-02`). Until then the adapter does NOT read it, and the card shows
-  «آخرین زمان اتصال: در دسترس نیست» for every RickPanel service. The only evidence is the
-  PUT (modify) body's property list, which says nothing about the read.
+- whether the tested behavior of `GET /api/user/{username}` is reproduced in
+  the isolated A9 run. The owner diagnostic on 2026-12-15 supports naive UTC
+  and explicit null before first use for the tested installation (`OQ-LC-02`).
+
+Last connection uses the existing usage reads and service columns. A grouped
+row can contribute a valid optional `online_at` timestamp in its normal write
+transaction. The real grouped response contract remains unverified. Missing,
+invalid and grouped null values preserve the stored fact. A single-account
+explicit null can establish NEVER when no timestamp is known. Confirmed absence
+clears the missing account's history. If the username returns, a valid usage read
+can establish fresh history even if the first returning response lacked the field.
+Managed replacement accounts use a different service row and start with empty
+last-connection fields. An out-of-band replacement under the same username
+without an observed absence is indistinguishable from the original account
+within this response contract.
+
+Application rollback needs no schema change and retains the connection states
+in the existing columns. The v1.8.5 Telegram card can still show the last stored
+RickPanel value after rollback. Its RickPanel readers stop advancing that value.
 
 Until then, the capabilities RickPanel advertises rest on a document and a fake.
 A Marzban acceptance result says nothing about any of this and must never be

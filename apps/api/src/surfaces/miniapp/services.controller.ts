@@ -43,6 +43,7 @@ import {
 import { CONTAINER, type Container } from '../../container.js';
 import { ProvisioningService } from '../../modules/commerce/provisioning/application/provisioning.service.js';
 import type { ServiceRecord } from '../../modules/commerce/provisioning/application/ports.js';
+import { lastConnectionWire } from '../../modules/commerce/provisioning/domain/last-seen.js';
 import {
   miniAppCall,
   miniAppKey,
@@ -190,6 +191,7 @@ export class MiniAppServicesController {
       : [];
     return {
       ...serviceSummaryWire(service, title),
+      lastConnection: lastConnectionWire(service),
       subscriptionUrl: showLink ? service.subscriptionUrl : null,
       connectionFiles: filesOnly ? (filesOffered ? 'TELEGRAM' : 'UNAVAILABLE') : undefined,
       ...((await this.container.serviceBlocks.offered(call.context.scope, service))

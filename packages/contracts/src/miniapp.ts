@@ -16,7 +16,7 @@ import { LEDGER_DIRECTIONS, LEDGER_REASONS } from './ledger.js';
 import { GIFT_CARD_CODE_INPUT_MAX_LENGTH } from './gift-cards.js';
 import { QR_PAYLOAD_KINDS } from './panel-qr.js';
 import { START_CAPTCHA_QUESTION_KINDS } from './anti-abuse.js';
-import { SERVICE_SEARCH_MAX_LENGTH } from './customer-ux.js';
+import { SERVICE_SEARCH_MAX_LENGTH, serviceLastConnectionSchema } from './customer-ux.js';
 
 /**
  * The customer's Telegram Mini App (Round 9, C5): its paths, its wire shapes and its bounds.
@@ -811,6 +811,7 @@ export const miniAppLocationRemainingSchema = z.object({
 export type MiniAppLocationRemaining = z.infer<typeof miniAppLocationRemainingSchema>;
 
 export const miniAppServiceDetailSchema = miniAppServiceSummarySchema.extend({
+  lastConnection: serviceLastConnectionSchema.optional(),
   /** The subscription link when deliverable and allowed by the panel. A secret: never logged. */
   subscriptionUrl: z.string().nullable(),
   /** Files-only delivery: the existing Telegram action is offered, or files are unavailable. */

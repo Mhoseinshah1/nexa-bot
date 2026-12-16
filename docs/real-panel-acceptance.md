@@ -445,17 +445,17 @@ refused, and while it was being served the harness was measuring nothing.
 
 ## C1 — last connection (`online_at`): NOT RUN
 
-Added for «آخرین زمان اتصال» and **never run**: no disposable panel exists in the
-environment that wrote it. Marzban's shape comes from its v0.8.4 source; RickPanel has
-only its owner's PUT-body property list, so RickPanel's reader is OFF until its A9 passes
-(`docs/open-questions.md` OQ-LC-02). An UNSUPPORTED read stores nothing, so the card keeps
-the last known value.
+Marzban's shape comes from its v0.8.4 source. RickPanel's single-account reader uses
+the controlled owner diagnostic of 2026-12-15 (`docs/open-questions.md` OQ-LC-02).
+That diagnostic was read-only on two controlled accounts and returned
+`PASS_CANDIDATE`. The formal A9 remains a release gate. The production grouped-list
+contract remains unverified. Synthetic tests exercise its optional timestamp path.
 
 | Suite                          | Case | Asserts                                                                                                                                                                                   | Status  |
 | ------------------------------ | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
 | `real-panel-marzban.test.ts`   | A9   | `online_at` present and `null` on a fresh account; adapter reads NEVER                                                                                                                    | NOT RUN |
 | `real-panel-marzban.test.ts`   | A9   | on `NEXA_ACCEPTANCE_MARZBAN_USED_USER`: a naive ISO string, read as UTC, not more than 5 min after now. **Not a zone proof.**                                                             | NOT RUN |
-| `real-panel-rickpanel.test.ts` | A9   | `online_at` present and `null` on a fresh account; adapter still UNSUPPORTED (gated)                                                                                                      | NOT RUN |
+| `real-panel-rickpanel.test.ts` | A9   | A fresh account carries `online_at: null` and the adapter reads NEVER                                                                                                                     | NOT RUN |
 | `real-panel-rickpanel.test.ts` | A9   | on `NEXA_ACCEPTANCE_RICKPANEL_USED_USER` (a client passing traffic DURING the run): read as UTC, within 2 min of the read; fails naming Tehran local time if only the +03:30 reading fits | NOT RUN |
 | 3X-UI v3.7.0                   | —    | not added: `lastOnline` is not read (OQ-LC-01 has the four-step check to run first)                                                                                                       | —       |
 
@@ -466,5 +466,5 @@ NEXA_ACCEPTANCE_MARZBAN_USED_USER=<username> pnpm test:acceptance
 NEXA_ACCEPTANCE_RICKPANEL_USED_USER=<username> pnpm test:acceptance
 ```
 
-A passing RickPanel A9 is what allows flipping `RICKPANEL_USAGE` to `ONLINE_AT`, in the
-same commit that records the run.
+Record a passing RickPanel A9 on a disposable panel before releasing the feature.
+The acceptance suite creates and mutates accounts. Use a disposable panel for the run.
