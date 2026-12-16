@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import type { DatabaseHandle } from './database.js';
+import type { MigrationDatabase } from './database.js';
 import {
   MENU_CUSTOM_LABEL_HISTORY_PREDICATE,
   MENU_TEMPLATE_HISTORY_PREDICATE,
@@ -901,7 +901,7 @@ async function indexState(client: PoolClient, name: string): Promise<IndexState>
  *
  * Returns the names it actually built, so a caller can say so.
  */
-export async function ensureOnlineIndexes(handle: DatabaseHandle): Promise<string[]> {
+export async function ensureOnlineIndexes(handle: MigrationDatabase): Promise<string[]> {
   const built: string[] = [];
   for (const index of ONLINE_INDEXES) {
     if (!SAFE_IDENTIFIER.test(index.name)) {

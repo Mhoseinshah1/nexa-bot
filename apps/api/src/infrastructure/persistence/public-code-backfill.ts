@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import type { DatabaseHandle } from './database.js';
+import type { MigrationDatabase } from './database.js';
 
 /**
  * The backfill of short public codes (Round 4, PR-C) onto every row that existed before
@@ -60,7 +60,7 @@ export interface PublicCodeBackfillReport {
 }
 
 export async function backfillPublicCodes(
-  handle: DatabaseHandle,
+  handle: MigrationDatabase,
   options: PublicCodeBackfillOptions = {},
 ): Promise<PublicCodeBackfillReport[]> {
   const batchSize = options.batchSize ?? PUBLIC_CODE_BACKFILL_BATCH;
