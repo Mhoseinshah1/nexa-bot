@@ -135,6 +135,11 @@ jobs:
             ${{ env.WORK_DIR }}/upgrade.*/online-work.txt
             ${{ env.WORK_DIR }}/upgrade.*/0414-hash.txt
             ${{ env.WORK_DIR }}/upgrade.*/backup-sha256.txt
+            ${{ env.WORK_DIR }}/upgrade.*/finance-*.txt
+            ${{ env.WORK_DIR }}/upgrade.*/restore-journal.txt
+            ${{ env.WORK_DIR }}/upgrade.*/restore-result.txt
             ${{ env.WORK_DIR }}/upgrade.*/baseline-on-r0-schema.txt
+            ${{ env.WORK_DIR }}/upgrade.*/restore-*.txt
+            ${{ env.WORK_DIR }}/upgrade.*/finance-*.txt
           if-no-files-found: warn
           retention-days: 7

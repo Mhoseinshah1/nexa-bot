@@ -146,6 +146,47 @@ wait_ready "$base"
 record_version "$base" "$base_digest"
 journal > "$scratch/journal-before.txt"
 grep -q '^414|' "$scratch/journal-before.txt"
+# From migration-r0-contention.test.ts and the reports ledger fixture.
+# These keys identify synthetic evidence only. No payment/provider command runs.
+database_sql() {
+  local service="$1" database="$2"
+  shift 2
+  compose exec -T "$service" psql -X -v ON_ERROR_STOP=1 -At -U nexa -d "$database" "$@"
+}
+database_sql postgres nexa --single-transaction -f - <<'SQL' > "$scratch/finance-fixture.log"
+SELECT id AS tenant FROM tenants WHERE kind='PRIMARY'
+\gset
+INSERT INTO customers (id, tenant_id, telegram_user_id)
+VALUES ('10000000-0000-4000-8000-000000000001', :'tenant', 7123456);
+INSERT INTO panels (id,tenant_id,name,provider_type,base_url,status)
+VALUES ('10000000-0000-4000-8000-000000000002', :'tenant', 'R0 smoke', 'sanaei', 'https://r0.example.test', 'ACTIVE');
+INSERT INTO products (id,tenant_id,title,status,duration_days,traffic_bytes,panel_id,price_amount,price_currency)
+VALUES ('10000000-0000-4000-8000-000000000003', :'tenant', 'R0 smoke', 'ACTIVE', 30, 1073741824,
+        '10000000-0000-4000-8000-000000000002', 100000, 'IRT');
+INSERT INTO orders (id,tenant_id,customer_id,purpose,product_id,panel_id,line_title,line_duration_days,
+                    line_traffic_bytes,line_unit_price_amount,subtotal_amount,total_amount,currency,quote)
+VALUES ('10000000-0000-4000-8000-000000000004', :'tenant', '10000000-0000-4000-8000-000000000001',
+        'NEW_SERVICE', '10000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000002',
+        'R0 smoke',30,1073741824,100000,100000,100000,'IRT','{}');
+INSERT INTO payments (id,tenant_id,customer_id,order_id,method,amount,currency,reference,expires_at,gateway_provider)
+VALUES ('10000000-0000-4000-8000-000000000005', :'tenant', '10000000-0000-4000-8000-000000000001',
+        '10000000-0000-4000-8000-000000000004','MANUAL_TRANSFER',100000,'IRT','r0-smoke-payment',
+        now()+interval '7 days','MANUAL_TRANSFER');
+INSERT INTO wallet_entries (id,tenant_id,customer_id,direction,reason,amount,currency,reference)
+VALUES ('10000000-0000-4000-8000-000000000006', :'tenant', '10000000-0000-4000-8000-000000000001',
+        'CREDIT','REFERRAL_SIGNUP_GIFT',31000,'IRT','r0-smoke-wallet');
+SQL
+financial_snapshot() {
+  database_sql "$1" "$2" -c "
+    SELECT 'order', id, tenant_id, customer_id, purpose, state, total_amount, currency
+      FROM orders WHERE id='10000000-0000-4000-8000-000000000004';
+    SELECT 'payment', id, tenant_id, customer_id, order_id, method, state, amount, currency, reference
+      FROM payments WHERE id='10000000-0000-4000-8000-000000000005';
+    SELECT 'wallet', id, tenant_id, customer_id, direction, reason, amount, currency, reference
+      FROM wallet_entries WHERE customer_id='10000000-0000-4000-8000-000000000001' ORDER BY id;"
+}
+financial_snapshot postgres nexa > "$scratch/finance-before.txt"
+test "$(wc -l < "$scratch/finance-before.txt")" -eq 3
 docker pull --quiet "$image_repo@$candidate_digest" > "$scratch/target-pull.log"
 test "$(docker image inspect "$image_repo@$candidate_digest" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$candidate_sha"
 
@@ -182,6 +223,7 @@ assert_guard_refusal ACTIVE_RECOVERY_OR_IMPORT active-recovery
 compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -At -U nexa -d nexa \
   -c "DELETE FROM recovery_requests WHERE id='$recovery_id';" >/dev/null
 
+touch "$scratch/before-accepted-update"
 timeout 660 "$NEXA_BIN_DIR/botctl" update "$target" --allow-foreground > "$scratch/update.log" 2>&1
 wait_ready "$target"
 record_version "$target" "$candidate_digest"
@@ -205,11 +247,45 @@ test "${#backups[@]}" -ge 1
 gzip -t "${backups[@]}"
 (cd "$NEXA_BACKUP_DIR" && sha256sum ./*.sql.gz) > "$scratch/backup-sha256.txt"
 
+financial_snapshot postgres nexa > "$scratch/finance-after-update.txt"
+cmp "$scratch/finance-before.txt" "$scratch/finance-after-update.txt"
+test "$(database_sql postgres nexa -c "
+  SELECT o.business_domain || '|' || p.business_domain FROM orders o JOIN payments p
+    ON p.tenant_id=o.tenant_id AND p.order_id=o.id
+    WHERE o.id='10000000-0000-4000-8000-000000000004';")" = 'VPN|VPN'
+
+# Restore the actual, successful update's pre-0414 dump into a new database
+# on the separate verifier instance. Never replace or restore the active DB.
+mapfile -t update_backups < <(find "$NEXA_BACKUP_DIR" -maxdepth 1 -type f \
+  -name "nexa-$base-before-$target-*.sql.gz" -newer "$scratch/before-accepted-update")
+test "${#update_backups[@]}" -eq 1
+database_sql backup-verify postgres -f - <<'SQL' > "$scratch/restore-roles.log"
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='nexa_app') THEN
+    CREATE ROLE nexa_app NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT;
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='nexa_system') THEN
+    CREATE ROLE nexa_system NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
+END $$;
+CREATE DATABASE r0_pre0414_verify TEMPLATE template0;
+SQL
+gzip -dc "${update_backups[0]}" | database_sql backup-verify r0_pre0414_verify \
+  --single-transaction -f - > "$scratch/restore-sql.log" 2>&1
+database_sql backup-verify r0_pre0414_verify -c \
+  "SELECT count(*), md5(string_agg(hash, ',' ORDER BY id)) FROM drizzle.__drizzle_migrations;" > "$scratch/restore-journal.txt"
+cmp "$scratch/journal-before.txt" "$scratch/restore-journal.txt"
+financial_snapshot backup-verify r0_pre0414_verify > "$scratch/finance-restored.txt"
+cmp "$scratch/finance-before.txt" "$scratch/finance-restored.txt"
+printf 'actual updater dump restored to separate verifier DB; journal and finance match\n' > "$scratch/restore-result.txt"
+
 timeout 500 "$NEXA_BIN_DIR/botctl" rollback --allow-foreground > "$scratch/rollback.log" 2>&1
 wait_ready "$base"
 record_version "$base" "$base_digest"
 journal > "$scratch/journal-after-rollback.txt"
 cmp "$scratch/journal-after-update.txt" "$scratch/journal-after-rollback.txt"
+financial_snapshot postgres nexa > "$scratch/finance-after-rollback.txt"
+cmp "$scratch/finance-before.txt" "$scratch/finance-after-rollback.txt"
 compose run --rm --no-deps --entrypoint node api dist/infrastructure/persistence/migrate.js --check > "$scratch/baseline-on-r0-schema.txt" 2>&1
 grep -Fx 'ahead' "$scratch/baseline-on-r0-schema.txt"
 printf '%s -> %s -> %s passed with official baseline, release-grade candidate and stable 415-entry journal\n' "$base" "$target" "$base"
