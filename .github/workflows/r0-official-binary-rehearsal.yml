@@ -1,0 +1,140 @@
+name: Isolated R0 official binary rehearsal
+
+on:
+  push:
+    branches: ['tools/r0-official-binary-rehearsal']
+
+permissions:
+  contents: read
+  attestations: read
+
+concurrency:
+  group: r0-official-binary-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  rehearsal:
+    name: Official v1.9.0 upgrade and rollback (isolated AMD64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      RELEASE_REPO: Mhoseinshah1/nexa-bot
+      RELEASE_IMAGE: ghcr.io/mhoseinshah1/nexa-bot
+      BASELINE_SHA: 153fee2cff413d24061b61cbd94b96af79ea3964
+      BASELINE_DIGEST: sha256:69e17aa1889fff4d1ee91c0554c6eb0ddc7000066a1d3e292ad4f318e2290347
+      WORK_DIR: ${{ runner.temp }}/r0-rehearsal
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+
+      - name: Validate branch, source SHA and disposable host
+        id: source
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "$RELEASE_REPO"
+          test "$GITHUB_REF" = refs/heads/tools/r0-official-binary-rehearsal
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          read -r sha < tools/r0-official-binary-rehearsal/candidate.sha
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          df -h "$RUNNER_TEMP"
+          awk 'NR==2 {exit !($4>=10485760)}' < <(df -Pk "$RUNNER_TEMP")
+          test "$(docker info --format '{{.Driver}}')" != vfs
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          path: candidate-source
+          persist-credentials: false
+
+      - name: Verify published installer, bundle and OCI provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK_DIR/baseline"
+          cd "$WORK_DIR/baseline"
+          gh api "repos/$RELEASE_REPO/releases/tags/v1.9.0" > release.json
+          jq -e '.immutable==true and .tag_name=="v1.9.0" and (.prerelease|not) and (.draft|not)' release.json >/dev/null
+          test "$(gh api "repos/$RELEASE_REPO/git/ref/tags/v1.9.0" --jq .object.sha)" = "$BASELINE_SHA"
+          gh release download v1.9.0 -R "$RELEASE_REPO" --pattern 'install.sh*' --pattern nexa-deploy-v1.9.0.tar.gz
+          sha256sum -c install.sh.sha256
+          for asset in install.sh install.sh.sha256 nexa-deploy-v1.9.0.tar.gz; do
+            file_hash=$(sha256sum "$asset")
+            digest=$(jq -er --arg asset "$asset" '.assets[]|select(.name==$asset)|.digest' release.json)
+            test "${file_hash%% *}" = "${digest#sha256:}"
+          done
+          for asset in install.sh nexa-deploy-v1.9.0.tar.gz; do
+            gh attestation verify "$asset" --repo "$RELEASE_REPO" --signer-workflow "$RELEASE_REPO/.github/workflows/release.yml" \
+              --signer-digest "$BASELINE_SHA" --source-digest "$BASELINE_SHA" --deny-self-hosted-runners
+          done
+          gh attestation verify "oci://$RELEASE_IMAGE@$BASELINE_DIGEST" --bundle-from-oci --repo "$RELEASE_REPO" \
+            --signer-workflow "$RELEASE_REPO/.github/workflows/release.yml" --signer-digest "$BASELINE_SHA" \
+            --source-digest "$BASELINE_SHA" --deny-self-hosted-runners
+
+      - name: Stage baseline and build the exact candidate into a loopback registry
+        env:
+          CANDIDATE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          cd candidate-source
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          sudo apt-get -qq update
+          sudo apt-get -qq install --no-install-recommends skopeo
+          docker run -d --name r0-rehearsal-registry --publish 127.0.0.1::5000 registry:2 >/dev/null
+          registry=$(docker port r0-rehearsal-registry 5000/tcp)
+          [[ "$registry" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          for attempt in {1..20}; do curl -fsS "http://$registry/v2/" >/dev/null && break; sleep 2; done
+          curl -fsS "http://$registry/v2/" >/dev/null
+          mirror="$registry/nexa/nexa-bot"
+          skopeo copy --all --preserve-digests --dest-tls-verify=false \
+            "docker://$RELEASE_IMAGE@$BASELINE_DIGEST" "docker://$mirror:v1.9.0"
+          test "$(docker buildx imagetools inspect "$mirror:v1.9.0" --format '{{printf "%s" .Manifest.Digest}}')" = "$BASELINE_DIGEST"
+          source scripts/image-build.sh
+          tag=v1.10.0-r0-rehearsal
+          nexa_build_image "$mirror:$tag" --build-arg "BUILD_VERSION=$tag" \
+            --build-arg "BUILD_COMMIT=$CANDIDATE_SHA" --build-arg "BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          docker push "$mirror:$tag"
+          digest=$(docker buildx imagetools inspect "$mirror:$tag" --format '{{printf "%s" .Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          read -r migration_hash _ < <(sha256sum apps/api/drizzle/0414_r0_business_domains.sql)
+          {
+            printf 'NEXA_REHEARSAL_IMAGE_REPO=%s\n' "$mirror"
+            printf 'NEXA_REHEARSAL_CANDIDATE_SHA=%s\n' "$CANDIDATE_SHA"
+            printf 'NEXA_REHEARSAL_CANDIDATE_DIGEST=%s\n' "$digest"
+            printf 'NEXA_REHEARSAL_MIGRATION_HASH=%s\n' "$migration_hash"
+            printf 'NEXA_REHEARSAL_BASELINE=%s/baseline\n' "$WORK_DIR"
+          } >> "$GITHUB_ENV"
+          printf '%s %s\n' "$CANDIDATE_SHA" "$digest" > "$WORK_DIR/candidate.txt"
+          df -h "$RUNNER_TEMP"
+          awk 'NR==2 {exit !($4>=4194304)}' < <(df -Pk "$RUNNER_TEMP")
+
+      - name: Run actual official updater and rollback with synthetic PostgreSQL
+        run: |
+          set -euo pipefail
+          harness="$GITHUB_WORKSPACE/tools/r0-official-binary-rehearsal/rehearse.sh"
+          bash -n "$harness"
+          cd "$WORK_DIR"
+          bash "$harness"
+
+      - name: Dispose the loopback registry
+        if: always()
+        run: docker rm -fv r0-rehearsal-registry || true
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: isolated-r0-official-binary-evidence
+          path: |
+            ${{ env.WORK_DIR }}/candidate.txt
+            ${{ env.WORK_DIR }}/upgrade.*/version-*.log
+            ${{ env.WORK_DIR }}/upgrade.*/journal-*.txt
+            ${{ env.WORK_DIR }}/upgrade.*/update*.log
+            ${{ env.WORK_DIR }}/upgrade.*/rollback.log
+            ${{ env.WORK_DIR }}/upgrade.*/online-work.txt
+            ${{ env.WORK_DIR }}/upgrade.*/0414-hash.txt
+            ${{ env.WORK_DIR }}/upgrade.*/backup-sha256.txt
+            ${{ env.WORK_DIR }}/upgrade.*/baseline-on-r0-schema.txt
+          if-no-files-found: warn
+          retention-days: 7
