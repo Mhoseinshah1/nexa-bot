@@ -24,7 +24,11 @@ const row = (index: number) => ({
 });
 
 describe('RickPanel background inventory pagination', () => {
-  it.each([20_000, 200_000])('reads %i accounts one bounded page at a time', async (users) => {
+  it.each([
+    [20_000, false],
+    [200_000, false],
+    [200_000, true],
+  ])('reads %i accounts (timestamps: %s)', async (users, withLastSeen) => {
     const cpu = process.cpuUsage();
     const start = performance.now();
     const startRss = process.memoryUsage().rss;
@@ -46,7 +50,9 @@ describe('RickPanel background inventory pagination', () => {
           pageRequests += 1;
           return respond({
             users: Array.from({ length: Math.min(users - offset, limit) }, (_, i) =>
-              row(offset + i),
+              withLastSeen
+                ? { ...row(offset + i), online_at: '2026-10-06T08:30:00.123456' }
+                : row(offset + i),
             ),
             total: users,
           });
@@ -60,6 +66,11 @@ describe('RickPanel background inventory pagination', () => {
       async (batch) => {
         expect(batch.length).toBeLessThanOrEqual(2000);
         expect(batch[0]?.usage.usedBytes).toBe(BigInt(received));
+        expect(batch[0]?.usage.lastSeen).toEqual(
+          withLastSeen
+            ? { kind: 'AT', at: new Date('2026-10-06T08:30:00.123Z') }
+            : { kind: 'UNSUPPORTED' },
+        );
         received += batch.length;
         peakRss = Math.max(peakRss, process.memoryUsage().rss);
       },
@@ -80,6 +91,7 @@ describe('RickPanel background inventory pagination', () => {
         reportPath,
         `${JSON.stringify({
           users,
+          withLastSeen,
           loginRequests,
           pageRequests,
           elapsedMs: elapsed,

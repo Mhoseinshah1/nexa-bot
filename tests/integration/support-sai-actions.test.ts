@@ -1207,8 +1207,11 @@ describe('Phase 4 PR-3: tools, deep links, check-before-handoff, buttons', () =>
     const selected = await liveService();
     const another = await liveService();
     await db().execute(
-      sql`UPDATE services SET expires_at = now() - interval '1 minute' WHERE id = ${selected.id}`,
+      sql`UPDATE services SET expires_at = now() - interval '1 minute',
+        last_seen_state = 'AT', last_seen_at = now() - interval '12 minutes'
+        WHERE id = ${selected.id}`,
     );
+    await db().execute(sql`UPDATE services SET last_seen_state = 'NEVER' WHERE id = ${another.id}`);
     const incoming = await record(message({ text: 'اندروید، بازم قطع میشه', sentAt: new Date() }));
     const id = incoming.conversationId;
     await tick();

@@ -214,9 +214,8 @@ export const services = pgTable(
     usageRefreshStartedAt: timestamptz('usage_refresh_started_at'),
     /**
      * Last connection, as a provider PROVED it (customer UX completion §H). `AT` with a
-     * time, or `NEVER`; NULL is "no provider has said" — which is every row today, since
-     * every adapter answers UNSUPPORTED and UNSUPPORTED is never stored. The card renders
-     * NULL as unavailable and never as «متصل نشده».
+     * time, or `NEVER`. NULL means no connection history has been established for the
+     * account. The card renders NULL as unavailable.
      */
     lastSeenAt: timestamptz('last_seen_at'),
     lastSeenState: text('last_seen_state'),

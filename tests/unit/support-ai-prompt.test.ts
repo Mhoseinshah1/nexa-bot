@@ -158,6 +158,7 @@ describe('A7/A8 — the policy for authors and knowledge', () => {
     'sai7b-2026-11-01': 'bf6a17b4a7d2131f92b1a1fb77bcd4940e3c17df3672c991ce83171bc8e2f686',
     // Review of PR #369: rule 14 names the two read-only exceptions to rule 7.
     'sai7c-2026-11-01': '7fc80a3f6c80e84844ba5bd02e71f9b75ff272a064bf749510f2d92acf683a28',
+    'sai7d-2026-12-15': '417eec6e6bd982a495d5d3b4cba2319916fa3377c51c6c1bb3b07ff6cc552114',
   };
 
   it('pins the policy text to its version, in both directions', () => {

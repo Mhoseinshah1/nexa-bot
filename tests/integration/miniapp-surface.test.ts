@@ -1774,6 +1774,20 @@ describe('the mini-app surface', () => {
       const serviceId = miniAppServicesResponseSchema.parse(
         JSON.parse((await call(alice, 'GET', MINIAPP_ROUTES.services)).body),
       ).items[0]?.id as string;
+      const connectionAt = '2026-09-23T08:30:00.123Z';
+      await ctx.container.database.db.execute(sql`
+        UPDATE services SET last_seen_at = ${connectionAt}::timestamptz, last_seen_state = 'AT'
+         WHERE tenant_id = ${tenantA.tenantId} AND id = ${serviceId}
+      `);
+      if (panel === undefined) throw new Error('Missing fake panel');
+      const beforeServiceReads = panel.requests.length;
+      const serviceDetail = await call(alice, 'GET', MINIAPP_ROUTES.service, { serviceId });
+      expect(
+        miniAppServiceDetailSchema.parse(JSON.parse(serviceDetail.body)).lastConnection,
+      ).toEqual({ kind: 'AT', at: connectionAt });
+      const listBody = JSON.parse((await call(alice, 'GET', MINIAPP_ROUTES.services)).body);
+      expect(listBody.items[0]).not.toHaveProperty('lastConnection');
+      expect(panel.requests).toHaveLength(beforeServiceReads);
       const serviceRoutes: ['GET' | 'POST' | 'PUT', string, Record<string, string>, unknown?][] = [
         ['GET', MINIAPP_ROUTES.service, { serviceId }],
         ['GET', MINIAPP_ROUTES.serviceQr, { serviceId }],
@@ -1786,6 +1800,7 @@ describe('the mini-app surface', () => {
       for (const [method, route, params, body] of serviceRoutes) {
         const refused = await call(bob, method, route, params, body);
         expect(refused.statusCode, `${method} ${route}: ${refused.body}`).toBe(404);
+        expect(refused.body).not.toContain(connectionAt);
       }
       expect(
         miniAppServicesResponseSchema.parse(

@@ -34,6 +34,7 @@ import {
   SERVICE_RESUME_CONFIRM_CALLBACK_PREFIX,
 } from './callbacks.js';
 import type { ServiceRecord } from '../../../modules/commerce/provisioning/application/ports.js';
+import { lastSeenOf } from '../../../modules/commerce/provisioning/domain/last-seen.js';
 import {
   cleanCustomerNote,
   customerNotePreview,
@@ -46,7 +47,6 @@ import {
 import {
   appearanceMarker,
   type BotInstanceId,
-  type ProviderLastSeen,
   type TenantContext,
   type ActorContext,
   type UserId,
@@ -260,15 +260,6 @@ export function servicesListControls(
     row: 102,
   });
   return controls;
-}
-
-/** The stored last-seen columns as the tri-state the composer renders. NULL is UNSUPPORTED. */
-export function lastSeenOf(service: ServiceRecord): ProviderLastSeen {
-  if (service.lastSeenState === 'AT' && service.lastSeenAt !== null) {
-    return { kind: 'AT', at: service.lastSeenAt };
-  }
-  if (service.lastSeenState === 'NEVER') return { kind: 'NEVER' };
-  return { kind: 'UNSUPPORTED' };
 }
 
 /**

@@ -292,6 +292,16 @@ export function formatDateTime(date: Date, presentation: TemplatePresentation): 
   return `${p.year}/${p.month}/${p.day} ${p.hour}:${p.minute}`;
 }
 
+const PERSIAN_RELATIVE_TIME = new Intl.RelativeTimeFormat('fa-IR', { numeric: 'always' });
+
+export function formatRelativePast(at: Date, now: Date): string {
+  const minutes = Math.max(0, Math.floor((now.getTime() - at.getTime()) / 60_000));
+  if (minutes < 60) return PERSIAN_RELATIVE_TIME.format(-minutes, 'minute');
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return PERSIAN_RELATIVE_TIME.format(-hours, 'hour');
+  return PERSIAN_RELATIVE_TIME.format(-Math.floor(hours / 24), 'day');
+}
+
 /** The calendar date alone — for an expiry, where the time of day is noise. */
 export function formatDateOnly(date: Date, presentation: TemplatePresentation): string {
   const p = dateParts(date, presentation, false);

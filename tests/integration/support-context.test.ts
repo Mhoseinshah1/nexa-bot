@@ -9,6 +9,11 @@ import {
   type UserId,
 } from '@nexa/contracts';
 import { DrizzleSupportContextReader } from '../../apps/api/src/modules/commerce/support-context/infrastructure/drizzle-support-context.reader';
+import {
+  minimiseProviderText,
+  SUPPORT_PROVIDER_FACTS_MARKER,
+} from '../../apps/api/src/modules/control/support-ai/domain/provider-egress';
+import { foldDigits } from '../../apps/api/src/modules/control/support-knowledge/domain/scrubber';
 import { AudienceFixtures } from './audience-fixtures';
 import {
   adminActorFor,
@@ -288,6 +293,14 @@ describe('TB3 — support context', () => {
     const other = await customer('900002');
     const mine = await liveService(me, panel);
     const theirs = await liveService(other, panel);
+    const mineConnectedAt = '2026-09-23T08:30:00.123Z';
+    const theirConnectedAt = '2026-09-24T11:00:00.000Z';
+    await ctx.container.database.db.execute(sql`
+      UPDATE services SET last_seen_state = 'AT',
+        last_seen_at = CASE WHEN id = ${mine} THEN ${mineConnectedAt}::timestamptz
+                            ELSE ${theirConnectedAt}::timestamptz END
+      WHERE id IN (${mine}, ${theirs})
+    `);
     const myPayment = await payment(me, { state: 'CONFIRMED', minutesAgo: 10 });
     const otherPayment = await payment(other, { state: 'UNKNOWN', method: 'GATEWAY' });
     // Tenant B: a customer with the SAME Telegram id, and their rows.
@@ -325,7 +338,28 @@ describe('TB3 — support context', () => {
       remainingTrafficBytes: '600',
       hasSubscriptionLink: true,
       unreconciled: false,
+      lastConnection: { kind: 'AT', at: mineConnectedAt },
     });
+    expect(service?.lastConnectionAge).toBeTruthy();
+    expect(JSON.stringify(payload)).not.toContain(theirConnectedAt);
+    const egress = minimiseProviderText(
+      {
+        system: `Support context${SUPPORT_PROVIDER_FACTS_MARKER}${JSON.stringify(payload)}`,
+        messages: [],
+      },
+      [],
+      undefined,
+      true,
+    );
+    expect(egress).not.toBeNull();
+    const projected = JSON.parse(egress?.system.split(SUPPORT_PROVIDER_FACTS_MARKER)[1] ?? '{}');
+    expect(projected.services).toEqual([
+      expect.objectContaining({
+        label: 'S1',
+        lastConnection: { kind: 'AT', at: mineConnectedAt },
+        lastConnectionAge: foldDigits(service?.lastConnectionAge ?? ''),
+      }),
+    ]);
 
     const [providerIds] = await rows<{ provider_client_id: string; subscription_ref: string }>(
       sql`SELECT provider_client_id, subscription_ref FROM services WHERE id = ${mine}`,
