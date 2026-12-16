@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import type { DatabaseHandle } from './database.js';
+import type { MigrationDatabase } from './database.js';
 
 /**
  * Row-level security on every tenant-owned table (ADR-0037).
@@ -171,7 +171,7 @@ function complete(state: RowLevelSecurityState): boolean {
  * Applies RLS where it is missing, and re-asserts the application roles' grants.
  * Returns the tables it changed.
  */
-export async function ensureRowLevelSecurity(handle: DatabaseHandle): Promise<string[]> {
+export async function ensureRowLevelSecurity(handle: MigrationDatabase): Promise<string[]> {
   await handle.withClient((client) => client.query(APPLICATION_ROLE_GRANTS_SQL));
   const changed: string[] = [];
   const pending = await handle.withClient(async (client) =>
@@ -186,7 +186,7 @@ export async function ensureRowLevelSecurity(handle: DatabaseHandle): Promise<st
   return changed;
 }
 
-async function secureTable(handle: DatabaseHandle, table: string): Promise<boolean> {
+async function secureTable(handle: MigrationDatabase, table: string): Promise<boolean> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await handle.withClient((client) => secureTableOnce(client, table));

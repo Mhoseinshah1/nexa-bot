@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import type { PoolClient } from 'pg';
 import type { Database, Executor } from './database.js';
 import { withSystemScope } from './database-scope.js';
 import type { TransactionScope } from './unit-of-work.js';
@@ -18,6 +19,21 @@ import type { TransactionScope } from './unit-of-work.js';
  * installation-wide too.
  */
 const RESTORE_EXCLUSION_LOCK_NAME = 'nexa:restore-exclusion:v1';
+
+/** The upgrader retains this same lock across the migrator, validation, and online indexes. */
+export async function tryTakeRestoreExclusionSessionLock(client: PoolClient): Promise<boolean> {
+  const result = await client.query<{ locked: boolean }>(
+    'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked',
+    [RESTORE_EXCLUSION_LOCK_NAME],
+  );
+  return result.rows[0]?.locked === true;
+}
+
+export async function releaseRestoreExclusionSessionLock(client: PoolClient): Promise<void> {
+  await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [
+    RESTORE_EXCLUSION_LOCK_NAME,
+  ]);
+}
 
 /** Takes the lock on the caller's transaction (a `TransactionScope`, unwrapped). */
 export async function takeRestoreExclusionLock(tx: unknown): Promise<void> {

@@ -305,4 +305,14 @@ export function createDatabase(
   };
 }
 
+export type MigrationDatabase = Pick<DatabaseHandle, 'db' | 'withClient'>;
+
+/** Bind every migration operation to the existing, exclusively checked-out PostgreSQL session. */
+export function migrationDatabaseOn(client: PoolClient): MigrationDatabase {
+  return {
+    db: drizzle(client, { schema }),
+    withClient: (fn) => fn(client),
+  };
+}
+
 export const DATABASE = Symbol('DATABASE');

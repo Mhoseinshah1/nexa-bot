@@ -1296,6 +1296,24 @@ the journal and are unaffected — `tests/integration/migration-preflight.test.t
 migrates one to main's head and then to this release, and one to the
 pre-sync roadmap journal and expects the refusal.
 
+### R0 maintenance window for migration 0414
+
+Before invoking `botctl update` for the release that applies `0414_r0_business_domains`, close ingress independently at every edge. Let admitted work finish and verify that no Recovery or legacy import is active. Stop all replicas of API, Worker, Provisioner, Monitor, Assistant, and Recovery gracefully. Close other application and operator connections to the installation database. Keep PostgreSQL and Redis running.
+
+On the standard Compose installation, stop the roles and run the already installed updater. Set `target_version` to the approved release version.
+
+```bash
+sudo docker compose --env-file /etc/nexa/deploy.env -f /opt/nexa/deploy/compose.yml \
+  stop api worker provisioner monitor assistant recovery
+sudo botctl update "$target_version"
+```
+
+Keep ingress closed through the update, readiness checks, and reconciliation.
+
+The target image runs maintenance admission during preflight and again before migration. It reads the shared `RECOVERY_WORK_DIR` volume, checks the active operations and PostgreSQL sessions, and takes the same advisory lock as Recovery confirmation and legacy import approval. The migration and its online completion steps use the session holding that lock. A retry after partial completion requires the same drained window. A pending cutover journal, active operation, busy lock, unreadable recovery workspace, or an undrained connection stops admission.
+
+A refusal before migration leaves the previous version current. If the maintenance procedure already stopped its processes, restart them only after checking Recovery state, then verify readiness before reopening ingress. If migration began or the session was interrupted, first verify the applied journal and the validity of the R0 constraints and indexes. Keep any cutover journal for the Recovery procedure.
+
 ### The host assets move with the release
 
 Most of a release lives in the immutable image. Six files do not:

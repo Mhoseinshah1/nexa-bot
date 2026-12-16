@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import type { DatabaseHandle } from './database.js';
+import type { MigrationDatabase } from './database.js';
 
 const constraints = [
   ['ticket_messages', 'ticket_messages_reply_intent_check'],
@@ -26,7 +26,7 @@ const constraints = [
 ] as const;
 
 /** Validate after the migration commits and releases its stronger DDL locks. */
-export async function validateOnlineConstraints(handle: DatabaseHandle): Promise<void> {
+export async function validateOnlineConstraints(handle: MigrationDatabase): Promise<void> {
   for (const [table, constraint] of constraints) {
     const result = await handle.db.execute(sql`
       SELECT convalidated FROM pg_catalog.pg_constraint

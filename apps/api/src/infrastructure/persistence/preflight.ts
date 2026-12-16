@@ -41,24 +41,25 @@ export async function preflightMigrations(
   } = {},
 ): Promise<PreflightReport> {
   const handle = createDatabase(databaseUrl, 1);
-  const checks: string[] = [];
   try {
-    await handle.withClient(async (client) => {
-      // FIRST: every other check reads a schema this release can account for.
-      await checkMigrationHistory(client, checks, options.migrationsFolder ?? migrationsFolder());
-      // TWO checks, run independently.
-      //
-      // The primary-tenant check `return`s early when the tenants table is
-      // absent, so writing the second one after it inside the same callback
-      // would have skipped it silently on exactly the databases that most need
-      // checking. A preflight that quietly stops checking is the shape this file
-      // exists to refuse.
-      await checkSinglePrimaryTenant(client, checks);
-      await checkDistinctTelegramBotIds(client, checks);
-    });
+    return await handle.withClient((client) =>
+      preflightMigrationSession(client, options.migrationsFolder ?? migrationsFolder()),
+    );
   } finally {
     await handle.close();
   }
+}
+
+export async function preflightMigrationSession(
+  client: PoolClient,
+  folder: string,
+): Promise<PreflightReport> {
+  const checks: string[] = [];
+  // Check the migration history before reading a schema this release may not recognize.
+  await checkMigrationHistory(client, checks, folder);
+  // These checks are independent, including when one of the tables does not exist.
+  await checkSinglePrimaryTenant(client, checks);
+  await checkDistinctTelegramBotIds(client, checks);
   return { checks };
 }
 
