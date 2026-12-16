@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { keepPageWhileTurning, useKeptTotal } from '../ui/paging';
 import {
@@ -8,7 +8,7 @@ import {
   type CashbackState,
   type OrderCustomServiceTermsResponse,
   type OrderPricingResponse,
-  type OrderPurpose,
+  type CommercialOrderPurpose,
   type OrderState,
   type OrderSummaryResponse,
   type PaymentState,
@@ -136,12 +136,12 @@ export const STATE_TONES: Readonly<Record<OrderState, Tone>> = {
 };
 
 /**
- * What an order is FOR. Total over the frozen `ORDER_PURPOSES`, so a purpose added to the
+ * What an order is FOR. Total over the read-side purposes, so a purpose added to the
  * contract is a compile error here rather than a blank cell. A `CUSTOM_SERVICE` order
  * (Package D) is the one with no product, and this label is what says so where the
  * product link would be.
  */
-export const ORDER_PURPOSE_LABELS: Readonly<Record<OrderPurpose, WebKey>> = {
+export const ORDER_PURPOSE_LABELS: Readonly<Record<CommercialOrderPurpose, WebKey>> = {
   NEW_SERVICE: 'web.purpose_new_service',
   RENEW: 'web.purpose_renew',
   ADD_TRAFFIC: 'web.purpose_add_traffic',
@@ -150,6 +150,7 @@ export const ORDER_PURPOSE_LABELS: Readonly<Record<OrderPurpose, WebKey>> = {
   CHANGE_LOCATION: 'web.purpose_change_location',
   TRIAL: 'web.reseller_purchase_purpose_trial',
   CUSTOM_SERVICE: 'web.purpose_custom_service',
+  DIGITAL_PRODUCT: 'web.purpose_digital_product',
 };
 
 /**
@@ -557,15 +558,19 @@ export function OrderDetailPage({
               </span>
               <span>
                 {t('web.order_product')}{' '}
-                {row.productId === null ? (
+                {row.purpose === 'DIGITAL_PRODUCT' ? (
+                  <span>{row.lineTitle}</span>
+                ) : row.productId === null ? (
                   <span className="muted">{t('web.purpose_custom_service')}</span>
                 ) : (
                   <ProductLink id={row.productId} code={row.productCode} title={row.productTitle} />
                 )}
               </span>
-              <span>
-                {t('web.product_panel')} <PanelLink id={row.panelId} name={row.panelName} />
-              </span>
+              {row.panelId !== null && (
+                <span>
+                  {t('web.product_panel')} <PanelLink id={row.panelId} name={row.panelName} />
+                </span>
+              )}
               <span>{formatTimestampNumeric(row.createdAt)}</span>
             </span>
           }
@@ -654,22 +659,28 @@ export function OrderDetailPage({
                                 </span>
                               ),
                             ],
-                            [
-                              t('web.product_duration'),
-                              <Duration key="d" days={row.lineDurationDays} />,
-                            ],
-                            [
-                              t('web.product_traffic'),
-                              <Traffic key="tr" bytes={row.lineTrafficBytes} />,
-                            ],
-                            [
-                              t('web.product_device_limit'),
-                              row.lineDeviceLimit === null ? (
-                                <span key="dl">{t('web.product_devices_provider_default')}</span>
-                              ) : (
-                                <Num key="dl" value={row.lineDeviceLimit} />
-                              ),
-                            ],
+                            ...(row.purpose === 'DIGITAL_PRODUCT'
+                              ? []
+                              : ([
+                                  [
+                                    t('web.product_duration'),
+                                    <Duration key="d" days={row.lineDurationDays} />,
+                                  ],
+                                  [
+                                    t('web.product_traffic'),
+                                    <Traffic key="tr" bytes={row.lineTrafficBytes} />,
+                                  ],
+                                  [
+                                    t('web.product_device_limit'),
+                                    row.lineDeviceLimit === null ? (
+                                      <span key="dl">
+                                        {t('web.product_devices_provider_default')}
+                                      </span>
+                                    ) : (
+                                      <Num key="dl" value={row.lineDeviceLimit} />
+                                    ),
+                                  ],
+                                ] satisfies [ReactNode, ReactNode][])),
                             [
                               t('web.order_unit_price'),
                               <Money
@@ -773,7 +784,9 @@ export function OrderDetailPage({
                           ],
                           [
                             t('web.order_product'),
-                            row.productId === null ? (
+                            row.purpose === 'DIGITAL_PRODUCT' ? (
+                              row.lineTitle
+                            ) : row.productId === null ? (
                               <span key="pr" className="muted">
                                 {t('web.purpose_custom_service')}
                               </span>
@@ -788,7 +801,11 @@ export function OrderDetailPage({
                           ],
                           [
                             t('web.product_panel'),
-                            <PanelLink key="pa" id={row.panelId} name={row.panelName} />,
+                            row.panelId === null ? (
+                              <Dash key="pa" />
+                            ) : (
+                              <PanelLink key="pa" id={row.panelId} name={row.panelName} />
+                            ),
                           ],
                         ]}
                       />
@@ -808,9 +825,12 @@ export function OrderDetailPage({
                       {/* Phase C3: why the new account landed on its panel. */}
                       {row.purpose === 'NEW_SERVICE' && <OrderPlacement orderId={row.id} />}
 
-                      <OrderPricing orderId={row.id} />
-
-                      <OrderService orderId={row.id} mayView={mayViewServices} />
+                      {row.purpose !== 'DIGITAL_PRODUCT' && (
+                        <>
+                          <OrderPricing orderId={row.id} />
+                          <OrderService orderId={row.id} mayView={mayViewServices} />
+                        </>
+                      )}
                     </div>
                   ),
                 },

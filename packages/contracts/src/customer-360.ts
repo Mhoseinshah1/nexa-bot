@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { ACTOR_TYPES, SOURCE_SURFACES } from './actor.js';
-import { ORDER_PURPOSES, ORDER_STATES } from './commerce.js';
+import {
+  commercialOrderDomainMatchesPurpose,
+  commercialOrderPurposeSchema,
+  ORDER_STATES,
+} from './commerce.js';
+import { businessDomainSchema } from './business-domain.js';
 import { COUNTER_CAP } from './dashboard.js';
 import { CUSTOMER_STATUSES, telegramUserIdSchema } from './customer.js';
 import { uuidV7Schema } from './ids.js';
@@ -597,22 +602,31 @@ export const CUSTOMER_WORKSPACE_PERMISSIONS: Readonly<
 
 const workspaceCount = z.number().int().min(0).max(CUSTOMER_WORKSPACE_COUNT_CAP);
 
-export const customerWorkspaceOrderSchema = z.object({
+const customerWorkspaceOrderFields = z.object({
   id: z.string(),
   /** The order's short public code (PR-C), printed instead of the uuid. */
   code: z.string().nullable().default(null),
   /** The snapshot title: what the customer bought, never a lookup of today's product. */
   lineTitle: z.string(),
-  purpose: z.enum(ORDER_PURPOSES),
+  purpose: commercialOrderPurposeSchema,
+  businessDomain: businessDomainSchema.optional(),
   state: z.enum(ORDER_STATES),
   totalAmount: z.string().regex(/^\d+$/),
   currency: z.enum(CURRENCY_CODES),
   createdAt: z.iso.datetime(),
 });
+export const customerWorkspaceOrderSchema = customerWorkspaceOrderFields.refine(
+  commercialOrderDomainMatchesPurpose,
+  {
+    message: 'Order purpose and business domain must agree',
+    path: ['businessDomain'],
+  },
+);
 export type CustomerWorkspaceOrder = z.infer<typeof customerWorkspaceOrderSchema>;
 
 export const customerWorkspacePaymentSchema = z.object({
   id: z.string(),
+  businessDomain: businessDomainSchema.optional(),
   /** The payment's short public code — its tracking code since PR-C (`paymentTrackingCode`). */
   code: z.string().nullable().default(null),
   /** The code the customer quotes. */

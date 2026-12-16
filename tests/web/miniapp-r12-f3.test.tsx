@@ -168,6 +168,23 @@ const paymentRoutes = {
 };
 
 describe('R12 F3 item 5: the checkout', () => {
+  it('reads a digital order without requesting or displaying VPN checkout actions', async () => {
+    const orderId = '01900000-0000-7000-8000-0000000000c1';
+    routes[`GET /orders/${orderId}`] = () => ({
+      body: order({
+        purpose: 'DIGITAL_PRODUCT',
+        businessDomain: 'DIGITAL',
+        trafficBytes: null,
+        durationDays: null,
+        usernameModes: [],
+      }),
+    });
+    render(<Checkout orderId={orderId} />);
+    expect(await screen.findByText(fa('miniapp.checkout_digital_unavailable'))).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: fa('miniapp.checkout_cancel') })).toBeNull();
+    expect(calls).toEqual([`GET /orders/${orderId}`]);
+  });
+
   it('states the username rule — the bot’s own lines — beside the custom field', async () => {
     routes['GET /orders/01900000-0000-7000-8000-0000000000c1'] = () => ({ body: order() });
     routes['GET /orders/01900000-0000-7000-8000-0000000000c1/payment-routes'] = () => ({

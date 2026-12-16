@@ -235,6 +235,25 @@ describe('orders, up to the payment boundary', () => {
   // DRAFT creation
   // -------------------------------------------------------------------------
 
+  it('keeps existing VPN writes valid and rejects the reserved digital purpose in PostgreSQL', async () => {
+    const product = await productIn(tenantA, 'ACTIVE', panelA);
+    const order = await createDraft(tenantA, customerA, product.id, 'r0-stored-purpose');
+    expect(order.purpose).toBe('NEW_SERVICE');
+
+    await expect(
+      ctx.container.database.db.execute(
+        sql`UPDATE orders SET purpose = 'DIGITAL_PRODUCT'
+            WHERE tenant_id = ${tenantA.tenantId} AND id = ${order.id}`,
+      ),
+    ).rejects.toMatchObject({ cause: { code: '23514', constraint: 'orders_purpose_check' } });
+
+    const stillValid = await new DrizzleOrderRepository(ctx.container.database.db).findById(
+      tenantA,
+      order.id,
+    );
+    expect(stillValid?.purpose).toBe('NEW_SERVICE');
+  });
+
   it('creates a DRAFT carrying the whole snapshot and a priced, traced total', async () => {
     const product = await productIn(tenantA, 'ACTIVE', panelA);
     const order = await createDraft(tenantA, customerA, product.id, 'draft-1');

@@ -133,6 +133,7 @@ export const MINIAPP_FA = {
   'miniapp.personal_discount_tag': 'تخفیف شخصی {percent}٪',
 
   'miniapp.checkout_title': 'پیش‌فاکتور',
+  'miniapp.checkout_digital_unavailable': 'پرداخت این سفارش از این صفحه در دسترس نیست.',
   'miniapp.checkout_order': 'سفارش',
   'miniapp.checkout_plan': 'پلن',
   'miniapp.checkout_traffic': 'حجم',
