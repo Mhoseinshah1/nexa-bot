@@ -15,14 +15,23 @@ name="nexa-r0-maintenance-$OWNER"
 table="nexa_r0_$OWNER"
 record() { printf '%s\n' "$1" >> "$FIXTURE/trace"; }
 case "$*" in
-  'botctl version'|'botctl status'|'grep -Fxq v1.10.0 /var/lib/nexa/current') ;;
+  'botctl version'|'grep -Fxq v1.10.0 /var/lib/nexa/current') ;;
+  'botctl status')
+    case "$CASE" in
+      json-warning|json-unhealthy|json-divergence)
+        echo 'docker compose config did not produce a document this script can read' >&2
+        echo 'readiness: ready'
+        if [[ "$CASE" == json-divergence ]]; then echo 'DIVERGENCE: fixture'; fi
+        exit 1 ;;
+      status-fails) echo 'readiness: NOT READY'; exit 1 ;;
+    esac ;;
   'botctl telegram status') echo ready ;;
   'docker compose --env-file /etc/nexa/deploy.env -f /opt/nexa/deploy/compose.yml ps '*)
     echo 111111111111 ;;
   'docker compose --env-file /etc/nexa/deploy.env -f /opt/nexa/deploy/compose.yml exec -T api node dist/infrastructure/persistence/migrate.js --check')
     echo current ;;
   'docker inspect --format {{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{end}} 111111111111')
-    echo running/healthy ;;
+    if [[ "$CASE" == json-unhealthy ]]; then echo running/unhealthy; else echo running/healthy; fi ;;
   'docker inspect --format {{.State.Status}}/{{.State.ExitCode}} 111111111111')
     echo exited/0 ;;
   "cat $state/owner") cat "$FIXTURE/owner" ;;
@@ -65,8 +74,16 @@ MOCK
 cat > "$fixture/bin/dig" <<'MOCK'
 #!/usr/bin/env bash
 echo ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1'
+echo ';; flags: qr rd ra; QUERY: 1'
+host="${@: -2:1}"
 if [[ "${*: -1}" == A ]]; then
-  printf '%s 60 IN A 192.0.2.1\n' "${@: -2:1}"
+  echo ';; ANSWER SECTION:'
+  address=192.0.2.1
+  if [[ "$CASE" == dns-change && ! -e "$FIXTURE/table" ]]; then address=192.0.2.2; fi
+  printf '%s 60 IN A %s\n' "$host" "$address"
+else
+  echo ';; AUTHORITY SECTION:'
+  printf '%s 60 IN SOA ns.example.test. admin.example.test. 1 2 3 4 5\n' "$host"
 fi
 MOCK
 
@@ -78,7 +95,8 @@ for arg; do
 done
 if [[ "$*" == "-q --noproxy * -fsS --max-time 10 --resolve $HOST:443:192.0.2.1 https://$HOST/" ]]; then
   echo public >> "$FIXTURE/trace"
-  [[ ! -e "$FIXTURE/table" && ( "$CASE" == reopens || ( "$CASE" == second-origin-fails && "$HOST" == nexa.example.test ) ) ]]
+  [[ ! -e "$FIXTURE/table" && ( "$CASE" == reopens || "$CASE" == json-warning || "$CASE" == dns-change ||
+    ( "$CASE" == second-origin-fails && "$HOST" == nexa.example.test ) ) ]]
   exit
 fi
 if [[ "$#" != 15 || "${*:4:4}" != '-sS --max-time 10 --dump-header' ||
@@ -88,7 +106,7 @@ if [[ "$#" != 15 || "${*:4:4}" != '-sS --max-time 10 --dump-header' ||
 fi
 echo local >> "$FIXTURE/trace"
 [[ -e "$FIXTURE/table" ]]
-[[ "$CASE" == caddy-healthy || "$CASE" == second-origin-fails ]]
+[[ "$CASE" == caddy-healthy || "$CASE" == second-origin-fails || "$CASE" == dns-change ]]
 printf 'HTTP/2 503\r\nRetry-After: 60\r\nX-Nexa-Maintenance: r0\r\n\r\n' > "$8"
 printf '503'
 MOCK
@@ -107,7 +125,8 @@ assert_no_message() {
 owner=0123456789abcdef0123456789abcdef
 printf 'test-payment\n' > "$fixture/inventory"
 printf 'test-payment\tMATCHED\tfixture\n' > "$fixture/review"
-for scenario in caddy-healthy both-probes-fail restore-fails reopens second-origin-fails; do
+for scenario in caddy-healthy both-probes-fail restore-fails reopens second-origin-fails dns-change \
+                json-warning json-unhealthy json-divergence status-fails; do
   touch "$fixture/"{table,container,Caddyfile,edge.nft,state-directory,unrelated}
   printf '%s\n' "$owner" > "$fixture/owner"
   printf 'nexa.example.test\n' > "$fixture/domains"
@@ -135,12 +154,18 @@ for scenario in caddy-healthy both-probes-fail restore-fails reopens second-orig
       assert_message 'Ingress protection was NOT restored'
       assert_no_message 'Ingress protection restored'
       assert_no_message 'Temporary Caddy' ;;
-    reopens)
+    reopens|json-warning)
       expected_trace=$'delete\npublic\nstop\nremove-container\nremove-files\nremove-state'
       assert_message 'Public origin reopened.' ;;
+    dns-change)
+      assert_message 'DNS addresses changed during the public check'
+      assert_message 'Ingress protection restored' ;;
+    json-unhealthy|json-divergence|status-fails)
+      expected_trace=''
+      assert_no_message 'Public origin reopened.' ;;
   esac
   [[ "$(cat "$fixture/trace")" == "$expected_trace" ]] || fail 'wrong command order or ownership'
-  if [[ "$scenario" == reopens ]]; then
+  if [[ "$scenario" == reopens || "$scenario" == json-warning ]]; then
     [[ "$status" == 0 ]] || fail "expected success, got $status"
     for resource in container Caddyfile edge.nft domains owner state-directory; do
       [[ ! -e "$fixture/$resource" ]] || fail "$resource was not cleaned up"
@@ -153,7 +178,8 @@ for scenario in caddy-healthy both-probes-fail restore-fails reopens second-orig
     done
   fi
   case "$scenario" in
-    caddy-healthy|both-probes-fail|second-origin-fails) [[ -e "$fixture/table" ]] || fail 'table was not restored' ;;
+    caddy-healthy|both-probes-fail|second-origin-fails|dns-change|json-unhealthy|json-divergence|status-fails)
+      [[ -e "$fixture/table" ]] || fail 'table was not kept or restored' ;;
     *) [[ ! -e "$fixture/table" ]] || fail 'unexpected active table' ;;
   esac
   [[ -e "$fixture/unrelated" ]] || fail 'unrelated resource was removed'

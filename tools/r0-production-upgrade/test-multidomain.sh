@@ -73,19 +73,80 @@ cat > "$fixture/bin/dig" <<'MOCK'
 set -euo pipefail
 host="${@: -2:1}"
 type="${!#}"
-status=NOERROR
-case "$host" in
-  academy.platform-nexa.com.) status=NXDOMAIN ;;
-  platform-2.zed-shop.sbs.)
-    if [[ "$CASE" == servfail && "$type" == AAAA ]]; then status=SERVFAIL; fi ;;
-esac
-printf ';; ->>HEADER<<- opcode: QUERY, status: %s, id: 1\n' "$status"
-[[ "$status" == NOERROR ]] || exit 0
-if [[ "$type" == A ]]; then
-  printf '%s 60 IN A 192.0.2.1\n' "$host"
+alias=platform-1.zed-shop.sbs.
+terminal=bot.zedservice-host.ir.
+printf '%s %s\n' "$host" "$type" >> "$FIXTURE/dns-trace"
+after_alias=0
+if grep -Fxq "$alias AAAA" "$FIXTURE/dns-trace"; then after_alias=1; fi
+header() {
+  printf ';; ->>HEADER<<- opcode: QUERY, status: %s, id: 1\n' "$1"
+  printf ';; flags: qr rd ra; QUERY: 1\n'
+}
+soa() {
+  printf ';; AUTHORITY SECTION:\n%s 60 IN SOA ns.example.test. admin.example.test. 1 2 3 4 5\n' "$1"
+}
+answer() {
+  printf ';; ANSWER SECTION:\n'
+}
+if [[ "$host" == academy.platform-nexa.com. ]]; then
+  header NXDOMAIN
+  soa platform-nexa.com.
+  exit 0
 fi
-if [[ "$type" == AAAA && "$host" == platform-2.zed-shop.sbs. ]]; then
-  printf '%s 60 IN AAAA 2001:db8::1\n' "$host"
+if [[ "$host" == "$alias" && "$type" == AAAA ]]; then
+  case "$CASE" in
+    timeout) exit 9 ;;
+    servfail) header SERVFAIL; exit 0 ;;
+  esac
+fi
+if [[ "$host" == "$terminal" && "$type" == AAAA && "$CASE" == dangling && "$after_alias" == 1 ]]; then
+  header NXDOMAIN
+  soa zedservice-host.ir.
+  exit 0
+fi
+header NOERROR
+if [[ "$host" == "$alias" ]]; then
+  answer
+  if [[ "$CASE" == split-chain ]]; then
+    printf '%s 60 IN CNAME hop.zedservice-host.ir.\n' "$host"
+  else
+    printf '%s 60 IN CNAME %s\n' "$host" "$terminal"
+    if [[ "$type" == A ]]; then
+      printf '%s 60 IN A 192.0.2.1\n' "$terminal"
+    elif [[ "$CASE" != loop && "$CASE" != no-soa && "$CASE" != dangling ]]; then
+      # Real shape: an alias in Answer, a covering terminal SOA, no AAAA.
+      soa zedservice-host.ir.
+    fi
+  fi
+elif [[ "$host" == hop.zedservice-host.ir. ]]; then
+  answer
+  printf '%s 60 IN CNAME %s\n' "$host" "$terminal"
+elif [[ "$host" == "$terminal" && "$type" == AAAA && "$CASE" == loop && "$after_alias" == 1 ]]; then
+  answer
+  printf '%s 60 IN CNAME %s\n' "$host" "$alias"
+elif [[ "$host" == "$terminal" && "$type" == AAAA && "$CASE" == no-soa && "$after_alias" == 1 ]]; then
+  : # Ambiguous terminal NODATA: no SOA.
+elif [[ "$type" == A ]]; then
+  answer
+  address=192.0.2.1
+  if [[ "$host" == platform-2.zed-shop.sbs. ]]; then
+    printf '%s 60 IN A 192.0.2.2\n' "$host"
+    if [[ "$CASE" == change-on && -e "$FIXTURE/container" ]] ||
+      { [[ "$CASE" == change-probe ]] && grep -q '^public ' "$FIXTURE/trace"; }; then
+      address=192.0.2.3
+    fi
+  fi
+  printf '%s 60 IN A %s\n' "$host" "$address"
+elif [[ "$host" == platform-2.zed-shop.sbs. ]]; then
+  answer
+  printf '%s 60 IN AAAA 2001:0db8:0:0:0:0:0:1\n' "$host"
+  if [[ "$CASE" == malformed ]]; then
+    printf '%s 60 IN AAAA invalid-address\n' "$host"
+  else
+    printf '%s 60 IN AAAA 2001:db8::2\n' "$host"
+  fi
+else
+  soa "$host"
 fi
 MOCK
 
@@ -134,20 +195,26 @@ run() {
   local scenario="$1"
   shift
   : > "$fixture/trace"
+  : > "$fixture/dns-trace"
   result=0
   env -i PATH="$fixture/bin:/usr/bin:/bin" FIXTURE="$fixture" CASE="$scenario" \
     bash "$script" "$@" > "$fixture/output" 2>&1 || result=$?
 }
 fail() { cat "$fixture/"{trace,output} >&2; printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
-for scenario in missing-cert unknown servfail stale-caddy; do
+for scenario in missing-cert unknown servfail timeout loop no-soa dangling malformed stale-caddy; do
   run "$scenario" on "${domains[@]}"
   [[ "$result" == 1 && ! -s "$fixture/trace" && ! -e "$fixture/state" ]] ||
     fail "$scenario must fail before creating maintenance resources"
   case "$scenario" in
     missing-cert) grep -Fq 'Expected exactly one managed certificate for platform-2.zed-shop.sbs' "$fixture/output" ;;
     unknown) grep -Fq 'unknown.example.test' "$fixture/output" ;;
-    servfail) grep -Fq 'Unusable AAAA DNS answer' "$fixture/output" ;;
+    servfail) grep -Fq 'unusable DNS status SERVFAIL' "$fixture/output" ;;
+    timeout) grep -Fq 'returned non-zero exit status 9' "$fixture/output" ;;
+    loop) grep -Fq 'CNAME loop' "$fixture/output" ;;
+    no-soa) grep -Fq 'unresolved DNS answer without an enclosing SOA' "$fixture/output" ;;
+    dangling) grep -Fq 'CNAME destination does not exist' "$fixture/output" ;;
+    malformed) grep -Fq 'does not appear to be an IPv4 or IPv6 address' "$fixture/output" ;;
     stale-caddy) grep -Fq 'Running Caddy domain settings differ from deploy.env' "$fixture/output" ;;
   esac || fail "missing diagnostic for $scenario"
   printf 'PASS %s\n' "$scenario"
@@ -158,6 +225,13 @@ grep -Fq 'TLS/503 preflight failed' "$fixture/output" || fail 'missing TLS diagn
 rm -r "$fixture/state"
 rm "$fixture/container"
 printf 'PASS tls-fail\n'
+
+run change-on on "${domains[@]}"
+[[ "$result" == 1 && ! -e "$fixture/table" ]] || fail 'DNS changes during preflight must block activation'
+grep -Fq 'DNS addresses changed during preflight' "$fixture/output" || fail 'missing preflight DNS diagnostic'
+rm -r "$fixture/state"
+rm "$fixture/container"
+printf 'PASS change-on\n'
 
 run all-domains on "${domains[@]}"
 [[ "$result" == 0 && -e "$fixture/table" ]] || fail 'four domains should activate'
@@ -177,16 +251,28 @@ grep -Fq 'ct status dnat meta l4proto tcp ct original proto-dst { 80, 443 } drop
 grep -Fq 'oifname "br-nexa" udp dport 443 drop' "$fixture/state/edge.nft"
 printf 'PASS four domains, per-address DNS/HTTP(S) and ingress guards\n'
 
-for scenario in probe-fails bad-header; do
+for scenario in probe-fails bad-header change-probe; do
   run "$scenario" probe
   [[ "$result" == 1 && -e "$fixture/table" ]] || fail "$scenario should fail without dropping the table"
-  [[ "$(grep -c '^public ' "$fixture/trace")" == 25 ]] || fail 'probe did not cover all routes and addresses'
-  grep -Fq 'platform-2.zed-shop.sbs:443:[2001:db8::1]' "$fixture/trace" ||
-    fail 'probe did not verify IPv6 after a different domain failed'
+  [[ "$(grep -c '^public ' "$fixture/trace")" == 35 ]] || fail 'probe did not cover all routes and addresses'
+  for address in 192.0.2.1 192.0.2.2 '[2001:db8::1]' '[2001:db8::2]'; do
+    grep -Fq "platform-2.zed-shop.sbs:443:$address " "$fixture/trace" ||
+      fail "probe did not verify $address after a different domain failed"
+  done
+  if [[ "$scenario" == change-probe ]]; then
+    grep -Fq 'DNS addresses changed during the public check' "$fixture/output" || fail 'missing probe DNS diagnostic'
+  fi
   printf 'PASS %s\n' "$scenario"
 done
 
 rm "$fixture/table"
 run external probe-external "${domains[@]}"
-[[ "$result" == 0 && "$(grep -c '^public ' "$fixture/trace")" == 25 ]] || fail 'external probe needs no local state'
+[[ "$result" == 0 && "$(grep -c '^public ' "$fixture/trace")" == 35 ]] || fail 'external probe needs no local state'
 printf 'PASS external probe\n'
+
+touch "$fixture/table"
+run split-chain probe
+[[ "$result" == 0 && "$(grep -c '^public ' "$fixture/trace")" == 35 ]] || fail 'split CNAME chain should resolve'
+grep -Fxq 'hop.zedservice-host.ir. A' "$fixture/dns-trace" || fail 'A chain was not followed'
+grep -Fxq 'hop.zedservice-host.ir. AAAA' "$fixture/dns-trace" || fail 'AAAA chain was not followed'
+printf 'PASS split-chain\n'

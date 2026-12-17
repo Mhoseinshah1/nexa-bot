@@ -40,24 +40,126 @@ domain_set() {
   done | sort -u
 }
 dns_addresses() {
-  local host="$1" type answer status addresses
-  for type in A AAAA; do
-    answer=$(dig -r +nosearch +time=3 +tries=2 +noall +comments +answer "$host." "$type") ||
-      die "Cannot query $type DNS for $host."
-    status=$(sed -n 's/^;; ->>HEADER<<-.*status: \([A-Z]*\),.*/\1/p' <<< "$answer")
-    case "$status" in
-      NOERROR)
-        addresses=$(awk -v type="$type" '$3 == "IN" && $4 == type {print $5}' <<< "$answer")
-        if [[ -z "$addresses" ]] && awk '$3 == "IN" && $4 == "CNAME" { found=1 } END { exit !found }' <<< "$answer"; then
-          die "Incomplete $type DNS answer for $host."
-        fi
-        if [[ -n "$addresses" ]]; then printf '%s\n' "$addresses"; fi ;;
-      NXDOMAIN) ;;
-      *) die "Unusable $type DNS answer for $host (${status:-no status})." ;;
-    esac
-  done | sort -u
+  python3 - "$1" <<'PYTHON'
+import ipaddress
+import re
+import subprocess
+import sys
+
+MAX_ALIASES = 16
+LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def name(value):
+    value = value.lower()
+    if value == ".":
+        return value
+    if not value.endswith(".") or len(value) > 254 or not all(
+        LABEL.fullmatch(label) for label in value[:-1].split(".")
+    ):
+        raise ValueError("invalid DNS name in response")
+    return value
+
+
+def query(host, family):
+    result = subprocess.run(
+        ["dig", "-r", "+nosearch", "+time=3", "+tries=2", "+noall",
+         "+comments", "+answer", "+authority", "+ttlid", host, family],
+        text=True, capture_output=True, check=True, timeout=8,
+    )
+    statuses = re.findall(r"^;; ->>HEADER<<-.*status: ([A-Z]+),", result.stdout, re.M)
+    flags = re.findall(r"^;; flags: ([^;]*);", result.stdout, re.M)
+    if len(statuses) != 1 or len(flags) != 1 or "qr" not in flags[0].split() or "tc" in flags[0].split():
+        raise ValueError("invalid or truncated DNS response")
+    status = statuses[0]
+    if status not in {"NOERROR", "NXDOMAIN"}:
+        raise ValueError(f"unusable DNS status {status}")
+    addresses, aliases, soa = {}, {}, set()
+    section = None
+    for line in result.stdout.splitlines():
+        if line.startswith(";; ") and line.endswith(" SECTION:"):
+            section = line[3:-9]
+        if not line or line.startswith(";"):
+            continue
+        row = line.split()
+        if len(row) < 5 or row[2] != "IN" or not row[1].isdigit():
+            raise ValueError("invalid DNS resource record")
+        owner, rr_type, data = name(row[0]), row[3], row[4:]
+        if section == "ANSWER" and rr_type in {"A", "AAAA", "CNAME"}:
+            if len(data) != 1 or (rr_type != family and rr_type != "CNAME"):
+                raise ValueError("invalid DNS answer record")
+            if rr_type == "CNAME":
+                target = name(data[0])
+                if owner in aliases and aliases[owner] != target:
+                    raise ValueError("conflicting CNAME targets")
+                aliases[owner] = target
+            else:
+                address = ipaddress.ip_address(data[0])
+                if address.version != (4 if family == "A" else 6) or "%" in data[0]:
+                    raise ValueError("invalid DNS address")
+                addresses.setdefault(owner, set()).add(address)
+        elif section == "AUTHORITY" and rr_type == "SOA":
+            if len(data) != 7 or not all(field.endswith(".") for field in data[:2]) or not all(
+                field.isascii() and field.isdecimal() and len(field) <= 10
+                and int(field) <= 0xFFFFFFFF for field in data[2:]
+            ):
+                raise ValueError("invalid SOA")
+            soa.add(owner)
+    return status, addresses, aliases, soa
+
+
+def resolve(origin, family):
+    host, visited = origin, set()
+    while True:
+        status, addresses, aliases, soa = query(host, family)
+        query_name = host
+        while host in aliases:
+            if host in visited or len(visited) == MAX_ALIASES:
+                raise ValueError("CNAME loop or chain exceeds 16 aliases")
+            if host in addresses:
+                raise ValueError("CNAME and address coexist")
+            visited.add(host)
+            host = aliases.pop(host)
+        if host in visited:
+            raise ValueError("CNAME loop")
+        found = addresses.pop(host, set())
+        if addresses or aliases:
+            raise ValueError("unrelated address or CNAME in DNS answer")
+        if status == "NXDOMAIN" and (visited or found):
+            raise ValueError("CNAME destination does not exist or NXDOMAIN is inconsistent")
+        if found:
+            return found, False
+        # A negative answer is useful only when its authority SOA covers the
+        # final name. Otherwise ask the CNAME target directly.
+        if any(zone == "." or host == zone or host.endswith("." + zone) for zone in soa):
+            return set(), status == "NXDOMAIN"
+        if host == query_name:
+            raise ValueError("unresolved DNS answer without an enclosing SOA")
+
+
+origin = sys.argv[1]
+family = "A"
+try:
+    ipv4, absent4 = resolve(name(origin + "."), family)
+    family = "AAAA"
+    ipv6, absent6 = resolve(name(origin + "."), family)
+    if absent4 != absent6:
+        raise ValueError("inconsistent NXDOMAIN across address families")
+    for address in sorted(ipv4) + sorted(ipv6):
+        print(address)
+except (ValueError, OSError, subprocess.SubprocessError) as error:
+    print(f"DNS {family} for {origin}: {error}", file=sys.stderr)
+    sys.exit(1)
+PYTHON
 }
-active_domains() {
+targets_for_host() {
+  local host="$1" address
+  while IFS= read -r address; do
+    [[ "$address" != *:* ]] || address="[$address]"
+    printf '%s:443:%s\n' "$host" "$address"
+  done <<< "$2"
+}
+active_targets() {
   local primary aliases hosted inventory host addresses
   local -a candidates
   primary=$(install_value NEXA_DOMAIN) || die 'Cannot read the installed primary domain.'
@@ -81,7 +183,7 @@ SQL
   while IFS= read -r host; do
     addresses=$(dns_addresses "$host") || return 1
     if [[ -n "$addresses" ]]; then
-      printf '%s\n' "$host"
+      targets_for_host "$host" "$addresses"
     elif [[ "$host" == "${primary,,}" ]]; then
       die "The primary domain has no A or AAAA records: $host."
     else
@@ -90,10 +192,12 @@ SQL
   done <<< "$inventory"
 }
 confirm_domains() {
-  local expected="$1" discovered
-  discovered=$(active_domains) || return 1
+  local expected="$1" discovered targets
+  targets=$(active_targets) || return 1
+  discovered=$(cut -d: -f1 <<< "$targets" | sort -u)
   [[ "$discovered" == "$expected" ]] || die \
     "Active domains differ from the approved list. No rules applied. Discovered: ${discovered//$'\n'/ }"
+  printf '%s\n' "$targets"
 }
 check_live_domain_config() {
   local primary aliases actual
@@ -111,7 +215,8 @@ load_domains() {
     snapshot=$(sudo cat "$root/domains") || return 1
   else
     # Recovery for an activation made before the domain manifest existed.
-    snapshot=$(active_domains) || return 1
+    snapshot=$(active_targets) || return 1
+    snapshot=$(cut -d: -f1 <<< "$snapshot" | sort -u)
   fi
   mapfile -t domains <<< "$snapshot"
   snapshot=$(domain_set "${domains[@]}") || return 1
@@ -173,14 +278,14 @@ maintenance() {
   fi
 }
 activate() {
-  local caddy image volume cert key network network_id bridge ssh_port listeners expected host i
+  local caddy image volume cert key network network_id bridge ssh_port listeners expected host i targets current
   local -a certificates=() keys=()
   (( $# > 0 )) || die 'Usage: on DOMAIN [DOMAIN ...] (reviewed public inventory)'
   command -v curl >/dev/null
   command -v dig >/dev/null || die 'dig is required for DNS validation.'
   expected=$(domain_set "$@") || return 1
   mapfile -t domains <<< "$expected"
-  confirm_domains "$expected"
+  targets=$(confirm_domains "$expected") || return 1
   sudo nft --version >/dev/null
   # The fourth SSH_CONNECTION field is the server-side port of this session.
   if [[ -n ${SSH_CONNECTION:-} ]]; then
@@ -299,11 +404,12 @@ NFT
     sleep 1
   done
   local_probes || die 'TLS/503 preflight failed. The ingress rules were not applied.'
-  confirm_domains "$expected"
+  current=$(confirm_domains "$expected") || return 1
+  [[ "$current" == "$targets" ]] || die 'DNS addresses changed during preflight. No rules applied.'
   check_live_domain_config
   # Atomic, scoped; persists across Caddy/Compose recreation, but not a host/nftables restart.
   sudo nft -f "$root/edge.nft"
-  public_probes || die 'Public probe failed. Keep the active rules and inspect status before upgrading.'
+  verified_public_probes "$targets" || die 'Public probe failed. Keep the active rules and inspect status before upgrading.'
 }
 local_probes() {
   local host failed=0
@@ -313,51 +419,59 @@ local_probes() {
   return "$failed"
 }
 public_probes() {
-  local host addresses address failed=0
+  local target host address failed=0
   local fake=00000000-0000-0000-0000-000000000000
   local -a bind
-  for host in "${domains[@]}"; do
-    if ! addresses=$(dns_addresses "$host") || [[ -z "$addresses" ]]; then
-      printf 'No usable public DNS address for %s.\n' "$host" >&2
-      failed=1
-      continue
-    fi
-    while IFS= read -r address; do
-      [[ "$address" != *:* ]] || address="[$address]"
-      bind=(--resolve "$host:443:$address")
-      maintenance "http://$host/" --resolve "$host:80:$address" || failed=1
-      maintenance "https://$host/" "${bind[@]}" || failed=1
-      # HEAD does not submit a provider event.
-      maintenance "https://$host/telegram/webhook/$fake" "${bind[@]}" --head || failed=1
-      maintenance "https://$host/payments/webhook/tonpays/$fake" "${bind[@]}" --head || failed=1
-      maintenance "https://$host/payments/return/centralpay/$fake" "${bind[@]}" --head || failed=1
-    done <<< "$addresses"
-  done
+  while IFS= read -r target; do
+    host=${target%%:*}
+    address=${target#*:443:}
+    bind=(--resolve "$target")
+    maintenance "http://$host/" --resolve "$host:80:$address" || failed=1
+    maintenance "https://$host/" "${bind[@]}" || failed=1
+    # HEAD does not submit a provider event.
+    maintenance "https://$host/telegram/webhook/$fake" "${bind[@]}" --head || failed=1
+    maintenance "https://$host/payments/webhook/tonpays/$fake" "${bind[@]}" --head || failed=1
+    maintenance "https://$host/payments/return/centralpay/$fake" "${bind[@]}" --head || failed=1
+  done <<< "$1"
+  return "$failed"
+}
+confirm_probe_targets() {
+  local current
+  current=$(public_targets) || return 1
+  [[ "$current" == "$1" ]] || {
+    printf 'DNS addresses changed during the public check. Verify the new targets before continuing.\n' >&2
+    return 1
+  }
+}
+verified_public_probes() {
+  local failed=0
+  public_probes "$1" || failed=1
+  confirm_probe_targets "$1" || failed=1
   return "$failed"
 }
 probe() {
+  local targets
   load_resources
   check_table_owner
   check_container_owner
   load_domains
-  public_probes
+  targets=$(public_targets) || return 1
+  verified_public_probes "$targets"
 }
 probe_external() {
-  local expected
+  local expected targets
   (( $# > 0 )) || die 'Usage: probe-external DOMAIN [DOMAIN ...]'
   expected=$(domain_set "$@") || return 1
   mapfile -t domains <<< "$expected"
-  public_probes
+  targets=$(public_targets) || return 1
+  verified_public_probes "$targets"
 }
-reopen_targets() {
-  local host addresses address
+public_targets() {
+  local host addresses
   for host in "${domains[@]}"; do
     addresses=$(dns_addresses "$host") || return 1
-    [[ -n "$addresses" ]] || die "No public address for $host. The ingress rules remain active."
-    while IFS= read -r address; do
-      [[ "$address" != *:* ]] || address="[$address]"
-      printf '%s\n' "$host:443:$address"
-    done <<< "$addresses"
+    [[ -n "$addresses" ]] || die "No public address for $host."
+    targets_for_host "$host" "$addresses"
   done
 }
 check_reopened() {
@@ -366,6 +480,18 @@ check_reopened() {
     curl -q --noproxy '*' -fsS --max-time 10 --resolve "$target" \
       "https://${target%%:*}/" >/dev/null || return 1
   done <<< "$1"
+}
+botctl_status_compat() {
+  local output result=0
+  output=$(sudo botctl status 2>&1) || result=$?
+  printf '%s\n' "$output"
+  (( result == 0 )) && return 0
+  # Older status diagnostics can fail to parse Compose JSON even when ready.
+  # Keep the independent version, container, migration and Telegram gates.
+  [[ "$result" == 1 ]] &&
+    grep -Eq '(^ready$|^readiness: ready$)' <<< "$output" &&
+    grep -Eq 'docker compose config did not produce a document this script can read|^json\.decoder\.JSONDecodeError:' <<< "$output" &&
+    ! grep -Eq 'NOT READY|DIVERGENCE:' <<< "$output"
 }
 health() {
   local version="$1" role ids id expected state tg
@@ -376,7 +502,7 @@ health() {
   esac
   sudo botctl version
   sudo grep -Fxq "$version" /var/lib/nexa/current
-  sudo botctl status
+  botctl_status_compat || die 'botctl status did not confirm readiness.'
   for role in postgres backup-verify redis api worker monitor provisioner assistant recovery caddy; do
     ids=$(dc ps -q "$role")
     [[ -n "$ids" ]] || die "$role is absent"
@@ -450,9 +576,9 @@ deactivate() {
   check_table_owner
   check_container_owner
   load_domains
-  targets=$(reopen_targets) || die 'Cannot verify public DNS. The ingress rules remain active.'
+  targets=$(public_targets) || die 'Cannot verify public DNS. The ingress rules remain active.'
   sudo nft delete table inet "$table"
-  if ! check_reopened "$targets"; then
+  if ! check_reopened "$targets" || ! confirm_probe_targets "$targets"; then
     if ! sudo nft -f "$root/edge.nft"; then
       die "Public origin check failed. Ingress protection was NOT restored. Keep recovery files in $root and inspect status immediately."
     fi
