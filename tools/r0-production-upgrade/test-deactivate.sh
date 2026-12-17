@@ -25,8 +25,9 @@ case "$*" in
     echo running/healthy ;;
   'docker inspect --format {{.State.Status}}/{{.State.ExitCode}} 111111111111')
     echo exited/0 ;;
-  'sed -n s/^NEXA_DOMAIN=//p /etc/nexa/deploy.env') echo nexa.example.test ;;
   "cat $state/owner") cat "$FIXTURE/owner" ;;
+  "test -e $state/domains") test -e "$FIXTURE/domains" ;;
+  "cat $state/domains") cat "$FIXTURE/domains" ;;
   "nft list chain inet $table owner_$OWNER")
     [[ -e "$FIXTURE/table" ]] ;;
   'docker inspect --format {{index .Config.Labels "org.nexa.r0-maintenance"}} '"$name")
@@ -51,9 +52,9 @@ case "$*" in
   "docker rm $name")
     record remove-container
     rm "$FIXTURE/container" ;;
-  "rm -f -- $state/Caddyfile $state/edge.nft $state/owner")
+  "rm -f -- $state/Caddyfile $state/edge.nft $state/domains $state/owner")
     record remove-files
-    rm "$FIXTURE/"{Caddyfile,edge.nft,owner} ;;
+    rm "$FIXTURE/"{Caddyfile,edge.nft,domains,owner} ;;
   "rmdir -- $state")
     record remove-state
     rm "$FIXTURE/state-directory" ;;
@@ -61,26 +62,37 @@ case "$*" in
 esac
 MOCK
 
+cat > "$fixture/bin/dig" <<'MOCK'
+#!/usr/bin/env bash
+echo ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1'
+if [[ "${*: -1}" == A ]]; then
+  printf '%s 60 IN A 192.0.2.1\n' "${@: -2:1}"
+fi
+MOCK
+
 cat > "$fixture/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "$*" == '-fsS --max-time 10 https://nexa.example.test/' ]]; then
+for arg; do
+  if [[ "$arg" == https://*/ ]]; then HOST="${arg#https://}"; HOST="${HOST%/}"; fi
+done
+if [[ "$*" == "-q --noproxy * -fsS --max-time 10 --resolve $HOST:443:192.0.2.1 https://$HOST/" ]]; then
   echo public >> "$FIXTURE/trace"
-  [[ ! -e "$FIXTURE/table" && "$CASE" == reopens ]]
+  [[ ! -e "$FIXTURE/table" && ( "$CASE" == reopens || ( "$CASE" == second-origin-fails && "$HOST" == nexa.example.test ) ) ]]
   exit
 fi
-if [[ "$#" != 12 || "$1 $2 $3 $4" != '-sS --max-time 10 --dump-header' ||
-  "${*:6}" != '--output /dev/null --write-out %{http_code} https://nexa.example.test/ --connect-to nexa.example.test:443:127.0.0.1:18443' ]]; then
+if [[ "$#" != 15 || "${*:4:4}" != '-sS --max-time 10 --dump-header' ||
+  "${*:9}" != "--output /dev/null --write-out %{http_code} https://$HOST/ --connect-to $HOST:443:127.0.0.1:18443" ]]; then
   printf 'unexpected curl: %s\n' "$*" >> "$FIXTURE/trace"
   exit 99
 fi
 echo local >> "$FIXTURE/trace"
 [[ -e "$FIXTURE/table" ]]
-[[ "$CASE" == caddy-healthy ]]
-printf 'Retry-After: 60\r\nX-Nexa-Maintenance: r0\r\n' > "$5"
+[[ "$CASE" == caddy-healthy || "$CASE" == second-origin-fails ]]
+printf 'HTTP/2 503\r\nRetry-After: 60\r\nX-Nexa-Maintenance: r0\r\n\r\n' > "$8"
 printf '503'
 MOCK
-chmod +x "$fixture/bin/"{sudo,curl}
+chmod +x "$fixture/bin/"{sudo,curl,dig}
 
 fail() {
   printf 'FAIL %s: %s\n' "$scenario" "$*" >&2
@@ -95,9 +107,11 @@ assert_no_message() {
 owner=0123456789abcdef0123456789abcdef
 printf 'test-payment\n' > "$fixture/inventory"
 printf 'test-payment\tMATCHED\tfixture\n' > "$fixture/review"
-for scenario in caddy-healthy both-probes-fail restore-fails reopens; do
+for scenario in caddy-healthy both-probes-fail restore-fails reopens second-origin-fails; do
   touch "$fixture/"{table,container,Caddyfile,edge.nft,state-directory,unrelated}
   printf '%s\n' "$owner" > "$fixture/owner"
+  printf 'nexa.example.test\n' > "$fixture/domains"
+  if [[ "$scenario" == second-origin-fails ]]; then printf 'second.example.test\n' >> "$fixture/domains"; fi
   : > "$fixture/trace"
   status=0
   env -i PATH="$fixture/bin:/usr/bin:/bin" FIXTURE="$fixture" CASE="$scenario" OWNER="$owner" \
@@ -107,6 +121,10 @@ for scenario in caddy-healthy both-probes-fail restore-fails reopens; do
   expected_trace=$'delete\npublic\nrestore\nlocal'
   case "$scenario" in
     caddy-healthy)
+      assert_message 'Ingress protection restored'
+      assert_message 'Temporary Caddy returned HTTP 503' ;;
+    second-origin-fails)
+      expected_trace=$'delete\npublic\npublic\nrestore\nlocal\nlocal'
       assert_message 'Ingress protection restored'
       assert_message 'Temporary Caddy returned HTTP 503' ;;
     both-probes-fail)
@@ -124,18 +142,18 @@ for scenario in caddy-healthy both-probes-fail restore-fails reopens; do
   [[ "$(cat "$fixture/trace")" == "$expected_trace" ]] || fail 'wrong command order or ownership'
   if [[ "$scenario" == reopens ]]; then
     [[ "$status" == 0 ]] || fail "expected success, got $status"
-    for resource in container Caddyfile edge.nft owner state-directory; do
+    for resource in container Caddyfile edge.nft domains owner state-directory; do
       [[ ! -e "$fixture/$resource" ]] || fail "$resource was not cleaned up"
     done
   else
     [[ "$status" == 1 ]] || fail "expected failure, got $status"
     assert_no_message 'Public origin reopened.'
-    for resource in container Caddyfile edge.nft owner state-directory; do
+    for resource in container Caddyfile edge.nft domains owner state-directory; do
       [[ -e "$fixture/$resource" ]] || fail "$resource was lost on failure"
     done
   fi
   case "$scenario" in
-    caddy-healthy|both-probes-fail) [[ -e "$fixture/table" ]] || fail 'table was not restored' ;;
+    caddy-healthy|both-probes-fail|second-origin-fails) [[ -e "$fixture/table" ]] || fail 'table was not restored' ;;
     *) [[ ! -e "$fixture/table" ]] || fail 'unexpected active table' ;;
   esac
   [[ -e "$fixture/unrelated" ]] || fail 'unrelated resource was removed'

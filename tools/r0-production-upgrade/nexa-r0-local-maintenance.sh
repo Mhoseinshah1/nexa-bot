@@ -12,9 +12,110 @@ pg() {
   ' sh "$@"
 }
 die() { printf '%s\n' "$*" >&2; exit 1; }
-read_domain() {
-  domain=$(sudo sed -n 's/^NEXA_DOMAIN=//p' /etc/nexa/deploy.env)
-  [[ "$domain" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*[.][a-zA-Z]{2,}$ ]] || die 'Expected a single primary DNS name.'
+# Read only the two literal installer keys. Never source deploy.env.
+install_value() {
+  local value
+  value=$(sudo awk -v key="$1" '
+    $0 ~ ("^[[:space:]]*(export[[:space:]]+)?" key "=") {
+      line=$0; sub(/^[^=]*=/, "", line); value=line
+    }
+    END { print value }
+  ' /etc/nexa/deploy.env) || return 1
+  case "$value" in
+    \"*\") value=${value:1:-1} ;;
+    \'*\') value=${value:1:-1} ;;
+  esac
+  printf '%s\n' "$value"
+}
+valid_domain() {
+  local label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+  [[ ${#1} -le 253 && "$1" =~ ^($label\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$ ]]
+}
+domain_set() {
+  local host
+  (( $# > 0 )) || return 1
+  for host; do
+    valid_domain "${host,,}" || die 'Invalid bare DNS name in maintenance domain inventory.'
+    printf '%s\n' "${host,,}"
+  done | sort -u
+}
+dns_addresses() {
+  local host="$1" type answer status addresses
+  for type in A AAAA; do
+    answer=$(dig -r +nosearch +time=3 +tries=2 +noall +comments +answer "$host." "$type") ||
+      die "Cannot query $type DNS for $host."
+    status=$(sed -n 's/^;; ->>HEADER<<-.*status: \([A-Z]*\),.*/\1/p' <<< "$answer")
+    case "$status" in
+      NOERROR)
+        addresses=$(awk -v type="$type" '$3 == "IN" && $4 == type {print $5}' <<< "$answer")
+        if [[ -z "$addresses" ]] && awk '$3 == "IN" && $4 == "CNAME" { found=1 } END { exit !found }' <<< "$answer"; then
+          die "Incomplete $type DNS answer for $host."
+        fi
+        if [[ -n "$addresses" ]]; then printf '%s\n' "$addresses"; fi ;;
+      NXDOMAIN) ;;
+      *) die "Unusable $type DNS answer for $host (${status:-no status})." ;;
+    esac
+  done | sort -u
+}
+active_domains() {
+  local primary aliases hosted inventory host addresses
+  local -a candidates
+  primary=$(install_value NEXA_DOMAIN) || die 'Cannot read the installed primary domain.'
+  valid_domain "${primary,,}" || die 'Expected a single primary DNS name.'
+  aliases=$(install_value NEXA_COMPATIBILITY_DOMAINS) || die 'Cannot read installed compatibility domains.'
+  # Same active/verified predicate as Caddy's certificate directory.
+  hosted=$(pg <<'SQL'
+SELECT a.domain
+FROM public.hosted_bot_activations a
+JOIN public.hosted_bots b ON b.tenant_id = a.tenant_id AND b.hosted_tenant_id = a.hosted_tenant_id
+JOIN public.tenants t ON t.id = a.hosted_tenant_id
+WHERE a.dns_verified_at IS NOT NULL AND b.state = 'ACTIVE' AND t.status = 'ACTIVE'
+ORDER BY a.domain;
+SQL
+  ) || die 'Cannot read the active hosted domains.'
+  read -r -a candidates <<< "$aliases"
+  while IFS= read -r host; do
+    if [[ -n "$host" ]]; then candidates+=("$host"); fi
+  done <<< "$hosted"
+  inventory=$(domain_set "$primary" "${candidates[@]}") || return 1
+  while IFS= read -r host; do
+    addresses=$(dns_addresses "$host") || return 1
+    if [[ -n "$addresses" ]]; then
+      printf '%s\n' "$host"
+    elif [[ "$host" == "${primary,,}" ]]; then
+      die "The primary domain has no A or AAAA records: $host."
+    else
+      printf 'No A or AAAA records for configured domain %s; excluded.\n' "$host" >&2
+    fi
+  done <<< "$inventory"
+}
+confirm_domains() {
+  local expected="$1" discovered
+  discovered=$(active_domains) || return 1
+  [[ "$discovered" == "$expected" ]] || die \
+    "Active domains differ from the approved list. No rules applied. Discovered: ${discovered//$'\n'/ }"
+}
+check_live_domain_config() {
+  local primary aliases actual
+  primary=$(install_value NEXA_DOMAIN) || return 1
+  aliases=$(install_value NEXA_COMPATIBILITY_DOMAINS) || return 1
+  actual=$(dc exec -T caddy sh -ec '
+    printf "%s\n" "${NEXA_DOMAIN:?}" "${NEXA_COMPATIBILITY_DOMAINS:-}"
+  ') || die 'Cannot read the domain settings from running Caddy.'
+  [[ "$actual" == "$(printf '%s\n' "$primary" "$aliases")" ]] ||
+    die 'Running Caddy domain settings differ from deploy.env. No rules applied.'
+}
+load_domains() {
+  local snapshot
+  if sudo test -e "$root/domains"; then
+    snapshot=$(sudo cat "$root/domains") || return 1
+  else
+    # Recovery for an activation made before the domain manifest existed.
+    snapshot=$(active_domains) || return 1
+  fi
+  mapfile -t domains <<< "$snapshot"
+  snapshot=$(domain_set "${domains[@]}") || return 1
+  mapfile -t domains <<< "$snapshot"
 }
 set_resource_names() {
   [[ "$token" =~ ^[a-f0-9]{32}$ ]] || die 'Invalid maintenance ownership token.'
@@ -49,16 +150,21 @@ clean_resources() {
     sudo docker stop "$name" >/dev/null
     sudo docker rm "$name" >/dev/null
   fi
-  sudo rm -f -- "$root/Caddyfile" "$root/edge.nft" "$root/owner"
+  sudo rm -f -- "$root/Caddyfile" "$root/edge.nft" "$root/domains" "$root/owner"
   sudo rmdir -- "$root"
 }
 maintenance() {
   local url="$1" code headers
   headers=$(mktemp)
-  code=$(curl -sS --max-time 10 --dump-header "$headers" --output /dev/null \
-    --write-out '%{http_code}' "$@" 2>/dev/null) || { rm -f "$headers"; return 1; }
-  if [[ "$code" == 503 ]] && grep -iq '^retry-after:[[:space:]]*' "$headers" &&
-    grep -iq '^x-nexa-maintenance:[[:space:]]*r0' "$headers"; then
+  code=$(curl -q --noproxy '*' -sS --max-time 10 --dump-header "$headers" --output /dev/null \
+    --write-out '%{http_code}' "$@") || { rm -f "$headers"; return 1; }
+  if [[ "$code" == 503 ]] && awk '
+    { sub(/\r$/, "") }
+    /^HTTP\// { status=$2; retry=marker=0 }
+    tolower($0) ~ /^retry-after:[[:blank:]]*[1-9][0-9]*[[:space:]]*$/ { retry=1 }
+    tolower($0) ~ /^x-nexa-maintenance:[[:blank:]]*r0[[:space:]]*$/ { marker=1 }
+    END { exit !(status == 503 && retry && marker) }
+  ' "$headers"; then
     rm -f "$headers"
   else
     rm -f "$headers"
@@ -67,10 +173,15 @@ maintenance() {
   fi
 }
 activate() {
-  local caddy image volume cert key network network_id bridge ssh_port listeners
+  local caddy image volume cert key network network_id bridge ssh_port listeners expected host i
+  local -a certificates=() keys=()
+  (( $# > 0 )) || die 'Usage: on DOMAIN [DOMAIN ...] (reviewed public inventory)'
   command -v curl >/dev/null
+  command -v dig >/dev/null || die 'dig is required for DNS validation.'
+  expected=$(domain_set "$@") || return 1
+  mapfile -t domains <<< "$expected"
+  confirm_domains "$expected"
   sudo nft --version >/dev/null
-  read_domain
   # The fourth SSH_CONNECTION field is the server-side port of this session.
   if [[ -n ${SSH_CONNECTION:-} ]]; then
     read -r _ _ _ ssh_port <<< "$SSH_CONNECTION"
@@ -82,13 +193,20 @@ activate() {
   fi
   caddy=$(dc ps -q caddy)
   [[ "$caddy" =~ ^[0-9a-f]{12,64}$ ]] || die 'Expected exactly one running Compose Caddy.'
+  check_live_domain_config
   image=$(sudo docker inspect --format '{{.Image}}' "$caddy")
   volume=$(sudo docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$caddy")
   [[ "$volume" =~ ^[A-Za-z0-9_.-]+$ ]] || die 'Expected the standard Caddy named volume.'
-  cert=$(dc exec -T caddy find /data/caddy/certificates -type f -name "$domain.crt")
-  [[ "$cert" =~ ^/data/caddy/certificates/[A-Za-z0-9_./-]+[.]crt$ ]] || die 'No single managed certificate found.'
-  key="$(dirname "$cert")/$domain.key"
-  dc exec -T caddy test -r "$key"
+  for host in "${domains[@]}"; do
+    cert=$(dc exec -T caddy find /data/caddy/certificates -type f -name "$host.crt") ||
+      die "Cannot locate the managed certificate for $host."
+    [[ "$cert" =~ ^/data/caddy/certificates/[A-Za-z0-9_./-]+[.]crt$ ]] ||
+      die "Expected exactly one managed certificate for $host."
+    key="${cert%.crt}.key"
+    dc exec -T caddy test -r "$key" || die "Managed certificate key is unavailable for $host."
+    certificates+=("/certs${cert#/data}")
+    keys+=("/certs${key#/data}")
+  done
   network=$(sudo docker inspect --format '{{range $key,$value := .NetworkSettings.Networks}}{{println $key}}{{end}}' "$caddy")
   [[ "$network" =~ ^[A-Za-z0-9_.-]+$ ]] || die 'Expected one Compose edge network.'
   test "$(sudo docker network inspect --format '{{.Driver}}' "$network")" = bridge
@@ -106,7 +224,9 @@ activate() {
   set_resource_names
   sudo mkdir -m 0700 -- "$root" || die 'Maintenance state already exists. Inspect it using status.'
   printf '%s\n' "$token" | sudo tee "$root/owner" >/dev/null
-  sudo tee "$root/Caddyfile" >/dev/null <<CADDY
+  printf '%s\n' "$expected" | sudo tee "$root/domains" >/dev/null
+  {
+    cat <<'CADDY'
 {
   admin off
   auto_https off
@@ -120,14 +240,19 @@ http://:18080 {
   header X-Nexa-Maintenance r0
   respond 503
 }
-https://$domain:18443 {
-  tls /certs$(printf '%s' "$cert" | cut -c6-) /certs$(printf '%s' "$key" | cut -c6-)
+CADDY
+    for i in "${!domains[@]}"; do
+      cat <<CADDY
+https://${domains[i]}:18443 {
+  tls ${certificates[i]} ${keys[i]}
   header Retry-After 60
   header Cache-Control no-store
   header X-Nexa-Maintenance r0
   respond 503
 }
 CADDY
+    done
+  } | sudo tee "$root/Caddyfile" >/dev/null
   sudo chmod 0600 "$root/Caddyfile"
   sudo tee "$root/edge.nft" >/dev/null <<NFT
 table inet $table {
@@ -154,34 +279,93 @@ table inet $table {
   chain fence_old_docker {
     type filter hook forward priority -10; policy accept;
     oifname "$bridge" ct direction original ct status dnat meta l4proto tcp ct original proto-dst { 80, 443 } drop
+    iifname != "$bridge" oifname "$bridge" tcp dport { 80, 443 } drop
+    iifname != "$bridge" oifname "$bridge" udp dport 443 drop
   }
 }
 NFT
   sudo nft -c -f "$root/edge.nft"
+  # The packaged Caddy executable carries this file capability even on high ports.
   sudo docker run -d --name "$name" --label "org.nexa.r0-maintenance=$token" --network host --read-only \
-    --cap-drop ALL --security-opt no-new-privileges \
+    --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges \
     --tmpfs /config --tmpfs /data \
     --mount "type=volume,source=$volume,target=/certs,readonly" \
     --mount "type=bind,source=$root/Caddyfile,target=/etc/caddy/Caddyfile,readonly" \
     "$image" caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+  host=${domains[0]}
   for i in {1..15}; do
-    if curl -sS --max-time 3 --connect-to "$domain:443:127.0.0.1:18443" \
-        -o /dev/null "https://$domain/"; then break; fi
+    if curl -q --noproxy '*' -s --max-time 3 --connect-to "$host:443:127.0.0.1:18443" \
+        -o /dev/null "https://$host/"; then break; fi
     sleep 1
   done
-  maintenance "https://$domain/" --connect-to "$domain:443:127.0.0.1:18443"
+  local_probes || die 'TLS/503 preflight failed. The ingress rules were not applied.'
+  confirm_domains "$expected"
+  check_live_domain_config
   # Atomic, scoped; persists across Caddy/Compose recreation, but not a host/nftables restart.
   sudo nft -f "$root/edge.nft"
-  probe
+  public_probes || die 'Public probe failed. Keep the active rules and inspect status before upgrading.'
+}
+local_probes() {
+  local host failed=0
+  for host in "${domains[@]}"; do
+    maintenance "https://$host/" --connect-to "$host:443:127.0.0.1:18443" || failed=1
+  done
+  return "$failed"
+}
+public_probes() {
+  local host addresses address failed=0
+  local fake=00000000-0000-0000-0000-000000000000
+  local -a bind
+  for host in "${domains[@]}"; do
+    if ! addresses=$(dns_addresses "$host") || [[ -z "$addresses" ]]; then
+      printf 'No usable public DNS address for %s.\n' "$host" >&2
+      failed=1
+      continue
+    fi
+    while IFS= read -r address; do
+      [[ "$address" != *:* ]] || address="[$address]"
+      bind=(--resolve "$host:443:$address")
+      maintenance "http://$host/" --resolve "$host:80:$address" || failed=1
+      maintenance "https://$host/" "${bind[@]}" || failed=1
+      # HEAD does not submit a provider event.
+      maintenance "https://$host/telegram/webhook/$fake" "${bind[@]}" --head || failed=1
+      maintenance "https://$host/payments/webhook/tonpays/$fake" "${bind[@]}" --head || failed=1
+      maintenance "https://$host/payments/return/centralpay/$fake" "${bind[@]}" --head || failed=1
+    done <<< "$addresses"
+  done
+  return "$failed"
 }
 probe() {
-  local fake=00000000-0000-0000-0000-000000000000
-  read_domain
-  maintenance "https://$domain/"
-  # HEAD avoids submitting a real provider event; these rules apply to every HTTP method.
-  maintenance "https://$domain/telegram/webhook/$fake" --head
-  maintenance "https://$domain/payments/webhook/tonpays/$fake" --head
-  maintenance "https://$domain/payments/return/centralpay/$fake"
+  load_resources
+  check_table_owner
+  check_container_owner
+  load_domains
+  public_probes
+}
+probe_external() {
+  local expected
+  (( $# > 0 )) || die 'Usage: probe-external DOMAIN [DOMAIN ...]'
+  expected=$(domain_set "$@") || return 1
+  mapfile -t domains <<< "$expected"
+  public_probes
+}
+reopen_targets() {
+  local host addresses address
+  for host in "${domains[@]}"; do
+    addresses=$(dns_addresses "$host") || return 1
+    [[ -n "$addresses" ]] || die "No public address for $host. The ingress rules remain active."
+    while IFS= read -r address; do
+      [[ "$address" != *:* ]] || address="[$address]"
+      printf '%s\n' "$host:443:$address"
+    done <<< "$addresses"
+  done
+}
+check_reopened() {
+  local target
+  while IFS= read -r target; do
+    curl -q --noproxy '*' -fsS --max-time 10 --resolve "$target" \
+      "https://${target%%:*}/" >/dev/null || return 1
+  done <<< "$1"
 }
 health() {
   local version="$1" role ids id expected state tg
@@ -254,7 +438,7 @@ verify_review() {
   ' "$inventory" "$review" || die 'Each inventory ID needs one disposition and evidence reference.'
 }
 deactivate() {
-  local version="$1"
+  local version="$1" targets answer
   if [[ "$version" == v1.10.0 ]]; then
     [[ "$#" -eq 3 ]] || die 'Usage: off v1.10.0 INVENTORY REVIEW.tsv'
     verify_review "$2" "$3"
@@ -262,17 +446,18 @@ deactivate() {
   health "$version"
   read -r -p 'Journal/result checked, reconciliation signed off and approved to reopen? [type YES] ' answer
   [[ "$answer" == YES ]]
-  read_domain
   load_resources
   check_table_owner
   check_container_owner
+  load_domains
+  targets=$(reopen_targets) || die 'Cannot verify public DNS. The ingress rules remain active.'
   sudo nft delete table inet "$table"
-  if ! curl -fsS --max-time 10 "https://$domain/" >/dev/null; then
+  if ! check_reopened "$targets"; then
     if ! sudo nft -f "$root/edge.nft"; then
       die "Public origin check failed. Ingress protection was NOT restored. Keep recovery files in $root and inspect status immediately."
     fi
     printf 'Ingress protection restored: the maintenance rules are active.\n' >&2
-    if maintenance "https://$domain/" --connect-to "$domain:443:127.0.0.1:18443"; then
+    if local_probes; then
       printf 'Temporary Caddy returned HTTP 503 on the local probe.\n' >&2
     else
       printf 'Temporary Caddy HTTP 503 was not verified on the local probe.\n' >&2
@@ -282,11 +467,12 @@ deactivate() {
   clean_resources
   printf 'Public origin reopened.\n'
 }
-case "$*" in '') die 'Commands: on | probe | health VERSION | reconcile INVENTORY REPORT | verify-review INVENTORY REVIEW.tsv | status | cleanup | off VERSION [INVENTORY REVIEW.tsv]' ;; esac
+case "$*" in '') die 'Commands: on DOMAIN... | probe | probe-external DOMAIN... | health VERSION | reconcile INVENTORY REPORT | verify-review INVENTORY REVIEW.tsv | status | cleanup | off VERSION [INVENTORY REVIEW.tsv]' ;; esac
 action="$1"; shift
 case "$action" in
   on) activate "$@" ;;
   probe) probe "$@" ;;
+  probe-external) probe_external "$@" ;;
   health) health "$@" ;;
   reconcile) reconcile "$@" ;;
   verify-review) verify_review "$@" ;;
