@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Exercises the real off command. All privileged and HTTP commands are fixtures.
+set -euo pipefail
+
+script=${1:-"$(dirname -- "$0")/nexa-r0-local-maintenance.sh"}
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+mkdir "$fixture/bin"
+
+cat > "$fixture/bin/sudo" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+state=/var/lib/nexa/r0-local-maintenance
+name="nexa-r0-maintenance-$OWNER"
+table="nexa_r0_$OWNER"
+record() { printf '%s\n' "$1" >> "$FIXTURE/trace"; }
+case "$*" in
+  'botctl version'|'botctl status'|'grep -Fxq v1.10.0 /var/lib/nexa/current') ;;
+  'botctl telegram status') echo ready ;;
+  'docker compose --env-file /etc/nexa/deploy.env -f /opt/nexa/deploy/compose.yml ps '*)
+    echo 111111111111 ;;
+  'docker compose --env-file /etc/nexa/deploy.env -f /opt/nexa/deploy/compose.yml exec -T api node dist/infrastructure/persistence/migrate.js --check')
+    echo current ;;
+  'docker inspect --format {{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{end}} 111111111111')
+    echo running/healthy ;;
+  'docker inspect --format {{.State.Status}}/{{.State.ExitCode}} 111111111111')
+    echo exited/0 ;;
+  'sed -n s/^NEXA_DOMAIN=//p /etc/nexa/deploy.env') echo nexa.example.test ;;
+  "cat $state/owner") cat "$FIXTURE/owner" ;;
+  "nft list chain inet $table owner_$OWNER")
+    [[ -e "$FIXTURE/table" ]] ;;
+  'docker inspect --format {{index .Config.Labels "org.nexa.r0-maintenance"}} '"$name")
+    [[ -e "$FIXTURE/container" ]]
+    echo "$OWNER" ;;
+  "nft delete table inet $table")
+    record delete
+    rm "$FIXTURE/table" ;;
+  "nft -f $state/edge.nft")
+    record restore
+    [[ "$CASE" != restore-fails ]]
+    [[ -e "$FIXTURE/edge.nft" ]]
+    touch "$FIXTURE/table" ;;
+  'nft list tables')
+    printf 'table inet unrelated_firewall\n'
+    if [[ -e "$FIXTURE/table" ]]; then printf 'table inet %s\n' "$table"; fi ;;
+  "docker ps -a --filter label=org.nexa.r0-maintenance=$OWNER --format {{.Names}}")
+    if [[ -e "$FIXTURE/container" ]]; then echo "$name"; fi ;;
+  "docker stop $name")
+    record stop
+    [[ -e "$FIXTURE/container" ]] ;;
+  "docker rm $name")
+    record remove-container
+    rm "$FIXTURE/container" ;;
+  "rm -f -- $state/Caddyfile $state/edge.nft $state/owner")
+    record remove-files
+    rm "$FIXTURE/"{Caddyfile,edge.nft,owner} ;;
+  "rmdir -- $state")
+    record remove-state
+    rm "$FIXTURE/state-directory" ;;
+  *) record "unexpected sudo: $*"; exit 99 ;;
+esac
+MOCK
+
+cat > "$fixture/bin/curl" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == '-fsS --max-time 10 https://nexa.example.test/' ]]; then
+  echo public >> "$FIXTURE/trace"
+  [[ ! -e "$FIXTURE/table" && "$CASE" == reopens ]]
+  exit
+fi
+if [[ "$#" != 12 || "$1 $2 $3 $4" != '-sS --max-time 10 --dump-header' ||
+  "${*:6}" != '--output /dev/null --write-out %{http_code} https://nexa.example.test/ --connect-to nexa.example.test:443:127.0.0.1:18443' ]]; then
+  printf 'unexpected curl: %s\n' "$*" >> "$FIXTURE/trace"
+  exit 99
+fi
+echo local >> "$FIXTURE/trace"
+[[ -e "$FIXTURE/table" ]]
+[[ "$CASE" == caddy-healthy ]]
+printf 'Retry-After: 60\r\nX-Nexa-Maintenance: r0\r\n' > "$5"
+printf '503'
+MOCK
+chmod +x "$fixture/bin/"{sudo,curl}
+
+fail() {
+  printf 'FAIL %s: %s\n' "$scenario" "$*" >&2
+  cat "$fixture/"{trace,output} >&2
+  exit 1
+}
+assert_message() { grep -Fq -- "$1" "$fixture/output" || fail "missing message: $1"; }
+assert_no_message() {
+  if grep -Fq -- "$1" "$fixture/output"; then fail "unexpected message: $1"; fi
+}
+
+owner=0123456789abcdef0123456789abcdef
+printf 'test-payment\n' > "$fixture/inventory"
+printf 'test-payment\tMATCHED\tfixture\n' > "$fixture/review"
+for scenario in caddy-healthy both-probes-fail restore-fails reopens; do
+  touch "$fixture/"{table,container,Caddyfile,edge.nft,state-directory,unrelated}
+  printf '%s\n' "$owner" > "$fixture/owner"
+  : > "$fixture/trace"
+  status=0
+  env -i PATH="$fixture/bin:/usr/bin:/bin" FIXTURE="$fixture" CASE="$scenario" OWNER="$owner" \
+    bash "$script" off v1.10.0 "$fixture/inventory" "$fixture/review" \
+    <<< YES > "$fixture/output" 2>&1 || status=$?
+
+  expected_trace=$'delete\npublic\nrestore\nlocal'
+  case "$scenario" in
+    caddy-healthy)
+      assert_message 'Ingress protection restored'
+      assert_message 'Temporary Caddy returned HTTP 503' ;;
+    both-probes-fail)
+      assert_message 'Ingress protection restored'
+      assert_message 'Temporary Caddy HTTP 503 was not verified' ;;
+    restore-fails)
+      expected_trace=$'delete\npublic\nrestore'
+      assert_message 'Ingress protection was NOT restored'
+      assert_no_message 'Ingress protection restored'
+      assert_no_message 'Temporary Caddy' ;;
+    reopens)
+      expected_trace=$'delete\npublic\nstop\nremove-container\nremove-files\nremove-state'
+      assert_message 'Public origin reopened.' ;;
+  esac
+  [[ "$(cat "$fixture/trace")" == "$expected_trace" ]] || fail 'wrong command order or ownership'
+  if [[ "$scenario" == reopens ]]; then
+    [[ "$status" == 0 ]] || fail "expected success, got $status"
+    for resource in container Caddyfile edge.nft owner state-directory; do
+      [[ ! -e "$fixture/$resource" ]] || fail "$resource was not cleaned up"
+    done
+  else
+    [[ "$status" == 1 ]] || fail "expected failure, got $status"
+    assert_no_message 'Public origin reopened.'
+    for resource in container Caddyfile edge.nft owner state-directory; do
+      [[ -e "$fixture/$resource" ]] || fail "$resource was lost on failure"
+    done
+  fi
+  case "$scenario" in
+    caddy-healthy|both-probes-fail) [[ -e "$fixture/table" ]] || fail 'table was not restored' ;;
+    *) [[ ! -e "$fixture/table" ]] || fail 'unexpected active table' ;;
+  esac
+  [[ -e "$fixture/unrelated" ]] || fail 'unrelated resource was removed'
+  printf 'PASS %s\n' "$scenario"
+done

@@ -268,11 +268,16 @@ deactivate() {
   check_container_owner
   sudo nft delete table inet "$table"
   if ! curl -fsS --max-time 10 "https://$domain/" >/dev/null; then
-    if maintenance "https://$domain/" --connect-to "$domain:443:127.0.0.1:18443"; then
-      sudo nft -f "$root/edge.nft"
-      printf 'The temporary maintenance edge was restored.\n' >&2
+    if ! sudo nft -f "$root/edge.nft"; then
+      die "Public origin check failed. Ingress protection was NOT restored. Keep recovery files in $root and inspect status immediately."
     fi
-    die 'Public origin check failed. Inspect routing before continuing.'
+    printf 'Ingress protection restored: the maintenance rules are active.\n' >&2
+    if maintenance "https://$domain/" --connect-to "$domain:443:127.0.0.1:18443"; then
+      printf 'Temporary Caddy returned HTTP 503 on the local probe.\n' >&2
+    else
+      printf 'Temporary Caddy HTTP 503 was not verified on the local probe.\n' >&2
+    fi
+    die 'Public origin check failed. Keep maintenance resources and inspect routing before continuing.'
   fi
   clean_resources
   printf 'Public origin reopened.\n'
