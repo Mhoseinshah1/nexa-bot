@@ -9,6 +9,7 @@ import {
   commercialPaymentPurposeSchema,
   customerWorkspacePaymentSchema,
   DIGITAL_PAYMENT_METHODS,
+  digitalVariantStateSchema,
   operationTypeForOrderPurpose,
   orderPurposeCreatesNewService,
   orderPurposeSchema,
@@ -55,6 +56,16 @@ describe('Virtual Services contracts', () => {
     expect(new PgDialect().sqlToQuery(purposeCheck.value).sql).toBe(
       "purpose IN ('NEW_SERVICE', 'RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'TRIAL', 'CUSTOM_SERVICE', 'ADD_DEVICES', 'CHANGE_LOCATION', 'DIGITAL_PRODUCT')",
     );
+  });
+
+  it('accepts only the persisted digital variant states', () => {
+    expect(digitalVariantStateSchema.options).toEqual([
+      'DRAFT',
+      'PUBLISHED',
+      'UNPUBLISHED',
+      'ARCHIVED',
+    ]);
+    expect(digitalVariantStateSchema.safeParse('ACTIVE').success).toBe(false);
   });
 
   it('keeps VPN payment purposes and separates architectural support from channel eligibility', () => {

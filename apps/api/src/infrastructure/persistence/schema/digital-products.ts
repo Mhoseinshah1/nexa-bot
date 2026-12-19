@@ -1,4 +1,9 @@
-import { CURRENCY_CODES, DIGITAL_INVENTORY_STATES, SALES_CHANNELS } from '@nexa/contracts';
+import {
+  CURRENCY_CODES,
+  DIGITAL_INVENTORY_STATES,
+  DIGITAL_VARIANT_STATES,
+  SALES_CHANNELS,
+} from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -34,8 +39,6 @@ function tenantId() {
     .notNull()
     .references(() => tenants.id);
 }
-
-const variantStates = ['DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'ARCHIVED'] as const;
 
 export const dpCategories = pgTable(
   'dp_categories',
@@ -140,7 +143,7 @@ export const dpVariants = pgTable(
     formVersion: integer('form_version'),
     policy: jsonb('policy').notNull().default({}),
     fulfillmentPlan: jsonb('fulfillment_plan').notNull(),
-    status: text('status', { enum: variantStates }).notNull().default('DRAFT'),
+    status: text('status', { enum: DIGITAL_VARIANT_STATES }).notNull().default('DRAFT'),
     publishable: boolean('publishable').notNull().default(false),
     revision: integer('revision').notNull().default(1),
     createdAt: timestamptz('created_at').notNull(),
@@ -158,7 +161,7 @@ export const dpVariants = pgTable(
       foreignColumns: [dpInputSchemas.tenantId, dpInputSchemas.id, dpInputSchemas.version],
     }),
     index('dp_variants_product_idx').on(table.tenantId, table.productId, table.status, table.id),
-    check('dp_variants_status_check', enumCheck('status', variantStates)),
+    check('dp_variants_status_check', enumCheck('status', DIGITAL_VARIANT_STATES)),
     check('dp_variants_currency_check', enumCheck('currency', CURRENCY_CODES)),
     check('dp_variants_cost_currency_check', enumCheck('cost_currency', CURRENCY_CODES)),
     check(
