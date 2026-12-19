@@ -8,7 +8,10 @@ export const DIGITAL_INVENTORY_PATH = '/digital-inventory';
 export const digitalInventoryPreviewSchema = z
   .object({
     variantId: z.uuid(),
-    codes: z.array(z.string().trim().min(1).max(DIGITAL_STOCK_MAX_CODE_LENGTH)).min(1).max(DIGITAL_STOCK_MAX_ROWS),
+    codes: z
+      .array(z.string().trim().min(1).max(DIGITAL_STOCK_MAX_CODE_LENGTH))
+      .min(1)
+      .max(DIGITAL_STOCK_MAX_ROWS),
     expiresAt: z.iso.datetime().nullable(),
   })
   .strict();
@@ -22,7 +25,9 @@ export const digitalInventoryPreviewResponseSchema = z.object({
   newCount: z.number().int().nonnegative(),
   duplicateCount: z.number().int().nonnegative(),
 });
-export const digitalInventoryReceiptSchema = z.object({ insertedCount: z.number().int().positive() });
+export const digitalInventoryReceiptSchema = z.object({
+  insertedCount: z.number().int().positive(),
+});
 const digitalInventoryVariantSummarySchema = z.object({
   id: z.uuid(),
   productTitle: z.string(),
