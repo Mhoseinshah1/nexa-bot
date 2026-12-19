@@ -229,6 +229,17 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
     }
 
     const { container } = world.api;
+    // The catalog schema permits importing the same UUID in independent tenants.
+    await container.database.db.execute(sql`
+      insert into dp_categories (tenant_id, id, title_fa, created_at)
+      values (${outsider.tenantId}, ${category.id}, 'دستهٔ مستقل آزمایشی', now())
+    `);
+    await save(outsider, {
+      action: 'UPDATE_CATEGORY',
+      idempotencyKey: world.key(),
+      id: category.id,
+      draft: { titleFa: 'دستهٔ مستقل ویرایش‌شده', titleEn: null, sortOrder: 0 },
+    });
     await container.adminManagement.createRole(owner.scope, owner.ownerActor, {
       key: 'digital_viewer',
       name: 'Digital viewer',
@@ -256,14 +267,33 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
       where tenant_id = ${owner.tenantId} and id = ${form.id} order by version
     `);
     expect(persisted.rows).toMatchObject([{ version: 1, fields: [field] }, { version: 2 }]);
+    const ownerAggregate = `${owner.tenantId}:${category.id}`;
+    const outsiderAggregate = `${outsider.tenantId}:${category.id}`;
     const events = await container.database.db.execute(sql`
-      select payload from outbox_messages
-      where tenant_id = ${owner.tenantId} and event_type = 'DigitalCatalogChanged'
-        and aggregate_id = ${category.id}
+      select tenant_id, aggregate_id, sequence::int, payload from outbox_messages
+      where event_type = 'DigitalCatalogChanged'
+        and aggregate_id in (${ownerAggregate}, ${outsiderAggregate}, ${category.id})
+      order by aggregate_id, sequence
     `);
     expect(events.rows).toEqual([
-      { payload: { recordId: category.id } },
-      { payload: { recordId: category.id } },
+      {
+        tenant_id: owner.tenantId,
+        aggregate_id: ownerAggregate,
+        sequence: 1,
+        payload: { recordId: category.id },
+      },
+      {
+        tenant_id: owner.tenantId,
+        aggregate_id: ownerAggregate,
+        sequence: 2,
+        payload: { recordId: category.id },
+      },
+      {
+        tenant_id: outsider.tenantId,
+        aggregate_id: outsiderAggregate,
+        sequence: 1,
+        payload: { recordId: category.id },
+      },
     ]);
     const audits = await container.database.db.execute(sql`
       select after from audit_logs where tenant_id = ${owner.tenantId}

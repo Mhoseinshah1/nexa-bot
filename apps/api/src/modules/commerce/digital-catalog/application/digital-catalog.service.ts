@@ -17,6 +17,7 @@ import {
 } from '../../../platform/access/application/authorized-mutation.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
+import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { DigitalCatalogRepository } from './ports.js';
@@ -155,7 +156,8 @@ export class DigitalCatalogService {
       await this.deps.outbox.write(tx, actor, {
         eventType: 'DigitalCatalogChanged',
         aggregateType: ENTITY,
-        aggregateId: result.after.id,
+        // Catalog UUIDs are unique per tenant, but the outbox sequence key is global.
+        aggregateId: `${requireTenantId(scope)}:${result.after.id}`,
         payload: { recordId: result.after.id },
       });
       await rememberOnce(
