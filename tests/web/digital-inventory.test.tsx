@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { API_PREFIX, DIGITAL_INVENTORY_PATH } from '@nexa/contracts';
+import { API_PREFIX, COMMERCE_ERROR_CODES, DIGITAL_INVENTORY_PATH } from '@nexa/contracts';
 import { DigitalInventoryPage } from '../../apps/web/src/pages/digital-inventory';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { renderPage, stubApi } from './harness';
@@ -26,6 +26,33 @@ describe('digital inventory admin', () => {
     renderPage(<DigitalInventoryPage denied={false} mayIngest={false} />);
     expect(await screen.findByText('12')).toBeInTheDocument();
     expect(screen.queryByLabelText(t('web.digital_inventory_codes'))).toBeNull();
+  });
+
+  it('renders only the stock error translation and safe reference', async () => {
+    const code = COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID;
+    const correlationId = 'synthetic-inventory-reference';
+    const privateText = 'SYNTHETIC marker that must not appear in the rendered error';
+    stubApi([
+      { url: URL, method: 'GET', body: list(12) },
+      {
+        url: `${URL}/preview`,
+        method: 'POST',
+        status: 409,
+        body: { error: { code, kind: 'CONFLICT', message: privateText, correlationId } },
+      },
+    ]);
+    renderPage(<DigitalInventoryPage denied={false} mayIngest />);
+    fireEvent.change(await screen.findByLabelText(t('web.digital_inventory_variant')), {
+      target: { value: VARIANT },
+    });
+    fireEvent.change(screen.getByLabelText(t('web.digital_inventory_codes')), {
+      target: { value: 'sample-A' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: t('web.digital_inventory_preview') }));
+    expect(await screen.findByText(t('web.err_commerce_request_invalid'))).toBeInTheDocument();
+    expect(screen.getByText(correlationId)).toHaveAttribute('dir', 'ltr');
+    expect(screen.getByText(code)).toHaveAttribute('dir', 'ltr');
+    expect(screen.queryByText(privateText)).toBeNull();
   });
 
   it('shows opaque preview counts and requires them typed before committing', async () => {

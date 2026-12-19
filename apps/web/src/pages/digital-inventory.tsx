@@ -19,6 +19,7 @@ import {
   Button,
   Card,
   Empty,
+  ErrorRef,
   Field,
   Input,
   Num,
@@ -52,33 +53,35 @@ export function DigitalInventoryPage({
         empty={<Empty title={t('web.digital_inventory_no_variants')} />}
       >
         {stock.data === undefined ? null : (
-          <Card>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">{t('web.digital_inventory_product')}</th>
-                  <th scope="col">{t('web.digital_inventory_variant')}</th>
-                  <th scope="col">{t('web.digital_inventory_available')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {stock.data.variants.map((variant) => (
-                  <tr key={variant.id}>
-                    <td>{variant.productTitle}</td>
-                    <td>{variant.title}</td>
-                    <td>
-                      <Num value={variant.availableCount} />
-                    </td>
+          <>
+            <Card>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th scope="col">{t('web.digital_inventory_product')}</th>
+                    <th scope="col">{t('web.digital_inventory_variant')}</th>
+                    <th scope="col">{t('web.digital_inventory_available')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </Card>
+                </thead>
+                <tbody>
+                  {stock.data.variants.map((variant) => (
+                    <tr key={variant.id}>
+                      <td>{variant.productTitle}</td>
+                      <td>{variant.title}</td>
+                      <td>
+                        <Num value={variant.availableCount} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Card>
+            {mayIngest && stock.data.variants.length > 0 ? (
+              <IntakeForm variants={stock.data.variants} />
+            ) : null}
+          </>
         )}
       </StateSwitch>
-      {mayIngest && stock.data !== undefined && stock.data.variants.length > 0 ? (
-        <IntakeForm variants={stock.data.variants} />
-      ) : null}
     </>
   );
 }
@@ -95,7 +98,9 @@ function IntakeForm({
   const [preview, setPreview] = useState<DigitalInventoryPreview | null>(null);
   const [typedCount, setTypedCount] = useState('');
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<
+    { kind: 'INPUT' } | { kind: 'API'; error: unknown } | null
+  >(null);
   const [inserted, setInserted] = useState<number | null>(null);
   useUnsavedChanges(codes !== '' || preview !== null);
 
@@ -123,14 +128,14 @@ function IntakeForm({
       (expires !== '' && !expiresAt) ||
       new TextEncoder().encode(codes).length > DIGITAL_STOCK_MAX_UPLOAD_BYTES
     ) {
-      setFailure(t('web.digital_inventory_invalid'));
+      setFailure({ kind: 'INPUT' });
       return;
     }
     setBusy(true);
     try {
       setPreview(await previewDigitalInventory(input.data));
     } catch (error) {
-      setFailure(errorText(error));
+      setFailure({ kind: 'API', error });
     } finally {
       setBusy(false);
     }
@@ -154,7 +159,7 @@ function IntakeForm({
       setInserted(result.insertedCount);
       await queryClient.invalidateQueries({ queryKey: QUERY_KEY });
     } catch (error) {
-      setFailure(errorText(error));
+      setFailure({ kind: 'API', error });
     } finally {
       setBusy(false);
     }
@@ -162,7 +167,15 @@ function IntakeForm({
 
   return (
     <Card>
-      {failure === null ? null : <Banner tone="danger">{failure}</Banner>}
+      {failure?.kind === 'INPUT' ? (
+        <Banner tone="danger">{t('web.digital_inventory_invalid')}</Banner>
+      ) : null}
+      {failure?.kind === 'API' ? (
+        <Banner tone="danger">
+          {errorText(failure.error)}
+          <ErrorRef error={failure.error} />
+        </Banner>
+      ) : null}
       {inserted === null ? null : (
         <Banner tone="ok">
           {t('web.digital_inventory_success')} <Num value={inserted} />
