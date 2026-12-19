@@ -168,6 +168,26 @@ describe('digital inventory against application-role RLS', () => {
     expect(items.rows).toHaveLength(1);
     expect(items.rows[0]?.['state']).toBe('AVAILABLE');
     expect(JSON.stringify(items.rows)).not.toContain(SAMPLE);
+    const independentPreview = await preview([`${SAMPLE}-second`]);
+    const previewKey = `digital:intake:v1:${SEED_IDS.tenantA}:${independentPreview.previewId}`;
+    const encoded = await api.container.redis.client.get(previewKey);
+    if (encoded === null) throw new Error('The synthetic preview is missing.');
+    const sealed = JSON.parse(encoded) as { ciphertext: string; keyId: string };
+    expect(() =>
+      api.container.cipher.decrypt(sealed, {
+        tenantId: SEED_IDS.tenantA,
+        entityId: independentPreview.previewId,
+        purpose: 'digital_inventory.code',
+      }),
+    ).toThrow();
+    expect(encoded).not.toContain(SAMPLE);
+    await api.container.redis.client.set(previewKey, '{malformed-cache-json', 'EX', 60, 'XX');
+    const invalidPreview = await post('/confirm', {
+      previewId: independentPreview.previewId,
+      typedCount: 1,
+    });
+    expect(invalidPreview.statusCode).toBe(409);
+    expect(invalidPreview.body).not.toContain('malformed-cache-json');
     const traces = await db.execute(sql`SELECT
       (SELECT jsonb_agg(to_jsonb(a)) FROM audit_logs a WHERE a.action = 'digital.inventory.ingest') AS audit,
       (SELECT jsonb_agg(payload) FROM outbox_messages WHERE event_type = 'DigitalInventoryIngested') AS outbox,
@@ -282,7 +302,9 @@ describe('digital inventory against application-role RLS', () => {
       ),
     ).toBe(true);
 
-    await db.execute(sql`UPDATE orders SET state = 'REFUNDED', refunded_at = now() WHERE id = ${orderId}`);
+    await db.execute(
+      sql`UPDATE orders SET state = 'REFUNDED', refunded_at = now() WHERE id = ${orderId}`,
+    );
     expect((await reveal()).statusCode).toBe(404);
   });
 });

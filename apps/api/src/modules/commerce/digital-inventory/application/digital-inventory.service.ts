@@ -99,7 +99,7 @@ export class DigitalInventoryService {
         expectedCount: fresh.size,
         expiresPreviewAt: this.deps.clock.now().getTime() + PREVIEW_TTL_SECONDS * 1000,
       }),
-      cipherContext(tenantId, previewId),
+      previewCipherContext(tenantId, previewId),
     );
     await this.deps.cache.put(
       cacheKey(tenantId, previewId),
@@ -153,11 +153,7 @@ export class DigitalInventoryService {
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw intakeConflict();
         if (raw === null) throw intakeConflict();
 
-        const draft = sealedPreview.parse(
-          JSON.parse(
-            this.deps.cipher.decrypt(parseSecret(raw), cipherContext(tenantId, previewId)),
-          ),
-        );
+        const draft = openPreview(this.deps.cipher, raw, tenantId, previewId);
         if (draft.actorId !== actorId || draft.expectedCount !== typedCount || typedCount < 1)
           throw intakeConflict();
         await this.deps.repository.lock(
@@ -376,6 +372,23 @@ function adminId(actor: ActorContext): string {
 
 function cipherContext(tenantId: string, entityId: string) {
   return { purpose: 'digital_inventory.code', tenantId, entityId } as const;
+}
+
+function previewCipherContext(tenantId: string, previewId: string) {
+  // A ciphertext copied from a stock row must never open as a preview, even
+  // if that row's ID is submitted as the preview ID and cache key.
+  return cipherContext(tenantId, `preview:${previewId}`);
+}
+
+function openPreview(cipher: SecretCipher, raw: string, tenantId: string, previewId: string) {
+  try {
+    const plaintext = cipher.decrypt(parseSecret(raw), previewCipherContext(tenantId, previewId));
+    return sealedPreview.parse(JSON.parse(plaintext));
+  } catch {
+    // JSON.parse errors can include input fragments. Do not retain or log
+    // either plaintext or malformed cache material in this error.
+    throw intakeConflict();
+  }
 }
 
 function parseSecret(raw: string): EncryptedSecret {
