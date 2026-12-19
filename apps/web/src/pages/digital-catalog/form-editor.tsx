@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
 import type { DigitalFormField } from '@nexa/contracts';
 import { t, type WebKey } from '../../i18n/web.fa';
-import { Button, Field } from '../../ui/kit';
+import { Button } from '../../ui/kit';
+import { CheckField } from '../editor-layout';
 import { ChoiceInput, optional, optionalChoice, Text, TitleFields } from './controls';
 import { Editor, type EditorBase, type FormRow } from './editor';
 
@@ -106,15 +107,13 @@ function FieldEditor({
         ]}
         change={(value) => change({ classification: value as DigitalFormField['classification'] })}
       />
-      <Field label={t('web.digital_required')} htmlFor={requiredId}>
-        <input
-          id={requiredId}
-          type="checkbox"
-          checked={field.required}
-          disabled={field.kind === 'ACKNOWLEDGMENT'}
-          onChange={(event) => change({ required: event.target.checked })}
-        />
-      </Field>
+      <CheckField
+        id={requiredId}
+        label={t('web.digital_required')}
+        checked={field.required}
+        disabled={field.kind === 'ACKNOWLEDGMENT'}
+        onChange={(required) => change({ required })}
+      />
       {dependencies.length > 0 && (
         <ChoiceInput
           label="web.digital_condition"

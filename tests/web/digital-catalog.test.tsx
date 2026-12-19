@@ -4,6 +4,7 @@ import type { DigitalFormField } from '@nexa/contracts';
 import { DigitalCatalogPage } from '../../apps/web/src/pages/digital-catalog';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { renderPage, stubApi } from './harness';
+import { setDateField } from './ui-helpers';
 
 const product = {
   id: '019250ab-cdef-7012-8345-6789abcdef01',
@@ -75,6 +76,9 @@ describe('digital catalog admin pages', () => {
     fireEvent.change(panel.getByLabelText(t('web.digital_terms')), {
       target: { value: 'شرایط تمرین' },
     });
+    const starts = panel.getByLabelText(t('web.digital_starts'));
+    expect(starts.getAttribute('data-date-field')).toBe('datetime');
+    setDateField(starts, '2026-12-20T13:45');
     expect(panel.queryByRole('button', { name: t('web.digital_publish') })).toBeNull();
     fireEvent.click(panel.getByRole('button', { name: t('web.digital_save') }));
     await waitFor(() => {
@@ -87,6 +91,7 @@ describe('digital catalog admin pages', () => {
             productId: product.id,
             form: { id: form.id, version: 1 },
             price: { amountMinor: '1000', currency: 'IRT' },
+            availability: { startsAt: '2026-12-20T13:45:00.000Z', endsAt: null },
             fulfillmentPlan: {
               strategy: 'INVENTORY',
               revealAfter: 'COMPLETION',

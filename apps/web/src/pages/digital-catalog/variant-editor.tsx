@@ -2,7 +2,14 @@ import { useState } from 'react';
 import { CURRENCY_CODES, type CurrencyCode } from '@nexa/contracts';
 import { t, type WebKey } from '../../i18n/web.fa';
 import { Banner, Badge, Button, ConfirmDialog } from '../../ui/kit';
-import { ChoiceInput, optional, optionalChoice, Text, TitleFields } from './controls';
+import {
+  CatalogDateTime,
+  ChoiceInput,
+  optional,
+  optionalChoice,
+  Text,
+  TitleFields,
+} from './controls';
 import {
   Editor,
   type CatalogChange,
@@ -94,7 +101,7 @@ function numberOrNull(value: string) {
 }
 
 function timeOrNull(value: string) {
-  // datetime-local supplies minutes without a zone; the field explicitly specifies UTC.
+  // The field explicitly displays UTC and supplies minutes without a zone.
   return value === '' ? null : `${value}:00.000Z`;
 }
 
@@ -186,19 +193,17 @@ export function VariantEditor({
       | 'amount'
       | 'stars'
       | 'cost'
-      | 'starts'
-      | 'ends'
       | 'limit'
       | 'terms'
       | 'warranty'
       | 'instructions',
-    options: { required?: boolean; numeric?: boolean; time?: boolean; multiline?: boolean } = {},
+    options: { required?: boolean; numeric?: boolean; multiline?: boolean } = {},
   ) {
     return (
       <Text
         label={label}
         value={input[key]}
-        type={options.time ? 'datetime-local' : options.numeric ? 'number' : 'text'}
+        type={options.numeric ? 'number' : 'text'}
         {...(options.required === undefined ? {} : { required: options.required })}
         {...(options.multiline === undefined ? {} : { multiline: options.multiline })}
         change={(value) => setInput({ ...input, [key]: value })}
@@ -316,8 +321,16 @@ export function VariantEditor({
                 />
               </>
             )}
-            {text('web.digital_starts', 'starts', { time: true })}
-            {text('web.digital_ends', 'ends', { time: true })}
+            <CatalogDateTime
+              label="web.digital_starts"
+              value={input.starts}
+              change={(starts) => setInput({ ...input, starts })}
+            />
+            <CatalogDateTime
+              label="web.digital_ends"
+              value={input.ends}
+              change={(ends) => setInput({ ...input, ends })}
+            />
             {text('web.digital_limit', 'limit', { numeric: true })}
             {text('web.digital_warranty', 'warranty', { numeric: true })}
             <ChoiceInput

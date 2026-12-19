@@ -1,5 +1,6 @@
 import { useId, type HTMLInputTypeAttribute } from 'react';
 import { t, type WebKey } from '../../i18n/web.fa';
+import { DateField } from '../../ui/date-field';
 import { Field, Input, Select, Textarea } from '../../ui/kit';
 
 export interface Choice {
@@ -66,6 +67,23 @@ export function ChoiceInput({
           </option>
         ))}
       </Select>
+    </Field>
+  );
+}
+
+export function CatalogDateTime({
+  label,
+  value,
+  change,
+}: {
+  label: WebKey;
+  value: string;
+  change: (value: string) => void;
+}) {
+  const id = useId();
+  return (
+    <Field label={t(label)} htmlFor={id}>
+      <DateField mode="datetime" id={id} value={value} onChange={change} />
     </Field>
   );
 }
