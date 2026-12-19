@@ -220,8 +220,12 @@ export class DigitalInventoryService {
     ) {
       throw revealNotFound();
     }
-    const { allocationId, requestKey } = input;
+    const { allocationId } = input;
+    // The audit stores a stable reference, never a request-header value supplied by the browser.
+    const requestKey = hashRequest(input.requestKey);
     const result = await this.deps.uow.run(scope, async (tx) => {
+      await this.deps.guard.check(scope, actor, 'maintenance.run', tx);
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw revealNotFound();
       await this.deps.repository.lock(tx, `digital-reveal:${tenantId}:${customerId}`);
       const now = this.deps.clock.now();
       const item = await this.deps.repository.findDelivered(
@@ -294,6 +298,12 @@ export class DigitalInventoryService {
         },
         tx,
       );
+      await this.deps.outbox.write(tx, actor, {
+        eventType: 'DigitalInventoryRevealed',
+        aggregateType: 'DigitalAllocation',
+        aggregateId: allocationId,
+        payload: { allocationId },
+      });
       return { code };
     });
     if (result === null) throw revealNotFound();

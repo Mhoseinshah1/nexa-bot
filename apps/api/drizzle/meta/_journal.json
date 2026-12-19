@@ -2927,6 +2927,13 @@
       "when": 1797712664345,
       "tag": "0417_r1_inventory_entitlements",
       "breakpoints": true
+    },
+    {
+      "idx": 418,
+      "version": "7",
+      "when": 1797713203588,
+      "tag": "0418_digital_inventory_owner_permissions",
+      "breakpoints": true
     }
   ]
 }

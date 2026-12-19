@@ -18,6 +18,7 @@ export const WEB_FA_DIGITAL_INVENTORY = {
   'web.digital_inventory_success': 'تعداد کدهای ثبت‌شده',
   'web.digital_inventory_invalid': 'کدها یا زمان انقضا معتبر نیستند.',
   'web.perm_domain_digital': 'خدمات مجازی',
+  'web.outbox_event_digital_inventory_revealed': 'نمایش کد موجودی خدمات مجازی',
   'web.outbox_event_digital_inventory_ingested': 'ثبت موجودی خدمات مجازی',
   'web.perm_digital_inventory_view': 'مشاهدهٔ تعداد موجودی خدمات مجازی',
   'web.perm_digital_inventory_ingest': 'بررسی و ثبت کدهای موجودی خدمات مجازی',

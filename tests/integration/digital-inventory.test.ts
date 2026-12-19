@@ -199,8 +199,11 @@ describe('digital inventory against application-role RLS', () => {
     const user = 801001;
     const token = await signIn(user);
     const wrongCustomer = await signIn(801002);
-    const wrongBot = await signIn(user, '2');
     const db = api.container.database.db;
+    // The alternate fixture bot is stopped by default. Enable it only in this test
+    // database so a real session proves cross-bot order denial.
+    await db.execute(sql`UPDATE bot_instances SET status = 'ACTIVE' WHERE id = ${SEED_IDS.botA2}`);
+    const wrongBot = await signIn(user, '2');
     const [orderId, lineId, itemId, allocationId] = [
       randomUUID(),
       randomUUID(),
@@ -255,6 +258,17 @@ describe('digital inventory against application-role RLS', () => {
     const reveals = await db.execute(sql`SELECT * FROM dp_reveal_audits`);
     expect(reveals.rows).toHaveLength(10);
     expect(JSON.stringify(reveals.rows)).not.toContain(SAMPLE);
+    expect(JSON.stringify(reveals.rows)).not.toContain(key);
+    const events = await db.execute(sql`
+      SELECT payload FROM outbox_messages WHERE event_type = 'DigitalInventoryRevealed'
+    `);
+    expect(events.rows).toHaveLength(10);
+    expect(
+      events.rows.every(
+        (row) => JSON.stringify(row['payload']) === JSON.stringify({ allocationId }),
+      ),
+    ).toBe(true);
+
     await db.execute(sql`UPDATE orders SET state = 'REFUNDED' WHERE id = ${orderId}`);
     expect((await reveal()).statusCode).toBe(404);
   });

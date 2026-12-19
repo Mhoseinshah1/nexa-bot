@@ -132,6 +132,7 @@ export const OUTBOX_EVENT_LABELS: Readonly<Record<EventType, WebKey>> = {
   LegacyImportReviewStateChanged: 'web.outbox_event_legacy_import_review_state_changed',
   ServiceAdopted: 'web.outbox_event_service_adopted',
   ResellerStandingChanged: 'web.outbox_event_reseller_standing_changed',
+  DigitalInventoryRevealed: 'web.outbox_event_digital_inventory_revealed',
   DigitalInventoryIngested: 'web.outbox_event_digital_inventory_ingested',
   GiftCardBatchCreated: 'web.outbox_event_gift_card_batch_created',
   GiftCardRedeemed: 'web.outbox_event_gift_card_redeemed',

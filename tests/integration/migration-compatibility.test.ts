@@ -201,7 +201,22 @@ describe('migration compatibility across the rollback window', () => {
   });
 
   it('this release migrates on top of it without stopping the previous release working', async () => {
-    for (const entry of incoming) await apply(client, entry.tag);
+    for (const entry of incoming) {
+      if (entry.tag === '0418_digital_inventory_owner_permissions') {
+        await client.query(`
+          INSERT INTO roles (id, tenant_id, key, name, is_system)
+          SELECT gen_random_uuid(), tenants.id, role.key, role.key, true
+          FROM tenants CROSS JOIN (VALUES ('owner'), ('observer')) AS role(key)
+          WHERE tenants.kind = 'PRIMARY'
+          ON CONFLICT (tenant_id, key) DO NOTHING
+        `);
+        const before = await client.query(`
+          SELECT permission_key FROM role_permissions WHERE permission_key LIKE 'digital.inventory.%'
+        `);
+        expect(before.rows).toEqual([]);
+      }
+      await apply(client, entry.tag);
+    }
 
     // The rollback window: release N's schema, release N-1's operations.
     const after = await previousReleaseOperations('after');
@@ -211,6 +226,23 @@ describe('migration compatibility across the rollback window', () => {
     expect(after.owed).toBe(1);
     // And the widened CHECK still accepts what the previous release writes.
     expect(after.failure).toBe('AUTHENTICATION_FAILED');
+  });
+
+  it('makes inventory permissions reach an existing owner without widening an observer', async () => {
+    const permissions = await client.query(`
+      SELECT r.key, array_agg(p.permission_key ORDER BY p.permission_key) FILTER
+        (WHERE p.permission_key LIKE 'digital.inventory.%') AS permissions
+      FROM roles r
+      LEFT JOIN role_permissions p ON p.tenant_id = r.tenant_id AND p.role_id = r.id
+      JOIN tenants t ON t.id = r.tenant_id AND t.kind = 'PRIMARY'
+      WHERE r.key IN ('owner', 'observer') AND is_system
+      GROUP BY r.key
+      ORDER BY r.key
+    `);
+    expect(permissions.rows).toEqual([
+      { key: 'observer', permissions: null },
+      { key: 'owner', permissions: ['digital.inventory.ingest', 'digital.inventory.view'] },
+    ]);
   });
 
   it('keeps new inventory custody privileges closed before startup grant reconciliation', async () => {
