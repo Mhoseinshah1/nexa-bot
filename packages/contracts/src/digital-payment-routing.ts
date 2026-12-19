@@ -23,7 +23,9 @@ const nonnegativeMinorSchema = z
   .string()
   .refine((value) => /^\d{1,19}$/u.test(value) && BigInt(value) <= MAX_MONEY_AMOUNT_MINOR, {
     abort: true,
-  });
+  })
+  // SQL storage canonicalizes bigint. Use the same representation for no-op and replay checks.
+  .transform((value) => BigInt(value).toString());
 const thresholdSchema = z.number().int().min(0).max(100_000);
 const maximumPostgresInt = 2147483647;
 export const digitalPaymentMethodSchema = z.enum(DIGITAL_PAYMENT_METHODS);
