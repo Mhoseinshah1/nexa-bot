@@ -3,6 +3,7 @@ import {
   DIGITAL_STOCK_MAX_UPLOAD_BYTES,
   MINIAPP_ERROR_CODES,
   NexaError,
+  digitalInventoryConfirmSchema,
   digitalInventoryPreviewSchema,
   errors,
   type ActorContext,
@@ -40,6 +41,7 @@ const PREVIEW_TTL_SECONDS = 10 * 60;
 const REVEALS_PER_MINUTE = 10;
 const INTAKE_ACTION = 'digital.inventory.ingest';
 const INTAKE_ENTITY = 'DigitalInventoryIntake';
+const INTAKE_DENIAL = { action: INTAKE_ACTION, entityType: INTAKE_ENTITY, entityId: null };
 const REVEAL_ACTION = 'digital_inventory.reveal';
 const sealedPreview = digitalInventoryPreviewSchema.extend({
   actorId: z.uuid(),
@@ -79,14 +81,13 @@ export class DigitalInventoryService {
   async preview(
     scope: TenantContext,
     actor: ActorContext,
-    input: PreviewInput,
+    command: unknown,
   ): Promise<DigitalInventoryPreview> {
     const tenantId = requireTenantId(scope);
-    await this.assertIntakePermission(scope, actor, {
-      action: INTAKE_ACTION,
-      entityType: INTAKE_ENTITY,
-      entityId: null,
-    });
+    await this.assertIntakePermission(scope, actor, INTAKE_DENIAL);
+    const parsed = digitalInventoryPreviewSchema.safeParse(command);
+    if (!parsed.success) throw invalidIntake();
+    const input = parsed.data;
     const actorId = adminId(actor);
     validateInput(input, this.deps.clock.now());
     const fresh = await this.deps.uow.runSnapshot(scope, (tx) => this.unseen(tenantId, input, tx));
@@ -111,17 +112,27 @@ export class DigitalInventoryService {
   async confirm(
     scope: TenantContext,
     actor: ActorContext,
-    previewId: string,
-    typedCount: number,
+    command: unknown,
   ): Promise<DigitalInventoryReceipt> {
     const tenantId = requireTenantId(scope);
-    const denial = { action: INTAKE_ACTION, entityType: INTAKE_ENTITY, entityId: previewId };
-    await this.assertIntakePermission(scope, actor, denial);
+    await this.assertIntakePermission(scope, actor, INTAKE_DENIAL);
+    const parsed = digitalInventoryConfirmSchema.safeParse(command);
+    if (!parsed.success) throw invalidIntake();
+    const { previewId, typedCount } = parsed.data;
+    const denial = { ...INTAKE_DENIAL, entityId: previewId };
     const actorId = adminId(actor);
-    // Redis is a bounded, encrypted scratchpad. Never call it inside the database transaction.
-    const raw = await this.deps.cache.get(cacheKey(tenantId, previewId));
     const requestKey = `digital.inventory:${previewId}`;
     const requestHash = hashRequest({ actorId, previewId, typedCount });
+    const committed = await this.deps.idempotency.find<DigitalInventoryReceipt>(
+      scope,
+      'WEB',
+      requestKey,
+      requestHash,
+    );
+    if (committed !== null) return committed.result;
+
+    // Redis is a bounded, encrypted scratchpad. Never call it inside the database transaction.
+    const raw = await this.deps.cache.get(cacheKey(tenantId, previewId));
 
     return runAuthorizedMutation(
       this.deps,
@@ -130,7 +141,6 @@ export class DigitalInventoryService {
       'digital.inventory.ingest',
       denial,
       async (tx) => {
-        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw intakeConflict();
         await this.deps.repository.lock(tx, `digital-intake-request:${tenantId}:${previewId}`);
         const replay = await this.deps.idempotency.find<DigitalInventoryReceipt>(
           scope,
@@ -140,6 +150,7 @@ export class DigitalInventoryService {
           tx,
         );
         if (replay !== null) return replay.result;
+        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw intakeConflict();
         if (raw === null) throw intakeConflict();
 
         const draft = sealedPreview.parse(
@@ -391,6 +402,13 @@ function validateInput(input: PreviewInput, now: Date): void {
       COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
       'The inventory upload is invalid.',
     );
+}
+
+function invalidIntake() {
+  return errors.validation(
+    COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+    'The inventory request is invalid.',
+  );
 }
 
 function intakeConflict() {

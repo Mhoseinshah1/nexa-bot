@@ -130,6 +130,8 @@ describe('digital inventory against application-role RLS', () => {
     const limitedCookie = await cookieFor('inventory-technical');
     const payload = { variantId: variant, codes: [SAMPLE], expiresAt: null };
     expect((await post('/preview', payload, limitedCookie)).statusCode).toBe(403);
+    expect((await post('/preview', {}, limitedCookie)).statusCode).toBe(403);
+    expect((await post('/confirm', {}, limitedCookie)).statusCode).toBe(403);
     expect((await post('/preview', { ...payload, variantId: otherVariant })).statusCode).toBe(409);
     expect(
       (await post('/preview', { ...payload, codes: Array<string>(101).fill(SAMPLE) })).statusCode,
@@ -153,6 +155,9 @@ describe('digital inventory against application-role RLS', () => {
     );
     expect(results.map((result) => result.statusCode).sort()).toEqual([201, 409]);
     const winner = results[0]?.statusCode === 201 ? a : b;
+    await api.container.redis.client.del(
+      `digital:intake:v1:${SEED_IDS.tenantA}:${winner.previewId}`,
+    );
     const replay = await post('/confirm', { previewId: winner.previewId, typedCount: 1 });
     expect(replay.json()).toEqual({ insertedCount: 1 });
     expect(await preview([SAMPLE])).toMatchObject({ newCount: 0, duplicateCount: 1 });
