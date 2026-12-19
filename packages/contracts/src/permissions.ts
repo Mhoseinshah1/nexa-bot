@@ -263,6 +263,16 @@ export const PERMISSIONS = [
   p('refunds.view', 'View refunds', 'LOW'),
   p('refunds.issue', 'Issue a refund', 'CRITICAL'),
 
+  // Digital payment authority is delegated separately from the legacy VPN roles.
+  p('digital.payment_settings.view', 'View digital payment route settings and eligibility', 'LOW'),
+  p(
+    'digital.payment_settings.edit',
+    'Manage digital payment activation and eligibility settings',
+    'HIGH',
+  ),
+  p('digital.payments.view', 'View digital payment records', 'LOW'),
+  p('digital.receipts.view', 'View digital payment receipt metadata', 'LOW'),
+
   // Services
   p('services.view', 'View provisioned services', 'LOW'),
   p('services.edit', 'Edit a service'),
@@ -775,9 +785,11 @@ export interface RoleSeed {
 }
 
 const ALL: readonly PermissionKey[] = PERMISSION_KEYS;
-const READ_ONLY: readonly PermissionKey[] = PERMISSIONS.filter((d) => d.riskLevel === 'LOW').map(
-  (d) => d.key,
-);
+// The legacy observer can observe the existing VPN/installation surface. Digital authority is
+// explicitly delegated through roles, so adding a LOW digital key never expands that preset.
+const READ_ONLY: readonly PermissionKey[] = PERMISSIONS.filter(
+  (d) => d.riskLevel === 'LOW' && d.resource !== 'digital',
+).map((d) => d.key);
 
 export const ROLE_SEEDS: readonly RoleSeed[] = [
   { key: 'owner', name: 'Owner', permissions: ALL },
@@ -1114,6 +1126,7 @@ export interface PermissionOverride {
  * the read is genuinely unusable rather than merely unusual.
  */
 export const PERMISSION_REQUIRES: Readonly<Partial<Record<PermissionKey, PermissionKey>>> = {
+  'digital.payment_settings.edit': 'digital.payment_settings.view',
   /*
    * Approving or rejecting a receipt is a decision made ON a payment, and the
    * reviewer needs the customer, the amount, the method and the destination it
