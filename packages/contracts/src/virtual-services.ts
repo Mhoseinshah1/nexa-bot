@@ -31,6 +31,10 @@ export const DIGITAL_SUPPORT_MODES = ['DISABLED', 'HUMAN_HANDOFF_ONLY', 'AI_TOPI
 export const digitalSupportModeSchema = z.enum(DIGITAL_SUPPORT_MODES);
 export const DEFAULT_DIGITAL_SUPPORT_MODE = 'HUMAN_HANDOFF_ONLY';
 
+export const DIGITAL_VARIANT_STATES = ['DRAFT', 'PUBLISHED', 'UNPUBLISHED', 'ARCHIVED'] as const;
+export const digitalVariantStateSchema = z.enum(DIGITAL_VARIANT_STATES);
+export type DigitalVariantState = z.infer<typeof digitalVariantStateSchema>;
+
 export const DIGITAL_INVENTORY_STATES = [
   'AVAILABLE',
   'RESERVED',
