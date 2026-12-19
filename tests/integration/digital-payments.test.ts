@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -237,6 +239,68 @@ describe('virtual services payment admin', () => {
     // The legacy observer retains VPN read visibility without inheriting these permissions.
     expect((await get('/payment-gateways', deniedCookie)).statusCode).toBe(200);
     expect((await get(DIGITAL_PAYMENT_ROUTES.payments, deniedCookie)).statusCode).toBe(403);
+  });
+
+  it('backfills preexisting system owners once without broadening the VPN presets', async () => {
+    await api.container.roles.ensureSystemRoles(tenantB);
+    await api.container.roles.ensureSystemRoles({
+      tenantId: SEED_IDS.tenantBReseller as typeof tenantA.tenantId,
+      botInstanceId: null,
+    });
+    const migration = readFileSync(
+      fileURLToPath(
+        new URL(
+          '../../apps/api/drizzle/0417_r1_digital_payment_permission_grant.sql',
+          import.meta.url,
+        ),
+      ),
+      'utf8',
+    );
+    const readGrants = () =>
+      ownerDb.query(
+        `SELECT p.tenant_id, r.key, p.permission_key
+       FROM role_permissions p JOIN roles r ON r.tenant_id = p.tenant_id AND r.id = p.role_id
+       WHERE p.permission_key LIKE 'digital.%'
+       ORDER BY p.tenant_id, r.key, p.permission_key`,
+      );
+    await ownerDb.query('BEGIN');
+    try {
+      await ownerDb.query(
+        `DELETE FROM role_permissions WHERE permission_key IN (
+          'digital.payment_settings.view', 'digital.payment_settings.edit',
+          'digital.payments.view', 'digital.receipts.view'
+        )`,
+      );
+      const before = (await readGrants()).rows;
+      await ownerDb.query(migration);
+      const after = (await readGrants()).rows;
+      const added = after.filter(
+        (row) =>
+          !before.some(
+            (old) =>
+              old.tenant_id === row.tenant_id &&
+              old.key === row.key &&
+              old.permission_key === row.permission_key,
+          ),
+      );
+      const keys = [
+        'digital.payment_settings.edit',
+        'digital.payment_settings.view',
+        'digital.payments.view',
+        'digital.receipts.view',
+      ];
+      expect(added).toEqual(
+        [SEED_IDS.tenantA, SEED_IDS.tenantB, SEED_IDS.tenantBReseller]
+          .sort()
+          .flatMap((tenantId) =>
+            keys.map((permission_key) => ({ tenant_id: tenantId, key: 'owner', permission_key })),
+          ),
+      );
+      await ownerDb.query(migration);
+      expect((await readGrants()).rows).toEqual(after);
+    } finally {
+      await ownerDb.query('ROLLBACK');
+    }
   });
 
   async function financialFixture(tenantId: string, botId: string) {
