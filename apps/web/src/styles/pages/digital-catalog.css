@@ -1,0 +1,19 @@
+.digital-editor-fields {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.digital-editor-group {
+  min-inline-size: 0;
+  margin-block: 0 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+}
+
+.digital-editor-group > legend {
+  padding-inline: 0.5rem;
+  font-weight: 600;
+}

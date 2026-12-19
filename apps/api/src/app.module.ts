@@ -17,6 +17,7 @@ import { CustomerCrmController } from './surfaces/web/customer-crm.controller.js
 import { TrialsController } from './surfaces/web/trials.controller.js';
 import { PanelSettingsController } from './surfaces/web/panel-settings.controller.js';
 import { ProductsController } from './surfaces/web/products.controller.js';
+import { DigitalCatalogController } from './surfaces/web/digital-catalog.controller.js';
 import { ProductCategoriesController } from './surfaces/web/product-categories.controller.js';
 import { ServiceAddonsController } from './surfaces/web/service-addons.controller.js';
 import { ServiceLocationsController } from './surfaces/web/service-locations.controller.js';
@@ -152,6 +153,7 @@ export class AppModule implements NestModule {
         PanelSettingsController as never,
         ProductsController as never,
         ProductCategoriesController as never,
+        DigitalCatalogController as never,
         ServiceAddonsController as never,
         // WP-A6: the operator's service locations.
         ServiceLocationsController as never,
