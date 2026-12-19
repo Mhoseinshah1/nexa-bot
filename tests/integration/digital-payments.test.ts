@@ -97,6 +97,7 @@ describe('virtual services payment admin', () => {
   }, 120_000);
 
   beforeEach(async () => {
+    api.container.setInstallationTenant(null);
     await resetDatabase(api.container.database.db);
     await seed(api.container.database.db, api.container.cipher);
     ownerCookie = await login('digitalowner', ['owner']);

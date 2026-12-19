@@ -134,12 +134,6 @@ export class DigitalPaymentsService {
       permission,
       { action, entityType, entityId },
       async (tx) => {
-        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
-          throw errors.conflict(
-            COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
-            'This installation has stopped accepting work.',
-          );
-        }
         const { repository, idempotency, audit, clock, outbox } = this.deps;
         await repository.lockSettings(scope, provider, tx);
         const replay = await idempotency.find<UpdateDigitalRouteResponse>(
@@ -150,6 +144,13 @@ export class DigitalPaymentsService {
           tx,
         );
         if (replay !== null) return replay.result;
+
+        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
+          throw errors.conflict(
+            COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+            'This installation has stopped accepting work.',
+          );
+        }
 
         const before = await repository.readSettings(scope, provider, tx);
         const changed = before === null || hashRequest(before) !== hashRequest(settings);
