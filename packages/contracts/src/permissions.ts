@@ -300,6 +300,8 @@ export const PERMISSIONS = [
   // Catalog
   p('catalog.view', 'View products and categories', 'LOW'),
   p('catalog.edit', 'Create or edit products and categories'),
+  p('digital.catalog.view', 'View the digital catalogue and forms', 'LOW'),
+  p('digital.catalog.edit', 'Edit the digital catalogue and forms'),
   p('catalog.pricing.edit', 'Edit pricing rules', 'HIGH'),
   p('catalog.discounts.edit', 'Create or edit discount codes', 'HIGH'),
 
@@ -775,9 +777,10 @@ export interface RoleSeed {
 }
 
 const ALL: readonly PermissionKey[] = PERMISSION_KEYS;
-const READ_ONLY: readonly PermissionKey[] = PERMISSIONS.filter((d) => d.riskLevel === 'LOW').map(
-  (d) => d.key,
-);
+// Virtual Services permissions must be assigned explicitly outside the owner role.
+const READ_ONLY: readonly PermissionKey[] = PERMISSIONS.filter(
+  (d) => d.riskLevel === 'LOW' && d.resource !== 'digital',
+).map((d) => d.key);
 
 export const ROLE_SEEDS: readonly RoleSeed[] = [
   { key: 'owner', name: 'Owner', permissions: ALL },
