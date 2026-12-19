@@ -11,8 +11,10 @@ import type { DatabaseHandle } from '../../../../infrastructure/persistence/data
 import {
   withDatabaseScope,
   withSystemScope,
+  withSystemScopeIn,
   withTenantScopeIn,
 } from '../../../../infrastructure/persistence/database-scope.js';
+import { SYSTEM_WRITABLE_DIGITAL_TABLES } from '../../../../infrastructure/persistence/row-level-security.js';
 import {
   GLOBAL_UNIQUE_KEYS,
   SHARED_AGGREGATE_TYPES,
@@ -45,9 +47,9 @@ import { resealRow, secretSlots } from './tenant-archive-secrets.js';
  * each read across tenants on the system path under its pinned reason. `applyRestore` is ONE
  * transaction: the tenant row (STOPPED, parent = this installation) and the register
  * (`hosted_bots` SUSPENDED, `hosted_bot_activations` with the domain and NO marks, the host's
- * capacity limits) on the system path; every tenant row as `nexa_app` BOUND TO THE RESTORED
- * TENANT, so row-level security's WITH CHECK refuses any row of another tenant; secrets
- * re-sealed under this server's ACTIVE key; then the counts and the canonical digests of the
+ * capacity limits) on the system path; tenant rows written with tenant-bound RLS, except
+ * reserved digital tables that use the system path after a tenant-filtered scratch read;
+ * secrets re-sealed under this server's active key; then the counts and canonical digests of the
  * live copy compared with the scratch's. Any difference rolls the whole restore back.
  */
 
@@ -558,12 +560,26 @@ export async function copyArchiveRows(
             await renumberShared(tx, columns, rows, counters);
             holdUnpublished(columns, rows, input.now);
           }
-          await insertRows(
-            tx,
-            live,
-            columns,
-            live.selfReferences.length > 0 ? orderSelfReferenced(live, columns, rows) : rows,
-          );
+          const copy = () =>
+            insertRows(
+              tx,
+              live,
+              columns,
+              live.selfReferences.length > 0 ? orderSelfReferenced(live, columns, rows) : rows,
+            );
+          if (SYSTEM_WRITABLE_DIGITAL_TABLES.has(table) && rows.length > 0) {
+            const tenantColumn = columns.indexOf('tenant_id');
+            if (tenantColumn < 0 || rows.some((row) => row[tenantColumn] !== tenantId)) {
+              throw refuse(
+                TENANT_ARCHIVE_ERROR_CODES.VERIFICATION_FAILED,
+                'Reserved digital rows do not belong to the tenant being restored.',
+                { table },
+              );
+            }
+            await withSystemScopeIn(tx, 'tenant archive: copy reserved digital rows', copy);
+          } else {
+            await copy();
+          }
         },
       );
       await advanceIdentities(tx, live);

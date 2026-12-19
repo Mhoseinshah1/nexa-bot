@@ -171,6 +171,12 @@ describe('R1 digital schema', () => {
       expect((await db.query('SELECT id FROM dp_order_lines')).rows).toEqual([{ id: line }]);
       await reject(insertLine, [a.tenantId, randomUUID(), a.digital, a.variant, a.bot], '42501');
       await reject(
+        'UPDATE dp_order_lines SET inputs_ciphertext = NULL WHERE id = $1',
+        [line],
+        '42501',
+      );
+      await reject('DELETE FROM dp_order_lines WHERE id = $1', [line], '42501');
+      await reject(
         `INSERT INTO dp_inventory_items (tenant_id, id, variant_id, code_ciphertext, code_key_id, created_at)
          VALUES ($1, $2, $3, 'fixture', 'fixture', now())`,
         [a.tenantId, randomUUID(), a.variant],
