@@ -413,7 +413,7 @@ export function DigitalPaymentRecordsPage({ denied }: { readonly denied: boolean
   return (
     <DigitalFinancialPage
       title="web.digital_payments"
-      empty="web.digital_payment_empty"
+      empty={t('web.digital_payment_empty')}
       denied={denied}
       load={fetchDigitalPayments}
       columns={[
@@ -440,7 +440,7 @@ export function DigitalReceiptRecordsPage({ denied }: { readonly denied: boolean
   return (
     <DigitalFinancialPage
       title="web.digital_receipts"
-      empty="web.digital_receipt_empty"
+      empty={t('web.digital_receipt_empty')}
       denied={denied}
       load={fetchDigitalReceipts}
       columns={[
@@ -468,7 +468,7 @@ function DigitalFinancialPage<Row extends { readonly id: string }>({
   cells,
 }: {
   readonly title: WebKey;
-  readonly empty: WebKey;
+  readonly empty: string;
   readonly denied: boolean;
   readonly load: (cursor: string | null) => Promise<{ items: Row[]; nextCursor: string | null }>;
   readonly columns: readonly WebKey[];
@@ -493,7 +493,7 @@ function DigitalFinancialPage<Row extends { readonly id: string }>({
           {result.isPending && <p role="status">{t('web.loading')}</p>}
           {result.data !== undefined &&
             (result.data.items.length === 0 ? (
-              <Empty title={t(empty)} />
+              <Empty title={empty} />
             ) : (
               <DataTable<Row>
                 caption={t(title)}
