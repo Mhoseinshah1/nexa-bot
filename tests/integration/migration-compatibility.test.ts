@@ -202,7 +202,7 @@ describe('migration compatibility across the rollback window', () => {
 
   it('this release migrates on top of it without stopping the previous release working', async () => {
     for (const entry of incoming) {
-      if (entry.tag === '0418_digital_inventory_owner_permissions') {
+      if (entry.tag === '0419_digital_inventory_owner_permissions') {
         await client.query(`
           INSERT INTO roles (id, tenant_id, key, name, is_system)
           SELECT gen_random_uuid(), tenants.id, role.key, role.key, true

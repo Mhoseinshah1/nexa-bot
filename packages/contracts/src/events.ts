@@ -69,6 +69,7 @@ export const EVENT_TYPES = [
   'BotInstanceRegistered',
   'BotInstanceStatusChanged',
   'SettingChanged',
+  'DigitalCatalogChanged',
   'PermissionDenied',
 
   // Identity — Phase 1. Lifecycle only: a sign-in is not a domain event, it is
@@ -295,6 +296,7 @@ export const AGGREGATE_TYPES = [
   // names the wallet rather than the entry: a consumer cares which customer's money
   // moved, and the entry id is in the payload.
   'Customer',
+  'DigitalCatalog',
   'Order',
   'Payment',
   'Wallet',
@@ -349,6 +351,7 @@ export const AGGREGATE_OWNERSHIP: Readonly<Record<AggregateType, 'TENANT_ROW' | 
   Template: 'SHARED_KEY',
   FeatureFlag: 'SHARED_KEY',
   Customer: 'TENANT_ROW',
+  DigitalCatalog: 'TENANT_ROW',
   Order: 'TENANT_ROW',
   Payment: 'TENANT_ROW',
   Wallet: 'TENANT_ROW',
@@ -385,6 +388,7 @@ export const EVENT_PAYLOAD_SCHEMAS = {
   BotInstanceRegistered: z.object({ username: z.string() }),
   BotInstanceStatusChanged: z.object({ from: z.string(), to: z.string() }),
   SettingChanged: z.object({ key: z.string(), from: z.unknown(), to: z.unknown() }),
+  DigitalCatalogChanged: z.object({ recordId: z.string().uuid() }).strict(),
   PermissionDenied: z.object({ permissionKey: z.string(), reason: z.string() }),
   AdminCreated: z.object({
     username: z.string(),

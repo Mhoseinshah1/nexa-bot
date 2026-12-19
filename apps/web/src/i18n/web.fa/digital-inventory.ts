@@ -1,5 +1,4 @@
 export const WEB_FA_DIGITAL_INVENTORY = {
-  'web.navgroup_virtual_services': 'خدمات مجازی',
   'web.nav_digital_inventory': 'موجودی',
   'web.digital_inventory_title': 'موجودی خدمات مجازی',
   'web.digital_inventory_product': 'محصول',
@@ -8,7 +7,7 @@ export const WEB_FA_DIGITAL_INVENTORY = {
   'web.digital_inventory_no_variants': 'هنوز هیچ گونه‌ای تعریف نشده است.',
   'web.digital_inventory_choose': 'گونه را انتخاب کنید',
   'web.digital_inventory_codes': 'کدهای موجودی',
-  'web.digital_inventory_codes_hint': 'در هر سطر یک کد وارد کنید. حداکثر ۱۰۰ کد.',
+  'web.digital_inventory_codes_hint': 'در هر سطر یک کد وارد کنید. حداکثر 100 کد.',
   'web.digital_inventory_expiry': 'زمان انقضا',
   'web.digital_inventory_preview': 'بررسی کدها',
   'web.digital_inventory_new_count': 'کدهای جدید',
@@ -17,7 +16,6 @@ export const WEB_FA_DIGITAL_INVENTORY = {
   'web.digital_inventory_commit': 'تأیید و ثبت موجودی',
   'web.digital_inventory_success': 'تعداد کدهای ثبت‌شده',
   'web.digital_inventory_invalid': 'کدها یا زمان انقضا معتبر نیستند.',
-  'web.perm_domain_digital': 'خدمات مجازی',
   'web.outbox_event_digital_inventory_revealed': 'نمایش کد موجودی خدمات مجازی',
   'web.outbox_event_digital_inventory_ingested': 'ثبت موجودی خدمات مجازی',
   'web.perm_digital_inventory_view': 'مشاهدهٔ تعداد موجودی خدمات مجازی',

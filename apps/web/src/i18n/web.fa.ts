@@ -7,6 +7,7 @@
  * namespace, and is checked by the same missing-key script.
  */
 
+import { WEB_FA_DIGITAL_CATALOG } from './web.fa/digital-catalog';
 import { WEB_FA_COMMON } from './web.fa/common';
 import { WEB_FA_CUSTOMERS } from './web.fa/customers';
 import { WEB_FA_PAYMENTS_1 } from './web.fa/payments-1';
@@ -40,6 +41,7 @@ import { WEB_FA_DIGITAL_INVENTORY } from './web.fa/digital-inventory';
  */
 export const WEB_FA = {
   ...WEB_FA_COMMON,
+  ...WEB_FA_DIGITAL_CATALOG,
   ...WEB_FA_CUSTOMERS,
   ...WEB_FA_PAYMENTS_1,
   ...WEB_FA_PAYMENTS_2,

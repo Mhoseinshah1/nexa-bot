@@ -1,6 +1,6 @@
 {
-  "id": "3fea2845-d970-4da1-81af-bc3ef1684313",
-  "prevId": "81341b06-68de-4fb4-a5f7-9672f7bf0697",
+  "id": "00be22a7-1ee7-4f02-817b-699db3a57837",
+  "prevId": "f6abd77c-7872-4960-acd9-c74c57a0b072",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -16586,6 +16586,34 @@
         }
       },
       "policies": {
+        "nexa_dp_custody_update": {
+          "name": "nexa_dp_custody_update",
+          "as": "RESTRICTIVE",
+          "for": "UPDATE",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path())",
+          "withCheck": "(SELECT nexa_rls_system_path())"
+        },
+        "nexa_dp_custody_delete": {
+          "name": "nexa_dp_custody_delete",
+          "as": "RESTRICTIVE",
+          "for": "DELETE",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path())"
+        },
+        "nexa_dp_custody_insert": {
+          "name": "nexa_dp_custody_insert",
+          "as": "RESTRICTIVE",
+          "for": "INSERT",
+          "to": [
+            "public"
+          ],
+          "withCheck": "(SELECT nexa_rls_system_path())"
+        },
         "nexa_tenant_isolation": {
           "name": "nexa_tenant_isolation",
           "as": "PERMISSIVE",
@@ -16920,6 +16948,34 @@
       },
       "uniqueConstraints": {},
       "policies": {
+        "nexa_dp_custody_update": {
+          "name": "nexa_dp_custody_update",
+          "as": "RESTRICTIVE",
+          "for": "UPDATE",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path())",
+          "withCheck": "(SELECT nexa_rls_system_path())"
+        },
+        "nexa_dp_custody_delete": {
+          "name": "nexa_dp_custody_delete",
+          "as": "RESTRICTIVE",
+          "for": "DELETE",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path())"
+        },
+        "nexa_dp_custody_insert": {
+          "name": "nexa_dp_custody_insert",
+          "as": "RESTRICTIVE",
+          "for": "INSERT",
+          "to": [
+            "public"
+          ],
+          "withCheck": "(SELECT nexa_rls_system_path())"
+        },
         "nexa_tenant_isolation": {
           "name": "nexa_tenant_isolation",
           "as": "PERMISSIVE",
@@ -17158,6 +17214,34 @@
         }
       },
       "policies": {
+        "nexa_dp_custody_update": {
+          "name": "nexa_dp_custody_update",
+          "as": "RESTRICTIVE",
+          "for": "UPDATE",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path())",
+          "withCheck": "(SELECT nexa_rls_system_path())"
+        },
+        "nexa_dp_custody_delete": {
+          "name": "nexa_dp_custody_delete",
+          "as": "RESTRICTIVE",
+          "for": "DELETE",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path())"
+        },
+        "nexa_dp_custody_insert": {
+          "name": "nexa_dp_custody_insert",
+          "as": "RESTRICTIVE",
+          "for": "INSERT",
+          "to": [
+            "public"
+          ],
+          "withCheck": "(SELECT nexa_rls_system_path())\n      OR (state = 'AVAILABLE' AND hold_version = 0 AND reserved_until IS NULL AND reserved_order_line_id IS NULL)"
+        },
         "nexa_tenant_isolation": {
           "name": "nexa_tenant_isolation",
           "as": "PERMISSIVE",
@@ -17494,6 +17578,34 @@
         }
       },
       "policies": {
+        "nexa_dp_custody_update": {
+          "name": "nexa_dp_custody_update",
+          "as": "RESTRICTIVE",
+          "for": "UPDATE",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path())",
+          "withCheck": "(SELECT nexa_rls_system_path())"
+        },
+        "nexa_dp_custody_delete": {
+          "name": "nexa_dp_custody_delete",
+          "as": "RESTRICTIVE",
+          "for": "DELETE",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path())"
+        },
+        "nexa_dp_custody_insert": {
+          "name": "nexa_dp_custody_insert",
+          "as": "RESTRICTIVE",
+          "for": "INSERT",
+          "to": [
+            "public"
+          ],
+          "withCheck": "(SELECT nexa_rls_system_path())"
+        },
         "nexa_tenant_isolation": {
           "name": "nexa_tenant_isolation",
           "as": "PERMISSIVE",
@@ -17832,6 +17944,25 @@
       },
       "uniqueConstraints": {},
       "policies": {
+        "nexa_dp_custody_update": {
+          "name": "nexa_dp_custody_update",
+          "as": "RESTRICTIVE",
+          "for": "UPDATE",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path())",
+          "withCheck": "(SELECT nexa_rls_system_path())"
+        },
+        "nexa_dp_custody_delete": {
+          "name": "nexa_dp_custody_delete",
+          "as": "RESTRICTIVE",
+          "for": "DELETE",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path())"
+        },
         "nexa_tenant_isolation": {
           "name": "nexa_tenant_isolation",
           "as": "PERMISSIVE",

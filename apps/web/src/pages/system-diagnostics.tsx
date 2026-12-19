@@ -59,6 +59,7 @@ export const OUTBOX_EVENT_LABELS: Readonly<Record<EventType, WebKey>> = {
   BotInstanceRegistered: 'web.outbox_event_bot_instance_registered',
   BotInstanceStatusChanged: 'web.outbox_event_bot_instance_status_changed',
   SettingChanged: 'web.outbox_event_setting_changed',
+  DigitalCatalogChanged: 'web.outbox_event_digital_catalog_changed',
   PermissionDenied: 'web.outbox_event_permission_denied',
   AdminCreated: 'web.outbox_event_admin_created',
   AdminStatusChanged: 'web.outbox_event_admin_status_changed',
@@ -148,6 +149,7 @@ export const OUTBOX_EVENT_LABELS: Readonly<Record<EventType, WebKey>> = {
 };
 
 export const OUTBOX_AGGREGATE_LABELS: Readonly<Record<string, WebKey>> = {
+  DigitalCatalog: 'web.outbox_aggregate_digital_catalog',
   Admin: 'web.outbox_aggregate_admin',
   BotInstance: 'web.outbox_aggregate_bot_instance',
   Broadcast: 'web.outbox_aggregate_broadcast',

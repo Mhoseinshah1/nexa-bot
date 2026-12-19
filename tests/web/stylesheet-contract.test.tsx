@@ -98,6 +98,7 @@ describe('the split stylesheet', () => {
       './styles/pages/demo-bot.css',
       './styles/pages/hosting.css',
       './styles/pages/data-export.css',
+      './styles/pages/digital-catalog.css',
       './styles/pages/reseller.css',
       './styles/print.css',
     ]);
@@ -105,6 +106,8 @@ describe('the split stylesheet', () => {
     // The token sets and the kit arrived: one rule from each end of the chain.
     expect(block(":root[data-theme='light']")).toMatch(/--bg-0:/);
     expect(block('.btn')).toMatch(/border-radius/);
+    expect(block('.digital-editor-fields')).toMatch(/min-inline-size:\s*0/);
+    expect(block('.digital-editor-group')).toMatch(/border-color|border:/);
   });
 });
 

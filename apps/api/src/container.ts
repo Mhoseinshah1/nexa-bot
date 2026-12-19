@@ -515,6 +515,8 @@ import { DrizzleLegacyMoneyHistoryReader } from './modules/platform/legacy-histo
 import { LegacyTrialEligibilityService } from './modules/commerce/trials/application/legacy-trial-eligibility.service.js';
 import { DrizzleLegacyTrialEligibilityRepository } from './modules/commerce/trials/infrastructure/drizzle-legacy-trial-eligibility.repository.js';
 import { DrizzleLegacyProductShapeRepository } from './modules/commerce/catalog/infrastructure/drizzle-legacy-product-shape.repository.js';
+import { DigitalCatalogService } from './modules/commerce/digital-catalog/application/digital-catalog.service.js';
+import { DrizzleDigitalCatalogRepository } from './modules/commerce/digital-catalog/infrastructure/drizzle-digital-catalog.repository.js';
 import { ProductCategoryService } from './modules/commerce/catalog/application/product-category.service.js';
 import { ServiceAddonService } from './modules/commerce/catalog/application/addon.service.js';
 import { CommercialActionService } from './modules/commerce/commercial/application/commercial-action.service.js';
@@ -1604,6 +1606,7 @@ export interface Container {
    */
   readonly legacyCutover: LegacyCutoverService;
   readonly productCategories: ProductCategoryService;
+  readonly digitalCatalog: DigitalCatalogService;
   readonly serviceAddons: ServiceAddonService;
   /** Discount rules, as an operator manages them (WP8). */
   readonly discounts: DiscountAdminService;
@@ -3413,6 +3416,20 @@ export function createContainer(
     sessions,
     idempotency,
     scopeActivity: tenants,
+    clock,
+    ids,
+  });
+
+  const digitalCatalog = new DigitalCatalogService({
+    repository: new DrizzleDigitalCatalogRepository(database.db),
+    guard,
+    audit,
+    outbox,
+    opsLog,
+    sessions,
+    scopeActivity: tenants,
+    uow,
+    idempotency,
     clock,
     ids,
   });
@@ -10919,6 +10936,7 @@ export function createContainer(
     legacyMaterializeHistory,
     legacyMoneyHistory,
     productCategories: productCategoryService,
+    digitalCatalog,
     serviceAddons: serviceAddonService,
     discounts: discountAdminService,
     cashbackRules: cashbackRuleAdminService,
