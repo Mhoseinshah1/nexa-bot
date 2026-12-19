@@ -293,6 +293,9 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   // tenant's own (those are written bound to it, under RLS).
   'reason: tenant archive: bind a hosted tenant for export',
   'reason: tenant archive: create the restored tenant and its register',
+  // The app role cannot write the two reserved digital tables. Restore uses the
+  // system role only for allowlisted inserts after checking every row's tenant.
+  'reason: tenant archive: copy reserved digital rows',
   'reason: tenant archive: global key collisions before restore',
   // Phase 6B, replace (ADR-0039 § 4, § 10): restoring a hosted archive over the SAME hosted
   // bot. Installation work on a hosted tenant's rows: the dry run reads the bot it writes over
