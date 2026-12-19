@@ -260,9 +260,12 @@ describe('digital inventory against application-role RLS', () => {
     expect(JSON.stringify(reveals.rows)).not.toContain(SAMPLE);
     expect(JSON.stringify(reveals.rows)).not.toContain(key);
     const events = await db.execute(sql`
-      SELECT payload FROM outbox_messages WHERE event_type = 'DigitalInventoryRevealed'
+      SELECT payload, aggregate_id FROM outbox_messages WHERE event_type = 'DigitalInventoryRevealed'
     `);
     expect(events.rows).toHaveLength(10);
+    expect(new Set(events.rows.map((row) => row['aggregate_id']))).toEqual(
+      new Set([`${SEED_IDS.tenantA}:${allocationId}`]),
+    );
     expect(
       events.rows.every(
         (row) => JSON.stringify(row['payload']) === JSON.stringify({ allocationId }),

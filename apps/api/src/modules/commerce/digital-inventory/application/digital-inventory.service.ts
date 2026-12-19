@@ -184,7 +184,7 @@ export class DigitalInventoryService {
         await this.deps.outbox.write(tx, actor, {
           eventType: 'DigitalInventoryIngested',
           aggregateType: 'DigitalVariant',
-          aggregateId: draft.variantId,
+          aggregateId: tenantAggregateId(tenantId, draft.variantId),
           payload: { variantId: draft.variantId, count: result.insertedCount },
         });
         await rememberOnce(
@@ -301,7 +301,7 @@ export class DigitalInventoryService {
       await this.deps.outbox.write(tx, actor, {
         eventType: 'DigitalInventoryRevealed',
         aggregateType: 'DigitalAllocation',
-        aggregateId: allocationId,
+        aggregateId: tenantAggregateId(tenantId, allocationId),
         payload: { allocationId },
       });
       return { code };
@@ -342,6 +342,11 @@ function cipherContext(tenantId: string, entityId: string) {
 
 function parseSecret(raw: string): EncryptedSecret {
   return z.object({ keyId: z.string(), ciphertext: z.string() }).parse(JSON.parse(raw));
+}
+
+// Inventory entity IDs are only unique within a tenant; outbox sequence keys are global.
+function tenantAggregateId(tenantId: string, entityId: string): string {
+  return `${tenantId}:${entityId}`;
 }
 
 function cacheKey(tenantId: string, previewId: string): string {
