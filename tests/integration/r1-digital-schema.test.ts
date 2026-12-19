@@ -184,6 +184,89 @@ describe('R1 digital schema', () => {
       );
     }));
 
+  it('keeps inventory custody and audit protections after rollback reapplies blanket DML grants', () =>
+    withTenants(async (a) => {
+      const [line, item, allocation, audit] = Array.from({ length: 4 }, () => randomUUID());
+      await db.query(insertLine, [a.tenantId, line, a.digital, a.variant, a.bot]);
+      await db.query(
+        `INSERT INTO dp_inventory_items
+           (tenant_id, id, variant_id, state, code_ciphertext, code_key_id, created_at)
+         VALUES ($1, $2, $3, 'ALLOCATED', 'fixture', 'fixture', now())`,
+        [a.tenantId, item, a.variant],
+      );
+      await db.query(
+        `INSERT INTO dp_allocations
+           (tenant_id, id, order_line_id, item_id, variant_id, seq, reason, created_at)
+         VALUES ($1, $2, $3, $4, $5, 1, 'SALE', now())`,
+        [a.tenantId, allocation, line, item, a.variant],
+      );
+      await db.query(
+        'INSERT INTO dp_inventory_deliveries (tenant_id, allocation_id, delivered_at) VALUES ($1, $2, now())',
+        [a.tenantId, allocation],
+      );
+      await db.query(
+        `INSERT INTO dp_reveal_audits (tenant_id, id, customer_id, allocation_id, request_key, viewed_at)
+         VALUES ($1, $2, $3, $4, 'fixture', now())`,
+        [a.tenantId, audit, a.customer, allocation],
+      );
+      // The exact blanket grant present in R0's grant-restore block. Its binary
+      // does not know these later inventory tables or their column ACLs.
+      await db.query(
+        'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO nexa_app, nexa_system',
+      );
+      await db.query('SET LOCAL ROLE nexa_app');
+      await db.query("SELECT set_config('app.current_tenant_id', $1, true)", [a.tenantId]);
+
+      await reject(
+        `INSERT INTO dp_inventory_items
+         (tenant_id, id, variant_id, state, code_ciphertext, code_key_id, created_at)
+         VALUES ($1, $2, $3, 'ALLOCATED', 'fixture', 'fixture', now())`,
+        [a.tenantId, randomUUID(), a.variant],
+        '42501',
+      );
+      await reject(
+        `INSERT INTO dp_inventory_items
+         (tenant_id, id, variant_id, hold_version, code_ciphertext, code_key_id, created_at)
+         VALUES ($1, $2, $3, 1, 'fixture', 'fixture', now())`,
+        [a.tenantId, randomUUID(), a.variant],
+        '42501',
+      );
+      const available = await db.query(
+        `INSERT INTO dp_inventory_items
+         (tenant_id, id, variant_id, code_ciphertext, code_key_id, created_at)
+         VALUES ($1, $2, $3, 'fixture', 'fixture', now()) RETURNING state`,
+        [a.tenantId, randomUUID(), a.variant],
+      );
+      expect(available.rows).toEqual([{ state: 'AVAILABLE' }]);
+      await reject(insertLine, [a.tenantId, randomUUID(), a.digital, a.variant, a.bot], '42501');
+      await reject(
+        'INSERT INTO dp_inventory_deliveries (tenant_id, allocation_id, delivered_at) VALUES ($1, $2, now())',
+        [a.tenantId, allocation],
+        '42501',
+      );
+      for (const [statement, id] of [
+        ["UPDATE dp_inventory_items SET state = 'REMOVED' WHERE id = $1", item],
+        ['UPDATE dp_order_lines SET quantity = 2 WHERE id = $1', line],
+        ['UPDATE dp_allocations SET seq = 2 WHERE id = $1', allocation],
+        ['DELETE FROM dp_inventory_deliveries WHERE allocation_id = $1', allocation],
+        ['DELETE FROM dp_reveal_audits WHERE id = $1', audit],
+      ] as const) {
+        expect((await db.query(statement, [id])).rowCount).toBe(0);
+      }
+
+      // Archive custody still holds: an explicitly scoped system role can lock and update.
+      await db.query('SET LOCAL ROLE nexa_system');
+      await db.query("SELECT set_config('app.system_reason', 'test-tenant-archive', true)");
+      expect(
+        (await db.query('SELECT id FROM dp_inventory_items WHERE id = $1 FOR UPDATE', [item]))
+          .rowCount,
+      ).toBe(1);
+      expect(
+        (await db.query('UPDATE dp_reveal_audits SET viewed_at = now() WHERE id = $1', [audit]))
+          .rowCount,
+      ).toBe(1);
+    }));
+
   it('defaults digital payment methods off and refuses another attempt on an unresolved refund', () =>
     withTenants(async (a, b) => {
       const gateway = await db.query(

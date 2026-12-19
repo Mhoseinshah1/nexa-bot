@@ -23,8 +23,10 @@ import {
   requireTenantId,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
+  recordMutationDenial,
   runAuthorizedMutation,
   type AuthorizedMutationDeps,
+  type MutationDenial,
 } from '../../../platform/access/application/authorized-mutation.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
@@ -37,6 +39,7 @@ import type { InventoryRepository } from './ports.js';
 const PREVIEW_TTL_SECONDS = 10 * 60;
 const REVEALS_PER_MINUTE = 10;
 const INTAKE_ACTION = 'digital.inventory.ingest';
+const INTAKE_ENTITY = 'DigitalInventoryIntake';
 const REVEAL_ACTION = 'digital_inventory.reveal';
 const sealedPreview = digitalInventoryPreviewSchema.extend({
   actorId: z.uuid(),
@@ -79,8 +82,11 @@ export class DigitalInventoryService {
     input: PreviewInput,
   ): Promise<DigitalInventoryPreview> {
     const tenantId = requireTenantId(scope);
-    await this.deps.guard.check(scope, actor, 'digital.inventory.ingest');
-    refuseImpersonatedSecretWrite(actor, 'digital_inventory.code');
+    await this.assertIntakePermission(scope, actor, {
+      action: INTAKE_ACTION,
+      entityType: INTAKE_ENTITY,
+      entityId: null,
+    });
     const actorId = adminId(actor);
     validateInput(input, this.deps.clock.now());
     const fresh = await this.deps.uow.runSnapshot(scope, (tx) => this.unseen(tenantId, input, tx));
@@ -109,8 +115,8 @@ export class DigitalInventoryService {
     typedCount: number,
   ): Promise<DigitalInventoryReceipt> {
     const tenantId = requireTenantId(scope);
-    await this.deps.guard.check(scope, actor, 'digital.inventory.ingest');
-    refuseImpersonatedSecretWrite(actor, 'digital_inventory.code');
+    const denial = { action: INTAKE_ACTION, entityType: INTAKE_ENTITY, entityId: previewId };
+    await this.assertIntakePermission(scope, actor, denial);
     const actorId = adminId(actor);
     // Redis is a bounded, encrypted scratchpad. Never call it inside the database transaction.
     const raw = await this.deps.cache.get(cacheKey(tenantId, previewId));
@@ -122,8 +128,9 @@ export class DigitalInventoryService {
       scope,
       actor,
       'digital.inventory.ingest',
-      { action: INTAKE_ACTION, entityType: 'DigitalInventoryIntake', entityId: previewId },
+      denial,
       async (tx) => {
+        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw intakeConflict();
         await this.deps.repository.lock(tx, `digital-intake-request:${tenantId}:${previewId}`);
         const replay = await this.deps.idempotency.find<DigitalInventoryReceipt>(
           scope,
@@ -133,7 +140,6 @@ export class DigitalInventoryService {
           tx,
         );
         if (replay !== null) return replay.result;
-        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw intakeConflict();
         if (raw === null) throw intakeConflict();
 
         const draft = sealedPreview.parse(
@@ -173,7 +179,7 @@ export class DigitalInventoryService {
           actor,
           {
             action: INTAKE_ACTION,
-            entityType: 'DigitalInventoryIntake',
+            entityType: INTAKE_ENTITY,
             entityId: previewId,
             before: null,
             after: { variantId: draft.variantId, count: result.insertedCount },
@@ -308,6 +314,27 @@ export class DigitalInventoryService {
     });
     if (result === null) throw revealNotFound();
     return result;
+  }
+
+  private async assertIntakePermission(
+    scope: TenantContext,
+    actor: ActorContext,
+    denial: MutationDenial,
+  ): Promise<void> {
+    try {
+      await this.deps.guard.check(scope, actor, 'digital.inventory.ingest');
+      refuseImpersonatedSecretWrite(actor, 'digital_inventory.code');
+    } catch (error) {
+      await recordMutationDenial(
+        this.deps,
+        scope,
+        actor,
+        'digital.inventory.ingest',
+        denial,
+        error,
+      );
+      throw error;
+    }
   }
 
   private async unseen(

@@ -4,7 +4,7 @@ import {
   DIGITAL_VARIANT_STATES,
   SALES_CHANNELS,
 } from '@nexa/contracts';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import {
   bigint,
   boolean,
@@ -33,6 +33,38 @@ function tenantPolicy() {
     using: sql.raw(TENANT_POLICY_PREDICATE),
     withCheck: sql.raw(TENANT_POLICY_PREDICATE),
   });
+}
+
+/**
+ * The old binary may restore blanket grants during rollback. These command
+ * policies enforce custody independently of ACLs while allowing archive restore
+ * through its explicit tenant-verified system role.
+ */
+function custodyPolicies(insertCheck: SQL | null = sql`(SELECT nexa_rls_system_path())`) {
+  const system = sql`(SELECT nexa_rls_system_path())`;
+  const policies = [
+    pgPolicy('nexa_dp_custody_update', {
+      as: 'restrictive',
+      for: 'update',
+      using: system,
+      withCheck: system,
+    }),
+    pgPolicy('nexa_dp_custody_delete', {
+      as: 'restrictive',
+      for: 'delete',
+      using: system,
+    }),
+  ];
+  if (insertCheck !== null) {
+    policies.push(
+      pgPolicy('nexa_dp_custody_insert', {
+        as: 'restrictive',
+        for: 'insert',
+        withCheck: insertCheck,
+      }),
+    );
+  }
+  return policies;
 }
 
 function tenantId() {
@@ -277,6 +309,7 @@ export const dpOrderLines = pgTable(
     AND (inputs_ciphertext IS NULL) = (inputs_key_id IS NULL)
     AND terms_text_hash ~ '^[a-f0-9]{64}$' AND jsonb_typeof(public_identifiers) = 'object'`,
     ),
+    ...custodyPolicies(),
     tenantPolicy(),
   ],
 ).enableRLS();
@@ -325,6 +358,8 @@ export const dpInventoryItems = pgTable(
     ((state = 'RESERVED' AND num_nonnulls(reserved_until, reserved_order_line_id) = 2)
       OR (state <> 'RESERVED' AND num_nonnulls(reserved_until, reserved_order_line_id) = 0))`,
     ),
+    ...custodyPolicies(sql`(SELECT nexa_rls_system_path())
+      OR (state = 'AVAILABLE' AND hold_version = 0 AND reserved_until IS NULL AND reserved_order_line_id IS NULL)`),
     tenantPolicy(),
   ],
 ).enableRLS();
@@ -362,6 +397,7 @@ export const dpAllocations = pgTable(
       sql`seq >= 1 AND
       ((reason = 'SALE' AND claim_id IS NULL) OR (reason = 'REPLACEMENT' AND claim_id IS NOT NULL))`,
     ),
+    ...custodyPolicies(),
     tenantPolicy(),
   ],
 ).enableRLS();
@@ -381,6 +417,7 @@ export const dpInventoryDeliveries = pgTable(
       columns: [table.tenantId, table.allocationId],
       foreignColumns: [dpAllocations.tenantId, dpAllocations.id],
     }),
+    ...custodyPolicies(),
     tenantPolicy(),
   ],
 ).enableRLS();
@@ -413,6 +450,7 @@ export const dpRevealAudits = pgTable(
       columns: [table.tenantId, table.allocationId],
       foreignColumns: [dpAllocations.tenantId, dpAllocations.id],
     }),
+    ...custodyPolicies(null),
     tenantPolicy(),
   ],
 ).enableRLS();

@@ -141,6 +141,10 @@ describe('digital inventory against application-role RLS', () => {
     const a = await preview([SAMPLE, SAMPLE]);
     const b = await preview([SAMPLE]);
     expect(a).toMatchObject({ newCount: 1, duplicateCount: 1 });
+    expect(
+      (await post('/confirm', { previewId: a.previewId, typedCount: 1 }, limitedCookie)).statusCode,
+    ).toBe(403);
+
     expect((await post('/confirm', { previewId: a.previewId, typedCount: 2 })).statusCode).toBe(
       409,
     );
@@ -164,6 +168,7 @@ describe('digital inventory against application-role RLS', () => {
       (SELECT jsonb_agg(payload) FROM outbox_messages WHERE event_type = 'DigitalInventoryIngested') AS outbox,
       (SELECT jsonb_agg(to_jsonb(i)) FROM request_idempotency i) AS replay`);
     expect(JSON.stringify(traces.rows)).not.toContain(SAMPLE);
+    expect(JSON.stringify(traces.rows)).toContain('DENIED');
     expect(JSON.stringify(traces.rows)).not.toContain(items.rows[0]?.['code_ciphertext']);
   });
 
