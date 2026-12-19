@@ -506,6 +506,10 @@ export const PERMISSIONS = [
   p('campaigns.view', 'View campaigns, their preview and their results', 'LOW'),
   p('campaigns.manage', 'Create, schedule, pause, resume or cancel a campaign', 'HIGH'),
 
+  // Inventory counts are a tenant's commercial data. Intake adds custody over redeemable stock.
+  p('digital.inventory.view', 'View digital inventory stock counts', 'MEDIUM'),
+  p('digital.inventory.ingest', 'Preview and intake digital inventory stock', 'HIGH'),
+
   /*
    * R10 D4, gift cards (wallet top-up codes). Four keys, because the blast radii differ:
    * VIEW reads the batches, their face value and how many codes were redeemed — MEDIUM, so
@@ -1220,6 +1224,7 @@ export const PERMISSION_REQUIRES: Readonly<Partial<Record<PermissionKey, Permiss
    * R10 D4. Every gift-card command is taken FROM the batch list, which `gift_cards.view`
    * reads, and answers with the batch as it now stands.
    */
+  'digital.inventory.ingest': 'digital.inventory.view',
   'gift_cards.create': 'gift_cards.view',
   'gift_cards.export': 'gift_cards.view',
   'gift_cards.disable': 'gift_cards.view',

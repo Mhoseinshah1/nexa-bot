@@ -245,6 +245,7 @@ export const EVENT_TYPES = [
   // batch disabled. Ids, counts and amounts only — never a code, which exists in plaintext
   // nowhere but the sealed export.
   'GiftCardBatchCreated',
+  'DigitalInventoryIngested',
   'GiftCardRedeemed',
   'GiftCardBatchDisabled',
   // Round 10, D1: a customer switched automatic renewal on or off for a service (or a
@@ -318,6 +319,7 @@ export const AGGREGATE_TYPES = [
   'LegacyImportMapRow',
   // R10 D4: one batch of gift cards.
   'GiftCardBatch',
+  'DigitalVariant',
   // PR-2: one customer's reseller request, and its conversation.
   'ResellerRequest',
 ] as const;
@@ -362,6 +364,7 @@ export const AGGREGATE_OWNERSHIP: Readonly<Record<AggregateType, 'TENANT_ROW' | 
   Incident: 'TENANT_ROW',
   LegacyImportMapRow: 'TENANT_ROW',
   GiftCardBatch: 'TENANT_ROW',
+  DigitalVariant: 'TENANT_ROW',
   ResellerRequest: 'TENANT_ROW',
 };
 
@@ -887,6 +890,7 @@ export const EVENT_PAYLOAD_SCHEMAS = {
    * R10 D4. Aggregate is the BATCH. `expiresAt` is ISO-8601 UTC; the code values are absent
    * by design — the payload is relayed and logged, and a code is a bearer instrument.
    */
+  DigitalInventoryIngested: z.object({ variantId: z.uuid(), count: z.number().int().positive() }),
   GiftCardBatchCreated: z.object({
     batchId: z.string(),
     count: z.number().int().positive(),
