@@ -56,7 +56,6 @@ export const WEB_FA_DIGITAL_PAYMENTS = {
   'web.digital_payment_close': 'بستن',
   'web.digital_payment_edit': 'ویرایش',
   'web.digital_payment_cancel': 'انصراف',
-  'web.digital_payment_denied': 'دسترسی به این صفحه مجاز نیست.',
   'web.digital_payment_empty': 'پرداخت دیجیتالی ثبت نشده است.',
   'web.digital_receipt_empty': 'رسید دیجیتالی ثبت نشده است.',
   'web.digital_payment_previous_page': 'صفحهٔ قبل',

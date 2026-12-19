@@ -38,9 +38,11 @@ import {
   Ltr,
   PageHead,
   Select,
+  StateSwitch,
 } from '../ui/kit';
 import { CopyIdButton } from '../ui/record-ref';
 import { useUnsavedChanges } from '../ui/unsaved';
+import { mayRequest } from '../view-state';
 import { messageFor } from './settings';
 
 const channels: Readonly<Record<SalesChannel, WebKey>> = {
@@ -92,9 +94,7 @@ export function DigitalPaymentSettingsPage({
   return (
     <>
       <PageHead title={t('web.digital_payment_settings')} />
-      {denied ? (
-        <Empty variant="denied" title={t('web.digital_payment_denied')} />
-      ) : (
+      {mayRequest(result, denied) && (
         <>
           <Banner slim>{t('web.digital_payment_policy_preview')}</Banner>
           <Field label={t('web.digital_payment_channel')} htmlFor="digital-payment-channel">
@@ -114,13 +114,15 @@ export function DigitalPaymentSettingsPage({
               ))}
             </Select>
           </Field>
+        </>
+      )}
+      <StateSwitch query={result} denied={denied}>
+        <>
           {saved !== null && (
             <Banner tone={saved ? 'ok' : 'info'} role="status">
               {t(saved ? 'web.saved' : 'web.digital_payment_unchanged')}
             </Banner>
           )}
-          {result.isError && <ErrorBanner error={result.error} />}
-          {result.isPending && <p role="status">{t('web.loading')}</p>}
           {result.data !== undefined && (
             <Card
               title={t('web.digital_payment_policy_version')}
@@ -152,7 +154,7 @@ export function DigitalPaymentSettingsPage({
               <DigitalSettingsDetails route={selected} onClose={() => setEditing(null)} />
             ))}
         </>
-      )}
+      </StateSwitch>
     </>
   );
 }
@@ -485,48 +487,44 @@ function DigitalFinancialPage<Row extends { readonly id: string }>({
   return (
     <>
       <PageHead title={t(title)} />
-      {denied ? (
-        <Empty variant="denied" title={t('web.digital_payment_denied')} />
-      ) : (
-        <>
-          {result.isError && <ErrorBanner error={result.error} />}
-          {result.isPending && <p role="status">{t('web.loading')}</p>}
-          {result.data !== undefined &&
-            (result.data.items.length === 0 ? (
-              <Empty title={empty} />
-            ) : (
-              <DataTable<Row>
-                caption={t(title)}
-                rows={result.data.items}
-                rowKey={(row) => row.id}
-                columns={columns.map((column, index) => ({
-                  key: column,
-                  header: t(column),
-                  render: (row) => cells(row)[index],
-                }))}
-              />
-            ))}
-          {(history.length > 0 || next !== null) && (
-            <div className="form-actions">
-              <Button
-                variant="default"
-                disabled={history.length === 0}
-                onClick={() => setHistory(history.slice(0, -1))}
-              >
-                {t('web.digital_payment_previous_page')}
-              </Button>
-              <Button
-                variant="default"
-                disabled={next === null}
-                onClick={() => {
-                  if (next !== null) setHistory([...history, next]);
-                }}
-              >
-                {t('web.digital_payment_next_page')}
-              </Button>
-            </div>
-          )}
-        </>
+      <StateSwitch
+        query={result}
+        denied={denied}
+        isEmpty={result.data?.items.length === 0}
+        empty={<Empty title={empty} />}
+      >
+        {result.data !== undefined && (
+          <DataTable<Row>
+            caption={t(title)}
+            rows={result.data.items}
+            rowKey={(row) => row.id}
+            columns={columns.map((column, index) => ({
+              key: column,
+              header: t(column),
+              render: (row) => cells(row)[index],
+            }))}
+          />
+        )}
+      </StateSwitch>
+      {mayRequest(result, denied) && (history.length > 0 || next !== null) && (
+        <div className="form-actions">
+          <Button
+            variant="default"
+            disabled={history.length === 0}
+            onClick={() => setHistory(history.slice(0, -1))}
+          >
+            {t('web.digital_payment_previous_page')}
+          </Button>
+          <Button
+            variant="default"
+            disabled={next === null}
+            onClick={() => {
+              if (next !== null) setHistory([...history, next]);
+            }}
+          >
+            {t('web.digital_payment_next_page')}
+          </Button>
+        </div>
       )}
     </>
   );

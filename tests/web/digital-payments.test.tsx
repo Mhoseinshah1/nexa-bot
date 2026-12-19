@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { API_PREFIX, DIGITAL_PAYMENT_ROUTES, type DigitalRouteList } from '@nexa/contracts';
 import { t } from '../../apps/web/src/i18n/web.fa';
@@ -176,6 +177,31 @@ describe('digital payment admin', () => {
     );
   });
 
+  it('keeps stale settings and offers retry on a transient error, then hides them on refusal', async () => {
+    const url = DIGITAL_PAYMENT_ROUTES.settings;
+    const tableName = t('web.digital_payment_settings');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    stubApi([{ url, body: bot }]);
+    render(
+      <QueryClientProvider client={client}>
+        <DigitalPaymentSettingsPage denied={false} mayEdit />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('table', { name: tableName })).toBeVisible();
+
+    stubApi([{ url, status: 503, body: {} }]);
+    await act(() => client.invalidateQueries({ queryKey: ['digital-payment-routes'] }));
+    expect(await screen.findByText(t('web.refresh_failed'))).toBeVisible();
+    expect(screen.getByRole('table', { name: tableName })).toBeVisible();
+
+    stubApi([{ url, status: 403, body: {} }]);
+    fireEvent.click(screen.getByRole('button', { name: t('web.retry') }));
+    expect(await screen.findByText(t('web.no_permission'))).toBeVisible();
+    expect(screen.queryByRole('table', { name: tableName })).toBeNull();
+    expect(screen.queryByLabelText(t('web.digital_payment_channel'))).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.retry') })).toBeNull();
+  });
+
   it('does not request financial projections or route configuration when the page is denied', () => {
     const api = stubApi([]);
     renderPage(
@@ -185,7 +211,7 @@ describe('digital payment admin', () => {
         <DigitalReceiptRecordsPage denied />
       </>,
     );
-    expect(screen.getAllByText(t('web.digital_payment_denied'))).toHaveLength(3);
+    expect(screen.getAllByText(t('web.no_permission'))).toHaveLength(3);
     expect(api.calls).toEqual([]);
   });
 });
