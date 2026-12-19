@@ -194,21 +194,45 @@ describe('R1 digital schema', () => {
       );
       expect(gateway.rows).toEqual([{ enabled: false }]);
 
-      const [digitalRefund, vpnRefund] = [randomUUID(), randomUUID()];
-      for (const [refund, payment, order] of [
-        [digitalRefund, a.digitalPayment, a.digital],
-        [vpnRefund, a.vpnPayment, a.vpn],
+      const digitalRefund = randomUUID();
+      const vpnRefund = randomUUID();
+      const wrongOrderRefund = randomUUID();
+      const missingOrderRefund = randomUUID();
+      const otherTenantOrderRefund = randomUUID();
+      const wrongCustomerRefund = randomUUID();
+      for (const [refund, payment, order, customer] of [
+        [digitalRefund, a.digitalPayment, a.digital, a.customer],
+        [vpnRefund, a.vpnPayment, a.vpn, a.customer],
+        [wrongOrderRefund, a.digitalPayment, a.vpn, a.customer],
+        [missingOrderRefund, a.digitalPayment, null, a.customer],
+        [otherTenantOrderRefund, a.digitalPayment, b.digital, a.customer],
+        [wrongCustomerRefund, a.digitalPayment, a.digital, b.customer],
       ]) {
         await db.query(
           `INSERT INTO refunds (id, tenant_id, customer_id, payment_id, order_id, channel, amount, currency, reason)
            VALUES ($1, $2, $3, $4, $5, 'EXTERNAL_MANUAL', 50, 'IRT', 'Fixture only')`,
-          [refund, a.tenantId, a.customer, payment, order],
+          [refund, a.tenantId, customer, payment, order],
         );
       }
       const newAttempt = `INSERT INTO refund_provider_attempts (tenant_id, refund_id, n, attempt_key)
         VALUES ($1, $2, $3, $2::uuid::text || '-' || $3::integer)`;
       const domainCheck = 'refund_provider_attempts_digital_payment_check';
-      await reject(newAttempt, [a.tenantId, vpnRefund, 1], '23514', domainCheck);
+      await reject(newAttempt, [a.tenantId, digitalRefund, 1], '23514', domainCheck);
+      await db.query(
+        `UPDATE payments
+         SET state = 'CONFIRMED', confirmed_at = now(), evidence_kind = 'OPERATOR_REVIEW'
+         WHERE tenant_id = $1 AND id IN ($2, $3)`,
+        [a.tenantId, a.digitalPayment, a.vpnPayment],
+      );
+      for (const refund of [
+        vpnRefund,
+        wrongOrderRefund,
+        missingOrderRefund,
+        otherTenantOrderRefund,
+        wrongCustomerRefund,
+      ]) {
+        await reject(newAttempt, [a.tenantId, refund, 1], '23514', domainCheck);
+      }
       await reject(newAttempt, [b.tenantId, digitalRefund, 1], '23514', domainCheck);
       await db.query(newAttempt, [a.tenantId, digitalRefund, 1]);
       await db.query(

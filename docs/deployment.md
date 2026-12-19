@@ -1329,8 +1329,12 @@ For rollback during the schema-only window, return the application to v1.10.0
 and keep the expanded database. Check that the v1.10.0 migration journal is
 still an exact prefix, then verify VPN order reads and writes. The v1.10.0 tenant
 archive code has no classification for the R1 tables. Pause tenant archive
-export and restore while rolled back, and resume with the R1-aware version.
-Preserve existing backups and the R1 tables.
+export and restore while rolled back. Also pause full database Recovery restore
+and cutover, migration runs that reapply database grants, and secret key rewrap
+and retirement. R0 can accept a newer migration journal during Recovery, then
+reapply broader application grants. Its secret registry omits the R1 ciphertext
+fields. Resume those operations with the R1-aware version. Preserve existing
+backups and the R1 tables.
 
 ### The host assets move with the release
 
