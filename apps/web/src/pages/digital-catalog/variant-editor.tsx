@@ -1,0 +1,364 @@
+import { useState } from 'react';
+import { CURRENCY_CODES, type CurrencyCode } from '@nexa/contracts';
+import { t, type WebKey } from '../../i18n/web.fa';
+import { Banner, Badge, Button, ConfirmDialog } from '../../ui/kit';
+import {
+  CatalogDateTime,
+  ChoiceInput,
+  optional,
+  optionalChoice,
+  Text,
+  TitleFields,
+} from './controls';
+import {
+  Editor,
+  type CatalogChange,
+  type EditorBase,
+  type FormRow,
+  type ProductRow,
+  type VariantRow,
+} from './editor';
+
+type Plan = VariantRow['fulfillmentPlan'];
+type Status = VariantRow['status'];
+type StatusChange = Extract<CatalogChange, { action: 'SET_VARIANT_STATUS' }>;
+
+const statusLabels = {
+  DRAFT: 'web.digital_status_draft',
+  PUBLISHED: 'web.digital_status_published',
+  UNPUBLISHED: 'web.digital_status_unpublished',
+  ARCHIVED: 'web.digital_status_archived',
+} satisfies Record<Status, WebKey>;
+
+const statusActions = {
+  PUBLISHED: 'web.digital_publish',
+  UNPUBLISHED: 'web.digital_unpublish',
+  ARCHIVED: 'web.digital_archive',
+} satisfies Record<StatusChange['status'], WebKey>;
+
+const planLabels = {
+  INVENTORY: 'web.digital_plan_inventory',
+  MANUAL: 'web.digital_plan_manual',
+  INVENTORY_THEN_MANUAL: 'web.digital_plan_hybrid',
+} satisfies Record<Plan['strategy'], WebKey>;
+
+const revealLabels = {
+  ALLOCATION: 'web.digital_reveal_allocation',
+  COMPLETION: 'web.digital_reveal_completion',
+} satisfies Record<Plan['revealAfter'], WebKey>;
+
+const currencyChoices = CURRENCY_CODES.map((value) => ({ value, label: value }));
+
+function variantInput(row: VariantRow | null) {
+  const plan = row?.fulfillmentPlan;
+  const manual = plan?.steps.find((step) => step.kind === 'MANUAL_ACTION');
+  return {
+    titleFa: row?.titleFa ?? '',
+    titleEn: row?.titleEn ?? null,
+    productId: row?.productId ?? '',
+    denomination: row?.denomination ?? '',
+    duration: String(row?.durationDays ?? ''),
+    region: row?.region ?? '',
+    minimum: String(row?.minQuantity ?? 1),
+    maximum: String(row?.maxQuantity ?? 1),
+    amount: row?.price.amountMinor ?? '',
+    currency: row?.price.currency ?? ('IRT' as CurrencyCode),
+    stars: row?.fixedStars ?? '',
+    cost: row?.cost?.amountMinor ?? '',
+    costCurrency: row?.cost?.currency ?? ('IRT' as CurrencyCode),
+    form: row?.form === null || row?.form === undefined ? '' : formKey(row.form),
+    starts: row?.availability.startsAt?.slice(0, 16) ?? '',
+    ends: row?.availability.endsAt?.slice(0, 16) ?? '',
+    limit: String(row?.purchaseLimits.perCustomer ?? ''),
+    terms: row?.policy.termsFa ?? '',
+    warranty: String(row?.policy.warrantyDays ?? ''),
+    strategy: plan?.strategy ?? ('INVENTORY' as Plan['strategy']),
+    reveal: plan?.revealAfter ?? ('COMPLETION' as Plan['revealAfter']),
+    instructions: manual?.kind === 'MANUAL_ACTION' ? manual.instructionsFa : '',
+  };
+}
+
+function formKey(ref: { id: string; version: number }): string {
+  return `${ref.id}/${ref.version}`;
+}
+
+export function formTitle(form: FormRow): string {
+  return `${form.fields[0]?.titleFa ?? form.id} · ${versionTitle(form.version)}`;
+}
+
+function versionTitle(version: number): string {
+  return t('web.digital_version').replace('{version}', String(version));
+}
+
+function formRef(key: string) {
+  if (key === '') return null;
+  const [id = '', version] = key.split('/');
+  return { id, version: Number(version) };
+}
+
+function numberOrNull(value: string) {
+  return value === '' ? null : Number(value);
+}
+
+function timeOrNull(value: string) {
+  // The field explicitly displays UTC and supplies minutes without a zone.
+  return value === '' ? null : `${value}:00.000Z`;
+}
+
+function fulfillment(input: ReturnType<typeof variantInput>): Plan {
+  const allocation = { kind: 'ALLOCATE_INVENTORY' } as const;
+  const manual = { kind: 'MANUAL_ACTION', instructionsFa: input.instructions } as const;
+  switch (input.strategy) {
+    case 'INVENTORY':
+      return { strategy: input.strategy, steps: [allocation], revealAfter: input.reveal };
+    case 'INVENTORY_THEN_MANUAL':
+      return { strategy: input.strategy, steps: [allocation, manual], revealAfter: input.reveal };
+    case 'MANUAL':
+      return { strategy: input.strategy, steps: [manual], revealAfter: 'COMPLETION' };
+  }
+}
+
+function StatusActions({
+  row,
+  onSubmit,
+}: {
+  row: VariantRow;
+  onSubmit: (status: StatusChange['status']) => void;
+}) {
+  const [confirm, setConfirm] = useState<StatusChange['status'] | null>(null);
+  const statuses: StatusChange['status'][] = [];
+  if (row.status === 'PUBLISHED') statuses.push('UNPUBLISHED');
+  if (row.status === 'DRAFT' || row.status === 'UNPUBLISHED') {
+    if (row.publishable) statuses.push('PUBLISHED');
+    statuses.push('ARCHIVED');
+  }
+  return (
+    <>
+      {statuses.map((status) => (
+        <Button key={status} type="button" onClick={() => setConfirm(status)}>
+          {t(statusActions[status])}
+        </Button>
+      ))}
+      {confirm !== null && (
+        <ConfirmDialog
+          title={t(statusActions[confirm])}
+          question={t('web.digital_status_confirm')}
+          cancelLabel={t('web.unsaved_stay')}
+          confirmLabel={t(statusActions[confirm])}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            onSubmit(confirm);
+            setConfirm(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+export function VariantEditor({
+  row,
+  products,
+  forms,
+  ...editor
+}: EditorBase & {
+  row: VariantRow | null;
+  products: ProductRow[];
+  forms: FormRow[];
+}) {
+  const initial = variantInput(row);
+  const [input, setInput] = useState(initial);
+  const editable = row?.status !== 'PUBLISHED' && row?.status !== 'ARCHIVED';
+  const dirty = JSON.stringify(initial) !== JSON.stringify(input);
+  const availableForms = forms.map((form) => ({ value: formKey(form), label: formTitle(form) }));
+  const assignedForm = row?.form;
+  if (
+    assignedForm != null &&
+    !availableForms.some((form) => form.value === formKey(assignedForm))
+  ) {
+    availableForms.push({
+      value: formKey(assignedForm),
+      label: versionTitle(assignedForm.version),
+    });
+  }
+
+  function text(
+    label: WebKey,
+    key:
+      | 'denomination'
+      | 'duration'
+      | 'region'
+      | 'minimum'
+      | 'maximum'
+      | 'amount'
+      | 'stars'
+      | 'cost'
+      | 'limit'
+      | 'terms'
+      | 'warranty'
+      | 'instructions',
+    options: { required?: boolean; numeric?: boolean; multiline?: boolean } = {},
+  ) {
+    return (
+      <Text
+        label={t(label)}
+        value={input[key]}
+        type={options.numeric ? 'number' : 'text'}
+        {...(options.required === undefined ? {} : { required: options.required })}
+        {...(options.multiline === undefined ? {} : { multiline: options.multiline })}
+        change={(value) => setInput({ ...input, [key]: value })}
+      />
+    );
+  }
+
+  return (
+    <>
+      {row !== null && <Badge>{t(statusLabels[row.status])}</Badge>}
+      {row?.publishable !== true && <Banner slim>{t('web.digital_publish_blocked')}</Banner>}
+      <Editor
+        {...editor}
+        initial={initial}
+        value={input}
+        canSave={editable}
+        actions={
+          row === null || dirty
+            ? undefined
+            : (submit) => (
+                <StatusActions
+                  row={row}
+                  onSubmit={(status) =>
+                    submit({
+                      action: 'SET_VARIANT_STATUS',
+                      id: row.id,
+                      expectedRevision: row.revision,
+                      expectedStatus: row.status,
+                      status,
+                    })
+                  }
+                />
+              )
+        }
+        command={() => {
+          const draft = {
+            titleFa: input.titleFa,
+            titleEn: input.titleEn,
+            productId: input.productId,
+            denomination: optional(input.denomination),
+            durationDays: numberOrNull(input.duration),
+            region: optional(input.region),
+            minQuantity: Number(input.minimum),
+            maxQuantity: Number(input.maximum),
+            price: { amountMinor: input.amount, currency: input.currency },
+            fixedStars: optional(input.stars),
+            cost:
+              input.cost === '' ? null : { amountMinor: input.cost, currency: input.costCurrency },
+            form: formRef(input.form),
+            availability: {
+              startsAt:
+                input.starts === initial.starts
+                  ? (row?.availability.startsAt ?? null)
+                  : timeOrNull(input.starts),
+              endsAt:
+                input.ends === initial.ends
+                  ? (row?.availability.endsAt ?? null)
+                  : timeOrNull(input.ends),
+            },
+            purchaseLimits: { perCustomer: numberOrNull(input.limit) },
+            policy: { termsFa: input.terms, warrantyDays: numberOrNull(input.warranty) },
+            fulfillmentPlan: fulfillment(input),
+          };
+          return row === null
+            ? { action: 'CREATE_VARIANT', draft }
+            : {
+                action: 'UPDATE_VARIANT',
+                id: row.id,
+                expectedRevision: row.revision,
+                draft,
+              };
+        }}
+      >
+        <fieldset className="digital-editor-fields" disabled={!editable}>
+          <div className="grid c2">
+            <TitleFields {...input} change={(patch) => setInput({ ...input, ...patch })} />
+            <ChoiceInput
+              label={t('web.digital_product')}
+              value={input.productId}
+              choices={[
+                optionalChoice,
+                ...products.map((product) => ({ value: product.id, label: product.titleFa })),
+              ]}
+              change={(productId) => setInput({ ...input, productId })}
+            />
+            <ChoiceInput
+              label={t('web.digital_form')}
+              value={input.form}
+              choices={[optionalChoice, ...availableForms]}
+              change={(form) => setInput({ ...input, form })}
+            />
+            {text('web.digital_duration', 'duration', { numeric: true })}
+            {text('web.digital_denomination', 'denomination')}
+            {text('web.digital_region', 'region')}
+            {text('web.digital_min_qty', 'minimum', { numeric: true, required: true })}
+            {text('web.digital_max_qty', 'maximum', { numeric: true, required: true })}
+            {text('web.digital_price', 'amount', { numeric: true, required: true })}
+            <ChoiceInput
+              label={t('web.digital_currency')}
+              value={input.currency}
+              choices={currencyChoices}
+              change={(currency) => setInput({ ...input, currency: currency as CurrencyCode })}
+            />
+            {text('web.digital_stars', 'stars', { numeric: true })}
+            {editor.mayEdit && (
+              <>
+                {text('web.digital_cost', 'cost', { numeric: true })}
+                <ChoiceInput
+                  label={t('web.digital_cost_currency')}
+                  value={input.costCurrency}
+                  choices={currencyChoices}
+                  change={(costCurrency) =>
+                    setInput({ ...input, costCurrency: costCurrency as CurrencyCode })
+                  }
+                />
+              </>
+            )}
+            <CatalogDateTime
+              label={t('web.digital_starts')}
+              value={input.starts}
+              change={(starts) => setInput({ ...input, starts })}
+            />
+            <CatalogDateTime
+              label={t('web.digital_ends')}
+              value={input.ends}
+              change={(ends) => setInput({ ...input, ends })}
+            />
+            {text('web.digital_limit', 'limit', { numeric: true })}
+            {text('web.digital_warranty', 'warranty', { numeric: true })}
+            <ChoiceInput
+              label={t('web.digital_plan')}
+              value={input.strategy}
+              choices={Object.entries(planLabels).map(([value, label]) => ({
+                value,
+                label: t(label),
+              }))}
+              change={(strategy) => setInput({ ...input, strategy: strategy as Plan['strategy'] })}
+            />
+            {input.strategy !== 'MANUAL' && (
+              <ChoiceInput
+                label={t('web.digital_reveal')}
+                value={input.reveal}
+                choices={Object.entries(revealLabels).map(([value, label]) => ({
+                  value,
+                  label: t(label),
+                }))}
+                change={(reveal) => setInput({ ...input, reveal: reveal as Plan['revealAfter'] })}
+              />
+            )}
+          </div>
+          {text('web.digital_terms', 'terms', { multiline: true, required: true })}
+          {input.strategy !== 'INVENTORY' &&
+            text('web.digital_instructions', 'instructions', { multiline: true, required: true })}
+        </fieldset>
+      </Editor>
+    </>
+  );
+}

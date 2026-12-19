@@ -1,3 +1,4 @@
+import { DIGITAL_CATALOG_PAGES } from './pages/digital-catalog/paths';
 import type { PermissionKey } from '@nexa/contracts';
 import type { WebKey } from './i18n/web.fa';
 import type { IconName } from './ui/icons';
@@ -271,6 +272,14 @@ export const NAV: readonly NavEntry[] = [
     permission: 'support_ai.configure',
     group: 'web.navgroup_support_ai',
   },
+  ...DIGITAL_CATALOG_PAGES.map((page) => ({
+    id: `virtual-services-${page.resource}`,
+    path: page.path,
+    label: page.label,
+    icon: 'products' as const,
+    permission: 'digital.catalog.view' as const,
+    group: 'web.navgroup_virtual_services' as const,
+  })),
   {
     id: 'products',
     path: '/products',
@@ -687,6 +696,7 @@ export const GROUP_ORDER: readonly WebKey[] = [
   'web.navgroup_finance',
   'web.navgroup_support_ai',
   'web.navgroup_sales',
+  'web.navgroup_virtual_services',
   'web.navgroup_marketing',
   'web.navgroup_resellers',
   'web.navgroup_bot',

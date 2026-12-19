@@ -6891,3 +6891,21 @@ export function savePanelBlock(panelId: string, command: PanelBlockAdminCommand)
     panelBlocksResponseSchema,
   );
 }
+
+import {
+  DIGITAL_CATALOG_ROUTES,
+  digitalCatalogEntitySchema,
+  digitalCatalogPageSchema,
+  type DigitalCatalogCommand,
+  type DigitalCatalogResource,
+} from '@nexa/contracts';
+
+export function fetchDigitalCatalog(resource: DigitalCatalogResource, after: string | null) {
+  const path = DIGITAL_CATALOG_ROUTES.list.replace(':resource', resource);
+  const query = after === null ? '' : '?' + new URLSearchParams({ after }).toString();
+  return authedGet(path + query, digitalCatalogPageSchema);
+}
+
+export function saveDigitalCatalog(command: DigitalCatalogCommand) {
+  return post(DIGITAL_CATALOG_ROUTES.mutate, command, digitalCatalogEntitySchema);
+}

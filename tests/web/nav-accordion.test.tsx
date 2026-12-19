@@ -208,6 +208,30 @@ const BEFORE: readonly [
     false,
   ],
   ['users', '/users', 'web.nav_users', 'users', 'users.view', false],
+  [
+    'virtual-services-categories',
+    '/virtual-services/categories',
+    'web.digital_categories',
+    'products',
+    'digital.catalog.view',
+    false,
+  ],
+  [
+    'virtual-services-forms',
+    '/virtual-services/forms',
+    'web.digital_forms',
+    'products',
+    'digital.catalog.view',
+    false,
+  ],
+  [
+    'virtual-services-products',
+    '/virtual-services/products',
+    'web.digital_products',
+    'products',
+    'digital.catalog.view',
+    false,
+  ],
 ];
 
 const GROUPS: readonly [string, readonly string[]][] = [
@@ -237,6 +261,10 @@ const GROUPS: readonly [string, readonly string[]][] = [
       'service-locations',
       'trials',
     ],
+  ],
+  [
+    'web.navgroup_virtual_services',
+    ['virtual-services-categories', 'virtual-services-products', 'virtual-services-forms'],
   ],
   [
     'web.navgroup_marketing',
@@ -271,6 +299,7 @@ const LABELS: Readonly<Record<string, string>> = {
   'web.navgroup_finance': 'پرداخت‌ها',
   'web.navgroup_support_ai': 'پشتیبانی',
   'web.navgroup_sales': 'محصولات',
+  'web.navgroup_virtual_services': 'خدمات مجازی',
   'web.navgroup_marketing': 'بازاریابی',
   'web.navgroup_resellers': 'نمایندگان',
   'web.navgroup_bot': 'ربات',
@@ -315,11 +344,10 @@ const drawnHrefs = () =>
 const head = (group: string) => navGroupHeader(group) as HTMLButtonElement;
 
 describe('the navigation’s information architecture', () => {
-  it('keeps all 51 entries exactly once, each with its path, label, icon and permission', () => {
-    // 51 after the redesign, R10 D4's «کارت‌های هدیه», phase 6A's «میزبانی‌ها» and phase 6B's «خروجی داده». Minus «هشدارها», «اعلان‌ها» (now the notification centre and the ops group's delivery tab) and «گزارش ممیزی» (the System page's audit tab).
-    expect(NAV).toHaveLength(51);
-    expect(new Set(NAV.map((entry) => entry.id)).size).toBe(51);
-    expect(new Set(NAV.map((entry) => entry.path)).size).toBe(51);
+  it('keeps every entry exactly once, each with its path, label, icon and permission', () => {
+    expect(NAV).toHaveLength(BEFORE.length);
+    expect(new Set(NAV.map((entry) => entry.id)).size).toBe(BEFORE.length);
+    expect(new Set(NAV.map((entry) => entry.path)).size).toBe(BEFORE.length);
     const now = [...NAV]
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((entry) => [
@@ -520,7 +548,7 @@ describe('the single-open accordion', () => {
   it('keeps every icon in the collapsed rail, where a header has no room for its label', () => {
     sidebar('/', ALL, OWNER, { collapsed: true });
     expect(document.querySelectorAll('.nav-group-head')).toHaveLength(0);
-    expect(drawnHrefs()).toHaveLength(51);
+    expect(drawnHrefs()).toHaveLength(BEFORE.length);
   });
 });
 
