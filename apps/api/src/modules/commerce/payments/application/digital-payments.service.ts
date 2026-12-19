@@ -74,7 +74,7 @@ export class DigitalPaymentsService {
     actor: ActorContext,
     channel: SalesChannel,
   ): Promise<DigitalRouteList> {
-    await this.deps.guard.check(scope, actor, 'payments.gateways.view');
+    await this.deps.guard.check(scope, actor, 'digital.payment_settings.view');
     return this.policy(scope, channel);
   }
 
@@ -116,7 +116,7 @@ export class DigitalPaymentsService {
       this.deps,
       scope,
       actor,
-      'payments.gateways.edit',
+      'digital.payment_settings.edit',
       { action, entityType, entityId },
       async (tx) => {
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
@@ -177,7 +177,7 @@ export class DigitalPaymentsService {
     actor: ActorContext,
     page: FinancialPageRequest,
   ): Promise<DigitalPaymentPage> {
-    await this.deps.guard.check(scope, actor, 'payments.view');
+    await this.deps.guard.check(scope, actor, 'digital.payments.view');
     return this.deps.repository.readPayments(scope, page);
   }
 
@@ -186,7 +186,7 @@ export class DigitalPaymentsService {
     actor: ActorContext,
     page: FinancialPageRequest,
   ): Promise<DigitalReceiptPage> {
-    await this.deps.guard.check(scope, actor, 'receipts.view');
+    await this.deps.guard.check(scope, actor, 'digital.receipts.view');
     return this.deps.repository.readReceipts(scope, page);
   }
 }

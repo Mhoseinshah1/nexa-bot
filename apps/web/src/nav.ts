@@ -182,7 +182,7 @@ export const NAV: readonly NavEntry[] = [
     path: '/virtual-services/payment-settings',
     label: 'web.digital_payment_settings',
     icon: 'wallet',
-    permission: 'payments.gateways.view',
+    permission: 'digital.payment_settings.view',
     group: 'web.navgroup_virtual_services',
   },
   {
@@ -190,7 +190,7 @@ export const NAV: readonly NavEntry[] = [
     path: '/virtual-services/payments',
     label: 'web.digital_payments',
     icon: 'payments',
-    permission: 'payments.view',
+    permission: 'digital.payments.view',
     group: 'web.navgroup_virtual_services',
   },
   {
@@ -198,7 +198,7 @@ export const NAV: readonly NavEntry[] = [
     path: '/virtual-services/payment-receipts',
     label: 'web.digital_receipts',
     icon: 'orders',
-    permission: 'receipts.view',
+    permission: 'digital.receipts.view',
     group: 'web.navgroup_virtual_services',
   },
   {

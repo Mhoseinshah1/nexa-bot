@@ -61,7 +61,7 @@ const BEFORE: readonly [
     '/virtual-services/payment-receipts',
     'web.digital_receipts',
     'orders',
-    'receipts.view',
+    'digital.receipts.view',
     false,
   ],
   [
@@ -69,7 +69,7 @@ const BEFORE: readonly [
     '/virtual-services/payment-settings',
     'web.digital_payment_settings',
     'wallet',
-    'payments.gateways.view',
+    'digital.payment_settings.view',
     false,
   ],
   [
@@ -77,7 +77,7 @@ const BEFORE: readonly [
     '/virtual-services/payments',
     'web.digital_payments',
     'payments',
-    'payments.view',
+    'digital.payments.view',
     false,
   ],
   ['discounts', '/discounts', 'web.nav_discounts', 'discounts', 'catalog.view', false],

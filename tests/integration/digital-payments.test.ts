@@ -10,11 +10,13 @@ import {
   digitalPaymentPageSchema,
   digitalReceiptPageSchema,
   digitalRouteListSchema,
+  type ActorContext,
   type DigitalRouteSettings,
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
 import {
+  adminActorFor,
   createAdmin,
   createApiApp,
   migrateOnce,
@@ -44,6 +46,7 @@ describe('virtual services payment admin', () => {
   let api: ApiApp;
   let ownerDb: Client;
   let ownerCookie: string;
+  let ownerActor: ActorContext;
   let deniedCookie: string;
 
   const inject = (input: Record<string, unknown>) =>
@@ -68,6 +71,7 @@ describe('virtual services payment admin', () => {
   async function login(username: string, roleKeys: string[], scope = tenantA) {
     api.container.setInstallationTenant(scope.tenantId);
     const admin = await createAdmin(api.container, scope, { username, roleKeys });
+    if (username === 'digitalowner') ownerActor = adminActorFor(admin);
     const output = await inject({
       method: 'POST',
       url: `${API_PREFIX}${AUTH_ROUTES.login}`,
@@ -94,7 +98,7 @@ describe('virtual services payment admin', () => {
     await resetDatabase(api.container.database.db);
     await seed(api.container.database.db, api.container.cipher);
     ownerCookie = await login('digitalowner', ['owner']);
-    deniedCookie = await login('digitaldenied', []);
+    deniedCookie = await login('vpnobserver', ['observer']);
   });
 
   afterAll(async () => {
@@ -208,6 +212,31 @@ describe('virtual services payment admin', () => {
         )
       ).rows,
     ).toEqual([{ count: 0 }]);
+  });
+
+  it('requires explicit digital grants and does not widen a read-only digital role', async () => {
+    await api.container.adminManagement.createRole(tenantA, ownerActor, {
+      key: 'digital_read',
+      name: 'Digital payment reader',
+      permissions: ['digital.payments.view', 'digital.payment_settings.view'],
+      reason: 'Isolated digital role fixture',
+    });
+    const reader = await login('digitalreader', ['digital_read']);
+    await policy('TELEGRAM_BOT', reader);
+    expect((await get(DIGITAL_PAYMENT_ROUTES.payments, reader)).statusCode).toBe(200);
+    expect((await get(DIGITAL_PAYMENT_ROUTES.receipts, reader)).statusCode).toBe(403);
+    expect((await get('/payment-gateways', reader)).statusCode).toBe(403);
+    expect(
+      (
+        await put(
+          { provider: 'TELEGRAM_STARS', settings: starsSettings, idempotencyKey: randomUUID() },
+          reader,
+        )
+      ).statusCode,
+    ).toBe(403);
+    // The legacy observer retains VPN read visibility without inheriting these permissions.
+    expect((await get('/payment-gateways', deniedCookie)).statusCode).toBe(200);
+    expect((await get(DIGITAL_PAYMENT_ROUTES.payments, deniedCookie)).statusCode).toBe(403);
   });
 
   async function financialFixture(tenantId: string, botId: string) {

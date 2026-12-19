@@ -859,8 +859,8 @@ export function resolve(
     return {
       element: (
         <DigitalPaymentSettingsPage
-          denied={!may('payments.gateways.view')}
-          mayEdit={may('payments.gateways.edit')}
+          denied={!may('digital.payment_settings.view')}
+          mayEdit={may('digital.payment_settings.edit')}
         />
       ),
       crumbs: [{ label: title }],
@@ -870,7 +870,7 @@ export function resolve(
   if (route.path === '/virtual-services/payments') {
     const title = t('web.digital_payments');
     return {
-      element: <DigitalPaymentRecordsPage denied={!may('payments.view')} />,
+      element: <DigitalPaymentRecordsPage denied={!may('digital.payments.view')} />,
       crumbs: [{ label: title }],
       title,
     };
@@ -878,7 +878,7 @@ export function resolve(
   if (route.path === '/virtual-services/payment-receipts') {
     const title = t('web.digital_receipts');
     return {
-      element: <DigitalReceiptRecordsPage denied={!may('receipts.view')} />,
+      element: <DigitalReceiptRecordsPage denied={!may('digital.receipts.view')} />,
       crumbs: [{ label: title }],
       title,
     };
