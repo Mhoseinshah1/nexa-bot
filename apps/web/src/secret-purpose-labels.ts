@@ -22,12 +22,9 @@ export const SECRET_PURPOSE_LABELS: Readonly<Record<SecretPurpose, WebKey>> = {
   'hosting.reseller_bot_token': 'web.secret_purpose_reseller_bot_token',
   'hosting.reseller_activation_link': 'web.secret_purpose_reseller_activation_link',
   'reseller_web.totp_secret': 'web.secret_purpose_reseller_web_totp',
+  'digital_inventory.code': 'web.secret_purpose_digital_inventory_code',
+  'digital_order.input': 'web.secret_purpose_digital_order_input',
 };
-
-/** The one purpose a restore can never clear (the API refuses it): a refund's sealed card. */
-export const UNCLEARABLE_SECRET_PURPOSES: readonly SecretPurpose[] = [
-  'payment_gateway.refund_card',
-];
 
 /**
  * Where an item is entered again. The API names a route KEY; the paths are this app's.

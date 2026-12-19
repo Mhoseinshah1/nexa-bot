@@ -51,21 +51,23 @@ describe('R0 business-domain migration', () => {
   });
   afterEach(async () => db?.query('ROLLBACK'));
 
-  async function order(purpose: string, businessDomain?: string) {
+  async function order(purpose: string, businessDomain?: string, includeVpnLine = true) {
     return await db.query(
       `INSERT INTO orders (id, tenant_id, customer_id, purpose, product_id, panel_id,
           line_title, line_duration_days, line_traffic_bytes, line_unit_price_amount,
           subtotal_amount, total_amount, currency, quote${businessDomain === undefined ? '' : ', business_domain'})
-       VALUES ($1, $2, $3, $4, $5, $6, 'R0', 30, 1073741824, 100000, 100000, 100000,
-          'IRT', '{}'::jsonb${businessDomain === undefined ? '' : ', $7'})
+       VALUES ($1, $2, $3, $4, $5, $6, 'R0', $7, $8, 100000, 100000, 100000,
+          'IRT', '{}'::jsonb${businessDomain === undefined ? '' : ', $9'})
        RETURNING id, business_domain`,
       [
         randomUUID(),
         tenantId,
         customerId,
         purpose,
-        productId,
-        panelId,
+        includeVpnLine ? productId : null,
+        includeVpnLine ? panelId : null,
+        includeVpnLine ? 30 : null,
+        includeVpnLine ? 1073741824 : null,
         ...(businessDomain === undefined ? [] : [businessDomain]),
       ],
     );
@@ -98,7 +100,7 @@ describe('R0 business-domain migration', () => {
     }
   }
 
-  it('keeps old VPN writes and wallet top-ups working and refuses digital inserts in R0', async () => {
+  it('preserves R0 domain constraints and old VPN writes and wallet top-ups', async () => {
     // runMigrations validates CHECKs and the domain FK after the DDL transaction.
     const expectedConstraints = [
       'orders_business_domain_check',
@@ -121,7 +123,11 @@ describe('R0 business-domain migration', () => {
     expect((await payment(vpn.id)).rows[0].business_domain).toBe('VPN');
     expect((await payment(null)).rows[0].business_domain).toBe('VPN');
 
-    await refuses(() => order('DIGITAL_PRODUCT', 'DIGITAL'), '23514', 'orders_purpose_check');
+    await refuses(
+      () => order('DIGITAL_PRODUCT', 'DIGITAL'),
+      '23514',
+      'orders_domain_line_shape_check',
+    );
     await refuses(
       () => order('NEW_SERVICE', 'DIGITAL'),
       '23514',
@@ -131,14 +137,11 @@ describe('R0 business-domain migration', () => {
     await refuses(() => payment(vpn.id, 'DIGITAL'), '23503', 'payments_order_business_domain_fk');
   });
 
-  it('isolates digital payments, wallet top-ups and provisioning after only the purpose gate is opened', async () => {
-    // Exercise the dormant domain invariants without adding digital writes to R0.
-    // The test transaction restores this existing constraint in afterEach.
-    await db.query('ALTER TABLE orders DROP CONSTRAINT orders_purpose_check');
+  it('isolates digital payments, wallet top-ups and provisioning with digital order storage enabled', async () => {
     // The trigger must see its same-tenant order/payment with row-level security in effect.
     await db.query('SET LOCAL ROLE nexa_app');
     await db.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
-    const digital = (await order('DIGITAL_PRODUCT', 'DIGITAL')).rows[0];
+    const digital = (await order('DIGITAL_PRODUCT', 'DIGITAL', false)).rows[0];
     const digitalPayment = (await payment(digital.id, 'DIGITAL')).rows[0];
     await refuses(() => payment(digital.id), '23503', 'payments_order_business_domain_fk');
 

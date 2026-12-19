@@ -212,6 +212,54 @@ describe('tenant archive REPLACE (Phase 6B) — the same hosted bot, on the same
     return { requestId: dry.requestId };
   }
 
+  async function seedDigitalArchiveRows(tenantId: typeof HOSTED_1 | typeof HOSTED_2) {
+    const category = uuidv7Like();
+    const product = uuidv7Like();
+    const variant = uuidv7Like();
+    const order = uuidv7Like();
+    const line = uuidv7Like();
+    const item = uuidv7Like();
+    const input = cipher.encrypt('synthetic archive input', {
+      purpose: 'digital_order.input',
+      tenantId,
+      entityId: line,
+    });
+    const code = cipher.encrypt('synthetic archive stock', {
+      purpose: 'digital_inventory.code',
+      tenantId,
+      entityId: item,
+    });
+    await owner.db.transaction(async (tx) => {
+      await tx.execute(sql`
+        INSERT INTO dp_categories (tenant_id, id, title_fa, created_at)
+        VALUES (${tenantId}, ${category}, 'Fixture', now())`);
+      await tx.execute(sql`
+        INSERT INTO dp_products (tenant_id, id, category_id, title_fa, created_at)
+        VALUES (${tenantId}, ${product}, ${category}, 'Fixture', now())`);
+      await tx.execute(sql`
+        INSERT INTO dp_variants (tenant_id, id, product_id, title_fa, price_amount, currency, fulfillment_plan, created_at)
+        VALUES (${tenantId}, ${variant}, ${product}, 'Fixture', 100, 'IRT', '{}', now())`);
+      await tx.execute(sql`
+        INSERT INTO orders (id, tenant_id, customer_id, purpose, business_domain, line_title,
+                            line_unit_price_amount, subtotal_amount, total_amount, currency, quote)
+        SELECT ${order}, ${tenantId}, id, 'DIGITAL_PRODUCT', 'DIGITAL', 'Fixture', 100, 100, 100, 'IRT', '{}'
+        FROM customers WHERE tenant_id = ${tenantId} ORDER BY id LIMIT 1`);
+      await tx.execute(sql`
+        INSERT INTO dp_order_lines (tenant_id, id, order_id, variant_id, variant_revision,
+                                    product_title, variant_title, quantity, unit_price_amount, currency,
+                                    inputs_ciphertext, inputs_key_id, policy, fulfillment_plan,
+                                    terms_text_hash, bot_instance_id, sales_channel, created_at)
+        SELECT ${tenantId}, ${line}, ${order}, ${variant}, 1, 'Fixture', 'Fixture', 1, 100, 'IRT',
+               ${input.ciphertext}, ${input.keyId}, '{}', '{}', repeat('a', 64), id, 'TELEGRAM_BOT', now()
+        FROM bot_instances WHERE tenant_id = ${tenantId} ORDER BY id LIMIT 1`);
+      await tx.execute(sql`
+        INSERT INTO dp_inventory_items (tenant_id, id, variant_id, state, code_ciphertext, code_key_id,
+                                        reserved_until, reserved_order_line_id, created_at)
+        VALUES (${tenantId}, ${item}, ${variant}, 'RESERVED', ${code.ciphertext}, ${code.keyId},
+                now() + interval '1 hour', ${line}, now())`);
+    });
+  }
+
   beforeAll(async () => {
     world = await buildWorld();
     cipher = world.api.container.cipher;
@@ -245,12 +293,16 @@ describe('tenant archive REPLACE (Phase 6B) — the same hosted bot, on the same
       VALUES (${policyId}, ${SEED_IDS.tenantA}, ${HOSTED_1}, true, '04:30', 7, ${sealed.ciphertext},
               ${sealed.keyId}, now(), now(), now())`);
 
+    await seedDigitalArchiveRows(HOSTED_1);
+    await seedDigitalArchiveRows(HOSTED_2);
     // The archive the owner will restore over the bot.
     const done = await archives.run({ tenantId: HOSTED_1, trigger: 'MANUAL', password: PASSWORD });
     if (done.kind !== 'COMPLETED' || done.run.state !== 'SUCCEEDED') throw new Error('no archive');
     archivePath = join(root, 'replace.7z');
     await copyFile(join(root, 'hosted', HOSTED_1, done.run.id, 'archive.7z'), archivePath);
     archived = await digestsOf(HOSTED_1);
+    expect(archived['dp_order_lines']).toMatch(/^1:/);
+    expect(archived['dp_inventory_items']).toMatch(/^1:/);
   }, 600_000);
 
   afterAll(async () => {

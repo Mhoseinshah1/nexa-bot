@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   PLATFORM_ERROR_CODES,
+  UNCLEARABLE_SECRET_PURPOSES,
   type RecoveryRequestSummary,
   type RecoveryRestoreTest,
 } from '@nexa/contracts';
@@ -9,11 +10,7 @@ import { ApiError, acknowledgeUnreadableSecrets, fetchSecretReentry } from '../a
 import { formatNumber } from '../format';
 import { t } from '../i18n/web.fa';
 import { recoveryErrorText } from '../recovery-failure-labels';
-import {
-  SECRET_PURPOSE_LABELS,
-  UNCLEARABLE_SECRET_PURPOSES,
-  secretReentryHref,
-} from '../secret-purpose-labels';
+import { SECRET_PURPOSE_LABELS, secretReentryHref } from '../secret-purpose-labels';
 import { useLinkHandler } from '../router';
 import { useSubmissionKey } from '../submission-key';
 import { ConfirmDialog } from '../ui/confirm-dialog';
@@ -63,7 +60,12 @@ export function UnreadableSecretsPanel({
   const list = unreadableSecretsOf(recovery);
   const [asking, setAsking] = useState(false);
   const acknowledgeKey = useSubmissionKey();
-  const hasRefundCard = list.some((entry) => UNCLEARABLE_SECRET_PURPOSES.includes(entry.purpose));
+  const hasUnclearableSecret = list.some((entry) =>
+    UNCLEARABLE_SECRET_PURPOSES.includes(entry.purpose),
+  );
+  const recoveryBlockMessage = list.some((entry) => entry.purpose === 'payment_gateway.refund_card')
+    ? 'web.secret_unreadable_refund_card'
+    : 'web.secret_unreadable_digital_secret';
 
   const acknowledge = useMutation({
     mutationFn: () => {
@@ -88,7 +90,7 @@ export function UnreadableSecretsPanel({
   const refused =
     acknowledge.error instanceof ApiError &&
     acknowledge.error.code === PLATFORM_ERROR_CODES.RECOVERY_REFUSED &&
-    hasRefundCard;
+    hasUnclearableSecret;
 
   return (
     <div className="stack inset" data-testid="unreadable-secrets">
@@ -96,7 +98,7 @@ export function UnreadableSecretsPanel({
         {t('web.secret_unreadable_intro')}
       </Banner>
       <SecretList list={list} />
-      {hasRefundCard && <Banner tone="danger">{t('web.secret_unreadable_refund_card')}</Banner>}
+      {hasUnclearableSecret && <Banner tone="danger">{t(recoveryBlockMessage)}</Banner>}
       {!mayRestore ? (
         <Banner tone="neutral">{t('web.secret_unreadable_no_permission')}</Banner>
       ) : (
@@ -108,16 +110,14 @@ export function UnreadableSecretsPanel({
                 type="button"
                 className="btn"
                 onClick={() => setAsking(true)}
-                disabled={acknowledge.isPending || hasRefundCard}
+                disabled={acknowledge.isPending || hasUnclearableSecret}
               >
                 {t('web.secret_unreadable_continue')}
               </button>
             </div>
             {acknowledge.error !== null && (
               <Banner tone="danger">
-                {refused
-                  ? t('web.secret_unreadable_refund_card')
-                  : recoveryErrorText(acknowledge.error)}
+                {refused ? t(recoveryBlockMessage) : recoveryErrorText(acknowledge.error)}
                 <ErrorRef error={acknowledge.error} />
               </Banner>
             )}

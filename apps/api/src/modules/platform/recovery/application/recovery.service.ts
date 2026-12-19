@@ -8,6 +8,7 @@ import {
   NexaError,
   PLATFORM_ERROR_CODES,
   RECOVERY_CONFIRMATION_TTL_MS,
+  UNCLEARABLE_SECRET_PURPOSES,
   cutoverPermitted,
   uuidV7Schema,
   type ActorContext,
@@ -33,7 +34,6 @@ import type { PermissionGuard } from '../../access/application/permission-guard.
 import { recordMutationDenial } from '../../access/application/authorized-mutation.js';
 import type { BackupArchiver, BackupManifest } from '../../backup/application/ports.js';
 import { unreadableCounts } from '../../../../infrastructure/crypto/secret-trial.js';
-import { UNCLEARABLE_PURPOSES } from '../../../../infrastructure/crypto/secret-clearing.js';
 import { rememberOnce } from '../../idempotency/application/remember-once.js';
 import {
   compareMigrations,
@@ -762,11 +762,10 @@ export class RecoveryService {
         'This artifact cannot be cut over to whatever is acknowledged.',
       );
     }
-    const unclearable = recorded.filter((entry) => UNCLEARABLE_PURPOSES.includes(entry.purpose));
-    if (unclearable.length > 0) {
+    if (recorded.some((entry) => UNCLEARABLE_SECRET_PURPOSES.includes(entry.purpose))) {
       throw this.refuse(
         'recovery.candidate_secrets_unreadable',
-        'A refund card cannot be cleared by a restore, and the Recovery Kit is removed: restore a backup made with a backup password instead.',
+        'The restore must preserve encrypted refund, inventory and order records. Restore a backup made with a backup password.',
       );
     }
 

@@ -1314,6 +1314,28 @@ The target image runs maintenance admission during preflight and again before mi
 
 A refusal before migration leaves the previous version current. If the maintenance procedure already stopped its processes, restart them only after checking Recovery state, then verify readiness before reopening ingress. If migration began or the session was interrupted, first verify the applied journal and the validity of the R0 constraints and indexes. Keep any cutover journal for the Recovery procedure.
 
+### R1 digital service schema and rollback
+
+Migration `0415_r1_digital_products_schema` expands the schema while the VPN
+application continues to use its existing order and payment shape. New
+catalogue and order storage does not add a checkout or activate any digital
+payment method. The occupied-table DDL uses a short statement timeout and
+NOWAIT locks. An occupied lock causes a clean migration refusal. The migration
+runner validates the new checks after the DDL transaction commits. If validation
+fails after commit, keep the application on the approved version, diagnose the
+failure, and rerun the target migration before promoting it.
+
+For rollback during the schema-only window, return the application to v1.10.0
+and keep the expanded database. Check that the v1.10.0 migration journal is
+still an exact prefix, then verify VPN order reads and writes. The v1.10.0 tenant
+archive code has no classification for the R1 tables. Pause tenant archive
+export and restore while rolled back. Also pause full database Recovery restore
+and cutover, migration runs that reapply database grants, and secret key rewrap
+and retirement. R0 can accept a newer migration journal during Recovery, then
+reapply broader application grants. Its secret registry omits the R1 ciphertext
+fields. Resume those operations with the R1-aware version. Preserve existing
+backups and the R1 tables.
+
 ### The host assets move with the release
 
 Most of a release lives in the immutable image. Six files do not:

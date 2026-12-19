@@ -323,6 +323,8 @@ export const WEB_FA_SYSTEM = {
   'web.secret_purpose_gift_card_export': 'کلید خروجی کارت هدیه',
   'web.secret_purpose_hosting_totp': 'رمز ورود دومرحله‌ای پنل سازندگان',
   'web.secret_purpose_reseller_web_totp': 'رمز ورود دومرحله‌ای پنل وب نماینده',
+  'web.secret_purpose_digital_inventory_code': 'کد موجودی محصول دیجیتال',
+  'web.secret_purpose_digital_order_input': 'اطلاعات خصوصی سفارش دیجیتال',
   'web.secret_purpose_hosted_archive_password': 'رمز بکاپ ربات‌های میزبانی‌شده',
   'web.secret_purpose_reseller_bot_token': 'توکن ربات اختصاصی نماینده‌ها',
   'web.secret_purpose_reseller_activation_link': 'لینک فعال‌سازی ربات اختصاصی نماینده‌ها',
@@ -345,6 +347,8 @@ export const WEB_FA_SYSTEM = {
     'فهرست پذیرفته شد. برای شروع بازیابی عبارت تأیید را بنویسید.',
   'web.secret_unreadable_refund_card':
     'کارت بازپرداخت درگاه با این بازیابی پاک نمی‌شود، چون پاک کردنش بازپرداخت‌ها را تغییر می‌دهد. این بکاپ روی این سرور بازیابی نمی‌شود؛ بکاپی را بارگذاری کنید که با «رمز فایل بکاپ» ساخته شده است.',
+  'web.secret_unreadable_digital_secret':
+    'بازیابی به کدهای موجودی و اطلاعات خصوصی سفارش دیجیتال نیاز دارد. بکاپی را بارگذاری کنید که با «رمز فایل بکاپ» ساخته شده است.',
   'web.secret_unreadable_no_permission': 'شما اجازهٔ بازگرداندن این نصب را ندارید.',
   'web.secret_summary_rewrapped': 'رمز زیر کلید این سرور دوباره رمزگذاری شد',
   'web.secret_summary_cleared': 'رمز پاک شد و باید دوباره وارد شود',

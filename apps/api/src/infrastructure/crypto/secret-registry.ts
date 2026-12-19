@@ -8,6 +8,8 @@ import {
   gatewayProviderRequests,
   backupArchivePasswords,
   botInstances,
+  dpInventoryItems,
+  dpOrderLines,
   giftCardBatches,
   hostedBotBackupPolicies,
   legacyNxpkgImports,
@@ -48,6 +50,8 @@ export interface SecretRow {
 
 export interface SecretColumn {
   readonly purpose: SecretPurpose;
+  /** Storage is registered for maintenance before its first application writer is enabled. */
+  readonly reserved?: true;
   /** For operator output. The physical names, as they appear in the database. */
   readonly table: string;
   readonly ciphertextColumn: string;
@@ -1195,6 +1199,118 @@ const resellerActivationLink: SecretColumn = {
   },
 };
 
+const digitalInventoryCode: SecretColumn = {
+  purpose: 'digital_inventory.code',
+  reserved: true,
+  table: 'dp_inventory_items',
+  ciphertextColumn: 'code_ciphertext',
+  keyIdColumn: 'code_key_id',
+  entityIdColumn: 'id',
+
+  async all(db) {
+    return db
+      .select({ ciphertext: dpInventoryItems.codeCiphertext, keyId: dpInventoryItems.codeKeyId })
+      .from(dpInventoryItems);
+  },
+
+  async page(db, cursor, limit) {
+    const rows = await db
+      .select({ id: dpInventoryItems.id })
+      .from(dpInventoryItems)
+      .where(cursor === null ? undefined : gt(dpInventoryItems.id, cursor))
+      .orderBy(asc(dpInventoryItems.id))
+      .limit(limit);
+    return rows.map((row) => row.id);
+  },
+
+  async lock(tx, id) {
+    const [row] = await tx
+      .select({
+        id: dpInventoryItems.id,
+        tenantId: dpInventoryItems.tenantId,
+        ciphertext: dpInventoryItems.codeCiphertext,
+        keyId: dpInventoryItems.codeKeyId,
+      })
+      .from(dpInventoryItems)
+      .where(eq(dpInventoryItems.id, id))
+      .for('update')
+      .limit(1);
+    return row ?? null;
+  },
+
+  async replace(tx, id, expectedCiphertext, next) {
+    const updated = await tx
+      .update(dpInventoryItems)
+      .set({ codeCiphertext: next.ciphertext, codeKeyId: next.keyId })
+      .where(
+        and(eq(dpInventoryItems.id, id), eq(dpInventoryItems.codeCiphertext, expectedCiphertext)),
+      )
+      .returning({ id: dpInventoryItems.id });
+    return updated.length > 0;
+  },
+};
+
+const digitalOrderInput: SecretColumn = {
+  purpose: 'digital_order.input',
+  reserved: true,
+  table: 'dp_order_lines',
+  ciphertextColumn: 'inputs_ciphertext',
+  keyIdColumn: 'inputs_key_id',
+  entityIdColumn: 'id',
+
+  async all(db) {
+    const rows = await db
+      .select({ ciphertext: dpOrderLines.inputsCiphertext, keyId: dpOrderLines.inputsKeyId })
+      .from(dpOrderLines)
+      .where(isNotNull(dpOrderLines.inputsCiphertext));
+    return rows.flatMap((row) =>
+      row.ciphertext !== null && row.keyId !== null
+        ? [{ ciphertext: row.ciphertext, keyId: row.keyId }]
+        : [],
+    );
+  },
+
+  async page(db, cursor, limit) {
+    const rows = await db
+      .select({ id: dpOrderLines.id })
+      .from(dpOrderLines)
+      .where(
+        and(
+          isNotNull(dpOrderLines.inputsCiphertext),
+          cursor === null ? undefined : gt(dpOrderLines.id, cursor),
+        ),
+      )
+      .orderBy(asc(dpOrderLines.id))
+      .limit(limit);
+    return rows.map((row) => row.id);
+  },
+
+  async lock(tx, id) {
+    const [row] = await tx
+      .select({
+        id: dpOrderLines.id,
+        tenantId: dpOrderLines.tenantId,
+        ciphertext: dpOrderLines.inputsCiphertext,
+        keyId: dpOrderLines.inputsKeyId,
+      })
+      .from(dpOrderLines)
+      .where(eq(dpOrderLines.id, id))
+      .for('update')
+      .limit(1);
+    if (row === undefined || row.ciphertext === null || row.keyId === null) return null;
+    return { id: row.id, tenantId: row.tenantId, ciphertext: row.ciphertext, keyId: row.keyId };
+  },
+
+  async replace(tx, id, expectedCiphertext, next) {
+    const updated = await tx
+      .update(dpOrderLines)
+      .set({ inputsCiphertext: next.ciphertext, inputsKeyId: next.keyId })
+      .where(and(eq(dpOrderLines.id, id), eq(dpOrderLines.inputsCiphertext, expectedCiphertext)))
+      .returning({ id: dpOrderLines.id });
+    return updated.length > 0;
+  },
+};
+
 export const SECRET_COLUMNS: readonly SecretColumn[] = [
   botInstanceToken,
   panelUsername,
@@ -1214,4 +1330,6 @@ export const SECRET_COLUMNS: readonly SecretColumn[] = [
   hostedArchivePassword,
   resellerBotToken,
   resellerActivationLink,
+  digitalInventoryCode,
+  digitalOrderInput,
 ];

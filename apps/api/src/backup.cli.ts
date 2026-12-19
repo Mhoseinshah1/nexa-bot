@@ -2,7 +2,7 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { isNexaError } from '@nexa/contracts';
+import { UNCLEARABLE_SECRET_PURPOSES, isNexaError } from '@nexa/contracts';
 import { createContainer, type Container } from './container.js';
 import { loadConfig } from './infrastructure/config/load-config.js';
 import { resolveKeyring } from './infrastructure/crypto/resolve-keyring.js';
@@ -651,16 +651,20 @@ async function secureRestoredSecrets(
  * Counts and kinds only — never a value, a key id or a key.
  */
 export function unreadableRefusalFa(trial: SecretTrialReport, archiveCarriedKeys: boolean): string {
-  const lines = unreadableCounts(trial).map(
+  const counts = unreadableCounts(trial);
+  const lines = counts.map(
     ({ purpose, count }) => `  - ${secretKindLabelFa(purpose)} (${purpose}): ${String(count)}`,
   );
+  const wayOn = counts.some(({ purpose }) => UNCLEARABLE_SECRET_PURPOSES.includes(purpose))
+    ? 'راه ادامه: بکاپی را بارگذاری کنید که با «رمز فایل بکاپ» ساخته شده و مقادیر رمزگذاری‌شده را دارد.\n'
+    : 'راه ادامه: همین فایل بکاپ را در پنل مدیریت، «بکاپ و بازیابی»، بارگذاری کنید و ' +
+      '«ادامه؛ این‌ها را دوباره وارد می‌کنم» را برگزینید — این مقادیر پاک می‌شوند و باید بعد از ' +
+      'ریستور دوباره وارد شوند.\n';
   return (
     `ریستور متوقف شد: ${String(trial.unreadableTotal)} رمز بازگردانده‌شده با هیچ کلیدی که این سرور ` +
     `${archiveCarriedKeys ? 'یا خود فایل بکاپ ' : ''}دارد باز نمی‌شود:\n${lines.join('\n')}\n` +
     'این پایگاه داده را همین‌طور به کار نگیرید؛ هیچ رمزی دوباره رمزگذاری نشد.\n' +
-    'راه ادامه: همین فایل بکاپ را در پنل مدیریت، «بکاپ و بازیابی»، بارگذاری کنید و ' +
-    '«ادامه؛ این‌ها را دوباره وارد می‌کنم» را برگزینید — این مقادیر پاک می‌شوند و باید بعد از ' +
-    'ریستور دوباره وارد شوند.\n' +
+    wayOn +
     (archiveCarriedKeys
       ? ''
       : 'این بکاپ کلیدهایش را با خود ندارد (پیش از بکاپ‌های خودکفا ساخته شده) و کیت بازیابی حذف ' +

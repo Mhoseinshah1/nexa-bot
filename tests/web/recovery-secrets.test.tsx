@@ -248,6 +248,17 @@ describe('a restore refused for unreadable secrets', () => {
     ).toBeDisabled();
     expect(screen.getByText(/کارت بازپرداخت درگاه با این بازیابی پاک نمی‌شود/)).toBeInTheDocument();
   });
+
+  it.each(['digital_inventory.code', 'digital_order.input'] as const)(
+    'cannot continue past an unreadable %s',
+    async (purpose) => {
+      await reachRefusal([], refused({ unreadableSecrets: [{ purpose, count: 1 }] }));
+      expect(
+        screen.getByRole('button', { name: 'ادامه؛ این‌ها را دوباره وارد می‌کنم' }),
+      ).toBeDisabled();
+      expect(screen.getByText(/بازیابی به کدهای موجودی/)).toBeInTheDocument();
+    },
+  );
 });
 
 describe('the re-entry strip', () => {

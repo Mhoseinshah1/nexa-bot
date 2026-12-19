@@ -278,6 +278,17 @@ export const TENANT_TABLES: readonly string[] = [
   'incident_communications',
   'incident_notices',
   'data_compaction_runs',
+  // digital-payments.ts
+  'payment_gateway_domain_settings',
+  'refund_provider_attempts',
+  // digital-products.ts
+  'dp_categories',
+  'dp_products',
+  'dp_input_schemas',
+  'dp_variants',
+  'dp_activation_records',
+  'dp_order_lines',
+  'dp_inventory_items',
   // orders.ts
   'panel_capacity_reservations',
   'username_captures',
@@ -420,6 +431,27 @@ export const GLOBAL_UNIQUE_KEYS: readonly GlobalUniqueKey[] = [
    * `hosting.slug_taken` and the restore asks for a new slug — never a merge. The restored row is
    * always HOSTED, so the one-PRIMARY key cannot collide; it is listed as considered.
    */
+  {
+    table: 'dp_order_lines',
+    index: 'dp_order_lines_id_key',
+    columns: ['id'],
+    where: null,
+    kind: 'GLOBAL',
+  },
+  {
+    table: 'dp_inventory_items',
+    index: 'dp_inventory_items_id_key',
+    columns: ['id'],
+    where: null,
+    kind: 'GLOBAL',
+  },
+  {
+    table: 'refund_provider_attempts',
+    index: 'refund_provider_attempts_attempt_key',
+    columns: ['attempt_key'],
+    where: null,
+    kind: 'GLOBAL',
+  },
   { table: 'tenants', index: 'tenants_slug_key', columns: ['slug'], where: null, kind: 'GLOBAL' },
   {
     table: 'tenants',

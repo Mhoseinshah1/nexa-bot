@@ -416,7 +416,7 @@ export class DrizzleOpsLogFacts implements OpsLogFacts {
             FROM orders o
             LEFT JOIN panels p ON p.tenant_id = o.tenant_id AND p.id = o.panel_id
             LEFT JOIN products pr ON pr.tenant_id = o.tenant_id AND pr.id = o.product_id
-           WHERE o.tenant_id = ${tenantId} AND o.id = ${id}`,
+           WHERE o.tenant_id = ${tenantId} AND o.id = ${id} AND o.business_domain = 'VPN'`,
     );
     if (row === undefined) return null;
     const currency = String(row['currency']) as CurrencyCode;

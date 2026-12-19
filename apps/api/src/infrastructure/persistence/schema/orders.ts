@@ -24,7 +24,7 @@ import {
   PANEL_PLACEMENT_DECIDERS,
   SOURCE_SURFACES,
   ORDER_ORIGINS,
-  ORDER_PURPOSES,
+  ORDER_READ_PURPOSES,
   ORDER_SETTLED_STATES,
   ORDER_STATES,
   SERVICE_USERNAME_MODES,
@@ -322,7 +322,7 @@ export const orders = pgTable(
       .references(() => tenants.id),
     customerId: uuid('customer_id').notNull(),
     state: text('state').notNull().default('DRAFT'),
-    // R0 expands storage for old VPN writers; the existing purpose CHECK stays in force.
+    // The default preserves the VPN domain for existing writers.
     businessDomain: text('business_domain').$type<'VPN' | 'DIGITAL'>().notNull().default('VPN'),
     /**
      * What this order is FOR, and the column settlement dispatches on.
@@ -371,9 +371,9 @@ export const orders = pgTable(
      * invisible product the brief forbids.
      */
     productId: uuid('product_id'),
-    panelId: uuid('panel_id').notNull(),
+    panelId: uuid('panel_id'),
     lineTitle: text('line_title').notNull(),
-    lineDurationDays: integer('line_duration_days').notNull(),
+    lineDurationDays: integer('line_duration_days'),
     /**
      * R1: a trial's length in HOURS, and set on a `TRIAL` order only
      * (`orders_trial_hours_check`).
@@ -387,7 +387,7 @@ export const orders = pgTable(
      * the rest of the line (`nexa_orders_snapshot_guard`).
      */
     lineDurationHours: integer('line_duration_hours'),
-    lineTrafficBytes: bigint('line_traffic_bytes', { mode: 'bigint' }).notNull(),
+    lineTrafficBytes: bigint('line_traffic_bytes', { mode: 'bigint' }),
     lineDeviceLimit: integer('line_device_limit'),
     lineUnitPriceAmount: bigint('line_unit_price_amount', { mode: 'bigint' }).notNull(),
     lineQuantity: integer('line_quantity').notNull().default(1),
@@ -474,8 +474,13 @@ export const orders = pgTable(
       .where(sql`state = 'AWAITING_PAYMENT'`),
     check('orders_state_check', enumCheck('state', ORDER_STATES)),
     check('orders_currency_check', enumCheck('currency', CURRENCY_CODES)),
-    // R0 reads can recognize DIGITAL_PRODUCT. Only the activation migration may admit it here.
-    check('orders_purpose_check', enumCheck('purpose', ORDER_PURPOSES)),
+    check('orders_purpose_check', enumCheck('purpose', ORDER_READ_PURPOSES)),
+    check(
+      'orders_domain_line_shape_check',
+      sql`(business_domain = 'VPN' AND num_nonnulls(panel_id, line_duration_days, line_traffic_bytes) = 3)
+        OR (business_domain = 'DIGITAL' AND num_nonnulls(panel_id, line_duration_days, line_traffic_bytes,
+          line_duration_hours, line_device_limit, line_category_id) = 0 AND origin = 'STANDARD')`,
+    ),
     check('orders_business_domain_check', enumCheck('business_domain', ['VPN', 'DIGITAL'])),
     check(
       'orders_business_domain_purpose_check',
@@ -531,11 +536,12 @@ export const orders = pgTable(
     check('orders_trial_is_free_check', sql`purpose <> 'TRIAL' OR total_amount = 0`),
     /**
      * Renewals name their paid plan. Trials and allowance purchases on a productless
-     * trial-origin service can have no owning product. Custom purchases have none.
+     * trial-origin service can have no owning product. Custom and digital purchases have
+     * no VPN product.
      */
     check(
       'orders_product_purpose_check',
-      sql`purpose IN ('TRIAL', 'ADD_TRAFFIC', 'ADD_TIME') OR (product_id IS NULL) = (purpose = 'CUSTOM_SERVICE')`,
+      sql`purpose IN ('TRIAL', 'ADD_TRAFFIC', 'ADD_TIME') OR (product_id IS NULL) = (purpose IN ('CUSTOM_SERVICE', 'DIGITAL_PRODUCT'))`,
     ),
     /** R1: hours are a trial's, positive and bounded; no other purpose carries them. */
     check(

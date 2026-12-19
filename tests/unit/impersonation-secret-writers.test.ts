@@ -23,7 +23,7 @@ import {
  *
  * This test is what keeps that true for the next secret: it walks `SECRET_COLUMNS` (the
  * registry the build already forces every `_ciphertext` column into) and every `.encrypt(`
- * call site in the API, and fails when a purpose has no writer that refuses, or when a new
+ * call site in the API, and fails when an enabled purpose has no writer that refuses, or when a new
  * file seals something without being listed below with its refusing writer or an exemption.
  */
 
@@ -31,7 +31,9 @@ const ROOT = join(__dirname, '..', '..');
 const API = join(ROOT, 'apps', 'api', 'src');
 
 /** Each purpose → the service whose public entry refuses an entered session before sealing. */
-const WRITERS: Readonly<Record<SecretPurpose, string>> = {
+const RESERVED_PURPOSES = ['digital_inventory.code', 'digital_order.input'] as const;
+type ActiveSecretPurpose = Exclude<SecretPurpose, (typeof RESERVED_PURPOSES)[number]>;
+const WRITERS: Readonly<Record<ActiveSecretPurpose, string>> = {
   'bot_instance.token': 'modules/platform/tenancy/application/bot-management.service.ts',
   'panel.username': 'modules/platform/panels/application/panel.service.ts',
   'panel.password': 'modules/platform/panels/application/panel.service.ts',
@@ -127,12 +129,18 @@ const entered: ActorContext = {
 const { impersonation: _dropped, ...operator } = entered;
 
 describe('«ورود به پنل»: every secret writer refuses an entered session', () => {
-  it('every purpose in SECRET_COLUMNS has a writer, and that writer calls the refusal for it', () => {
-    const purposes = [...new Set(SECRET_COLUMNS.map((column) => column.purpose))].sort();
+  it('every enabled purpose in SECRET_COLUMNS has a writer that calls the refusal for it', () => {
+    const reserved = SECRET_COLUMNS.filter((column) => column.reserved).map(
+      (column) => column.purpose,
+    );
+    expect(reserved.sort()).toEqual([...RESERVED_PURPOSES].sort());
+    const purposes = SECRET_COLUMNS.filter((column) => !column.reserved)
+      .map((column) => column.purpose)
+      .sort();
     expect(Object.keys(WRITERS).sort()).toEqual(purposes);
-    for (const purpose of purposes) {
-      const source = readFileSync(join(API, WRITERS[purpose]), 'utf8');
-      expect(source, `${WRITERS[purpose]} must refuse '${purpose}'`).toContain(
+    for (const [purpose, writer] of Object.entries(WRITERS)) {
+      const source = readFileSync(join(API, writer), 'utf8');
+      expect(source, `${writer} must refuse '${purpose}'`).toContain(
         `refuseImpersonatedSecretWrite(actor, '${purpose}')`,
       );
     }
