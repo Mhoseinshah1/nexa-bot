@@ -9,6 +9,7 @@ import { ApiError, saveDigitalCatalog } from '../../api/client';
 import { t, type WebKey } from '../../i18n/web.fa';
 import { useSubmissionKey } from '../../submission-key';
 import { Banner, Button, useUnsavedChanges } from '../../ui/kit';
+import { ErrorRef } from '../../ui/technical-details';
 import { useReportDirty } from '../../ui/unsaved';
 import { messageFor } from '../settings';
 
@@ -104,6 +105,7 @@ export function Editor({
       {mutation.isError && (
         <Banner
           tone="warn"
+          role="alert"
           action={
             stale ? (
               <Button type="button" onClick={() => void onReload()}>
@@ -113,6 +115,7 @@ export function Editor({
           }
         >
           {stale ? t('web.digital_conflict') : messageFor(mutation.error)}
+          <ErrorRef error={mutation.error} />
         </Banner>
       )}
       {mutation.isSuccess && <Banner tone="ok">{t('web.digital_saved')}</Banner>}

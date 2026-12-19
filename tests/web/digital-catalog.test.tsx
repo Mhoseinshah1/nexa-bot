@@ -45,6 +45,8 @@ describe('digital catalog admin pages', () => {
   });
 
   it('adds a synthetic variant linked to an exact form version', async () => {
+    const internalError = 'synthetic backend detail excluded from the banner';
+    const reference = 'catalog-fixture-reference';
     const api = stubApi([
       { url: '/digital-catalog/products', body: { items: [product], next: null } },
       { url: '/digital-catalog/categories', body: { items: [], next: null } },
@@ -53,7 +55,14 @@ describe('digital catalog admin pages', () => {
       {
         url: '/digital-catalog/commands',
         method: 'POST',
-        body: { error: { code: 'test.error' } },
+        body: {
+          error: {
+            kind: 'VALIDATION',
+            code: 'commerce.request_invalid',
+            message: internalError,
+            correlationId: reference,
+          },
+        },
         status: 400,
       },
     ]);
@@ -101,6 +110,9 @@ describe('digital catalog admin pages', () => {
         },
       });
     });
+    const alert = await panel.findByRole('alert');
+    expect(alert.textContent).toContain(reference);
+    expect(alert.textContent).not.toContain(internalError);
   });
 
   it('appends a form version and does not send forbidden fields', async () => {
