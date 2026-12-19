@@ -177,8 +177,8 @@ describe('R1 digital schema', () => {
       );
       await reject('DELETE FROM dp_order_lines WHERE id = $1', [line], '42501');
       await reject(
-        `INSERT INTO dp_inventory_items (tenant_id, id, variant_id, code_ciphertext, code_key_id, created_at)
-         VALUES ($1, $2, $3, 'fixture', 'fixture', now())`,
+        `INSERT INTO dp_inventory_items (tenant_id, id, variant_id, code_ciphertext, code_key_id, state, created_at)
+         VALUES ($1, $2, $3, 'fixture', 'fixture', 'ALLOCATED', now())`,
         [a.tenantId, randomUUID(), a.variant],
         '42501',
       );

@@ -213,6 +213,28 @@ describe('migration compatibility across the rollback window', () => {
     expect(after.failure).toBe('AUTHENTICATION_FAILED');
   });
 
+  it('keeps new inventory custody privileges closed before startup grant reconciliation', async () => {
+    const access = await client.query(`
+      SELECT
+        has_column_privilege('nexa_app', 'dp_inventory_items', 'code_ciphertext', 'INSERT') AS intake,
+        has_column_privilege('nexa_app', 'dp_inventory_items', 'state', 'INSERT') AS state,
+        has_table_privilege('nexa_app', 'dp_allocations', 'INSERT') AS allocation,
+        has_table_privilege('nexa_app', 'dp_inventory_deliveries', 'INSERT') AS delivery,
+        has_table_privilege('nexa_app', 'dp_reveal_audits', 'INSERT') AS audit,
+        has_table_privilege('nexa_app', 'dp_reveal_audits', 'UPDATE,DELETE') AS rewrite
+    `);
+    expect(access.rows).toEqual([
+      {
+        intake: true,
+        state: false,
+        allocation: false,
+        delivery: false,
+        audit: true,
+        rewrite: false,
+      },
+    ]);
+  });
+
   it('the incoming migrations only ADD; they narrow nothing the previous release writes', async () => {
     // Read the incoming SQL and refuse the statements that make a rollback
     // unsound. This is the mechanical half of expand/deploy/contract: the

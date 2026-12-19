@@ -289,6 +289,9 @@ export const TENANT_TABLES: readonly string[] = [
   'dp_activation_records',
   'dp_order_lines',
   'dp_inventory_items',
+  'dp_allocations',
+  'dp_inventory_deliveries',
+  'dp_reveal_audits',
   // orders.ts
   'panel_capacity_reservations',
   'username_captures',

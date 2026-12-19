@@ -409,6 +409,14 @@ export const NAV: readonly NavEntry[] = [
     group: 'web.navgroup_marketing',
   },
   {
+    id: 'digital-inventory',
+    path: '/virtual-services/inventory',
+    label: 'web.nav_digital_inventory',
+    icon: 'archive',
+    permission: 'digital.inventory.view',
+    group: 'web.navgroup_virtual_services',
+  },
+  {
     id: 'gift-cards',
     path: '/gift-cards',
     label: 'web.nav_gift_cards',
@@ -687,6 +695,7 @@ export const GROUP_ORDER: readonly WebKey[] = [
   'web.navgroup_finance',
   'web.navgroup_support_ai',
   'web.navgroup_sales',
+  'web.navgroup_virtual_services',
   'web.navgroup_marketing',
   'web.navgroup_resellers',
   'web.navgroup_bot',

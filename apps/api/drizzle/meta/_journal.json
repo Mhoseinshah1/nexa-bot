@@ -2920,6 +2920,13 @@
       "when": 1797686978547,
       "tag": "0416_r1_bind_refund_attempt_order",
       "breakpoints": true
+    },
+    {
+      "idx": 417,
+      "version": "7",
+      "when": 1797712664345,
+      "tag": "0417_r1_inventory_entitlements",
+      "breakpoints": true
     }
   ]
 }

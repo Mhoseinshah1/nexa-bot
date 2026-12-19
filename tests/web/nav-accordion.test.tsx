@@ -12,8 +12,8 @@ import { navGroupHeader, renderPage, stubApi } from './harness';
 /**
  * The sidebar's information architecture and its single-open accordion.
  *
- * What this file defends: the ten groups hold exactly the owner's entries, in the owner's
- * order; every one of the 51 entries (the three retired legacy pages are gone) survived with its path, label, icon, permission and
+ * What this file defends: the eleven groups hold exactly the owner's entries, in the owner's
+ * order; every one of the 52 entries (the three retired legacy pages are gone) survived with its path, label, icon, permission and
  * owner-only flag untouched (a snapshot taken from the navigation BEFORE the regrouping); only
  * one group is open at a time; the group that owns the current route opens on the first
  * render and on every navigation; permission filtering happens before anything is drawn.
@@ -56,6 +56,14 @@ const BEFORE: readonly [
   ['dashboard', '/', 'web.nav_overview', 'dashboard', null, false],
   // Phase 6B PR-3: «خروجی داده», a hosted bot's owner taking a plain copy of their data.
   ['data-export', '/data-export', 'web.nav_data_export', 'download', 'data.export', false],
+  [
+    'digital-inventory',
+    '/virtual-services/inventory',
+    'web.nav_digital_inventory',
+    'archive',
+    'digital.inventory.view',
+    false,
+  ],
   ['discounts', '/discounts', 'web.nav_discounts', 'discounts', 'catalog.view', false],
   [
     'extra-devices',
@@ -238,6 +246,7 @@ const GROUPS: readonly [string, readonly string[]][] = [
       'trials',
     ],
   ],
+  ['web.navgroup_virtual_services', ['digital-inventory']],
   [
     'web.navgroup_marketing',
     ['discounts', 'campaigns', 'broadcasts', 'reminders', 'referrals', 'gift-cards'],
@@ -271,6 +280,7 @@ const LABELS: Readonly<Record<string, string>> = {
   'web.navgroup_finance': 'پرداخت‌ها',
   'web.navgroup_support_ai': 'پشتیبانی',
   'web.navgroup_sales': 'محصولات',
+  'web.navgroup_virtual_services': 'خدمات مجازی',
   'web.navgroup_marketing': 'بازاریابی',
   'web.navgroup_resellers': 'نمایندگان',
   'web.navgroup_bot': 'ربات',
@@ -315,11 +325,11 @@ const drawnHrefs = () =>
 const head = (group: string) => navGroupHeader(group) as HTMLButtonElement;
 
 describe('the navigation’s information architecture', () => {
-  it('keeps all 51 entries exactly once, each with its path, label, icon and permission', () => {
-    // 51 after the redesign, R10 D4's «کارت‌های هدیه», phase 6A's «میزبانی‌ها» and phase 6B's «خروجی داده». Minus «هشدارها», «اعلان‌ها» (now the notification centre and the ops group's delivery tab) and «گزارش ممیزی» (the System page's audit tab).
-    expect(NAV).toHaveLength(51);
-    expect(new Set(NAV.map((entry) => entry.id)).size).toBe(51);
-    expect(new Set(NAV.map((entry) => entry.path)).size).toBe(51);
+  it('keeps all 52 entries exactly once, each with its path, label, icon and permission', () => {
+    // 52 after the redesign, R10 D4's «کارت‌های هدیه», phase 6A's «میزبانی‌ها» and phase 6B's «خروجی داده». Minus «هشدارها», «اعلان‌ها» (now the notification centre and the ops group's delivery tab) and «گزارش ممیزی» (the System page's audit tab).
+    expect(NAV).toHaveLength(52);
+    expect(new Set(NAV.map((entry) => entry.id)).size).toBe(52);
+    expect(new Set(NAV.map((entry) => entry.path)).size).toBe(52);
     const now = [...NAV]
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((entry) => [
@@ -334,7 +344,7 @@ describe('the navigation’s information architecture', () => {
     for (const entry of NAV) expect(ROUTE_PATTERNS, entry.path).toContain(entry.path);
   });
 
-  it('draws the ten groups in the owner’s order, each holding the owner’s entries in order', () => {
+  it('draws the eleven groups in the owner’s order, each holding the owner’s entries in order', () => {
     expect(GROUP_ORDER).toEqual(GROUPS.map(([group]) => group));
     for (const [group, ids] of GROUPS) {
       expect(
@@ -520,7 +530,7 @@ describe('the single-open accordion', () => {
   it('keeps every icon in the collapsed rail, where a header has no room for its label', () => {
     sidebar('/', ALL, OWNER, { collapsed: true });
     expect(document.querySelectorAll('.nav-group-head')).toHaveLength(0);
-    expect(drawnHrefs()).toHaveLength(51);
+    expect(drawnHrefs()).toHaveLength(52);
   });
 });
 

@@ -1201,7 +1201,6 @@ const resellerActivationLink: SecretColumn = {
 
 const digitalInventoryCode: SecretColumn = {
   purpose: 'digital_inventory.code',
-  reserved: true,
   table: 'dp_inventory_items',
   ciphertextColumn: 'code_ciphertext',
   keyIdColumn: 'code_key_id',

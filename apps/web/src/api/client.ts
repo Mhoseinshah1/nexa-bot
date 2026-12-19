@@ -6891,3 +6891,26 @@ export function savePanelBlock(panelId: string, command: PanelBlockAdminCommand)
     panelBlocksResponseSchema,
   );
 }
+
+import {
+  DIGITAL_INVENTORY_PATH,
+  digitalInventoryListResponseSchema,
+  digitalInventoryPreviewResponseSchema,
+  digitalInventoryReceiptSchema,
+} from '@nexa/contracts';
+
+export function fetchDigitalInventory() {
+  return authedGet(DIGITAL_INVENTORY_PATH, digitalInventoryListResponseSchema);
+}
+
+export function previewDigitalInventory(input: {
+  variantId: string;
+  codes: readonly string[];
+  expiresAt: string | null;
+}) {
+  return post(`${DIGITAL_INVENTORY_PATH}/preview`, input, digitalInventoryPreviewResponseSchema);
+}
+
+export function confirmDigitalInventory(input: { previewId: string; typedCount: number }) {
+  return post(`${DIGITAL_INVENTORY_PATH}/confirm`, input, digitalInventoryReceiptSchema);
+}
