@@ -183,7 +183,9 @@ describe('virtual services payment admin', () => {
       expect(output.statusCode).toBe(200);
       expect(output.json()).toEqual({ changed: true });
     }
-    expect((await put({ ...input, idempotencyKey: randomUUID() })).json()).toEqual({
+    const equivalent = { ...input, settings: { ...starsSettings, minAmountMinor: '00100' } };
+    expect((await put(equivalent)).json()).toEqual({ changed: true });
+    expect((await put({ ...equivalent, idempotencyKey: randomUUID() })).json()).toEqual({
       changed: false,
     });
     expect(

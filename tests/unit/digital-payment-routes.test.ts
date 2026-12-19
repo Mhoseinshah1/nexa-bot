@@ -72,6 +72,16 @@ describe('digital route policy', () => {
     ).toEqual(['PAYMENT_COUNT_AT_MAXIMUM']);
   });
 
+  it('canonicalizes equivalent minor-unit strings before change detection', () => {
+    expect(
+      digitalRouteSettingsSchema.parse({
+        ...enabled,
+        minAmountMinor: '09007199254740993',
+        maxAmountMinor: '000',
+      }),
+    ).toMatchObject({ minAmountMinor: '9007199254740993', maxAmountMinor: '0' });
+  });
+
   it('refuses malformed, overflowing and crossed settings and accepts an uncapped maximum', () => {
     expect(
       digitalRouteSettingsSchema.safeParse({ ...enabled, minAmountMinor: 'hello' }).success,
