@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SecretPurpose } from '@nexa/contracts';
 import {
   normalisedUnreadable,
@@ -7,6 +7,7 @@ import {
 } from '../../apps/api/src/modules/platform/recovery/application/recovery.service';
 import { withinAcknowledged } from '../../apps/api/src/modules/platform/recovery/application/recovery-executor';
 import { unreadableRefusalFa } from '../../apps/api/src/backup.cli';
+import { clearUnreadableSecrets } from '../../apps/api/src/infrastructure/crypto/secret-clearing';
 import { heldKeyLines, verifyReport } from '../../apps/api/src/secrets.cli';
 import { InstallationKeyring } from '../../apps/api/src/infrastructure/crypto/installation-keyring';
 import { kekFingerprint } from '../../apps/api/src/infrastructure/crypto/kek';
@@ -75,6 +76,41 @@ const trial = (unreadable: number): SecretTrialReport => ({
   })),
   readableTotal: 2,
   unreadableTotal: unreadable,
+});
+
+describe('unreadable digital records', () => {
+  it.each([
+    ['digital_inventory.code', 'dp_inventory_items', 'code_ciphertext'],
+    ['digital_order.input', 'dp_order_lines', 'inputs_ciphertext'],
+  ] as const)(
+    'requires a readable backup for %s before attempting writes',
+    async (purpose, table, column) => {
+      const unreadable = [{ purpose, table, column, entityId: 'item', tenantId: 'tenant' }];
+      const query = vi.fn();
+      await expect(
+        clearUnreadableSecrets(
+          { query },
+          { unreadable, recoveryId: 'recovery', now: new Date(0), newId: () => 'new' },
+        ),
+      ).rejects.toMatchObject({ purpose, reason: 'money_bound' });
+      expect(query).not.toHaveBeenCalled();
+
+      const unreadableTrial = {
+        byPurpose: [{ purpose, readable: 0, unreadable: 1 }],
+        unreadable,
+        readableTotal: 0,
+        unreadableTotal: 1,
+      };
+      const text = unreadableRefusalFa(unreadableTrial, false);
+      expect(text).toContain(purpose);
+      expect(text).toContain('رمز فایل بکاپ');
+      expect(text).not.toContain('ادامه؛ این‌ها را دوباره وارد می‌کنم');
+      const verification = verifyReport(unreadableTrial);
+      expect(verification.exitCode).toBe(1);
+      expect(verification.text).toContain('رمز فایل بکاپ');
+      expect(verification.text).not.toContain('دوباره وارد کنید در');
+    },
+  );
 });
 
 describe('botctl output', () => {

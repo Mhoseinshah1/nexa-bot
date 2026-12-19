@@ -222,6 +222,7 @@ export const botInstances = pgTable(
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
   },
   (table) => [
+    uniqueIndex('bot_instances_tenant_id_id_key').on(table.tenantId, table.id),
     uniqueIndex('bot_instances_username_key').on(table.username),
     /**
      * One Telegram bot, one row. The identity, not the display name.

@@ -12,6 +12,7 @@ import {
   withSystemScope,
   withTenantScopeIn,
 } from '../../../../infrastructure/persistence/database-scope.js';
+import { SYSTEM_WRITABLE_DIGITAL_TABLES } from '../../../../infrastructure/persistence/row-level-security.js';
 import { canonicalDigests, tenantCounts } from './tenant-archive-restore.js';
 import {
   TENANT_KEYED_OTHERWISE,
@@ -99,10 +100,9 @@ export function replaceDeleteOrder(loadOrder: readonly string[]): string[] {
  *     FOR SHARE, so nothing of the bot writes until this commits or rolls back);
  *  2. the request row claims the tenant rewrite allowance for THIS transaction
  *     (`rewrite_xact_id`), and `nexa.tenant_rewrite` names it;
- *  3. the tenant's rows are deleted, children first — a table an append-only guard protects on
- *     the system path under the replace's reason (the guard admits it only for this tenant,
- *     this transaction and this request), every other one BOUND TO THE TENANT (row-level
- *     security confines the statement to it);
+ *  3. the tenant's rows are deleted, children first. Tables with append-only guards or no
+ *     application write grant use the system path with the tenant predicate. The guards also
+ *     check the rewrite allowance. Every other table uses tenant-bound row-level security;
  *  4. the archive's rows are inserted exactly as a new restore inserts them, the tenant row's
  *     own settings taken from the archive (never its id, kind, parent, slug or status);
  *  5. the register names the archive's owner admin when the current one is not in it, and the
@@ -178,9 +178,22 @@ export async function applyReplace(input: {
       // Read LOCKING every row compared (`FOR UPDATE`): none of them can change or go before
       // this transaction ends. A row INSERTED by a concurrent writer is caught below — by the
       // count each DELETE reports, and by the bot's tables being empty after them.
-      const current = await withTenantScopeIn(tx, tenantScope, () =>
-        snapshotDigests(tx, liveCatalogue, liveOrder, tenantId, input.targetCipher, true),
+      const systemTables = liveOrder.filter((table) => SYSTEM_WRITABLE_DIGITAL_TABLES.has(table));
+      const tenantTables = liveOrder.filter((table) => !SYSTEM_WRITABLE_DIGITAL_TABLES.has(table));
+      const tenantDigests = await withTenantScopeIn(tx, tenantScope, () =>
+        snapshotDigests(tx, liveCatalogue, tenantTables, tenantId, input.targetCipher, true),
       );
+      // The reserved digital tables need UPDATE privilege even for a row lock.
+      // Compare only this tenant's rows on the existing system transaction.
+      const systemDigests = await snapshotDigests(
+        tx,
+        liveCatalogue,
+        systemTables,
+        tenantId,
+        input.targetCipher,
+        true,
+      );
+      const current = { ...tenantDigests, ...systemDigests };
       const moved = [...new Set([...Object.keys(current), ...Object.keys(input.held.digests)])]
         .filter((table) => current[table] !== input.held.digests[table])
         .sort();
@@ -224,8 +237,9 @@ export async function applyReplace(input: {
       const deleteIn = async (table: string): Promise<void> => {
         const statement = sql`DELETE FROM ${ident(table)} WHERE ${predicateFor(table, tenantId)}`;
         const result = (
-          guarded.has(table)
-            ? // The system path, under the replace's reason: the guard admits only this tenant.
+          guarded.has(table) || SYSTEM_WRITABLE_DIGITAL_TABLES.has(table)
+            ? // System-only tables keep the explicit tenant predicate. Append-only guards
+              // also check the replace request, transaction and tenant.
               await tx.execute(statement)
             : await withTenantScopeIn(tx, tenantScope, () => tx.execute(statement))
         ) as { rowCount?: number | null };

@@ -245,6 +245,8 @@ const KIND_LABEL_BY_PURPOSE_FA: Readonly<Partial<Record<SecretPurpose, string>>>
   'reseller_web.totp_secret': 'کلید ورود دومرحله‌ای پنل نماینده',
   'legacy_migration.package_key': 'کلید بستهٔ ربات قبلی',
   'gift_card.batch_export': 'خروجی کارت‌های هدیه',
+  'digital_inventory.code': 'کد موجودی محصول دیجیتال',
+  'digital_order.input': 'اطلاعات خصوصی سفارش دیجیتال',
 };
 
 /** What a secret of `purpose` is called, in Persian. */

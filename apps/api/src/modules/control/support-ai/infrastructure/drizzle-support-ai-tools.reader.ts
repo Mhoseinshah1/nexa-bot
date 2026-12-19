@@ -266,18 +266,21 @@ export class DrizzleSupportAiToolReader implements SupportAiToolReader {
           eq(orders.tenantId, payments.tenantId),
           eq(orders.customerId, payments.customerId),
           eq(orders.id, payments.orderId),
+          eq(orders.businessDomain, 'VPN'),
         ),
       )
       .where(
         and(
           eq(payments.tenantId, tenantId),
           eq(payments.customerId, customerId),
+          eq(payments.businessDomain, 'VPN'),
           filter,
           cursor !== undefined
             ? sql`(${payments.createdAt}, ${payments.id}) < (
                 SELECT anchor.created_at, anchor.id FROM payments AS anchor
                 WHERE anchor.tenant_id = ${tenantId}::uuid
                   AND anchor.customer_id = ${customerId}::uuid AND anchor.id = ${cursor}::uuid
+                  AND anchor.business_domain = 'VPN'
               )`
             : undefined,
         ),

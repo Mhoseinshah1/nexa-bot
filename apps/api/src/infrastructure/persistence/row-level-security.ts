@@ -30,6 +30,12 @@ import type { MigrationDatabase } from './database.js';
 export const APP_ROLE = 'nexa_app';
 /** Reached only by `SET ROLE` from `nexa_app`, for an explicit `SystemContext`. */
 export const SYSTEM_ROLE = 'nexa_system';
+
+/** Schema-only digital slots. Archive maintenance uses the system role until writers exist. */
+export const SYSTEM_WRITABLE_DIGITAL_TABLES: ReadonlySet<string> = new Set([
+  'dp_inventory_items',
+  'dp_order_lines',
+]);
 /** The tenant a checkout is bound to (`nexa_current_tenant_id()`, 0318). */
 export const TENANT_SETTING = 'app.current_tenant_id';
 /** The system scope's reason; the system policy refuses every row without one. */
@@ -80,6 +86,16 @@ BEGIN
   IF to_regclass('public.support_ai_slots') IS NOT NULL THEN
     REVOKE SELECT, INSERT, UPDATE, DELETE ON public.support_ai_slots FROM ${APP_ROLE};
   END IF;
+  -- Keep schema-only secret slots closed to application writers across
+  -- migration retries and restores that recreate grants from scratch.
+  ${[...SYSTEM_WRITABLE_DIGITAL_TABLES]
+    .map(
+      (table) => `
+  IF to_regclass('public.${table}') IS NOT NULL THEN
+    REVOKE INSERT, UPDATE, DELETE ON public.${table} FROM ${APP_ROLE};
+  END IF;`,
+    )
+    .join('')}
   GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}, ${SYSTEM_ROLE};
   ALTER DEFAULT PRIVILEGES IN SCHEMA public
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${APP_ROLE}, ${SYSTEM_ROLE};

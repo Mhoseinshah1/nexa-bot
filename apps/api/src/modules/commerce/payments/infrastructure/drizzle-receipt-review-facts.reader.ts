@@ -72,7 +72,13 @@ export class DrizzleReceiptReviewFactsReader
         trafficBytes: orders.lineTrafficBytes,
       })
       .from(orders)
-      .where(and(eq(orders.tenantId, tenantId), eq(orders.id, orderId)))
+      .where(
+        and(
+          eq(orders.tenantId, tenantId),
+          eq(orders.id, orderId),
+          eq(orders.businessDomain, 'VPN'),
+        ),
+      )
       .limit(1);
     if (order === undefined) {
       return {
