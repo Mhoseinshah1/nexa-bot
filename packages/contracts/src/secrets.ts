@@ -19,9 +19,8 @@
  *
  * One purpose names exactly one table and column, so the entity type and the
  * field name are implied by it and are not encoded separately. Adding one is a
- * contract change and its own commit — and it must have a producer. A purpose
- * with nothing writing it is the empty-table mistake this repository already
- * refuses.
+ * contract change and its own commit. It must have a producer unless its storage
+ * is reserved for a later slice and runtime inserts are denied meanwhile.
  *
  * Panel credentials are three purposes rather than one `panel.secret`, and the
  * distinction is cryptographic rather than tidy. All three live on one row, so
@@ -90,6 +89,10 @@
  * panel (PR-4, `reseller_web_totp_factors`), separate from both admin factors so a secret moved
  * between the tables fails authentication; the entity is the factor row's id. Declared with its
  * producer, `ResellerWebAccessService.enrolTotp`.
+ *
+ * `digital_inventory.code` and `digital_order.input` bind encrypted stock and private checkout
+ * inputs to their respective tenant and owning inventory item or order line. They are
+ * registered with their storage so key maintenance and archives cover the first stored value.
  */
 export const SECRET_PURPOSES = [
   'bot_instance.token',
@@ -113,8 +116,17 @@ export const SECRET_PURPOSES = [
   'hosting.reseller_bot_token',
   'hosting.reseller_activation_link',
   'reseller_web.totp_secret',
+  'digital_inventory.code',
+  'digital_order.input',
 ] as const;
 export type SecretPurpose = (typeof SECRET_PURPOSES)[number];
+
+/** Restoring a backup must preserve these business records and their encrypted values. */
+export const UNCLEARABLE_SECRET_PURPOSES: readonly SecretPurpose[] = [
+  'payment_gateway.refund_card',
+  'digital_inventory.code',
+  'digital_order.input',
+];
 
 /**
  * `tenantId` is required. A system-scoped secret is not supported: encoding an
