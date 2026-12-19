@@ -1,4 +1,4 @@
-import type { SecretPurpose } from '@nexa/contracts';
+import { UNCLEARABLE_SECRET_PURPOSES, type SecretPurpose } from '@nexa/contracts';
 import type { SecretRowQueryable, UnreadableSecret } from './secret-trial.js';
 
 /**
@@ -34,7 +34,9 @@ import type { SecretRowQueryable, UnreadableSecret } from './secret-trial.js';
  *   reseller's CUSTOMER, who enrols again from the panel (signing in needs no code until then).
  * - `payment_gateway.refund_card` — REFUSED. The sealed card exists exactly while a
  *   refund is REQUESTED (a CHECK), so clearing it means changing a refund's state, and a
- *   restore never moves money. The Recovery Kit is the only way through.
+ *   restore never moves money.
+ * - `digital_inventory.code`, `digital_order.input` — REFUSED. The encrypted values are
+ *   part of the stock and order records and must survive the restore.
  */
 
 export interface SecretClearingInput {
@@ -63,9 +65,6 @@ export class SecretClearingRefused extends Error {
     this.name = 'SecretClearingRefused';
   }
 }
-
-/** Purposes this step can never clear. Checked before anything is written. */
-export const UNCLEARABLE_PURPOSES: readonly SecretPurpose[] = ['payment_gateway.refund_card'];
 
 const NULLABLE_COLUMNS: Readonly<
   Partial<Record<SecretPurpose, { table: string; entity: string; columns: readonly string[] }>>
@@ -127,7 +126,7 @@ export async function clearUnreadableSecrets(
   input: SecretClearingInput,
 ): Promise<SecretClearingReport> {
   for (const row of input.unreadable) {
-    if (UNCLEARABLE_PURPOSES.includes(row.purpose)) {
+    if (UNCLEARABLE_SECRET_PURPOSES.includes(row.purpose)) {
       throw new SecretClearingRefused(row.purpose, 'money_bound');
     }
   }

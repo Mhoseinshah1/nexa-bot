@@ -80,6 +80,14 @@ BEGIN
   IF to_regclass('public.support_ai_slots') IS NOT NULL THEN
     REVOKE SELECT, INSERT, UPDATE, DELETE ON public.support_ai_slots FROM ${APP_ROLE};
   END IF;
+  -- Keep schema-only secret slots closed to application writers across
+  -- migration retries and restores that recreate grants from scratch.
+  IF to_regclass('public.dp_inventory_items') IS NOT NULL THEN
+    REVOKE INSERT, UPDATE, DELETE ON public.dp_inventory_items FROM ${APP_ROLE};
+  END IF;
+  IF to_regclass('public.dp_order_lines') IS NOT NULL THEN
+    REVOKE INSERT, UPDATE, DELETE ON public.dp_order_lines FROM ${APP_ROLE};
+  END IF;
   GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}, ${SYSTEM_ROLE};
   ALTER DEFAULT PRIVILEGES IN SCHEMA public
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${APP_ROLE}, ${SYSTEM_ROLE};

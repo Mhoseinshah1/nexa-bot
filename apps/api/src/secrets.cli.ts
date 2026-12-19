@@ -1,4 +1,5 @@
 import {
+  UNCLEARABLE_SECRET_PURPOSES,
   isNexaError,
   systemJobActor,
   type CorrelationId,
@@ -186,9 +187,12 @@ function report(
       lines.push(`  unreadable  ${read.unreadable}`);
       if (read.unreadable > 0) {
         healthy = false;
+        const recoveryHint = UNCLEARABLE_SECRET_PURPOSES.includes(status.column.purpose)
+          ? 'Restore a readable backup made with a backup password.'
+          : `Re-enter in the Web Admin: ${secretReentryPlaceFa(status.column.purpose)}`;
         lines.push(
           `  UNREADABLE  ${read.unreadable} row(s) do not decrypt with any key held here. ` +
-            `Re-enter in the Web Admin: ${secretReentryPlaceFa(status.column.purpose)}`,
+            recoveryHint,
         );
       }
     }
@@ -509,15 +513,19 @@ export function verifyReport(trial: SecretTrialReport): { text: string; exitCode
     lines.push(`  readable    ${entry.readable}`);
     lines.push(`  unreadable  ${entry.unreadable}`);
     if (entry.unreadable > 0) {
-      lines.push(`  دوباره وارد کنید در: ${secretReentryPlaceFa(entry.purpose)}`);
+      lines.push(
+        UNCLEARABLE_SECRET_PURPOSES.includes(entry.purpose)
+          ? '  از بکاپ قابل خواندن که با «رمز فایل بکاپ» ساخته شده بازیابی کنید.'
+          : `  دوباره وارد کنید در: ${secretReentryPlaceFa(entry.purpose)}`,
+      );
     }
   }
   lines.push('');
   lines.push(
     trial.unreadableTotal === 0
       ? `همهٔ ${trial.readableTotal} رمز ذخیره‌شده قابل خواندن است.`
-      : `${trial.unreadableTotal} رمز ذخیره‌شده قابل خواندن نیست؛ آن‌ها را در جاهای گفته‌شده ` +
-          'دوباره وارد کنید و سپس دوباره `botctl secrets verify` را اجرا کنید.',
+      : `${trial.unreadableTotal} رمز ذخیره‌شده قابل خواندن نیست. دستورهای بالا را دنبال کنید و سپس ` +
+          'دوباره `botctl secrets verify` را اجرا کنید.',
   );
   return { text: `${lines.join('\n')}\n`, exitCode: trial.unreadableTotal === 0 ? 0 : 1 };
 }

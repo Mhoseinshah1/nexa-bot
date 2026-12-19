@@ -19,7 +19,7 @@ import {
 } from '@nexa/contracts';
 import { orders } from '../../apps/api/src/infrastructure/persistence/schema/orders.js';
 
-describe('Virtual Services R0 contracts', () => {
+describe('Virtual Services contracts', () => {
   it('recognizes the digital order on reads without accepting it as a VPN write or operation', () => {
     expect(businessDomainSchema.parse('DIGITAL')).toBe('DIGITAL');
     expect(businessDomainSchema.safeParse('ALL').success).toBe(false);
@@ -46,14 +46,14 @@ describe('Virtual Services R0 contracts', () => {
     expect(operationTypeForOrderPurpose('RENEW')).toBe('RENEW');
   });
 
-  it('preserves every existing stored order purpose and rejects additions to the SQL allowlist', () => {
+  it('adds only DIGITAL_PRODUCT to the SQL allowlist and preserves every VPN purpose', () => {
     const purposeCheck = getTableConfig(orders).checks.find(
       ({ name }) => name === 'orders_purpose_check',
     );
     expect(purposeCheck).toBeDefined();
     if (purposeCheck === undefined) throw new Error('orders_purpose_check missing');
     expect(new PgDialect().sqlToQuery(purposeCheck.value).sql).toBe(
-      "purpose IN ('NEW_SERVICE', 'RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'TRIAL', 'CUSTOM_SERVICE', 'ADD_DEVICES', 'CHANGE_LOCATION')",
+      "purpose IN ('NEW_SERVICE', 'RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'TRIAL', 'CUSTOM_SERVICE', 'ADD_DEVICES', 'CHANGE_LOCATION', 'DIGITAL_PRODUCT')",
     );
   });
 

@@ -642,6 +642,14 @@ function quoteFromJson(raw: unknown, orderId: string): PriceQuote {
 }
 
 function toRecord(row: typeof orders.$inferSelect): OrderRecord {
+  if (
+    row.businessDomain !== 'VPN' ||
+    row.panelId === null ||
+    row.lineDurationDays === null ||
+    row.lineTrafficBytes === null
+  ) {
+    throw new Error('Cannot read an invalid VPN order snapshot.');
+  }
   const currency = row.currency as CurrencyCode;
   return {
     id: row.id as OrderId,

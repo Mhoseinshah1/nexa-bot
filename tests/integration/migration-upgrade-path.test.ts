@@ -19,7 +19,7 @@ import { testConfig } from './harness';
  * the previous release's code accepts the upgraded schema as `ahead` (the rollback shape).
  */
 const repo = join(__dirname, '../..');
-const releasedTags = ['v1.7.0', 'v1.2.0', 'v1.1.3', 'v1.0.0'];
+const releasedTags = ['v1.10.0', 'v1.7.0', 'v1.2.0', 'v1.1.3', 'v1.0.0'];
 const hasTag = (tag: string) =>
   spawnSync('git', ['rev-parse', '--verify', `refs/tags/${tag}`], { cwd: repo }).status === 0;
 
@@ -51,6 +51,43 @@ describe('migration upgrade paths from released schemas', () => {
     await admin.end();
     for (const dir of temp) rmSync(dir, { recursive: true, force: true });
   });
+
+  // A v1.10.0 VPN writer does not name business_domain or any R1 column.
+  async function writeR0Order(url: string, telegramUserId: string): Promise<string> {
+    const client = new Client(url);
+    await client.connect();
+    try {
+      const result = await client.query<{ id: string; business_domain: string }>(
+        `
+        WITH tenant AS (
+          INSERT INTO tenants (id, kind, slug, display_name)
+          VALUES (gen_random_uuid(), 'PRIMARY', 'r0-upgrade', 'R0 upgrade fixture')
+          ON CONFLICT (kind) WHERE kind = 'PRIMARY' DO UPDATE SET display_name = EXCLUDED.display_name
+          RETURNING id
+        ), customer AS (
+          INSERT INTO customers (id, tenant_id, telegram_user_id)
+          SELECT gen_random_uuid(), id,  $1::bigint FROM tenant RETURNING id, tenant_id
+        ), panel AS (
+          INSERT INTO panels (id, tenant_id, name, provider_type, base_url, status)
+          SELECT gen_random_uuid(), id, gen_random_uuid()::text, 'sanaei', 'https://panel.example.test', 'ACTIVE'
+          FROM tenant RETURNING id
+        )
+        INSERT INTO orders (id, tenant_id, customer_id, purpose, panel_id, line_title,
+          line_duration_days, line_traffic_bytes, line_unit_price_amount, subtotal_amount, total_amount, currency, quote)
+        SELECT gen_random_uuid(), customer.tenant_id, customer.id, 'TRIAL', panel.id, 'Legacy fixture',
+          1, 1024, 0, 0, 0, 'IRT', '{}' FROM customer CROSS JOIN panel
+        RETURNING id, business_domain
+      `,
+        [telegramUserId],
+      );
+      expect(result.rows[0]?.business_domain).toBe('VPN');
+      const order = result.rows[0];
+      if (order === undefined) throw new Error('R0 VPN order was not written');
+      return order.id;
+    } finally {
+      await client.end();
+    }
+  }
 
   async function upgrade(fromTag: string) {
     const name = `nexa_upgrade_${fromTag.replace(/\W/gu, '_')}_${Date.now()}`;
@@ -95,7 +132,35 @@ describe('migration upgrade paths from released schemas', () => {
           await releasedClient.end();
         }
       }
-      await migrate(handle.db, { migrationsFolder: migrationsFolder() });
+      if (fromTag === 'v1.10.0') {
+        const original = await writeR0Order(urlOf(name), '100');
+        const activeR0 = new Client(urlOf(name));
+        await activeR0.connect();
+        try {
+          await activeR0.query('BEGIN');
+          await activeR0.query('SELECT id FROM orders WHERE id = $1 FOR UPDATE', [original]);
+          await expect(
+            migrate(handle.db, { migrationsFolder: migrationsFolder() }),
+          ).rejects.toMatchObject({
+            cause: { code: '55P03' },
+          });
+          expect(compareMigrations(await applied(), expectedMigrations(released)).state).toBe(
+            'current',
+          );
+          await activeR0.query('ROLLBACK');
+
+          await migrate(handle.db, { migrationsFolder: migrationsFolder() });
+          expect(
+            (await activeR0.query('SELECT business_domain FROM orders WHERE id = $1', [original]))
+              .rows,
+          ).toEqual([{ business_domain: 'VPN' }]);
+          await writeR0Order(urlOf(name), '101');
+        } finally {
+          await activeR0.end();
+        }
+      } else {
+        await migrate(handle.db, { migrationsFolder: migrationsFolder() });
+      }
     } finally {
       await handle.close();
     }

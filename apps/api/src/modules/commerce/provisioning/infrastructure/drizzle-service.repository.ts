@@ -281,7 +281,8 @@ export class DrizzleServiceRepository implements ServiceRepository {
         LEFT JOIN services s
           ON s.tenant_id = o.tenant_id AND s.order_id = o.id AND s.customer_id = o.customer_id
         LEFT JOIN products p ON p.tenant_id = s.tenant_id AND p.id = s.product_id
-       WHERE o.tenant_id = ${tenantId} AND o.id = ANY(${sql.param([...orderIds])}::uuid[])`);
+       WHERE o.tenant_id = ${tenantId} AND o.business_domain = 'VPN'
+         AND o.id = ANY(${sql.param([...orderIds])}::uuid[])`);
     return new Map(result.rows.map(({ id, title }) => [id, title]));
   }
 
