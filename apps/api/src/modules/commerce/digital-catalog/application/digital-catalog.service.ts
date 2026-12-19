@@ -16,7 +16,6 @@ import {
   type AuthorizedMutationDeps,
 } from '../../../platform/access/application/authorized-mutation.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
-import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
@@ -82,10 +81,8 @@ export class DigitalCatalogService {
   ): Promise<DigitalCatalogEntity> {
     const requested = { action: 'digital.catalog.write', entityType: ENTITY, entityId: null };
     try {
-      await this.deps.guard.check(scope, actor, VIEW);
       await this.deps.guard.check(scope, actor, EDIT);
     } catch (error) {
-      await recordMutationDenial(this.deps, scope, actor, VIEW, requested, error);
       await recordMutationDenial(this.deps, scope, actor, EDIT, requested, error);
       throw error;
     }
@@ -96,8 +93,7 @@ export class DigitalCatalogService {
     const requestHash = hashRequest({ entityType: ENTITY, actor: actor.id, payload });
 
     const denial = { action, entityType: ENTITY, entityId };
-    const persist = async (tx: TransactionScope) => {
-      await this.deps.guard.check(scope, actor, VIEW, tx);
+    return runAuthorizedMutation(this.deps, scope, actor, EDIT, denial, async (tx) => {
       const replay = await this.deps.idempotency.find<DigitalCatalogEntity>(
         scope,
         'WEB',
@@ -148,12 +144,6 @@ export class DigitalCatalogService {
         tx,
       );
       return result.after;
-    };
-    try {
-      return await runAuthorizedMutation(this.deps, scope, actor, EDIT, denial, persist);
-    } catch (error) {
-      await recordMutationDenial(this.deps, scope, actor, VIEW, denial, error);
-      throw error;
-    }
+    });
   }
 }
