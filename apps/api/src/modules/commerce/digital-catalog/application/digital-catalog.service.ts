@@ -32,23 +32,47 @@ interface DigitalCatalogDeps extends AuthorizedMutationDeps {
 function auditView(row: DigitalCatalogEntity | null): Record<string, unknown> | null {
   if (row === null) return null;
   if ('fields' in row) return { id: row.id, version: row.version, fieldCount: row.fields.length };
+  const labels = { id: row.id, titleFa: row.titleFa, titleEn: row.titleEn };
   if ('revision' in row)
     return {
-      id: row.id,
+      ...labels,
       revision: row.revision,
       status: row.status,
+      publishable: row.publishable,
       productId: row.productId,
+      durationDays: row.durationDays,
+      denomination: row.denomination,
+      region: row.region,
+      minQuantity: row.minQuantity,
+      maxQuantity: row.maxQuantity,
       form: row.form,
       price: row.price,
+      fixedStars: row.fixedStars,
+      availability: row.availability,
+      purchaseLimits: row.purchaseLimits,
+      policy: {
+        warrantyDays: row.policy.warrantyDays,
+        termsFingerprint: hashRequest(row.policy.termsFa),
+      },
+      fulfillmentPlan: {
+        strategy: row.fulfillmentPlan.strategy,
+        revealAfter: row.fulfillmentPlan.revealAfter,
+        steps: row.fulfillmentPlan.steps.map((step) =>
+          step.kind === 'MANUAL_ACTION'
+            ? { kind: step.kind, instructionsFingerprint: hashRequest(step.instructionsFa) }
+            : { kind: step.kind },
+        ),
+      },
     };
   if ('categoryId' in row)
     return {
-      id: row.id,
+      ...labels,
       categoryId: row.categoryId,
       sortOrder: row.sortOrder,
-      mediaCount: row.mediaFileIds.length,
+      // Preserve list order and substitutions without placing usable media references in audit.
+      mediaFingerprints: row.mediaFileIds.map(hashRequest),
     };
-  return { id: row.id, parentId: row.parentId, depth: row.depth, sortOrder: row.sortOrder };
+  return { ...labels, parentId: row.parentId, depth: row.depth, sortOrder: row.sortOrder };
 }
 
 const VIEW = 'digital.catalog.view';

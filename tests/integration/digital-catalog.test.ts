@@ -134,6 +134,20 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
     };
     expect((await mutate(outsider, newProduct)).statusCode).toBe(404);
     const product = await save(owner, newProduct);
+    const revisedCategoryTitle = 'دستهٔ به‌روز آزمایشی';
+    await save(owner, {
+      action: 'UPDATE_CATEGORY',
+      idempotencyKey: world.key(),
+      id: category.id,
+      draft: { titleFa: revisedCategoryTitle, titleEn: null, sortOrder: 0 },
+    });
+    const newMedia = 'synthetic_replacement_AQE';
+    await save(owner, {
+      action: 'UPDATE_PRODUCT',
+      idempotencyKey: world.key(),
+      id: product.id,
+      draft: { ...newProduct.draft, mediaFileIds: [newMedia] },
+    });
     const form = await save(owner, {
       action: 'CREATE_FORM',
       idempotencyKey: world.key(),
@@ -247,7 +261,10 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
       where tenant_id = ${owner.tenantId} and event_type = 'DigitalCatalogChanged'
         and aggregate_id = ${category.id}
     `);
-    expect(events.rows).toEqual([{ payload: { recordId: category.id } }]);
+    expect(events.rows).toEqual([
+      { payload: { recordId: category.id } },
+      { payload: { recordId: category.id } },
+    ]);
     const audits = await container.database.db.execute(sql`
       select after from audit_logs where tenant_id = ${owner.tenantId}
         and entity_id = ${form.id} and result = 'SUCCESS' order by occurred_at
@@ -257,11 +274,33 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
       { after: { id: form.id, version: 2, fieldCount: 1 } },
     ]);
     expect(JSON.stringify(audits.rows)).not.toContain(field.titleFa);
+    const catalogAudits = await container.database.db.execute(sql`
+      select action, before, after from audit_logs where tenant_id = ${owner.tenantId}
+        and entity_id in (${category.id}, ${product.id}) and result = 'SUCCESS'
+        and action in ('digital.catalog.update_category', 'digital.catalog.update_product')
+      order by action
+    `);
+    expect(catalogAudits.rows).toMatchObject([
+      {
+        before: { titleFa: root.draft.titleFa },
+        after: { titleFa: revisedCategoryTitle },
+      },
+      {
+        before: { mediaFingerprints: [expect.any(String)] },
+        after: { mediaFingerprints: [expect.any(String)] },
+      },
+    ]);
+    const mediaAudit = catalogAudits.rows[1];
+    expect(mediaAudit?.['before']).not.toEqual(mediaAudit?.['after']);
+    expect(JSON.stringify(mediaAudit)).not.toContain('synthetic_AQE');
+    expect(JSON.stringify(mediaAudit)).not.toContain(newMedia);
     const skuAudit = await container.database.db.execute(sql`
       select after from audit_logs where tenant_id = ${owner.tenantId}
         and entity_id = ${sku.id} and result = 'SUCCESS'
     `);
     expect(skuAudit.rows).toMatchObject([{ after: { id: sku.id, revision: 1, status: 'DRAFT' } }]);
     expect(skuAudit.rows[0]?.['after']).not.toHaveProperty('cost');
+    expect(JSON.stringify(skuAudit.rows)).not.toContain(candidate.draft.policy.termsFa);
+    expect(JSON.stringify(skuAudit.rows)).not.toContain('نمونه آزمایشی');
   }, 20_000);
 });
