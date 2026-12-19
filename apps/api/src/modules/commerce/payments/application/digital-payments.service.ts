@@ -14,11 +14,11 @@ import {
   type IdempotencyStore,
   type SalesChannel,
   type TenantContext,
-  type UpdateDigitalRouteRequest,
   type UpdateDigitalRouteResponse,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
+  recordMutationDenial,
   runAuthorizedMutation,
   type AuthorizedMutationDeps,
 } from '../../../platform/access/application/authorized-mutation.js';
@@ -103,11 +103,26 @@ export class DigitalPaymentsService {
   async configure(
     scope: TenantContext,
     actor: ActorContext,
-    request: UpdateDigitalRouteRequest,
+    request: unknown,
   ): Promise<UpdateDigitalRouteResponse> {
-    const { provider, settings, idempotencyKey } = updateDigitalRouteRequestSchema.parse(request);
+    const permission = 'digital.payment_settings.edit';
     const action = 'digital_payment.settings.configure';
     const entityType = 'PaymentGatewayDomainSettings';
+    try {
+      await this.deps.guard.check(scope, actor, permission);
+    } catch (error) {
+      // Before parsing, no caller-supplied identifier can enter the denial audit.
+      await recordMutationDenial(
+        this.deps,
+        scope,
+        actor,
+        permission,
+        { action, entityType, entityId: null },
+        error,
+      );
+      throw error;
+    }
+    const { provider, settings, idempotencyKey } = updateDigitalRouteRequestSchema.parse(request);
     const entityId = `DIGITAL:${provider}`;
     const key = `digital-payment-settings:${idempotencyKey}`;
     const requestHash = hashRequest({ provider, settings });
@@ -116,7 +131,7 @@ export class DigitalPaymentsService {
       this.deps,
       scope,
       actor,
-      'digital.payment_settings.edit',
+      permission,
       { action, entityType, entityId },
       async (tx) => {
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {

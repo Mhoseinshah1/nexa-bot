@@ -5,7 +5,6 @@ import {
   DIGITAL_PAYMENT_ROUTES,
   digitalChannelQuerySchema,
   digitalFinancialPageQuerySchema,
-  updateDigitalRouteRequestSchema,
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
@@ -26,11 +25,7 @@ export class DigitalPaymentsController {
   @HttpCode(200)
   async configure(@Req() request: FastifyRequest, @Body() body: unknown) {
     const { scope, actor } = await authenticateAdmin(this.container, request);
-    return this.container.digitalPayments.configure(
-      scope,
-      actor,
-      updateDigitalRouteRequestSchema.parse(body),
-    );
+    return this.container.digitalPayments.configure(scope, actor, body);
   }
 
   @Get(DIGITAL_PAYMENT_ROUTES.payments)

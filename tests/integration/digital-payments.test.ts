@@ -172,7 +172,7 @@ describe('virtual services payment admin', () => {
     ).toBe(403);
     expect((await get(DIGITAL_PAYMENT_ROUTES.payments, deniedCookie)).statusCode).toBe(403);
     expect((await get(DIGITAL_PAYMENT_ROUTES.receipts, deniedCookie)).statusCode).toBe(403);
-    expect((await put(input, deniedCookie)).statusCode).toBe(403);
+    expect((await put({ unexpected: 'invalid' }, deniedCookie)).statusCode).toBe(403);
     expect(
       (await put({ ...input, settings: { ...starsSettings, maxAmountMinor: 'unsafe' } }))
         .statusCode,
