@@ -39,6 +39,7 @@ import {
   PageHead,
   Select,
 } from '../ui/kit';
+import { CopyIdButton } from '../ui/record-ref';
 import { useUnsavedChanges } from '../ui/unsaved';
 import { messageFor } from './settings';
 
@@ -424,8 +425,8 @@ export function DigitalPaymentRecordsPage({ denied }: { readonly denied: boolean
         'web.digital_payment_recorded_at',
       ]}
       cells={(row) => [
-        <Ltr>{row.id}</Ltr>,
-        <Ltr>{row.orderId}</Ltr>,
+        <CopyIdButton id={row.id} />,
+        <CopyIdButton id={row.orderId} />,
         row.provider === null ? t(PAYMENT_METHOD_LABELS[row.method]) : providerName(row.provider),
         formatMoneyText(row.amount),
         t(PAYMENT_STATE_LABELS[row.state]),
@@ -449,8 +450,8 @@ export function DigitalReceiptRecordsPage({ denied }: { readonly denied: boolean
         'web.digital_payment_recorded_at',
       ]}
       cells={(row) => [
-        <Ltr>{row.id}</Ltr>,
-        <Ltr>{row.paymentId}</Ltr>,
+        <CopyIdButton id={row.id} />,
+        <CopyIdButton id={row.paymentId} />,
         t(PAYMENT_RECEIPT_KIND_LABELS[row.kind]),
         formatTimestamp(row.createdAt),
       ]}

@@ -158,8 +158,17 @@ describe('digital payment admin', () => {
         <DigitalReceiptRecordsPage denied={false} />
       </>,
     );
-    expect(await screen.findByText(orderId)).toBeVisible();
-    expect(await screen.findByText(receiptId)).toBeVisible();
+    const payments = await screen.findByRole('table', { name: t('web.digital_payments') });
+    const receipts = await screen.findByRole('table', { name: t('web.digital_receipts') });
+    expect(
+      within(payments).getAllByRole('button', { name: t('web.copy_internal_id') }),
+    ).toHaveLength(2);
+    expect(
+      within(receipts).getAllByRole('button', { name: t('web.copy_internal_id') }),
+    ).toHaveLength(2);
+    expect(screen.queryByText(id)).toBeNull();
+    expect(screen.queryByText(orderId)).toBeNull();
+    expect(screen.queryByText(receiptId)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: t('web.digital_payment_next_page') }));
     expect(await screen.findByText(t('web.digital_payment_empty'))).toBeVisible();
     expect(api.calls.map(({ url }) => url)).toContain(
