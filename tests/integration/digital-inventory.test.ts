@@ -226,8 +226,8 @@ describe('digital inventory against application-role RLS', () => {
       purpose: 'digital_inventory.code',
     });
     await db.execute(sql`INSERT INTO orders (tenant_id, id, customer_id, purpose, business_domain,
-      state, line_title, line_unit_price_amount, subtotal_amount, total_amount, currency, quote)
-      SELECT tenant_id, ${orderId}, id, 'DIGITAL_PRODUCT', 'DIGITAL', 'PAID', 'Synthetic', 100, 100, 100, 'IRT', '{}'
+      state, line_title, line_unit_price_amount, subtotal_amount, total_amount, currency, quote, settled_at)
+      SELECT tenant_id, ${orderId}, id, 'DIGITAL_PRODUCT', 'DIGITAL', 'PAID', 'Synthetic', 100, 100, 100, 'IRT', '{}', now()
       FROM customers WHERE tenant_id = ${SEED_IDS.tenantA} AND telegram_user_id = ${user}`);
     await db.execute(sql`INSERT INTO dp_order_lines (tenant_id, id, order_id, variant_id, variant_revision,
       product_title, variant_title, quantity, unit_price_amount, currency, policy, fulfillment_plan,
@@ -282,7 +282,7 @@ describe('digital inventory against application-role RLS', () => {
       ),
     ).toBe(true);
 
-    await db.execute(sql`UPDATE orders SET state = 'REFUNDED' WHERE id = ${orderId}`);
+    await db.execute(sql`UPDATE orders SET state = 'REFUNDED', refunded_at = now() WHERE id = ${orderId}`);
     expect((await reveal()).statusCode).toBe(404);
   });
 });
