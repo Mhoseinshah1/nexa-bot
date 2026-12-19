@@ -68,20 +68,25 @@ function FieldEditor({
   const target = dependencies.find((candidate) => candidate.key === field.requiresWhen?.key);
   return (
     <>
-      <Text label="web.digital_key" value={field.key} change={(key) => change({ key })} required />
+      <Text
+        label={t('web.digital_key')}
+        value={field.key}
+        change={(key) => change({ key })}
+        required
+      />
       <TitleFields {...field} change={change} />
       <Text
-        label="web.digital_help_fa"
+        label={t('web.digital_help_fa')}
         value={field.helpFa ?? ''}
         change={(value) => change({ helpFa: optional(value) })}
       />
       <Text
-        label="web.digital_help_en"
+        label={t('web.digital_help_en')}
         value={field.helpEn ?? ''}
         change={(value) => change({ helpEn: optional(value) })}
       />
       <ChoiceInput
-        label="web.digital_kind"
+        label={t('web.digital_kind')}
         value={field.kind}
         choices={Object.entries(kinds).map(([value, label]) => ({ value, label: t(label) }))}
         change={(value) => {
@@ -97,7 +102,7 @@ function FieldEditor({
         }}
       />
       <ChoiceInput
-        label="web.digital_classification"
+        label={t('web.digital_classification')}
         value={field.classification}
         choices={[
           ...(field.kind === 'EMAIL'
@@ -116,7 +121,7 @@ function FieldEditor({
       />
       {dependencies.length > 0 && (
         <ChoiceInput
-          label="web.digital_condition"
+          label={t('web.digital_condition')}
           value={field.requiresWhen?.key ?? ''}
           choices={[
             optionalChoice,
@@ -130,7 +135,7 @@ function FieldEditor({
       )}
       {target !== undefined && (
         <ChoiceInput
-          label="web.digital_condition_value"
+          label={t('web.digital_condition_value')}
           value={field.requiresWhen?.equals ?? ''}
           choices={[
             optionalChoice,
@@ -155,7 +160,7 @@ function PlayerIdEditor({ value, change }: { value: PlayerId; change: (value: Pl
   return (
     <>
       <ChoiceInput
-        label="web.digital_pattern"
+        label={t('web.digital_pattern')}
         value={value.characters}
         choices={Object.entries(characterLabels).map(([key, label]) => ({
           value: key,
@@ -166,14 +171,14 @@ function PlayerIdEditor({ value, change }: { value: PlayerId; change: (value: Pl
         }
       />
       <Text
-        label="web.digital_min_length"
+        label={t('web.digital_min_length')}
         value={String(value.min)}
         type="number"
         change={(min) => change({ ...value, min: Number(min) })}
         required
       />
       <Text
-        label="web.digital_max_length"
+        label={t('web.digital_max_length')}
         value={String(value.max)}
         type="number"
         change={(max) => change({ ...value, max: Number(max) })}
@@ -203,7 +208,7 @@ function OptionsEditor({
           <fieldset key={index}>
             <legend>{t('web.digital_option').replace('{position}', String(index + 1))}</legend>
             <Text
-              label="web.digital_value"
+              label={t('web.digital_value')}
               value={option.value}
               change={(value) => update({ value })}
               required

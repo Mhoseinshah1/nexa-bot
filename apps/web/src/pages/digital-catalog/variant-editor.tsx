@@ -201,7 +201,7 @@ export function VariantEditor({
   ) {
     return (
       <Text
-        label={label}
+        label={t(label)}
         value={input[key]}
         type={options.numeric ? 'number' : 'text'}
         {...(options.required === undefined ? {} : { required: options.required })}
@@ -281,7 +281,7 @@ export function VariantEditor({
           <div className="grid c2">
             <TitleFields {...input} change={(patch) => setInput({ ...input, ...patch })} />
             <ChoiceInput
-              label="web.digital_product"
+              label={t('web.digital_product')}
               value={input.productId}
               choices={[
                 optionalChoice,
@@ -290,7 +290,7 @@ export function VariantEditor({
               change={(productId) => setInput({ ...input, productId })}
             />
             <ChoiceInput
-              label="web.digital_form"
+              label={t('web.digital_form')}
               value={input.form}
               choices={[optionalChoice, ...availableForms]}
               change={(form) => setInput({ ...input, form })}
@@ -302,7 +302,7 @@ export function VariantEditor({
             {text('web.digital_max_qty', 'maximum', { numeric: true, required: true })}
             {text('web.digital_price', 'amount', { numeric: true, required: true })}
             <ChoiceInput
-              label="web.digital_currency"
+              label={t('web.digital_currency')}
               value={input.currency}
               choices={currencyChoices}
               change={(currency) => setInput({ ...input, currency: currency as CurrencyCode })}
@@ -312,7 +312,7 @@ export function VariantEditor({
               <>
                 {text('web.digital_cost', 'cost', { numeric: true })}
                 <ChoiceInput
-                  label="web.digital_cost_currency"
+                  label={t('web.digital_cost_currency')}
                   value={input.costCurrency}
                   choices={currencyChoices}
                   change={(costCurrency) =>
@@ -322,19 +322,19 @@ export function VariantEditor({
               </>
             )}
             <CatalogDateTime
-              label="web.digital_starts"
+              label={t('web.digital_starts')}
               value={input.starts}
               change={(starts) => setInput({ ...input, starts })}
             />
             <CatalogDateTime
-              label="web.digital_ends"
+              label={t('web.digital_ends')}
               value={input.ends}
               change={(ends) => setInput({ ...input, ends })}
             />
             {text('web.digital_limit', 'limit', { numeric: true })}
             {text('web.digital_warranty', 'warranty', { numeric: true })}
             <ChoiceInput
-              label="web.digital_plan"
+              label={t('web.digital_plan')}
               value={input.strategy}
               choices={Object.entries(planLabels).map(([value, label]) => ({
                 value,
@@ -344,7 +344,7 @@ export function VariantEditor({
             />
             {input.strategy !== 'MANUAL' && (
               <ChoiceInput
-                label="web.digital_reveal"
+                label={t('web.digital_reveal')}
                 value={input.reveal}
                 choices={Object.entries(revealLabels).map(([value, label]) => ({
                   value,

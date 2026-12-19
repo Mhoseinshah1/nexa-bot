@@ -41,7 +41,7 @@ export function CategoryEditor({
         <TitleFields {...draft} change={(patch) => setDraft({ ...draft, ...patch })} />
         {row === null && (
           <ChoiceInput
-            label="web.digital_parent"
+            label={t('web.digital_parent')}
             value={parentId ?? ''}
             choices={[
               { value: '', label: t('web.digital_root') },
@@ -53,7 +53,7 @@ export function CategoryEditor({
           />
         )}
         <Text
-          label="web.digital_sort"
+          label={t('web.digital_sort')}
           type="number"
           value={String(draft.sortOrder)}
           change={(value) => setDraft({ ...draft, sortOrder: Number(value) })}
@@ -109,7 +109,7 @@ export function ProductEditor({
       <div className="grid c2">
         <TitleFields {...draft} change={(patch) => setDraft({ ...draft, ...patch })} />
         <ChoiceInput
-          label="web.digital_category"
+          label={t('web.digital_category')}
           value={draft.categoryId}
           choices={[
             optionalChoice,
@@ -118,14 +118,14 @@ export function ProductEditor({
           change={(categoryId) => setDraft({ ...draft, categoryId })}
         />
         <Text
-          label="web.digital_sort"
+          label={t('web.digital_sort')}
           type="number"
           value={String(draft.sortOrder)}
           change={(value) => setDraft({ ...draft, sortOrder: Number(value) })}
           required
         />
       </div>
-      <Text label="web.digital_media" value={media} change={setMedia} multiline />
+      <Text label={t('web.digital_media')} value={media} change={setMedia} multiline />
     </Editor>
   );
 }

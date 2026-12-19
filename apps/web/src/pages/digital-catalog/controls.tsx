@@ -1,5 +1,5 @@
 import { useId, type HTMLInputTypeAttribute } from 'react';
-import { t, type WebKey } from '../../i18n/web.fa';
+import { t } from '../../i18n/web.fa';
 import { DateField } from '../../ui/date-field';
 import { Field, Input, Select, Textarea } from '../../ui/kit';
 
@@ -16,7 +16,7 @@ export function Text({
   type = 'text',
   multiline = false,
 }: {
-  label: WebKey;
+  label: string;
   value: string;
   change: (value: string) => void;
   required?: boolean;
@@ -25,7 +25,7 @@ export function Text({
 }) {
   const id = useId();
   return (
-    <Field label={t(label)} htmlFor={id} required={required}>
+    <Field label={label} htmlFor={id} required={required}>
       {multiline ? (
         <Textarea
           id={id}
@@ -52,14 +52,14 @@ export function ChoiceInput({
   choices,
   change,
 }: {
-  label: WebKey;
+  label: string;
   value: string;
   choices: readonly Choice[];
   change: (value: string) => void;
 }) {
   const id = useId();
   return (
-    <Field label={t(label)} htmlFor={id}>
+    <Field label={label} htmlFor={id}>
       <Select id={id} value={value} onChange={(e) => change(e.target.value)}>
         {choices.map((choice) => (
           <option value={choice.value} key={choice.value}>
@@ -76,13 +76,13 @@ export function CatalogDateTime({
   value,
   change,
 }: {
-  label: WebKey;
+  label: string;
   value: string;
   change: (value: string) => void;
 }) {
   const id = useId();
   return (
-    <Field label={t(label)} htmlFor={id}>
+    <Field label={label} htmlFor={id}>
       <DateField mode="datetime" id={id} value={value} onChange={change} />
     </Field>
   );
@@ -100,13 +100,13 @@ export function TitleFields({
   return (
     <>
       <Text
-        label="web.digital_title_fa"
+        label={t('web.digital_title_fa')}
         value={titleFa}
         change={(titleFa) => change({ titleFa })}
         required
       />
       <Text
-        label="web.digital_title_en"
+        label={t('web.digital_title_en')}
         value={titleEn ?? ''}
         change={(titleEn) => change({ titleEn: optional(titleEn) })}
       />

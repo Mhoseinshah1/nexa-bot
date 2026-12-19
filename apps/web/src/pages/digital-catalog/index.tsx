@@ -88,7 +88,7 @@ function ResourceSection<T extends Row>({
       <StateSwitch query={query}>
         {items.length > 0 ? (
           <ChoiceInput
-            label="web.digital_choose_record"
+            label={t('web.digital_choose_record')}
             value={picked?.id ?? ''}
             choices={[optionalChoice, ...choices]}
             change={(id) =>
