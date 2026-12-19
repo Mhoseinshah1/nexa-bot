@@ -80,7 +80,7 @@ describe('virtual services payment admin', () => {
       headers: { origin },
       payload: { username, password: admin.password },
     });
-    expect(output.statusCode).toBe(200);
+    expect(output.statusCode).toBe(201);
     const token = new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`).exec(
       String(output.headers['set-cookie'] ?? ''),
     )?.[1];
