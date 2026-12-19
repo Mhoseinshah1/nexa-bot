@@ -113,6 +113,7 @@ export const WEB_FA_COMMON = {
 
   // --- Navigation groups ---------------------------------------------------
   'web.navgroup_sales': 'محصولات',
+  'web.navgroup_virtual_services': 'خدمات مجازی',
   'web.navgroup_infra': 'پنل‌ها',
   'web.navgroup_system': 'سیستم و تنظیمات',
 

@@ -178,6 +178,30 @@ export const NAV: readonly NavEntry[] = [
     group: 'web.navgroup_finance',
   },
   {
+    id: 'digital-payment-settings',
+    path: '/virtual-services/payment-settings',
+    label: 'web.digital_payment_settings',
+    icon: 'wallet',
+    permission: 'payments.gateways.view',
+    group: 'web.navgroup_virtual_services',
+  },
+  {
+    id: 'digital-payments',
+    path: '/virtual-services/payments',
+    label: 'web.digital_payments',
+    icon: 'payments',
+    permission: 'payments.view',
+    group: 'web.navgroup_virtual_services',
+  },
+  {
+    id: 'digital-payment-receipts',
+    path: '/virtual-services/payment-receipts',
+    label: 'web.digital_receipts',
+    icon: 'orders',
+    permission: 'receipts.view',
+    group: 'web.navgroup_virtual_services',
+  },
+  {
     /*
      * WP-A7: the support ticket inbox. `tickets.view`, and only that — every write on the
      * page (reply, assign, status, categories) opens from a row the view key lists.
@@ -687,6 +711,7 @@ export const GROUP_ORDER: readonly WebKey[] = [
   'web.navgroup_finance',
   'web.navgroup_support_ai',
   'web.navgroup_sales',
+  'web.navgroup_virtual_services',
   'web.navgroup_marketing',
   'web.navgroup_resellers',
   'web.navgroup_bot',

@@ -606,6 +606,8 @@ import {
 } from './modules/commerce/payments/infrastructure/drizzle-payment-gateway.repository.js';
 import { PaymentAccountService } from './modules/commerce/payments/application/payment-account.service.js';
 import { PaymentGatewayService } from './modules/commerce/payments/application/payment-gateway.service.js';
+import { DigitalPaymentsService } from './modules/commerce/payments/application/digital-payments.service.js';
+import { DrizzleDigitalPaymentsRepository } from './modules/commerce/payments/infrastructure/drizzle-digital-payments.repository.js';
 import type { PaymentGatewayRepository } from './modules/commerce/payments/application/gateway-ports.js';
 import { DrizzleSupportFaqRepository } from './modules/control/support/infrastructure/drizzle-support-faq.repository.js';
 import { SupportFaqService } from './modules/control/support/application/support-faq.service.js';
@@ -1762,6 +1764,7 @@ export interface Container {
    * and `PaymentService` still does the settling.
    */
   readonly paymentGateways: PaymentGatewayService;
+  readonly digitalPayments: DigitalPaymentsService;
   readonly tetraPay: TetraPayService;
   /**
    * Money going back (Phase 5E).
@@ -4294,6 +4297,19 @@ export function createContainer(
     idempotency,
     clock,
     ids,
+  });
+
+  const digitalPayments = new DigitalPaymentsService({
+    repository: new DrizzleDigitalPaymentsRepository(database.db),
+    guard,
+    uow,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    idempotency,
+    outbox,
+    scopeActivity: tenants,
+    clock,
   });
 
   const paymentGatewayService = new PaymentGatewayService({
@@ -10972,6 +10988,7 @@ export function createContainer(
     botCommandSyncLoop,
     commandMenu,
     paymentGateways: paymentGatewayService,
+    digitalPayments,
     tetraPay,
     refunds: refundService,
     serviceRefundRequests,
