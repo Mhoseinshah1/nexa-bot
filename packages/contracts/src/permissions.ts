@@ -1117,6 +1117,7 @@ export interface PermissionOverride {
  * the read is genuinely unusable rather than merely unusual.
  */
 export const PERMISSION_REQUIRES: Readonly<Partial<Record<PermissionKey, PermissionKey>>> = {
+  'digital.catalog.edit': 'digital.catalog.view',
   /*
    * Approving or rejecting a receipt is a decision made ON a payment, and the
    * reviewer needs the customer, the amount, the method and the destination it
