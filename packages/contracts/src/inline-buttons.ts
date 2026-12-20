@@ -59,6 +59,7 @@ export const INLINE_BUTTON_GROUPS = [
   'TERMS',
   // R10 D5: the answers under the /start captcha.
   'CAPTCHA',
+  'LUCKY_WHEEL',
 ] as const;
 export type InlineButtonGroup = (typeof INLINE_BUTTON_GROUPS)[number];
 
@@ -140,6 +141,7 @@ const INLINE_BUTTON_SUGGESTED_STYLES: Readonly<
   'service.renew': 'primary',
   'tickets.new': 'primary',
   'channels.check': 'primary',
+  'wheel.spin': 'primary',
 };
 
 /**
@@ -392,6 +394,17 @@ export const INLINE_BUTTONS = [
   // `captcha.kind`: an emoji answer, and «🔄 تصویر جدید» under the picture question.
   button('captcha.emoji_option', 'CAPTCHA', 'bot.captcha.emoji_option_button'),
   button('captcha.refresh', 'CAPTCHA', 'bot.captcha.refresh_button'),
+
+  // Lucky wheel
+  button('wheel.spin', 'LUCKY_WHEEL', 'bot.wheel.spin_button'),
+  button('wheel.test', 'LUCKY_WHEEL', 'bot.wheel.test_button'),
+  button('wheel.odds', 'LUCKY_WHEEL', 'bot.wheel.odds_button'),
+  button('wheel.history', 'LUCKY_WHEEL', 'bot.wheel.history_button'),
+  button('wheel.back', 'LUCKY_WHEEL', 'bot.wheel.back_button'),
+  button('wheel.next', 'LUCKY_WHEEL', 'bot.wheel.next_button'),
+  button('wheel.previous', 'LUCKY_WHEEL', 'bot.wheel.previous_button'),
+  button('wheel.award', 'LUCKY_WHEEL', null),
+  button('wheel.service', 'LUCKY_WHEEL', null),
 ] as const satisfies readonly InlineButtonDefinition[];
 
 export type InlineButtonKey = (typeof INLINE_BUTTONS)[number]['key'];
