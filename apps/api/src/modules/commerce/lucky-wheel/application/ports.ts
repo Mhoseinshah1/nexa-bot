@@ -1,0 +1,163 @@
+import type {
+  ActorContext,
+  LuckyWheelAwardStatus,
+  LuckyWheelConfig,
+  LuckyWheelPlanSnapshot,
+  LuckyWheelPrize,
+  TenantContext,
+  UserId,
+} from '@nexa/contracts';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+
+export interface WheelConfigRecord extends LuckyWheelConfig {
+  readonly publishedPlans: Record<string, LuckyWheelPlanSnapshot>;
+}
+export interface WheelAward {
+  readonly id: string;
+  readonly token: string;
+  readonly publishedVersion: number;
+  readonly prize: LuckyWheelPrize;
+  readonly planSnapshot: LuckyWheelPlanSnapshot | null;
+  readonly status: LuckyWheelAwardStatus;
+  readonly serviceId: string | null;
+  readonly createdAt: Date;
+}
+export interface LiveWheelAward extends WheelAward {
+  readonly customerId: string;
+  readonly operationIds: string[];
+  readonly reason: string | null;
+  readonly checkedAt: Date;
+}
+export interface TestWheelAward extends WheelAward {
+  readonly adminId: string;
+}
+
+export type WheelServiceOption = { readonly id: string; readonly title: string };
+export type WheelAdvance = {
+  status: LuckyWheelAwardStatus;
+  operationIds: readonly string[];
+  reason: string | null;
+};
+export interface WheelFulfillment {
+  snapshotPlan(
+    scope: TenantContext,
+    productId: string,
+    tx: TransactionScope,
+  ): Promise<LuckyWheelPlanSnapshot | null>;
+  eligibleServices(
+    scope: TenantContext,
+    customerId: UserId,
+    prize: LuckyWheelPrize,
+  ): Promise<readonly WheelServiceOption[]>;
+  serviceRefusal(
+    scope: TenantContext,
+    customerId: UserId,
+    prize: LuckyWheelPrize,
+    serviceId: string,
+    tx: TransactionScope,
+  ): Promise<string | null>;
+  advance(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: {
+      awardId: string;
+      customerId: UserId;
+      prize: LuckyWheelPrize;
+      serviceId: string | null;
+      operationIds: readonly string[];
+      planSnapshot: LuckyWheelPlanSnapshot | null;
+    },
+    tx: TransactionScope,
+  ): Promise<WheelAdvance>;
+}
+
+export interface WheelStore {
+  config(
+    scope: TenantContext,
+    tx?: TransactionScope,
+    lock?: 'share' | 'update',
+  ): Promise<WheelConfigRecord | null>;
+  initializeConfig(scope: TenantContext, tx: TransactionScope): Promise<void>;
+  saveConfig(
+    scope: TenantContext,
+    config: WheelConfigRecord,
+    expectedVersion: number,
+    tx: TransactionScope,
+  ): Promise<boolean>;
+  lock(scope: TenantContext, key: string, tx: TransactionScope): Promise<void>;
+  liveByToken(
+    scope: TenantContext,
+    customerId: string,
+    token: string,
+    tx: TransactionScope,
+  ): Promise<LiveWheelAward | null>;
+  liveById(
+    scope: TenantContext,
+    customerId: string,
+    id: string,
+    tx?: TransactionScope,
+  ): Promise<LiveWheelAward | null>;
+  liveHistory(
+    scope: TenantContext,
+    customerId: string,
+    limit: number,
+    offset?: number,
+    tx?: TransactionScope,
+  ): Promise<LiveWheelAward[]>;
+  activeCustomer(
+    scope: TenantContext,
+    customerId: string,
+    telegramUserId: string,
+    tx?: TransactionScope,
+  ): Promise<boolean>;
+  allocated(scope: TenantContext, prizeId: string, tx: TransactionScope): Promise<number>;
+  insertLive(scope: TenantContext, award: LiveWheelAward, tx: TransactionScope): Promise<void>;
+  updateLive(
+    scope: TenantContext,
+    before: LiveWheelAward,
+    after: LiveWheelAward,
+    tx: TransactionScope,
+  ): Promise<boolean>;
+  due(scope: TenantContext, before: Date, limit: number): Promise<LiveWheelAward[]>;
+  addPoints(
+    scope: TenantContext,
+    award: LiveWheelAward,
+    points: number,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<void>;
+  points(scope: TenantContext, customerId: string): Promise<string>;
+  testByToken(
+    scope: TenantContext,
+    adminId: string,
+    token: string,
+    tx: TransactionScope,
+  ): Promise<TestWheelAward | null>;
+  testById(
+    scope: TenantContext,
+    adminId: string,
+    id: string,
+    tx?: TransactionScope,
+  ): Promise<TestWheelAward | null>;
+  testHistory(
+    scope: TenantContext,
+    adminId: string,
+    limit: number,
+    offset?: number,
+  ): Promise<TestWheelAward[]>;
+  insertTest(scope: TenantContext, award: TestWheelAward, tx: TransactionScope): Promise<void>;
+  deliverTest(
+    scope: TenantContext,
+    award: TestWheelAward,
+    serviceId: string,
+    tx: TransactionScope,
+  ): Promise<boolean>;
+  addTestEffect(
+    scope: TenantContext,
+    awardId: string,
+    component: string,
+    value: Record<string, string>,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<void>;
+}

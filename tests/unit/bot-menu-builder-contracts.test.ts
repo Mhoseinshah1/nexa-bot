@@ -4,6 +4,7 @@ import {
   DEFAULT_EXPLICIT_MAIN_MENU,
   DEFAULT_MAIN_MENU_LAYOUT,
   EXPLICIT_MAIN_MENU_VERSION,
+  LEGACY_MAIN_MENU_BUTTON_IDS,
   MAIN_MENU_BUTTONS,
   MAIN_MENU_BUTTON_IDS,
   MAIN_MENU_BUTTON_STYLES,
@@ -92,17 +93,18 @@ function randomExplicit(random: () => number): ExplicitMainMenu {
 /** A random VALID legacy value, in either historical shape. */
 function randomLegacy(random: () => number): MainMenuLayoutEntry[] {
   for (;;) {
-    const named = shuffle(MAIN_MENU_BUTTON_IDS, random).slice(
+    const named = shuffle(LEGACY_MAIN_MENU_BUTTON_IDS, random).slice(
       0,
-      Math.floor(random() * (MAIN_MENU_BUTTON_IDS.length + 1)),
+      Math.floor(random() * (LEGACY_MAIN_MENU_BUTTON_IDS.length + 1)),
     );
     const roundP = random() < 0.5;
-    const candidate: MainMenuLayoutEntry[] = named.map((id) => ({
+    const candidate = named.map((id) => ({
       button: id,
       enabled: random() < 0.7,
       ...(roundP ? { target: mainMenuTargetOf(id), appearanceSlot: null } : {}),
     }));
-    if (mainMenuLayoutSchema.safeParse(candidate).success) return candidate;
+    const parsed = mainMenuLayoutSchema.safeParse(candidate);
+    if (parsed.success) return parsed.data;
   }
 }
 
@@ -180,8 +182,8 @@ describe('C-1 legacy → explicit: identical keyboard with every gate open', () 
     }
     expect(explicit.buttons.find((one) => one.button === 'wallet')?.appearanceSlot).toBe('payment');
     // A legacy "off" is unplaced: in the pool, not on a row.
-    expect(unplacedMainMenuButtons(explicit)).toEqual(['catalog']);
-    expect(explicit.buttons.map((one) => one.button)).toEqual([...MAIN_MENU_BUTTON_IDS]);
+    expect(unplacedMainMenuButtons(explicit)).toEqual(['catalog', 'lucky_wheel']);
+    expect(explicit.buttons.map((one) => one.button)).toEqual([...LEGACY_MAIN_MENU_BUTTON_IDS]);
   });
 
   it('the default explicit layout is Mirza’s keyboard (PR-1); a legacy conversion keeps the registry packing', () => {
@@ -220,10 +222,12 @@ describe('C-2 the compatibility projection parses under the PREVIOUS release’s
       [
         { button: 'trial', enabled: true },
         { button: 'referral', enabled: true },
-        ...MAIN_MENU_BUTTON_IDS.filter((id) => id !== 'trial' && id !== 'referral').map((id) => ({
-          button: id,
-          enabled: false,
-        })),
+        ...LEGACY_MAIN_MENU_BUTTON_IDS.filter((id) => id !== 'trial' && id !== 'referral').map(
+          (id) => ({
+            button: id,
+            enabled: false,
+          }),
+        ),
       ],
       { v: 1, rows: [], buttons: [] },
       ...Array.from({ length: 200 }, () => randomLegacy(random)),
@@ -251,7 +255,7 @@ describe('C-2 the compatibility projection parses under the PREVIOUS release’s
       expect(parsed.success, JSON.stringify(explicit)).toBe(true);
       // Every declared button once; targets explicit; the visible set and order agree.
       expect(projection.map((entry) => entry.button).sort()).toEqual(
-        [...MAIN_MENU_BUTTON_IDS].sort(),
+        [...LEGACY_MAIN_MENU_BUTTON_IDS].sort(),
       );
       const drawnExplicit = customerRowsOf(explicit, allOpen)
         .flat()
@@ -314,6 +318,36 @@ describe('C-2 the compatibility projection parses under the PREVIOUS release’s
         appearanceSlot: null,
       },
     ]);
+  });
+
+  it('keeps new and restricted buttons out of the legacy public keyboard', () => {
+    const layout = explicitMainMenuSchema.parse({
+      v: 1,
+      rows: [['catalog', 'wallet'], ['lucky_wheel']],
+      buttons: [
+        defaultMainMenuButtonConfig('catalog'),
+        { ...defaultMainMenuButtonConfig('wallet'), audience: 'ADMINS_ONLY' },
+        defaultMainMenuButtonConfig('lucky_wheel'),
+      ],
+    });
+    expect(idsOf(customerRowsOf(layout, allOpen))).toEqual([['catalog']]);
+    expect(idsOf(customerRowsOf(layout, allOpen, {}, true))).toEqual([
+      ['catalog', 'wallet'],
+      ['lucky_wheel'],
+    ]);
+
+    const projection = legacyProjectionOf(layout);
+    expect(frozenLayoutSchema.safeParse(projection).success).toBe(true);
+    expect(projection.filter((entry) => entry.enabled).map((entry) => entry.button)).toEqual([
+      'catalog',
+    ]);
+    expect(projection.map((entry) => entry.target)).not.toContain('wheel');
+    expect(
+      explicitMainMenuSchema.safeParse({
+        ...layout,
+        rows: [['wallet'], ['lucky_wheel']],
+      }).success,
+    ).toBe(false);
   });
 });
 
@@ -409,7 +443,7 @@ describe('C-3 placement safety', () => {
       buttons: base.buttons.filter((one) => one.button !== 'tickets'),
     });
     const normalized = normalizeExplicitMainMenu(missing);
-    expect(normalized.buttons.map((one) => one.button)).toEqual([...MAIN_MENU_BUTTON_IDS]);
+    expect(normalized.buttons.map((one) => one.button)).toEqual([...LEGACY_MAIN_MENU_BUTTON_IDS]);
     expect(normalized.buttons.find((one) => one.button === 'tickets')).toEqual(
       defaultMainMenuButtonConfig('tickets'),
     );

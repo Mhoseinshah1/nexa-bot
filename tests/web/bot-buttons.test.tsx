@@ -317,7 +317,12 @@ describe('«دکمه‌های ربات»', () => {
     const placed = [...document.querySelectorAll('.dnd-row [data-chip]')].map((one) =>
       one.getAttribute('data-chip'),
     );
-    expect(placed).toEqual(MAIN_MENU_BUTTONS.map((button) => button.id));
+    expect(placed).toEqual(
+      MAIN_MENU_BUTTONS.filter((button) => button.defaultEnabled !== false).map(
+        (button) => button.id,
+      ),
+    );
+    expect(chip('lucky_wheel')).not.toBeNull();
     expect(
       within(chip('trial') as HTMLElement).getByText(CATALOGUE_FA['bot.menu.trial']),
     ).toBeInTheDocument();

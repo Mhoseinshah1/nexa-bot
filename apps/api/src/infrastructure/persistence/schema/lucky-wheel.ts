@@ -1,0 +1,206 @@
+import {
+  LUCKY_WHEEL_AUDIENCES,
+  LUCKY_WHEEL_AWARD_STATUSES,
+  type LuckyWheelPlanSnapshot,
+  type LuckyWheelPrize,
+  type LuckyWheelPrizeKind,
+} from '@nexa/contracts';
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  boolean,
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgPolicy,
+  pgTable,
+  primaryKey,
+  text,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { TENANT_POLICY, TENANT_POLICY_PREDICATE } from '../row-level-security.js';
+import { enumCheck, timestamptz } from './_shared.js';
+import { admins } from './identity.js';
+import { customers } from './customers.js';
+import { services } from './services.js';
+import { tenants } from './tenancy.js';
+
+function tenantPolicy() {
+  return pgPolicy(TENANT_POLICY, {
+    using: sql.raw(TENANT_POLICY_PREDICATE),
+    withCheck: sql.raw(TENANT_POLICY_PREDICATE),
+  });
+}
+
+function tenantId() {
+  return uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id);
+}
+
+export const luckyWheelConfigs = pgTable(
+  'lucky_wheel_configs',
+  {
+    tenantId: tenantId().primaryKey(),
+    version: integer('version').notNull().default(0),
+    draft: jsonb('draft').$type<LuckyWheelPrize[]>().notNull().default([]),
+    disabledKinds: jsonb('disabled_kinds').$type<LuckyWheelPrizeKind[]>().notNull().default([]),
+    published: jsonb('published').$type<LuckyWheelPrize[]>().notNull().default([]),
+    publishedPlans: jsonb('published_plans')
+      .$type<Record<string, LuckyWheelPlanSnapshot>>()
+      .notNull()
+      .default({}),
+    publishedVersion: integer('published_version'),
+    enabled: boolean('enabled').notNull().default(false),
+    audience: text('audience')
+      .$type<(typeof LUCKY_WHEEL_AUDIENCES)[number]>()
+      .notNull()
+      .default('ADMINS_ONLY'),
+    showPrizePreview: boolean('show_prize_preview').notNull().default(true),
+    showPoints: boolean('show_points').notNull().default(true),
+  },
+  (table) => [
+    tenantPolicy(),
+    check('lucky_wheel_configs_audience_check', enumCheck('audience', LUCKY_WHEEL_AUDIENCES)),
+    check(
+      'lucky_wheel_configs_publication_check',
+      sql`NOT enabled OR ${table.publishedVersion} IS NOT NULL`,
+    ),
+  ],
+).enableRLS();
+
+export const luckyWheelAwards = pgTable(
+  'lucky_wheel_awards',
+  {
+    tenantId: tenantId(),
+    id: uuid('id').notNull(),
+    customerId: uuid('customer_id').notNull(),
+    token: uuid('token').notNull(),
+    prizeId: uuid('prize_id').notNull(),
+    publishedVersion: integer('published_version').notNull(),
+    prize: jsonb('prize').$type<LuckyWheelPrize>().notNull(),
+    planSnapshot: jsonb('plan_snapshot').$type<LuckyWheelPlanSnapshot>(),
+    status: text('status').$type<(typeof LUCKY_WHEEL_AWARD_STATUSES)[number]>().notNull(),
+    serviceId: uuid('service_id'),
+    operationIds: uuid('operation_ids')
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
+    reason: text('reason'),
+    createdAt: timestamptz('created_at').notNull(),
+    checkedAt: timestamptz('checked_at').notNull(),
+  },
+  (table) => [
+    tenantPolicy(),
+    primaryKey({ columns: [table.tenantId, table.id] }),
+    unique('lucky_wheel_awards_token_key').on(table.tenantId, table.customerId, table.token),
+    index('lucky_wheel_awards_customer_idx').on(
+      table.tenantId,
+      table.customerId,
+      table.createdAt,
+      table.id,
+    ),
+    index('lucky_wheel_awards_quota_idx').on(table.tenantId, table.prizeId),
+    index('lucky_wheel_awards_delivery_idx').on(
+      table.tenantId,
+      table.status,
+      table.checkedAt,
+      table.id,
+    ),
+    check('lucky_wheel_awards_status_check', enumCheck('status', LUCKY_WHEEL_AWARD_STATUSES)),
+    foreignKey({
+      name: 'lucky_wheel_awards_customer_fk',
+      columns: [table.tenantId, table.customerId],
+      foreignColumns: [customers.tenantId, customers.id],
+    }),
+    foreignKey({
+      name: 'lucky_wheel_awards_service_fk',
+      columns: [table.tenantId, table.serviceId],
+      foreignColumns: [services.tenantId, services.id],
+    }),
+  ],
+).enableRLS();
+
+export const luckyWheelPoints = pgTable(
+  'lucky_wheel_points',
+  {
+    tenantId: tenantId(),
+    awardId: uuid('award_id').notNull(),
+    customerId: uuid('customer_id').notNull(),
+    points: bigint('points', { mode: 'bigint' }).notNull(),
+    createdAt: timestamptz('created_at').notNull(),
+  },
+  (table) => [
+    tenantPolicy(),
+    primaryKey({ columns: [table.tenantId, table.awardId] }),
+    index('lucky_wheel_points_customer_idx').on(table.tenantId, table.customerId, table.createdAt),
+    check('lucky_wheel_points_positive', sql`${table.points} > 0`),
+    foreignKey({
+      name: 'lucky_wheel_points_award_fk',
+      columns: [table.tenantId, table.awardId],
+      foreignColumns: [luckyWheelAwards.tenantId, luckyWheelAwards.id],
+    }),
+    foreignKey({
+      name: 'lucky_wheel_points_customer_fk',
+      columns: [table.tenantId, table.customerId],
+      foreignColumns: [customers.tenantId, customers.id],
+    }),
+  ],
+).enableRLS();
+
+/** Test awards have no references to commercial customers, services, orders or wallet. */
+export const luckyWheelTestAwards = pgTable(
+  'lucky_wheel_test_awards',
+  {
+    tenantId: tenantId(),
+    id: uuid('id').notNull(),
+    adminId: uuid('admin_id').notNull(),
+    token: uuid('token').notNull(),
+    publishedVersion: integer('published_version').notNull(),
+    prize: jsonb('prize').$type<LuckyWheelPrize>().notNull(),
+    planSnapshot: jsonb('plan_snapshot').$type<LuckyWheelPlanSnapshot>(),
+    status: text('status').$type<(typeof LUCKY_WHEEL_AWARD_STATUSES)[number]>().notNull(),
+    serviceId: uuid('service_id'),
+    createdAt: timestamptz('created_at').notNull(),
+  },
+  (table) => [
+    tenantPolicy(),
+    primaryKey({ columns: [table.tenantId, table.id] }),
+    unique('lucky_wheel_test_awards_token_key').on(table.tenantId, table.adminId, table.token),
+    index('lucky_wheel_test_awards_admin_idx').on(
+      table.tenantId,
+      table.adminId,
+      table.createdAt,
+      table.id,
+    ),
+    check('lucky_wheel_test_awards_status_check', enumCheck('status', LUCKY_WHEEL_AWARD_STATUSES)),
+    foreignKey({
+      name: 'lucky_wheel_test_awards_admin_fk',
+      columns: [table.tenantId, table.adminId],
+      foreignColumns: [admins.tenantId, admins.id],
+    }),
+  ],
+).enableRLS();
+
+export const luckyWheelTestEffects = pgTable(
+  'lucky_wheel_test_effects',
+  {
+    tenantId: tenantId(),
+    awardId: uuid('award_id').notNull(),
+    component: text('component').notNull(),
+    value: jsonb('value').$type<Record<string, string>>().notNull(),
+    createdAt: timestamptz('created_at').notNull(),
+  },
+  (table) => [
+    tenantPolicy(),
+    primaryKey({ columns: [table.tenantId, table.awardId, table.component] }),
+    foreignKey({
+      name: 'lucky_wheel_test_effects_award_fk',
+      columns: [table.tenantId, table.awardId],
+      foreignColumns: [luckyWheelTestAwards.tenantId, luckyWheelTestAwards.id],
+    }),
+  ],
+).enableRLS();

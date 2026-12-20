@@ -116,7 +116,7 @@ export async function reconciliationEvidence(
           ) prior
       ) terms ON true
      WHERE r.tenant_id = ${tenantId}::uuid AND r.source = 'MIRZA' AND r.trigger = 'ON_SIGNUP'
-       AND o.state IN ('PAID', 'REFUNDED')
+       AND o.state IN ('PAID', 'REFUNDED') AND o.purpose <> 'WHEEL_PRIZE'
      ORDER BY o.confirmed_at NULLS LAST, o.id
   `);
   return result.rows;

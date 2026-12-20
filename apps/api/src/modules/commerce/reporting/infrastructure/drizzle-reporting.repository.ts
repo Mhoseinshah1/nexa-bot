@@ -156,7 +156,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
     window: Window,
   ): Promise<{ paid: number; trial: number }> {
     const [row] = await this.rows<{ paid: number; trial: number }>(sql`
-      SELECT count(*) FILTER (WHERE o.purpose <> 'TRIAL')::int AS paid,
+      SELECT count(*) FILTER (WHERE o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)}))::int AS paid,
              count(*) FILTER (WHERE o.purpose = 'TRIAL')::int AS trial
         FROM services s
         JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
@@ -863,13 +863,14 @@ export class DrizzleReportingRepository implements ReportingRepository {
     scope: TenantContext,
     customerId: string,
     window: Window,
+    tx?: unknown,
   ): Promise<
     readonly { readonly currency: CurrencyCode; readonly count: number; readonly amount: bigint }[]
   > {
+    const executor = (tx as TransactionScope | undefined)?.tx ?? this.db;
     const rows = (
-      await this.db.execute(sql`SELECT s.currency, s.n, s.amount::text AS amount
-             FROM (${resellerSalesStatement(scope.tenantId, window)}) s
-            WHERE s.reseller_customer_id = ${customerId}::uuid`)
+      await executor.execute(sql`SELECT s.currency, s.n, s.amount::text AS amount
+             FROM (${resellerSalesStatement(scope.tenantId, window, customerId)}) s`)
     ).rows as { currency: CurrencyCode; n: number; amount: string }[];
     return rows.map((row) => ({
       currency: row.currency,
@@ -901,7 +902,8 @@ export class DrizzleReportingRepository implements ReportingRepository {
        WHERE op.tenant_id = ${t} AND op.state = 'UNKNOWN'`);
     const [refunded] = await this.rows<{ n: number }>(sql`
       SELECT count(*)::int AS n FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
-       WHERE o.tenant_id = ${t} AND o.state = 'REFUNDED' AND ${within(sql`o.refunded_at`, window)}`);
+       WHERE o.tenant_id = ${t} AND o.state = 'REFUNDED' AND o.purpose <> 'WHEEL_PRIZE'
+         AND ${within(sql`o.refunded_at`, window)}`);
     return {
       payments,
       paymentsUnknownNow: unknownPayments?.n ?? 0,
@@ -1458,12 +1460,13 @@ function bucketOf(ts: SQL, boundaries: readonly Date[]): SQL {
  *
  * Columns: `reseller_customer_id`, `currency`, `n` (int), `amount` (numeric).
  */
-export function resellerSalesStatement(tenantId: string, window: Window): SQL {
+export function resellerSalesStatement(tenantId: string, window: Window, customerId?: string): SQL {
   return sql`
         SELECT t.reseller_customer_id, o.currency, count(*)::int AS n, sum(o.total_amount) AS amount
           FROM order_reseller_terms t
           JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = t.tenant_id AND o.id = t.order_id
          WHERE t.tenant_id = ${tenantId}::uuid AND o.state = 'PAID'
+           ${customerId === undefined ? sql`` : sql`AND t.reseller_customer_id = ${customerId}::uuid`}
            AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
            AND ${within(sql`o.settled_at`, window)}
          GROUP BY t.reseller_customer_id, o.currency`;

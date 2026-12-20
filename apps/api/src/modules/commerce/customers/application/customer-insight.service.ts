@@ -5,6 +5,7 @@ import {
   CUSTOMER_WORKSPACE_LATEST_LIMIT,
   CUSTOMER_WORKSPACE_PERMISSIONS,
   errors,
+  SALE_ORDER_PURPOSES,
   type CustomerWorkspaceSection,
   type OrderPurpose,
   type OrderState,
@@ -216,15 +217,23 @@ export class CustomerInsightService {
           ? null
           : {
               purchases: perCurrency(
-                orders.filter((row) => row.state === 'PAID' && row.purpose !== 'TRIAL'),
+                orders.filter(
+                  (row) =>
+                    row.state === 'PAID' &&
+                    SALE_ORDER_PURPOSES.some((purpose) => purpose === row.purpose),
+                ),
                 (row) => row.total,
               ),
               discounts: perCurrency(
-                orders.filter((row) => row.state === 'PAID' && row.purpose !== 'TRIAL'),
+                orders.filter(
+                  (row) =>
+                    row.state === 'PAID' &&
+                    SALE_ORDER_PURPOSES.some((purpose) => purpose === row.purpose),
+                ),
                 (row) => row.discount,
               ),
               refunded: perCurrency(
-                orders.filter((row) => row.state === 'REFUNDED'),
+                orders.filter((row) => row.state === 'REFUNDED' && row.purpose !== 'WHEEL_PRIZE'),
                 (row) => row.total,
               ),
               awaitingPayment: sumCount(orders.filter((row) => row.state === 'AWAITING_PAYMENT')),

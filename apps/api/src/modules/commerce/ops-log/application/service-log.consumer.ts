@@ -105,6 +105,7 @@ export class ServiceLogConsumer implements EventConsumer {
   ): Promise<Built | null> {
     const order = await this.deps.facts.order(scope, orderId, tx);
     if (order === null || order.origin !== 'STANDARD' || order.source !== 'NEXA') return null;
+    if (order.purpose === 'WHEEL_PRIZE') return null;
     if (order.purpose === 'TRIAL') {
       return trialCreated({ service, order, customer, at, words: this.deps.words });
     }

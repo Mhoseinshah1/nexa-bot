@@ -112,6 +112,7 @@ const PURPOSE_LABELS: Readonly<Record<OrderPurpose, WebKey>> = {
   ADD_DEVICES: 'web.purpose_add_devices',
   CHANGE_LOCATION: 'web.purpose_change_location',
   TRIAL: 'web.report_purpose_trial',
+  WHEEL_PRIZE: 'web.report_purpose_wheel_prize',
   CUSTOM_SERVICE: 'web.purpose_custom_service',
 };
 

@@ -386,7 +386,7 @@ export class TrialService {
             tx,
           );
           if (!isFreeTrial(draft)) {
-            // `orderIsFreeTrial` is the guard on `GRANT`. Unreachable while `quoteTrial`
+            // `orderIsUnchargedGrant` is the guard on `GRANT`. Unreachable while `quoteTrial`
             // is what priced this, and asserted rather than assumed, because the edge
             // below is the one way to `PAID` that no money guards.
             throw new Error(`trial order ${draft.id} is not a zero-total TRIAL`);

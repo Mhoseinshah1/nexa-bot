@@ -178,6 +178,7 @@ export const WEB_FA_RESELLERS = {
   'web.reseller_purchase_order': 'سفارش',
   'web.reseller_purchase_purpose': 'نوع خرید',
   'web.reseller_purchase_purpose_trial': 'اشتراک آزمایشی',
+  'web.reseller_purchase_purpose_wheel_prize': 'جایزهٔ گردونه',
   'web.reseller_purchase_terms': 'سطح و لایهٔ قیمت',
   'web.reseller_purchase_list': 'قیمت فهرست',
   'web.reseller_purchase_cost': 'قیمت نماینده',
@@ -195,6 +196,8 @@ export const WEB_FA_RESELLERS = {
   'web.history_changed': 'فیلدهای تغییرکرده',
   'web.history_action_reseller_register': 'ثبت نماینده',
   'web.history_action_reseller_update': 'ویرایش نماینده',
+  'web.history_action_reseller_tier_earned': 'ارتقا با فروش ماهانه',
+  'web.history_action_reseller_tier_evaluated': 'ارزیابی سطح در پایان ماه',
   'web.history_action_tier_create': 'ساخت سطح',
   'web.history_action_tier_update': 'ویرایش سطح',
   'web.history_action_tier_grants': 'تغییر مجوزها',
@@ -266,8 +269,7 @@ export const WEB_FA_RESELLERS = {
 
   /*
    * Round N, package D (`docs/round-n-reseller-audit.md`): plans per tier, per-reseller
-   * overrides and the monthly minimum. Tracking only — every sentence about the minimum
-   * says so, because nothing happens to a reseller below it.
+   * Overrides, monthly minimums and automatic progression for ranked tiers.
    */
   'web.reseller_plans_title': 'تنظیمات نمایندگان / پلن‌ها و حداقل فروش',
   'web.reseller_plans_intro':
@@ -283,7 +285,14 @@ export const WEB_FA_RESELLERS = {
   'web.reseller_minimum_edit': 'حداقل فروش',
   'web.reseller_minimum_tier_title': 'حداقل فروش ماهانهٔ سطح',
   'web.reseller_minimum_tier_hint':
-    'نمایندگان این سطح همین حداقل را دارند مگر حداقل اختصاصی داشته باشند. صفر یعنی بدون حداقل.',
+    'حداقل سطح رتبه‌دار، آستانهٔ ارتقا و حفظ سطح است. حداقل اختصاصی نماینده همچنان معیار گزارش و یادآوری اوست.',
+  'web.reseller_tier_progression_rank': 'رتبهٔ سطح',
+  'web.reseller_tier_progression_off': 'بدون جابه‌جایی خودکار',
+  'web.reseller_tier_progression_hint':
+    'رتبهٔ بزرگ‌تر یعنی سطح بالاتر. رتبه را خالی بگذارید تا این سطح وارد جابه‌جایی خودکار نشود. پیشنهاد سطح‌های ۱، ۲ و ۳ به‌ترتیب ۱، ۵ و ۱۰ میلیون تومان است.',
+  'web.reseller_tier_progression_problem':
+    'سطح رتبه‌دار به رتبهٔ یکتا از ۱ تا ۱۰۰ و مبلغی بزرگ‌تر از صفر نیاز دارد.',
+  'web.reseller_tier_progression_suggested': 'استفاده از آستانهٔ پیشنهادی',
   'web.reseller_minimum_amount': 'مبلغ حداقل (واحد خرد)',
   'web.reseller_minimum_amount_hint': 'فقط فروش با همین ارز حساب می‌شود. صفر یعنی بدون حداقل.',
   'web.reseller_minimum_problem': 'مبلغ باید عددی صحیح و نامنفی به واحد خرد و در بازهٔ مجاز باشد.',
@@ -342,11 +351,11 @@ export const WEB_FA_RESELLERS = {
   'web.reseller_minimum_rule_period':
     'دوره، ماه تقویمی در منطقهٔ زمانی و تقویم همین نصب است، از نیمه‌شب روز اول تا نیمه‌شب روز اول ماه بعد.',
   'web.reseller_minimum_rule_no_consequence':
-    'رسیدن یا نرسیدن به حداقل هیچ پیامدی ندارد: هیچ بدهی، کارمزد، کسر از کیف پول، تسویه، تنزل سطح، تعلیق یا مسدودسازی ایجاد نمی‌شود. این بخش فقط برای پیگیری، گزارش و اطلاع‌رسانی است.',
+    'ارزیابی حداقل فروش هیچ بدهی، کارمزد، کسر از کیف پول، تسویه یا تعلیق ایجاد نمی‌کند.',
+  'web.reseller_minimum_rule_progression':
+    'در سطح‌های رتبه‌دار، خریدی که فروش ماه را به آستانهٔ سطح بالاتر برساند، همان موقع سطح نماینده را ارتقا می‌دهد. در پایان ماه، نرسیدن به آستانه حداکثر یک پله تنزل ایجاد می‌کند. پایین‌ترین سطح حفظ می‌شود.',
   'web.reseller_minimum_rule_notices':
     'یادآوری چند روز پیش از پایان ماه (پیش‌فرض سه روز) و پیام رسیدن به حداقل، هر کدام حداکثر یک بار در ماه برای هر نماینده فرستاده می‌شوند؛ هر دو را از صفحهٔ قابلیت‌ها روشن یا خاموش کنید و تعداد روزها را از تنظیمات تغییر دهید.',
-  'web.reseller_minimum_rule_mirza':
-    'در ربات قبلی گفته شده نماینده‌ای که به حداقل نرسد نمایندگی‌اش را از دست می‌دهد، اما این رفتار هرگز مشاهده نشده و معیار آن نامعلوم است؛ برای همین در نکسا پیاده نشده است.',
   'web.reseller_minimum_features_link': 'قابلیت‌ها',
   'web.reseller_minimum_settings_link': 'تنظیمات',
   'web.reseller_policy_open': 'سیاست مؤثر',

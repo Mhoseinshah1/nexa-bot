@@ -1,5 +1,5 @@
 // R10 D2: the answer to a tap on an owner-defined main-menu button.
-import type { BotInstanceId, TenantContext } from '@nexa/contracts';
+import type { ActorContext, BotInstanceId, TenantContext } from '@nexa/contracts';
 import { inlineLabel } from '../../../modules/commerce/messaging/application/inline-buttons.js';
 import type { BotRuntime } from '../bot-runtime.js';
 import { mainMenuButton } from './keyboards.js';
@@ -36,11 +36,17 @@ function unavailable(): PendingReply {
 export async function customButtonTap(
   rt: BotRuntime,
   scope: TenantContext,
+  actor: ActorContext,
   botInstanceId: BotInstanceId,
+  telegramUserId: string,
   buttonId: string,
 ): Promise<PendingReply> {
   if (rt.deps.customMenuButtons === undefined) return unavailable();
-  const tap = await rt.deps.customMenuButtons.forTap(scope, buttonId, botInstanceId);
+  const tap = await rt.deps.customMenuButtons.forTap(scope, buttonId, botInstanceId, async () => {
+    return (
+      (await rt.deps.telegramAdmins?.resolve(scope, telegramUserId, actor.correlationId)) != null
+    );
+  });
   switch (tap.outcome) {
     case 'UNAVAILABLE':
       return unavailable();

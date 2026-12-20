@@ -549,6 +549,10 @@ export const WEB_FA_BOT_2 = {
   'web.bb_keyboard_hint':
     'جابه‌جایی فقط با کشیدن است. با صفحه‌کلید: دکمه را انتخاب کنید، Enter بزنید، با کلیدهای جهت‌دار حرکت دهید، Delete آن را از منو برمی‌دارد و Enter رها می‌کند.',
   'web.bb_enabled': 'نمایش',
+  'web.bb_audience': 'مخاطب دکمه',
+  'web.bb_audience_all': 'همهٔ کاربران',
+  'web.bb_audience_admins': 'فقط ادمین‌ها',
+  'web.bb_announce_audience': 'مخاطب «{label}» به «{audience}» تغییر کرد.',
   'web.bb_enabled_hint':
     'دکمهٔ خاموش جای خود را در ردیف نگه می‌دارد اما به مشتری نشان داده نمی‌شود. «برداشتن از منو» آن را به دکمه‌های آزاد می‌برد.',
   'web.bb_style_title': 'رنگ دکمه',
@@ -608,6 +612,7 @@ export const WEB_FA_BOT_2 = {
   'web.bb_change_moved': 'جابه‌جا می‌شود',
   'web.bb_change_enabled': 'روشن می‌شود',
   'web.bb_change_disabled': 'خاموش می‌شود',
+  'web.bb_change_audience': 'مخاطب تغییر می‌کند',
   'web.bb_change_style': 'رنگ تغییر می‌کند',
   'web.bb_change_icon': 'آیکون تغییر می‌کند',
   'web.bb_reset_title': 'بازنشانی پیش‌نویس',

@@ -37,6 +37,7 @@ export interface ResellerTierRecord {
   readonly creditLimit: Money;
   /** Round N R2: the tier's monthly minimum sales; null (or zero) for none. */
   readonly monthlyMinimum: Money | null;
+  readonly progressionRank?: number | null;
   /**
    * Round 4 PR-G, «قیمت عادی برای محصولات بدون قیمت»: under `FIXED_PRICE_TABLE`, a product
    * the table does not price is sold at its list price (true) or not at all (false).
@@ -440,7 +441,8 @@ export interface ResellerRepository {
     minimum: Money | null,
     now: Date,
     tx: unknown,
-  ): Promise<ResellerTierRecord | null>;
+    progression?: { readonly rank: number | null },
+  ): Promise<ResellerTierRecord | 'RANK_TAKEN' | null>;
 
   /** Sets a reseller's own minimum (null inherits). Null when the customer is no reseller. */
   setMinimum(

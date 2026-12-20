@@ -1,0 +1,499 @@
+import {
+  asId,
+  errors,
+  LUCKY_WHEEL_CHANCE_TOTAL,
+  LUCKY_WHEEL_COOLDOWN_MS,
+  PLATFORM_ERROR_CODES,
+  systemJobActor,
+  type ActorContext,
+  type AuditWriter,
+  type Clock,
+  type IdGenerator,
+  type TenantContext,
+  type UnitOfWork,
+  type UserId,
+} from '@nexa/contracts';
+import { drawPrize, isPlanPrize, needsService } from '../domain/draw.js';
+import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
+import type { TelegramAdminService } from '../../../platform/identity/application/telegram-admin.service.js';
+import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import { DEFAULT_WHEEL } from './lucky-wheel-admin.service.js';
+import { recordTestDelivery, WHEEL_TEST_SERVICE_ID } from './lucky-wheel-test-adapter.js';
+import type {
+  LiveWheelAward,
+  TestWheelAward,
+  WheelAward,
+  WheelConfigRecord,
+  WheelFulfillment,
+  WheelStore,
+} from './ports.js';
+
+interface WheelTurn {
+  readonly actor: ActorContext;
+  readonly telegramUserId: string;
+}
+interface LiveTurn extends WheelTurn {
+  readonly customerId: UserId;
+}
+type SpinResult<Award extends WheelAward = WheelAward> =
+  | { readonly outcome: 'AWARD' | 'WAIT'; readonly award: Award }
+  | { readonly outcome: 'DENIED' | 'DISABLED' | 'TABLE_CHANGED' };
+type SelectResult<Award extends WheelAward = WheelAward> =
+  | { readonly outcome: 'AWARD' | 'INELIGIBLE'; readonly award: Award }
+  | { readonly outcome: 'DENIED' };
+type TurnAccess = { config: WheelConfigRecord; admin: ActorContext | null };
+
+const HISTORY_SIZE = 8;
+const DELIVERY_RECHECK_MS = 5_000;
+
+export class LuckyWheelService {
+  constructor(
+    private readonly deps: {
+      store: WheelStore;
+      uow: UnitOfWork<TransactionScope>;
+      guard: PermissionGuard;
+      admins: Pick<TelegramAdminService, 'resolve'>;
+      audit: AuditWriter;
+      outbox: OutboxWriter;
+      clock: Clock;
+      ids: IdGenerator;
+      scopeActivity: ScopeActivityReader;
+      fulfillment: WheelFulfillment;
+      drawTicket: (exclusiveMax: number) => number;
+      logger: { error(bindings: object, message: string): void };
+    },
+  ) {}
+
+  async screen(scope: TenantContext, input: LiveTurn) {
+    const access = await this.access(scope, input);
+    if (access === null || !(await this.customerMatches(scope, input))) return null;
+    const [latest] = await this.deps.store.liveHistory(scope, input.customerId, 1);
+    return {
+      config: access.config,
+      canTest: access.admin !== null,
+      availableInMs: this.waitMs(latest),
+      points: access.config.showPoints
+        ? await this.deps.store.points(scope, input.customerId)
+        : null,
+    };
+  }
+
+  async testScreen(scope: TenantContext, input: WheelTurn) {
+    const admin = await this.admin(scope, input);
+    if (admin === null) return null;
+    return (await this.deps.store.config(scope)) ?? DEFAULT_WHEEL;
+  }
+
+  async liveHistory(scope: TenantContext, input: LiveTurn, page: number) {
+    if ((await this.access(scope, input)) === null || !(await this.customerMatches(scope, input)))
+      return null;
+    return this.deps.store.liveHistory(
+      scope,
+      input.customerId,
+      HISTORY_SIZE + 1,
+      HISTORY_SIZE * page,
+    );
+  }
+
+  async testHistory(scope: TenantContext, input: WheelTurn, page: number) {
+    const admin = await this.admin(scope, input);
+    if (admin?.id == null) return null;
+    return this.deps.store.testHistory(scope, admin.id, HISTORY_SIZE + 1, HISTORY_SIZE * page);
+  }
+
+  async liveAward(scope: TenantContext, input: LiveTurn, awardId: string) {
+    if ((await this.access(scope, input)) === null || !(await this.customerMatches(scope, input)))
+      return null;
+    const award = await this.deps.store.liveById(scope, input.customerId, awardId);
+    if (award === null) return null;
+    const services =
+      award.status === 'AWAITING_SERVICE'
+        ? await this.deps.fulfillment.eligibleServices(scope, input.customerId, award.prize)
+        : [];
+    return { award, services };
+  }
+
+  async testAward(scope: TenantContext, input: WheelTurn, awardId: string) {
+    const admin = await this.admin(scope, input);
+    if (admin?.id == null) return null;
+    const award = await this.deps.store.testById(scope, admin.id, awardId);
+    return award === null ? null : { award };
+  }
+
+  async spin(
+    scope: TenantContext,
+    input: LiveTurn,
+    version: number,
+    token: string,
+  ): Promise<SpinResult> {
+    const result = await this.deps.uow.run<SpinResult<LiveWheelAward>>(scope, async (tx) => {
+      await this.deps.guard.check(scope, input.actor, 'maintenance.run', tx);
+      await this.assertActive(scope, tx);
+      const access = await this.access(scope, input, tx);
+      if (access === null) return { outcome: 'DENIED' };
+      await this.deps.store.lock(scope, `live-spin:${input.customerId}`, tx);
+      if (!(await this.customerMatches(scope, input, tx))) return { outcome: 'DENIED' };
+      const replay = await this.deps.store.liveByToken(scope, input.customerId, token, tx);
+      if (replay !== null) {
+        return replay.publishedVersion === version
+          ? { outcome: 'AWARD', award: replay }
+          : { outcome: 'TABLE_CHANGED' };
+      }
+      const { config } = access;
+      if (!config.enabled || config.publishedVersion === null) return { outcome: 'DISABLED' };
+      if (config.publishedVersion !== version) return { outcome: 'TABLE_CHANGED' };
+      const [latest] = await this.deps.store.liveHistory(scope, input.customerId, 1, 0, tx);
+      if (latest !== undefined && this.waitMs(latest) > 0)
+        return { outcome: 'WAIT', award: latest };
+      const award = await this.createLive(scope, input, config, token, tx);
+      return { outcome: 'AWARD', award };
+    });
+    if (result.outcome === 'AWARD' && result.award.status === 'DELIVERING') {
+      return { outcome: 'AWARD', award: await this.tryDeliver(scope, input.actor, result.award) };
+    }
+    return result;
+  }
+
+  async spinTest(
+    scope: TenantContext,
+    input: WheelTurn,
+    version: number,
+    token: string,
+  ): Promise<SpinResult> {
+    return this.deps.uow.run(scope, async (tx) => {
+      const admin = await this.admin(scope, input, tx);
+      if (admin?.id == null) return { outcome: 'DENIED' };
+      await this.assertActive(scope, tx);
+      const config = await this.deps.store.config(scope, tx, 'share');
+      if (config?.publishedVersion == null) return { outcome: 'DISABLED' };
+      await this.deps.store.lock(scope, `test-spin:${admin.id}`, tx);
+      const replay = await this.deps.store.testByToken(scope, admin.id, token, tx);
+      if (replay !== null) {
+        return replay.publishedVersion === version
+          ? { outcome: 'AWARD', award: replay }
+          : { outcome: 'TABLE_CHANGED' };
+      }
+      if (version !== config.publishedVersion) return { outcome: 'TABLE_CHANGED' };
+      const award = {
+        ...this.newAward(config, token),
+        adminId: admin.id,
+      };
+      const recorded: TestWheelAward =
+        award.status === 'AWAITING_SERVICE'
+          ? award
+          : {
+              ...award,
+              status: 'DELIVERED',
+            };
+      await this.deps.store.insertTest(scope, recorded, tx);
+      if (recorded.status === 'DELIVERED')
+        await recordTestDelivery(this.deps.store, scope, recorded, award.createdAt, tx);
+      await this.auditTest(scope, admin, null, recorded, tx);
+      return { outcome: 'AWARD', award: recorded };
+    });
+  }
+
+  async select(
+    scope: TenantContext,
+    input: LiveTurn,
+    id: string,
+    serviceId: string,
+  ): Promise<SelectResult> {
+    const result = await this.deps.uow.run<SelectResult<LiveWheelAward>>(scope, async (tx) => {
+      await this.deps.guard.check(scope, input.actor, 'maintenance.run', tx);
+      await this.assertActive(scope, tx);
+      if ((await this.access(scope, input, tx)) === null) return { outcome: 'DENIED' };
+      const award = await this.deps.store.liveById(scope, input.customerId, id, tx);
+      if (award === null || !(await this.customerMatches(scope, input, tx)))
+        return { outcome: 'DENIED' };
+      if (award.status !== 'AWAITING_SERVICE') {
+        return { outcome: award.serviceId === serviceId ? 'AWARD' : 'INELIGIBLE', award };
+      }
+      const refusal = await this.deps.fulfillment.serviceRefusal(
+        scope,
+        input.customerId,
+        award.prize,
+        serviceId,
+        tx,
+      );
+      if (refusal !== null) return { outcome: 'INELIGIBLE', award };
+      const selected: LiveWheelAward = { ...award, serviceId, status: 'DELIVERING' };
+      await this.update(scope, input.actor, award, selected, tx);
+      return { outcome: 'AWARD', award: selected };
+    });
+    if (result.outcome === 'AWARD' && result.award.status === 'DELIVERING') {
+      return { outcome: 'AWARD', award: await this.tryDeliver(scope, input.actor, result.award) };
+    }
+    return result;
+  }
+
+  async selectTest(
+    scope: TenantContext,
+    input: WheelTurn,
+    id: string,
+    serviceId: string,
+  ): Promise<SelectResult> {
+    return this.deps.uow.run(scope, async (tx) => {
+      const admin = await this.admin(scope, input, tx);
+      if (admin?.id == null) return { outcome: 'DENIED' };
+      await this.assertActive(scope, tx);
+      const award = await this.deps.store.testById(scope, admin.id, id, tx);
+      if (award === null) return { outcome: 'DENIED' };
+      if (award.status !== 'AWAITING_SERVICE') {
+        return { outcome: award.serviceId === serviceId ? 'AWARD' : 'INELIGIBLE', award };
+      }
+      if (serviceId !== WHEEL_TEST_SERVICE_ID) return { outcome: 'INELIGIBLE', award };
+      const delivered: TestWheelAward = { ...award, serviceId, status: 'DELIVERED' };
+      if (!(await this.deps.store.deliverTest(scope, award, serviceId, tx)))
+        throw new Error('Test award changed under lock');
+      await recordTestDelivery(this.deps.store, scope, delivered, this.deps.clock.now(), tx);
+      await this.auditTest(scope, admin, award, delivered, tx);
+      return { outcome: 'AWARD', award: delivered };
+    });
+  }
+
+  async settleDue(scope: TenantContext, limit: number): Promise<number> {
+    if (!(await this.deps.scopeActivity.scopeIsActive(scope))) return 0;
+    const cutoff = new Date(this.deps.clock.now().getTime() - DELIVERY_RECHECK_MS);
+    const awards = await this.deps.store.due(scope, cutoff, limit);
+    let progressed = 0;
+    for (const award of awards) {
+      const actor = systemJobActor(
+        `lucky-wheel-delivery:${award.id}`,
+        asId<'CorrelationId'>(this.deps.ids.uuid()),
+      );
+      const after = await this.tryDeliver(scope, actor, award, cutoff);
+      if (after.status !== award.status) progressed++;
+    }
+    return progressed;
+  }
+
+  private async createLive(
+    scope: TenantContext,
+    input: LiveTurn,
+    config: WheelConfigRecord,
+    token: string,
+    tx: TransactionScope,
+  ) {
+    const base = this.newAward(config, token);
+    let quotaExhausted = false;
+    if (isPlanPrize(base.prize)) {
+      // A prize row keeps its quota across edits and republications.
+      await this.deps.store.lock(scope, `quota:${base.prize.id}`, tx);
+      quotaExhausted =
+        (await this.deps.store.allocated(scope, base.prize.id, tx)) >= base.prize.quota;
+    }
+    const award: LiveWheelAward = {
+      ...base,
+      customerId: input.customerId,
+      operationIds: [],
+      checkedAt: base.createdAt,
+      status: quotaExhausted ? 'NEEDS_ATTENTION' : base.status,
+      reason: quotaExhausted ? 'QUOTA_EXHAUSTED' : null,
+    };
+    await this.deps.store.insertLive(scope, award, tx);
+    await this.record(scope, input.actor, null, award, tx);
+    return award;
+  }
+
+  private newAward(config: WheelConfigRecord, token: string): WheelAward {
+    if (config.publishedVersion === null) throw new Error('Wheel table is unpublished');
+    const prize = drawPrize(config.published, this.deps.drawTicket(LUCKY_WHEEL_CHANCE_TOTAL));
+    return {
+      id: this.deps.ids.uuid(),
+      token,
+      prize,
+      publishedVersion: config.publishedVersion,
+      planSnapshot: config.publishedPlans[prize.id] ?? null,
+      serviceId: null,
+      status: needsService(prize)
+        ? 'AWAITING_SERVICE'
+        : prize.kind === 'NONE'
+          ? 'DELIVERED'
+          : 'DELIVERING',
+      createdAt: this.deps.clock.now(),
+    };
+  }
+
+  private waitMs(award: WheelAward | undefined): number {
+    return award === undefined
+      ? 0
+      : Math.max(
+          0,
+          award.createdAt.getTime() + LUCKY_WHEEL_COOLDOWN_MS - this.deps.clock.now().getTime(),
+        );
+  }
+
+  private async access(
+    scope: TenantContext,
+    input: WheelTurn,
+    tx?: TransactionScope,
+  ): Promise<TurnAccess | null> {
+    const config =
+      (await this.deps.store.config(scope, tx, tx === undefined ? undefined : 'share')) ??
+      DEFAULT_WHEEL;
+    const admin = await this.admin(scope, input, tx);
+    return config.audience === 'ALL' || admin !== null ? { config, admin } : null;
+  }
+
+  private customerMatches(scope: TenantContext, input: LiveTurn, tx?: TransactionScope) {
+    return this.deps.store.activeCustomer(scope, input.customerId, input.telegramUserId, tx);
+  }
+
+  private async admin(scope: TenantContext, input: WheelTurn, tx?: TransactionScope) {
+    const identity = await this.deps.admins.resolve(
+      scope,
+      input.telegramUserId,
+      input.actor.correlationId,
+      tx,
+    );
+    return identity?.actor ?? null;
+  }
+
+  private async assertActive(scope: TenantContext, tx: TransactionScope) {
+    if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
+      throw errors.notFound(
+        PLATFORM_ERROR_CODES.TENANT_NOT_FOUND,
+        'This scope is not accepting work.',
+      );
+    }
+  }
+
+  private async tryDeliver(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: LiveWheelAward,
+    cutoff?: Date,
+  ): Promise<LiveWheelAward> {
+    try {
+      return await this.deps.uow.run(scope, async (tx) => {
+        await this.deps.guard.check(scope, actor, 'maintenance.run', tx);
+        await this.assertActive(scope, tx);
+        const award = await this.deps.store.liveById(scope, request.customerId, request.id, tx);
+        if (award === null) throw new Error('Wheel award disappeared');
+        if (award.status !== 'DELIVERING' || (cutoff !== undefined && award.checkedAt >= cutoff))
+          return award;
+        const now = this.deps.clock.now();
+        let after: LiveWheelAward;
+        if (award.prize.kind === 'POINTS') {
+          await this.deps.store.addPoints(scope, award, award.prize.points, now, tx);
+          after = { ...award, status: 'DELIVERED', checkedAt: now };
+        } else {
+          const outcome = await this.deps.fulfillment.advance(
+            scope,
+            actor,
+            {
+              awardId: award.id,
+              customerId: asId<'UserId'>(award.customerId),
+              prize: award.prize,
+              serviceId: award.serviceId,
+              operationIds: award.operationIds,
+              planSnapshot: award.planSnapshot,
+            },
+            tx,
+          );
+          after = {
+            ...award,
+            ...outcome,
+            operationIds: [...outcome.operationIds],
+            checkedAt: now,
+            serviceId:
+              outcome.status === 'AWAITING_SERVICE' && outcome.operationIds.length === 0
+                ? null
+                : award.serviceId,
+          };
+        }
+        await this.update(scope, actor, award, after, tx);
+        return after;
+      });
+    } catch (error) {
+      this.deps.logger.error(
+        { err: error, tenantId: scope.tenantId, awardId: request.id },
+        'Wheel award delivery check failed',
+      );
+      return request;
+    }
+  }
+
+  private async update(
+    scope: TenantContext,
+    actor: ActorContext,
+    before: LiveWheelAward,
+    after: LiveWheelAward,
+    tx: TransactionScope,
+  ) {
+    if (!(await this.deps.store.updateLive(scope, before, after, tx)))
+      throw new Error('Wheel award changed under lock');
+    if (
+      before.status !== after.status ||
+      before.operationIds.length !== after.operationIds.length
+    ) {
+      await this.record(scope, actor, before, after, tx);
+    }
+  }
+
+  private async record(
+    scope: TenantContext,
+    actor: ActorContext,
+    before: LiveWheelAward | null,
+    after: LiveWheelAward,
+    tx: TransactionScope,
+  ) {
+    await this.deps.audit.record(
+      scope,
+      actor,
+      {
+        action: before === null ? 'lucky_wheel.spin' : 'lucky_wheel.delivery',
+        entityType: 'LuckyWheelAward',
+        entityId: after.id,
+        before:
+          before === null
+            ? null
+            : {
+                status: before.status,
+                serviceId: before.serviceId,
+                operationIds: before.operationIds,
+              },
+        after: {
+          status: after.status,
+          prize: after.prize,
+          serviceId: after.serviceId,
+          operationIds: after.operationIds,
+          reason: after.reason,
+        },
+        result: 'SUCCESS',
+      },
+      tx,
+    );
+    await this.deps.outbox.write(tx, actor, {
+      eventType: 'LuckyWheelAwardChanged',
+      aggregateType: 'LuckyWheelAward',
+      aggregateId: after.id,
+      payload: { status: after.status },
+    });
+  }
+
+  private async auditTest(
+    scope: TenantContext,
+    actor: ActorContext,
+    before: TestWheelAward | null,
+    after: TestWheelAward,
+    tx: TransactionScope,
+  ) {
+    await this.deps.audit.record(
+      scope,
+      actor,
+      {
+        action: before === null ? 'lucky_wheel.test.spin' : 'lucky_wheel.test.delivery',
+        entityType: 'LuckyWheelTestAward',
+        entityId: after.id,
+        before: before === null ? null : { status: before.status },
+        after: { status: after.status, prize: after.prize, serviceId: after.serviceId },
+        result: 'SUCCESS',
+      },
+      tx,
+    );
+  }
+}

@@ -117,6 +117,7 @@ export const WEB_FA_AUDIT_REPORTS = {
     'به عنوانی که محصول با آن فروخته شد؛ تغییر نام بعدی تاریخچه را عوض نمی‌کند.',
   'web.report_products_title': 'رتبه‌بندی محصولات',
   'web.report_purpose_trial': 'آزمایشی',
+  'web.report_purpose_wheel_prize': 'جایزهٔ گردونه',
   'web.report_range_apply': 'اعمال',
   'web.report_range_custom': 'بازهٔ دلخواه',
   'web.report_range_date_hint': 'تاریخ شمسی به شکل 1405-07-01 با ارقام لاتین.',

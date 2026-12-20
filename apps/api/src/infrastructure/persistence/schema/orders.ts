@@ -529,11 +529,12 @@ export const orders = pgTable(
      * A trial is free, in the database too.
      *
      * The order machine's `GRANT` edge admits only a zero-total `TRIAL`
-     * (`orderIsFreeTrial`), and that guard lives in the application. This is the half
+     * (`orderIsUnchargedGrant`), and that guard lives in the application. This is the half
      * that survives a direct write: no `TRIAL` order can carry a price, so no code path
      * — present or future — can turn the free edge into a way to charge somebody.
      */
     check('orders_trial_is_free_check', sql`purpose <> 'TRIAL' OR total_amount = 0`),
+    check('orders_wheel_prize_is_free_check', sql`purpose <> 'WHEEL_PRIZE' OR total_amount = 0`),
     /**
      * Renewals name their paid plan. Trials and allowance purchases on a productless
      * trial-origin service can have no owning product. Custom and digital purchases have

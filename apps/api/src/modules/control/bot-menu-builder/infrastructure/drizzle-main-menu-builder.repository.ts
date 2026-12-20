@@ -4,6 +4,8 @@ import {
   CUSTOM_MENU_BUTTON_AUDIT_ENTITY,
   CUSTOM_MENU_BUTTON_AUDIT_ACTIONS,
   MAIN_MENU_BUTTONS,
+  RESELLER_PANEL_MENU_LABEL,
+  RESELLER_REQUEST_MENU_COMMAND,
   customMenuIdOfRoute,
   customMenuRouteValue,
   isSystemContext,
@@ -128,6 +130,10 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
         },
       ]),
     );
+    targets.set(RESELLER_PANEL_MENU_LABEL, {
+      target: `/${RESELLER_REQUEST_MENU_COMMAND}`,
+      defaultLabel: CATALOGUE_FA[RESELLER_PANEL_MENU_LABEL],
+    });
     const keys = sql.join(
       [...targets.keys()].map((key) => sql`${key}::text`),
       sql`, `,
@@ -234,9 +240,10 @@ export class DrizzleMainMenuBuilderRepository implements MainMenuBuilderReposito
   ): Promise<boolean> {
     if (isSystemContext(scope)) return false;
     const tenantId = requireTenantId(scope);
-    const builtIns = MAIN_MENU_BUTTONS.filter(
-      (button) => `/${button.command}` !== ownership.target,
-    );
+    const builtIns = [
+      ...MAIN_MENU_BUTTONS,
+      { command: RESELLER_REQUEST_MENU_COMMAND, label: RESELLER_PANEL_MENU_LABEL } as const,
+    ].filter((button) => `/${button.command}` !== ownership.target);
     const definitions = sql.join(
       builtIns.map(
         (button) => sql`

@@ -1,3 +1,4 @@
+import type { LuckyWheelService } from '../../../modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
 // The ports the bot runtime is built from.
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
 import type { ResellerWebAccessService } from '../../../modules/commerce/reseller-panel/application/reseller-web-access.service.js';
@@ -561,6 +562,7 @@ export interface BotRuntimeDeps {
    * same guard the Web Admin uses; nothing here is authorized by having the port.
    */
   readonly telegramAdmins?: TelegramAdminPort;
+  readonly luckyWheel?: LuckyWheelService;
   /*
    * The customer UX completion (docs/customer-ux-completion-audit.md). Each is an
    * application service; the surface renders nothing itself.
@@ -613,7 +615,12 @@ export interface BotRuntimeDeps {
    * the sending bot. Absent, every such tap is answered as unavailable.
    */
   readonly customMenuButtons?: {
-    forTap(scope: TenantContext, id: string, botInstanceId: string): Promise<CustomMenuTap>;
+    forTap(
+      scope: TenantContext,
+      id: string,
+      botInstanceId: string,
+      resolveAdmin?: () => Promise<boolean>,
+    ): Promise<CustomMenuTap>;
   };
   /**
    * PR-4: the reseller web panel's way in («ورود به پنل وب»). Absent, the button is never

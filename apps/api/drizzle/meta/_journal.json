@@ -2955,6 +2955,20 @@
       "when": 1797743502467,
       "tag": "0421_r1_digital_payment_permission_grant",
       "breakpoints": true
+    },
+    {
+      "idx": 422,
+      "version": "7",
+      "when": 1797755254480,
+      "tag": "0422_lucky_wheel_and_reseller_progression",
+      "breakpoints": true
+    },
+    {
+      "idx": 423,
+      "version": "7",
+      "when": 1797755309422,
+      "tag": "0423_lucky_wheel_ledger_guards",
+      "breakpoints": true
     }
   ]
 }

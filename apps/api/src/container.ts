@@ -1,3 +1,8 @@
+import { randomInt } from 'node:crypto';
+import { LuckyWheelAdminService } from './modules/commerce/lucky-wheel/application/lucky-wheel-admin.service.js';
+import { LuckyWheelService } from './modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
+import { LuckyWheelFulfillment } from './modules/commerce/lucky-wheel/application/lucky-wheel-fulfillment.js';
+import { DrizzleLuckyWheelStore } from './modules/commerce/lucky-wheel/infrastructure/drizzle-lucky-wheel.store.js';
 import {
   SupportSessionOutcomeLoop,
   SUPPORT_OUTCOMES_INTERVAL_MS,
@@ -57,6 +62,8 @@ import {
   CHANNEL_MEMBERSHIP_TIMEOUT_MS,
   COUNTER_CAP,
   MAIN_MENU_BUTTONS,
+  RESELLER_PANEL_MENU_LABEL,
+  RESELLER_REQUEST_MENU_COMMAND,
   REPLACED_MAIN_MENU_LABELS,
   mainMenuButton,
   MAX_REQUESTS_PER_PROBE,
@@ -865,6 +872,8 @@ import { ResellerService } from './modules/commerce/resellers/application/resell
 import { ResellerAdminService } from './modules/commerce/resellers/application/reseller-admin.service.js';
 import { ResellerMinimumService } from './modules/commerce/resellers/application/reseller-minimum.service.js';
 import { ResellerExpiryService } from './modules/commerce/resellers/application/reseller-expiry.service.js';
+import { ResellerTierProgressionService } from './modules/commerce/resellers/application/reseller-tier-progression.service.js';
+import { DrizzleResellerTierProgressionRepository } from './modules/commerce/resellers/infrastructure/drizzle-reseller-tier-progression.repository.js';
 import { TenantMonthlyPeriods } from './infrastructure/time/monthly-period.js';
 import { ResellerWebAccessService } from './modules/commerce/reseller-panel/application/reseller-web-access.service.js';
 import { ResellerWebServicesService } from './modules/commerce/reseller-panel/application/reseller-web-services.service.js';
@@ -1744,6 +1753,8 @@ export interface Container {
   readonly botManagement: BotManagementService;
   /** Round P — the bot's menu: items, desired commands, and every bot's sync state. */
   readonly botMenu: BotMenuService;
+  readonly luckyWheel: LuckyWheelService;
+  readonly luckyWheelAdmin: LuckyWheelAdminService;
   /**
    * Round T: the button builder — the draft, the publish that rewrites `bot.main_menu` as
    * its compatibility projection, and the append-only revisions.
@@ -2892,6 +2903,11 @@ export function createContainer(
     database.db,
     [
       new PingLogConsumer(opsLog),
+      {
+        name: 'reseller-tier-progression',
+        subscribesTo: ['OrderSettled'],
+        handle: (event, tx) => resellerTierProgression.applyDeferred(event, tx),
+      },
       // Round P: a changed `bot.command.*` text, a menu setting, a flag, or a bot that
       // became ACTIVE queues a command-menu sync. A DB write with the relay's claim; the
       // Telegram call is the lane's, on its own tick.
@@ -4728,8 +4744,23 @@ export function createContainer(
   /** Filled once the FX service exists (package FX); see the `fx` dependency below. */
   const fxRef: { current: FxService } = { current: null as unknown as FxService };
 
+  const resellerTierProgression = new ResellerTierProgressionService({
+    repository: new DrizzleResellerTierProgressionRepository(),
+    orders: orderRepository,
+    resellers: resellerRepository,
+    sales: new DrizzleReportingRepository(database.db),
+    periods: new TenantMonthlyPeriods(),
+    guard,
+    scopeActivity: tenants,
+    uow,
+    audit,
+    outbox,
+    clock,
+    ids,
+  });
   const paymentService = new PaymentService({
     resellers: resellerService,
+    resellerTiers: resellerTierProgression,
     /*
      * NEXA-OWNER-BATCH-1 PR-5: whether a late approval's order is still sellable to its
      * customer — the catalogue's own rule (`unorderableReason`), the audience as the reseller
@@ -6069,6 +6100,11 @@ export function createContainer(
         runOnce: async (scope) => resellerExpiryService.runOnce(scope),
       },
       {
+        name: 'reseller-tier-progression',
+        everyMs: SERVICE_REMINDER_INTERVAL_MS,
+        runOnce: async (scope) => resellerTierProgression.runOnce(scope),
+      },
+      {
         // Phase 6A PR-3: a hosted bot's expiry date is a deadline too. Installation-wide
         // (phase 6B D7): only the installation's own pass runs it — its tenant owns the
         // register of hosted bots — and every other tenant's pass skips it (PR-6).
@@ -6834,6 +6870,15 @@ export function createContainer(
     source: mainMenuSource,
   });
   const mainMenuLayout = new MainMenuLayout({
+    activeResellerFor: async (scope, chatId) => {
+      if (isSystemContext(scope) || !/^\d+$/.test(chatId)) return false;
+      const { items } = await customerRepository.list(scope, { telegramUserId: chatId }, 1, null);
+      const customer = items[0];
+      return (
+        customer !== undefined &&
+        (await resellerRepository.findByCustomer(scope, customer.id))?.status === 'ACTIVE'
+      );
+    },
     source: mainMenuSource,
     customButtons: customMenuRuntime,
     settings: settingsResolver,
@@ -6949,7 +6994,11 @@ export function createContainer(
     ids,
     features: featureFlagResolver,
     reservedLabels: async (scope) => {
-      const keys = [...MAIN_MENU_BUTTONS.map((button) => button.label), ADMIN_MENU_BUTTON.label];
+      const keys = [
+        ...MAIN_MENU_BUTTONS.map((button) => button.label),
+        ADMIN_MENU_BUTTON.label,
+        RESELLER_PANEL_MENU_LABEL,
+      ] as const;
       const rendered = await Promise.all(
         keys.map((key) => templateResolver.render(scope, key, {})),
       );
@@ -7021,6 +7070,8 @@ export function createContainer(
     // B3: «منوی پایین همیشه نمایش داده شود» — off by default, so the menu keyboard is not
     // `is_persistent` and a customer who hides it is not shown it again.
     { enabled: (scope) => featureFlagResolver.isEnabled(scope, 'persistent_bottom_menu') },
+    async (scope, telegramUserId) =>
+      (await telegramAdmins.resolve(scope, telegramUserId, newCorrelationId(ids.uuid()))) !== null,
   );
   const appearance = new AppearanceService({
     repository: appearanceRepository,
@@ -8258,11 +8309,57 @@ export function createContainer(
 
   const panelExchangeAllowanceMs =
     config.PANEL_HTTP_TIMEOUT_MS * (1 + PANEL_HTTP_RETRIES) * MAX_REQUESTS_PER_PROBE;
+  const wheelStore = new DrizzleLuckyWheelStore(database.db);
+  const wheelFulfillment = new LuckyWheelFulfillment({
+    clock,
+    ids,
+    settings: settingsResolver,
+    outbox,
+    audit,
+    uow,
+    wallet: walletRepository,
+    products: productRepository,
+    orders: orderRepository,
+    usernames: usernameLane,
+    services: serviceRepository,
+    operations: operationRepository,
+    panels: panelOperability,
+    provisioning: provisioningService,
+  });
+  const luckyWheel = new LuckyWheelService({
+    store: wheelStore,
+    uow,
+    guard,
+    admins: telegramAdmins,
+    audit,
+    outbox,
+    clock,
+    ids,
+    scopeActivity: tenants,
+    fulfillment: wheelFulfillment,
+    drawTicket: randomInt,
+    logger,
+  });
+  const luckyWheelAdmin = new LuckyWheelAdminService({
+    store: wheelStore,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    outbox,
+    idempotency,
+    settings: settingsResolver,
+    scopeActivity: tenants,
+    fulfillment: wheelFulfillment,
+  });
   const provisionerLoop = new ProvisionerLoop(provisioner, deliveryService, outcomeAnnouncer, {
     cards: operationCardEditor,
     cashback: cashbackService,
     referrals: referralCommissionService,
     serviceRefunds: serviceRefundRequests,
+    wheel: luckyWheel,
     /*
      * Every ACTIVE tenant, the installation's own first (Phase 6A PR-6), resolved per tick
      * rather than captured, so a process that started before provisioning was resolved
@@ -11022,6 +11119,8 @@ export function createContainer(
     cardSwitch: cardSwitchService,
     botManagement,
     botMenu,
+    luckyWheel,
+    luckyWheelAdmin,
     botMenuBuilder,
     customMenuButtons,
     customMenuRuntime,
@@ -11076,6 +11175,7 @@ export function createContainer(
     miniApp,
     resellerWeb,
     botRuntime: new BotRuntime({
+      luckyWheel,
       // PR-4: «ورود به پنل وب».
       resellerWeb: resellerWebAccess,
       // NEXA-OWNER-BATCH-1 PR-1: the services list's search row (two flags, default off).
@@ -11122,6 +11222,7 @@ export function createContainer(
         ...MAIN_MENU_BUTTONS.map(
           (button) => [CATALOGUE_FA[button.label], `/${button.command}`] as const,
         ),
+        [CATALOGUE_FA[RESELLER_PANEL_MENU_LABEL], `/${RESELLER_REQUEST_MENU_COMMAND}`] as const,
         [CATALOGUE_FA['bot.menu.miniapp_button'], '/miniapp'] as const,
         /*
          * The management panel's label, and it has to be HERE or the button does not

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import type { CurrencyCode, TenantContext } from '@nexa/contracts';
+import { SALE_ORDER_PURPOSES, type CurrencyCode, type TenantContext } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
   requireTenantId,
@@ -62,13 +62,15 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
     const tenantId = requireTenantId(scope);
     const { start, end, previousStart, previousEnd, currency, timezone } = window;
 
+    const salePurposes = sql`${sql.param([...SALE_ORDER_PURPOSES])}::text[]`;
+
     // --- orders, by what they were for ------------------------------------------------
     const byPurpose = await this.rows(
       tx,
       sql`SELECT purpose, count(*)::int AS n, COALESCE(sum(total_amount), 0)::text AS s
             FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
            WHERE tenant_id = ${tenantId} AND origin = 'STANDARD' AND source = 'NEXA'
-             AND currency = ${currency} AND purpose <> 'TRIAL'
+             AND currency = ${currency} AND purpose = ANY(${salePurposes})
              AND settled_at >= ${start} AND settled_at < ${end}
            GROUP BY purpose`,
     );
@@ -100,7 +102,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
       tx,
       sql`SELECT COALESCE(sum(total_amount), 0)::text AS s FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
            WHERE tenant_id = ${tenantId} AND origin = 'STANDARD' AND source = 'NEXA'
-             AND currency = ${currency} AND purpose <> 'TRIAL'
+             AND currency = ${currency} AND purpose = ANY(${salePurposes})
              AND settled_at >= ${previousStart} AND settled_at < ${previousEnd}`,
     );
     const [best] = await this.rows(
@@ -109,7 +111,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
                  sum(total_amount) AS s
             FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
            WHERE tenant_id = ${tenantId} AND origin = 'STANDARD' AND source = 'NEXA'
-             AND currency = ${currency} AND purpose <> 'TRIAL' AND total_amount > 0
+             AND currency = ${currency} AND purpose = ANY(${salePurposes}) AND total_amount > 0
              AND settled_at >= ${start} AND settled_at < ${end}
            GROUP BY 1 ORDER BY sum(total_amount) DESC, 1 ASC LIMIT 1`,
     );
@@ -276,7 +278,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
                               THEN line_traffic_bytes ELSE 0 END) AS bytes
                 FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
                WHERE tenant_id = ${tenantId} AND origin = 'STANDARD' AND source = 'NEXA'
-                 AND currency = ${currency} AND purpose <> 'TRIAL'
+                 AND currency = ${currency} AND purpose = ANY(${salePurposes})
                  AND settled_at >= ${start} AND settled_at < ${end}
                GROUP BY panel_id) o ON o.panel_id = p.id
            WHERE p.tenant_id = ${tenantId}
@@ -307,7 +309,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
             FROM order_reseller_terms t
             JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = t.tenant_id AND o.id = t.order_id
            WHERE t.tenant_id = ${tenantId} AND o.origin = 'STANDARD' AND o.source = 'NEXA'
-             AND o.currency = ${currency} AND o.purpose <> 'TRIAL'
+             AND o.currency = ${currency} AND o.purpose = ANY(${salePurposes})
              AND o.settled_at >= ${start} AND o.settled_at < ${end}`,
     );
     /*
@@ -324,7 +326,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
             JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = t.tenant_id AND o.id = t.order_id
             JOIN customers c ON c.tenant_id = t.tenant_id AND c.id = t.reseller_customer_id
            WHERE t.tenant_id = ${tenantId} AND o.origin = 'STANDARD' AND o.source = 'NEXA'
-             AND o.currency = ${currency} AND o.purpose <> 'TRIAL'
+             AND o.currency = ${currency} AND o.purpose = ANY(${salePurposes})
              AND o.settled_at >= ${start} AND o.settled_at < ${end}
            GROUP BY c.id, c.username, c.first_name, c.last_name, c.telegram_user_id
            ORDER BY sum(o.total_amount) DESC, c.telegram_user_id LIMIT 5`,

@@ -154,13 +154,8 @@ export class UndeliverableOrderRefunder {
       readonly order: OrderRecord;
       readonly from: Extract<OrderState, 'AWAITING_PAYMENT' | 'PAID'>;
       /**
-       * The money to give back — and `null` ONLY for a trial, which moved none.
-       *
-       * A null is accepted for an order whose purpose is `TRIAL` and whose total is
-       * zero (`orderIsFreeTrial`, and `orders_trial_is_free_check` beneath it), and
-       * declined for anything else: a priced order with no confirmed payment is the
-       * broken database `refundPurchase` describes, and "refund" it by closing the
-       * order would be telling a customer they were paid back with nothing credited.
+       * The confirmed payment to credit back. Trial and wheel grants have no payment
+       * and may close here only if the corresponding order total is zero.
        */
       readonly payment: PaymentRecord | null;
       /** WHY it could not be delivered — a closed vocabulary, never a provider's text. */
@@ -190,8 +185,9 @@ export class UndeliverableOrderRefunder {
     const { order, from, payment, reason, now, recovers } = input;
     const orderId = order.id as OrderId;
     const trial = isFreeTrial(order);
+    const wheelPrize = isFreeWheelPrize(order);
     const freePackage = payment?.evidenceKind === 'AUTHORIZED_ZERO_PRICE';
-    if (payment === null && !trial) return false;
+    if (payment === null && !trial && !wheelPrize) return false;
 
     const to = nextState(ORDER_MACHINE, from, 'REFUND');
     if (to === null) {
@@ -250,7 +246,7 @@ export class UndeliverableOrderRefunder {
         severity: 'INFO',
         message: trial
           ? `trial order ${orderId} could not be delivered (${reason}); the trial was given back and does not count`
-          : freePackage
+          : freePackage || wheelPrize
             ? `zero-price order ${orderId} could not be delivered (${reason}); no money moved`
             : `order ${orderId} could not be delivered (${reason}) and was refunded to the customer's wallet`,
         dedupeKey: undeliverableConditionKey(orderId),
@@ -270,6 +266,9 @@ export class UndeliverableOrderRefunder {
       },
       tx,
     );
+
+    // The award owns the follow-up for a free prize. No money or customer refund event.
+    if (wheelPrize) return true;
 
     await this.deps.outbox.write(tx, actor, {
       eventType: 'OrderRefunded',
@@ -305,11 +304,15 @@ export class UndeliverableOrderRefunder {
 }
 
 /**
- * `orderIsFreeTrial`, the guard on the order machine's `GRANT` edge, read back off a
+ * The trial branch of `orderIsUnchargedGrant`, read back off a
  * stored order: purpose `TRIAL` AND a zero total. Both, because either alone is a
  * different thing — a zero-total purchase would be a pricing bug, and a priced trial is
  * what `orders_trial_is_free_check` exists to make impossible.
  */
 export function isFreeTrial(order: Pick<OrderRecord, 'purpose' | 'totals'>): boolean {
   return order.purpose === 'TRIAL' && order.totals.total.amountMinor === 0n;
+}
+
+export function isFreeWheelPrize(order: Pick<OrderRecord, 'purpose' | 'totals'>): boolean {
+  return order.purpose === 'WHEEL_PRIZE' && order.totals.total.amountMinor === 0n;
 }

@@ -108,6 +108,8 @@ export const WEB_FA_SERVICES = {
   'web.order_state_draft': 'پیش‌نویس',
   'web.order_state_awaiting_payment': 'در انتظار پرداخت',
   'web.order_state_paid': 'پرداخت‌شده',
+  'web.order_state_wheel_prize': 'رایگان',
+  'web.order_state_wheel_undelivered': 'تحویل نشد',
   'web.order_state_cancelled': 'لغوشده',
   'web.order_state_expired': 'منقضی‌شده',
   'web.order_state_refunded': 'بازپرداخت‌شده',

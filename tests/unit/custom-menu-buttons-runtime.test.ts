@@ -7,6 +7,7 @@ import {
   explicitMainMenuV2Schema,
   defaultMainMenuButtonConfig,
   MAIN_MENU_BUTTON_IDS,
+  normalizeExplicitMainMenu,
   type CustomMenuBotScope,
   type CustomMenuButtonKind,
   type FeatureFlagKey,
@@ -244,6 +245,33 @@ describe('the answer to a tap', () => {
   it('answers the stored text of a button that is on, placed and shown on this bot', async () => {
     const { runtime } = world({ buttons: [textButton], flags: ON });
     expect(await runtime.forTap(scope, ID_ONE, BOT_A)).toEqual({ outcome: 'TEXT', text: 'متن من' });
+  });
+
+  it('restricts both display and stale taps to admins and retains audience after normalization', async () => {
+    const layout = explicitMainMenuV2Schema.parse({
+      ...PLACED,
+      customButtons: PLACED.customButtons.map((config) =>
+        config.ref === REF_ONE ? { ...config, audience: 'ADMINS_ONLY' } : config,
+      ),
+    });
+    const { menu, runtime } = world({
+      buttons: [textButton],
+      flags: ON,
+      source: { kind: 'EXPLICIT', layout: normalizeExplicitMainMenu(layout), revision: 4 },
+    });
+    const resolveAdmin = () => Promise.resolve(true);
+    expect(textsOf(await menu.keyboardFor(scope, { botInstanceId: BOT_A })).flat()).not.toContain(
+      'کانال ما',
+    );
+    expect(
+      textsOf(await menu.keyboardFor(scope, { botInstanceId: BOT_A, resolveAdmin })).flat(),
+    ).toContain('کانال ما');
+    expect((await menu.routesFor(scope)).get('کانال ما')).toBe(customMenuRouteValue(ID_ONE));
+    expect(await runtime.forTap(scope, ID_ONE, BOT_A)).toEqual({ outcome: 'UNAVAILABLE' });
+    expect(await runtime.forTap(scope, ID_ONE, BOT_A, resolveAdmin)).toEqual({
+      outcome: 'TEXT',
+      text: 'متن من',
+    });
   });
 
   it('answers a link with the stored https address and the optional note', async () => {

@@ -82,6 +82,7 @@ import { decideOperability } from './panel-operability.js';
 import type { OrderRecord, OrderRepository } from '../../orders/application/ports.js';
 import {
   isFreeTrial,
+  isFreeWheelPrize,
   type UndeliverableOrderRefunder,
 } from '../../orders/application/undeliverable-order-refunder.js';
 import type { PaymentRecord, PaymentRepository } from '../../payments/application/ports.js';
@@ -437,6 +438,7 @@ export const PURCHASED_AS: Readonly<Record<OrderPurpose, OperationType>> = {
   // A trial is a create nobody paid for, and it is given back on the same lane: it
   // stops counting against the customer's limit. `docs/wp6-audit.md` A4.
   TRIAL: 'PROVISION',
+  WHEEL_PRIZE: 'PROVISION',
   // A custom service is a purchase delivered exactly as one (Package D): its cashback and
   // its referral commission are earned when the PROVISION succeeds.
   CUSTOM_SERVICE: 'PROVISION',
@@ -4382,10 +4384,11 @@ export class ProvisionerService {
      * refunder's own test, and the refunder declines a null payment for anything else.
      * Every other order keeps the rule below.
      */
-    const payment = isFreeTrial(order)
+    const uncharged = isFreeTrial(order) || isFreeWheelPrize(order);
+    const payment = uncharged
       ? null
       : await this.deps.payments.findConfirmedForOrder(scope, orderId, tx);
-    if (payment === null && !isFreeTrial(order)) return null;
+    if (payment === null && !uncharged) return null;
     return { order, payment };
   }
 

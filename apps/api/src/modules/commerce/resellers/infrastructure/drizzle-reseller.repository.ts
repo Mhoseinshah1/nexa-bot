@@ -85,6 +85,7 @@ function toTier(row: typeof resellerTiers.$inferSelect): ResellerTierRecord {
     discountPercentage: row.discountPercentage,
     creditLimit: money(row.creditLimitAmount, row.creditLimitCurrency as CurrencyCode),
     monthlyMinimum: minimumOf(row.monthlyMinimumAmount, row.monthlyMinimumCurrency),
+    progressionRank: row.progressionRank,
     unpricedListFallback: row.unpricedListFallback,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -714,6 +715,9 @@ export class DrizzleResellerRepository implements ResellerRepository {
       .set({
         tierId: input.tierId,
         status: input.status,
+        tierAssignedAt: sql`CASE WHEN ${resellers.tierId} <> ${input.tierId}::uuid
+          OR (${resellers.status} <> 'ACTIVE' AND ${input.status}::text = 'ACTIVE')
+          THEN ${input.now.toISOString()}::timestamptz ELSE ${resellers.tierAssignedAt} END`,
         pricingMode: input.pricingMode,
         discountPercentage: input.discountPercentage,
         creditLimitAmount: input.creditLimit?.amountMinor ?? null,
@@ -980,18 +984,30 @@ export class DrizzleResellerRepository implements ResellerRepository {
     minimum: Money | null,
     now: Date,
     tx: unknown,
-  ): Promise<ResellerTierRecord | null> {
+    progression?: { readonly rank: number | null },
+  ): Promise<ResellerTierRecord | 'RANK_TAKEN' | null> {
     const tenantId = requireTenantId(scope);
-    const [row] = await exec(this.db, tx)
-      .update(resellerTiers)
-      .set({
-        monthlyMinimumAmount: minimum?.amountMinor ?? null,
-        monthlyMinimumCurrency: minimum?.currency ?? null,
-        updatedAt: now,
-      })
-      .where(and(eq(resellerTiers.tenantId, tenantId), eq(resellerTiers.id, tierId)))
-      .returning();
-    return row === undefined ? null : toTier(row);
+    try {
+      const [row] = await exec(this.db, tx)
+        .update(resellerTiers)
+        .set({
+          monthlyMinimumAmount: minimum?.amountMinor ?? null,
+          monthlyMinimumCurrency: minimum?.currency ?? null,
+          ...(progression === undefined
+            ? {}
+            : {
+                progressionRank: progression.rank,
+                progressionChangedAt: progression.rank === null ? null : now,
+              }),
+          updatedAt: now,
+        })
+        .where(and(eq(resellerTiers.tenantId, tenantId), eq(resellerTiers.id, tierId)))
+        .returning();
+      return row === undefined ? null : toTier(row);
+    } catch (error) {
+      if (isUniqueViolation(error)) return 'RANK_TAKEN';
+      throw error;
+    }
   }
 
   async setMinimum(
@@ -1030,6 +1046,7 @@ export class DrizzleResellerRepository implements ResellerRepository {
           ? {
               // Only the expiry's own suspension: the WHERE below names both halves.
               status: sql`CASE WHEN ${resellers.status} = 'SUSPENDED' AND ${resellers.expirySuspendedAt} IS NOT NULL THEN 'ACTIVE' ELSE ${resellers.status} END`,
+              tierAssignedAt: sql`CASE WHEN ${resellers.status} = 'SUSPENDED' AND ${resellers.expirySuspendedAt} IS NOT NULL THEN ${now.toISOString()}::timestamptz ELSE ${resellers.tierAssignedAt} END`,
               expirySuspendedAt: sql`CASE WHEN ${resellers.status} = 'SUSPENDED' THEN NULL ELSE ${resellers.expirySuspendedAt} END`,
             }
           : {}),

@@ -72,6 +72,7 @@ export const AUDIT_SUBJECT_LABELS: Readonly<Record<string, WebKey>> = {
   audit: 'web.audit_subj_audit',
   // R10 D4: gift cards (`gift_card.batch.create`, `gift_card.redeem`, …).
   gift_card: 'web.audit_subj_gift_card',
+  lucky_wheel: 'web.lucky_wheel_title',
 };
 
 export const AUDIT_VERB_LABELS: Readonly<Record<string, WebKey>> = {
@@ -225,6 +226,9 @@ export const AUDIT_VERB_LABELS: Readonly<Record<string, WebKey>> = {
   report: 'web.audit_verb_report',
   retry_failed: 'web.audit_verb_retry_failed',
   retry_provision: 'web.audit_verb_retry_provision',
+  spin: 'web.lucky_wheel_spin_audit',
+  delivery: 'web.lucky_wheel_delivery_audit',
+  plan_prize: 'web.lucky_wheel_plan_order_audit',
   wallet_settle: 'web.audit_verb_wallet_settle',
   attribute: 'web.audit_verb_attribute',
   bind: 'web.audit_verb_bind',

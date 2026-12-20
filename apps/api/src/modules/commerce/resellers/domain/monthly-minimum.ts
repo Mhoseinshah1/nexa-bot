@@ -9,8 +9,8 @@ import type {
 /**
  * The reseller monthly minimum (round N R2, `docs/round-n-reseller-audit.md` §3), stated once.
  *
- * TRACKING ONLY. Nothing here, and nothing that reads it, has a consequence for a reseller
- * below the minimum: no debt, fee, wallet debit, settlement, demotion, suspension or block.
+ * The reporting and notification policy. Ranked tier movement uses the same sales figures
+ * and the tier threshold through its separate progression policy.
  */
 
 /**

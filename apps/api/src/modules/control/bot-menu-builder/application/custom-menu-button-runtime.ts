@@ -1,4 +1,5 @@
 import {
+  botButtonVisibleTo,
   customMenuButtonVisible,
   customMenuRefOf,
   type CustomMenuRef,
@@ -89,7 +90,12 @@ export class CustomMenuButtonRuntime {
    * it is shown on this bot, and the PUBLISHED layout (the one the keyboard is drawn from)
    * places it with its switch on.
    */
-  async forTap(scope: ScopeContext, id: string, botInstanceId: string): Promise<CustomMenuTap> {
+  async forTap(
+    scope: ScopeContext,
+    id: string,
+    botInstanceId: string,
+    resolveAdmin?: () => Promise<boolean>,
+  ): Promise<CustomMenuTap> {
     const unavailable: CustomMenuTap = { outcome: 'UNAVAILABLE' };
     const featureEnabled = await this.enabled(scope);
     if (!featureEnabled) return unavailable;
@@ -105,6 +111,9 @@ export class CustomMenuButtonRuntime {
     const placed = layout.rows.some((row) => row.includes(ref));
     const config = layout.customButtons.find((one) => one.ref === ref);
     if (!placed || config === undefined || !config.enabled) return unavailable;
+    const audience = config.audience ?? 'ALL';
+    const isAdmin = audience === 'ADMINS_ONLY' && ((await resolveAdmin?.()) ?? false);
+    if (!botButtonVisibleTo(audience, isAdmin)) return unavailable;
 
     switch (button.kind) {
       case 'LINK':

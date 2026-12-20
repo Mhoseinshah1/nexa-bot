@@ -296,6 +296,7 @@ const PERSIAN_RELATIVE_TIME = new Intl.RelativeTimeFormat('fa-IR', { numeric: 'a
 
 export function formatRelativePast(at: Date, now: Date): string {
   const minutes = Math.max(0, Math.floor((now.getTime() - at.getTime()) / 60_000));
+  if (minutes === 0) return 'همین الان';
   if (minutes < 60) return PERSIAN_RELATIVE_TIME.format(-minutes, 'minute');
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return PERSIAN_RELATIVE_TIME.format(-hours, 'hour');
