@@ -185,25 +185,34 @@ describe('TonPays V2 card recovery on a synthetic provider', () => {
   }
 
   async function open() {
-    const payment = await context.container.payments.requestGatewayTopup(SCOPE, actor, customerId, {
-      idempotencyKey: 'card-fixture-topup',
-      amount: money(AMOUNT, 'IRT'),
-      provider: 'TONPAYS_V2',
-    });
+    const { payment } = await context.container.payments.requestGatewayTopup(
+      SCOPE,
+      actor,
+      customerId,
+      {
+        idempotencyKey: 'card-fixture-topup',
+        amount: money(AMOUNT, 'IRT'),
+        provider: 'TONPAYS_V2',
+      },
+    );
     await runWorker();
     advance(120);
     await runWorker();
     return payment.id;
   }
 
-  async function currentCard(paymentId: PaymentId) {
+  async function currentAttempt(paymentId: PaymentId) {
     const attempt = await context.container.gatewayPayments.attemptFor(
       SCOPE,
       customerId,
       paymentId,
     );
     if (attempt === null) throw new Error('The synthetic attempt is missing.');
-    return attempt.invoice;
+    return attempt;
+  }
+
+  async function currentCard(paymentId: PaymentId) {
+    return (await currentAttempt(paymentId)).invoice;
   }
 
   function requestCard(paymentId: PaymentId, idempotencyKey: string) {
@@ -245,9 +254,7 @@ describe('TonPays V2 card recovery on a synthetic provider', () => {
     // must not republish the card, and the original change request remains ambiguous.
     const before = invoiceReads;
     advance(5);
-    await context.container.database.db.execute(sql`
-      UPDATE gateway_invoices SET next_inquiry_at = ${now.toISOString()}::timestamptz
-      WHERE tenant_id = ${tenantA.tenantId} AND payment_id = ${paymentId}`);
+    await context.container.gatewayPayments.requestCheck(SCOPE, await currentAttempt(paymentId));
     await runWorker();
     expect(invoiceReads).toBeGreaterThan(before);
     expect(await currentCard(paymentId)).toMatchObject({ cardNumber: null, cardSeq: null });
