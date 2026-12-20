@@ -39,6 +39,7 @@ import {
   quietHoursTimeSchema,
 } from './customer-reminders.js';
 import { moneySchema, salesCurrencyCodeSchema } from './money.js';
+import { TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS } from './telegram-stars.js';
 import {
   MINIAPP_INIT_DATA_MAX_AGE_SECONDS_MAX,
   MINIAPP_INIT_DATA_MAX_AGE_SECONDS_MIN,
@@ -624,7 +625,11 @@ export const SETTINGS = [
   {
     key: DIGITAL_RESERVATION_MINUTES_SETTING,
     description: 'How many minutes stock and a new Stars payment are held for a digital order.',
-    schema: z.number().int().positive().max(2_147_483_647),
+    schema: z
+      .number()
+      .int()
+      .min(Math.floor(TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS / 60_000) + 1)
+      .max(2_147_483_647),
     defaultValue: DIGITAL_RESERVATION_MINUTES_DEFAULT,
     zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
