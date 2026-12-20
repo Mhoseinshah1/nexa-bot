@@ -852,6 +852,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     control: { kind: 'integer', unit: 'web.unit_minutes' },
   },
   // PR-2: the wait after a rejected reseller request.
+  dp_reservation_minutes: {
+    title: 'web.setting_dp_reservation_minutes',
+    description: 'web.setting_dp_reservation_minutes_desc',
+    group: 'sales',
+    control: { kind: 'integer', unit: 'web.unit_minutes' },
+  },
   'reseller_request.cooldown_days': {
     title: 'web.setting_reseller_request_cooldown_days',
     description: 'web.setting_reseller_request_cooldown_days_desc',

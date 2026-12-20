@@ -1,3 +1,5 @@
+import { DIGITAL_RESERVATION_MINUTES_SETTING, VIRTUAL_SERVICES_FLAG } from './virtual-services.js';
+
 /**
  * The feature flag registry.
  *
@@ -72,6 +74,13 @@ export interface FeatureFlagDefinition {
  * bug report.
  */
 export const FEATURE_FLAGS = [
+  {
+    ...VIRTUAL_SERVICES_FLAG,
+    description:
+      'Allow new digital checkout for this tenant. Paid orders and authorized reveal remain available while off.',
+    blastRadius: 'TENANT_WIDE',
+    configuredBy: [DIGITAL_RESERVATION_MINUTES_SETTING],
+  },
   {
     key: 'ops_notifications',
     description:

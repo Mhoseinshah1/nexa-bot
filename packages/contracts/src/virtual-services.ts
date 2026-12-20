@@ -21,11 +21,15 @@ export const CHANNEL_PAYMENT_POLICY = {
   readonly DIGITAL_PURCHASE: Readonly<Record<SalesChannel, readonly DigitalPaymentMethod[]>>;
 };
 
-/** Reserved here. The runtime flag is registered when checkout has something to gate. */
+/** Gates new digital checkout. Existing paid obligations and reveal remain available. */
 export const VIRTUAL_SERVICES_FLAG = {
   key: 'virtual_services',
   defaultEnabled: false,
 } as const;
+
+export const DIGITAL_RESERVATION_MINUTES_SETTING = 'dp_reservation_minutes' as const;
+export const DIGITAL_RESERVATION_MINUTES_DEFAULT = 15;
+export const DIGITAL_RESERVATION_MINUTES_MAX = 1_440;
 
 export const DIGITAL_SUPPORT_MODES = ['DISABLED', 'HUMAN_HANDOFF_ONLY', 'AI_TOPICS'] as const;
 export const digitalSupportModeSchema = z.enum(DIGITAL_SUPPORT_MODES);

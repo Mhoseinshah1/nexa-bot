@@ -1,5 +1,5 @@
 {
-  "id": "397b8e01-9cc7-480e-9563-532cdb779dd3",
+  "id": "07b4cfc2-1f8e-435d-827c-7ecf8b76cdc5",
   "prevId": "3fb04898-4411-4e38-8ba7-cd400bb3e460",
   "version": "7",
   "dialect": "postgresql",
@@ -18278,6 +18278,206 @@
       },
       "isRLSEnabled": true
     },
+    "public.dp_order_fulfillments": {
+      "name": "dp_order_fulfillments",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "order_id": {
+          "name": "order_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "order_line_id": {
+          "name": "order_line_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payment_id": {
+          "name": "payment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "business_domain": {
+          "name": "business_domain",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'DIGITAL'"
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settled_at": {
+          "name": "settled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "dp_order_fulfillments_order_domain_fk": {
+          "name": "dp_order_fulfillments_order_domain_fk",
+          "tableFrom": "dp_order_fulfillments",
+          "tableTo": "orders",
+          "columnsFrom": [
+            "tenant_id",
+            "order_id",
+            "business_domain"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id",
+            "business_domain"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "dp_order_fulfillments_order_customer_fk": {
+          "name": "dp_order_fulfillments_order_customer_fk",
+          "tableFrom": "dp_order_fulfillments",
+          "tableTo": "orders",
+          "columnsFrom": [
+            "tenant_id",
+            "order_id",
+            "customer_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id",
+            "customer_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "dp_order_fulfillments_line_fk": {
+          "name": "dp_order_fulfillments_line_fk",
+          "tableFrom": "dp_order_fulfillments",
+          "tableTo": "dp_order_lines",
+          "columnsFrom": [
+            "tenant_id",
+            "order_line_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "dp_order_fulfillments_payment_fk": {
+          "name": "dp_order_fulfillments_payment_fk",
+          "tableFrom": "dp_order_fulfillments",
+          "tableTo": "payments",
+          "columnsFrom": [
+            "tenant_id",
+            "payment_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "dp_order_fulfillments_tenant_id_order_id_pk": {
+          "name": "dp_order_fulfillments_tenant_id_order_id_pk",
+          "columns": [
+            "tenant_id",
+            "order_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "dp_order_fulfillments_payment_key": {
+          "name": "dp_order_fulfillments_payment_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "payment_id"
+          ]
+        },
+        "dp_order_fulfillments_line_key": {
+          "name": "dp_order_fulfillments_line_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "order_line_id"
+          ]
+        }
+      },
+      "policies": {
+        "nexa_tenant_isolation": {
+          "name": "nexa_tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())",
+          "withCheck": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())"
+        },
+        "nexa_dp_fulfillment_insert": {
+          "name": "nexa_dp_fulfillment_insert",
+          "as": "RESTRICTIVE",
+          "for": "INSERT",
+          "to": [
+            "public"
+          ],
+          "withCheck": "(SELECT nexa_rls_system_path())"
+        },
+        "nexa_dp_fulfillment_update": {
+          "name": "nexa_dp_fulfillment_update",
+          "as": "RESTRICTIVE",
+          "for": "UPDATE",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path())",
+          "withCheck": "(SELECT nexa_rls_system_path())"
+        },
+        "nexa_dp_fulfillment_delete": {
+          "name": "nexa_dp_fulfillment_delete",
+          "as": "RESTRICTIVE",
+          "for": "DELETE",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path())"
+        }
+      },
+      "checkConstraints": {
+        "dp_order_fulfillments_domain_check": {
+          "name": "dp_order_fulfillments_domain_check",
+          "value": "business_domain = 'DIGITAL'"
+        },
+        "dp_order_fulfillments_state_check": {
+          "name": "dp_order_fulfillments_state_check",
+          "value": "state IN ('DELIVERED', 'REFUND_REQUESTED')"
+        }
+      },
+      "isRLSEnabled": true
+    },
     "public.payment_gateway_domain_settings": {
       "name": "payment_gateway_domain_settings",
       "schema": "",
@@ -19860,7 +20060,7 @@
       "checkConstraints": {
         "gateway_invoices_conversion_policy_check": {
           "name": "gateway_invoices_conversion_policy_check",
-          "value": "conversion_policy IN ('SAME_UNIT', 'FIXED_RATE', 'CENTRAL_FX')"
+          "value": "conversion_policy IN ('SAME_UNIT', 'FIXED_RATE', 'CENTRAL_FX', 'FIXED_STARS')"
         },
         "gateway_invoices_fx_source_check": {
           "name": "gateway_invoices_fx_source_check",
@@ -19912,7 +20112,7 @@
         },
         "gateway_invoices_stars_snapshot_check": {
           "name": "gateway_invoices_stars_snapshot_check",
-          "value": "provider <> 'TELEGRAM_STARS' OR (bot_instance_id IS NOT NULL AND conversion_policy IN ('FIXED_RATE', 'CENTRAL_FX') AND provider_unit = 'XTR')"
+          "value": "provider <> 'TELEGRAM_STARS' OR (bot_instance_id IS NOT NULL AND conversion_policy IN ('FIXED_RATE', 'CENTRAL_FX', 'FIXED_STARS') AND provider_unit = 'XTR')"
         },
         "gateway_invoices_sent_amount_check": {
           "name": "gateway_invoices_sent_amount_check",
@@ -21706,13 +21906,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "rollout_audience": {
-          "name": "rollout_audience",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'ALL'"
-        },
         "display_name": {
           "name": "display_name",
           "type": "text",
@@ -21935,14 +22128,6 @@
         "payment_gateways_status_check": {
           "name": "payment_gateways_status_check",
           "value": "status IN ('ACTIVE', 'DISABLED')"
-        },
-        "payment_gateways_rollout_audience_check": {
-          "name": "payment_gateways_rollout_audience_check",
-          "value": "rollout_audience IN ('ALL', 'AUTHORIZED_ADMINS')"
-        },
-        "payment_gateways_pilot_status_check": {
-          "name": "payment_gateways_pilot_status_check",
-          "value": "rollout_audience <> 'AUTHORIZED_ADMINS' OR status = 'DISABLED'"
         },
         "payment_gateways_tonpays_payment_link_check": {
           "name": "payment_gateways_tonpays_payment_link_check",

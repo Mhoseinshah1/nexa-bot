@@ -176,6 +176,8 @@ export const gatewayInvoices = pgTable(
      * tenant, and written once: one charge can settle one attempt, never two.
      */
     providerChargeId: text('provider_charge_id'),
+    providerChargeAt: timestamptz('provider_charge_at'),
+    digitalPolicyVersion: integer('digital_policy_version'),
     /**
      * How `sent_amount` was derived from the payable (package FX, `fx.ts`). The previous
      * release's rows are backfilled by migration 0150: `FIXED_RATE` where a rate is
@@ -388,7 +390,12 @@ export const gatewayInvoices = pgTable(
      */
     check(
       'gateway_invoices_stars_snapshot_check',
-      sql`provider <> 'TELEGRAM_STARS' OR (bot_instance_id IS NOT NULL AND conversion_policy IN ('FIXED_RATE', 'CENTRAL_FX') AND provider_unit = 'XTR')`,
+      sql`provider <> 'TELEGRAM_STARS' OR (bot_instance_id IS NOT NULL AND conversion_policy IN ('FIXED_RATE', 'CENTRAL_FX', 'FIXED_STARS') AND provider_unit = 'XTR')`,
+    ),
+    check(
+      'gateway_invoices_digital_policy_check',
+      sql`(conversion_policy = 'FIXED_STARS') = (digital_policy_version IS NOT NULL)
+        AND (digital_policy_version IS NULL OR (digital_policy_version > 0 AND provider = 'TELEGRAM_STARS'))`,
     ),
     check('gateway_invoices_sent_amount_check', sql`sent_amount > 0`),
     check(
