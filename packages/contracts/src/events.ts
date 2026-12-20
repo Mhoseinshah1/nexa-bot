@@ -1,3 +1,4 @@
+import { LUCKY_WHEEL_AWARD_STATUSES } from './lucky-wheel.js';
 import { z } from 'zod';
 import { actorRefSchema, type ActorRef } from './actor.js';
 import { LATE_DELIVERY_FALLBACK_REASONS } from './payment-gateways.js';
@@ -69,6 +70,8 @@ export const EVENT_TYPES = [
   'BotInstanceRegistered',
   'BotInstanceStatusChanged',
   'SettingChanged',
+  'LuckyWheelConfigChanged',
+  'LuckyWheelAwardChanged',
   'DigitalCatalogChanged',
   'PermissionDenied',
 
@@ -286,6 +289,8 @@ export function isEventType(value: string): value is EventType {
 
 export const AGGREGATE_TYPES = [
   'System',
+  'LuckyWheelConfig',
+  'LuckyWheelAward',
   'Tenant',
   'BotInstance',
   'Setting',
@@ -344,6 +349,8 @@ export type AggregateType = (typeof AGGREGATE_TYPES)[number];
  */
 export const AGGREGATE_OWNERSHIP: Readonly<Record<AggregateType, 'TENANT_ROW' | 'SHARED_KEY'>> = {
   System: 'SHARED_KEY',
+  LuckyWheelConfig: 'TENANT_ROW',
+  LuckyWheelAward: 'TENANT_ROW',
   Tenant: 'SHARED_KEY',
   BotInstance: 'TENANT_ROW',
   Setting: 'SHARED_KEY',
@@ -379,6 +386,8 @@ export const AGGREGATE_OWNERSHIP: Readonly<Record<AggregateType, 'TENANT_ROW' | 
  * than trusting the envelope's `unknown`.
  */
 export const EVENT_PAYLOAD_SCHEMAS = {
+  LuckyWheelConfigChanged: z.object({ version: z.number().int(), published: z.boolean() }),
+  LuckyWheelAwardChanged: z.object({ status: z.enum(LUCKY_WHEEL_AWARD_STATUSES) }),
   SystemPinged: z.object({
     source: z.enum(['telegram', 'http', 'test']),
     note: z.string().max(200).optional(),
@@ -530,6 +539,7 @@ export const EVENT_PAYLOAD_SCHEMAS = {
     paymentId: z.string(),
     totalMinor: z.string(),
     currency: z.string(),
+    resellerTierProgressionDeferred: z.literal(true).optional(),
   }),
   OrderCancelled: z.object({ customerId: z.string(), byOperator: z.boolean() }),
   OrderRefunded: z.object({
