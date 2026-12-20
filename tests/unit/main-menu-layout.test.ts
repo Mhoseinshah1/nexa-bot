@@ -175,9 +175,9 @@ describe('the main-menu arrangement (bot.main_menu)', () => {
     );
     // Only the gated buttons left on: a flag switched off, or no panel offering a trial,
     // would empty the keyboard.
-    const onlyGated = MAIN_MENU_BUTTONS.map((button) => ({
-      button: button.id,
-      enabled: mainMenuButtonIsGated(button),
+    const onlyGated = LEGACY_MAIN_MENU_BUTTON_IDS.map((button) => ({
+      button,
+      enabled: mainMenuButtonIsGated(mainMenuButton(button)),
     }));
     expect(onlyGated.filter((entry) => entry.enabled).map((entry) => entry.button)).toEqual([
       'trial',
@@ -188,9 +188,9 @@ describe('the main-menu arrangement (bot.main_menu)', () => {
     // F5: the trial button is gated by a panel offer, not by a flag — so a keyboard with
     // only the trial on is empty whenever no panel offers one, and is refused.
     expect(mainMenuButton('trial')).toMatchObject({ feature: null, needsTrialOffer: true });
-    const onlyTrial = MAIN_MENU_BUTTONS.map((button) => ({
-      button: button.id,
-      enabled: button.id === 'trial',
+    const onlyTrial = LEGACY_MAIN_MENU_BUTTON_IDS.map((button) => ({
+      button,
+      enabled: button === 'trial',
     }));
     expect(mainMenuLayoutSchema.safeParse(onlyTrial).success).toBe(false);
     // The registry holds it under this schema, with the default in force.
