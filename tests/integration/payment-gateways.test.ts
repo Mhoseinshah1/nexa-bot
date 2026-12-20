@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   COMMERCE_ERROR_CODES,
   PAYMENT_GATEWAY_PROVIDERS,
+  PLATFORM_ERROR_CODES,
   isNexaError,
   type ActorContext,
   type BotInstanceId,
@@ -580,7 +581,8 @@ describe('payment routes', () => {
     await expect(
       ctx.container.paymentGateways.setStatus(tenantA, viewerA, command),
     ).rejects.toMatchObject({
-      kind: 'forbidden',
+      code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+      details: { permission: 'payments.gateways.edit' },
     });
     await expect(
       ctx.container.paymentGateways.setStatus(tenantA, ownerA, command),
