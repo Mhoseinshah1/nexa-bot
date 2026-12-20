@@ -54,7 +54,12 @@ describe('paid digital fulfillment', () => {
     await owner?.close();
   });
 
-  async function seed(quantity: number, stock: number, fulfillmentPlan = plan) {
+  async function seed(
+    quantity: number,
+    stock: number,
+    fulfillmentPlan = plan,
+    starsAmount: bigint | null = null,
+  ) {
     const tenantId = randomUUID();
     const customerId = randomUUID();
     const orderId = randomUUID();
@@ -92,9 +97,9 @@ describe('paid digital fulfillment', () => {
           ${now.toISOString()}, 'DIGITAL')`);
       await tx.execute(sql`INSERT INTO dp_order_lines (tenant_id, id, order_id, variant_id,
         variant_revision, product_title, variant_title, quantity, unit_price_amount, currency,
-        policy, fulfillment_plan, terms_text_hash, bot_instance_id, sales_channel, created_at)
+        policy, fulfillment_plan, terms_text_hash, bot_instance_id, sales_channel, created_at, stars_amount)
         VALUES (${tenantId}, ${line}, ${orderId}, ${variant}, 1, 'Synthetic', 'Synthetic', ${quantity},
-          100, 'IRT', '{}', ${fulfillmentPlan}::jsonb, repeat('a',64), ${bot}, 'TELEGRAM_BOT', ${now.toISOString()})`);
+          100, 'IRT', '{}', ${fulfillmentPlan}::jsonb, repeat('a',64), ${bot}, 'TELEGRAM_BOT', ${now.toISOString()}, ${starsAmount})`);
       for (let index = 0; index < stock; index += 1) {
         const item = index === 0 ? firstItem : randomUUID();
         await tx.execute(sql`INSERT INTO dp_inventory_items (tenant_id, id, variant_id, state,
@@ -169,20 +174,29 @@ describe('paid digital fulfillment', () => {
     return result.rows[0];
   }
 
-  async function seedRefundAttempt(state: 'PLANNED' | 'IN_FLIGHT' = 'PLANNED') {
-    const fixture = await seed(1, 0);
+  async function seedRefundAttempt(
+    state: 'PLANNED' | 'IN_FLIGHT' = 'PLANNED',
+    options: { starsAmount?: bigint | null; otherBot?: boolean } = {},
+  ) {
+    const { starsAmount = 40n, otherBot = false } = options;
+    const fixture = await seed(1, 0, plan, starsAmount);
     const { scope, paymentId, orderId, customerId } = fixture;
     const refundId = randomUUID();
     const chargeId = randomUUID();
     await expect(settle(fixture, { requireRefund: true })).resolves.toBe('REFUND_REQUESTED');
     await owner.db.transaction(async (tx) => {
+      const invoiceBotId = otherBot ? randomUUID() : scope.botInstanceId;
+      if (otherBot) {
+        await tx.execute(sql`INSERT INTO bot_instances (id, tenant_id, username, token_ciphertext, token_key_id)
+          VALUES (${invoiceBotId}, ${scope.tenantId}, ${invoiceBotId}, 'fixture', 'fixture')`);
+      }
       await tx.execute(sql`
         INSERT INTO gateway_invoices
           (tenant_id, payment_id, provider, provider_order_id, creation_state, outcome, outcome_at,
            bot_instance_id, provider_charge_id, provider_charge_at, provider_unit, sent_amount,
            conversion_policy, digital_policy_version)
         VALUES (${scope.tenantId}, ${paymentId}, 'TELEGRAM_STARS', ${paymentId}, 'CREATE_UNKNOWN',
-          'SETTLED', ${now.toISOString()}, ${scope.botInstanceId}, ${chargeId}, ${now.toISOString()}, 'XTR', 40, 'FIXED_STARS', 1)`);
+          'SETTLED', ${now.toISOString()}, ${invoiceBotId}, ${chargeId}, ${now.toISOString()}, 'XTR', 40, 'FIXED_STARS', 1)`);
       await tx.execute(sql`
         INSERT INTO refunds (tenant_id, id, order_id, payment_id, customer_id, amount, currency, channel, state, reason)
         VALUES (${scope.tenantId}, ${refundId}, ${orderId}, ${paymentId}, ${customerId}, 100, 'IRT',
@@ -282,6 +296,96 @@ describe('paid digital fulfillment', () => {
       fulfillment: 'REFUND_REQUESTED',
       wallet: 0,
     });
+  });
+
+  it.each([
+    { mismatch: 'no frozen Stars amount', options: { starsAmount: null } },
+    { mismatch: 'a different frozen Stars amount', options: { starsAmount: 41n } },
+    { mismatch: 'a different bot in the same tenant', options: { otherBot: true } },
+  ])('PR 8 fences $mismatch before dispatch or reconciliation', async ({ options }) => {
+    const planned = await seedRefundAttempt('PLANNED', options);
+    const interrupted = await seedRefundAttempt('IN_FLIGHT', options);
+    const actor = systemJobActor('synthetic-refund', randomUUID() as CorrelationId);
+    const send = vi.fn<DigitalRefundAttemptTransport['send']>();
+    const read = vi.fn<DigitalRefundAttemptTransport['read']>();
+    const execution = refundExecution({ send, read }, new Date(now.getTime() + 60_000));
+
+    // A tenant-wide operator scope must still enforce the bot bound to the order line.
+    expect(
+      await execution.dispatch({ ...planned.scope, botInstanceId: null }, actor, planned.refundId),
+    ).toBe('UNAVAILABLE');
+    expect(
+      await execution.reconcile(
+        { ...interrupted.scope, botInstanceId: null },
+        actor,
+        interrupted.refundId,
+      ),
+    ).toBe('UNAVAILABLE');
+    expect(send).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(await planned.readAttempt()).toMatchObject({ state: 'PLANNED', stamped: null });
+    expect(await interrupted.readAttempt()).toMatchObject({ state: 'IN_FLIGHT', stamped: true });
+  });
+
+  it('PR 8 refuses to claim or query a stopped bot from tenant-wide scope', async () => {
+    const planned = await seedRefundAttempt();
+    const interrupted = await seedRefundAttempt('IN_FLIGHT');
+    for (const { scope } of [planned, interrupted]) {
+      await owner.db.execute(sql`UPDATE bot_instances SET status = 'STOPPED'
+        WHERE tenant_id = ${scope.tenantId} AND id = ${scope.botInstanceId}`);
+    }
+    const actor = systemJobActor('synthetic-refund', randomUUID() as CorrelationId);
+    const send = vi.fn<DigitalRefundAttemptTransport['send']>();
+    const read = vi.fn<DigitalRefundAttemptTransport['read']>();
+    const execution = refundExecution({ send, read }, new Date(now.getTime() + 60_000));
+    expect(
+      await execution.dispatch({ ...planned.scope, botInstanceId: null }, actor, planned.refundId),
+    ).toBe('UNAVAILABLE');
+    expect(
+      await execution.reconcile(
+        { ...interrupted.scope, botInstanceId: null },
+        actor,
+        interrupted.refundId,
+      ),
+    ).toBe('UNAVAILABLE');
+    expect(send).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(await planned.readAttempt()).toMatchObject({ state: 'PLANNED' });
+    expect(await interrupted.readAttempt()).toMatchObject({ state: 'IN_FLIGHT' });
+  });
+
+  it('PR 8 waits for the invoice without locking its payment or order first', async () => {
+    const { scope, paymentId, orderId, refundId } = await seedRefundAttempt();
+    const actor = systemJobActor('synthetic-refund', randomUUID() as CorrelationId);
+    const send = vi.fn<DigitalRefundAttemptTransport['send']>();
+    const execution = refundExecution({ send, read: vi.fn(async () => null) });
+    let dispatch: ReturnType<typeof execution.dispatch> | undefined;
+    try {
+      await owner.db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT payment_id FROM gateway_invoices
+          WHERE tenant_id = ${scope.tenantId} AND payment_id = ${paymentId} FOR UPDATE`);
+        const [holder] = (await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`))
+          .rows;
+        if (holder === undefined) throw new Error('Missing fixture database blocker.');
+        dispatch = execution.dispatch(scope, actor, refundId);
+        await vi.waitFor(async () => {
+          const [row] = (
+            await owner.db.execute(sql`SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity WHERE ${holder.pid} = ANY(pg_blocking_pids(pid))
+          ) AS blocked`)
+          ).rows;
+          expect(row).toEqual({ blocked: true });
+        });
+        expect(send).not.toHaveBeenCalled();
+        await tx.execute(sql`SELECT id FROM payments
+          WHERE tenant_id = ${scope.tenantId} AND id = ${paymentId} FOR UPDATE NOWAIT`);
+        await tx.execute(sql`SELECT id FROM orders
+          WHERE tenant_id = ${scope.tenantId} AND id = ${orderId} FOR UPDATE NOWAIT`);
+      });
+    } finally {
+      await expect(dispatch).resolves.toBe('HELD');
+    }
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('PR 8 refuses cross-tenant and unauthorized access before contacting the fake provider', async () => {

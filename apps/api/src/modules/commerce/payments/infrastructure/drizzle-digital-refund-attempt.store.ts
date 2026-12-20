@@ -2,8 +2,10 @@ import { TELEGRAM_STARS_CURRENCY, type TenantContext } from '@nexa/contracts';
 import { and, eq, isNotNull, isNull, ne, notExists } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
+  botInstances,
   customers,
   dpOrderFulfillments,
+  dpOrderLines,
   gatewayInvoices,
   orders,
   payments,
@@ -18,12 +20,68 @@ import type {
   DigitalRefundAttempt,
   DigitalRefundAttemptStore,
 } from '../application/digital-refund-attempt.js';
-
 import { STARS_REFUNDED_STATUS } from '../domain/telegram-stars.js';
 
 export class DrizzleDigitalRefundAttemptStore implements DigitalRefundAttemptStore {
   async lock(scope: TenantContext, refundId: string, { tx }: TransactionScope) {
     const tenantId = requireTenantId(scope);
+    // Resolve only the rows to lock. The joined read below rechecks all financial identity.
+    const [target] = await tx
+      .select({ paymentId: refunds.paymentId, botInstanceId: gatewayInvoices.botInstanceId })
+      .from(refunds)
+      .innerJoin(
+        gatewayInvoices,
+        and(
+          eq(gatewayInvoices.tenantId, refunds.tenantId),
+          eq(gatewayInvoices.paymentId, refunds.paymentId),
+        ),
+      )
+      .where(and(eq(refunds.tenantId, tenantId), eq(refunds.id, refundId)));
+    if (
+      target?.botInstanceId == null ||
+      (scope.botInstanceId !== null && scope.botInstanceId !== target.botInstanceId)
+    )
+      return null;
+
+    // Match the Stars intake order: hold the bot active before locking invoice, payment and
+    // order in that order. A joined FOR UPDATE can acquire these locks in planner order.
+    const [bot] = await tx
+      .select({ id: botInstances.id })
+      .from(botInstances)
+      .where(
+        and(
+          eq(botInstances.tenantId, tenantId),
+          eq(botInstances.id, target.botInstanceId),
+          eq(botInstances.status, 'ACTIVE'),
+        ),
+      )
+      .for('share');
+    if (bot === undefined) return null;
+    const [invoice] = await tx
+      .select({ id: gatewayInvoices.paymentId })
+      .from(gatewayInvoices)
+      .where(
+        and(
+          eq(gatewayInvoices.tenantId, tenantId),
+          eq(gatewayInvoices.paymentId, target.paymentId),
+          eq(gatewayInvoices.botInstanceId, bot.id),
+        ),
+      )
+      .for('update');
+    if (invoice === undefined) return null;
+    const [payment] = await tx
+      .select({ orderId: payments.orderId })
+      .from(payments)
+      .where(and(eq(payments.tenantId, tenantId), eq(payments.id, invoice.id)))
+      .for('update');
+    if (payment?.orderId == null) return null;
+    const [order] = await tx
+      .select({ id: orders.id })
+      .from(orders)
+      .where(and(eq(orders.tenantId, tenantId), eq(orders.id, payment.orderId)))
+      .for('update');
+    if (order === undefined) return null;
+
     const otherRefund = alias(refunds, 'other_payment_refund');
     const rows = await tx
       .select({
@@ -33,9 +91,9 @@ export class DrizzleDigitalRefundAttemptStore implements DigitalRefundAttemptSto
         paymentId: payments.id,
         telegramUserId: customers.telegramUserId,
         providerStatus: gatewayInvoices.providerStatus,
-        botInstanceId: gatewayInvoices.botInstanceId,
+        botInstanceId: dpOrderLines.botInstanceId,
         chargeId: gatewayInvoices.providerChargeId,
-        stars: gatewayInvoices.sentAmount,
+        stars: dpOrderLines.starsAmount,
       })
       .from(refunds)
       .innerJoin(
@@ -81,10 +139,21 @@ export class DrizzleDigitalRefundAttemptStore implements DigitalRefundAttemptSto
         ),
       )
       .innerJoin(
+        dpOrderLines,
+        and(
+          eq(dpOrderLines.tenantId, dpOrderFulfillments.tenantId),
+          eq(dpOrderLines.orderId, dpOrderFulfillments.orderId),
+          eq(dpOrderLines.id, dpOrderFulfillments.orderLineId),
+          eq(dpOrderLines.businessDomain, orders.businessDomain),
+        ),
+      )
+      .innerJoin(
         gatewayInvoices,
         and(
           eq(gatewayInvoices.tenantId, payments.tenantId),
           eq(gatewayInvoices.paymentId, payments.id),
+          eq(gatewayInvoices.botInstanceId, dpOrderLines.botInstanceId),
+          eq(gatewayInvoices.sentAmount, dpOrderLines.starsAmount),
         ),
       )
       .where(
@@ -98,15 +167,16 @@ export class DrizzleDigitalRefundAttemptStore implements DigitalRefundAttemptSto
           eq(payments.gatewayProvider, 'TELEGRAM_STARS'),
           eq(payments.state, 'CONFIRMED'),
           eq(orders.businessDomain, 'DIGITAL'),
+          eq(orders.purpose, 'DIGITAL_PRODUCT'),
           eq(orders.state, 'PAID'),
           eq(gatewayInvoices.provider, 'TELEGRAM_STARS'),
           eq(gatewayInvoices.providerUnit, TELEGRAM_STARS_CURRENCY),
           eq(gatewayInvoices.conversionPolicy, 'FIXED_STARS'),
           eq(gatewayInvoices.outcome, 'SETTLED'),
           isNotNull(gatewayInvoices.providerChargeAt),
-          scope.botInstanceId === null
-            ? isNotNull(gatewayInvoices.botInstanceId)
-            : eq(gatewayInvoices.botInstanceId, scope.botInstanceId),
+          eq(dpOrderLines.botInstanceId, bot.id),
+          eq(payments.id, invoice.id),
+          eq(orders.id, order.id),
           notExists(
             tx
               .select({ id: otherRefund.id })
@@ -122,10 +192,10 @@ export class DrizzleDigitalRefundAttemptStore implements DigitalRefundAttemptSto
         ),
       )
       .limit(2)
-      .for('update', { of: [refunds, refundProviderAttempts, payments, orders, gatewayInvoices] });
+      .for('update', { of: [refunds, refundProviderAttempts] });
 
     const [row] = rows;
-    if (rows.length !== 1 || row === undefined || !row.botInstanceId || !row.chargeId) return null;
+    if (rows.length !== 1 || row === undefined || row.stars === null || !row.chargeId) return null;
     return {
       refundId,
       attemptKey: row.attemptKey,
