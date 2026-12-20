@@ -1,6 +1,10 @@
 import type { TetraPayEvidence } from '@nexa/contracts';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { STARS_REFUNDED_STATUS } from '../domain/telegram-stars.js';
+import {
+  tonPaysV2InvoiceBreakdown,
+  type TonPaysV2InvoiceObservation,
+} from '../domain/tonpays-v2.js';
 import type {
   FxBaseAsset,
   FxSource,
@@ -41,10 +45,27 @@ import type {
   GatewayInvoiceFxSnapshot,
   GatewayInvoiceRecord,
   GatewayInvoiceRepository,
+  TonPaysV2Attempt,
+  TonPaysV2PaymentMode,
 } from '../application/gateway-invoice-ports.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 type Row = typeof gatewayInvoices.$inferSelect;
+
+function tonPaysV2Figures(observed: TonPaysV2InvoiceObservation | undefined) {
+  if (observed === undefined) return {};
+  const amounts = tonPaysV2InvoiceBreakdown(observed);
+  return {
+    tonPaysV2PaidAmount: observed.paidAmount,
+    tonPaysV2RemainingAmount: observed.remainingAmount,
+    tonPaysV2PayerFee: observed.payerFeeAmount,
+    ...(observed.merchantFeeAmount === null
+      ? {}
+      : { tonPaysV2MerchantFee: observed.merchantFeeAmount }),
+    tonPaysV2UniqueAmount: amounts.uniqueAmountAdjustment,
+    tonPaysV2OverpaymentAmount: amounts.overpaymentAmount,
+  };
+}
 
 /** Round 10 C1: the routes whose inquiry may be asked by Nexa's own order id. */
 const ORDER_ID_INQUIRY_PROVIDERS: readonly PaymentGatewayProvider[] =
@@ -96,6 +117,7 @@ function fxSnapshotOf(row: Row): GatewayInvoiceFxSnapshot | null {
 }
 
 function toRecord(row: Row): GatewayInvoiceRecord {
+  const v2Mode = row.tonPaysV2Mode as (TonPaysV2PaymentMode & { credentialSetAt?: string }) | null;
   return {
     paymentId: row.paymentId as PaymentId,
     // Both constrained by CHECKs built from the contract enums.
@@ -115,6 +137,29 @@ function toRecord(row: Row): GatewayInvoiceRecord {
     webInvoiceUrl: row.webInvoiceUrl,
     // Constrained by a CHECK built from the contract enum.
     paymentLink: row.paymentLink as TonPaysPaymentLink,
+    ...(row.tonPaysV2AccountId === null || v2Mode === null
+      ? {}
+      : {
+          tonPaysV2: {
+            accountId: row.tonPaysV2AccountId,
+            paymentMode: v2Mode,
+            ...(v2Mode.credentialSetAt === undefined ? {} : { credentialSetAt: v2Mode.credentialSetAt }),
+          },
+        }),
+    ...(row.tonPaysV2OverpaymentAmount === null
+      ? {}
+      : { tonPaysV2OverpaymentAmount: row.tonPaysV2OverpaymentAmount }),
+    ...(row.tonPaysV2CardBankName === null
+      ? {}
+      : { tonPaysV2CardBankName: row.tonPaysV2CardBankName }),
+    ...(row.tonPaysV2PaidAmount === null ? {} : { tonPaysV2PaidAmount: row.tonPaysV2PaidAmount }),
+    ...(row.tonPaysV2RemainingAmount === null
+      ? {}
+      : { tonPaysV2RemainingAmount: row.tonPaysV2RemainingAmount }),
+    ...(row.tonPaysV2PayerFee === null ? {} : { tonPaysV2PayerFee: row.tonPaysV2PayerFee }),
+    ...(row.tonPaysV2MerchantFee === null
+      ? {}
+      : { tonPaysV2MerchantFee: row.tonPaysV2MerchantFee }),
     providerUnit: row.providerUnit as GatewayProviderUnit,
     sentAmount: row.sentAmount,
     conversionRateMinor: row.conversionRateMinor,
@@ -200,6 +245,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly providerUserId?: string | null;
       readonly endpointBaseUrl?: string | null;
       readonly paymentLink?: TonPaysPaymentLink;
+      readonly tonPaysV2?: TonPaysV2Attempt;
       readonly now: Date;
     },
     tx: unknown,
@@ -217,6 +263,11 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         endpointBaseUrl: input.endpointBaseUrl ?? null,
         // The route's TonPays link choice, frozen with the attempt.
         paymentLink: input.paymentLink ?? DEFAULT_TONPAYS_PAYMENT_LINK,
+        tonPaysV2AccountId: input.tonPaysV2?.accountId,
+        tonPaysV2Mode: input.tonPaysV2 === undefined ? undefined : {
+          ...input.tonPaysV2.paymentMode,
+          credentialSetAt: input.tonPaysV2.credentialSetAt,
+        },
         creationState: 'CREATING',
         providerUnit: input.providerUnit,
         sentAmount: input.sentAmount,
@@ -612,6 +663,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly requestAmount: bigint | null;
       readonly finalAmount: bigint | null;
       readonly tetraPay?: TetraPayEvidence | null;
+      readonly tonPaysV2?: TonPaysV2InvoiceObservation;
+      readonly recoverTonPaysV2?: true;
       readonly botPaymentUrl?: string | null;
       readonly buyerChatIdSent: boolean;
       readonly callbackUrlSent: boolean;
@@ -635,6 +688,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
           : {
               cardNumber: card.instructions.cardNumber,
               cardName: card.instructions.cardName,
+              tonPaysV2CardBankName: card.instructions.bankName,
               cardSeq: 1,
               cardReceivedAt: now,
               cardChangeShown: card.policy?.showChangeCard ?? null,
@@ -649,6 +703,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         // The create's status is metadata; only an inquiry's is ever acted on.
         requestAmount: created.requestAmount,
         finalAmount: created.finalAmount,
+        ...tonPaysV2Figures(created.tonPaysV2),
         tetraPayEvidence: created.tetraPay,
         tetraPayBotPaymentUrl: created.botPaymentUrl,
         buyerChatIdSent: created.buyerChatIdSent,
@@ -663,7 +718,12 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         and(
           eq(gatewayInvoices.tenantId, tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
-          eq(gatewayInvoices.creationState, 'CREATING'),
+          created.recoverTonPaysV2 === true
+            ? and(
+                eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+                eq(gatewayInvoices.creationState, 'CREATE_UNKNOWN'),
+              )
+            : eq(gatewayInvoices.creationState, 'CREATING'),
         ),
       )
       .returning({ paymentId: gatewayInvoices.paymentId });
@@ -724,6 +784,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .set({
         cardNumber: card.cardNumber,
         cardName: card.cardName,
+        tonPaysV2CardBankName: card.bankName,
         cardSeq: seq,
         cardReceivedAt: now,
         // The provider is authoritative: what it said now replaces what it said before.
@@ -854,7 +915,12 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
          * already PUSHED a payment for it (Stars: the invoice reached the customer although
          * its create's answer was lost). That row stays due, so the recorded charge settles.
          */
-        nextInquiryAt: sql`CASE WHEN ${gatewayInvoices.providerChargeId} IS NULL THEN NULL ELSE ${gatewayInvoices.nextInquiryAt} END`,
+        nextInquiryAt: sql`CASE
+          WHEN ${gatewayInvoices.provider} = 'TONPAYS_V2' AND ${to} = 'CREATE_UNKNOWN'
+            THEN CASE WHEN ${gatewayInvoices.nextInquiryAt} IS NULL
+                   THEN ${now}::timestamptz ELSE LEAST(${gatewayInvoices.nextInquiryAt}, ${now}::timestamptz) END
+          WHEN ${gatewayInvoices.providerChargeId} IS NOT NULL THEN ${gatewayInvoices.nextInquiryAt}
+          ELSE NULL END`,
         updatedAt: now,
       })
       .where(
@@ -903,6 +969,43 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       )
       .returning({ paymentId: gatewayInvoices.paymentId });
     return rows.length > 0;
+  }
+
+  async retryMissingTonPaysV2Create(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    leaseUntil: Date,
+    retryAt: Date,
+    at: Date,
+    maxAttempts: number,
+    tx: unknown,
+  ): Promise<boolean> {
+    const table = gatewayInvoices;
+    const rows = await this.exec(tx)
+      .update(table)
+      .set({
+        creationState: 'CREATING',
+        creationSentAt: null,
+        creationRetryAt: retryAt,
+        nextInquiryAt: null,
+        inquiryClaimedUntil: null,
+        updatedAt: at,
+      })
+      .where(
+        and(
+          eq(table.tenantId, requireTenantId(scope)),
+          eq(table.paymentId, paymentId),
+          eq(table.provider, 'TONPAYS_V2'),
+          eq(table.creationState, 'CREATE_UNKNOWN'),
+          eq(table.inquiryClaimedUntil, leaseUntil),
+          isNull(table.providerInvoiceId),
+          isNull(table.hintedInvoiceId),
+          sql`${table.creationErrorCode} IS DISTINCT FROM 'order_id_already_used'`,
+          sql`${table.creationAttempts} < ${maxAttempts}`,
+        ),
+      )
+      .returning({ id: table.paymentId });
+    return rows.length !== 0;
   }
 
   /** What makes a row's inquiry claimable now: due, unleased, and something to ask about. */
@@ -1167,6 +1270,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly requestAmount: bigint | null;
       readonly finalAmount: bigint | null;
       readonly tetraPay?: TetraPayEvidence | null;
+      readonly tonPaysV2?: TonPaysV2InvoiceObservation;
       readonly errorCode: string | null;
       readonly tetraPayReadStartedAt?: Date;
       readonly adoptInvoiceId: string | null;
@@ -1201,6 +1305,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
               finalAmount: result.finalAmount,
             }),
         ...(result.adoptInvoiceId === null ? {} : { providerInvoiceId: result.adoptInvoiceId }),
+        ...tonPaysV2Figures(result.tonPaysV2),
         // The payment an identity-checked answer described is the one the next read follows.
         ...(result.hintedPaymentId === undefined || result.hintedPaymentId === null
           ? {}
@@ -1492,7 +1597,12 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         and(
           eq(gatewayInvoices.tenantId, tenantId),
           eq(gatewayInvoices.provider, input.provider),
-          inArray(gatewayInvoices.creationState, ['CREATING', 'CREATED']),
+          inArray(
+            gatewayInvoices.creationState,
+            input.provider === 'TONPAYS_V2'
+              ? ['CREATING', 'CREATED', 'CREATE_UNKNOWN']
+              : ['CREATING', 'CREATED'],
+          ),
           // F3: a created invoice with no link a customer can open is not an open attempt.
           input.payableForm === 'LINK'
             ? or(
@@ -1512,9 +1622,11 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
                 isNull(gatewayInvoices.creationErrorCode),
               )
             : undefined,
-          input.botInstanceId === null
-            ? isNull(gatewayInvoices.botInstanceId)
-            : eq(gatewayInvoices.botInstanceId, input.botInstanceId),
+          input.provider === 'TONPAYS_V2'
+            ? undefined
+            : input.botInstanceId === null
+              ? isNull(gatewayInvoices.botInstanceId)
+              : eq(gatewayInvoices.botInstanceId, input.botInstanceId),
           eq(payments.state, 'PENDING'),
           eq(payments.customerId, input.customerId),
           input.orderId === null ? isNull(payments.orderId) : eq(payments.orderId, input.orderId),

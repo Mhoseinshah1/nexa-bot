@@ -58,6 +58,7 @@ import {
   REMINDER_RATE_SETTING_KEYS,
   CUSTOM_GATEWAY_MAX_RESPONSE_BYTES,
   CUSTOM_GATEWAY_TIMEOUT_MS,
+  LATE_CREDIT_WINDOW_SETTING_KEY,
   PAYMENT_GATEWAY_DESCRIPTORS,
   CAMPAIGN_SCHEDULE_INTERVAL_MS,
   CHANNEL_MEMBERSHIP_TIMEOUT_MS,
@@ -115,6 +116,7 @@ import {
   formatRelativePast,
   LEDGER_REASON_LABELS_FA,
   rejectReasonFa,
+  tonPaysV2RejectReasonFa,
   restrictionCategoryFa,
   restrictionCooldownFa,
   restrictionCopyFa,
@@ -761,6 +763,17 @@ import {
 import { DrizzleGatewayProviderRequestRepository } from './modules/commerce/payments/infrastructure/drizzle-gateway-provider-request.repository.js';
 import { SecretCipherRefundCardSealer } from './modules/commerce/payments/infrastructure/refund-card-sealer.js';
 import { TonPaysTelegramAdapter } from './modules/commerce/payments/infrastructure/tonpays-telegram-adapter.js';
+import { TonPaysV2Adapter } from './modules/commerce/payments/infrastructure/tonpays-v2-adapter.js';
+import { DrizzleTonPaysV2CallbackInbox } from './modules/commerce/payments/infrastructure/drizzle-tonpays-v2-callback-inbox.js';
+import { authenticateTonPaysV2Callback } from './modules/commerce/payments/infrastructure/tonpays-v2-callback-authenticator.js';
+import {
+  TonPaysV2CallbackIngress,
+  tonPaysV2CallbackPath,
+} from './modules/commerce/payments/application/tonpays-v2-callback-ingress.js';
+import { TonPaysV2CallbackWorker } from './modules/commerce/payments/application/tonpays-v2-callback-worker.js';
+import { TonPaysV2RefundReconciliation } from './modules/commerce/payments/application/tonpays-v2-refund-reconciliation.js';
+import { DrizzleTonPaysV2RefundReconciliationRepository } from './modules/commerce/payments/infrastructure/drizzle-tonpays-v2-refund-reconciliation.js';
+import { readTonPaysV2Refund } from './modules/commerce/payments/infrastructure/tonpays-v2-refund-reader.js';
 import { NowPaymentsAdapter } from './modules/commerce/payments/infrastructure/nowpayments-adapter.js';
 import { CentralPayAdapter } from './modules/commerce/payments/infrastructure/centralpay-adapter.js';
 import {
@@ -1143,6 +1156,7 @@ import { RecordingTransport } from './modules/control/notifications/infrastructu
 import type { NotificationTransport } from './modules/control/notifications/application/ports.js';
 import { MiniAppSessionService } from './modules/commerce/miniapp/application/miniapp-session.service.js';
 import { MiniAppReceiptService } from './modules/commerce/miniapp/application/miniapp-receipt.service.js';
+import { TonPaysV2CustomerService } from './modules/commerce/miniapp/application/tonpays-v2-customer.service.js';
 import { MiniAppRenewalReceiptService } from './modules/commerce/miniapp/application/miniapp-renewal-receipt.service.js';
 import { MiniAppStarsInvoiceService } from './modules/commerce/miniapp/application/miniapp-stars-invoice.service.js';
 import { TelegramStarsInvoiceLinkCreator } from './modules/commerce/miniapp/infrastructure/telegram-stars-invoice-link.js';
@@ -1401,6 +1415,8 @@ export interface Container {
    * Telegram surface; its loop is started by the worker only.
    */
   readonly gatewayPayments: GatewayPaymentService;
+  readonly tonPaysV2CallbackIngress: TonPaysV2CallbackIngress;
+  readonly tonPaysV2Customer: TonPaysV2CustomerService;
   /** TonPays Telegram: the customer's card-change and receipt commands (database writes). */
   readonly gatewayReceiptCaptures: GatewayReceiptCaptureService;
   readonly gatewayPaymentLoop: GatewayPaymentLoop;
@@ -2236,6 +2252,8 @@ export function usageSyncBudgetReserveFor(capacity: number, monitorReserve: numb
 }
 
 export interface ContainerOptions {
+  /** Detached network boundary for the isolated TonPays V2 acceptance fixture. */
+  readonly tonPaysV2Fetch?: ConstructorParameters<typeof TonPaysV2Adapter>[0];
   /**
    * Phase 6A PR-4: the hosted-domain checks' network, replaceable by tests (a fake resolver and
    * a fake HTTPS probe). Production passes nothing and gets `node:dns` and a verified-HTTPS probe.
@@ -4196,6 +4214,7 @@ export function createContainer(
     },
   });
   const tonpaysAdapter = new TonPaysAdapter({ limiter: tonpaysLimiter });
+  const tonPaysV2Adapter = new TonPaysV2Adapter(options.tonPaysV2Fetch);
   /*
    * TonPays Telegram (`docs/tonpays-telegram-gateway-audit.md`): a SEPARATE adapter for the
    * custom API — its own paths, its own key, a payee card instead of a link, a card change
@@ -4266,6 +4285,8 @@ export function createContainer(
         return starsAdapter;
       case 'TONPAYS_TELEGRAM':
         return tonpaysTelegramAdapter;
+      case 'TONPAYS_V2':
+        return tonPaysV2Adapter;
       case 'NOWPAYMENTS':
         return nowpaymentsAdapter;
       case 'CENTRALPAY':
@@ -4290,10 +4311,12 @@ export function createContainer(
   const cardTransferAdapters = (
     provider: PaymentGatewayProvider,
   ): CardTransferGatewayAdapter | null =>
-    PAYMENT_GATEWAY_DESCRIPTORS[provider].invoiceForm === 'CARD_TRANSFER' &&
-    provider === 'TONPAYS_TELEGRAM'
-      ? tonpaysTelegramAdapter
-      : null;
+    provider === 'TONPAYS_V2'
+      ? tonPaysV2Adapter
+      : PAYMENT_GATEWAY_DESCRIPTORS[provider].invoiceForm === 'CARD_TRANSFER' &&
+          provider === 'TONPAYS_TELEGRAM'
+        ? tonpaysTelegramAdapter
+        : null;
   const gatewayCardTransferRepository = new DrizzleGatewayCardTransferRepository(database.db);
   // Round 6: cancels, refunds and the provider's latest word on what the customer owes.
   const gatewayProviderRequestRepository = new DrizzleGatewayProviderRequestRepository(database.db);
@@ -4304,13 +4327,40 @@ export function createContainer(
     credentialCipher,
     () => ids.uuid(),
   );
+  const tonPaysV2Inbox = new DrizzleTonPaysV2CallbackInbox(database.db);
+  const tonPaysV2CallbackIngress = new TonPaysV2CallbackIngress({
+    clock,
+    uow,
+    scopeActivity: tenants,
+    inbox: tonPaysV2Inbox,
+    authenticate: authenticateTonPaysV2Callback,
+    readKeys: (scope, accountId, tx) =>
+      gatewayCredentialStore.readTonPaysV2CallbackKeys(scope, accountId, clock.now(), tx),
+    countCallback: (scope, outcome) => providerDiagnostics.countTonPaysV2Callback(scope.tenantId, outcome),
+  });
+  const tonPaysV2CallbackWorker = new TonPaysV2CallbackWorker({
+    clock,
+    uow,
+    scopeActivity: tenants,
+    inbox: tonPaysV2Inbox,
+    invoices: gatewayInvoiceRepository,
+    logger,
+  });
   const publicOrigins = new DrizzlePublicOriginReader(database.db);
   const gatewayCallbackUrlFor = async (
     scope: TenantContext,
     provider: PaymentGatewayProvider,
+    tx?: TransactionScope,
   ): Promise<string | null> => {
     if (gatewayAdapters(provider) === null || scope.tenantId === null) return null;
-    const origin = await publicOrigins.originFor(scope);
+    const origin = await publicOrigins.originFor(scope, tx);
+    if (provider === 'TONPAYS_V2') {
+      if (origin === null || !origin.startsWith('https://')) return null;
+      const accountId = await gatewayCredentialStore.accountIdFor(scope, provider, tx);
+      return accountId === null
+        ? null
+        : `${origin}${tonPaysV2CallbackPath(scope.tenantId, accountId)}`;
+    }
     // A browser-return route (CentralPay) is sent its RETURN URL base; it takes no webhook.
     return PAYMENT_GATEWAY_DESCRIPTORS[provider].browserReturn
       ? gatewayReturnUrl(origin, provider, scope.tenantId)
@@ -4318,6 +4368,35 @@ export function createContainer(
   };
 
   const gatewayCallBudget = new DrizzleGatewayCallBudget(database.db);
+  const tonPaysV2Refunds = new TonPaysV2RefundReconciliation({
+    clock,
+    uow,
+    scopeActivity: tenants,
+    logger,
+    refunds: new DrizzleTonPaysV2RefundReconciliationRepository(database.db),
+    lookup: async (scope, claim) => {
+      const accountId = await gatewayCredentialStore.accountIdFor(scope, 'TONPAYS_V2');
+      if (accountId !== claim.providerAccountId)
+        return { kind: 'UNKNOWN', reason: 'ACCOUNT_UNAVAILABLE' };
+      const key = await gatewayCredentialStore.read(scope, 'TONPAYS_V2');
+      if (key === null) return { kind: 'UNKNOWN', reason: 'ACCOUNT_UNAVAILABLE' };
+      if (
+        !(await gatewayCallBudget.take(
+          scope,
+          'TONPAYS_V2',
+          tonPaysV2Adapter.inquiryBudgetPerMinute,
+          clock.now(),
+        ))
+      ) {
+        return { kind: 'UNKNOWN', reason: 'RATE_LIMITED', retryAfterMs: 60_000 };
+      }
+      return readTonPaysV2Refund(
+        tonPaysV2Adapter.client(key, claim.paymentMode),
+        claim.invoiceId,
+        claim.paymentMode,
+      );
+    },
+  });
   const tetraPayRepository = new DrizzleTetraPayRepository(database.db);
   const tetraPay = new TetraPayService({
     repository: tetraPayRepository,
@@ -4957,6 +5036,11 @@ export function createContainer(
     paymentRecords: paymentRepository,
     adapters: gatewayAdapters,
     credentials: gatewayCredentialStore,
+    tonPaysV2Inbox,
+    tonPaysV2CallbackWorker,
+    tonPaysV2Refunds,
+    tonPaysV2LateReceiptWindow: async (scope) =>
+      (await settingsResolver.valueOf<number>(scope, LATE_CREDIT_WINDOW_SETTING_KEY)) * 3_600_000,
     // TonPays Telegram: the card-change and receipt lanes, and the window sweep.
     cardTransfer: gatewayCardTransferRepository,
     // R8 A2: the owner's card-switch limits, for the card-change button.
@@ -5009,6 +5093,7 @@ export function createContainer(
     },
     // R9 C1: a provider rejection reason that is a documented code, in Persian.
     rejectReasonText: rejectReasonFa,
+    tonPaysV2RejectReasonText: tonPaysV2RejectReasonFa,
     // CentralPay's browser return goes back to the tenant's bot (stored username, no call);
     // TetraPay's `callback_url` is the same bot's start link.
     botLinkFor: (scope, botInstanceId) => publicOrigins.botLinkFor(scope, botInstanceId),
@@ -5061,6 +5146,22 @@ export function createContainer(
     providerRequests: gatewayProviderRequestRepository,
     refundCards: refundCardSealer,
     settings: settingsResolver,
+  });
+  const tonPaysV2Customer = new TonPaysV2CustomerService({
+    clock,
+    idempotency,
+    payments: paymentRepository,
+    invoices: gatewayInvoiceRepository,
+    requests: gatewayProviderRequestRepository,
+    customers: customerRepository,
+    captures: gatewayReceiptCaptures,
+    refund: (scope, paymentId) => tonPaysV2Refunds.find(scope, paymentId),
+    uploader: new TelegramReceiptUploader({
+      bots: botInstances,
+      apiBaseUrl: config.TELEGRAM_API_BASE_URL,
+      timeoutMs: config.NOTIFICATION_SEND_TIMEOUT_MS,
+      logger,
+    }),
   });
   const starsPayments = new StarsPaymentService({
     invoices: gatewayInvoiceRepository,
@@ -6201,6 +6302,7 @@ export function createContainer(
   // Gateway Health (program §11): read-only, over the route service's own readiness reads,
   // the recorded facts, and the Payment Operations Center's queues and window.
   const gatewayHealthService = new GatewayHealthService({
+    tonPaysV2Traffic: (scope) => providerDiagnostics.readTonPaysV2CallbackTraffic(scope.tenantId),
     guard,
     routes: {
       routes: (scope) => paymentGatewayRepository.list(scope),
@@ -10980,6 +11082,8 @@ export function createContainer(
     directMessageFileSweeper,
     paymentExpiryLoop,
     gatewayPayments,
+    tonPaysV2CallbackIngress,
+    tonPaysV2Customer,
     gatewayReceiptCaptures,
     gatewayPaymentLoop,
     fx: fxService,

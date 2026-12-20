@@ -10,6 +10,7 @@ import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
 import { dateTime, money } from '../format.js';
 import { Button, Card, Ltr, Row, errorText } from '../ui.js';
+import { base64Of } from '../receipt-file.js';
 
 /**
  * کارت به کارت و رسید: the card and the EXACT amount the payment was issued for (its
@@ -140,17 +141,4 @@ export function CardPay({ instruction }: { instruction: MiniAppCardInstruction }
       </Card>
     </main>
   );
-}
-
-/** The file as base64, without the data-URL prefix. */
-function base64Of(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error ?? new Error('read failed'));
-    reader.onload = () => {
-      const result = String(reader.result);
-      resolve(result.slice(result.indexOf(',') + 1));
-    };
-    reader.readAsDataURL(file);
-  });
 }

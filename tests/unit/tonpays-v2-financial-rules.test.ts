@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest';
+import {
+  parseTonPaysV2RefundDestination,
+  tonPaysV2AmountOf,
+  tonPaysV2InvoiceBreakdown,
+  tonPaysV2InvoiceVerdict,
+  tonPaysV2ReceiptAvailable,
+  tonPaysV2ReceiptDeadline,
+  type TonPaysV2InvoiceIdentity,
+  type TonPaysV2InvoiceObservation,
+} from '../../apps/api/src/modules/commerce/payments/domain/tonpays-v2.js';
+
+const expected: TonPaysV2InvoiceIdentity = {
+  invoiceId: 'TP-EXAMPLE',
+  orderId: 'NX123456789012345678',
+  payer: '1234567890',
+  requestAmount: 2_500_000n,
+  finalAmount: 2_509_250n,
+};
+
+const approved: TonPaysV2InvoiceObservation = {
+  invoiceId: 'TP-EXAMPLE',
+  orderId: expected.orderId,
+  payer: expected.payer,
+  currency: 'IRR',
+  status: 'approved',
+  requestAmount: expected.requestAmount,
+  finalAmount: 2_509_250n,
+  paidAmount: 2_509_250n,
+  remainingAmount: 0n,
+  payerFeeAmount: 0n,
+  merchantFeeAmount: null,
+};
+
+describe('TonPays V2 evidence and amounts', () => {
+  it('converts whole Toman to rial and preserves exact rial input', () => {
+    const policy = { policy: 'SAME_UNIT' } as const;
+    expect(tonPaysV2AmountOf({ currency: 'IRT', amountMinor: 250_925n }, policy)).toBe(2_509_250n);
+    expect(tonPaysV2AmountOf({ currency: 'IRR', amountMinor: 2_509_251n }, policy)).toBe(
+      2_509_251n,
+    );
+    expect(tonPaysV2AmountOf({ currency: 'IRR', amountMinor: 100_000n }, policy)).toBe(100_000n);
+    expect(tonPaysV2AmountOf({ currency: 'IRR', amountMinor: 100_000_000n }, policy)).toBe(
+      100_000_000n,
+    );
+    expect(tonPaysV2AmountOf({ currency: 'IRR', amountMinor: 99_999n }, policy)).toBeNull();
+    expect(tonPaysV2AmountOf({ currency: 'IRR', amountMinor: 100_000_001n }, policy)).toBeNull();
+    expect(tonPaysV2AmountOf({ currency: 'USD', amountMinor: 500_000n }, policy)).toBeNull();
+  });
+
+  it('requires a frozen amount, a matched authenticated inquiry and signed approved evidence', () => {
+    expect(tonPaysV2InvoiceVerdict(expected, approved, null)).toBe('OPEN');
+    expect(tonPaysV2InvoiceVerdict({ ...expected, invoiceId: null }, approved, approved)).toBe(
+      'OPEN',
+    );
+    expect(tonPaysV2InvoiceVerdict(expected, approved, approved)).toBe('APPROVED');
+  });
+
+  it.each([
+    { payer: '9999999999' },
+    { orderId: 'NX000000000000000000' },
+    { invoiceId: 'TP-OTHER' },
+    { currency: 'IRT' },
+    { requestAmount: 2_500_001n },
+    { paidAmount: 2_509_249n, remainingAmount: 1n },
+    { finalAmount: 2_509_251n, remainingAmount: 1n },
+    { remainingAmount: 1n },
+  ])('refuses mismatched approval fields %o', (changes) => {
+    expect(tonPaysV2InvoiceVerdict(expected, { ...approved, ...changes }, approved)).toBe(
+      'MISMATCH',
+    );
+    expect(tonPaysV2InvoiceVerdict(expected, approved, { ...approved, ...changes })).toBe(
+      'MISMATCH',
+    );
+  });
+
+  it('keeps processing, expiry and partial collection open for later evidence', () => {
+    const partial = { ...approved, paidAmount: 2_000_000n, remainingAmount: 509_250n };
+    expect(
+      tonPaysV2InvoiceVerdict(expected, { ...partial, status: 'need_action_less' }, null),
+    ).toBe('OPEN');
+    expect(tonPaysV2InvoiceVerdict(expected, { ...partial, status: 'expired' }, null)).toBe('OPEN');
+    expect(tonPaysV2InvoiceVerdict(expected, { ...partial, status: 'processing' }, null)).toBe(
+      'OPEN',
+    );
+  });
+
+  it('holds a terminal refusal when it contradicts signed evidence or reported funds', () => {
+    expect(tonPaysV2InvoiceVerdict(expected, { ...approved, status: 'cancelled' }, null)).toBe(
+      'MISMATCH',
+    );
+    expect(
+      tonPaysV2InvoiceVerdict(
+        expected,
+        {
+          ...approved,
+          status: 'rejected',
+          paidAmount: 0n,
+          remainingAmount: approved.finalAmount,
+        },
+        approved,
+      ),
+    ).toBe('MISMATCH');
+  });
+
+  it('keeps the unique amount adjustment, fees and overpayment separate', () => {
+    const extra = {
+      ...approved,
+      paidAmount: 3_009_250n,
+      remainingAmount: -500_000n,
+      payerFeeAmount: 2_000n,
+      merchantFeeAmount: 375_000n,
+    };
+    expect(tonPaysV2InvoiceBreakdown(extra)).toEqual({
+      uniqueAmountAdjustment: 7_250n,
+      overpaymentAmount: 500_000n,
+    });
+    expect(tonPaysV2InvoiceVerdict(expected, { ...extra, status: 'need_action_more' }, null)).toBe(
+      'OPEN',
+    );
+    expect(tonPaysV2InvoiceVerdict(expected, extra, extra)).toBe('APPROVED');
+  });
+});
+
+describe('TonPays V2 receipt and destination boundaries', () => {
+  it('accepts supplemental and expired receipts but holds unresolved submissions and caps acceptance at three', () => {
+    expect(tonPaysV2ReceiptAvailable('processing', [])).toBe(true);
+    expect(tonPaysV2ReceiptAvailable('expired', [])).toBe(true);
+    expect(tonPaysV2ReceiptAvailable('need_action_less', [])).toBe(true);
+    for (const status of ['need_action_more', 'approved', 'rejected', 'cancelled']) {
+      expect(tonPaysV2ReceiptAvailable(status, [])).toBe(false);
+    }
+    expect(
+      tonPaysV2ReceiptAvailable('pending', [{ state: 'UNKNOWN', inquiryResolvedAt: null }]),
+    ).toBe(false);
+    const accepted = { state: 'ACCEPTED', inquiryResolvedAt: null };
+    expect(tonPaysV2ReceiptAvailable('need_action_less', [accepted, accepted])).toBe(true);
+    expect(tonPaysV2ReceiptAvailable('need_action_less', [accepted, accepted, accepted])).toBe(
+      false,
+    );
+  });
+
+  it('bounds local expired receipt availability without reopening the payment', () => {
+    const expiresAt = new Date('2026-12-20T14:00:00Z');
+    const payment = { state: 'PENDING', expiresAt, providerReviewUntil: null };
+    expect(tonPaysV2ReceiptDeadline(payment, 60_000)).toEqual(expiresAt);
+    expect(tonPaysV2ReceiptDeadline({ ...payment, state: 'EXPIRED' }, 60_000)).toEqual(
+      new Date('2026-12-20T14:01:00Z'),
+    );
+    expect(tonPaysV2ReceiptDeadline({ ...payment, state: 'EXPIRED' }, 0)).toBeNull();
+    expect(tonPaysV2ReceiptDeadline({ ...payment, state: 'CANCELLED' }, 60_000)).toBeNull();
+  });
+
+  it('normalizes a 16-digit destination and rejects malformed or oversized holder data', () => {
+    expect(parseTonPaysV2RefundDestination('۰۰۰۰-۰۰۰۰-۰۰۰۰-۰۰۰۰\nنام آزمایشی')).toEqual({
+      cardNumber: '0000000000000000',
+      cardHolder: 'نام آزمایشی',
+    });
+    expect(parseTonPaysV2RefundDestination('1234\nنام آزمایشی')).toBeNull();
+    expect(parseTonPaysV2RefundDestination(`0000000000000000\n${'X'.repeat(256)}`)).toBeNull();
+    expect(parseTonPaysV2RefundDestination('0000000000000000\nA\u0000B')).toBeNull();
+  });
+});

@@ -744,6 +744,7 @@ apps/api/src/modules/platform/backup/infrastructure/seven-zip.ts
 apps/api/src/modules/platform/backup/infrastructure/tool-process.ts
 apps/api/src/modules/commerce/payments/infrastructure/tonpays-adapter.ts
 apps/api/src/modules/commerce/payments/infrastructure/tonpays-telegram-adapter.ts
+apps/api/src/modules/commerce/payments/infrastructure/tonpays-v2-client.ts
 apps/api/src/modules/commerce/payments/infrastructure/nowpayments-adapter.ts
 apps/api/src/modules/commerce/payments/infrastructure/centralpay-adapter.ts
 apps/api/src/modules/commerce/payments/infrastructure/tetrapay-adapter.ts

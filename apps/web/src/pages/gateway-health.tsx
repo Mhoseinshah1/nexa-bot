@@ -54,6 +54,7 @@ export const PROVIDER_LABELS: Readonly<Record<PaymentGatewayProvider, WebKey>> =
   MANUAL_TRANSFER: 'web.payment_gateway_provider_manual_transfer',
   TONPAYS: 'web.payment_gateway_provider_tonpays',
   TONPAYS_TELEGRAM: 'web.payment_gateway_provider_tonpays_telegram',
+  TONPAYS_V2: 'web.payment_gateway_provider_tonpays_v2',
   TELEGRAM_STARS: 'web.payment_gateway_provider_telegram_stars',
   NOWPAYMENTS: 'web.payment_gateway_provider_nowpayments',
   CENTRALPAY: 'web.payment_gateway_provider_centralpay',
@@ -251,6 +252,7 @@ function HealthCard({
               </span>
             ),
           ],
+          ...tonPaysV2CallbackFacts(view.tonPaysV2Callbacks, view.tonPaysV2Traffic),
           [
             t('web.gateway_health_conditions'),
             view.openConditions.length === 0 ? (
@@ -318,6 +320,41 @@ function HealthCard({
       </div>
     </Card>
   );
+}
+
+function tonPaysV2CallbackFacts(
+  callbacks: GatewayHealthView['tonPaysV2Callbacks'],
+  traffic: GatewayHealthView['tonPaysV2Traffic'],
+): [string, ReactNode][] {
+  const facts: [string, ReactNode][] = [];
+  if (callbacks !== undefined) {
+    facts.push(
+      [
+        t('web.gateway_health_tonpays_v2_authenticated_callbacks'),
+        <Num value={callbacks.authenticatedUnique} />,
+      ],
+      [t('web.gateway_health_tonpays_v2_last_callback'), when(callbacks.lastAcceptedAt)],
+      [
+        t('web.gateway_health_tonpays_v2_callbacks_waiting'),
+        <Num value={callbacks.awaitingInquiry} />,
+      ],
+      [t('web.gateway_health_tonpays_v2_callbacks_review'), <Num value={callbacks.needsReview} />],
+    );
+  }
+  if (traffic !== undefined) {
+    facts.push(
+      [t('web.gateway_health_tonpays_v2_traffic_hour'), when(traffic.windowStartedAt)],
+      [t('web.gateway_health_tonpays_v2_traffic_accepted'), <Num value={traffic.accepted} />],
+      [t('web.gateway_health_tonpays_v2_traffic_invalid'), <Num value={traffic.invalid} />],
+      [t('web.gateway_health_tonpays_v2_traffic_duplicate'), <Num value={traffic.duplicate} />],
+    );
+  } else if (callbacks !== undefined) {
+    facts.push([
+      t('web.gateway_health_tonpays_v2_other_callbacks'),
+      t('web.gateway_health_tonpays_v2_callbacks_not_counted'),
+    ]);
+  }
+  return facts;
 }
 
 export function GatewayHealthPanel({

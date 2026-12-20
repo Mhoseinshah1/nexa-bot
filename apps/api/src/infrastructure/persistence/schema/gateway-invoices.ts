@@ -49,6 +49,7 @@ import { enumCheck, nullableEnumCheck, timestamptz } from './_shared.js';
 import { botInstances, tenants } from './tenancy.js';
 import { customers } from './customers.js';
 import { payments } from './payments.js';
+import { paymentGatewayCredentials } from './gateways.js';
 
 /**
  * The external gateway's side of ONE payment attempt (WP11A,
@@ -119,6 +120,15 @@ export const gatewayInvoices = pgTable(
     sentAmount: bigint('sent_amount', { mode: 'bigint' }).notNull(),
     requestAmount: bigint('request_amount', { mode: 'bigint' }),
     finalAmount: bigint('final_amount', { mode: 'bigint' }),
+    tonPaysV2AccountId: uuid('tonpays_v2_account_id'),
+    tonPaysV2Mode: jsonb('tonpays_v2_mode'),
+    tonPaysV2PaidAmount: bigint('tonpays_v2_paid_amount', { mode: 'bigint' }),
+    tonPaysV2RemainingAmount: bigint('tonpays_v2_remaining_amount', { mode: 'bigint' }),
+    tonPaysV2PayerFee: bigint('tonpays_v2_payer_fee', { mode: 'bigint' }),
+    tonPaysV2MerchantFee: bigint('tonpays_v2_merchant_fee', { mode: 'bigint' }),
+    tonPaysV2UniqueAmount: bigint('tonpays_v2_unique_amount', { mode: 'bigint' }),
+    tonPaysV2OverpaymentAmount: bigint('tonpays_v2_overpayment_amount', { mode: 'bigint' }),
+    tonPaysV2CardBankName: text('tonpays_v2_card_bank_name'),
     creditAmount: bigint('credit_amount', { mode: 'bigint' }),
     /** The last status the INQUIRY returned — the only one with any authority. */
     providerStatus: text('provider_status'),
@@ -295,6 +305,27 @@ export const gatewayInvoices = pgTable(
       foreignColumns: [payments.tenantId, payments.id],
       name: 'gateway_invoices_payment_fk',
     }),
+    foreignKey({
+      columns: [table.tenantId, table.provider, table.tonPaysV2AccountId],
+      foreignColumns: [
+        paymentGatewayCredentials.tenantId,
+        paymentGatewayCredentials.provider,
+        paymentGatewayCredentials.id,
+      ],
+      name: 'gateway_invoices_tonpays_v2_account_fk',
+    }),
+    check(
+      'gateway_invoices_tonpays_v2_scope_check',
+      sql`(provider = 'TONPAYS_V2') = (tonpays_v2_account_id IS NOT NULL)
+          AND (provider = 'TONPAYS_V2') = (tonpays_v2_mode IS NOT NULL)
+          AND (provider <> 'TONPAYS_V2' OR
+            (provider_unit = 'IRR' AND conversion_policy = 'SAME_UNIT'
+             AND provider_order_id ~ '^NX[0-9a-f]{18}$' AND provider_user_id IS NOT NULL
+             AND jsonb_typeof(tonpays_v2_mode) = 'object'
+             AND COALESCE(tonpays_v2_mode->>'mode' IN ('hosted', 'custom'), false)
+             AND (tonpays_v2_mode->>'mode' <> 'custom'
+                  OR COALESCE(tonpays_v2_mode->>'source' IN ('telegram', 'web'), false))))`,
+    ),
     check(
       'gateway_invoices_conversion_policy_check',
       enumCheck('conversion_policy', GATEWAY_CONVERSION_POLICIES),
@@ -478,7 +509,7 @@ export const gatewayInvoices = pgTable(
     ),
     check(
       'gateway_invoices_provider_user_id_check',
-      sql`provider_user_id IS NULL OR (provider IN ('CENTRALPAY', 'CUSTOM') AND provider_user_id ~ '^[0-9]{10}$')`,
+      sql`provider_user_id IS NULL OR (provider IN ('CENTRALPAY', 'CUSTOM', 'TONPAYS_V2') AND provider_user_id ~ '^[0-9]{10}$')`,
     ),
     /*
      * CentralPay's `orderId` is unique across EVERY tenant: tenants that share one merchant
@@ -487,13 +518,17 @@ export const gatewayInvoices = pgTable(
     uniqueIndex('gateway_invoices_centralpay_order_id_key')
       .on(table.providerOrderId)
       .where(sql`provider = 'CENTRALPAY'`),
+    uniqueIndex('gateway_invoices_tonpays_v2_order_id_key')
+      .on(table.providerOrderId)
+      .where(sql`provider = 'TONPAYS_V2'`),
     /** A current card is a whole card, only on a card-transfer route, bounded by length only. */
     check(
       'gateway_invoices_card_check',
       sql`(card_seq IS NULL) = (card_number IS NULL)
           AND (card_seq IS NULL) = (card_received_at IS NULL)
           AND (card_name IS NULL OR card_number IS NOT NULL)
-          AND (card_number IS NULL OR provider = 'TONPAYS_TELEGRAM')
+          AND (card_number IS NULL OR provider = 'TONPAYS_TELEGRAM'
+               OR (provider = 'TONPAYS_V2' AND tonpays_v2_mode->>'mode' = 'custom'))
           AND (card_seq IS NULL OR card_seq >= 1)
           AND (card_number IS NULL OR length(card_number) BETWEEN 1 AND ${sql.raw(String(GATEWAY_CARD_NUMBER_MAX_LENGTH))})
           AND (card_name IS NULL OR length(card_name) BETWEEN 1 AND ${sql.raw(String(GATEWAY_CARD_NAME_MAX_LENGTH))})`,
@@ -796,7 +831,10 @@ export const gatewayReceiptCaptures = pgTable(
     index('gateway_receipt_captures_due_idx')
       .on(table.tenantId, table.expiresAt)
       .where(sql`closed_at IS NULL`),
-    check('gateway_receipt_captures_provider_check', sql`provider = 'TONPAYS_TELEGRAM'`),
+    check(
+      'gateway_receipt_captures_provider_check',
+      sql`provider IN ('TONPAYS_TELEGRAM', 'TONPAYS_V2')`,
+    ),
     check(
       'gateway_receipt_captures_close_reason_check',
       nullableEnumCheck('close_reason', GATEWAY_RECEIPT_CAPTURE_CLOSE_REASONS),

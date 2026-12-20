@@ -30,6 +30,12 @@ import {
   CENTRALPAY_INTEGER_MIN,
   PAYMENT_GATEWAY_STATUSES,
   TONPAYS_PAYMENT_LINKS,
+  TONPAYS_V2_MODES,
+  TONPAYS_V2_SOURCES,
+  DEFAULT_TONPAYS_V2_MODE,
+  DEFAULT_TONPAYS_V2_SOURCE,
+  type TonPaysV2Mode,
+  type TonPaysV2Source,
   TETRAPAY_ENVIRONMENTS,
   type TetraPayEnvironment,
   PAYMENT_GATEWAY_TOPUP_CASHBACK_PERCENT_MAX,
@@ -279,6 +285,16 @@ export const paymentGateways = pgTable(
      * attempts.
      */
     tonpaysPaymentLink: text('tonpays_payment_link').notNull().default('TELEGRAM_BOT'),
+    tonpaysV2Mode: text('tonpays_v2_mode')
+      .$type<TonPaysV2Mode>()
+      .notNull()
+      .default(DEFAULT_TONPAYS_V2_MODE),
+    tonpaysV2Source: text('tonpays_v2_source')
+      .$type<TonPaysV2Source>()
+      .notNull()
+      .default(DEFAULT_TONPAYS_V2_SOURCE),
+    tonpaysV2WebOrigin: text('tonpays_v2_web_origin'),
+    tonpaysV2ReturnUrl: text('tonpays_v2_return_url'),
     tetraPayEnvironment: text('tetrapay_environment')
       .$type<TetraPayEnvironment>()
       .notNull()
@@ -329,6 +345,21 @@ export const paymentGateways = pgTable(
     check(
       'payment_gateways_tonpays_payment_link_check',
       enumCheck('tonpays_payment_link', TONPAYS_PAYMENT_LINKS),
+    ),
+    check('payment_gateways_tonpays_v2_mode_check', enumCheck('tonpays_v2_mode', TONPAYS_V2_MODES)),
+    check(
+      'payment_gateways_tonpays_v2_source_check',
+      enumCheck('tonpays_v2_source', TONPAYS_V2_SOURCES),
+    ),
+    check(
+      'payment_gateways_tonpays_v2_config_check',
+      sql`(provider = 'TONPAYS_V2' OR (tonpays_v2_mode = 'HOSTED' AND tonpays_v2_source = 'TELEGRAM'
+              AND tonpays_v2_web_origin IS NULL AND tonpays_v2_return_url IS NULL))
+          AND (tonpays_v2_mode <> 'CUSTOM' OR tonpays_v2_source <> 'WEB' OR tonpays_v2_web_origin IS NOT NULL)
+          AND (tonpays_v2_web_origin IS NULL OR (length(tonpays_v2_web_origin) <= 500
+              AND tonpays_v2_web_origin ~ '^https://[^/?#@[:space:]]+$'))
+          AND (tonpays_v2_return_url IS NULL OR (length(tonpays_v2_return_url) <= 500
+              AND tonpays_v2_return_url ~ '^https://[^/?#@[:space:]]+([/?#][^[:space:]]*)?$'))`,
     ),
     check(
       'payment_gateways_bounds_currency_check',
@@ -444,6 +475,9 @@ export const paymentGatewayCredentials = pgTable(
     webhookSecretCiphertext: text('webhook_secret_ciphertext'),
     webhookSecretKeyId: text('webhook_secret_key_id'),
     webhookSecretSetAt: timestamptz('webhook_secret_set_at'),
+    tonPaysV2PreviousWebhookSecretCiphertext: text('tonpays_v2_previous_webhook_secret_ciphertext'),
+    tonPaysV2PreviousWebhookSecretKeyId: text('tonpays_v2_previous_webhook_secret_key_id'),
+    tonPaysV2PreviousWebhookSecretUntil: timestamptz('tonpays_v2_previous_webhook_secret_until'),
     /*
      * The operator's last credential check (a read-only provider call with the stored key):
      * when, and its machine result — `ok` or the classified code. Latest state only, the
@@ -469,6 +503,12 @@ export const paymentGatewayCredentials = pgTable(
       sql`(webhook_secret_ciphertext IS NULL) = (webhook_secret_key_id IS NULL) AND (webhook_secret_ciphertext IS NULL) = (webhook_secret_set_at IS NULL)`,
     ),
     check(
+      'payment_gateway_credentials_tonpays_v2_previous_secret_check',
+      sql`(tonpays_v2_previous_webhook_secret_ciphertext IS NULL) = (tonpays_v2_previous_webhook_secret_key_id IS NULL)
+          AND (tonpays_v2_previous_webhook_secret_ciphertext IS NULL) = (tonpays_v2_previous_webhook_secret_until IS NULL)
+          AND (tonpays_v2_previous_webhook_secret_ciphertext IS NULL OR provider = 'TONPAYS_V2')`,
+    ),
+    check(
       'payment_gateway_credentials_verify_key_check',
       sql`(verify_key_ciphertext IS NULL) = (verify_key_key_id IS NULL) AND (verify_key_ciphertext IS NULL) = (verify_key_set_at IS NULL)`,
     ),
@@ -480,6 +520,7 @@ export const paymentGatewayCredentials = pgTable(
       table.tenantId,
       table.provider,
     ),
+    unique('payment_gateway_credentials_account_key').on(table.tenantId, table.provider, table.id),
     foreignKey({
       columns: [table.tenantId, table.provider],
       foreignColumns: [paymentGateways.tenantId, paymentGateways.provider],

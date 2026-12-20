@@ -85,6 +85,7 @@ import { BroadcastsController } from './surfaces/web/broadcasts.controller.js';
 import { BulkOperationsController } from './surfaces/web/bulk-operations.controller.js';
 import { TelegramWebhookController } from './surfaces/telegram/webhook.controller.js';
 import { GatewayWebhookController } from './surfaces/gateway/webhook.controller.js';
+import { TonPaysV2CallbackController } from './surfaces/gateway/tonpays-v2-callback.controller.js';
 import { GatewayReturnController } from './surfaces/gateway/return.controller.js';
 import { MiniAppSessionController } from './surfaces/miniapp/session.controller.js';
 import { MiniAppShopController } from './surfaces/miniapp/shop.controller.js';
@@ -247,6 +248,7 @@ export class AppModule implements NestModule {
     // on an attempt this installation created, and only by scheduling an inquiry — it
     // can settle nothing, so there is nothing to gate behind a flag.
     controllers.push(GatewayWebhookController as never);
+    controllers.push(TonPaysV2CallbackController as never);
     // A provider's browser return (CentralPay): a GET that only brings a verify forward.
     controllers.push(GatewayReturnController as never);
 

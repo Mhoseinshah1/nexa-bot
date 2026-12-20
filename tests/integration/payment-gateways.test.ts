@@ -186,6 +186,7 @@ describe('payment routes', () => {
       'TETRAPAY',
       'TONPAYS',
       'TONPAYS_TELEGRAM',
+      'TONPAYS_V2',
     ]);
     // NOWPayments needs a key and an IPN secret: seeded DISABLED like TonPays.
     expect(gateways.find((gateway) => gateway.provider === 'NOWPAYMENTS')?.status).toBe('DISABLED');
@@ -205,6 +206,11 @@ describe('payment routes', () => {
     expect(gateways.find((gateway) => gateway.provider === 'TONPAYS_TELEGRAM')?.status).toBe(
       'DISABLED',
     );
+    expect(gateways.find((gateway) => gateway.provider === 'TONPAYS_V2')).toMatchObject({
+      status: 'DISABLED',
+      tonpaysV2Mode: 'HOSTED',
+      tonpaysV2Source: 'TELEGRAM',
+    });
     // Package A: a route priced by an operator's rate is seeded DISABLED, with no rate.
     const stars = gateways.find((gateway) => gateway.provider === 'TELEGRAM_STARS');
     expect(stars?.status).toBe('DISABLED');
@@ -230,9 +236,7 @@ describe('payment routes', () => {
 
   it('lets a view-only role read and refuses its writes at the guard', async () => {
     const { gateways } = await ctx.container.paymentGateways.list(tenantA, viewerA);
-    // The whole roster: TonPays (WP11A), Telegram Stars (Package A), TonPays Telegram,
-    // NOWPayments, CentralPay, TetraPay, Rialit and the custom gateway.
-    expect(gateways).toHaveLength(9);
+    expect(gateways).toHaveLength(PAYMENT_GATEWAY_PROVIDERS.length);
 
     const refused = await ctx.container.paymentGateways
       .setStatus(tenantA, viewerA, {

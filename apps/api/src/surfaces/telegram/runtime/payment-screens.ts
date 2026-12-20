@@ -29,9 +29,11 @@ import type {
   GatewayAttemptView,
   GatewayCardFacts,
 } from '../../../modules/commerce/payments/application/gateway-payment.service.js';
-import type {
-  GatewayInvoiceRecord,
-  GatewayProviderRequestRecord,
+import {
+  type GatewayInvoiceRecord,
+  type GatewayProviderRequestRecord,
+  gatewayInvoiceHasCardTransfer,
+  tonPaysV2HasPaymentNeed,
 } from '../../../modules/commerce/payments/application/gateway-invoice-ports.js';
 import {
   cancelAvailable,
@@ -43,6 +45,7 @@ import {
   refundCardAvailable,
   remainderReceiptAvailable,
 } from '../../../modules/commerce/payments/domain/tonpays-telegram.js';
+import { tonPaysV2ReceiptAvailable } from '../../../modules/commerce/payments/domain/tonpays-v2.js';
 import { gatewaySettlementDeadline } from '../../../modules/commerce/payments/domain/settlement.js';
 import { failureStatusOf } from '../../../modules/commerce/payments/domain/payment-failure-outcome.js';
 import { rialitLinkDeadline } from '../../../modules/commerce/payments/domain/rialit.js';
@@ -155,6 +158,7 @@ function cardTransferScreen(
   at: Date,
   facts: GatewayCardFacts | null,
 ): PendingReply {
+  const isV2 = invoice.provider === 'TONPAYS_V2';
   const kind = payment.orderId === null ? ('TOPUP' as const) : ('ORDER' as const);
   const retry: CustomerButton =
     payment.orderId === null ? topupButton() : payMethodsButton(payment.orderId);
@@ -164,9 +168,11 @@ function cardTransferScreen(
   if (invoice.creationErrorCode !== null) {
     // Created without a card: it cannot be paid from here, and a new attempt is the way on.
     return {
-      key: 'bot.payment.gateway_card_missing',
+      key: isV2
+        ? 'bot.payment.tonpays_v2_waiting_for_evidence'
+        : 'bot.payment.gateway_card_missing',
       values: { reference },
-      buttons: [retry, mainMenuButton()],
+      buttons: [isV2 ? cardCheck(payment.id) : retry, mainMenuButton()],
       orderId,
       wizard: { kind, step: 'NOTICE', paymentId: payment.id },
     };
@@ -219,20 +225,40 @@ function cardTransferScreen(
    * (`changeAllowance`) bound it like the manual switch.
    */
   const menu = mainMenuButton();
+  const checkStatus = cardCheck(payment.id);
   const cancelOffered =
-    facts !== null && windowOpen && cancelAvailable(invoice, cancelRequest, submissions);
+    facts !== null &&
+    windowOpen &&
+    (!isV2 || (invoice.tonPaysV2PaidAmount ?? 0n) === 0n) &&
+    cancelAvailable(invoice, cancelRequest, submissions);
+  const mayChangeV2Card =
+    invoice.providerStatus === 'pending' &&
+    invoice.cardChangeShown === true &&
+    (invoice.tonPaysV2PaidAmount ?? 0n) === 0n &&
+    !submissions.some(
+      (one) =>
+        one.state === 'ACCEPTED' ||
+        one.state === 'QUEUED' ||
+        one.state === 'SENDING' ||
+        (one.state === 'UNKNOWN' && one.inquiryResolvedAt === null),
+    );
+  const maySubmitReceipt =
+    windowOpen &&
+    (isV2
+      ? tonPaysV2ReceiptAvailable(invoice.providerStatus, submissions)
+      : receiptUploadAvailable(invoice, submissions));
   const actions = [
     copyExact,
     ...(copyCard === null ? [] : [copyCard]),
     ...(facts !== null &&
     windowOpen &&
+    (!isV2 || mayChangeV2Card) &&
     cardChangeOffered(invoice, latest, at, facts.changeAllowance ?? null)
       ? [change]
       : []),
-    ...(facts !== null && windowOpen && receiptUploadAvailable(invoice, submissions)
-      ? [receipt]
-      : []),
+    ...(facts !== null && maySubmitReceipt ? [receipt] : []),
     ...(cancelOffered ? [cancel] : []),
+    ...(isV2 ? [checkStatus] : []),
     menu,
   ];
   const copies = (button: CustomerButton): boolean => button !== copyExact && button !== copyCard;
@@ -293,7 +319,7 @@ function cardTransferScreen(
     return {
       key: 'bot.payment.gateway_card_receipt_sent',
       values: brief,
-      buttons: actions,
+      buttons: isV2 ? actions.filter(copies) : actions,
       orderId,
       wizard,
     };
@@ -303,7 +329,7 @@ function cardTransferScreen(
     return {
       key: 'bot.payment.gateway_card_receipt_sent',
       values: brief,
-      buttons: actions,
+      buttons: isV2 ? actions.filter(copies) : actions,
       orderId,
       wizard,
     };
@@ -326,8 +352,8 @@ function cardTransferScreen(
       // No card is shown, so no exact amount is offered for copying either. Its text offers a
       // status check, so the check stays on this one screen.
       buttons: [
-        ...actions.filter((button) => copies(button) && button !== menu),
-        cardCheck(payment.id),
+        ...actions.filter((button) => copies(button) && button !== menu && button !== checkStatus),
+        checkStatus,
         menu,
       ],
       orderId,
@@ -355,10 +381,13 @@ function cardTransferScreen(
     };
   }
   return {
-    key: 'bot.payment.gateway_card_invoice',
+    key: isV2 ? 'bot.payment.tonpays_v2_card_invoice' : 'bot.payment.gateway_card_invoice',
     values: {
       ...brief,
       ...card,
+      ...(invoice.tonPaysV2CardBankName === undefined
+        ? {}
+        : { bankName: invoice.tonPaysV2CardBankName }),
       ...(fee !== null && fee.fee.amountMinor > 0n
         ? { principal: payment.amount, fee: fee.fee }
         : {}),
@@ -446,9 +475,21 @@ function providerNeedScreen(
   at: Date,
   facts: GatewayCardFacts,
 ): PendingReply | null {
-  const less = invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_LESS;
-  const more = invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_MORE;
+  const isV2 = invoice.provider === 'TONPAYS_V2';
+  const less = isV2
+    ? tonPaysV2HasPaymentNeed(invoice, 'less')
+    : invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_LESS;
+  const more = isV2
+    ? tonPaysV2HasPaymentNeed(invoice, 'more')
+    : invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_MORE;
   if (!less && !more) return null;
+  if (isV2) {
+    const mode = invoice.tonPaysV2?.paymentMode;
+    const customTelegram = mode?.mode === 'custom' && mode.source === 'telegram';
+    if (invoice.botInstanceId === null || (!customTelegram && !(mode?.mode === 'hosted' && more))) {
+      return null;
+    }
+  }
   const deadline = gatewaySettlementDeadline(payment);
   if (payment.state !== 'PENDING' || deadline === null || at.getTime() >= deadline.getTime()) {
     return null;
@@ -457,6 +498,7 @@ function providerNeedScreen(
   const wizard = { kind, step: 'INVOICE' as const, paymentId: payment.id };
   const reference = paymentTrackingCode(payment);
   const provider = facts.providerFacts ?? null;
+  const amountUnit = isV2 ? 'IRR' : 'IRT';
   const base = { expiresAt: deadline, reference };
   const tail = [cardCheck(payment.id), mainMenuButton()];
   const submissions = facts.submissions;
@@ -469,17 +511,27 @@ function providerNeedScreen(
      * little. `{shortfall}` stays supplied for an override written for the earlier text.
      * Display and clipboard only: nothing Nexa settles, credits or refunds reads it.
      */
+    const remaining = isV2
+      ? (invoice.tonPaysV2RemainingAmount ?? null)
+      : (provider?.remainingAmount ?? null);
     const remainder =
-      provider?.remainingAmount == null ? null : money(provider.remainingAmount, 'IRT');
+      remaining === null || (isV2 && remaining <= 0n) ? null : money(remaining, amountUnit);
     const shortfall =
       remainder === null ? {} : { shortfall: remainder, ...cardInvoiceAmountValues(remainder) };
     // Only a receipt aimed at the REMAINDER invoice says the remainder was paid: the original's
     // accepted receipt is how the shortfall was found, not an answer to it.
+    const remainderInvoiceId = isV2
+      ? invoice.providerInvoiceId
+      : (provider?.remainingInvoiceId ?? null);
     const remainderNewest =
-      provider?.remainingInvoiceId == null
+      remainderInvoiceId === null
         ? null
         : (submissions
-            .filter((one) => one.providerInvoiceId === provider.remainingInvoiceId)
+            .filter(
+              (one) =>
+                one.providerInvoiceId === remainderInvoiceId &&
+                (!isV2 || invoice.lastInquiryAt === null || one.createdAt >= invoice.lastInquiryAt),
+            )
             .at(-1) ?? null);
     const sending =
       (remainderNewest !== null &&
@@ -497,12 +549,9 @@ function providerNeedScreen(
         wizard,
       };
     }
-    if (
-      provider === null ||
-      provider.remainingAmount === null ||
-      provider.remainingCardNumber === null ||
-      provider.remainingInvoiceId === null
-    ) {
+    const remainingCardNumber = provider?.remainingCardNumber ?? (isV2 ? invoice.cardNumber : null);
+    const remainingCardHolder = provider?.remainingCardHolder ?? (isV2 ? invoice.cardName : null);
+    if (remainder === null || remainingCardNumber === null || remainderInvoiceId === null) {
       // TonPays said "less" without a usable remainder: nothing is invented.
       return {
         key: 'bot.payment.gateway_card_underpaid_unavailable',
@@ -512,23 +561,22 @@ function providerNeedScreen(
         wizard,
       };
     }
-    const amount = money(provider.remainingAmount, 'IRT');
-    const offerReceipt = remainderReceiptAvailable(invoice, provider, submissions);
+    const offerReceipt = isV2
+      ? tonPaysV2ReceiptAvailable(invoice.providerStatus, submissions)
+      : remainderReceiptAvailable(invoice, provider, submissions);
     return {
       key: 'bot.payment.gateway_card_underpaid',
       values: {
         ...base,
-        shortfall: amount,
-        ...cardInvoiceAmountValues(amount),
-        cardNumber: provider.remainingCardNumber,
-        ...(provider.remainingCardHolder === null
-          ? {}
-          : { cardName: provider.remainingCardHolder }),
+        shortfall: remainder,
+        ...cardInvoiceAmountValues(remainder),
+        cardNumber: remainingCardNumber,
+        ...(remainingCardHolder === null ? {} : { cardName: remainingCardHolder }),
       },
       buttons: [
         // The card invoice's first row: the remainder in rial digits, then the card's digits.
-        copyRialAmountButton(amount),
-        copyCardNumberButton(provider.remainingCardNumber),
+        copyRialAmountButton(remainder),
+        copyCardNumberButton(remainingCardNumber),
         ...(offerReceipt
           ? [
               {
@@ -549,13 +597,21 @@ function providerNeedScreen(
    * beside it, as every other amount of this attempt is. `{refundAmount}` stays supplied for an
    * override written for the earlier text. Display only: nothing Nexa credits reads it.
    */
+  const overpaid = isV2
+    ? (invoice.tonPaysV2OverpaymentAmount ?? null)
+    : (provider?.refundAmount ?? null);
+  const refund = overpaid === null || (isV2 && overpaid <= 0n) ? null : money(overpaid, amountUnit);
   const refundAmount =
-    provider?.refundAmount == null
-      ? {}
-      : {
-          refundAmount: money(provider.refundAmount, 'IRT'),
-          ...cardInvoiceAmountValues(money(provider.refundAmount, 'IRT')),
-        };
+    refund === null ? {} : { refundAmount: refund, ...cardInvoiceAmountValues(refund) };
+  if (isV2 && refund === null) {
+    return {
+      key: 'bot.payment.tonpays_v2_waiting_for_evidence',
+      values: { reference },
+      buttons: tail,
+      orderId,
+      wizard,
+    };
+  }
   const latest = facts.latestRefund ?? null;
   const masked = latest?.refundCardMasked == null ? {} : { maskedCard: latest.refundCardMasked };
   const retryCard: CustomerButton = {
@@ -579,7 +635,7 @@ function providerNeedScreen(
     return {
       key: 'bot.payment.gateway_refund_unknown',
       values: { reference },
-      buttons: [retryCard, ...tail],
+      buttons: isV2 ? tail : [retryCard, ...tail],
       orderId,
       wizard,
     };
@@ -602,7 +658,18 @@ function providerNeedScreen(
   return {
     key: 'bot.payment.gateway_card_overpaid',
     values: { ...base, ...refundAmount },
-    buttons: [...(refundCardAvailable(invoice, provider, latest) ? [retryCard] : []), ...tail],
+    buttons: [
+      ...((
+        isV2
+          ? refund !== null &&
+            (latest === null ||
+              (latest.state === 'REFUSED' && latest.errorCode === 'validation_failed'))
+          : refundCardAvailable(invoice, provider, latest)
+      )
+        ? [retryCard]
+        : []),
+      ...tail,
+    ],
     orderId,
     wizard,
   };
@@ -626,7 +693,7 @@ function failedCardScreen(
     pending?: boolean,
   ) => PendingReply,
 ): PendingReply | null {
-  if (PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].invoiceForm !== 'CARD_TRANSFER') return null;
+  if (!gatewayInvoiceHasCardTransfer(invoice) && invoice.provider !== 'TONPAYS_V2') return null;
   const retry: CustomerButton =
     payment.orderId === null ? topupButton() : payMethodsButton(payment.orderId);
   if (facts?.latestCancel?.state === 'APPLIED') {
@@ -665,8 +732,10 @@ function failedCardScreen(
       'NOTICE',
     );
   }
-  // R9 C1: a reason that is one of the provider's documented codes reads in Persian.
-  const reasons = facts?.rejectReasonsShown ?? facts?.providerFacts?.rejectReasons ?? [];
+  // V2 displays only the application's allow-listed Persian projection. V1 keeps its fallback.
+  const providerReasons =
+    invoice.provider === 'TONPAYS_V2' ? [] : facts?.providerFacts?.rejectReasons;
+  const reasons = facts?.rejectReasonsShown ?? providerReasons ?? [];
   if (reasons.length > 0) {
     return {
       ...screen('bot.payment.gateway_card_rejected', [retry], 'NOTICE'),
@@ -862,7 +931,37 @@ export function gatewayAttemptScreen(
       ...(pending ? { invoicePending: true } : {}),
     },
   });
-  if (payment.state === 'CONFIRMED') return screen('bot.payment.gateway_confirmed', [], 'CLOSED');
+  if (invoice.provider === 'TONPAYS_V2') {
+    switch (cardFacts?.tonPaysV2RefundStatus) {
+      case 'paid': {
+        const amount = invoice.tonPaysV2OverpaymentAmount;
+        return {
+          ...screen('bot.payment.tonpays_v2_refund_paid', [], 'CLOSED'),
+          values: {
+            reference,
+            ...(amount === undefined || amount <= 0n
+              ? {}
+              : {
+                  amountRial: cardInvoiceAmountValues(money(amount, 'IRR')).amountRial,
+                }),
+          },
+        };
+      }
+      case 'rejected':
+        return screen('bot.payment.tonpays_v2_refund_rejected', [], 'CLOSED');
+      case 'cancelled':
+        return screen('bot.payment.tonpays_v2_refund_cancelled', [], 'CLOSED');
+      case 'unknown':
+        return screen('bot.payment.gateway_refund_unknown', [check], 'INVOICE');
+    }
+  }
+  if (payment.state === 'CONFIRMED') {
+    const observedOverpayment =
+      invoice.provider === 'TONPAYS_V2' && (invoice.tonPaysV2OverpaymentAmount ?? 0n) > 0n;
+    return observedOverpayment
+      ? screen('bot.payment.gateway_confirmed', [check], 'INVOICE')
+      : screen('bot.payment.gateway_confirmed', [], 'CLOSED');
+  }
   /*
    * R5A item 4: the gateway approved after the payment closed and the amount went to the
    * wallet. Decided BEFORE the unresolved / closed / failed screens below, which would all
@@ -870,6 +969,37 @@ export function gatewayAttemptScreen(
    */
   if (invoice.outcome === 'LATE_CREDITED') {
     return screen('bot.payment.gateway_late_credited_screen', [], 'CLOSED');
+  }
+  const isV2 = invoice.provider === 'TONPAYS_V2';
+  const v2Configuration = invoice.tonPaysV2?.paymentMode;
+  const v2ReceiptAction =
+    isV2 &&
+    v2Configuration?.mode === 'custom' &&
+    v2Configuration.source === 'telegram' &&
+    invoice.botInstanceId !== null &&
+    cardFacts?.tonPaysV2ReceiptOffered === true
+      ? {
+          ...inlineLabel('payment.gateway_receipt'),
+          data: `${GATEWAY_RECEIPT_CALLBACK_PREFIX}${payment.id}`,
+        }
+      : null;
+  if (
+    isV2 &&
+    (payment.state === 'UNKNOWN' ||
+      ((payment.state === 'PENDING' || payment.state === 'EXPIRED') &&
+        invoice.providerStatus === 'approved'))
+  ) {
+    return screen('bot.payment.tonpays_v2_waiting_for_evidence', [check], 'INVOICE');
+  }
+  if (
+    v2ReceiptAction !== null &&
+    (payment.state === 'EXPIRED' || invoice.providerStatus === 'expired')
+  ) {
+    return screen(
+      'bot.payment.tonpays_v2_waiting_for_evidence',
+      [v2ReceiptAction, check],
+      'INVOICE',
+    );
   }
   /*
    * TonPays Telegram, the owner's review window (§8.1, §9.6.6), decided BEFORE the "closed"
@@ -906,7 +1036,7 @@ export function gatewayAttemptScreen(
        */
       const payable = payment.customerFee?.payable ?? payment.amount;
       const shown =
-        PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].invoiceForm === 'CARD_TRANSFER'
+        gatewayInvoiceHasCardTransfer(invoice) || (isV2 && invoice.finalAmount !== null)
           ? cardTransferAmount(invoice)
           : payable;
       return {
@@ -917,7 +1047,11 @@ export function gatewayAttemptScreen(
           reviewUntil,
           reference,
         },
-        buttons: [cardCheck(payment.id), mainMenuButton()],
+        buttons: [
+          ...(v2ReceiptAction === null ? [] : [v2ReceiptAction]),
+          cardCheck(payment.id),
+          mainMenuButton(),
+        ],
         orderId,
         wizard: { kind, step: 'INVOICE', paymentId: payment.id },
       };
@@ -1022,10 +1156,59 @@ export function gatewayAttemptScreen(
       'NOTICE',
     );
   }
-  if (
-    PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].invoiceForm === 'CARD_TRANSFER' &&
-    invoice.creationState === 'CREATED'
-  ) {
+  if (isV2) {
+    const mode = invoice.tonPaysV2?.paymentMode;
+    if (invoice.creationState !== 'CREATED' || mode === undefined || invoice.finalAmount === null) {
+      return screen('bot.payment.tonpays_v2_waiting_for_evidence', [check], 'INVOICE');
+    }
+    if (invoice.providerStatus === 'expired') {
+      return screen('bot.payment.tonpays_v2_waiting_for_evidence', [check], 'INVOICE');
+    }
+    if (invoice.providerStatus === 'cancelled') {
+      return screen('bot.payment.gateway_cancelled', [retry], 'NOTICE');
+    }
+    if (invoice.providerStatus === 'rejected') {
+      return (
+        failedCardScreen(payment, invoice, orderId, cardFacts, screen) ??
+        screen('bot.payment.gateway_failed', [retry], 'NOTICE')
+      );
+    }
+    if (mode.mode === 'custom') {
+      return mode.source === 'telegram' && invoice.botInstanceId !== null
+        ? cardTransferScreen(payment, invoice, orderId, at, cardFacts)
+        : screen('bot.payment.gateway_no_link', [check], 'NOTICE');
+    }
+    if (invoice.providerStatus === 'processing') {
+      return screen('bot.payment.tonpays_v2_waiting_for_evidence', [check], 'INVOICE');
+    }
+    const exact = tonPaysV2HasPaymentNeed(invoice, 'less')
+      ? invoice.tonPaysV2RemainingAmount
+      : invoice.finalAmount;
+    const links: CustomerButton[] = [];
+    if (invoice.webInvoiceUrl !== null)
+      links.push({
+        ...inlineLabel('payment.gateway_pay'),
+        url: invoice.webInvoiceUrl,
+        paymentMethod: invoice.provider,
+      });
+    if (invoice.invoiceUrl !== null)
+      links.push({
+        ...inlineLabel('payment.tonpays_bot_open'),
+        url: invoice.invoiceUrl,
+        paymentMethod: invoice.provider,
+      });
+    if (exact === undefined || exact <= 0n || links.length === 0) {
+      return screen('bot.payment.gateway_no_link', [check], 'NOTICE');
+    }
+    if (tonPaysV2HasPaymentNeed(invoice, 'more')) {
+      return screen('bot.payment.tonpays_v2_waiting_for_evidence', [check], 'INVOICE');
+    }
+    return {
+      ...screen('bot.payment.gateway_invoice', [...links, check], 'INVOICE'),
+      values: { total: money(exact, 'IRR'), expiresAt: payment.expiresAt, reference },
+    };
+  }
+  if (gatewayInvoiceHasCardTransfer(invoice) && invoice.creationState === 'CREATED') {
     return cardTransferScreen(payment, invoice, orderId, at, cardFacts);
   }
   // TonPays (website) holds two links; the route's «لینک پرداخت» chose one, frozen on the attempt.

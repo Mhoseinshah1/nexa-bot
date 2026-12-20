@@ -10,6 +10,8 @@ export const SECRET_PURPOSE_LABELS: Readonly<Record<SecretPurpose, WebKey>> = {
   'panel.api_token': 'web.secret_purpose_panel_api_token',
   'payment_gateway.api_key': 'web.secret_purpose_gateway_api_key',
   'payment_gateway.webhook_secret': 'web.secret_purpose_gateway_webhook_secret',
+  'payment_gateway.tonpays_v2_previous_webhook_secret':
+    'web.secret_purpose_tonpays_v2_previous_webhook_secret',
   'payment_gateway.verify_key': 'web.secret_purpose_gateway_verify_key',
   'payment_gateway.refund_card': 'web.secret_purpose_gateway_refund_card',
   'admin.totp_secret': 'web.secret_purpose_admin_totp',

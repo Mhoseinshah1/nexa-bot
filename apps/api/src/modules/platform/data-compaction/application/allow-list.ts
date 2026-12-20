@@ -113,6 +113,8 @@ export const COMPACTION_PROTECTED_TABLES: Readonly<Record<string, string>> = {
     'its window; the only record of what a provider was asked and answered.',
   gateway_receipt_submissions: 'A receipt sent to a provider; UNKNOWN uploads are never resent.',
   gateway_provider_requests: 'A cancel or refund asked of a provider; UNKNOWN is never resent.',
+  tonpays_v2_callback_inbox: 'Signed TonPays V2 evidence and durable inquiry scheduling.',
+  tonpays_v2_refund_reconciliations: 'Tracks TonPays V2 overpayment payouts and unknown outcomes.',
   gateway_invoice_provider_facts: 'The latest provider facts a customer is shown; latest state.',
   gateway_card_changes: 'A card change asked of a provider; UNKNOWN is never resent.',
   provisioning_operations: 'announced_at and the UNKNOWN outcomes live here; refunds read it.',

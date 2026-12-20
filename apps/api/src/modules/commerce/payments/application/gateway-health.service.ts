@@ -14,6 +14,8 @@ import {
   type PaymentOpsQueueCounts,
   type TenantContext,
   type TimePeriod,
+  type TonPaysV2CallbackHealth,
+  type TonPaysV2CallbackTraffic,
 } from '@nexa/contracts';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import {
@@ -72,6 +74,10 @@ export interface GatewayHealthReader {
     scope: TenantContext,
     window: TimePeriod | null,
   ): Promise<ReadonlyMap<PaymentGatewayProvider, GatewayRecordedFacts>>;
+  tonPaysV2CallbackHealth?(
+    scope: TenantContext,
+    window: TimePeriod | null,
+  ): Promise<TonPaysV2CallbackHealth>;
 }
 
 /** The routes and their readiness, from the route service — the same reads it enables by. */
@@ -89,6 +95,7 @@ export interface GatewayRouteSource {
 }
 
 export interface GatewayHealthServiceDeps {
+  readonly tonPaysV2Traffic?: (scope: TenantContext) => Promise<TonPaysV2CallbackTraffic | null>;
   readonly guard: PermissionGuard;
   readonly routes: GatewayRouteSource;
   readonly reader: GatewayHealthReader;
@@ -110,6 +117,8 @@ export interface GatewayHealthEntry {
   /** Null when withheld (no `payments.view`). */
   readonly queues: PaymentOpsQueueCounts | null;
   readonly signals: readonly GatewayHealthSignal[];
+  readonly tonPaysV2Callbacks?: TonPaysV2CallbackHealth;
+  readonly tonPaysV2Traffic?: TonPaysV2CallbackTraffic;
 }
 
 export interface GatewayHealthReport {
@@ -274,7 +283,20 @@ export class GatewayHealthService {
     const held = await this.deps.guard.permissionsOf(scope, actor);
     const mayPayments = held.has(PAYMENT_VIEW_PERMISSION);
     const window = await this.deps.operations.windowFor(scope, input);
-    const gateways = await this.assemble(scope, window, mayPayments);
+    const [entries, callbacks, traffic] = await Promise.all([
+      this.assemble(scope, window, mayPayments),
+      this.deps.reader.tonPaysV2CallbackHealth?.(scope, window),
+      this.deps.tonPaysV2Traffic?.(scope),
+    ]);
+    const gateways = entries.map((entry) =>
+      entry.provider === 'TONPAYS_V2'
+        ? {
+            ...entry,
+            ...(callbacks === undefined ? {} : { tonPaysV2Callbacks: callbacks }),
+            ...(traffic == null ? {} : { tonPaysV2Traffic: traffic }),
+          }
+        : entry,
+    );
     return { window, gateways, withheld: mayPayments ? [] : ['PAYMENTS'] };
   }
 

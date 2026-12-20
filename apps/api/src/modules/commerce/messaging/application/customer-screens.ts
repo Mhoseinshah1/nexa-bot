@@ -269,6 +269,7 @@ export const ROUTE_NAME_KEYS: Readonly<Record<PaymentGatewayProvider, TemplateKe
   TONPAYS: 'bot.payment.route_name_tonpays',
   TELEGRAM_STARS: 'bot.payment.route_name_telegram_stars',
   TONPAYS_TELEGRAM: 'bot.payment.route_name_tonpays_telegram',
+  TONPAYS_V2: 'bot.payment.route_name_tonpays_v2',
   NOWPAYMENTS: 'bot.payment.route_name_nowpayments',
   CENTRALPAY: 'bot.payment.route_name_centralpay',
   TETRAPAY: 'bot.payment.route_name_tetrapay',

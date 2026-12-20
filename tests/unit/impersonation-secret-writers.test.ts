@@ -41,6 +41,8 @@ const WRITERS: Readonly<Record<ActiveSecretPurpose, string>> = {
   'payment_gateway.api_key': 'modules/commerce/payments/application/payment-gateway.service.ts',
   'payment_gateway.webhook_secret':
     'modules/commerce/payments/application/payment-gateway.service.ts',
+  'payment_gateway.tonpays_v2_previous_webhook_secret':
+    'modules/commerce/payments/application/payment-gateway.service.ts',
   'payment_gateway.verify_key': 'modules/commerce/payments/application/payment-gateway.service.ts',
   'payment_gateway.refund_card':
     'modules/commerce/payments/application/gateway-receipt-capture.service.ts',

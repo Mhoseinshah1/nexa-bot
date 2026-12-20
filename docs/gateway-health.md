@@ -25,6 +25,26 @@ record, not a log of every call. A route with no record shows "not recorded" eve
 selected range — no payment created in it and no recorded answer falling in it — while older
 facts are still shown; the best state is `NO_ISSUES_RECORDED`, deliberately not "healthy".
 
+## TonPays V2
+
+The health report counts unique authenticated deliveries durably accepted into the tenant's
+V2 inbox during the selected interval. It includes the last accepted time and two current
+states for those rows, waiting to schedule an inquiry and marked for manual review.
+The provider diagnostics also show accepted, invalid and duplicate outcomes for recognized
+accounts in the current UTC hour, independent of the report's selected interval. Those Redis
+counters have bounded retention and can lose recent increments on a restart or failure.
+Requests to unknown accounts and stopped scopes are omitted. If there are no recorded hourly
+counters, the page says so. There are no durable historical invalid or duplicate counts,
+latency distributions or refund-state aggregates.
+
+The payment detail shows V2's exact rial figures from the invoice, the provider's separate
+payer and merchant fees, and the isolated overpayment-refund state. It shows the invoice
+amount adjustment only when the requested amount, final amount and payer fee are all known
+and yield a nonnegative difference. These figures are provider evidence outside the order,
+payment and refund accounting breakdown. Create and inquiry attempts and retry times are
+shown with the existing provider error codes. Card details, payer reference and callback
+bodies are omitted from this projection.
+
 ## Health events and the Notification Center hook (for B3)
 
 No operational-event code was added or renamed. The gateway lane already raises

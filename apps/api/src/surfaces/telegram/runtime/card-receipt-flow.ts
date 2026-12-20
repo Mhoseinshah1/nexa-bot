@@ -24,6 +24,7 @@ import {
   decideCardChange,
 } from '../../../modules/commerce/payments/domain/tonpays-telegram.js';
 import { amountToTransfer } from '../../../modules/commerce/payments/domain/amount-to-transfer.js';
+import { confirmedTonPaysV2RefundCard } from '../../../modules/commerce/payments/domain/tonpays-v2.js';
 import {
   CARD_INVOICE_ROW,
   cardInvoiceAmountValues,
@@ -47,6 +48,19 @@ import { cardCheck } from './payment-screens.js';
 import { gatewayAttemptReply } from './checkout-flow.js';
 import { orderEndedRefusal } from './order-end-flow.js';
 import type { BotRuntime } from '../bot-runtime.js';
+
+function cardActionMatchesBot(
+  view: GatewayAttemptView,
+  botInstanceId: BotInstanceId,
+  allowHostedRefund = false,
+): boolean {
+  if (view.invoice.botInstanceId !== botInstanceId) return false;
+  if (view.invoice.provider !== 'TONPAYS_V2') return true;
+  const mode = view.invoice.tonPaysV2?.paymentMode;
+  return mode?.mode === 'custom'
+    ? mode.source === 'telegram'
+    : allowHostedRefund && mode?.mode === 'hosted';
+}
 
 /**
  * A receipt's refusal (roadmap E6). The shared table, except a receipt that arrived after its
@@ -169,7 +183,7 @@ export async function gatewayReceipt(
    */
   if (
     view === null ||
-    view.invoice.botInstanceId !== botInstanceId ||
+    !cardActionMatchesBot(view, botInstanceId) ||
     rt.deps.gatewayReceipts === undefined
   ) {
     return {
@@ -221,7 +235,7 @@ export async function gatewayCardChange(
    */
   if (
     view === null ||
-    view.invoice.botInstanceId !== botInstanceId ||
+    !cardActionMatchesBot(view, botInstanceId) ||
     rt.deps.gatewayReceipts === undefined
   ) {
     return {
@@ -286,7 +300,7 @@ export async function gatewayCancelAsk(
   const view = await rt.deps.gateway.attemptFor(scope, customer.id, paymentId);
   if (
     view === null ||
-    view.invoice.botInstanceId !== botInstanceId ||
+    !cardActionMatchesBot(view, botInstanceId) ||
     rt.deps.gatewayReceipts === undefined
   ) {
     return {
@@ -338,7 +352,7 @@ export async function gatewayCancel(
   const view = await rt.deps.gateway.attemptFor(scope, customer.id, paymentId);
   if (
     view === null ||
-    view.invoice.botInstanceId !== botInstanceId ||
+    !cardActionMatchesBot(view, botInstanceId) ||
     rt.deps.gatewayReceipts === undefined
   ) {
     return {
@@ -412,7 +426,7 @@ export async function gatewayRefundCardPrompt(
   const view = await rt.deps.gateway.attemptFor(scope, customer.id, paymentId);
   if (
     view === null ||
-    view.invoice.botInstanceId !== botInstanceId ||
+    !cardActionMatchesBot(view, botInstanceId, true) ||
     rt.deps.gatewayReceipts === undefined
   ) {
     return {
@@ -438,7 +452,10 @@ export async function gatewayRefundCardPrompt(
     ...(updateId === undefined ? {} : { openedUpdateId: updateId }),
   });
   return {
-    key: 'bot.payment.gateway_refund_card_prompt',
+    key:
+      view.invoice.provider === 'TONPAYS_V2'
+        ? 'bot.payment.tonpays_v2_refund_card_prompt'
+        : 'bot.payment.gateway_refund_card_prompt',
     values: { reference: paymentTrackingCode(view.payment) },
     buttons: [cardCheck(view.payment.id), mainMenuButton()],
     orderId: view.payment.orderId,
@@ -473,7 +490,7 @@ export async function gatewayRefundCardText(
   const paymentId = capture.subjectId;
   if (paymentId === null || rt.deps.gatewayReceipts === undefined) return null;
   const view = await rt.deps.gateway.attemptFor(scope, customer.id, paymentId);
-  if (view === null || view.invoice.botInstanceId !== input.botInstanceId) {
+  if (view === null || !cardActionMatchesBot(view, input.botInstanceId, true)) {
     return {
       key: 'bot.payment.gateway_closed',
       values: {},
@@ -481,13 +498,19 @@ export async function gatewayRefundCardText(
       orderId: null,
     };
   }
-  const result = await rt.deps.gatewayReceipts.requestRefund(scope, actor, {
-    customerId: customer.id,
-    paymentId: view.payment.id,
-    botInstanceId: input.botInstanceId,
-    idempotencyKey: `${input.idempotencyKey}:gateway-refund`,
-    text,
-  });
+  const isV2 = view.invoice.provider === 'TONPAYS_V2';
+  const confirmed = isV2 ? confirmedTonPaysV2RefundCard(text) : text;
+  const result =
+    confirmed === null
+      ? 'INVALID'
+      : await rt.deps.gatewayReceipts.requestRefund(scope, actor, {
+          customerId: customer.id,
+          paymentId: view.payment.id,
+          botInstanceId: input.botInstanceId,
+          idempotencyKey: `${input.idempotencyKey}:gateway-refund`,
+          text: confirmed,
+          ...(isV2 ? { confirmed: true } : {}),
+        });
   const reference = paymentTrackingCode(view.payment);
   if (result === 'INVALID') {
     const updateId = updateIdOf(input.update);
@@ -500,8 +523,10 @@ export async function gatewayRefundCardText(
       ...(updateId === undefined ? {} : { openedUpdateId: updateId }),
     });
     return {
-      key: 'bot.payment.gateway_refund_card_invalid',
-      values: {},
+      key: isV2
+        ? 'bot.payment.tonpays_v2_refund_card_prompt'
+        : 'bot.payment.gateway_refund_card_invalid',
+      values: isV2 ? { reference } : {},
       buttons: [cardCheck(view.payment.id), mainMenuButton()],
       orderId: view.payment.orderId,
     };

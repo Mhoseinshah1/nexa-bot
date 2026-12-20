@@ -1,0 +1,203 @@
+import {
+  PAYMENT_GATEWAY_API_KEY_MAX_LENGTH,
+  type GatewayApprovalVerdict,
+  type Money,
+  type ResolvedConversion,
+} from '@nexa/contracts';
+import { rialOfToman } from './tetrapay.js';
+import { asciiDigits, type RefundCardInput } from './tonpays-telegram.js';
+
+export const TONPAYS_V2_MINIMUM_RIAL = 100_000n;
+export const TONPAYS_V2_MAXIMUM_RIAL = 100_000_000n;
+export const TONPAYS_V2_RECEIPT_LIMIT = 3;
+
+export function isTonPaysV2ApiKey(value: string): boolean {
+  return (
+    value.length <= PAYMENT_GATEWAY_API_KEY_MAX_LENGTH &&
+    /^tpk_[\x21-\x7e]+_[\x21-\x7e]+$/u.test(value)
+  );
+}
+
+export function isTonPaysV2SigningSecret(value: string): boolean {
+  return value.length <= PAYMENT_GATEWAY_API_KEY_MAX_LENGTH && /^whsec_[^\s\p{Cc}]+$/u.test(value);
+}
+
+export function tonPaysV2AmountOf(amount: Money, conversion: ResolvedConversion): bigint | null {
+  if (conversion.policy !== 'SAME_UNIT') return null;
+  const rial =
+    amount.currency === 'IRR'
+      ? amount.amountMinor
+      : amount.currency === 'IRT'
+        ? rialOfToman(amount.amountMinor)
+        : null;
+  if (rial === null || rial < TONPAYS_V2_MINIMUM_RIAL || rial > TONPAYS_V2_MAXIMUM_RIAL) {
+    return null;
+  }
+  return rial;
+}
+
+export interface TonPaysV2InvoiceIdentity {
+  readonly invoiceId: string | null;
+  readonly orderId: string;
+  readonly payer: string;
+  readonly requestAmount: bigint;
+  readonly finalAmount: bigint | null;
+}
+
+export interface TonPaysV2InvoiceAmounts {
+  readonly requestAmount: bigint;
+  readonly finalAmount: bigint;
+  readonly paidAmount: bigint;
+  readonly payerFeeAmount: bigint;
+  readonly merchantFeeAmount: bigint | null;
+  readonly remainingAmount: bigint;
+}
+
+export interface TonPaysV2InvoiceObservation extends TonPaysV2InvoiceAmounts {
+  readonly invoiceId: string;
+  readonly orderId: string;
+  readonly payer: string;
+  readonly currency: string;
+  readonly status:
+    | 'pending'
+    | 'processing'
+    | 'need_action_less'
+    | 'need_action_more'
+    | 'approved'
+    | 'rejected'
+    | 'cancelled'
+    | 'expired';
+}
+
+/** Match the attempt before exposing any instructions or applying any financial evidence. */
+export function tonPaysV2MatchesInvoice(
+  expected: TonPaysV2InvoiceIdentity,
+  observed: TonPaysV2InvoiceObservation,
+): boolean {
+  return (
+    observed.invoiceId.length > 0 &&
+    (expected.invoiceId === null || observed.invoiceId === expected.invoiceId) &&
+    observed.orderId === expected.orderId &&
+    observed.payer === expected.payer &&
+    observed.currency === 'IRR' &&
+    observed.requestAmount === expected.requestAmount &&
+    (expected.finalAmount === null || observed.finalAmount === expected.finalAmount) &&
+    observed.paidAmount >= 0n &&
+    observed.payerFeeAmount >= 0n &&
+    (observed.merchantFeeAmount === null || observed.merchantFeeAmount >= 0n) &&
+    observed.finalAmount >= observed.requestAmount + observed.payerFeeAmount &&
+    observed.remainingAmount === observed.finalAmount - observed.paidAmount
+  );
+}
+
+/** Distinguish the invoice's collection amount from provider fees and overpayment. */
+export function tonPaysV2InvoiceBreakdown(observed: TonPaysV2InvoiceAmounts): {
+  readonly uniqueAmountAdjustment: bigint;
+  readonly overpaymentAmount: bigint;
+} {
+  const uniqueAmountAdjustment =
+    observed.finalAmount - observed.requestAmount - observed.payerFeeAmount;
+  const overpaymentAmount =
+    observed.paidAmount > observed.finalAmount ? observed.paidAmount - observed.finalAmount : 0n;
+  return { uniqueAmountAdjustment, overpaymentAmount };
+}
+
+export function tonPaysV2InvoiceVerdict(
+  expected: TonPaysV2InvoiceIdentity,
+  observed: TonPaysV2InvoiceObservation,
+  signedApproval: TonPaysV2InvoiceObservation | null,
+): GatewayApprovalVerdict {
+  if (!tonPaysV2MatchesInvoice(expected, observed)) return 'MISMATCH';
+  switch (observed.status) {
+    case 'approved':
+      if (observed.paidAmount < observed.finalAmount) return 'MISMATCH';
+      // This attempt must already have bound the invoice ID and exact payable amount.
+      // A missed callback supplies evidence for reconciliation without authorizing delivery.
+      if (expected.invoiceId === null || expected.finalAmount === null || signedApproval === null) {
+        return 'OPEN';
+      }
+      return signedApproval.status === 'approved' &&
+        tonPaysV2MatchesInvoice(expected, signedApproval) &&
+        signedApproval.paidAmount === observed.paidAmount &&
+        signedApproval.payerFeeAmount === observed.payerFeeAmount
+        ? 'APPROVED'
+        : 'MISMATCH';
+    case 'rejected':
+    case 'cancelled':
+      return signedApproval !== null || observed.paidAmount !== 0n ? 'MISMATCH' : 'UNSUCCESSFUL';
+    case 'need_action_less':
+      return observed.remainingAmount > 0n ? 'OPEN' : 'MISMATCH';
+    case 'need_action_more':
+      return observed.remainingAmount < 0n ? 'OPEN' : 'MISMATCH';
+    case 'expired':
+    case 'pending':
+    case 'processing':
+      return 'OPEN';
+  }
+}
+
+export function tonPaysV2ReceiptAvailable(
+  status: string | null,
+  submissions: readonly { readonly state: string; readonly inquiryResolvedAt: Date | null }[],
+): boolean {
+  if (
+    status !== null &&
+    status !== 'pending' &&
+    status !== 'expired' &&
+    status !== 'processing' &&
+    status !== 'need_action_less'
+  )
+    return false;
+  const capacityUsed = submissions.filter(({ state }) => state === 'ACCEPTED').length;
+  return (
+    capacityUsed < TONPAYS_V2_RECEIPT_LIMIT &&
+    !submissions.some(
+      ({ state, inquiryResolvedAt }) =>
+        state === 'QUEUED' ||
+        state === 'SENDING' ||
+        (state === 'UNKNOWN' && inquiryResolvedAt === null),
+    )
+  );
+}
+
+export function tonPaysV2ReceiptDeadline(
+  payment: {
+    readonly state: string;
+    readonly expiresAt: Date | null;
+    readonly providerReviewUntil: Date | null;
+  },
+  lateWindowMs: number,
+): Date | null {
+  const deadline = payment.providerReviewUntil ?? payment.expiresAt;
+  if (deadline === null) return null;
+  if (payment.state === 'PENDING') return deadline;
+  return payment.state === 'EXPIRED' && lateWindowMs > 0
+    ? new Date(deadline.getTime() + lateWindowMs)
+    : null;
+}
+
+/** A confirmed destination consists of the card, holder and explicit consent in one message. */
+export function confirmedTonPaysV2RefundCard(text: string): string | null {
+  const [number, holder, confirmation, ...extra] = text.trim().split(/\r?\n/u);
+  if (
+    extra.length > 0 ||
+    !number?.trim() ||
+    !holder?.trim() ||
+    !/^ت[أا]یید می[\s\u200c]*کنم$/u.test(confirmation?.trim().normalize('NFC') ?? '')
+  )
+    return null;
+  return `${number.trim()}\n${holder.trim()}`;
+}
+
+export function parseTonPaysV2RefundDestination(text: string): RefundCardInput | null {
+  const [number, holder, ...extra] = text.trim().split(/\r?\n/u);
+  if (number === undefined || holder === undefined || extra.length > 0) return null;
+  const cardNumber = asciiDigits(number).replace(/[\s-]/gu, '');
+  const cardHolder = holder.trim();
+  return /^\d{16}$/u.test(cardNumber) &&
+    cardHolder.length > 0 &&
+    cardHolder.length <= 255 &&
+    !/\p{Cc}/u.test(cardHolder)
+    ? { cardNumber, cardHolder }
+    : null;
+}

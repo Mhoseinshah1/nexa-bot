@@ -88,7 +88,15 @@ import type {
   GatewayWebhookHint,
   RefundCardSealer,
 } from './gateway-invoice-ports.js';
-import { GATEWAY_HELD_RETRY_MIN_MS } from './gateway-invoice-ports.js';
+import {
+  gatewayInvoiceHasCardTransfer,
+  GATEWAY_HELD_RETRY_MIN_MS,
+  tonPaysV2HasPaymentNeed,
+  tonPaysV2WriteContext,
+} from './gateway-invoice-ports.js';
+import type { TonPaysV2CallbackInbox } from './tonpays-v2-callback.ports.js';
+import type { TonPaysV2RefundReconciliation } from './tonpays-v2-refund-reconciliation.js';
+import { tonPaysV2ReceiptAvailable, tonPaysV2ReceiptDeadline } from '../domain/tonpays-v2.js';
 import { GatewayProviderRequestLane } from './gateway-provider-request.lane.js';
 import type { PaymentRecord, PaymentRepository } from './ports.js';
 import type { GatewayConfirmation, PaymentService } from './payment.service.js';
@@ -462,6 +470,10 @@ export interface GatewayPaymentServiceDeps {
   };
   readonly adapters: (provider: PaymentGatewayProvider) => ExternalGatewayAdapter | null;
   readonly credentials: GatewayCredentialStore;
+  readonly tonPaysV2Inbox?: Pick<TonPaysV2CallbackInbox, 'findApproved'>;
+  readonly tonPaysV2CallbackWorker?: { runOnce(scope: TenantContext): Promise<unknown> };
+  readonly tonPaysV2LateReceiptWindow?: (scope: TenantContext) => Promise<number>;
+  readonly tonPaysV2Refunds?: TonPaysV2RefundReconciliation;
   /**
    * The token of ONE bot instance, for a `BOT_TOKEN` route (Telegram Stars): the invoice is
    * sent by the bot the customer is talking to. Null when that bot is gone or disabled.
@@ -578,6 +590,7 @@ export interface GatewayPaymentServiceDeps {
    * the reasons as worded.
    */
   readonly rejectReasonText?: (reason: string) => string;
+  readonly tonPaysV2RejectReasonText?: (reason: string) => string | null;
   /**
    * Round 10 C1: an `operatorEndpoint` route's callback IP allow-list (the custom gateway,
    * protocol §9.2) and the one address matcher (`matchesTrustedEntry`, exact or CIDR bit by bit,
@@ -703,6 +716,8 @@ export interface GatewayCardFacts {
    * card-change button; null (or absent) when they could not be read here.
    */
   readonly changeAllowance?: CardChangeAllowance | null;
+  readonly tonPaysV2ReceiptOffered?: boolean;
+  readonly tonPaysV2RefundStatus?: string | null;
 }
 
 /**
@@ -747,6 +762,9 @@ export class GatewayPaymentService {
             credentials: deps.credentials,
             budget: deps.budget,
             ...(deps.refundCards === undefined ? {} : { refundCards: deps.refundCards }),
+            ...(deps.tonPaysV2Refunds === undefined
+              ? {}
+              : { tonPaysV2Refunds: deps.tonPaysV2Refunds }),
             uow: deps.uow,
             audit: deps.audit,
             opsLog: deps.opsLog,
@@ -815,6 +833,16 @@ export class GatewayPaymentService {
     // A stopped tenant's rows simply wait, and nothing about them is sent anywhere.
     if (!(await this.deps.scopeActivity.scopeIsActive(scope))) return report;
     const actor = this.actor();
+    if (this.deps.tonPaysV2CallbackWorker !== undefined) {
+      await this.isolatedLane(scope, report, 'INQUIRY', async () => {
+        await this.deps.tonPaysV2CallbackWorker?.runOnce(scope);
+      });
+    }
+    if (this.deps.tonPaysV2Refunds !== undefined) {
+      await this.isolatedLane(scope, report, 'INQUIRY', async () => {
+        await this.deps.tonPaysV2Refunds?.runOnce(scope);
+      });
+    }
     /*
      * FIX10 BUG-1: every lane and every row is isolated. One row that throws — a credential
      * that cannot be decrypted, a unique violation from a concurrent bind, a deadlock — is
@@ -1453,7 +1481,19 @@ export class GatewayPaymentService {
     }
 
     const adapter = this.deps.adapters(invoice.provider);
-    const apiKey = adapter === null ? null : await this.invoiceCredential(scope, invoice);
+    const v2Credential = invoice.tonPaysV2 === undefined || adapter === null
+      ? null
+      : await this.deps.credentials.readVersioned?.(scope, invoice.provider) ?? null;
+    if (invoice.tonPaysV2 !== undefined && invoice.creationAttempts > 0 &&
+        (v2Credential === null || v2Credential.setAt.toISOString() !== invoice.tonPaysV2.credentialSetAt)) {
+      await this.endCreation(scope, actor, invoice, 'CREATE_UNKNOWN', 'nexa.tonpays_v2_credential_changed');
+      return 'createUnknown';
+    }
+    const apiKey = adapter === null
+      ? null
+      : invoice.tonPaysV2 === undefined
+        ? await this.invoiceCredential(scope, invoice)
+        : v2Credential?.id === invoice.tonPaysV2.accountId ? v2Credential.apiKey : null;
     if (adapter === null || apiKey === null) {
       await this.endCreation(scope, actor, invoice, 'CREATE_FAILED', 'nexa.credential_missing');
       await this.deps.payments.failGatewayPayment(scope, actor, invoice.paymentId, {
@@ -1592,6 +1632,7 @@ export class GatewayPaymentService {
       ...(tetraPay === undefined ? {} : { tetraPay }),
       // A `numericIdentity` route's customer number, frozen on the attempt (CentralPay).
       providerUserId: invoice.providerUserId,
+      ...(invoice.tonPaysV2 === undefined ? {} : { tonPaysV2: invoice.tonPaysV2 }),
       /*
        * Round 10 C1: an `operatorEndpoint` route (the custom gateway) is sent to the bridge URL
        * FROZEN on this attempt when it opened, with the attempt's own deadline. Every other
@@ -1620,14 +1661,14 @@ export class GatewayPaymentService {
      * link, or a CARD invoice with no card, was created and cannot be paid from Telegram.
      */
     const card = outcome.kind === 'CREATED' ? (outcome.instructions ?? null) : null;
+    const invoiceForm =
+      invoice.tonPaysV2?.paymentMode.mode === 'custom' ? 'CARD_TRANSFER' : descriptor.invoiceForm;
     const unpayableNote =
       outcome.kind !== 'CREATED'
         ? null
-        : descriptor.invoiceForm === 'LINK' &&
-            outcome.webInvoiceUrl === null &&
-            outcome.invoiceUrl === null
+        : invoiceForm === 'LINK' && outcome.webInvoiceUrl === null && outcome.invoiceUrl === null
           ? NO_PAYMENT_LINK_CODE
-          : descriptor.invoiceForm === 'CARD_TRANSFER' && card === null
+          : invoiceForm === 'CARD_TRANSFER' && card === null
             ? NO_PAYMENT_CARD_CODE
             : null;
     const unpayable = unpayableNote !== null;
@@ -1638,7 +1679,7 @@ export class GatewayPaymentService {
      */
     // Round 11 A8: a create the adapter's own limiter held was never sent, and never final.
     const heldLocally = outcome.kind === 'RATE_LIMITED' && outcome.notSent === true;
-    const linkFailure = paymentLinkFailureOf(outcome, descriptor.invoiceForm, {
+    const linkFailure = paymentLinkFailureOf(outcome, invoiceForm, {
       rateLimitIsFinal: !heldLocally && invoice.creationAttempts + 1 >= TONPAYS_CREATE_MAX_ATTEMPTS,
     });
     const logContext = {
@@ -1668,6 +1709,7 @@ export class GatewayPaymentService {
               requestAmount: outcome.requestAmount,
               finalAmount: outcome.finalAmount,
               ...(outcome.tetraPay === undefined ? {} : { tetraPay: outcome.tetraPay }),
+              ...(outcome.tonPaysV2 === undefined ? {} : { tonPaysV2: outcome.tonPaysV2 }),
               ...(outcome.botPaymentUrl === undefined
                 ? {}
                 : { botPaymentUrl: outcome.botPaymentUrl }),
@@ -1967,6 +2009,11 @@ export class GatewayPaymentService {
       (postDeadline &&
         invoice.postDeadlineInquiries >= postDeadlineBound &&
         !operatorAsked &&
+        !(
+          invoice.tonPaysV2 !== undefined &&
+          invoice.lastWebhookAt !== null &&
+          (invoice.lastInquiryAt === null || invoice.lastWebhookAt > invoice.lastInquiryAt)
+        ) &&
         !lateWindowOpen)
     ) {
       // Nothing that could be asked, or nothing more to ask. Stop scheduling.
@@ -2037,21 +2084,32 @@ export class GatewayPaymentService {
      * Nexa sent (an approval for another figure is a MISMATCH, never a settlement), and the
      * payment a verified webhook last named (NOWPayments).
      */
-    const tetraPayPayment =
-      invoice.provider === 'TETRAPAY'
+    const pricedPayment =
+      invoice.provider === 'TETRAPAY' || invoice.tonPaysV2 !== undefined
         ? await this.deps.paymentRecords.findById(scope, invoice.paymentId)
         : null;
+    const tonPaysV2 = invoice.tonPaysV2;
+    const signedApproval =
+      tonPaysV2 === undefined || invoiceId === null
+        ? null
+        : ((await this.deps.tonPaysV2Inbox?.findApproved(scope, {
+            providerAccountId: tonPaysV2.accountId,
+            orderId: invoice.providerOrderId,
+            invoiceId,
+          })) ?? null);
     const outcome = await adapter.inquire(apiKey, invoiceId ?? invoice.providerOrderId, {
       providerOrderId: invoice.providerOrderId,
       sentAmount: invoice.sentAmount,
       hintedPaymentId: invoice.hintedPaymentId,
       // CentralPay: the customer's number as SENT — a verify naming another never approves.
       providerUserId: invoice.providerUserId,
-      ...(tetraPayPayment !== null && tetraPayPayment.orderId === null
+      ...(invoice.provider === 'TETRAPAY' &&
+      pricedPayment !== null &&
+      pricedPayment.orderId === null
         ? {
             tetraPayWallet: {
-              amount: tetraPayPayment.amount,
-              basisPoints: tetraPayPayment.customerFee?.basisPoints ?? 0,
+              amount: pricedPayment.amount,
+              basisPoints: pricedPayment.customerFee?.basisPoints ?? 0,
             },
           }
         : {}),
@@ -2059,6 +2117,27 @@ export class GatewayPaymentService {
       ...(PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].operatorEndpoint
         ? { endpoint: invoice.endpointBaseUrl ?? null, byOrderId }
         : {}),
+      ...(tonPaysV2 === undefined
+        ? {}
+        : {
+            byOrderId,
+            tonPaysV2: {
+              ...tonPaysV2,
+              finalAmount: invoice.finalAmount,
+              customerFeeCharged:
+                pricedPayment === null
+                  ? null
+                  : (pricedPayment.customerFee?.fee.amountMinor ?? 0n) > 0n,
+              signedApproval:
+                signedApproval === null
+                  ? null
+                  : {
+                      ...signedApproval,
+                      status: 'approved',
+                      remainingAmount: signedApproval.finalAmount - signedApproval.paidAmount,
+                    },
+            },
+          }),
     });
     const at = this.deps.clock.now();
     /*
@@ -2116,6 +2195,33 @@ export class GatewayPaymentService {
         : lateNext;
 
     if (outcome.kind !== 'OBSERVED') {
+      if (
+        tonPaysV2 !== undefined &&
+        byOrderId &&
+        eligible &&
+        outcome.kind === 'NOT_FOUND' &&
+        outcome.code === 'not_found' &&
+        this.deps.invoices.retryMissingTonPaysV2Create !== undefined &&
+        await this.tonPaysV2MayRetryCreate(scope, invoice)
+      ) {
+        const retryAt = new Date(at.getTime() + TONPAYS_CREATE_RETRY_MS);
+        const retry = this.deps.invoices.retryMissingTonPaysV2Create.bind(this.deps.invoices);
+        if (
+          await this.deps.uow.run(scope, (tx) =>
+            retry(
+              scope,
+              invoice.paymentId,
+              leaseUntil,
+              retryAt,
+              at,
+              TONPAYS_CREATE_MAX_ATTEMPTS,
+              tx,
+            ),
+          )
+        ) {
+          return 'OPEN';
+        }
+      }
       /*
        * Round 11 A8: a rate limit only DELAYS. It never changes the attempt: no state, no
        * deadline moved, no post-deadline allowance spent and an operator's request left
@@ -2327,7 +2433,7 @@ export class GatewayPaymentService {
         scope,
         invoice.paymentId,
         {
-          status: outcome.status,
+          status: tonPaysV2 !== undefined && verdict === 'MISMATCH' ? null : outcome.status,
           // Paid only while the verdict is still an approval (a reused reference is not).
           paid: verdict === 'APPROVED' ? outcome.paid : outcome.paid === null ? null : false,
           requestAmount: outcome.requestAmount,
@@ -2338,7 +2444,9 @@ export class GatewayPaymentService {
           // Round 10 C1: asked by order id, the reference the signed answer named is adopted.
           // Never from an answer that named another payment (Codex on #336).
           adoptInvoiceId:
-            invoice.providerInvoiceId === null && !heldIdentity
+            invoice.providerInvoiceId === null &&
+            !heldIdentity &&
+            (tonPaysV2 === undefined || verdict !== 'MISMATCH')
               ? (invoiceId ?? outcome.invoiceId)
               : null,
           /*
@@ -2378,12 +2486,78 @@ export class GatewayPaymentService {
                   expiresAt: outcome.tetraPay.expiresAt ?? invoice.tetraPay?.expiresAt ?? null,
                 },
               }),
+          ...(outcome.tonPaysV2 === undefined || verdict === 'MISMATCH'
+            ? {}
+            : { tonPaysV2: outcome.tonPaysV2 }),
           ...(invoice.provider === 'TETRAPAY' ? { tetraPayReadStartedAt: sentAt } : {}),
           // Unfenced: the claim was checked and locked at the top of this transaction.
         },
         at,
         tx,
       );
+      if (
+        invoice.creationState === 'CREATE_UNKNOWN' &&
+        verdict !== 'MISMATCH' &&
+        outcome.tonPaysV2 !== undefined &&
+        outcome.tonPaysV2Payable !== undefined
+      ) {
+        const recovered = await this.deps.invoices.recordCreated(
+          scope,
+          invoice.paymentId,
+          {
+            ...outcome.tonPaysV2Payable,
+            invoiceId: outcome.invoiceId,
+            requestAmount: outcome.requestAmount,
+            finalAmount: outcome.finalAmount,
+            status: outcome.status,
+            buyerChatIdSent: false,
+            callbackUrlSent: true,
+            firstInquiryAt: null,
+            recoverTonPaysV2: true,
+          },
+          at,
+          tx,
+        );
+        if (recovered) {
+          await this.deps.paymentRecords.setExternalReference(
+            scope,
+            invoice.paymentId,
+            outcome.invoiceId,
+            at,
+            tx,
+          );
+          screenChanged = true;
+        }
+      }
+      const observedCard = outcome.tonPaysV2Payable?.card;
+      if (
+        tonPaysV2?.paymentMode.mode === 'custom' &&
+        invoice.creationState === 'CREATED' &&
+        invoice.cardNumber === null &&
+        verdict === 'OPEN' &&
+        outcome.status === 'pending' &&
+        observedCard != null &&
+        this.deps.cardTransfer !== undefined
+      ) {
+        const change = await this.deps.cardTransfer.latestCardChange(scope, invoice.paymentId, tx);
+        if (change?.state === 'UNKNOWN') {
+          const history = await this.deps.invoices.cardsFor(scope, invoice.paymentId, tx);
+          if (
+            !history.some(({ cardNumber }) => cardNumber === observedCard.instructions.cardNumber)
+          ) {
+            await this.deps.invoices.applyCard(
+              scope,
+              invoice.paymentId,
+              observedCard.instructions,
+              'CHANGE_CARD',
+              observedCard.policy,
+              at,
+              tx,
+            );
+            screenChanged = true;
+          }
+        }
+      }
       /*
        * Round 6: what the customer owes next (a remainder, a refund card) and any rejection
        * reasons, from the same answer — metadata for the screen and the history. They never
@@ -2399,7 +2573,8 @@ export class GatewayPaymentService {
           tx,
         );
         // The status moved to or from a next step too (a remainder with no usable details).
-        screenChanged = recorded.changed || invoice.providerStatus !== outcome.status;
+        screenChanged =
+          screenChanged || recorded.changed || invoice.providerStatus !== outcome.status;
         /*
          * R9 C1: a NEW ask — the provider moved to a next step it had not named, or named a new
          * remainder invoice (the remainder itself fell short). Once per ask, decided under the
@@ -2595,10 +2770,7 @@ export class GatewayPaymentService {
     scope: TenantContext,
     invoice: GatewayInvoiceRecord,
   ): Promise<Date | null> {
-    if (
-      this.deps.cardTransfer === undefined ||
-      PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].invoiceForm !== 'CARD_TRANSFER'
-    ) {
+    if (this.deps.cardTransfer === undefined || !gatewayInvoiceHasCardTransfer(invoice)) {
       return null;
     }
     try {
@@ -3539,11 +3711,41 @@ export class GatewayPaymentService {
     if (!(await this.deps.budget.take(scope, invoice.provider, adapter.callBudgetPerMinute, now))) {
       return 'BUDGET';
     }
-    const stamped = await this.deps.uow.run(scope, (tx) =>
-      cards.markCardChangeSent(scope, change.id, now, tx),
+    const stamped = await this.deps.uow.run(scope, async (tx) => {
+      if (invoice.tonPaysV2 !== undefined) {
+        const payment = await this.deps.paymentRecords.findByIdForUpdate(
+          scope,
+          change.paymentId,
+          tx,
+        );
+        const current = await this.deps.invoices.findByPayment(scope, change.paymentId, tx);
+        const submissions = await cards.submissionsFor(scope, change.paymentId, tx);
+        if (
+          payment?.state !== 'PENDING' ||
+          payment.expiresAt === null ||
+          payment.expiresAt <= now ||
+          current === null ||
+          current.cardChangeShown !== true ||
+          (current.providerStatus !== null && current.providerStatus !== 'pending') ||
+          (current.tonPaysV2PaidAmount ?? 0n) > 0n ||
+          submissions.some(({ state }) =>
+            ['QUEUED', 'SENDING', 'ACCEPTED', 'UNKNOWN'].includes(state),
+          )
+        ) {
+          return 'REFUSED' as const;
+        }
+      }
+      return (await cards.markCardChangeSent(scope, change.id, now, tx))
+        ? ('SENT' as const)
+        : ('LOST' as const);
+    });
+    if (stamped === 'REFUSED') await decide('REFUSED', 'nexa.tonpays_v2_card_state_changed');
+    if (stamped !== 'SENT') return 'DONE';
+    const outcome = await adapter.changeCard(
+      apiKey,
+      invoice.providerInvoiceId,
+      tonPaysV2WriteContext(invoice),
     );
-    if (!stamped) return 'DONE';
-    const outcome = await adapter.changeCard(apiKey, invoice.providerInvoiceId);
     const at = this.deps.clock.now();
     this.deps.logger.info(
       {
@@ -3590,15 +3792,6 @@ export class GatewayPaymentService {
     }
   }
 
-  /** The invoice's own provider id for a submission's payment, or null when it has none. */
-  private async invoiceIdOf(
-    scope: TenantContext,
-    submission: { readonly paymentId: PaymentId },
-  ): Promise<string | null> {
-    const invoice = await this.deps.invoices.findByPayment(scope, submission.paymentId);
-    return invoice?.providerInvoiceId ?? null;
-  }
-
   /**
    * Whether a receipt's target is this invoice: its own provider id, or — only while the
    * provider reports an underpayment — the `remaining_invoice_id` it named. Anything else is
@@ -3611,8 +3804,13 @@ export class GatewayPaymentService {
     tx?: TransactionScope,
   ): Promise<boolean> {
     if (invoice.providerInvoiceId === target) return true;
+    if (invoice.tonPaysV2 !== undefined) return false;
     const requests = this.deps.providerRequests;
-    if (requests === undefined || invoice.providerStatus !== TONPAYS_TELEGRAM_STATUS_LESS) {
+    if (
+      requests === undefined ||
+      (invoice.providerStatus !== TONPAYS_TELEGRAM_STATUS_LESS &&
+        !tonPaysV2HasPaymentNeed(invoice, 'less'))
+    ) {
       return false;
     }
     const facts = await requests.factsFor(scope, invoice.paymentId, tx);
@@ -3812,12 +4010,26 @@ export class GatewayPaymentService {
      * provider's review is open — the underpayment is found by checking the first receipt.
      * Every other receipt is the customer window's, exactly as before.
      */
-    const remainder = submission.providerInvoiceId !== (await this.invoiceIdOf(scope, submission));
+    const invoice = await this.deps.invoices.findByPayment(scope, submission.paymentId);
+    const v2 = invoice?.tonPaysV2 !== undefined;
+    const v2LateWindow = v2 ? ((await this.deps.tonPaysV2LateReceiptWindow?.(scope)) ?? 0) : 0;
+    const remainder = submission.providerInvoiceId !== invoice?.providerInvoiceId;
     const windowOpen = (payment: {
       readonly state: string;
       readonly expiresAt: Date | null;
       readonly reviewUntil: Date | null;
     }): boolean => {
+      if (v2) {
+        const deadline = tonPaysV2ReceiptDeadline(
+          {
+            state: payment.state,
+            expiresAt: payment.expiresAt,
+            providerReviewUntil: payment.reviewUntil,
+          },
+          v2LateWindow,
+        );
+        return deadline !== null && this.deps.clock.now() < deadline;
+      }
       const deadline = remainder
         ? gatewaySettlementDeadline({
             expiresAt: payment.expiresAt,
@@ -3846,11 +4058,11 @@ export class GatewayPaymentService {
       await decide('ABANDONED', { errorCode: 'nexa.deadline_passed' });
       return 'DONE';
     }
-    const invoice = await this.deps.invoices.findByPayment(scope, submission.paymentId);
     if (
       invoice === null ||
       invoice.creationState !== 'CREATED' ||
       invoice.providerInvoiceId === null ||
+      (v2 && !tonPaysV2ReceiptAvailable(invoice.providerStatus, [])) ||
       !(await this.receiptTargetMatches(scope, invoice, submission.providerInvoiceId)) ||
       invoice.botInstanceId !== submission.botInstanceId
     ) {
@@ -3927,6 +4139,7 @@ export class GatewayPaymentService {
         current === null ||
         current.creationState !== 'CREATED' ||
         current.providerInvoiceId === null ||
+        (v2 && !tonPaysV2ReceiptAvailable(current.providerStatus, [])) ||
         !(await this.receiptTargetMatches(scope, current, submission.providerInvoiceId, tx))
       ) {
         return 'CLOSED' as const;
@@ -3947,11 +4160,12 @@ export class GatewayPaymentService {
     }
     if (stamped === 'LOST') return 'DONE';
     // The submission's own target: the invoice, or an underpayment's remainder invoice.
-    const outcome = await adapter.uploadReceipt(apiKey, submission.providerInvoiceId, {
-      bytes: file.bytes,
-      mimeType,
-      fileName: receiptFileName(mimeType),
-    });
+    const outcome = await adapter.uploadReceipt(
+      apiKey,
+      submission.providerInvoiceId,
+      { bytes: file.bytes, mimeType, fileName: receiptFileName(mimeType) },
+      tonPaysV2WriteContext(invoice),
+    );
     // The clock AFTER the answer: the earliest moment Nexa knows (§9.6.3 c).
     const at = this.deps.clock.now();
     this.deps.logger.info(
@@ -4460,13 +4674,19 @@ export class GatewayPaymentService {
     scope: TenantContext,
     invoice: Pick<
       GatewayInvoiceRecord,
-      'paymentId' | 'provider' | 'botInstanceId' | 'creationState' | 'creationErrorCode'
+      | 'paymentId'
+      | 'provider'
+      | 'botInstanceId'
+      | 'creationState'
+      | 'creationErrorCode'
+      | 'tonPaysV2'
+      | 'providerStatus'
     >,
   ): Promise<GatewayCardFacts | null> {
     const cards = this.deps.cardTransfer;
     if (
       cards === undefined ||
-      PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].invoiceForm !== 'CARD_TRANSFER'
+      (!gatewayInvoiceHasCardTransfer(invoice) && invoice.tonPaysV2 === undefined)
     ) {
       return null;
     }
@@ -4479,6 +4699,21 @@ export class GatewayPaymentService {
         requests?.latest(scope, invoice.paymentId, 'CANCEL') ?? Promise.resolve(null),
         requests?.latest(scope, invoice.paymentId, 'REFUND') ?? Promise.resolve(null),
       ]);
+    let tonPaysV2ReceiptOffered = false;
+    if (invoice.tonPaysV2?.paymentMode.mode === 'custom' && invoice.creationState === 'CREATED') {
+      const payment = await this.deps.paymentRecords.findById(scope, invoice.paymentId);
+      if (payment !== null) {
+        const lateWindow =
+          payment.state === 'EXPIRED'
+            ? ((await this.deps.tonPaysV2LateReceiptWindow?.(scope)) ?? 0)
+            : 0;
+        const deadline = tonPaysV2ReceiptDeadline(payment, lateWindow);
+        tonPaysV2ReceiptOffered =
+          deadline !== null &&
+          deadline > this.deps.clock.now() &&
+          tonPaysV2ReceiptAvailable(invoice.providerStatus, submissions);
+      }
+    }
     /*
      * A create the provider refused because the buyer already holds an open invoice: point at
      * the customer's OTHER open attempt, if Nexa knows of one, so the screen can open it.
@@ -4504,17 +4739,32 @@ export class GatewayPaymentService {
         openElsewherePaymentId = siblings[0]?.paymentId ?? null;
       }
     }
+    const rejectReasonText =
+      invoice.tonPaysV2 === undefined
+        ? this.deps.rejectReasonText
+        : this.deps.tonPaysV2RejectReasonText;
     return {
       latestChange,
       submissions,
       providerFacts,
-      ...(providerFacts === null || this.deps.rejectReasonText === undefined
+      ...(providerFacts === null || rejectReasonText === undefined
         ? {}
-        : { rejectReasonsShown: providerFacts.rejectReasons.map(this.deps.rejectReasonText) }),
+        : {
+            rejectReasonsShown: providerFacts.rejectReasons
+              .map(rejectReasonText)
+              .filter((reason) => reason !== null),
+          }),
       latestCancel,
       latestRefund,
       openElsewherePaymentId,
       changeAllowance: await this.changeAllowanceFor(scope, invoice.paymentId),
+      ...(invoice.tonPaysV2 === undefined
+        ? {}
+        : {
+            tonPaysV2ReceiptOffered,
+            tonPaysV2RefundStatus:
+              (await this.deps.tonPaysV2Refunds?.find(scope, invoice.paymentId))?.status ?? null,
+          }),
     };
   }
 
@@ -4781,6 +5031,13 @@ export class GatewayPaymentService {
         tx,
       );
     });
+  }
+
+  private async tonPaysV2MayRetryCreate(scope: TenantContext, invoice: GatewayInvoiceRecord): Promise<boolean> {
+    const original = invoice.tonPaysV2?.credentialSetAt;
+    if (original === undefined) return false;
+    const current = await this.deps.credentials.setAt(scope, 'TONPAYS_V2');
+    return current !== null && current.toISOString() === original;
   }
 
   private async lateCompletion(

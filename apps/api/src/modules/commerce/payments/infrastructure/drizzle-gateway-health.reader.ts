@@ -7,6 +7,7 @@ import {
   type PaymentGatewayProvider,
   type TenantContext,
   type TimePeriod,
+  type TonPaysV2CallbackHealth,
 } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-work.js';
@@ -39,6 +40,40 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
 @ScopeBound()
 export class DrizzleGatewayHealthReader implements GatewayHealthReader {
   constructor(private readonly db: Database) {}
+
+  async tonPaysV2CallbackHealth(
+    scope: TenantContext,
+    window: TimePeriod | null,
+  ): Promise<TonPaysV2CallbackHealth> {
+    const tenantId = requireTenantId(scope);
+    const inWindow =
+      window === null
+        ? sql`true`
+        : sql`received_at >= ${window.start.toISOString()}::timestamptz
+              AND received_at < ${window.end.toISOString()}::timestamptz`;
+    const [row] = (
+      await this.db.execute<{
+        authenticated_unique: number;
+        awaiting_inquiry: number;
+        needs_review: number;
+        last_received_at: string | Date | null;
+      }>(sql`
+        SELECT count(*)::int AS authenticated_unique,
+               (count(*) FILTER (WHERE scheduled_at IS NULL AND review_at IS NULL))::int
+                 AS awaiting_inquiry,
+               (count(*) FILTER (WHERE review_at IS NOT NULL))::int AS needs_review,
+               max(received_at) AS last_received_at
+          FROM tonpays_v2_callback_inbox
+         WHERE tenant_id = ${tenantId} AND ${inWindow}`)
+    ).rows;
+    if (row === undefined) throw new Error('TonPays V2 callback count returned no aggregate row.');
+    return {
+      authenticatedUnique: row.authenticated_unique,
+      awaitingInquiry: row.awaiting_inquiry,
+      needsReview: row.needs_review,
+      lastAcceptedAt: date(row.last_received_at)?.toISOString() ?? null,
+    };
+  }
 
   async facts(
     scope: TenantContext,

@@ -83,6 +83,45 @@ it('shares bounded provider counters across processes without exposing another t
     await Promise.all([first.close(), second.close()]);
   }
 });
+
+it('keeps TonPays V2 callback outcomes scoped by tenant and hour outside panel counters', async () => {
+  let now = Date.UTC(2026, 11, 20, 10, 15);
+  const first = new RedisProviderDiagnostics(clients[0]!, () => now);
+  const second = new RedisProviderDiagnostics(clients[1]!, () => now);
+  const tenant = randomUUID();
+  const otherTenant = randomUUID();
+  try {
+    expect(await first.readTonPaysV2CallbackTraffic(tenant)).toBeNull();
+    first.countTonPaysV2Callback(tenant, 'accepted');
+    first.countTonPaysV2Callback(tenant, 'invalid');
+    second.countTonPaysV2Callback(tenant, 'invalid');
+    second.countTonPaysV2Callback(tenant, 'duplicate');
+    second.countTonPaysV2Callback(otherTenant, 'accepted');
+    first.count(tenant, 'loginRequests');
+    await Promise.all([first.flush(), second.flush()]);
+
+    expect(await second.readTonPaysV2CallbackTraffic(tenant)).toEqual({
+      windowStartedAt: '2026-12-20T10:00:00.000Z',
+      accepted: 1,
+      invalid: 2,
+      duplicate: 1,
+    });
+    expect(await second.readTonPaysV2CallbackTraffic(otherTenant)).toMatchObject({
+      accepted: 1,
+      invalid: 0,
+      duplicate: 0,
+    });
+    const panel = await second.read(tenant, null);
+    expect(panel).toMatchObject({ loginRequests: 1 });
+    expect(panel).not.toHaveProperty('invalid');
+
+    now += 3_600_000;
+    expect(await first.readTonPaysV2CallbackTraffic(tenant)).toBeNull();
+  } finally {
+    await Promise.all([first.close(), second.close()]);
+  }
+});
+
 const panel = (authenticationScope = testScope()): ProviderTarget => ({
   baseUrl: 'https://synthetic-panel.example.test/',
   credentials: { shape: 'USERNAME_PASSWORD', username: 'operator', password: 'synthetic-secret' },

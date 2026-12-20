@@ -143,6 +143,69 @@ describe('gateway health', () => {
     ).toBe(false);
   });
 
+  it('shows recorded TonPays V2 callback counts and names the unrecorded counts', async () => {
+    stubApi([
+      {
+        url: '/payment-gateways-health',
+        body: response([
+          view({
+            provider: 'TONPAYS_V2',
+            tonPaysV2Callbacks: {
+              authenticatedUnique: 42,
+              awaitingInquiry: 8,
+              needsReview: 6,
+              lastAcceptedAt: null,
+            },
+          }),
+        ]),
+      },
+    ]);
+    renderPage(<GatewayHealthPanel route={routeOf()} denied={false} />);
+    const label = await screen.findByText(
+      t('web.gateway_health_tonpays_v2_authenticated_callbacks'),
+    );
+    expect(label.parentElement).toHaveTextContent('42');
+    expect(
+      screen.getByText(t('web.gateway_health_tonpays_v2_callbacks_waiting')).parentElement,
+    ).toHaveTextContent('8');
+    expect(
+      screen.getByText(t('web.gateway_health_tonpays_v2_callbacks_review')).parentElement,
+    ).toHaveTextContent('6');
+    expect(screen.getByText(t('web.gateway_health_tonpays_v2_callbacks_not_counted'))).toBeTruthy();
+  });
+
+  it('distinguishes the current TonPays V2 callback hour from the selected report interval', async () => {
+    stubApi([
+      {
+        url: '/payment-gateways-health',
+        body: response([
+          view({
+            provider: 'TONPAYS_V2',
+            tonPaysV2Callbacks: {
+              authenticatedUnique: 42,
+              awaitingInquiry: 0,
+              needsReview: 0,
+              lastAcceptedAt: null,
+            },
+            tonPaysV2Traffic: {
+              windowStartedAt: '2026-10-03T08:00:00.000Z',
+              accepted: 4,
+              invalid: 3,
+              duplicate: 2,
+            },
+          }),
+        ]),
+      },
+    ]);
+    renderPage(<GatewayHealthPanel route={routeOf()} denied={false} />);
+    await screen.findByText(t('web.gateway_health_tonpays_v2_traffic_hour'));
+    const invalid = screen.getByText(t('web.gateway_health_tonpays_v2_traffic_invalid'));
+    const duplicate = screen.getByText(t('web.gateway_health_tonpays_v2_traffic_duplicate'));
+    expect(invalid.parentElement).toHaveTextContent('3');
+    expect(duplicate.parentElement).toHaveTextContent('2');
+    expect(screen.queryByText(t('web.gateway_health_tonpays_v2_callbacks_not_counted'))).toBeNull();
+  });
+
   it('asks for the last seven days by default, a named range when chosen, and no bound for ALL', async () => {
     expect(healthRangeOf(null)).toBe('LAST_7_DAYS');
     expect(healthRangeOf('LAST_30_DAYS')).toBe('LAST_30_DAYS');

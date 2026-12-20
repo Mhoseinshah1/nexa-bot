@@ -349,6 +349,59 @@ describe('gateway health', () => {
     expect((await reader.facts(tenantA, null)).get('TONPAYS')?.attemptsInWindow).toBe(4);
   });
 
+  it('counts unique TonPays V2 inbox rows in the selected window and tenant', async () => {
+    const start = new Date('2026-09-01T00:00:00Z');
+    const end = new Date('2026-09-02T00:00:00Z');
+    const last = new Date(end.getTime() - 1);
+    const accountA = ctx.container.ids.uuid();
+    const accountB = ctx.container.ids.uuid();
+    await exec(sql`
+      INSERT INTO payment_gateway_credentials
+        (id, tenant_id, provider, api_key_ciphertext, api_key_key_id, api_key_set_at)
+      VALUES (${accountA}, ${tenantA.tenantId}, 'TONPAYS_V2', 'fixture', 'fixture', ${start}),
+             (${accountB}, ${tenantB.tenantId}, 'TONPAYS_V2', 'fixture', 'fixture', ${start})
+    `);
+    const insert = async (
+      scope: TenantContext,
+      accountId: string,
+      at: Date,
+      state: 'QUEUED' | 'REVIEW',
+    ) => {
+      const delivery = key();
+      await exec(sql`
+        INSERT INTO tonpays_v2_callback_inbox
+          (tenant_id, provider_account_id, delivery_id, event, invoice_id, order_id, payer,
+           currency, request_amount, final_amount, paid_amount, payer_fee_amount, merchant_fee_amount,
+           provider_created_at, provider_updated_at, evidence_digest, received_at, next_attempt_at,
+           review_at, review_reason)
+        VALUES (${scope.tenantId}, ${accountId}, ${delivery}, 'invoice.approved', ${delivery},
+                ${delivery}, 'fixture_payer', 'IRR', 100000, 100000, 100000, 0, 0,
+                ${at}, ${at}, ${'a'.repeat(64)}, ${at}, ${at},
+                ${state === 'REVIEW' ? at : null}, ${state === 'REVIEW' ? 'IDENTITY_MISMATCH' : null})
+      `);
+    };
+    await insert(tenantA, accountA, start, 'QUEUED');
+    await insert(tenantA, accountA, last, 'REVIEW');
+    await insert(tenantA, accountA, end, 'QUEUED');
+    await insert(tenantB, accountB, start, 'QUEUED');
+
+    const reader = new DrizzleGatewayHealthReader(ctx.applicationDatabase.db);
+    expect(await reader.tonPaysV2CallbackHealth(tenantA, { start, end })).toEqual({
+      authenticatedUnique: 2,
+      awaitingInquiry: 1,
+      needsReview: 1,
+      lastAcceptedAt: last.toISOString(),
+    });
+    expect(await reader.tonPaysV2CallbackHealth(tenantB, { start, end })).toMatchObject({
+      authenticatedUnique: 1,
+      awaitingInquiry: 1,
+      needsReview: 0,
+    });
+    expect(toHealthView(await entryOf('TONPAYS_V2')).tonPaysV2Callbacks).toMatchObject({
+      authenticatedUnique: 3,
+    });
+  });
+
   it('raises a typed signal for each open gateway condition, and drops it when the condition recovers', async () => {
     await openCondition(tenantA, 'payments.gateway_misconfigured', 'TONPAYS');
     await openCondition(tenantA, 'payments.gateway_webhook_unverified', 'NOWPAYMENTS');

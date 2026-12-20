@@ -481,6 +481,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_gateway_provider_manual_transfer': 'کارت به کارت',
   'web.payment_gateway_provider_tonpays': 'درگاه پرداخت تون پی وبسایت',
   'web.payment_gateway_provider_tonpays_telegram': 'درگاه پرداخت تون پی تلگرام',
+  'web.payment_gateway_provider_tonpays_v2': 'درگاه پرداخت تون‌پیز نسخهٔ ۲',
   'web.payment_gateway_provider_telegram_stars': 'تلگرام استارز (⭐)',
   'web.payment_gateway_provider_nowpayments': 'درگاه ارز دیجیتال (NOWPayments)',
   'web.payment_gateway_provider_centralpay': 'درگاه CentralPay',

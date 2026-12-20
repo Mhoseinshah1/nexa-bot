@@ -240,6 +240,7 @@ describe('the provider catalogue', () => {
       'TONPAYS',
       'TELEGRAM_STARS',
       'TONPAYS_TELEGRAM',
+      'TONPAYS_V2',
       'NOWPAYMENTS',
       'CENTRALPAY',
       'TETRAPAY',
@@ -334,6 +335,19 @@ describe('the invoice-form descriptor fields (TonPays Telegram, audit §5.3)', (
         true,
         false,
       ],
+      TONPAYS_V2: [
+        'LINK',
+        false,
+        false,
+        true,
+        'GATEWAY_KEY',
+        true,
+        false,
+        false,
+        true,
+        false,
+        false,
+      ],
       // NOWPayments: a link, its coins-on-chain review, and the only signed webhook.
       NOWPAYMENTS: [
         'LINK',
@@ -370,21 +384,24 @@ describe('the invoice-form descriptor fields (TonPays Telegram, audit §5.3)', (
       CUSTOM: ['LINK', false, false, false, 'GATEWAY_KEY', false, false, false, true, false, false],
     });
     /*
-     * Round 10 C1: the three fields only the custom gateway sets — an operator-configured base
-     * URL, an inquiry by Nexa's own order id after a lost create, and webhooks verified against
-     * the route's ONE credential. Every other route keeps all three off.
+     * The custom bridge supplies its endpoint and uses its API key for webhooks.
+     * TonPays V2 also lets inquiry recover by Nexa's order id, with separate webhook credentials.
      */
     for (const provider of PAYMENT_GATEWAY_PROVIDERS) {
       const d = PAYMENT_GATEWAY_DESCRIPTORS[provider];
       const custom = provider === 'CUSTOM';
       expect([d.operatorEndpoint, d.inquiresByOrderId, d.webhookSignedByCredential]).toEqual([
         custom,
-        custom,
+        custom || provider === 'TONPAYS_V2',
         custom,
       ]);
     }
     // Only the routes that review may carry the review columns: the list generates the CHECK.
-    expect([...PROVIDER_REVIEW_GATEWAY_PROVIDERS]).toEqual(['TONPAYS_TELEGRAM', 'NOWPAYMENTS']);
+    expect([...PROVIDER_REVIEW_GATEWAY_PROVIDERS]).toEqual([
+      'TONPAYS_TELEGRAM',
+      'TONPAYS_V2',
+      'NOWPAYMENTS',
+    ]);
     // Its own key, through the same credential store, never the website route's.
     expect(PAYMENT_GATEWAY_DESCRIPTORS.TONPAYS_TELEGRAM).toMatchObject({
       settlesVia: 'GATEWAY',

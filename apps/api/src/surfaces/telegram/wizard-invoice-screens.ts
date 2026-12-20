@@ -1,5 +1,4 @@
 import {
-  PAYMENT_GATEWAY_DESCRIPTORS,
   type ActorContext,
   type Clock,
   type BotInstanceId,
@@ -22,7 +21,10 @@ import {
   type OrderScreenWait,
 } from '../../modules/commerce/messaging/application/order-screen-answer.js';
 import type { TelegramMessageStateService } from '../../modules/commerce/messaging/application/telegram-message-state.js';
-import type { GatewayInvoiceRecord } from '../../modules/commerce/payments/application/gateway-invoice-ports.js';
+import {
+  gatewayInvoiceHasCardTransfer,
+  type GatewayInvoiceRecord,
+} from '../../modules/commerce/payments/application/gateway-invoice-ports.js';
 import type { GatewayCardFacts } from '../../modules/commerce/payments/application/gateway-payment.service.js';
 import type { PaymentRecord } from '../../modules/commerce/payments/application/ports.js';
 import type { CustomerContactReader } from '../../modules/commerce/provisioning/application/ports.js';
@@ -216,10 +218,12 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
      * card, a receipt sent, a review opened — so its INVOICE replaces a showing INVOICE too:
      * the payment message is edited in place rather than left stale.
      */
-    const cardTransfer =
-      PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].invoiceForm === 'CARD_TRANSFER';
+    const refreshShowingInvoice =
+      gatewayInvoiceHasCardTransfer(invoice) || invoice.provider === 'TONPAYS_V2';
     const invoiceSteps: readonly TelegramWizardStep[] =
-      step === 'INVOICE' && !cardTransfer ? ['INVOICE_PENDING'] : ['INVOICE_PENDING', 'INVOICE'];
+      step === 'INVOICE' && !refreshShowingInvoice
+        ? ['INVOICE_PENDING']
+        : ['INVOICE_PENDING', 'INVOICE'];
     // An immediate refresh can die after advancing the wizard but before editing Telegram.
     // The durable notification can repeat that edit on the same message after restart.
     // Process NOTICE first so this pass never picks up a wizard it just advanced.
@@ -234,6 +238,12 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
         step,
       );
       for (const wizard of moved) {
+        if (
+          invoice.provider === 'TONPAYS_V2' &&
+          invoice.botInstanceId !== null &&
+          wizard.botInstanceId !== invoice.botInstanceId
+        )
+          continue;
         const edited = await editSent(
           this.deps.messenger,
           scope,

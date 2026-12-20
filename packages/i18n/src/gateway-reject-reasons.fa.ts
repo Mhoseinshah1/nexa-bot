@@ -29,3 +29,20 @@ export function rejectReasonFa(reason: string): string {
   ];
   return known ?? reason;
 }
+
+const TONPAYS_V2_REJECT_REASONS_FA: Readonly<Record<string, string>> = {
+  receipt_amount_mismatch: 'مبلغ رسید با مبلغ فاکتور مطابقت ندارد.',
+  duplicate_receipt: 'این رسید قبلاً استفاده شده است.',
+  amount_not_received: 'مبلغ واریزی به حساب مقصد نرسیده است.',
+  fake_receipt: 'رسید ارسالی تأیید نشد.',
+  invalid_receipt: 'فایل ارسالی رسید معتبری نیست.',
+  destination_mismatch: 'واریز به کارت اعلام‌شده در فاکتور انجام نشده است.',
+  other: 'پرداخت پس از بررسی تأیید نشد.',
+};
+
+/** Localize only the documented V2 reasons. Provider prose is not displayed. */
+export function tonPaysV2RejectReasonFa(reason: string): string | null {
+  return Object.hasOwn(TONPAYS_V2_REJECT_REASONS_FA, reason)
+    ? (TONPAYS_V2_REJECT_REASONS_FA[reason] ?? null)
+    : null;
+}

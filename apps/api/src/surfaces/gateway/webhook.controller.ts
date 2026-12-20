@@ -31,6 +31,7 @@ import {
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { GATEWAY_WEBHOOK_PATH_PREFIX } from '../../modules/commerce/payments/application/gateway-payment.service.js';
+import { TONPAYS_V2_CALLBACK_SEGMENT } from '../../modules/commerce/payments/application/tonpays-v2-callback-ingress.js';
 import { rawBodyOf } from './raw-body.js';
 
 /**
@@ -223,6 +224,8 @@ export class GatewayWebhookController {
 
 /** The provider an URL segment names, if it is an EXTERNAL route of the closed catalogue. */
 function externalProviderOf(segment: string): PaymentGatewayProvider | null {
+  // TonPays V2 has a dedicated signed inbox and requires the provider account in its URL.
+  if (segment === TONPAYS_V2_CALLBACK_SEGMENT) return null;
   const found = PAYMENT_GATEWAY_PROVIDERS.find((provider) => provider.toLowerCase() === segment);
   if (found === undefined) return null;
   // A browser-return route (CentralPay) documents no webhook: there is nothing to receive.
