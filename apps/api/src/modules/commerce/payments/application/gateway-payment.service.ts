@@ -2322,6 +2322,19 @@ export class GatewayPaymentService {
        * it — then nothing can be asked before it anyway, and the late poll takes over.
        */
       const scheduled = retry !== null && expiresAt !== null && retry >= expiresAt ? null : retry;
+      // One late recheck after a provider throttled the read requested by a signed approval.
+      // The persisted backoff distinguishes the recheck from the first refusal, including
+      // across restarts. A callback still authorizes no payment without a successful inquiry.
+      const signedApprovalRetryAt =
+        postDeadline &&
+        invoice.creationState === 'CREATED' &&
+        invoice.outcome === null &&
+        signedApproval !== null &&
+        invoice.inquiryNotBefore == null &&
+        outcome.kind === 'RATE_LIMITED' &&
+        outcome.notSent !== true
+          ? notBefore
+          : null;
       /*
        * Codex on #277 (#269): an approval already recorded on this row whose decision never
        * committed is asked again so that its decision can be made — and past the deadline
@@ -2344,7 +2357,7 @@ export class GatewayPaymentService {
               ? new Date(
                   Math.max(at.getTime() + RECORDED_OUTCOME_RETRY_MS, notBefore?.getTime() ?? 0),
                 )
-              : lateNextAllowed;
+              : (signedApprovalRetryAt ?? lateNextAllowed);
       const kept = await this.deps.uow.run(scope, (tx) =>
         this.deps.invoices.recordInquiry(
           scope,
@@ -2366,6 +2379,10 @@ export class GatewayPaymentService {
             ...(notBefore === null ? {} : { notBefore }),
             rateLimited: outcome.kind === 'RATE_LIMITED',
             claimedUntil: leaseUntil,
+            ...(tonPaysV2 === undefined
+              ? {}
+              : { tonPaysV2WebhookCountAtClaim: invoice.webhookCount }),
+            ...(signedApprovalRetryAt === null ? {} : { retryKnownTonPaysV2Approval: true }),
             ...(invoice.provider === 'TETRAPAY' ? { tetraPayReadStartedAt: sentAt } : {}),
           },
           at,
@@ -2389,7 +2406,7 @@ export class GatewayPaymentService {
         nextInquiryAt === null &&
         tonPaysV2 !== undefined &&
         invoice.outcome === null &&
-        invoice.providerStatus === 'approved'
+        (invoice.providerStatus === 'approved' || signedApproval !== null)
       ) {
         await this.deps.uow.run(scope, (tx) =>
           this.recordTonPaysV2UnverifiedLateApproval(scope, invoice.paymentId, tx),
@@ -2544,39 +2561,57 @@ export class GatewayPaymentService {
           recoveredInvoiceId = outcome.invoiceId;
         }
       }
-      const needsLateApprovalEvidence =
-        postDeadline &&
+      const needsApprovalEvidence =
         verdict === 'OPEN' &&
         tonPaysV2 !== undefined &&
         outcome.tonPaysV2?.status === 'approved' &&
         invoice.providerUserId !== null;
       let matchedRecoveredApproval = false;
-      let recoveredMerchantFeeAmount: bigint | null = null;
-      if (needsLateApprovalEvidence && recoveredInvoiceId !== null) {
+      let verifiedMerchantFeeAmount: bigint | null = null;
+      const boundInvoiceId = recoveredInvoiceId ?? invoice.providerInvoiceId;
+      const boundFinalAmount =
+        recoveredInvoiceId === null ? invoice.finalAmount : outcome.finalAmount;
+      if (
+        needsApprovalEvidence &&
+        boundInvoiceId !== null &&
+        boundFinalAmount !== null &&
+        ((recoveredInvoiceId !== null && postDeadline) ||
+          (recoveredInvoiceId === null &&
+            invoice.creationState === 'CREATED' &&
+            signedApproval === null))
+      ) {
+        // A callback can be committed and scheduled by a replica while the GET is in flight.
+        // Read it under the inquiry's row lock before replacing that callback's schedule.
         const approval = await this.deps.tonPaysV2Inbox?.findApproved(
           scope,
           {
             providerAccountId: tonPaysV2.accountId,
             orderId: invoice.providerOrderId,
-            invoiceId: recoveredInvoiceId,
+            invoiceId: boundInvoiceId,
           },
           tx,
         );
-        matchedRecoveredApproval =
-          approval != null &&
-          tonPaysV2InvoiceVerdict(
+        if (approval != null) {
+          // An OPEN approved observation already passed the adapter's identity and fee
+          // checks. This combines that observation with the freshly read, signed witness.
+          const verified = tonPaysV2InvoiceVerdict(
             {
-              invoiceId: recoveredInvoiceId,
+              invoiceId: boundInvoiceId,
               orderId: invoice.providerOrderId,
               payer: invoice.providerUserId,
               requestAmount: invoice.sentAmount,
-              finalAmount: outcome.finalAmount,
+              finalAmount: boundFinalAmount,
             },
             outcome.tonPaysV2,
             tonPaysV2ApprovedObservation(approval),
-          ) === 'APPROVED';
-        if (matchedRecoveredApproval && approval != null) {
-          recoveredMerchantFeeAmount = approval.merchantFeeAmount;
+          );
+          if (verified === 'APPROVED') verifiedMerchantFeeAmount = approval.merchantFeeAmount;
+          if (recoveredInvoiceId !== null) {
+            matchedRecoveredApproval = verified === 'APPROVED';
+          } else {
+            verdict = verified;
+            if (verdict === 'MISMATCH') mismatchReason = 'TONPAYS_V2_EVIDENCE_MISMATCH';
+          }
         }
       }
       await this.deps.invoices.recordInquiry(
@@ -2586,13 +2621,14 @@ export class GatewayPaymentService {
           status: tonPaysV2 !== undefined && verdict === 'MISMATCH' ? null : outcome.status,
           // A bound recovered invoice with both witnesses is paid for review; the first
           // recovery pass still cannot settle or credit it.
-          paid: matchedRecoveredApproval
-            ? true
-            : verdict === 'APPROVED'
-              ? outcome.paid
-              : outcome.paid === null
-                ? null
-                : false,
+          paid:
+            verifiedMerchantFeeAmount !== null
+              ? true
+              : verdict === 'APPROVED'
+                ? outcome.paid
+                : outcome.paid === null
+                  ? null
+                  : false,
           requestAmount: outcome.requestAmount,
           finalAmount: outcome.finalAmount,
           errorCode: null,
@@ -2649,10 +2685,13 @@ export class GatewayPaymentService {
                 tonPaysV2: {
                   ...outcome.tonPaysV2,
                   merchantFeeAmount:
-                    recoveredMerchantFeeAmount ?? outcome.tonPaysV2.merchantFeeAmount,
+                    verifiedMerchantFeeAmount ?? outcome.tonPaysV2.merchantFeeAmount,
                 },
               }),
           ...(invoice.provider === 'TETRAPAY' ? { tetraPayReadStartedAt: sentAt } : {}),
+          ...(tonPaysV2 === undefined || verdict !== 'OPEN'
+            ? {}
+            : { tonPaysV2WebhookCountAtClaim: invoice.webhookCount }),
           // Unfenced: the claim was checked and locked at the top of this transaction.
         },
         at,
@@ -2670,7 +2709,12 @@ export class GatewayPaymentService {
           at,
           tx,
         );
-      } else if (needsLateApprovalEvidence && !matchedRecoveredApproval) {
+      } else if (
+        postDeadline &&
+        needsApprovalEvidence &&
+        verdict === 'OPEN' &&
+        !matchedRecoveredApproval
+      ) {
         await this.recordTonPaysV2UnverifiedLateApproval(scope, invoice.paymentId, tx);
       }
       const observedCard = outcome.tonPaysV2Payable?.card;

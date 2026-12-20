@@ -706,6 +706,7 @@ export interface GatewayInvoiceRecord {
   readonly rowFailures: number;
   readonly inquiryAttempts: number;
   readonly nextInquiryAt: Date | null;
+  readonly inquiryNotBefore?: Date | null;
   readonly postDeadlineInquiries: number;
   readonly webhookStatusHint: string | null;
   readonly lastWebhookAt: Date | null;
@@ -1133,6 +1134,9 @@ export interface GatewayInvoiceRepository {
       readonly errorCode: string | null;
       /** A decision reserved during this TetraPay call still needs a later verify. */
       readonly tetraPayReadStartedAt?: Date;
+      /** Preserve a V2 callback scheduled after this inquiry's claim when the read stays open. */
+      readonly tonPaysV2WebhookCountAtClaim?: number;
+      readonly retryKnownTonPaysV2Approval?: true;
       readonly adoptInvoiceId: string | null;
       readonly nextInquiryAt: Date | null;
       readonly postDeadline: boolean;

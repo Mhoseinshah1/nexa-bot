@@ -56,7 +56,7 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
   'payments.gateway_late_completion':
     'درگاه پرداختی را گزارش کرد که دیگر قابل تسویه نیست؛ بررسی دستی لازم است.',
   'payments.tonpays_v2_late_approval_unverified':
-    'استعلام TonPays V2 تأیید دیرهنگامی بدون اعلان امضاشدهٔ منطبق گزارش کرد. بررسی دستی لازم است.',
+    'برای تأیید دیرهنگام TonPays V2، اعلان امضاشده و استعلام منطبق لازم است. بررسی دستی انجام دهید.',
   'payments.gateway_misconfigured':
     'درگاه پرداخت پیکربندی این نصب را نپذیرفت و روش پرداخت برای مشتری در دسترس نیست.',
   'payments.gateway_receipt_unknown': 'پاسخ درگاه به بارگذاری رسید گم شد؛ دوباره بارگذاری نمی‌شود.',

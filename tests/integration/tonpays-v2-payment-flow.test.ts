@@ -16,6 +16,7 @@ import {
   GATEWAY_LATE_COMPLETION_CODE,
   TONPAYS_V2_LATE_APPROVAL_UNVERIFIED_CODE,
 } from '../../apps/api/src/modules/commerce/payments/application/gateway-payment.service';
+import { POST_DEADLINE_INQUIRY_MAX } from '../../apps/api/src/modules/commerce/payments/domain/tonpays';
 import {
   adminActorFor,
   createAdmin,
@@ -59,7 +60,7 @@ function actor(reference: string): ActorContext {
 
 class SyntheticTonPays {
   firstCreate: 'SUCCESS' | 'NO_RESPONSE' | 'DUPLICATE' = 'SUCCESS';
-  lookupResult: 'VISIBLE' | 'NO_RESPONSE' | 'NOT_FOUND' = 'VISIBLE';
+  lookupResult: 'VISIBLE' | 'NO_RESPONSE' | 'NOT_FOUND' | 'RATE_LIMITED' = 'VISIBLE';
   activeKey = API_KEY;
   replacementKeyReads = 0;
   status: InvoiceStatus = 'pending';
@@ -69,6 +70,7 @@ class SyntheticTonPays {
   refundPosts = 0;
   createdAt = '';
   inquiryOverride: { payer?: string; amount?: number; currency?: string } = {};
+  beforeInquiryResponse: (() => Promise<void>) | null = null;
   readonly posts: CreateBody[] = [];
   readonly inquiries: string[] = [];
   readonly unexpectedRequests: string[] = [];
@@ -84,6 +86,7 @@ class SyntheticTonPays {
     this.refundRegistered = false;
     this.refundPosts = 0;
     this.inquiryOverride = {};
+    this.beforeInquiryResponse = null;
     this.posts.length = 0;
     this.inquiries.length = 0;
     this.unexpectedRequests.length = 0;
@@ -160,10 +163,20 @@ class SyntheticTonPays {
         if (this.lookupResult === 'NOT_FOUND') {
           return Response.json({ success: false, code: 'not_found', data: null }, { status: 404 });
         }
-        return Response.json({
+        if (this.lookupResult === 'RATE_LIMITED') {
+          return Response.json(
+            { success: false, code: 'rate_limited', data: null },
+            { status: 429, headers: { 'Retry-After': '120' } },
+          );
+        }
+        const response = Response.json({
           success: true,
           data: { ...this.invoice(), ...this.inquiryOverride },
         });
+        const beforeResponse = this.beforeInquiryResponse;
+        this.beforeInquiryResponse = null;
+        await beforeResponse?.();
+        return response;
       }
     }
     return this.unexpected(parsed.pathname);
@@ -775,6 +788,132 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
     ]);
     expect(provider.posts).toHaveLength(1);
   });
+
+  it.each(['approved', 'pending'] as const)(
+    'honors signed approval scheduled during the last bounded GET returning %s',
+    async (status) => {
+      const { payment } = await topup();
+      await runPass();
+      expect((await openedInvoice(payment.id)).invoice).toMatchObject({
+        creationState: 'CREATED',
+        providerInvoiceId: INVOICE_ID,
+        finalAmount: BigInt(PAYABLE),
+      });
+      const deadline = payment.expiresAt;
+      if (deadline === null) throw new Error('Expected the top-up to have a deadline.');
+      now = new Date(deadline.getTime() + MINUTE_MS);
+      await context.container.paymentExpirySweep.runOnce(tenantA);
+      await context.container.database.db.execute(sql`
+        UPDATE gateway_invoices
+        SET next_inquiry_at = ${now.toISOString()}::timestamptz,
+            post_deadline_inquiries = ${POST_DEADLINE_INQUIRY_MAX - 1}
+        WHERE tenant_id = ${tenantA.tenantId} AND payment_id = ${payment.id}`);
+
+      provider.status = status;
+      let entered!: () => void;
+      const getterEntered = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      let release!: () => void;
+      const releaseResponse = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      provider.beforeInquiryResponse = async () => {
+        entered();
+        await releaseResponse;
+      };
+      const firstPass = runPass();
+      try {
+        await Promise.race([
+          getterEntered,
+          firstPass.then(() => {
+            throw new Error('Expected the authenticated GET to remain in flight.');
+          }),
+        ]);
+        now = new Date(now.getTime() + 1_000);
+        expect(await signAndDeliver('approved', 'approval-during-inquiry')).toBe('STORED');
+        expect((await runPass()).inquired).toBe(0);
+        expect((await openedInvoice(payment.id)).invoice?.lastWebhookDeliveryId).toBe(
+          'approval-during-inquiry',
+        );
+      } finally {
+        release();
+        await firstPass;
+      }
+
+      if (status === 'pending') {
+        expect((await firstPass).lateCompletions).toBe(0);
+        expect((await openedInvoice(payment.id)).invoice).toMatchObject({
+          postDeadlineInquiries: POST_DEADLINE_INQUIRY_MAX,
+          nextInquiryAt: expect.any(Date),
+          providerPaid: false,
+        });
+        provider.status = 'approved';
+        expect((await runPass()).lateCompletions).toBe(1);
+      } else {
+        expect((await firstPass).lateCompletions).toBe(1);
+      }
+      expect((await openedInvoice(payment.id)).invoice).toMatchObject({
+        providerPaid: true,
+        tonPaysV2MerchantFee: 1000n,
+        outcome: 'LATE_COMPLETION',
+        nextInquiryAt: null,
+      });
+      expect(await walletEntries(payment.id)).toEqual([]);
+    },
+  );
+
+  it.each(['VISIBLE', 'RATE_LIMITED'] as const)(
+    'honors one late Retry-After for an already-known signed approval when the next GET is %s',
+    async (nextResult) => {
+      const { payment } = await topup();
+      await runPass();
+      const deadline = payment.expiresAt;
+      if (deadline === null) throw new Error('Expected the top-up to have a deadline.');
+      now = new Date(deadline.getTime() + MINUTE_MS);
+      await context.container.paymentExpirySweep.runOnce(tenantA);
+      await context.container.database.db.execute(sql`
+        UPDATE gateway_invoices
+        SET post_deadline_inquiries = ${POST_DEADLINE_INQUIRY_MAX}
+        WHERE tenant_id = ${tenantA.tenantId} AND payment_id = ${payment.id}`);
+      provider.status = 'approved';
+      provider.lookupResult = 'RATE_LIMITED';
+      expect(await signAndDeliver('approved', 'approved-before-late-rate-limit')).toBe('STORED');
+
+      const firstPass = await runPass();
+      expect(firstPass.inquired).toBe(1);
+      expect(firstPass.lateCompletions).toBe(0);
+      const retryAt = new Date(now.getTime() + 120_000);
+      const pending = (await openedInvoice(payment.id)).invoice;
+      expect(pending?.providerPaid).not.toBe(true);
+      expect(pending).toMatchObject({
+        lastInquiryErrorCode: 'rate_limited',
+        nextInquiryAt: retryAt,
+        postDeadlineInquiries: POST_DEADLINE_INQUIRY_MAX,
+      });
+
+      now = new Date(retryAt.getTime() - 1_000);
+      expect((await runPass()).inquired).toBe(0);
+      now = retryAt;
+      provider.lookupResult = nextResult;
+      const retry = await runPass();
+      expect(retry.inquired).toBe(1);
+      const completed = nextResult === 'VISIBLE';
+      expect(retry.lateCompletions).toBe(completed ? 1 : 0);
+      const result = (await openedInvoice(payment.id)).invoice;
+      expect(result?.nextInquiryAt).toBeNull();
+      expect(result?.outcome).toBe(completed ? 'LATE_COMPLETION' : null);
+      expect(result?.providerPaid === true).toBe(completed);
+      const warnings = await context.container.database.db.execute(sql`
+        SELECT id FROM operational_events WHERE tenant_id = ${tenantA.tenantId}
+        AND context->>'paymentId' = ${payment.id}
+        AND code = ${TONPAYS_V2_LATE_APPROVAL_UNVERIFIED_CODE}`);
+      expect(warnings.rows).toHaveLength(completed ? 0 : 1);
+      goForward(5);
+      expect((await runPass()).inquired).toBe(0);
+      expect(await walletEntries(payment.id)).toEqual([]);
+    },
+  );
 
   it.each(['MATCHED', 'MISSING', 'DIFFERENT_PAID_AMOUNT'] as const)(
     'reviews late recovery of a lost create with %s signed approval without paying out',

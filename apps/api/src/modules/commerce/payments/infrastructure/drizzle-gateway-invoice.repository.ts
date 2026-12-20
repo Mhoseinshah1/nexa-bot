@@ -181,6 +181,7 @@ function toRecord(row: Row): GatewayInvoiceRecord {
     rowFailures: row.rowFailures,
     inquiryAttempts: row.inquiryAttempts,
     nextInquiryAt: row.nextInquiryAt,
+    ...(row.provider === 'TONPAYS_V2' ? { inquiryNotBefore: row.inquiryNotBefore } : {}),
     postDeadlineInquiries: row.postDeadlineInquiries,
     webhookStatusHint: row.webhookStatusHint,
     lastWebhookAt: row.lastWebhookAt,
@@ -1344,6 +1345,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly tonPaysV2?: TonPaysV2InvoiceObservation;
       readonly errorCode: string | null;
       readonly tetraPayReadStartedAt?: Date;
+      readonly tonPaysV2WebhookCountAtClaim?: number;
+      readonly retryKnownTonPaysV2Approval?: true;
       readonly adoptInvoiceId: string | null;
       readonly nextInquiryAt: Date | null;
       readonly postDeadline: boolean;
@@ -1362,6 +1365,24 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       result.tetraPayReadStartedAt === undefined
         ? null
         : sql`${gatewayInvoices.reconcileInquiryRequestedAt} > ${result.tetraPayReadStartedAt}::timestamptz`;
+    const pendingTonPaysV2Callback =
+      result.retryKnownTonPaysV2Approval === true
+        ? sql`true`
+        : result.tonPaysV2WebhookCountAtClaim === undefined
+          ? null
+          : sql`${gatewayInvoices.webhookCount} > ${result.tonPaysV2WebhookCountAtClaim}`;
+    const nextInquiryAt =
+      pendingTonPaysV2Callback !== null
+        ? sql`CASE WHEN ${pendingTonPaysV2Callback} THEN GREATEST(
+            LEAST(${gatewayInvoices.nextInquiryAt}, ${result.nextInquiryAt}::timestamptz),
+            ${result.notBefore ?? null}::timestamptz
+          ) ELSE ${result.nextInquiryAt}::timestamptz END`
+        : pendingDecisionRead === null
+          ? result.nextInquiryAt
+          : sql`CASE WHEN ${pendingDecisionRead} THEN GREATEST(
+            LEAST(${gatewayInvoices.reconcileInquiryRequestedAt}, ${result.nextInquiryAt}::timestamptz),
+            ${result.notBefore ?? null}::timestamptz
+          ) ELSE ${result.nextInquiryAt}::timestamptz END`;
 
     const rows = await this.exec(tx)
       .update(gatewayInvoices)
@@ -1427,7 +1448,13 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
           : {}),
         // The provider's backoff: set by a rate-limited answer, cleared by any other.
         inquiryNotBefore: result.notBefore ?? null,
-        lastInquiryAt: now,
+        // A newly scheduled V2 callback needs its own read, including at the post-deadline
+        // cap where a callback is identified by its arrival after the last inquiry.
+        lastInquiryAt:
+          pendingTonPaysV2Callback === null
+            ? now
+            : sql`CASE WHEN ${pendingTonPaysV2Callback} THEN ${gatewayInvoices.lastInquiryAt}
+                ELSE ${now.toISOString()}::timestamptz END`,
         lastInquiryErrorCode: result.errorCode,
         inquiryAttempts: sql`${gatewayInvoices.inquiryAttempts} + 1`,
         // Round 11 A8: a rate-limited inquiry asked nothing, so it spends none of the
@@ -1435,13 +1462,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         ...(result.postDeadline && result.rateLimited !== true
           ? { postDeadlineInquiries: sql`${gatewayInvoices.postDeadlineInquiries} + 1` }
           : {}),
-        nextInquiryAt:
-          pendingDecisionRead === null
-            ? result.nextInquiryAt
-            : sql`CASE WHEN ${pendingDecisionRead} THEN GREATEST(
-            LEAST(${gatewayInvoices.reconcileInquiryRequestedAt}, ${result.nextInquiryAt}::timestamptz),
-            ${result.notBefore ?? null}::timestamptz
-          ) ELSE ${result.nextInquiryAt}::timestamptz END`,
+        nextInquiryAt,
         inquiryClaimedUntil: null,
         // An operator's request is answered by the inquiry it let through.
         ...(result.rateLimited === true
