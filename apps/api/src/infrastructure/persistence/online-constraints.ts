@@ -30,6 +30,7 @@ const constraints = [
   ['gateway_invoices', 'gateway_invoices_conversion_policy_check'],
   ['gateway_invoices', 'gateway_invoices_stars_snapshot_check'],
   ['gateway_invoices', 'gateway_invoices_digital_policy_check'],
+  ['customer_notifications', 'customer_notifications_kind_check'],
 ] as const;
 
 /** Validate after the migration commits and releases its stronger DDL locks. */

@@ -8,6 +8,7 @@ import {
   TELEGRAM_STARS_CHECKOUT_HOLD_MS,
   TELEGRAM_STARS_CURRENCY,
   type ActorContext,
+  type BotInstanceId,
   type AuditWriter,
   type Clock,
   type CorrelationId,
@@ -17,9 +18,11 @@ import {
   type SalesChannel,
   type TenantContext,
   type UnitOfWork,
+  type UserId,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
+import type { CustomerNotifier } from '../../messaging/application/customer-notifier.js';
 import type { DigitalCheckoutOrder } from '../../digital-orders/application/digital-order-confirm.service.js';
 import type { DigitalOrderStock } from '../../digital-order-stock/ports.js';
 import type { DigitalFulfillmentService } from '../../digital-fulfillment/application/digital-fulfillment.service.js';
@@ -114,6 +117,7 @@ interface DigitalStarsDeps {
   fulfillment: Pick<DigitalFulfillmentService, 'settle'>;
   audit: AuditWriter;
   outbox: Pick<OutboxWriter, 'write'>;
+  notifier: Pick<CustomerNotifier, 'notifyThrough'>;
   ids: IdGenerator;
   clock: Clock;
   uow: UnitOfWork<TransactionScope>;
@@ -334,11 +338,7 @@ export class DigitalStarsLifecycle {
     const refusal = starsPreCheckoutRefusal(this.facts(rows, invoice, botInstanceId, update, now));
     if (refusal !== null) return { refusal };
     const until = new Date(now.getTime() + TELEGRAM_STARS_CHECKOUT_HOLD_MS);
-    if (
-      order.expiresAt === null ||
-      order.expiresAt < until ||
-      (payment.checkoutHeldUntil !== null && payment.checkoutHeldUntil > now)
-    ) {
+    if (order.expiresAt === null || order.expiresAt < until || payment.checkoutHeldUntil !== null) {
       return { refusal: 'DIGITAL_CHECKOUT_CLOSED' };
     }
     if (
@@ -519,6 +519,16 @@ export class DigitalStarsLifecycle {
       )
         return 'ERROR';
       const now = this.deps.clock.now();
+      // The eligibility counters describe completed purchases *before* this one.
+      // Keep that check on the locked transaction, before moving the payment.
+      const requireRefund =
+        current.providerChargeAt == null ||
+        payment.expiresAt === null ||
+        current.providerChargeAt >= payment.expiresAt ||
+        current.digitalPolicyVersion !== CHANNEL_PAYMENT_POLICY.version ||
+        line === undefined ||
+        buyer === undefined ||
+        !(await this.eligible(scope, order, line, buyer, payment.customerId, now, tx));
       await this.deps.repository.settle(scope, current.paymentId, order.id, now, tx);
       const fulfillment = await this.deps.fulfillment.settle(
         scope,
@@ -528,17 +538,21 @@ export class DigitalStarsLifecycle {
           customerId: payment.customerId,
           now,
           sellableThrough: new Date(now.getTime() + TELEGRAM_STARS_CHECKOUT_HOLD_MS),
-          requireRefund:
-            current.providerChargeAt == null ||
-            payment.expiresAt === null ||
-            current.providerChargeAt >= payment.expiresAt ||
-            current.digitalPolicyVersion !== CHANNEL_PAYMENT_POLICY.version ||
-            line === undefined ||
-            buyer === undefined ||
-            !(await this.eligible(scope, order, line, buyer, payment.customerId, now, tx)),
+          requireRefund,
         },
         tx,
       );
+      if (fulfillment === 'DELIVERED' && line !== undefined) {
+        await this.deps.notifier.notifyThrough(
+          scope,
+          payment.customerId as UserId,
+          line.botInstanceId as BotInstanceId,
+          'DIGITAL_ORDER_DELIVERED',
+          order.id,
+          now,
+          tx,
+        );
+      }
       if (!(await this.deps.invoices.recordOutcome(scope, current.paymentId, 'SETTLED', now, tx))) {
         throw new Error('Locked digital invoice outcome was already written.');
       }

@@ -561,7 +561,12 @@ export class StarsPaymentService {
       const payment =
         digital == null
           ? await this.deps.payments.findByIdForUpdate(scope, found.paymentId as PaymentId, tx)
-          : { id: found.paymentId, state: digital.paymentState, orderId: digital.orderId };
+          : {
+              id: found.paymentId,
+              state: digital.paymentState,
+              orderId: digital.orderId,
+              customerId: digital.customerId,
+            };
       if (payment === null) {
         await alert('UNMATCHED', {});
         return 'UNMATCHED';

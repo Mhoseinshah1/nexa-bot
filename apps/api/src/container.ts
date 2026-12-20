@@ -4381,6 +4381,7 @@ export function createContainer(
     fulfillment: digitalFulfillment,
     audit,
     outbox,
+    notifier: customerNotifier,
     ids,
     clock,
     uow,

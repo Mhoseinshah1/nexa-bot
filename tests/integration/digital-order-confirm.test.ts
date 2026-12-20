@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import {
   CHANNEL_PAYMENT_POLICY,
+  TELEGRAM_STARS_CHECKOUT_HOLD_MS,
   VIRTUAL_SERVICES_FLAG,
   type ActorContext,
   type BotInstanceId,
   type CorrelationId,
   type DigitalFormField,
 } from '@nexa/contracts';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   DigitalOrderConfirmService,
   digitalTermsTextHash,
@@ -352,7 +353,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
         pendingLifetimeMinutes: 15,
         receiptRequired: false,
         activateAfterPayments: 0,
-        deactivateAfterPayments: 0,
+        deactivateAfterPayments: 1,
         activateAfterAccountDays: 0,
       },
     });
@@ -449,6 +450,35 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
       Math.floor(container.clock.now().getTime() / 1000),
     ] as const;
     expect(held).toEqual({ held: true });
+
+    const afterShortHold = new Date(
+      container.clock.now().getTime() + TELEGRAM_STARS_CHECKOUT_HOLD_MS + 1_000,
+    );
+    expect(afterShortHold.getTime()).toBeLessThan(Date.parse(confirmed.expiresAt));
+    const clock = vi.spyOn(container.clock, 'now').mockReturnValue(afterShortHold);
+    try {
+      world.telegram.failNext('answerPreCheckoutQuery', { kind: 'ok_without_applying' });
+      expect(
+        (
+          await webhook({
+            pre_checkout_query: {
+              id: 'synthetic-second-checkout-after-hold',
+              from,
+              currency: 'XTR',
+              total_amount: total,
+              invoice_payload: payload,
+            },
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        world.telegram.calls.filter((one) => one.method === 'answerPreCheckoutQuery').at(-1)?.body[
+          'ok'
+        ],
+      ).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
     await expect(
       container.digitalOrderCancellation.cancel(
         scope,
@@ -478,9 +508,24 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
       });
       expect(response.statusCode).toBe(200);
     }
+    const notice = () =>
+      db.execute(sql`
+      select state, bot_instance_id, next_attempt_at > now() as delayed
+      from customer_notifications
+      where tenant_id = ${tenantId} and subject_id = ${confirmed.orderId}
+        and kind = 'DIGITAL_ORDER_DELIVERED'
+    `);
+    expect((await notice()).rows).toMatchObject([
+      { state: 'PENDING', bot_instance_id: owner.botId },
+    ]);
+    world.telegram.failNext('sendMessage', { kind: 'rate_limit', retryAfter: 30 });
+    await container.customerNotificationLoop.tick();
+    expect((await notice()).rows).toEqual([
+      { state: 'PENDING', bot_instance_id: owner.botId, delayed: true },
+    ]);
     const delivered = await db.execute(sql`
       select o.state as order_state, p.state as payment_state, s.state as stock_state,
-        a.item_id, count(d.allocation_id)::int as deliveries,
+        a.id as allocation_id, a.item_id, count(d.allocation_id)::int as deliveries,
         (select count(*)::int from services where order_id = o.id) as vpn_services
       from orders o
       join payments p on p.order_id = o.id and p.tenant_id = o.tenant_id
@@ -489,17 +534,41 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
       join dp_inventory_items s on s.id = a.item_id and s.tenant_id = a.tenant_id
       left join dp_inventory_deliveries d on d.allocation_id = a.id and d.tenant_id = a.tenant_id
       where o.tenant_id = ${tenantId} and o.id = ${confirmed.orderId}
-      group by o.id, p.state, s.state, a.item_id
+      group by o.id, p.state, s.state, a.id, a.item_id
     `);
     expect(delivered.rows).toEqual([
       {
         order_state: 'PAID',
         payment_state: 'CONFIRMED',
         stock_state: 'ALLOCATED',
+        allocation_id: expect.any(String),
         item_id: stockId,
         deliveries: 1,
         vpn_services: 0,
       },
     ]);
+    const [entitlement] = delivered.rows;
+    const allocationId = entitlement?.['allocation_id'];
+    if (typeof allocationId !== 'string')
+      throw new Error('Missing delivered synthetic allocation.');
+    const customer = await container.customers.get(scope, owner.ownerActor, owner.customerId);
+    const revealContext = {
+      scope,
+      botInstanceId: owner.botId as BotInstanceId,
+      sessionId: 'synthetic',
+      customer,
+    };
+    const first = await container.digitalInventory.reveal(revealContext, actor, {
+      orderId: confirmed.orderId,
+      allocationId,
+      requestKey: randomUUID(),
+    });
+    const retry = await container.digitalInventory.reveal(revealContext, actor, {
+      orderId: confirmed.orderId,
+      allocationId,
+      requestKey: randomUUID(),
+    });
+    expect(first.code.length).toBeGreaterThan(0);
+    expect(retry).toEqual(first);
   }, 30_000);
 });
