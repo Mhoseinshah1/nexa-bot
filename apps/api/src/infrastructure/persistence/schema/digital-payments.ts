@@ -4,6 +4,8 @@ import {
   CUSTOMER_FEE_BASIS_POINTS_MIN,
   DIGITAL_PAYMENT_METHODS,
   DIGITAL_REFUND_ATTEMPT_STATES,
+  PAYMENT_GATEWAY_ROLLOUT_AUDIENCES,
+  type PaymentGatewayRolloutAudience,
 } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import {
@@ -41,6 +43,11 @@ export const paymentGatewayDomainSettings = pgTable(
     provider: text('provider').notNull(),
     businessDomain: text('business_domain').notNull().default('DIGITAL'),
     enabled: boolean('enabled').notNull().default(false),
+    /** A legacy binary sees a pilot as disabled and refuses new orders. */
+    rolloutAudience: text('rollout_audience')
+      .$type<PaymentGatewayRolloutAudience>()
+      .notNull()
+      .default('ALL'),
     minAmount: bigint('min_amount', { mode: 'bigint' })
       .notNull()
       .default(sql`0`),
@@ -65,6 +72,14 @@ export const paymentGatewayDomainSettings = pgTable(
       columns: [table.tenantId, table.provider, table.businessDomain],
     }),
     check('payment_gateway_domain_settings_domain_check', sql`business_domain = 'DIGITAL'`),
+    check(
+      'payment_gateway_domain_settings_rollout_audience_check',
+      enumCheck('rollout_audience', PAYMENT_GATEWAY_ROLLOUT_AUDIENCES),
+    ),
+    check(
+      'payment_gateway_domain_settings_pilot_enabled_check',
+      sql`rollout_audience <> 'AUTHORIZED_ADMINS' OR enabled = false`,
+    ),
     check(
       'payment_gateway_domain_settings_provider_check',
       enumCheck('provider', DIGITAL_PAYMENT_METHODS),

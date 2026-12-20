@@ -620,13 +620,18 @@ import {
   DrizzlePaymentGatewayRepository,
 } from './modules/commerce/payments/infrastructure/drizzle-payment-gateway.repository.js';
 import { PaymentAccountService } from './modules/commerce/payments/application/payment-account.service.js';
-import { PaymentGatewayService } from './modules/commerce/payments/application/payment-gateway.service.js';
+import {
+  PAYMENT_GATEWAY_EDIT_PERMISSION,
+  PaymentGatewayService,
+} from './modules/commerce/payments/application/payment-gateway.service.js';
 import {
   DIGITAL_RESERVATION_MINUTES_SETTING,
   TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS,
   VIRTUAL_SERVICES_FLAG,
   type Money,
+  type PermissionKey,
   type SalesChannel,
+  type UserId,
 } from '@nexa/contracts';
 import { DigitalOrderConfirmService } from './modules/commerce/digital-orders/application/digital-order-confirm.service.js';
 import { DrizzleDigitalOrderConfirmRepository } from './modules/commerce/digital-orders/infrastructure/drizzle-digital-order-confirm.repository.js';
@@ -637,7 +642,10 @@ import { DigitalOrderCancellationService } from './modules/commerce/payments/app
 import { DigitalStarsLifecycle } from './modules/commerce/payments/application/digital-stars-lifecycle.js';
 import { DrizzleDigitalStarsRepository } from './modules/commerce/payments/infrastructure/drizzle-digital-stars.repository.js';
 import { evaluateDigitalRoute } from './modules/commerce/payments/domain/digital-payment-routes.js';
-import { DigitalPaymentsService } from './modules/commerce/payments/application/digital-payments.service.js';
+import {
+  DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION,
+  DigitalPaymentsService,
+} from './modules/commerce/payments/application/digital-payments.service.js';
 import { DrizzleDigitalPaymentsRepository } from './modules/commerce/payments/infrastructure/drizzle-digital-payments.repository.js';
 import type { PaymentGatewayRepository } from './modules/commerce/payments/application/gateway-ports.js';
 import { DrizzleSupportFaqRepository } from './modules/control/support/infrastructure/drizzle-support-faq.repository.js';
@@ -4357,6 +4365,23 @@ export function createContainer(
     ids,
   });
 
+  const isAuthorizedGatewayPilotAdmin = async (
+    scope: TenantContext,
+    customerId: UserId,
+    permission: PermissionKey,
+    tx?: unknown,
+  ): Promise<boolean> => {
+    const buyer = await customerRepository.findById(scope, customerId, tx);
+    if (buyer?.status !== 'ACTIVE') return false;
+    const admin = await telegramAdmins.resolve(
+      scope,
+      buyer.telegramUserId,
+      newCorrelationId(ids.uuid()),
+      tx,
+    );
+    return admin?.permissions.has(permission) === true;
+  };
+
   const digitalRouteRepository = new DrizzleDigitalPaymentsRepository(database.db);
   const digitalPayments = new DigitalPaymentsService({
     repository: digitalRouteRepository,
@@ -4379,20 +4404,21 @@ export function createContainer(
   );
   const digitalCheckoutEnabled = (scope: TenantContext, tx: TransactionScope) =>
     featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx);
-  const digitalStarsEligible = async (
+  const eligibleDigitalStarsSettings = async (
     scope: TenantContext,
     channel: SalesChannel,
     facts: { amount: Money; accountAgeDays: number; confirmedPayments: number },
     tx: TransactionScope,
+    options?: { readonly issuedAttempt: boolean },
   ) => {
     await digitalRouteRepository.lockSettings(scope, 'TELEGRAM_STARS', tx);
     const settings = await digitalRouteRepository.readSettings(scope, 'TELEGRAM_STARS', tx);
-    return (
-      settings !== null &&
-      settings.customerFeeBps === 0 &&
-      !settings.receiptRequired &&
-      evaluateDigitalRoute('TELEGRAM_STARS', settings, channel, facts).eligible
-    );
+    if (settings === null || settings.customerFeeBps !== 0 || settings.receiptRequired) {
+      return null;
+    }
+    return evaluateDigitalRoute('TELEGRAM_STARS', settings, channel, facts, options).eligible
+      ? settings
+      : null;
   };
   const digitalStars = new DigitalStarsLifecycle({
     repository: new DrizzleDigitalStarsRepository(),
@@ -4406,7 +4432,9 @@ export function createContainer(
     clock,
     uow,
     enabled: digitalCheckoutEnabled,
-    eligible: digitalStarsEligible,
+    eligible: async (scope, channel, facts, tx) =>
+      (await eligibleDigitalStarsSettings(scope, channel, facts, tx, { issuedAttempt: true })) !==
+      null,
   });
   const digitalOrderConfirm = new DigitalOrderConfirmService({
     repository: new DrizzleDigitalOrderConfirmRepository(),
@@ -4434,7 +4462,19 @@ export function createContainer(
       return { minutes: setting.value, marginMs: TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS };
     },
     reserve: (scope, claim, tx) => digitalStock.reserve(scope, claim, tx),
-    starsEligible: digitalStarsEligible,
+    starsEligible: async (scope, channel, facts, tx) => {
+      const settings = await eligibleDigitalStarsSettings(scope, channel, facts, tx);
+      if (settings === null) return false;
+      return (
+        settings.rolloutAudience !== 'AUTHORIZED_ADMINS' ||
+        (await isAuthorizedGatewayPilotAdmin(
+          scope,
+          facts.customerId,
+          DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION,
+          tx,
+        ))
+      );
+    },
     openAttempt: (scope, order, tx) => digitalStars.open(scope, order, tx),
   });
 
@@ -4453,6 +4493,8 @@ export function createContainer(
   const paymentGatewayService = new PaymentGatewayService({
     repository: paymentGatewayRepository,
     audience: new DrizzleGatewayAudienceReader(database.db),
+    isAuthorizedPilotAdmin: (scope, customerId, tx) =>
+      isAuthorizedGatewayPilotAdmin(scope, customerId, PAYMENT_GATEWAY_EDIT_PERMISSION, tx),
     guard,
     uow,
     audit,

@@ -1,0 +1,3 @@
+ALTER TABLE "payment_gateway_domain_settings" ADD COLUMN "rollout_audience" text DEFAULT 'ALL' NOT NULL;--> statement-breakpoint
+ALTER TABLE "payment_gateway_domain_settings" ADD CONSTRAINT "payment_gateway_domain_settings_rollout_audience_check" CHECK (rollout_audience IN ('ALL', 'AUTHORIZED_ADMINS'));--> statement-breakpoint
+ALTER TABLE "payment_gateway_domain_settings" ADD CONSTRAINT "payment_gateway_domain_settings_pilot_enabled_check" CHECK (rollout_audience <> 'AUTHORIZED_ADMINS' OR enabled = false);

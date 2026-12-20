@@ -884,13 +884,41 @@ describe('the enable refusal names the missing piece', () => {
         },
       ]);
       renderPage(<PaymentGatewaysPage provider={provider} denied={false} mayEdit />);
-      fireEvent.click(await screen.findByRole('button', { name: 'فعال کردن' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'فعال کردن برای عموم' }));
       expect(
         await screen.findByText(/این درگاه روشن نشد: کلید API آن ثبت نشده است/u),
       ).toBeInTheDocument();
       expect(screen.queryByText('درگاه پرداخت اکنون در دسترس نیست.')).toBeNull();
     });
   }
+
+  it('offers the pilot independently from public availability and labels it once active', async () => {
+    let pilotEnabled = false;
+    const disabled = route('TETRAPAY');
+    const pilot = { ...disabled, status: 'ACTIVE', rolloutAudience: 'AUTHORIZED_ADMINS' };
+    const api = stubApi([
+      {
+        url: '/payment-gateways',
+        get body() {
+          return { gateways: [pilotEnabled ? pilot : disabled] };
+        },
+      },
+      {
+        url: '/payment-gateways/TETRAPAY/status',
+        method: 'POST',
+        get body() {
+          pilotEnabled = true;
+          return { gateway: pilot };
+        },
+      },
+    ]);
+    renderPage(<PaymentGatewaysPage provider="TETRAPAY" denied={false} mayEdit />);
+    fireEvent.click(await screen.findByRole('button', { name: 'فعال کردن فقط برای مدیران مجاز' }));
+    expect(await screen.findByText('آزمایشی، فقط مدیران مجاز')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'فعال کردن برای عموم' })).toBeEnabled();
+    const post = api.calls.find((call) => call.url.endsWith('/TETRAPAY/status'));
+    expect(post?.body).toMatchObject({ status: 'ACTIVE', rolloutAudience: 'AUTHORIZED_ADMINS' });
+  });
 
   it('each other gap has its own sentence; an unknown reason keeps the generic one', async () => {
     const { gatewayEnableRefusalText } = await import('../../apps/web/src/error-text');

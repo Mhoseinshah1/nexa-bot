@@ -148,6 +148,7 @@ export interface DigitalOrderConfirmDeps extends AuthorizedMutationDeps {
     scope: TenantContext,
     channel: DigitalCheckoutChannel,
     facts: {
+      customerId: UserId;
       amount: Money;
       accountAgeDays: number;
       confirmedPayments: number;
@@ -308,6 +309,7 @@ export class DigitalOrderConfirmService {
               scope,
               channel,
               {
+                customerId: customerId as UserId,
                 amount: total,
                 accountAgeDays: Math.max(
                   0,

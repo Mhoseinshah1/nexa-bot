@@ -11,7 +11,10 @@ export const WEB_FA_PAYMENTS_2 = {
     'اختیاری. در صورت خالی بودن، نام پیش‌فرض همین نسخه به مشتری نشان داده می‌شود.',
   'web.payment_gateway_name_default': 'نام پیش‌فرض',
   'web.payment_gateway_state': 'وضعیت',
-  'web.payment_gateway_active': 'فعال',
+  'web.payment_gateway_active_public': 'فعال برای کاربران واجد شرایط',
+  'web.payment_gateway_pilot': 'آزمایشی، فقط مدیران مجاز',
+  'web.payment_gateway_pilot_hint':
+    'فقط مدیران همین مجموعه که اجازهٔ ویرایش درگاه‌ها دارند می‌توانند با حساب خود این روش را انتخاب کنند. پرداخت در این حالت می‌تواند واقعی باشد.',
   'web.payment_gateway_disabled': 'غیرفعال',
   'web.payment_gateway_min': 'حداقل مبلغ',
   'web.payment_gateway_max': 'حداکثر مبلغ',
@@ -53,7 +56,8 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.payment_gateway_updated': 'آخرین تغییر',
   'web.payment_gateway_edit': 'ویرایش',
   'web.payment_gateway_col_actions': 'عملیات',
-  'web.payment_gateway_enable': 'فعال کردن',
+  'web.payment_gateway_enable_public': 'فعال کردن برای عموم',
+  'web.payment_gateway_enable_pilot': 'فعال کردن فقط برای مدیران مجاز',
   'web.payment_gateway_disable': 'غیرفعال کردن',
   'web.payment_gateway_editing': 'ویرایش روش پرداخت',
   // The two things an operator cannot see from the form.

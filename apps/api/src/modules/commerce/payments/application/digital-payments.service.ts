@@ -66,6 +66,8 @@ interface DigitalPaymentDeps extends AuthorizedMutationDeps {
   readonly outbox: Pick<OutboxWriter, 'write'>;
 }
 
+export const DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION = 'digital.payment_settings.edit';
+
 export class DigitalPaymentsService {
   constructor(private readonly deps: DigitalPaymentDeps) {}
 
@@ -105,7 +107,7 @@ export class DigitalPaymentsService {
     actor: ActorContext,
     request: unknown,
   ): Promise<UpdateDigitalRouteResponse> {
-    const permission = 'digital.payment_settings.edit';
+    const permission = DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION;
     const action = 'digital_payment.settings.configure';
     const entityType = 'PaymentGatewayDomainSettings';
     try {
@@ -153,12 +155,20 @@ export class DigitalPaymentsService {
         }
 
         const before = await repository.readSettings(scope, provider, tx);
-        const changed = before === null || hashRequest(before) !== hashRequest(settings);
+        const { rolloutAudience, ...requested } = settings;
+        // A legacy settings edit can disable the route, but cannot publish an existing pilot.
+        const pilot =
+          requested.enabled && (rolloutAudience ?? before?.rolloutAudience) === 'AUTHORIZED_ADMINS';
+        const next: DigitalRouteSettings = {
+          ...requested,
+          ...(pilot ? { rolloutAudience: 'AUTHORIZED_ADMINS' } : {}),
+        };
+        const changed = before === null || hashRequest(before) !== hashRequest(next);
         if (changed) {
-          await repository.writeSettings(scope, provider, settings, clock.now(), tx);
+          await repository.writeSettings(scope, provider, next, clock.now(), tx);
           const latePaymentPolicy = DIGITAL_ADAPTER_CAPABILITIES[provider].latePaymentPolicy;
           const from = before === null ? null : { ...before, latePaymentPolicy };
-          const to = { ...settings, latePaymentPolicy };
+          const to = { ...next, latePaymentPolicy };
           await audit.record(
             scope,
             actor,

@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   RESELLER_API_PREFIX,
+  RESELLER_PANEL_ROUTES,
   RESELLER_SESSION_COOKIE_NAME,
   money,
   type ActorContext,
@@ -213,6 +214,74 @@ describe('the reseller web panel on a hosted tenant (PR-4)', () => {
     });
     expect(await resolveAppearance(tenantA)).toEqual(primary);
     expect(await resolveAppearance({ ...hosted, botInstanceId: botId })).toEqual(reseller);
+  });
+
+  it('removes a pilot route from the reseller web quote and declines direct selection', async () => {
+    const issued = await api.container.resellerWeb.access.issueLink(
+      hosted,
+      systemActor('pilot-session'),
+      {
+        customerId: reseller,
+        botInstanceId: botId,
+      },
+    );
+    if (issued.kind !== 'ISSUED') throw new Error('Expected a reseller login link');
+    const token = /#token=(.+)$/u.exec(issued.url)?.[1];
+    const origin = `https://${DOMAIN}`;
+    const opened = await inject({
+      method: 'POST',
+      url: `${RESELLER_API_PREFIX}/auth/exchange`,
+      headers: { host: DOMAIN, origin },
+      payload: { token },
+    });
+    expect(opened.statusCode, opened.body).toBe(200);
+    const session = new RegExp(`${RESELLER_SESSION_COOKIE_NAME}=([^;]+)`).exec(
+      String(opened.headers['set-cookie']),
+    )?.[1];
+    if (session === undefined) throw new Error('Expected a reseller session cookie');
+
+    const provider = 'TONPAYS';
+    await api.container.paymentGateways.setCredential(hosted, hostedAdmin, {
+      idempotencyKey: randomUUID(),
+      provider,
+      apiKey: 'fixture-only-not-a-real-key',
+    });
+    await api.container.paymentGateways.setStatus(hosted, hostedAdmin, {
+      idempotencyKey: randomUUID(),
+      provider,
+      status: 'ACTIVE',
+    });
+    const amount = { amountMinor: '250000', currency: 'IRT' };
+    const callTopup = (route: string, payload: Record<string, unknown>) =>
+      inject({
+        method: 'POST',
+        url: `${RESELLER_API_PREFIX}${route}`,
+        headers: {
+          host: DOMAIN,
+          origin,
+          cookie: `${RESELLER_SESSION_COOKIE_NAME}=${session}`,
+          'idempotency-key': randomUUID(),
+        },
+        payload,
+      });
+    const methods = async () => {
+      const quote = await callTopup(RESELLER_PANEL_ROUTES.walletTopupQuote, { amount });
+      expect(quote.statusCode, quote.body).toBe(200);
+      return (quote.json() as { routes: { provider: string }[] }).routes.map(
+        (route) => route.provider,
+      );
+    };
+    expect(await methods()).toContain(provider);
+    await api.container.paymentGateways.setStatus(hosted, hostedAdmin, {
+      idempotencyKey: randomUUID(),
+      provider,
+      status: 'ACTIVE',
+      rolloutAudience: 'AUTHORIZED_ADMINS',
+    });
+    expect(await methods()).not.toContain(provider);
+    const denied = await callTopup(RESELLER_PANEL_ROUTES.walletTopup, { amount, provider });
+    expect(denied.statusCode, denied.body).toBe(409);
+    expect(denied.body).toContain('miniapp.route_unavailable');
   });
 
   it('issues the link for the hosted domain, opens a session only there, and RLS hides it from the installation', async () => {
