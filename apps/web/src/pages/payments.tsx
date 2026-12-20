@@ -152,6 +152,7 @@ const CONVERSION_POLICY_LABELS: Readonly<Record<GatewayConversionPolicy, WebKey>
   SAME_UNIT: 'web.fx_policy_same_unit',
   FIXED_RATE: 'web.fx_policy_fixed_rate',
   CENTRAL_FX: 'web.fx_policy_central_fx',
+  FIXED_STARS: 'web.fx_policy_fixed_stars',
 };
 
 const REFUND_STATE_LABELS: Readonly<Record<RefundState, WebKey>> = {

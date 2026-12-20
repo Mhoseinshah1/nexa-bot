@@ -2983,6 +2983,34 @@
       "when": 1797796665404,
       "tag": "0425_lucky_wheel_wait_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 426,
+      "version": "7",
+      "when": 1797803322609,
+      "tag": "0426_pr7_digital_order_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 427,
+      "version": "7",
+      "when": 1797803346226,
+      "tag": "0427_pr7_verified_stars_charge_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 428,
+      "version": "7",
+      "when": 1797803377201,
+      "tag": "0428_pr7_digital_invoice_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 429,
+      "version": "7",
+      "when": 1797803409866,
+      "tag": "0429_pr7_digital_delivery_notice",
+      "breakpoints": true
     }
   ]
 }

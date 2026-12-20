@@ -92,6 +92,7 @@ import { GATEWAY_HELD_RETRY_MIN_MS } from './gateway-invoice-ports.js';
 import { GatewayProviderRequestLane } from './gateway-provider-request.lane.js';
 import type { PaymentRecord, PaymentRepository } from './ports.js';
 import type { GatewayConfirmation, PaymentService } from './payment.service.js';
+import type { DigitalStarsLifecycle } from './digital-stars-lifecycle.js';
 import {
   GATEWAY_CREATE_UNKNOWN_EVENT_CODE,
   paymentLinkConfigurationFailure,
@@ -417,7 +418,13 @@ export function gatewayCallbackUrl(
   return origin === null ? null : `${origin}${gatewayWebhookPath(provider, tenantId)}`;
 }
 
+type DigitalStarsRecovery = Pick<
+  DigitalStarsLifecycle,
+  'settleRecorded' | 'maySend' | 'domainFor' | 'failUnsent'
+>;
+
 export interface GatewayPaymentServiceDeps {
+  readonly digitalStars?: DigitalStarsRecovery;
   readonly tetraPay?: Pick<TetraPayRepository, 'settings' | 'recordDelivery'>;
   readonly invoices: GatewayInvoiceRepository;
   readonly payments: Pick<
@@ -1423,6 +1430,21 @@ export class GatewayPaymentService {
     const { invoice } = claimed;
     if (invoice.tetraPayEnvironment === 'SANDBOX') return 'LOST';
     const now = this.deps.clock.now();
+    const digital = claimed.paymentBusinessDomain === 'DIGITAL';
+    if (digital && invoice.provider !== 'TELEGRAM_STARS') return 'LOST';
+    if (
+      claimed.paymentBusinessDomain !== undefined &&
+      !digital &&
+      claimed.paymentBusinessDomain !== 'VPN'
+    )
+      return 'LOST';
+    const failPayment = async (input: { reasonCode: string; notifyCustomer: boolean }) => {
+      if (digital) {
+        await this.deps.digitalStars?.failUnsent(scope, invoice, actor);
+      } else {
+        await this.deps.payments.failGatewayPayment(scope, actor, invoice.paymentId, input);
+      }
+    };
 
     /*
      * A row whose send was stamped and never answered: a worker died mid-call, or its
@@ -1449,6 +1471,19 @@ export class GatewayPaymentService {
       now.getTime() >= claimed.paymentExpiresAt.getTime()
     ) {
       await this.endCreation(scope, actor, invoice, 'CREATE_FAILED', 'nexa.attempt_closed');
+      if (digital) await this.deps.digitalStars?.failUnsent(scope, invoice, actor);
+      return 'createFailed';
+    }
+
+    if (digital && (await this.deps.digitalStars?.maySend(scope, invoice)) !== true) {
+      await this.endCreation(
+        scope,
+        actor,
+        invoice,
+        'CREATE_FAILED',
+        'nexa.digital_checkout_closed',
+      );
+      await this.deps.digitalStars?.failUnsent(scope, invoice, actor);
       return 'createFailed';
     }
 
@@ -1456,7 +1491,7 @@ export class GatewayPaymentService {
     const apiKey = adapter === null ? null : await this.invoiceCredential(scope, invoice);
     if (adapter === null || apiKey === null) {
       await this.endCreation(scope, actor, invoice, 'CREATE_FAILED', 'nexa.credential_missing');
-      await this.deps.payments.failGatewayPayment(scope, actor, invoice.paymentId, {
+      await failPayment({
         reasonCode: `${invoice.provider.toLowerCase()}:nexa.credential_missing`,
         notifyCustomer: false,
       });
@@ -1565,8 +1600,10 @@ export class GatewayPaymentService {
         ? await this.tetraPayCreateOptions(scope)
         : undefined;
     const stampAt = this.deps.clock.now();
-    const stamped = await this.deps.uow.run(scope, (tx) =>
-      this.deps.invoices.markCreationSent(
+    const stamped = await this.deps.uow.run(scope, async (tx) => {
+      if (digital && (await this.deps.digitalStars?.maySend(scope, invoice, tx)) !== true)
+        return false;
+      return this.deps.invoices.markCreationSent(
         scope,
         invoice.paymentId,
         stampAt,
@@ -1575,8 +1612,8 @@ export class GatewayPaymentService {
           holdUntil: new Date(stampAt.getTime() + this.rowBoundMs() + this.leaseMs()),
         },
         tx,
-      ),
-    );
+      );
+    });
     if (!stamped) return 'LOST';
 
     const calledAt = this.deps.clock.now();
@@ -1686,13 +1723,14 @@ export class GatewayPaymentService {
             at,
             tx,
           );
-          await this.deps.paymentRecords.setExternalReference(
-            scope,
-            invoice.paymentId,
-            outcome.invoiceId,
-            at,
-            tx,
-          );
+          if (!digital)
+            await this.deps.paymentRecords.setExternalReference(
+              scope,
+              invoice.paymentId,
+              outcome.invoiceId,
+              at,
+              tx,
+            );
           await this.deps.audit.record(
             scope,
             actor,
@@ -1768,7 +1806,7 @@ export class GatewayPaymentService {
           return 'createDeferred';
         }
         await this.endCreation(scope, actor, invoice, 'CREATE_FAILED', outcome.code);
-        await this.deps.payments.failGatewayPayment(scope, actor, invoice.paymentId, {
+        await failPayment({
           reasonCode: `${invoice.provider.toLowerCase()}:${outcome.code}`,
           // The provider's capacity, not the customer's payment.
           notifyCustomer: false,
@@ -1813,7 +1851,7 @@ export class GatewayPaymentService {
           outcome.code,
           outcome.providerInvoiceId ?? null,
         );
-        await this.deps.payments.failGatewayPayment(scope, actor, invoice.paymentId, {
+        await failPayment({
           reasonCode: `${invoice.provider.toLowerCase()}:${outcome.code}`,
           // A buyer who already holds an invoice is shown THAT invoice on the edited screen.
           notifyCustomer: !outcome.configuration && !isBuyerConflictCode(outcome.code),
@@ -1869,7 +1907,11 @@ export class GatewayPaymentService {
     | 'LOST'
   > {
     const { invoice } = claimed;
-    if (invoice.tetraPayEnvironment === 'SANDBOX') return 'LOST';
+    if (
+      invoice.tetraPayEnvironment === 'SANDBOX' ||
+      (claimed.paymentBusinessDomain === 'DIGITAL' && invoice.provider !== 'TELEGRAM_STARS')
+    )
+      return 'LOST';
     const now = this.deps.clock.now();
     const invoiceId = invoice.providerInvoiceId ?? invoice.hintedInvoiceId;
     /*
@@ -3065,6 +3107,12 @@ export class GatewayPaymentService {
     // FIX10 R1: another replica took the row; it settles it, not this pass.
     if (!kept) return 'LOST';
     if (!recorded) return 'OPEN';
+    if (invoice.provider === 'TELEGRAM_STARS') {
+      const domain = await this.deps.digitalStars?.domainFor(scope, invoice.paymentId);
+      if (domain === 'DIGITAL')
+        return (await this.deps.digitalStars?.settleRecorded(scope, invoice)) ?? 'ERROR';
+      if (domain !== undefined && domain !== 'VPN') return 'ERROR';
+    }
     // A recorded payment carries no provider reference, so it is never held here.
     const settled = await this.settleApproved(
       scope,
@@ -3092,6 +3140,12 @@ export class GatewayPaymentService {
     paymentId: PaymentId,
   ): Promise<'SETTLED' | 'LATE' | 'CREDITED' | 'ERROR' | 'NOT_RECORDED'> {
     const invoice = await this.deps.invoices.findByPayment(scope, paymentId);
+    if (invoice?.provider === 'TELEGRAM_STARS') {
+      const domain = await this.deps.digitalStars?.domainFor(scope, paymentId);
+      if (domain === 'DIGITAL')
+        return (await this.deps.digitalStars?.settleRecorded(scope, invoice)) ?? 'ERROR';
+      if (domain !== undefined && domain !== 'VPN') return 'NOT_RECORDED';
+    }
     const payment = await this.deps.paymentRecords.findById(scope, paymentId);
     if (
       invoice === null ||
