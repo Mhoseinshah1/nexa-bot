@@ -2955,6 +2955,27 @@
       "when": 1797743502467,
       "tag": "0421_r1_digital_payment_permission_grant",
       "breakpoints": true
+    },
+    {
+      "idx": 422,
+      "version": "7",
+      "when": 1797755503238,
+      "tag": "0422_pr7_digital_order_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 423,
+      "version": "7",
+      "when": 1797755713326,
+      "tag": "0423_pr7_verified_stars_charge_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 424,
+      "version": "7",
+      "when": 1797755815325,
+      "tag": "0424_pr7_digital_invoice_policy",
+      "breakpoints": true
     }
   ]
 }

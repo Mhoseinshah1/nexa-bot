@@ -284,6 +284,15 @@ export const FEATURE_PRESENTATION: Readonly<Record<FeatureFlagKey, FeaturePresen
     confirmEnable: null,
   },
   // PR-5 §5.8: off hides the reseller panel's «پیشرفت تا سطح بعد» card; it never changed a tier.
+  virtual_services: {
+    title: 'web.feature_virtual_services_title',
+    summary: 'web.feature_virtual_services_summary',
+    category: 'sales',
+    where: ['bot', 'miniapp'],
+    offEffect: 'web.feature_virtual_services_off_effect',
+    disableEffect: null,
+    confirmEnable: null,
+  },
   reseller_tier_progress: {
     title: 'web.feature_reseller_tier_progress_title',
     summary: 'web.feature_reseller_tier_progress_summary',

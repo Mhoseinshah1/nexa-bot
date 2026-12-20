@@ -588,6 +588,8 @@ export interface GatewayInvoiceRecord {
    * `telegram_payment_charge_id`). Written once, unique per tenant and provider.
    */
   readonly providerChargeId: string | null;
+  readonly providerChargeAt?: Date | null;
+  readonly digitalPolicyVersion?: number | null;
   readonly requestAmount: bigint | null;
   readonly finalAmount: bigint | null;
   readonly tetraPay?: TetraPayEvidence | null;
@@ -664,6 +666,7 @@ export interface ClaimedGatewayInvoice {
   readonly invoice: GatewayInvoiceRecord;
   readonly customerId: string;
   readonly paymentState: string;
+  readonly paymentBusinessDomain?: string;
   readonly paymentExpiresAt: Date | null;
   /** The provider review deadline, read beside `expires_at` (§9.6.3 d). */
   readonly paymentReviewUntil: Date | null;
@@ -687,6 +690,7 @@ export interface GatewayInvoiceRepository {
       readonly sentAmount: bigint;
       readonly conversionRateMinor: bigint | null;
       readonly conversionPolicy: GatewayConversionPolicy;
+      readonly digitalPolicyVersion?: number;
       readonly fx: GatewayInvoiceFxSnapshot | null;
       readonly botInstanceId: string | null;
       /** A `numericIdentity` route's customer number as sent; null for every other route. */
@@ -781,7 +785,12 @@ export interface GatewayInvoiceRepository {
   recordCharge(
     scope: TenantContext,
     paymentId: PaymentId,
-    charge: { readonly chargeId: string; readonly status: string; readonly dueAt: Date },
+    charge: {
+      readonly chargeId: string;
+      readonly status: string;
+      readonly dueAt: Date;
+      readonly providerChargeAt?: Date;
+    },
     now: Date,
     tx: unknown,
   ): Promise<boolean>;

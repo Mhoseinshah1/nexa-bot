@@ -27,6 +27,9 @@ const constraints = [
   ['payments', 'payments_business_domain_check'],
   ['payments', 'payments_digital_order_required_check'],
   ['payments', 'payments_order_business_domain_fk'],
+  ['gateway_invoices', 'gateway_invoices_conversion_policy_check'],
+  ['gateway_invoices', 'gateway_invoices_stars_snapshot_check'],
+  ['gateway_invoices', 'gateway_invoices_digital_policy_check'],
 ] as const;
 
 /** Validate after the migration commits and releases its stronger DDL locks. */

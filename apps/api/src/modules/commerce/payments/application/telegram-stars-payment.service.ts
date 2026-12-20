@@ -27,6 +27,7 @@ import {
   GATEWAY_IDENTITY_MISMATCH_CODE,
   type GatewayPaymentService,
 } from './gateway-payment.service.js';
+import type { DigitalStarsLifecycle } from './digital-stars-lifecycle.js';
 import type { PaymentRepository } from './ports.js';
 
 const PROVIDER = 'TELEGRAM_STARS' as const;
@@ -82,6 +83,7 @@ export interface StarsSuccessfulPaymentUpdate {
   readonly totalAmount: bigint;
   readonly payload: string;
   readonly chargeId: string;
+  readonly providerChargeAt?: Date;
 }
 
 /**
@@ -94,10 +96,12 @@ export interface StarsCheckoutAnswerer {
     botInstanceId: string,
     queryId: string,
     ok: boolean,
+    outOfStock?: boolean,
   ): Promise<boolean>;
 }
 
 export interface StarsPaymentServiceDeps {
+  readonly digital?: Pick<DigitalStarsLifecycle, 'preCheckout' | 'chargeIdentity' | 'domainFor'>;
   readonly invoices: Pick<
     GatewayInvoiceRepository,
     | 'findByProviderOrderId'
@@ -173,7 +177,11 @@ export class StarsPaymentService {
     if (refusal !== null) {
       this.deps.logger.info({ provider: PROVIDER, reason: refusal }, 'stars pre-checkout refused');
     }
-    await this.deps.answerer.answer(scope, botInstanceId, update.queryId, refusal === null);
+    if (refusal === 'DIGITAL_OUT_OF_STOCK') {
+      await this.deps.answerer.answer(scope, botInstanceId, update.queryId, false, true);
+    } else {
+      await this.deps.answerer.answer(scope, botInstanceId, update.queryId, refusal === null);
+    }
     return refusal === null;
   }
 
@@ -205,6 +213,20 @@ export class StarsPaymentService {
         if (invoice === null) return 'UNKNOWN_PAYLOAD';
         // A charge is already on it: this attempt has been paid, and a second one must not be.
         if (invoice.providerChargeId !== null) return 'ALREADY_PAID';
+        const domain = await this.deps.digital?.domainFor(scope, invoice.paymentId, tx);
+        if (domain === 'DIGITAL') {
+          const digital = await this.deps.digital?.preCheckout(
+            scope,
+            invoice,
+            botInstanceId,
+            update,
+            tx,
+          );
+          return digital === null || digital === undefined
+            ? 'UNKNOWN_DIGITAL_PAYMENT'
+            : digital.refusal;
+        }
+        if (domain !== undefined && domain !== 'VPN') return 'UNKNOWN_PAYMENT';
         const locked = await this.deps.payments.findByIdForUpdate(
           scope,
           invoice.paymentId as PaymentId,
@@ -280,6 +302,18 @@ export class StarsPaymentService {
         tx,
       );
       if (invoice === null) return { kind: 'UNKNOWN_PAYLOAD' };
+      const domain = await this.deps.digital?.domainFor(scope, invoice.paymentId, tx);
+      const digital =
+        domain === 'DIGITAL'
+          ? await this.deps.digital?.chargeIdentity(scope, invoice, botInstanceId, update, tx)
+          : null;
+      if (
+        (domain === 'DIGITAL' && digital == null) ||
+        (domain !== undefined && domain !== 'VPN' && domain !== 'DIGITAL')
+      ) {
+        return { kind: 'MISMATCH', invoice, reason: 'UNKNOWN_DIGITAL_PAYMENT' };
+      }
+      if (digital?.refusal != null) return { kind: 'MISMATCH', invoice, reason: digital.refusal };
       if (invoice.providerChargeId !== null) {
         // The same charge redelivered is a no-op; a DIFFERENT charge on a paid attempt is
         // a second payment for one attempt, and nothing settles it twice.
@@ -292,14 +326,25 @@ export class StarsPaymentService {
       ) {
         return { kind: 'CHARGE_REUSED' };
       }
-      const facts = await this.factsFor(scope, invoice, botInstanceId, update, tx);
-      const mismatch = facts === null ? 'UNKNOWN_PAYMENT' : starsIdentityMismatch(facts);
-      if (mismatch !== null) return { kind: 'MISMATCH', invoice, reason: mismatch };
+      if (digital == null) {
+        const facts = await this.factsFor(scope, invoice, botInstanceId, update, tx);
+        const mismatch = facts === null ? 'UNKNOWN_PAYMENT' : starsIdentityMismatch(facts);
+        if (mismatch !== null) return { kind: 'MISMATCH', invoice, reason: mismatch };
+      }
 
       await this.deps.invoices.recordCharge(
         scope,
         invoice.paymentId,
-        { chargeId: update.chargeId, status: 'successful_payment', dueAt: now },
+        {
+          chargeId: update.chargeId,
+          status: 'successful_payment',
+          dueAt: now,
+          ...(digital != null &&
+          update.providerChargeAt !== undefined &&
+          update.providerChargeAt <= now
+            ? { providerChargeAt: update.providerChargeAt }
+            : {}),
+        },
         now,
         tx,
       );
@@ -500,11 +545,23 @@ export class StarsPaymentService {
         await alert('UNMATCHED', {});
         return 'UNMATCHED';
       }
-      const payment = await this.deps.payments.findByIdForUpdate(
-        scope,
-        found.paymentId as PaymentId,
-        tx,
-      );
+      const domain = await this.deps.digital?.domainFor(scope, found.paymentId, tx);
+      const digital =
+        domain === 'DIGITAL'
+          ? await this.deps.digital?.chargeIdentity(scope, found, botInstanceId, update, tx)
+          : null;
+      if (
+        (domain === 'DIGITAL' && digital == null) ||
+        digital?.refusal != null ||
+        (domain !== undefined && domain !== 'VPN' && domain !== 'DIGITAL')
+      ) {
+        await alert('UNMATCHED', {});
+        return 'UNMATCHED';
+      }
+      const payment =
+        digital == null
+          ? await this.deps.payments.findByIdForUpdate(scope, found.paymentId as PaymentId, tx)
+          : { id: found.paymentId, state: digital.paymentState, orderId: digital.orderId };
       if (payment === null) {
         await alert('UNMATCHED', {});
         return 'UNMATCHED';

@@ -1,0 +1,424 @@
+import { z } from 'zod';
+import {
+  COMMERCE_ERROR_CODES,
+  MAX_MONEY_AMOUNT_MINOR,
+  PLATFORM_ERROR_CODES,
+  errors,
+  money,
+  type ActorContext,
+  type DigitalCatalogEntity,
+  type DigitalFormField,
+  type IdGenerator,
+  type IdempotencyStore,
+  type Money,
+  type SecretCipher,
+  type TenantContext,
+} from '@nexa/contracts';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import {
+  recordMutationDenial,
+  runAuthorizedMutation,
+  type AuthorizedMutationDeps,
+} from '../../../platform/access/application/authorized-mutation.js';
+import { PAYMENT_PLACE_PERMISSION } from '../../payments/application/payment.service.js';
+import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
+import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
+import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import { supportsDigitalCheckoutPlan } from '../../digital-fulfillment/domain/checkout-plan.js';
+import {
+  classifyInputs,
+  invalidOrder,
+  type CheckoutInput,
+} from '../domain/digital-checkout-input.js';
+
+const integer = z.number().int().min(1).max(2147483647);
+export const digitalOrderConfirmSchema = z.strictObject({
+  variantId: z.uuid(),
+  expectedRevision: integer,
+  quantity: z.number().int().min(1).max(100_000),
+  expectedForm: z.strictObject({ id: z.uuid(), version: integer }).nullable(),
+  termsTextHash: z.string().regex(/^[a-f0-9]{64}$/u),
+  inputs: z
+    .record(
+      z.string().regex(/^[a-z][a-z0-9_]{0,47}$/u),
+      z.union([z.string().max(1000), z.number(), z.boolean()]),
+    )
+    .refine((value) => Object.keys(value).length <= 30),
+  idempotencyKey: z.string().min(8).max(256),
+});
+
+export interface DigitalOrderConfirmation {
+  readonly orderId: string;
+  readonly lineId: string;
+  readonly paymentId: string;
+  readonly expiresAt: string;
+  readonly starsAmount: string;
+}
+
+export type DigitalCheckoutChannel = 'TELEGRAM_BOT' | 'TELEGRAM_MINIAPP';
+export type CheckoutVariant = Extract<DigitalCatalogEntity, { revision: number }>;
+
+export interface DigitalCheckoutOrder {
+  readonly orderId: string;
+  readonly lineId: string;
+  readonly botInstanceId: string;
+  readonly customerId: string;
+  readonly channel: DigitalCheckoutChannel;
+  readonly variant: CheckoutVariant;
+  readonly productTitle: string;
+  readonly quantity: number;
+  readonly unitPrice: Money;
+  readonly total: Money;
+  readonly starsAmount: bigint;
+  readonly fxSnapshot: Readonly<Record<string, unknown>> | null;
+  readonly termsTextHash: string;
+  readonly publicIdentifiers: Readonly<Record<string, CheckoutInput>>;
+  readonly privateInputs: ReturnType<SecretCipher['encrypt']> | null;
+  readonly createdAt: Date;
+  readonly expiresAt: Date;
+}
+
+export interface DigitalOrderConfirmRepository {
+  buyer(
+    scope: TenantContext,
+    customerId: string,
+    botInstanceId: string,
+    tx: TransactionScope,
+  ): Promise<{ readonly firstSeenAt: Date; readonly confirmedPayments: number } | null>;
+  variant(
+    scope: TenantContext,
+    id: string,
+    tx: TransactionScope,
+  ): Promise<{ readonly variant: CheckoutVariant; readonly productTitle: string } | null>;
+  form(
+    scope: TenantContext,
+    form: { id: string; version: number },
+    tx: TransactionScope,
+  ): Promise<readonly DigitalFormField[] | null>;
+  committedQuantity(
+    scope: TenantContext,
+    customerId: string,
+    variantId: string,
+    at: Date,
+    tx: TransactionScope,
+  ): Promise<number>;
+  insert(scope: TenantContext, order: DigitalCheckoutOrder, tx: TransactionScope): Promise<void>;
+}
+
+export interface DigitalOrderConfirmDeps extends AuthorizedMutationDeps {
+  readonly repository: DigitalOrderConfirmRepository;
+  readonly ids: IdGenerator;
+  readonly outbox: Pick<OutboxWriter, 'write'>;
+  readonly cipher: SecretCipher;
+  readonly idempotency: IdempotencyStore;
+  readonly scopeActivity: ScopeActivityReader;
+  readonly enabled: (scope: TenantContext, tx: TransactionScope) => Promise<boolean>;
+  readonly reservationPolicy: (
+    scope: TenantContext,
+    tx: TransactionScope,
+  ) => Promise<{ readonly minutes: number; readonly marginMs: number }>;
+  readonly reserve: (
+    scope: TenantContext,
+    claim: {
+      orderId: string;
+      lineId: string;
+      variantId: string;
+      quantity: number;
+      now: Date;
+      until: Date;
+      sellableThrough: Date;
+    },
+    tx: TransactionScope,
+  ) => Promise<boolean>;
+  readonly openAttempt: (
+    scope: TenantContext,
+    order: DigitalCheckoutOrder,
+    tx: TransactionScope,
+  ) => Promise<string>;
+  readonly starsEligible: (
+    scope: TenantContext,
+    channel: DigitalCheckoutChannel,
+    facts: {
+      amount: Money;
+      accountAgeDays: number;
+      confirmedPayments: number;
+    },
+    tx: TransactionScope,
+  ) => Promise<boolean>;
+  readonly quoteStars?: (
+    scope: TenantContext,
+    total: Money,
+    at: Date,
+    tx: TransactionScope,
+  ) => Promise<{
+    readonly starsAmount: bigint;
+    readonly fxSnapshot: Readonly<Record<string, unknown>>;
+  } | null>;
+}
+
+const action = 'digital_order.confirm';
+const denial = { action, entityType: 'Order', entityId: null };
+const dayMs = 86_400_000;
+const maxStars = BigInt(Number.MAX_SAFE_INTEGER); // Telegram's JSON invoice amount must be an exact integer.
+
+export function digitalTermsTextHash(terms: string): string {
+  return hashRequest(terms);
+}
+
+function conflict() {
+  return errors.conflict(
+    COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+    'Digital checkout terms or eligibility changed.',
+  );
+}
+
+class DeniedDigitalCheckout extends Error {}
+
+export class DigitalOrderConfirmService {
+  constructor(private readonly deps: DigitalOrderConfirmDeps) {}
+
+  async confirm(
+    scope: TenantContext,
+    actor: ActorContext,
+    customerId: string,
+    input: unknown,
+  ): Promise<DigitalOrderConfirmation> {
+    try {
+      if (
+        actor.type !== 'SYSTEM_JOB' ||
+        actor.id === null ||
+        scope.botInstanceId === null ||
+        (actor.surface !== 'TELEGRAM' && actor.surface !== 'MINI_APP') ||
+        !z.uuid().safeParse(customerId).success ||
+        !z.uuid().safeParse(scope.botInstanceId).success
+      ) {
+        throw new DeniedDigitalCheckout();
+      }
+      try {
+        await this.deps.guard.check(scope, actor, PAYMENT_PLACE_PERMISSION);
+      } catch (error) {
+        await recordMutationDenial(
+          this.deps,
+          scope,
+          actor,
+          PAYMENT_PLACE_PERMISSION,
+          denial,
+          error,
+        );
+        throw error;
+      }
+      // As in the existing Mini App checkout, the request adapter supplies the verified
+      // buyer ID and scoped bot while a trusted job principal holds maintenance.run.
+      const botInstanceId = scope.botInstanceId;
+      const namespace = actor.surface;
+      const channel = namespace === 'TELEGRAM' ? 'TELEGRAM_BOT' : 'TELEGRAM_MINIAPP';
+      return await runAuthorizedMutation(
+        this.deps,
+        scope,
+        actor,
+        PAYMENT_PLACE_PERMISSION,
+        denial,
+        async (tx) => {
+          const buyer = await this.deps.repository.buyer(scope, customerId, botInstanceId, tx);
+          if (buyer === null) throw new DeniedDigitalCheckout();
+          const parsed = digitalOrderConfirmSchema.safeParse(input);
+          if (!parsed.success) throw invalidOrder();
+          const { idempotencyKey, ...command } = parsed.data;
+          const key = `digital-order.confirm:${botInstanceId}:${customerId}:${idempotencyKey}`;
+          const requestHash = hashRequest(command);
+          const replay = await this.deps.idempotency.find<DigitalOrderConfirmation>(
+            scope,
+            namespace,
+            key,
+            requestHash,
+            tx,
+          );
+          if (replay !== null) return replay.result;
+          if (
+            !(await this.deps.scopeActivity.scopeIsActive(scope, tx)) ||
+            !(await this.deps.enabled(scope, tx))
+          )
+            throw conflict();
+
+          const selection = await this.deps.repository.variant(scope, command.variantId, tx);
+          if (selection === null) throw conflict();
+          const { variant, productTitle } = selection;
+          const { quantity } = command;
+          const termsTextHash = digitalTermsTextHash(variant.policy.termsFa);
+          if (
+            variant.status !== 'PUBLISHED' ||
+            !variant.publishable ||
+            variant.revision !== command.expectedRevision ||
+            !supportsDigitalCheckoutPlan(variant.fulfillmentPlan) ||
+            quantity < variant.minQuantity ||
+            quantity > variant.maxQuantity ||
+            termsTextHash !== command.termsTextHash ||
+            variant.form?.id !== command.expectedForm?.id ||
+            variant.form?.version !== command.expectedForm?.version
+          )
+            throw conflict();
+          const selectedForm = variant.form;
+          const fields =
+            selectedForm === null ? [] : await this.deps.repository.form(scope, selectedForm, tx);
+          if (fields === null) throw conflict();
+          const { publicIdentifiers, privateInputs } = classifyInputs(
+            fields,
+            command.inputs,
+            quantity,
+          );
+          const now = this.deps.clock.now();
+          const perCustomer = variant.purchaseLimits.perCustomer;
+          if (
+            perCustomer !== null &&
+            (await this.deps.repository.committedQuantity(scope, customerId, variant.id, now, tx)) +
+              quantity >
+              perCustomer
+          ) {
+            throw conflict();
+          }
+          const { startsAt, endsAt } = variant.availability;
+          if (
+            (startsAt !== null && now.getTime() < Date.parse(startsAt)) ||
+            (endsAt !== null && now.getTime() >= Date.parse(endsAt))
+          )
+            throw conflict();
+          const unitPrice = money(BigInt(variant.price.amountMinor), variant.price.currency);
+          const totalMinor = unitPrice.amountMinor * BigInt(quantity);
+          if (totalMinor <= 0n || totalMinor > MAX_MONEY_AMOUNT_MINOR) throw conflict();
+          const total = money(totalMinor, unitPrice.currency);
+          if (
+            !(await this.deps.starsEligible(
+              scope,
+              channel,
+              {
+                amount: total,
+                accountAgeDays: Math.max(
+                  0,
+                  Math.floor((now.getTime() - buyer.firstSeenAt.getTime()) / dayMs),
+                ),
+                confirmedPayments: buyer.confirmedPayments,
+              },
+              tx,
+            ))
+          )
+            throw conflict();
+          const quote =
+            variant.fixedStars === null
+              ? await this.deps.quoteStars?.(scope, total, now, tx)
+              : { starsAmount: BigInt(variant.fixedStars) * BigInt(quantity), fxSnapshot: null };
+          if (quote == null || quote.starsAmount <= 0n || quote.starsAmount > maxStars)
+            throw conflict();
+
+          const { minutes, marginMs } = await this.deps.reservationPolicy(scope, tx);
+          if (
+            !Number.isSafeInteger(minutes) ||
+            minutes < 1 ||
+            minutes > 1440 ||
+            !Number.isSafeInteger(marginMs) ||
+            marginMs < 0 ||
+            marginMs > dayMs
+          )
+            throw conflict();
+          const expiresAt = new Date(now.getTime() + minutes * 60_000);
+          const orderId = this.deps.ids.uuid();
+          const lineId = this.deps.ids.uuid();
+          const encrypted =
+            Object.keys(privateInputs).length === 0
+              ? null
+              : this.deps.cipher.encrypt(JSON.stringify(privateInputs), {
+                  purpose: 'digital_order.input',
+                  tenantId: scope.tenantId,
+                  entityId: lineId,
+                });
+          const order: DigitalCheckoutOrder = {
+            orderId,
+            lineId,
+            botInstanceId,
+            customerId,
+            channel,
+            variant,
+            productTitle,
+            quantity,
+            unitPrice,
+            total,
+            starsAmount: quote.starsAmount,
+            fxSnapshot: quote.fxSnapshot,
+            termsTextHash,
+            publicIdentifiers,
+            privateInputs: encrypted,
+            createdAt: now,
+            expiresAt,
+          };
+          await this.deps.repository.insert(scope, order, tx);
+          if (
+            !(await this.deps.reserve(
+              scope,
+              {
+                orderId,
+                lineId,
+                variantId: variant.id,
+                quantity,
+                now,
+                until: expiresAt,
+                sellableThrough: new Date(expiresAt.getTime() + marginMs),
+              },
+              tx,
+            ))
+          )
+            throw conflict();
+
+          const paymentId = await this.deps.openAttempt(scope, order, tx);
+          const result = {
+            orderId,
+            lineId,
+            paymentId,
+            expiresAt: expiresAt.toISOString(),
+            starsAmount: quote.starsAmount.toString(),
+          };
+          await this.deps.audit.record(
+            scope,
+            actor,
+            {
+              action,
+              entityType: 'Order',
+              entityId: orderId,
+              before: null,
+              after: {
+                state: 'AWAITING_PAYMENT',
+                businessDomain: 'DIGITAL',
+                customerId,
+                quantity,
+                variantId: variant.id,
+              },
+              result: 'SUCCESS',
+            },
+            tx,
+          );
+          await this.deps.outbox.write(tx, actor, {
+            eventType: 'DigitalOrderConfirmed',
+            aggregateType: 'Order',
+            aggregateId: orderId,
+            payload: { orderId },
+          });
+          await rememberOnce(this.deps.idempotency, scope, namespace, key, requestHash, result, tx);
+          return result;
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof DeniedDigitalCheckout)) throw error;
+      await this.deps.audit.record(scope, actor, {
+        action,
+        entityType: 'Order',
+        entityId: null,
+        before: null,
+        after: null,
+        result: 'DENIED',
+      });
+      throw errors.permissionDenied(
+        PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+        'Digital checkout is not authorized.',
+      );
+    }
+  }
+}

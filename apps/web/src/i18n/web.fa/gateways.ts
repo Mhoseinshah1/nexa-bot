@@ -112,6 +112,7 @@ export const WEB_FA_GATEWAYS = {
   'web.fx_policy_same_unit': 'همان واحد',
   'web.fx_policy_fixed_rate': 'نرخ ثابت',
   'web.fx_policy_central_fx': 'نرخ مرکزی',
+  'web.fx_policy_fixed_stars': 'قیمت ثابت استارز',
   // Package FX: the FX section of the payment routes page.
   'web.fx_section_title': 'نرخ ارز مرکزی (تتر)',
   'web.fx_section_hint':
