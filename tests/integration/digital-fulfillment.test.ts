@@ -178,11 +178,11 @@ describe('paid digital fulfillment', () => {
     await owner.db.transaction(async (tx) => {
       await tx.execute(sql`
         INSERT INTO gateway_invoices
-          (tenant_id, payment_id, provider, provider_order_id, creation_state, outcome,
+          (tenant_id, payment_id, provider, provider_order_id, creation_state, outcome, outcome_at,
            bot_instance_id, provider_charge_id, provider_charge_at, provider_unit, sent_amount,
            conversion_policy, digital_policy_version)
         VALUES (${scope.tenantId}, ${paymentId}, 'TELEGRAM_STARS', ${paymentId}, 'CREATE_UNKNOWN',
-          'SETTLED', ${scope.botInstanceId}, ${chargeId}, ${now.toISOString()}, 'XTR', 40, 'FIXED_STARS', 1)`);
+          'SETTLED', ${now.toISOString()}, ${scope.botInstanceId}, ${chargeId}, ${now.toISOString()}, 'XTR', 40, 'FIXED_STARS', 1)`);
       await tx.execute(sql`
         INSERT INTO refunds (tenant_id, id, order_id, payment_id, customer_id, amount, currency, channel, state, reason)
         VALUES (${scope.tenantId}, ${refundId}, ${orderId}, ${paymentId}, ${customerId}, 100, 'IRT',
