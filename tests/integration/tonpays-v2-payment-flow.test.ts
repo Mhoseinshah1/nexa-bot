@@ -546,17 +546,25 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
     });
 
     const other = (
-      await context.container.customers.resolveFromUpdate(SCOPE, actor('resolve-late-refund-other'), {
-        intake: 'INTERNAL',
-        idempotencyKey: 'resolve-late-refund-other',
-        telegramUserId: '981967',
-        from: { id: 981967, first_name: 'آزمایشی دیگر' },
-        botInstanceId: BOT,
-      })
+      await context.container.customers.resolveFromUpdate(
+        SCOPE,
+        actor('resolve-late-refund-other'),
+        {
+          intake: 'INTERNAL',
+          idempotencyKey: 'resolve-late-refund-other',
+          telegramUserId: '981967',
+          from: { id: 981967, first_name: 'آزمایشی دیگر' },
+          botInstanceId: BOT,
+        },
+      )
     ).customer.id;
     const foreign = { ...refundOwner(payment.id), customerId: other };
     expect(
-      await context.container.tonPaysV2Customer.view(SCOPE, actor('late-refund-other-view'), foreign),
+      await context.container.tonPaysV2Customer.view(
+        SCOPE,
+        actor('late-refund-other-view'),
+        foreign,
+      ),
     ).toBeNull();
     expect(
       await context.container.tonPaysV2Customer.action(SCOPE, actor('late-refund-other-action'), {
@@ -573,7 +581,9 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
     expect(provider.refundPosts).toBe(0);
     expect(await refundRequestStates(payment.id)).toEqual([]);
 
-    expect(await confirmRefund(payment.id, 'late-refund-owner-confirm')).toEqual({ accepted: true });
+    expect(await confirmRefund(payment.id, 'late-refund-owner-confirm')).toEqual({
+      accepted: true,
+    });
     await runPass();
     expect(provider.refundPosts).toBe(1);
     expect(await refundRequestStates(payment.id)).toEqual([
@@ -807,6 +817,7 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
         creationState: 'CREATED',
         providerInvoiceId: INVOICE_ID,
         finalAmount: BigInt(PAYABLE),
+        providerPaid: matched,
         lateCompletionObservedAt: matched ? expect.any(Date) : null,
         outcome: matched ? 'LATE_COMPLETION' : null,
         nextInquiryAt: null,

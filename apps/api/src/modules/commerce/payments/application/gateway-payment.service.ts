@@ -2508,13 +2508,91 @@ export class GatewayPaymentService {
           tx,
         );
       }
+      let recoveredInvoiceId: string | null = null;
+      if (
+        invoice.creationState === 'CREATE_UNKNOWN' &&
+        verdict !== 'MISMATCH' &&
+        outcome.tonPaysV2 !== undefined &&
+        outcome.tonPaysV2Payable !== undefined
+      ) {
+        const recovered = await this.deps.invoices.recordCreated(
+          scope,
+          invoice.paymentId,
+          {
+            ...outcome.tonPaysV2Payable,
+            invoiceId: outcome.invoiceId,
+            requestAmount: outcome.requestAmount,
+            finalAmount: outcome.finalAmount,
+            status: outcome.status,
+            buyerChatIdSent: false,
+            callbackUrlSent: true,
+            firstInquiryAt: null,
+            recoverTonPaysV2: true,
+          },
+          at,
+          tx,
+        );
+        if (recovered) {
+          await this.deps.paymentRecords.setExternalReference(
+            scope,
+            invoice.paymentId,
+            outcome.invoiceId,
+            at,
+            tx,
+          );
+          screenChanged = true;
+          recoveredInvoiceId = outcome.invoiceId;
+        }
+      }
+      const needsLateApprovalEvidence =
+        postDeadline &&
+        verdict === 'OPEN' &&
+        tonPaysV2 !== undefined &&
+        outcome.tonPaysV2?.status === 'approved' &&
+        invoice.providerUserId !== null;
+      let matchedRecoveredApproval = false;
+      let recoveredMerchantFeeAmount: bigint | null = null;
+      if (needsLateApprovalEvidence && recoveredInvoiceId !== null) {
+        const approval = await this.deps.tonPaysV2Inbox?.findApproved(
+          scope,
+          {
+            providerAccountId: tonPaysV2.accountId,
+            orderId: invoice.providerOrderId,
+            invoiceId: recoveredInvoiceId,
+          },
+          tx,
+        );
+        matchedRecoveredApproval =
+          approval != null &&
+          tonPaysV2InvoiceVerdict(
+            {
+              invoiceId: recoveredInvoiceId,
+              orderId: invoice.providerOrderId,
+              payer: invoice.providerUserId,
+              requestAmount: invoice.sentAmount,
+              finalAmount: outcome.finalAmount,
+            },
+            outcome.tonPaysV2,
+            tonPaysV2ApprovedObservation(approval),
+          ) === 'APPROVED';
+        if (matchedRecoveredApproval && approval != null) {
+          recoveredMerchantFeeAmount = approval.merchantFeeAmount;
+        }
+      }
       await this.deps.invoices.recordInquiry(
         scope,
         invoice.paymentId,
         {
           status: tonPaysV2 !== undefined && verdict === 'MISMATCH' ? null : outcome.status,
-          // Paid only while the verdict is still an approval (a reused reference is not).
-          paid: verdict === 'APPROVED' ? outcome.paid : outcome.paid === null ? null : false,
+          // A bound recovered invoice with both witnesses is paid for review; the first
+          // recovery pass still cannot settle or credit it.
+          paid: matchedRecoveredApproval
+            ? true
+            : verdict === 'APPROVED'
+              ? outcome.paid
+              : outcome.paid === null
+                ? null
+                : false,
           requestAmount: outcome.requestAmount,
           finalAmount: outcome.finalAmount,
           errorCode: null,
@@ -2567,98 +2645,33 @@ export class GatewayPaymentService {
               }),
           ...(outcome.tonPaysV2 === undefined || verdict === 'MISMATCH'
             ? {}
-            : { tonPaysV2: outcome.tonPaysV2 }),
+            : {
+                tonPaysV2: {
+                  ...outcome.tonPaysV2,
+                  merchantFeeAmount:
+                    recoveredMerchantFeeAmount ?? outcome.tonPaysV2.merchantFeeAmount,
+                },
+              }),
           ...(invoice.provider === 'TETRAPAY' ? { tetraPayReadStartedAt: sentAt } : {}),
           // Unfenced: the claim was checked and locked at the top of this transaction.
         },
         at,
         tx,
       );
-      let recoveredInvoiceId: string | null = null;
-      if (
-        invoice.creationState === 'CREATE_UNKNOWN' &&
-        verdict !== 'MISMATCH' &&
-        outcome.tonPaysV2 !== undefined &&
-        outcome.tonPaysV2Payable !== undefined
-      ) {
-        const recovered = await this.deps.invoices.recordCreated(
+      // A scheduled recheck uses the now-frozen amounts, and lets the ordinary late-payment
+      // policy decide delivery or credit. This transaction can never spend on first recovery.
+      recoveredLateApproval = matchedRecoveredApproval && lateNextAllowed === null;
+      if (recoveredLateApproval) {
+        await this.recordLateCompletion(
           scope,
-          invoice.paymentId,
-          {
-            ...outcome.tonPaysV2Payable,
-            invoiceId: outcome.invoiceId,
-            requestAmount: outcome.requestAmount,
-            finalAmount: outcome.finalAmount,
-            status: outcome.status,
-            buyerChatIdSent: false,
-            callbackUrlSent: true,
-            firstInquiryAt: null,
-            recoverTonPaysV2: true,
-          },
+          actor,
+          { ...invoice, providerInvoiceId: recoveredInvoiceId },
+          'TONPAYS_V2_LATE_CREATE_RECOVERY',
           at,
           tx,
         );
-        if (recovered) {
-          await this.deps.paymentRecords.setExternalReference(
-            scope,
-            invoice.paymentId,
-            outcome.invoiceId,
-            at,
-            tx,
-          );
-          screenChanged = true;
-          recoveredInvoiceId = outcome.invoiceId;
-        }
-      }
-      if (
-        postDeadline &&
-        verdict === 'OPEN' &&
-        tonPaysV2 !== undefined &&
-        outcome.tonPaysV2?.status === 'approved' &&
-        invoice.providerUserId !== null
-      ) {
-        let matchedRecoveredApproval = false;
-        if (recoveredInvoiceId !== null) {
-          const approval = await this.deps.tonPaysV2Inbox?.findApproved(
-            scope,
-            {
-              providerAccountId: tonPaysV2.accountId,
-              orderId: invoice.providerOrderId,
-              invoiceId: recoveredInvoiceId,
-            },
-            tx,
-          );
-          matchedRecoveredApproval =
-            approval != null &&
-            tonPaysV2InvoiceVerdict(
-              {
-                invoiceId: recoveredInvoiceId,
-                orderId: invoice.providerOrderId,
-                payer: invoice.providerUserId,
-                requestAmount: invoice.sentAmount,
-                finalAmount: outcome.finalAmount,
-              },
-              outcome.tonPaysV2,
-              tonPaysV2ApprovedObservation(approval),
-            ) === 'APPROVED';
-        }
-        // A scheduled recheck uses the now-frozen amounts, and lets the ordinary late-payment
-        // policy decide delivery or credit. This transaction can never spend on first recovery.
-        recoveredLateApproval = matchedRecoveredApproval && lateNextAllowed === null;
-        if (recoveredLateApproval) {
-          // The last bounded inquiry just bound the invoice. Preserve its matching signed
-          // evidence for review in the same commit, with no automatic financial action.
-          await this.recordLateCompletion(
-            scope,
-            actor,
-            { ...invoice, providerInvoiceId: recoveredInvoiceId },
-            'TONPAYS_V2_LATE_CREATE_RECOVERY',
-            at,
-            tx,
-          );
-        } else if (!matchedRecoveredApproval) {
-          await this.recordTonPaysV2UnverifiedLateApproval(scope, invoice.paymentId, tx);
-        }
+      } else if (needsLateApprovalEvidence && !matchedRecoveredApproval) {
+        await this.recordTonPaysV2UnverifiedLateApproval(scope, invoice.paymentId, tx);
       }
       const observedCard = outcome.tonPaysV2Payable?.card;
       if (
