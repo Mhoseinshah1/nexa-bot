@@ -1549,6 +1549,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'تأیید پرداخت سفارش',
     'اعلام می‌کند پرداخت پذیرفته شد و سفارش پرداخت‌شده است؛ دربارهٔ ساخت سرویس چیزی نمی‌گوید.',
   ],
+  'bot.order.digital_delivered': [
+    'تحویل سفارش دیجیتال',
+    'تأیید تحویل برای مالک سفارش. پیام شامل کد کالا یا اطلاعات خصوصی فرم نیست.',
+  ],
   'bot.order.cancelled': ['سفارش لغو شد', 'تأیید لغو سفارش پرداخت‌نشده توسط خود مشتری.'],
   'bot.order.expired_screen': [
     'پیام سفارشِ منقضی‌شده',
@@ -2223,6 +2227,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.payment.stars_precheckout_refused': [
     'فاکتور استارز دیگر قابل پرداخت نیست',
     'متنی که تلگرام هنگام رد پرداخت استارز نشان می‌دهد؛ برای همهٔ دلایل یکسان است.',
+  ],
+  'bot.payment.digital_stars_out_of_stock': [
+    'موجودی سفارش دیجیتال کافی نیست',
+    'پس از تأیید هویت سفارش، وقتی رزرو همهٔ اقلام پیش از پرداخت استارز ممکن نباشد، تلگرام این پیام را نشان می‌دهد.',
   ],
   'bot.payment.fx_unavailable': [
     'نرخ ارز در دسترس نیست',
