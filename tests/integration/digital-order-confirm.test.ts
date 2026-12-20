@@ -19,6 +19,7 @@ import { DrizzleDigitalOrderConfirmRepository } from '../../apps/api/src/modules
 import { DrizzleDigitalOrderStock } from '../../apps/api/src/modules/commerce/digital-order-stock/stock.repository';
 import { DrizzleWalletRepository } from '../../apps/api/src/modules/commerce/wallet/infrastructure/drizzle-wallet.repository';
 import { payments } from '../../apps/api/src/infrastructure/persistence/schema';
+import { createAdmin } from './harness';
 import {
   buildWorld,
   TWIN_TELEGRAM_USER_ID,
@@ -60,6 +61,20 @@ const formFields: DigitalFormField[] = [
     playerId: null,
   },
 ];
+
+const digitalStarsSettings = {
+  enabled: true,
+  minAmountMinor: '0',
+  maxAmountMinor: '0',
+  boundsCurrency: 'IRT',
+  customerFeeBps: 0,
+  sortOrder: 0,
+  pendingLifetimeMinutes: 15,
+  receiptRequired: false,
+  activateAfterPayments: 0,
+  deactivateAfterPayments: 1,
+  activateAfterAccountDays: 0,
+} as const;
 
 async function confirmFixture(world: World) {
   const { container } = world.api;
@@ -346,19 +361,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
     await container.digitalPayments.configure(owner.scope, owner.ownerActor, {
       provider: 'TELEGRAM_STARS',
       idempotencyKey: randomUUID(),
-      settings: {
-        enabled: true,
-        minAmountMinor: '0',
-        maxAmountMinor: '0',
-        boundsCurrency: 'IRT',
-        customerFeeBps: 0,
-        sortOrder: 0,
-        pendingLifetimeMinutes: 15,
-        receiptRequired: false,
-        activateAfterPayments: 0,
-        deactivateAfterPayments: 1,
-        activateAfterAccountDays: 0,
-      },
+      settings: digitalStarsSettings,
     });
     async function setCheckout(enabled: boolean) {
       const current = await container.featureFlagResolver.resolve(
@@ -412,6 +415,11 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
     });
     const payload = invoice?.['provider_order_id'];
     if (typeof payload !== 'string') throw new Error('Missing synthetic invoice reference.');
+    await container.digitalPayments.configure(owner.scope, owner.ownerActor, {
+      provider: 'TELEGRAM_STARS',
+      idempotencyKey: randomUUID(),
+      settings: { ...digitalStarsSettings, rolloutAudience: 'AUTHORIZED_ADMINS' },
+    });
 
     let updateId = 740_001;
     const webhook = (update: Record<string, unknown>) =>
@@ -592,5 +600,68 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
     });
     expect(first.code.length).toBeGreaterThan(0);
     expect(retry).toEqual(first);
+  }, 30_000);
+
+  it('reserves stock only for a same-tenant administrator during the digital Stars pilot', async () => {
+    const { actor, container, db, owner, scope, stockId, tenantId, command } =
+      await confirmFixture(world);
+    const flag = await container.featureFlagResolver.resolve(
+      owner.scope,
+      VIRTUAL_SERVICES_FLAG.key,
+    );
+    await container.featureFlags.set(owner.scope, owner.ownerActor, {
+      key: VIRTUAL_SERVICES_FLAG.key,
+      enabled: true,
+      expectedVersion: flag.version,
+      idempotencyKey: randomUUID(),
+      reason: 'Synthetic digital Stars pilot',
+    });
+    const settings = { ...digitalStarsSettings, deactivateAfterPayments: 0 };
+    await container.digitalPayments.configure(owner.scope, owner.ownerActor, {
+      provider: 'TELEGRAM_STARS',
+      idempotencyKey: randomUUID(),
+      settings: { ...settings, rolloutAudience: 'AUTHORIZED_ADMINS' },
+    });
+    await expect(
+      container.digitalPayments.configure(owner.scope, owner.ownerActor, {
+        provider: 'TELEGRAM_STARS',
+        idempotencyKey: randomUUID(),
+        settings,
+      }),
+    ).resolves.toEqual({ changed: false });
+    expect(
+      (
+        await db.execute(sql`
+      select enabled, rollout_audience from payment_gateway_domain_settings
+      where tenant_id = ${tenantId} and provider = 'TELEGRAM_STARS'
+    `)
+      ).rows,
+    ).toEqual([{ enabled: false, rollout_audience: 'AUTHORIZED_ADMINS' }]);
+    const confirm = () =>
+      container.digitalOrderConfirm.confirm(scope, actor, owner.customerId, command);
+    await expect(confirm()).rejects.toMatchObject({ kind: 'CONFLICT' });
+    expect(
+      (
+        await db.execute(sql`
+      select state, reserved_order_line_id from dp_inventory_items where id = ${stockId}
+    `)
+      ).rows,
+    ).toEqual([{ state: 'AVAILABLE', reserved_order_line_id: null }]);
+
+    await createAdmin(container, owner.scope, {
+      username: 'digital-pilot-buyer',
+      roleKeys: ['owner'],
+      telegramUserId: TWIN_TELEGRAM_USER_ID,
+    });
+    const opened = await confirm();
+    expect(opened.starsAmount).toBe('15');
+    await expect(confirm()).resolves.toEqual(opened);
+    expect(
+      (
+        await db.execute(sql`
+      select state, reserved_order_line_id from dp_inventory_items where id = ${stockId}
+    `)
+      ).rows,
+    ).toEqual([{ state: 'RESERVED', reserved_order_line_id: opened.lineId }]);
   }, 30_000);
 });
