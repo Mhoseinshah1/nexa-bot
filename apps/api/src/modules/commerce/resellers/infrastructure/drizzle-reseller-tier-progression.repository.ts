@@ -44,7 +44,7 @@ export class DrizzleResellerTierProgressionRepository implements ResellerTierPro
           sql`${resellerTiers.progressionRank} IS NOT NULL`,
         ),
       )
-      .for('update', { of: resellers, skipLocked });
+      .for('update', { of: resellers, ...(skipLocked ? { skipLocked: true as const } : {}) });
     return row === undefined ? null : standingOf(row.reseller);
   }
 
