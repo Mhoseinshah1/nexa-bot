@@ -790,15 +790,25 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
     expect(provider.posts).toHaveLength(1);
   });
 
-  it.each(['approved', 'pending', 'rejected', 'cancelled'] as const)(
-    'honors signed approval scheduled during the last bounded GET returning %s',
-    async (status) => {
+  it.each([
+    { status: 'approved', lostCreate: false },
+    { status: 'pending', lostCreate: false },
+    { status: 'rejected', lostCreate: false },
+    { status: 'cancelled', lostCreate: false },
+    { status: 'rejected', lostCreate: true },
+  ] as const)(
+    'honors signed approval scheduled during the last bounded GET returning $status (lost create: $lostCreate)',
+    async ({ status, lostCreate }) => {
+      if (lostCreate) {
+        provider.firstCreate = 'NO_RESPONSE';
+        provider.lookupResult = 'NO_RESPONSE';
+      }
       const { payment } = await topup();
       await runPass();
       expect((await openedInvoice(payment.id)).invoice).toMatchObject({
-        creationState: 'CREATED',
-        providerInvoiceId: INVOICE_ID,
-        finalAmount: BigInt(PAYABLE),
+        creationState: lostCreate ? 'CREATE_UNKNOWN' : 'CREATED',
+        providerInvoiceId: lostCreate ? null : INVOICE_ID,
+        finalAmount: lostCreate ? null : BigInt(PAYABLE),
       });
       const deadline = payment.expiresAt;
       if (deadline === null) throw new Error('Expected the top-up to have a deadline.');
@@ -810,6 +820,7 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
             post_deadline_inquiries = ${POST_DEADLINE_INQUIRY_MAX - 1}
         WHERE tenant_id = ${tenantA.tenantId} AND payment_id = ${payment.id}`);
 
+      provider.lookupResult = 'VISIBLE';
       provider.status = status;
       let entered!: () => void;
       const getterEntered = new Promise<void>((resolve) => {
@@ -858,6 +869,8 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
       const contradicted = status === 'rejected' || status === 'cancelled';
       expect(evaluated?.providerPaid === true).toBe(!contradicted);
       expect(evaluated).toMatchObject({
+        creationState: 'CREATED',
+        providerInvoiceId: INVOICE_ID,
         outcome: 'LATE_COMPLETION',
         nextInquiryAt: null,
       });

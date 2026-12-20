@@ -2385,7 +2385,6 @@ export class GatewayPaymentService {
             ...(tonPaysV2 === undefined
               ? {}
               : { tonPaysV2WebhookCountAtClaim: invoice.webhookCount }),
-            ...(retryKnownApproval ? { retryKnownTonPaysV2Approval: true } : {}),
             ...(invoice.provider === 'TETRAPAY' ? { tetraPayReadStartedAt: sentAt } : {}),
           },
           at,
@@ -2580,7 +2579,8 @@ export class GatewayPaymentService {
         invoice.providerUserId !== null &&
         boundInvoiceId !== null &&
         boundFinalAmount !== null &&
-        ((recoveredInvoiceId !== null && postDeadline && needsApprovalEvidence) ||
+        ((recoveredInvoiceId !== null &&
+          ((postDeadline && needsApprovalEvidence) || verdict === 'UNSUCCESSFUL')) ||
           (recoveredInvoiceId === null &&
             invoice.creationState === 'CREATED' &&
             signedApproval === null &&
@@ -2612,11 +2612,14 @@ export class GatewayPaymentService {
             tonPaysV2ApprovedObservation(approval),
           );
           if (verified === 'APPROVED') verifiedMerchantFeeAmount = approval.merchantFeeAmount;
-          if (recoveredInvoiceId !== null) {
-            matchedRecoveredApproval = verified === 'APPROVED';
-          } else {
+          if (
+            recoveredInvoiceId === null ||
+            (verdict === 'UNSUCCESSFUL' && verified === 'MISMATCH')
+          ) {
             verdict = verified;
             if (verdict === 'MISMATCH') mismatchReason = 'TONPAYS_V2_EVIDENCE_MISMATCH';
+          } else {
+            matchedRecoveredApproval = verified === 'APPROVED';
           }
         }
       }
@@ -2704,7 +2707,6 @@ export class GatewayPaymentService {
           ...(tonPaysV2 === undefined || verdict !== 'OPEN'
             ? {}
             : { tonPaysV2WebhookCountAtClaim: invoice.webhookCount }),
-          ...(retryKnownApproval ? { retryKnownTonPaysV2Approval: true } : {}),
           // Unfenced: the claim was checked and locked at the top of this transaction.
         },
         at,

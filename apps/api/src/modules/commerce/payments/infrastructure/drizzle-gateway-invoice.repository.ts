@@ -1345,7 +1345,6 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly errorCode: string | null;
       readonly tetraPayReadStartedAt?: Date;
       readonly tonPaysV2WebhookCountAtClaim?: number;
-      readonly retryKnownTonPaysV2Approval?: true;
       readonly adoptInvoiceId: string | null;
       readonly nextInquiryAt: Date | null;
       readonly postDeadline: boolean;
@@ -1365,11 +1364,9 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         ? null
         : sql`${gatewayInvoices.reconcileInquiryRequestedAt} > ${result.tetraPayReadStartedAt}::timestamptz`;
     const pendingTonPaysV2Callback =
-      result.retryKnownTonPaysV2Approval === true
-        ? sql`true`
-        : result.tonPaysV2WebhookCountAtClaim === undefined
-          ? null
-          : sql`${gatewayInvoices.webhookCount} > ${result.tonPaysV2WebhookCountAtClaim}`;
+      result.tonPaysV2WebhookCountAtClaim === undefined
+        ? null
+        : sql`${gatewayInvoices.webhookCount} > ${result.tonPaysV2WebhookCountAtClaim}`;
     const nextInquiryAt =
       pendingTonPaysV2Callback !== null
         ? sql`CASE WHEN ${pendingTonPaysV2Callback} THEN GREATEST(
