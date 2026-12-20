@@ -3,6 +3,7 @@ import { paymentGatewayProviderSchema, paymentGatewayStatusSchema } from './paym
 import { GATEWAY_INVOICE_CREATION_STATES } from './gateway-invoices.js';
 import { paymentOpsWindowShape, refinePaymentOpsWindow } from './payment-operations.js';
 import { OPERATIONAL_SEVERITIES } from './ports.js';
+import { TONPAYS_V2_REFUND_STATES } from './tonpays-v2.js';
 
 /**
  * Gateway Health (program §11, `docs/gateway-health.md`).
@@ -10,9 +11,8 @@ import { OPERATIONAL_SEVERITIES } from './ports.js';
  * Per configured route, ONLY what this installation has actually recorded: its switch, what
  * enabling it still needs, the operator's last credential check, what the provider last
  * answered on the attempts it holds, the per-route call budget, the payment queues, the open
- * operational conditions and the last reconciliation. No availability percentage and no
- * latency: nothing records either (a create's elapsed time is logged, never stored), and a
- * figure computed from too little data is a number an operator would act on.
+ * operational conditions and the last reconciliation. TonPays V2 also reports sampled
+ * response times. No route computes an availability percentage.
  */
 
 /**
@@ -148,6 +148,42 @@ const tonPaysV2CallbackTrafficSchema = z.object({
 export type TonPaysV2CallbackTraffic = z.infer<typeof tonPaysV2CallbackTrafficSchema>;
 export type TonPaysV2CallbackOutcome = Exclude<keyof TonPaysV2CallbackTraffic, 'windowStartedAt'>;
 
+export const TONPAYS_V2_HEALTH_INVOICE_STATES = [
+  'unobserved',
+  'pending',
+  'processing',
+  'need_action_less',
+  'need_action_more',
+  'approved',
+  'rejected',
+  'cancelled',
+  'expired',
+] as const;
+
+const tonPaysV2StatusCountsSchema = z.object({
+  invoices: z.array(
+    z.object({
+      status: z.enum(TONPAYS_V2_HEALTH_INVOICE_STATES),
+      count: z.number().int().positive(),
+    }),
+  ),
+  payouts: z.array(
+    z.object({
+      status: z.enum(TONPAYS_V2_REFUND_STATES),
+      count: z.number().int().positive(),
+    }),
+  ),
+});
+export type TonPaysV2StatusCounts = z.infer<typeof tonPaysV2StatusCountsSchema>;
+
+const tonPaysV2ResponseTimeSchema = z.object({
+  windowStartedAt: at,
+  responses: z.number().int().positive(),
+  averageMs: z.number().int().nonnegative(),
+  maximumMs: z.number().int().nonnegative(),
+});
+export type TonPaysV2ResponseTime = z.infer<typeof tonPaysV2ResponseTimeSchema>;
+
 export const gatewayHealthViewSchema = z.object({
   provider: paymentGatewayProviderSchema,
   status: paymentGatewayStatusSchema,
@@ -192,6 +228,10 @@ export const gatewayHealthViewSchema = z.object({
   tonPaysV2Callbacks: tonPaysV2CallbackHealthSchema.optional(),
   /** Best-effort dispatch diagnostics for the current UTC hour only. */
   tonPaysV2Traffic: tonPaysV2CallbackTrafficSchema.optional(),
+  /** Current status of invoices and overpayment payouts created in the selected window. */
+  tonPaysV2StatusCounts: tonPaysV2StatusCountsSchema.optional(),
+  /** Best-effort measurements to HTTP response headers for the current UTC hour. */
+  tonPaysV2ResponseTime: tonPaysV2ResponseTimeSchema.optional(),
   /** Open operational conditions about this route, by code. */
   openConditions: z.array(
     z.object({

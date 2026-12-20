@@ -11614,6 +11614,56 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.payment.tonpays_v2_refund_destination_due',
+    description:
+      'Destination registration for a known TonPays V2 overpayment, independent of the order deadline.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'amountRial',
+        type: 'STRING',
+        description: 'Excess amount in exact rial.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_refund_pending',
+    description: 'The separate TonPays V2 overpayment is awaiting provider processing.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'amountRial',
+        type: 'STRING',
+        description: 'Excess amount in exact rial.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'maskedCard',
+        type: 'STRING',
+        description: 'Masked destination card.',
+        required: false,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.payment.tonpays_v2_refund_paid',
     description: 'Provider-confirmed return of the separate TonPays V2 overpayment.',
     format: 'PLAIN_TEXT',
