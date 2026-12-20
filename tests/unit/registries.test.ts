@@ -427,6 +427,7 @@ describe('the feature flag registry', () => {
       // `trials` (WP6-A) left in F5: each panel's own trial is the switch.
       // Round 4 A5. On by default: a live operator credit or debit tells the customer; an
       // imported or system entry never does.
+      'virtual_services',
       'wallet_admin_credit_notice',
       'wallet_admin_debit_notice',
       // WP-A9. Off by default; the low-balance lane it switches on is reachable, and it

@@ -412,12 +412,19 @@ export function fxQuoteStateFor(
  *   snapshotted on every attempt. No feed is consulted.
  * - `CENTRAL_FX` — the central quote for the route's base asset, combined with the
  *   route's configured unit ratio, both snapshotted on the attempt.
+ * - `FIXED_STARS` — the quantity-adjusted Stars price snapshotted by digital checkout.
+ *   This stored invoice policy is not a selectable gateway conversion mode.
  *
  * A provider that converts on ITS side and tells Nexa the figure ("provider-derived")
  * is deliberately not a member: no adapter does it, and a policy with nothing behind
  * it is the switch that turns nothing on. It arrives with the adapter that needs it.
  */
-export const GATEWAY_CONVERSION_POLICIES = ['SAME_UNIT', 'FIXED_RATE', 'CENTRAL_FX'] as const;
+export const GATEWAY_CONVERSION_POLICIES = [
+  'SAME_UNIT',
+  'FIXED_RATE',
+  'CENTRAL_FX',
+  'FIXED_STARS',
+] as const;
 export type GatewayConversionPolicy = (typeof GATEWAY_CONVERSION_POLICIES)[number];
 export const gatewayConversionPolicySchema = z.enum(GATEWAY_CONVERSION_POLICIES);
 

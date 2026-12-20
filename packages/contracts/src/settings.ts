@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  DIGITAL_RESERVATION_MINUTES_DEFAULT,
+  DIGITAL_RESERVATION_MINUTES_SETTING,
+  VIRTUAL_SERVICES_FLAG,
+} from './virtual-services.js';
 import { OPERATIONAL_SEVERITIES } from './ports.js';
 import { PANEL_BALANCING_STRATEGIES } from './panels.js';
 import { ORDER_EXPIRY_MINUTES_MAX, ORDER_EXPIRY_MINUTES_MIN } from './commerce.js';
@@ -616,6 +621,17 @@ export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
 };
 
 export const SETTINGS = [
+  {
+    key: DIGITAL_RESERVATION_MINUTES_SETTING,
+    description: 'How many minutes stock and a new Stars payment are held for a digital order.',
+    schema: z.number().int().positive().max(2_147_483_647),
+    defaultValue: DIGITAL_RESERVATION_MINUTES_DEFAULT,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: VIRTUAL_SERVICES_FLAG.key,
+    consumer: 'ACTIVE',
+  },
   {
     key: 'ops.notifications.telegram_chat_id',
     description:

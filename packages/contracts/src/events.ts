@@ -148,6 +148,8 @@ export const EVENT_TYPES = [
   'CustomerTagRemoved',
   'CustomerNoteAdded',
   'OrderConfirmed',
+  'DigitalOrderConfirmed',
+  'DigitalOrderSettled',
   'OrderSettled',
   'OrderCancelled',
   'OrderRefunded',
@@ -517,6 +519,12 @@ export const EVENT_PAYLOAD_SCHEMAS = {
   CustomerTermsAccepted: z.object({
     termsVersionId: z.string(),
     versionNumber: z.number().int().positive(),
+  }),
+  DigitalOrderConfirmed: z.object({ orderId: z.string() }),
+  DigitalOrderSettled: z.object({
+    orderId: z.string(),
+    paymentId: z.string(),
+    fulfillment: z.enum(['DELIVERED', 'REFUND_REQUESTED']),
   }),
   OrderConfirmed: z.object({
     customerId: z.string(),
