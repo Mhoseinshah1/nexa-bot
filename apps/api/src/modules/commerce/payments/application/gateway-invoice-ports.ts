@@ -1193,6 +1193,26 @@ export interface GatewayInvoiceRepository {
     finalAmount?: bigint | null,
   ): Promise<number>;
 
+  /** A verified read restored the last card without recording another switch. */
+  restoreTonPaysV2Card(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    card: GatewayCardInstructions,
+    previous: GatewayCardRecord,
+    policy: GatewayCardChangePolicy | null,
+    now: Date,
+    tx: unknown,
+  ): Promise<boolean>;
+
+  /** Extend the V2 card-change cooldown after a definite rate limit. */
+  holdTonPaysV2CardChangeUntil(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    until: Date,
+    now: Date,
+    tx: unknown,
+  ): Promise<void>;
+
   /** The current card is no longer shown (a card change whose answer was lost). History stays. */
   hideCard(scope: TenantContext, paymentId: PaymentId, now: Date, tx: unknown): Promise<boolean>;
 

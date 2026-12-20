@@ -814,6 +814,62 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     return seq;
   }
 
+  async restoreTonPaysV2Card(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    card: GatewayCardInstructions,
+    previous: GatewayCardRecord,
+    policy: GatewayCardChangePolicy | null,
+    now: Date,
+    tx: unknown,
+  ): Promise<boolean> {
+    const [restored] = await this.exec(tx)
+      .update(gatewayInvoices)
+      .set({
+        cardNumber: card.cardNumber,
+        cardName: card.cardName,
+        tonPaysV2CardBankName: card.bankName,
+        cardSeq: previous.seq,
+        cardReceivedAt: previous.receivedAt,
+        cardChangeShown: policy?.showChangeCard ?? null,
+        cardChangeCooldownUntil: sql`GREATEST(${gatewayInvoices.cardChangeCooldownUntil}, ${cooldownUntil(policy, now)?.toISOString() ?? null}::timestamptz)`,
+        cardChangeExhausted: policy?.exhausted ?? null,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(gatewayInvoices.tenantId, requireTenantId(scope)),
+          eq(gatewayInvoices.paymentId, paymentId),
+          eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+          isNull(gatewayInvoices.cardSeq),
+        ),
+      )
+      .returning({ paymentId: gatewayInvoices.paymentId });
+    return restored !== undefined;
+  }
+
+  async holdTonPaysV2CardChangeUntil(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    until: Date,
+    now: Date,
+    tx: unknown,
+  ): Promise<void> {
+    await this.exec(tx)
+      .update(gatewayInvoices)
+      .set({
+        cardChangeCooldownUntil: sql`GREATEST(${gatewayInvoices.cardChangeCooldownUntil}, ${until.toISOString()}::timestamptz)`,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(gatewayInvoices.tenantId, requireTenantId(scope)),
+          eq(gatewayInvoices.paymentId, paymentId),
+          eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+        ),
+      );
+  }
+
   async hideCard(
     scope: TenantContext,
     paymentId: PaymentId,

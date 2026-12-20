@@ -149,6 +149,7 @@ export class TonPaysV2CustomerService {
         canCancel: beforeTransfer && (await this.deps.captures.cancelOffered(scope, botPayment)),
         canChangeCard:
           beforeTransfer &&
+          destination !== null &&
           invoice.cardChangeShown === true &&
           (invoice.cardChangeCooldownUntil === null || invoice.cardChangeCooldownUntil <= at),
         canSubmitReceipt: await this.deps.captures.tonPaysV2ReceiptOffered(scope, payment, invoice),

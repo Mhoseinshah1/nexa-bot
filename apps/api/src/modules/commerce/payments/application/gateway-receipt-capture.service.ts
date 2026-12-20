@@ -908,6 +908,7 @@ export class GatewayReceiptCaptureService {
     if (
       (invoice.providerStatus !== null && invoice.providerStatus !== 'pending') ||
       invoice.cardChangeShown !== true ||
+      invoice.cardNumber === null ||
       (invoice.tonPaysV2PaidAmount ?? 0n) > 0n
     )
       return false;

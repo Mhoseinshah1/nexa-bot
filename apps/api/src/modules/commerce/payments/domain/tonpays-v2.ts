@@ -10,6 +10,7 @@ import { asciiDigits, type RefundCardInput } from './tonpays-telegram.js';
 export const TONPAYS_V2_MINIMUM_RIAL = 100_000n;
 export const TONPAYS_V2_MAXIMUM_RIAL = 100_000_000n;
 export const TONPAYS_V2_RECEIPT_LIMIT = 3;
+export const TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS = 60;
 
 export function isTonPaysV2ApiKey(value: string): boolean {
   return (

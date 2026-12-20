@@ -23,6 +23,7 @@ import {
   tonPaysV2InvoiceVerdict,
   tonPaysV2MatchesInvoice,
   tonPaysV2ReceiptAvailable,
+  TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS,
   TONPAYS_V2_RECEIPT_LIMIT,
   type TonPaysV2InvoiceIdentity,
   type TonPaysV2InvoiceObservation,
@@ -232,11 +233,20 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
         before.status !== 'pending' ||
         before.paid_amount !== 0 ||
         before.receipts.length !== 0 ||
-        before.can_change_card !== true ||
-        (before.card_change_available_at != null &&
-          Date.parse(before.card_change_available_at) > Date.now())
+        before.can_change_card !== true
       ) {
         return writeUnavailable;
+      }
+      if (before.card_change_available_at != null) {
+        const retryAfterMs = Date.parse(before.card_change_available_at) - Date.now();
+        if (retryAfterMs > 0) {
+          return {
+            kind: 'RATE_LIMITED',
+            code: 'card_change_too_soon',
+            retryAfterMs,
+            notSent: true,
+          };
+        }
       }
       const invoice = await client.changeCard(invoiceId, 'transfer_failed', source);
       const observed = invoiceObservation(invoice);
@@ -253,7 +263,7 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
       return {
         kind: 'CHANGED',
         instructions,
-        policy: invoiceCardPolicy(invoice, 60),
+        policy: invoiceCardPolicy(invoice, TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS),
         finalAmount: observed.finalAmount,
       };
     } catch (error: unknown) {

@@ -100,6 +100,7 @@ import type {
 } from './tonpays-v2-callback.ports.js';
 import type { TonPaysV2RefundReconciliation } from './tonpays-v2-refund-reconciliation.js';
 import {
+  TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS,
   tonPaysV2InvoiceVerdict,
   tonPaysV2ReceiptAvailable,
   tonPaysV2ReceiptDeadline,
@@ -2664,27 +2665,49 @@ export class GatewayPaymentService {
         tonPaysV2?.paymentMode.mode === 'custom' &&
         invoice.creationState === 'CREATED' &&
         invoice.cardNumber === null &&
+        eligible &&
         verdict === 'OPEN' &&
         outcome.status === 'pending' &&
+        outcome.tonPaysV2?.paidAmount === 0n &&
         observedCard != null &&
         this.deps.cardTransfer !== undefined
       ) {
         const change = await this.deps.cardTransfer.latestCardChange(scope, invoice.paymentId, tx);
-        if (change?.state === 'UNKNOWN') {
-          const history = await this.deps.invoices.cardsFor(scope, invoice.paymentId, tx);
-          if (
-            !history.some(({ cardNumber }) => cardNumber === observedCard.instructions.cardNumber)
-          ) {
-            await this.deps.invoices.applyCard(
-              scope,
-              invoice.paymentId,
-              observedCard.instructions,
-              'CHANGE_CARD',
-              observedCard.policy,
-              at,
-              tx,
-            );
-            screenChanged = true;
+        if (change?.state === 'UNKNOWN' && change.decidedAt !== null) {
+          const recoveryAt = new Date(
+            change.decidedAt.getTime() + TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS * 1000,
+          );
+          if (sentAt < recoveryAt) {
+            // An inquiry already in flight cannot tell us whether the interrupted write took
+            // effect. Make a fresh read after the lost change's grace period.
+            await this.deps.invoices.requestInquiry(scope, invoice.paymentId, recoveryAt, tx);
+          } else {
+            const history = await this.deps.invoices.cardsFor(scope, invoice.paymentId, tx);
+            const previous = history.at(-1);
+            if (previous?.cardNumber === observedCard.instructions.cardNumber) {
+              screenChanged = await this.deps.invoices.restoreTonPaysV2Card(
+                scope,
+                invoice.paymentId,
+                observedCard.instructions,
+                previous,
+                observedCard.policy,
+                at,
+                tx,
+              );
+            } else if (
+              !history.some(({ cardNumber }) => cardNumber === observedCard.instructions.cardNumber)
+            ) {
+              await this.deps.invoices.applyCard(
+                scope,
+                invoice.paymentId,
+                observedCard.instructions,
+                'CHANGE_CARD',
+                observedCard.policy,
+                at,
+                tx,
+              );
+              screenChanged = true;
+            }
           }
         }
       }
@@ -3822,13 +3845,19 @@ export class GatewayPaymentService {
      * or its lease ran out. The provider may have changed the card: UNKNOWN, never re-sent,
      * and the current card is HIDDEN (it may have been retired).
      */
+    const invoice = await this.deps.invoices.findByPayment(scope, change.paymentId);
     if (change.sentAt !== null) {
       await decide('UNKNOWN', 'nexa.send_interrupted', (tx) =>
-        this.cardUnknown(scope, change.paymentId, 'nexa.send_interrupted', tx),
+        this.cardUnknown(
+          scope,
+          change.paymentId,
+          'nexa.send_interrupted',
+          tx,
+          invoice?.tonPaysV2 !== undefined,
+        ),
       );
       return 'DONE';
     }
-    const invoice = await this.deps.invoices.findByPayment(scope, change.paymentId);
     const customerWindowOpen =
       claimed.paymentState === 'PENDING' &&
       claimed.paymentReviewUntil === null &&
@@ -3868,6 +3897,8 @@ export class GatewayPaymentService {
           payment.expiresAt === null ||
           payment.expiresAt <= now ||
           current === null ||
+          current.cardNumber === null ||
+          (current.cardChangeCooldownUntil !== null && current.cardChangeCooldownUntil > now) ||
           current.cardChangeShown !== true ||
           (current.providerStatus !== null && current.providerStatus !== 'pending') ||
           (current.tonPaysV2PaidAmount ?? 0n) > 0n ||
@@ -3916,8 +3947,23 @@ export class GatewayPaymentService {
         await this.configured(scope, invoice.provider);
         return 'DONE';
       case 'RATE_LIMITED':
-        // Not processed: the current card stays, and the customer may tap again.
-        await decide('RATE_LIMITED', outcome.code);
+        // This call did not change the card. Honor the V2 provider's next allowed time.
+        await decide(
+          'RATE_LIMITED',
+          outcome.code,
+          invoice.tonPaysV2 === undefined
+            ? undefined
+            : async (tx) => {
+                const wait = outcome.retryAfterMs ?? TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS * 1000;
+                await this.deps.invoices.holdTonPaysV2CardChangeUntil(
+                  scope,
+                  change.paymentId,
+                  new Date(at.getTime() + wait),
+                  at,
+                  tx,
+                );
+              },
+        );
         return 'DONE';
       case 'REFUSED':
         await decide('REFUSED', outcome.code);
@@ -3929,7 +3975,13 @@ export class GatewayPaymentService {
         return 'DONE';
       case 'UNKNOWN':
         await decide('UNKNOWN', outcome.code, (tx) =>
-          this.cardUnknown(scope, change.paymentId, outcome.code, tx),
+          this.cardUnknown(
+            scope,
+            change.paymentId,
+            outcome.code,
+            tx,
+            invoice.tonPaysV2 !== undefined,
+          ),
         );
         return 'DONE';
     }
@@ -3966,8 +4018,18 @@ export class GatewayPaymentService {
     paymentId: PaymentId,
     reason: string,
     tx: TransactionScope,
+    tonPaysV2: boolean,
   ): Promise<void> {
-    await this.deps.invoices.hideCard(scope, paymentId, this.deps.clock.now(), tx);
+    const now = this.deps.clock.now();
+    await this.deps.invoices.hideCard(scope, paymentId, now, tx);
+    if (tonPaysV2) {
+      await this.deps.invoices.requestInquiry(
+        scope,
+        paymentId,
+        new Date(now.getTime() + TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS * 1000),
+        tx,
+      );
+    }
     await this.deps.opsLog.record(
       scope,
       {
