@@ -437,7 +437,7 @@ export const gatewayConversionPolicySchema = z.enum(GATEWAY_CONVERSION_POLICIES)
  * the payment core (brief: "Do not special-case future USDT gateway names").
  */
 export interface GatewayConversionSpec {
-  readonly policies: readonly GatewayConversionPolicy[];
+  readonly policies: readonly Exclude<GatewayConversionPolicy, 'FIXED_STARS'>[];
   /** The asset a `CENTRAL_FX` route's unit is pegged to. Null unless the route may use it. */
   readonly fxBaseAsset: FxBaseAsset | null;
   /** The setting that picks the policy, when there is more than one. */
@@ -477,7 +477,7 @@ export const starsPricingModeSchema = z.enum(STARS_PRICING_MODES);
 export function conversionPolicyFor(
   spec: GatewayConversionSpec,
   mode: unknown,
-): GatewayConversionPolicy {
+): GatewayConversionSpec['policies'][number] {
   const first = spec.policies[0];
   if (first === undefined) throw new Error('a conversion spec declares at least one policy');
   if (spec.policies.length === 1) return first;

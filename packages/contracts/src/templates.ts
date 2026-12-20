@@ -10828,6 +10828,13 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.payment.digital_stars_out_of_stock',
+    description:
+      'An authenticated Stars pre-checkout matched its digital order, but the full quantity could no longer be reserved.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.payment.fx_unavailable',
     description:
       'Answers a customer who chose a route priced by the central exchange rate while no ' +
