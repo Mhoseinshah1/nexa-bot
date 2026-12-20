@@ -10828,6 +10828,13 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.order.digital_delivered',
+    description:
+      'The purchased digital stock was delivered to the authorized order. This notice carries no stock or private customer inputs.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.payment.digital_stars_out_of_stock',
     description:
       'An authenticated Stars pre-checkout matched its digital order, but the full quantity could no longer be reserved.',

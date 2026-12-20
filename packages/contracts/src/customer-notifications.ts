@@ -69,6 +69,8 @@ export const CUSTOMER_NOTIFICATION_KINDS = [
   'PAYMENT_TRANSFER_RECORDED',
   /** The customer withdrew their own unpaid order. `orders.id` is the subject. */
   'ORDER_CANCELLED',
+  /** Inventory-backed digital fulfillment committed. The subject is the paid order. */
+  'DIGITAL_ORDER_DELIVERED',
   /**
    * An operator confirmed a wallet top-up and the credit is on the ledger.
    * `payments.id` is the subject.
@@ -506,6 +508,7 @@ export const CUSTOMER_NOTIFICATION_AUTOMATED: Readonly<Record<CustomerNotificati
     SERVICE_PROVISION_DELAYED: true,
     PAYMENT_TRANSFER_RECORDED: false,
     ORDER_CANCELLED: false,
+    DIGITAL_ORDER_DELIVERED: false,
     WALLET_TOPUP_CREDITED: false,
     ORDER_REFUNDED_TO_WALLET: false,
     SERVICE_EXPIRY_FIRST: true,
@@ -607,6 +610,7 @@ export const CUSTOMER_NOTIFICATION_PRECONDITIONS: Readonly<
    */
   PAYMENT_TRANSFER_RECORDED: false,
   ORDER_CANCELLED: false,
+  DIGITAL_ORDER_DELIVERED: false,
   /*
    * `false`, and it is the most terminal fact in this list: an append-only ledger entry.
    * A credit cannot stop having happened, and a late copy of the sentence is still true.
@@ -837,6 +841,7 @@ export const CUSTOMER_NOTIFICATION_QUIET_HOURS: Readonly<
   SERVICE_PROVISION_DELAYED: false,
   PAYMENT_TRANSFER_RECORDED: false,
   ORDER_CANCELLED: false,
+  DIGITAL_ORDER_DELIVERED: false,
   WALLET_TOPUP_CREDITED: false,
   ORDER_REFUNDED_TO_WALLET: false,
   // The service reminders: every slot of both families, including the after-the-fact notice.
@@ -955,6 +960,7 @@ export const CUSTOMER_NOTIFICATION_TEMPLATES: Readonly<
    * message, so the fallback renders that same screen (the rule above: one wording).
    */
   ORDER_CANCELLED: 'bot.order.cancelled_screen',
+  DIGITAL_ORDER_DELIVERED: 'bot.order.digital_delivered',
   WALLET_TOPUP_CREDITED: 'bot.wallet.topup_credited',
   ORDER_REFUNDED_TO_WALLET: 'bot.order.refunded_to_wallet',
   /*
